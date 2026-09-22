@@ -46,8 +46,19 @@ FORBIDDEN_BY_AREA = {
 USAGE = 'использование: python tools/canon_guard.py check|seal|guard [--verdict "<id>"] [--base <ref>]'
 
 
+def _digest(data):
+    """Хеш СОДЕРЖИМОГО, а не байтов на диске: переводы строк приводятся к одному виду.
+
+    Канон — текст, и его смысл не зависит от того, чем кончается строка. Git на Windows штатно
+    разворачивает файлы в CRLF, на Linux оставляет LF; хеш сырых байтов у одного и того же файла
+    получается разный, и печать, сделанная на Windows, никогда не сошлась бы с проверкой в CI.
+    Это не «подгонка под платформу», а определение того, что мы вообще хешируем: текст канона.
+    """
+    return hashlib.md5(data.replace(b'\r\n', b'\n')).hexdigest()
+
+
 def scan(root=ROOT):
-    """Хеши всех файлов канона: путь от корня репозитория → md5 содержимого."""
+    """Хеши всех файлов канона: путь от корня репозитория → хеш содержимого."""
     out = {}
     base = os.path.join(root, CANON_DIR)
     for dirpath, dirnames, filenames in os.walk(base):
@@ -58,7 +69,7 @@ def scan(root=ROOT):
             path = os.path.join(dirpath, name)
             rel = os.path.relpath(path, root).replace(os.sep, '/')
             with open(path, 'rb') as f:
-                out[rel] = hashlib.md5(f.read()).hexdigest()
+                out[rel] = _digest(f.read())
     return out
 
 

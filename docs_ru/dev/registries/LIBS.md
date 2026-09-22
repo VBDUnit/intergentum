@@ -2,7 +2,17 @@
 
 | Либа | Носитель | Версия | Репо | Статус | Паспорт | Расхождение копий |
 |---|---|---|---|---|---|---|
-| — | — | — | — | — | — | — |
+| archivelib | archives |  |  | ready | да |  |
+| microbarcode | documents | 1.0 |  | ready | да |  |
+| microdoc | documents |  |  | in_progress | да |  |
+| microimg | documents |  |  | ready | да |  |
+| microplotlib | documents |  |  | ready | да |  |
+| microqrdetect | documents | 0.1 |  | checking | да |  |
+| microimg | images |  |  | ready | да |  |
+| safeshell | safe_shell |  |  | checking | да |  |
+| typhon_heavy | typhon_heavy | 0.6.0 |  | ready | да |  |
+| typhon_light | typhon_light | 0.6.0 |  | ready | да |  |
+| typhon_regex | typhon_light |  |  | ready | да |  |
 
 ## Ожидаемые либы (план; переезжают в таблицу по мере появления папок)
 

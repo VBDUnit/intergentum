@@ -36,6 +36,15 @@ class CanonSealTest(FmaosTestCase):
             self.assertTrue(entry.get('verdict', '').strip())
             self.assertTrue(entry.get('date', '').strip())
 
+    def test_hash_ignores_line_endings(self):
+        """Хеш канона одинаков при CRLF и LF: иначе печать с Windows никогда не сойдётся с CI.
+
+        Git на Windows разворачивает файлы в CRLF, на Linux оставляет LF. Хешируем содержимое, а не
+        байты на диске, — иначе охрана канона красит доску на ровном месте и учит игнорировать себя.
+        """
+        text = '# канон\nстрока\nещё строка\n'.encode('utf-8')
+        self.assertEqual(canon_guard._digest(text), canon_guard._digest(text.replace(b'\n', b'\r\n')))
+
     def test_manifest_excludes_itself(self):
         """Манифест не хеширует сам себя — иначе печать никогда не сходилась бы с собой."""
         self.assertNotIn(

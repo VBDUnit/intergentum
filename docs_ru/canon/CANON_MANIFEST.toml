@@ -85,8 +85,8 @@
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "2ca355dbbbc06d1b309a64548f9e34a0"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
 "docs_ru/canon/concept/kernel/concept_000_overview.md" = "ed480507ebcd7130890a159da6787827"
-"docs_ru/canon/concept/kernel/concept_006_sync_primitives.md" = "88ec1fb4581d24617e23b9021fa6455a"
-"docs_ru/canon/concept/kernel/concept_010_message.md" = "95706b6922740dd673dd208107f0a288"
+"docs_ru/canon/concept/kernel/concept_006_sync_primitives.md" = "4a7d5dfec300f4a9f1b0a55de5efa4b4"
+"docs_ru/canon/concept/kernel/concept_010_message.md" = "90c02526292d6b481f641723e868be6d"
 "docs_ru/canon/concept/kernel/concept_020_activity.md" = "142a998f43bfc9fe740a9148ff99df91"
 "docs_ru/canon/concept/kernel/concept_030_room.md" = "b2d64ecf3674592c89b2e647ffb1aa62"
 "docs_ru/canon/concept/kernel/concept_040_kernel.md" = "94fdb6b71c6b0762456058db3bd406a4"
@@ -112,7 +112,7 @@
 "docs_ru/canon/concept/modules/concept_module_budget_control.md" = "285d87871e1af6448dc30bf62f0ffe33"
 "docs_ru/canon/concept/modules/concept_module_clipboard.md" = "aeb8eac6aed8250dad6eae55638950fd"
 "docs_ru/canon/concept/modules/concept_module_compress.md" = "3ce7df297ce49ffe35de6305e701746f"
-"docs_ru/canon/concept/modules/concept_module_content_conversion.md" = "33dfbc20044f45860da6193274f37dd9"
+"docs_ru/canon/concept/modules/concept_module_content_conversion.md" = "4e65df3c960e3efaa675dab899d40341"
 "docs_ru/canon/concept/modules/concept_module_documents.md" = "1ebae344438ae1c4deba1fc83bddba22"
 "docs_ru/canon/concept/modules/concept_module_download.md" = "25252dbd1e2e976d1d2ec89d305a1a42"
 "docs_ru/canon/concept/modules/concept_module_external_db.md" = "5e82949d14833d17888af3cec54113f2"
@@ -145,7 +145,7 @@
 "docs_ru/canon/concept/modules/concept_module_roles.md" = "5508cea3ccb0064f96b73785f887f2d3"
 "docs_ru/canon/concept/modules/concept_module_safe_shell.md" = "3589854fd609d58f900886e1b72f55e5"
 "docs_ru/canon/concept/modules/concept_module_search.md" = "a5928c961f6c17c6924ad98e22024832"
-"docs_ru/canon/concept/modules/concept_module_security.md" = "978f5044d8c0ba5a2bab701defabd950"
+"docs_ru/canon/concept/modules/concept_module_security.md" = "c355cbe3295e4781eb10e828e03a71a7"
 "docs_ru/canon/concept/modules/concept_module_shell_commands.md" = "e558544000bb13d0f4e4a68254dfb513"
 "docs_ru/canon/concept/modules/concept_module_skills.md" = "3201121a53cc2d959f002291163e29b0"
 "docs_ru/canon/concept/modules/concept_module_spawn_guard.md" = "3081db7e0679f3c8f84e093949eb6ba7"
@@ -167,4 +167,9 @@ files = 149
 [[history]]
 date = "2026-09-22"
 verdict = "Правки доков"
+files = 149
+
+[[history]]
+date = "2026-09-22"
+verdict = "v26.53-me: перепечать после перехода на хеш содержимого (переводы строк не влияют)"
 files = 149
