@@ -6,7 +6,7 @@
 [files]
 "docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "b4ff29c5bcff92a46a48ba516112561d"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "0ba130e23f19a607ed6914712b3a22b4"
-"docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "42c7d6a1e9024d9dad30cab21152beea"
+"docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "af2238199ae647f7b6a718f098f148f9"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "a8c63e3a0536bf2dd855d77fe983464c"
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "f94dca8b321801aff713841f295f6cb4"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "31af53095edbf668156858e430dbd127"
@@ -182,4 +182,9 @@ files = 149
 [[history]]
 date = "2026-09-22"
 verdict = "Правки архитектуры многопоточных примитивов"
+files = 149
+
+[[history]]
+date = "2026-09-23"
+verdict = "Для генерации рандомов в идентификаторах теперь используется внутренний рандомайзер, не требующий актов взаимодействия с внешней средой. Акт теперь дергается 1 раз для инициализации зерна при загрузки системы"
 files = 149
