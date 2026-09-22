@@ -9,6 +9,18 @@
 import time
 
 
+def monotonic():
+    """Монотонные секунды процесса — для сторожей и дедлайнов ядра (тело будущего акта `sys.time.monotonic`)."""
+    return time.monotonic()
+
+
+def wall_clock_text():
+    """`ЧЧ:ММ:СС.ммм` местного времени — для строк boot-лога."""
+    now = time.time()
+    local = time.localtime(now)
+    return f'{local.tm_hour:02d}:{local.tm_min:02d}:{local.tm_sec:02d}.{int((now - int(now)) * 1000):03d}'
+
+
 def local_day_time():
     """`(день, час, минута, секунда, миллисекунда)` местного времени — для сегмента `ддччммссмс`."""
     now = time.time()

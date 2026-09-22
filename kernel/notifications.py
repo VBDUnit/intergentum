@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`KernelNotifications` — оповещения ядра и boot-лог (арх 040 §1.1; концепт 040 «Оповещения»; навык `kernel` §11).
+
+Логгера в системе нет: единственная летопись — кадры снимков (090), оповещения едут в них. Здесь — рождение
+оповещения (атомарная копейка: запись в кольцо последних N) и boot-лог: до-ядерный `main` передаёт открытый
+поток, ядро дублирует в него каждое оповещение и вехи сборки построчно с `flush` после строки, чтобы при
+смерти в фазе сборки последняя строка была на диске; после «boot complete» поток закрывается (флаг «весь
+запуск» держит открытым). Ядро файл не открывает — только пишет в переданный поток. Последний рубеж
+(концепт 040): ERROR/CRITICAL дублируются прямым `sys.stderr.write` минуя всё — защита агонии.
+
+Глобальное событие оповещения — менеджер событий (заход 1.4). Redaction конфиденциального — дисциплина
+источника; заглушка-интерфейс `redact()` здесь (модуль безопасности — фаза 3).
+"""
+import collections
+import dataclasses
+import sys
+
+from kernel.acts.builtin import sys_time
+from kernel.action_context import action_context_snapshot, current_module
+from kernel.atomic import atomic_operation
+from kernel.subsystem import KernelSubsystem
+
+#: Уровни оповещений (концепт 040): TRACE..CRITICAL.
+SEVERITIES = ('TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL')
+#: С этого уровня — дубль в stderr минуя всё (защита агонии).
+STDERR_FROM = 'ERROR'
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Notification:
+    """Оповещение ядра: время (текст), уровень, код `модуль.событие`, нагрузка, источник, контекст действия."""
+
+    time: str
+    severity: str
+    code: str
+    payload: object
+    source: str
+    context: tuple
+
+
+class BootLog:
+    """Поток boot-лога: строка + `flush`; закрытый или отсутствующий поток — тихо ничего (это дубль, не летопись)."""
+
+    __slots__ = ('_stream',)
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    @property
+    def stream(self):
+        stream = self._stream
+        return stream if stream is not None and not getattr(stream, 'closed', False) else None
+
+    def write(self, source, severity, code, text):
+        stream = self.stream
+        if stream is None:
+            return
+        stream.write(f'{sys_time.wall_clock_text()} | {source} | {severity} | {code} | {text}\n')
+        stream.flush()
+
+    def close(self):
+        stream = self.stream
+        self._stream = None
+        if stream is not None:
+            stream.close()
+
+
+def redact(payload):
+    """Заглушка-интерфейс Redaction: модуль безопасности (фаза 3) подменит; сейчас — нагрузка как есть."""
+    return payload
+
+
+class KernelNotifications(KernelSubsystem):
+    def __init__(self, kernel):
+        super().__init__(kernel, 'notifications')
+        self._ring = collections.deque(maxlen=kernel.settings.notification_ring)
+
+    @atomic_operation('kernel.notify')
+    def kernel_notify_atomic(self, severity, code, payload=None, *, source=None):
+        """Родить оповещение: кольцо + boot-лог; ERROR/CRITICAL — ещё и stderr. Атомарная копейка."""
+        if severity not in SEVERITIES:
+            raise ValueError(f'уровень оповещения {severity!r} не существует; допустимые: {SEVERITIES}')
+        if not isinstance(code, str) or '.' not in code or code.startswith('.') or code.endswith('.'):
+            raise ValueError(f'код оповещения — «модуль.событие», получено {code!r}')
+        if source is None:
+            source = current_module() or 'kernel'
+        payload = redact(payload)
+        entry = Notification(sys_time.wall_clock_text(), severity, code, payload, source, action_context_snapshot())
+        self._ring.append(entry)
+        self._kernel.bootlog_writer.write(source, severity, code, str(payload))
+        if SEVERITIES.index(severity) >= SEVERITIES.index(STDERR_FROM):
+            sys.stderr.write(f'[{severity}] {source} {code}: {payload}\n')
+        return entry
+
+    def ring_snapshot(self):
+        """Кортеж последних оповещений (диагностика; согласованность — на момент копии)."""
+        return tuple(self._ring)
+
+    def debug_snapshot(self):
+        snapshot = super().debug_snapshot()
+        snapshot['ring'] = len(self._ring)
+        snapshot['bootlog_open'] = self._kernel.bootlog is not None
+        return snapshot

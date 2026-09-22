@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`Kernel` — тонкий владелец-композитор подсистем (арх 040 §1.1; навык `kernel` §2–§3).
+
+Один живой экземпляр на процесс. Сборка двухфазная: фаза 1 — конструкторы (каждая подсистема делает только
+своё; обращение к другой подсистеме через `Kernel` в этой фазе — ошибка фазы сборки, рантайм-гейт), фаза 2 —
+`_start()` по списку зависимостей; `_shutdown()` — в обратном порядке. Заглушек будущих подсистем нет:
+список пополняют заходы. Публичного синглтона нет: ссылку на ядро получают подсистемы при создании и
+модули через `ModuleContext` (заход 1.13). Ядро — библиотека: не владеет лупом, не ставит сигналов.
+
+Единственное состояние уровня модуля — «какое ядро сейчас живо» (под `sync.Lock`): это и есть правило
+«один `Kernel` на процесс», выраженное кодом.
+"""
+from kernel.atomic import atomic_operation
+from kernel.action_context import action_context_snapshot
+from kernel.lock import KernelLock
+from kernel.notifications import BootLog, KernelNotifications
+from kernel.settings import KernelSettings
+from sync.base import LEVEL_DEFAULT
+from sync.locks import Lock
+
+_alive_guard = Lock('kernel-alive-guard', level=LEVEL_DEFAULT)
+_alive = [None]
+
+
+def _guard_sanity():
+    return True   # секция — две записи; минимум для проверки — «процесс жив»
+
+
+class KernelAlreadyAliveError(RuntimeError):
+    """Второй живой `Kernel` в процессе."""
+
+
+class KernelBuildPhaseError(RuntimeError):
+    """Подсистема обратилась к другой подсистеме в фазе конструкторов."""
+
+
+class KernelNotAliveError(RuntimeError):
+    """Обращение к ядру после `shutdown`."""
+
+
+class Kernel:
+    """Композитор: создаёт и держит подсистемы; порядок `_start` — список зависимостей (навык `kernel` §3)."""
+
+    #: Порядок зависимостей (навык `kernel` §3): замок и оповещения — первыми; следующие заходы добавляют свои.
+    SUBSYSTEMS = (('lock', KernelLock), ('notifications', KernelNotifications))
+
+    def __init__(self, settings=None, bootlog=None, subsystems=None):
+        self._settings = settings if settings is not None else KernelSettings()
+        if not isinstance(self._settings, KernelSettings):
+            raise TypeError('settings — KernelSettings')
+        self._bootlog = BootLog(bootlog)
+        self._subsystems = {}
+        self._order = tuple(name for name, _ in (subsystems if subsystems is not None else self.SUBSYSTEMS))
+        self._started = []
+        self._stopped = []
+        self._phase = 'constructing'
+        self._constructing = None
+        self._alive = False
+        with _alive_guard.held(_guard_sanity):
+            # Запись — сам факт «ядро собирается или живёт»: проверять `is_alive()` нельзя, окно между
+            # регистрацией и стартом пустило бы второе ядро.
+            if _alive[0] is not None:
+                raise KernelAlreadyAliveError('в процессе уже живёт Kernel: один экземпляр на процесс (арх 040 §1.1)')
+            _alive[0] = self
+        try:
+            for name, factory in (subsystems if subsystems is not None else self.SUBSYSTEMS):
+                self._constructing = name
+                self._subsystems[name] = factory(self)
+                self._bootlog.write('kernel', 'INFO', 'kernel.boot', f'создан {name}')
+            self._constructing = None
+            self._phase = 'starting'
+            self._alive = True
+            for name in self._order:
+                self._subsystems[name]._start()
+                self._started.append(name)
+                self.notifications.kernel_notify_atomic('INFO', 'kernel.boot', f'_start {name}', source='kernel')
+            self._phase = 'running'
+            self.notifications.kernel_notify_atomic('INFO', 'kernel.boot', 'boot complete', source='kernel')
+            if not self._settings.bootlog_whole_run:
+                self._bootlog.close()
+        except BaseException:
+            # Сборка не удалась: стартовавшие подсистемы гасятся в обратном порядке, место в процессе освобождается.
+            self._alive = False
+            self._phase = 'failed'
+            for name in reversed(self._started):
+                self._subsystems[name]._shutdown()
+            self._bootlog.close()
+            with _alive_guard.held(_guard_sanity):
+                if _alive[0] is self:
+                    _alive[0] = None
+            raise
+
+    # --- доступ к подсистемам ---
+
+    def _subsystem_for(self, name):
+        if self._phase == 'constructing':
+            raise KernelBuildPhaseError(
+                f'подсистема «{self._constructing}» обращается к «{name}» в фазе конструкторов: связи через Kernel — '
+                f'только в _start() (двухфазная сборка, арх 040 §1.1)')
+        try:
+            return self._subsystems[name]
+        except KeyError:
+            raise KeyError(f'подсистемы «{name}» в ядре нет; есть: {", ".join(self._order)}') from None
+
+    @property
+    def lock(self):
+        return self._subsystem_for('lock')
+
+    @property
+    def notifications(self):
+        return self._subsystem_for('notifications')
+
+    def subsystem(self, name):
+        return self._subsystem_for(name)
+
+    def subsystem_names(self):
+        return self._order
+
+    @property
+    def settings(self):
+        return self._settings
+
+    @property
+    def bootlog(self):
+        """Открытый поток boot-лога или `None`."""
+        return self._bootlog.stream
+
+    @property
+    def bootlog_writer(self):
+        return self._bootlog
+
+    # --- жизнь ---
+
+    def is_alive(self):
+        return self._alive
+
+    def start_order(self):
+        return tuple(self._started)
+
+    def shutdown_order(self):
+        return tuple(self._stopped)
+
+    def shutdown(self):
+        """Финализация подсистем в обратном порядке; ядро становится мёртвым, место в процессе освобождается."""
+        if not self._alive:
+            raise KernelNotAliveError('Kernel уже завершён')
+        self.notifications.kernel_notify_atomic('INFO', 'kernel.boot', 'shutdown', source='kernel')
+        try:
+            for name in reversed(self._started):
+                self._subsystems[name]._shutdown()
+                self._stopped.append(name)
+        finally:
+            self._alive = False
+            self._phase = 'stopped'
+            self._bootlog.close()
+            with _alive_guard.held(_guard_sanity):
+                if _alive[0] is self:
+                    _alive[0] = None
+
+    @atomic_operation('kernel.get_action_context')
+    def kernel_get_action_context_atomic(self):
+        """Снимок-кортеж кадров контекста действия (арх 040 §2.1) — чистая атомарная операция.
+
+        Собственный кадр чтения в снимок не входит: стек смысла — про того, кто действует, а не про то,
+        что его прочитали.
+        """
+        return action_context_snapshot()[:-1]
+
+    def debug_snapshot(self):
+        return {'alive': self._alive, 'phase': self._phase, 'started': tuple(self._started),
+                'subsystems': {name: sub.debug_snapshot() for name, sub in self._subsystems.items()}}

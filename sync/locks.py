@@ -137,8 +137,8 @@ class RLock(WaitablePrimitive):
     kind = 'RLock'
     is_lock = True
 
-    def __init__(self, name=None, *, level=LEVEL_DEFAULT, spin=None, quantum=None):
-        super().__init__(name, level=level, spin=spin, quantum=quantum)
+    def __init__(self, name=None, *, level=LEVEL_DEFAULT, spin=None, quantum=None, floor_check=True):
+        super().__init__(name, level=level, spin=spin, quantum=quantum, floor_check=floor_check)
         self._lock = threading.RLock()
         self._owner = 0
         self._owner_thread = None
@@ -219,8 +219,8 @@ class Monitor(RLock):
 
     kind = 'Monitor'
 
-    def __init__(self, name=None, *, level=LEVEL_DEFAULT, spin=None, quantum=None):
-        super().__init__(name, level=level, spin=spin, quantum=quantum)
+    def __init__(self, name=None, *, level=LEVEL_DEFAULT, spin=None, quantum=None, floor_check=True):
+        super().__init__(name, level=level, spin=spin, quantum=quantum, floor_check=floor_check)
         #: Ожидающие пульса: по замку-«билету» на каждого (взят при входе, отпускается пульсом) — тот же
         #: приём, что у `threading.Condition`, но ожидание билета и перезахват — по Правилу 3.
         self._waiters = collections.deque()

@@ -1,0 +1,200 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Классы функций как код: декораторы атомарных операций, флаги З-10, гейт белого списка, дедлайн.
+
+(арх 040 §2; навык `kernel` §4; навык `kernel-lock` §3–§4.) Постфикс в имени — обещание, декоратор —
+его исполнение: `@atomic_operation("имя")` — захват `KernelLock` по Правилу 3 → флаг `in_atomic_operation`
+и имя операции → кадр `ActionFrame` → тело → в `finally` всё обратно. `@long_atomic_operation("имя",
+deadline)` — то же плюс дедлайн с точками проверки `check_deadline()`. Декоратор при импорте проверяет
+постфикс имени — второй рубеж после линтера. Никакая атомарная функция не берёт замок руками.
+
+Флаги и имена живут в `contextvars`: в asyncio-задачи копируются штатно, в потоки — только обёртками
+слоя `sync/`. Гейт `assert_allowed_here(kind)` стоит на входе запрещённых из-под замка функций и бросает
+диагностируемую ошибку с именем операции и обработчика — это код, не конвенция.
+"""
+import contextvars
+import functools
+
+from kernel.acts.builtin import sys_time
+from kernel.action_context import ActionFrame, frame_scope
+from sync import context as sync_context
+
+ATOMIC_MARKER = 'atomic'
+LONG_ATOMIC_MARKER = 'long_atomic'
+
+#: Категории, стоящие за гейтом (навык `kernel-lock` §4): акты кроме атомарных, ожидания примитивов, рендер,
+#: итеративный поиск по лентам, `_long_atomic`/`_async` из-под замка, фоновые задачи с ожиданием результата.
+#: `atomic_act` — единственная разрешённая: ничего не ждёт, только спрашивает ОС из памяти.
+GATED_KINDS = frozenset(('act', 'atomic_act', 'wait', 'render', 'iterative_search', 'long_atomic', 'async', 'task_wait'))
+_KIND_TEXT = {
+    'act': 'акт внешнего взаимодействия (не атомарный)', 'wait': 'ожидание примитива', 'render': 'рендер текста',
+    'iterative_search': 'итеративный поиск по лентам', 'long_atomic': 'операция класса _long_atomic',
+    'async': 'функция класса _async', 'task_wait': 'фоновая задача с ожиданием результата',
+}
+
+_in_atomic = contextvars.ContextVar('fmaos_in_atomic_operation', default=False)
+_in_sync_handler = contextvars.ContextVar('fmaos_in_sync_handler', default=False)
+_handler_name = contextvars.ContextVar('fmaos_sync_handler_name', default=None)
+_operation_name = contextvars.ContextVar('fmaos_atomic_operation_name', default=None)
+_deadline = contextvars.ContextVar('fmaos_long_atomic_deadline', default=None)
+
+
+class AtomicPostfixError(TypeError):
+    """Имя функции и декоратор расходятся: обещание без исполнения или исполнение без обещания."""
+
+
+class KernelGateError(RuntimeError):
+    """Гейт белого списка З-10: запрещённое из-под замка / из синхронного обработчика."""
+
+
+class OperationDeadlineError(RuntimeError):
+    """Дедлайн `_long_atomic` истёк в точке проверки `check_deadline()`."""
+
+
+def in_atomic_operation():
+    return _in_atomic.get()
+
+
+def in_sync_handler():
+    return _in_sync_handler.get()
+
+
+def current_operation_name():
+    return _operation_name.get()
+
+
+def current_handler_name():
+    return _handler_name.get()
+
+
+def assert_allowed_here(kind):
+    """Гейт З-10: под `in_atomic_operation`/`in_sync_handler` категория `kind` запрещена — диагностируемая ошибка."""
+    if kind not in GATED_KINDS:
+        raise ValueError(f'категория гейта {kind!r} не существует; допустимые: {sorted(GATED_KINDS)}')
+    if kind == 'atomic_act':
+        return
+    if not (_in_atomic.get() or _in_sync_handler.get()):
+        return
+    where = []
+    if _in_sync_handler.get():
+        where.append(f'синхронного обработчика «{_handler_name.get()}»')
+    if _operation_name.get() is not None:
+        where.append(f'операции «{_operation_name.get()}» под замком ядра')
+    raise KernelGateError(
+        f'{_KIND_TEXT[kind]} ({kind}) вызван(а) внутри {" и ".join(where)}: под замком ядра это запрещено (З-10); '
+        f'перенеси работу в асинхронную задачу после операции')
+
+
+class _SyncHandlerScope:
+    """`with sync_handler_scope(имя):` — флаг `in_sync_handler` на время обработчика (ставит только ядро)."""
+
+    __slots__ = ('_name', '_tokens')
+
+    def __init__(self, name):
+        self._name = name
+        self._tokens = None
+
+    def __enter__(self):
+        self._tokens = (_in_sync_handler.set(True), _handler_name.set(self._name))
+        return self
+
+    def __exit__(self, *exc):
+        flag, name = self._tokens
+        _handler_name.reset(name)
+        _in_sync_handler.reset(flag)
+        return False
+
+
+def sync_handler_scope(handler_name):
+    return _SyncHandlerScope(handler_name)
+
+
+def check_deadline():
+    """Точка проверки дедлайна внутри тела `_long_atomic`: истёк — `OperationDeadlineError`."""
+    deadline = _deadline.get()
+    if deadline is None:
+        raise RuntimeError('check_deadline() вне операции класса _long_atomic: дедлайна нет')
+    if sys_time.monotonic() > deadline:
+        raise OperationDeadlineError(
+            f'дедлайн операции «{_operation_name.get()}» истёк ({deadline!r} по монотонным часам)')
+
+
+def _lock_of(owner):
+    kernel = getattr(owner, '_kernel', None)
+    return (kernel if kernel is not None else owner).lock
+
+
+class _OperationScope:
+    """Всё, что декоратор делает вокруг тела: флаг, имя, кадр, дедлайн — и всё обратно в `finally`."""
+
+    __slots__ = ('_name', '_deadline', '_tokens', '_frame')
+
+    def __init__(self, name, deadline):
+        self._name = name
+        self._deadline = deadline
+        self._tokens = None
+        self._frame = frame_scope(ActionFrame(kind='atomic_operation', entity=name))
+
+    def __enter__(self):
+        self._tokens = (
+            _in_atomic.set(True),
+            _operation_name.set(self._name),
+            sync_context.current_operation.set(self._name),
+            _deadline.set(sys_time.monotonic() + self._deadline if self._deadline is not None else None),
+        )
+        self._frame.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        self._frame.__exit__(*exc)
+        flag, name, sync_name, deadline = self._tokens
+        _deadline.reset(deadline)
+        sync_context.current_operation.reset(sync_name)
+        _operation_name.reset(name)
+        _in_atomic.reset(flag)
+        return False
+
+
+def _wrap(fn, name, marker, deadline):
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        if marker == LONG_ATOMIC_MARKER:
+            assert_allowed_here('long_atomic')
+        lock = _lock_of(self)
+        with lock.held(name, lock.default_sanity, None):
+            with _OperationScope(name, deadline):
+                try:
+                    return fn(self, *args, **kwargs)
+                except OperationDeadlineError:
+                    lock.report_deadline_exceeded(name, deadline)
+                    raise
+
+    wrapper.__fmaos_operation__ = marker
+    wrapper.__fmaos_operation_name__ = name
+    return wrapper
+
+
+def atomic_operation(name):
+    """`@atomic_operation("имя")` для `*_atomic`: захват замка, флаг, имя, кадр; тело — микросекунды."""
+    if not isinstance(name, str) or not name:
+        raise ValueError('имя атомарной операции — непустая строка')
+
+    def decorator(fn):
+        if not fn.__name__.endswith('_atomic') or fn.__name__.endswith('_long_atomic'):
+            raise AtomicPostfixError(f'{fn.__qualname__}: @atomic_operation требует имя на _atomic (не _long_atomic)')
+        return _wrap(fn, name, ATOMIC_MARKER, None)
+    return decorator
+
+
+def long_atomic_operation(name, deadline):
+    """`@long_atomic_operation("имя", deadline)` для `*_long_atomic`: то же плюс дедлайн и `check_deadline()`."""
+    if not isinstance(name, str) or not name:
+        raise ValueError('имя операции — непустая строка')
+    if not isinstance(deadline, (int, float)) or deadline <= 0:
+        raise ValueError(f'дедлайн — положительные секунды, получено {deadline!r}')
+
+    def decorator(fn):
+        if not fn.__name__.endswith('_long_atomic'):
+            raise AtomicPostfixError(f'{fn.__qualname__}: @long_atomic_operation требует имя на _long_atomic')
+        return _wrap(fn, name, LONG_ATOMIC_MARKER, float(deadline))
+    return decorator

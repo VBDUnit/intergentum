@@ -135,18 +135,24 @@ kernel_function = [
 ]
 
 kernel_class = [
+    "Kernel",
     "KernelActivityManager",
+    "KernelAlreadyAliveError",
     "KernelBlockManager",
+    "KernelBuildPhaseError",
     "KernelErrorManager",
     "KernelEventManager",
     "KernelExternalActsManager",
     "KernelFileSystemManager",
+    "KernelGateError",
     "KernelGlobalVariablesManager",
     "KernelLock",
     "KernelModuleManager",
     "KernelMultimodalManager",
+    "KernelNotAliveError",
     "KernelNotifications",
     "KernelRulesEngine",
+    "KernelSettings",
     "KernelSnapshotManager",
     "KernelSubsystem",
     "KernelToolManager",
@@ -1536,7 +1542,7 @@ module = [
 
 [counts]
 kernel_function = 130
-kernel_class = 15
+kernel_class = 21
 global_variable = 1
 act = 103
 assertion = 202
