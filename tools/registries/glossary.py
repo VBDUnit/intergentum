@@ -243,9 +243,10 @@ def _collect_kernel_names(glossary, root):
                     glossary.add('kernel_class', token, doc=rel)
                 elif token.startswith(('before_kernel_', 'after_kernel_')):
                     glossary.add('event_derived', token, doc=rel)
-    # Семейное упоминание: короткая форма при существующей полной (`kernel_notify` при
-    # `kernel_notify_atomic`) — это ссылка на семейство, а не отдельная функция. Разбирается ПОСЛЕ
-    # полного обхода: пока документы не прочитаны целиком, полной формы можно ещё не знать.
+    # Семейное упоминание — правило, утверждённое вердиктом архитектора (ревизия захода 04):
+    # «короткая форма имени ядра, у которой в реестре есть полная форма с постфиксом, — семейное
+    # упоминание, уступает полной». Разбирается ПОСЛЕ полного обхода: пока документы не прочитаны
+    # целиком, полной формы можно ещё не знать.
     full = glossary.by_kind.get('kernel_function', {})
     for token, rel in short:
         if any(name.startswith(token + '_') and _postfix(name) for name in full):
