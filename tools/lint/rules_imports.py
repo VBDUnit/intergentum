@@ -140,6 +140,14 @@ def _check_forbidden_serializers(unit):
     return out
 
 
+#: Второе узаконенное место для `base64` — не чужой протокол, а алфавит идентификатора: кастомный хвост
+#: id хранится в base64url без `=` (арх 005 «Кастомный хвост», v26.53-cw; вердикт архитектора по ревизии
+#: захода 1.2). Только этот файл; JSON здесь по-прежнему запрещён.
+BASE64_IDENTIFIER_FILES = (
+    ('kernel/entities/identifiers.py', 'architecture_005_primitives «Кастомный хвост идентификатора» (base64url в хвосте)'),
+)
+
+
 def _on_protocol_boundary(unit):
     """Файл лежит в области, где чужой протокол назван каноном?"""
     return any(unit.rel.startswith(prefix) for prefix, _ in PROTOCOL_BOUNDARY_AREAS)
@@ -147,6 +155,8 @@ def _on_protocol_boundary(unit):
 
 def _check_foreign_format(unit, module, rule):
     if _on_protocol_boundary(unit):
+        return []
+    if module == 'base64' and any(unit.rel == path for path, _ in BASE64_IDENTIFIER_FILES):
         return []
     out = []
     for node, name in _imports(unit.tree):

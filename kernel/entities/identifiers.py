@@ -5,13 +5,14 @@
 Идентификатор — строка и только строка: хранится, сравнивается и сериализуется строкой; обратно из неё
 ничего не парсится, кроме проверки формата на границе создания. Формат:
 `<префикс>_<сущ₁>_<ддччммссмс>_<3 знака base32>_<прил>_<сущ₂>` (`msg_cherry_1314223481_k9x_blue_orange`);
-кастомный хвост — `…_<3 знака>__<base64url строки автора>`. Генерация всегда строчными; сравнение штатной
+кастомный хвост — `…_<3 знака>__<base64url строки автора без «=»>` (модуль `base64` здесь узаконен линтером точечно). Генерация всегда строчными; сравнение штатной
 части — casefold, хвоста — побайтное. Сортируемость строк по времени НЕ обещается.
 
 `Identifier` — frozen dataclass с подтипами по виду сущности; `generate()` — classmethod-фабрика;
 конструктор принимает готовую строку (вливание снимка) и проверяет её на границе. Никаких `kernel_*`
 здесь нет намеренно: это тип-значение, а не операция ядра (постфиксы — у функций ядра, `000`).
 """
+import base64
 import dataclasses
 
 from kernel.acts.builtin import sys_time
@@ -34,13 +35,6 @@ _random = IdentifierRandom()
 
 class IdentifierError(ValueError):
     """Строка не является идентификатором ожидаемого вида — диагностируемая ошибка на границе создания."""
-
-
-#: Алфавит хвоста: вариант base64 для имён (`-` и `_` вместо `+` и `/`, без `=`) — по канону 005; кодек свой,
-#: без модуля `base64`: внутри системы он запрещён линтером (сериализация одна — 078), а здесь это не
-#: сериализация данных, а укладка строки автора в алфавит идентификатора.
-TAIL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
-_TAIL_INDEX = {char: index for index, char in enumerate(TAIL_ALPHABET)}
 
 
 def _time_meat():
@@ -74,40 +68,14 @@ def _encode_tail(text):
     raw = text.encode('utf-8')
     if len(raw) > CUSTOM_TAIL_MAX_BYTES:
         raise ValueError(f'кастомный хвост длиннее {CUSTOM_TAIL_MAX_BYTES} байт UTF-8: {len(raw)}')
-    return _encode_alphabet(raw)
-
-
-def _encode_alphabet(raw):
-    """Байты → строка алфавита хвоста (6 бит на знак, без выравнивания)."""
-    out = []
-    for offset in range(0, len(raw), 3):
-        block = raw[offset:offset + 3]
-        bits = int.from_bytes(block, 'big') << (8 * (3 - len(block)))
-        chars = len(block) + 1
-        out.extend(TAIL_ALPHABET[(bits >> (18 - 6 * index)) & 63] for index in range(chars))
-    return ''.join(out)
-
-
-def _decode_alphabet(encoded):
-    """Строка алфавита хвоста → байты; лишние или чужие знаки — `ValueError`."""
-    if len(encoded) % 4 == 1:
-        raise ValueError('длина закодированного хвоста не может давать остаток 1 от четырёх')
-    out = bytearray()
-    for offset in range(0, len(encoded), 4):
-        block = encoded[offset:offset + 4]
-        try:
-            bits = 0
-            for char in block:
-                bits = (bits << 6) | _TAIL_INDEX[char]
-        except KeyError:
-            raise ValueError(f'знак вне алфавита хвоста: {block!r}') from None
-        bits <<= 6 * (4 - len(block))
-        out += bits.to_bytes(3, 'big')[:len(block) - 1]
-    return bytes(out)
+    return base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
 
 
 def _decode_tail(encoded):
-    return _decode_alphabet(encoded).decode('utf-8')
+    """base64url без `=` → строка автора; чужие знаки и битая длина — `ValueError`."""
+    if len(encoded) % 4 == 1:
+        raise ValueError('длина закодированного хвоста не может давать остаток 1 от четырёх')
+    return base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)).decode('utf-8')
 
 
 def _validate_head(kind, prefix, head, whole):

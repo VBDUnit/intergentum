@@ -3,8 +3,8 @@
 """Unit-тесты захода 1.2: PRNG, словари, фабрика по виду, кодек хвоста, контейнер подписок."""
 from kernel.entities import words
 from kernel.entities.base import MutableObjectWithSubscribers
-from kernel.entities.identifiers import (KINDS, ChunkId, Identifier, IdentifierError, MessageId, _decode_alphabet,
-                                         _encode_alphabet, new_id)
+from kernel.entities.identifiers import (KINDS, ChunkId, Identifier, IdentifierError, MessageId, _decode_tail,
+                                         _encode_tail, new_id)
 from kernel.entities.random import IdentifierRandom
 from tests.contract.sync._support import SyncContractCase
 
@@ -50,12 +50,13 @@ class FactoryTest(SyncContractCase):
 
 class TailCodecTest(SyncContractCase):
     def test_round_trip_and_refusals(self):
-        for raw in (b'', b'a', b'ab', b'abc', 'отчёт'.encode(), bytes(range(256))):
-            self.assertEqual(_decode_alphabet(_encode_alphabet(raw)), raw)
+        for text in ('a', 'ab', 'abc', 'отчёт', 'x' * 255):
+            self.assertEqual(_decode_tail(_encode_tail(text)), text)
+        self.assertNotIn('=', _encode_tail('abc'))
         with self.assertRaises(ValueError):
-            _decode_alphabet('a')
+            _decode_tail('a')
         with self.assertRaises(ValueError):
-            _decode_alphabet('ab+')
+            _decode_tail('ab+')
 
 
 class SubscribersUnitTest(SyncContractCase):
