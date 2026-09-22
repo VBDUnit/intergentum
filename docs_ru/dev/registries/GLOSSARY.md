@@ -4,8 +4,9 @@
 
 | Вид | Имён |
 |---|---|
-| Функции ядра | 138 |
+| Функции ядра | 130 |
 | Классы ядра | 15 |
+| Глобальные переменные ядерного сегмента | 1 |
 | Акты внешнего взаимодействия | 103 |
 | Утверждения | 202 |
 | Эффекторы | 37 |
@@ -14,10 +15,18 @@
 | События производные | 82 |
 | События модулей | 5 |
 | Ключи меты | 69 |
-| Настройки | 369 |
+| Настройки | 392 |
 | Оповещения | 179 |
 | Модули | 43 |
-| **Конфликты** | **13** |
+| **Конфликты** | **2** |
+
+### Пропущено по правилам
+
+Не «потерялось», а отсеяно данными: упоминание снесённого (маркер в том же предложении), метка архитектора, семейное упоминание при существующей полной форме.
+
+- метка: `kernel_review`
+- семейное упоминание: `kernel_find_acts`, `kernel_notify`, `kernel_render_text`
+- снесено: `kernel_get_feed_generation`, `kernel_substitute_global_variables`, `kernel_take_snapshot`
 
 ## Функции ядра
 
@@ -67,7 +76,6 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_event_kind_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | — |  |
 | `kernel_expand_includes_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_expand_includes_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_roles.md | — |  |
-| `kernel_find_acts` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | — | без классового постфикса |
 | `kernel_find_acts_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | — |  |
 | `kernel_find_effectors_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | — |  |
 | `kernel_find_in_lineage_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
@@ -93,7 +101,6 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_get_environment_diff_atomic` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_shell_commands.md | — |  |
 | `kernel_get_error_counters_atomic` | docs_ru/canon/architecture/kernel/architecture_080_errors.md | — |  |
 | `kernel_get_event_kinds_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | — |  |
-| `kernel_get_feed_generation` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — | без классового постфикса |
 | `kernel_get_feed_generations_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_autocompress.md | — |  |
 | `kernel_get_feed_length_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_hints.md | — |  |
 | `kernel_get_feed_messages_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
@@ -118,10 +125,8 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_is_snapshot_loading_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_idle_guard.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `kernel_module_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | — |  |
 | `kernel_normalize_type_hint_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md, docs_ru/canon/architecture/modules/architecture_module_archives.md, docs_ru/canon/architecture/modules/architecture_module_documents.md, docs_ru/canon/architecture/modules/architecture_module_gui.md, docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md, docs_ru/canon/architecture/modules/architecture_module_universal_access.md | — |  |
-| `kernel_notify` | docs_ru/canon/concept/kernel/concept_040_kernel.md | — | без классового постфикса |
 | `kernel_notify_atomic` | docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | — |  |
 | `kernel_parse_assertion_tree_non_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | — |  |
-| `kernel_pause` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_archives.md, docs_ru/canon/architecture/modules/architecture_module_clipboard.md, docs_ru/canon/architecture/modules/architecture_module_compress.md, docs_ru/canon/architecture/modules/architecture_module_documents.md, docs_ru/canon/architecture/modules/architecture_module_download.md, docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_local_engines.md, docs_ru/canon/architecture/modules/architecture_module_loop_guard.md, docs_ru/canon/architecture/modules/architecture_module_process_manager.md, docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/architecture/modules/architecture_module_recorder.md, docs_ru/canon/architecture/modules/architecture_module_resource_locks.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_shell_commands.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md, docs_ru/canon/architecture/modules/architecture_module_typhon_light.md, docs_ru/canon/concept/kernel/concept_040_kernel.md | — | без классового постфикса |
 | `kernel_pause_world_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_recorder.md | — |  |
 | `kernel_register_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `kernel_register_assertion_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | — |  |
@@ -133,7 +138,6 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_remove_chunk_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_remove_message_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_hints.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `kernel_render_template_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
-| `kernel_render_text` | docs_ru/canon/architecture/kernel/architecture_000_overview.md | — | без классового постфикса |
 | `kernel_render_text_non_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_compress.md, docs_ru/canon/architecture/modules/architecture_module_hints.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/architecture/modules/architecture_module_roles.md, docs_ru/canon/concept/modules/concept_module_roles.md | — |  |
 | `kernel_replace_feed_range_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_autocompress.md, docs_ru/canon/architecture/modules/architecture_module_compress.md | — |  |
 | `kernel_replace_message_content_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_hints.md, docs_ru/dev/events_catalog_scopes.md | — |  |
@@ -142,7 +146,6 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_replace_or_add_message_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_forwarding.md, docs_ru/canon/architecture/modules/architecture_module_mail.md, docs_ru/canon/architecture/modules/architecture_module_messengers.md | — |  |
 | `kernel_report_error_atomic` | docs_ru/canon/architecture/kernel/architecture_080_errors.md | — |  |
 | `kernel_resume_world_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_recorder.md | — |  |
-| `kernel_review` | docs_ru/canon/architecture/kernel/architecture_000_overview.md | — | без классового постфикса |
 | `kernel_route_content_non_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | — |  |
 | `kernel_sanitize_path_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `kernel_serialize_assertion_tree_non_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | — |  |
@@ -153,8 +156,6 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_shutdown_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/kernel/architecture_080_errors.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `kernel_spawn_self_process_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md | — |  |
 | `kernel_subscribe_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | — |  |
-| `kernel_substitute_global_variables` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | — | без классового постфикса |
-| `kernel_take_snapshot` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | — | без классового постфикса |
 | `kernel_tool_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
 | `kernel_unblock_process_spawn_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_process_manager.md, docs_ru/canon/concept/modules/concept_module_process_manager.md | — |  |
 | `kernel_unload_module_async` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md, docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/dev/events_catalog_scopes.md | — |  |
@@ -185,6 +186,14 @@ _префикс `Kernel` — привилегия ядра_
 | `KernelSnapshotManager` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `KernelSubsystem` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `KernelToolManager` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
+
+## Глобальные переменные ядерного сегмента
+
+_объявлены в `040` §5.1; классового постфикса у переменной нет и быть не может_
+
+| Имя | Док | Код | Примечание |
+|---|---|---|---|
+| `kernel_pause` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_archives.md, docs_ru/canon/architecture/modules/architecture_module_clipboard.md, docs_ru/canon/architecture/modules/architecture_module_compress.md, docs_ru/canon/architecture/modules/architecture_module_documents.md, docs_ru/canon/architecture/modules/architecture_module_download.md, docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_local_engines.md, docs_ru/canon/architecture/modules/architecture_module_loop_guard.md, docs_ru/canon/architecture/modules/architecture_module_process_manager.md, docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/architecture/modules/architecture_module_recorder.md, docs_ru/canon/architecture/modules/architecture_module_resource_locks.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_shell_commands.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md, docs_ru/canon/architecture/modules/architecture_module_typhon_light.md, docs_ru/canon/concept/kernel/concept_040_kernel.md | — |  |
 
 ## Акты внешнего взаимодействия
 
@@ -891,11 +900,11 @@ _из §16 арх-доков модулей_
 
 | Имя | Док | Код | Примечание |
 |---|---|---|---|
-| `after_kernel_global_set_atomic` | docs_ru/canon/architecture/modules/architecture_module_archives.md, docs_ru/canon/architecture/modules/architecture_module_documents.md, docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_process_manager.md, docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_shell_commands.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md, docs_ru/canon/architecture/modules/architecture_module_typhon_light.md | — |  |
-| `after_kernel_load_module_async` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
-| `after_kernel_unload_module_async` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
-| `all_modules_loaded_non_atomic` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
-| `snapshot_environment_changed_non_atomic` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_shell_commands.md | — |  |
+| `after_kernel_global_set_atomic` | docs_ru/canon/architecture/modules/architecture_module_archives.md, docs_ru/canon/architecture/modules/architecture_module_documents.md, docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_process_manager.md, docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_shell_commands.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md, docs_ru/canon/architecture/modules/architecture_module_typhon_light.md | — | источник §16 (подписка или свой тип — не различается до правки регламента) |
+| `after_kernel_load_module_async` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — | источник §16 (подписка или свой тип — не различается до правки регламента) |
+| `after_kernel_unload_module_async` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — | источник §16 (подписка или свой тип — не различается до правки регламента) |
+| `all_modules_loaded_non_atomic` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — | источник §16 (подписка или свой тип — не различается до правки регламента) |
+| `snapshot_environment_changed_non_atomic` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_shell_commands.md | — | источник §16 (подписка или свой тип — не различается до правки регламента) |
 
 ## Ключи меты
 
@@ -979,12 +988,16 @@ _из §13 арх-доков модулей_
 
 | Имя | Док | Код | Примечание |
 |---|---|---|---|
+| `accounts.<имя>.autobind` | docs_ru/canon/architecture/modules/architecture_module_messengers.md | — | семейство |
+| `accounts.<имя>.params` | docs_ru/canon/architecture/modules/architecture_module_mail.md, docs_ru/canon/architecture/modules/architecture_module_messengers.md | — | семейство |
+| `accounts.<имя>.provider` | docs_ru/canon/architecture/modules/architecture_module_mail.md, docs_ru/canon/architecture/modules/architecture_module_messengers.md | — | семейство |
 | `adaptive.aggregate` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — |  |
 | `adaptive.coefficient` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — |  |
 | `adaptive.floor_sec` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — |  |
 | `adaptive.window_pairs` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — |  |
 | `announce.defective_mode` | docs_ru/canon/architecture/modules/architecture_module_skills.md | — |  |
 | `ask.timeout_s` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `banks.*` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — | семейство |
 | `banks.cat_images` | docs_ru/canon/architecture/modules/architecture_module_loop_guard.md | — |  |
 | `banks.heal_texts` | docs_ru/canon/architecture/modules/architecture_module_loop_guard.md | — |  |
 | `behavior.replace_policy` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |
@@ -1008,7 +1021,11 @@ _из §13 арх-доков модулей_
 | `compress.max_side` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `compress.policy_name` | docs_ru/canon/architecture/modules/architecture_module_autocompress.md | — |  |
 | `compress.shrink_factor` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
+| `configs.file_required.<путь>` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
 | `configs.files` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
+| `configs.prefix.<сервер>` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
+| `connections.<имя>.params` | docs_ru/canon/architecture/modules/architecture_module_external_db.md | — | семейство |
+| `connections.<имя>.provider` | docs_ru/canon/architecture/modules/architecture_module_external_db.md | — | семейство |
 | `create.default_compression` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `create.default_type` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `db.busy_timeout_ms` | docs_ru/canon/architecture/modules/architecture_module_local_db.md | — |  |
@@ -1020,6 +1037,7 @@ _из §13 арх-доков модулей_
 | `defaults.audio_format` | docs_ru/canon/architecture/modules/architecture_module_peripherals.md | — |  |
 | `defaults.camera_device` | docs_ru/canon/architecture/modules/architecture_module_peripherals.md | — |  |
 | `defaults.image_format` | docs_ru/canon/architecture/modules/architecture_module_peripherals.md | — |  |
+| `derived.<имя>.*` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — | семейство |
 | `derived.money_auto.enabled` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — |  |
 | `detector.allow_aliases` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `detector.localizers` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
@@ -1035,11 +1053,13 @@ _из §13 арх-доков модулей_
 | `encoding.newline_new` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `encoding.sample_size` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `encoding.write_new` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `engines.<имя>.*` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — | семейство |
 | `engines.agent_tools_enabled` | docs_ru/canon/architecture/modules/architecture_module_local_engines.md | — |  |
 | `engines.check_interval_hours` | docs_ru/canon/architecture/modules/architecture_module_local_engines.md | — |  |
 | `engines.default_apply` | docs_ru/canon/architecture/modules/architecture_module_local_engines.md | — |  |
 | `engines.default_engine` | docs_ru/canon/architecture/modules/architecture_module_local_engines.md | — |  |
 | `engines.enabled` | docs_ru/canon/architecture/modules/architecture_module_local_engines.md | — |  |
+| `engines.pin.<вид>` | docs_ru/canon/architecture/modules/architecture_module_local_engines.md | — | семейство |
 | `engines.storage_root` | docs_ru/canon/architecture/modules/architecture_module_local_engines.md | — |  |
 | `events.poll_seconds` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `extract.default_overwrite` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
@@ -1059,6 +1079,7 @@ _из §13 арх-доков модулей_
 | `generation.cancel_powerless_policy` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `generation.chunk_tokens` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `generation.pause_queue_cap_mb` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
+| `generation.retry_*` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — | семейство |
 | `generation.watchdog_pause_grace_sec` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `generation.watchdog_timeout` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `gost.default_style` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
@@ -1081,6 +1102,7 @@ _из §13 арх-доков модулей_
 | `isolation.network` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
 | `jpeg.default_quality` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `kill.grace_seconds` | docs_ru/canon/architecture/modules/architecture_module_process_manager.md | — |  |
+| `knowledge.*` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — | семейство |
 | `limits.chunk_upload_max` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `limits.command_body_max` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `limits.commands_per_line` | docs_ru/canon/architecture/modules/architecture_module_safe_shell.md | — |  |
@@ -1161,6 +1183,7 @@ _из §13 арх-доков модулей_
 | `metrics.economy_default_cloud` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `metrics.enabled` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — |  |
 | `metrics.hardware_integrals` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — |  |
+| `metrics.kinds.<вид>` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — | семейство |
 | `mirror.initial_tail` | docs_ru/canon/architecture/modules/architecture_module_mail.md | — |  |
 | `mirror.load_older_batch` | docs_ru/canon/architecture/modules/architecture_module_mail.md | — |  |
 | `models.agent_tools_enabled` | docs_ru/canon/architecture/modules/architecture_module_local_models.md | — |  |
@@ -1205,6 +1228,8 @@ _из §13 арх-доков модулей_
 | `progress.min_seconds` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |
 | `prompt.inline_limit_tokens` | docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `protocol.name` | docs_ru/canon/architecture/modules/architecture_module_mcp_server.md | — |  |
+| `providers.<имя>.*` | docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_search.md | — | семейство |
+| `providers.<имя>.sampling.*` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — | семейство |
 | `quarantine.max_events` | docs_ru/canon/architecture/modules/architecture_module_messengers.md | — |  |
 | `read.default_format` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
 | `read.hidden_mode` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
@@ -1233,6 +1258,8 @@ _из §13 арх-доков модулей_
 | `request.timeout_min_sec` | docs_ru/canon/architecture/modules/architecture_module_interroom.md | — |  |
 | `reset.default_through` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — |  |
 | `reset.tick_period` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — |  |
+| `resources.<имя>.copies` | docs_ru/canon/architecture/modules/architecture_module_resource_locks.md | — | семейство |
+| `resources.<имя>.vector` | docs_ru/canon/architecture/modules/architecture_module_resource_locks.md | — | семейство |
 | `root.args` | docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — |  |
 | `root.kind` | docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — |  |
 | `root.name` | docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — |  |
@@ -1298,6 +1325,7 @@ _из §13 арх-доков модулей_
 | `thresholds.threshold_tokens_abs` | docs_ru/canon/architecture/modules/architecture_module_autocompress.md | — |  |
 | `timeout.fixed_first_sec` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — |  |
 | `timeout.mode` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — |  |
+| `timeouts.*` | docs_ru/canon/architecture/modules/architecture_module_download.md | — | семейство |
 | `timeouts.capture_s` | docs_ru/canon/architecture/modules/architecture_module_peripherals.md | — |  |
 | `timeouts.packet_timeout_s` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |
 | `tools.default_maxsplit` | docs_ru/canon/architecture/modules/architecture_module_typhon_light.md | — |  |
@@ -1307,7 +1335,10 @@ _из §13 арх-доков модулей_
 | `tools.list_filter` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.max_patterns` | docs_ru/canon/architecture/modules/architecture_module_typhon_light.md | — |  |
 | `tools.read_max_len` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `tools.rename.<сервер>.<mcp_имя>` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
+| `tools.required.<сервер>.<тул>` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
 | `tools.required_default` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
+| `tools.restore.<сервер>.<тул>` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
 | `tools.search_content_ext` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.search_content_max_size` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.search_max_depth` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
@@ -1332,6 +1363,7 @@ _из §13 арх-доков модулей_
 | `vdisks.startup` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `viewer.cache_bytes` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `viewer.call_timeout_s` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `views.<имя>.*` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — | семейство |
 | `vision.count_prompt` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `vision.count_provider` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `vision.detect_prompt` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
@@ -1589,16 +1621,5 @@ _канонические имена по именам арх-доков_
 
 Конфликт — не ошибка сборки: реестр обязан собраться всегда. Это список мест, где имя требует вердикта архитектора.
 
-- `after_kernel_global_set_atomic` — одно имя в разных видах: event_derived, event_module
-- `after_kernel_load_module_async` — одно имя в разных видах: event_derived, event_module
-- `after_kernel_unload_module_async` — одно имя в разных видах: event_derived, event_module
-- `all_modules_loaded_non_atomic` — одно имя в разных видах: event_module, event_semantic
 - `download` — одно имя в разных видах: module, tool
-- `kernel_find_acts` — функция ядра без классового постфикса (`000`: таких не существует)
-- `kernel_get_feed_generation` — функция ядра без классового постфикса (`000`: таких не существует)
-- `kernel_notify` — функция ядра без классового постфикса (`000`: таких не существует)
-- `kernel_pause` — функция ядра без классового постфикса (`000`: таких не существует)
-- `kernel_render_text` — функция ядра без классового постфикса (`000`: таких не существует)
-- `kernel_review` — функция ядра без классового постфикса (`000`: таких не существует)
-- `kernel_substitute_global_variables` — функция ядра без классового постфикса (`000`: таких не существует)
-- `kernel_take_snapshot` — функция ядра без классового постфикса (`000`: таких не существует)
+- совпадений имён §16 арх-доков с событиями ядра: 4 — ожидаемо, пока §16 не разделён на «модуль слушает» и «модуль приносит» (правка регламента структуры арх-дока)

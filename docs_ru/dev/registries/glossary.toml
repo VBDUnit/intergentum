@@ -44,7 +44,6 @@ kernel_function = [
     "kernel_event_kind_exists_atomic",
     "kernel_expand_includes_async",
     "kernel_expand_includes_non_atomic",
-    "kernel_find_acts",
     "kernel_find_acts_atomic",
     "kernel_find_effectors_atomic",
     "kernel_find_in_lineage_atomic",
@@ -70,7 +69,6 @@ kernel_function = [
     "kernel_get_environment_diff_atomic",
     "kernel_get_error_counters_atomic",
     "kernel_get_event_kinds_atomic",
-    "kernel_get_feed_generation",
     "kernel_get_feed_generations_atomic",
     "kernel_get_feed_length_atomic",
     "kernel_get_feed_messages_non_atomic",
@@ -95,10 +93,8 @@ kernel_function = [
     "kernel_is_snapshot_loading_atomic",
     "kernel_module_exists_atomic",
     "kernel_normalize_type_hint_atomic",
-    "kernel_notify",
     "kernel_notify_atomic",
     "kernel_parse_assertion_tree_non_atomic",
-    "kernel_pause",
     "kernel_pause_world_atomic",
     "kernel_register_act_atomic",
     "kernel_register_assertion_atomic",
@@ -110,7 +106,6 @@ kernel_function = [
     "kernel_remove_chunk_atomic",
     "kernel_remove_message_atomic",
     "kernel_render_template_non_atomic",
-    "kernel_render_text",
     "kernel_render_text_non_atomic",
     "kernel_replace_feed_range_atomic",
     "kernel_replace_message_content_atomic",
@@ -119,7 +114,6 @@ kernel_function = [
     "kernel_replace_or_add_message_atomic",
     "kernel_report_error_atomic",
     "kernel_resume_world_atomic",
-    "kernel_review",
     "kernel_route_content_non_atomic",
     "kernel_sanitize_path_atomic",
     "kernel_serialize_assertion_tree_non_atomic",
@@ -130,8 +124,6 @@ kernel_function = [
     "kernel_shutdown_async",
     "kernel_spawn_self_process_async",
     "kernel_subscribe_atomic",
-    "kernel_substitute_global_variables",
-    "kernel_take_snapshot",
     "kernel_tool_exists_atomic",
     "kernel_unblock_process_spawn_atomic",
     "kernel_unload_module_async",
@@ -158,6 +150,10 @@ kernel_class = [
     "KernelSnapshotManager",
     "KernelSubsystem",
     "KernelToolManager",
+]
+
+global_variable = [
+    "kernel_pause",
 ]
 
 act = [
@@ -916,12 +912,16 @@ meta_key = [
 ]
 
 setting = [
+    "accounts.<имя>.autobind",
+    "accounts.<имя>.params",
+    "accounts.<имя>.provider",
     "adaptive.aggregate",
     "adaptive.coefficient",
     "adaptive.floor_sec",
     "adaptive.window_pairs",
     "announce.defective_mode",
     "ask.timeout_s",
+    "banks.*",
     "banks.cat_images",
     "banks.heal_texts",
     "behavior.replace_policy",
@@ -945,7 +945,11 @@ setting = [
     "compress.max_side",
     "compress.policy_name",
     "compress.shrink_factor",
+    "configs.file_required.<путь>",
     "configs.files",
+    "configs.prefix.<сервер>",
+    "connections.<имя>.params",
+    "connections.<имя>.provider",
     "create.default_compression",
     "create.default_type",
     "db.busy_timeout_ms",
@@ -957,6 +961,7 @@ setting = [
     "defaults.audio_format",
     "defaults.camera_device",
     "defaults.image_format",
+    "derived.<имя>.*",
     "derived.money_auto.enabled",
     "detector.allow_aliases",
     "detector.localizers",
@@ -972,11 +977,13 @@ setting = [
     "encoding.newline_new",
     "encoding.sample_size",
     "encoding.write_new",
+    "engines.<имя>.*",
     "engines.agent_tools_enabled",
     "engines.check_interval_hours",
     "engines.default_apply",
     "engines.default_engine",
     "engines.enabled",
+    "engines.pin.<вид>",
     "engines.storage_root",
     "events.poll_seconds",
     "extract.default_overwrite",
@@ -996,6 +1003,7 @@ setting = [
     "generation.cancel_powerless_policy",
     "generation.chunk_tokens",
     "generation.pause_queue_cap_mb",
+    "generation.retry_*",
     "generation.watchdog_pause_grace_sec",
     "generation.watchdog_timeout",
     "gost.default_style",
@@ -1018,6 +1026,7 @@ setting = [
     "isolation.network",
     "jpeg.default_quality",
     "kill.grace_seconds",
+    "knowledge.*",
     "limits.chunk_upload_max",
     "limits.command_body_max",
     "limits.commands_per_line",
@@ -1098,6 +1107,7 @@ setting = [
     "metrics.economy_default_cloud",
     "metrics.enabled",
     "metrics.hardware_integrals",
+    "metrics.kinds.<вид>",
     "mirror.initial_tail",
     "mirror.load_older_batch",
     "models.agent_tools_enabled",
@@ -1142,6 +1152,8 @@ setting = [
     "progress.min_seconds",
     "prompt.inline_limit_tokens",
     "protocol.name",
+    "providers.<имя>.*",
+    "providers.<имя>.sampling.*",
     "quarantine.max_events",
     "read.default_format",
     "read.hidden_mode",
@@ -1170,6 +1182,8 @@ setting = [
     "request.timeout_min_sec",
     "reset.default_through",
     "reset.tick_period",
+    "resources.<имя>.copies",
+    "resources.<имя>.vector",
     "root.args",
     "root.kind",
     "root.name",
@@ -1235,6 +1249,7 @@ setting = [
     "thresholds.threshold_tokens_abs",
     "timeout.fixed_first_sec",
     "timeout.mode",
+    "timeouts.*",
     "timeouts.capture_s",
     "timeouts.packet_timeout_s",
     "tools.default_maxsplit",
@@ -1244,7 +1259,10 @@ setting = [
     "tools.list_filter",
     "tools.max_patterns",
     "tools.read_max_len",
+    "tools.rename.<сервер>.<mcp_имя>",
+    "tools.required.<сервер>.<тул>",
     "tools.required_default",
+    "tools.restore.<сервер>.<тул>",
     "tools.search_content_ext",
     "tools.search_content_max_size",
     "tools.search_max_depth",
@@ -1269,6 +1287,7 @@ setting = [
     "vdisks.startup",
     "viewer.cache_bytes",
     "viewer.call_timeout_s",
+    "views.<имя>.*",
     "vision.count_prompt",
     "vision.count_provider",
     "vision.detect_prompt",
@@ -1516,8 +1535,9 @@ module = [
 ]
 
 [counts]
-kernel_function = 138
+kernel_function = 130
 kernel_class = 15
+global_variable = 1
 act = 103
 assertion = 202
 effector = 37
@@ -1526,7 +1546,7 @@ event_semantic = 11
 event_derived = 82
 event_module = 5
 meta_key = 69
-setting = 369
+setting = 392
 notification = 179
 module = 43
-conflicts = 13
+conflicts = 2

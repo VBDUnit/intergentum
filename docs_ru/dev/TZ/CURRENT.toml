@@ -6,4 +6,4 @@
 
 [session]
 area = "tools"                                    # оснастка разработки: линтеры, реестры, охрана, тесты
-tz = "TZ_phase0_03_glossary_and_canon_guard"      # ТЗ-пакет этого захода
+tz = "phase0_04_closing"                          # ТЗ-пакет этого захода

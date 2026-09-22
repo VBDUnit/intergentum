@@ -28,6 +28,19 @@ MUTATION_VERBS = (
     'shadow', 'unshadow', 'insert', 'clear', 'update', 'move', 'rename', 'load', 'unload',
 )
 
+#: Маркеры сноса: имя в одном предложении с любым из них — упоминание СНЕСЁННОГО, а не сущность.
+#: Вердикт архитектора (ревизия захода 03): так в каноне помечены `kernel_get_feed_generation`
+#: («отвергнут»), `kernel_substitute_global_variables` («УДАЛЁНА»), `kernel_take_snapshot`
+#: («не существуют»). Список — данными, рядом с глаголами мутации, и пополняется так же.
+REMOVAL_MARKERS = ('отвергнут', 'отвергнута', 'удалён', 'удалена', 'удален', 'не существ',
+                   'снесён', 'снесен', 'снесена', 'снята', 'снят ')
+#: Единичные метки архитектора: пишутся как имя, но именем не являются. Стоп-список — поимённый,
+#: чтобы случайный `kernel_<слово>` в прозе не выпал из реестра молча.
+SINGLE_LABELS = frozenset(('kernel_review',))
+#: Где объявлены переменные ядерного сегмента: у переменных классовых постфиксов нет, и требовать их
+#: от `kernel_pause` — значит требовать от переменной быть функцией (`040` §5.1).
+KERNEL_SEGMENT_SECTION = '### 5.1'
+
 #: Всё, что вынимается из текста, — в обратных кавычках; больше нигде имён не ищем.
 BACKTICKED = re.compile(r'`([^`\n]+)`')
 #: Заголовок раздела арх-дока модуля: `## 10. Акты…` — по номеру раздела находим нужный источник.
@@ -41,14 +54,23 @@ KERNEL_DOCS = os.path.join(CANON, 'architecture', 'kernel')
 MODULE_DOCS = os.path.join(CANON, 'architecture', 'modules')
 
 
-def _is_name(token):
+def _is_family(token):
+    """Имя-семейство: со звёздочкой (`block.*`) или с подстановкой (`providers.<имя>`)."""
+    return bool(token) and ('*' in token or '<' in token)
+
+
+def _is_name(token, allow_family=False):
     """Токен похож на имя сущности, а не на кусок прозы, шаблон или обрубок.
 
-    Со звёздочкой (`block.*`, `kernel_create_*`) — это семейство имён в доке, а не имя: в реестр такие
-    не идут, иначе линтер начнёт сверять литералы с шаблоном и «находить» несуществующие сущности.
+    Семейства (`block.*`, `kernel_create_*`, `[providers.<имя>].*`) по умолчанию не имена: иначе линтер
+    начнёт сверять литералы с шаблоном и «находить» несуществующие сущности. Исключение — настройки:
+    вердикт архитектора (ревизия захода 03) — секция-семейство СУЩЕСТВУЕТ, её надо показывать, поэтому
+    там семейства принимаются и помечаются примечанием.
     """
-    if not token or '*' in token or token.endswith('_'):
+    if not token or token.endswith('_'):
         return False
+    if _is_family(token):
+        return allow_family and bool(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.*<>а-яА-ЯёЁ]*', token))
     return bool(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.]*', token))
 
 
@@ -74,7 +96,7 @@ def _sections(text):
     return out
 
 
-def _table_names(text):
+def _table_names(text, allow_family=False):
     """Имена из ПЕРВОЙ колонки таблиц раздела: там стоит сущность, в остальных — её описание.
 
     Без этого в реестр едут имена аргументов, диапазоны и куски прозы из соседних колонок: раздел
@@ -90,7 +112,7 @@ def _table_names(text):
         for raw in BACKTICKED.findall(cells[1]):
             token = raw.split('(')[0].strip().strip('.,;:')
             token = token.replace('[', '').replace(']', '')     # `[generation].chunk_tokens` -> generation.chunk_tokens
-            if _is_name(token):
+            if _is_name(token, allow_family):
                 yield token
 
 
@@ -129,6 +151,9 @@ class Glossary:
     def __init__(self):
         self.by_kind = {}
         self.conflicts = []
+        # Пропущенное по правилам: не молчаливое выбрасывание, а видимый счёт с причиной —
+        # иначе «в реестре нет имени» и «имя отфильтровано» выглядят одинаково.
+        self.skipped = {'снесено': set(), 'метка': set(), 'семейное упоминание': set()}
 
     def add(self, kind, name, doc=None, code=None):
         entries = self.by_kind.setdefault(kind, {})
@@ -164,19 +189,69 @@ def _canon_docs(root):
         yield catalog
 
 
+def _kernel_segment_variables(root):
+    """Имена переменных ядерного сегмента из `040` §5.1: у переменных постфиксов не бывает."""
+    path = os.path.join(root, KERNEL_DOCS, 'architecture_040_kernel.md')
+    if not os.path.exists(path):
+        return frozenset()
+    text = _read(path)
+    start = text.find(KERNEL_SEGMENT_SECTION)
+    if start < 0:
+        return frozenset()
+    end = text.find('\n### ', start + len(KERNEL_SEGMENT_SECTION))
+    chunk = text[start:end if end > 0 else len(text)]
+    return frozenset(t for t in _tokens(chunk) if t.startswith('kernel_') and _postfix(t) is None)
+
+
+def _sentence_of(text, position):
+    """Предложение вокруг позиции: маркер сноса ищется в нём, а не во всём документе.
+
+    Границы — по точке, восклицательному, вопросительному знакам и переводу строки. Грубо, но ровно
+    настолько, насколько нужно: «удалена» в соседнем абзаце к этому имени отношения не имеет.
+    """
+    left = max(text.rfind(ch, 0, position) for ch in '.!?\n')
+    right = min((r for r in (text.find(ch, position) for ch in '.!?\n') if r >= 0), default=len(text))
+    return text[left + 1:right].lower()
+
+
 def _collect_kernel_names(glossary, root):
-    """Функции и классы ядра: имя ядра узнаётся по префиксу, а не по разделу документа."""
+    """Функции, классы и переменные ядра: вид узнаётся по префиксу имени и по контексту упоминания.
+
+    Короткое имя без постфикса — ещё не нарушение канона: это может быть переменная ядерного сегмента
+    (у переменных постфиксов нет), упоминание снесённого, метка архитектора или семейное упоминание при
+    существующей полной форме. Всё перечисленное отсеивается ДАННЫМИ, а не догадками по месту.
+    """
+    variables = _kernel_segment_variables(root)
+    short = []
     for path in _canon_docs(root):
             rel = os.path.relpath(path, root).replace(os.sep, '/')
-            for token in _tokens(_read(path)):
+            text = _read(path)
+            for token in _tokens(text):
                 if token.startswith('kernel_') and '.' not in token:
-                    entry = glossary.add('kernel_function', token, doc=rel)
-                    if _postfix(token) is None:
-                        entry.note = 'без классового постфикса'
+                    if _postfix(token) is not None:
+                        glossary.add('kernel_function', token, doc=rel)
+                    elif token in SINGLE_LABELS:
+                        glossary.skipped['метка'].add(token)
+                    elif token in variables:
+                        glossary.add('global_variable', token, doc=rel)
+                    elif any(marker in _sentence_of(text, text.find('`' + token + '`'))
+                             for marker in REMOVAL_MARKERS):
+                        glossary.skipped['снесено'].add(token)
+                    else:
+                        short.append((token, rel))
                 elif re.fullmatch(r'Kernel[A-Za-z0-9_]+', token):
                     glossary.add('kernel_class', token, doc=rel)
                 elif token.startswith(('before_kernel_', 'after_kernel_')):
                     glossary.add('event_derived', token, doc=rel)
+    # Семейное упоминание: короткая форма при существующей полной (`kernel_notify` при
+    # `kernel_notify_atomic`) — это ссылка на семейство, а не отдельная функция. Разбирается ПОСЛЕ
+    # полного обхода: пока документы не прочитаны целиком, полной формы можно ещё не знать.
+    full = glossary.by_kind.get('kernel_function', {})
+    for token, rel in short:
+        if any(name.startswith(token + '_') and _postfix(name) for name in full):
+            glossary.skipped['семейное упоминание'].add(token)
+        else:
+            glossary.add('kernel_function', token, doc=rel).note = 'без классового постфикса'
 
 
 #: Документы, где живут имена смысловых событий. В остальном каноне токен с постфиксом — это чаще
@@ -247,7 +322,8 @@ def _collect_module_docs(glossary, root):
             if kind == 'tool':
                 source = (m.split('(')[0].strip() for m in TOOL_HEADING.findall(chunk))
             else:
-                source = _table_names(chunk) if table_only else _tokens(chunk)
+                allow_family = kind == 'setting'
+                source = _table_names(chunk, allow_family) if table_only else _tokens(chunk)
             for token in source:
                 dotted = '.' in token
                 if dotted_only and not dotted:
@@ -261,7 +337,13 @@ def _collect_module_docs(glossary, root):
                 if kind == 'effector' and not token.startswith(
                         ('decode', 'encode', 'analyz', 'convert', 'process', 'generat', 'extract', 'get_')):
                     continue
-                glossary.add(kind, token, doc=rel)
+                entry = glossary.add(kind, token, doc=rel)
+                if kind == 'event_module':
+                    # Вердикт архитектора (ревизия захода 03): §16 смешивает «модуль слушает» и
+                    # «модуль приносит»; развести — правка регламента структуры арх-дока, не реестра.
+                    entry.note = 'источник §16 (подписка или свой тип — не различается до правки регламента)'
+                elif kind == 'setting' and _is_family(token):
+                    entry.note = 'семейство'
 
 
 def _collect_derived_events(glossary):
@@ -304,9 +386,18 @@ def _find_conflicts(glossary):
     for kind, entries in glossary.by_kind.items():
         for name in entries:
             seen.setdefault(name, []).append(kind)
+    section16 = 0
     for name, kinds in sorted(seen.items()):
-        if len(kinds) > 1:
-            glossary.conflicts.append(f'`{name}` — одно имя в разных видах: {", ".join(sorted(kinds))}')
+        if len(kinds) < 2:
+            continue
+        if 'event_module' in kinds and all(kind.startswith('event_') for kind in kinds):
+            section16 += 1          # то же событие названо и у ядра, и в §16 модуля — см. примечание вида
+            continue
+        glossary.conflicts.append(f'`{name}` — одно имя в разных видах: {", ".join(sorted(kinds))}')
+    if section16:
+        glossary.conflicts.append(
+            f'совпадений имён §16 арх-доков с событиями ядра: {section16} — ожидаемо, пока §16 не '
+            f'разделён на «модуль слушает» и «модуль приносит» (правка регламента структуры арх-дока)')
 
     for name, entry in sorted(glossary.by_kind.get('kernel_function', {}).items()):
         if entry.note:
@@ -330,6 +421,8 @@ def _find_conflicts(glossary):
 KIND_TITLES = (
     ('kernel_function', 'Функции ядра', 'имя несёт класс операции: `kernel_<смысл>_<класс>`'),
     ('kernel_class', 'Классы ядра', 'префикс `Kernel` — привилегия ядра'),
+    ('global_variable', 'Глобальные переменные ядерного сегмента',
+     'объявлены в `040` §5.1; классового постфикса у переменной нет и быть не может'),
     ('act', 'Акты внешнего взаимодействия', '`домен.объект.операция`'),
     ('assertion', 'Утверждения', '`<неймспейс>.<проверка>`'),
     ('effector', 'Эффекторы', 'конвенция имени ждёт вердикта — обе формы попадают как найдены'),
@@ -354,6 +447,12 @@ def _write_md(glossary, path):
     for kind, title, _ in KIND_TITLES:
         lines.append(f'| {title} | {glossary.count(kind)} |')
     lines.append(f'| **Конфликты** | **{len(glossary.conflicts)}** |')
+    lines += ['', '### Пропущено по правилам', '',
+              'Не «потерялось», а отсеяно данными: упоминание снесённого (маркер в том же предложении), '
+              'метка архитектора, семейное упоминание при существующей полной форме.', '']
+    for reason, names in sorted(glossary.skipped.items()):
+        shown = ', '.join(f'`{n}`' for n in sorted(names)) if names else '—'
+        lines.append(f'- {reason}: {shown}')
 
     for kind, title, note in KIND_TITLES:
         entries = glossary.by_kind.get(kind, {})
