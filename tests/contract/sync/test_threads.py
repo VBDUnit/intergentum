@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Гейт канона: обёртки потоков — единственная дверь в многопоточность (арх 006 §6а; навык §5.7; ТЗ §3 п.9).
+
+Обёртки переносят `contextvars` (значение, выставленное до запуска, видно в потоке); `run_blocking` из
+корутины не блокирует луп; результат ожидается по Правилу 3.
+"""
+import contextvars
+import time
+
+from sync import debug as sync_debug
+from sync.errors import WaitExhaustedError
+from sync.signals import ManualResetEvent
+from sync.threads import run_blocking, run_in_pool, spawn_thread
+from tests.contract.sync._support import (QUANTUM, SyncAsyncContractCase, SyncContractCase, deadline_sanity,
+                                          wait_until)
+
+#: Контекстная переменная теста — аналог кадра `ActionFrame`, который ядро кладёт в `contextvars`.
+FRAME = contextvars.ContextVar('fmaos_test_frame', default=None)
+
+
+class SpawnThreadTest(SyncContractCase):
+    def test_spawned_thread_sees_context_set_before_start(self):
+        """Значение `contextvars`, выставленное до запуска, видно в потоке (`copy_context`)."""
+        token = FRAME.set('frame-of-caller')
+        try:
+            handle = spawn_thread(FRAME.get, sanity=deadline_sanity(), name='ctx')
+            self.assertEqual(handle.result(deadline_sanity(), QUANTUM), 'frame-of-caller')
+        finally:
+            FRAME.reset(token)
+
+    def test_thread_context_is_a_copy_not_shared(self):
+        """Поток пишет в свою копию: изменение внутри потока не протекает наружу."""
+        token = FRAME.set('outer')
+        try:
+            handle = spawn_thread(lambda: FRAME.set('inner'), sanity=deadline_sanity(), name='ctx-copy')
+            handle.join(deadline_sanity(), QUANTUM)
+            self.assertEqual(FRAME.get(), 'outer')
+        finally:
+            FRAME.reset(token)
+
+    def test_result_is_waited_by_rule_3(self):
+        """`result(sanity, quantum)`: поток ещё работает и `sanity` = «нет» — ошибка ожидания через квант."""
+        release = ManualResetEvent(name='release')
+        handle = spawn_thread(lambda: release.wait(deadline_sanity(), QUANTUM) or 42,
+                              sanity=deadline_sanity(), name='slow')
+        with self.assertRaises(WaitExhaustedError) as caught:
+            handle.result(lambda: False, QUANTUM)
+        self.assertIn('slow', str(caught.exception))
+        release.set()
+        self.assertEqual(handle.result(deadline_sanity(), QUANTUM), 42)
+        with self.assertRaises(TypeError):
+            handle.join()
+
+    def test_exception_in_thread_is_re_raised_to_the_waiter(self):
+        """Исключение тела потока не глотается: `result` поднимает его ожидающему."""
+        def body():
+            raise KeyError('from-thread')
+
+        handle = spawn_thread(body, sanity=deadline_sanity(), name='failing')
+        with self.assertRaises(KeyError):
+            handle.result(deadline_sanity(), QUANTUM)
+
+    def test_thread_is_registered_in_layer_diagnostics(self):
+        """Поток виден в диагностике слоя по имени, пока живёт; после завершения — снят."""
+        release = ManualResetEvent(name='release')
+        handle = spawn_thread(lambda: release.wait(deadline_sanity(), QUANTUM),
+                              sanity=deadline_sanity(), name='registered-thread')
+        names = [entry['name'] for entry in sync_debug.threads_snapshot()]
+        self.assertIn('registered-thread', names)
+        release.set()
+        handle.join(deadline_sanity(), QUANTUM)
+        self.assertTrue(wait_until(lambda: 'registered-thread' not in
+                                   [entry['name'] for entry in sync_debug.threads_snapshot()]))
+
+
+class PoolTest(SyncContractCase):
+    def test_run_in_pool_result_is_waited_by_rule_3(self):
+        """`run_in_pool(fn)` — задача пула; результат ждётся `result(sanity, quantum)` по Правилу 3."""
+        token = FRAME.set('pool-caller')
+        try:
+            task = run_in_pool(FRAME.get)
+            self.assertEqual(task.result(deadline_sanity(), QUANTUM), 'pool-caller')
+        finally:
+            FRAME.reset(token)
+        release = ManualResetEvent(name='release')
+        task = run_in_pool(lambda: release.wait(deadline_sanity(), QUANTUM))
+        with self.assertRaises(WaitExhaustedError):
+            task.result(lambda: False, QUANTUM)
+        release.set()
+        task.result(deadline_sanity(), QUANTUM)
+
+
+class RunBlockingTest(SyncAsyncContractCase):
+    async def test_run_blocking_does_not_block_the_loop(self):
+        """`run_blocking(fn)` из корутины: луп живёт, пока `fn` блокируется в потоке."""
+        import asyncio
+        gate = ManualResetEvent(name='gate')
+        started = ManualResetEvent(name='started')
+
+        def blocking():
+            started.set()
+            gate.wait(deadline_sanity(), QUANTUM)
+            return 'done'
+
+        task = asyncio.ensure_future(run_blocking(blocking, sanity=deadline_sanity(), quantum=QUANTUM))
+        stop_at = time.monotonic() + 20.0
+        while not started.is_set():
+            self.assertLess(time.monotonic(), stop_at)
+            await asyncio.sleep(0)
+        # Мы здесь, значит луп не заблокирован, пока fn стоит в потоке; отпускаем.
+        gate.set()
+        self.assertEqual(await task, 'done')
+
+    async def test_run_blocking_carries_context_and_waits_by_rule_3(self):
+        """Контекст едет в поток; ожидание результата — по Правилу 3 (`sanity` = «нет» → ошибка)."""
+        token = FRAME.set('coroutine-frame')
+        try:
+            self.assertEqual(await run_blocking(FRAME.get, sanity=deadline_sanity(), quantum=QUANTUM),
+                             'coroutine-frame')
+        finally:
+            FRAME.reset(token)
+        release = ManualResetEvent(name='release')
+        with self.assertRaises(WaitExhaustedError):
+            await run_blocking(lambda: release.wait(deadline_sanity(), QUANTUM),
+                               sanity=lambda: False, quantum=QUANTUM)
+        release.set()
+        with self.assertRaises(TypeError):
+            await run_blocking(lambda: 1)

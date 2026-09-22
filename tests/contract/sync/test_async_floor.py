@@ -1,0 +1,178 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Гейты канона асинхронного этажа: те же сигнатуры ожидания, Правило 3 (арх 006 §2–§3; навык §5.3)."""
+import asyncio
+
+from sync.async_floor import (AsyncAutoResetEvent, AsyncLock, AsyncManualResetEvent, AsyncMonitor, AsyncQueue,
+                              AsyncReadWriteLock, AsyncRLock, AsyncSemaphore)
+from sync.errors import LockUpgradeError, SemaphoreOverflowError, WaitExhaustedError
+from tests.contract.sync._support import QUANTUM, SyncAsyncContractCase, deadline_sanity
+
+#: Число ожидающих задач в тестах «будит ровно одну из N».
+N_WAITERS = 5
+
+
+class AsyncRule3Test(SyncAsyncContractCase):
+    async def test_acquire_without_sanity_is_a_type_error(self):
+        """`await acquire()` без `sanity` — `TypeError` у каждого ожидающего примитива этажа."""
+        cases = (
+            AsyncLock(name='l').acquire, AsyncRLock(name='r').acquire, AsyncMonitor(name='m').acquire,
+            AsyncSemaphore(1, name='s').acquire, AsyncManualResetEvent(name='mre').wait,
+            AsyncAutoResetEvent(name='are').wait, AsyncReadWriteLock(name='rw').acquire_read,
+            AsyncReadWriteLock(name='rw').acquire_write, AsyncQueue(name='q').dequeue,
+        )
+        for method in cases:
+            with self.subTest(method=method.__qualname__):
+                with self.assertRaises(TypeError):
+                    await method()
+
+    async def test_sanity_no_gives_a_diagnosed_error_within_a_quantum(self):
+        """Замок занят другой задачей, `sanity` = «нет» — ошибка не позже одного кванта, с держателем."""
+        lock = AsyncLock(name='async-lock')
+        release = AsyncManualResetEvent(name='release')
+
+        async def holder():
+            await lock.acquire(deadline_sanity(), QUANTUM)
+            await release.wait(deadline_sanity(), QUANTUM)
+            lock.release()
+
+        task = asyncio.ensure_future(holder())
+        while not lock.is_held():
+            await asyncio.sleep(0)
+        with self.assertRaises(WaitExhaustedError) as caught:
+            await lock.acquire(lambda: False, QUANTUM)
+        self.assertEqual(caught.exception.quanta, 1)
+        self.assertIn('async-lock', str(caught.exception))
+        release.set()
+        await task
+
+    async def test_try_acquire_is_instant(self):
+        """`try_acquire()` без ожидания — есть у всех."""
+        lock = AsyncLock(name='l')
+        self.assertTrue(lock.try_acquire())
+        self.assertFalse(lock.try_acquire())
+        lock.release()
+
+
+class AsyncSignalsTest(SyncAsyncContractCase):
+    async def _waiters(self, wait):
+        passed = []
+        tasks = []
+        for index in range(N_WAITERS):
+            async def body(index=index):
+                await wait(deadline_sanity(), QUANTUM)
+                passed.append(index)
+            tasks.append(asyncio.ensure_future(body()))
+        for _ in range(N_WAITERS):
+            await asyncio.sleep(0)
+        return passed, tasks
+
+    async def test_auto_reset_wakes_exactly_one(self):
+        """`AsyncAutoResetEvent.set` будит ровно одну задачу из N."""
+        event = AsyncAutoResetEvent(name='auto')
+        passed, tasks = await self._waiters(event.wait)
+        event.set()
+        for _ in range(N_WAITERS):
+            await asyncio.sleep(0)
+        self.assertEqual(len(passed), 1)
+        for _ in range(N_WAITERS - 1):
+            event.set()
+        await asyncio.gather(*tasks)
+        self.assertEqual(len(passed), N_WAITERS)
+
+    async def test_manual_reset_wakes_all(self):
+        """`AsyncManualResetEvent.set` будит всех."""
+        event = AsyncManualResetEvent(name='manual')
+        passed, tasks = await self._waiters(event.wait)
+        event.set()
+        await asyncio.gather(*tasks)
+        self.assertEqual(len(passed), N_WAITERS)
+
+    async def test_semaphore_is_bounded(self):
+        """`AsyncSemaphore.release` сверх счётчика — исключение."""
+        semaphore = AsyncSemaphore(1, name='s')
+        with self.assertRaises(SemaphoreOverflowError):
+            semaphore.release()
+
+
+class AsyncMonitorTest(SyncAsyncContractCase):
+    async def test_pulse_wakes_one_and_pulse_all_wakes_all(self):
+        """`pulse` — одну задачу, `pulse_all` — все; `wait` возвращает замок ждавшему."""
+        monitor = AsyncMonitor(name='m')
+        passed = []
+        tasks = []
+        for index in range(N_WAITERS):
+            async def body(index=index):
+                await monitor.acquire(deadline_sanity(), QUANTUM)
+                await monitor.wait(deadline_sanity(), QUANTUM)
+                self.assertTrue(monitor.is_held_by_current_task())
+                monitor.release()
+                passed.append(index)
+            tasks.append(asyncio.ensure_future(body()))
+        while monitor.debug_snapshot()['waiting'] < N_WAITERS:
+            await asyncio.sleep(0)
+        await monitor.acquire(deadline_sanity(), QUANTUM)
+        monitor.pulse()
+        monitor.release()
+        for _ in range(N_WAITERS * 2):
+            await asyncio.sleep(0)
+        self.assertEqual(len(passed), 1)
+        await monitor.acquire(deadline_sanity(), QUANTUM)
+        monitor.pulse_all()
+        monitor.release()
+        await asyncio.gather(*tasks)
+        self.assertEqual(len(passed), N_WAITERS)
+
+    async def test_wait_follows_rule_3_and_requires_the_lock(self):
+        """`wait` без пульса и с `sanity` = «нет» — ошибка через квант; без замка — ошибка сразу."""
+        monitor = AsyncMonitor(name='m')
+        with self.assertRaises(RuntimeError):
+            await monitor.wait(deadline_sanity(), QUANTUM)
+        await monitor.acquire(deadline_sanity(), QUANTUM)
+        await monitor.acquire(deadline_sanity(), QUANTUM)
+        with self.assertRaises(WaitExhaustedError):
+            await monitor.wait(lambda: False, QUANTUM)
+        self.assertEqual(monitor.debug_snapshot()['depth'], 2)
+        monitor.release()
+        monitor.release()
+
+
+class AsyncReadWriteLockTest(SyncAsyncContractCase):
+    async def test_writer_preference_and_no_upgrade(self):
+        """Писатель ждёт читателей; новые читатели ждут писателя; upgrade — ошибка; реентерабельность."""
+        lock = AsyncReadWriteLock(name='rw')
+        await lock.acquire_read(deadline_sanity(), QUANTUM)
+        await lock.acquire_read(lambda: False, QUANTUM)
+        with self.assertRaises(LockUpgradeError):
+            await lock.acquire_write(deadline_sanity(), QUANTUM)
+        self.assertFalse(lock.try_acquire_write())
+        writer_in = []
+
+        async def writer():
+            await lock.acquire_write(deadline_sanity(), QUANTUM)
+            writer_in.append(True)
+            lock.release_write()
+
+        task = asyncio.ensure_future(writer())
+        while lock.debug_snapshot()['writers_waiting'] < 1:
+            await asyncio.sleep(0)
+        self.assertFalse(lock.try_acquire_read(), 'новый читатель ждёт ожидающего писателя')
+        lock.release_read()
+        lock.release_read()
+        await task
+        self.assertEqual(writer_in, [True])
+        await lock.acquire_write(deadline_sanity(), QUANTUM)
+        await lock.acquire_write(lambda: False, QUANTUM)
+        lock.release_write()
+        lock.release_write()
+
+
+class AsyncQueueTest(SyncAsyncContractCase):
+    async def test_dequeue_waits_by_rule_3(self):
+        """`dequeue(sanity, quantum)` — ожидание элемента по Правилу 3; `enqueue` не блокирует."""
+        queue = AsyncQueue(name='q')
+        with self.assertRaises(WaitExhaustedError):
+            await queue.dequeue(lambda: False, QUANTUM)
+        queue.enqueue('a')
+        self.assertEqual(await queue.dequeue(deadline_sanity(), QUANTUM), 'a')
+        self.assertEqual(queue.try_dequeue(), (False, None))
