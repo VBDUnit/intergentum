@@ -35,15 +35,18 @@ _sched_yield = getattr(os, 'sched_yield', None)
 
 
 class SpinWait:
-    """Лестница ожидания как `SpinWait` в C#: уступить процессор → `sleep(0)` → `sleep(1 мс)`."""
+    """Лестница ожидания как `SpinWait` в C#: чистый повтор → уступить процессор → `sleep(0)` → `sleep(1 мс)`."""
 
     __slots__ = ('_count',)
 
-    #: Первые итерации — `sched_yield` (уступить ядро тому, кого ждём): десять, как в C# до перехода
-    #: к сну; дальше `sleep(0)` ещё десять; потом 1 мс — минимальный сон, который планировщики ОС
-    #: честно выдерживают (меньше — округляется вверх до тика).
-    YIELD_STEPS = 10
-    SLEEP0_STEPS = 20
+    #: Первые десять итераций — чистые повторы попытки без уступки процессора (в C# — `Thread.SpinWait`):
+    #: микросекунды; потом десять `sched_yield` (уступить ядро тому, кого ждём); потом `sleep(0)` ещё
+    #: десять; потом 1 мс — минимальный сон, который планировщики ОС честно выдерживают (меньше —
+    #: округляется вверх до тика). Уступка процессора при тысяче готовых к запуску потоков стоит
+    #: десятки миллисекунд — потому она не первая ступень.
+    SPIN_STEPS = 10
+    YIELD_STEPS = 20
+    SLEEP0_STEPS = 30
     SLEEP_SECONDS = 0.001
 
     def __init__(self):
@@ -56,6 +59,8 @@ class SpinWait:
     def spin_once(self):
         step = self._count
         self._count = step + 1
+        if step < self.SPIN_STEPS:
+            return
         if step < self.YIELD_STEPS and _sched_yield is not None:
             _sched_yield()
         elif step < self.SLEEP0_STEPS:
@@ -182,7 +187,9 @@ class WaitablePrimitive:
             raise FloorViolationError(
                 f'{what} «{self._name}» из потока event loop: блокирующее ожидание поточного примитива '
                 f'в потоке лупа — фриз всей системы; из корутины — только асинхронный этаж (арх 006 §3)')
-        spin = self.spin
+        # Spin — только пока никто не припаркован в kernel-ожидании: иначе крутящиеся новички перебивают
+        # тех, кто уже ждёт (barging), и припаркованный поток голодает — CI `3.13t`, тест пула.
+        spin = self.spin if not self._waiting else 0
         if spin:
             ladder = SpinWait()
             for _ in range(spin):

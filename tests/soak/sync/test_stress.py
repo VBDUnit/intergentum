@@ -27,7 +27,8 @@ from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_san
 N_THREADS = 1000
 #: Операций на поток: достаточно для пересечений, мало для минут.
 N_OPS = 20
-#: Квант ворот тысячи потоков — см. contract-тесты: 5 мс на тысячу ожидающих — шторм пробуждений.
+#: Квант ЛЮБОГО ожидания в теле тысячи потоков (ворота, замки, пул): 5 мс на тысячу ожидающих — шторм
+#: пробуждений (200 000 в секунду); канон `006` §2 по вердикту ревизии: при массе ожидающих — десятки-сотни мс.
 GATE_QUANTUM = 0.1
 #: Дедлайн стресс-теста: 120 с — тысяча потоков на медленном CI под GIL.
 STRESS_DEADLINE = 120.0
@@ -43,7 +44,7 @@ def _run_threads(test, body, count=N_THREADS):
                for i in range(count)]
     gate.set()
     for handle in handles:
-        handle.result(deadline_sanity(STRESS_DEADLINE), QUANTUM)
+        handle.result(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM)
 
 
 class CollectionsStressTest(SyncContractCase):
@@ -125,18 +126,18 @@ class LocksStressTest(SyncContractCase):
         def body(index, gate):
             gate.wait(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM)
             for _ in range(N_OPS):
-                with lock.held(deadline_sanity(STRESS_DEADLINE), QUANTUM):
+                with lock.held(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM):
                     bump('lock')
-                with rlock.held(deadline_sanity(STRESS_DEADLINE), QUANTUM):
-                    with rlock.held(deadline_sanity(STRESS_DEADLINE), QUANTUM):
+                with rlock.held(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM):
+                    with rlock.held(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM):
                         bump('rlock')
-                with monitor.held(deadline_sanity(STRESS_DEADLINE), QUANTUM):
+                with monitor.held(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM):
                     bump('monitor')
-                with rw.write_held(deadline_sanity(STRESS_DEADLINE), QUANTUM):
+                with rw.write_held(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM):
                     bump('rw')
-                with rw.read_held(deadline_sanity(STRESS_DEADLINE), QUANTUM):
+                with rw.read_held(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM):
                     shared['rw']
-                with semaphore.held(deadline_sanity(STRESS_DEADLINE), QUANTUM):
+                with semaphore.held(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM):
                     if inside_sem.increment() >= 3:
                         over.increment()
                     inside_sem.decrement()
@@ -152,7 +153,7 @@ class LocksStressTest(SyncContractCase):
 
         def body(index, gate):
             gate.wait(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM)
-            event.wait(deadline_sanity(STRESS_DEADLINE), QUANTUM)
+            event.wait(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM)
             passed.increment()
 
         gate = ManualResetEvent(name='gate')
@@ -165,7 +166,7 @@ class LocksStressTest(SyncContractCase):
             self.assertTrue(wait_until(lambda: event.debug_snapshot()['waiting'] > 0, STRESS_DEADLINE))
             event.set()
         for handle in handles:
-            handle.result(deadline_sanity(STRESS_DEADLINE), QUANTUM)
+            handle.result(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM)
         self.assertEqual(passed.get(), N_THREADS)
         self.assertFalse(event.try_wait(), 'ровно N сигналов на N ожидающих — лишнего не осталось')
 
@@ -177,7 +178,7 @@ class LocksStressTest(SyncContractCase):
         def body(index, gate):
             gate.wait(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM)
             for _ in range(N_OPS):
-                obj = pool.acquire(deadline_sanity(STRESS_DEADLINE), QUANTUM)
+                obj = pool.acquire(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM)
                 if not in_use.try_add(id(obj), index):
                     conflicts.increment()
                 in_use.try_remove(id(obj))
@@ -208,9 +209,9 @@ class SoakTest(SyncContractCase):
                 registry.try_get(key)
                 registry.try_remove(key)
                 counters.add_or_update(index % 4, 1, lambda old: old + 1)
-                with lock.held(deadline_sanity(STRESS_DEADLINE), QUANTUM):
+                with lock.held(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM):
                     pass
-                obj = pool.acquire(deadline_sanity(STRESS_DEADLINE), QUANTUM)
+                obj = pool.acquire(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM)
                 pool.release(obj)
                 operations.increment()
 
@@ -235,7 +236,7 @@ class SoakTest(SyncContractCase):
         tracemalloc.stop()
         stop.set()
         for handle in handles:
-            handle.result(deadline_sanity(STRESS_DEADLINE), QUANTUM)
+            handle.result(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM)
         self.assertGreater(operations.get(), 0)
         self.assertLessEqual(current - baseline, SOAK_MEMORY_BUDGET,
                              f'память выросла на {current - baseline} байт за {SOAK_SECONDS} с')

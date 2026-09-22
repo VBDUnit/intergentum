@@ -42,6 +42,7 @@ class SpinWaitTest(SyncContractCase):
         for _ in range(SpinWait.SLEEP0_STEPS + 2):
             spin.spin_once()
         self.assertEqual(spin.count, SpinWait.SLEEP0_STEPS + 2)
+        self.assertLess(SpinWait.SPIN_STEPS, SpinWait.YIELD_STEPS, 'сначала чистые повторы, потом уступки')
         spin.reset()
         self.assertEqual(spin.count, 0)
 

@@ -98,7 +98,7 @@ class ObjectPoolTest(SyncContractCase):
         def body():
             gate.wait(deadline_sanity(), GATE_QUANTUM)
             for _ in range(3):
-                obj = pool.acquire(deadline_sanity(), QUANTUM)
+                obj = pool.acquire(deadline_sanity(), GATE_QUANTUM)     # квант массы — см. GATE_QUANTUM
                 if not in_use.try_add(id(obj), True):
                     conflicts.increment()
                 in_use.try_remove(id(obj))
