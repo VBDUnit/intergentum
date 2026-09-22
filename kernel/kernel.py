@@ -160,13 +160,14 @@ class Kernel:
                 cls._alive_kernel = None
 
     @atomic_operation('kernel.get_action_context')
-    def kernel_get_action_context_atomic(self):
+    def kernel_get_action_context_atomic(self, include_self=False):
         """Снимок-кортеж кадров контекста действия (арх 040 §2.1) — чистая атомарная операция.
 
-        Собственный кадр чтения в снимок не входит: стек смысла — про того, кто действует, а не про то,
-        что его прочитали.
+        `include_self=False` (по умолчанию): собственный кадр чтения в снимок не входит — стек смысла про
+        того, кто действует, а не про то, что его прочитали; `True` — с кадром (вердикт архитектора, 1.3).
         """
-        return action_context_snapshot()[:-1]
+        snapshot = action_context_snapshot()
+        return snapshot if include_self else snapshot[:-1]
 
     def debug_snapshot(self):
         return {'alive': self._alive, 'phase': self._phase, 'started': tuple(self._started),

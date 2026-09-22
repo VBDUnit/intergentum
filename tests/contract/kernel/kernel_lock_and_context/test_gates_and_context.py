@@ -102,6 +102,10 @@ class ActionContextTest(KernelContractCase):
         self.assertEqual(snapshot[0], frame)
         self.assertEqual(snapshot[-1].kind, 'atomic_operation')
         self.assertEqual(snapshot[-1].entity, 'ops.context')
+        with frame_scope(frame):
+            with_self = kernel.kernel_get_action_context_atomic(include_self=True)
+        self.assertEqual(with_self[-1].entity, 'kernel.get_action_context', 'по флагу — с кадром чтения')
+        self.assertEqual(kernel.kernel_get_action_context_atomic(), ())
         self.assertEqual(action_context_snapshot(), ())
 
     def test_layer_thread_sees_the_stack_and_a_bare_thread_does_not(self):

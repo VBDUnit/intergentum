@@ -86,7 +86,7 @@ class KernelLock(KernelSubsystem):
     def __init__(self, kernel):
         super().__init__(kernel, 'lock')
         # Проверка этажей выключена: атомарные операции зовутся и из корутин и ждут замок ядра микросекунды
-        # по Правилу 3 — как замки коллекций слоя (ревизия 1.1, вердикт 2). CANON-QUESTION: см. отчёт 1.3.
+        # по Правилу 3 — как замки коллекций слоя (вердикты 1.1 и 1.3).
         self._monitor = Monitor('KernelLock', level=LEVEL_KERNEL_LOCK, floor_check=False)
         self._operation = None
         self._quantum = kernel.settings.lock_quantum
