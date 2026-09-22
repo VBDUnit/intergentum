@@ -70,10 +70,15 @@ class Lock(WaitablePrimitive):
         super().__init__(name, level=level, spin=spin, quantum=quantum, floor_check=floor_check)
         self._lock = threading.Lock()
         self._owner = 0
+        #: Нарушения инварианта «захватил — поле владельца было пустым» (диагностика взаимоисключения).
+        self._violations = []
 
     def _try_once(self, timeout):
         acquired = self._lock.acquire(timeout=timeout) if timeout > 0 else self._lock.acquire(blocking=False)
         if acquired:
+            previous = self._owner
+            if previous:
+                self._violations.append((previous, _get_ident(), time.monotonic(), timeout))
             self._owner = _get_ident()
         return acquired
 
@@ -103,8 +108,9 @@ class Lock(WaitablePrimitive):
 
     def release(self):
         if self._owner != _get_ident():
-            raise RuntimeError(f'release «{self._name}» не владельцем: держит {self._holder_info()}, '
-                               f'отпускает {_label_of(_get_ident())}')
+            raise RuntimeError(f'release «{self._name}» не владельцем: держит {self._holder_info()} '
+                               f'(ident {self._owner}), отпускает {_label_of(_get_ident())}; '
+                               f'нарушений взаимоисключения: {self._violations[-4:]}')
         self._owner = 0
         self._on_released()
         self._lock.release()
@@ -117,6 +123,13 @@ class Lock(WaitablePrimitive):
 
     def is_held_by_current_thread(self):
         return self._owner == _get_ident()
+
+    def debug_snapshot(self):
+        snapshot = super().debug_snapshot()
+        snapshot['owner_ident'] = self._owner
+        snapshot['locked'] = self._lock.locked()
+        snapshot['violations'] = tuple(self._violations[-8:])
+        return snapshot
 
 
 class RLock(WaitablePrimitive):
