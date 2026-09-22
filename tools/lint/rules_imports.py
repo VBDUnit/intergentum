@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Линтер импортов и вызовов вне разрешённых мест (навык `linters` §5.2).
+
+Три запрета канона, которые видны по тексту программы: многопоточность мимо слоя примитивов, внешний
+мир мимо актов, сторонние пакеты. Исключения — только названные каноном и оформленные областью:
+`sync/` (сам слой примитивов), `kernel/acts/builtin/` (тела встроенных актов — единственная дверь
+наружу), `tools/` и `tests/` (оснастка разработки: вердикт архитектора фазы 0, заход 01).
+"""
+import ast
+import sys
+
+from tools.lint.core import (
+    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_SYNC, ALL_AREAS, SYSTEM_AREAS,
+    Rule, Violation, dotted,
+)
+
+#: Области, где код системы живёт по полным правилам: без голых потоков и без двери наружу мимо актов.
+NO_THREADS_AREAS = (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES)
+#: Где запрещён внешний мир напрямую: всё, кроме тел встроенных актов и слоя примитивов.
+NO_WORLD_AREAS = (AREA_KERNEL, AREA_MODULES)
+
+#: Голые примитивы многопоточности: поток, стартовавший мимо обёрток слоя, несёт пустой контекст —
+#: белый список ядра видит «чистые» флаги, а ActionFrame не знает вызывающего.
+BARE_THREAD_MODULES = ('threading', 'concurrent.futures', 'multiprocessing')
+BARE_THREAD_CALLS = (
+    'asyncio.Lock', 'asyncio.Event', 'asyncio.Semaphore', 'asyncio.Queue', 'asyncio.Condition',
+    'asyncio.to_thread', 'loop.run_in_executor', 'threading.Thread', 'threading.Lock',
+)
+#: Внешняя среда: файл, сеть, процесс, время, окружение, случайность. Всё это — акты менеджера актов.
+WORLD_PREFIXES = (
+    'os.environ', 'os.listdir', 'os.remove', 'os.rename', 'os.mkdir', 'os.makedirs', 'os.stat',
+    'os.getenv', 'os.putenv', 'os.system', 'shutil.', 'socket.', 'subprocess.', 'urllib.',
+    'time.time', 'time.sleep', 'time.monotonic', 'datetime.now', 'datetime.utcnow',
+    'datetime.datetime.now', 'datetime.datetime.utcnow', 'random.', 'secrets.',
+)
+#: Встроенные функции-двери наружу.
+WORLD_BUILTINS = ('open', 'input', 'eval', 'exec')
+#: Сериализация, которой в системе не существует: своя бинарная (078) и только она.
+FORBIDDEN_SERIALIZERS = ('pickle', 'marshal', 'shelve', 'base64')
+#: Пакеты самого репозитория: импорт из них не сторонний.
+REPO_PACKAGES = frozenset(('sync', 'kernel', 'modules', 'tools', 'tests'))
+#: Модули, которым `json` разрешён: там его требует чужой протокол (MCP, HTTP-API провайдеров, текст
+#: вызовов тулов от модели). Всюду внутри системы сериализация одна — своя бинарная (078).
+JSON_ALLOWED_MODULES = frozenset(('mcp_tools', 'mcp_server', 'inference', 'recognizer'))
+
+SRC_006 = 'architecture_006_sync_primitives §6а (голые примитивы запрещены — линтер бьёт по импортам)'
+SRC_041 = 'concept_041_external_acts / discipline_plate п.6 (внешний мир — только актами)'
+SRC_060 = 'architecture_060_modules §«зависимости» (сторонних пакетов не бывает)'
+SRC_078 = 'discipline_plate п.5 (сериализация одна, своя, бинарная — 078)'
+SRC_PLATE_8 = 'discipline_plate п.8 (оповещения ядра вместо print/логов; логгера в системе нет)'
+SRC_LICENSE = 'CLAUDE.md «Перед сдачей» + tools/license_header.toml'
+
+
+def _imports(tree):
+    """Пары (узел, корневое имя) для всех импортов файла; относительные импорты — свои."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield node, alias.name
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            yield node, node.module or ''
+
+
+def _calls(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            yield node
+
+
+def _check_bare_threads(unit):
+    out = []
+    for node, name in _imports(unit.tree):
+        if name.split('.')[0] in BARE_THREAD_MODULES or name in BARE_THREAD_MODULES:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_THREADS, f'import {name}'))
+    for node in _calls(unit.tree):
+        full = dotted(node.func)
+        if full and (full in BARE_THREAD_CALLS or full.startswith(BARE_THREAD_MODULES)):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_THREADS, full))
+        if full and full.endswith('.run_in_executor'):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_THREADS, full))
+    return out
+
+
+def _check_outside_world(unit):
+    out = []
+    for node in _calls(unit.tree):
+        full = dotted(node.func)
+        if full and full.startswith(WORLD_PREFIXES):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
+        elif isinstance(node.func, ast.Name) and node.func.id in WORLD_BUILTINS:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, node.func.id + '()'))
+    for node in ast.walk(unit.tree):
+        if isinstance(node, ast.Attribute):
+            full = dotted(node)
+            if full in ('os.environ',):
+                out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
+    return out
+
+
+def _check_third_party(unit):
+    out = []
+    stdlib = set(sys.stdlib_module_names)
+    for node, name in _imports(unit.tree):
+        root = name.split('.')[0]
+        if root and root not in stdlib and root not in REPO_PACKAGES:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_THIRD_PARTY, root))
+    return out
+
+
+def _check_forbidden_serializers(unit):
+    out = []
+    for node, name in _imports(unit.tree):
+        if name.split('.')[0] in FORBIDDEN_SERIALIZERS:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_SERIALIZER, name))
+    return out
+
+
+def _check_json_scope(unit):
+    if unit.module_name in JSON_ALLOWED_MODULES:
+        return []
+    out = []
+    for node, name in _imports(unit.tree):
+        if name.split('.')[0] == 'json':
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_JSON, unit.module_name or unit.area))
+    return out
+
+
+def _check_dynamic_regex(unit):
+    out = []
+    for node in _calls(unit.tree):
+        full = dotted(node.func)
+        if not full or not full.startswith('re.'):
+            continue
+        if not node.args:
+            continue
+        pattern = node.args[0]
+        if not (isinstance(pattern, ast.Constant) and isinstance(pattern.value, str)):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_REGEX, full))
+    return out
+
+
+def _check_print_logging(unit):
+    out = []
+    for node, name in _imports(unit.tree):
+        if name.split('.')[0] == 'logging':
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_PRINT, 'import logging'))
+    for node in _calls(unit.tree):
+        if isinstance(node.func, ast.Name) and node.func.id == 'print':
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_PRINT, 'print()'))
+    return out
+
+
+def _check_license_header(unit):
+    # Заголовок — ДВЕ СОСЕДНИЕ строки-комментария (SPDX, затем Copyright) в первых 25 строках: ровно так
+    # их пишет и ищет `tools/add_license_headers.py`. Проверять «слово встретилось где-нибудь» нельзя —
+    # тогда файл, который лишь УПОМИНАЕТ SPDX в тексте, считался бы подписанным.
+    head = unit.lines[:25]
+    for first, second in zip(head, head[1:]):
+        if not (first.lstrip().startswith('#') and second.lstrip().startswith('#')):
+            continue
+        if 'SPDX-License-Identifier' in first and 'Copyright' in second:
+            return []
+    return [Violation(unit.rel, 1, 0, RULE_LICENSE, 'нет пары строк SPDX + Copyright в первых 25 строках')]
+
+
+RULE_THREADS = Rule(
+    'bare_thread_primitives', SRC_006, NO_THREADS_AREAS,
+    'голый примитив многопоточности: потоки и ожидания — только обёртками слоя 006, иначе поток стартует '
+    'с пустым контекстом и белый список ядра видит «чистые» флаги',
+    _check_bare_threads)
+RULE_WORLD = Rule(
+    'outside_world_outside_acts', SRC_041, NO_WORLD_AREAS,
+    'внешний мир напрямую: файл, сеть, процесс, время, окружение и случайность — только актами '
+    'внешнего взаимодействия, иначе нет ни надзора, ни трассы, ни снимков',
+    _check_outside_world)
+RULE_THIRD_PARTY = Rule(
+    'third_party_import', SRC_060, ALL_AREAS,
+    'сторонний импорт: зависимостей у системы ровно ноль — либа своя или её нет',
+    _check_third_party)
+RULE_SERIALIZER = Rule(
+    'forbidden_serializer', SRC_078, SYSTEM_AREAS,
+    'чужая сериализация: внутри системы одна — своя бинарная 078; байты в ней живут байтами',
+    _check_forbidden_serializers)
+RULE_JSON = Rule(
+    'json_outside_protocol', SRC_078, (AREA_MODULES,),
+    'json вне модуля с чужим протоколом: JSON — только там, где его требует чужая сторона (MCP, '
+    'HTTP-API провайдеров, текст вызовов тулов от модели); внутри — 078',
+    _check_json_scope)
+RULE_REGEX = Rule(
+    'dynamic_regex', 'discipline_plate п.5 (re — только статичные шаблоны из кода; остальное — TyphonRegex)',
+    SYSTEM_AREAS,
+    'регекс по нелитеральному шаблону: шаблон от агента или извне идёт в TyphonRegex, не в re',
+    _check_dynamic_regex)
+RULE_PRINT = Rule(
+    'print_or_logging', SRC_PLATE_8, SYSTEM_AREAS,
+    'print или logging в коде системы: логгера в системе нет, есть оповещения ядра с кодом',
+    _check_print_logging)
+RULE_LICENSE = Rule(
+    'license_header', SRC_LICENSE, ALL_AREAS,
+    'файл кода без заголовка лицензии; дописать: python tools/add_license_headers.py (линтер не чинит)',
+    _check_license_header)
+
+RULES = [
+    RULE_THREADS, RULE_WORLD, RULE_THIRD_PARTY, RULE_SERIALIZER,
+    RULE_JSON, RULE_REGEX, RULE_PRINT, RULE_LICENSE,
+]

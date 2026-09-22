@@ -22,6 +22,7 @@ import tomllib
 import unittest
 
 from tests.base import ROOT, FmaosTestCase
+from tools.lint.core import FIXTURES_PREFIX
 
 #: Области кода репозитория (`CLAUDE.md`, «Где что лежит»).
 CODE_AREAS = ('sync', 'kernel', 'modules', 'tools', 'tests')
@@ -45,9 +46,15 @@ def _python_files():
         for dirpath, dirnames, filenames in os.walk(area_dir):
             dirnames[:] = [d for d in dirnames if d != '__pycache__']
             for name in filenames:
-                if name.endswith('.py'):
-                    path = os.path.join(dirpath, name)
-                    yield path, os.path.relpath(path, ROOT).replace(os.sep, '/')
+                if not name.endswith('.py'):
+                    continue
+                path = os.path.join(dirpath, name)
+                rel = os.path.relpath(path, ROOT).replace(os.sep, '/')
+                # Фикстуры правил линтера (`tests/lint/<id>/bad.py`) — намеренно грязные ДАННЫЕ тестов:
+                # сторонний импорт там и есть предмет проверки. Одна и та же граница, что и у линтера.
+                if rel.startswith(FIXTURES_PREFIX):
+                    continue
+                yield path, rel
 
 
 def _imported_roots(tree):

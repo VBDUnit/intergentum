@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Линтер постфиксов и декораторов (навык `linters` §5.1).
+
+Имя функции ядра — обещание: класс функции написан в имени и принуждается тремя рубежами — этим
+линтером по тексту, декоратором при исполнении, сторожами ядра по флагам. Функций ядра без классового
+постфикса не существует, и правило распространяется на все будущие функции без амнистий.
+"""
+import ast
+
+from tools.lint.core import (
+    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_SYNC,
+    Rule, Violation, call_name, decorator_names, module_functions, own_nodes, param_names, postfix_of,
+)
+
+KERNEL_AREAS = (AREA_KERNEL, AREA_KERNEL_ACT_BODIES)
+#: Постфикс → декоратор, которым такая функция обязана быть обёрнута (`040` §2: лок берёт декоратор, не руки).
+DECORATOR_BY_POSTFIX = {'_atomic': 'atomic_operation', '_long_atomic': 'long_atomic_operation'}
+#: Постфиксы функций, которые держат лок ядра: их тела — микросекунды без ожиданий.
+LOCKED_POSTFIXES = ('_atomic', '_long_atomic')
+#: Постфиксы «долгого»: вызвать такое из-под лока — заморозить мир.
+SLOW_POSTFIXES = ('_async', '_non_atomic', '_long_atomic')
+
+SRC_000 = 'architecture_000_overview §«постфиксная реформа»'
+SRC_000_NAMES = 'architecture_000_overview §«конвенции имён» (п.1, FIX v10.3)'
+SRC_040 = 'architecture_040_kernel §2 (декоратор atomic_operation; З-10)'
+SRC_000_TODO = 'architecture_000_overview TODO «линтер вызовов по контекстам»'
+
+
+def _kernel_funcs(unit):
+    return [f for f in module_functions(unit) if f.name.startswith('kernel_')]
+
+
+def _check_postfix_present(unit):
+    out = []
+    for func in _kernel_funcs(unit):
+        if postfix_of(func.name) is None:
+            out.append(Violation(unit.rel, func.lineno, func.col_offset, RULE_POSTFIX_PRESENT, func.name))
+    return out
+
+
+def _check_decorator_matches(unit):
+    out = []
+    for func in module_functions(unit):
+        postfix = postfix_of(func.name) if func.name.startswith('kernel_') else None
+        decorators = decorator_names(func)
+        wanted = DECORATOR_BY_POSTFIX.get(postfix)
+        if wanted and wanted not in decorators:
+            out.append(Violation(unit.rel, func.lineno, func.col_offset, RULE_DECORATOR_MATCH,
+                                 f'{func.name}: нет @{wanted}'))
+            continue
+        for name, need_postfix in (('atomic_operation', '_atomic'), ('long_atomic_operation', '_long_atomic')):
+            if name in decorators and postfix != need_postfix:
+                out.append(Violation(unit.rel, func.lineno, func.col_offset, RULE_DECORATOR_MATCH,
+                                     f'{func.name}: @{name} без постфикса {need_postfix}'))
+    return out
+
+
+def _check_async_matches_postfix(unit):
+    out = []
+    for func in _kernel_funcs(unit):
+        postfix = postfix_of(func.name)
+        is_async = isinstance(func, ast.AsyncFunctionDef)
+        if postfix == '_async' and not is_async:
+            out.append(Violation(unit.rel, func.lineno, func.col_offset, RULE_ASYNC_DEF, f'{func.name}: не async def'))
+        if postfix in LOCKED_POSTFIXES + ('_non_atomic',) and is_async:
+            out.append(Violation(unit.rel, func.lineno, func.col_offset, RULE_ASYNC_DEF,
+                                 f'{func.name}: async def при постфиксе {postfix}'))
+    return out
+
+
+def _locked_funcs(unit):
+    for func in _kernel_funcs(unit):
+        if postfix_of(func.name) in LOCKED_POSTFIXES:
+            yield func
+
+
+def _check_no_await(unit):
+    out = []
+    for func in _locked_funcs(unit):
+        for node in own_nodes(func):
+            if isinstance(node, (ast.Await, ast.AsyncFor, ast.AsyncWith)):
+                out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_NO_AWAIT, func.name))
+    return out
+
+
+def _check_no_callable_param(unit):
+    out = []
+    for func in _locked_funcs(unit):
+        params = param_names(func)
+        for node in own_nodes(func):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in params:
+                out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_NO_CALLABLE_PARAM,
+                                     f'{func.name}: вызов параметра {node.func.id}'))
+    return out
+
+
+def _check_no_slow_calls(unit):
+    out = []
+    for func in _locked_funcs(unit):
+        for node in own_nodes(func):
+            if not isinstance(node, ast.Call):
+                continue
+            name = call_name(node)
+            if name and name != func.name and name.endswith(SLOW_POSTFIXES):
+                out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_NO_SLOW_CALL,
+                                     f'{func.name} зовёт {name}'))
+    return out
+
+
+def _check_no_yield(unit):
+    out = []
+    for func in _locked_funcs(unit):
+        for node in own_nodes(func):
+            if isinstance(node, (ast.Yield, ast.YieldFrom)):
+                out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_NO_YIELD, func.name))
+    return out
+
+
+def _check_kernel_prefix_outside(unit):
+    out = []
+    for node in ast.walk(unit.tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('kernel_'):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_KERNEL_PREFIX, node.name))
+    return out
+
+
+def _check_kernel_class_outside(unit):
+    out = []
+    for node in ast.walk(unit.tree):
+        if isinstance(node, ast.ClassDef) and node.name.startswith('Kernel'):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_KERNEL_CLASS, node.name))
+    return out
+
+
+RULE_POSTFIX_PRESENT = Rule(
+    'kernel_function_postfix', SRC_000, KERNEL_AREAS,
+    'функция ядра без классового постфикса: имя обязано нести _atomic / _long_atomic / _non_atomic / _async',
+    _check_postfix_present)
+RULE_DECORATOR_MATCH = Rule(
+    'postfix_decorator_match', SRC_040, KERNEL_AREAS,
+    'постфикс и декоратор расходятся: лок берёт декоратор, а не руки — одна точка правды',
+    _check_decorator_matches)
+RULE_ASYNC_DEF = Rule(
+    'async_postfix_def', SRC_000, KERNEL_AREAS,
+    '_async обязана быть async def, остальные классы — обычными def',
+    _check_async_matches_postfix)
+RULE_NO_AWAIT = Rule(
+    'atomic_no_await', SRC_040, KERNEL_AREAS,
+    'await под локом ядра: атомарная операция — микросекунды без ожиданий, весь мир стоит',
+    _check_no_await)
+RULE_NO_CALLABLE_PARAM = Rule(
+    'atomic_no_callable_param', 'reglament_dev_00_general §5.7', KERNEL_AREAS,
+    'вызов callable-параметра в атомарной: под локом исполняется чужой код неизвестной длительности',
+    _check_no_callable_param)
+RULE_NO_SLOW_CALL = Rule(
+    'atomic_no_slow_call', SRC_000_TODO, KERNEL_AREAS,
+    'атомарная зовёт долгую (_async / _non_atomic / _long_atomic): класс читается из имени, вызов запрещён',
+    _check_no_slow_calls)
+RULE_NO_YIELD = Rule(
+    'atomic_no_yield', SRC_040, KERNEL_AREAS,
+    'генератор из атомарной: тело продолжится вне лока, атомарность перестанет существовать',
+    _check_no_yield)
+RULE_KERNEL_PREFIX = Rule(
+    'kernel_prefix_outside_kernel', SRC_000_NAMES, (AREA_MODULES, AREA_SYNC),
+    'префикс kernel_ вне ядра: по нему отличают функции микроядра от тулов и публичных функций',
+    _check_kernel_prefix_outside)
+RULE_KERNEL_CLASS = Rule(
+    'kernel_class_prefix_outside_kernel', SRC_000_NAMES, (AREA_MODULES, AREA_SYNC),
+    'класс с префиксом Kernel вне ядра: префикс — привилегия ядра, по нему видно критическую подсистему',
+    _check_kernel_class_outside)
+
+RULES = [
+    RULE_POSTFIX_PRESENT, RULE_DECORATOR_MATCH, RULE_ASYNC_DEF, RULE_NO_AWAIT,
+    RULE_NO_CALLABLE_PARAM, RULE_NO_SLOW_CALL, RULE_NO_YIELD, RULE_KERNEL_PREFIX, RULE_KERNEL_CLASS,
+]

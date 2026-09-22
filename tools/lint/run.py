@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Прогон всех линтеров системы: `python tools/lint/run.py [--scope kernel|modules|sync|tools|tests|all]`.
+
+Отказ, не предупреждение: любое нарушение канона — ненулевой код возврата. «Warning» у линтера канона
+не бывает, потому что предупреждение, которое можно проигнорировать, будет проигнорировано.
+
+Линтер ничего не чинит: он показывает нарушение и адрес канона, по которому исполнитель идёт читать.
+Автоисправление канона машиной без вердикта — это правка канона машиной без вердикта.
+"""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from tools.lint import core, rules_events, rules_imports, rules_placement, rules_postfix
+
+#: Все правила всех линтеров; порядок применения — по `id` (core.check_units).
+ALL_RULES = rules_postfix.RULES + rules_imports.RULES + rules_placement.RULES + rules_events.RULES
+
+USAGE = 'использование: python tools/lint/run.py [--scope kernel|modules|sync|tools|tests|all]'
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    scope = 'all'
+    if '-h' in argv or '--help' in argv:
+        print(USAGE)
+        return 0
+    if '--scope' in argv:
+        index = argv.index('--scope')
+        if index + 1 >= len(argv):
+            print(USAGE)
+            return 2
+        scope = argv[index + 1]
+        del argv[index:index + 2]
+    if argv:
+        print('неизвестные аргументы:', ' '.join(argv))
+        print(USAGE)
+        return 2
+
+    units = core.collect(ROOT, scope)
+    violations = core.check_units(units, ALL_RULES)
+    for violation in violations:
+        print(violation.format())
+    print(f'файлов проверено: {len(units)}; нарушений: {len(violations)}')
+    return 1 if violations else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
