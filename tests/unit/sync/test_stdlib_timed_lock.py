@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Допущение слоя: таймаутный `threading.Lock.acquire(timeout)` под массой потоков не теряет замок.
+
+Слой строит `Lock`/`Condition`-ожидания на таймаутных захватах stdlib. На свободно-поточной сборке CI
+(`3.13t`) тест пула показал замок «занят, держателя нет, никто не берёт» на `ConcurrentDict`. Этот тест
+воспроизводит картину на ГОЛОМ `threading.Lock` без кода слоя: если он падает — дефект в CPython, и слою
+нужен обход; если проходит — дефект в слое.
+"""
+import threading
+import time
+
+from tests.base import FmaosTestCase
+
+#: Потоков и итераций: как в тесте пула — тысяча потоков, по три захвата.
+N_THREADS = 1000
+N_ITER = 3
+#: Таймаут одной попытки — квант массовых тестов.
+TIMEOUT = 0.1
+#: Дедлайн: под GIL тест идёт секунду; 30 с — «замок потерян».
+DEADLINE = 30.0
+
+
+class StdlibTimedLockTest(FmaosTestCase):
+    def _run(self, make_lock, label):
+        lock = make_lock()
+        gate = threading.Event()
+        failures = []
+        stuck = []
+        counter = [0]
+
+        def body(index):
+            gate.wait()
+            for _ in range(N_ITER):
+                stop_at = time.monotonic() + DEADLINE
+                while not lock.acquire(timeout=TIMEOUT):
+                    if time.monotonic() > stop_at:
+                        stuck.append(index)
+                        return
+                try:
+                    counter[0] += 1
+                finally:
+                    lock.release()
+
+        threads = [threading.Thread(target=body, args=(i,), name=f'{label}-{i}', daemon=True) for i in range(N_THREADS)]
+        for thread in threads:
+            thread.start()
+        gate.set()
+        for thread in threads:
+            thread.join(DEADLINE * 2)
+            if thread.is_alive():
+                failures.append(thread.name)
+        self.assertEqual(stuck, [], f'{label}: потоки не взяли свободный замок за {DEADLINE} с: {len(stuck)}; '
+                                    f'locked={lock.locked() if hasattr(lock, "locked") else "?"}')
+        self.assertEqual(failures, [])
+        self.assertEqual(counter[0], N_THREADS * N_ITER)
+
+    def test_threading_lock_timed_acquire_under_thousand_threads(self):
+        self._run(threading.Lock, 'lock')
+
+    def test_threading_rlock_timed_acquire_under_thousand_threads(self):
+        self._run(threading.RLock, 'rlock')
