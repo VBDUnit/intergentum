@@ -100,7 +100,9 @@ RULE_PROTOCOL_IN_MAIN = Rule(
     _check_protocol_in_main)
 RULE_REGISTER_IN_MAIN = Rule(
     'module_registration_in_main', SRC_MODULES_3, (AREA_MODULES,),
-    'регистрация вне main.py: init должен читаться как оглавление модуля, а снятие в unload — быть зеркальным',
+    'регистрация вне main.py: init должен читаться как оглавление модуля, а снятие в unload — быть '
+    'зеркальным; подпапки держат тела и дескрипторы, сбор их списком — импорт, а шаги init (по шагу на '
+    'вид сущности) живут в том же main.py',
     _check_registration_in_main)
 RULE_ANON_BODY = Rule(
     'anonymous_entity_body', SRC_041_CLOSURE, (AREA_MODULES, AREA_KERNEL),

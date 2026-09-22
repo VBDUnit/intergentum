@@ -15,7 +15,7 @@ import os
 import unittest
 
 from tests.base import ROOT, FmaosTestCase
-from tools.lint import core, run
+from tools.lint import core, rules_imports, run
 
 #: Пометка нарушения в фикстуре: правило обязано сработать на этой строке и ни на какой другой.
 MARKER = '# НАРУШЕНИЕ'
@@ -38,7 +38,8 @@ REL_BY_RULE = {
     'outside_world_outside_acts': ('modules/demo/state.py', 'modules/demo/state.py'),
     'third_party_import': ('modules/demo/state.py', 'modules/demo/state.py'),
     'forbidden_serializer': ('modules/demo/state.py', 'modules/demo/state.py'),
-    'json_outside_protocol': ('modules/demo/state.py', 'modules/demo/state.py'),
+    'json_outside_protocol': ('modules/demo/state.py', 'modules/mcp_server/protocol.py'),
+    'base64_outside_protocol': ('modules/demo/state.py', 'modules/inference/providers/stream.py'),
     'dynamic_regex': ('modules/demo/state.py', 'modules/demo/state.py'),
     'print_or_logging': ('modules/demo/state.py', 'modules/demo/state.py'),
     'license_header': ('kernel/demo.py', 'kernel/demo.py'),
@@ -114,6 +115,32 @@ class LintRulePairsTest(FmaosTestCase):
                 unit = _unit(rule.id, 'bad.py', REL_BY_RULE[rule.id][0])
                 for violation in rule.check(unit):
                     self.assertIn(rule.source, violation.format())
+
+
+class LintExceptionsTest(FmaosTestCase):
+    """Узаконенные исключения канона: оформлены областью и не шире, чем сказал канон."""
+
+    def test_world_lock_ack_thread_is_the_only_thread_exception(self):
+        """Поточная тропа мирового лока молчит, тот же код в любом другом файле ядра — нарушение.
+
+        Исключение — область «этот файл» (`006` §«поточная тропа»: линтерам не чинить). Вердикт
+        архитектора фазы 0: реализация тропы живёт только в `kernel/world_lock/ack_thread.py`.
+        """
+        rule = rules_imports.RULE_THREADS
+        path = os.path.join(FIXTURES, 'bare_thread_primitives', 'bad.py')
+
+        allowed = core.parse(path, rules_imports.WORLD_LOCK_ACK_THREAD, 'kernel')
+        self.assertEqual([v.format() for v in rule.check(allowed)], [])
+
+        elsewhere = core.parse(path, 'kernel/lock.py', 'kernel')
+        self.assertTrue(rule.check(elsewhere), 'в любом другом файле ядра тот же код — нарушение')
+
+    def test_protocol_boundary_rows_name_their_canon_address(self):
+        """Каждая строка таблицы границы чужого протокола несёт адрес канона, где этот протокол назван."""
+        for prefix, source in rules_imports.PROTOCOL_BOUNDARY_AREAS:
+            with self.subTest(area=prefix):
+                self.assertTrue(prefix.endswith('/'), 'граница задаётся подпапкой, не модулем целиком')
+                self.assertIn('architecture_module_', source)
 
 
 class LintSelfRunTest(FmaosTestCase):

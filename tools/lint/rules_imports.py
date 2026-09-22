@@ -20,6 +20,13 @@ NO_THREADS_AREAS = (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES)
 #: Где запрещён внешний мир напрямую: всё, кроме тел встроенных актов и слоя примитивов.
 NO_WORLD_AREAS = (AREA_KERNEL, AREA_MODULES)
 
+#: Поточная тропа подтверждений мирового лока — единственное узаконенное исключение правила о голых
+#: примитивах (`006` §«поточная тропа»: «Ревьюерам и линтерам: НЕ "чинить"»). Служебные рамки
+#: подтверждений обрабатываются в потоке читателя канала, минуя луп, потому что луп инициатора в этот
+#: момент заморожен намеренно и подтверждение через него не доехало бы никогда. Вердикт архитектора
+#: (фаза 0, заход 02): реализация тропы живёт ТОЛЬКО в этом файле, исключение — область «этот файл».
+#: Файла ещё нет: он появится в заходе 1.14 (`040` §5б).
+WORLD_LOCK_ACK_THREAD = 'kernel/world_lock/ack_thread.py'
 #: Голые примитивы многопоточности: поток, стартовавший мимо обёрток слоя, несёт пустой контекст —
 #: белый список ядра видит «чистые» флаги, а ActionFrame не знает вызывающего.
 BARE_THREAD_MODULES = ('threading', 'concurrent.futures', 'multiprocessing')
@@ -37,12 +44,27 @@ WORLD_PREFIXES = (
 #: Встроенные функции-двери наружу.
 WORLD_BUILTINS = ('open', 'input', 'eval', 'exec')
 #: Сериализация, которой в системе не существует: своя бинарная (078) и только она.
-FORBIDDEN_SERIALIZERS = ('pickle', 'marshal', 'shelve', 'base64')
+#: `base64` здесь НЕТ — он живёт в таблице границы чужого протокола ниже (вердикт архитектора: на чужой
+#: границе он неизбежен ровно там же, где `json`, а внутри системы запрещён так же строго).
+FORBIDDEN_SERIALIZERS = ('pickle', 'marshal', 'shelve')
 #: Пакеты самого репозитория: импорт из них не сторонний.
 REPO_PACKAGES = frozenset(('sync', 'kernel', 'modules', 'tools', 'tests'))
-#: Модули, которым `json` разрешён: там его требует чужой протокол (MCP, HTTP-API провайдеров, текст
-#: вызовов тулов от модели). Всюду внутри системы сериализация одна — своя бинарная (078).
-JSON_ALLOWED_MODULES = frozenset(('mcp_tools', 'mcp_server', 'inference', 'recognizer'))
+
+#: ГРАНИЦА ЧУЖОГО ПРОТОКОЛА — единственные места, где легальны `json` и `base64`: их требует не мы, а
+#: чужая сторона. Вердикт архитектора (фаза 0, заход 02): таблица по ПОДПАПКАМ, не по модулям, и каждая
+#: строка — с адресом канона, где этот чужой протокол назван. Строка добавляется заходом модуля и
+#: попадает в отчёт; пустая таблица означает запрет везде, и это нормальное состояние до появления кода.
+PROTOCOL_BOUNDARY_AREAS = (
+    ('modules/inference/providers/',
+     'architecture_module_inference §8 (стрим провайдера: SSE/NDJSON) и §10 (акты провайдеров)'),
+    ('modules/mcp_tools/',
+     'architecture_module_mcp_tools §2 (конфиги чужих MCP-серверов: все форматы индустрии, корневой JSON)'),
+    ('modules/mcp_server/',
+     'architecture_module_mcp_server §5 (конверт JSON-RPC: разбор запроса и заворачивание ответа)'),
+    # modules/recognizer/<подпапка парсеров колей>/ — JSON-колея вызовов тулов от модели
+    # (architecture_module_recognizer §3, класс JsonFormat). Подпапка назовётся при заходе модуля;
+    # до тех пор строки нет, то есть `json` запрещён и там — намеренно.
+)
 
 SRC_006 = 'architecture_006_sync_primitives §6а (голые примитивы запрещены — линтер бьёт по импортам)'
 SRC_041 = 'concept_041_external_acts / discipline_plate п.6 (внешний мир — только актами)'
@@ -69,6 +91,8 @@ def _calls(tree):
 
 
 def _check_bare_threads(unit):
+    if unit.rel == WORLD_LOCK_ACK_THREAD:
+        return []          # узаконенное исключение канона; все остальные запреты на файле действуют
     out = []
     for node, name in _imports(unit.tree):
         if name.split('.')[0] in BARE_THREAD_MODULES or name in BARE_THREAD_MODULES:
@@ -116,14 +140,27 @@ def _check_forbidden_serializers(unit):
     return out
 
 
-def _check_json_scope(unit):
-    if unit.module_name in JSON_ALLOWED_MODULES:
+def _on_protocol_boundary(unit):
+    """Файл лежит в области, где чужой протокол назван каноном?"""
+    return any(unit.rel.startswith(prefix) for prefix, _ in PROTOCOL_BOUNDARY_AREAS)
+
+
+def _check_foreign_format(unit, module, rule):
+    if _on_protocol_boundary(unit):
         return []
     out = []
     for node, name in _imports(unit.tree):
-        if name.split('.')[0] == 'json':
-            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_JSON, unit.module_name or unit.area))
+        if name.split('.')[0] == module:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, rule, unit.rel))
     return out
+
+
+def _check_json_scope(unit):
+    return _check_foreign_format(unit, 'json', RULE_JSON)
+
+
+def _check_base64_scope(unit):
+    return _check_foreign_format(unit, 'base64', RULE_BASE64)
 
 
 def _check_dynamic_regex(unit):
@@ -183,10 +220,15 @@ RULE_SERIALIZER = Rule(
     'чужая сериализация: внутри системы одна — своя бинарная 078; байты в ней живут байтами',
     _check_forbidden_serializers)
 RULE_JSON = Rule(
-    'json_outside_protocol', SRC_078, (AREA_MODULES,),
-    'json вне модуля с чужим протоколом: JSON — только там, где его требует чужая сторона (MCP, '
-    'HTTP-API провайдеров, текст вызовов тулов от модели); внутри — 078',
+    'json_outside_protocol', SRC_078, SYSTEM_AREAS,
+    'json вне границы чужого протокола: JSON живёт только там, где его требует чужая сторона (конфиги '
+    'и конверты MCP, HTTP-API провайдеров, текст вызовов тулов от модели); внутри системы — 078',
     _check_json_scope)
+RULE_BASE64 = Rule(
+    'base64_outside_protocol', SRC_078, SYSTEM_AREAS,
+    'base64 вне границы чужого протокола: внутри системы байты живут байтами, кодировать их в текст '
+    'незачем; на чужой границе (data-URI, inline-данные MCP и HTTP) он неизбежен — и только там',
+    _check_base64_scope)
 RULE_REGEX = Rule(
     'dynamic_regex', 'discipline_plate п.5 (re — только статичные шаблоны из кода; остальное — TyphonRegex)',
     SYSTEM_AREAS,
@@ -203,5 +245,5 @@ RULE_LICENSE = Rule(
 
 RULES = [
     RULE_THREADS, RULE_WORLD, RULE_THIRD_PARTY, RULE_SERIALIZER,
-    RULE_JSON, RULE_REGEX, RULE_PRINT, RULE_LICENSE,
+    RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE,
 ]
