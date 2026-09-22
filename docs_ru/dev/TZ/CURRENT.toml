@@ -6,4 +6,4 @@
 
 [session]
 area = "kernel"                                   # ядро и слой примитивов sync/ (модули — чужая область)
-tz = "TZ_phase1_01_sync_primitives"               # ТЗ-пакет этого захода
+tz = "TZ_phase1_02_identifiers_and_tracked_objects" # ТЗ-пакет этого захода
