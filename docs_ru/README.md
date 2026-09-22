@@ -24,14 +24,14 @@ FMAOS — фрактальная мультимодальная агентная
 | `canon/concept` | концепция | архитектор |
 | `canon/architecture` | архитектура | архитектор |
 | `canon/concept/kernel/` | концепты ядра `concept_000…120` | архитектор |
-| `canon/concept/modules/` | концепты стоковых модулей (45) | архитектор; Typhon-сессия — свои контент-модули |
+| `canon/concept/modules/` | концепты стоковых модулей | архитектор |
 | `canon/concept/docs_conventions.md` | конвенции документов | архитектор |
-| `canon/architecture/kernel/` | архитектура ядра `architecture_000…090`, `*_builtin`, `stack_overview`, `APPENDIX_tool_timeouts` | Claude по вердиктам |
-| `canon/architecture/modules/` | архитектура модулей (34 + приложения) | Claude по вердиктам |
-| `canon/architecture/REGLAMENT_*.md` | регламент структуры арх-дока модуля; приложение — устройство класса контент-модулей | Claude по вердиктам |
-| `dev/` | `discipline_plate.md`, `reglament_dev_00_general.md`, `rules_for_writing_reglaments.md`, `master_plan.md`, `events_catalog_scopes.md`, `TZ/` | Claude |
+| `canon/architecture/kernel/` | архитектура ядра `architecture_000…090`, `*_builtin`, `stack_overview`, `APPENDIX_tool_timeouts` | ревизия по вердиктам архитектора |
+| `canon/architecture/modules/` | архитектура модулей (34 + приложения) | ревизия по вердиктам архитектора |
+| структура арх-дока модуля | задаётся чекером `tools/check_module_docs.py` (разделы 1–18 по номерам); регламент структуры — вне репозитория | — |
+| `dev/` | `discipline_plate.md`, `reglament_dev_00_general.md`, `rules_for_writing_reglaments.md`, `master_plan.md`, `events_catalog_scopes.md`, `TZ/` | ревизия |
 | `dev/registries/` | генерируемые реестры (`tools/update_registries.py`) | никто руками |
-| `design/` | дизайн-записки и исследования (ADR), на которые ссылается канон: `design_*`, `research_*`, `audit_*` | Claude по вердиктам |
+| `design/` | дизайн-записки и исследования (ADR), на которые ссылается канон: `design_*`, `research_*`, `audit_*` | ревизия по вердиктам архитектора |
 | `archive/` | снесённое | — |
 
 Навыки исполнителей — `.claude/skills/<имя>/SKILL.md` (корень репозитория). Скрипты — `tools/`.

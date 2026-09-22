@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# чтение/создание/правка docx/xlsx/pptx/pdf; визуализация office в работе
+name = "microdoc"
+version = ""    # проставляет либописатель
+source_repo = ""    # проставляет либописатель
+status = "in_progress"    # ready / checking / in_progress / frozen
+mirrors = []
+binary_paths = []

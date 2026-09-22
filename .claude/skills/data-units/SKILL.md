@@ -7,7 +7,7 @@ description: Как писать единицы информации систе�
 
 # Как писать единицы информации: идентификаторы, чанки, мета, сообщения, ленты
 
-> Навык для исполнителя-модели без контекста документации (критическая часть — Claude Fable). Предполагает `general-coding`, `kernel`, `sync-primitives`, `kernel-lock`, `block-manager`. Канон: концепт `concept_010_message.md` (сообщение, чанк, дополнительная информация, поколения), концепт `concept_020_activity.md` (ленты), арх `architecture_005_primitives.md` (идентификаторы, `TrackedObject`/`MutableObject`), `architecture_010_message.md` §1–§3, §6–§8, `architecture_011_meta.md`, `architecture_040_kernel.md` §3.0–§3.2, §4, `architecture_000_overview.md` (живые объекты; постулат снимков). Порядок чтения перед задачей: концепт 010 → арх 005 §идентификаторы и §`TrackedObject` → арх 011 целиком → арх 010 §1–3, §6–8 → арх 040 §3 → этот навык.
+> Навык для исполнителя-модели без контекста документации (исполнитель — по назначению архитектора при открытии захода). Предполагает `general-coding`, `kernel`, `sync-primitives`, `kernel-lock`, `block-manager`. Канон: концепт `concept_010_message.md` (сообщение, чанк, дополнительная информация, поколения), концепт `concept_020_activity.md` (ленты), арх `architecture_005_primitives.md` (идентификаторы, `TrackedObject`/`MutableObject`), `architecture_010_message.md` §1–§3, §6–§8, `architecture_011_meta.md`, `architecture_040_kernel.md` §3.0–§3.2, §4, `architecture_000_overview.md` (живые объекты; постулат снимков). Порядок чтения перед задачей: концепт 010 → арх 005 §идентификаторы и §`TrackedObject` → арх 011 целиком → арх 010 §1–3, §6–8 → арх 040 §3 → этот навык.
 
 > **Статус: определяющая версия.**
 

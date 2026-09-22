@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# zip, tar, 7z, rar, cpio, ar, gzip/bzip2/xz
+name = "archivelib"
+version = ""    # проставляет либописатель
+source_repo = ""    # проставляет либописатель
+status = "ready"    # ready / checking / in_progress / frozen
+mirrors = []
+binary_paths = []

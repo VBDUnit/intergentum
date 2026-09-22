@@ -7,7 +7,7 @@ description: Как писать слой примитивов синхрони�
 
 # Как писать примитивы синхронизации (слой `sync/`)
 
-> Навык для исполнителя-модели без контекста документации (критическая часть — Claude Fable). Предполагает загруженные `general-coding` и `kernel`. Канон: концепт `concept_006_sync_primitives.md` («Многопоточность»), архитектура `architecture_006_sync_primitives.md`, `architecture_005_primitives.md` (`MutableObject`), `architecture_040_kernel.md` §2. Порядок чтения перед задачей: концепт 006 → арх 006 целиком → арх 005 §`TrackedObject`/`MutableObject` → этот навык.
+> Навык для исполнителя-модели без контекста документации (исполнитель — по назначению архитектора при открытии захода). Предполагает загруженные `general-coding` и `kernel`. Канон: концепт `concept_006_sync_primitives.md` («Многопоточность»), архитектура `architecture_006_sync_primitives.md`, `architecture_005_primitives.md` (`MutableObject`), `architecture_040_kernel.md` §2. Порядок чтения перед задачей: концепт 006 → арх 006 целиком → арх 005 §`TrackedObject`/`MutableObject` → этот навык.
 
 > **Статус: определяющая версия.** Слой пишется ПО этому навыку — он первый код системы после линтера постфиксов; всё остальное ядро стоит на нём.
 

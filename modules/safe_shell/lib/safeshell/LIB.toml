@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# движок и команды; шесть прогонов на живой модели
+name = "safeshell"
+version = ""    # проставляет либописатель
+source_repo = ""    # проставляет либописатель
+status = "checking"    # ready / checking / in_progress / frozen
+mirrors = []
+binary_paths = []
