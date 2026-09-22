@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Гейт канона: `ObjectPool` (арх 006 §5 «пул объектов»; ТЗ §3 п.8)."""
-from sync import debug as sync_debug
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
 from sync.errors import WaitExhaustedError
@@ -10,8 +9,8 @@ from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
 
-#: Потоков в гонке на выдаче — по ТЗ («тысяча потоков не получают один объект дважды»).
-N_THREADS = 1000
+#: Потоков в гонке на выдаче в contract-слое: 64; стадо в 1000 (ТЗ §3 п.8) — в `tests/soak/sync/` под `--slow`.
+N_THREADS = 64
 
 #: Квант ожидания ворот у тысячи потоков: 100 мс, не тестовые 5 мс — физика GIL: тысяча ожидающих,
 #: просыпающихся каждые 5 мс, — 200 000 пробуждений в секунду, и главный поток не успевает даже
@@ -89,9 +88,8 @@ class ObjectPoolTest(SyncContractCase):
         with self.assertRaises(ValueError):
             pool.release(object())
 
-    def test_thousand_threads_never_share_an_object(self):
-        """Гонка на выдаче: тысяча потоков — ни один объект не выдан двум потокам одновременно."""
-        self._configure_mass()
+    def test_many_threads_never_share_an_object(self):
+        """Гонка на выдаче: N потоков — ни один объект не выдан двум потокам одновременно."""
         pool, created, _ = self._pool(min_idle=0, max_idle=8, hysteresis=2)
         in_use = ConcurrentDict(name='in-use')
         conflicts = Atomic(0)

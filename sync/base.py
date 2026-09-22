@@ -91,16 +91,12 @@ def holders_alive_sanity(primitive):
     """Минимальный `sanity` для внутренних ожиданий слоя: потоки-держатели ещё живы.
 
     Кому «нечего проверять» — проверяет минимум (арх 006 §2); для замка коллекции минимум — что тот,
-    кто его держит, не умер. Мёртвый держатель невозможен без исключения (release в finally), но
-    поток, застрявший в чужом коде под замком, — возможен, и поллер это увидит по времени ожидания.
+    кто его держит, не умер. Проверка — O(1) по объекту потока держателя (`Thread.is_alive`), а не
+    обход `threading.enumerate()`: обход тысячи потоков под глобальным замком `threading` на каждом
+    кванте каждого ожидающего — конвой, который на свободно-поточной сборке душит даже главный поток
+    (CI `3.13t`, тест пула: 6 квантов по 100 мс за 25 секунд).
     """
-    def sanity():
-        holders = primitive._holder_threads()
-        if not holders:
-            return True
-        alive = {thread.ident for thread in threading.enumerate()}
-        return all(ident in alive for ident in holders)
-    return sanity
+    return primitive._holders_alive
 
 
 def in_loop_thread():
@@ -133,7 +129,10 @@ class WaitablePrimitive:
         #: Проверка этажей при блокировке. Выключают только внутренние замки коллекций слоя: их
         #: критические секции — наносекунды по построению, и канон зовёт коллекции из корутин напрямую.
         self._floor_check = floor_check
+        #: Число припаркованных ожидающих; правится под `_waiting_guard` — на свободно-поточной сборке
+        #: `+= 1` из тысячи потоков теряет обновления, а от счётчика зависит решение «крутиться или нет».
         self._waiting = 0
+        self._waiting_guard = threading.Lock()
         self._last_acquired = None
         self._history = None
 
@@ -172,6 +171,10 @@ class WaitablePrimitive:
         """Ident'ы потоков-держателей — для графа ожидания."""
         return ()
 
+    def _holders_alive(self):
+        """Живы ли потоки-держатели (O(1), по объектам потоков); без держателей — `True`."""
+        return True
+
     # --- цикл Правила 3 ---
 
     def _wait(self, sanity, quantum, try_once, *, what='захват', graph=True, undo=None):
@@ -199,7 +202,8 @@ class WaitablePrimitive:
         verbose = graph and mode == _DEBUG_VERBOSE and self.is_lock
         if verbose:
             debug.graph_register_wait(self)
-        self._waiting += 1
+        with self._waiting_guard:
+            self._waiting += 1
         started = time.monotonic()
         quanta = 0
         try:
@@ -219,7 +223,8 @@ class WaitablePrimitive:
                         self._name, elapsed=time.monotonic() - started, quanta=quanta,
                         holder=self._holder_info(), what=what)
         finally:
-            self._waiting -= 1
+            with self._waiting_guard:
+                self._waiting -= 1
             if verbose:
                 debug.graph_unregister_wait()
 

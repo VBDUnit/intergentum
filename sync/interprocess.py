@@ -31,6 +31,7 @@ pid — это часть конструкции, не опция. Правил�
 import multiprocessing
 import os
 import sys
+import threading
 import time
 
 from sync import settings
@@ -206,10 +207,12 @@ class _InterprocessBase(WaitablePrimitive):
         state['_history'] = None
         state['_last_acquired'] = None
         state['_waiting'] = 0
+        state['_waiting_guard'] = None          # поточный замок не переезжает в процесс — новый на месте
         return state
 
     def __setstate__(self, state):
         self.__dict__.update(state)
+        self._waiting_guard = threading.Lock()
 
 
 class InterprocessMutex(_InterprocessBase):

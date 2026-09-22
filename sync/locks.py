@@ -70,17 +70,18 @@ class Lock(WaitablePrimitive):
         super().__init__(name, level=level, spin=spin, quantum=quantum, floor_check=floor_check)
         self._lock = threading.Lock()
         self._owner = 0
-        #: Нарушения инварианта «захватил — поле владельца было пустым» (диагностика взаимоисключения).
-        self._violations = []
+        self._owner_thread = None
 
     def _try_once(self, timeout):
         acquired = self._lock.acquire(timeout=timeout) if timeout > 0 else self._lock.acquire(blocking=False)
         if acquired:
-            previous = self._owner
-            if previous:
-                self._violations.append((previous, _get_ident(), time.monotonic(), timeout))
             self._owner = _get_ident()
+            self._owner_thread = threading.current_thread()
         return acquired
+
+    def _holders_alive(self):
+        thread = self._owner_thread
+        return thread is None or thread.is_alive()
 
     def _holder_info(self):
         owner = self._owner
@@ -108,10 +109,10 @@ class Lock(WaitablePrimitive):
 
     def release(self):
         if self._owner != _get_ident():
-            raise RuntimeError(f'release «{self._name}» не владельцем: держит {self._holder_info()} '
-                               f'(ident {self._owner}), отпускает {_label_of(_get_ident())}; '
-                               f'нарушений взаимоисключения: {self._violations[-4:]}')
+            raise RuntimeError(f'release «{self._name}» не владельцем: держит {self._holder_info()}, '
+                               f'отпускает {_label_of(_get_ident())}')
         self._owner = 0
+        self._owner_thread = None
         self._on_released()
         self._lock.release()
 
@@ -126,9 +127,7 @@ class Lock(WaitablePrimitive):
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
-        snapshot['owner_ident'] = self._owner
         snapshot['locked'] = self._lock.locked()
-        snapshot['violations'] = tuple(self._violations[-8:])
         return snapshot
 
 
@@ -142,14 +141,20 @@ class RLock(WaitablePrimitive):
         super().__init__(name, level=level, spin=spin, quantum=quantum)
         self._lock = threading.RLock()
         self._owner = 0
+        self._owner_thread = None
         self._depth = 0
 
     def _try_once(self, timeout):
         acquired = self._lock.acquire(timeout=timeout) if timeout > 0 else self._lock.acquire(blocking=False)
         if acquired:
             self._owner = _get_ident()
+            self._owner_thread = threading.current_thread()
             self._depth += 1
         return acquired
+
+    def _holders_alive(self):
+        thread = self._owner_thread
+        return thread is None or thread.is_alive()
 
     def _holder_info(self):
         owner = self._owner
@@ -182,6 +187,7 @@ class RLock(WaitablePrimitive):
         self._depth -= 1
         if self._depth == 0:
             self._owner = 0
+            self._owner_thread = None
         self._on_released()
         self._lock.release()
 
@@ -234,6 +240,7 @@ class Monitor(RLock):
         depth = self._depth
         self._depth = 0
         self._owner = 0
+        self._owner_thread = None
         for _ in range(depth):
             self._lock.release()
         pulsed = False
@@ -254,6 +261,7 @@ class Monitor(RLock):
             acquired = self._lock.acquire(timeout=timeout) if timeout > 0 else self._lock.acquire(blocking=False)
             if acquired:
                 self._owner = _get_ident()
+                self._owner_thread = threading.current_thread()
                 self._depth = 1
             return acquired
 
@@ -294,8 +302,10 @@ class ReadWriteLock(WaitablePrimitive):
         super().__init__(name, level=level, spin=spin, quantum=quantum, floor_check=floor_check)
         self._condition = threading.Condition(threading.Lock())
         self._writer = 0
+        self._writer_thread = None
         self._write_depth = 0
         self._readers = {}          # ident → глубина
+        self._reader_threads = {}   # ident → объект потока (живость держателя за O(1))
         self._writers_waiting = 0
 
     # --- состояние (под self._condition) ---
@@ -307,11 +317,24 @@ class ReadWriteLock(WaitablePrimitive):
         return me == self._writer or (self._writer == 0 and not self._readers)
 
     def _enter_read(self, me):
-        self._readers[me] = self._readers.get(me, 0) + 1
+        depth = self._readers.get(me, 0)
+        if not depth:
+            self._reader_threads[me] = threading.current_thread()
+        self._readers[me] = depth + 1
 
     def _enter_write(self, me):
         self._writer = me
+        self._writer_thread = threading.current_thread()
         self._write_depth += 1
+
+    def _holders_alive(self):
+        writer = self._writer_thread
+        if writer is not None and not writer.is_alive():
+            return False
+        for thread in tuple(self._reader_threads.values()):
+            if not thread.is_alive():
+                return False
+        return True
 
     def _try_read_once(self, timeout):
         me = _get_ident()
@@ -368,6 +391,7 @@ class ReadWriteLock(WaitablePrimitive):
                 raise RuntimeError(f'release_read «{self._name}» потоком, не держащим read: {_label_of(me)}')
             if depth == 1:
                 del self._readers[me]
+                self._reader_threads.pop(me, None)
             else:
                 self._readers[me] = depth - 1
             self._condition.notify_all()
@@ -425,6 +449,7 @@ class ReadWriteLock(WaitablePrimitive):
             self._write_depth -= 1
             if self._write_depth == 0:
                 self._writer = 0
+                self._writer_thread = None
             self._condition.notify_all()
         self._on_released()
 
