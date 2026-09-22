@@ -8,8 +8,8 @@
 список пополняют заходы. Публичного синглтона нет: ссылку на ядро получают подсистемы при создании и
 модули через `ModuleContext` (заход 1.13). Ядро — библиотека: не владеет лупом, не ставит сигналов.
 
-Единственное состояние уровня модуля — «какое ядро сейчас живо» (под `sync.Lock`): это и есть правило
-«один `Kernel` на процесс», выраженное кодом.
+Правило «один `Kernel` на процесс» выражено статическим полем класса (`Kernel._alive_kernel` под
+статическим замком) — состояние самого класса-синглтона, а не глобальный объект уровня модуля.
 """
 from kernel.atomic import atomic_operation
 from kernel.action_context import action_context_snapshot
@@ -18,10 +18,6 @@ from kernel.notifications import BootLog, KernelNotifications
 from kernel.settings import KernelSettings
 from sync.base import LEVEL_DEFAULT
 from sync.locks import Lock
-
-_alive_guard = Lock('kernel-alive-guard', level=LEVEL_DEFAULT)
-_alive = [None]
-
 
 def _guard_sanity():
     return True   # секция — две записи; минимум для проверки — «процесс жив»
@@ -44,6 +40,9 @@ class Kernel:
 
     #: Порядок зависимостей (навык `kernel` §3): замок и оповещения — первыми; следующие заходы добавляют свои.
     SUBSYSTEMS = (('lock', KernelLock), ('notifications', KernelNotifications))
+    #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
+    _alive_kernel = None
+    _alive_guard = Lock('kernel-alive-guard', level=LEVEL_DEFAULT)
 
     def __init__(self, settings=None, bootlog=None, subsystems=None):
         self._settings = settings if settings is not None else KernelSettings()
@@ -57,12 +56,12 @@ class Kernel:
         self._phase = 'constructing'
         self._constructing = None
         self._alive = False
-        with _alive_guard.held(_guard_sanity):
+        with Kernel._alive_guard.held(_guard_sanity):
             # Запись — сам факт «ядро собирается или живёт»: проверять `is_alive()` нельзя, окно между
             # регистрацией и стартом пустило бы второе ядро.
-            if _alive[0] is not None:
+            if Kernel._alive_kernel is not None:
                 raise KernelAlreadyAliveError('в процессе уже живёт Kernel: один экземпляр на процесс (арх 040 §1.1)')
-            _alive[0] = self
+            Kernel._alive_kernel = self
         try:
             for name, factory in (subsystems if subsystems is not None else self.SUBSYSTEMS):
                 self._constructing = name
@@ -86,9 +85,7 @@ class Kernel:
             for name in reversed(self._started):
                 self._subsystems[name]._shutdown()
             self._bootlog.close()
-            with _alive_guard.held(_guard_sanity):
-                if _alive[0] is self:
-                    _alive[0] = None
+            Kernel._release_alive(self)
             raise
 
     # --- доступ к подсистемам ---
@@ -154,9 +151,13 @@ class Kernel:
             self._alive = False
             self._phase = 'stopped'
             self._bootlog.close()
-            with _alive_guard.held(_guard_sanity):
-                if _alive[0] is self:
-                    _alive[0] = None
+            Kernel._release_alive(self)
+
+    @classmethod
+    def _release_alive(cls, kernel):
+        with cls._alive_guard.held(_guard_sanity):
+            if cls._alive_kernel is kernel:
+                cls._alive_kernel = None
 
     @atomic_operation('kernel.get_action_context')
     def kernel_get_action_context_atomic(self):
