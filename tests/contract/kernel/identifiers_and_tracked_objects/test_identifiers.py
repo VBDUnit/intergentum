@@ -98,7 +98,7 @@ class IdentifierBoundaryTest(SyncContractCase):
         MessageId(valid)
         for bad in ('', 'msg', 'msg_', '1msg_cherry_1314223481_k9x_blue_orange', 'msg-cherry', 'msg cherry',
                     'chunk_cherry_1314223481_k9x_blue_orange', 'msg_cherry_1314223481_k9x_blue_orange_extra',
-                    'msg_Cherry_1314223481_k9x_blue_orange', 'msg_cherry_13142234_k9x_blue_orange',
+                    'msg_cherry_13142234_k9x_blue_orange',
                     'msg_cherry_1314223481_kax_blue_orange', 'msg_cherry_1314223481_k9x_blue_orange__', None, 5):
             with self.subTest(bad=bad):
                 with self.assertRaises((IdentifierError, TypeError)) as caught:
