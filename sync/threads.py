@@ -103,9 +103,7 @@ class ThreadHandle:
 
 
 def _runner(handle, fn, args, context):
-    handle._ident = threading.get_ident()
     _local.handle = handle
-    debug.register_thread(handle._ident, handle.name, handle._spawned_by)
     result = error = None
     try:
         result = context.run(fn, *args)
@@ -129,6 +127,11 @@ def spawn_thread(fn, *, sanity, name, args=(), daemon=True):
     context = contextvars.copy_context()
     thread = threading.Thread(target=_runner, args=(handle, fn, tuple(args), context), name=name, daemon=daemon)
     thread.start()
+    # Регистрация — в РОДИТЕЛЬСКОМ потоке, до возврата ручки: обёртка обещает «поток зарегистрирован», а
+    # регистрация изнутри нового потока опаздывает на настоящем параллелизме (CI 3.13t). `ident` известен
+    # сразу после `start()`.
+    handle._ident = thread.ident
+    debug.register_thread(handle._ident, handle.name, handle._spawned_by)
     return handle
 
 
