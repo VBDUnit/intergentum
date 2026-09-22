@@ -39,6 +39,7 @@ SOAK_MEMORY_BUDGET = 1 << 20
 
 
 def _run_threads(test, body, count=N_THREADS):
+    test._configure_mass()
     gate = ManualResetEvent(name='gate')
     handles = [spawn_thread(body, args=(i, gate), sanity=deadline_sanity(STRESS_DEADLINE), name=f'stress-{i}')
                for i in range(count)]
@@ -156,6 +157,7 @@ class LocksStressTest(SyncContractCase):
             event.wait(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM)
             passed.increment()
 
+        self._configure_mass()
         gate = ManualResetEvent(name='gate')
         handles = [spawn_thread(body, args=(i, gate), sanity=deadline_sanity(STRESS_DEADLINE), name=f'are-{i}')
                    for i in range(N_THREADS)]

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Гейт канона: `ObjectPool` (арх 006 §5 «пул объектов»; ТЗ §3 п.8)."""
+from sync import debug as sync_debug
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
 from sync.errors import WaitExhaustedError
@@ -90,6 +91,7 @@ class ObjectPoolTest(SyncContractCase):
 
     def test_thousand_threads_never_share_an_object(self):
         """Гонка на выдаче: тысяча потоков — ни один объект не выдан двум потокам одновременно."""
+        self._configure_mass()
         pool, created, _ = self._pool(min_idle=0, max_idle=8, hysteresis=2)
         in_use = ConcurrentDict(name='in-use')
         conflicts = Atomic(0)
@@ -107,6 +109,11 @@ class ObjectPoolTest(SyncContractCase):
         handles = [spawn_thread(body, sanity=deadline_sanity(), name=f'user-{i}') for i in range(N_THREADS)]
         gate.set()
         for handle in handles:
-            handle.result(deadline_sanity(), QUANTUM)
+            try:
+                handle.result(deadline_sanity(), GATE_QUANTUM)
+            except WaitExhaustedError as error:
+                # Диагноз в лог CI: кто держит замок пула и кто кого ждёт (свободно-поточная сборка).
+                raise AssertionError(f'{error}; пул: {pool.debug_snapshot()}; граф: {sync_debug.wait_graph_snapshot()}; '
+                                     f'потоков слоя: {len(sync_debug.threads_snapshot())}') from error
         self.assertEqual(conflicts.get(), 0)
         self.assertLessEqual(pool.idle_count(), 8 + 2)

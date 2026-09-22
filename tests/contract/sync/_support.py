@@ -14,6 +14,8 @@ from tests.base import FmaosAsyncTestCase, FmaosTestCase
 #: Квант ожидания в тестах: 5 мс — достаточно мал, чтобы ошибка «не позже одного кванта» была видна
 #: миллисекундами, и достаточно велик, чтобы не превращать ожидание в spin на медленной машине CI.
 QUANTUM = 0.005
+#: Квант для тестов с тысячей потоков — см. `_configure_mass`.
+MASS_QUANTUM = 0.1
 #: Потолок любого ожидания в тесте: 20 с — на порядок больше самого долгого честного ожидания
 #: (спавн процесса ~1 с), но конечный: зависший тест обязан упасть с диагнозом, а не висеть в CI.
 DEADLINE = 20.0
@@ -47,6 +49,14 @@ class _SyncSettingsMixin:
         sync_settings.configure(sync_settings.SyncSettings(
             debug=sync_settings.DEBUG_VERBOSE, quantum=QUANTUM, heavy_quantum=QUANTUM))
         self.addCleanup(sync_settings.configure, self._saved_settings)
+
+
+    def _configure_mass(self):
+        """Для тестов с тысячей потоков: квант слоя 100 мс — при массе ожидающих квант в 5 мс даёт шторм
+        пробуждений (каждый ожидающий просыпается 200 раз в секунду), см. канон `006` §2 по вердикту
+        ревизии 1.1, вопрос 14; на свободно-поточной сборке шторм настоящий, а не сериализованный GIL."""
+        sync_settings.configure(sync_settings.SyncSettings(
+            debug=sync_settings.DEBUG_VERBOSE, quantum=MASS_QUANTUM, heavy_quantum=MASS_QUANTUM))
 
 
 class SyncContractCase(_SyncSettingsMixin, FmaosTestCase):

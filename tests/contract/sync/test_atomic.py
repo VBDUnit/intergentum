@@ -35,6 +35,7 @@ class AtomicTest(SyncContractCase):
 
     def test_increment_converges_under_a_thousand_threads(self):
         """`increment` под 1000 потоков сходится ровно к N×M — ни один инкремент не потерян."""
+        self._configure_mass()
         atomic = Atomic(0)
         gate = ManualResetEvent(name='gate')
 
