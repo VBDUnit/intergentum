@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Автор, год и лицензии для SPDX-заголовков (tools/add_license_headers.py). Одинаково везде — включая репо либ.
+# Изменил здесь → запусти скрипт без параметров: заголовки во всех файлах обновятся (сами файлы не трогаются).
+author = "Dmitry Moskvin (VBDUnit)"
+year = 2026
+license = "Apache-2.0"        # код: .py .js .ts .rs .c .h .cpp .toml .sh
+license_docs = "CC-BY-4.0"   # документы: .md
