@@ -8,6 +8,10 @@ from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_san
 
 #: Потоков в гонке инкремента — по ТЗ §3 п.6 («под 1000 потоков сходится»).
 N_THREADS = 1000
+#: Квант ожидания ворот у тысячи потоков: 100 мс, не тестовые 5 мс — физика GIL: тысяча ожидающих,
+#: просыпающихся каждые 5 мс, — 200 000 пробуждений в секунду, и главный поток не успевает даже
+#: запустить остальных; ворота — «отпустить всех разом», точность кванта здесь не нужна.
+GATE_QUANTUM = 0.1
 #: Инкрементов на поток: достаточно, чтобы потоки реально пересекались, а не отработали по очереди.
 N_PER_THREAD = 50
 
@@ -35,14 +39,14 @@ class AtomicTest(SyncContractCase):
         gate = ManualResetEvent(name='gate')
 
         def body():
-            gate.wait(deadline_sanity(), QUANTUM)
+            gate.wait(deadline_sanity(), GATE_QUANTUM)
             for _ in range(N_PER_THREAD):
                 atomic.increment()
 
         handles = [spawn_thread(body, sanity=deadline_sanity(), name=f'inc-{i}') for i in range(N_THREADS)]
         gate.set()
         for handle in handles:
-            handle.join(deadline_sanity(), QUANTUM)
+            handle.result(deadline_sanity(), QUANTUM)
         self.assertEqual(atomic.get(), N_THREADS * N_PER_THREAD)
 
     def test_increment_decrement_add_return_previous(self):

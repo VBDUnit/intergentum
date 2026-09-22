@@ -147,7 +147,11 @@ class InterprocessReadWriteLockTest(SyncContractCase):
         lock.release_write()
 
     def test_dead_writer_does_not_hold_the_lock(self):
-        """Слот писателя — тоже pid + heartbeat: мёртвый писатель замок не держит."""
+        """Слот писателя — тоже pid + heartbeat: мёртвый писатель замок не держит.
+
+        Исключительный держатель мёртв → текущий ожидающий получает `DeadHolderError` (защищённое
+        состояние под подозрением), замок восстановлен, следующий захват проходит — как у мьютекса.
+        """
         context = multiprocessing.get_context('spawn')
         lock = InterprocessReadWriteLock(name='ip-rw-w', context=context)
         started = InterprocessManualResetEvent(name='child-started', context=context)
@@ -156,6 +160,10 @@ class InterprocessReadWriteLockTest(SyncContractCase):
         self.assertEqual(lock.writer_pid(), pid)
         self.assertFalse(lock.try_acquire_read())
         child.kill()
+        with self.assertRaises(WaitExhaustedError) as caught:
+            lock.acquire_read(lambda: True, QUANTUM)
+        self.assertIn(str(pid), str(caught.exception))
+        self.assertEqual(lock.writer_pid(), 0)
         lock.acquire_read(deadline_sanity(), QUANTUM)
         lock.release_read()
 

@@ -13,7 +13,7 @@ from sync import settings as sync_settings
 from sync.errors import FloorViolationError, WaitExhaustedError
 from sync.locks import Lock, Monitor, ReadWriteLock, RLock, Semaphore
 from sync.signals import AutoResetEvent, ManualResetEvent
-from sync.threads import spawn_thread
+from sync.threads import run_blocking, spawn_thread
 from tests.contract.sync._support import QUANTUM, SyncAsyncContractCase, SyncContractCase, deadline_sanity
 
 
@@ -152,7 +152,17 @@ class FloorRuleTest(SyncAsyncContractCase):
         """Блокирующее ожидание поточного примитива в потоке event loop — `FloorViolationError`, не фриз."""
         lock = Lock(name='floor')
         released = ManualResetEvent(name='release')
-        holder = _hold_in_other_thread(lock, released)
+        started = ManualResetEvent(name='held-by-other')
+
+        def body():
+            lock.acquire(deadline_sanity(), QUANTUM)
+            started.set()
+            released.wait(deadline_sanity(), QUANTUM)
+            lock.release()
+
+        holder = spawn_thread(body, sanity=deadline_sanity(), name='holder')
+        # Ждать поточное событие из корутины нельзя — ждём его в потоке пула, как и положено.
+        await run_blocking(started.wait, deadline_sanity(), QUANTUM, sanity=deadline_sanity(), quantum=QUANTUM)
         try:
             with self.assertRaises(FloorViolationError):
                 lock.acquire(deadline_sanity(), QUANTUM)
@@ -161,7 +171,7 @@ class FloorRuleTest(SyncAsyncContractCase):
                 event.wait(deadline_sanity(), QUANTUM)
         finally:
             released.set()
-            holder.join(deadline_sanity(), QUANTUM)
+            await holder.result_async(deadline_sanity(), QUANTUM)
 
     async def test_non_blocking_use_from_loop_thread_is_fine(self):
         """Свободный замок из корутины берётся без ожидания — это не блокировка, коллекции так и живут."""

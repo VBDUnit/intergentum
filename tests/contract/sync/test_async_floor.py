@@ -141,11 +141,23 @@ class AsyncReadWriteLockTest(SyncAsyncContractCase):
     async def test_writer_preference_and_no_upgrade(self):
         """Писатель ждёт читателей; новые читатели ждут писателя; upgrade — ошибка; реентерабельность."""
         lock = AsyncReadWriteLock(name='rw')
-        await lock.acquire_read(deadline_sanity(), QUANTUM)
-        await lock.acquire_read(lambda: False, QUANTUM)
-        with self.assertRaises(LockUpgradeError):
-            await lock.acquire_write(deadline_sanity(), QUANTUM)
-        self.assertFalse(lock.try_acquire_write())
+        release_reader = AsyncManualResetEvent(name='release-reader')
+
+        async def reader():
+            await lock.acquire_read(deadline_sanity(), QUANTUM)
+            await lock.acquire_read(lambda: False, QUANTUM)          # повторный вход — без ожидания
+            with self.assertRaises(LockUpgradeError):
+                await lock.acquire_write(deadline_sanity(), QUANTUM)
+            with self.assertRaises(LockUpgradeError):
+                lock.try_acquire_write()
+            await release_reader.wait(deadline_sanity(), QUANTUM)
+            lock.release_read()
+            lock.release_read()
+
+        reader_task = asyncio.ensure_future(reader())
+        while lock.debug_snapshot()['readers'] < 1:
+            await asyncio.sleep(0)
+        self.assertFalse(lock.try_acquire_write(), 'писатель ждёт активного читателя')
         writer_in = []
 
         async def writer():
@@ -153,16 +165,18 @@ class AsyncReadWriteLockTest(SyncAsyncContractCase):
             writer_in.append(True)
             lock.release_write()
 
-        task = asyncio.ensure_future(writer())
+        writer_task = asyncio.ensure_future(writer())
         while lock.debug_snapshot()['writers_waiting'] < 1:
             await asyncio.sleep(0)
-        self.assertFalse(lock.try_acquire_read(), 'новый читатель ждёт ожидающего писателя')
-        lock.release_read()
-        lock.release_read()
-        await task
+        self.assertFalse(lock.try_acquire_read(), 'новый читатель (другая задача) ждёт ожидающего писателя')
+        release_reader.set()
+        await reader_task
+        await writer_task
         self.assertEqual(writer_in, [True])
         await lock.acquire_write(deadline_sanity(), QUANTUM)
         await lock.acquire_write(lambda: False, QUANTUM)
+        await lock.acquire_read(lambda: False, QUANTUM)              # писатель читает — он и так один
+        lock.release_read()
         lock.release_write()
         lock.release_write()
 

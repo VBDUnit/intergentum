@@ -11,6 +11,11 @@ from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_san
 #: Потоков в гонке на выдаче — по ТЗ («тысяча потоков не получают один объект дважды»).
 N_THREADS = 1000
 
+#: Квант ожидания ворот у тысячи потоков: 100 мс, не тестовые 5 мс — физика GIL: тысяча ожидающих,
+#: просыпающихся каждые 5 мс, — 200 000 пробуждений в секунду, и главный поток не успевает даже
+#: запустить остальных; ворота — «отпустить всех разом», точность кванта здесь не нужна.
+GATE_QUANTUM = 0.1
+
 
 class ObjectPoolTest(SyncContractCase):
     def _pool(self, **kwargs):
@@ -73,7 +78,7 @@ class ObjectPoolTest(SyncContractCase):
         gate = ManualResetEvent(name='gate')
 
         def body():
-            gate.wait(deadline_sanity(), QUANTUM)
+            gate.wait(deadline_sanity(), GATE_QUANTUM)
             for _ in range(3):
                 obj = pool.acquire(deadline_sanity(), QUANTUM)
                 if not in_use.try_add(id(obj), True):
@@ -84,6 +89,6 @@ class ObjectPoolTest(SyncContractCase):
         handles = [spawn_thread(body, sanity=deadline_sanity(), name=f'user-{i}') for i in range(N_THREADS)]
         gate.set()
         for handle in handles:
-            handle.join(deadline_sanity(), QUANTUM)
+            handle.result(deadline_sanity(), QUANTUM)
         self.assertEqual(conflicts.get(), 0)
         self.assertLessEqual(pool.idle_count(), 8 + 2)

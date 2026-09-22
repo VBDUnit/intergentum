@@ -52,7 +52,7 @@ class _Waiters:
 
     def join_all(self):
         for handle in self.handles:
-            handle.join(deadline_sanity(), QUANTUM)
+            handle.result(deadline_sanity(), QUANTUM)
 
 
 class EventsTest(SyncContractCase):
@@ -189,7 +189,7 @@ class ReadWriteLockTest(SyncContractCase):
         self.assertEqual(lock.debug_snapshot()['readers'], N_WAITERS)
         release.set()
         for handle in readers:
-            handle.join(deadline_sanity(), QUANTUM)
+            handle.result(deadline_sanity(), QUANTUM)
 
 
 class MonitorTest(SyncContractCase):
@@ -225,7 +225,7 @@ class MonitorTest(SyncContractCase):
         monitor.pulse_all()
         monitor.release()
         for handle in handles:
-            handle.join(deadline_sanity(), QUANTUM)
+            handle.result(deadline_sanity(), QUANTUM)
         self.assertEqual(passed.get(), N_WAITERS)
 
     def test_wait_follows_rule_3(self):

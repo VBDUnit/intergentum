@@ -63,7 +63,7 @@ class CompositeOperationsTest(SyncContractCase):
         handles = [spawn_thread(body, sanity=deadline_sanity(), name=f'racer-{i}') for i in range(N_RACERS)]
         gate.set()
         for handle in handles:
-            handle.join(deadline_sanity(), QUANTUM)
+            handle.result(deadline_sanity(), QUANTUM)
         self.assertEqual(factory_calls.get(), 1, 'фабрика вызвана ровно раз')
         values = results.snapshot()
         self.assertEqual(len(values), N_RACERS)

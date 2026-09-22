@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Семейство `Concurrent*`: коллекция под одним `Lock` — «пишут и читают равноправно» (арх 006 §5; навык §5.4).
+
+`ConcurrentDict` — тот же набор составных операций, что у `ReadWriteDict`, под одним замком с
+короткими критическими секциями. `ConcurrentQueue` — неблокирующая обёртка `deque`: `append`/`popleft`
+потокобезопасны сами по себе (единственная почти-lock-free структура stdlib), замок не нужен;
+`snapshot()` — через `deque.copy()` (одна неделимая C-операция; итерация по deque под мутацией
+на свободно-поточной сборке бросила бы `RuntimeError`). Правило выбора семейства: чтений в разы
+больше записей — `ReadWrite*`; иначе — `Concurrent*`; сомневаешься — `Concurrent*`.
+"""
+import collections
+
+from sync.base import LEVEL_COLLECTION, holders_alive_sanity, validate_sanity
+from sync.locks import Lock
+from sync.mutable import MutableObject
+
+
+class ConcurrentDict(MutableObject):
+    def __init__(self, name=None, *, level=LEVEL_COLLECTION, sanity=None, quantum=None):
+        MutableObject.__init__(self)
+        self._lock = Lock(name, level=level, quantum=quantum, floor_check=False)
+        if sanity is None:
+            sanity = holders_alive_sanity(self._lock)
+        else:
+            validate_sanity(sanity)
+        self._sanity = sanity
+        self._items = {}
+
+    @property
+    def name(self):
+        return self._lock.name
+
+    def __iter__(self):
+        raise TypeError(f'итерации по живой коллекции «{self.name}» не существует — обход через snapshot()')
+
+    def _held(self):
+        return self._lock.held(self._sanity)
+
+    def try_get(self, key):
+        with self._held():
+            if key in self._items:
+                return True, self._items[key]
+            return False, None
+
+    def contains(self, key):
+        with self._held():
+            return key in self._items
+
+    def size(self):
+        with self._held():
+            return len(self._items)
+
+    def __len__(self):
+        return self.size()
+
+    def snapshot(self):
+        with self._held():
+            return tuple(self._items.items())
+
+    def keys_snapshot(self):
+        with self._held():
+            return tuple(self._items)
+
+    def values_snapshot(self):
+        with self._held():
+            return tuple(self._items.values())
+
+    def set(self, key, value):
+        with self._held():
+            self._items[key] = value
+            self.notify_change()
+
+    def try_add(self, key, value):
+        with self._held():
+            if key in self._items:
+                return False
+            self._items[key] = value
+            self.notify_change()
+            return True
+
+    def get_or_add(self, key, factory):
+        with self._held():
+            if key in self._items:
+                return self._items[key]
+            value = self._items[key] = factory()
+            self.notify_change()
+            return value
+
+    def add_or_update(self, key, add, update):
+        with self._held():
+            if key in self._items:
+                value = self._items[key] = update(self._items[key])
+            else:
+                value = self._items[key] = add
+            self.notify_change()
+            return value
+
+    def try_remove(self, key):
+        with self._held():
+            if key in self._items:
+                value = self._items.pop(key)
+                self.notify_change()
+                return True, value
+            return False, None
+
+    def try_update(self, key, new, comparand):
+        with self._held():
+            if key in self._items and self._items[key] == comparand:
+                self._items[key] = new
+                self.notify_change()
+                return True
+            return False
+
+    def clear(self):
+        with self._held():
+            if self._items:
+                self._items.clear()
+                self.notify_change()
+
+    def debug_snapshot(self):
+        snapshot = self._lock.debug_snapshot()
+        snapshot['change_counter'] = self.change_counter
+        return snapshot
+
+
+class ConcurrentQueue(MutableObject):
+    """Неблокирующая очередь на `deque`: `enqueue` / `try_dequeue` / `snapshot`."""
+
+    def __init__(self, name=None):
+        MutableObject.__init__(self)
+        self._name = name if name is not None else f'ConcurrentQueue@{id(self):x}'
+        self._items = collections.deque()
+
+    @property
+    def name(self):
+        return self._name
+
+    def __iter__(self):
+        raise TypeError(f'итерации по живой коллекции «{self._name}» не существует — обход через snapshot()')
+
+    def enqueue(self, item):
+        self._items.append(item)
+        self.notify_change()
+
+    def try_dequeue(self):
+        try:
+            item = self._items.popleft()
+        except IndexError:
+            return False, None
+        self.notify_change()
+        return True, item
+
+    def size(self):
+        return len(self._items)
+
+    def __len__(self):
+        return len(self._items)
+
+    def snapshot(self):
+        return tuple(self._items.copy())
+
+    def clear(self):
+        if self._items:
+            self._items.clear()
+            self.notify_change()
+
+    def debug_snapshot(self):
+        return {'name': self._name, 'kind': 'ConcurrentQueue', 'size': len(self._items),
+                'change_counter': self.change_counter}
