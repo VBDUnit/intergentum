@@ -92,6 +92,17 @@ def _zero_layer():
     if code:
         print('[ОТКАЗ] чекер арх-доков модулей нашёл нарушения формата')
         return code
+    print('=== охрана: канон против печати ===')
+    code = _run_tool('canon_guard', ['check'])
+    if code:
+        print('[ОТКАЗ] канон разошёлся с печатью; правка канона — вердиктом, затем '
+              'python tools/canon_guard.py seal --verdict "<id>"')
+        return code
+    print('=== сторож: область захода против дифа ===')
+    code = _run_tool('canon_guard', ['guard'])
+    if code:
+        print('[ОТКАЗ] заход вышел за свою область (маркер — docs_ru/dev/TZ/CURRENT.toml)')
+        return code
     return 0
 
 

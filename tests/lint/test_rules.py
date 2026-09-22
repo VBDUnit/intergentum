@@ -50,6 +50,8 @@ REL_BY_RULE = {
     'cross_module_import': ('modules/demo/main.py', 'modules/demo/main.py'),
     'event_name_postfix': ('kernel/demo.py', 'kernel/demo.py'),
     'event_scope_match': ('kernel/demo.py', 'kernel/demo.py'),
+    'event_exists_in_registry': ('kernel/demo.py', 'kernel/demo.py'),
+    'event_derived_from_operation': ('kernel/demo.py', 'kernel/demo.py'),
 }
 
 
