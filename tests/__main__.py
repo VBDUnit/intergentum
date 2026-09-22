@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Раннер тестов системы: `python -m tests [--slow] [-v]` (`reglament_dev_00_general` §13.7).
+
+Порядок прогона — три ступени, каждая следующая начинается только если предыдущая зелёная:
+
+1. **Реестры.** `tools/update_registries.py` обновляет генерируемые реестры по фактическому состоянию
+   репозитория. Сломанный реестр останавливает прогон ДО discovery: тесты на устаревших реестрах
+   проверяют не ту систему.
+2. **Нулевой слой.** `tools/add_license_headers.py --check` (каждый файл кода несёт SPDX-заголовок) и
+   `tools/check_module_docs.py` (формальности арх-доков модулей). Ненулевой код любого из них — провал
+   прогона; «прощающего» режима нет.
+3. **Слои тестов** (§13.4). По умолчанию — быстрые: contract, unit, integration, stand, lint, golden.
+   Медленные (e2e, soak, chaos) — только по флагу `--slow` или `FMAOS_TESTS_SLOW=1`.
+
+Инструментарий — только stdlib: `unittest` + `asyncio`; сторонних раннеров, плагинов и `conftest.py`
+в системе не существует (доктрина stdlib распространяется на dev-контур). Пропусков «как flaky» нет:
+нестабильный тест — найденная гонка, то есть баг (§13.6).
+
+Скрипты нулевого слоя вызываются как функции (`importlib` + `main()`), а не подпроцессом: запуск
+подпроцесса — внешний мир, и в коде системы он живёт только в телах актов.
+"""
+import importlib.util
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TESTS_DIR = os.path.join(ROOT, 'tests')
+
+#: Быстрые слои — гоняются всегда (§13.4).
+FAST_LAYERS = ('contract', 'unit', 'integration', 'stand', 'lint', 'golden')
+#: Медленные слои — только по флагу: сутки soak и chaos в обычном прогоне не нужны (§13.4).
+SLOW_LAYERS = ('e2e', 'soak', 'chaos')
+#: Переменная окружения — вход для CI, где флаг командной строки задать некуда.
+SLOW_ENV = 'FMAOS_TESTS_SLOW'
+
+USAGE = 'использование: python -m tests [--slow] [-v|--verbose] [-h|--help]'
+
+
+def _load_tool(name):
+    """Загрузить скрипт `tools/<name>.py` как модуль и вернуть его (нужен только его `main`)."""
+    path = os.path.join(ROOT, 'tools', name + '.py')
+    spec = importlib.util.spec_from_file_location('fmaos_tool_' + name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _run_tool(name, argv):
+    """Позвать `main()` скрипта `tools/<name>.py` с заданной командной строкой; вернуть его код возврата.
+
+    `main()` этих скриптов читает `sys.argv` сам, поэтому строка подменяется на время вызова и
+    возвращается обратно — чтобы флаги раннера не утекли в инструмент и наоборот.
+    """
+    module = _load_tool(name)
+    saved = sys.argv
+    sys.argv = [os.path.join(ROOT, 'tools', name + '.py')] + list(argv)
+    try:
+        return int(module.main() or 0)
+    finally:
+        sys.argv = saved
+
+
+def _zero_layer():
+    """Реестры и нулевой слой. Возвращает 0, если всё чисто, иначе ненулевой код."""
+    print('=== реестры ===')
+    code = _run_tool('update_registries', [])
+    if code:
+        print('[ОТКАЗ] оркестратор реестров вернул', code, '— прогон остановлен до discovery')
+        return code
+    print('=== нулевой слой: заголовки лицензии ===')
+    code = _run_tool('add_license_headers', ['--check'])
+    if code:
+        print('[ОТКАЗ] есть файлы без SPDX-заголовка; дописать: python tools/add_license_headers.py')
+        return code
+    print('=== нулевой слой: формальности арх-доков модулей ===')
+    code = _run_tool('check_module_docs', [])
+    if code:
+        print('[ОТКАЗ] чекер арх-доков модулей нашёл нарушения формата')
+        return code
+    return 0
+
+
+def _discover(layers):
+    """Собрать один набор тестов из перечисленных слоёв; несуществующий слой — диагностируемая ошибка."""
+    loader = unittest.defaultTestLoader
+    suite = unittest.TestSuite()
+    for layer in layers:
+        start = os.path.join(TESTS_DIR, layer)
+        if not os.path.isdir(start):
+            raise FileNotFoundError(f'слой тестов не существует: tests/{layer} (см. reglament §13.4)')
+        suite.addTests(loader.discover(start_dir=start, top_level_dir=ROOT))
+    if loader.errors:
+        for error in loader.errors:
+            print(error)
+        raise ImportError('discovery не смог импортировать тесты — см. ошибки выше')
+    return suite
+
+
+def main(argv=None):
+    """Точка входа раннера; код возврата ненулевой при любом провале любой ступени."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if '-h' in argv or '--help' in argv:
+        print(USAGE)
+        return 0
+    slow = '--slow' in argv
+    verbose = '-v' in argv or '--verbose' in argv
+    unknown = [a for a in argv if a not in ('--slow', '-v', '--verbose')]
+    if unknown:
+        print('неизвестные аргументы:', ' '.join(unknown))
+        print(USAGE)
+        return 2
+    # CANON-QUESTION: ТЗ фазы 0 заход 01 §3.2 требует переменную окружения FMAOS_TESTS_SLOW, но
+    # навык `linters` §5.2 запрещает `os.environ` везде, кроме тел встроенных актов ядра и sync/
+    # (для `print`/`logging` исключение для `tools/` и `tests/` там названо явно, для `os.environ` — нет).
+    # Сделано по ТЗ; вопрос архитектору — распространить исключение dev-контура на `os.environ` или
+    # убрать переменную из ТЗ (см. отчёт захода, раздел «Вопросы архитектору»).
+    if os.environ.get(SLOW_ENV) == '1':
+        slow = True
+
+    code = _zero_layer()
+    if code:
+        return code
+
+    layers = FAST_LAYERS + (SLOW_LAYERS if slow else ())
+    print('=== слои:', ' '.join(layers), '===')
+    suite = _discover(layers)
+    runner = unittest.TextTestRunner(verbosity=2 if verbose else 1)
+    result = runner.run(suite)
+    return 0 if result.wasSuccessful() else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

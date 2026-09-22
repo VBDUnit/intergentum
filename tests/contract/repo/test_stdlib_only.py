@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Гейт канона: в репозитории нет сторонних зависимостей — ни в коде, ни в dev-контуре.
+
+Источник: плашка дисциплины п.5 («только stdlib — своё, не чужое»; «pip install» не существует),
+`reglament_dev_00_general` §3, `architecture_stack_overview` («ТОЛЬКО stdlib и НАШИ либы»),
+§13.7 (доктрина распространяется на тесты: клонировавший репозиторий запускает тесты, ничего не ставя).
+
+Проверка по AST, а не по тексту: `from asyncio import Lock as L` регуляркой не ловится, а комментарий
+со словом `import` — ловится (навык `linters` §1, догма 4). Это гейт состояния репозитория; полный
+набор правил импортов по областям — линтер 5.2 следующего захода фазы 0.
+"""
+import ast
+import os
+import sys
+import tomllib
+import unittest
+
+from tests.base import ROOT, FmaosTestCase
+
+#: Области кода репозитория (`CLAUDE.md`, «Где что лежит»).
+CODE_AREAS = ('sync', 'kernel', 'modules', 'tools', 'tests')
+#: Пакеты самого репозитория: импорт из них — не сторонний.
+REPO_PACKAGES = frozenset(CODE_AREAS)
+#: Файлы менеджеров пакетов: их существование означает, что зависимости у системы появились.
+#: Лок-файлы (`uv.lock`, `poetry.lock`) здесь НЕ перечислены намеренно — `architecture_stack_overview`
+#: говорит одновременно «сторонних зависимостей нет» и «лок-файл коммитится в репозиторий»; выбирать
+#: между двумя местами канона тест не вправе (плашка п.1) — вопрос архитектору в отчёте захода.
+FORBIDDEN_FILES = ('requirements.txt', 'requirements-dev.txt', 'Pipfile', 'setup.py')
+#: Сторонние раннеры и плагины, которых в dev-контуре не существует (§13.7).
+FORBIDDEN_NAMES = ('pytest', 'nose', 'hypothesis', 'mock', 'ruff', 'flake8', 'black')
+
+
+def _python_files():
+    for area in CODE_AREAS:
+        area_dir = os.path.join(ROOT, area)
+        for dirpath, dirnames, filenames in os.walk(area_dir):
+            dirnames[:] = [d for d in dirnames if d != '__pycache__']
+            for name in filenames:
+                if name.endswith('.py'):
+                    path = os.path.join(dirpath, name)
+                    yield path, os.path.relpath(path, ROOT).replace(os.sep, '/')
+
+
+def _imported_roots(tree):
+    """Корневые имена всех импортов файла; относительные импорты — свои по определению."""
+    roots = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots += [alias.name.split('.')[0] for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                continue
+            roots.append((node.module or '').split('.')[0])
+    return [r for r in roots if r]
+
+
+class StdlibOnlyTest(FmaosTestCase):
+    """Сторонних зависимостей в репозитории нет."""
+
+    def test_every_import_is_stdlib_or_repo(self):
+        """Каждый импорт в областях кода — из stdlib или из пакета репозитория."""
+        stdlib = set(sys.stdlib_module_names)
+        offences = []
+        for path, rel in _python_files():
+            with open(path, encoding='utf-8') as f:
+                tree = ast.parse(f.read(), filename=rel)
+            for root in _imported_roots(tree):
+                if root not in stdlib and root not in REPO_PACKAGES:
+                    offences.append(f'{rel}: сторонний импорт `{root}`')
+        self.assertEqual(offences, [], 'плашка п.5: сторонних библиотек не существует')
+
+    def test_no_package_manager_files(self):
+        """Нет файлов менеджеров пакетов: устанавливать нечего, потому что зависимостей нет."""
+        found = [name for name in FORBIDDEN_FILES if os.path.exists(os.path.join(ROOT, name))]
+        self.assertEqual(found, [], 'зависимостей у системы нет — файлам менеджеров пакетов взяться неоткуда')
+
+    def test_pyproject_declares_no_dependencies(self):
+        """`pyproject.toml`, если он есть, — конфигурация сборки без единой зависимости (доктрина)."""
+        path = os.path.join(ROOT, 'pyproject.toml')
+        if not os.path.exists(path):
+            return
+        with open(path, 'rb') as f:
+            conf = tomllib.load(f)
+        project = conf.get('project', {})
+        self.assertEqual(project.get('dependencies', []), [], 'зависимостей у системы нет')
+        self.assertEqual(project.get('optional-dependencies', {}), {}, 'опциональных зависимостей тоже нет')
+
+    def test_no_third_party_test_runner_mentioned(self):
+        """Ни один файл кода не поминает сторонний раннер или линтер: раннер — `unittest` из stdlib (§13.7)."""
+        offences = []
+        for path, rel in _python_files():
+            with open(path, encoding='utf-8') as f:
+                tree = ast.parse(f.read(), filename=rel)
+            for root in _imported_roots(tree):
+                if root in FORBIDDEN_NAMES:
+                    offences.append(f'{rel}: `{root}`')
+        self.assertEqual(offences, [], '§13.7: раннер — unittest + asyncio, сторонних нет')
+
+    def test_no_conftest(self):
+        """`conftest.py` и фикстуры pytest-стиля в системе не существуют — есть базовый класс `unittest`."""
+        found = [rel for _, rel in _python_files() if os.path.basename(rel) == 'conftest.py']
+        self.assertEqual(found, [], '§13.7: conftest.py — сущность pytest, которого нет')
+
+
+if __name__ == '__main__':
+    unittest.main()
