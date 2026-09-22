@@ -3,6 +3,7 @@
 """Гейт канона: `ObjectPool` (арх 006 §5 «пул объектов»; ТЗ §3 п.8)."""
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
+from sync.errors import WaitExhaustedError
 from sync.pool import ObjectPool
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
@@ -63,6 +64,23 @@ class ObjectPoolTest(SyncContractCase):
         pool.acquire(deadline_sanity(), QUANTUM)
         self.assertEqual(pool.idle_count(), 3, 'ниже min_idle − гистерезис — дозавели до min_idle')
         self.assertEqual(created.get(), 5)
+
+    def test_max_total_makes_acquire_wait_by_rule_3(self):
+        """Ревизия A.2: при потолке `max_total` и всех выданных `acquire` ждёт `release` по Правилу 3."""
+        pool, created, _ = self._pool(min_idle=0, max_idle=2, hysteresis=0, max_total=2)
+        first = pool.acquire(deadline_sanity(), QUANTUM)
+        second = pool.acquire(deadline_sanity(), QUANTUM)
+        with self.assertRaises(WaitExhaustedError) as caught:
+            pool.acquire(lambda: False, QUANTUM)
+        self.assertEqual(caught.exception.quanta, 1)
+        self.assertEqual(created.get(), 2, 'фабрика сверх потолка не зовётся')
+        waiter = spawn_thread(lambda: pool.acquire(deadline_sanity(), QUANTUM), sanity=deadline_sanity(),
+                              name='pool-waiter')
+        pool.release(first)
+        self.assertIs(waiter.result(deadline_sanity(), QUANTUM), first, 'ждавший получил освобождённый')
+        pool.release(second)
+        with self.assertRaises(ValueError):
+            ObjectPool(object, min_idle=3, max_total=2)
 
     def test_release_of_a_foreign_object_is_an_error(self):
         """Вернуть в пул чужой объект нельзя — диагностируемая ошибка, не молчаливое принятие."""

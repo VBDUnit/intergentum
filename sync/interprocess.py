@@ -17,9 +17,16 @@ pid — это часть конструкции, не опция. Правил�
 так. Файловый замок — единственный, который ОС отпускает сама (heartbeat не нужен); Windows-вариант —
 только эксклюзивный. Платформенные ветки (`fcntl`/`msvcrt`, `/proc`/`ctypes`) — норма.
 
-Многопоточность/процессность: все переходы состояния — под общим `multiprocessing`-замком `_meta`
-(держится микросекунды: две записи в память). Окно «семафор взят, heartbeat ещё не записан» — pid 0 —
-единственное место, где смерть держателя неотличима от «только что взял»; см. отчёт захода.
+Слот НАМЕРЕНИЯ (ревизия захода 1.1, п. A.1): претендент пишет свой pid + метку в слот намерения ДО
+захвата семафора ОС и снимает намерение ПОСЛЕ записи слота держателя. Поэтому у любого процесса, который
+держит семафор, всегда есть либо слот держателя, либо живое намерение: «семафор занят, держателя нет и
+живых намерений нет» = держатель умер в окне между захватом и записью — замок восстанавливается.
+Окна «семафор взят, heartbeat ещё не записан» больше не существует.
+
+Многопоточность/процессность: все переходы состояния — под служебным замком `_Meta` (mp.Lock + pid
+держателя; держится микросекунды: две-три записи в память). Умер держатель служебного замка — его
+отпускает следующий ожидающий, увидев мёртвый pid два кванта подряд (второй квант закрывает окно
+«захватил, но pid ещё не записал» живого процесса — оно микросекунды, квант — десятки миллисекунд).
 """
 import multiprocessing
 import os
@@ -36,6 +43,15 @@ from sync.locks import _Held
 DEFAULT_MAX_READERS = 64
 #: Слотов ожидающих писателей: писатель обычно один-два (кластер переменных), 16 — запас.
 DEFAULT_MAX_WAITING_WRITERS = 16
+#: Слотов намерения у мьютекса и семафора: столько процессов могут одновременно претендовать на замок;
+#: 64 — с запасом на порядок к десяткам процессов системы; слоты фиксированы (разделяемая память не растёт).
+MAX_INTENTS = 64
+#: Квант ожидания служебного замка `_Meta`: секция — микросекунды, 50 мс — нижняя граница коридора канона;
+#: мёртвый держатель признаётся по двум квантам подряд (см. шапку).
+META_QUANTUM = 0.05
+#: Предел квантов ожидания служебного замка: 200 × 50 мс = 10 с — на порядки больше любой честной
+#: секции; дальше — диагностируемая ошибка, а не вечное ожидание.
+META_LIMIT = 200
 #: Шаг опроса файлового замка: у `flock`/`locking` нет ожидания с таймаутом — опрашиваем раз в 1 мс
 #: (минимальный сон, который планировщик честно выдерживает).
 FILE_LOCK_POLL = 0.001
@@ -95,6 +111,93 @@ def _context(context):
     return context if context is not None else multiprocessing.get_context()
 
 
+class _Meta:
+    """Служебный замок состояния: `mp.Lock` + pid держателя; ожидание конечное, мёртвый держатель отпускается."""
+
+    __slots__ = ('lock', '_pid', '_name')
+
+    def __init__(self, ctx, name):
+        self.lock = ctx.Lock()
+        self._pid = ctx.RawValue('q', 0)
+        self._name = name
+
+    def __enter__(self):
+        me = os.getpid()
+        seen_dead = 0
+        for _ in range(META_LIMIT):
+            if self.lock.acquire(timeout=META_QUANTUM):
+                self._pid.value = me
+                return self
+            holder = int(self._pid.value)
+            if holder and holder != me and not pid_alive(holder):
+                seen_dead += 1
+                if seen_dead >= 2 and int(self._pid.value) == holder:
+                    # Два кванта подряд тот же мёртвый pid: держатель служебного замка умер под ним.
+                    self._pid.value = 0
+                    self.lock.release()
+            else:
+                seen_dead = 0
+        raise DeadHolderError(self._name, elapsed=META_LIMIT * META_QUANTUM, quanta=META_LIMIT,
+                              holder=f'служебный замок: pid {int(self._pid.value)}', what='захват служебного замка',
+                              reason='служебный замок состояния не отпускают дольше предела')
+
+    def __exit__(self, *exc):
+        self._pid.value = 0
+        self.lock.release()
+        return False
+
+    def note_reacquired(self):
+        """После `Condition.wait` замок снова у нас — восстановить pid держателя."""
+        self._pid.value = os.getpid()
+
+    def holder_pid(self):
+        return int(self._pid.value)
+
+
+class _Intents:
+    """Слоты намерения (pid + метка) претендентов на замок; операции — под `_Meta` вызывающего."""
+
+    __slots__ = ('_pids', '_marks')
+
+    def __init__(self, ctx, count=MAX_INTENTS):
+        self._pids = ctx.RawArray('q', count)
+        self._marks = ctx.RawArray('d', count)
+
+    def claim(self, pid, name):
+        for index in range(len(self._pids)):
+            if self._pids[index] == 0:
+                self._pids[index] = pid
+                self._marks[index] = time.monotonic()
+                return index
+        raise RuntimeError(f'«{name}»: все {len(self._pids)} слотов намерения заняты — претендентов больше, '
+                           f'чем рассчитан замок')
+
+    def release(self, index):
+        self._pids[index] = 0
+        self._marks[index] = 0.0
+
+    def sweep(self, me):
+        """Вымести мёртвые намерения; вернуть `(выметено, есть_ли_живое_чужое)`."""
+        swept = 0
+        live_foreign = False
+        for index in range(len(self._pids)):
+            pid = int(self._pids[index])
+            if not pid:
+                continue
+            if pid == me:
+                continue
+            if pid_alive(pid):
+                live_foreign = True
+            else:
+                self._pids[index] = 0
+                self._marks[index] = 0.0
+                swept += 1
+        return swept, live_foreign
+
+    def pids(self):
+        return tuple(int(pid) for pid in self._pids if pid)
+
+
 class _InterprocessBase(WaitablePrimitive):
     heavy = True
 
@@ -110,7 +213,7 @@ class _InterprocessBase(WaitablePrimitive):
 
 
 class InterprocessMutex(_InterprocessBase):
-    """Мьютекс дочерних процессов над `multiprocessing.Lock` с heartbeat держателя."""
+    """Мьютекс дочерних процессов над `multiprocessing.Lock` с heartbeat держателя и слотом намерения."""
 
     kind = 'InterprocessMutex'
     is_lock = True
@@ -119,9 +222,11 @@ class InterprocessMutex(_InterprocessBase):
         super().__init__(name, level=level, spin=spin, quantum=quantum)
         ctx = _context(context)
         self._lock = ctx.Lock()
-        self._meta = ctx.Lock()
+        self._meta = _Meta(ctx, self._name)
         self._holder = ctx.RawValue('q', 0)
         self._mark = ctx.RawValue('d', 0.0)
+        self._intents = _Intents(ctx)
+        self._intent = -1                      # локально процессу: наш слот намерения на время захвата
 
     def holder_pid(self):
         return int(self._holder.value)
@@ -138,54 +243,90 @@ class InterprocessMutex(_InterprocessBase):
     def _holder_threads(self):
         return ()
 
-    def _write_heartbeat(self, pid):
-        with self._meta:
-            self._holder.value = pid
-            self._mark.value = time.monotonic() if pid else 0.0
+    def _took(self, me):
+        """Под `_meta`: семафор наш — записать держателя, снять намерение."""
+        self._holder.value = me
+        self._mark.value = time.monotonic()
+        if self._intent >= 0:
+            self._intents.release(self._intent)
+            self._intent = -1
 
-    def _recover_dead_holder(self):
-        """Держатель мёртв → под `_meta` перепроверить и отпустить замок за него; вернуть его pid или 0."""
-        pid = self.holder_pid()
-        if pid == 0 or pid_alive(pid):
-            return 0
-        with self._meta:
-            if int(self._holder.value) != pid:
-                return 0
+    def _recover_locked(self, me):
+        """Под `_meta` после неудачной попытки: вернуть pid мёртвого держателя (0 — нет) и взяли ли мы замок."""
+        holder = self.holder_pid()
+        if holder and holder != me and not pid_alive(holder):
             self._holder.value = 0
             self._mark.value = 0.0
             self._lock.release()
-        return pid
+            return holder, False
+        if holder == 0:
+            swept, live_foreign = self._intents.sweep(me)
+            if swept and not live_foreign:
+                # Держателя нет, живых претендентов нет, а семафор был занят — умер в окне до записи слота.
+                if self._lock.acquire(block=False):
+                    self._took(me)          # освободился сам — берём честно
+                    return 0, True
+                self._lock.release()
+                return -1, False
+        return 0, False
 
     def _try_once(self, timeout):
+        me = os.getpid()
         acquired = self._lock.acquire(timeout=timeout) if timeout > 0 else self._lock.acquire(block=False)
         if acquired:
-            self._write_heartbeat(os.getpid())
+            with self._meta:
+                self._took(me)
             return True
-        dead = self._recover_dead_holder()
+        with self._meta:
+            dead, taken = self._recover_locked(me)
+        if taken:
+            return True
         if dead:
-            raise DeadHolderError(self._name, elapsed=0.0, quanta=0, holder=f'процесс pid {dead} (МЁРТВ)',
-                                  reason=f'держатель pid {dead} мёртв; замок восстановлен, следующий захват пройдёт')
+            who = f'pid {dead}' if dead > 0 else 'процесс, умерший до записи heartbeat (по слоту намерения)'
+            raise DeadHolderError(self._name, elapsed=0.0, quanta=0, holder=f'{who} (МЁРТВ)',
+                                  reason=f'держатель ({who}) мёртв; замок восстановлен, следующий захват пройдёт')
         return False
+
+    def _with_intent(self, body):
+        me = os.getpid()
+        with self._meta:
+            self._intent = self._intents.claim(me, self._name)
+        try:
+            return body()
+        finally:
+            if self._intent >= 0:
+                with self._meta:
+                    self._intents.release(self._intent)
+                    self._intent = -1
 
     def acquire(self, sanity, quantum=None):
         validate_sanity(sanity)
-        if not self._try_once(0):
-            self._wait(sanity, quantum, self._try_once)
-        self._on_acquired(_debug_mode())
+
+        def body():
+            if not self._try_once(0):
+                self._wait(sanity, quantum, self._try_once)
+            self._on_acquired(_debug_mode())
+
+        self._with_intent(body)
 
     def try_acquire(self):
-        if self._try_once(0):
-            self._on_acquired(_debug_mode())
-            return True
-        return False
+        def body():
+            if self._try_once(0):
+                self._on_acquired(_debug_mode())
+                return True
+            return False
+
+        return self._with_intent(body)
 
     def release(self):
         if self.holder_pid() != os.getpid():
             raise RuntimeError(f'release «{self._name}» не держателем: держит {self._holder_info()}, '
                                f'отпускает pid {os.getpid()}')
-        self._write_heartbeat(0)
+        with self._meta:
+            self._holder.value = 0
+            self._mark.value = 0.0
+            self._lock.release()
         self._on_released()
-        self._lock.release()
 
     def held(self, sanity, quantum=None):
         return _Held(self, sanity, quantum, self.acquire, self.release)
@@ -194,11 +335,12 @@ class InterprocessMutex(_InterprocessBase):
         snapshot = super().debug_snapshot()
         snapshot['holder_pid'] = self.holder_pid()
         snapshot['holder_mark'] = float(self._mark.value)
+        snapshot['intent_pids'] = self._intents.pids()
         return snapshot
 
 
 class InterprocessSemaphore(_InterprocessBase):
-    """Bounded-семафор дочерних процессов; каждое разрешение — слот (pid + метка); мёртвые выметаются."""
+    """Bounded-семафор дочерних процессов; разрешение — слот (pid + метка); намерение — до захвата ОС."""
 
     kind = 'InterprocessSemaphore'
 
@@ -209,9 +351,11 @@ class InterprocessSemaphore(_InterprocessBase):
         ctx = _context(context)
         self._count = count
         self._semaphore = ctx.BoundedSemaphore(count)
-        self._meta = ctx.Lock()
+        self._meta = _Meta(ctx, self._name)
         self._pids = ctx.RawArray('q', count)
         self._marks = ctx.RawArray('d', count)
+        self._intents = _Intents(ctx)
+        self._intent = -1
 
     def holder_pids(self):
         return tuple(int(pid) for pid in self._pids if pid)
@@ -220,68 +364,108 @@ class InterprocessSemaphore(_InterprocessBase):
         pids = self.holder_pids()
         return 'держат pid: ' + ', '.join(map(str, pids)) if pids else None
 
-    def _claim_slot(self, pid):
-        with self._meta:
-            for index in range(self._count):
-                if self._pids[index] == 0:
-                    self._pids[index] = pid
-                    self._marks[index] = time.monotonic()
-                    return
+    def _claim_slot_locked(self, pid):
+        for index in range(self._count):
+            if self._pids[index] == 0:
+                self._pids[index] = pid
+                self._marks[index] = time.monotonic()
+                if self._intent >= 0:
+                    self._intents.release(self._intent)
+                    self._intent = -1
+                return
         raise RuntimeError(f'семафор «{self._name}»: разрешение получено, а свободного слота нет — '
                            f'нарушен инвариант «слотов = разрешений»')
 
-    def _release_slot(self, pid):
-        with self._meta:
-            for index in range(self._count):
-                if self._pids[index] == pid:
-                    self._pids[index] = 0
-                    self._marks[index] = 0.0
-                    return True
-        return False
-
-    def sweep_dead(self):
-        """Вымести слоты мёртвых держателей, вернув их разрешения; вернуть число выметенных."""
+    def _sweep_locked(self, me):
+        """Под `_meta`: вернуть разрешения мёртвых держателей слотов и умерших в окне до записи слота."""
         swept = 0
-        with self._meta:
-            for index in range(self._count):
-                pid = int(self._pids[index])
-                if pid and not pid_alive(pid):
-                    self._pids[index] = 0
-                    self._marks[index] = 0.0
-                    self._semaphore.release()
-                    swept += 1
+        occupied = 0
+        for index in range(self._count):
+            pid = int(self._pids[index])
+            if not pid:
+                continue
+            if pid_alive(pid):
+                occupied += 1
+            else:
+                self._pids[index] = 0
+                self._marks[index] = 0.0
+                self._semaphore.release()
+                swept += 1
+        dead_intents, live_foreign = self._intents.sweep(me)
+        if dead_intents and not live_foreign:
+            # Разрешения без слота держат только процессы в окне «взял, слот не записал»; живых нет —
+            # все они мертвы: вернуть столько разрешений, сколько их не хватает до слотов.
+            free = 0
+            while self._semaphore.acquire(block=False):
+                free += 1
+            for _ in range(free):
+                self._semaphore.release()
+            for _ in range(self._count - occupied - free):
+                self._semaphore.release()
+                swept += 1
         return swept
 
+    def sweep_dead(self):
+        """Вымести мёртвых держателей, вернув их разрешения; вернуть число выметенных."""
+        with self._meta:
+            return self._sweep_locked(os.getpid())
+
     def _try_once(self, timeout):
+        me = os.getpid()
         acquired = (self._semaphore.acquire(timeout=timeout) if timeout > 0
                     else self._semaphore.acquire(block=False))
         if acquired:
-            self._claim_slot(os.getpid())
+            with self._meta:
+                self._claim_slot_locked(me)
             return True
-        if self.sweep_dead():
-            acquired = self._semaphore.acquire(block=False)
-            if acquired:
-                self._claim_slot(os.getpid())
+        with self._meta:
+            if self._sweep_locked(me) and self._semaphore.acquire(block=False):
+                self._claim_slot_locked(me)
                 return True
         return False
 
+    def _with_intent(self, body):
+        me = os.getpid()
+        with self._meta:
+            self._intent = self._intents.claim(me, self._name)
+        try:
+            return body()
+        finally:
+            if self._intent >= 0:
+                with self._meta:
+                    self._intents.release(self._intent)
+                    self._intent = -1
+
     def acquire(self, sanity, quantum=None):
         validate_sanity(sanity)
-        if not self._try_once(0):
-            self._wait(sanity, quantum, self._try_once)
-        self._on_acquired(_debug_mode())
+
+        def body():
+            if not self._try_once(0):
+                self._wait(sanity, quantum, self._try_once)
+            self._on_acquired(_debug_mode())
+
+        self._with_intent(body)
 
     def try_acquire(self):
-        if self._try_once(0):
-            self._on_acquired(_debug_mode())
-            return True
-        return False
+        def body():
+            if self._try_once(0):
+                self._on_acquired(_debug_mode())
+                return True
+            return False
+
+        return self._with_intent(body)
 
     def release(self):
-        if not self._release_slot(os.getpid()):
-            raise SemaphoreOverflowError(
-                f'release «{self._name}» процессом pid {os.getpid()}, который разрешения не держит')
-        self._semaphore.release()
+        me = os.getpid()
+        with self._meta:
+            for index in range(self._count):
+                if self._pids[index] == me:
+                    self._pids[index] = 0
+                    self._marks[index] = 0.0
+                    self._semaphore.release()
+                    return
+        raise SemaphoreOverflowError(
+            f'release «{self._name}» процессом pid {me}, который разрешения не держит')
 
     def held(self, sanity, quantum=None):
         return _Held(self, sanity, quantum, self.acquire, self.release)
@@ -290,6 +474,7 @@ class InterprocessSemaphore(_InterprocessBase):
         snapshot = super().debug_snapshot()
         snapshot['holder_pids'] = self.holder_pids()
         snapshot['count'] = self._count
+        snapshot['intent_pids'] = self._intents.pids()
         return snapshot
 
 
@@ -373,8 +558,8 @@ class InterprocessReadWriteLock(_InterprocessBase):
         ctx = _context(context)
         self._max_readers = max_readers
         self._max_waiting = max_waiting_writers
-        self._meta = ctx.Lock()
-        self._condition = ctx.Condition(self._meta)
+        self._meta = _Meta(ctx, self._name)
+        self._condition = ctx.Condition(self._meta.lock)
         self._writer = ctx.RawValue('q', 0)
         self._writer_mark = ctx.RawValue('d', 0.0)
         self._write_depth = 0                       # локально процессу: глубина входа писателя
@@ -432,6 +617,7 @@ class InterprocessReadWriteLock(_InterprocessBase):
             if remaining <= 0:
                 return False
             self._condition.wait(remaining)
+            self._meta.note_reacquired()
             dead_writer = self._sweep_locked()
             if dead_writer:
                 raise DeadHolderError(self._name, elapsed=0.0, quanta=0, holder=f'писатель pid {dead_writer} (МЁРТВ)',

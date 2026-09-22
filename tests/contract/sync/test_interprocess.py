@@ -61,6 +61,30 @@ def _child_signals_event(event):
     event.set()
 
 
+def _child_dies_in_window(mutex, started):
+    """Смерть в окне: намерение записано, семафор ОС взят, слот держателя ещё НЕ записан."""
+    with mutex._meta:
+        mutex._intent = mutex._intents.claim(os.getpid(), mutex.name)
+    mutex._lock.acquire()
+    started.set()
+    _stay_forever(CHILD_DEADLINE)
+
+
+def _child_semaphore_dies_in_window(semaphore, started):
+    with semaphore._meta:
+        semaphore._intent = semaphore._intents.claim(os.getpid(), semaphore.name)
+    semaphore._semaphore.acquire()
+    started.set()
+    _stay_forever(CHILD_DEADLINE)
+
+
+def _child_dies_holding_meta(mutex, started):
+    """Смерть под служебным замком состояния."""
+    mutex._meta.__enter__()
+    started.set()
+    _stay_forever(CHILD_DEADLINE)
+
+
 class _ChildProcess:
     """Дочерний процесс теста: запуск с ожиданием старта, убийство с ожиданием смерти."""
 
@@ -104,6 +128,36 @@ class InterprocessMutexTest(SyncContractCase):
         mutex.release()
         self.assertEqual(mutex.holder_pid(), 0)
 
+    def test_holder_dead_before_heartbeat_is_found_by_intention_slot(self):
+        """Ревизия A.1: смерть между захватом семафора ОС и записью держателя видна по слоту намерения."""
+        context = multiprocessing.get_context('spawn')
+        mutex = InterprocessMutex(name='ip-window', context=context)
+        started = InterprocessManualResetEvent(name='child-started', context=context)
+        child = _ChildProcess(self, _child_dies_in_window, mutex, started)
+        pid = child.start(started)
+        self.assertEqual(mutex.holder_pid(), 0, 'держатель не записан — окно')
+        self.assertIn(pid, mutex.debug_snapshot()['intent_pids'])
+        child.kill()
+        with self.assertRaises(WaitExhaustedError) as caught:
+            mutex.acquire(lambda: True, QUANTUM)
+        self.assertIn('намерения', str(caught.exception))
+        mutex.acquire(deadline_sanity(), QUANTUM)
+        self.assertEqual(mutex.holder_pid(), os.getpid())
+        mutex.release()
+
+    def test_dead_holder_of_the_meta_lock_is_released(self):
+        """Служебный замок состояния тоже с pid: умер под ним — следующий отпускает и проходит."""
+        context = multiprocessing.get_context('spawn')
+        mutex = InterprocessMutex(name='ip-meta', context=context)
+        started = InterprocessManualResetEvent(name='child-started', context=context)
+        child = _ChildProcess(self, _child_dies_holding_meta, mutex, started)
+        pid = child.start(started)
+        self.assertEqual(mutex._meta.holder_pid(), pid)
+        child.kill()
+        mutex.acquire(deadline_sanity(), QUANTUM)
+        mutex.release()
+        self.assertEqual(mutex._meta.holder_pid(), 0)
+
     def test_heartbeat_records_holder_pid_and_mark(self):
         """Каждый захват пишет pid держателя и монотонную метку; освобождение — стирает."""
         mutex = InterprocessMutex(name='ip-heartbeat')
@@ -124,6 +178,21 @@ class InterprocessSemaphoreTest(SyncContractCase):
         child = _ChildProcess(self, _child_holds_semaphore, semaphore, started)
         pid = child.start(started)
         self.assertIn(pid, semaphore.holder_pids())
+        self.assertFalse(semaphore.try_acquire())
+        child.kill()
+        semaphore.acquire(deadline_sanity(), QUANTUM)
+        self.assertEqual(semaphore.holder_pids(), (os.getpid(),))
+        semaphore.release()
+
+
+    def test_permit_holder_dead_before_slot_is_returned_by_intention(self):
+        """Ревизия A.1: разрешение, взятое умершим до записи слота, возвращается по слоту намерения."""
+        context = multiprocessing.get_context('spawn')
+        semaphore = InterprocessSemaphore(1, name='ip-sem-window', context=context)
+        started = InterprocessManualResetEvent(name='child-started', context=context)
+        child = _ChildProcess(self, _child_semaphore_dies_in_window, semaphore, started)
+        child.start(started)
+        self.assertEqual(semaphore.holder_pids(), ())
         self.assertFalse(semaphore.try_acquire())
         child.kill()
         semaphore.acquire(deadline_sanity(), QUANTUM)

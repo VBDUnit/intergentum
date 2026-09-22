@@ -25,8 +25,11 @@ _threads = {}
 _hierarchy = threading.local()
 
 _graph_lock = threading.Lock()
-#: ident потока → примитив, которого он ждёт (только `verbose`).
+#: Ключ ожидающего → примитив, которого он ждёт (только `verbose`). Ключ — ident потока (поточный этаж)
+#: или `('task', id(задачи))` (асинхронный этаж): граф один, рёбра обоих этажей в нём различимы.
 _waiting = {}
+#: Ключ → подпись ожидающего для распечатки цикла (задачи регистрируют её сами; потоки — по ident).
+_labels = {}
 #: ident потока → (примитив, ошибка цикла), которую он обязан бросить на ближайшем кванте (вторая
 #: сторона дедлока). Примитив нужен, чтобы яд не достался ДРУГОМУ потоку с тем же ident (ОС ident'ы
 #: переиспользует): яд действует только на ожидание того самого примитива.
@@ -117,47 +120,67 @@ def held_by_current_thread_snapshot():
 
 # --- граф ожидания -----------------------------------------------------------------------------
 
-def graph_register_wait(primitive):
-    """Ребро «поток → примитив»; при новом ребре — проверка цикла. Цикл — ошибка обеим сторонам."""
-    me = threading.get_ident()
+def graph_register_wait(primitive, me=None, label=None):
+    """Ребро «ожидающий → примитив»; при новом ребре — проверка цикла. Цикл — ошибка обеим сторонам.
+
+    `me` — ключ ожидающего (по умолчанию ident текущего потока), `label` — его подпись (для задач).
+    """
+    if me is None:
+        me = threading.get_ident()
     with _graph_lock:
         _waiting[me] = primitive
+        if label is not None:
+            _labels[me] = label
         found = _find_cycle(me, primitive)
         if found is None:
             return
         labels, raw = found
         del _waiting[me]
-        for ident, waited in raw:
-            if ident != me:
-                _poisoned[ident] = (waited, DeadlockCycleError(_rotate(labels, raw, ident)))
+        _labels.pop(me, None)
+        for key, waited in raw:
+            if key != me:
+                _poisoned[key] = (waited, DeadlockCycleError(_rotate(labels, raw, key)))
     raise DeadlockCycleError(labels)
 
 
-def graph_unregister_wait():
-    me = threading.get_ident()
+def graph_unregister_wait(me=None):
+    if me is None:
+        me = threading.get_ident()
     with _graph_lock:
         _waiting.pop(me, None)
+        _labels.pop(me, None)
 
 
-def graph_take_poison(primitive):
-    """Забрать ошибку цикла, адресованную текущему потоку за ожидание ЭТОГО примитива (или `None`)."""
-    me = threading.get_ident()
+def graph_take_poison(primitive, me=None):
+    """Забрать ошибку цикла, адресованную ожидающему за ожидание ЭТОГО примитива (или `None`)."""
+    if me is None:
+        me = threading.get_ident()
     with _graph_lock:
         entry = _poisoned.pop(me, None)
         if entry is None:
             return None
         waited, error = entry
         if waited is not primitive:
-            return None          # яд от прошлой жизни этого ident'а — не наш
+            return None          # яд от прошлой жизни этого ключа — не наш
         _waiting.pop(me, None)
+        _labels.pop(me, None)
     return error
 
 
-def graph_poison_check(primitive):
+def graph_poison_check(primitive, me=None):
     """Вторая сторона цикла узнаёт о нём на ближайшем кванте."""
-    error = graph_take_poison(primitive)
+    error = graph_take_poison(primitive, me)
     if error is not None:
         raise error
+
+
+def _label_of_key(key):
+    label = _labels.get(key)
+    if label is not None:
+        return label
+    if isinstance(key, tuple):
+        return f'task#{key[1]:x}'
+    return thread_label(key)
 
 
 def _find_cycle(start, primitive):
@@ -182,7 +205,7 @@ def _find_cycle(start, primitive):
         return False
 
     if walk(primitive):
-        return tuple((thread_label(ident), prim.name) for ident, prim in path), path
+        return tuple((_label_of_key(key), prim.name) for key, prim in path), path
     return None
 
 
@@ -197,7 +220,7 @@ def _rotate(labels, raw, ident):
 def wait_graph_snapshot():
     """Кортеж пар (поток, примитив) — кто кого ждёт сейчас (только `verbose`)."""
     with _graph_lock:
-        return tuple((thread_label(ident), primitive.name) for ident, primitive in _waiting.items())
+        return tuple((_label_of_key(key), primitive.name) for key, primitive in _waiting.items())
 
 
 def debug_mode():

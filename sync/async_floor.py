@@ -15,7 +15,7 @@
 import asyncio
 import collections
 
-from sync.base import AsyncWaitablePrimitive, _AsyncWaiters, task_label, validate_sanity
+from sync.base import AsyncWaitablePrimitive, _AsyncWaiters, task_key, task_label, validate_sanity
 from sync.errors import LockUpgradeError, SemaphoreOverflowError
 
 
@@ -48,6 +48,7 @@ class _AsyncHeld:
 
 class AsyncLock(AsyncWaitablePrimitive):
     kind = 'AsyncLock'
+    is_lock = True
 
     def __init__(self, name=None, *, quantum=None):
         super().__init__(name, quantum=quantum)
@@ -61,6 +62,9 @@ class AsyncLock(AsyncWaitablePrimitive):
 
     def _holder_info(self):
         return self._owner_label
+
+    def _holder_threads(self):
+        return (('task', id(self._owner)),) if self._owner is not None else ()
 
     async def _try_once(self, timeout):
         if self._owner is None:
@@ -107,6 +111,7 @@ class AsyncLock(AsyncWaitablePrimitive):
 
 class AsyncRLock(AsyncWaitablePrimitive):
     kind = 'AsyncRLock'
+    is_lock = True
 
     def __init__(self, name=None, *, quantum=None):
         super().__init__(name, quantum=quantum)
@@ -117,6 +122,9 @@ class AsyncRLock(AsyncWaitablePrimitive):
 
     def _holder_info(self):
         return f'{self._owner_label} (глубина {self._depth})' if self._owner is not None else None
+
+    def _holder_threads(self):
+        return (('task', id(self._owner)),) if self._owner is not None else ()
 
     def _try_take(self):
         me = _me()
@@ -202,7 +210,7 @@ class AsyncMonitor(AsyncRLock):
         self._owner_label = None
         self._waiters.notify(1)
         try:
-            await self._wait_async(sanity, quantum, self._pulse_waiters.wait, what='ожидание пульса')
+            await self._wait_async(sanity, quantum, self._pulse_waiters.wait, what='ожидание пульса', graph=False)
         finally:
             if not await self._try_once(0):
                 await self._wait_async(sanity, quantum, self._try_once, what='перезахват после wait')
@@ -227,6 +235,7 @@ class AsyncReadWriteLock(AsyncWaitablePrimitive):
     """Много читателей / один писатель для задач; предпочтение писателя; без upgrade; реентерабелен."""
 
     kind = 'AsyncReadWriteLock'
+    is_lock = True
 
     def __init__(self, name=None, *, quantum=None):
         super().__init__(name, quantum=quantum)
@@ -249,6 +258,12 @@ class AsyncReadWriteLock(AsyncWaitablePrimitive):
         if self._readers:
             return f'читатели ({len(self._readers)})'
         return None
+
+    def _holder_threads(self):
+        keys = [('task', id(task)) for task in self._readers]
+        if self._writer is not None:
+            keys.append(('task', id(self._writer)))
+        return tuple(keys)
 
     async def _try_read_once(self, timeout):
         me = _me()
@@ -282,7 +297,8 @@ class AsyncReadWriteLock(AsyncWaitablePrimitive):
     async def acquire_read(self, sanity, quantum=None):
         validate_sanity(sanity)
         if not await self._try_read_once(0):
-            await self._wait_async(sanity, quantum, self._try_read_once, what='захват на чтение')
+            await self._wait_async(sanity, quantum, self._try_read_once, what='захват на чтение',
+                                   undo=self.release_read)
         self._on_acquired()
 
     def try_acquire_read(self):
@@ -313,7 +329,8 @@ class AsyncReadWriteLock(AsyncWaitablePrimitive):
             return
         self._writers_waiting += 1
         try:
-            await self._wait_async(sanity, quantum, self._try_write_once, what='захват на запись')
+            await self._wait_async(sanity, quantum, self._try_write_once, what='захват на запись',
+                                   undo=self.release_write)
         finally:
             self._writers_waiting -= 1
             self._waiters.notify_all()

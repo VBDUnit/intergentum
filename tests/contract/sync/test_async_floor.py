@@ -5,7 +5,7 @@ import asyncio
 
 from sync.async_floor import (AsyncAutoResetEvent, AsyncLock, AsyncManualResetEvent, AsyncMonitor, AsyncQueue,
                               AsyncReadWriteLock, AsyncRLock, AsyncSemaphore)
-from sync.errors import LockUpgradeError, SemaphoreOverflowError, WaitExhaustedError
+from sync.errors import DeadlockCycleError, LockUpgradeError, SemaphoreOverflowError, WaitExhaustedError
 from tests.contract.sync._support import QUANTUM, SyncAsyncContractCase, deadline_sanity
 
 #: Число ожидающих задач в тестах «будит ровно одну из N».
@@ -190,3 +190,32 @@ class AsyncQueueTest(SyncAsyncContractCase):
         queue.enqueue('a')
         self.assertEqual(await queue.dequeue(deadline_sanity(), QUANTUM), 'a')
         self.assertEqual(queue.try_dequeue(), (False, None))
+
+
+class AsyncWaitGraphTest(SyncAsyncContractCase):
+    async def test_cycle_of_two_tasks_is_detected_for_both_sides(self):
+        """Ревизия A.3: задача A держит L1 и ждёт L2, задача B — наоборот; обе получают ошибку с циклом."""
+        first = AsyncLock(name='task-lock-one')
+        second = AsyncLock(name='task-lock-two')
+        holding_first = AsyncManualResetEvent(name='holding-first')
+        holding_second = AsyncManualResetEvent(name='holding-second')
+
+        async def body(mine, theirs, i_hold, they_hold):
+            await mine.acquire(deadline_sanity(), QUANTUM)
+            i_hold.set()
+            await they_hold.wait(deadline_sanity(), QUANTUM)
+            try:
+                await theirs.acquire(deadline_sanity(), QUANTUM)
+                theirs.release()
+            finally:
+                mine.release()
+
+        a = asyncio.ensure_future(body(first, second, holding_first, holding_second))
+        b = asyncio.ensure_future(body(second, first, holding_second, holding_first))
+        results = await asyncio.gather(a, b, return_exceptions=True)
+        for outcome in results:
+            self.assertIsInstance(outcome, DeadlockCycleError)
+            self.assertIn('task-lock-one', str(outcome))
+            self.assertIn('task-lock-two', str(outcome))
+        self.assertFalse(first.is_held())
+        self.assertFalse(second.is_held())

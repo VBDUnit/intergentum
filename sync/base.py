@@ -278,25 +278,45 @@ class AsyncWaitablePrimitive:
     def __repr__(self):
         return f'{type(self).__name__}({self._name!r})'
 
+    #: Участвует ли в графе ожидания (замки задач — да; сигналы и очереди — нет).
+    is_lock = False
+
     def _holder_info(self):
         return None
 
-    async def _wait_async(self, sanity, quantum, try_once_async, *, what='захват'):
+    def _holder_threads(self):
+        """Ключи задач-держателей — для графа ожидания (`('task', id)`)."""
+        return ()
+
+    async def _wait_async(self, sanity, quantum, try_once_async, *, what='захват', graph=True, undo=None):
         quantum = resolve_quantum(quantum)
+        verbose = graph and self.is_lock and settings.current().debug == _DEBUG_VERBOSE
+        me = task_key() if verbose else None
+        if verbose:
+            debug.graph_register_wait(self, me, task_label())
         self._waiting += 1
         started = time.monotonic()
         quanta = 0
         try:
             while True:
                 if await try_once_async(quantum):
+                    if verbose:
+                        error = debug.graph_take_poison(self, me)
+                        if error is not None:
+                            (undo or self.release)()
+                            raise error
                     return
                 quanta += 1
+                if verbose:
+                    debug.graph_poison_check(self, me)
                 if not sanity():
                     raise WaitExhaustedError(
                         self._name, elapsed=time.monotonic() - started, quanta=quanta,
                         holder=self._holder_info(), what=what)
         finally:
             self._waiting -= 1
+            if verbose:
+                debug.graph_unregister_wait(me)
 
     def _on_acquired(self):
         if settings.current().debug != _DEBUG_OFF:
@@ -305,6 +325,12 @@ class AsyncWaitablePrimitive:
     def debug_snapshot(self):
         return {'name': self._name, 'kind': self.kind, 'waiting': self._waiting,
                 'holder': self._holder_info(), 'last_acquired': self._last_acquired}
+
+
+def task_key():
+    """Ключ текущей задачи в графе ожидания: `('task', id(задачи))`; вне задачи — по потоку."""
+    task = asyncio.current_task()
+    return ('task', id(task)) if task is not None else ('task', threading.get_ident())
 
 
 def task_label():
