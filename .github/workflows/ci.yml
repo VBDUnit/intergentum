@@ -32,7 +32,11 @@ jobs:
       # ядро при старте кладёт в boot-лог оповещением INFO (`006`), и единственный способ увидеть,
       # что «свободно-поточная колонка» действительно свободно-поточная, а не подменена обычной.
       - name: Сборка Python
-        run: python -c "import sys; print(sys.version); print('GIL включён:', getattr(sys, '_is_gil_enabled', lambda: True)())"
+        # Блочный скаляр, а не строка в одну линию: двоеточие с пробелом внутри plain-скаляра YAML
+        # ломает разбор всего файла (workflow тогда не парсится, и прогон падает без единого задания).
+        run: |
+          python -c "import sys; print(sys.version)"
+          python -c "import sys; print('GIL enabled:', getattr(sys, '_is_gil_enabled', lambda: True)())"
 
       - name: Реестры
         run: python tools/update_registries.py
