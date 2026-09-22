@@ -77,31 +77,31 @@ def _zero_layer():
         print(f'[ОТКАЗ] Python {have}: система требует {need} и выше — раньше нет `tomllib`, которым '
               f'читаются все настройки, а сторонний `tomli` запрещён доктриной (зависимостей ноль)')
         return 1
-    print('=== реестры ===')
+    print('=== реестры ===', flush=True)
     code = _run_tool('update_registries', [])
     if code:
-        print('[ОТКАЗ] оркестратор реестров вернул', code, '— прогон остановлен до discovery')
+        print('[ОТКАЗ] оркестратор реестров вернул', code, '— прогон остановлен до discovery', flush=True)
         return code
-    print('=== нулевой слой: заголовки лицензии ===')
+    print('=== нулевой слой: заголовки лицензии ===', flush=True)
     code = _run_tool('add_license_headers', ['--check'])
     if code:
-        print('[ОТКАЗ] есть файлы без SPDX-заголовка; дописать: python tools/add_license_headers.py')
+        print('[ОТКАЗ] есть файлы без SPDX-заголовка; дописать: python tools/add_license_headers.py', flush=True)
         return code
-    print('=== нулевой слой: формальности арх-доков модулей ===')
+    print('=== нулевой слой: формальности арх-доков модулей ===', flush=True)
     code = _run_tool('check_module_docs', [])
     if code:
-        print('[ОТКАЗ] чекер арх-доков модулей нашёл нарушения формата')
+        print('[ОТКАЗ] чекер арх-доков модулей нашёл нарушения формата', flush=True)
         return code
-    print('=== охрана: канон против печати ===')
+    print('=== охрана: канон против печати ===', flush=True)
     code = _run_tool('canon_guard', ['check'])
     if code:
         print('[ОТКАЗ] канон разошёлся с печатью; правка канона — вердиктом, затем '
               'python tools/canon_guard.py seal --verdict "<id>"')
         return code
-    print('=== сторож: область захода против дифа ===')
+    print('=== сторож: область захода против дифа ===', flush=True)
     code = _run_tool('canon_guard', ['guard'])
     if code:
-        print('[ОТКАЗ] заход вышел за свою область (маркер — docs_ru/dev/TZ/CURRENT.toml)')
+        print('[ОТКАЗ] заход вышел за свою область (маркер — docs_ru/dev/TZ/CURRENT.toml)', flush=True)
         return code
     return 0
 
@@ -117,7 +117,7 @@ def _discover(layers):
         suite.addTests(loader.discover(start_dir=start, top_level_dir=ROOT))
     if loader.errors:
         for error in loader.errors:
-            print(error)
+            print(error, flush=True)
         raise ImportError('discovery не смог импортировать тесты — см. ошибки выше')
     return suite
 
@@ -126,14 +126,14 @@ def main(argv=None):
     """Точка входа раннера; код возврата ненулевой при любом провале любой ступени."""
     argv = list(sys.argv[1:] if argv is None else argv)
     if '-h' in argv or '--help' in argv:
-        print(USAGE)
+        print(USAGE, flush=True)
         return 0
     slow = '--slow' in argv
     verbose = '-v' in argv or '--verbose' in argv
     unknown = [a for a in argv if a not in ('--slow', '-v', '--verbose')]
     if unknown:
-        print('неизвестные аргументы:', ' '.join(unknown))
-        print(USAGE)
+        print('неизвестные аргументы:', ' '.join(unknown), flush=True)
+        print(USAGE, flush=True)
         return 2
     # Вердикт архитектора (сессия фазы 0, заход 01): `tools/` и `tests/` — оснастка РАЗРАБОТКИ, а не
     # система; читать переменные окружения им можно. Внутри самой системы (`kernel/`, `modules/`, `sync/`)
@@ -147,7 +147,7 @@ def main(argv=None):
         return code
 
     layers = FAST_LAYERS + (SLOW_LAYERS if slow else ())
-    print('=== слои:', ' '.join(layers), '===')
+    print('=== слои:', ' '.join(layers), '===', flush=True)
     suite = _discover(layers)
     runner = unittest.TextTestRunner(verbosity=2 if verbose else 1)
     result = runner.run(suite)

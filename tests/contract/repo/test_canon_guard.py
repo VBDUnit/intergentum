@@ -9,8 +9,10 @@
 канон запечатан и совпадает с печатью. Диф через git здесь не зовётся — он зависит от того, откуда
 запущены тесты; его проверяет CI, а логика решения «своё/чужое» отделена от него специально.
 """
+import io
 import os
 import unittest
+from contextlib import redirect_stdout
 
 from tests.base import ROOT, FmaosTestCase
 from tools import canon_guard
@@ -43,7 +45,9 @@ class CanonSealTest(FmaosTestCase):
     def test_seal_without_verdict_refuses(self):
         """`seal` без вердикта отказывает и ничего не пишет."""
         before = canon_guard.load_manifest(ROOT)
-        self.assertEqual(canon_guard.cmd_seal('', ROOT), 2)
+        with redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(canon_guard.cmd_seal('', ROOT), 2)
+        self.assertIn('вердикт', printed.getvalue(), 'отказ обязан объяснить причину')
         self.assertEqual(canon_guard.load_manifest(ROOT), before)
 
     def test_change_is_detected(self):
