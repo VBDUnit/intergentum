@@ -108,12 +108,20 @@ class ObjectPoolTest(SyncContractCase):
 
         handles = [spawn_thread(body, sanity=deadline_sanity(), name=f'user-{i}') for i in range(N_THREADS)]
         gate.set()
+        outcomes = []
         for handle in handles:
             try:
                 handle.result(deadline_sanity(), GATE_QUANTUM)
-            except WaitExhaustedError as error:
-                # Диагноз в лог CI: кто держит замок пула и кто кого ждёт (свободно-поточная сборка).
-                raise AssertionError(f'{error}; пул: {pool.debug_snapshot()}; граф: {sync_debug.wait_graph_snapshot()}; '
-                                     f'потоков слоя: {len(sync_debug.threads_snapshot())}') from error
+            except Exception as error:          # диагностика свободно-поточной сборки: собрать ВСЕ исходы
+                outcomes.append((handle.name, type(error).__name__, str(error)[:300]))
+        if outcomes:
+            import traceback
+            others = [o for o in outcomes if o[1] != 'WaitExhaustedError']
+            first = [(h.name, ''.join(traceback.format_exception(h._error))[-1500:])
+                     for h in handles if h._error is not None and type(h._error).__name__ != 'WaitExhaustedError'][:3]
+            raise AssertionError(
+                f'исходов с ошибкой: {len(outcomes)}, из них не-WaitExhausted: {len(others)} → {others[:5]}; '
+                f'трассы: {first}; in-use: {in_use.debug_snapshot()}; пул: {pool.debug_snapshot()}; '
+                f'потоков слоя: {len(sync_debug.threads_snapshot())}; первый: {outcomes[0]}')
         self.assertEqual(conflicts.get(), 0)
         self.assertLessEqual(pool.idle_count(), 8 + 2)
