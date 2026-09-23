@@ -58,6 +58,7 @@ class _Held:
         self._outermost = monitor.depth == 1
         if self._outermost:
             self._since = sys_time.monotonic()
+            self._lock._since = self._since
         self._previous = self._lock._operation
         self._lock._operation = self._name          # при вложении — внутреннее имя, восстанавливается на выходе
         self._token = _atomic._operation_name.set(self._name)
@@ -89,6 +90,7 @@ class KernelLock(KernelSubsystem):
         # по Правилу 3 — как замки коллекций слоя (вердикты 1.1 и 1.3).
         self._monitor = Monitor('KernelLock', level=LEVEL_KERNEL_LOCK, floor_check=False)
         self._operation = None
+        self._since = 0.0
         self._quantum = kernel.settings.lock_quantum
         self._threshold = kernel.settings.long_hold_threshold
 
@@ -108,8 +110,13 @@ class KernelLock(KernelSubsystem):
         return self._monitor.is_held_by_current_thread()
 
     def current_operation(self):
-        """Имя операции, исполняющейся под замком сейчас (внутренняя при вложении), или `None`."""
-        return self._operation
+        """`(имя, секунды удержания)` операции под замком сейчас (внутренняя при вложении) или `None`.
+
+        Время — от захвата замка внешней операцией (арх 040 §2: измеряется всегда)."""
+        name = self._operation
+        if name is None:
+            return None
+        return name, sys_time.monotonic() - self._since
 
     def report_deadline_exceeded(self, name, deadline):
         self._kernel.notifications.kernel_notify_atomic(

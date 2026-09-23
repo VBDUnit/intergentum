@@ -22,14 +22,14 @@ class Ops(KernelSubsystem):
 
     @atomic_operation('ops.outer')
     def outer_atomic(self):
-        self.seen.append(('outer-before', self._kernel.lock.current_operation(), in_atomic_operation()))
+        self.seen.append(('outer-before', self._kernel.lock.current_operation()[0], in_atomic_operation()))
         self.inner_atomic()
-        self.seen.append(('outer-after', self._kernel.lock.current_operation(), in_atomic_operation()))
+        self.seen.append(('outer-after', self._kernel.lock.current_operation()[0], in_atomic_operation()))
         return 'outer'
 
     @atomic_operation('ops.inner')
     def inner_atomic(self):
-        self.seen.append(('inner', self._kernel.lock.current_operation(), in_atomic_operation()))
+        self.seen.append(('inner', self._kernel.lock.current_operation()[0], in_atomic_operation()))
         return 'inner'
 
     @atomic_operation('ops.failing')
@@ -119,7 +119,9 @@ class ReentryAndRestoreTest(KernelContractCase):
                 with kernel.lock.held('ops.probe', lambda: False, QUANTUM):
                     pass
             self.assertIn('ops.holding', str(caught.exception))
-            self.assertEqual(kernel.lock.current_operation(), 'ops.holding')
+            name, held = kernel.lock.current_operation()
+            self.assertEqual(name, 'ops.holding')
+            self.assertGreaterEqual(held, 0.0)
         finally:
             release.set()
             self.assertEqual(holder.result(deadline_sanity(), QUANTUM), 'held')

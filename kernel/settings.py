@@ -8,7 +8,7 @@ class KernelSettings:
 
     __slots__ = ('lock_quantum', 'long_hold_threshold', 'notification_ring', 'bootlog_whole_run')
 
-    def __init__(self, *, lock_quantum=0.1, long_hold_threshold=0.05, notification_ring=256,
+    def __init__(self, *, lock_quantum=0.1, long_hold_threshold=0.15, notification_ring=256,
                  bootlog_whole_run=False):
         #: Квант ожидания `KernelLock` (навык `kernel-lock` §2: по умолчанию 100 мс — межпоточный коридор 006).
         if not isinstance(lock_quantum, (int, float)) or lock_quantum <= 0:
