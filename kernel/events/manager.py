@@ -22,7 +22,7 @@ import re
 from kernel.acts.builtin import sys_time
 from kernel.action_context import ActionFrame, action_context_snapshot, current_module, frame_scope
 from kernel.atomic import atomic_operation, current_operation_name, in_atomic_operation, sync_handler_scope
-from kernel.events.cascade import cascade_step, find_repetition
+from kernel.events.cascade import cascade_step, find_cascade_ring
 from kernel.events.declared import declared_operation_events
 from kernel.events.errors import (EventCascadeError, EventKindError, EventScopeError, PayloadSubstitutionError,
                                   SubscriptionError, SubscriptionRingError)
@@ -308,11 +308,11 @@ class KernelEventManager(KernelSubsystem):
                         f'{" → ".join(step.tail)}')
                 self._notify('ERROR', 'events.cascade_exceeded', text)
                 raise EventCascadeError(text, step.depth, step.tail)
-            period = find_repetition(step.tail)
-            if period:
+            ring = find_cascade_ring(step.tail)
+            if ring is not None:
                 self._cascades_cut.increment()
-                text = (f'повтор в цепочке событий (период {period}) на глубине {step.depth}: '
-                        f'{" → ".join(step.tail)} — кольцо разорвано раньше порога {self._limit}')
+                text = (f'повтор в цепочке событий: блок {" → ".join(ring.pattern)} повторился {ring.repeats} раза '
+                        f'на глубине {step.depth}: {" → ".join(step.tail)} — кольцо разорвано раньше порога {self._limit}')
                 self._notify('ERROR', 'events.cascade_exceeded', text)
                 raise EventCascadeError(text, step.depth, step.tail)
             # Шаги 3–5 — синхронная фаза.

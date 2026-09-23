@@ -2,23 +2,54 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Unit-тесты захода 1.4: детектор повторений, скоуп по имени, `HandlerResult`, настройки, реестр объявленных операций."""
 from kernel.events import (EMPTY_RESULT, SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK, EventVetoedError, HandlerResult,
-                           declare_operation_events, declared_operation_events, find_repetition, scope_of_name)
+                           declare_operation_events, declared_operation_events, find_cascade_ring, scope_of_name)
+from kernel.lib.repetition import Repetition, find_repetition
 from kernel.events.model import EmitResult, EventPayload
 from kernel.settings import KernelSettings
 from tests.base import FmaosTestCase
+from tests.contract.kernel.kernel_lock_and_context._support import KernelContractCase
+
+
+class KernelRepetitionDoorTest(KernelContractCase):
+    def test_kernel_find_repetition_atomic(self):
+        kernel = self.make_kernel()
+        found = kernel.kernel_find_repetition_atomic(('a', 'b', 'a', 'b', 'a', 'b'))
+        self.assertEqual((found.pattern, found.repeats), (('a', 'b'), 3))
+        self.assertIsNone(kernel.kernel_find_repetition_atomic('abc'))
+        self.assertIsNone(kernel.kernel_find_repetition_atomic('aaaa', min_period=2))
 
 
 class RepetitionTest(FmaosTestCase):
-    def test_periods(self):
-        self.assertEqual(find_repetition(()), 0)
-        self.assertEqual(find_repetition(('a',)), 0)
-        self.assertEqual(find_repetition(('a', 'a', 'a', 'a')), 0)             # период 1 — не кольцо, его меряет порог
-        self.assertEqual(find_repetition(('a', 'b', 'a')), 0)                  # полтора периода — ещё нет
-        self.assertEqual(find_repetition(('a', 'b', 'a', 'b')), 2)
-        self.assertEqual(find_repetition(('x', 'a', 'b', 'a', 'b')), 2)
-        self.assertEqual(find_repetition(('a', 'b', 'c', 'a', 'b', 'c')), 3)
-        self.assertEqual(find_repetition(('a', 'b', 'b', 'a', 'b', 'b')), 3)
-        self.assertEqual(find_repetition(('a', 'b', 'c', 'a', 'b')), 0)
+    def test_kernel_utility_reports_pattern_and_repeats(self):
+        self.assertIsNone(find_repetition(()))
+        self.assertIsNone(find_repetition(('a',)))
+        self.assertIsNone(find_repetition(('a', 'b', 'a')))                        # полтора периода — не повтор
+        self.assertIsNone(find_repetition(('a', 'b', 'c', 'a', 'b')))
+        self.assertEqual(find_repetition(('a', 'a', 'a', 'a')), Repetition(('a',), 1, 4))
+        self.assertEqual(find_repetition(('a', 'b', 'a', 'b')), Repetition(('a', 'b'), 2, 2))
+        self.assertEqual(find_repetition(('x', 'a', 'b', 'a', 'b')), Repetition(('a', 'b'), 2, 2))
+        self.assertEqual(find_repetition(('a', 'b', 'c', 'a', 'b', 'c')), Repetition(('a', 'b', 'c'), 3, 2))
+        self.assertEqual(find_repetition(('a', 'b', 'b', 'a', 'b', 'b')), Repetition(('a', 'b', 'b'), 3, 2))
+        long = ('A',) + ('B', 'C', 'D', 'E', 'F') * 5
+        self.assertEqual(find_repetition(long), Repetition(('B', 'C', 'D', 'E', 'F'), 5, 5))
+        self.assertEqual(find_repetition(long).length, 25)
+        self.assertEqual(find_repetition('abcabcabc'), Repetition(('a', 'b', 'c'), 3, 3))
+        self.assertEqual(find_repetition([1, 2, 1, 2, 1, 2], min_repeats=3), Repetition((1, 2), 2, 3))
+        self.assertIsNone(find_repetition([1, 2, 1, 2], min_repeats=3))
+        # Самый длинный периодический суффикс, не самый короткий: (x a a) × 2, а не (a) × 2.
+        self.assertEqual(find_repetition(('x', 'a', 'a', 'x', 'a', 'a')), Repetition(('x', 'a', 'a'), 3, 2))
+        with self.assertRaises(ValueError):
+            find_repetition(('a',), min_period=0)
+        with self.assertRaises(ValueError):
+            find_repetition(('a',), min_repeats=1)
+
+    def test_cascade_rule_ignores_period_one(self):
+        self.assertIsNone(find_cascade_ring(('a', 'a', 'a', 'a')))
+        self.assertIsNone(find_cascade_ring(('a', 'b', 'a')))
+        self.assertEqual(find_cascade_ring(('a', 'b', 'a', 'b')).pattern, ('a', 'b'))
+        self.assertEqual(find_cascade_ring(('a', 'b', 'c', 'a', 'b', 'c')).repeats, 2)
+
+
 
 
 class ScopeAndResultTest(FmaosTestCase):

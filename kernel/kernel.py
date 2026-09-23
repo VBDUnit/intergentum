@@ -17,6 +17,7 @@ import asyncio
 from kernel.atomic import atomic_operation
 from kernel.action_context import action_context_snapshot
 from kernel.events import KernelEventManager
+from kernel.lib.repetition import find_repetition
 from kernel.lock import KernelLock
 from kernel.notifications import BootLog, KernelNotifications
 from kernel.settings import KernelSettings
@@ -206,6 +207,15 @@ class Kernel:
         """
         snapshot = action_context_snapshot()
         return snapshot if include_self else snapshot[:-1]
+
+    @atomic_operation('kernel.find_repetition')
+    def kernel_find_repetition_atomic(self, sequence, min_period=1, min_repeats=2):
+        """Утилита ядра (концепт 040): повторяющийся блок в конце последовательности — `Repetition` или `None`.
+
+        Чистая и быстрая (KMP, O(n)); внутри ядра зовётся либа `kernel.lib.repetition` напрямую, эта операция —
+        дверь для модулей. Что считать зацикливанием — решает вызывающий.
+        """
+        return find_repetition(sequence, min_period=min_period, min_repeats=min_repeats)
 
     def debug_snapshot(self):
         return {'alive': self._alive, 'phase': self._phase, 'started': tuple(self._started),
