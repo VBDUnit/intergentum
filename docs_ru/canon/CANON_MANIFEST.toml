@@ -7,12 +7,12 @@
 "docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "b4ff29c5bcff92a46a48ba516112561d"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "0ba130e23f19a607ed6914712b3a22b4"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "af2238199ae647f7b6a718f098f148f9"
-"docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "a8c63e3a0536bf2dd855d77fe983464c"
+"docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "09067bb5a8f7575ff3b1007debb0d9f7"
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "f94dca8b321801aff713841f295f6cb4"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "31af53095edbf668156858e430dbd127"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "3268a947801611ce6e461fd6f269c059"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "fea3f54ab93cffaf467489e462df43ce"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "96f9cb5d4e4db8540269276bde712891"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "268a955debac8e711c0046b809a2e651"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "0a692e9fc5a65c7000945d6a667e5b22"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "2e8bfe444eca29f60e34e8c30f3c8554"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "bbc546d2838cd61d8d93f6a85110eec2"
@@ -187,4 +187,9 @@ files = 149
 [[history]]
 date = "2026-09-23"
 verdict = "Для генерации рандомов в идентификаторах теперь используется внутренний рандомайзер, не требующий актов взаимодействия с внешней средой. Акт теперь дергается 1 раз для инициализации зерна при загрузки системы"
+files = 149
+
+[[history]]
+date = "2026-09-23"
+verdict = "Поправки про локи/атомики из корутин, измерение времени операций под локом"
 files = 149
