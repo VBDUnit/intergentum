@@ -38,6 +38,10 @@ class RepetitionTest(FmaosTestCase):
         self.assertIsNone(find_repetition([1, 2, 1, 2], min_repeats=3))
         # Самый длинный периодический суффикс, не самый короткий: (x a a) × 2, а не (a) × 2.
         self.assertEqual(find_repetition(('x', 'a', 'a', 'x', 'a', 'a')), Repetition(('x', 'a', 'a'), 3, 2))
+        from kernel.lib.repetition import MAX_ELEMENTS
+        self.assertEqual(find_repetition('ab' * (MAX_ELEMENTS // 2)).repeats, MAX_ELEMENTS // 2)   # потолок включительно
+        with self.assertRaises(ValueError):
+            find_repetition('a' * (MAX_ELEMENTS + 1))
         with self.assertRaises(ValueError):
             find_repetition(('a',), min_period=0)
         with self.assertRaises(ValueError):
