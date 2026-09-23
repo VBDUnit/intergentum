@@ -743,7 +743,6 @@ event_semantic = [
     "broadcast_arrived_non_atomic",
     "error_raised_non_atomic",
     "global_var_changed_non_atomic",
-    "run_async",
     "snapshot_loaded_non_atomic",
     "snapshot_taken_non_atomic",
     "system_shutting_down_non_atomic",
@@ -1546,7 +1545,7 @@ act = 103
 assertion = 202
 effector = 37
 tool = 222
-event_semantic = 9
+event_semantic = 8
 event_derived = 82
 event_module = 5
 meta_key = 69

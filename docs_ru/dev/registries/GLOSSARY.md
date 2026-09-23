@@ -11,7 +11,7 @@
 | Утверждения | 202 |
 | Эффекторы | 37 |
 | Тулы | 222 |
-| События смысловые | 9 |
+| События смысловые | 8 |
 | События производные | 82 |
 | События модулей | 5 |
 | Ключи меты | 69 |
@@ -803,7 +803,6 @@ _постфикс скоупа — руками, каталог `events_catalog_
 | `broadcast_arrived_non_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | — |  |
 | `error_raised_non_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | — |  |
 | `global_var_changed_non_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | — |  |
-| `run_async` | docs_ru/dev/events_catalog_scopes.md | — |  |
 | `snapshot_loaded_non_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | — |  |
 | `snapshot_taken_non_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | — |  |
 | `system_shutting_down_non_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | — |  |
