@@ -155,34 +155,47 @@ class _OperationScope:
         return False
 
 
-def _wrap(fn, name, marker, deadline):
-    @functools.wraps(fn)
-    def wrapper(self, *args, **kwargs):
-        if marker == LONG_ATOMIC_MARKER:
-            assert_allowed_here('long_atomic')
-        lock = _lock_of(self)
-        with lock.held(name, lock.default_sanity, None):
-            with _OperationScope(name, deadline):
-                try:
-                    return fn(self, *args, **kwargs)
-                except OperationDeadlineError:
-                    lock.report_deadline_exceeded(name, deadline)
-                    raise
+def _wrap(fn, name, marker, deadline, inherit_context=False):
+    if inherit_context:
+        # Класс «атомарная*» (арх 050 §1, §4): операция не берёт замок и не меняет флагов — исполняется в
+        # контексте вызвавшего (под замком по реентерабельности либо без него). Обещание постфикса здесь —
+        # «сумма быстрых синхронных обработчиков»; линтер и `__init_subclass__` видят тот же маркер.
+        @functools.wraps(fn)
+        def wrapper(self, *args, **kwargs):
+            return fn(self, *args, **kwargs)
+    else:
+        @functools.wraps(fn)
+        def wrapper(self, *args, **kwargs):
+            if marker == LONG_ATOMIC_MARKER:
+                assert_allowed_here('long_atomic')
+            lock = _lock_of(self)
+            with lock.held(name, lock.default_sanity, None):
+                with _OperationScope(name, deadline):
+                    try:
+                        return fn(self, *args, **kwargs)
+                    except OperationDeadlineError:
+                        lock.report_deadline_exceeded(name, deadline)
+                        raise
 
     wrapper.__fmaos_operation__ = marker
     wrapper.__fmaos_operation_name__ = name
+    wrapper.__fmaos_inherits_context__ = inherit_context
     return wrapper
 
 
-def atomic_operation(name):
-    """`@atomic_operation("имя")` для `*_atomic`: захват замка, флаг, имя, кадр; тело — микросекунды."""
+def atomic_operation(name, *, inherit_context=False):
+    """`@atomic_operation("имя")` для `*_atomic`: захват замка, флаг, имя, кадр; тело — микросекунды.
+
+    `inherit_context=True` — класс «атомарная*» (эмит событий, арх 050 §4): замок не берётся, флаги не
+    меняются, тело исполняется в контексте вызвавшего; сверку скоупа делает само тело.
+    """
     if not isinstance(name, str) or not name:
         raise ValueError('имя атомарной операции — непустая строка')
 
     def decorator(fn):
         if not fn.__name__.endswith('_atomic') or fn.__name__.endswith('_long_atomic'):
             raise AtomicPostfixError(f'{fn.__qualname__}: @atomic_operation требует имя на _atomic (не _long_atomic)')
-        return _wrap(fn, name, ATOMIC_MARKER, None)
+        return _wrap(fn, name, ATOMIC_MARKER, None, inherit_context)
     return decorator
 
 

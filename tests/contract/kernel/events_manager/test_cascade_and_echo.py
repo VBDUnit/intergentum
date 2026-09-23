@@ -10,20 +10,34 @@ from tests.contract.kernel.kernel_lock_and_context._support import settings
 LIMIT = 16
 
 
-def _emitting(kernel, name, tag):
+def _emitting(kernel, name, tag, after):
+    """Обработчик модуля `tag`: реагирует только на событие от `after` — цепочка линейная, не веер.
+
+    Веер (каждый модуль реагирует на каждый эмит) дал бы факториальный взрыв вызовов задолго до порога;
+    канон меряет ГЛУБИНУ цепочки, и тест строит именно цепочку.
+    """
     def handler(payload):
-        kernel.subsystem('emitter').emit_atomic(name, Note(text=tag))
+        if payload.text == after:
+            kernel.subsystem('emitter').emit_atomic(name, Note(text=tag))
     handler.__name__ = f'on_{tag}'
     return handler
+
+
+def _chain(kernel, event, count, prefix, root='root'):
+    """`count` модулей на `event`, каждый эмитит `event` в ответ на предыдущего: глубина цепочки = count + 1."""
+    previous = root
+    for i in range(count):
+        tag = f'{prefix}{i:02d}'
+        with as_module(tag):
+            kernel.events.kernel_subscribe_atomic(event, _emitting(kernel, event, tag, previous), FORM_SYNC)
+        previous = tag
 
 
 class CascadeDepthTest(EventsContractCase):
     def test_depth_limit_error_names_tail_and_depth_restored(self):
         """Каждый из 20 модулей на событии A снова эмитит A: глубина 16 проходит, 17 → ошибка каскада с хвостом."""
         kernel = self.make_events_kernel()
-        for i in range(LIMIT + 4):
-            with as_module(f'm{i:02d}'):
-                kernel.events.kernel_subscribe_atomic(UNDER, _emitting(kernel, UNDER, f'm{i:02d}'), FORM_SYNC)
+        _chain(kernel, UNDER, LIMIT + 4, 'm')
         self.assertEqual(cascade_depth(), 0)
         with self.assertRaises(EventCascadeError) as caught:
             kernel.subsystem('emitter').emit_atomic(UNDER, Note(text='root'))
@@ -41,20 +55,16 @@ class CascadeDepthTest(EventsContractCase):
 
     def test_depth_below_limit_is_legal(self):
         kernel = self.make_events_kernel()
-        for i in range(LIMIT - 1):
-            with as_module(f'm{i:02d}'):
-                kernel.events.kernel_subscribe_atomic(UNDER, _emitting(kernel, UNDER, f'm{i:02d}'), FORM_SYNC)
+        _chain(kernel, UNDER, LIMIT - 1, 'm')
         kernel.subsystem('emitter').emit_atomic(UNDER, Note(text='root'))   # глубина ровно 16 — предел включительно
         self.assertEqual(cascade_depth(), 0)
         self.assert_no_warnings(kernel)
 
     def test_limit_from_settings(self):
         kernel = self.make_events_kernel(settings=settings(event_cascade_limit=3))
-        for i in range(5):
-            with as_module(f'm{i}'):
-                kernel.events.kernel_subscribe_atomic(UNDER, _emitting(kernel, UNDER, f'm{i}'), FORM_SYNC)
+        _chain(kernel, UNDER, 5, 'm')
         with self.assertRaises(EventCascadeError) as caught:
-            kernel.subsystem('emitter').emit_atomic(UNDER, Note())
+            kernel.subsystem('emitter').emit_atomic(UNDER, Note(text='root'))
         self.assertEqual(caught.exception.depth, 4)
 
 
@@ -62,13 +72,16 @@ class RepetitionDetectorTest(EventsContractCase):
     def test_a_b_a_b_cut_before_limit(self):
         """Кольцо A→B→A→B через разные модули рвётся детектором повторений раньше порога глубины."""
         kernel = self.make_events_kernel()
+        previous = 'root'
         for i in range(LIMIT):
-            with as_module(f'xa{i:02d}'):
-                kernel.events.kernel_subscribe_atomic(UNDER, _emitting(kernel, UNDER_2, f'xa{i:02d}'), FORM_SYNC)
-            with as_module(f'xb{i:02d}'):
-                kernel.events.kernel_subscribe_atomic(UNDER_2, _emitting(kernel, UNDER, f'xb{i:02d}'), FORM_SYNC)
+            a, b = f'xa{i:02d}', f'xb{i:02d}'
+            with as_module(a):
+                kernel.events.kernel_subscribe_atomic(UNDER, _emitting(kernel, UNDER_2, a, previous), FORM_SYNC)
+            with as_module(b):
+                kernel.events.kernel_subscribe_atomic(UNDER_2, _emitting(kernel, UNDER, b, a), FORM_SYNC)
+            previous = b
         with self.assertRaises(EventCascadeError) as caught:
-            kernel.subsystem('emitter').emit_atomic(UNDER, Note())
+            kernel.subsystem('emitter').emit_atomic(UNDER, Note(text='root'))
         self.assertLess(caught.exception.depth, LIMIT)
         self.assertEqual(caught.exception.tail, (UNDER, UNDER_2, UNDER, UNDER_2))
         self.assertIn('повтор', str(caught.exception))
@@ -82,17 +95,17 @@ class RepetitionDetectorTest(EventsContractCase):
             raise RuntimeError('упал внутри каскада')
 
         with as_module('a'):
-            kernel.events.kernel_subscribe_atomic(UNDER, _emitting(kernel, UNDER_2, 'a'), FORM_SYNC)
+            kernel.events.kernel_subscribe_atomic(UNDER, _emitting(kernel, UNDER_2, 'a', 'root'), FORM_SYNC)
         with as_module('b'):
-            kernel.events.kernel_subscribe_atomic(UNDER_2, boom, FORM_SYNC)
+            boom_id = kernel.events.kernel_subscribe_atomic(UNDER_2, boom, FORM_SYNC)
         with self.assertRaises(RuntimeError):
-            kernel.subsystem('emitter').emit_atomic(UNDER, Note())
+            kernel.subsystem('emitter').emit_atomic(UNDER, Note(text='root'))
         self.assertEqual(cascade_depth(), 0)
         with as_module('b'):
-            kernel.events.kernel_unsubscribe_all_of_atomic('b')
-        kernel.subsystem('emitter').emit_atomic(UNDER, Note())          # следующий эмит работает с нуля
+            self.assertTrue(kernel.events.kernel_unsubscribe_atomic(boom_id))
+        kernel.subsystem('emitter').emit_atomic(UNDER, Note(text='root'))   # следующий эмит работает с нуля
         self.assertEqual(cascade_depth(), 0)
-        self.assert_no_warnings(kernel, allowed=('events.subscription_auto_removed',))
+        self.assert_no_warnings(kernel)
 
 
 class AntiEchoTest(EventsContractCase):

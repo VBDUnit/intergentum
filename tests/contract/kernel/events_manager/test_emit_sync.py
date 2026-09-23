@@ -110,15 +110,16 @@ class StopTest(EventsContractCase):
 
         plan = (('security', 100, None), ('metrics', 50, HandlerResult.stop()), ('guard', 40, None),
                 ('telemetry', 30, None), ('ui', 20, None))
+        ids = {}
         for owner, priority, result in plan:
             with as_module(owner):
-                kernel.events.kernel_subscribe_atomic(UNDER, make(owner, result), FORM_SYNC, priority=priority)
+                ids[owner] = kernel.events.kernel_subscribe_atomic(UNDER, make(owner, result), FORM_SYNC, priority=priority)
         outcome = kernel.subsystem('emitter').emit_atomic(UNDER, Note())
         self.assertEqual(seen, ['security', 'metrics', 'guard'])
         self.assertEqual(outcome.stopped_by, 'metrics')
         seen.clear()
         with as_module('guard'):
-            kernel.events.kernel_unsubscribe_all_of_atomic('guard')
+            self.assertTrue(kernel.events.kernel_unsubscribe_atomic(ids['guard']))
             kernel.events.kernel_subscribe_atomic(UNDER, make('guard', HandlerResult.stop()), FORM_SYNC, priority=60)
         outcome = kernel.subsystem('emitter').emit_atomic(UNDER, Note())
         self.assertEqual(seen, ['security', 'guard'])

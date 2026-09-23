@@ -1,0 +1,424 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`KernelEventManager` — реестр типов событий, подписки, эмит (концепт 050; арх 050; навык `events-manager`).
+
+Догмы компонента: менеджер не знает семантики ни одного события (нагрузку собирает эмитент, реакции пишут
+модули); форма подписки — свойство подписчика; синхронный обработчик исполняется в контексте эмитента
+(под тем же `KernelLock` по реентерабельности либо без замка); ноль подписчиков — почти ноль цены; вето
+— не тихий дроп. Эмит — класс «атомарная*»: замок сам не берёт, наследует контекст вызвавшего; сверяет
+постфикс типа с флагом `in_atomic_operation` (под замком — только `_atomic`/`_long_atomic`).
+
+Шесть шагов эмита (навык §4): счётчик подписчиков → каскад (глубина, хвост, детектор повторений) →
+синхронная фаза (приоритет, анти-эхо, кадр и флаг на каждый обработчик, исключения наверх) →
+прерывание по критичности → вето и подмена → асинхронная фаза задачами через обёртку слоя `sync/`
+со снимком контекста. До сигнала «цикл запущен» асинхронные обработчики копятся и стравливаются по
+порядку (вердикт архитектора, 1.4).
+"""
+import contextvars
+import dataclasses
+import inspect
+import re
+
+from kernel.acts.builtin import sys_time
+from kernel.action_context import ActionFrame, action_context_snapshot, current_module, frame_scope
+from kernel.atomic import atomic_operation, current_operation_name, in_atomic_operation, sync_handler_scope
+from kernel.events.cascade import cascade_step, find_repetition
+from kernel.events.declared import declared_operation_events
+from kernel.events.errors import (EventCascadeError, EventKindError, EventScopeError, PayloadSubstitutionError,
+                                  SubscriptionError, SubscriptionRingError)
+from kernel.events.model import (EMPTY_RESULT, FORM_ASYNC_TASK, FORM_SYNC, FORMS, SCOPE_UNDER_LOCK, SCOPES,
+                                 EmitResult, EventKind, EventPayload, HandlerResult, Subscription, scope_of_name)
+from kernel.subsystem import KernelSubsystem
+from sync.atomic import Atomic
+from sync.collections_rw import ReadWriteDict, ReadWriteList, ReadWriteQueue
+from sync.tasks import TaskHandle, schedule_task
+
+#: Имя типа события — английский snake_case в casefold (арх 050 §2); шаблон статичный, из кода.
+_NAME = re.compile(r'^[a-z][a-z0-9_]*$')
+#: Владелец регистраций самого ядра (типы подсистем, подписки ядра), когда в контексте нет модуля.
+KERNEL_OWNER = 'kernel'
+#: Кадры, по которым считается эхо: обработчик модуля X этого же события уже в стеке (арх 050 §3.1).
+_HANDLER_FRAMES = ('sync_handler', 'async_handler')
+
+
+class _KindState:
+    """Тип события и его подписки: список (RW) + пересобранные отсортированные снимки + счётчик."""
+
+    __slots__ = ('kind', 'subs', 'sync_view', 'async_view', 'count')
+
+    def __init__(self, kind):
+        self.kind = kind
+        self.subs = ReadWriteList(f'events.subs:{kind.name}')
+        self.sync_view = ()
+        self.async_view = ()
+        self.count = Atomic(0)
+
+    def rebuild(self):
+        """Под `KernelLock` (мутация подписок — атомарная операция): снимки — кортежи, подмена ссылки атомарна."""
+        subs = sorted(self.subs.snapshot(), key=lambda s: (-s.priority, s.owner.casefold(), s.order))
+        self.sync_view = tuple(s for s in subs if s.form == FORM_SYNC)
+        self.async_view = tuple(s for s in subs if s.form == FORM_ASYNC_TASK)
+        self.count.set(len(subs))
+
+
+def _default_criticality(owner):
+    return False
+
+
+class KernelEventManager(KernelSubsystem):
+    """Подсистема событий: типы, подписки, эмит; `KernelLock` не берёт — наследует контекст эмитента."""
+
+    def __init__(self, kernel):
+        super().__init__(kernel, 'events')
+        self._states = ReadWriteDict('events.kinds')
+        self._by_id = ReadWriteDict('events.subscriptions')
+        self._pending = ReadWriteQueue('events.pending_async')
+        self._ids = Atomic(0)
+        self._loop = None
+        self._criticality = _default_criticality
+        self._limit = kernel.settings.event_cascade_limit
+        # Счётчики диагностики (арх 050 §1): не подписки, а Interlocked-счётчики.
+        self._emits = Atomic(0)
+        self._vetoes = Atomic(0)
+        self._stops = Atomic(0)
+        self._cascades_cut = Atomic(0)
+        self._substitutions = Atomic(0)
+        self._echoes = Atomic(0)
+
+    def _start(self):
+        # Производные типы объявленных операций: скоуп из постфикса операции, владелец — ядро.
+        for name, scope, operation in declared_operation_events():
+            self._states.try_add(name, _KindState(EventKind(name, f'производное событие операции {operation}',
+                                                            KERNEL_OWNER, scope)))
+
+    def _on_event_loop_attached(self, loop):
+        self._loop = loop
+        drained = 0
+        while True:
+            found, job = self._pending.try_dequeue()
+            if not found:
+                return drained
+            handle, fn, args, context = job
+            schedule_task(handle, fn, args, loop, context)
+            drained += 1
+
+    # --- служебное ---
+
+    def set_owner_criticality_resolver(self, resolver):
+        """Источник критичности владельца подписки (табель модулей, 060) — ставит менеджер модулей в `_start()`."""
+        if not callable(resolver):
+            raise TypeError('resolver — вызываемый «владелец → критичен ли»')
+        self._criticality = resolver
+
+    def pending_async_count(self):
+        return self._pending.size()
+
+    @staticmethod
+    def _owner():
+        return current_module() or KERNEL_OWNER
+
+    def _state(self, name):
+        found, state = self._states.try_get(name)
+        if not found:
+            raise KeyError(f'типа события «{name}» нет в реестре: тип регистрируют раньше подписчиков и эмитентов')
+        return state
+
+    # --- реестр типов ---
+
+    @atomic_operation('events.register_kind')
+    def kernel_register_event_kind_atomic(self, name, description, scope):
+        """Завести тип события: имя casefold snake_case с постфиксом скоупа; скоуп обязателен и совпадает с постфиксом."""
+        if not isinstance(name, str) or not _NAME.match(name):
+            raise EventKindError(f'имя типа события — английский snake_case в нижнем регистре, получено {name!r}')
+        by_name = scope_of_name(name)
+        if by_name is None:
+            raise EventKindError(f'имя типа события «{name}» без постфикса скоупа (_atomic/_long_atomic/_non_atomic/_async)')
+        if scope not in SCOPES:
+            raise EventKindError(f'скоуп типа «{name}» обязателен: {SCOPES}; получено {scope!r}')
+        if scope != by_name:
+            raise EventKindError(f'скоуп «{scope}» не согласован с постфиксом имени «{name}» (по имени — «{by_name}»)')
+        if not isinstance(description, str):
+            raise EventKindError(f'описание типа «{name}» — строка')
+        kind = EventKind(name, description, self._owner(), scope)
+        if not self._states.try_add(name, _KindState(kind)):
+            raise EventKindError(f'тип события «{name}» уже зарегистрирован (владелец «{self._state(name).kind.owner}»)')
+        return kind
+
+    @atomic_operation('events.kind_exists')
+    def kernel_event_kind_exists_atomic(self, name):
+        return self._states.contains(name)
+
+    @atomic_operation('events.get_kinds')
+    def kernel_get_event_kinds_atomic(self):
+        return tuple(state.kind for state in self._states.values_snapshot())
+
+    # --- подписки ---
+
+    @atomic_operation('events.subscribe')
+    def kernel_subscribe_atomic(self, name, handler, form, priority=0, emits=()):
+        """Подписка: владелец из контекста; не идемпотентна; форма ↔ класс обработчика; `emits`-граф без синхронных колец."""
+        found, state = self._states.try_get(name)
+        if not found:
+            raise SubscriptionError(f'подписка на несуществующий тип «{name}»: тип регистрируют раньше подписчиков')
+        if not callable(handler):
+            raise SubscriptionError(f'обработчик события «{name}» — вызываемый, получено {type(handler).__name__}')
+        if form not in FORMS:
+            raise SubscriptionError(f'форма подписки — одна из {FORMS}, получено {form!r}')
+        is_coroutine = inspect.iscoroutinefunction(handler)
+        if form == FORM_SYNC and is_coroutine:
+            raise SubscriptionError(f'синхронная подписка на «{name}» с async def обработчиком {handler.__name__}')
+        if form == FORM_ASYNC_TASK and not is_coroutine:
+            raise SubscriptionError(f'асинхронная подписка на «{name}» с синхронным обработчиком {handler.__name__}')
+        if not isinstance(priority, int) or isinstance(priority, bool):
+            raise SubscriptionError(f'приоритет — знаковое целое, получено {priority!r}')
+        emits = tuple(emits)
+        for emitted in emits:
+            if not self._states.contains(emitted):
+                raise SubscriptionError(f'в emits подписки на «{name}» назван несуществующий тип «{emitted}»')
+        owner = self._owner()
+        if any(sub.handler is handler for sub in state.subs.snapshot()):
+            raise SubscriptionError(f'обработчик {handler.__name__} уже подписан на «{name}» (владелец «{owner}»): '
+                                    f'подписка не идемпотентна — двойное срабатывание не должно прятаться')
+        self._check_ring(name, emits, form == FORM_SYNC, owner)
+        order = self._ids.increment() + 1
+        sub = Subscription(id=f'sub_{order}', event=name, form=form, priority=priority, handler=handler,
+                           owner=owner, critical=bool(self._criticality(owner)), emits=emits, order=order)
+        state.subs.append(sub)
+        self._by_id.set(sub.id, sub)
+        state.rebuild()
+        return sub.id
+
+    def _edges(self):
+        """Граф `emits`: событие → ((событие, синхронное ребро?), …) по всем подпискам."""
+        edges = {}
+        for sub in self._by_id.values_snapshot():
+            for emitted in sub.emits:
+                edges.setdefault(sub.event, []).append((emitted, sub.form == FORM_SYNC))
+        return edges
+
+    def _check_ring(self, name, emits, candidate_sync, owner):
+        """Кольцо через синхронные рёбра → отказ с распечаткой; через асинхронные — предупреждение."""
+        if not emits:
+            return
+        edges = self._edges()
+        ring = self._find_path(edges, emits, name, sync_only=True) if candidate_sync else None
+        if ring is not None:
+            text = ' → '.join((name,) + ring)
+            raise SubscriptionRingError((name,) + ring, f'подписка «{owner}» на «{name}» замыкает синхронное кольцо: {text}')
+        ring = self._find_path(edges, emits, name, sync_only=False)
+        if ring is not None:
+            text = ' → '.join((name,) + ring)
+            self._notify('WARNING', 'events.emits_ring_async',
+                         f'подписка «{owner}» на «{name}» замыкает кольцо через асинхронное ребро: {text} — легально, если затухает')
+
+    @staticmethod
+    def _find_path(edges, starts, target, *, sync_only):
+        """Путь от любого из `starts` к `target` по рёбрам (только синхронным или любым) или `None`."""
+        for start in starts:
+            stack = [(start, (start,))]
+            seen = set()
+            while stack:
+                node, path = stack.pop()
+                if node == target:
+                    return path
+                if node in seen:
+                    continue
+                seen.add(node)
+                for nxt, is_sync in edges.get(node, ()):
+                    if sync_only and not is_sync:
+                        continue
+                    stack.append((nxt, path + (nxt,)))
+        return None
+
+    @atomic_operation('events.unsubscribe')
+    def kernel_unsubscribe_atomic(self, subscription_id):
+        """Отписка владельцем; `True` — была, `False` — уже снята (без шума); чужая — ошибка."""
+        found, sub = self._by_id.try_get(subscription_id)
+        if not found:
+            return False
+        owner = self._owner()
+        if sub.owner != owner:
+            raise SubscriptionError(f'подписка {subscription_id} принадлежит «{sub.owner}», снимает «{owner}»: чужие не снимают')
+        self._remove(sub)
+        return True
+
+    def _remove(self, sub):
+        state = self._state(sub.event)
+        state.subs.remove_first_where(lambda s: s.id == sub.id)
+        self._by_id.try_remove(sub.id)
+        state.rebuild()
+
+    @atomic_operation('events.unsubscribe_all_of')
+    def kernel_unsubscribe_all_of_atomic(self, owner):
+        """Автоснятие при выгрузке модуля (060): снять всё владельца, предупреждение по каждой; вернуть число."""
+        removed = 0
+        for sub in self._by_id.values_snapshot():
+            if sub.owner != owner:
+                continue
+            self._remove(sub)
+            removed += 1
+            self._notify('WARNING', 'events.subscription_auto_removed',
+                         f'подписка {sub.id} модуля «{owner}» на «{sub.event}» ({sub.form}) снята ядром: модуль не снял её сам')
+        return removed
+
+    @atomic_operation('events.get_subscriptions')
+    def kernel_get_subscriptions_atomic(self, name):
+        state = self._state(name)
+        return state.sync_view + state.async_view
+
+    # --- эмит ---
+
+    @atomic_operation('events.emit', inherit_context=True)
+    def kernel_emit_atomic(self, name, payload):
+        """Эмит с готовой нагрузкой — класс «атомарная*»: контекст вызвавшего, замок не берётся (арх 050 §4)."""
+        if not isinstance(payload, EventPayload):
+            # Проверка типа не откладывается до первого подписчика: ошибка эмитента диагностируется сразу (§4).
+            raise TypeError(f'нагрузка события «{name}» — EventPayload, получено {type(payload).__name__}')
+        return self._emit(name, payload, None)
+
+    @atomic_operation('events.emit_lazy', inherit_context=True)
+    def kernel_emit_lazy_atomic(self, name, factory):
+        """Эмит с ленивой сборкой нагрузки: фабрика зовётся только при наличии подписчиков."""
+        if not callable(factory):
+            raise TypeError(f'фабрика нагрузки события «{name}» — вызываемая')
+        return self._emit(name, None, factory)
+
+    def _emit(self, name, payload, factory):
+        state = self._state(name)
+        # Шаг 0 — сверка постфикса типа с флагом замка (арх 050 §2 «Принуждение»).
+        locked = in_atomic_operation()
+        if (state.kind.scope == SCOPE_UNDER_LOCK) != locked:
+            where = f'из-под замка (операция «{current_operation_name()}»)' if locked else 'вне замка'
+            raise EventScopeError(f'событие «{name}» со скоупом «{state.kind.scope}» эмитится {where}: '
+                                  f'постфикс имени обещает другое (арх 050 §2)')
+        # Шаг 1 — счётчик подписчиков: ноль → выход без аллокаций, фабрика не вызвана.
+        if state.count.get() == 0:
+            return EMPTY_RESULT
+        self._emits.increment()
+        if factory is not None:
+            payload = factory()
+        if not isinstance(payload, EventPayload):
+            raise TypeError(f'нагрузка события «{name}» — EventPayload, получено {type(payload).__name__}')
+        payload = dataclasses.replace(payload, event=name, initiator=current_module(), time=sys_time.wall_clock_text())
+        # Шаг 2 — каскад: глубина и хвост в контексте, порог и детектор повторений; `finally` внутри `with`.
+        with cascade_step(name) as step:
+            if step.depth > self._limit:
+                self._cascades_cut.increment()
+                text = (f'каскад событий глубже порога {self._limit}: глубина {step.depth}, цепочка '
+                        f'{" → ".join(step.tail)}')
+                self._notify('ERROR', 'events.cascade_exceeded', text)
+                raise EventCascadeError(text, step.depth, step.tail)
+            period = find_repetition(step.tail)
+            if period:
+                self._cascades_cut.increment()
+                text = (f'повтор в цепочке событий (период {period}) на глубине {step.depth}: '
+                        f'{" → ".join(step.tail)} — кольцо разорвано раньше порога {self._limit}')
+                self._notify('ERROR', 'events.cascade_exceeded', text)
+                raise EventCascadeError(text, step.depth, step.tail)
+            # Шаги 3–5 — синхронная фаза.
+            payload, delivered, vetoes, stopped_by, substitutions, echoes = self._sync_phase(state, name, payload)
+        # Шаг 6 — асинхронная фаза: задачи со снимком контекста момента эмита (вне синхронной фазы каскада).
+        tasks = self._async_phase(state, name, payload, echoes)
+        return EmitResult(payload=payload, delivered=tuple(delivered), vetoes=tuple(vetoes), stopped_by=stopped_by,
+                          substitutions=tuple(substitutions), echoes=tuple(echoes), tasks=tasks)
+
+    @staticmethod
+    def _is_echo(owner, name):
+        for frame in action_context_snapshot():
+            if frame.kind in _HANDLER_FRAMES and frame.module == owner and frame.entity == name:
+                return True
+        return False
+
+    def _sync_phase(self, state, name, payload):
+        delivered, vetoes, substitutions, echoes = [], [], [], []
+        stopped_by = None
+        noncritical_stop = False
+        for sub in state.sync_view:
+            if noncritical_stop and not sub.critical:
+                continue
+            if self._is_echo(sub.owner, name):
+                echoes.append(sub.owner)
+                self._echoes.increment()
+                continue
+            frame = ActionFrame(kind='sync_handler', module=sub.owner, entity=name)
+            with frame_scope(frame), sync_handler_scope(f'{sub.owner}:{getattr(sub.handler, "__name__", "?")}'):
+                result = sub.handler(payload)            # исключение не глотается: летит эмитировавшей операции
+            delivered.append(sub.owner)
+            if result is None:
+                continue
+            if not isinstance(result, HandlerResult):
+                raise TypeError(f'синхронный обработчик «{sub.owner}» события «{name}» вернул {type(result).__name__}: '
+                                f'допустимы None или HandlerResult')
+            if result.substitutions:
+                payload = self._substitute(payload, sub, name, result.substitutions)
+                substitutions.append((sub.owner, tuple(result.substitutions)))
+                self._substitutions.increment()
+            if result.veto_reason is not None:
+                vetoes.append((sub.owner, result.veto_reason))
+                self._vetoes.increment()
+            if result.stopped:
+                stopped_by = sub.owner
+                self._stops.increment()
+                if sub.critical:
+                    break                                 # критический стоп — никого дальше
+                noncritical_stop = True                   # некритический — критические вызываются всё равно
+        return payload, delivered, vetoes, stopped_by, substitutions, echoes
+
+    @staticmethod
+    def _substitute(payload, sub, name, fields):
+        forbidden = set(fields) - set(type(payload).SUBSTITUTABLE)
+        if forbidden:
+            raise PayloadSubstitutionError(
+                f'обработчик «{sub.owner}» события «{name}» подменяет поля {sorted(forbidden)}, не объявленные '
+                f'подменяемыми у {type(payload).__name__} (объявлены: {sorted(type(payload).SUBSTITUTABLE)})')
+        return dataclasses.replace(payload, substituted_by=payload.substituted_by + (sub.owner,), **fields)
+
+    def _async_phase(self, state, name, payload, echoes):
+        if not state.async_view:
+            return ()
+        context = contextvars.copy_context()             # снимок контекста момента эмита — один на фазу
+        tasks = []
+        for sub in state.async_view:
+            if self._is_echo(sub.owner, name):
+                echoes.append(sub.owner)
+                self._echoes.increment()
+                continue
+            handle = TaskHandle(f'{sub.owner}:{getattr(sub.handler, "__name__", "?")}@{name}',
+                                on_done=self._make_done_callback(sub, name))
+            job = (handle, self._run_handler, (sub, payload, name), context)
+            loop = self._loop
+            if loop is None:
+                self._pending.enqueue(job)                # цикла ещё нет — копим до сигнала «цикл запущен»
+            else:
+                schedule_task(handle, self._run_handler, (sub, payload, name), loop, context)
+            tasks.append(handle)
+        return tuple(tasks)
+
+    async def _run_handler(self, sub, payload, name):
+        with frame_scope(ActionFrame(kind='async_handler', module=sub.owner, entity=name)):
+            result = await sub.handler(payload)
+        if isinstance(result, HandlerResult) and (result.veto_reason is not None or result.substitutions):
+            self._notify('WARNING', 'events.async_result_ignored',
+                         f'асинхронный обработчик «{sub.owner}» события «{name}» вернул '
+                         f'{"вето" if result.veto_reason is not None else ""}'
+                         f'{" и " if result.veto_reason is not None and result.substitutions else ""}'
+                         f'{"подмену" if result.substitutions else ""} — игнорировано: из асинхронной формы нельзя')
+        return result
+
+    def _make_done_callback(self, sub, name):
+        def on_done(handle):
+            # Перехват ошибки фоновой задачи (080 слой 2): виновник — владелец подписки; `ErrorKind` — заход 16.
+            if handle.error is not None:
+                self._notify('ERROR', 'events.handler_failed',
+                             f'асинхронный обработчик «{sub.owner}» события «{name}» упал: '
+                             f'{type(handle.error).__name__}: {handle.error}')
+        return on_done
+
+    def debug_snapshot(self):
+        snapshot = super().debug_snapshot()
+        snapshot.update({'kinds': self._states.size(), 'subscriptions': self._by_id.size(),
+                         'pending_async': self._pending.size(), 'loop_attached': self._loop is not None,
+                         'emits': self._emits.get(), 'vetoes': self._vetoes.get(), 'stops': self._stops.get(),
+                         'cascades_cut': self._cascades_cut.get(), 'substitutions': self._substitutions.get(),
+                         'echoes': self._echoes.get()})
+        return snapshot

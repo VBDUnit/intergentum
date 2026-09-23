@@ -13,6 +13,7 @@ kernel_function = [
     "kernel_assertion_tree_has_async_nodes_atomic",
     "kernel_assertion_tree_replace_async_nodes_non_atomic",
     "kernel_attach_chunk_by_id_atomic",
+    "kernel_attach_event_loop_non_atomic",
     "kernel_block_process_spawn_atomic",
     "kernel_broadcast_atomic",
     "kernel_broadcast_received_atomic",
@@ -84,6 +85,7 @@ kernel_function = [
     "kernel_get_module_public_functions_atomic",
     "kernel_get_or_register_act_atomic",
     "kernel_get_running_tools_atomic",
+    "kernel_get_subscriptions_atomic",
     "kernel_get_tool_info_atomic",
     "kernel_get_tools_atomic",
     "kernel_get_tools_in_group_atomic",
@@ -127,6 +129,7 @@ kernel_function = [
     "kernel_tool_exists_atomic",
     "kernel_unblock_process_spawn_atomic",
     "kernel_unload_module_async",
+    "kernel_unsubscribe_all_of_atomic",
     "kernel_unsubscribe_atomic",
     "kernel_update_tool_async",
     "kernel_wait_world_resumed_async",
@@ -1538,7 +1541,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 130
+kernel_function = 133
 kernel_class = 21
 global_variable = 1
 act = 103
@@ -1552,4 +1555,4 @@ meta_key = 69
 setting = 392
 notification = 179
 module = 43
-conflicts = 2
+conflicts = 5

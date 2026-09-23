@@ -14,9 +14,11 @@ import contextvars
 import dataclasses
 
 #: Виды кадров (арх 040 §2.1): функция модуля / тело тула / синхронный обработчик / акт / публичная функция
-#: / эффектор / атомарная операция ядра.
+#: / эффектор / атомарная операция ядра / асинхронный обработчик события (кадр задачи обработчика: по нему
+#: анти-эхо менеджера событий закрывает асинхронный случай — арх 041 §7; в списке 040 §2.1 его нет,
+#: CANON-QUESTION в отчёте 1.4).
 FRAME_KINDS = frozenset(('module_function', 'tool_body', 'sync_handler', 'act', 'public_function', 'effector',
-                         'atomic_operation'))
+                         'atomic_operation', 'async_handler'))
 
 _stack = contextvars.ContextVar('fmaos_action_context', default=())
 

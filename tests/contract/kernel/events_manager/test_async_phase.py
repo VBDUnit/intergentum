@@ -58,8 +58,8 @@ class AsyncHandlerContextTest(EventsAsyncContractCase):
         for task in result.tasks:
             await task.result_async(deadline_sanity(), QUANTUM)
         warned = self.notifications(kernel, code='events.async_result_ignored', severity='WARNING')
-        self.assertEqual(sorted(('late' in str(n.payload), 'later' in str(n.payload)) for n in warned),
-                         [(False, True), (True, True)])
+        self.assertEqual(sorted(('«late»' in str(n.payload), '«later»' in str(n.payload)) for n in warned),
+                         [(False, True), (True, False)])
         self.assert_no_warnings(kernel, allowed=('events.async_result_ignored',))
 
     async def test_async_handler_error_is_notified_not_raised(self):

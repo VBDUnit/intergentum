@@ -12,8 +12,11 @@
 Interlocked-сторожем (`Kernel._alive_flag`, CompareExchange 0→1) — состояние самого класса-синглтона,
 а не глобальный объект уровня модуля; снаружи поле не видно (арх 040 §1.1).
 """
+import asyncio
+
 from kernel.atomic import atomic_operation
 from kernel.action_context import action_context_snapshot
+from kernel.events import KernelEventManager
 from kernel.lock import KernelLock
 from kernel.notifications import BootLog, KernelNotifications
 from kernel.settings import KernelSettings
@@ -35,8 +38,9 @@ class KernelNotAliveError(RuntimeError):
 class Kernel:
     """Композитор: создаёт и держит подсистемы; порядок `_start` — список зависимостей (навык `kernel` §3)."""
 
-    #: Порядок зависимостей (навык `kernel` §3): замок и оповещения — первыми; следующие заходы добавляют свои.
-    SUBSYSTEMS = (('lock', KernelLock), ('notifications', KernelNotifications))
+    #: Порядок зависимостей (навык `kernel` §3): замок и оповещения — первыми, события — сразу за ними
+    #: (арх 050 §1: события нужны всем остальным подсистемам); следующие заходы добавляют свои.
+    SUBSYSTEMS = (('lock', KernelLock), ('notifications', KernelNotifications), ('events', KernelEventManager))
     #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
     _alive_kernel = None
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
@@ -54,6 +58,7 @@ class Kernel:
         self._phase = 'constructing'
         self._constructing = None
         self._alive = False
+        self._event_loop = None
         # Флаг — сам факт «ядро собирается или живёт»: проверять `is_alive()` нельзя, окно между
         # регистрацией и стартом пустило бы второе ядро. CompareExchange 0→1 выигрывает ровно один конструктор.
         if Kernel._alive_flag.compare_exchange(0, 1) != 0:
@@ -104,6 +109,10 @@ class Kernel:
     @property
     def notifications(self):
         return self._subsystem_for('notifications')
+
+    @property
+    def events(self):
+        return self._subsystem_for('events')
 
     def subsystem(self, name):
         return self._subsystem_for(name)
@@ -156,6 +165,38 @@ class Kernel:
             cls._alive_kernel = None
             cls._alive_flag.set(0)      # поле очищено раньше флага: победитель следующего 0→1 видит пустое поле
 
+    # --- цикл событий ---
+
+    @property
+    def event_loop(self):
+        """Цикл, который ядру дал `main` сигналом «цикл запущен», или `None` до него."""
+        return self._event_loop
+
+    def kernel_attach_event_loop_non_atomic(self):
+        """Сигнал «цикл запущен» (070 §2 шаг 7): зовётся `main` изнутри работающего цикла, один раз.
+
+        Ядро циклом не владеет и само его не ищет: до сигнала асинхронные обработчики событий копятся у
+        менеджера событий, по сигналу стравливаются в порядке постановки. Возвращает число поставленных
+        при стравливании задач; повтор с тем же циклом — 0; другой цикл — ошибка.
+        # CANON-QUESTION: в 070 §2 шаг 7 сигнала нет («main передаёт управление циклу») — отчёт 1.4, вопрос 1.
+        """
+        loop = asyncio._get_running_loop()
+        if loop is None:
+            raise RuntimeError('kernel_attach_event_loop_non_atomic: работающего цикла нет — сигнал даётся изнутри цикла')
+        if not self._alive:
+            raise KernelNotAliveError('Kernel не жив: цикл прикреплять некуда')
+        if self._event_loop is loop:
+            return 0
+        if self._event_loop is not None:
+            raise RuntimeError('ядру уже дан другой цикл: один процесс — один цикл')
+        self._event_loop = loop
+        drained = 0
+        for name in self._started:
+            drained += int(self._subsystems[name]._on_event_loop_attached(loop) or 0)
+        self.notifications.kernel_notify_atomic('INFO', 'kernel.boot', f'цикл запущен; стравлено задач: {drained}',
+                                                source='kernel')
+        return drained
+
     @atomic_operation('kernel.get_action_context')
     def kernel_get_action_context_atomic(self, include_self=False):
         """Снимок-кортеж кадров контекста действия (арх 040 §2.1) — чистая атомарная операция.
@@ -168,4 +209,5 @@ class Kernel:
 
     def debug_snapshot(self):
         return {'alive': self._alive, 'phase': self._phase, 'started': tuple(self._started),
+                'event_loop': self._event_loop is not None,
                 'subsystems': {name: sub.debug_snapshot() for name, sub in self._subsystems.items()}}
