@@ -5,21 +5,21 @@
 
 [files]
 "docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "b4ff29c5bcff92a46a48ba516112561d"
-"docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "0ba130e23f19a607ed6914712b3a22b4"
+"docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "a03b606bfcb1d219535d252cc48247cc"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "af2238199ae647f7b6a718f098f148f9"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "09067bb5a8f7575ff3b1007debb0d9f7"
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "f94dca8b321801aff713841f295f6cb4"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "31af53095edbf668156858e430dbd127"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "3268a947801611ce6e461fd6f269c059"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "fea3f54ab93cffaf467489e462df43ce"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "268a955debac8e711c0046b809a2e651"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "3c712cea9c92c4adeca4834b9ec2f171"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "0a692e9fc5a65c7000945d6a667e5b22"
-"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "2e8bfe444eca29f60e34e8c30f3c8554"
+"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "f693d4283143f6f48c125e060a4b6fd3"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "bbc546d2838cd61d8d93f6a85110eec2"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "1497b6ab2c6498d7b63831000876b8cd"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "b54d98d728334472912846c961e49486"
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "41fc3149000809f3bd76f96ae9ee5df0"
-"docs_ru/canon/architecture/kernel/architecture_050_events.md" = "77f18bf4fe3c6c2fa7cba549152a7cd5"
+"docs_ru/canon/architecture/kernel/architecture_050_events.md" = "8d2d80d9e9b6faf2b375ab5f12247aa6"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "dde4a8b8da342592b4ad5245595e89c1"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "19b652ad227124b3b653a9c3b0b5a1f7"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "6cb8d105637689ea5fbf2d0dd7964022"
@@ -90,7 +90,7 @@
 "docs_ru/canon/concept/kernel/concept_020_activity.md" = "142a998f43bfc9fe740a9148ff99df91"
 "docs_ru/canon/concept/kernel/concept_030_room.md" = "b2d64ecf3674592c89b2e647ffb1aa62"
 "docs_ru/canon/concept/kernel/concept_040_kernel.md" = "94fdb6b71c6b0762456058db3bd406a4"
-"docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "bd447a0bc28878a078fe55973e4fa7b7"
+"docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "5dbc2efa8ca50b6e942bd95a85eff756"
 "docs_ru/canon/concept/kernel/concept_042_kernel_rules_engine.md" = "a807c2f4acfa6fc73dd1f3f9ce017eb4"
 "docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "afa52124b004ac74acbc4fbe786cef8a"
 "docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "49685929f144ee00c96fd5c214742f4c"
@@ -202,4 +202,9 @@ files = 149
 [[history]]
 date = "2026-09-23"
 verdict = "+ Доработки каталога событий"
+files = 149
+
+[[history]]
+date = "2026-09-24"
+verdict = "+ Две отдельные функции для эмита событий"
 files = 149
