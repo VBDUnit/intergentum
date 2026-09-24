@@ -14,7 +14,7 @@ import shutil
 import stat
 import time
 
-from kernel.acts.model import ActArgument, KIND_BARE, PUBLIC, SYNC, ASYNC
+from kernel.acts.model import ActArgument, KIND_BARE, KIND_WRAPPED, PUBLIC, SYNC, ASYNC
 from sync.threads import run_blocking
 
 READ = ('filesystem', 'local')
@@ -413,14 +413,53 @@ async def binary_check_filled_async(path, byte_value, chunk_size=1048576):
     return await run_blocking(binary_check_filled, path, byte_value, chunk_size, sanity=_deadline_sanity(STEP_DEADLINE))
 
 
-def _acts():
+# --- обёртка актов, трогающих содержимое файлов: спросить менеджер блоков (арх 040 §6.2; концепт 010) ---
+
+#: Акты, трогающие СОДЕРЖИМОЕ файла, — обёрнутые: `(позиции аргументов-путей, изменяет ли файл)`; у сессии
+#: изменение зависит от режима (`'mode'`). Метаданные и папки (`fs.file.info/exists`, `fs.dir.*`) — голые.
+GUARDED = {
+    'fs.file.read': ((0,), False), 'fs.file.write': ((0,), True), 'fs.file.append': ((0,), True),
+    'fs.file.rename': ((0, 1), True), 'fs.file.delete': ((0,), True), 'fs.file.session.open': ((0,), 'mode'),
+    'fs.binary.read': ((0,), False), 'fs.binary.write': ((0,), True), 'fs.binary.append': ((0,), True),
+    'fs.binary.patch': ((0,), True), 'fs.binary.probe': ((0,), False), 'fs.binary.hash': ((0,), False),
+    'fs.binary.scan_signature': ((0,), False), 'fs.binary.check_filled': ((0,), False),
+    'fs.binary.stream_read.begin': ((0,), False), 'fs.binary.stream_write.begin': ((0,), True),
+}
+
+
+def _guard(kernel, act_name, positions, mutating, *args, call_body, raise_external_touched):
+    """Обёртка акта (внутренняя среда, замыкание над ядром легально): своп-файл → отказ, файл под блоком-ссылкой
+    при изменении → предупреждение или отказ по настройке; затем тело с теми же аргументами (0 или 1 раз)."""
+    if kernel.is_started('blocks'):
+        blocks = kernel.subsystem('blocks')
+        if mutating == 'mode':
+            mutates = len(args) > 1 and args[1] != 'read'
+        else:
+            mutates = mutating
+        for position in positions:
+            if position < len(args) and isinstance(args[position], str):
+                blocks.kernel_check_file_access_atomic(act_name, args[position], mutates)
+    return call_body(*args)
+
+
+def _wrapper_for(kernel, name):
+    guarded = GUARDED.get(name)
+    if guarded is None or kernel is None:
+        return None
+    positions, mutating = guarded
+    return functools.partial(_guard, kernel, name, positions, mutating)
+
+
+def _acts(kernel=None):
     from kernel.acts.builtin.providers import ActSpec
     P = ActArgument('path', kind='path')
     D = ActArgument('data', kind='bytes')
     T = ActArgument('talon', kind='talon')
 
     def spec(name, body, categories, description, arguments=(), sync=SYNC):
-        return ActSpec(name, body, categories, arguments, sync, description, KIND_BARE, PUBLIC)
+        wrapper = _wrapper_for(kernel, name)
+        return ActSpec(name, body, categories, arguments, sync, description,
+                       KIND_WRAPPED if wrapper is not None else KIND_BARE, PUBLIC, wrapper)
     specs = (
         spec('fs.file.read', file_read, READ, 'прочитать файл целиком', (P,)),
         spec('fs.file.write', file_write, WRITE, 'записать файл целиком', (P, D, ActArgument('overwrite', kind='bool'))),
@@ -464,9 +503,12 @@ def _acts():
         spec('fs.binary.stream_write.next', stream_write_next, WRITE, 'записать кусок', (T, D), ASYNC),
         spec('fs.binary.stream_write.finish', stream_write_finish, WRITE, 'завершить потоковую запись', (T,), ASYNC),
     )
-    # Каждая синхронная операция существует и асинхронным двойником `<имя>_async` (то же тело в пуле).
+    # Каждая синхронная операция существует и асинхронным двойником `<имя>_async` (то же тело в пуле); обёртка —
+    # та же, что у синхронного (обёртка синхронна, тело двойника — async def, это допустимо у async-акта).
     twins = tuple(ActSpec(f'{s.name}_async', globals()[f'{s.body.__name__}_async'], s.categories, s.arguments, ASYNC,
-                          f'{s.description} (асинхронно)', KIND_BARE, PUBLIC) for s in specs if s.sync == SYNC)
+                          f'{s.description} (асинхронно)', s.kind, PUBLIC,
+                          _wrapper_for(kernel, s.name) if s.wrapper is not None else None)
+                  for s in specs if s.sync == SYNC)
     return specs + twins
 
 

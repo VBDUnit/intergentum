@@ -6,7 +6,7 @@ import tempfile
 
 from kernel.acts import ActNotRegisteredError, TalonError
 from tests.contract.kernel.acts_manager._support import (ActsAsyncContractCase, ActsContractCase, KIND_BARE,
-                                                         as_module)
+                                                         KIND_WRAPPED, as_module)
 
 
 class FsDomainTest(ActsContractCase):
@@ -46,7 +46,10 @@ class FsDomainTest(ActsContractCase):
                 get('fs.file.read').run(moved)
             self.assertGreaterEqual(len(get('fs.drive.list').run().value), 1)
         for act in kernel.acts.kernel_find_acts_atomic('fs.*', max_results=100):
-            self.assertEqual((act.kind, act.is_kernel_act), (KIND_BARE, True), act.name)
+            # Акты, трогающие содержимое файлов, — обёрнутые (обёртка спрашивает менеджер блоков, заход 1.6);
+            # метаданные и папки — голые.
+            self.assertIn(act.kind, (KIND_BARE, KIND_WRAPPED), act.name)
+            self.assertTrue(act.is_kernel_act, act.name)
             self.assertIn('filesystem', act.categories)
         self.assert_no_warnings(kernel)
 

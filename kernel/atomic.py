@@ -174,6 +174,27 @@ def check_deadline():
             f'дедлайн операции «{_operation_name.get()}» истёк ({deadline!r} по монотонным часам)')
 
 
+def detached_context():
+    """Копия текущего контекста без флагов замка и обработчика — для задач, которые ставятся из-под замка.
+
+    `copy_context()` внутри атомарной операции уносит в задачу `in_atomic_operation=True`: гейты в задаче
+    считали бы, что она под замком, и запрещали бы ей акты. Кадры `ActionContext` (кто поставил задачу)
+    сохраняются — это происхождение задачи; флаги — состояние потока-постановщика, задаче они не принадлежат.
+    """
+    context = contextvars.copy_context()
+    context.run(_reset_lock_flags)
+    return context
+
+
+def _reset_lock_flags():
+    _in_atomic.set(False)
+    _operation_name.set(None)
+    _in_sync_handler.set(False)
+    _handler_name.set(None)
+    _deadline.set(None)
+    sync_context.current_operation.set(None)
+
+
 def _lock_of(owner):
     kernel = getattr(owner, '_kernel', None)
     return (kernel if kernel is not None else owner).lock

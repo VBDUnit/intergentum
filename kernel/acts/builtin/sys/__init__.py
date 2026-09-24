@@ -9,6 +9,7 @@ import os
 import platform
 import secrets
 import socket
+import sys
 import time
 
 from kernel.acts.model import ActArgument, KIND_ATOMIC, PUBLIC, SYNC
@@ -68,12 +69,67 @@ def platform_info():
     return (platform.system(), platform.release(), platform.machine(), platform.python_version())
 
 
+MEMORY_ACT_NAME = 'sys.memory.info'
+
+
+def _memory_linux():
+    total = available = None
+    with open('/proc/meminfo', 'rb') as f:              # ядро ОС отдаёт показания из памяти: атомарный акт
+        for line in f:
+            if line.startswith(b'MemTotal:'):
+                total = int(line.split()[1]) * 1024
+            elif line.startswith(b'MemAvailable:'):
+                available = int(line.split()[1]) * 1024
+            if total is not None and available is not None:
+                break
+    return (total, available)
+
+
+def _memory_windows():
+    import ctypes
+
+    class MemoryStatusEx(ctypes.Structure):
+        _fields_ = [('dwLength', ctypes.c_ulong), ('dwMemoryLoad', ctypes.c_ulong),
+                    ('ullTotalPhys', ctypes.c_ulonglong), ('ullAvailPhys', ctypes.c_ulonglong),
+                    ('ullTotalPageFile', ctypes.c_ulonglong), ('ullAvailPageFile', ctypes.c_ulonglong),
+                    ('ullTotalVirtual', ctypes.c_ulonglong), ('ullAvailVirtual', ctypes.c_ulonglong),
+                    ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
+    status = MemoryStatusEx()
+    status.dwLength = ctypes.sizeof(MemoryStatusEx)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return (None, None)
+    return (int(status.ullTotalPhys), int(status.ullAvailPhys))
+
+
+def _memory_posix():
+    try:
+        pages = os.sysconf('SC_PHYS_PAGES')
+        page = os.sysconf('SC_PAGE_SIZE')
+    except (ValueError, OSError, AttributeError):
+        return (None, None)
+    if pages <= 0 or page <= 0:
+        return (None, None)
+    return (pages * page, None)
+
+
+def memory_info():
+    """`(всего ОЗУ машины, доступно)` в байтах без файла подкачки; неизвестное — `None` (вердикт 1.6 п.3)."""
+    if sys.platform.startswith('linux'):
+        try:
+            return _memory_linux()
+        except OSError:
+            return _memory_posix()
+    if sys.platform == 'win32':
+        return _memory_windows()
+    return _memory_posix()
+
+
 def _spec(name, body, description, arguments=()):
     from kernel.acts.builtin.providers import ActSpec
     return ActSpec(name, body, CATEGORIES, arguments, SYNC, description, KIND_ATOMIC, PUBLIC)
 
 
-def _acts():
+def _acts(kernel=None):
     return (
         _spec(WALL_CLOCK_ACT_NAME, time_now, 'секунды эпохи по стенным часам'),
         _spec(CLOCK_ACT_NAME, time_monotonic, 'монотонные секунды процесса'),
@@ -84,6 +140,7 @@ def _acts():
         _spec('sys.env.get', env_get, 'переменная окружения или None', (ActArgument('name', kind='str'),)),
         _spec('sys.cpu_count', cpu_count, 'число процессоров'),
         _spec('sys.platform', platform_info, 'система, релиз, машина, версия python'),
+        _spec(MEMORY_ACT_NAME, memory_info, 'ОЗУ машины без файла подкачки: (всего, доступно) байт или None'),
     )
 
 

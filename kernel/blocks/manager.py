@@ -1,0 +1,1098 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`KernelBlockManager` — скрытая подсистема ядра: блоки чанков, температура, своп, целостность
+(концепт 010 «Менеджер блоков»; арх 010 §4–§5; арх 040 §6.2; 041_builtin «block»; `design_block_manager.md`).
+
+Догмы (навык `block-manager` §1): блок internal — наружу только чанк; байты неизменяемы, мутабельны
+температура, статистика, флаг «ошибочный»; весь диск — приватными актами `block.*`; отпечаток файла сверяется
+до И после каждого чтения; тысячи потоков — по построению.
+
+Устройство. Чтение — атомарная операция под `KernelLock` (вердикт 5: когерентность температуры со снимками и
+перемоткой времени); внутри неё ни замка блока, ни актов, ни ожиданий. Смена температуры — одна операция на
+блок в каждый момент (single-flight в `Atomic`), долгая часть вне замка задачей ядра, переключение хранилища —
+`CompareExchange` под `KernelLock` (`kernel_commit_block_temperature_atomic`); читатели старого массива
+дочитывают его (сборщик освободит), нагревающийся блок работает как холодный до переключения. Фоновый такт —
+`AsyncPeriodicTimer`: надгробия → пороги по `sys.memory.info` → план в пуле (старение статистики, кандидаты)
+→ охлаждения и нагревы → наблюдение за файлами → своп ошибочных под `raise` → бюджет двойников. Частота
+чтений измеряется тактами присутствия, не числом чтений (`policy.py`).
+
+Многопоточность (шапка по концепту 006): реестры — `ReadWriteDict` (уровень 10); замок блока (15) — только
+для мутаций полей блока; `_load` и счётчики — `Atomic`; слот пишет один писатель — такт; надгробия — голый
+`deque` (обратный вызов слабой ссылки срабатывает в произвольном потоке в произвольной точке, любой замок там —
+дедлок). Порядок захвата: `KernelLock` → реестр → замок блока; под замком блока реестры не трогаются.
+"""
+import asyncio
+import collections
+import os
+
+from kernel import system_acts
+from kernel.atomic import atomic_operation, detached_context
+from kernel.blocks import policy
+from kernel.blocks.block import ByteBlock, Slot
+from kernel.blocks.errors import (BlockCategoryError, BlockCorruptedError, BlockLinkedFileError, BlockRangeError,
+                                  BlockReadError, BlockSourceError, BlockStateError, BlockSwapFileError)
+from kernel.blocks.model import (ALWAYS_COLD, ALWAYS_HOT, CHANGING, COLD, FILE_LINK, FILE_READING, FILE_SWAP,
+                                 HOT, NOT_IN_RAM, OPERATION_COOL, OPERATION_WARM, TEMPERATURES, CycleReport,
+                                 FileBacking, FileUse, FullBody, Header, SwapState, TemperatureOutcome)
+from kernel.entities.random import process_random_bytes
+from kernel.subsystem import KernelSubsystem
+from kernel.tasks import schedule_kernel_task, spawn_kernel_task
+from sync.async_floor import AsyncLock
+from sync.atomic import Atomic
+from sync.collections_rw import ReadWriteDict
+from sync.tasks import TaskHandle
+from sync.threads import run_blocking
+from sync.timers import AsyncPeriodicTimer
+
+#: Имена приватных актов домена `block` (041_builtin; `design_block_manager.md` §3.10), которые менеджер берёт
+#: в `_start()`. Имя акта ОЗУ — публичного атомарного (вердикт 3).
+ACT_NAMES = ('block.stat', 'block.read.begin', 'block.read.next', 'block.read.finish', 'block.write.begin',
+             'block.write.next', 'block.write.finish', 'block.warm', 'block.link', 'block.unlink', 'block.delete',
+             'block.watch.begin', 'block.watch.add', 'block.watch.remove', 'block.watch.next', 'block.watch.finish')
+MEMORY_ACT_NAME = 'sys.memory.info'
+#: Байт случайности в имени своп-файла: 4 = 8 hex-знаков — коллизия имён при одном ключе невозможна на практике.
+SWAP_NAME_RANDOM_BYTES = 4
+SWAP_SUFFIX = '.swap'
+TMP_SUFFIX = '.tmp'
+#: Признак «пересканировать все наблюдаемые файлы» от наблюдателя (переполнение очереди событий ОС).
+WATCH_RESCAN = '*'
+
+#: Пустой диапазон — пустое readonly-представление, один объект на процесс (результат чтения всегда `memoryview`).
+_EMPTY_VIEW = memoryview(b'')
+
+_REFUSE = 'refuse'
+_DONE = 'done'
+_OPERATION = 'operation'
+
+
+class _Operation:
+    """Текущая операция смены температуры блока: одна на блок (single-flight), исполняется задачей ядра."""
+
+    __slots__ = ('kind', 'block', 'handle', 'outcome')
+
+    def __init__(self, kind, block):
+        self.kind = kind
+        self.block = block
+        self.handle = None
+        self.outcome = None
+
+
+_Plan = collections.namedtuple('_Plan', 'aged load active forced cool warm drops twins twins_bytes')
+
+
+def normalize_path(path):
+    """Чистая строковая нормализация абсолютного пути (без обращения к диску); относительный — ошибка."""
+    if not isinstance(path, str) or not path:
+        raise ValueError('путь — непустая строка')
+    if not os.path.isabs(path):
+        raise ValueError(f'путь должен быть абсолютным: {path!r} (зрячая канонизация — у модуля файлов)')
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _under(directory, path):
+    return path == directory or path.startswith(directory.rstrip(os.sep) + os.sep)
+
+
+class KernelBlockManager(KernelSubsystem):
+    """Подсистема блоков: реестры, чтение, смена температуры, фоновый своп, целостность, ответы `fs.*`."""
+
+    def __init__(self, kernel):
+        super().__init__(kernel, 'blocks')
+        settings = kernel.settings
+        self._settings = settings
+        self._header_size = settings.block_header_size
+        self._threshold = settings.block_always_cold_threshold
+        self._chunk = settings.block_chunk_size
+        self._reaction = settings.block_corrupted_reaction
+        self._swap_dir = normalize_path(settings.block_swap_dir) if settings.block_swap_dir is not None else None
+        self._slots = ReadWriteDict('blocks.slots')
+        self._links = ReadWriteDict('blocks.links')        # путь → кортеж ключей блоков-ссылок
+        self._swaps = ReadWriteDict('blocks.swaps')        # путь своп-файла → ключ блока
+        self._reading = ReadWriteDict('blocks.reading')    # путь → число идущих чтений при создании
+        #: Надгробия — голый `deque`: `append` из обратного вызова слабой ссылки не берёт ни одного замка.
+        self._tombstones = collections.deque()
+        self._held_tombstones = []                          # надгробия со своп-файлами, отложенные удержанием
+        self._holds = {}                                    # удержания записей свопа для снимков (заход 15)
+        self._hold_seq = Atomic(0)
+        self._keys = Atomic(0)
+        self._load = Atomic(0)
+        self._cools = Atomic(0)
+        self._warms = Atomic(0)
+        self._flips = Atomic(0)
+        self._refusals = Atomic(0)
+        self._cold_reads = Atomic(0)
+        self._hash_checks = Atomic(0)
+        self._corrupted_count = Atomic(0)
+        self._reclassified = Atomic(0)
+        self._tick = 0
+        self._ram = None
+        self._start_at, self._target, self._hyst = policy.thresholds(None, settings)
+        self._ram_unknown_reported = False
+        self._statistics_active = False
+        self._twins_bytes = 0
+        self._acts = None
+        self._memory_act = None
+        self._loop = None
+        self._pending = []                                  # операции, ждущие цикла (до сигнала «цикл запущен»)
+        self._timer = None
+        self._cycle_lock = AsyncLock('blocks.cycle')
+        self._watch_talon = None
+        self._last_report = None
+
+    # --- жизненный цикл ---
+
+    def _start(self):
+        acts = self._kernel.acts
+        self._acts = {name: acts.kernel_get_act_atomic(name) for name in ACT_NAMES}
+        self._memory_act = acts.kernel_get_act_atomic(MEMORY_ACT_NAME)
+        if self._swap_dir is None:
+            self._notify('WARNING', 'blocks.swap_disabled',
+                         'каталог свопа не задан (block_swap_dir): охлаждение выключено, блоки-ссылки работают')
+        self._timer = AsyncPeriodicTimer(self._settings.block_swap_period, self._timer_tick, name='blocks.swap',
+                                         sanity=self._kernel.is_alive, on_error=self._cycle_failed)
+        self._watch_talon = self._acts['block.watch.begin'].run(()).value
+
+    def _shutdown(self):
+        timer = self._timer
+        if timer is not None and timer.is_running():
+            timer.stop()
+        # Надгробия — синхронными актами; своп-файлы живых блоков остаются (их судьба — у снимков, заход 15);
+        # локи живых ссылок снимаются.
+        for slot in tuple(self._drain_tombstones()) + tuple(self._held_tombstones):
+            self._bury(slot, delete_swap=not self._holds)
+        self._held_tombstones = []
+        for slot in self._slots.values_snapshot():
+            backing = slot.file
+            if backing is not None and backing.talon is not None:
+                self._acts['block.unlink'].run(backing.talon)
+                slot.file = backing._replace(talon=None)
+        if self._watch_talon is not None:
+            self._acts['block.watch.finish'].run(self._watch_talon)
+            self._watch_talon = None
+        self._acts = None
+
+    def _on_event_loop_attached(self, loop):
+        self._loop = loop
+        self._timer.start(loop, spawn=self._spawn)
+        scheduled = 0
+        pending, self._pending = self._pending, []
+        for op in pending:
+            schedule_kernel_task(op.handle, self._operate_async, (op,), loop, detached_context())
+            scheduled += 1
+        return scheduled
+
+    def _spawn(self, fn, *, name, loop):
+        return spawn_kernel_task(fn, name=name, loop=loop, context=detached_context())
+
+    # --- служебное ---
+
+    def _act(self, name):
+        acts = self._acts
+        if acts is None:
+            raise BlockStateError('менеджер блоков не стартовал или завершён: актов block.* у него нет')
+        return acts[name]
+
+    @staticmethod
+    def _check_block(block):
+        if not isinstance(block, ByteBlock):
+            raise TypeError(f'ожидается ByteBlock, получено {type(block).__name__}')
+        if block._slot is None:
+            raise BlockStateError('блок не зарегистрирован в менеджере')
+
+    def _fingerprint(self, path):
+        """`(размер, mtime_ns)` актом `block.stat`; файла нет — `None`. Зовётся вне `KernelLock`."""
+        try:
+            size, mtime = self._act('block.stat').run(path).value
+        except FileNotFoundError:
+            return None
+        return (size, mtime)
+
+    def _memory(self):
+        """Объём ОЗУ машины атомарным актом; неизвестен — один раз WARNING, дальше только абсолютные пороги."""
+        total, _available = self._memory_act.run().value
+        if total is None and not self._ram_unknown_reported:
+            self._ram_unknown_reported = True
+            self._notify('WARNING', 'blocks.ram_unknown',
+                         'объём ОЗУ машины неизвестен (sys.memory.info): пороги свопа — только абсолютные')
+        return total
+
+    def _describe_mismatch(self, expected, actual):
+        if actual is None:
+            return 'файл отсутствует'
+        parts = []
+        if expected[0] != actual[0]:
+            parts.append(f'размер {expected[0]} → {actual[0]}')
+        if expected[1] != actual[1]:
+            parts.append(f'время изменения {expected[1]} → {actual[1]}')
+        return 'файл изменён снаружи: ' + ', '.join(parts) if parts else 'отпечаток файла изменился'
+
+    def _warn_limited(self, block):
+        """WARNING о чтении ошибочного блока — не чаще N раз на блок за такт (вердикт 8); под `KernelLock`."""
+        slot = block._slot
+        if slot.warn_tick != self._tick:
+            slot.warn_tick = self._tick
+            slot.warn_count = 0
+        if slot.warn_count < self._settings.block_corrupted_warnings_per_tick:
+            slot.warn_count += 1
+            self._notify('WARNING', 'blocks.read_of_corrupted',
+                         f'чтение ошибочного блока {block._key}: {block._corruption_reason}')
+
+    def _react_corrupted(self, block):
+        """Реакция на взведённый флаг при чтении (арх 010 §5); под `KernelLock`."""
+        if self._reaction == 'raise':
+            raise BlockCorruptedError(block._key, block._corruption_reason)
+        self._warn_limited(block)
+
+    # --- создание ---
+
+    @atomic_operation('blocks.create_from_bytes')
+    def kernel_create_block_from_bytes_atomic(self, data, *, want_cold=False):
+        """Создать блок из массива байт (опц. желаемая температура); категорию решает менеджер по размеру."""
+        if isinstance(data, (bytearray, memoryview)):
+            data = bytes(data)                              # публичная дверь: блок владеет своей копией
+        elif not isinstance(data, bytes):
+            raise TypeError(f'данные блока — bytes, получено {type(data).__name__}')
+        return self._create_from_ram(data, bool(want_cold))
+
+    def _create_from_ram(self, data, want_cold):
+        size = len(data)
+        header_len = min(size, self._header_size)
+        if size <= self._header_size:
+            category = ALWAYS_HOT
+            header = Header(data)
+            mutable = False
+        else:
+            category = CHANGING if size <= self._threshold else ALWAYS_COLD
+            header = Header(bytes(data[:header_len]))
+            mutable = True
+        storage = FullBody(data, header)
+        if category == ALWAYS_COLD and self._swap_dir is None:
+            if self._settings.block_no_swap_policy == 'refuse':
+                raise BlockSourceError(f'блок из {size} байт вечно холодный (порог {self._threshold}), а своп выключен '
+                                       f'(block_swap_dir не задан): создание отвергнуто (block_no_swap_policy=refuse)')
+            mutable = False                                 # keep_hot: остаётся горячим навсегда
+        block = self._register(category, size, header_len, storage, None, mutable)
+        if category == ALWAYS_COLD:
+            if mutable:
+                self._launch(block, OPERATION_COOL)
+            else:
+                self._notify('WARNING', 'blocks.no_swap_kept_hot',
+                             f'блок {block._key} из {size} байт вечно холодный, но своп выключен: остаётся в ОЗУ '
+                             f'(block_no_swap_policy=keep_hot)')
+        elif want_cold and category == CHANGING and self._swap_dir is not None:
+            self._launch(block, OPERATION_COOL)
+        return block
+
+    def _register(self, category, size, header_len, storage, backing, mutable):
+        """Родить блок и его слот; слот регистрируется последним шагом (исключение раньше — надгробия не будет)."""
+        key = self._keys.increment() + 1
+        block = ByteBlock(key, size, header_len, category, storage, file=backing, mutable=mutable)
+        slot = Slot(block, self._tick, self._on_block_dead)
+        block._slot = slot
+        self._slots.set(key, slot)
+        self._load.add(size if type(storage) is FullBody else header_len)
+        if backing is not None:
+            self._index_file(backing, key)
+        if self._load.get() > self._target and self._timer is not None:
+            self._timer.poke()
+        return block
+
+    def _index_file(self, backing, key):
+        """Реестры путей (под `KernelLock`); подписка наблюдателя — вне замка, у вызывающего (`_watch_add`)."""
+        if backing.kind == FILE_LINK:
+            self._links.add_or_update(backing.path, (key,), lambda keys: keys + (key,))
+        else:
+            self._swaps.set(backing.path, key)
+
+    def _on_block_dead(self, slot, _ref):
+        # Произвольный поток, произвольная точка (в том числе под `KernelLock` или в секции коллекции): только
+        # два присваивания без единого замка; всё остальное — такт.
+        slot.dead = True
+        self._tombstones.append(slot)
+
+    async def kernel_create_block_from_file_async(self, path, *, want_cold=False):
+        """Создать блок из содержимого файла: больше порога → блок-ссылка без копирования; иначе копия
+        (горячая, либо холодная в своп по просьбе). Своп-файл ядра источником быть не может."""
+        path = normalize_path(path)
+        if self._is_swap_path(path):
+            raise BlockSourceError(f'{path}: своп-файл ядра источником блока быть не может (концепт 010)')
+        fingerprint = self._fingerprint(path)
+        if fingerprint is None:
+            raise FileNotFoundError(f'файл не найден: {path}')
+        size = fingerprint[0]
+        if size > self._threshold:
+            return await self._create_link_async(path, fingerprint)
+        self._reading.add_or_update(path, 1, lambda count: count + 1)
+        try:
+            body = bytearray(size)
+            await self._read_range_async(path, 0, size, self._chunk, _BodyFiller(body))
+            after = self._fingerprint(path)
+            if after != fingerprint:
+                raise BlockSourceError(f'{path}: файл изменился во время создания блока ({self._describe_mismatch(fingerprint, after)})')
+        finally:
+            self._reading_done(path)
+        block = self.kernel_adopt_block_atomic(bytes(body), want_cold)
+        if want_cold and block._category == CHANGING:
+            await self.kernel_request_temperature_async(block, COLD)
+        return block
+
+    @atomic_operation('blocks.adopt')
+    def kernel_adopt_block_atomic(self, data, want_cold):
+        """Внутренняя регистрация блока из уже прочитанного массива (файл ≤ порога)."""
+        return self._create_from_ram(data, False)
+
+    def _reading_done(self, path):
+        found, count = self._reading.try_get(path)
+        if found and count <= 1:
+            self._reading.try_remove(path)
+        elif found:
+            self._reading.set(path, count - 1)
+
+    async def _create_link_async(self, path, fingerprint):
+        size = fingerprint[0]
+        talon = self._act('block.link').run(path, self._settings.block_link_shared_lock).value
+        try:
+            header_len = min(size, self._header_size)
+            pieces = []
+            await self._read_range_async(path, 0, header_len, header_len, pieces.append)
+            header = b''.join(pieces)
+            if len(header) != header_len:
+                raise BlockReadError(f'{path}: шапка прочитана не полностью ({len(header)} из {header_len})')
+            hashes = None
+            if self._settings.block_hash_check and size <= self._settings.block_hash_max_size:
+                table = []
+                await self._read_range_async(path, 0, size, self._chunk, lambda piece: table.append(policy.crc_of(piece)))
+                hashes = tuple(table)
+            after = self._fingerprint(path)
+            if after != fingerprint:
+                raise BlockSourceError(f'{path}: файл изменился во время создания блока-ссылки '
+                                       f'({self._describe_mismatch(fingerprint, after)})')
+        except BaseException:
+            if talon is not None:
+                self._act('block.unlink').run(talon)
+            raise
+        backing = FileBacking(FILE_LINK, path, fingerprint, hashes, talon)
+        block = self.kernel_register_link_block_atomic(size, header, backing)
+        self._watch_add(path)
+        return block
+
+    @atomic_operation('blocks.index_file')
+    def kernel_index_block_file_atomic(self, backing, key):
+        """Внутренняя запись пути своп-файла в реестр (охлаждение идёт вне замка, реестр правится под ним)."""
+        self._index_file(backing, key)
+
+    @atomic_operation('blocks.register_link')
+    def kernel_register_link_block_atomic(self, size, header, backing):
+        """Внутренняя регистрация вечно холодного блока-ссылки (шапка прочитана, лок взят)."""
+        return self._register(ALWAYS_COLD, size, len(header), Header(header), backing, False)
+
+    # --- операции смены температуры ---
+
+    def _launch(self, block, kind):
+        """Запустить операцию (или присоединиться к идущей); под `KernelLock`."""
+        op = _Operation(kind, block)
+        previous = block._op.compare_exchange(None, op)
+        if previous is not None:
+            return previous
+        op.handle = TaskHandle(f'blocks.{kind}:{block._key}')
+        loop = self._loop
+        if loop is None:
+            running = asyncio._get_running_loop()
+            if running is not None:
+                # Страховка встраивания (070 §2 шаг 7): цикл есть, сигнала не было — прицепляемся и шумим.
+                self._kernel._attach_event_loop(running)
+                self._notify('WARNING', 'kernel.loop_auto_attached',
+                             f'ядро прицепилось к работающему циклу само при операции {kind} блока {block._key}: '
+                             f'сигнал kernel_attach_event_loop_non_atomic() не был дан')
+                loop = self._loop
+        if loop is None:
+            self._pending.append(op)
+        else:
+            schedule_kernel_task(op.handle, self._operate_async, (op,), loop, detached_context())
+        return op
+
+    async def _operate_async(self, op):
+        block = op.block
+        try:
+            if op.kind == OPERATION_COOL:
+                outcome = await self._cool_async(block)
+            else:
+                outcome = await self._warm_async(block)
+            op.outcome = outcome
+            return outcome
+        finally:
+            block._op.compare_exchange(op, None)
+            op.block = None
+
+    async def kernel_request_temperature_async(self, block, temperature):
+        """Просьба сменить температуру: решает менеджер; принял — дождаться операции; отказ — честный ответ."""
+        self._check_block(block)
+        if temperature not in TEMPERATURES:
+            raise BlockCategoryError(f'температура — одна из {TEMPERATURES}, получено {temperature!r}')
+        verdict, payload = self.kernel_decide_temperature_atomic(block, temperature)
+        if verdict == _REFUSE:
+            self._refusals.increment()
+            return TemperatureOutcome(False, False, payload)
+        if verdict == _DONE:
+            return TemperatureOutcome(True, False, payload)
+        return await payload.handle.result_async(self._kernel.is_alive)
+
+    @atomic_operation('blocks.decide_temperature')
+    def kernel_decide_temperature_atomic(self, block, temperature):
+        """Внутреннее решение по просьбе: `(refuse, причина)` / `(done, причина)` / `(operation, операция)`."""
+        category = block._category
+        op = block._op.get()
+        if temperature == COLD:
+            if category == ALWAYS_HOT:
+                return _REFUSE, f'блок {block._key} вечно горячий (≤ шапки): не охлаждается'
+            if op is not None:
+                if op.kind == OPERATION_COOL:
+                    return _OPERATION, op
+                return _REFUSE, f'блок {block._key}: идёт нагрев, охлаждение позже'
+            if not block.is_hot:
+                return _DONE, 'уже холодный'
+            backing = block._file
+            if self._swap_dir is None and (backing is None or backing.kind != FILE_SWAP):
+                return _REFUSE, f'блок {block._key}: своп выключен (block_swap_dir не задан)'
+            return _OPERATION, self._launch(block, OPERATION_COOL)
+        if category == ALWAYS_COLD:
+            return _REFUSE, f'блок {block._key} вечно холодный: не греется никогда'
+        if category == ALWAYS_HOT:
+            return _DONE, 'вечно горячий'
+        if op is not None:
+            if op.kind == OPERATION_WARM:
+                return _OPERATION, op
+            return _REFUSE, f'блок {block._key}: идёт охлаждение, нагрев позже'
+        if block.is_hot:
+            return _DONE, 'уже горячий'
+        if block._corrupted and self._reaction == 'raise':
+            return _REFUSE, f'блок {block._key} ошибочный ({block._corruption_reason}): при реакции raise не греется'
+        if block._file is None:
+            return _REFUSE, f'блок {block._key}: холодный без файла (своп выброшен) — греть нечем'
+        return _OPERATION, self._launch(block, OPERATION_WARM)
+
+    @atomic_operation('blocks.commit_temperature')
+    def kernel_commit_block_temperature_atomic(self, block, expected, new, kind):
+        """Единственная точка смены температуры: CompareExchange хранилища под `KernelLock` + учёт."""
+        previous = block._storage.compare_exchange(expected, new)
+        if previous is not expected:
+            return False
+        cost = block._size - block._header_len
+        slot = block._slot
+        slot.last_flip_tick = self._tick
+        if kind == OPERATION_COOL:
+            self._load.add(-cost)
+            self._cools.increment()
+            slot.last_cool_tick = self._tick
+        else:
+            self._load.add(cost)
+            self._warms.increment()
+        self._flips.increment()
+        return True
+
+    def _defer_slot(self, block):
+        block._slot.failed_until_tick = self._tick + policy.FAIL_BACKOFF_TICKS
+
+    async def _cool_async(self, block):
+        storage = block._storage.get()
+        if type(storage) is not FullBody:
+            return TemperatureOutcome(True, False, 'уже холодный')
+        backing = block._file
+        try:
+            if backing is not None and backing.kind == FILE_SWAP:
+                if self._fingerprint(backing.path) != backing.fingerprint:
+                    self._notify('WARNING', 'blocks.swap_twin_changed',
+                                 f'своп-двойник блока {block._key} изменён снаружи ({backing.path}): перезаписан из ОЗУ')
+                    backing = await self._write_swap_async(block, storage, backing.path)
+            else:
+                if self._swap_dir is None:
+                    return TemperatureOutcome(False, False, 'своп выключен (block_swap_dir не задан)')
+                backing = await self._write_swap_async(block, storage, None)
+        except OSError as error:
+            self._notify('ERROR', 'blocks.swap_failed',
+                         f'охлаждение блока {block._key} не удалось: {type(error).__name__}: {error}')
+            self._defer_slot(block)
+            return TemperatureOutcome(True, False, f'запись свопа не удалась: {error}')
+        if block._file is not backing:
+            block._set_file(backing)
+            self.kernel_index_block_file_atomic(backing, block._key)
+            self._watch_add(backing.path)
+        if self.kernel_commit_block_temperature_atomic(block, storage, storage.header, OPERATION_COOL):
+            return TemperatureOutcome(True, True, 'охлаждён')
+        self._notify('ERROR', 'blocks.invariant',
+                     f'блок {block._key}: хранилище подменено не менеджером во время охлаждения')
+        return TemperatureOutcome(True, False, 'хранилище подменено во время охлаждения')
+
+    async def _write_swap_async(self, block, storage, path):
+        """Записать тело в своп-файл окнами через `block.write.*` (временный файл → атомарная замена)."""
+        if path is None:
+            path = os.path.join(self._swap_dir, f'{block._key}-{process_random_bytes(SWAP_NAME_RANDOM_BYTES).hex()}{SWAP_SUFFIX}')
+        tmp_path = path + TMP_SUFFIX
+        data = storage.data
+        view = memoryview(data)
+        size = len(view)
+        talon = (await self._act('block.write.begin').run_async(tmp_path)).value
+        finished = False
+        try:
+            for start in range(0, size, self._chunk):
+                await self._act('block.write.next').run_async(talon, bytes(view[start:start + self._chunk]))
+            finished = True
+            await self._act('block.write.finish').run_async(talon, path)
+        finally:
+            if not finished:
+                await self._act('block.write.finish').run_async(talon, None)
+        fingerprint = self._fingerprint(path)
+        if fingerprint is None:
+            raise BlockReadError(f'{path}: своп-файл исчез сразу после записи')
+        hashes = None
+        if self._settings.block_hash_check and size <= self._settings.block_hash_max_size:
+            hashes = await run_blocking(policy.crc_table, data, self._chunk, sanity=self._kernel.is_alive)
+        return FileBacking(FILE_SWAP, path, fingerprint, hashes, None)
+
+    async def _warm_async(self, block):
+        if block._corrupted:
+            if self._reaction == 'raise':
+                return TemperatureOutcome(False, False, f'блок {block._key} ошибочный: при реакции raise не греется')
+            backing = block._file
+            if backing is not None:
+                actual = self._fingerprint(backing.path)
+                if actual is not None and actual[0] > self._threshold:
+                    self.kernel_reclassify_block_atomic(block, actual[0])
+                    return TemperatureOutcome(False, False, f'файл блока {block._key} вырос до {actual[0]} байт (порог '
+                                                            f'{self._threshold}): блок переклассифицирован в вечно холодный')
+        backing = block._file
+        if backing is None:
+            return TemperatureOutcome(False, False, f'блок {block._key}: холодный без файла — греть нечем')
+        header = block._storage.get()
+        if type(header) is FullBody:
+            return TemperatureOutcome(True, False, 'уже горячий')
+        size = block._size
+        path = backing.path
+        try:
+            before = self._fingerprint(path)
+            if before is None:
+                self.kernel_mark_block_corrupted_atomic(block, f'файл отсутствует: {path}')
+                return TemperatureOutcome(False, False, 'файл блока отсутствует')
+            if before != backing.fingerprint:
+                self.kernel_mark_block_corrupted_atomic(block, self._describe_mismatch(backing.fingerprint, before))
+                if self._reaction == 'raise':
+                    return TemperatureOutcome(False, False, 'файл блока изменён снаружи')
+            body = bytearray(size)
+            hashes = backing.hashes
+            for index, start in enumerate(range(0, size, self._chunk)):
+                length = min(self._chunk, size - start)
+                piece = (await self._act('block.warm').run_async(path, start, length)).value
+                if len(piece) != length:
+                    self.kernel_mark_block_corrupted_atomic(block, f'файл усечён: окно {start}+{length} дало {len(piece)} байт')
+                    return TemperatureOutcome(False, False, 'файл блока усечён')
+                if hashes is not None:
+                    self._hash_checks.increment()
+                    if policy.crc_of(piece) != hashes[index]:
+                        self.kernel_mark_block_corrupted_atomic(block, f'хеш куска {index} не совпал')
+                        return TemperatureOutcome(False, False, 'хеш куска не совпал: рваное тело в ОЗУ не ставится')
+                body[start:start + length] = piece
+            after = self._fingerprint(path)
+            if after != before:
+                self.kernel_mark_block_corrupted_atomic(block, self._describe_mismatch(before, after))
+                return TemperatureOutcome(False, False, 'файл блока изменился во время нагрева')
+        except OSError as error:
+            self._notify('ERROR', 'blocks.warm_failed',
+                         f'нагрев блока {block._key} не удался: {type(error).__name__}: {error}')
+            self._defer_slot(block)
+            return TemperatureOutcome(True, False, f'чтение свопа не удалось: {error}')
+        new = FullBody(memoryview(body).toreadonly(), header)
+        if self.kernel_commit_block_temperature_atomic(block, header, new, OPERATION_WARM):
+            return TemperatureOutcome(True, True, 'нагрет')
+        self._notify('ERROR', 'blocks.invariant',
+                     f'блок {block._key}: хранилище подменено не менеджером во время нагрева')
+        return TemperatureOutcome(True, False, 'хранилище подменено во время нагрева')
+
+    # --- флаг «ошибочный» и переклассификация ---
+
+    @atomic_operation('blocks.mark_corrupted')
+    def kernel_mark_block_corrupted_atomic(self, block, reason):
+        """Взвести флаг «ошибочный» (снять нельзя никому — функции не существует); WARNING `blocks.corrupted`."""
+        self._check_block(block)
+        if not isinstance(reason, str) or not reason:
+            raise ValueError('причина пометки — непустая строка')
+        if block._mark_corrupted(reason):
+            self._corrupted_count.increment()
+            self._notify('WARNING', 'blocks.corrupted',
+                         f'блок {block._key} ({block._category}, {block._size} байт) помечен ошибочным: {reason}')
+            return True
+        return False
+
+    @atomic_operation('blocks.reclassify')
+    def kernel_reclassify_block_atomic(self, block, actual_size):
+        """Внутренняя переклассификация ошибочного блока в вечно холодный (арх 010 §4)."""
+        if block._reclassify_always_cold():
+            self._reclassified.increment()
+            self._notify('INFO', 'blocks.reclassified',
+                         f'блок {block._key}: файл вырос до {actual_size} байт (порог {self._threshold}) — '
+                         f'переклассифицирован в вечно холодный, нагрев запрещён')
+
+    # --- чтение ---
+
+    @atomic_operation('blocks.try_read')
+    def kernel_try_read_block_atomic(self, block, offset, size):
+        """Синхронная попытка: readonly `memoryview` (шапка у любого, тело у горячего) либо `NOT_IN_RAM`."""
+        self._check_block(block)
+        self._check_range(block, offset, size)
+        if size == 0:
+            return _EMPTY_VIEW
+        warned = False
+        if block._corrupted:
+            self._react_corrupted(block)
+            warned = True
+        storage = block._storage.get()
+        if type(storage) is FullBody:
+            result = memoryview(storage.data)[offset:offset + size]
+        elif offset + size <= block._header_len:
+            result = memoryview(storage.data)[offset:offset + size]
+        else:
+            result = NOT_IN_RAM
+        reads = block._reads
+        if reads is not None:
+            reads.increment()
+        if block._corrupted and not warned:
+            self._react_corrupted(block)
+        return result
+
+    def _check_range(self, block, offset, size):
+        if not isinstance(offset, int) or not isinstance(size, int) or isinstance(offset, bool) or isinstance(size, bool):
+            raise BlockRangeError(f'смещение и размер — целые, получено {offset!r}, {size!r}')
+        if offset < 0 or size < 0 or offset + size > block._size:
+            raise BlockRangeError(f'диапазон {offset}+{size} вне блока {block._key} размером {block._size}')
+        if size > self._settings.block_max_read_bytes:
+            raise BlockRangeError(f'разовое чтение {size} байт больше предела block_max_read_bytes='
+                                  f'{self._settings.block_max_read_bytes}')
+
+    async def kernel_read_block_async(self, block, offset, size):
+        """Асинхронное чтение: сначала синхронная попытка; «не получилось» → файл (своп или ссылка) актами."""
+        result = self.kernel_try_read_block_atomic(block, offset, size)
+        if result is not NOT_IN_RAM:
+            return result
+        backing = block._file
+        if backing is None:
+            raise BlockStateError(f'блок {block._key} холодный без файла: читать неоткуда')
+        path = backing.path
+        before = self._fingerprint(path)
+        if before is None:
+            self.kernel_mark_block_corrupted_atomic(block, f'файл отсутствует: {path}')
+            self.kernel_account_cold_read_atomic(block)
+            raise BlockReadError(f'файл блока {block._key} отсутствует: {path}')
+        if before != backing.fingerprint:
+            self.kernel_mark_block_corrupted_atomic(block, self._describe_mismatch(backing.fingerprint, before))
+            self.kernel_account_cold_read_atomic(block)         # при raise — исключение здесь
+        hashes = backing.hashes
+        if hashes is not None:
+            start, length, first = policy.chunk_span(offset, size, self._chunk, block._size)
+        else:
+            start, length, first = offset, size, 0
+        pieces = []
+        total = 0
+        index = first
+        talon = (await self._act('block.read.begin').run_async(path, start, length, self._chunk)).value
+        try:
+            while True:
+                piece = (await self._act('block.read.next').run_async(talon)).value
+                if piece is None:
+                    break
+                if hashes is not None:
+                    self._hash_checks.increment()
+                    if index >= len(hashes) or policy.crc_of(piece) != hashes[index]:
+                        self.kernel_mark_block_corrupted_atomic(block, f'хеш куска {index} не совпал')
+                        self.kernel_account_cold_read_atomic(block)
+                    index += 1
+                pieces.append(piece)
+                total += len(piece)
+        finally:
+            self._act('block.read.finish').run(talon)
+        after = self._fingerprint(path)
+        if after != before:
+            self.kernel_mark_block_corrupted_atomic(block, self._describe_mismatch(before, after))
+        if total < length:
+            if not block._corrupted:
+                self.kernel_mark_block_corrupted_atomic(block, f'файл усечён: прочитано {total} из {length} байт')
+            self.kernel_account_cold_read_atomic(block)
+            raise BlockReadError(f'блок {block._key}: файл {path} дал {total} байт из {length} — усечён')
+        self.kernel_account_cold_read_atomic(block)
+        data = pieces[0] if len(pieces) == 1 else b''.join(pieces)
+        skip = offset - start
+        return memoryview(data)[skip:skip + size]
+
+    @atomic_operation('blocks.account_cold_read')
+    def kernel_account_cold_read_atomic(self, block):
+        """Завершение чтения из файла: флаг «после» с реакцией, статистика, побудка такта при нужде."""
+        if block._corrupted:
+            self._react_corrupted(block)
+        reads = block._reads
+        if reads is not None:
+            reads.increment()
+        self._cold_reads.increment()
+        slot = block._slot
+        if (slot.category == CHANGING and policy.is_proven(slot) and self._timer is not None
+                and self._load.get() + slot.size - slot.header_len <= self._target - self._hyst):
+            self._timer.poke()
+
+    async def _read_range_async(self, path, start, length, window, consume):
+        """Прочитать диапазон файла окнами через тройку `block.read.*`; каждое окно — в `consume(piece)`."""
+        if length <= 0:
+            return 0
+        talon = (await self._act('block.read.begin').run_async(path, start, length, window)).value
+        total = 0
+        try:
+            while True:
+                piece = (await self._act('block.read.next').run_async(talon)).value
+                if piece is None:
+                    return total
+                consume(piece)
+                total += len(piece)
+        finally:
+            self._act('block.read.finish').run(talon)
+
+    # --- файлы и `fs.*` ---
+
+    def _is_swap_path(self, path):
+        return (self._swap_dir is not None and _under(self._swap_dir, path)) or self._swaps.contains(path)
+
+    def _file_use(self, path):
+        if self._is_swap_path(path):
+            found, key = self._swaps.try_get(path)
+            return FileUse(True, FILE_SWAP, (key,) if found else ())
+        found, keys = self._links.try_get(path)
+        if found and keys:
+            return FileUse(True, FILE_LINK, tuple(keys))
+        found, count = self._reading.try_get(path)
+        if found and count > 0:
+            return FileUse(True, FILE_READING, ())
+        return FileUse(False, None, ())
+
+    @atomic_operation('blocks.is_file_used')
+    def kernel_is_file_used_by_block_atomic(self, path):
+        """Используется ли файл блоком сейчас: своп ядра / блок-ссылка / читается при создании (арх 040 §6.2)."""
+        return self._file_use(normalize_path(path))
+
+    @atomic_operation('blocks.check_file_access')
+    def kernel_check_file_access_atomic(self, act_name, path, mutating):
+        """Ответ обёртке публичного файлового акта: своп — отказ всегда; файл под ссылкой при изменении —
+        предупреждение или отказ по настройке `block_linked_file_write`. Относительный путь не проверяется."""
+        if not isinstance(path, str) or not os.path.isabs(path):
+            return None
+        use = self._file_use(normalize_path(path))
+        if use.kind == FILE_SWAP:
+            raise BlockSwapFileError(f'{act_name}: {path} — своп-файл ядра, для fs.* закрыт (концепт 010)')
+        if use.used and mutating:
+            if self._settings.block_linked_file_write == 'refuse':
+                raise BlockLinkedFileError(f'{act_name}: файл {path} используется блоком ({use.kind}); изменение '
+                                           f'отвергнуто (block_linked_file_write=refuse)')
+            self._notify('WARNING', 'blocks.linked_file_write',
+                         f'{act_name} изменяет файл {path}, который используется блоком ({use.kind}, ключи {use.keys})')
+        return None
+
+    def _watch_add(self, path):
+        talon = self._watch_talon
+        if talon is not None:
+            self._act('block.watch.add').run(talon, path)
+
+    def _watch_remove(self, path):
+        talon = self._watch_talon
+        if talon is not None:
+            self._act('block.watch.remove').run(talon, path)
+
+    # --- удержание записей свопа для снимков (интерфейс, заход 15) ---
+
+    @atomic_operation('blocks.hold_swap_files')
+    def kernel_hold_swap_files_atomic(self):
+        """Удержать своп-файлы умерших блоков от удаления (снимок в работе); вернуть идентификатор удержания."""
+        hold_id = self._hold_seq.increment() + 1
+        self._holds[hold_id] = True
+        return hold_id
+
+    @atomic_operation('blocks.release_swap_files')
+    def kernel_release_swap_files_atomic(self, hold_id):
+        if hold_id not in self._holds:
+            raise KeyError(f'удержание {hold_id} не существует или уже отпущено')
+        del self._holds[hold_id]
+        if not self._holds and self._timer is not None:
+            self._timer.poke()
+
+    # --- такт ---
+
+    async def _timer_tick(self, woken):
+        await self._run_cycle_async()
+
+    def _cycle_failed(self, error):
+        self._notify('ERROR', 'blocks.cycle_failed', f'такт свопа упал: {type(error).__name__}: {error}')
+
+    async def kernel_run_swap_cycle_async(self):
+        """Явный такт фоновой задачи (тесты, панель): тот же код, что у таймера; такты не накладываются."""
+        return await self._run_cycle_async()
+
+    async def _run_cycle_async(self):
+        async with self._cycle_lock.held(self._kernel.is_alive):
+            self._tick += 1
+            tick = self._tick
+            cleared = await self._clear_tombstones_async()
+            self._ram = self._memory()
+            self._start_at, self._target, self._hyst = policy.thresholds(self._ram, self._settings)
+            load_before = self._load.get()
+            plan = await run_blocking(self._plan, tick, sanity=self._kernel.is_alive)
+            self._load.add(plan.load - load_before)          # самокоррекция дрейфа по живым слотам
+            self._statistics_active = plan.active
+            cooled = []
+            for key in plan.forced:                          # вечно холодные, не доехавшие до свопа: без оглядки на цель
+                if await self._cycle_operation(key, COLD):
+                    cooled.append(key)
+            for key in plan.cool:
+                if self._load.get() <= self._target:
+                    break
+                if await self._cycle_operation(key, COLD):
+                    cooled.append(key)
+            warmed = []
+            limit = self._target - self._hyst
+            for key in plan.warm:
+                found, slot = self._slots.try_get(key)
+                if not found or self._load.get() + slot.size - slot.header_len > limit:
+                    continue
+                if await self._cycle_operation(key, HOT):
+                    warmed.append(key)
+            changes = await self._check_watched_async()
+            dropped = await self._drop_corrupted_swaps_async(plan.drops)
+            twins_deleted = await self._enforce_twin_budget_async(plan.twins, plan.twins_bytes)
+            report = CycleReport(tick, plan.aged, tuple(cooled), tuple(warmed), cleared, dropped, twins_deleted,
+                                 changes, self._load.get())
+            self._last_report = report
+            return report
+
+    async def _cycle_operation(self, key, temperature):
+        found, slot = self._slots.try_get(key)
+        if not found:
+            return False
+        block = slot.ref()
+        if block is None:
+            return False
+        verdict, payload = self.kernel_decide_temperature_atomic(block, temperature)
+        if verdict != _OPERATION:
+            return False
+        outcome = await payload.handle.result_async(self._kernel.is_alive)
+        return bool(outcome.changed)
+
+    def _plan(self, tick):
+        """План такта — в пуле потоков, без ввода-вывода: старение, нагрузка, кандидаты (единственный писатель слотов)."""
+        entries = []
+        load = 0
+        cold_changing = 0
+        for slot in self._slots.values_snapshot():
+            block = slot.ref()
+            if block is None or slot.dead:
+                continue
+            hot = block.is_hot
+            load += slot.size if hot else slot.header_len
+            if slot.category == CHANGING and not hot:
+                cold_changing += 1
+            entries.append((slot, block, hot))
+        active = load > self._start_at or cold_changing > 0
+        aged = 0
+        if active:
+            for slot, block, hot in entries:
+                if slot.category == CHANGING:
+                    policy.age(slot, slot.reads.get())
+                    aged += 1
+        forced, cool, warm, drops, twins = [], [], [], [], []
+        twins_bytes = 0
+        raise_mode = self._reaction == 'raise'
+        for slot, block, hot in entries:
+            idle_op = block._op.get() is None and slot.failed_until_tick <= tick
+            if slot.category == CHANGING and idle_op:
+                if hot:
+                    cool.append(slot)
+                elif not (block._corrupted and raise_mode):
+                    warm.append(slot)
+            elif slot.category == ALWAYS_COLD and hot and idle_op and self._swap_dir is not None:
+                forced.append(slot.key)
+            backing = block._file
+            if backing is not None and backing.kind == FILE_SWAP:
+                if hot:
+                    twins.append(slot)
+                    twins_bytes += slot.size
+                elif block._corrupted and raise_mode:
+                    drops.append(slot.key)
+        twins.sort(key=lambda s: (s.last_cool_tick if s.last_cool_tick is not None else -1, s.key))
+        self._twins_bytes = twins_bytes
+        return _Plan(aged, load, active, tuple(forced), tuple(policy.plan_cooling(cool, load, self._target)),
+                     tuple(policy.plan_warming(warm, load, self._target - self._hyst)), tuple(drops),
+                     tuple(s.key for s in twins), twins_bytes)
+
+    # --- надгробия ---
+
+    def _drain_tombstones(self):
+        out = []
+        while True:
+            try:
+                out.append(self._tombstones.popleft())
+            except IndexError:
+                return out
+
+    async def _clear_tombstones_async(self):
+        cleared = 0
+        for slot in self._drain_tombstones():
+            if self._holds and slot.file is not None and slot.file.kind == FILE_SWAP:
+                self._held_tombstones.append(slot)
+                continue
+            self._bury(slot, delete_swap=True)
+            cleared += 1
+        if not self._holds and self._held_tombstones:
+            held, self._held_tombstones = self._held_tombstones, []
+            for slot in held:
+                self._bury(slot, delete_swap=True)
+                cleared += 1
+        return cleared
+
+    def _bury(self, slot, *, delete_swap):
+        """Снять ключи из реестров, удалить своп-файл, снять лок ссылки — синхронными актами."""
+        self._slots.try_remove(slot.key)
+        backing = slot.file
+        if backing is None:
+            return
+        if backing.kind == FILE_SWAP:
+            self._swaps.try_remove(backing.path)
+            self._watch_remove(backing.path)
+            if delete_swap:
+                try:
+                    self._act('block.delete').run(backing.path)
+                except OSError as error:
+                    self._notify('WARNING', 'blocks.cleanup_failed',
+                                 f'своп-файл {backing.path} умершего блока {slot.key} не удалён: {error}')
+        else:
+            self._links.add_or_update(backing.path, (), lambda keys: tuple(k for k in keys if k != slot.key))
+            found, keys = self._links.try_get(backing.path)
+            if found and not keys:
+                self._links.try_remove(backing.path)
+                self._watch_remove(backing.path)
+            if backing.talon is not None:
+                self._act('block.unlink').run(backing.talon)
+
+    async def _drop_corrupted_swaps_async(self, keys):
+        dropped = 0
+        for key in keys:
+            found, slot = self._slots.try_get(key)
+            if not found:
+                continue
+            block = slot.ref()
+            backing = block._file if block is not None else None
+            if block is None or backing is None or backing.kind != FILE_SWAP or block.is_hot:
+                continue
+            block._set_file(None)
+            self._swaps.try_remove(backing.path)
+            self._watch_remove(backing.path)
+            self._act('block.delete').run(backing.path)
+            dropped += 1
+            self._notify('INFO', 'blocks.corrupted_swap_dropped',
+                         f'своп-файл ошибочного блока {key} удалён ({backing.path}): читать его нельзя (реакция raise)')
+        return dropped
+
+    async def _enforce_twin_budget_async(self, twin_keys, twins_bytes):
+        budget = self._settings.block_swap_twin_budget
+        deleted = 0
+        for key in twin_keys:
+            if twins_bytes <= budget:
+                break
+            found, slot = self._slots.try_get(key)
+            if not found:
+                continue
+            block = slot.ref()
+            backing = block._file if block is not None else None
+            if block is None or backing is None or backing.kind != FILE_SWAP or not block.is_hot:
+                continue
+            if block._op.get() is not None:
+                continue
+            block._set_file(None)
+            self._swaps.try_remove(backing.path)
+            self._watch_remove(backing.path)
+            self._act('block.delete').run(backing.path)
+            twins_bytes -= slot.size
+            deleted += 1
+        self._twins_bytes = twins_bytes
+        return deleted
+
+    async def _check_watched_async(self):
+        """События наблюдателя файлов: сверить отпечатки изменившихся, предупредить, по настройке — пометить."""
+        talon = self._watch_talon
+        if talon is None:
+            return 0
+        changed = self._act('block.watch.next').run(talon).value
+        if not changed:
+            return 0
+        paths = set(changed)
+        rescan = WATCH_RESCAN in paths
+        count = 0
+        for slot in self._slots.values_snapshot():
+            backing = slot.file
+            if backing is None or not (rescan or backing.path in paths):
+                continue
+            block = slot.ref()
+            if block is None:
+                continue
+            actual = self._fingerprint(backing.path)
+            if actual == backing.fingerprint:
+                continue
+            if backing.kind == FILE_SWAP and block.is_hot:
+                continue                                    # двойник: истина в ОЗУ, перепишется при охлаждении
+            count += 1
+            self._notify('WARNING', 'blocks.file_changed',
+                         f'файл под блоком {slot.key} изменён снаружи ({backing.path}): '
+                         f'{self._describe_mismatch(backing.fingerprint, actual)}')
+            if self._settings.block_watch_marks_corrupted:
+                self.kernel_mark_block_corrupted_atomic(block, self._describe_mismatch(backing.fingerprint, actual))
+        return count
+
+    # --- диагностика ---
+
+    @atomic_operation('blocks.get_swap_state')
+    def kernel_get_swap_state_atomic(self):
+        """Неизменяемый снимок состояния менеджера (тесты, панель)."""
+        counts = {ALWAYS_HOT: 0, CHANGING: 0, ALWAYS_COLD: 0}
+        hot = cold = 0
+        for slot in self._slots.values_snapshot():
+            block = slot.ref()
+            if block is None or slot.dead:
+                continue
+            counts[slot.category] += 1
+            if block.is_hot:
+                hot += 1
+            else:
+                cold += 1
+        return SwapState(
+            tick=self._tick, load=self._load.get(), ram=self._ram, start=self._start_at, target=self._target,
+            hysteresis=self._hyst, swap_enabled=self._swap_dir is not None, statistics_active=self._statistics_active,
+            blocks_total=hot + cold, hot=hot, cold=cold, always_hot=counts[ALWAYS_HOT], changing=counts[CHANGING],
+            always_cold=counts[ALWAYS_COLD], links=self._links.size(), swaps=self._swaps.size(),
+            cools=self._cools.get(), warms=self._warms.get(), flips=self._flips.get(), refusals=self._refusals.get(),
+            cold_reads=self._cold_reads.get(), hash_checks=self._hash_checks.get(),
+            corrupted=self._corrupted_count.get(), reclassified=self._reclassified.get(),
+            tombstones=len(self._tombstones) + len(self._held_tombstones), held=len(self._holds),
+            twins_bytes=self._twins_bytes)
+
+    def debug_snapshot(self):
+        snapshot = super().debug_snapshot()
+        snapshot.update(self.kernel_get_swap_state_atomic()._asdict())
+        snapshot['slots'] = [slot.debug_snapshot() for slot in self._slots.values_snapshot()]
+        snapshot['timer'] = self._timer.debug_snapshot() if self._timer is not None else None
+        snapshot['last_report'] = self._last_report._asdict() if self._last_report is not None else None
+        return snapshot
+
+
+class _BodyFiller:
+    """Укладчик окон в тело по порядку (окна тройки `block.read.*` приходят последовательно)."""
+
+    __slots__ = ('_body', '_cursor')
+
+    def __init__(self, body):
+        self._body = body
+        self._cursor = 0
+
+    def __call__(self, piece):
+        start = self._cursor
+        self._body[start:start + len(piece)] = piece
+        self._cursor = start + len(piece)

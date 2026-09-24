@@ -16,6 +16,7 @@ import asyncio
 
 from kernel.acts.manager import KernelExternalActsManager
 from kernel.atomic import atomic_operation
+from kernel.blocks.manager import KernelBlockManager
 from kernel.action_context import action_context_snapshot
 from kernel.events import KernelEventManager
 from kernel.lib.repetition import find_repetition
@@ -41,9 +42,10 @@ class Kernel:
     """Композитор: создаёт и держит подсистемы; порядок `_start` — список зависимостей (навык `kernel` §3)."""
 
     #: Порядок зависимостей (арх 040 §1.1 «Порядок загрузки подсистем ядра»): `KernelLock` — первым; менеджер
-    #: актов — вторым (время и случайность ядро узнаёт только актами); затем оповещения и события.
+    #: актов — вторым (время и случайность ядро узнаёт только актами); затем оповещения и события; менеджер
+    #: блоков — после событий (оповещает при старте, рождает задачи; ходит на диск актами `block.*`).
     SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('notifications', KernelNotifications),
-                  ('events', KernelEventManager))
+                  ('events', KernelEventManager), ('blocks', KernelBlockManager))
     #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
     _alive_kernel = None
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
@@ -120,6 +122,10 @@ class Kernel:
     @property
     def acts(self):
         return self._subsystem_for('acts')
+
+    @property
+    def blocks(self):
+        return self._subsystem_for('blocks')
 
     def subsystem(self, name):
         return self._subsystem_for(name)

@@ -20,15 +20,14 @@
 порядку (вердикт архитектора, 1.4).
 """
 import asyncio
-import contextvars
 import dataclasses
 import inspect
 import re
 
 from kernel import system_acts
 from kernel.action_context import ActionFrame, action_context_snapshot, current_module, frame_scope
-from kernel.atomic import (atomic_operation, current_operation_name, in_act_body, in_atomic_operation,
-                           sync_handler_scope)
+from kernel.atomic import (atomic_operation, current_operation_name, detached_context, in_act_body,
+                           in_atomic_operation, sync_handler_scope)
 from kernel.events.cascade import cascade_step, find_cascade_ring
 from kernel.events.declared import declared_event_kinds, declared_operation_events
 from kernel.events.errors import (EventCascadeError, EventKindError, EventScopeError, PayloadSubstitutionError,
@@ -430,7 +429,9 @@ class KernelEventManager(KernelSubsystem):
     def _async_phase(self, state, name, payload, echoes):
         if not state.async_view:
             return ()
-        context = contextvars.copy_context()             # снимок контекста момента эмита — один на фазу
+        # Снимок контекста момента эмита — один на фазу; флаги замка и обработчика в задачу не едут: эмит из-под
+        # замка или из синхронного обработчика иначе запретил бы асинхронному обработчику акты (заход 1.6).
+        context = detached_context()
         loop = self._loop
         if loop is None:
             running = asyncio._get_running_loop()

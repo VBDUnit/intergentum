@@ -99,7 +99,7 @@ class KernelExternalActsManager(KernelSubsystem):
         # берётся при первом эмите после его старта (см. `_subscribers`).
         # Встроенные домены — тем же API, идентичность «ядро» (кадра модуля в `_start()` нет).
         for provider in providers.PROVIDERS:
-            for spec in provider.ACTS():
+            for spec in provider.ACTS(self._kernel):
                 self.kernel_register_act_atomic(spec.name, spec.body, spec.categories, spec.arguments, spec.sync,
                                                 spec.description, kind=spec.kind, visibility=spec.visibility,
                                                 wrapper=spec.wrapper)

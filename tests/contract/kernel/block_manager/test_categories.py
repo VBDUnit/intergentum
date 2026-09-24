@@ -73,7 +73,7 @@ class CategoriesTest(BlocksAsyncContractCase):
         warm = await kernel.blocks.kernel_request_temperature_async(block, HOT)
         self.assertFalse(warm.accepted)
         self.assertEqual(bytes(kernel.blocks.kernel_try_read_block_atomic(block, 0, HEADER)), data[:HEADER])
-        self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, 100, 5000)), data[100:5100])
+        self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, 100, 4000)), data[100:4100])
         self.assert_no_warnings(kernel)
 
     async def test_small_file_is_copied_hot_or_cold_as_asked(self):

@@ -3,17 +3,111 @@
 """Настройки ядра — неизменяемый объект; значения даёт до-ядерный `main` (чтение файлов — до ядра, 070 §2)."""
 from sync.settings import DEBUG_MINIMAL, DEBUG_MODES, DEBUG_OFF
 
+KIB = 1024
+MIB = 1024 * KIB
+GIB = 1024 * MIB
+
+#: Настройки менеджера блоков (концепт 010 «Менеджер блоков»; арх 040 §6.2; `design_block_manager.md` §3.12):
+#: имя → (значение по умолчанию, проверка). Физика каждого числа — комментарием рядом с ним.
+BLOCK_SETTING_SPECS = {
+    # Шапка блока — копия первых байт, резидентная всегда: 4 КиБ покрывают сигнатуры форматов и заголовки с
+    # размерами (концепт 010 «Шапка блока»).
+    'block_header_size': (4 * KIB, 'positive_int'),
+    # Порог вечной холодности: больше 1 ГиБ в ОЗУ не поднимается никогда (концепт 010 «Вечно холодные»).
+    'block_always_cold_threshold': (GIB, 'positive_int'),
+    # Пороги включения фоновой статистики: 30 % ОЗУ машины ИЛИ 32 ГиБ — любой (концепт 010).
+    'block_swap_start_percent': (30, 'percent'),
+    'block_swap_start_bytes': (32 * GIB, 'positive_int'),
+    # Целевая нагрузка: min(50 % ОЗУ, 32 ГиБ) — выше охлаждаем, ниже «цель − гистерезис» греем (концепт 010).
+    'block_swap_target_percent': (50, 'percent'),
+    'block_swap_target_bytes': (32 * GIB, 'positive_int'),
+    # Гистерезис цели: min(2 % ОЗУ, 1 ГиБ) — мёртвая зона против дребезга у границы (концепт 010).
+    'block_swap_hysteresis_percent': (2, 'percent'),
+    'block_swap_hysteresis_bytes': (GIB, 'positive_int'),
+    # Период фонового такта — минута (концепт 010 «Частота фоновой проверки»).
+    'block_swap_period': (60.0, 'positive_seconds'),
+    # Реакция на флаг «ошибочный»: `warn` — чтение с предупреждением, `raise` — исключение (арх 010 §4).
+    'block_corrupted_reaction': ('warn', ('warn', 'raise')),
+    # Предупреждений о чтении ошибочного блока — не больше N на блок за такт (вердикт 1.6 п.8): шторм не сигнал.
+    'block_corrupted_warnings_per_tick': (1, 'positive_int'),
+    # Кусочный хеш — по умолчанию выключен: ресурсоёмок (концепт 010 «Проверка хеша файла»).
+    'block_hash_check': (False, 'bool'),
+    # Потолок размера блока для таблицы хешей: 4 ГиБ (вердикт 1.6 п.9) — выше только отпечаток.
+    'block_hash_max_size': (4 * GIB, 'positive_int'),
+    # Кусок хеша и окно ввода-вывода: 4 МиБ (вердикт 1.6 п.4) — дочитывать до границы куска не дольше долей секунды.
+    'block_chunk_size': (4 * MIB, 'positive_int'),
+    # Верхняя граница разового чтения: 1 ГиБ (концепт 010 «Чтение чанка»: исключить чтение слишком больших объёмов).
+    'block_max_read_bytes': (GIB, 'positive_int'),
+    # Каталог свопа (абсолютный путь); `None` — своп выключен (WARNING при старте).
+    'block_swap_dir': (None, 'optional_str'),
+    # Своп выключен, а блок из байт вечно холодный: `refuse` — отказ, `keep_hot` — горячим с WARNING (вердикт п.12).
+    'block_no_swap_policy': ('refuse', ('refuse', 'keep_hot')),
+    # Бюджет своп-двойников горячих блоков: по умолчанию равен цели (32 ГиБ); сверх — удаляются давние (вердикт п.10).
+    'block_swap_twin_budget': (32 * GIB, 'non_negative_int'),
+    # Запись в файл под блоком-ссылкой публичным актом: `warn` — оповещение (по умолчанию), `refuse` — отказ (040 §6.2).
+    'block_linked_file_write': ('warn', ('warn', 'refuse')),
+    # Изменение наблюдаемого файла помечает блок ошибочным — по умолчанию выключено (концепт 010 «Меры защиты»).
+    'block_watch_marks_corrupted': (False, 'bool'),
+    # Разделяемый лок файла-ссылки на POSIX — по умолчанию выключен: дескриптор на каждую ссылку (вердикт п.5).
+    'block_link_shared_lock': (False, 'bool'),
+}
+BLOCK_SETTINGS = tuple(BLOCK_SETTING_SPECS)
+
+
+def _check_block_value(name, value, rule):
+    if isinstance(rule, tuple):
+        if value not in rule:
+            raise ValueError(f'{name} — одно из {rule}, получено {value!r}')
+        return value
+    if rule == 'bool':
+        if not isinstance(value, bool):
+            raise ValueError(f'{name} — булево, получено {value!r}')
+        return value
+    if rule == 'optional_str':
+        if value is not None and (not isinstance(value, str) or not value):
+            raise ValueError(f'{name} — непустая строка или None, получено {value!r}')
+        return value
+    if rule == 'positive_seconds':
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+            raise ValueError(f'{name} — положительные секунды, получено {value!r}')
+        return float(value)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f'{name} — целое, получено {value!r}')
+    if rule == 'percent' and not 0 <= value <= 100:
+        raise ValueError(f'{name} — проценты 0..100, получено {value!r}')
+    if rule == 'positive_int' and value < 1:
+        raise ValueError(f'{name} — целое ≥ 1, получено {value!r}')
+    if rule == 'non_negative_int' and value < 0:
+        raise ValueError(f'{name} — целое ≥ 0, получено {value!r}')
+    return value
+
+
+def validate_block_settings(given):
+    """Проверить настройки менеджера блоков, подставить умолчания; лишнее имя — ошибка."""
+    unknown = set(given) - set(BLOCK_SETTING_SPECS)
+    if unknown:
+        raise TypeError(f'неизвестные настройки ядра: {sorted(unknown)}')
+    out = {}
+    for name, (default, rule) in BLOCK_SETTING_SPECS.items():
+        out[name] = _check_block_value(name, given.get(name, default), rule)
+    if out['block_header_size'] > out['block_always_cold_threshold']:
+        raise ValueError('block_header_size больше block_always_cold_threshold: меняющих температуру блоков не будет')
+    if out['block_swap_hysteresis_bytes'] >= out['block_swap_target_bytes']:
+        raise ValueError('block_swap_hysteresis_bytes не меньше block_swap_target_bytes: мёртвая зона шире цели')
+    return out
+
 
 class KernelSettings:
     """Настройки процесса ядра. Ядро файлов не читает: объект собирает `main` из `global_settings.toml`."""
 
     __slots__ = ('lock_quantum', 'long_hold_threshold', 'notification_ring', 'bootlog_whole_run', 'event_cascade_limit',
                  'atomic_act_threshold', 'atomic_act_lies_count', 'atomic_act_lies_window', 'act_max_objects',
-                 'act_max_bytes', 'debug')
+                 'act_max_bytes', 'debug') + BLOCK_SETTINGS
 
     def __init__(self, *, lock_quantum=0.1, long_hold_threshold=0.15, notification_ring=256,
                  bootlog_whole_run=False, event_cascade_limit=16, atomic_act_threshold=0.3, atomic_act_lies_count=3,
-                 atomic_act_lies_window=60.0, act_max_objects=10**6, act_max_bytes=10**12, debug=DEBUG_MINIMAL):
+                 atomic_act_lies_window=60.0, act_max_objects=10**6, act_max_bytes=10**12, debug=DEBUG_MINIMAL,
+                 **block_settings):
         #: Режим отладки ядра (арх 040 §2): те же три режима, что у слоя примитивов; `off` — рабочий. От режима
         #: зависят сторожа, которые измеряют время актами: удержание замка и честность атомарных актов.
         if debug not in DEBUG_MODES:
@@ -56,6 +150,8 @@ class KernelSettings:
         object.__setattr__(self, 'notification_ring', notification_ring)
         object.__setattr__(self, 'bootlog_whole_run', bool(bootlog_whole_run))
         object.__setattr__(self, 'event_cascade_limit', event_cascade_limit)
+        for name, value in validate_block_settings(block_settings).items():
+            object.__setattr__(self, name, value)
 
     def __setattr__(self, name, value):
         raise AttributeError('KernelSettings неизменяем')

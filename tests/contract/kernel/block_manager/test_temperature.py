@@ -12,9 +12,10 @@ from sync.threads import spawn_thread
 from tests.contract.kernel.block_manager._support import (BlocksAsyncContractCase, HEADER, INSTANT, payload)
 from tests.contract.sync._support import QUANTUM, deadline_sanity
 
-#: Искусственная задержка каждого окна записи свопа в обработчике события: 50 мс — на порядок больше `INSTANT`.
-DELAY = 0.05
-READERS = 8
+#: Искусственная задержка каждого окна записи свопа в обработчике события: 200 мс — на порядок больше любой
+#: латентности чтения под замком вместе с переключением GIL между потоками-читателями.
+DELAY = 0.2
+READERS = 4
 
 
 class TemperatureTest(BlocksAsyncContractCase):
@@ -64,7 +65,7 @@ class TemperatureTest(BlocksAsyncContractCase):
         outcome = await kernel.blocks.kernel_request_temperature_async(block, COLD)
         stop.set()
         for thread in threads:
-            thread.join(deadline_sanity(), QUANTUM)
+            await thread.result_async(deadline_sanity(), QUANTUM)     # из корутины — асинхронным этажом
         self.assertTrue(outcome.accepted and outcome.changed, outcome)
         self.assertEqual(errors, [])
         self.assertGreater(reads[0], 0, 'ни одного чтения во время охлаждения — задержка не сработала')

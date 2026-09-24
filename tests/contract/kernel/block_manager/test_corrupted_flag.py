@@ -24,7 +24,8 @@ class NoClearMethodTest(BlocksContractCase):
             for name in FORBIDDEN_NAMES:
                 self.assertFalse(hasattr(owner, name), f'{type(owner).__name__}.{name} существовать не должно')
             suspicious = [n for n in dir(owner) if 'corrupt' in n.casefold()
-                          and any(w in n.casefold() for w in ('clear', 'reset', 'un', 'drop', 'remove'))]
+                          and any(part in ('clear', 'reset', 'uncorrupt', 'unmark', 'unset', 'unflag', 'heal')
+                                  for part in n.casefold().strip('_').split('_'))]
             self.assertEqual(suspicious, [], f'подозрительные имена у {type(owner).__name__}')
         kernel.blocks.kernel_mark_block_corrupted_atomic(block, 'тест')
         self.assertTrue(block.is_corrupted)

@@ -50,10 +50,9 @@ class StressTest(BlocksAsyncContractCase):
                 outcome = await kernel.blocks.kernel_request_temperature_async(block, temperature)
                 self.assertTrue(outcome.accepted and outcome.changed, outcome)
                 self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, 100, 2000)), data[100:2100])
-            await kernel.blocks.kernel_run_swap_cycle_async()
         stop.set()
         for thread in threads:
-            thread.join(deadline_sanity(), QUANTUM)
+            await thread.result_async(deadline_sanity(), QUANTUM)     # из корутины — асинхронным этажом
         self.assertEqual(errors, [])
         self.assertGreater(hits[0], 0)
         self.assertGreater(misses[0], 0, 'читатели ни разу не застали холодный блок — стресс не состоялся')

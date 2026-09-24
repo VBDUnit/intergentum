@@ -8,14 +8,16 @@
 """
 import collections
 
+from kernel.acts.builtin import block as block_domain
 from kernel.acts.builtin import fs as fs_domain
 from kernel.acts.builtin import sys as sys_domain
 
 ActSpec = collections.namedtuple('ActSpec', 'name body categories arguments sync description kind visibility wrapper',
                                  defaults=(None,))
 
-#: Поставщики по порядку регистрации: `sys.*` первым — на нём стоят замер и энтропия.
-PROVIDERS = (sys_domain, fs_domain)
+#: Поставщики по порядку регистрации: `sys.*` первым — на нём стоят замер и энтропия. У каждого — функция
+#: `ACTS(kernel)`: паспорта актов; ядро передаётся ради обёрток обёрнутых актов (внутренняя среда; тела его не видят).
+PROVIDERS = (sys_domain, fs_domain, block_domain)
 #: Акт монотонных тиков — им сторож честности замеряет атомарные акты; сам не замеряется.
 CLOCK_ACT_NAME = sys_domain.CLOCK_ACT_NAME
 #: Акт случайных байт — зерно генератора ядра (один раз за жизнь процесса).

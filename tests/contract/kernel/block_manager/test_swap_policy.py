@@ -45,23 +45,22 @@ class SwapPolicyTest(BlocksAsyncContractCase):
         cold = [b for b in blocks if not b.is_hot]
         hot = [b for b in blocks if b.is_hot]
         self.assertEqual(len(cold), 2)
-        # Мёртвая зона: чтения холодных и такты ничего не дёргают.
-        for _ in range(3):
-            for b in cold:
-                await kernel.blocks.kernel_read_block_async(b, HEADER, 10)
+        # Мёртвая зона: чтения холодных (первый — в трёх тактах, второй — в одном) и такты ничего не дёргают.
+        first, second = cold
+        for round_ in range(3):
+            await kernel.blocks.kernel_read_block_async(first, HEADER, 10)
+            if round_ == 0:
+                await kernel.blocks.kernel_read_block_async(second, HEADER, 10)
             report = await kernel.blocks.kernel_run_swap_cycle_async()
             self.assertEqual((report.cooled, report.warmed), ((), ()), report)
         state = kernel.blocks.kernel_get_swap_state_atomic()
         self.assertEqual((state.cools, state.warms), (2, 0))
-        # Один горячий умирает → нагрузка 2128, ниже «цель − гистерезис»: греется проверенный и самый читаемый.
-        first, second = cold
+        # Один горячий умирает → нагрузка 2128, ниже «цель − гистерезис»: греется проверенный и самый читаемый
+        # (первый: три такта присутствия); второй (один такт) не доказал, что нужен.
         victim = hot.pop()
         blocks.remove(victim)
         del victim
         gc.collect()
-        await kernel.blocks.kernel_read_block_async(first, HEADER, 10)
-        await kernel.blocks.kernel_read_block_async(first, HEADER, 10)
-        await kernel.blocks.kernel_read_block_async(second, HEADER, 10)
         report = await kernel.blocks.kernel_run_swap_cycle_async()
         self.assertEqual(report.tombstones_cleared, 1)
         self.assertEqual(len(report.warmed), 1, report)
@@ -69,7 +68,7 @@ class SwapPolicyTest(BlocksAsyncContractCase):
         self.assertFalse(second.is_hot)
         state = kernel.blocks.kernel_get_swap_state_atomic()
         self.assertEqual(state.load, 3 * SIZE + HEADER)
-        # Второму места под «цель − гистерезис» нет: 3064 + 936 > 3100.
+        # Второй доказывает нужность (второй такт присутствия), но места под «цель − гистерезис» нет: 3064 + 936 > 3100.
         await kernel.blocks.kernel_read_block_async(second, HEADER, 10)
         report = await kernel.blocks.kernel_run_swap_cycle_async()
         self.assertEqual(report.warmed, ())
@@ -87,10 +86,10 @@ class SwapPolicyTest(BlocksAsyncContractCase):
         self.assertEqual(report.warmed, ())
         self.assertFalse(block.is_hot)
         slot = block.debug_snapshot()['slot']
-        self.assertEqual(slot['popcount'], 2, 'такт рождения и такт скана — два бита, не тысячи')
+        self.assertEqual(slot['popcount'], 1, 'такт скана — один бит присутствия, не тысячи')
         await kernel.blocks.kernel_read_block_async(block, HEADER, 8)
         report = await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertEqual(len(report.warmed), 1, 'третий такт присутствия — доказательство, нагрев')
+        self.assertEqual(len(report.warmed), 1, 'второй такт присутствия — доказательство, нагрев')
         self.assert_no_warnings(kernel)
 
     async def test_probation_blocks_are_cooled_before_proven_ones(self):
