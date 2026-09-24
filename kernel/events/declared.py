@@ -10,6 +10,7 @@
 from kernel.events.model import scope_of_name
 
 _DECLARED = {}
+_DECLARED_KINDS = {}
 
 
 def declare_operation_events(operation_name):
@@ -22,6 +23,19 @@ def declare_operation_events(operation_name):
     pair = ('before_' + operation_name, 'after_' + operation_name)
     _DECLARED[operation_name] = (pair, scope)
     return pair
+
+
+def declare_event_kind(name, scope, description):
+    """Объявить смысловой тип события на уровне процесса (типы актов: менеджер актов стартует раньше событий)."""
+    if scope_of_name(name) != scope:
+        raise ValueError(f'скоуп «{scope}» не согласован с постфиксом имени «{name}»')
+    _DECLARED_KINDS[name] = (scope, description)
+    return name
+
+
+def declared_event_kinds():
+    """Кортеж `(имя, скоуп, описание)` объявленных смысловых типов — для `_start()` менеджера событий."""
+    return tuple((name, scope, description) for name, (scope, description) in _DECLARED_KINDS.items())
 
 
 def declared_operation_events():

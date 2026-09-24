@@ -172,8 +172,8 @@ class _ActsMixin:
         from kernel.notifications import KernelNotifications
         reset_observations()
         kernel = Kernel(settings=settings(**overrides),
-                        subsystems=(('lock', KernelLock), ('notifications', KernelNotifications),
-                                    ('events', KernelEventManager), ('acts', KernelExternalActsManager),
+                        subsystems=(('lock', KernelLock), ('acts', KernelExternalActsManager),
+                                    ('notifications', KernelNotifications), ('events', KernelEventManager),
                                     ('probe', Probe)))
         self.addCleanup(lambda: kernel.shutdown() if kernel.is_alive() else None)
         kernel.events.kernel_register_event_kind_atomic('test_thing_seen_non_atomic', 'тестовый тип',

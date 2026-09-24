@@ -18,5 +18,8 @@ ActSpec = collections.namedtuple('ActSpec', 'name body categories arguments sync
 PROVIDERS = (sys_domain, fs_domain)
 #: Акт монотонных тиков — им сторож честности замеряет атомарные акты; сам не замеряется.
 CLOCK_ACT_NAME = sys_domain.CLOCK_ACT_NAME
-#: Акт случайных байт — зерно генератора идентификаторов и талоны карантинов.
+#: Акт случайных байт — зерно генератора ядра (один раз за жизнь процесса).
 ENTROPY_ACT_NAME = sys_domain.ENTROPY_ACT_NAME
+WALL_CLOCK_ACT_NAME = sys_domain.WALL_CLOCK_ACT_NAME
+LOCAL_TIME_ACT_NAME = sys_domain.LOCAL_TIME_ACT_NAME
+PID_ACT_NAME = sys_domain.PID_ACT_NAME

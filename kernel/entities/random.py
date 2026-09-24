@@ -1,54 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Собственный генератор случайности для идентификаторов (арх 005, вердикт v26.53-z).
+"""Собственный генератор случайности ядра (арх 005, вердикт v26.53-z).
 
-Генерация id — НЕ внешнее взаимодействие: зерно берётся один раз за жизнь процесса (поставщик
-`kernel/acts/builtin/sys_random.py`, в заходе 1.5 — атомарный акт `sys.random.bytes`, плюс pid и тики
-монотонных часов), дальше — быстрый PRNG, потокобезопасно. Алгоритм — xoshiro256** (Blackman, Vigna):
+Генерация id — НЕ внешнее взаимодействие: зерно берётся один раз за жизнь процесса при первом обращении
+после старта ядра — актами `sys.random.bytes`, `sys.pid` и `sys.time.monotonic` через дверь
+`kernel/system_acts.py`; до старта ядра генератора нет (обращение — диагностируемая ошибка). Дальше —
+быстрый PRNG, потокобезопасно. Тот же процессный генератор даёт непрозрачные талоны карантина актов (041 §5). Алгоритм — xoshiro256** (Blackman, Vigna):
 256 бит состояния, период 2^256−1, четыре сдвига и умножение на шаг — не криптостойкий, и не должен быть:
 нужен разброс, а не секретность; страховка от коллизий — проверка при вливании снимка (005).
 
 Многопоточность: состояние под `sync.Lock` — четыре слова состояния меняются вместе, без замка на
 свободно-поточной сборке два потока порвали бы их пополам и выдали одинаковые числа.
 """
-from kernel.acts.builtin import sys_random
+from kernel import system_acts
 from sync.base import LEVEL_META
 from sync.locks import Lock
 
 _MASK = (1 << 64) - 1
 #: Байт зерна: 32 = четыре 64-битных слова состояния целиком.
 SEED_BYTES = 32
-#: Метка поставщика энтропии до ядра: временное тело захода 2; с ядром — атомарный акт `sys.random.bytes`.
-BUILTIN_ENTROPY_LABEL = 'builtin:sys_random'
-
-#: Поставщик энтропии зерна — «сколько байт → байты». До старта менеджера актов — временное тело; менеджер
-#: актов в `_start()` подставляет акт `sys.random.bytes` (затенение акта перенаправляет и зерно), в
-#: `_shutdown()` — возвращает временное тело. Не глобальное состояние процесса «на всякий случай», а
-#: единственная шея, через которую фабрика идентификаторов достаёт случайность (арх 005; 041_builtin).
-_entropy_source = sys_random.seed_bytes
-_entropy_label = BUILTIN_ENTROPY_LABEL
-
-
-def set_entropy_source(provider, label):
-    """Подставить поставщика энтропии зерна (зовёт менеджер актов); `label` — для диагностики."""
-    if not callable(provider) or not isinstance(label, str) or not label:
-        raise TypeError('поставщик энтропии — вызываемое «count → bytes» и непустая метка')
-    global _entropy_source, _entropy_label
-    _entropy_source = provider
-    _entropy_label = label
-
-
-def reset_entropy_source():
-    """Вернуть временного поставщика захода 2 (ядро завершилось — акта больше нет)."""
-    global _entropy_source, _entropy_label
-    _entropy_source = sys_random.seed_bytes
-    _entropy_label = BUILTIN_ENTROPY_LABEL
-
-
-def entropy_source_label():
-    return _entropy_label
-
-
 def _rotl(value, bits):
     return ((value << bits) | (value >> (64 - bits))) & _MASK
 
@@ -70,8 +40,10 @@ class IdentifierRandom:
 
     def __init__(self, seed=None, name='identifier-random'):
         if seed is None:
-            entropy = int.from_bytes(_entropy_source(SEED_BYTES), 'little')
-            pid, ticks = sys_random.seed_salt()
+            # Одно обращение к внешней среде за жизнь генератора — тремя актами через дверь ядра.
+            entropy = int.from_bytes(system_acts.random_bytes(SEED_BYTES), 'little')
+            pid = system_acts.pid()
+            ticks = int(system_acts.monotonic() * 1_000_000_000)
             # pid и тики — вторая и третья компоненты зерна по канону; XOR со сдвигом, чтобы не затирать энтропию.
             seed = entropy ^ (pid << 64) ^ (ticks << 128)
         self._state = _splitmix64(seed & ((1 << 256) - 1))
@@ -118,3 +90,24 @@ def _always_actual():
     # Замок генератора держится наносекунды только этим классом; минимум для проверки — «процесс жив»,
     # а раз мы исполняемся — жив. Ожидание всё равно квантовано и не вечно по построению слоя.
     return True
+
+
+#: Процессный генератор: один на процесс, засеивается при первом обращении после старта ядра.
+_process = None
+_process_lock = Lock('kernel-random-seed', level=LEVEL_META, floor_check=False)
+
+
+def process_random():
+    """Генератор случайности процесса (идентификаторы, талоны карантина); до старта ядра — ошибка актов."""
+    global _process
+    generator = _process
+    if generator is not None:
+        return generator
+    with _process_lock.held(_always_actual):
+        if _process is None:
+            _process = IdentifierRandom(name='process-random')     # зерно — актами, один раз за жизнь процесса
+        return _process
+
+
+def process_random_bytes(count):
+    return process_random().next_bytes(count)

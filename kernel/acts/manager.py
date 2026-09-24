@@ -29,9 +29,11 @@ from kernel.acts.model import (ACT_PROTOCOL_ERROR, ACT_RUN_AFTER, ACT_RUN_BEFORE
                                ActProtocolErrorPayload, ActRegistryPayload)
 from kernel.acts.quarantine import QuarantineStore
 from kernel.action_context import current_module
-from kernel.atomic import atomic_operation, in_atomic_operation
-from kernel.entities import random as kernel_random
-from kernel.events import KERNEL_OWNER, SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK, declare_operation_events
+from kernel.atomic import atomic_operation, in_atomic_operation, in_silent_acts, silent_acts_scope
+from kernel import system_acts
+from kernel.entities.random import process_random_bytes
+from kernel.events import (KERNEL_OWNER, SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK, declare_event_kind,
+                           declare_operation_events)
 from kernel.subsystem import KernelSubsystem
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
@@ -48,7 +50,8 @@ BEFORE_DELETE, AFTER_DELETE = declare_operation_events('kernel_delete_act_atomic
 BEFORE_SHADOW, AFTER_SHADOW = declare_operation_events('kernel_shadow_act_atomic')
 BEFORE_UNSHADOW, AFTER_UNSHADOW = declare_operation_events('kernel_unshadow_act_atomic')
 
-#: Типы событий исполнения: (имя, скоуп, описание).
+#: Типы событий исполнения (арх 041 §7): объявляются на уровне процесса при импорте — менеджер актов стартует
+#: раньше менеджера событий, и типы заводит менеджер событий при своём старте.
 _EXECUTION_KINDS = (
     (ACT_RUN_BEFORE, SCOPE_OUTSIDE_LOCK, 'перед выполнением синхронного акта вне замка (вето, подмена аргументов)'),
     (ACT_RUN_AFTER, SCOPE_OUTSIDE_LOCK, 'после выполнения синхронного акта вне замка (вето, подмена результата)'),
@@ -60,6 +63,8 @@ _EXECUTION_KINDS = (
     (ASYNC_ACT_CANCEL_AFTER, SCOPE_OUTSIDE_LOCK, 'после отмены асинхронного акта'),
     (ACT_PROTOCOL_ERROR, SCOPE_OUTSIDE_LOCK, 'ошибка протокола акта (типы, размеры)'),
 )
+for _name, _scope, _description in _EXECUTION_KINDS:
+    declare_event_kind(_name, _scope, _description)
 
 
 class KernelExternalActsManager(KernelSubsystem):
@@ -77,9 +82,10 @@ class KernelExternalActsManager(KernelSubsystem):
         self._guard = HonestyGuard(settings.atomic_act_threshold, settings.atomic_act_lies_count,
                                    settings.atomic_act_lies_window, self._notify)
         self._events = None
+        self._events_live = False
         self._clock_act = None
-        self._entropy_act = None
         self._clock = None
+        self._measure = settings.guards_measure
         # Счётчики диагностики (арх 041 §1).
         self._calls = Atomic(0)
         self._vetoes = Atomic(0)
@@ -89,9 +95,8 @@ class KernelExternalActsManager(KernelSubsystem):
 
     def _start(self):
         from kernel.acts.builtin import providers
-        self._events = self._kernel.events
-        for name, scope, description in _EXECUTION_KINDS:
-            self._events.kernel_register_event_kind_atomic(name, description, scope)
+        # Менеджер событий стартует позже (арх 040 §1.1): до его старта подписчиков нет по построению; ссылка
+        # берётся при первом эмите после его старта (см. `_subscribers`).
         # Встроенные домены — тем же API, идентичность «ядро» (кадра модуля в `_start()` нет).
         for provider in providers.PROVIDERS:
             for spec in provider.ACTS():
@@ -100,12 +105,14 @@ class KernelExternalActsManager(KernelSubsystem):
                                                 wrapper=spec.wrapper)
         self._clock_act = self._view[providers.CLOCK_ACT_NAME]
         self._clock_act._measured = False                 # акт времени сам не замеряется — иначе бесконечность
-        self._clock = self._clock_tick
-        self._entropy_act = self._view[providers.ENTROPY_ACT_NAME]
-        kernel_random.set_entropy_source(self._entropy_bytes, f'act:{providers.ENTROPY_ACT_NAME}')
+        self._clock = self._clock_act.run
+        # Дверь ядра к системным актам: с этого момента у ядра есть время и случайность (арх 041_builtin «sys»).
+        system_acts.bind(self._clock_act, self._view[providers.WALL_CLOCK_ACT_NAME],
+                         self._view[providers.LOCAL_TIME_ACT_NAME], self._view[providers.ENTROPY_ACT_NAME],
+                         self._view[providers.PID_ACT_NAME])
 
     def _shutdown(self):
-        kernel_random.reset_entropy_source()
+        system_acts.unbind()
         for act in self._view.values():
             act._kill()
         self._registry.clear()
@@ -114,17 +121,22 @@ class KernelExternalActsManager(KernelSubsystem):
 
     # --- служебное ---
 
-    def _clock_tick(self):
-        """Тики — телом акта времени как есть (затенение учитывается): две операции чтения на замер."""
-        return self._clock_act._current_body()()
+    def _tick(self):
+        """Тики сторожа честности — актом монотонных часов; внутри замера событий не рождается."""
+        with silent_acts_scope():
+            return self._clock().value
 
-    def _entropy_bytes(self, count):
-        """Энтропия для зерна генератора идентификаторов — актом `sys.random.bytes` через конвейер."""
-        return self._entropy_act.run(count).value
-
-    def _entropy_direct(self, count):
-        """Энтропия для талонов карантина — телом акта как есть (помощник работает изнутри тела акта)."""
-        return self._entropy_act._invoke_body_direct((count,))
+    def _subscribers(self, event):
+        """Есть ли подписчики; до старта менеджера событий (акты стартуют раньше) — нет по построению;
+        внутри доставки событий другого акта или замера сторожей — событий нет (иначе бесконечность)."""
+        if in_silent_acts():
+            return False
+        if not self._events_live:
+            if not self._kernel.is_started('events'):
+                return False
+            self._events = self._kernel.events
+            self._events_live = True                      # раз стартовал — навсегда: обратно не бывает
+        return self._events.has_subscribers(event)
 
     @staticmethod
     def _identity():
@@ -137,7 +149,8 @@ class KernelExternalActsManager(KernelSubsystem):
         found, store = self._quarantines.try_get(module)
         if found:
             return store
-        return self._quarantines.get_or_add(module, lambda: QuarantineStore(module, self._entropy_direct))
+        # Талоны — из процессного генератора ядра (засеян актом один раз за жизнь процесса; арх 005).
+        return self._quarantines.get_or_add(module, lambda: QuarantineStore(module, process_random_bytes))
 
     def has_quarantine(self, module):
         return self._quarantines.contains(module)
@@ -223,7 +236,7 @@ class KernelExternalActsManager(KernelSubsystem):
             raise ActRegistrationError(f'акт «{name}»: обёртка только у ступени «wrapped», получена у «{kind}»')
 
     def _emit_registry(self, event, act_name, owner, operation):
-        if not self._events.has_subscribers(event):
+        if not self._subscribers(event):
             return None
         self._payloads_built.increment()
         result = self._events.kernel_emit_lazy_atomic(
@@ -413,11 +426,10 @@ class KernelExternalActsManager(KernelSubsystem):
         except ActProtocolError as error:
             self._protocol_errors.increment()
             self._notify('WARNING', 'acts.protocol_error', str(error))
-            if not in_atomic_operation() and self._events.has_subscribers(ACT_PROTOCOL_ERROR):
-                self._payloads_built.increment()
-                self._events.kernel_emit_lazy_non_atomic(
-                    ACT_PROTOCOL_ERROR, lambda: ActProtocolErrorPayload(act=act.name, caller=caller,
-                                                                        direction=direction, reason=str(error)))
+            if not in_atomic_operation() and self._subscribers(ACT_PROTOCOL_ERROR):
+                self._emit(ACT_PROTOCOL_ERROR, lambda: ActProtocolErrorPayload(act=act.name, caller=caller,
+                                                                               direction=direction,
+                                                                               reason=str(error)), False)
             raise
 
     def _inner_boundary(self, act, value):
@@ -427,9 +439,10 @@ class KernelExternalActsManager(KernelSubsystem):
 
     def _emit(self, event, factory, locked):
         self._payloads_built.increment()
-        if locked:
-            return self._events.kernel_emit_lazy_atomic(event, factory)
-        return self._events.kernel_emit_lazy_non_atomic(event, factory)
+        with silent_acts_scope():
+            if locked:
+                return self._events.kernel_emit_lazy_atomic(event, factory)
+            return self._events.kernel_emit_lazy_non_atomic(event, factory)
 
     def _veto(self, act, phase, result):
         self._vetoes.increment()
@@ -440,7 +453,7 @@ class KernelExternalActsManager(KernelSubsystem):
     def _before(self, act, args, hints, caller, locked):
         """Шаг 5: событие «перед» — при нуле подписчиков одна проверка счётчика."""
         event = ATOMIC_ACT_RUN_BEFORE if locked else (ASYNC_ACT_RUN_BEFORE if act.sync == ASYNC else ACT_RUN_BEFORE)
-        if not self._events.has_subscribers(event):
+        if not self._subscribers(event):
             return args, (), ()
 
         def factory():
@@ -462,7 +475,7 @@ class KernelExternalActsManager(KernelSubsystem):
     def _after(self, act, args, value, touched, hints, caller, locked):
         """Шаг 8: событие «после» — вето на результат или подмена результата через границу."""
         event = ATOMIC_ACT_RUN_AFTER if locked else (ASYNC_ACT_RUN_AFTER if act.sync == ASYNC else ACT_RUN_AFTER)
-        if not self._events.has_subscribers(event):
+        if not self._subscribers(event):
             return value, (), ()
 
         def factory():
@@ -481,7 +494,7 @@ class KernelExternalActsManager(KernelSubsystem):
     def _cancelled(self, act, hints, caller):
         """Отмена асинхронного акта перехвачена: пара событий отмены (без вето)."""
         for event in (ASYNC_ACT_CANCEL_BEFORE, ASYNC_ACT_CANCEL_AFTER):
-            if self._events.has_subscribers(event):
+            if self._subscribers(event):
                 self._emit(event, lambda: ActCancelPayload(act=act.name, categories=act.categories, hints=hints,
                                                            caller=caller), False)
 

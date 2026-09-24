@@ -188,12 +188,13 @@ class ExternalAct:
             args = manager._boundary(self, args, 'input', caller)
             # Шаг 5 — событие «перед».
             args, substituted, tasks = manager._before(self, args, hints, caller, locked)
-            # Шаг 6 — обёртка/тело; атомарный — под замером сторожа.
-            clock = manager._clock
-            started = clock()
+            # Шаг 6 — обёртка/тело; в отладочных режимах — под замером сторожа честности (акт монотонных тиков
+            # через тот же конвейер; сам он не замеряется).
+            measure = manager._measure and self._measured
+            started = manager._tick() if measure else 0.0
             value, touched = self._invoke(args)
-            elapsed = clock() - started
-            if kind == KIND_ATOMIC and self._measured:
+            elapsed = manager._tick() - started if measure else 0.0
+            if measure and kind == KIND_ATOMIC:
                 manager._guard.record(self, elapsed, started + elapsed)
             # Шаг 7 — граница выхода.
             value = manager._boundary(self, value, 'output', caller)
@@ -215,14 +216,14 @@ class ExternalAct:
             self._gate_z10()
             args = manager._boundary(self, args, 'input', caller)
             args, substituted, tasks = manager._before(self, args, hints, caller, False)
-            clock = manager._clock
-            started = clock()
+            measure = manager._measure
+            started = manager._tick() if measure else 0.0
             try:
                 value, touched = await self._invoke_async(args)
             except asyncio.CancelledError:
                 manager._cancelled(self, hints, caller)
                 raise
-            elapsed = clock() - started
+            elapsed = manager._tick() - started if measure else 0.0
             value = manager._boundary(self, value, 'output', caller)
             value, substituted_after, tasks_after = manager._after(self, args, value, touched, hints, caller, False)
             manager._calls.increment()

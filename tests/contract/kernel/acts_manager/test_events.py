@@ -131,14 +131,19 @@ class EventPairTest(ActsContractCase):
         kernel = self.make_acts_kernel()
         seen = []
 
+        # В отладочном режиме сторожа ядра сами зовут акт монотонных часов из-под замка — его пары
+        # тоже приходят подписчику; тест смотрит только на свой акт.
         def before(payload):
-            seen.append(('before', payload.act))
+            if payload.act == 'test.thing.count':
+                seen.append(('before', payload.act))
 
         def after(payload):
-            seen.append(('after', payload.act, payload.result))
+            if payload.act == 'test.thing.count':
+                seen.append(('after', payload.act, payload.result))
 
         def outside(payload):
-            seen.append(('outside', payload.act))
+            if payload.act == 'test.thing.count':
+                seen.append(('outside', payload.act))
 
         with as_module('watcher'):
             kernel.events.kernel_subscribe_atomic(ATOMIC_ACT_RUN_BEFORE, before, FORM_SYNC)

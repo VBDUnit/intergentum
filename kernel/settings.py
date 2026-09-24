@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Настройки ядра — неизменяемый объект; значения даёт до-ядерный `main` (чтение файлов — до ядра, 070 §2)."""
+from sync.settings import DEBUG_MINIMAL, DEBUG_MODES, DEBUG_OFF
 
 
 class KernelSettings:
@@ -8,11 +9,16 @@ class KernelSettings:
 
     __slots__ = ('lock_quantum', 'long_hold_threshold', 'notification_ring', 'bootlog_whole_run', 'event_cascade_limit',
                  'atomic_act_threshold', 'atomic_act_lies_count', 'atomic_act_lies_window', 'act_max_objects',
-                 'act_max_bytes')
+                 'act_max_bytes', 'debug')
 
     def __init__(self, *, lock_quantum=0.1, long_hold_threshold=0.15, notification_ring=256,
                  bootlog_whole_run=False, event_cascade_limit=16, atomic_act_threshold=0.3, atomic_act_lies_count=3,
-                 atomic_act_lies_window=60.0, act_max_objects=10**6, act_max_bytes=10**12):
+                 atomic_act_lies_window=60.0, act_max_objects=10**6, act_max_bytes=10**12, debug=DEBUG_MINIMAL):
+        #: Режим отладки ядра (арх 040 §2): те же три режима, что у слоя примитивов; `off` — рабочий. От режима
+        #: зависят сторожа, которые измеряют время актами: удержание замка и честность атомарных актов.
+        if debug not in DEBUG_MODES:
+            raise ValueError(f'debug — одно из {DEBUG_MODES}, получено {debug!r}')
+        object.__setattr__(self, 'debug', debug)
         #: Квант ожидания `KernelLock` (навык `kernel-lock` §2: по умолчанию 100 мс — межпоточный коридор 006).
         if not isinstance(lock_quantum, (int, float)) or lock_quantum <= 0:
             raise ValueError(f'lock_quantum — положительные секунды, получено {lock_quantum!r}')
@@ -59,4 +65,9 @@ class KernelSettings:
                 f'notification_ring={self.notification_ring}, bootlog_whole_run={self.bootlog_whole_run}, '
                 f'event_cascade_limit={self.event_cascade_limit}, atomic_act_threshold={self.atomic_act_threshold}, '
                 f'atomic_act_lies_count={self.atomic_act_lies_count}, atomic_act_lies_window={self.atomic_act_lies_window}, '
-                f'act_max_objects={self.act_max_objects}, act_max_bytes={self.act_max_bytes})')
+                f'act_max_objects={self.act_max_objects}, act_max_bytes={self.act_max_bytes}, debug={self.debug!r})')
+
+    @property
+    def guards_measure(self):
+        """Меряют ли сторожа время (удержание замка, честность атомарных актов): в `off` — нет."""
+        return self.debug != DEBUG_OFF

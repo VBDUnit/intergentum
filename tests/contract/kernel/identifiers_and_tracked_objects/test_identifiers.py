@@ -12,7 +12,8 @@ from kernel.entities.identifiers import (AgentActivityId, ChunkId, EventId, Iden
                                          RoomId, ToolActivityId, custom_tail, new_identifier_with_custom_tail)
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
-from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
+from tests.contract.kernel.kernel_lock_and_context._support import KernelContractCase
+from tests.contract.sync._support import QUANTUM, deadline_sanity
 
 #: Уникальность под гонкой в contract-слое: 16 потоков × 2000 id; стадо в 100 потоков × 1000 — в `soak`.
 N_THREADS = 16
@@ -21,7 +22,15 @@ N_PER_THREAD = 2000
 CANONICAL = re.compile(r'^[a-z]+_[a-z]+_\d{10}_[bcdfghjklmnpqrstvwxz0-9]{3}_[a-z]+_[a-z]+$')
 
 
-class IdentifierValueTest(SyncContractCase):
+class _WithKernel(KernelContractCase):
+    """Идентификаторы порождаются только при живом ядре: зерно и время — актами (арх 005)."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_kernel()
+
+
+class IdentifierValueTest(_WithKernel):
     def test_identifier_is_frozen(self):
         """Попытка присвоить поле — ошибка: объект верен по построению и не меняется."""
         identifier = MessageId.generate()
@@ -69,7 +78,7 @@ class IdentifierValueTest(SyncContractCase):
         self.assertTrue(parts[2].isdigit() and len(parts[2]) == 10)
 
 
-class IdentifierFactoryTest(SyncContractCase):
+class IdentifierFactoryTest(_WithKernel):
     def test_factory_gives_unique_ids_under_threads(self):
         """Фабрика даёт уникальные id под гонкой потоков — коллизий нет."""
         gate = ManualResetEvent(name='gate')
@@ -91,7 +100,7 @@ class IdentifierFactoryTest(SyncContractCase):
             self.assertNotIn('__', str(MessageId.generate()))
 
 
-class IdentifierBoundaryTest(SyncContractCase):
+class IdentifierBoundaryTest(_WithKernel):
     def test_constructor_accepts_only_valid_canonical_form(self):
         """Готовый id (вливание снимка) — только валидный формат; невалидный — диагностируемая ошибка на границе."""
         valid = str(MessageId.generate())
@@ -114,7 +123,7 @@ class IdentifierBoundaryTest(SyncContractCase):
         self.assertIn('msg', text)
 
 
-class CustomTailTest(SyncContractCase):
+class CustomTailTest(_WithKernel):
     """Кастомный хвост через `__` (арх 005 «реформа двойного подчёркивания»)."""
 
     def test_custom_tail_round_trips_unicode_and_is_absent_by_default(self):

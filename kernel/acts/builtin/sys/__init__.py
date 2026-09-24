@@ -4,7 +4,6 @@
 
 Все акты — атомарные (ничего не ждут, спрашивают ОС/процесс из памяти), публичные, категории `system` +
 `local`. Тела — обычные функции без замыканий; единственное место ядра, где `time`/`os`/`secrets` легальны.
-Атомарный акт `sys.random.bytes` затеняет временного поставщика захода 2 (`sys_random.py`) — тело то же.
 """
 import os
 import platform
@@ -15,7 +14,10 @@ import time
 from kernel.acts.model import ActArgument, KIND_ATOMIC, PUBLIC, SYNC
 
 CLOCK_ACT_NAME = 'sys.time.monotonic'
+WALL_CLOCK_ACT_NAME = 'sys.time.now'
+LOCAL_TIME_ACT_NAME = 'sys.time.local'
 ENTROPY_ACT_NAME = 'sys.random.bytes'
+PID_ACT_NAME = 'sys.pid'
 CATEGORIES = ('system', 'local')
 
 
@@ -73,11 +75,11 @@ def _spec(name, body, description, arguments=()):
 
 def _acts():
     return (
-        _spec('sys.time.now', time_now, 'секунды эпохи по стенным часам'),
+        _spec(WALL_CLOCK_ACT_NAME, time_now, 'секунды эпохи по стенным часам'),
         _spec(CLOCK_ACT_NAME, time_monotonic, 'монотонные секунды процесса'),
-        _spec('sys.time.local', time_local, 'местное время кортежем'),
+        _spec(LOCAL_TIME_ACT_NAME, time_local, 'местное время кортежем'),
         _spec(ENTROPY_ACT_NAME, random_bytes, 'случайные байты', (ActArgument('count', kind='int'),)),
-        _spec('sys.pid', pid, 'идентификатор процесса'),
+        _spec(PID_ACT_NAME, pid, 'идентификатор процесса'),
         _spec('sys.hostname', hostname, 'имя хоста'),
         _spec('sys.env.get', env_get, 'переменная окружения или None', (ActArgument('name', kind='str'),)),
         _spec('sys.cpu_count', cpu_count, 'число процессоров'),

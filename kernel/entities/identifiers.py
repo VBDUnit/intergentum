@@ -15,8 +15,8 @@
 import base64
 import dataclasses
 
-from kernel.acts.builtin import sys_time
-from kernel.entities.random import IdentifierRandom
+from kernel import system_acts
+from kernel.entities.random import process_random
 from kernel.entities.words import ADJECTIVES, NOUNS
 
 #: Алфавит «мясного» base32-хвоста: строчные согласные + цифры, без гласных — непроизносим, не слово.
@@ -29,8 +29,6 @@ CUSTOM_TAIL_MAX_BYTES = 255
 CUSTOM_TAIL_FORBIDDEN = frozenset('\\/:*?"<>|')
 #: Минимальная длина идентификатора по канону.
 MIN_LENGTH = 6
-#: Прикладной поток случайности процесса — один на процесс (арх 005: зерно один раз за жизнь процесса).
-_random = IdentifierRandom()
 
 
 class IdentifierError(ValueError):
@@ -39,19 +37,21 @@ class IdentifierError(ValueError):
 
 def _time_meat():
     """`ддччммссмс`: день + время до миллисекунды — «когда родился» при отладке (месяц и год выброшены)."""
-    day, hour, minute, second, millis = sys_time.local_day_time()
+    day, hour, minute, second, millis = system_acts.local_day_time()
     return f'{day:02d}{hour:02d}{minute:02d}{second:02d}{millis:02d}'[:10]
 
 
 def _base32_tail():
-    return ''.join(BASE32_ALPHABET[_random.next_below(len(BASE32_ALPHABET))] for _ in range(BASE32_LENGTH))
+    generator = process_random()
+    return ''.join(BASE32_ALPHABET[generator.next_below(len(BASE32_ALPHABET))] for _ in range(BASE32_LENGTH))
 
 
 def _new_body():
     """Штатное тело без префикса: сущ₁ + мясо + прил + сущ₂; `__` не производит по построению."""
-    noun1 = NOUNS[_random.next_below(len(NOUNS))]
-    adjective = ADJECTIVES[_random.next_below(len(ADJECTIVES))]
-    noun2 = NOUNS[_random.next_below(len(NOUNS))]
+    generator = process_random()
+    noun1 = NOUNS[generator.next_below(len(NOUNS))]
+    adjective = ADJECTIVES[generator.next_below(len(ADJECTIVES))]
+    noun2 = NOUNS[generator.next_below(len(NOUNS))]
     return f'{noun1}_{_time_meat()}_{_base32_tail()}_{adjective}_{noun2}'
 
 

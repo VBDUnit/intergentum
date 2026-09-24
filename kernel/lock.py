@@ -13,7 +13,7 @@
 Здесь же реэкспорт декораторов, флагов и гейта — одна точка импорта для ядра.
 """
 from kernel import atomic as _atomic
-from kernel.acts.builtin import sys_time
+from kernel import system_acts
 from kernel.atomic import (ATOMIC_MARKER, GATED_KINDS, LONG_ATOMIC_MARKER, AtomicPostfixError, KernelGateError,
                            OperationDeadlineError, assert_allowed_here, atomic_operation, check_deadline,
                            current_handler_name, current_operation_name, in_atomic_operation, in_sync_handler,
@@ -41,7 +41,7 @@ class _Held:
         self._sanity = sanity
         self._quantum = quantum
         self._outermost = False
-        self._since = 0.0
+        self._since = None
         self._token = None
         self._previous = None
 
@@ -56,29 +56,39 @@ class _Held:
                 holder=f'{error.holder}, операция «{self._lock._operation}»',
                 what=f'захват KernelLock операцией «{self._name}»', reason=error.reason) from error
         self._outermost = monitor.depth == 1
-        if self._outermost:
-            self._since = sys_time.monotonic()
-            self._lock._since = self._since
         self._previous = self._lock._operation
         self._lock._operation = self._name          # при вложении — внутреннее имя, восстанавливается на выходе
         self._token = _atomic._operation_name.set(self._name)
-        return self._lock
+        return self
 
     def __exit__(self, *exc):
         try:
             if self._outermost:
-                held = sys_time.monotonic() - self._since
-                if held > self._lock._threshold:
-                    # Ещё под замком: оповещение атомарное, вход реентерабельный.
-                    self._lock._kernel.notifications.kernel_notify_atomic(
-                        'WARNING', 'kernel.lock.long_hold',
-                        f'операция «{self._name}» держала KernelLock {held * 1000:.1f} мс (порог '
-                        f'{self._lock._threshold * 1000:.0f} мс)', source='lock')
+                self._lock._since = None
         finally:
             _atomic._operation_name.reset(self._token)
             self._lock._operation = self._previous
             self._lock._monitor.release()
         return False
+
+    def measure_start(self):
+        """Первое чтение тиков сторожа — изнутри контекста операции (флаг `in_atomic_operation` уже взведён:
+        акт тиков зовётся из-под замка по правилам атомарных актов). Только в отладочных режимах и только
+        когда у ядра уже есть часы (акт привязан менеджером актов); иначе `None` — мерить нечего (арх 040 §2)."""
+        if self._outermost and self._lock._measure:
+            self._since = system_acts.monotonic_or_none()
+            self._lock._since = self._since
+
+    def measure_end(self):
+        """Второе чтение тиков и сторож порога — ещё под замком, оповещение атомарное, вход реентерабельный."""
+        if self._since is None:
+            return
+        held = system_acts.monotonic() - self._since
+        if held > self._lock._threshold:
+            self._lock._kernel.notifications.kernel_notify_atomic(
+                'WARNING', 'kernel.lock.long_hold',
+                f'операция «{self._name}» держала KernelLock {held * 1000:.1f} мс (порог '
+                f'{self._lock._threshold * 1000:.0f} мс)', source='lock')
 
 
 class KernelLock(KernelSubsystem):
@@ -90,9 +100,10 @@ class KernelLock(KernelSubsystem):
         # по Правилу 3 — как замки коллекций слоя (вердикты 1.1 и 1.3).
         self._monitor = Monitor('KernelLock', level=LEVEL_KERNEL_LOCK, floor_check=False)
         self._operation = None
-        self._since = 0.0
+        self._since = None
         self._quantum = kernel.settings.lock_quantum
         self._threshold = kernel.settings.long_hold_threshold
+        self._measure = kernel.settings.guards_measure
 
     def held(self, operation_name, sanity, quantum=None):
         """Захват по Правилу 3 (у `sanity` умолчания нет, как у всего слоя); `quantum=None` — из настроек ядра."""
@@ -112,11 +123,13 @@ class KernelLock(KernelSubsystem):
     def current_operation(self):
         """`(имя, секунды удержания)` операции под замком сейчас (внутренняя при вложении) или `None`.
 
-        Время — от захвата замка внешней операцией (арх 040 §2: измеряется всегда)."""
+        Время — от захвата замка внешней операцией; вне отладочных режимов и до старта актов — `None`
+        вместо секунд (арх 040 §2)."""
         name = self._operation
         if name is None:
             return None
-        return name, sys_time.monotonic() - self._since
+        since = self._since
+        return name, (system_acts.monotonic() - since if since is not None else None)
 
     def report_deadline_exceeded(self, name, deadline):
         self._kernel.notifications.kernel_notify_atomic(

@@ -3,7 +3,9 @@
 """Встроенный домен `sys.*`, затенение поставщика случайности захода 2, профиль (ТЗ §3 п.10–11)."""
 import time
 
+from kernel import system_acts
 from kernel.entities import random as kernel_random
+from kernel.entities.identifiers import MessageId
 from tests.contract.kernel.acts_manager._support import (CALLS, KIND_ATOMIC, PUBLIC, SYS_NOW, SYS_PID, SYS_RANDOM,
                                                          ActsContractCase, as_module, shadow_fixed_bytes)
 
@@ -29,24 +31,29 @@ class SysDomainTest(ActsContractCase):
         self.assertIsNone(kernel.acts.kernel_get_act_atomic('sys.env.get').run('FMAOS_NO_SUCH_VARIABLE_X').value)
 
     def test_identifier_random_seeds_through_act_and_shadow_redirects_it(self):
+        """Зерно генератора — актами через дверь ядра: затенение акта случайности перенаправляет зерно."""
         kernel = self.make_acts_kernel()
-        self.assertEqual(kernel_random.entropy_source_label(), f'act:{SYS_RANDOM}')
+        self.assertTrue(system_acts.is_bound())
         with as_module('alpha'):
             kernel.acts.kernel_shadow_act_atomic(SYS_RANDOM, shadow_fixed_bytes)
-        first, second = kernel_random.IdentifierRandom(), kernel_random.IdentifierRandom()
-        self.assertEqual(CALLS, ['shadow_fixed_bytes', 'shadow_fixed_bytes'])
-        # Зерно = байты акта ⊕ pid ⊕ тики: проверяется сам факт, что фабрика позвала акт (а не поставщика захода 2).
-        self.assertIsInstance(first.next_u64() + second.next_u64(), int)
+        kernel_random.IdentifierRandom()
+        self.assertEqual(CALLS, ['shadow_fixed_bytes'])
         with as_module('alpha'):
             kernel.acts.kernel_unshadow_act_atomic(SYS_RANDOM)
         kernel_random.IdentifierRandom()
-        self.assertEqual(len(CALLS), 2)
+        self.assertEqual(CALLS, ['shadow_fixed_bytes'])
+        self.assertIsInstance(MessageId.generate(), MessageId)
 
-    def test_entropy_source_restored_after_shutdown(self):
+    def test_no_kernel_no_time_no_randomness(self):
+        """После завершения ядра дверь закрыта: время и случайность без актов не выдаются."""
         kernel = self.make_acts_kernel()
         kernel.shutdown()
-        self.assertEqual(kernel_random.entropy_source_label(), 'builtin:sys_random')
-        kernel_random.IdentifierRandom()            # без ядра — временный поставщик, без ошибок
+        self.assertFalse(system_acts.is_bound())
+        with self.assertRaises(system_acts.KernelActsNotReadyError):
+            kernel_random.IdentifierRandom()
+        with self.assertRaises(system_acts.KernelActsNotReadyError):
+            MessageId.generate()
+        self.assertEqual(system_acts.wall_clock_text_or_dash(), '--:--:--.---')
 
 
 class ProfileTest(ActsContractCase):

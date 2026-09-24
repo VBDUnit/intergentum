@@ -28,7 +28,7 @@ class Ops(KernelSubsystem):
         return self._kernel.kernel_get_action_context_atomic()
 
 
-SUBSYSTEMS = (('lock', KernelLock), ('notifications', KernelNotifications), ('ops', Ops))
+SUBSYSTEMS = (('lock', KernelLock), ('acts', __import__('kernel.acts.manager', fromlist=['KernelExternalActsManager']).KernelExternalActsManager), ('notifications', KernelNotifications), ('ops', Ops))
 FORBIDDEN = ('act', 'wait', 'render', 'iterative_search', 'long_atomic', 'async', 'task_wait')
 
 

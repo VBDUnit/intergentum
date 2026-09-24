@@ -60,8 +60,10 @@ class _EventsMixin:
         from kernel.lock import KernelLock
         from kernel.notifications import KernelNotifications
         kwargs.setdefault('settings', settings())
-        kwargs.setdefault('subsystems', (('lock', KernelLock), ('notifications', KernelNotifications),
-                                         ('events', KernelEventManager), ('emitter', Emitter)))
+        from kernel.acts import KernelExternalActsManager
+        kwargs.setdefault('subsystems', (('lock', KernelLock), ('acts', KernelExternalActsManager),
+                                         ('notifications', KernelNotifications), ('events', KernelEventManager),
+                                         ('emitter', Emitter)))
         kernel = Kernel(**kwargs)
         self.addCleanup(lambda: kernel.shutdown() if kernel.is_alive() else None)
         critical = set(self.critical)

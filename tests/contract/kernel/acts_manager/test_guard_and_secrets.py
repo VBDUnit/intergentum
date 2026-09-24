@@ -27,15 +27,17 @@ class HonestyGuardTest(ActsContractCase):
         self.assertGreaterEqual(len(self.notifications(kernel, code='acts.world_stalled', severity='INFO')), 1)
 
     def test_clock_act_itself_is_not_measured(self):
+        """Порог ничтожен: любой замеренный атомарный акт «лжёт», кроме акта монотонных часов — он не замеряется."""
         kernel = self.make_acts_kernel(atomic_act_threshold=1e-12, atomic_act_lies_count=2)
         clock = kernel.acts.kernel_get_act_atomic(SYS_MONOTONIC)
         for _ in range(10):
             self.assertIsInstance(clock.run().value, float)
-        self.assertEqual(self.notifications(kernel, code='acts.atomic_lies'), ())
         pid = kernel.acts.kernel_get_act_atomic(SYS_PID)
         for _ in range(3):
             pid.run()
-        self.assertEqual(len(self.notifications(kernel, code='acts.atomic_lies')), 1)
+        lies = [str(n.payload) for n in self.notifications(kernel, code='acts.atomic_lies')]
+        self.assertTrue(any(SYS_PID in text for text in lies))
+        self.assertFalse(any(SYS_MONOTONIC in text for text in lies), lies)
 
 
 class SecretArgumentsTest(ActsContractCase):
