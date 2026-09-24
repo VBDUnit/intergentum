@@ -34,7 +34,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 
 | Имя | Док | Код | Примечание |
 |---|---|---|---|
-| `kernel_act_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:305 |  |
+| `kernel_act_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:306 |  |
 | `kernel_activity_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_add_message_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/canon/architecture/modules/architecture_module_forwarding.md, docs_ru/canon/architecture/modules/architecture_module_hints.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_interroom.md, docs_ru/canon/architecture/modules/architecture_module_mail.md, docs_ru/canon/architecture/modules/architecture_module_messengers.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `kernel_add_multi_messages_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_mail.md, docs_ru/canon/architecture/modules/architecture_module_messengers.md | — |  |
@@ -62,17 +62,17 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_create_room_atomic` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — |  |
 | `kernel_create_room_from_snapshot_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | — |  |
 | `kernel_create_tool_activity_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
-| `kernel_delete_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:272 |  |
+| `kernel_delete_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:273 |  |
 | `kernel_delete_activity_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_idle_guard.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_loop_guard.md | — |  |
 | `kernel_delete_activity_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_budget_control.md, docs_ru/canon/architecture/modules/architecture_module_clipboard.md | — |  |
-| `kernel_delete_all_acts_of_atomic` | — | kernel/acts/manager.py:291 |  |
+| `kernel_delete_all_acts_of_atomic` | — | kernel/acts/manager.py:292 |  |
 | `kernel_delete_assertion_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | — |  |
 | `kernel_delete_effector_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | — |  |
 | `kernel_delete_room_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/canon/architecture/modules/architecture_module_compress.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md, docs_ru/canon/concept/modules/concept_module_forwarding.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `kernel_delete_tool_async` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
 | `kernel_delete_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
 | `kernel_detect_text_encoding_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_files.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
-| `kernel_drop_quarantine_atomic` | — | kernel/acts/manager.py:397 |  |
+| `kernel_drop_quarantine_atomic` | — | kernel/acts/manager.py:398 |  |
 | `kernel_effector_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | — |  |
 | `kernel_emit_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:300 |  |
 | `kernel_emit_lazy_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:308 |  |
@@ -81,7 +81,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_event_kind_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:176 |  |
 | `kernel_expand_includes_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_expand_includes_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_roles.md | — |  |
-| `kernel_find_acts_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:309 |  |
+| `kernel_find_acts_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:310 |  |
 | `kernel_find_effectors_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | — |  |
 | `kernel_find_in_lineage_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_find_live_emitter_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_forwarding.md | — |  |
@@ -93,10 +93,10 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_find_tools_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `kernel_find_top_room_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_autocompress.md | — |  |
 | `kernel_generate_variant_text_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_budget_control.md, docs_ru/canon/architecture/modules/architecture_module_forwarding.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
-| `kernel_get_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:328 |  |
+| `kernel_get_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:329 |  |
 | `kernel_get_action_context_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_hints.md | kernel/kernel.py:211 |  |
 | `kernel_get_activity_info_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_hints.md | — |  |
-| `kernel_get_acts_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:335 |  |
+| `kernel_get_acts_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:336 |  |
 | `kernel_get_assertions_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | — |  |
 | `kernel_get_child_activities_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_autocompress.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_budget_control.md, docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — |  |
 | `kernel_get_chunk_tokens_non_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | — |  |
@@ -120,7 +120,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_get_module_info_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | — |  |
 | `kernel_get_module_names_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | — |  |
 | `kernel_get_module_public_functions_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | — |  |
-| `kernel_get_or_register_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:262 |  |
+| `kernel_get_or_register_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:263 |  |
 | `kernel_get_running_tools_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
 | `kernel_get_subscriptions_atomic` | — | kernel/events/manager.py:293 |  |
 | `kernel_get_tool_info_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
@@ -135,7 +135,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_notify_atomic` | docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | kernel/notifications.py:80 |  |
 | `kernel_parse_assertion_tree_non_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | — |  |
 | `kernel_pause_world_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_recorder.md | — |  |
-| `kernel_register_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/dev/events_catalog_scopes.md | kernel/acts/manager.py:239 |  |
+| `kernel_register_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/dev/events_catalog_scopes.md | kernel/acts/manager.py:240 |  |
 | `kernel_register_assertion_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | — |  |
 | `kernel_register_effector_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `kernel_register_event_kind_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:156 |  |
@@ -159,15 +159,15 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_set_global_variable_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/canon/concept/kernel/concept_040_kernel.md | — |  |
 | `kernel_set_snapshot_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `kernel_set_tool_enabled_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
-| `kernel_shadow_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:342 |  |
+| `kernel_shadow_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:343 |  |
 | `kernel_shutdown_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/kernel/architecture_080_errors.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `kernel_spawn_self_process_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md | — |  |
 | `kernel_subscribe_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:186 |  |
 | `kernel_tool_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
 | `kernel_unblock_process_spawn_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_process_manager.md, docs_ru/canon/concept/modules/concept_module_process_manager.md | — |  |
 | `kernel_unload_module_async` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md, docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/dev/events_catalog_scopes.md | — |  |
-| `kernel_unshadow_act_atomic` | — | kernel/acts/manager.py:372 |  |
-| `kernel_unshadow_all_of_atomic` | — | kernel/acts/manager.py:386 |  |
+| `kernel_unshadow_act_atomic` | — | kernel/acts/manager.py:373 |  |
+| `kernel_unshadow_all_of_atomic` | — | kernel/acts/manager.py:387 |  |
 | `kernel_unsubscribe_all_of_atomic` | — | kernel/events/manager.py:280 |  |
 | `kernel_unsubscribe_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:262 |  |
 | `kernel_update_tool_async` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
@@ -1647,9 +1647,9 @@ _канонические имена по именам арх-доков_
 
 - `download` — одно имя в разных видах: module, tool
 - совпадений имён §16 арх-доков с событиями ядра: 3 — ожидаемо, пока §16 не разделён на «модуль слушает» и «модуль приносит» (правка регламента структуры арх-дока)
-- `kernel_delete_all_acts_of_atomic` — есть в коде (kernel/acts/manager.py:291), нет в доках
-- `kernel_drop_quarantine_atomic` — есть в коде (kernel/acts/manager.py:397), нет в доках
+- `kernel_delete_all_acts_of_atomic` — есть в коде (kernel/acts/manager.py:292), нет в доках
+- `kernel_drop_quarantine_atomic` — есть в коде (kernel/acts/manager.py:398), нет в доках
 - `kernel_get_subscriptions_atomic` — есть в коде (kernel/events/manager.py:293), нет в доках
-- `kernel_unshadow_act_atomic` — есть в коде (kernel/acts/manager.py:372), нет в доках
-- `kernel_unshadow_all_of_atomic` — есть в коде (kernel/acts/manager.py:386), нет в доках
+- `kernel_unshadow_act_atomic` — есть в коде (kernel/acts/manager.py:373), нет в доках
+- `kernel_unshadow_all_of_atomic` — есть в коде (kernel/acts/manager.py:387), нет в доках
 - `kernel_unsubscribe_all_of_atomic` — есть в коде (kernel/events/manager.py:280), нет в доках

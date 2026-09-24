@@ -149,7 +149,44 @@ def clone(value):
     return _clone(value, {})
 
 
+def _scalar_clone(value, kind):
+    if kind == _KIND_BYTES:
+        return bytes(memoryview(value))
+    if type(value) is str:
+        return (value + '\0')[:-1] if value else value
+    return value
+
+
 def pass_boundary(value, max_objects, max_bytes, *, where):
-    """Полный проход границы в одну сторону: типы → размеры → клон."""
+    """Полный проход границы в одну сторону: типы → размеры → клон.
+
+    Быстрые пути горячего пути (арх 041 §4): пустой кортеж аргументов, одиночный скаляр, кортеж скаляров —
+    проверяются и клонируются на месте, без стека обхода и карты ссылок.
+    """
+    kind = _KIND_OF.get(type(value))
+    if kind is None:
+        _refuse_type(where, value)
+    if kind < _KIND_LIST:
+        if _scalar_bytes(where, value, kind) > max_bytes:
+            raise ActProtocolError(f'{where}: больше {max_bytes} байт на вызов — лимит границы (арх 041 §4)')
+        return _scalar_clone(value, kind)
+    if kind == _KIND_TUPLE:
+        if not value:
+            return value
+        if len(value) <= max_objects:
+            total = 0
+            out = []
+            for item in value:
+                item_kind = _KIND_OF.get(type(item))
+                if item_kind is None:
+                    _refuse_type(where, item)
+                if item_kind >= _KIND_LIST:
+                    break
+                total += _scalar_bytes(where, item, item_kind)
+                out.append(_scalar_clone(item, item_kind))
+            else:
+                if total > max_bytes:
+                    raise ActProtocolError(f'{where}: больше {max_bytes} байт на вызов — лимит границы (арх 041 §4)')
+                return tuple(out)
     measure(value, max_objects, max_bytes, where=where)
     return clone(value)

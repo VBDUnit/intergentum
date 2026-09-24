@@ -115,7 +115,8 @@ class KernelExternalActsManager(KernelSubsystem):
     # --- служебное ---
 
     def _clock_tick(self):
-        return self._clock_act._invoke_body_direct(())
+        """Тики — телом акта времени как есть (затенение учитывается): две операции чтения на замер."""
+        return self._clock_act._current_body()()
 
     def _entropy_bytes(self, count):
         """Энтропия для зерна генератора идентификаторов — актом `sys.random.bytes` через конвейер."""
