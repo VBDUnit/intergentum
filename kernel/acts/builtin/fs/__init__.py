@@ -7,6 +7,7 @@
 `local`, у мутирующих — `irreversible`. Классы синхронности: одноразовые и сессионные — синхронные (как
 `fs.binary.*` по арх 041 §11), потоковые тройки — асинхронные (блокирующий шаг — в пуле слоя 006).
 """
+import functools
 import hashlib
 import os
 import shutil
@@ -328,6 +329,90 @@ async def stream_write_finish(talon, *, quarantine):
     return None
 
 
+# --- асинхронные двойники (арх 041 §11; 041_builtin «Классы синхронности»): то же тело в пуле слоя 006 ---
+
+async def file_read_async(path):
+    return await run_blocking(file_read, path, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def file_write_async(path, data, overwrite=True):
+    return await run_blocking(file_write, path, data, overwrite, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def file_append_async(path, data):
+    return await run_blocking(file_append, path, data, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def file_info_async(path):
+    return await run_blocking(file_info, path, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def file_rename_async(source, target):
+    return await run_blocking(file_rename, source, target, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def file_delete_async(path):
+    return await run_blocking(file_delete, path, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def file_exists_async(path):
+    return await run_blocking(file_exists, path, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def session_open_async(path, mode='read', *, quarantine):
+    return await run_blocking(functools.partial(session_open, path, mode, quarantine=quarantine), sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def session_read_async(talon, length=-1, *, quarantine):
+    return await run_blocking(functools.partial(session_read, talon, length, quarantine=quarantine), sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def session_write_async(talon, data, *, quarantine):
+    return await run_blocking(functools.partial(session_write, talon, data, quarantine=quarantine), sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def session_seek_async(talon, position, whence=0, *, quarantine):
+    return await run_blocking(functools.partial(session_seek, talon, position, whence, quarantine=quarantine), sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def session_tell_async(talon, *, quarantine):
+    return await run_blocking(functools.partial(session_tell, talon, quarantine=quarantine), sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def session_truncate_async(talon, size=None, *, quarantine):
+    return await run_blocking(functools.partial(session_truncate, talon, size, quarantine=quarantine), sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def session_flush_async(talon, *, quarantine):
+    return await run_blocking(functools.partial(session_flush, talon, quarantine=quarantine), sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def session_close_async(talon, *, quarantine):
+    return await run_blocking(functools.partial(session_close, talon, quarantine=quarantine), sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def dir_list_async(path):
+    return await run_blocking(dir_list, path, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def dir_create_async(path, parents=True):
+    return await run_blocking(dir_create, path, parents, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def dir_delete_async(path, recursive=False):
+    return await run_blocking(dir_delete, path, recursive, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def drive_list_async():
+    return await run_blocking(drive_list, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def binary_read_async(path, offset=0, length=None):
+    return await run_blocking(binary_read, path, offset, length, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def binary_write_async(path, data, overwrite=True):
+    return await run_blocking(binary_write, path, data, overwrite, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def binary_append_async(path, data):
+    return await run_blocking(binary_append, path, data, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def binary_patch_async(path, offset, data):
+    return await run_blocking(binary_patch, path, offset, data, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def binary_probe_async(path, count=512):
+    return await run_blocking(binary_probe, path, count, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def binary_hash_async(path, algorithm='sha256', chunk_size=1048576):
+    return await run_blocking(binary_hash, path, algorithm, chunk_size, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def binary_scan_signature_async(path, signature, max_hits=1, forward=True, start=0, mask=None):
+    return await run_blocking(binary_scan_signature, path, signature, max_hits, forward, start, mask, sanity=_deadline_sanity(STEP_DEADLINE))
+
+async def binary_check_filled_async(path, byte_value, chunk_size=1048576):
+    return await run_blocking(binary_check_filled, path, byte_value, chunk_size, sanity=_deadline_sanity(STEP_DEADLINE))
+
+
 def _acts():
     from kernel.acts.builtin.providers import ActSpec
     P = ActArgument('path', kind='path')
@@ -336,7 +421,7 @@ def _acts():
 
     def spec(name, body, categories, description, arguments=(), sync=SYNC):
         return ActSpec(name, body, categories, arguments, sync, description, KIND_BARE, PUBLIC)
-    return (
+    specs = (
         spec('fs.file.read', file_read, READ, 'прочитать файл целиком', (P,)),
         spec('fs.file.write', file_write, WRITE, 'записать файл целиком', (P, D, ActArgument('overwrite', kind='bool'))),
         spec('fs.file.append', file_append, WRITE, 'дописать в конец файла', (P, D)),
@@ -379,6 +464,10 @@ def _acts():
         spec('fs.binary.stream_write.next', stream_write_next, WRITE, 'записать кусок', (T, D), ASYNC),
         spec('fs.binary.stream_write.finish', stream_write_finish, WRITE, 'завершить потоковую запись', (T,), ASYNC),
     )
+    # Каждая синхронная операция существует и асинхронным двойником `<имя>_async` (то же тело в пуле).
+    twins = tuple(ActSpec(f'{s.name}_async', globals()[f'{s.body.__name__}_async'], s.categories, s.arguments, ASYNC,
+                          f'{s.description} (асинхронно)', KIND_BARE, PUBLIC) for s in specs if s.sync == SYNC)
+    return specs + twins
 
 
 ACTS = _acts

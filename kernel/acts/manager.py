@@ -126,17 +126,22 @@ class KernelExternalActsManager(KernelSubsystem):
         with silent_acts_scope():
             return self._clock().value
 
-    def _subscribers(self, event):
-        """Есть ли подписчики; до старта менеджера событий (акты стартуют раньше) — нет по построению;
-        внутри доставки событий другого акта или замера сторожей — событий нет (иначе бесконечность)."""
+    def _live_events(self):
+        """Менеджер событий, если события актов сейчас возможны, иначе `None`: до старта менеджера событий
+        (акты стартуют раньше) подписчиков нет по построению; внутри доставки событий другого акта или замера
+        сторожей событий нет (иначе бесконечность)."""
         if in_silent_acts():
-            return False
+            return None
         if not self._events_live:
             if not self._kernel.is_started('events'):
-                return False
+                return None
             self._events = self._kernel.events
             self._events_live = True                      # раз стартовал — навсегда: обратно не бывает
-        return self._events.has_subscribers(event)
+        return self._events
+
+    def _subscribers(self, event):
+        events = self._live_events()
+        return events is not None and events.has_subscribers(event)
 
     @staticmethod
     def _identity():
@@ -450,10 +455,10 @@ class KernelExternalActsManager(KernelSubsystem):
         self._notify('WARNING', 'acts.vetoed', str(error))
         raise error
 
-    def _before(self, act, args, hints, caller, locked):
+    def _before(self, events, act, args, hints, caller, locked):
         """Шаг 5: событие «перед» — при нуле подписчиков одна проверка счётчика."""
         event = ATOMIC_ACT_RUN_BEFORE if locked else (ASYNC_ACT_RUN_BEFORE if act.sync == ASYNC else ACT_RUN_BEFORE)
-        if not self._subscribers(event):
+        if not events.has_subscribers(event):
             return args, (), ()
 
         def factory():
@@ -472,10 +477,10 @@ class KernelExternalActsManager(KernelSubsystem):
         args = self._boundary(act, act.restore_secrets(substituted, args), 'input', caller)
         return args, tuple(owner for owner, _ in result.substitutions), result.tasks
 
-    def _after(self, act, args, value, touched, hints, caller, locked):
+    def _after(self, events, act, args, value, touched, hints, caller, locked):
         """Шаг 8: событие «после» — вето на результат или подмена результата через границу."""
         event = ATOMIC_ACT_RUN_AFTER if locked else (ASYNC_ACT_RUN_AFTER if act.sync == ASYNC else ACT_RUN_AFTER)
-        if not self._subscribers(event):
+        if not events.has_subscribers(event):
             return value, (), ()
 
         def factory():

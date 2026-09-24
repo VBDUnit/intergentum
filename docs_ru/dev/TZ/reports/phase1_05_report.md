@@ -4,7 +4,24 @@
 
 ТЗ: `docs_ru/dev/TZ/TZ_phase1_05_acts_manager.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_05_acts_manager"`.
 Порядок работы — по ТЗ: §0 прочитан целиком в указанном порядке; contract-тесты §3 написаны и закоммичены ДО кода
-(коммит «Фаза 1, заход 5: contract-тесты менеджера актов (до кода)»), затем код, unit-, домен `fs`, стресс.
+(коммит «Фаза 1, заход 5: contract-тесты менеджера актов (до кода)»), затем код, unit-, домен `fs`, стресс; после
+ревизии архитектора — вторая итерация по обновлённому канону (блок «Что изменено в каноне по итогу»).
+
+## Что изменено в каноне по итогу (печать архитектора, коммит «Правка канона» в `main`)
+- Арх 040 §1.1: порядок старта подсистем — `KernelLock`, менеджер актов, оповещения, менеджер событий, …;
+  строки boot-лога до старта актов — без метки времени. §2: сторож удержания замка меряет в отладочных режимах
+  `minimal`/`verbose`, тики — актом монотонных часов; настройка `debug` ядра (`off`/`minimal`/`verbose`).
+- Арх 041 §2: сторож честности — в отладочных режимах, замер актом монотонных часов. §7: события реестра —
+  только у мутаций (регистрация, удаление, затенение, расстенение); типы событий исполнения объявляются на
+  уровне процесса. §11: у файловых операций два акта — синхронный и `<имя>_async`.
+- Арх 041_builtin: классы синхронности `fs` (двойники `_async`, потоковые тройки — только асинхронные);
+  `fs.volume.*` — акты модуля файлов; состав `sys.*`, который регистрирует ядро; ядро узнаёт время и случайность
+  только этими актами — исключений нет.
+- Арх 005: генератор ядра засеивается при первом обращении после старта ядра актами `sys.random.bytes`,
+  `sys.pid`, `sys.time.monotonic`; до старта ядра идентификаторы не порождаются; тот же генератор — талоны.
+- Арх 050 §1: менеджер событий стартует четвёртым.
+
+Код приведён к этому канону (ниже — итоговое состояние).
 
 ## Сделано
 - `kernel/acts/model.py` — оси актов константами (`KIND_ATOMIC/BARE/WRAPPED`, `SYNC/ASYNC`, `PUBLIC/PRIVATE`),
@@ -72,37 +89,54 @@
   категории `filesystem`+`local` (+`irreversible` у мутирующих): `fs.file.read/write/append/info/rename/delete/exists`,
   `fs.file.session.open/read/write/seek/tell/truncate/flush/close` (хендл — в карантине под талоном),
   `fs.dir.list/create/delete`, `fs.drive.list`, `fs.binary.read/write/append/patch/probe/hash/scan_signature/
-  check_filled` (синхронные — как в арх 041 §11), `fs.binary.stream_read.begin/next/finish` и
-  `fs.binary.stream_write.begin/next/finish` (асинхронные; блокирующий шаг — `run_blocking` слоя 006 с конечным
-  дедлайном). Ошибки ОС переводятся в диагностируемые с путём (`файл не найден: …`). `fs.volume.*` — не
-  реализованы (вопрос 1).
-- `kernel/atomic.py` — метка «исполняется тело акта»: `in_act_body()`, `act_body_scope(имя)`;
-  `kernel/events/manager.py` — гейт: эмит из тела акта → `EventScopeError` (концепт 041: событий внутри тела нет);
-  `has_subscribers(имя)`.
-- `kernel/entities/random.py` — шея энтропии зерна: `set_entropy_source(fn, label)` / `reset_entropy_source()` /
-  `entropy_source_label()`; до ядра — временный поставщик захода 2 (`builtin:sys_random`), менеджер актов в
-  `_start()` подставляет акт `sys.random.bytes` (`act:sys.random.bytes`; затенение акта перенаправляет зерно), в
-  `_shutdown()` возвращает временного.
-- `kernel/settings.py` — `atomic_act_threshold=0.3`, `atomic_act_lies_count=3`, `atomic_act_lies_window=60.0`,
-  `act_max_objects=10**6`, `act_max_bytes=10**12`.
-- `kernel/kernel.py` — подсистема `acts` четвёртой (после событий), свойство `acts`. `kernel/acts/__init__.py` —
-  ленивый экспорт (PEP 562): пакет импортируется из `kernel.atomic` раньше событий, жадный импорт менеджера
-  замыкал бы цикл `atomic → acts → events → atomic`.
+  check_filled` (синхронные — как в арх 041 §11) и у каждой синхронной операции асинхронный двойник `<имя>_async`
+  (явная функция без замыканий: то же тело в пуле слоя 006 через `run_blocking` с конечным дедлайном; 27 пар),
+  `fs.binary.stream_read.begin/next/finish` и `fs.binary.stream_write.begin/next/finish` (только асинхронные).
+  Всего 60 актов `fs`. Ошибки ОС переводятся в диагностируемые с путём (`файл не найден: …`). `fs.volume.*` — акты
+  модуля файлов (канон).
+- `kernel/system_acts.py` — дверь самого ядра к системным актам: менеджер актов в конце `_start()` привязывает
+  акты `sys.time.monotonic` / `sys.time.now` / `sys.time.local` / `sys.random.bytes` / `sys.pid` (`bind`), в
+  `_shutdown()` отвязывает; `monotonic()`, `local_time()`, `wall_clock_text()`, `local_day_time()`, `random_bytes()`,
+  `pid()` — каждый вызов идёт полным конвейером акта; до привязки — `KernelActsNotReadyError`, для boot-лога и
+  сторожей — `wall_clock_text_or_dash()` / `monotonic_or_none()`. Временные поставщики захода 2
+  (`sys_time.py`, `sys_random.py`) удалены; замок, дедлайны, оповещения, boot-лог, метка времени нагрузок событий и
+  идентификаторы берут время только актами.
+- `kernel/atomic.py` — метка «исполняется тело акта»: `in_act_body()`, `act_body_scope(имя)`; метка «механика
+  ядра в конвейере акта»: `in_silent_acts()`, `silent_acts_scope()` — акт, позванный внутри доставки событий
+  другого акта или внутри замера сторожа, событий не рождает (иначе бесконечность по построению); замер удержания
+  замка — изнутри контекста операции (`held.measure_start()` / `measure_end()`).
+  `kernel/events/manager.py` — гейт: эмит из тела акта → `EventScopeError`; `has_subscribers(имя)`; смысловые типы,
+  объявленные на уровне процесса (`declare_event_kind`, `kernel/events/declared.py`), заводятся при старте.
+- `kernel/entities/random.py` — процессный генератор `process_random()` ленивый: зерно при первом обращении после
+  старта ядра актами `sys.random.bytes` + `sys.pid` + `sys.time.monotonic`; `process_random_bytes(n)` — талоны
+  карантина; до старта ядра — ошибка актов. `kernel/entities/identifiers.py` — фабрика зовёт процессный генератор
+  и время актом `sys.time.local`.
+- `kernel/lock.py` — сторож удержания меряет только при `settings.guards_measure` (режим не `off`) и только когда
+  у ядра есть часы; `current_operation()` отдаёт `None` вместо секунд, когда замера нет.
+- `kernel/settings.py` — `debug` (`off`/`minimal`/`verbose`, по умолчанию `minimal`; `guards_measure`),
+  `atomic_act_threshold=0.3`, `atomic_act_lies_count=3`, `atomic_act_lies_window=60.0`, `act_max_objects=10**6`,
+  `act_max_bytes=10**12`.
+- `kernel/kernel.py` — порядок `lock → acts → notifications → events`, свойство `acts`, `is_started(имя)`.
+  `kernel/acts/__init__.py` — ленивый экспорт (PEP 562): пакет импортируется из `kernel.atomic` раньше событий,
+  жадный импорт менеджера замыкал бы цикл `atomic → acts → events → atomic`.
+- Горячий путь `run` (навык §12): кадр «акт» кешируется на пару (акт, вызывающий); пустой кортеж аргументов
+  границы не проходит; результат-число/`None` — одна проверка типа; события — одна проверка `_live_events()`;
+  простое тело (без обёртки, затенения, карантина) зовётся напрямую.
 - Навыки `acts-manager` и `acts` сверены с кодом (сигнатуры, параметры `quarantine`/`original`/`call_body`,
   помощник талонов, категории по концепту, `ActOutcome`).
-- Профиль (песочница 4 ядра, 3.11): `sys.pid` через `run` при нуле подписчиков — 7.5 мкс на вызов,
-  `sys.env.get('HOME')` — 8.6 мкс (было 11 до быстрых путей границы и прямого чтения тиков).
+- Профиль (песочница 4 ядра, 3.11), при нуле подписчиков: режим `off` — `sys.pid` 4.3 мкс на вызов,
+  `sys.env.get('HOME')` 6.8 мкс, атомарная операция `kernel_notify_atomic` 27 мкс (в ней акт местного времени
+  для метки); режим `minimal` — 13.1 / 16.3 / 53 мкс (сторожа зовут акт монотонных часов дважды на операцию и
+  дважды на атомарный акт). Было 11 мкс до оптимизации горячего пути.
 
 ## Не сделано
-- `fs.volume.*` (создание/формат/дамп виртуальных томов): FAT32-либа — личная библиотека архитектора, в ядре её
-  нет; акты не зарегистрированы (вопрос 1).
-- `block.*` — по ТЗ: заход 6; `stdio.*` — заход 14; `net.*` — модуль.
+- `block.*` — по ТЗ: заход 6; `stdio.*` — заход 14; `net.*` — модуль; `fs.volume.*` — модуль файлов (канон).
 - Запись акта в кадр `ActionContext` («подменено модулем X» в записи акта, агрегат `external_touched` кадра тула) —
   кадры тула и рекордер появляются позже; готова функция `describe_call` (аргументы с заглушками).
-- Процессный генератор идентификаторов (`kernel/entities/identifiers.py`, `_random`) засеян при импорте временным
-  поставщиком и не пересеивается при старте ядра: новые генераторы идут через акт, а этот — нет (вопрос 6).
+- Настройка `debug` ядра пока задаётся конструктором `KernelSettings`; чтение из `global_settings.toml` — вместе с
+  `main` (070).
 
-## Вопросы архитектору
+## Вопросы архитектору (вердикты получены и внесены в канон; оставлены для истории захода)
 1. **Виртуальные тома `fs.volume.*`.** (а) Каталог 041_builtin включает в домен `fs` акты управления виртуальными
    томами — создать, отформатировать, сдампить, восстановить том (FAT32 поверх общей памяти). (б) Ядро эти акты
    регистрировать не может: у него нет библиотеки FAT32 (она — личная разработка архитектора), а тело-заглушка
@@ -183,13 +217,16 @@
 
 ## Новые имена
 - Функции ядра: `kernel_unshadow_act_atomic`, `kernel_unshadow_all_of_atomic`, `kernel_delete_all_acts_of_atomic`,
-  `kernel_drop_quarantine_atomic`; чтения: `has_quarantine`, `KernelEventManager.has_subscribers`.
-- Акты: `sys.time.monotonic`, `sys.time.local`, `sys.random.bytes`, `sys.platform`.
+  `kernel_drop_quarantine_atomic`; чтения: `has_quarantine`, `KernelEventManager.has_subscribers`,
+  `Kernel.is_started`; дверь `kernel/system_acts.py` (`bind`/`unbind`/`is_bound`/`monotonic`/`local_time`/
+  `wall_clock_text`/`local_day_time`/`random_bytes`/`pid`, `KernelActsNotReadyError`); `declare_event_kind` /
+  `declared_event_kinds`; `in_silent_acts` / `silent_acts_scope`; `process_random` / `process_random_bytes`.
+- Акты: `sys.time.monotonic`, `sys.time.local`, `sys.random.bytes`, `sys.platform`; двойники `fs.*_async` (27).
 - Оповещения: `acts.unknown_category` (WARNING), `acts.vetoed` (WARNING), `acts.protocol_error` (WARNING),
   `acts.atomic_lies` (WARNING), `acts.world_stalled` (INFO), `acts.quarantine_dropped` (INFO), `acts.unshadowed`
   (INFO), `acts.act_auto_removed` (WARNING).
-- Настройки: `atomic_act_threshold`, `atomic_act_lies_count`, `atomic_act_lies_window`, `act_max_objects`,
-  `act_max_bytes`.
+- Настройки: `debug` (`guards_measure`), `atomic_act_threshold`, `atomic_act_lies_count`, `atomic_act_lies_window`,
+  `act_max_objects`, `act_max_bytes`.
 - Классы и поля: `ExternalAct`, `WrappedExternalAct`, `ActOutcome`, `ActArgument`, `QuarantineStore`
   (`issue_talon`/`by_talon`/`revoke_talon`), `HonestyGuard`, `SECRET_MASK`, нагрузки `Act*Payload`; параметры тел
   `quarantine`, `original`; параметры обёртки `call_body`, `raise_external_touched`; `in_act_body`,
@@ -197,8 +234,10 @@
 
 ## Тесты
 - Contract (`tests/contract/kernel/acts_manager/`, 48): регистрация и реестр, граница и клон, события, обёртка и
-  карантин, затенение, сторож и секретные, домен `sys` и шея случайности, профиль, домен `fs` (файлы, сессии,
-  потоки). Unit (`tests/unit/kernel/test_acts_units.py`, 6): измерение, клон, модель, настройки, сторож. Soak
+  карантин, затенение, сторож и секретные, домен `sys` и зерно генератора актом (затенение перенаправляет зерно;
+  без ядра — ни времени, ни случайности), профиль, домен `fs` (файлы, сессии, потоки, двойники `_async`).
+  Замок (`kernel_lock_and_context`): режим `off` не меряет и не зовёт акт часов; отладочный режим меряет актом.
+  Тесты идентификаторов переведены на живое ядро (зерно и время — актами). Unit (`tests/unit/kernel/test_acts_units.py`, 6): измерение, клон, модель, настройки, сторож. Soak
   (`tests/soak/kernel/test_acts_stress.py`, под `--slow`): 32 регистратора × 100 раундов (регистрация → вызов →
   поиск → удаление → вызов удалённого) параллельно с 32 вызывающими талоны — реестр цел, счётчики сходятся.
 - Падали до правки и чинились в коде: сторож (`add_or_update` принимает значение, не фабрику); измерение границы
@@ -207,7 +246,7 @@
 - Падали из-за ошибок самих тестов и правились в тестах: затенение нуль-арного тела телом с аргументом;
   ожидание пустого списка актов при живых встроенных доменах; сравнение генераторов при равных тиках; позиция
   сигнатуры после патча файла.
-- `python -m tests` — 310 зелёных; `python tools/lint/run.py` — 0 нарушений; заголовки и печать канона — чисто.
+- `python -m tests` — 312 зелёных; `python tools/lint/run.py` — 0 нарушений; заголовки и печать канона — чисто.
 
 ## Чеклист
 1. `CURRENT.toml` — `area = "kernel"`, `tz = "TZ_phase1_05_acts_manager"` — да.
@@ -218,7 +257,7 @@
    пути — да; карантин `ConcurrentDict`, только телам, талоны помощником — да; затенение только актов ядра,
    видимых, паспорт от оригинала, расстенение при выгрузке — да; события лениво, вето и подмена только синхронным
    (принуждает менеджер событий), анти-эхо — свойство менеджера событий, секретные маскированы — да; сторож
-   всегда включён, настройки — да; имён доменов в менеджере нет (имена акта времени и случайности — в
+   в отладочных режимах, тики актом, настройки — да; имён доменов в менеджере нет (имена системных актов — в
    `providers.py`) — да; реестр `ReadWriteDict`, чтения без `KernelLock` — да (публикуемый снимок); тесты §14
    включая стресс — да. Чеклист `kernel` §16 и `general-coding` §10 — пройдены.
 4. Сторонних импортов нет; голых `threading`/`asyncio`-примитивов вне `sync/` нет; `open`/`os`/`time`/`socket` —

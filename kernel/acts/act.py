@@ -17,6 +17,9 @@ from kernel.acts.model import (ASYNC, KIND_ATOMIC, KIND_WRAPPED, PUBLIC, SECRET_
 from kernel.atomic import KernelGateError, act_body_scope, assert_allowed_here, in_atomic_operation
 from kernel.events import KERNEL_OWNER
 
+#: Типы результата, для которых граница выхода — одна проверка типа: числа и `None` не клонируются (граница §4).
+_TRIVIAL_RESULTS = frozenset((int, float, bool, type(None)))
+
 #: Имена параметров, которые конвейер подставляет телу по объявлению в сигнатуре (не глобальной переменной).
 QUARANTINE_PARAMETER = 'quarantine'
 ORIGINAL_PARAMETER = 'original'
@@ -47,7 +50,7 @@ class ExternalAct:
 
     __slots__ = ('name', 'categories', 'arguments', 'sync', 'description', 'visibility', '_kind', '_owner',
                  '_manager', '_alive', '_body', '_wrapper', '_body_wants_quarantine', '_secret_positions',
-                 '_shadow', '_measured')
+                 '_shadow', '_measured', '_frames', '_simple')
 
     def __init__(self, manager, name, body, categories, arguments, sync, description, kind, visibility, owner,
                  wrapper=None):
@@ -67,6 +70,10 @@ class ExternalAct:
         self._secret_positions = tuple(i for i, argument in enumerate(arguments) if argument.secret)
         self._shadow = None
         self._measured = True
+        #: Кадры «акт» по вызывающему — кадр неизменяем, создаётся раз на пару (акт, вызывающий).
+        self._frames = {}
+        #: Быстрый путь тела: без обёртки, без затенения, без карантина — тело зовётся как есть.
+        self._simple = wrapper is None and not self._body_wants_quarantine
 
     # --- паспорт ---
 
@@ -121,6 +128,13 @@ class ExternalAct:
 
     def _set_shadow(self, shadow):
         self._shadow = shadow
+        self._simple = shadow is None and self._wrapper is None and not self._body_wants_quarantine
+
+    def _frame_for(self, caller):
+        frame = self._frames.get(caller)
+        if frame is None:
+            frame = self._frames[caller] = ActionFrame(kind='act', module=caller, entity=self.name)
+        return frame
 
     def _quarantine_owner(self):
         return self._shadow.owner if self._shadow is not None else self._owner
@@ -178,31 +192,50 @@ class ExternalAct:
             raise ActNotRegisteredError(f'акт «{self.name}» не зарегистрирован (удалён)')
         # Шаг 2 — идентичность вызывающего из контекста и кадр «акт».
         caller = current_module() or KERNEL_OWNER
-        with frame_scope(ActionFrame(kind='act', module=caller, entity=self.name)):
+        with frame_scope(self._frame_for(caller)):
             # Шаг 3 — гейт З-10: из-под замка и синхронного обработчика — только атомарные.
             kind = self.kind
             if kind != KIND_ATOMIC:
                 self._gate_z10()
             locked = in_atomic_operation()
-            # Шаг 4 — граница входа.
-            args = manager._boundary(self, args, 'input', caller)
-            # Шаг 5 — событие «перед».
-            args, substituted, tasks = manager._before(self, args, hints, caller, locked)
+            # Шаг 4 — граница входа (пустой кортеж аргументов границы не проходит — проходить нечему).
+            if args:
+                args = manager._boundary(self, args, 'input', caller)
+            # Шаг 5 — событие «перед»: при нуле подписчиков (и в тишине механики ядра) — одна проверка.
+            events = manager._live_events()
+            if events is not None:
+                args, substituted, tasks = manager._before(events, self, args, hints, caller, locked)
+            else:
+                substituted = tasks = ()
             # Шаг 6 — обёртка/тело; в отладочных режимах — под замером сторожа честности (акт монотонных тиков
             # через тот же конвейер; сам он не замеряется).
             measure = manager._measure and self._measured
-            started = manager._tick() if measure else 0.0
-            value, touched = self._invoke(args)
-            elapsed = manager._tick() - started if measure else 0.0
-            if measure and kind == KIND_ATOMIC:
-                manager._guard.record(self, elapsed, started + elapsed)
-            # Шаг 7 — граница выхода.
-            value = manager._boundary(self, value, 'output', caller)
+            if measure:
+                started = manager._tick()
+                value, touched = self._invoke(args)
+                elapsed = manager._tick() - started
+                if kind == KIND_ATOMIC:
+                    manager._guard.record(self, elapsed, started + elapsed)
+            else:
+                elapsed = 0.0
+                if self._simple:
+                    with act_body_scope(self.name):
+                        value = self._body(*args)
+                    touched = True
+                else:
+                    value, touched = self._invoke(args)
+            # Шаг 7 — граница выхода (числа и None — только проверка типа).
+            if type(value) not in _TRIVIAL_RESULTS:
+                value = manager._boundary(self, value, 'output', caller)
             # Шаг 8 — событие «после».
-            value, substituted_after, tasks_after = manager._after(self, args, value, touched, hints, caller, locked)
+            if events is not None:
+                value, substituted_after, tasks_after = manager._after(events, self, args, value, touched, hints,
+                                                                       caller, locked)
+                substituted += substituted_after
+                tasks += tasks_after
             # Шаг 9 — возврат со сведениями.
             manager._calls.increment()
-            return ActOutcome(value, touched, substituted + substituted_after, elapsed, tasks + tasks_after)
+            return ActOutcome(value, touched, substituted, elapsed, tasks)
 
     async def run_async(self, *args, hints=()):
         """Асинхронное исполнение; отмена — штатная asyncio-отмена задачи, события отмены рождает менеджер."""
@@ -212,10 +245,15 @@ class ExternalAct:
         if not self._alive:
             raise ActNotRegisteredError(f'акт «{self.name}» не зарегистрирован (удалён)')
         caller = current_module() or KERNEL_OWNER
-        with frame_scope(ActionFrame(kind='act', module=caller, entity=self.name)):
+        with frame_scope(self._frame_for(caller)):
             self._gate_z10()
-            args = manager._boundary(self, args, 'input', caller)
-            args, substituted, tasks = manager._before(self, args, hints, caller, False)
+            if args:
+                args = manager._boundary(self, args, 'input', caller)
+            events = manager._live_events()
+            if events is not None:
+                args, substituted, tasks = manager._before(events, self, args, hints, caller, False)
+            else:
+                substituted = tasks = ()
             measure = manager._measure
             started = manager._tick() if measure else 0.0
             try:
@@ -224,10 +262,15 @@ class ExternalAct:
                 manager._cancelled(self, hints, caller)
                 raise
             elapsed = manager._tick() - started if measure else 0.0
-            value = manager._boundary(self, value, 'output', caller)
-            value, substituted_after, tasks_after = manager._after(self, args, value, touched, hints, caller, False)
+            if type(value) not in _TRIVIAL_RESULTS:
+                value = manager._boundary(self, value, 'output', caller)
+            if events is not None:
+                value, substituted_after, tasks_after = manager._after(events, self, args, value, touched, hints,
+                                                                       caller, False)
+                substituted += substituted_after
+                tasks += tasks_after
             manager._calls.increment()
-            return ActOutcome(value, touched, substituted + substituted_after, elapsed, tasks + tasks_after)
+            return ActOutcome(value, touched, substituted, elapsed, tasks)
 
     def _gate_z10(self):
         try:

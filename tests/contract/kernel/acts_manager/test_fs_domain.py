@@ -96,6 +96,17 @@ class FsStreamTest(ActsAsyncContractCase):
                 chunks.append(chunk)
             await get('fs.binary.stream_read.finish').run_async(talon)
         self.assertEqual(chunks, [b'aaab', b'bbcc'])
+        # Асинхронные двойники (041_builtin «Классы синхронности»): то же тело, тот же результат, класс async.
+        with as_module('user'):
+            self.assertEqual((await get('fs.file.read_async').run_async(path)).value, b'aaabbbcc')
+            talon = (await get('fs.file.session.open_async').run_async(path, 'read')).value
+            self.assertEqual((await get('fs.file.session.read_async').run_async(talon, 4)).value, b'aaab')
+            await get('fs.file.session.close_async').run_async(talon)
+        sync_names = {a.name for a in kernel.acts.kernel_find_acts_atomic('fs.*', max_results=200)
+                      if a.sync == 'sync'}
+        async_names = {a.name for a in kernel.acts.kernel_find_acts_atomic('fs.*', max_results=200)
+                       if a.sync == 'async'}
+        self.assertEqual({f'{n}_async' for n in sync_names} | {n for n in async_names if 'stream' in n}, async_names)
         self.assertFalse(kernel.acts.has_quarantine('user'))       # карантин — у владельца акта (ядро), не у зовущего
         self.assertTrue(kernel.acts.has_quarantine('kernel'))
         with self.assertRaises(ActNotRegisteredError):
