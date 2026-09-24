@@ -3,8 +3,7 @@
 """Затенение актов ядра и расстенение (арх 041 §3.1; навык `acts-manager` §7; ТЗ §3 п.7)."""
 from kernel.acts import ActNotRegisteredError, ActProtocolError, ActRegistrationError
 from tests.contract.kernel.acts_manager._support import (ASYNC, CALLS, KIND_ATOMIC, PRIVATE, ActsContractCase,
-                                                         as_module, async_echo, constant_one, echo, shadow_calls_twice,
-                                                         shadow_double)
+                                                         as_module, async_echo, echo, shadow_calls_twice, shadow_double)
 
 
 def _shadow_no_original(value):
@@ -29,7 +28,7 @@ class ShadowingTest(ActsContractCase):
 
     def test_shadow_calls_original_once_and_second_shadow_is_refused(self):
         kernel = self.make_acts_kernel()
-        original = self.register(kernel, 'test.thing.read', echo, categories=('read', 'local'),
+        original = self.register(kernel, 'test.thing.read', echo, categories=('filesystem', 'local'),
                                  description='оригинал ядра')
         with as_module('alpha'):
             shadowed = kernel.acts.kernel_shadow_act_atomic('test.thing.read', shadow_double)
@@ -38,7 +37,7 @@ class ShadowingTest(ActsContractCase):
         self.assertEqual(CALLS, ['shadow_double', 'echo'])
         # Паспорт — от оригинала; владелец — затенитель.
         self.assertEqual((shadowed.name, shadowed.categories, shadowed.description, shadowed.sync, shadowed.kind),
-                         ('test.thing.read', ('read', 'local'), 'оригинал ядра', original.sync, original.kind))
+                         ('test.thing.read', ('filesystem', 'local'), 'оригинал ядра', original.sync, original.kind))
         self.assertEqual(shadowed.owner, 'alpha')
         self.assertFalse(shadowed.is_kernel_act)
         with as_module('beta'), self.assertRaises(ActRegistrationError):
@@ -73,7 +72,7 @@ class ShadowingTest(ActsContractCase):
     def test_class_gates_for_shadow(self):
         kernel = self.make_acts_kernel()
         self.register(kernel, 'test.thing.read', echo)
-        self.register(kernel, 'test.thing.count', constant_one, kind=KIND_ATOMIC)
+        self.register(kernel, 'test.thing.count', echo, kind=KIND_ATOMIC)
         self.register(kernel, 'test.thing.fetch', async_echo, sync=ASYNC)
         with as_module('alpha'):
             with self.assertRaises(ActRegistrationError):

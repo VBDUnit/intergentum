@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Ошибки менеджера актов — диагностируемые, с именем акта и причиной (арх 041; навык `acts-manager` §3–§4)."""
+
+
+class ActRegistrationError(ValueError):
+    """Гейт регистрации, удаления или затенения отверг запрос (имя акта и причина — в тексте)."""
+
+
+class ActNotRegisteredError(LookupError):
+    """Акта с таким именем нет для вызывающего: не зарегистрирован, удалён или невидим (чужой приватный)."""
+
+
+class ActProtocolError(TypeError):
+    """Нарушение протокола акта: граница типов и размеров, второй вызов тела, тело не вернуло значение."""
+
+
+class ActVetoedError(RuntimeError):
+    """Акт отвергнут вето синхронного обработчика события «перед» или «после» — причины в `vetoes`."""
+
+    def __init__(self, act, phase, vetoes):
+        self.act = act
+        self.phase = phase
+        self.vetoes = tuple(vetoes)
+        reasons = '; '.join(f'{owner}: {reason}' for owner, reason in self.vetoes)
+        super().__init__(f'акт «{act}» отвергнут вето ({phase}): {reasons}')
+
+
+class TalonError(KeyError):
+    """Талон карантина не принят: неизвестен, погашен или предъявлен не тем, кому выдан."""
+
+    def __str__(self):
+        return self.args[0] if self.args else ''

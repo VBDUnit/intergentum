@@ -27,7 +27,8 @@ import re
 
 from kernel.acts.builtin import sys_time
 from kernel.action_context import ActionFrame, action_context_snapshot, current_module, frame_scope
-from kernel.atomic import atomic_operation, current_operation_name, in_atomic_operation, sync_handler_scope
+from kernel.atomic import (atomic_operation, current_operation_name, in_act_body, in_atomic_operation,
+                           sync_handler_scope)
 from kernel.events.cascade import cascade_step, find_cascade_ring
 from kernel.events.declared import declared_operation_events
 from kernel.events.errors import (EventCascadeError, EventKindError, EventScopeError, PayloadSubstitutionError,
@@ -131,6 +132,13 @@ class KernelEventManager(KernelSubsystem):
 
     def pending_async_count(self):
         return self._pending.size()
+
+    def has_subscribers(self, name):
+        """Есть ли подписчики у типа — чтение опубликованного снимка без замков (горячий путь эмитентов)."""
+        state = self._view.get(name)
+        if state is None:
+            raise KeyError(f'типа события «{name}» нет в реестре: тип регистрируют раньше подписчиков и эмитентов')
+        return state.total > 0
 
     @staticmethod
     def _owner():
@@ -328,6 +336,12 @@ class KernelEventManager(KernelSubsystem):
         if not locked and in_atomic_operation():
             raise EventScopeError(f'kernel_emit_non_atomic(«{name}») позван из-под замка ядра (операция '
                                   f'«{current_operation_name()}»): неатомарное из атомарного не зовётся')
+        body = in_act_body()
+        if body is not None:
+            # Тело акта общается только с аргументами, карантином и внешним миром (концепт 041): событий изнутри
+            # тела не существует — одна пара на границе акта; гейт — код, не конвенция.
+            raise EventScopeError(f'эмит события «{name}» из тела акта «{body}»: событий изнутри тела акта не '
+                                  f'существует — одна пара «перед/после» на границе акта (арх 041 §7)')
         # Шаг 1 — счётчик подписчиков: ноль → выход без аллокаций, фабрика не вызвана.
         if state.total == 0:
             return EMPTY_RESULT

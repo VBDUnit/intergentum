@@ -72,19 +72,19 @@ class RegistrationGatesTest(ActsContractCase):
         with as_module('beta'):
             self.assertFalse(kernel.acts.kernel_act_exists_atomic('test.hidden.read'))
             self.assertEqual(kernel.acts.kernel_find_acts_atomic('test.hidden.*', max_results=10), ())
-            self.assertEqual(kernel.acts.kernel_get_acts_atomic(), ())
+            self.assertNotIn('test.hidden.read', [a.name for a in kernel.acts.kernel_get_acts_atomic()])
             with self.assertRaises(ActNotRegisteredError):
                 kernel.acts.kernel_get_act_atomic('test.hidden.read')
         with as_module('alpha'):
             self.assertTrue(kernel.acts.kernel_act_exists_atomic('test.hidden.read'))
             self.assertEqual(len(kernel.acts.kernel_find_acts_atomic('test.hidden.*', max_results=10)), 1)
-            self.assertEqual([a.name for a in kernel.acts.kernel_get_acts_atomic()], ['test.hidden.read'])
+            self.assertIn('test.hidden.read', [a.name for a in kernel.acts.kernel_get_acts_atomic()])
 
     def test_identity_comes_from_context_not_argument(self):
         kernel = self.make_acts_kernel()
         with as_module('alpha'):
             with self.assertRaises(TypeError):
-                kernel.acts.kernel_register_act_atomic('test.thing.read', echo, ('read',), (), SYNC, 'x',
+                kernel.acts.kernel_register_act_atomic('test.thing.read', echo, ('local',), (), SYNC, 'x',
                                                        owner='beta')
             act = self.register(kernel, 'test.thing.read', echo)
         self.assertEqual(act.owner, 'alpha')
@@ -105,17 +105,17 @@ class RegistrationGatesTest(ActsContractCase):
             with self.assertRaises(ActRegistrationError):
                 self.register(kernel, 'test.thing.read', echo, arguments=({'name': 'a'},))
             with self.assertRaises(ActRegistrationError):
-                self.register(kernel, 'test.thing.read', echo, categories=('read', 42))
+                self.register(kernel, 'test.thing.read', echo, categories=('filesystem', 42))
             with self.assertRaises(ActRegistrationError):
-                self.register(kernel, 'test.thing.read', echo, categories='read')     # строка, не кортеж
+                self.register(kernel, 'test.thing.read', echo, categories='filesystem')     # строка, не кортеж
             for bad in ('1test.read', 'test thing', 'test.thing-read', '', 'тест.чтение'):
                 with self.assertRaises(ActRegistrationError, msg=bad):
                     self.register(kernel, bad, echo)
             with self.assertRaises(ActRegistrationError):
                 self.register(kernel, 'test.thing.read', 'не функция')
             # Неизвестная категория — предупреждение, не отказ (конвенция расширяема).
-            act = self.register(kernel, 'test.thing.read', echo, categories=('read', 'weird_category'))
-        self.assertEqual(act.categories, ('read', 'weird_category'))
+            act = self.register(kernel, 'test.thing.read', echo, categories=('filesystem', 'weird_category'))
+        self.assertEqual(act.categories, ('filesystem', 'weird_category'))
         self.assertEqual(len(self.notifications(kernel, code='acts.unknown_category')), 1)
         self.assert_no_warnings(kernel, allowed=('acts.unknown_category',))
 
@@ -142,12 +142,12 @@ class RegistryTest(ActsContractCase):
     def test_get_or_register_find_and_wrapped_class(self):
         kernel = self.make_acts_kernel()
         with as_module('alpha'):
-            first = kernel.acts.kernel_get_or_register_act_atomic('test.thing.read', echo, ('read',), (), SYNC, 'x')
-            second = kernel.acts.kernel_get_or_register_act_atomic('test.thing.read', constant_one, ('write',), (),
+            first = kernel.acts.kernel_get_or_register_act_atomic('test.thing.read', echo, ('local',), (), SYNC, 'x')
+            second = kernel.acts.kernel_get_or_register_act_atomic('test.thing.read', constant_one, ('irreversible',), (),
                                                                    SYNC, 'y')
             wrapped = self.register(kernel, 'test.thing.write', echo, kind=KIND_WRAPPED, wrapper=_wrapper)
         self.assertIs(first, second)
-        self.assertEqual(first.categories, ('read',))
+        self.assertEqual(first.categories, ('local',))
         self.assertIsInstance(wrapped, WrappedExternalAct)
         self.assertIsInstance(wrapped, ExternalAct)
         names = sorted(a.name for a in kernel.acts.kernel_find_acts_atomic('test.thing.*', max_results=10))

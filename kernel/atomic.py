@@ -37,6 +37,8 @@ _in_sync_handler = contextvars.ContextVar('fmaos_in_sync_handler', default=False
 _handler_name = contextvars.ContextVar('fmaos_sync_handler_name', default=None)
 _operation_name = contextvars.ContextVar('fmaos_atomic_operation_name', default=None)
 _deadline = contextvars.ContextVar('fmaos_long_atomic_deadline', default=None)
+#: Имя акта, чьё тело исполняется сейчас (арх 041 §7: событий изнутри тела не существует — гейт эмита).
+_act_body = contextvars.ContextVar('fmaos_act_body', default=None)
 
 
 class AtomicPostfixError(TypeError):
@@ -65,6 +67,33 @@ def current_operation_name():
 
 def current_handler_name():
     return _handler_name.get()
+
+
+def in_act_body():
+    """Имя акта, чьё тело исполняется в текущем контексте, или `None` (ставит только конвейер актов)."""
+    return _act_body.get()
+
+
+class _ActBodyScope:
+    """`with act_body_scope(имя):` — метка «исполняется тело акта» на время вызова тела (парность в `finally`)."""
+
+    __slots__ = ('_name', '_token')
+
+    def __init__(self, name):
+        self._name = name
+        self._token = None
+
+    def __enter__(self):
+        self._token = _act_body.set(self._name)
+        return self
+
+    def __exit__(self, *exc):
+        _act_body.reset(self._token)
+        return False
+
+
+def act_body_scope(act_name):
+    return _ActBodyScope(act_name)
 
 
 def assert_allowed_here(kind):

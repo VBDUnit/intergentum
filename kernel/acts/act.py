@@ -1,0 +1,311 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`ExternalAct` / `WrappedExternalAct` — паспорт, тело и конвейер исполнения (арх 041 §2, §2.1; навык §4).
+
+Девять шагов `run`/`run_async`, строго по порядку, каждый — отдельная функция: 1 жив ли акт → 2 идентичность
+и кадр «акт» → 3 гейт З-10 → 4 граница входа → 5 событие «перед» (вето, подмена) → 6 обёртка/тело с
+карантином и `external_touched` → 7 граница выхода → 8 событие «после» (вето, подмена) → 9 возврат со
+сведениями. Голый акт — обёрнутый с тождественной обёрткой; атомарный — тот же конвейер плюс сторож
+честности. Затенение подставляет телу оригинал (0 или 1 вызов) и меняет владельца, паспорт — от оригинала.
+"""
+import asyncio
+import inspect
+
+from kernel.action_context import ActionFrame, current_module, frame_scope
+from kernel.acts.errors import ActNotRegisteredError, ActProtocolError
+from kernel.acts.model import (ASYNC, KIND_ATOMIC, KIND_WRAPPED, PUBLIC, SECRET_MASK, SYNC, ActOutcome)
+from kernel.atomic import KernelGateError, act_body_scope, assert_allowed_here, in_atomic_operation
+from kernel.events import KERNEL_OWNER
+
+#: Имена параметров, которые конвейер подставляет телу по объявлению в сигнатуре (не глобальной переменной).
+QUARANTINE_PARAMETER = 'quarantine'
+ORIGINAL_PARAMETER = 'original'
+
+
+def wants_parameter(fn, name):
+    """Есть ли у функции параметр `name` (позиционный или только-ключевой) — по объекту кода, без `inspect`."""
+    code = fn.__code__
+    return name in code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]
+
+
+class _Shadow:
+    """Слой затенения: чьё тело стоит поверх оригинала и что ему подставлять."""
+
+    __slots__ = ('owner', 'body', 'wrapper', 'kind', 'wants_original', 'wants_quarantine')
+
+    def __init__(self, owner, body, wrapper, kind):
+        self.owner = owner
+        self.body = body
+        self.wrapper = wrapper
+        self.kind = kind
+        self.wants_original = wants_parameter(body, ORIGINAL_PARAMETER)
+        self.wants_quarantine = wants_parameter(body, QUARANTINE_PARAMETER)
+
+
+class ExternalAct:
+    """Акт внешнего взаимодействия: неизменяемый паспорт + тело (наружу не отдаётся) + методы исполнения."""
+
+    __slots__ = ('name', 'categories', 'arguments', 'sync', 'description', 'visibility', '_kind', '_owner',
+                 '_manager', '_alive', '_body', '_wrapper', '_body_wants_quarantine', '_secret_positions',
+                 '_shadow', '_measured')
+
+    def __init__(self, manager, name, body, categories, arguments, sync, description, kind, visibility, owner,
+                 wrapper=None):
+        self.name = name
+        self.categories = categories
+        self.arguments = arguments
+        self.sync = sync
+        self.description = description
+        self.visibility = visibility
+        self._kind = kind
+        self._owner = owner
+        self._manager = manager
+        self._alive = True
+        self._body = body
+        self._wrapper = wrapper
+        self._body_wants_quarantine = wants_parameter(body, QUARANTINE_PARAMETER)
+        self._secret_positions = tuple(i for i, argument in enumerate(arguments) if argument.secret)
+        self._shadow = None
+        self._measured = True
+
+    # --- паспорт ---
+
+    @property
+    def kind(self):
+        return self._shadow.kind if self._shadow is not None else self._kind
+
+    @property
+    def owner(self):
+        return self._shadow.owner if self._shadow is not None else self._owner
+
+    @property
+    def is_kernel_act(self):
+        return self.owner == KERNEL_OWNER
+
+    @property
+    def is_shadowed(self):
+        return self._shadow is not None
+
+    @property
+    def is_alive(self):
+        return self._alive
+
+    def visible_to(self, identity):
+        return self.visibility == PUBLIC or self.owner == identity
+
+    def describe_call(self, args):
+        """Аргументы для записи в кадр/трассу и нагрузку событий: секретные позиции — заглушка без длины."""
+        if not self._secret_positions:
+            return tuple(args)
+        secret = self._secret_positions
+        return tuple(SECRET_MASK if i in secret else value for i, value in enumerate(args))
+
+    def restore_secrets(self, substituted, original):
+        """Подменённые аргументы с возвращёнными секретами: секретные позиции подмене не подлежат (арх 041 §7)."""
+        if not self._secret_positions:
+            return substituted
+        out = list(substituted)
+        for i in self._secret_positions:
+            if i < len(out) and i < len(original):
+                out[i] = original[i]
+        return tuple(out)
+
+    def __repr__(self):
+        return (f'{type(self).__name__}({self.name!r}, kind={self.kind}, sync={self.sync}, visibility={self.visibility}, '
+                f'owner={self.owner!r})')
+
+    # --- служебное для менеджера ---
+
+    def _kill(self):
+        self._alive = False
+
+    def _set_shadow(self, shadow):
+        self._shadow = shadow
+
+    def _quarantine_owner(self):
+        return self._shadow.owner if self._shadow is not None else self._owner
+
+    def _make_original(self):
+        """Ссылка на оригинальное тело для затеняющего: 0 или 1 вызов, второй — ошибка протокола."""
+        state = [False]
+        act = self
+
+        def original(*args):
+            if state[0]:
+                raise ActProtocolError(f'затеняющее тело акта «{act.name}» позвало оригинал второй раз: '
+                                       f'оригинал зовётся 0 или 1 раз (арх 041 §3.1)')
+            state[0] = True
+            kwargs = {}
+            if act._body_wants_quarantine:
+                kwargs[QUARANTINE_PARAMETER] = act._manager._quarantine_for(act._owner)
+            return act._body(*args, **kwargs)
+        return original
+
+    def _body_kwargs(self):
+        shadow = self._shadow
+        if shadow is None:
+            if self._body_wants_quarantine:
+                return {QUARANTINE_PARAMETER: self._manager._quarantine_for(self._owner)}
+            return None
+        kwargs = {}
+        if shadow.wants_quarantine:
+            kwargs[QUARANTINE_PARAMETER] = self._manager._quarantine_for(shadow.owner)
+        if shadow.wants_original:
+            kwargs[ORIGINAL_PARAMETER] = self._make_original()
+        return kwargs or None
+
+    def _current_body(self):
+        return self._shadow.body if self._shadow is not None else self._body
+
+    def _current_wrapper(self):
+        return self._shadow.wrapper if self._shadow is not None else self._wrapper
+
+    def _invoke_body_direct(self, args):
+        """Тело как есть, без конвейера — внутренняя механика ядра (энтропия талонов, замер тиков)."""
+        kwargs = self._body_kwargs()
+        with act_body_scope(self.name):
+            return self._current_body()(*args) if kwargs is None else self._current_body()(*args, **kwargs)
+
+    # --- конвейер ---
+
+    def run(self, *args, hints=()):
+        """Синхронное исполнение; замок ядра не берётся (акт не атомарен по концепции)."""
+        if self.sync != SYNC:
+            raise TypeError(f'акт «{self.name}» асинхронный: зовётся через run_async')
+        manager = self._manager
+        # Шаг 1 — жив ли акт.
+        if not self._alive:
+            raise ActNotRegisteredError(f'акт «{self.name}» не зарегистрирован (удалён)')
+        # Шаг 2 — идентичность вызывающего из контекста и кадр «акт».
+        caller = current_module() or KERNEL_OWNER
+        with frame_scope(ActionFrame(kind='act', module=caller, entity=self.name)):
+            # Шаг 3 — гейт З-10: из-под замка и синхронного обработчика — только атомарные.
+            kind = self.kind
+            if kind != KIND_ATOMIC:
+                self._gate_z10()
+            locked = in_atomic_operation()
+            # Шаг 4 — граница входа.
+            args = manager._boundary(self, args, 'input', caller)
+            # Шаг 5 — событие «перед».
+            args, substituted, tasks = manager._before(self, args, hints, caller, locked)
+            # Шаг 6 — обёртка/тело; атомарный — под замером сторожа.
+            clock = manager._clock
+            started = clock()
+            value, touched = self._invoke(args)
+            elapsed = clock() - started
+            if kind == KIND_ATOMIC and self._measured:
+                manager._guard.record(self, elapsed, started + elapsed)
+            # Шаг 7 — граница выхода.
+            value = manager._boundary(self, value, 'output', caller)
+            # Шаг 8 — событие «после».
+            value, substituted_after, tasks_after = manager._after(self, args, value, touched, hints, caller, locked)
+            # Шаг 9 — возврат со сведениями.
+            manager._calls.increment()
+            return ActOutcome(value, touched, substituted + substituted_after, elapsed, tasks + tasks_after)
+
+    async def run_async(self, *args, hints=()):
+        """Асинхронное исполнение; отмена — штатная asyncio-отмена задачи, события отмены рождает менеджер."""
+        if self.sync != ASYNC:
+            raise TypeError(f'акт «{self.name}» синхронный: зовётся через run')
+        manager = self._manager
+        if not self._alive:
+            raise ActNotRegisteredError(f'акт «{self.name}» не зарегистрирован (удалён)')
+        caller = current_module() or KERNEL_OWNER
+        with frame_scope(ActionFrame(kind='act', module=caller, entity=self.name)):
+            self._gate_z10()
+            args = manager._boundary(self, args, 'input', caller)
+            args, substituted, tasks = manager._before(self, args, hints, caller, False)
+            clock = manager._clock
+            started = clock()
+            try:
+                value, touched = await self._invoke_async(args)
+            except asyncio.CancelledError:
+                manager._cancelled(self, hints, caller)
+                raise
+            elapsed = clock() - started
+            value = manager._boundary(self, value, 'output', caller)
+            value, substituted_after, tasks_after = manager._after(self, args, value, touched, hints, caller, False)
+            manager._calls.increment()
+            return ActOutcome(value, touched, substituted + substituted_after, elapsed, tasks + tasks_after)
+
+    def _gate_z10(self):
+        try:
+            assert_allowed_here('act')
+        except KernelGateError as error:
+            raise KernelGateError(f'акт «{self.name}» (ступень {self.kind}): {error}') from None
+
+    def _invoke(self, args):
+        """Шаг 6 для синхронного акта: голый/атомарный — тело; обёрнутый — обёртка с `call_body`."""
+        wrapper = self._current_wrapper()
+        if wrapper is None:
+            kwargs = self._body_kwargs()
+            with act_body_scope(self.name):
+                body = self._current_body()
+                return (body(*args) if kwargs is None else body(*args, **kwargs)), True
+        return self._invoke_wrapped(wrapper, args)
+
+    def _invoke_wrapped(self, wrapper, args):
+        state = [0, False]                                    # [вызовов тела, external_touched]
+        manager = self._manager
+        act = self
+
+        def call_body(*body_args):
+            if state[0]:
+                raise ActProtocolError(f'обёртка акта «{act.name}» позвала тело второй раз: тело зовётся 0 или 1 раз')
+            state[0] = 1
+            state[1] = True
+            body_args = manager._inner_boundary(act, body_args)
+            kwargs = act._body_kwargs()
+            with act_body_scope(act.name):
+                body = act._current_body()
+                result = body(*body_args) if kwargs is None else body(*body_args, **kwargs)
+            return manager._inner_boundary(act, result)
+
+        def raise_external_touched():
+            state[1] = True
+
+        value = wrapper(*args, call_body=call_body, raise_external_touched=raise_external_touched)
+        return value, state[1]
+
+    async def _invoke_async(self, args):
+        wrapper = self._current_wrapper()
+        if wrapper is None:
+            kwargs = self._body_kwargs()
+            with act_body_scope(self.name):
+                body = self._current_body()
+                return (await (body(*args) if kwargs is None else body(*args, **kwargs))), True
+        state = [0, False]
+        manager = self._manager
+        act = self
+
+        async def call_body(*body_args):
+            if state[0]:
+                raise ActProtocolError(f'обёртка акта «{act.name}» позвала тело второй раз: тело зовётся 0 или 1 раз')
+            state[0] = 1
+            state[1] = True
+            body_args = manager._inner_boundary(act, body_args)
+            kwargs = act._body_kwargs()
+            with act_body_scope(act.name):
+                body = act._current_body()
+                result = body(*body_args) if kwargs is None else body(*body_args, **kwargs)
+                if inspect.isawaitable(result):
+                    result = await result
+            return manager._inner_boundary(act, result)
+
+        def raise_external_touched():
+            state[1] = True
+
+        value = wrapper(*args, call_body=call_body, raise_external_touched=raise_external_touched)
+        if inspect.isawaitable(value):
+            value = await value
+        return value, state[1]
+
+
+class WrappedExternalAct(ExternalAct):
+    """Обёрнутый акт: обёртка (внутренняя среда, замыкания легальны) + тело (внешняя среда, без замыканий)."""
+
+    __slots__ = ()
+
+    def __init__(self, manager, name, body, wrapper, categories, arguments, sync, description, visibility, owner):
+        super().__init__(manager, name, body, categories, arguments, sync, description, KIND_WRAPPED, visibility,
+                         owner, wrapper=wrapper)

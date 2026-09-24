@@ -1,0 +1,494 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`KernelExternalActsManager` — единственная дверь между внутренней средой и внешним миром (концепт 041; арх 041).
+
+Догмы (навык `acts-manager` §1): всё внешнее — только через `run`/`run_async` зарегистрированного акта;
+дисциплина тела принуждается конструкцией (гейт замыканий, граница в обе стороны, карантин подставляется);
+менеджер — шасси, доменов не знает (встроенные домены регистрируются через тот же API с идентичностью «ядро»
+из поставщиков `kernel/acts/builtin/`); одна пара событий на вызов, ленивая нагрузка; сам ни на что не
+подписывается.
+
+Реестр — `ReadWriteDict` плюс опубликованный словарь-снимок для горячего пути; мутации — атомарные операции
+под `KernelLock`, путь вызова акта глобальный лок не трогает. Карантины — по модулю, лениво. Сторож честности
+меряет атомарные акты телом акта времени (он сам не меряется).
+"""
+import fnmatch
+import inspect
+import re
+import types
+
+from kernel.acts import boundary
+from kernel.acts.act import ExternalAct, WrappedExternalAct, wants_parameter, ORIGINAL_PARAMETER, _Shadow
+from kernel.acts.errors import ActNotRegisteredError, ActRegistrationError, ActProtocolError, ActVetoedError
+from kernel.acts.guard import HonestyGuard
+from kernel.acts.model import (ACT_PROTOCOL_ERROR, ACT_RUN_AFTER, ACT_RUN_BEFORE, ARGUMENT_KINDS, ASYNC,
+                               ASYNC_ACT_CANCEL_AFTER, ASYNC_ACT_CANCEL_BEFORE, ASYNC_ACT_RUN_AFTER,
+                               ASYNC_ACT_RUN_BEFORE, ATOMIC_ACT_RUN_AFTER, ATOMIC_ACT_RUN_BEFORE, KIND_ATOMIC,
+                               KIND_BARE, KIND_WRAPPED, KINDS, KNOWN_CATEGORIES, PUBLIC, SYNC, SYNCS, VISIBILITIES,
+                               ActAfterPayload, ActArgument, ActBeforePayload, ActCancelPayload,
+                               ActProtocolErrorPayload, ActRegistryPayload)
+from kernel.acts.quarantine import QuarantineStore
+from kernel.action_context import current_module
+from kernel.atomic import atomic_operation, in_atomic_operation
+from kernel.entities import random as kernel_random
+from kernel.events import KERNEL_OWNER, SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK, declare_operation_events
+from kernel.subsystem import KernelSubsystem
+from sync.atomic import Atomic
+from sync.collections_rw import ReadWriteDict
+
+#: Имя акта — `домен.объект.операция`: латиница, цифры, `_`, `.`; не с цифры; не меньше двух сегментов.
+_NAME = re.compile(r'^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+$')
+#: Алфавит категории (арх 041 §8: менеджер валидирует только алфавит).
+_CATEGORY = re.compile(r'^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$')
+_SECRET_CATEGORY = re.compile(r'^secret\.\d+$')
+
+#: Производные события реестра (арх 041 §7; 050 §2): объявляются при импорте, типы заводит менеджер событий.
+BEFORE_REGISTER, AFTER_REGISTER = declare_operation_events('kernel_register_act_atomic')
+BEFORE_DELETE, AFTER_DELETE = declare_operation_events('kernel_delete_act_atomic')
+BEFORE_SHADOW, AFTER_SHADOW = declare_operation_events('kernel_shadow_act_atomic')
+BEFORE_UNSHADOW, AFTER_UNSHADOW = declare_operation_events('kernel_unshadow_act_atomic')
+
+#: Типы событий исполнения: (имя, скоуп, описание).
+_EXECUTION_KINDS = (
+    (ACT_RUN_BEFORE, SCOPE_OUTSIDE_LOCK, 'перед выполнением синхронного акта вне замка (вето, подмена аргументов)'),
+    (ACT_RUN_AFTER, SCOPE_OUTSIDE_LOCK, 'после выполнения синхронного акта вне замка (вето, подмена результата)'),
+    (ATOMIC_ACT_RUN_BEFORE, SCOPE_UNDER_LOCK, 'перед выполнением атомарного акта под замком'),
+    (ATOMIC_ACT_RUN_AFTER, SCOPE_UNDER_LOCK, 'после выполнения атомарного акта под замком'),
+    (ASYNC_ACT_RUN_BEFORE, SCOPE_OUTSIDE_LOCK, 'перед выполнением асинхронного акта'),
+    (ASYNC_ACT_RUN_AFTER, SCOPE_OUTSIDE_LOCK, 'после выполнения асинхронного акта'),
+    (ASYNC_ACT_CANCEL_BEFORE, SCOPE_OUTSIDE_LOCK, 'перед отменой асинхронного акта'),
+    (ASYNC_ACT_CANCEL_AFTER, SCOPE_OUTSIDE_LOCK, 'после отмены асинхронного акта'),
+    (ACT_PROTOCOL_ERROR, SCOPE_OUTSIDE_LOCK, 'ошибка протокола акта (типы, размеры)'),
+)
+
+
+class KernelExternalActsManager(KernelSubsystem):
+    """Подсистема актов: реестр, гейты, конвейер, карантины, затенение, события, сторож честности."""
+
+    def __init__(self, kernel):
+        super().__init__(kernel, 'acts')
+        self._registry = ReadWriteDict('acts.registry')
+        #: Опубликованный снимок реестра (имя → акт): подменяется целиком под `KernelLock`, читается без замков.
+        self._view = {}
+        self._quarantines = ReadWriteDict('acts.quarantines')
+        settings = kernel.settings
+        self._max_objects = settings.act_max_objects
+        self._max_bytes = settings.act_max_bytes
+        self._guard = HonestyGuard(settings.atomic_act_threshold, settings.atomic_act_lies_count,
+                                   settings.atomic_act_lies_window, self._notify)
+        self._events = None
+        self._clock_act = None
+        self._entropy_act = None
+        self._clock = None
+        # Счётчики диагностики (арх 041 §1).
+        self._calls = Atomic(0)
+        self._vetoes = Atomic(0)
+        self._protocol_errors = Atomic(0)
+        self._payloads_built = Atomic(0)
+        self._substitutions = Atomic(0)
+
+    def _start(self):
+        from kernel.acts.builtin import providers
+        self._events = self._kernel.events
+        for name, scope, description in _EXECUTION_KINDS:
+            self._events.kernel_register_event_kind_atomic(name, description, scope)
+        # Встроенные домены — тем же API, идентичность «ядро» (кадра модуля в `_start()` нет).
+        for provider in providers.PROVIDERS:
+            for spec in provider.ACTS():
+                self.kernel_register_act_atomic(spec.name, spec.body, spec.categories, spec.arguments, spec.sync,
+                                                spec.description, kind=spec.kind, visibility=spec.visibility,
+                                                wrapper=spec.wrapper)
+        self._clock_act = self._view[providers.CLOCK_ACT_NAME]
+        self._clock_act._measured = False                 # акт времени сам не замеряется — иначе бесконечность
+        self._clock = self._clock_tick
+        self._entropy_act = self._view[providers.ENTROPY_ACT_NAME]
+        kernel_random.set_entropy_source(self._entropy_bytes, f'act:{providers.ENTROPY_ACT_NAME}')
+
+    def _shutdown(self):
+        kernel_random.reset_entropy_source()
+        for act in self._view.values():
+            act._kill()
+        self._registry.clear()
+        self._view = {}
+        self._quarantines.clear()
+
+    # --- служебное ---
+
+    def _clock_tick(self):
+        return self._clock_act._invoke_body_direct(())
+
+    def _entropy_bytes(self, count):
+        """Энтропия для зерна генератора идентификаторов — актом `sys.random.bytes` через конвейер."""
+        return self._entropy_act.run(count).value
+
+    def _entropy_direct(self, count):
+        """Энтропия для талонов карантина — телом акта как есть (помощник работает изнутри тела акта)."""
+        return self._entropy_act._invoke_body_direct((count,))
+
+    @staticmethod
+    def _identity():
+        return current_module() or KERNEL_OWNER
+
+    def _publish_view(self):
+        self._view = dict(self._registry.snapshot())
+
+    def _quarantine_for(self, module):
+        found, store = self._quarantines.try_get(module)
+        if found:
+            return store
+        return self._quarantines.get_or_add(module, lambda: QuarantineStore(module, self._entropy_direct))
+
+    def has_quarantine(self, module):
+        return self._quarantines.contains(module)
+
+    def _visible(self, name, identity):
+        """Акт по casefold-имени, если он виден вызывающему; иначе `None` (чужой приватный неотличим от отсутствия)."""
+        act = self._view.get(name)
+        if act is None or not act.visible_to(identity):
+            return None
+        return act
+
+    # --- гейты регистрации (навык §3) ---
+
+    @staticmethod
+    def _check_body(name, body, sync, label='тело'):
+        if not isinstance(body, types.FunctionType):
+            raise ActRegistrationError(f'акт «{name}»: {label} — функция (def / async def), получено '
+                                       f'{type(body).__name__}')
+        if body.__closure__ is not None or body.__code__.co_freevars:
+            raise ActRegistrationError(f'акт «{name}»: {label} с замыканием ({", ".join(body.__code__.co_freevars)}) '
+                                       f'— тело акта работает только с аргументами, карантином и внешней средой')
+        is_async = inspect.iscoroutinefunction(body)
+        if sync == SYNC and is_async:
+            raise ActRegistrationError(f'акт «{name}» синхронный, а {label} — async def')
+        if sync == ASYNC and not is_async:
+            raise ActRegistrationError(f'акт «{name}» асинхронный, а {label} — def: тело асинхронного акта — '
+                                       f'async def')
+
+    def _check_passport(self, name, categories, arguments, sync, description, kind, visibility):
+        if not isinstance(name, str) or not _NAME.match(name.casefold()):
+            raise ActRegistrationError(f'имя акта {name!r} не по канону «домен.объект.операция» (латиница, цифры, '
+                                       f'«_», «.», не с цифры, не меньше двух сегментов)')
+        if sync not in SYNCS:
+            raise ActRegistrationError(f'акт «{name}»: синхронность — одно из {SYNCS}, получено {sync!r}')
+        if kind not in KINDS:
+            raise ActRegistrationError(f'акт «{name}»: ступень — одно из {KINDS}, получено {kind!r}')
+        if visibility not in VISIBILITIES:
+            raise ActRegistrationError(f'акт «{name}»: видимость — одно из {VISIBILITIES}, получено {visibility!r}')
+        if not isinstance(description, str):
+            raise ActRegistrationError(f'акт «{name}»: описание — строка')
+        if not isinstance(categories, tuple):
+            raise ActRegistrationError(f'акт «{name}»: категории — кортеж строк, получено {type(categories).__name__}')
+        for category in categories:
+            if not isinstance(category, str) or not _CATEGORY.match(category):
+                raise ActRegistrationError(f'акт «{name}»: категория {category!r} — не строка конвенции '
+                                           f'(латиница, цифры, «_», «.»)')
+            if category not in KNOWN_CATEGORIES and not _SECRET_CATEGORY.match(category):
+                self._notify('WARNING', 'acts.unknown_category',
+                             f'акт «{name}»: категория «{category}» вне конвенции концепта 041 — зарегистрирован, '
+                             f'но надзор её не знает')
+        if not isinstance(arguments, tuple):
+            raise ActRegistrationError(f'акт «{name}»: дескриптор аргументов — кортеж ActArgument')
+        seen = set()
+        for argument in arguments:
+            if not isinstance(argument, ActArgument):
+                raise ActRegistrationError(f'акт «{name}»: элемент дескриптора — ActArgument, получено '
+                                           f'{type(argument).__name__}')
+            if not isinstance(argument.name, str) or not argument.name.isidentifier():
+                raise ActRegistrationError(f'акт «{name}»: имя аргумента {argument.name!r} — идентификатор')
+            if argument.name in seen:
+                raise ActRegistrationError(f'акт «{name}»: аргумент «{argument.name}» в дескрипторе дважды')
+            seen.add(argument.name)
+            if not isinstance(argument.secret, bool):
+                raise ActRegistrationError(f'акт «{name}»: секретность аргумента «{argument.name}» — булево')
+            if argument.kind not in ARGUMENT_KINDS:
+                raise ActRegistrationError(f'акт «{name}»: словесный тип {argument.kind!r} аргумента '
+                                           f'«{argument.name}» вне набора {sorted(ARGUMENT_KINDS)}')
+
+    def _check_kind(self, name, kind, sync, wrapper):
+        if kind == KIND_ATOMIC:
+            if sync != SYNC:
+                raise ActRegistrationError(f'акт «{name}»: атомарный акт — только синхронный')
+            if wrapper is not None:
+                raise ActRegistrationError(f'акт «{name}»: атомарных обёрнутых актов не бывает')
+        if kind == KIND_WRAPPED:
+            if wrapper is None:
+                raise ActRegistrationError(f'акт «{name}»: обёрнутый акт регистрируется с обёрткой (wrapper=)')
+            if not callable(wrapper):
+                raise ActRegistrationError(f'акт «{name}»: обёртка — вызываемая')
+            if sync == SYNC and inspect.iscoroutinefunction(wrapper):
+                raise ActRegistrationError(f'акт «{name}» синхронный, а обёртка — async def')
+        elif wrapper is not None:
+            raise ActRegistrationError(f'акт «{name}»: обёртка только у ступени «wrapped», получена у «{kind}»')
+
+    def _emit_registry(self, event, act_name, owner, operation):
+        if not self._events.has_subscribers(event):
+            return None
+        self._payloads_built.increment()
+        result = self._events.kernel_emit_lazy_atomic(
+            event, lambda: ActRegistryPayload(act=act_name, owner=owner, operation=operation))
+        if result.vetoes:
+            self._vetoes.increment()
+            raise ActRegistrationError(f'{operation} акта «{act_name}» отвергнута вето: '
+                                       + '; '.join(f'{who}: {why}' for who, why in result.vetoes))
+        return result
+
+    # --- API реестра (атомарные, через ctx) ---
+
+    @atomic_operation('acts.register')
+    def kernel_register_act_atomic(self, name, body, categories, arguments, sync, description, *, kind=KIND_BARE,
+                                   visibility=PUBLIC, wrapper=None):
+        """Зарегистрировать акт от имени вызывающего (идентичность из контекста); гейты навыка §3."""
+        self._check_passport(name, categories, arguments, sync, description, kind, visibility)
+        self._check_kind(name, kind, sync, wrapper)
+        self._check_body(name, body, sync)
+        owner = self._identity()
+        key = name.casefold()
+        if key in self._view:
+            raise ActRegistrationError(f'имя акта «{name}» занято')       # без раскрытия чужого приватного
+        self._emit_registry(BEFORE_REGISTER, key, owner, 'регистрация')
+        if kind == KIND_WRAPPED:
+            act = WrappedExternalAct(self, key, body, wrapper, categories, arguments, sync, description, visibility,
+                                     owner)
+        else:
+            act = ExternalAct(self, key, body, categories, arguments, sync, description, kind, visibility, owner)
+        if not self._registry.try_add(key, act):
+            raise ActRegistrationError(f'имя акта «{name}» занято')
+        self._publish_view()
+        self._emit_registry(AFTER_REGISTER, key, owner, 'регистрация')
+        return act
+
+    @atomic_operation('acts.get_or_register')
+    def kernel_get_or_register_act_atomic(self, name, body, categories, arguments, sync, description, *,
+                                          kind=KIND_BARE, visibility=PUBLIC, wrapper=None):
+        """Видимый акт с таким именем есть — вернуть его; нет — зарегистрировать."""
+        found = self._visible(name.casefold() if isinstance(name, str) else name, self._identity())
+        if found is not None:
+            return found
+        return self.kernel_register_act_atomic(name, body, categories, arguments, sync, description, kind=kind,
+                                               visibility=visibility, wrapper=wrapper)
+
+    @atomic_operation('acts.delete')
+    def kernel_delete_act_atomic(self, name):
+        """Удалить акт — только владелец; затенённый акт ядра затенитель не удаляет, а расстеняет."""
+        identity = self._identity()
+        key = name.casefold()
+        act = self._visible(key, identity)
+        if act is None:
+            raise ActNotRegisteredError(f'акт «{name}» не зарегистрирован')
+        if act.is_shadowed:
+            raise ActRegistrationError(f'акт «{name}» затенён модулем «{act.owner}»: затенённый акт ядра '
+                                       f'расстеняется (kernel_unshadow_act_atomic), а не удаляется')
+        if act.owner != identity:
+            raise ActRegistrationError(f'акт «{name}» принадлежит «{act.owner}»: удаляет только владелец')
+        self._emit_registry(BEFORE_DELETE, key, identity, 'удаление')
+        act._kill()
+        self._registry.try_remove(key)
+        self._publish_view()
+        self._emit_registry(AFTER_DELETE, key, identity, 'удаление')
+
+    @atomic_operation('acts.delete_all_of')
+    def kernel_delete_all_acts_of_atomic(self, module):
+        """Снять все акты модуля при его выгрузке (зовёт менеджер модулей); вернуть число снятых."""
+        removed = 0
+        for key, act in tuple(self._registry.snapshot().items()):
+            if act.owner == module and not act.is_shadowed:
+                act._kill()
+                self._registry.try_remove(key)
+                removed += 1
+                self._notify('WARNING', 'acts.act_auto_removed', f'акт «{key}» модуля «{module}» снят при выгрузке')
+        if removed:
+            self._publish_view()
+        return removed
+
+    @atomic_operation('acts.exists')
+    def kernel_act_exists_atomic(self, name):
+        return self._visible(name.casefold(), self._identity()) is not None
+
+    @atomic_operation('acts.find')
+    def kernel_find_acts_atomic(self, pattern, max_results=1):
+        """Видимые акты по шаблону `?`/`*` (fnmatch, не регулярки), по имени, не больше `max_results`."""
+        if not isinstance(pattern, str) or not pattern:
+            raise ValueError('шаблон поиска актов — непустая строка')
+        if not isinstance(max_results, int) or max_results < 1:
+            raise ValueError('max_results — целое ≥ 1')
+        identity = self._identity()
+        pattern = pattern.casefold()
+        out = []
+        for key in sorted(self._view):
+            if fnmatch.fnmatchcase(key, pattern):
+                act = self._view[key]
+                if act.visible_to(identity):
+                    out.append(act)
+                    if len(out) >= max_results:
+                        break
+        return tuple(out)
+
+    @atomic_operation('acts.get')
+    def kernel_get_act_atomic(self, name):
+        act = self._visible(name.casefold(), self._identity())
+        if act is None:
+            raise ActNotRegisteredError(f'акт «{name}» не зарегистрирован — не загружен модуль-поставщик?')
+        return act
+
+    @atomic_operation('acts.get_all')
+    def kernel_get_acts_atomic(self):
+        identity = self._identity()
+        return tuple(act for key, act in sorted(self._view.items()) if act.visible_to(identity))
+
+    # --- затенение (арх 041 §3.1) ---
+
+    @atomic_operation('acts.shadow')
+    def kernel_shadow_act_atomic(self, name, body, *, wrapper=None, kind=None):
+        """Заменить тело видимого акта ЯДРА своим; телу подставляется `original` (0 или 1 вызов)."""
+        identity = self._identity()
+        key = name.casefold() if isinstance(name, str) else name
+        act = self._visible(key, identity)
+        if act is None:
+            raise ActNotRegisteredError(f'акт «{name}» не зарегистрирован')
+        if not act.is_kernel_act:
+            raise ActRegistrationError(f'акт «{name}» — акт модуля «{act.owner}»: затенять можно только акты ядра'
+                                       + (' (уже затенён)' if act.is_shadowed else ''))
+        if identity == KERNEL_OWNER:
+            raise ActRegistrationError(f'акт «{name}»: ядро само себя не затеняет — затенение делает модуль')
+        new_kind = act.kind if kind is None else kind
+        if new_kind not in KINDS:
+            raise ActRegistrationError(f'акт «{name}»: ступень — одно из {KINDS}, получено {kind!r}')
+        if new_kind == KIND_WRAPPED and wrapper is None:
+            raise ActRegistrationError(f'акт «{name}»: затенение обёрнутым — с обёрткой')
+        if new_kind != KIND_WRAPPED and wrapper is not None:
+            raise ActRegistrationError(f'акт «{name}»: обёртка только у ступени «wrapped»')
+        self._check_kind(key, new_kind, act.sync, wrapper)
+        self._check_body(key, body, act.sync, 'затеняющее тело')
+        if new_kind == KIND_ATOMIC and act.kind != KIND_ATOMIC and wants_parameter(body, ORIGINAL_PARAMETER):
+            raise ActRegistrationError(f'акт «{name}»: атомарный, затеняющий {act.kind}, оригинал звать не может '
+                                       f'(параметр «{ORIGINAL_PARAMETER}» недопустим)')
+        self._emit_registry(BEFORE_SHADOW, key, identity, 'затенение')
+        act._set_shadow(_Shadow(identity, body, wrapper, new_kind))
+        self._emit_registry(AFTER_SHADOW, key, identity, 'затенение')
+        return act
+
+    @atomic_operation('acts.unshadow')
+    def kernel_unshadow_act_atomic(self, name):
+        """Снять своё затенение: акт ядра возвращается с исходным телом."""
+        identity = self._identity()
+        key = name.casefold()
+        act = self._view.get(key)
+        if act is None or not act.is_shadowed:
+            raise ActNotRegisteredError(f'акт «{name}» не затенён')
+        if act.owner != identity:
+            raise ActRegistrationError(f'акт «{name}» затенён модулем «{act.owner}»: расстеняет только затенитель')
+        self._emit_registry(BEFORE_UNSHADOW, key, identity, 'расстенение')
+        act._set_shadow(None)
+        self._emit_registry(AFTER_UNSHADOW, key, identity, 'расстенение')
+
+    @atomic_operation('acts.unshadow_all_of')
+    def kernel_unshadow_all_of_atomic(self, module):
+        """Расстенить всё, что затенил модуль (выгрузка); вернуть число."""
+        count = 0
+        for act in self._view.values():
+            if act.is_shadowed and act.owner == module:
+                act._set_shadow(None)
+                count += 1
+                self._notify('INFO', 'acts.unshadowed', f'акт ядра «{act.name}» расстенён: модуль «{module}» выгружен')
+        return count
+
+    @atomic_operation('acts.drop_quarantine')
+    def kernel_drop_quarantine_atomic(self, module):
+        """Удалить карантин модуля после выгрузки (ресурсы закрывает сам модуль в `unload`)."""
+        removed, store = self._quarantines.try_remove(module)
+        if removed:
+            self._notify('INFO', 'acts.quarantine_dropped',
+                         f'карантин модуля «{module}» удалён: ключей {store.size()}, талонов {store.talon_count()}')
+        return removed
+
+    # --- шаги конвейера, общие для всех актов ---
+
+    def _boundary(self, act, value, direction, caller):
+        """Шаги 4 и 7: типы → размеры → клон; нарушение — оповещение, событие протокола, ошибка."""
+        try:
+            return boundary.pass_boundary(value, self._max_objects, self._max_bytes,
+                                          where=f'акт «{act.name}», {"вход" if direction == "input" else "выход"}')
+        except ActProtocolError as error:
+            self._protocol_errors.increment()
+            self._notify('WARNING', 'acts.protocol_error', str(error))
+            if not in_atomic_operation() and self._events.has_subscribers(ACT_PROTOCOL_ERROR):
+                self._payloads_built.increment()
+                self._events.kernel_emit_lazy_non_atomic(
+                    ACT_PROTOCOL_ERROR, lambda: ActProtocolErrorPayload(act=act.name, caller=caller,
+                                                                        direction=direction, reason=str(error)))
+            raise
+
+    def _inner_boundary(self, act, value):
+        """Граница между обёрткой и телом: те же правила, без событий (внутренность акта)."""
+        return boundary.pass_boundary(value, self._max_objects, self._max_bytes,
+                                      where=f'акт «{act.name}», обёртка ↔ тело')
+
+    def _emit(self, event, factory, locked):
+        self._payloads_built.increment()
+        if locked:
+            return self._events.kernel_emit_lazy_atomic(event, factory)
+        return self._events.kernel_emit_lazy_non_atomic(event, factory)
+
+    def _veto(self, act, phase, result):
+        self._vetoes.increment()
+        error = ActVetoedError(act.name, phase, result.vetoes)
+        self._notify('WARNING', 'acts.vetoed', str(error))
+        raise error
+
+    def _before(self, act, args, hints, caller, locked):
+        """Шаг 5: событие «перед» — при нуле подписчиков одна проверка счётчика."""
+        event = ATOMIC_ACT_RUN_BEFORE if locked else (ASYNC_ACT_RUN_BEFORE if act.sync == ASYNC else ACT_RUN_BEFORE)
+        if not self._events.has_subscribers(event):
+            return args, (), ()
+
+        def factory():
+            return ActBeforePayload(act=act.name, kind=act.kind, sync=act.sync, categories=act.categories, hints=hints,
+                                    caller=caller, arguments=act.describe_call(boundary.clone(args)))
+        result = self._emit(event, factory, locked)
+        if result.vetoes:
+            self._veto(act, 'перед', result)
+        if not result.substitutions:
+            return args, (), result.tasks
+        substituted = result.payload.arguments
+        if not isinstance(substituted, tuple):
+            raise ActProtocolError(f'акт «{act.name}»: подмена аргументов — кортеж, получено '
+                                   f'{type(substituted).__name__}')
+        self._substitutions.increment()
+        args = self._boundary(act, act.restore_secrets(substituted, args), 'input', caller)
+        return args, tuple(owner for owner, _ in result.substitutions), result.tasks
+
+    def _after(self, act, args, value, touched, hints, caller, locked):
+        """Шаг 8: событие «после» — вето на результат или подмена результата через границу."""
+        event = ATOMIC_ACT_RUN_AFTER if locked else (ASYNC_ACT_RUN_AFTER if act.sync == ASYNC else ACT_RUN_AFTER)
+        if not self._events.has_subscribers(event):
+            return value, (), ()
+
+        def factory():
+            return ActAfterPayload(act=act.name, kind=act.kind, sync=act.sync, categories=act.categories, hints=hints,
+                                   caller=caller, arguments=act.describe_call(boundary.clone(args)),
+                                   result=boundary.clone(value), external_touched=touched)
+        result = self._emit(event, factory, locked)
+        if result.vetoes:
+            self._veto(act, 'после', result)
+        if not result.substitutions:
+            return value, (), result.tasks
+        self._substitutions.increment()
+        value = self._boundary(act, result.payload.result, 'output', caller)
+        return value, tuple(owner for owner, _ in result.substitutions), result.tasks
+
+    def _cancelled(self, act, hints, caller):
+        """Отмена асинхронного акта перехвачена: пара событий отмены (без вето)."""
+        for event in (ASYNC_ACT_CANCEL_BEFORE, ASYNC_ACT_CANCEL_AFTER):
+            if self._events.has_subscribers(event):
+                self._emit(event, lambda: ActCancelPayload(act=act.name, categories=act.categories, hints=hints,
+                                                           caller=caller), False)
+
+    def debug_snapshot(self):
+        snapshot = super().debug_snapshot()
+        snapshot.update({'acts': len(self._view), 'quarantines': self._quarantines.size(),
+                         'shadowed': sum(1 for act in self._view.values() if act.is_shadowed),
+                         'calls': self._calls.get(), 'vetoes': self._vetoes.get(),
+                         'protocol_errors': self._protocol_errors.get(), 'payloads_built': self._payloads_built.get(),
+                         'substitutions': self._substitutions.get(), 'guard': self._guard.debug_snapshot()})
+        return snapshot

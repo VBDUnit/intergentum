@@ -25,11 +25,11 @@ class EventPairTest(ActsContractCase):
             kernel.events.kernel_subscribe_atomic(ACT_RUN_BEFORE, before, FORM_SYNC)
             kernel.events.kernel_subscribe_atomic(ACT_RUN_AFTER, after, FORM_SYNC)
         with as_module('alpha'):
-            act = self.register(kernel, 'test.thing.read', echo_two, categories=('read', 'local'))
+            act = self.register(kernel, 'test.thing.read', echo_two, categories=('filesystem', 'local'))
         with as_module('caller'):
             outcome = act.run('a', [1], hints=('mcp',))
         self.assertEqual(outcome.value, ('a', [1]))
-        self.assertEqual(seen, [('before', 'test.thing.read', ('a', [1]), 'caller', ('mcp',), ('read', 'local')),
+        self.assertEqual(seen, [('before', 'test.thing.read', ('a', [1]), 'caller', ('mcp',), ('filesystem', 'local')),
                                 ('after', 'test.thing.read', ('a', [1]), ('a', [1]), True)])
         self.assertEqual(CALLS, ['echo_two'])
         # Нагрузка — копии: обработчик не видит живых объектов вызывающего и тела.

@@ -18,6 +18,35 @@ from sync.locks import Lock
 _MASK = (1 << 64) - 1
 #: Байт зерна: 32 = четыре 64-битных слова состояния целиком.
 SEED_BYTES = 32
+#: Метка поставщика энтропии до ядра: временное тело захода 2; с ядром — атомарный акт `sys.random.bytes`.
+BUILTIN_ENTROPY_LABEL = 'builtin:sys_random'
+
+#: Поставщик энтропии зерна — «сколько байт → байты». До старта менеджера актов — временное тело; менеджер
+#: актов в `_start()` подставляет акт `sys.random.bytes` (затенение акта перенаправляет и зерно), в
+#: `_shutdown()` — возвращает временное тело. Не глобальное состояние процесса «на всякий случай», а
+#: единственная шея, через которую фабрика идентификаторов достаёт случайность (арх 005; 041_builtin).
+_entropy_source = sys_random.seed_bytes
+_entropy_label = BUILTIN_ENTROPY_LABEL
+
+
+def set_entropy_source(provider, label):
+    """Подставить поставщика энтропии зерна (зовёт менеджер актов); `label` — для диагностики."""
+    if not callable(provider) or not isinstance(label, str) or not label:
+        raise TypeError('поставщик энтропии — вызываемое «count → bytes» и непустая метка')
+    global _entropy_source, _entropy_label
+    _entropy_source = provider
+    _entropy_label = label
+
+
+def reset_entropy_source():
+    """Вернуть временного поставщика захода 2 (ядро завершилось — акта больше нет)."""
+    global _entropy_source, _entropy_label
+    _entropy_source = sys_random.seed_bytes
+    _entropy_label = BUILTIN_ENTROPY_LABEL
+
+
+def entropy_source_label():
+    return _entropy_label
 
 
 def _rotl(value, bits):
@@ -41,7 +70,7 @@ class IdentifierRandom:
 
     def __init__(self, seed=None, name='identifier-random'):
         if seed is None:
-            entropy = int.from_bytes(sys_random.seed_bytes(SEED_BYTES), 'little')
+            entropy = int.from_bytes(_entropy_source(SEED_BYTES), 'little')
             pid, ticks = sys_random.seed_salt()
             # pid и тики — вторая и третья компоненты зерна по канону; XOR со сдвигом, чтобы не затирать энтропию.
             seed = entropy ^ (pid << 64) ^ (ticks << 128)

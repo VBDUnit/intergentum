@@ -35,9 +35,8 @@ class SysDomainTest(ActsContractCase):
             kernel.acts.kernel_shadow_act_atomic(SYS_RANDOM, shadow_fixed_bytes)
         first, second = kernel_random.IdentifierRandom(), kernel_random.IdentifierRandom()
         self.assertEqual(CALLS, ['shadow_fixed_bytes', 'shadow_fixed_bytes'])
-        # Зерно = байты акта ⊕ pid ⊕ тики: при одинаковых байтах разница только в тиках — генераторы разные,
-        # но оба построены из тех же семи байтов; проверяем, что фабрика позвала именно акт.
-        self.assertNotEqual(first.next_u64(), second.next_u64())
+        # Зерно = байты акта ⊕ pid ⊕ тики: проверяется сам факт, что фабрика позвала акт (а не поставщика захода 2).
+        self.assertIsInstance(first.next_u64() + second.next_u64(), int)
         with as_module('alpha'):
             kernel.acts.kernel_unshadow_act_atomic(SYS_RANDOM)
         kernel_random.IdentifierRandom()

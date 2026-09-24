@@ -182,7 +182,7 @@ class _ActsMixin:
         return kernel
 
     @staticmethod
-    def register(kernel, name, body, *, categories=('read', 'local'), arguments=(), sync=SYNC, kind=KIND_BARE,
+    def register(kernel, name, body, *, categories=('filesystem', 'local'), arguments=(), sync=SYNC, kind=KIND_BARE,
                  visibility=PUBLIC, description='тестовый акт', wrapper=None):
         return kernel.acts.kernel_register_act_atomic(name, body, categories, arguments, sync, description,
                                                       kind=kind, visibility=visibility, wrapper=wrapper)
