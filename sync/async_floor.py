@@ -447,6 +447,16 @@ class AsyncAutoResetEvent(AsyncWaitablePrimitive):
     def try_wait(self):
         return self._consume()
 
+    async def try_wait_for(self, timeout):
+        """Одна попытка дождаться сигнала не дольше `timeout` секунд: `True` — сигнал получен и потреблён.
+
+        Это одна ступень Правила 3, отданная наружу (аналог `AutoResetEvent.WaitOne(timeout)` в C#): цикл
+        квантов и проверку «ждать ли дальше» делает вызывающий — так устроен `AsyncPeriodicTimer`
+        (`sync/timers.py`), которому между квантами нужно спрашивать не «жив ли держатель», а «не пора ли»."""
+        if not isinstance(timeout, (int, float)) or timeout < 0:
+            raise ValueError(f'timeout — неотрицательные секунды, получено {timeout!r}')
+        return await self._try_once(timeout)
+
     def set(self):
         """Разбудить ровно одну ожидающую задачу (hand-off); без ожидающих — запомнить один сигнал."""
         if not self._waiters.notify(1):
