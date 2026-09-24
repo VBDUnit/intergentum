@@ -58,7 +58,8 @@ class SysDomainTest(ActsContractCase):
 
 class ProfileTest(ActsContractCase):
     def test_fifty_thousand_atomic_calls_zero_subscribers(self):
-        kernel = self.make_acts_kernel()
+        """Профиль рабочего режима `off`: сторожа не зовут акт часов, конвейер — микросекунды на вызов."""
+        kernel = self.make_acts_kernel(debug='off')
         act = kernel.acts.kernel_get_act_atomic(SYS_PID)
         run = act.run
         for _ in range(1_000):
