@@ -130,11 +130,11 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_get_or_register_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:281 |  |
 | `kernel_get_running_tools_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
 | `kernel_get_subscriptions_atomic` | — | kernel/events/manager.py:295 |  |
-| `kernel_get_swap_state_atomic` | — | kernel/blocks/manager.py:1053 |  |
+| `kernel_get_swap_state_atomic` | — | kernel/blocks/manager.py:1065 |  |
 | `kernel_get_tool_info_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
 | `kernel_get_tools_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
 | `kernel_get_tools_in_group_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
-| `kernel_hold_swap_files_atomic` | — | kernel/blocks/manager.py:806 |  |
+| `kernel_hold_swap_files_atomic` | — | kernel/blocks/manager.py:811 |  |
 | `kernel_index_block_file_atomic` | — | kernel/blocks/manager.py:380 |  |
 | `kernel_insert_chunk_at_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_insert_message_after_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_hints.md | — |  |
@@ -156,7 +156,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_register_link_block_atomic` | — | kernel/blocks/manager.py:385 |  |
 | `kernel_register_simple_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
 | `kernel_register_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
-| `kernel_release_swap_files_atomic` | — | kernel/blocks/manager.py:813 |  |
+| `kernel_release_swap_files_atomic` | — | kernel/blocks/manager.py:818 |  |
 | `kernel_reload_module_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | — |  |
 | `kernel_remove_chunk_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_remove_message_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_hints.md, docs_ru/dev/events_catalog_scopes.md | — |  |
@@ -171,7 +171,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_request_temperature_async` | — | kernel/blocks/manager.py:427 |  |
 | `kernel_resume_world_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_recorder.md | — |  |
 | `kernel_route_content_non_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | — |  |
-| `kernel_run_swap_cycle_async` | — | kernel/blocks/manager.py:828 |  |
+| `kernel_run_swap_cycle_async` | — | kernel/blocks/manager.py:838 |  |
 | `kernel_sanitize_path_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `kernel_serialize_assertion_tree_non_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | — |  |
 | `kernel_set_global_variable_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/canon/concept/kernel/concept_040_kernel.md | — |  |
@@ -1677,17 +1677,17 @@ _канонические имена по именам арх-доков_
 - `kernel_delete_all_acts_of_atomic` — есть в коде (kernel/acts/manager.py:310), нет в доках
 - `kernel_drop_quarantine_atomic` — есть в коде (kernel/acts/manager.py:416), нет в доках
 - `kernel_get_subscriptions_atomic` — есть в коде (kernel/events/manager.py:295), нет в доках
-- `kernel_get_swap_state_atomic` — есть в коде (kernel/blocks/manager.py:1053), нет в доках
-- `kernel_hold_swap_files_atomic` — есть в коде (kernel/blocks/manager.py:806), нет в доках
+- `kernel_get_swap_state_atomic` — есть в коде (kernel/blocks/manager.py:1065), нет в доках
+- `kernel_hold_swap_files_atomic` — есть в коде (kernel/blocks/manager.py:811), нет в доках
 - `kernel_index_block_file_atomic` — есть в коде (kernel/blocks/manager.py:380), нет в доках
 - `kernel_is_file_used_by_block_atomic` — есть в коде (kernel/blocks/manager.py:772), нет в доках
 - `kernel_mark_block_corrupted_atomic` — есть в коде (kernel/blocks/manager.py:613), нет в доках
 - `kernel_read_block_async` — есть в коде (kernel/blocks/manager.py:670), нет в доках
 - `kernel_reclassify_block_atomic` — есть в коде (kernel/blocks/manager.py:626), нет в доках
 - `kernel_register_link_block_atomic` — есть в коде (kernel/blocks/manager.py:385), нет в доках
-- `kernel_release_swap_files_atomic` — есть в коде (kernel/blocks/manager.py:813), нет в доках
+- `kernel_release_swap_files_atomic` — есть в коде (kernel/blocks/manager.py:818), нет в доках
 - `kernel_request_temperature_async` — есть в коде (kernel/blocks/manager.py:427), нет в доках
-- `kernel_run_swap_cycle_async` — есть в коде (kernel/blocks/manager.py:828), нет в доках
+- `kernel_run_swap_cycle_async` — есть в коде (kernel/blocks/manager.py:838), нет в доках
 - `kernel_try_read_block_atomic` — есть в коде (kernel/blocks/manager.py:637), нет в доках
 - `kernel_unshadow_act_atomic` — есть в коде (kernel/acts/manager.py:391), нет в доках
 - `kernel_unshadow_all_of_atomic` — есть в коде (kernel/acts/manager.py:405), нет в доках

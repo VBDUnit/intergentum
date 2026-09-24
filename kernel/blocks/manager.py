@@ -792,8 +792,13 @@ class KernelBlockManager(KernelSubsystem):
 
     def _watch_add(self, path):
         talon = self._watch_talon
-        if talon is not None:
+        if talon is None:
+            return
+        try:
             self._act('block.watch.add').run(talon, path)
+        except OSError as error:
+            # Наблюдение — ранний сигнал, не защита: сверка отпечатков до и после чтения работает и без него.
+            self._notify('WARNING', 'blocks.watch_failed', f'наблюдение за {path} не установлено: {error}')
 
     def _watch_remove(self, path):
         talon = self._watch_talon
@@ -820,10 +825,15 @@ class KernelBlockManager(KernelSubsystem):
     # --- такт ---
 
     async def _timer_tick(self, woken):
+        if self._acts is None:
+            return                          # ядро завершается: такт, разбуженный до остановки таймера, не работает
         await self._run_cycle_async()
 
     def _cycle_failed(self, error):
-        self._notify('ERROR', 'blocks.cycle_failed', f'такт свопа упал: {type(error).__name__}: {error}')
+        if isinstance(error, BlockStateError) and self._acts is None:
+            return                          # такт застал завершение ядра посреди работы — не ошибка
+        if self._kernel.is_alive():
+            self._notify('ERROR', 'blocks.cycle_failed', f'такт свопа упал: {type(error).__name__}: {error}')
 
     async def kernel_run_swap_cycle_async(self):
         """Явный такт фоновой задачи (тесты, панель): тот же код, что у таймера; такты не накладываются."""
@@ -831,6 +841,8 @@ class KernelBlockManager(KernelSubsystem):
 
     async def _run_cycle_async(self):
         async with self._cycle_lock.held(self._kernel.is_alive):
+            if self._acts is None:
+                raise BlockStateError('менеджер блоков завершён: такт не выполняется')
             self._tick += 1
             tick = self._tick
             cleared = await self._clear_tombstones_async()

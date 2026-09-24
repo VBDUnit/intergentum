@@ -127,3 +127,12 @@ class RunBlockingTest(SyncAsyncContractCase):
         release.set()
         with self.assertRaises(TypeError):
             await run_blocking(lambda: 1)
+
+    async def test_run_blocking_under_contention_never_trips_the_floor_check(self):
+        """Внутренний замок пула — микросекунды: столкновение `run_blocking` из корутины с воркером на нём —
+        не блокирующее ожидание поточного примитива в лупе (найдено soak-тестом менеджера блоков, заход 1.6)."""
+        import asyncio
+        for _ in range(50):
+            results = await asyncio.gather(*(run_blocking(len, b'x' * i, sanity=deadline_sanity(), quantum=QUANTUM)
+                                             for i in range(16)))
+            self.assertEqual(results, list(range(16)))

@@ -162,6 +162,6 @@ def create(paths=(), *, prefer_native=True):
         if cls is not None:
             try:
                 return cls(paths)
-            except OSError:
+            except (OSError, AttributeError):    # нет libc-функции, нет прав, нет kqueue — опрос
                 pass
     return PollingWatcher(paths)

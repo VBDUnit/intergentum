@@ -5,7 +5,7 @@ import asyncio
 
 from kernel.action_context import action_context_snapshot
 from kernel.events import FORM_ASYNC_TASK, FORM_SYNC, HandlerResult
-from kernel.lock import in_sync_handler
+from kernel.lock import in_atomic_operation, in_sync_handler
 from sync.threads import spawn_thread
 from tests.contract.kernel.events_manager._support import FREE, UNDER, EventsAsyncContractCase, EventsContractCase, Note, as_module
 from tests.contract.sync._support import QUANTUM, deadline_sanity
@@ -38,6 +38,27 @@ class AsyncHandlerContextTest(EventsAsyncContractCase):
         self.assertEqual(observed['frames'][-1], ('handler', 'alpha', UNDER))
         self.assertFalse(observed['sync_flag'])
         self.assertEqual(observed['payload'], (UNDER, 'initiator', 'snap'))
+        self.assert_no_warnings(kernel)
+
+    async def test_async_handler_spawned_from_under_the_lock_is_not_under_the_lock(self):
+        """Задача обработчика получает копию контекста БЕЗ флагов замка: эмит из-под замка не делает
+        асинхронный обработчик «атомарным» — иначе гейт З-10 запретил бы ему акты (найдено заходом 1.6)."""
+        kernel = self.make_events_kernel()
+        kernel.kernel_attach_event_loop_non_atomic()
+        observed = {}
+
+        async def on_under(payload):
+            observed['atomic'] = in_atomic_operation()
+            observed['sync'] = in_sync_handler()
+            with as_module('alpha'):
+                observed['pid'] = kernel.acts.kernel_get_act_atomic('sys.pid').run().value
+
+        with as_module('alpha'):
+            kernel.events.kernel_subscribe_atomic(UNDER, on_under, FORM_ASYNC_TASK)
+        result = kernel.subsystem('emitter').emit_atomic(UNDER, Note(text='x'))
+        await result.tasks[0].result_async(deadline_sanity(), QUANTUM)
+        self.assertEqual((observed['atomic'], observed['sync']), (False, False))
+        self.assertIsInstance(observed['pid'], int)
         self.assert_no_warnings(kernel)
 
     async def test_async_veto_and_substitution_are_ignored_with_notification(self):
