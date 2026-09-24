@@ -179,11 +179,14 @@ class Kernel:
         Ядро циклом не владеет и само его не ищет: до сигнала асинхронные обработчики событий копятся у
         менеджера событий, по сигналу стравливаются в порядке постановки. Возвращает число поставленных
         при стравливании задач; повтор с тем же циклом — 0; другой цикл — ошибка.
-        # CANON-QUESTION: в 070 §2 шаг 7 сигнала нет («main передаёт управление циклу») — отчёт 1.4, вопрос 1.
         """
         loop = asyncio._get_running_loop()
         if loop is None:
             raise RuntimeError('kernel_attach_event_loop_non_atomic: работающего цикла нет — сигнал даётся изнутри цикла')
+        return self._attach_event_loop(loop)
+
+    def _attach_event_loop(self, loop):
+        """Прицепить цикл (сигнал `main` или страховка менеджера событий); вернуть число стравленных задач."""
         if not self._alive:
             raise KernelNotAliveError('Kernel не жив: цикл прикреплять некуда')
         if self._event_loop is loop:

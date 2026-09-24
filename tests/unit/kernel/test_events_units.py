@@ -98,3 +98,26 @@ class ScopeAndResultTest(FmaosTestCase):
         self.assertEqual(names['after_kernel_set_unit_thing_non_atomic'], SCOPE_OUTSIDE_LOCK)
         with self.assertRaises(ValueError):
             declare_operation_events('not_kernel_thing_atomic')
+
+
+class KernelTasksTest(KernelContractCase):
+    def test_task_frame_is_pushed_inside_kernel_task(self):
+        import asyncio
+        from kernel.action_context import action_context_snapshot
+        from kernel.tasks import spawn_kernel_task
+        from tests.contract.sync._support import QUANTUM, deadline_sanity
+        seen = {}
+
+        async def body(x):
+            seen['frames'] = tuple((f.kind, f.entity) for f in action_context_snapshot())
+            return x * 2
+
+        async def main():
+            handle = spawn_kernel_task(body, 21, name='unit-task', loop=asyncio.get_running_loop())
+            return await handle.result_async(deadline_sanity(), QUANTUM)
+
+        self.assertEqual(asyncio.run(main()), 42)
+        self.assertEqual(seen['frames'], (('task', 'unit-task'),))
+        with self.assertRaises(TypeError):
+            from kernel.tasks import schedule_kernel_task
+            schedule_kernel_task('nope', body, (), None, None)

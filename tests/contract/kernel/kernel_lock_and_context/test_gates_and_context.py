@@ -124,7 +124,7 @@ class ActionContextTest(KernelContractCase):
 class ActionContextAsyncTest(KernelAsyncContractCase):
     async def test_task_sees_a_copy_taken_at_creation(self):
         """Задача видит копию контекста на момент создания; позднейшие изменения не протекают."""
-        frame = ActionFrame(kind='sync_handler', module='hints', activity=None, room=None, entity='on_message')
+        frame = ActionFrame(kind='handler', module='hints', activity=None, room=None, entity='on_message')
 
         async def peek():
             return action_context_snapshot()

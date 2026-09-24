@@ -13,12 +13,12 @@
 import contextvars
 import dataclasses
 
-#: Виды кадров (арх 040 §2.1): функция модуля / тело тула / синхронный обработчик / акт / публичная функция
-#: / эффектор / атомарная операция ядра / асинхронный обработчик события (кадр задачи обработчика: по нему
-#: анти-эхо менеджера событий закрывает асинхронный случай — арх 041 §7; в списке 040 §2.1 его нет,
-#: CANON-QUESTION в отчёте 1.4).
-FRAME_KINDS = frozenset(('module_function', 'tool_body', 'sync_handler', 'act', 'public_function', 'effector',
-                         'atomic_operation', 'async_handler'))
+#: Виды кадров (арх 040 §2.1): функция модуля / тело тула / обработчик события / акт / публичная функция /
+#: эффектор / атомарная операция ядра / задача. Кадр «задача» ставит ядро первым делом внутри любой своей
+#: asyncio-задачи (`kernel/tasks.py`); форма обработчика по кадру не различается: обработчик с кадром «задача»
+#: ниже в стеке — асинхронный.
+FRAME_KINDS = frozenset(('module_function', 'tool_body', 'handler', 'act', 'public_function', 'effector',
+                         'atomic_operation', 'task'))
 
 _stack = contextvars.ContextVar('fmaos_action_context', default=())
 

@@ -30,10 +30,12 @@ class AsyncHandlerContextTest(EventsAsyncContractCase):
         self.assertEqual(len(result.tasks), 1)
         self.assertEqual(result.delivered, ())
         await result.tasks[0].result_async(deadline_sanity(), QUANTUM)
-        # Снимок момента эмита: кадр инициатора и кадр атомарной операции-эмитента, поверх — кадр обработчика.
+        # Снимок момента эмита: кадр инициатора и кадр атомарной операции-эмитента, поверх — кадр «задача»
+        # (постановка ядром) и кадр обработчика; форма обработчика читается по кадру «задача» под ним.
         self.assertEqual(observed['frames'][0], ('module_function', 'initiator', None))
         self.assertEqual(observed['frames'][1], ('atomic_operation', None, 'emitter.emit'))
-        self.assertEqual(observed['frames'][-1], ('async_handler', 'alpha', UNDER))
+        self.assertEqual(observed['frames'][-2][0], 'task')
+        self.assertEqual(observed['frames'][-1], ('handler', 'alpha', UNDER))
         self.assertFalse(observed['sync_flag'])
         self.assertEqual(observed['payload'], (UNDER, 'initiator', 'snap'))
         self.assert_no_warnings(kernel)
@@ -149,9 +151,35 @@ class AsyncHandlerContextTest(EventsAsyncContractCase):
         self.assert_no_warnings(kernel)
 
 
-class PendingBeforeLoopTest(EventsAsyncContractCase):
-    async def test_tasks_queue_until_loop_attached_then_drain_in_order(self):
-        """До явного «цикл запущен» асинхронные обработчики копятся; сигнал стравливает очередь по порядку."""
+class AutoAttachTest(EventsAsyncContractCase):
+    async def test_emit_from_coroutine_without_signal_attaches_and_warns(self):
+        """Страховка встраивания (070 §2 шаг 7): сигнала не было, эмит из корутины работающего цикла —
+        ядро прицепляется само и рождает WARNING; дальше всё как после сигнала."""
+        kernel = self.make_events_kernel()
+        seen = []
+
+        async def reactor(payload):
+            seen.append(payload.text)
+
+        with as_module('beta'):
+            kernel.events.kernel_subscribe_atomic(FREE, reactor, FORM_ASYNC_TASK)
+        self.assertIsNone(kernel.event_loop)
+        result = kernel.events.kernel_emit_non_atomic(FREE, Note(text='1'))
+        self.assertIs(kernel.event_loop, asyncio.get_running_loop())
+        self.assertEqual(kernel.events.pending_async_count(), 0)
+        await result.tasks[0].result_async(deadline_sanity(), QUANTUM)
+        self.assertEqual(seen, ['1'])
+        warned = self.notifications(kernel, code='kernel.loop_auto_attached', severity='WARNING')
+        self.assertEqual(len(warned), 1)
+        self.assertIn(FREE, str(warned[0].payload))
+        self.assertEqual(kernel.kernel_attach_event_loop_non_atomic(), 0)      # сигнал после страховки — ноль
+        self.assert_no_warnings(kernel, allowed=('kernel.loop_auto_attached',))
+
+
+class PendingBeforeLoopTest(EventsContractCase):
+    def test_tasks_queue_until_loop_attached_then_drain_in_order(self):
+        """До цикла (загрузка модулей в главном потоке) асинхронные обработчики копятся; сигнал изнутри
+        цикла стравливает очередь по порядку постановки."""
         kernel = self.make_events_kernel()
         seen = []
 
@@ -165,18 +193,22 @@ class PendingBeforeLoopTest(EventsAsyncContractCase):
         self.assertEqual(kernel.events.pending_async_count(), 2)
         self.assertEqual(seen, [])
         self.assertIsNone(kernel.event_loop)
-        drained = kernel.kernel_attach_event_loop_non_atomic()
-        self.assertEqual(drained, 2)
-        self.assertIs(kernel.event_loop, asyncio.get_running_loop())
-        await first.tasks[0].result_async(deadline_sanity(), QUANTUM)
-        await second.tasks[0].result_async(deadline_sanity(), QUANTUM)
-        self.assertEqual(seen, ['1', '2'])
-        self.assertEqual(kernel.events.pending_async_count(), 0)
-        third = kernel.events.kernel_emit_non_atomic(FREE, Note(text='3'))
-        self.assertEqual(kernel.events.pending_async_count(), 0)
-        await third.tasks[0].result_async(deadline_sanity(), QUANTUM)
+
+        async def main():
+            drained = kernel.kernel_attach_event_loop_non_atomic()
+            self.assertEqual(drained, 2)
+            self.assertIs(kernel.event_loop, asyncio.get_running_loop())
+            await first.tasks[0].result_async(deadline_sanity(), QUANTUM)
+            await second.tasks[0].result_async(deadline_sanity(), QUANTUM)
+            self.assertEqual(seen, ['1', '2'])
+            self.assertEqual(kernel.events.pending_async_count(), 0)
+            third = kernel.events.kernel_emit_non_atomic(FREE, Note(text='3'))
+            self.assertEqual(kernel.events.pending_async_count(), 0)
+            await third.tasks[0].result_async(deadline_sanity(), QUANTUM)
+            self.assertEqual(kernel.kernel_attach_event_loop_non_atomic(), 0)      # повтор с тем же циклом — ноль
+
+        asyncio.run(main())
         self.assertEqual(seen, ['1', '2', '3'])
-        self.assertEqual(kernel.kernel_attach_event_loop_non_atomic(), 0)      # повтор с тем же циклом — ноль
         self.assert_no_warnings(kernel)
 
 

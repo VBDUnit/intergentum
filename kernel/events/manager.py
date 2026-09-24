@@ -19,6 +19,7 @@
 со снимком контекста. До сигнала «цикл запущен» асинхронные обработчики копятся и стравливаются по
 порядку (вердикт архитектора, 1.4).
 """
+import asyncio
 import contextvars
 import dataclasses
 import inspect
@@ -36,14 +37,16 @@ from kernel.events.model import (EMPTY_RESULT, FORM_ASYNC_TASK, FORM_SYNC, FORMS
 from kernel.subsystem import KernelSubsystem
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict, ReadWriteList, ReadWriteQueue
-from sync.tasks import TaskHandle, schedule_task
+from kernel.tasks import schedule_kernel_task
+from sync.tasks import TaskHandle
 
 #: Имя типа события — английский snake_case в casefold (арх 050 §2); шаблон статичный, из кода.
 _NAME = re.compile(r'^[a-z][a-z0-9_]*$')
 #: Владелец регистраций самого ядра (типы подсистем, подписки ядра), когда в контексте нет модуля.
 KERNEL_OWNER = 'kernel'
-#: Кадры, по которым считается эхо: обработчик модуля X этого же события уже в стеке (арх 050 §3.1).
-_HANDLER_FRAMES = ('sync_handler', 'async_handler')
+#: Кадр, по которому считается эхо: обработчик модуля X этого же события уже в стеке (арх 050 §3.1);
+#: форма обработчика роли не играет — асинхронный отличается кадром «задача» ниже по стеку (арх 040 §2.1).
+_HANDLER_FRAME = 'handler'
 
 
 class _KindState:
@@ -115,7 +118,7 @@ class KernelEventManager(KernelSubsystem):
             if not found:
                 return drained
             handle, fn, args, context = job
-            schedule_task(handle, fn, args, loop, context)
+            schedule_kernel_task(handle, fn, args, loop, context)
             drained += 1
 
     # --- служебное ---
@@ -359,7 +362,7 @@ class KernelEventManager(KernelSubsystem):
     @staticmethod
     def _is_echo(owner, name):
         for frame in action_context_snapshot():
-            if frame.kind in _HANDLER_FRAMES and frame.module == owner and frame.entity == name:
+            if frame.kind == _HANDLER_FRAME and frame.module == owner and frame.entity == name:
                 return True
         return False
 
@@ -374,7 +377,7 @@ class KernelEventManager(KernelSubsystem):
                 echoes.append(sub.owner)
                 self._echoes.increment()
                 continue
-            frame = ActionFrame(kind='sync_handler', module=sub.owner, entity=name)
+            frame = ActionFrame(kind='handler', module=sub.owner, entity=name)
             with frame_scope(frame), sync_handler_scope(f'{sub.owner}:{getattr(sub.handler, "__name__", "?")}'):
                 result = sub.handler(payload)            # исключение не глотается: летит эмитировавшей операции
             delivered.append(sub.owner)
@@ -411,6 +414,17 @@ class KernelEventManager(KernelSubsystem):
         if not state.async_view:
             return ()
         context = contextvars.copy_context()             # снимок контекста момента эмита — один на фазу
+        loop = self._loop
+        if loop is None:
+            running = asyncio._get_running_loop()
+            if running is not None:
+                # Страховка встраивания (070 §2 шаг 7): сигнала не было, а эмит пришёл из корутины работающего
+                # цикла — прицепляемся сами и шумим: любая самостоятельность ядра — WARNING.
+                self._kernel._attach_event_loop(running)
+                self._notify('WARNING', 'kernel.loop_auto_attached',
+                             f'ядро прицепилось к работающему циклу само при эмите «{name}»: сигнал '
+                             f'kernel_attach_event_loop_non_atomic() не был дан')
+                loop = self._loop
         tasks = []
         for sub in state.async_view:
             if self._is_echo(sub.owner, name):
@@ -420,16 +434,16 @@ class KernelEventManager(KernelSubsystem):
             handle = TaskHandle(f'{sub.owner}:{getattr(sub.handler, "__name__", "?")}@{name}',
                                 on_done=self._make_done_callback(sub, name))
             job = (handle, self._run_handler, (sub, payload, name), context)
-            loop = self._loop
             if loop is None:
                 self._pending.enqueue(job)                # цикла ещё нет — копим до сигнала «цикл запущен»
             else:
-                schedule_task(handle, self._run_handler, (sub, payload, name), loop, context)
+                schedule_kernel_task(handle, self._run_handler, (sub, payload, name), loop, context)
             tasks.append(handle)
         return tuple(tasks)
 
     async def _run_handler(self, sub, payload, name):
-        with frame_scope(ActionFrame(kind='async_handler', module=sub.owner, entity=name)):
+        # Кадр «задача» уже поставлен обёрткой задач ядра; здесь — кадр обработчика (форма читается по стеку).
+        with frame_scope(ActionFrame(kind='handler', module=sub.owner, entity=name)):
             result = await sub.handler(payload)
         if isinstance(result, HandlerResult) and (result.veto_reason is not None or result.substitutions):
             self._notify('WARNING', 'events.async_result_ignored',

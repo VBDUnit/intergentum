@@ -78,7 +78,7 @@ class SyncHandlerContextTest(EventsContractCase):
             kernel.events.kernel_emit_non_atomic(FREE, Note())
         self.assertEqual(observed['flag'], True)
         self.assertEqual(observed['atomic'], True)
-        self.assertEqual(observed['frame'], ('sync_handler', 'alpha', UNDER))
+        self.assertEqual(observed['frame'], ('handler', 'alpha', UNDER))
         self.assertEqual(observed['payload'], (UNDER, 'initiator', 'hello'))
         self.assertTrue(observed['time'])
         self.assertEqual((observed['free_flag'], observed['free_atomic']), (True, False))
