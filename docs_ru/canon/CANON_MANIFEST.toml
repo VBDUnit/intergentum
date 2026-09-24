@@ -21,7 +21,7 @@
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "41fc3149000809f3bd76f96ae9ee5df0"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "d8e1b323a61271ce87d7e2f09f1bcbe1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "f8344552b1a7681c1bf4e360896719f1"
-"docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "49728abfaaf54506e187f7dada57217e"
+"docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "aa97e3d0c09f60626fdbf407b286f2ee"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "6cb8d105637689ea5fbf2d0dd7964022"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "3a8de5b63a6b7220bf3375b8d5336fa7"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "b49e72d3bddb08e8b0978566e19e0f44"
@@ -217,4 +217,9 @@ files = 149
 [[history]]
 date = "2026-09-24"
 verdict = "Изменение порядка загрузки ядра, особый статус актов времени, дебаг режим"
+files = 149
+
+[[history]]
+date = "2026-09-24"
+verdict = "Уточнение по чтениям/записям файлов во внешней среде до загрузки ядра и в частности до загрузки менеджера внешнего взаимодействия"
 files = 149
