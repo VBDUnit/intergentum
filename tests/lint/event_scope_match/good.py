@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Постфикс события совпадает с классом функции, которая его эмитит."""
+"""Постфикс события совпадает с классом эмита: атомарный эмит — событие под замком, неатомарный — вне."""
 from kernel.lock import atomic_operation
 
 
@@ -10,6 +10,6 @@ def kernel_add_message_atomic(ctx):
     return None
 
 
-async def kernel_load_snapshot_async(ctx):
-    ctx.kernel_emit_async('snapshot_loaded_non_atomic')
+def kernel_take_snapshot_non_atomic(ctx):
+    ctx.kernel_emit_non_atomic('snapshot_taken_non_atomic')
     return None

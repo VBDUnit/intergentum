@@ -42,6 +42,8 @@ kernel_function = [
     "kernel_effector_exists_atomic",
     "kernel_emit_atomic",
     "kernel_emit_lazy_atomic",
+    "kernel_emit_lazy_non_atomic",
+    "kernel_emit_non_atomic",
     "kernel_event_kind_exists_atomic",
     "kernel_expand_includes_async",
     "kernel_expand_includes_non_atomic",
@@ -743,13 +745,24 @@ tool = [
 ]
 
 event_semantic = [
-    "all_modules_loaded_non_atomic",
-    "broadcast_arrived_non_atomic",
+    "act_protocol_error_non_atomic",
+    "act_run_after_non_atomic",
+    "act_run_before_non_atomic",
+    "all_modules_loaded_atomic",
+    "async_act_cancel_after_non_atomic",
+    "async_act_cancel_before_non_atomic",
+    "async_act_run_after_non_atomic",
+    "async_act_run_before_non_atomic",
+    "atomic_act_run_after_atomic",
+    "atomic_act_run_before_atomic",
+    "broadcast_arrived_atomic",
+    "error_raised_atomic",
     "error_raised_non_atomic",
     "global_var_changed_non_atomic",
-    "snapshot_loaded_non_atomic",
+    "snapshot_before_taken_atomic",
+    "snapshot_loaded_atomic",
     "snapshot_taken_non_atomic",
-    "system_shutting_down_non_atomic",
+    "system_shutting_down_atomic",
     "tool_activity_finished_atomic",
 ]
 
@@ -1542,14 +1555,14 @@ module = [
 ]
 
 [counts]
-kernel_function = 134
+kernel_function = 136
 kernel_class = 21
 global_variable = 1
 act = 103
 assertion = 202
 effector = 37
 tool = 222
-event_semantic = 8
+event_semantic = 19
 event_derived = 82
 event_module = 5
 meta_key = 69

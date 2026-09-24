@@ -57,3 +57,15 @@ class CoroutineTest(KernelAsyncContractCase):
         self.assertEqual(entry.code, 'kernel.test.coro')
         self.assertEqual(kernel.kernel_get_action_context_atomic(), ())
         await asyncio.sleep(0)
+
+
+class SubsystemPostfixGuardTest(KernelContractCase):
+    def test_non_atomic_method_is_not_mistaken_for_atomic(self):
+        """`_non_atomic` оканчивается на `_atomic`: сторож класса подсистемы не требует для неё декоратора."""
+        from kernel.subsystem import KernelSubsystem
+
+        class Fine(KernelSubsystem):
+            def kernel_do_thing_non_atomic(self):
+                return 'ok'
+
+        self.assertEqual(Fine(None, 'fine').kernel_do_thing_non_atomic(), 'ok')

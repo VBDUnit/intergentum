@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Под замком эмитится событие «вне замка» — и наоборот."""
+"""Постфикс события не совпадает с классом эмита: событие «вне замка» через атомарный эмит — и наоборот."""
 from kernel.lock import atomic_operation
 
 
@@ -10,6 +10,6 @@ def kernel_add_message_atomic(ctx):
     return None
 
 
-async def kernel_load_snapshot_async(ctx):
-    ctx.kernel_emit_async('tool_activity_finished_atomic')  # НАРУШЕНИЕ
+def kernel_take_snapshot_non_atomic(ctx):
+    ctx.kernel_emit_non_atomic('tool_activity_finished_atomic')  # НАРУШЕНИЕ
     return None

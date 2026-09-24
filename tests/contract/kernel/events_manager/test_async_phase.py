@@ -52,7 +52,7 @@ class AsyncHandlerContextTest(EventsAsyncContractCase):
             kernel.events.kernel_subscribe_atomic(FREE, vetoing, FORM_ASYNC_TASK)
         with as_module('later'):
             kernel.events.kernel_subscribe_atomic(FREE, substituting, FORM_ASYNC_TASK)
-        result = kernel.events.kernel_emit_atomic(FREE, Note(text='x'))
+        result = kernel.events.kernel_emit_non_atomic(FREE, Note(text='x'))
         self.assertFalse(result.vetoed)
         self.assertEqual(result.payload.text, 'x')
         for task in result.tasks:
@@ -71,7 +71,7 @@ class AsyncHandlerContextTest(EventsAsyncContractCase):
 
         with as_module('fragile'):
             kernel.events.kernel_subscribe_atomic(FREE, failing, FORM_ASYNC_TASK)
-        result = kernel.events.kernel_emit_atomic(FREE, Note())
+        result = kernel.events.kernel_emit_non_atomic(FREE, Note())
         (task,) = result.tasks
         with self.assertRaises(ValueError):
             await task.result_async(deadline_sanity(), QUANTUM)
@@ -90,7 +90,7 @@ class AsyncHandlerContextTest(EventsAsyncContractCase):
         async def echoing(payload):
             seen.append(('echoing', payload.text))
             if payload.text == 'root':
-                offspring['result'] = kernel.events.kernel_emit_atomic(FREE, Note(text='offspring'))
+                offspring['result'] = kernel.events.kernel_emit_non_atomic(FREE, Note(text='offspring'))
 
         async def other(payload):
             seen.append(('other', payload.text))
@@ -99,7 +99,7 @@ class AsyncHandlerContextTest(EventsAsyncContractCase):
             kernel.events.kernel_subscribe_atomic(FREE, echoing, FORM_ASYNC_TASK)
         with as_module('watcher'):
             kernel.events.kernel_subscribe_atomic(FREE, other, FORM_ASYNC_TASK)
-        result = kernel.events.kernel_emit_atomic(FREE, Note(text='root'))
+        result = kernel.events.kernel_emit_non_atomic(FREE, Note(text='root'))
         for task in result.tasks:
             await task.result_async(deadline_sanity(), QUANTUM)
         for task in offspring['result'].tasks:
@@ -124,7 +124,7 @@ class AsyncHandlerContextTest(EventsAsyncContractCase):
             kernel.events.kernel_subscribe_atomic(FREE, stopper, FORM_SYNC)
         with as_module('beta'):
             kernel.events.kernel_subscribe_atomic(FREE, reactor, FORM_ASYNC_TASK)
-        result = kernel.events.kernel_emit_atomic(FREE, Note())
+        result = kernel.events.kernel_emit_non_atomic(FREE, Note())
         self.assertEqual(seen, ['sync'])                      # асинхронный ещё не начался — задача, не вызов
         await result.tasks[0].result_async(deadline_sanity(), QUANTUM)
         self.assertEqual(seen, ['sync', 'async'])             # прерывание на асинхронных не действует
@@ -142,7 +142,7 @@ class AsyncHandlerContextTest(EventsAsyncContractCase):
 
         with as_module('beta'):
             kernel.events.kernel_subscribe_atomic(FREE, reactor, FORM_ASYNC_TASK)
-        handle = spawn_thread(lambda: kernel.events.kernel_emit_atomic(FREE, Note()), sanity=deadline_sanity(), name='act-thread')
+        handle = spawn_thread(lambda: kernel.events.kernel_emit_non_atomic(FREE, Note()), sanity=deadline_sanity(), name='act-thread')
         result = await handle.result_async(deadline_sanity(), QUANTUM)
         await result.tasks[0].result_async(deadline_sanity(), QUANTUM)
         self.assertEqual(seen, [True])
@@ -160,8 +160,8 @@ class PendingBeforeLoopTest(EventsAsyncContractCase):
 
         with as_module('beta'):
             kernel.events.kernel_subscribe_atomic(FREE, reactor, FORM_ASYNC_TASK)
-        first = kernel.events.kernel_emit_atomic(FREE, Note(text='1'))
-        second = kernel.events.kernel_emit_atomic(FREE, Note(text='2'))
+        first = kernel.events.kernel_emit_non_atomic(FREE, Note(text='1'))
+        second = kernel.events.kernel_emit_non_atomic(FREE, Note(text='2'))
         self.assertEqual(kernel.events.pending_async_count(), 2)
         self.assertEqual(seen, [])
         self.assertIsNone(kernel.event_loop)
@@ -172,7 +172,7 @@ class PendingBeforeLoopTest(EventsAsyncContractCase):
         await second.tasks[0].result_async(deadline_sanity(), QUANTUM)
         self.assertEqual(seen, ['1', '2'])
         self.assertEqual(kernel.events.pending_async_count(), 0)
-        third = kernel.events.kernel_emit_atomic(FREE, Note(text='3'))
+        third = kernel.events.kernel_emit_non_atomic(FREE, Note(text='3'))
         self.assertEqual(kernel.events.pending_async_count(), 0)
         await third.tasks[0].result_async(deadline_sanity(), QUANTUM)
         self.assertEqual(seen, ['1', '2', '3'])

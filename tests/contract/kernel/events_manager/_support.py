@@ -45,6 +45,11 @@ class Emitter(KernelSubsystem):
     def emit_lazy_atomic(self, name, factory):
         return self._kernel.events.kernel_emit_lazy_atomic(name, factory)
 
+    @atomic_operation('emitter.free_from_lock')
+    def free_from_lock_atomic(self, name, payload):
+        """Нарушение для теста: неатомарный эмит из-под замка."""
+        return self._kernel.events.kernel_emit_non_atomic(name, payload)
+
 
 class _EventsMixin:
     critical = ()

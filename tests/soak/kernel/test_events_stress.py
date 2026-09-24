@@ -50,7 +50,7 @@ class EventsStressTest(EventsContractCase):
             gate.wait(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM)
             total = 0
             for _ in range(EMITS):
-                total += len(kernel.events.kernel_emit_atomic(FREE, Note(text='x')).delivered)
+                total += len(kernel.events.kernel_emit_non_atomic(FREE, Note(text='x')).delivered)
             return total
 
         handles = [spawn_thread(churn, sanity=deadline_sanity(STRESS_DEADLINE), name=f'churn-{i}', args=(i,))

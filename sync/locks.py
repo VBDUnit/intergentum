@@ -164,8 +164,21 @@ class RLock(WaitablePrimitive):
         owner = self._owner
         return (owner,) if owner else ()
 
+    def _reenter(self):
+        """Повторный вход владельца: без ожидания, без сторожа иерархии и отладочного стека.
+
+        Повторный вход в тот же замок нарушить иерархию не может по построению (арх 006: «сторож ловит
+        нарушение ИЕРАРХИИ захвата, а не повторный вход»), а запись в отладочный стек делается один раз —
+        на внешнем захвате. Это горячий путь каскада «атомарная операция → обработчик → атомарная операция».
+        """
+        self._lock.acquire()
+        self._depth += 1
+
     def acquire(self, sanity, quantum=None):
         validate_sanity(sanity)
+        if self._owner == _get_ident():
+            self._reenter()
+            return
         mode = settings.current().debug
         self._before_acquire(mode)
         if not self._try_once(0):
@@ -173,6 +186,9 @@ class RLock(WaitablePrimitive):
         self._on_acquired(mode)
 
     def try_acquire(self):
+        if self._owner == _get_ident():
+            self._reenter()
+            return True
         mode = settings.current().debug
         self._before_acquire(mode)
         if self._try_once(0):
@@ -188,7 +204,7 @@ class RLock(WaitablePrimitive):
         if self._depth == 0:
             self._owner = 0
             self._owner_thread = None
-        self._on_released()
+            self._on_released()          # парно внешнему захвату: отладочный стек — один пуш, один поп
         self._lock.release()
 
     def held(self, sanity, quantum=None):

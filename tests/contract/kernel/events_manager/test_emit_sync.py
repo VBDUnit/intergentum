@@ -19,7 +19,7 @@ class ZeroSubscribersTest(EventsContractCase):
 
         first = kernel.subsystem('emitter').emit_lazy_atomic(UNDER, factory)
         second = kernel.subsystem('emitter').emit_lazy_atomic(UNDER, factory)
-        third = kernel.events.kernel_emit_lazy_atomic(FREE, factory)
+        third = kernel.events.kernel_emit_lazy_non_atomic(FREE, factory)
         self.assertEqual(calls, [])
         self.assertIs(first, second)
         self.assertIs(second, third)
@@ -75,7 +75,7 @@ class SyncHandlerContextTest(EventsContractCase):
             kernel.events.kernel_subscribe_atomic(FREE, on_free, FORM_SYNC)
         with as_module('initiator'):
             kernel.subsystem('emitter').emit_atomic(UNDER, Note(text='hello'))
-            kernel.events.kernel_emit_atomic(FREE, Note())
+            kernel.events.kernel_emit_non_atomic(FREE, Note())
         self.assertEqual(observed['flag'], True)
         self.assertEqual(observed['atomic'], True)
         self.assertEqual(observed['frame'], ('sync_handler', 'alpha', UNDER))
@@ -213,23 +213,38 @@ class SubstitutionTest(EventsContractCase):
 
 
 class ScopePostfixTest(EventsContractCase):
-    def test_under_lock_event_outside_lock_and_vice_versa_refused(self):
-        """Эмит `_atomic`-события вне замка → ошибка; `_non_atomic` из-под замка → ошибка (ТЗ §3 п.11)."""
+    def test_event_postfix_must_match_emit_class(self):
+        """Событие под замком через неатомарный эмит → ошибка; вне замка через атомарный → ошибка;
+        неатомарный эмит из-под замка → ошибка; атомарный эмит из неатомарного кода — вход в операцию, легален."""
         kernel = self.make_events_kernel()
         with self.assertRaises(EventScopeError) as caught:
-            kernel.events.kernel_emit_atomic(UNDER, Note())
+            kernel.events.kernel_emit_non_atomic(UNDER, Note())
         self.assertIn(UNDER, str(caught.exception))
         with self.assertRaises(EventScopeError) as caught:
-            kernel.subsystem('emitter').emit_atomic(FREE, Note())
+            kernel.events.kernel_emit_atomic(FREE, Note())
         self.assertIn(FREE, str(caught.exception))
-        self.assertIn('emitter.emit', str(caught.exception))
         with self.assertRaises(EventScopeError):
             kernel.subsystem('emitter').emit_lazy_atomic(FREE, Note)
+        with self.assertRaises(EventScopeError) as caught:
+            kernel.subsystem('emitter').free_from_lock_atomic(FREE, Note())
+        self.assertIn('emitter.free_from_lock', str(caught.exception))
+        seen = []
+
+        def on_under(payload):
+            seen.append(in_atomic_operation())
+
+        with as_module('alpha'):
+            kernel.events.kernel_subscribe_atomic(UNDER, on_under, FORM_SYNC)
+        kernel.events.kernel_emit_atomic(UNDER, Note())              # из неатомарного кода — замок берётся
+        self.assertEqual(seen, [True])
+        self.assertFalse(kernel.lock.is_held_by_current_context())
         with self.assertRaises(KeyError):
-            kernel.events.kernel_emit_atomic('test_unknown_non_atomic', Note())
+            kernel.events.kernel_emit_non_atomic('test_unknown_non_atomic', Note())
         self.assert_no_warnings(kernel)
 
     def test_payload_must_be_event_payload(self):
         kernel = self.make_events_kernel()
         with self.assertRaises(TypeError):
-            kernel.events.kernel_emit_atomic(FREE, {'text': 'dict'})
+            kernel.events.kernel_emit_non_atomic(FREE, {'text': 'dict'})
+        with self.assertRaises(TypeError):
+            kernel.events.kernel_emit_atomic(UNDER, {'text': 'dict'})

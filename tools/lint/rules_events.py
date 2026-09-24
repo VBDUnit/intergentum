@@ -3,7 +3,7 @@
 """Линтер имён событий по скоупу (навык `linters` §5.4).
 
 Имя события несёт скоуп эмита так же, как имя функции ядра несёт её класс. Менеджер событий сверяет
-постфикс с флагом `in_atomic_operation` в рантайме; линтер ловит то же расхождение по тексту — раньше,
+постфикс типа с классом функции эмита в рантайме; линтер ловит то же расхождение по тексту — раньше,
 до исполнения. Проверяются только литералы: имя, собранное из переменной, по тексту не читается.
 """
 import ast
@@ -112,33 +112,44 @@ def _check_event_postfix(unit):
     return out
 
 
+def _emit_class(call):
+    """Класс функции эмита по её имени: `True` — под замком (`kernel_emit*_atomic`), `False` — вне, `None` — не эмит."""
+    name = (dotted(call.func) or '').split('.')[-1]
+    if not name.startswith('kernel_emit'):
+        return None
+    postfix = postfix_of(name)
+    if postfix is None:
+        return None
+    return postfix in LOCKED_EVENT_POSTFIXES
+
+
 def _check_event_scope(unit):
+    """Постфикс события совпадает с классом эмита: `kernel_emit_atomic` — только `_atomic`/`_long_atomic`,
+    `kernel_emit_non_atomic` — только `_non_atomic`/`_async` (арх 050 §1, вердикт «две отдельные функции»)."""
     out = []
-    for func in module_functions(unit):
-        postfix = postfix_of(func.name)
-        if postfix is None:
+    for call, event in _event_calls(unit.tree):
+        locked = _emit_class(call)
+        if locked is None:
             continue
-        locked = postfix in LOCKED_EVENT_POSTFIXES
+        event_postfix = postfix_of(event)
+        if event_postfix is None:
+            continue
         allowed = LOCKED_EVENT_POSTFIXES if locked else FREE_EVENT_POSTFIXES
-        for node in own_nodes(func):
-            for call, event in _event_calls(node):
-                event_postfix = postfix_of(event)
-                if event_postfix is None or event_postfix in allowed:
-                    continue
-                where = 'под замком' if locked else 'вне замка'
-                out.append(Violation(unit.rel, call.lineno, call.col_offset, RULE_EVENT_SCOPE,
-                                     f'{func.name} ({where}) эмитит {event}'))
+        if event_postfix in allowed:
+            continue
+        emit = (dotted(call.func) or '').split('.')[-1]
+        out.append(Violation(unit.rel, call.lineno, call.col_offset, RULE_EVENT_SCOPE, f'{emit} эмитит {event}'))
     return out
 
 
 RULE_EVENT_POSTFIX = Rule(
     'event_name_postfix', SRC_050, (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES),
-    'имя события без постфикса скоупа: по постфиксу менеджер сверяет эмит с флагом in_atomic_operation',
+    'имя события без постфикса скоупа: по постфиксу выбирается эмит (kernel_emit_atomic / kernel_emit_non_atomic)',
     _check_event_postfix)
 RULE_EVENT_SCOPE = Rule(
     'event_scope_match', SRC_050, (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES),
-    'скоуп события не совпадает с классом функции: под замком эмитятся только _atomic/_long_atomic, '
-    'вне замка — только _non_atomic/_async',
+    'постфикс события не совпадает с классом эмита: kernel_emit_atomic принимает только _atomic/_long_atomic, '
+    'kernel_emit_non_atomic — только _non_atomic/_async',
     _check_event_scope)
 
 RULE_EVENT_EXISTS = Rule(

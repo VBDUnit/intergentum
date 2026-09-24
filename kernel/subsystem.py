@@ -24,7 +24,8 @@ class KernelSubsystem:
             marker = getattr(member, '__fmaos_operation__', None)
             if name.endswith('_long_atomic') and marker != LONG_ATOMIC_MARKER:
                 raise AtomicPostfixError(f'{cls.__name__}.{name}: имя обещает _long_atomic, а @long_atomic_operation нет')
-            if name.endswith('_atomic') and not name.endswith('_long_atomic') and marker != ATOMIC_MARKER:
+            if (name.endswith('_atomic') and not name.endswith(('_long_atomic', '_non_atomic'))
+                    and marker != ATOMIC_MARKER):
                 raise AtomicPostfixError(f'{cls.__name__}.{name}: имя обещает _atomic, а @atomic_operation нет')
 
     def __init__(self, kernel, name):

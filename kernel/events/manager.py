@@ -5,8 +5,13 @@
 Догмы компонента: менеджер не знает семантики ни одного события (нагрузку собирает эмитент, реакции пишут
 модули); форма подписки — свойство подписчика; синхронный обработчик исполняется в контексте эмитента
 (под тем же `KernelLock` по реентерабельности либо без замка); ноль подписчиков — почти ноль цены; вето
-— не тихий дроп. Эмит — класс «атомарная*»: замок сам не берёт, наследует контекст вызвавшего; сверяет
-постфикс типа с флагом `in_atomic_operation` (под замком — только `_atomic`/`_long_atomic`).
+— не тихий дроп. Эмитов два (арх 050 §1, вердикт «две отдельные функции»): `kernel_emit_atomic` берёт
+замок декоратором и принимает только типы со скоупом «под замком»; `kernel_emit_non_atomic` замка не берёт,
+принимает только типы «вне замка» и из-под замка не зовётся. Постфикс типа совпадает с постфиксом эмита.
+
+Горячий путь (арх 050 §4): реестр типов публикуется неизменяемым словарём-снимком, который подменяется
+целиком при каждой регистрации (регистрация — атомарная операция); эмит читает снимок без замков, а
+«ноль подписчиков» — одно сравнение опубликованного счётчика. Списки подписок — кортежи, подменяемые целиком.
 
 Шесть шагов эмита (навык §4): счётчик подписчиков → каскад (глубина, хвост, детектор повторений) →
 синхронная фаза (приоритет, анти-эхо, кадр и флаг на каждый обработчик, исключения наверх) →
@@ -44,21 +49,24 @@ _HANDLER_FRAMES = ('sync_handler', 'async_handler')
 class _KindState:
     """Тип события и его подписки: список (RW) + пересобранные отсортированные снимки + счётчик."""
 
-    __slots__ = ('kind', 'subs', 'sync_view', 'async_view', 'count')
+    __slots__ = ('kind', 'subs', 'sync_view', 'async_view', 'total')
 
     def __init__(self, kind):
         self.kind = kind
         self.subs = ReadWriteList(f'events.subs:{kind.name}')
         self.sync_view = ()
         self.async_view = ()
-        self.count = Atomic(0)
+        self.total = 0
 
     def rebuild(self):
-        """Под `KernelLock` (мутация подписок — атомарная операция): снимки — кортежи, подмена ссылки атомарна."""
+        """Под `KernelLock` (мутация подписок — атомарная операция): снимки — кортежи, подмена ссылки атомарна.
+
+        Порядок публикации — семантика: сначала кортежи, потом счётчик; читатель, увидевший ненулевой
+        счётчик, видит уже новые кортежи (happens-before по присваиванию в одном потоке под замком)."""
         subs = sorted(self.subs.snapshot(), key=lambda s: (-s.priority, s.owner.casefold(), s.order))
         self.sync_view = tuple(s for s in subs if s.form == FORM_SYNC)
         self.async_view = tuple(s for s in subs if s.form == FORM_ASYNC_TASK)
-        self.count.set(len(subs))
+        self.total = len(subs)
 
 
 def _default_criticality(owner):
@@ -71,6 +79,9 @@ class KernelEventManager(KernelSubsystem):
     def __init__(self, kernel):
         super().__init__(kernel, 'events')
         self._states = ReadWriteDict('events.kinds')
+        #: Опубликованный снимок реестра типов для горячего пути: обычный словарь, подменяется целиком под
+        #: `KernelLock` при регистрации; читается без замка (ссылка атомарна, содержимое не мутируется).
+        self._view = {}
         self._by_id = ReadWriteDict('events.subscriptions')
         self._pending = ReadWriteQueue('events.pending_async')
         self._ids = Atomic(0)
@@ -90,6 +101,11 @@ class KernelEventManager(KernelSubsystem):
         for name, scope, operation in declared_operation_events():
             self._states.try_add(name, _KindState(EventKind(name, f'производное событие операции {operation}',
                                                             KERNEL_OWNER, scope)))
+        self._publish_view()
+
+    def _publish_view(self):
+        """Опубликовать новый снимок реестра типов (под `KernelLock`); старый снимок дочитают его читатели."""
+        self._view = dict(self._states.snapshot())
 
     def _on_event_loop_attached(self, loop):
         self._loop = loop
@@ -118,8 +134,8 @@ class KernelEventManager(KernelSubsystem):
         return current_module() or KERNEL_OWNER
 
     def _state(self, name):
-        found, state = self._states.try_get(name)
-        if not found:
+        state = self._view.get(name)
+        if state is None:
             raise KeyError(f'типа события «{name}» нет в реестре: тип регистрируют раньше подписчиков и эмитентов')
         return state
 
@@ -142,6 +158,7 @@ class KernelEventManager(KernelSubsystem):
         kind = EventKind(name, description, self._owner(), scope)
         if not self._states.try_add(name, _KindState(kind)):
             raise EventKindError(f'тип события «{name}» уже зарегистрирован (владелец «{self._state(name).kind.owner}»)')
+        self._publish_view()
         return kind
 
     @atomic_operation('events.kind_exists')
@@ -157,8 +174,8 @@ class KernelEventManager(KernelSubsystem):
     @atomic_operation('events.subscribe')
     def kernel_subscribe_atomic(self, name, handler, form, priority=0, emits=()):
         """Подписка: владелец из контекста; не идемпотентна; форма ↔ класс обработчика; `emits`-граф без синхронных колец."""
-        found, state = self._states.try_get(name)
-        if not found:
+        state = self._view.get(name)
+        if state is None:
             raise SubscriptionError(f'подписка на несуществующий тип «{name}»: тип регистрируют раньше подписчиков')
         if not callable(handler):
             raise SubscriptionError(f'обработчик события «{name}» — вызываемый, получено {type(handler).__name__}')
@@ -268,37 +285,54 @@ class KernelEventManager(KernelSubsystem):
 
     # --- эмит ---
 
-    @atomic_operation('events.emit', inherit_context=True)
+    @atomic_operation('events.emit')
     def kernel_emit_atomic(self, name, payload):
-        """Эмит с готовой нагрузкой — класс «атомарная*»: контекст вызвавшего, замок не берётся (арх 050 §4)."""
+        """Эмит события «под замком»: замок берёт декоратор (из атомарной операции — реентерабельно)."""
         if not isinstance(payload, EventPayload):
             # Проверка типа не откладывается до первого подписчика: ошибка эмитента диагностируется сразу (§4).
             raise TypeError(f'нагрузка события «{name}» — EventPayload, получено {type(payload).__name__}')
-        return self._emit(name, payload, None)
+        return self._emit(name, payload, None, True)
 
-    @atomic_operation('events.emit_lazy', inherit_context=True)
+    @atomic_operation('events.emit_lazy')
     def kernel_emit_lazy_atomic(self, name, factory):
-        """Эмит с ленивой сборкой нагрузки: фабрика зовётся только при наличии подписчиков."""
+        """Эмит «под замком» с ленивой сборкой нагрузки: фабрика зовётся только при наличии подписчиков."""
         if not callable(factory):
             raise TypeError(f'фабрика нагрузки события «{name}» — вызываемая')
-        return self._emit(name, None, factory)
+        return self._emit(name, None, factory, True)
 
-    def _emit(self, name, payload, factory):
-        state = self._state(name)
-        # Шаг 0 — сверка постфикса типа с флагом замка (арх 050 §2 «Принуждение»).
-        locked = in_atomic_operation()
+    def kernel_emit_non_atomic(self, name, payload):
+        """Эмит события «вне замка»: без замка, в потоке или задаче эмитента; из-под замка не зовётся."""
+        if not isinstance(payload, EventPayload):
+            raise TypeError(f'нагрузка события «{name}» — EventPayload, получено {type(payload).__name__}')
+        return self._emit(name, payload, None, False)
+
+    def kernel_emit_lazy_non_atomic(self, name, factory):
+        """Эмит «вне замка» с ленивой сборкой нагрузки."""
+        if not callable(factory):
+            raise TypeError(f'фабрика нагрузки события «{name}» — вызываемая')
+        return self._emit(name, None, factory, False)
+
+    def _emit(self, name, payload, factory, locked):
+        # Шаг 0 — снимок реестра без замка; постфикс типа обязан совпадать с классом эмита (арх 050 §1–§2);
+        # неатомарный эмит из-под замка — нарушение класса (линтер и здесь).
+        state = self._view.get(name)
+        if state is None:
+            raise KeyError(f'типа события «{name}» нет в реестре: тип регистрируют раньше подписчиков и эмитентов')
         if (state.kind.scope == SCOPE_UNDER_LOCK) != locked:
-            where = f'из-под замка (операция «{current_operation_name()}»)' if locked else 'вне замка'
-            raise EventScopeError(f'событие «{name}» со скоупом «{state.kind.scope}» эмитится {where}: '
-                                  f'постфикс имени обещает другое (арх 050 §2)')
+            emit = 'kernel_emit_atomic (под замком)' if locked else 'kernel_emit_non_atomic (вне замка)'
+            raise EventScopeError(f'событие «{name}» со скоупом «{state.kind.scope}» эмитится через {emit}: '
+                                  f'постфикс типа и класс эмита обязаны совпадать (арх 050 §1)')
+        if not locked and in_atomic_operation():
+            raise EventScopeError(f'kernel_emit_non_atomic(«{name}») позван из-под замка ядра (операция '
+                                  f'«{current_operation_name()}»): неатомарное из атомарного не зовётся')
         # Шаг 1 — счётчик подписчиков: ноль → выход без аллокаций, фабрика не вызвана.
-        if state.count.get() == 0:
+        if state.total == 0:
             return EMPTY_RESULT
         self._emits.increment()
         if factory is not None:
             payload = factory()
-        if not isinstance(payload, EventPayload):
-            raise TypeError(f'нагрузка события «{name}» — EventPayload, получено {type(payload).__name__}')
+            if not isinstance(payload, EventPayload):
+                raise TypeError(f'фабрика нагрузки события «{name}» вернула {type(payload).__name__}, не EventPayload')
         payload = dataclasses.replace(payload, event=name, initiator=current_module(), time=sys_time.wall_clock_text())
         # Шаг 2 — каскад: глубина и хвост в контексте, порог и детектор повторений; `finally` внутри `with`.
         with cascade_step(name) as step:
