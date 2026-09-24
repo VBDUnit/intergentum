@@ -6,20 +6,20 @@
 [files]
 "docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "b4ff29c5bcff92a46a48ba516112561d"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "a03b606bfcb1d219535d252cc48247cc"
-"docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "af2238199ae647f7b6a718f098f148f9"
+"docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "30321f5380d02070e94cb745f6e82ac9"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "09067bb5a8f7575ff3b1007debb0d9f7"
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "f94dca8b321801aff713841f295f6cb4"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "31af53095edbf668156858e430dbd127"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "3268a947801611ce6e461fd6f269c059"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "fea3f54ab93cffaf467489e462df43ce"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "3407ba4b90d2b5a865c73dd3d3ba2a51"
-"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "0a692e9fc5a65c7000945d6a667e5b22"
-"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "f693d4283143f6f48c125e060a4b6fd3"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "6504bf494b7dabe3c0e1ea78fe225d41"
+"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "1e2b34a7f0e6a0dd0b03d4413f1fd85b"
+"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "827f450ee3dd73115a421d640a90292e"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "bbc546d2838cd61d8d93f6a85110eec2"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "1497b6ab2c6498d7b63831000876b8cd"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "b54d98d728334472912846c961e49486"
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "41fc3149000809f3bd76f96ae9ee5df0"
-"docs_ru/canon/architecture/kernel/architecture_050_events.md" = "e6860dcaee931a3018ad084d8ec29cc6"
+"docs_ru/canon/architecture/kernel/architecture_050_events.md" = "d8e1b323a61271ce87d7e2f09f1bcbe1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "f8344552b1a7681c1bf4e360896719f1"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "49728abfaaf54506e187f7dada57217e"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "6cb8d105637689ea5fbf2d0dd7964022"
@@ -212,4 +212,9 @@ files = 149
 [[history]]
 date = "2026-09-24"
 verdict = "Канон актуализирован"
+files = 149
+
+[[history]]
+date = "2026-09-24"
+verdict = "Изменение порядка загрузки ядра, особый статус актов времени, дебаг режим"
 files = 149
