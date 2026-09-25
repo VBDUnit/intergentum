@@ -192,6 +192,11 @@ class KernelBlockManager(KernelSubsystem):
 
     # --- служебное ---
 
+    def _cleanup_act(self, name):
+        """Акт для `finally`-уборки: после завершения ядра актов нет, убирать нечем и нечего (карантин закрыт) —
+        `None`, чтобы уборка не подменяла исходную причину (обычно отмену задачи) вторичной ошибкой."""
+        return None if self._acts is None else self._act(name)
+
     def _act(self, name):
         acts = self._acts
         if acts is None:
@@ -381,15 +386,18 @@ class KernelBlockManager(KernelSubsystem):
                         await self._act('block.write.next').run_async(write_talon, piece)
                         total += len(piece)
                 finally:
-                    self._act('block.read.finish').run(read_talon)
+                    finish = self._cleanup_act('block.read.finish')
+                    if finish is not None:
+                        finish.run(read_talon)
                 if total != size:
                     raise BlockSourceError(f'{path}: файл дал {total} байт из {size} — усечён во время создания блока')
                 finished = True
                 await self._act('block.write.finish').run_async(write_talon, swap_path)
                 written = True
             finally:
-                if not finished:
-                    await self._act('block.write.finish').run_async(write_talon, None)
+                cancel = None if finished else self._cleanup_act('block.write.finish')
+                if cancel is not None:
+                    await cancel.run_async(write_talon, None)
             after = self._fingerprint(path)
             if after != fingerprint:
                 raise BlockSourceError(f'{path}: файл изменился во время создания блока ({self._describe_mismatch(fingerprint, after)})')
@@ -622,8 +630,9 @@ class KernelBlockManager(KernelSubsystem):
             finished = True
             await self._act('block.write.finish').run_async(talon, path)
         finally:
-            if not finished:
-                await self._act('block.write.finish').run_async(talon, None)
+            cancel = None if finished else self._cleanup_act('block.write.finish')
+            if cancel is not None:
+                await cancel.run_async(talon, None)
         fingerprint = self._fingerprint(path)
         if fingerprint is None:
             raise BlockReadError(f'{path}: своп-файл исчез сразу после записи')
@@ -789,7 +798,9 @@ class KernelBlockManager(KernelSubsystem):
                 pieces.append(piece)
                 total += len(piece)
         finally:
-            self._act('block.read.finish').run(talon)
+            finish = self._cleanup_act('block.read.finish')
+            if finish is not None:
+                finish.run(talon)
         after = self._fingerprint(path)
         if after != before:
             self.kernel_mark_block_corrupted_atomic(block, self._describe_mismatch(before, after))
@@ -831,7 +842,9 @@ class KernelBlockManager(KernelSubsystem):
                 consume(piece)
                 total += len(piece)
         finally:
-            self._act('block.read.finish').run(talon)
+            finish = self._cleanup_act('block.read.finish')
+            if finish is not None:
+                finish.run(talon)
 
     # --- файлы и `fs.*` ---
 

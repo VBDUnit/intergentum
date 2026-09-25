@@ -33,10 +33,6 @@ START = 1
 #: Большие цель и гистерезис по умолчанию: без явных порогов такт ничего не охлаждает.
 TARGET = 1 << 40
 HYSTERESIS = 1 << 30
-#: Верхняя граница разовой «мгновенной» операции в тестах на латентность: 50 мс — на четыре порядка больше
-#: микросекундного чтения под замком, покрывает переключения GIL между потоками-читателями (интервал 5 мс) и
-#: заведомо меньше искусственной задержки охлаждения (200 мс).
-INSTANT = 0.05
 
 
 def as_module(name):
@@ -144,4 +140,4 @@ class BlocksAsyncContractCase(_BlocksMixin, KernelAsyncContractCase):
 
 
 __all__ = ['BlocksContractCase', 'BlocksAsyncContractCase', 'as_module', 'payload', 'HEADER', 'THRESHOLD', 'CHUNK',
-           'INSTANT', 'PERIOD']
+           'PERIOD']

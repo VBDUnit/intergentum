@@ -9,13 +9,17 @@ import time
 from kernel.blocks import COLD, HOT, NOT_IN_RAM
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
-from tests.contract.kernel.block_manager._support import (BlocksAsyncContractCase, HEADER, INSTANT, payload)
+from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, HEADER, payload
 from tests.contract.sync._support import QUANTUM, deadline_sanity
 
 #: Искусственная задержка каждого окна записи свопа в обработчике события: 200 мс — на порядок больше любой
 #: латентности чтения под замком вместе с переключением GIL между потоками-читателями.
 DELAY = 0.2
 READERS = 4
+#: Граница «чтение не ждало охлаждение»: половина задержки окна. Ошибка 2 проявилась бы латентностью в целое
+#: окно (200 мс) и больше; всё ниже половины — шум планировщика ОС и переключений GIL на двухъядерном раннере CI
+#: (замерено до 51 мс при четырёх читателях), а не ожидание. Само чтение под замком — микросекунды.
+INSTANT = DELAY / 2
 
 
 class TemperatureTest(BlocksAsyncContractCase):
@@ -61,6 +65,7 @@ class TemperatureTest(BlocksAsyncContractCase):
                     errors.append(f'reader {i}: порванное чтение')
                     break
                 reads[0] += 1
+                time.sleep(0)               # уступить GIL: читатель системы не крутится без пауз
         threads = [spawn_thread(reader, sanity=deadline_sanity(), name=f'reader-{i}', args=(i,)) for i in range(READERS)]
         outcome = await kernel.blocks.kernel_request_temperature_async(block, COLD)
         stop.set()
