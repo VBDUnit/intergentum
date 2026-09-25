@@ -16,7 +16,7 @@ import collections
 import dataclasses
 import sys
 
-from kernel.acts.builtin import sys_time
+from kernel import system_acts
 from kernel.action_context import action_context_snapshot, current_module
 from kernel.atomic import atomic_operation
 from kernel.subsystem import KernelSubsystem
@@ -56,7 +56,7 @@ class BootLog:
         stream = self.stream
         if stream is None:
             return
-        stream.write(f'{sys_time.wall_clock_text()} | {source} | {severity} | {code} | {text}\n')
+        stream.write(f'{system_acts.wall_clock_text_or_dash()} | {source} | {severity} | {code} | {text}\n')
         stream.flush()
 
     def close(self):
@@ -86,7 +86,8 @@ class KernelNotifications(KernelSubsystem):
         if source is None:
             source = current_module() or 'kernel'
         payload = redact(payload)
-        entry = Notification(sys_time.wall_clock_text(), severity, code, payload, source, action_context_snapshot())
+        entry = Notification(system_acts.wall_clock_text_or_dash(), severity, code, payload, source,
+                             action_context_snapshot())
         self._ring.append(entry)
         self._kernel.bootlog_writer.write(source, severity, code, str(payload))
         if SEVERITIES.index(severity) >= SEVERITIES.index(STDERR_FROM):

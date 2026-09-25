@@ -32,6 +32,10 @@ class Ops(KernelSubsystem):
         self.seen.append(('inner', self._kernel.lock.current_operation()[0], in_atomic_operation()))
         return 'inner'
 
+    @atomic_operation('ops.observe')
+    def observe_atomic(self):
+        return self._kernel.lock.current_operation()
+
     @atomic_operation('ops.failing')
     def failing_atomic(self):
         raise KeyError('boom')
@@ -59,6 +63,7 @@ class Ops(KernelSubsystem):
 
 
 SUBSYSTEMS = (('lock', __import__('kernel.lock', fromlist=['KernelLock']).KernelLock),
+              ('acts', __import__('kernel.acts.manager', fromlist=['KernelExternalActsManager']).KernelExternalActsManager), 
               ('notifications', __import__('kernel.notifications', fromlist=['KernelNotifications']).KernelNotifications),
               ('ops', Ops))
 
@@ -166,3 +171,22 @@ class LongHoldGuardTest(KernelContractCase):
         kernel = self.make_kernel(settings=settings(long_hold_threshold=0.5), subsystems=SUBSYSTEMS)
         kernel.subsystem('ops').inner_atomic()
         self.assertEqual([e for e in kernel.notifications.ring_snapshot() if e.code == 'kernel.lock.long_hold'], [])
+
+    def test_release_mode_does_not_measure(self):
+        """Режим `off` (арх 040 §2): замок не меряет — ни оповещения, ни вызовов акта часов; `current_operation`
+        отдаёт `None` вместо секунд."""
+        kernel = self.make_kernel(settings=settings(long_hold_threshold=0.002, debug='off'), subsystems=SUBSYSTEMS)
+        ops = kernel.subsystem('ops')
+        calls_before = kernel.acts.debug_snapshot()['calls']
+        self.assertEqual(ops.busy_atomic(0.01), 'busy')
+        self.assertEqual([e for e in kernel.notifications.ring_snapshot() if e.code == 'kernel.lock.long_hold'], [])
+        self.assertEqual(ops.observe_atomic()[1], None)
+        # Единственные вызовы актов внутри — метка времени оповещений (их здесь нет): счётчик не растёт.
+        self.assertEqual(kernel.acts.debug_snapshot()['calls'], calls_before)
+
+    def test_debug_mode_measures_with_the_clock_act(self):
+        """В отладочных режимах тики берутся актом монотонных часов через конвейер: счётчик вызовов растёт."""
+        kernel = self.make_kernel(settings=settings(long_hold_threshold=0.5), subsystems=SUBSYSTEMS)
+        calls_before = kernel.acts.debug_snapshot()['calls']
+        kernel.subsystem('ops').inner_atomic()
+        self.assertGreaterEqual(kernel.acts.debug_snapshot()['calls'], calls_before + 2)

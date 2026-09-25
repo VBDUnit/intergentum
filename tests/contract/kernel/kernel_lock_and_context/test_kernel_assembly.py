@@ -42,7 +42,8 @@ class ProbeB(Probe):
         Probe.journal.append(('init', self.name))
 
 
-SUBSYSTEMS = (('lock', KernelLock), ('notifications', KernelNotifications), ('probe', Probe), ('probe_b', ProbeB))
+SUBSYSTEMS = (('lock', KernelLock), ('acts', __import__('kernel.acts.manager', fromlist=['KernelExternalActsManager']).KernelExternalActsManager), ('notifications', KernelNotifications), ('probe', Probe),
+              ('probe_b', ProbeB))
 
 
 class SingleKernelTest(KernelContractCase):
@@ -60,7 +61,7 @@ class SingleKernelTest(KernelContractCase):
         kernel = self.make_kernel()
         self.assertIsInstance(kernel.lock, KernelLock)
         self.assertIsInstance(kernel.notifications, KernelNotifications)
-        self.assertEqual(kernel.subsystem_names()[:2], ('lock', 'notifications'))
+        self.assertEqual(kernel.subsystem_names()[:3], ('lock', 'acts', 'notifications'))
 
 
 class TwoPhaseAssemblyTest(KernelContractCase):
@@ -84,10 +85,10 @@ class TwoPhaseAssemblyTest(KernelContractCase):
         kernel = self.make_kernel(subsystems=SUBSYSTEMS)
         self.assertEqual([e for e in Probe.journal if e[0] == 'init'], [('init', 'probe'), ('init', 'probe-b')])
         self.assertEqual([e for e in Probe.journal if e[0] == 'start'], [('start', 'probe'), ('start', 'probe-b')])
-        self.assertEqual(kernel.start_order(), ('lock', 'notifications', 'probe', 'probe_b'))
+        self.assertEqual(kernel.start_order(), ('lock', 'acts', 'notifications', 'probe', 'probe_b'))
         kernel.shutdown()
         self.assertEqual([e for e in Probe.journal if e[0] == 'shutdown'], [('shutdown', 'probe-b'), ('shutdown', 'probe')])
-        self.assertEqual(kernel.shutdown_order(), ('probe_b', 'probe', 'notifications', 'lock'))
+        self.assertEqual(kernel.shutdown_order(), ('probe_b', 'probe', 'notifications', 'acts', 'lock'))
 
     def test_subsystem_base_gives_name_notify_and_snapshot(self):
         kernel = self.make_kernel(subsystems=SUBSYSTEMS)

@@ -9,7 +9,8 @@ from kernel.entities.base import MutableObjectWithSubscribers
 from kernel.entities.identifiers import ChunkId
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
-from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
+from tests.contract.kernel.kernel_lock_and_context._support import KernelContractCase
+from tests.contract.sync._support import QUANTUM, deadline_sanity
 
 ID_THREADS, ID_PER_THREAD = 100, 1000
 TICK_THREADS, TICKS = 1000, 1000
@@ -18,11 +19,19 @@ GATE_QUANTUM = 0.1
 STRESS_DEADLINE = 120.0
 
 
+class _WithKernel(KernelContractCase):
+    """Идентификаторы порождаются только при живом ядре: зерно и время — актами (арх 005)."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_kernel()
+
+
 class _Node(MutableObjectWithSubscribers):
     __slots__ = ()
 
 
-class IdentifierStressTest(SyncContractCase):
+class IdentifierStressTest(_WithKernel):
     def test_hundred_thousand_ids_from_hundred_threads_are_unique(self):
         self._configure_mass()
         gate = ManualResetEvent(name='gate')
@@ -42,7 +51,7 @@ class IdentifierStressTest(SyncContractCase):
         self.assertEqual(len(produced), total)
 
 
-class TickStressTest(SyncContractCase):
+class TickStressTest(_WithKernel):
     def test_thousand_threads_times_thousand_ticks(self):
         self._configure_mass()
         child, parent = _Node(), _Node()

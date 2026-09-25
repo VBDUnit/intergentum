@@ -6,10 +6,18 @@ from kernel.entities.base import MutableObjectWithSubscribers
 from kernel.entities.identifiers import (KINDS, ChunkId, Identifier, IdentifierError, MessageId, _decode_tail,
                                          _encode_tail, new_id)
 from kernel.entities.random import IdentifierRandom
-from tests.contract.sync._support import SyncContractCase
+from tests.contract.kernel.kernel_lock_and_context._support import KernelContractCase
 
 
-class RandomTest(SyncContractCase):
+class _WithKernel(KernelContractCase):
+    """Идентификаторы порождаются только при живом ядре: зерно и время — актами (арх 005)."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_kernel()
+
+
+class RandomTest(_WithKernel):
     def test_seeded_generator_is_deterministic_and_bounded(self):
         first, second = IdentifierRandom(seed=12345), IdentifierRandom(seed=12345)
         self.assertEqual([first.next_u64() for _ in range(5)], [second.next_u64() for _ in range(5)])
@@ -26,14 +34,14 @@ class RandomTest(SyncContractCase):
         self.assertTrue(all(700 < c < 1300 for c in counts), counts)
 
 
-class WordsTest(SyncContractCase):
+class WordsTest(_WithKernel):
     def test_dictionaries_meet_canon(self):
         words.validate_words()
         self.assertGreaterEqual(len(words.NOUNS), words.MIN_NOUNS)
         self.assertGreaterEqual(len(words.ADJECTIVES), words.MIN_ADJECTIVES)
 
 
-class FactoryTest(SyncContractCase):
+class FactoryTest(_WithKernel):
     def test_new_id_by_kind_or_prefix(self):
         self.assertIsInstance(new_id('msg'), MessageId)
         self.assertIsInstance(new_id(ChunkId), ChunkId)
@@ -48,7 +56,7 @@ class FactoryTest(SyncContractCase):
                          "MessageId('msg_cherry_1314223481_k9x_blue_orange')")
 
 
-class TailCodecTest(SyncContractCase):
+class TailCodecTest(_WithKernel):
     def test_round_trip_and_refusals(self):
         for text in ('a', 'ab', 'abc', 'отчёт', 'x' * 255):
             self.assertEqual(_decode_tail(_encode_tail(text)), text)
@@ -59,7 +67,7 @@ class TailCodecTest(SyncContractCase):
             _decode_tail('ab+')
 
 
-class SubscribersUnitTest(SyncContractCase):
+class SubscribersUnitTest(_WithKernel):
     def test_container_query_and_idempotent_subscribe(self):
         class Node(MutableObjectWithSubscribers):
             __slots__ = ()

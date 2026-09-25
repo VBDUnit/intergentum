@@ -15,7 +15,7 @@ deadline)` — то же плюс дедлайн с точками провер�
 import contextvars
 import functools
 
-from kernel.acts.builtin import sys_time
+from kernel import system_acts
 from kernel.action_context import ActionFrame, frame_scope
 from sync import context as sync_context
 
@@ -37,6 +37,12 @@ _in_sync_handler = contextvars.ContextVar('fmaos_in_sync_handler', default=False
 _handler_name = contextvars.ContextVar('fmaos_sync_handler_name', default=None)
 _operation_name = contextvars.ContextVar('fmaos_atomic_operation_name', default=None)
 _deadline = contextvars.ContextVar('fmaos_long_atomic_deadline', default=None)
+#: Имя акта, чьё тело исполняется сейчас (арх 041 §7: событий изнутри тела не существует — гейт эмита).
+_act_body = contextvars.ContextVar('fmaos_act_body', default=None)
+#: Механика ядра внутри конвейера акта или доставки его событий (замер сторожей, метка времени нагрузки):
+#: акт, позванный отсюда, событий не рождает — иначе бесконечность по построению (акт времени рождает событие,
+#: событию нужна метка времени актом времени, …).
+_silent_acts = contextvars.ContextVar('fmaos_silent_acts', default=False)
 
 
 class AtomicPostfixError(TypeError):
@@ -65,6 +71,55 @@ def current_operation_name():
 
 def current_handler_name():
     return _handler_name.get()
+
+
+def in_act_body():
+    """Имя акта, чьё тело исполняется в текущем контексте, или `None` (ставит только конвейер актов)."""
+    return _act_body.get()
+
+
+class _ActBodyScope:
+    """`with act_body_scope(имя):` — метка «исполняется тело акта» на время вызова тела (парность в `finally`)."""
+
+    __slots__ = ('_name', '_token')
+
+    def __init__(self, name):
+        self._name = name
+        self._token = None
+
+    def __enter__(self):
+        self._token = _act_body.set(self._name)
+        return self
+
+    def __exit__(self, *exc):
+        _act_body.reset(self._token)
+        return False
+
+
+def act_body_scope(act_name):
+    return _ActBodyScope(act_name)
+
+
+def in_silent_acts():
+    return _silent_acts.get()
+
+
+class _SilentActsScope:
+    """`with silent_acts_scope():` — акты внутри событий не рождают (механика ядра в конвейере акта)."""
+
+    __slots__ = ('_token',)
+
+    def __enter__(self):
+        self._token = _silent_acts.set(True)
+        return self
+
+    def __exit__(self, *exc):
+        _silent_acts.reset(self._token)
+        return False
+
+
+def silent_acts_scope():
+    return _SilentActsScope()
 
 
 def assert_allowed_here(kind):
@@ -114,7 +169,7 @@ def check_deadline():
     deadline = _deadline.get()
     if deadline is None:
         raise RuntimeError('check_deadline() вне операции класса _long_atomic: дедлайна нет')
-    if sys_time.monotonic() > deadline:
+    if system_acts.monotonic() > deadline:
         raise OperationDeadlineError(
             f'дедлайн операции «{_operation_name.get()}» истёк ({deadline!r} по монотонным часам)')
 
@@ -140,7 +195,7 @@ class _OperationScope:
             _in_atomic.set(True),
             _operation_name.set(self._name),
             sync_context.current_operation.set(self._name),
-            _deadline.set(sys_time.monotonic() + self._deadline if self._deadline is not None else None),
+            _deadline.set(system_acts.monotonic() + self._deadline if self._deadline is not None else None),
         )
         self._frame.__enter__()
         return self
@@ -161,13 +216,16 @@ def _wrap(fn, name, marker, deadline):
         if marker == LONG_ATOMIC_MARKER:
             assert_allowed_here('long_atomic')
         lock = _lock_of(self)
-        with lock.held(name, lock.default_sanity, None):
+        with lock.held(name, lock.default_sanity, None) as held:
             with _OperationScope(name, deadline):
+                held.measure_start()
                 try:
                     return fn(self, *args, **kwargs)
                 except OperationDeadlineError:
                     lock.report_deadline_exceeded(name, deadline)
                     raise
+                finally:
+                    held.measure_end()
 
     wrapper.__fmaos_operation__ = marker
     wrapper.__fmaos_operation_name__ = name

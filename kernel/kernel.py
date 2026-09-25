@@ -14,6 +14,7 @@ Interlocked-сторожем (`Kernel._alive_flag`, CompareExchange 0→1) — �
 """
 import asyncio
 
+from kernel.acts.manager import KernelExternalActsManager
 from kernel.atomic import atomic_operation
 from kernel.action_context import action_context_snapshot
 from kernel.events import KernelEventManager
@@ -39,9 +40,10 @@ class KernelNotAliveError(RuntimeError):
 class Kernel:
     """Композитор: создаёт и держит подсистемы; порядок `_start` — список зависимостей (навык `kernel` §3)."""
 
-    #: Порядок зависимостей (навык `kernel` §3): замок и оповещения — первыми, события — сразу за ними
-    #: (арх 050 §1: события нужны всем остальным подсистемам); следующие заходы добавляют свои.
-    SUBSYSTEMS = (('lock', KernelLock), ('notifications', KernelNotifications), ('events', KernelEventManager))
+    #: Порядок зависимостей (арх 040 §1.1 «Порядок загрузки подсистем ядра»): `KernelLock` — первым; менеджер
+    #: актов — вторым (время и случайность ядро узнаёт только актами); затем оповещения и события.
+    SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('notifications', KernelNotifications),
+                  ('events', KernelEventManager))
     #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
     _alive_kernel = None
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
@@ -115,6 +117,10 @@ class Kernel:
     def events(self):
         return self._subsystem_for('events')
 
+    @property
+    def acts(self):
+        return self._subsystem_for('acts')
+
     def subsystem(self, name):
         return self._subsystem_for(name)
 
@@ -141,6 +147,10 @@ class Kernel:
 
     def start_order(self):
         return tuple(self._started)
+
+    def is_started(self, name):
+        """Прошла ли подсистема фазу `_start()` (для тех, кто стартует раньше и зависит от неё лениво)."""
+        return name in self._started
 
     def shutdown_order(self):
         return tuple(self._stopped)
