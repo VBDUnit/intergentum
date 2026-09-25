@@ -7,9 +7,13 @@
 порядка; чанки по ссылке). Наследует `MutableObjectWithSubscribers`: поколение сообщения — его
 `change_counter`, тик поднимается по контейнерному ребру к ленте.
 
-Изменяемо только операциями ядра: методы мутации закрыты (`_append_chunk`, `_insert_chunk`, …) и зовутся
-менеджером активностей под `KernelLock` с событиями «перед/после». Сообщение, удалённое из ленты, остаётся
-живым у держателей ссылки с флагом `is_deleted`.
+Изменяемо только операциями ядра. Модулю сообщение отдаётся живым объектом с методами-операциями
+(`append_chunk_atomic`, `replace_content_atomic`, …): каждый — делегат в операцию менеджера активностей
+через приватную привязку (`_binding`), которую ядро ставит при укладке в ленту и снимает при удалении;
+реализация операции одна — в менеджере, под `KernelLock`, с событиями «перед/после». Сообщение вне ленты
+мутировать нельзя (`MessageNotInFeedError`); удалённое из ленты остаётся живым у держателей с флагом
+`is_deleted`. Имена методов носят класс операции постфиксом, как функции ядра (вердикт 1.7); чтения
+неизменяемых полей — свойства без постфикса.
 """
 import dataclasses
 import enum
@@ -19,6 +23,10 @@ from kernel.entities.chunks import Chunk
 from kernel.entities.identifiers import Identifier, MessageId
 from kernel.entities.meta import Meta
 from sync.collections_rw import ReadWriteList
+
+
+class MessageNotInFeedError(RuntimeError):
+    """Операция над сообщением, которое не лежит в ленте: мутации — только операциями ядра над лентой."""
 
 
 class ServiceAuthor(enum.Enum):
@@ -42,7 +50,7 @@ def check_chunk(chunk):
 class Message(MutableObjectWithSubscribers):
     """Живой объект: поля закрыты, мутации — только операциями ядра."""
 
-    __slots__ = ('_id', '_author', '_time', '_meta', '_chunks', '_deleted', '_frozen')
+    __slots__ = ('_id', '_author', '_time', '_meta', '_chunks', '_deleted', '_binding', '_frozen')
 
     def __init__(self, chunks=(), *, author=None, identifier=None):
         MutableObjectWithSubscribers.__init__(self)
@@ -59,6 +67,7 @@ class Message(MutableObjectWithSubscribers):
             chunk_list.append(check_chunk(chunk))
         object.__setattr__(self, '_chunks', chunk_list)
         object.__setattr__(self, '_deleted', False)
+        object.__setattr__(self, '_binding', None)
         object.__setattr__(self, '_frozen', True)
 
     def __setattr__(self, name, value):
@@ -88,12 +97,56 @@ class Message(MutableObjectWithSubscribers):
     def is_deleted(self):
         return self._deleted
 
-    def chunks(self):
-        """Снимок-кортеж порядка чанков на момент; сами чанки — по ссылке (неизменяемы)."""
+    def chunks_non_atomic(self):
+        """Снимок-кортеж порядка чанков на момент (read-замок списка, без замка ядра); чанки — по ссылке."""
         return self._chunks.snapshot()
 
-    def chunk_count(self):
+    def chunk_count_non_atomic(self):
         return self._chunks.size()
+
+    @property
+    def activity_id(self):
+        """Лента, в которой лежит сообщение, или `None` вне ленты."""
+        binding = self._binding
+        return binding.activity_id if binding is not None else None
+
+    # --- операции (делегаты в менеджер активностей; реализация одна, там же события и замок ядра) ---
+
+    def _bound(self):
+        binding = self._binding
+        if binding is None:
+            raise MessageNotInFeedError(f'сообщение {self._id.value} не лежит в ленте: мутации — только через ленту')
+        return binding
+
+    def append_chunk_atomic(self, chunk):
+        binding = self._bound()
+        return binding.manager.kernel_append_chunk_atomic(binding.activity_id, self._id, chunk)
+
+    def insert_chunk_at_atomic(self, index, chunk):
+        binding = self._bound()
+        return binding.manager.kernel_insert_chunk_at_atomic(binding.activity_id, self._id, index, chunk)
+
+    def remove_chunk_atomic(self, index):
+        binding = self._bound()
+        return binding.manager.kernel_remove_chunk_atomic(binding.activity_id, self._id, index)
+
+    def attach_chunk_by_id_atomic(self, chunk_id, position=None):
+        binding = self._bound()
+        return binding.manager.kernel_attach_chunk_by_id_atomic(binding.activity_id, self._id, chunk_id, position)
+
+    def replace_content_atomic(self, source_message, meta_mode):
+        binding = self._bound()
+        return binding.manager.kernel_replace_message_content_atomic(binding.activity_id, self._id, source_message,
+                                                                     meta_mode)
+
+    def remove_atomic(self):
+        """Убрать себя из ленты; объект остаётся живым у держателей с флагом `is_deleted`."""
+        binding = self._bound()
+        return binding.manager.kernel_remove_message_atomic(binding.activity_id, self._id)
+
+    def generation_atomic(self):
+        binding = self._bound()
+        return binding.manager.kernel_get_generation_atomic(self)
 
     def __repr__(self):
         return f'Message({self._id.value}, chunks={self._chunks.size()}{", deleted" if self._deleted else ""})'
@@ -135,6 +188,14 @@ class Message(MutableObjectWithSubscribers):
 
     def _mark_deleted(self):
         self._set('_deleted', True)
+
+    def _bind(self, binding):
+        self._set('_binding', binding)
+        self._meta._bind(binding)
+
+    def _unbind(self):
+        self._set('_binding', None)
+        self._meta._unbind()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

@@ -5,7 +5,7 @@
 from kernel.activities import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MERGE_SILENT, MERGE_STRICT,
                                PUBLIC_REPLACE_REST_MERGE, REPLACE_ALL, MetaModeError)
 from kernel.entities.chunks import TextChunk
-from kernel.entities.message import Message, ServiceAuthor
+from kernel.entities.message import Message, MessageNotInFeedError, ServiceAuthor
 from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL
 from kernel.events import EventVetoedError, HandlerResult
 from tests.contract.kernel.data_units._support import UnitsContractCase, as_activity, as_module, text_message
@@ -19,7 +19,8 @@ class MessageMutationTest(UnitsContractCase):
         message = text_message('a')
         with self.assertRaises(AttributeError):
             message.author = ServiceAuthor.STDIN
-        self.assertFalse(hasattr(message, 'append_chunk'), 'мутирующих публичных методов у сообщения нет')
+        with self.assertRaises(MessageNotInFeedError):
+            message.append_chunk_atomic(TextChunk('b'))       # вне ленты мутировать нельзя: операции — над лентой
         with as_module('a'):
             mid = acts.kernel_add_message_atomic(root, message)
             live = acts.kernel_get_message_atomic(root, mid)
@@ -27,12 +28,12 @@ class MessageMutationTest(UnitsContractCase):
             self.assertIsNotNone(live.time, 'метку времени ставит ядро при укладке')
             before = live.change_counter
             acts.kernel_append_chunk_atomic(root, mid, TextChunk('b'))
-            self.assertEqual([c.text for c in live.chunks()], ['a', 'b'])
+            self.assertEqual([c.text for c in live.chunks_non_atomic()], ['a', 'b'])
             acts.kernel_insert_chunk_at_atomic(root, mid, 0, TextChunk('z'))
             acts.kernel_remove_chunk_atomic(root, mid, 1)
-            self.assertEqual([c.text for c in live.chunks()], ['z', 'b'])
+            self.assertEqual([c.text for c in live.chunks_non_atomic()], ['z', 'b'])
             self.assertEqual(live.change_counter, before + 3)
-        snapshot = live.chunks()
+        snapshot = live.chunks_non_atomic()
         with self.assertRaises((AttributeError, TypeError)):
             snapshot.append(TextChunk('x'))
 
@@ -127,14 +128,14 @@ class ReplaceContentTest(UnitsContractCase):
                 acts.kernel_replace_message_content_atomic(root, mid, source, 'whatever')
             with self.assertRaises(MetaModeError):
                 acts.kernel_replace_message_content_atomic(root, mid, source, lambda a, b: a)
-        self.assertEqual(live.chunks()[0].text, 'old')
+        self.assertEqual(live.chunks_non_atomic()[0].text, 'old')
 
     def test_replace_all_replaces_own_keys_and_keeps_foreign(self):
         kernel, acts, root, mid, live, source = self._prepare()
         author, ident = live.author, live.id
         with as_module('a'):
             report = acts.kernel_replace_message_content_atomic(root, mid, source, REPLACE_ALL)
-            self.assertEqual(live.chunks()[0].text, 'new')
+            self.assertEqual(live.chunks_non_atomic()[0].text, 'new')
             self.assertIs(live.id, ident)
             self.assertEqual(live.author, author)
             self.assertEqual(live.meta.get(AREA_GLOBAL, 'shared'), 'new')
@@ -166,7 +167,7 @@ class ReplaceContentTest(UnitsContractCase):
             self.assertEqual(len(self.notifications(kernel, 'activities.meta_merge_collision')), count, 'молча')
             acts.kernel_replace_message_content_atomic(root, mid, text_message('z'), KEEP_META)
             self.assertEqual(live.meta.get(AREA_GLOBAL, 'shared'), 'newer')
-            self.assertEqual(live.chunks()[0].text, 'z')
+            self.assertEqual(live.chunks_non_atomic()[0].text, 'z')
             acts.kernel_replace_message_content_atomic(root, mid, source, PUBLIC_REPLACE_REST_MERGE)
             self.assertFalse(live.meta.has(AREA_GLOBAL, 'only_old'), 'публичные заменены')
             self.assertEqual(live.meta.get(AREA_LOCAL, 'a.local'), 'updated')

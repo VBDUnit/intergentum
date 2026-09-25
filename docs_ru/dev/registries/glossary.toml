@@ -74,6 +74,7 @@ kernel_function = [
     "kernel_generate_variant_text_non_atomic",
     "kernel_get_act_atomic",
     "kernel_get_action_context_atomic",
+    "kernel_get_activity_atomic",
     "kernel_get_activity_info_atomic",
     "kernel_get_activity_meta_atomic",
     "kernel_get_acts_atomic",
@@ -1585,7 +1586,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 165
+kernel_function = 166
 kernel_class = 22
 global_variable = 1
 act = 103
@@ -1599,4 +1600,4 @@ meta_key = 69
 setting = 392
 notification = 179
 module = 43
-conflicts = 32
+conflicts = 33

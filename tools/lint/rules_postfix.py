@@ -25,6 +25,10 @@ SRC_000 = 'architecture_000_overview §«постфиксная реформа»
 SRC_000_NAMES = 'architecture_000_overview §«конвенции имён» (п.1, FIX v10.3)'
 SRC_040 = 'architecture_040_kernel §2 (декоратор atomic_operation; З-10)'
 SRC_000_TODO = 'architecture_000_overview TODO «линтер вызовов по контекстам»'
+SRC_ENTITIES = 'architecture_000_overview §«Контракт модуль ↔ ядро» (живые объекты; вердикт 1.7: методы сущностей носят класс операции)'
+#: Файлы живых сущностей ядра, чьи публичные методы — операции и носят постфикс класса (вердикт 1.7).
+#: `Meta` — структура данных как коллекции слоя 006, без постфиксов (вердикт 1.7, вариант «а»); `Feed` приватна.
+ENTITY_FILES = ('kernel/entities/chunks.py', 'kernel/entities/message.py', 'kernel/entities/activity.py')
 
 
 def _kernel_funcs(unit):
@@ -117,6 +121,34 @@ def _check_no_yield(unit):
     return out
 
 
+def _entity_methods(unit):
+    if unit.rel not in ENTITY_FILES:
+        return
+    for node in unit.tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        if any(name in ('dataclass', 'dataclasses.dataclass') for name in decorator_names(node)):
+            continue                      # снимки, карточки, параметры — значения, не живые сущности
+        for member in node.body:
+            if not isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if member.name.startswith('_'):
+                continue
+            names = decorator_names(member)
+            if 'property' in names or 'staticmethod' in names or 'classmethod' in names:
+                continue
+            yield node, member
+
+
+def _check_entity_method_postfix(unit):
+    out = []
+    for cls, method in _entity_methods(unit):
+        if postfix_of(method.name) is None:
+            out.append(Violation(unit.rel, method.lineno, method.col_offset, RULE_ENTITY_METHOD_POSTFIX,
+                                 f'{cls.name}.{method.name}'))
+    return out
+
+
 def _check_kernel_prefix_outside(unit):
     out = []
     for node in ast.walk(unit.tree):
@@ -161,6 +193,10 @@ RULE_NO_YIELD = Rule(
     'atomic_no_yield', SRC_040, KERNEL_AREAS,
     'генератор из атомарной: тело продолжится вне лока, атомарность перестанет существовать',
     _check_no_yield)
+RULE_ENTITY_METHOD_POSTFIX = Rule(
+    'entity_method_postfix', SRC_ENTITIES, KERNEL_AREAS,
+    'публичный метод живой сущности ядра без классового постфикса: метод объекта — операция ядра, класс читается из имени; чтение неизменяемого поля — свойство',
+    _check_entity_method_postfix)
 RULE_KERNEL_PREFIX = Rule(
     'kernel_prefix_outside_kernel', SRC_000_NAMES, (AREA_MODULES, AREA_SYNC),
     'префикс kernel_ вне ядра: по нему отличают функции микроядра от тулов и публичных функций',
@@ -172,5 +208,6 @@ RULE_KERNEL_CLASS = Rule(
 
 RULES = [
     RULE_POSTFIX_PRESENT, RULE_DECORATOR_MATCH, RULE_ASYNC_DEF, RULE_NO_AWAIT,
-    RULE_NO_CALLABLE_PARAM, RULE_NO_SLOW_CALL, RULE_NO_YIELD, RULE_KERNEL_PREFIX, RULE_KERNEL_CLASS,
+    RULE_NO_CALLABLE_PARAM, RULE_NO_SLOW_CALL, RULE_NO_YIELD, RULE_ENTITY_METHOD_POSTFIX, RULE_KERNEL_PREFIX,
+    RULE_KERNEL_CLASS,
 ]

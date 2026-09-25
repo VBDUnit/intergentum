@@ -46,22 +46,22 @@ class AscendingSearchTest(UnitsContractCase):
             predicate = MessagePredicate(meta_key='type', meta_value='tool')
             found_in, message = acts.kernel_find_message_ascending_atomic(grandchild, predicate, SearchOptions())
             self.assertEqual(found_in, root)
-            self.assertEqual(message.chunks()[0].text, 'root')
+            self.assertEqual(message.chunks_non_atomic()[0].text, 'root')
             collected = acts.kernel_collect_messages_ascending_atomic(grandchild, MessagePredicate(meta_key='who'),
                                                                       SearchOptions())
-            self.assertEqual([m.chunks()[0].text for _, m in collected], ['grandchild', 'tool', 'root'])
+            self.assertEqual([m.chunks_non_atomic()[0].text for _, m in collected], ['grandchild', 'tool', 'root'])
             # Родитель умер: его ленты не существует, поиск идёт мимо, родословная внука не меняется.
             acts.kernel_delete_activity_atomic(tool_id)
             collected = acts.kernel_collect_messages_ascending_atomic(grandchild, MessagePredicate(meta_key='who'),
                                                                       SearchOptions())
-            self.assertEqual([m.chunks()[0].text for _, m in collected], ['grandchild', 'root'])
+            self.assertEqual([m.chunks_non_atomic()[0].text for _, m in collected], ['grandchild', 'root'])
             self.assertEqual([card.activity_id for card in acts.kernel_get_activity_info_atomic(grandchild).lineage],
                              [root, tool_id])
             self.assertEqual(acts.kernel_find_live_emitter_atomic(grandchild), root)
             # Опции: пропустить стартовую; не выше непосредственного эмиттера; лимит просмотренных.
             skipped = acts.kernel_collect_messages_ascending_atomic(grandchild, MessagePredicate(meta_key='who'),
                                                                     SearchOptions(skip_start=True))
-            self.assertEqual([m.chunks()[0].text for _, m in skipped], ['root'])
+            self.assertEqual([m.chunks_non_atomic()[0].text for _, m in skipped], ['root'])
             with self.assertRaises(MessageNotFoundError):
                 acts.kernel_find_message_ascending_atomic(grandchild, MessagePredicate(meta_key='nothing'),
                                                           SearchOptions())
@@ -83,7 +83,7 @@ class AscendingSearchTest(UnitsContractCase):
         with as_module('a'):
             collected = acts.kernel_collect_messages_ascending_atomic(inner_root, MessagePredicate(meta_key='who'),
                                                                       SearchOptions())
-            self.assertEqual([m.chunks()[0].text for _, m in collected], ['inner'], 'стенка комнаты непроницаема')
+            self.assertEqual([m.chunks_non_atomic()[0].text for _, m in collected], ['inner'], 'стенка комнаты непроницаема')
             self.assertEqual(acts.kernel_get_activity_info_atomic(inner_root).lineage, (),
                              'корневая начинает родословную с пустой')
             info = acts.kernel_get_activity_info_atomic(inner_room)
@@ -104,11 +104,11 @@ class AscendingSearchTest(UnitsContractCase):
         self._mark(kernel, child, 'c1')
         with as_module('a'):
             found = acts.kernel_find_messages_atomic(root, 'answer')
-            self.assertEqual([m.chunks()[0].text for _, m in found], ['r2', 'r1'], 'задом наперёд по умолчанию')
+            self.assertEqual([m.chunks_non_atomic()[0].text for _, m in found], ['r2', 'r1'], 'задом наперёд по умолчанию')
             found = acts.kernel_find_messages_atomic(root, 'ANSWER', True, backwards=False)
-            self.assertEqual([m.chunks()[0].text for _, m in found], ['r1'])
+            self.assertEqual([m.chunks_non_atomic()[0].text for _, m in found], ['r1'])
             found = acts.kernel_find_in_lineage_atomic(child, 'who', 'R1')
-            self.assertEqual([m.chunks()[0].text for _, m in found], ['r1'], 'строки сравниваются без регистра')
+            self.assertEqual([m.chunks_non_atomic()[0].text for _, m in found], ['r1'], 'строки сравниваются без регистра')
 
     def test_iterative_search_is_refused_under_the_lock(self):
         kernel = self.make_units_kernel()

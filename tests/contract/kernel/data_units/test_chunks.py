@@ -59,21 +59,21 @@ class ChunkImmutabilityTest(UnitsContractCase):
             first = acts.kernel_add_message_atomic(root, Message((named('1'),)))
             second = acts.kernel_add_message_atomic(root, Message((named('2'),)))
             third = acts.kernel_add_message_atomic(root, Message((named('3'),)))
-            names = [acts.kernel_get_message_atomic(root, mid).chunks()[0].visible_name for mid in (first, second, third)]
+            names = [acts.kernel_get_message_atomic(root, mid).chunks_non_atomic()[0].visible_name for mid in (first, second, third)]
             self.assertEqual(names, ['report.txt', 'report (2).txt', 'report (3).txt'])
             # Удалили соседа — никто не переименовался, а новый занимает следующий номер, не освободившийся.
             acts.kernel_remove_message_atomic(root, second)
             fourth = acts.kernel_add_message_atomic(root, Message((named('4'),)))
-            self.assertEqual(acts.kernel_get_message_atomic(root, fourth).chunks()[0].visible_name, 'report (4).txt')
-            self.assertEqual(acts.kernel_get_message_atomic(root, third).chunks()[0].visible_name, 'report (3).txt')
+            self.assertEqual(acts.kernel_get_message_atomic(root, fourth).chunks_non_atomic()[0].visible_name, 'report (4).txt')
+            self.assertEqual(acts.kernel_get_message_atomic(root, third).chunks_non_atomic()[0].visible_name, 'report (3).txt')
             # Приписка — часть хвоста идентификатора навсегда, содержимое то же.
-            copy = acts.kernel_get_message_atomic(root, fourth).chunks()[0]
+            copy = acts.kernel_get_message_atomic(root, fourth).chunks_non_atomic()[0]
             self.assertEqual(custom_tail(copy.id), 'report (4)')
             self.assertEqual(copy.text, '4')
 
     def test_text_chunk_has_no_body_reading_methods(self):
         chunk = TextChunk('t')
-        for name in ('try_read', 'read_async', 'try_read_all', 'read_all_async', 'size', 'temperature', 'is_corrupted'):
+        for name in ('try_read_atomic', 'read_async', 'try_read_all_atomic', 'read_all_async', 'size', 'temperature', 'is_corrupted'):
             self.assertFalse(hasattr(chunk, name), f'у текстового чанка нет {name}')
 
     def test_binary_chunk_is_created_only_by_the_kernel(self):
@@ -100,19 +100,19 @@ class BinaryChunkReadingTest(UnitsAsyncContractCase):
         self.assertTrue(outcome.accepted or chunk.temperature == COLD)
         self.assertEqual(chunk.temperature, COLD)
         # Шапка — синхронно у любого блока; за шапкой — только асинхронно.
-        self.assertEqual(bytes(chunk.try_read(0, HEADER)), body[:HEADER])
-        self.assertIs(chunk.try_read(0, HEADER + 1), NOT_IN_RAM)
-        self.assertIs(chunk.try_read_all(), NOT_IN_RAM)
+        self.assertEqual(bytes(chunk.try_read_atomic(0, HEADER)), body[:HEADER])
+        self.assertIs(chunk.try_read_atomic(0, HEADER + 1), NOT_IN_RAM)
+        self.assertIs(chunk.try_read_all_atomic(), NOT_IN_RAM)
         self.assertEqual(bytes(await chunk.read_async(HEADER, 100)), body[HEADER:HEADER + 100])
         self.assertEqual(bytes(await chunk.read_all_async()), body)
         with self.assertRaises(ValueError):
             await chunk.read_all_async(limit=10)      # весь чанк больше X — отказ, не усечение
         with self.assertRaises(ValueError):
-            chunk.try_read_all(limit=10)
+            chunk.try_read_all_atomic(limit=10)
         warmed = await chunk.request_warm_async()
         self.assertTrue(warmed.accepted)
         self.assertEqual(chunk.temperature, HOT)
-        self.assertEqual(bytes(chunk.try_read_all()), body)
+        self.assertEqual(bytes(chunk.try_read_all_atomic()), body)
 
     async def test_binary_chunk_from_file_and_shared_block_between_chunks(self):
         kernel = self.make_units_kernel()
@@ -131,4 +131,4 @@ class BinaryChunkReadingTest(UnitsAsyncContractCase):
             kernel.activities.kernel_attach_chunk_by_id_atomic(root, second, chunk.id)
             m1 = kernel.activities.kernel_get_message_atomic(root, first)
             m2 = kernel.activities.kernel_get_message_atomic(root, second)
-        self.assertIs(m1.chunks()[0], m2.chunks()[1], 'чанк разделён по ссылке, байты не копируются')
+        self.assertIs(m1.chunks_non_atomic()[0], m2.chunks_non_atomic()[1], 'чанк разделён по ссылке, байты не копируются')

@@ -108,7 +108,7 @@ class RoomTest(UnitsContractCase):
         self.assertIs(acts._feed_of(room_id), acts._feed_of(root), 'буквально один объект')
         self.add(kernel, room_id, 'снаружи')
         self.add(kernel, root, 'изнутри')
-        self.assertEqual([m.chunks()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)], ['снаружи', 'изнутри'])
+        self.assertEqual([m.chunks_non_atomic()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)], ['снаружи', 'изнутри'])
         self.assertEqual(acts.kernel_get_feed_length_atomic(room_id), 2)
 
     def test_root_may_be_a_tool_and_gets_the_first_message_from_the_kernel(self):
@@ -121,17 +121,17 @@ class RoomTest(UnitsContractCase):
         messages = acts.kernel_get_feed_messages_non_atomic(root)
         self.assertEqual(len(messages), 1, 'гарантия ядра: в ленте инструментальной ≥ 1 сообщение')
         self.assertEqual(messages[0].author, root)
-        text = messages[0].chunks()[0].text
+        text = messages[0].chunks_non_atomic()[0].text
         self.assertIn('summarize', text)
         self.assertIn('path', text)
         self.assertNotIn('начинает', text)
         bare = self.tool(kernel, root, 'noop')
-        self.assertIn('без аргументов', acts.kernel_get_feed_messages_non_atomic(bare)[0].chunks()[0].text)
+        self.assertIn('без аргументов', acts.kernel_get_feed_messages_non_atomic(bare)[0].chunks_non_atomic()[0].text)
         chunk = TextChunk('payload', identifier=new_identifier_with_custom_tail(ChunkId, 'input'))
         with_chunks = self.tool(kernel, root, 'read', (('files', (chunk,)),))
         first = acts.kernel_get_feed_messages_non_atomic(with_chunks)[0]
-        self.assertIs(first.chunks()[1], chunk, 'чанковые аргументы — по ссылке')
-        self.assertIn('input.txt', first.chunks()[0].text, 'в тексте — видимая форма')
+        self.assertIs(first.chunks_non_atomic()[1], chunk, 'чанковые аргументы — по ссылке')
+        self.assertIn('input.txt', first.chunks_non_atomic()[0].text, 'в тексте — видимая форма')
 
     def test_root_cannot_be_deleted_as_an_ordinary_activity_and_room_cannot_be_a_root(self):
         kernel = self.make_units_kernel()
@@ -195,7 +195,7 @@ class ToolCallPrintTest(UnitsContractCase):
                                                            ((AREA_GLOBAL, 'export', ('network',)),))
             message = acts.kernel_get_message_atomic(root, mid)
             self.assertEqual(message.meta.get(AREA_GLOBAL, 'export'), ('network',))
-        text = message.chunks()[0].text
+        text = message.chunks_non_atomic()[0].text
         self.assertTrue(text.startswith('tool: download\n'), text)
         self.assertIn('url: http://h/x', text)
         self.assertIn('files: |\n  a.txt', text)

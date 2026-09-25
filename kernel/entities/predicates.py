@@ -87,7 +87,7 @@ class MessagePredicate:
             if not _compare(self.meta_condition, value, self.meta_value):
                 return False
         if self.kind is not None:
-            chunks = message.chunks()
+            chunks = message.chunks_non_atomic()
             if self.kind == KIND_EMPTY and chunks:
                 return False
             if self.kind == KIND_NON_EMPTY and not chunks:

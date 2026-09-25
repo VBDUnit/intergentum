@@ -13,7 +13,7 @@
 Служебная обвязка (ленивые кеши вычислимых свойств) — у текстового при чанке, у бинарного при блоке
 (шарится между чанками одного блока); в снимки не входит.
 
-`BinaryChunk` держит блок (internal, наружу не отдаётся) и менеджер блоков; рождается только функциями ядра
+`BinaryChunk` держит блок (internal, наружу не отдаётся) и менеджер блоков; методы носят класс операции постфиксом (`try_read_atomic`, `read_async`, …), чтения неизменяемых полей — свойства; рождается только функциями ядра
 `kernel_create_binary_chunk_from_bytes_atomic` / `..._from_file_async` — конструктор принимает лишь готовый
 `ByteBlock`, байтами его не позвать.
 """
@@ -182,9 +182,9 @@ class BinaryChunk(Chunk):
     def _same_block(self, other):
         return isinstance(other, BinaryChunk) and other._block is self._block
 
-    # --- четыре метода чтения (арх 010 §5) ---
+    # --- четыре метода чтения (арх 010 §5); имена — с классом операции, как у функций ядра (вердикт 1.7) ---
 
-    def try_read(self, offset, size):
+    def try_read_atomic(self, offset, size):
         """Синхронная попытка: байты (шапка у любого, тело у горячего) либо `NOT_IN_RAM`; ошибки — по канону."""
         return self._blocks.kernel_try_read_block_atomic(self._block, offset, size)
 
@@ -198,9 +198,9 @@ class BinaryChunk(Chunk):
             raise ValueError(f'чанк {self.visible_name} из {self._block.size} байт больше предела {what} {limit}: '
                              f'читай диапазонами')
 
-    def try_read_all(self, limit=TRY_READ_ALL_LIMIT):
+    def try_read_all_atomic(self, limit=TRY_READ_ALL_LIMIT):
         self._check_limit(limit, 'синхронного чтения целиком')
-        return self.try_read(0, self._block.size)
+        return self.try_read_atomic(0, self._block.size)
 
     async def read_all_async(self, limit=READ_ALL_LIMIT):
         self._check_limit(limit, 'асинхронного чтения целиком')
@@ -214,7 +214,7 @@ class BinaryChunk(Chunk):
     async def request_warm_async(self):
         return await self._blocks.kernel_request_temperature_async(self._block, HOT)
 
-    def debug_snapshot(self):
+    def debug_snapshot_non_atomic(self):
         return {'id': str(self._id) if self._id is not None else None, 'extension': self._extension,
                 'type_hint': self._type_hint, 'block': self._block.debug_snapshot()}
 

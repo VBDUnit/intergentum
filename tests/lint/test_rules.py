@@ -52,6 +52,7 @@ REL_BY_RULE = {
     'event_scope_match': ('kernel/demo.py', 'kernel/demo.py'),
     'event_exists_in_registry': ('kernel/demo.py', 'kernel/demo.py'),
     'event_derived_from_operation': ('kernel/demo.py', 'kernel/demo.py'),
+    'entity_method_postfix': ('kernel/entities/message.py', 'kernel/entities/message.py'),
 }
 
 

@@ -30,7 +30,7 @@ class FeedStressTest(UnitsContractCase):
                             acts.kernel_remove_message_atomic(root, mine.pop(0))
                         selection = acts.kernel_get_feed_messages_non_atomic(root, 0, 10_000)
                         for message in selection:
-                            if not message.chunks() or message.change_counter < 0:
+                            if not message.chunks_non_atomic() or message.change_counter < 0:
                                 raise AssertionError('порванное чтение')
                         length = acts.kernel_get_feed_length_atomic(root)
                         if length < 0:

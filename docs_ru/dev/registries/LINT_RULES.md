@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 27. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
+Правил: 28. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
 
 | Правило | Области | Источник канона | Что запрещает |
 |---|---|---|---|
@@ -14,6 +14,7 @@
 | `base64_outside_protocol` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/` | discipline_plate п.5 (сериализация одна, своя, бинарная — 078) | base64 вне границы чужого протокола: внутри системы байты живут байтами, кодировать их в текст незачем; на чужой границе (data-URI, inline-данные MCP и HTTP) он неизбежен — и только там |
 | `cross_module_import` | `modules/`, `kernel/`, `kernel/acts/builtin/`, `sync/` | architecture_060_modules / discipline_plate п.3 (ядро не зависит от модулей; модуль — через ctx) | прямой импорт чужого модуля: ядро не зависит от модулей никогда, а модуль ходит к соседу только публичной функцией по обязательной процедуре (загружен? есть? сигнатура?) |
 | `dynamic_regex` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/` | discipline_plate п.5 (re — только статичные шаблоны из кода; остальное — TyphonRegex) | регекс по нелитеральному шаблону: шаблон от агента или извне идёт в TyphonRegex, не в re |
+| `entity_method_postfix` | `kernel/`, `kernel/acts/builtin/` | architecture_000_overview §«Контракт модуль ↔ ядро» (живые объекты; вердикт 1.7: методы сущностей носят класс операции) | публичный метод живой сущности ядра без классового постфикса: метод объекта — операция ядра, класс читается из имени; чтение неизменяемого поля — свойство |
 | `event_derived_from_operation` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_050_events §2 (вердикт v26.53-lm: правило имён и скоупа) + events_catalog_scopes | производное событие от несуществующей операции ядра: пара before_/after_ выводится из имени мутирующей операции, а не сочиняется |
 | `event_exists_in_registry` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_050_events §2 (вердикт v26.53-lm: правило имён и скоупа) + events_catalog_scopes | событие, которого нет в реестре имён: подписка или эмит по выдуманному имени не сработает никогда и молча — имя берётся из глоссария, а не из памяти |
 | `event_name_postfix` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_050_events §2 (вердикт v26.53-lm: правило имён и скоупа) + events_catalog_scopes | имя события без постфикса скоупа: по постфиксу выбирается эмит (kernel_emit_atomic / kernel_emit_non_atomic) |

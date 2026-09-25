@@ -87,18 +87,18 @@ def _id_from_text(text):
     return kind(text) if kind is not None else None
 
 
-class _MessageMetaHost:
-    """Привязка меты сообщения к ленте: мутация → атомарная операция ядра с событиями изменения сообщения."""
+class _MessageBinding:
+    """Привязка сообщения (и его меты) к ленте: методы-операции объекта и мутации меты уходят в операции менеджера."""
 
-    __slots__ = ('_manager', 'activity_id', 'message_id')
+    __slots__ = ('manager', 'activity_id', 'message_id')
 
     def __init__(self, manager, activity_id, message_id):
-        self._manager = manager
+        self.manager = manager
         self.activity_id = activity_id
         self.message_id = message_id
 
     def apply(self, mutation):
-        return self._manager.kernel_change_message_meta_atomic(self.activity_id, self.message_id, mutation)
+        return self.manager.kernel_change_message_meta_atomic(self.activity_id, self.message_id, mutation)
 
 
 class KernelActivityManager(KernelSubsystem):
@@ -159,12 +159,12 @@ class KernelActivityManager(KernelSubsystem):
         return activity
 
     def _feed_of(self, activity_id):
-        return self._activity(activity_id).feed
+        return self._activity(activity_id)._feed
 
     def _message(self, activity, message_id):
         if not isinstance(message_id, MessageId):
             raise MessageNotFoundError(f'идентификатор сообщения — MessageId, получено {message_id!r}')
-        found, message = activity.feed.try_get(message_id)
+        found, message = activity._feed.try_get(message_id)
         if not found:
             raise MessageNotFoundError(f'сообщения {message_id.value} нет в ленте {activity.id.value}')
         return message
@@ -227,7 +227,7 @@ class KernelActivityManager(KernelSubsystem):
         return self._copy_chunk_with_tail(chunk, final)
 
     def _ensure_unique_tails(self, feed, message):
-        for index, chunk in enumerate(message.chunks()):
+        for index, chunk in enumerate(message.chunks_non_atomic()):
             if custom_tail(chunk.id) is None:
                 continue
             unique = self._unique_chunk(feed, chunk)
@@ -236,17 +236,17 @@ class KernelActivityManager(KernelSubsystem):
 
     def _place(self, activity, message, index):
         """Уложить сообщение в ленту: хвосты, метка времени и автор, привязка меты, вставка."""
-        feed = activity.feed
+        feed = activity._feed
         self._ensure_unique_tails(feed, message)
         message._stamp(self._default_author(), self._now())
         feed._insert(index, message)
-        message.meta._bind(_MessageMetaHost(self, activity.id, message.id))
+        message._bind(_MessageBinding(self, activity.id, message.id))
         self._mutations.increment()
 
     def _take_out(self, activity, message_id):
-        message = activity.feed._remove(message_id)
+        message = activity._feed._remove(message_id)
         if message is not None:
-            message.meta._unbind()
+            message._unbind()
             message._mark_deleted()
         return message
 
@@ -271,9 +271,14 @@ class KernelActivityManager(KernelSubsystem):
             return False
         return self._registry.contains(activity_id)
 
+    @atomic_operation('activities.get_activity')
+    def kernel_get_activity_atomic(self, activity_id):
+        """Живая активность (`AgentActivity` / `ToolActivity` / `Room`): поля закрыты, операции — методами."""
+        return self._activity(activity_id)
+
     @atomic_operation('activities.get_info')
     def kernel_get_activity_info_atomic(self, activity_id):
-        return self._activity(activity_id).info()
+        return self._activity(activity_id)._info()
 
     @atomic_operation('activities.get_emitter')
     def kernel_get_emitter_atomic(self, activity_id):
@@ -321,7 +326,7 @@ class KernelActivityManager(KernelSubsystem):
         """Универсальное «дай поколение»: активность/комната → поколение ленты; сообщение → его счётчик."""
         if isinstance(target, Message):
             return target.change_counter
-        return self._activity(target).feed.change_counter
+        return self._activity(target)._feed.change_counter
 
     # --- активности: создание ---
 
@@ -329,7 +334,7 @@ class KernelActivityManager(KernelSubsystem):
     def _lineage_for(emitter, room_id):
         if emitter is None or isinstance(emitter, Room) or emitter.room_id != room_id:
             return ()
-        return emitter.lineage + (emitter.card(),)
+        return emitter.lineage + (emitter._card(),)
 
     def _register(self, activity):
         self._registry.set(activity.id, activity)
@@ -378,9 +383,9 @@ class KernelActivityManager(KernelSubsystem):
         self._emit_before(CREATE_AGENT, lambda: ActivityPayload(kind=AGENT, emitter_id=emitter_id, room_id=room_id,
                                                                 params=params))
         identifier = AgentActivityId.generate()
-        activity = AgentActivity(identifier, emitter.id if emitter is not None else None, room_id,
+        activity = AgentActivity(self, identifier, emitter.id if emitter is not None else None, room_id,
                                  system_acts.wall_clock_text(), Feed(identifier.value), self._lineage_for(emitter, room_id))
-        activity.feed.subscribe(activity, container=True)
+        activity._feed.subscribe(activity, container=True)
         self._apply_meta_pairs(activity.meta, params.meta)
         self._register(activity)
         self._emit_after(CREATE_AGENT, lambda: ActivityPayload(activity_id=identifier, kind=AGENT,
@@ -400,9 +405,9 @@ class KernelActivityManager(KernelSubsystem):
         self._emit_before(CREATE_TOOL, lambda: ActivityPayload(kind=TOOL, emitter_id=emitter.id, room_id=room_id,
                                                                params=params))
         identifier = ToolActivityId.generate()
-        activity = ToolActivity(identifier, emitter.id, room_id, system_acts.wall_clock_text(), Feed(identifier.value),
+        activity = ToolActivity(self, identifier, emitter.id, room_id, system_acts.wall_clock_text(), Feed(identifier.value),
                                 self._lineage_for(emitter, room_id), params.tool_name, owner)
-        activity.feed.subscribe(activity, container=True)
+        activity._feed.subscribe(activity, container=True)
         self._apply_meta_pairs(activity.meta, params.meta)
         self._register(activity)
         self._write_first_message(activity, params.arguments)
@@ -436,11 +441,12 @@ class KernelActivityManager(KernelSubsystem):
         root_id = root_cls.generate()
         feed = Feed(root_id.value)
         created = system_acts.wall_clock_text()
-        room = Room(room_id, emitter_id, parent_room, created, feed, self._lineage_for(emitter, parent_room), owner, root_id)
+        room = Room(self, room_id, emitter_id, parent_room, created, feed, self._lineage_for(emitter, parent_room), owner,
+                    root_id)
         if root_cls is ToolActivityId:
-            root = ToolActivity(root_id, room_id, room_id, created, feed, (), root_params.tool_name, owner)
+            root = ToolActivity(self, root_id, room_id, room_id, created, feed, (), root_params.tool_name, owner)
         else:
-            root = AgentActivity(root_id, room_id, room_id, created, feed, ())
+            root = AgentActivity(self, root_id, room_id, room_id, created, feed, ())
         # Контейнерное ребро ленты — корневая (владелец); комната — пассажир того же объекта.
         feed.subscribe(root, container=True)
         feed.subscribe(room, container=False)
@@ -461,7 +467,7 @@ class KernelActivityManager(KernelSubsystem):
     def _delete_one(self, activity):
         """Непосредственное удаление (одна дверь для обычного удаления и сноса): событие «перед» без вето,
         снятие с реестра, событие «после». Лента остаётся у держателей ссылок как есть."""
-        last = activity.feed.messages()
+        last = activity._feed.messages()
         last_message = last[-1] if last else None
         result = self._events.kernel_emit_lazy_atomic(DELETE[0], lambda: ActivityDeletePayload(
             activity_id=activity.id, kind=activity.kind, emitter_id=activity.emitter_id, room_id=activity.room_id,
@@ -471,7 +477,7 @@ class KernelActivityManager(KernelSubsystem):
                          f'вето на удаление активности {activity.id.value} не предусмотрено (несущая механика '
                          f'пересылки; отменять поздно): {"; ".join(f"{who}: {why}" for who, why in result.vetoes)}')
         self._unregister(activity)
-        activity.feed.unsubscribe(activity)
+        activity._feed.unsubscribe(activity)
         self._events.kernel_emit_lazy_atomic(DELETE[1], lambda: ActivityDeletePayload(
             activity_id=activity.id, kind=activity.kind, emitter_id=activity.emitter_id, room_id=activity.room_id,
             last_message=last_message, is_root=activity.is_root))
@@ -531,7 +537,7 @@ class KernelActivityManager(KernelSubsystem):
 
     @atomic_operation('activities.get_feed_length')
     def kernel_get_feed_length_atomic(self, activity_id):
-        return self._activity(activity_id).feed.length()
+        return self._activity(activity_id)._feed.length()
 
     @atomic_operation('activities.get_message')
     def kernel_get_message_atomic(self, activity_id, message_id):
@@ -539,14 +545,14 @@ class KernelActivityManager(KernelSubsystem):
 
     @atomic_operation('activities.get_message_at')
     def kernel_get_message_at_atomic(self, activity_id, index):
-        found, message = self._activity(activity_id).feed._order.try_get(index)
+        found, message = self._activity(activity_id)._feed._order.try_get(index)
         if not found:
             raise MessageNotFoundError(f'в ленте {activity_id.value} нет сообщения с индексом {index}')
         return message
 
     @atomic_operation('activities.get_feed_generations')
     def kernel_get_feed_generations_atomic(self, activity_id):
-        return tuple((message.id, message.change_counter) for message in self._activity(activity_id).feed.messages())
+        return tuple((message.id, message.change_counter) for message in self._activity(activity_id)._feed.messages())
 
     def kernel_get_feed_messages_non_atomic(self, activity_id, from_index=0, max_count=None):
         """Живая выборка: кортеж живых сообщений на момент; `max_count` — потолок, не точное число."""
@@ -554,12 +560,12 @@ class KernelActivityManager(KernelSubsystem):
             raise ValueError(f'from_index — целое ≥ 0, получено {from_index!r}')
         if max_count is not None and (not isinstance(max_count, int) or isinstance(max_count, bool) or max_count < 0):
             raise ValueError(f'max_count — целое ≥ 0 или None, получено {max_count!r}')
-        messages = self._activity(activity_id).feed.messages()
+        messages = self._activity(activity_id)._feed.messages()
         return messages[from_index:] if max_count is None else messages[from_index:from_index + max_count]
 
     def _message_snapshot(self, message, light):
         chunks = tuple(ChunkStub(chunk.id, chunk.visible_name, chunk.size, chunk.type_hint, chunk.extension)
-                       if light and isinstance(chunk, BinaryChunk) else chunk for chunk in message.chunks())
+                       if light and isinstance(chunk, BinaryChunk) else chunk for chunk in message.chunks_non_atomic())
         return MessageSnapshot(message.id, message.author, message.time, message.meta.pairs(), chunks,
                                message.change_counter, message.is_deleted)
 
@@ -567,7 +573,7 @@ class KernelActivityManager(KernelSubsystem):
         """Снимок ленты по постулату снимков: снимки сообщений и мет; `light` — бинарные чанки заглушками."""
         activity = self._activity(activity_id)
         messages = self.kernel_get_feed_messages_non_atomic(activity_id, from_index, max_count)
-        return FeedSnapshot(activity_id, activity.feed.change_counter,
+        return FeedSnapshot(activity_id, activity._feed.change_counter,
                             tuple(self._message_snapshot(message, light) for message in messages))
 
     @staticmethod
@@ -584,7 +590,7 @@ class KernelActivityManager(KernelSubsystem):
     @atomic_operation('activities.find_messages')
     def kernel_find_messages_atomic(self, activity_id, meta_key, meta_value=None, backwards=True):
         """Поиск по текущей ленте по ключу меты (и значению); задом наперёд по умолчанию."""
-        messages = self._activity(activity_id).feed.messages()
+        messages = self._activity(activity_id)._feed.messages()
         if backwards:
             messages = messages[::-1]
         return tuple((message.id, message) for message in messages if self._meta_matches(message, meta_key, meta_value))
@@ -611,7 +617,7 @@ class KernelActivityManager(KernelSubsystem):
         seen = 0
         out = []
         for activity in self._trajectory(start, options):
-            messages = activity.feed.messages()
+            messages = activity._feed.messages()
             if options.backwards:
                 messages = messages[::-1]
             for message in messages:
@@ -631,7 +637,7 @@ class KernelActivityManager(KernelSubsystem):
         start = self._activity(activity_id)
         out = []
         for activity in self._trajectory(start, SearchOptions()):
-            for message in activity.feed.messages()[::-1]:
+            for message in activity._feed.messages()[::-1]:
                 if self._meta_matches(message, meta_key, meta_value):
                     out.append((message.id, message))
                     if first_only:
@@ -675,15 +681,15 @@ class KernelActivityManager(KernelSubsystem):
         activity = self._activity(activity_id)
         self._check_message(message)
         if anchor is not None:
-            position = activity.feed.index_of(anchor)
+            position = activity._feed.index_of(anchor)
             if position < 0:
                 raise MessageNotFoundError(f'якорного сообщения {anchor.value} в ленте {activity_id.value} нет')
             index = position + 1
         elif index is not None:
-            length = activity.feed.length()
+            length = activity._feed.length()
             if not isinstance(index, int) or isinstance(index, bool) or index < 0 or index > length:
                 raise FeedRangeError(f'индекс {index!r} вне ленты {activity_id.value} длиной {length}')
-        position = index if index is not None else activity.feed.length()
+        position = index if index is not None else activity._feed.length()
         self._emit_before(pair, lambda: MessagePayload(activity_id=activity_id, message_id=message.id, message=message,
                                                        position=position))
         self._place(activity, message, index)
@@ -751,7 +757,7 @@ class KernelActivityManager(KernelSubsystem):
         if not isinstance(mutation, MetaMutation):
             raise TypeError('мутация меты — MetaMutation')
         found, activity = self._registry.try_get(activity_id)
-        message = activity.feed.try_get(message_id)[1] if found else None
+        message = activity._feed.try_get(message_id)[1] if found else None
         if message is None:
             # Ленты или сообщения уже нет (удалено между вызовом и замком): мета живёт дальше без событий.
             raise MessageNotFoundError(f'сообщения {message_id.value} в ленте {activity_id.value} больше нет')
@@ -766,7 +772,7 @@ class KernelActivityManager(KernelSubsystem):
             raise TypeError(f'чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
 
         def apply():
-            message._append_chunk(self._unique_chunk(activity.feed, chunk))
+            message._append_chunk(self._unique_chunk(activity._feed, chunk))
         self._change(APPEND_CHUNK, activity, message, f'append chunk {chunk.visible_name}', apply)
 
     @atomic_operation('activities.insert_chunk_at')
@@ -775,26 +781,26 @@ class KernelActivityManager(KernelSubsystem):
         message = self._message(activity, message_id)
         if not isinstance(chunk, Chunk):
             raise TypeError(f'чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
-        if not isinstance(index, int) or isinstance(index, bool) or index < 0 or index > message.chunk_count():
+        if not isinstance(index, int) or isinstance(index, bool) or index < 0 or index > message.chunk_count_non_atomic():
             raise FeedRangeError(f'индекс чанка {index!r} вне сообщения {message_id.value}')
 
         def apply():
-            message._insert_chunk(index, self._unique_chunk(activity.feed, chunk))
+            message._insert_chunk(index, self._unique_chunk(activity._feed, chunk))
         self._change(INSERT_CHUNK, activity, message, f'insert chunk at {index}', apply)
 
     @atomic_operation('activities.remove_chunk')
     def kernel_remove_chunk_atomic(self, activity_id, message_id, index):
         activity = self._activity(activity_id)
         message = self._message(activity, message_id)
-        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < message.chunk_count():
+        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < message.chunk_count_non_atomic():
             raise FeedRangeError(f'индекс чанка {index!r} вне сообщения {message_id.value}')
         return self._change(REMOVE_CHUNK, activity, message, f'remove chunk at {index}', lambda: message._remove_chunk(index))
 
     def _find_chunk(self, activity, chunk_id):
         """Чанк по id в разрешённой области: лента активности + ленты живых предков в комнате (правило М-7)."""
         for candidate in self._trajectory(activity, SearchOptions()):
-            for message in candidate.feed.messages():
-                for chunk in message.chunks():
+            for message in candidate._feed.messages():
+                for chunk in message.chunks_non_atomic():
                     if chunk.identifier_generated and chunk.id == chunk_id:
                         return chunk
         raise ChunkNotFoundError(f'чанк {chunk_id.value} не найден в ленте {activity.id.value} и родословной комнаты')
@@ -808,16 +814,16 @@ class KernelActivityManager(KernelSubsystem):
             raise ChunkNotFoundError(f'идентификатор чанка — ChunkId, получено {chunk_id!r}')
         chunk = self._find_chunk(activity, chunk_id)
         if position is not None and (not isinstance(position, int) or isinstance(position, bool)
-                                     or not 0 <= position <= message.chunk_count()):
+                                     or not 0 <= position <= message.chunk_count_non_atomic()):
             raise FeedRangeError(f'позиция {position!r} вне сообщения {message_id.value}')
 
         def apply():
             tail = custom_tail(chunk.id)
             placed = chunk
             if tail is not None:
-                already = any(existing is chunk for existing in message.chunks())
-                if not already and activity.feed.tail_taken(tail) and not self._tail_belongs_here(activity.feed, chunk):
-                    placed = self._unique_chunk(activity.feed, chunk)
+                already = any(existing is chunk for existing in message.chunks_non_atomic())
+                if not already and activity._feed.tail_taken(tail) and not self._tail_belongs_here(activity._feed, chunk):
+                    placed = self._unique_chunk(activity._feed, chunk)
             if position is None:
                 message._append_chunk(placed)
             else:
@@ -829,7 +835,7 @@ class KernelActivityManager(KernelSubsystem):
     def _tail_belongs_here(feed, chunk):
         """Хвост занят этим же чанком в этой ленте (разделение по ссылке внутри ленты — не коллизия)."""
         for message in feed.messages():
-            for existing in message.chunks():
+            for existing in message.chunks_non_atomic():
                 if existing is chunk:
                     return True
         return False
@@ -891,8 +897,8 @@ class KernelActivityManager(KernelSubsystem):
         owner = _identity()
 
         def apply():
-            chunks = tuple(self._unique_chunk(activity.feed, chunk) if custom_tail(chunk.id) is not None else chunk
-                           for chunk in source_message.chunks())
+            chunks = tuple(self._unique_chunk(activity._feed, chunk) if custom_tail(chunk.id) is not None else chunk
+                           for chunk in source_message.chunks_non_atomic())
             message._replace_chunks(chunks)
             return self._merge_meta(message.meta, source_message.meta, meta_mode, owner)
         if meta_mode == MERGE_STRICT:
@@ -917,14 +923,14 @@ class KernelActivityManager(KernelSubsystem):
         self._check_message(message)
         existing = None
         if message_id_or_none is not None and isinstance(message_id_or_none, MessageId):
-            existing = activity.feed.try_get(message_id_or_none)[1]
+            existing = activity._feed.try_get(message_id_or_none)[1]
         if existing is None:
             return self._add(REPLACE_OR_ADD, activity_id, message, None)
         owner = _identity()
 
         def apply():
-            existing._replace_chunks(tuple(self._unique_chunk(activity.feed, chunk) if custom_tail(chunk.id) is not None
-                                           else chunk for chunk in message.chunks()))
+            existing._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk) if custom_tail(chunk.id) is not None
+                                           else chunk for chunk in message.chunks_non_atomic()))
             self._merge_meta(existing.meta, message.meta, MERGE_SILENT, owner)
             return existing.id
         return self._change(REPLACE_OR_ADD, activity, existing, 'replace or add', apply, data=True, meta=True)
@@ -932,7 +938,7 @@ class KernelActivityManager(KernelSubsystem):
     def _replace_span(self, pair, activity, start, count, new_messages):
         """Общее ядро замен диапазона: удалить `count` сообщений с позиции `start`, вставить новые туда же."""
         new_messages = tuple(self._check_message(message) for message in new_messages)
-        old = activity.feed.messages()[start:start + count]
+        old = activity._feed.messages()[start:start + count]
         old_ids = tuple(message.id for message in old)
         self._emit_before(pair, lambda: MessagesPayload(activity_id=activity.id, items=tuple((activity.id, m) for m in new_messages),
                                                         message_ids=old_ids))
@@ -950,8 +956,8 @@ class KernelActivityManager(KernelSubsystem):
     def kernel_replace_feed_range_atomic(self, activity_id, from_message_id, to_message_id, new_messages):
         """Замена диапазона по якорным id включительно; якорь исчез или порядок обратный — отказ целиком."""
         activity = self._activity(activity_id)
-        start = activity.feed.index_of(from_message_id)
-        end = activity.feed.index_of(to_message_id)
+        start = activity._feed.index_of(from_message_id)
+        end = activity._feed.index_of(to_message_id)
         if start < 0 or end < 0:
             missing = from_message_id if start < 0 else to_message_id
             raise FeedRangeError(f'якорь {missing.value} исчез из ленты {activity_id.value}: замена диапазона отвергнута')
@@ -966,14 +972,14 @@ class KernelActivityManager(KernelSubsystem):
         activity = self._activity(activity_id)
         new_messages = tuple(self._check_message(message) for message in new_messages)
         matched = []
-        for message in activity.feed.messages():
+        for message in activity._feed.messages():
             if self._meta_matches(message, meta_key, None):
                 matched.append(message)
             elif stop_when_key_not_found:
                 break
         if not matched:
             return ()
-        first = activity.feed.index_of(matched[0].id)
+        first = activity._feed.index_of(matched[0].id)
         matched_ids = tuple(message.id for message in matched)
         self._emit_before(REPLACE_BY_META, lambda: MessagesPayload(activity_id=activity_id, message_ids=matched_ids,
                                                                    items=tuple((activity_id, m) for m in new_messages)))
@@ -990,7 +996,7 @@ class KernelActivityManager(KernelSubsystem):
     @atomic_operation('activities.replace_messages_by_indexes')
     def kernel_replace_messages_by_indexes_atomic(self, activity_id, start_index, count, new_messages):
         activity = self._activity(activity_id)
-        length = activity.feed.length()
+        length = activity._feed.length()
         if (not isinstance(start_index, int) or not isinstance(count, int) or isinstance(start_index, bool)
                 or isinstance(count, bool) or start_index < 0 or count < 0 or start_index + count > length):
             raise FeedRangeError(f'диапазон {start_index!r}+{count!r} вне ленты {activity_id.value} длиной {length}')

@@ -56,7 +56,7 @@ class FeedMutationTest(UnitsContractCase):
             with self.assertRaises(MessageNotFoundError):
                 acts.kernel_get_message_atomic(root, mid)
         self.assertTrue(live.is_deleted)
-        self.assertEqual(live.chunks()[0].text, 'x', 'объект жив у держателя')
+        self.assertEqual(live.chunks_non_atomic()[0].text, 'x', 'объект жив у держателя')
         self.assertEqual(seen[0].message_id, mid)
         with as_module('a'):
             live.meta.set(AREA_GLOBAL, 'k', 1)               # мета удалённого мутирует без событий ядра, не падает
@@ -70,12 +70,12 @@ class FeedMutationTest(UnitsContractCase):
             c = acts.kernel_add_message_atomic(root, text_message('c'))
             b = acts.kernel_insert_message_after_atomic(root, a, text_message('b'))
             z = acts.kernel_insert_message_at_atomic(root, 0, text_message('z'))
-            texts = [m.chunks()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
+            texts = [m.chunks_non_atomic()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
             self.assertEqual(texts, ['z', 'a', 'b', 'c'])
             replaced = acts.kernel_replace_or_add_message_atomic(root, b, text_message('B'))
             self.assertEqual(replaced, b, 'замена сохраняет id')
             added = acts.kernel_replace_or_add_message_atomic(root, None, text_message('d'))
-            texts = [m.chunks()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
+            texts = [m.chunks_non_atomic()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
             self.assertEqual(texts, ['z', 'a', 'B', 'c', 'd'])
             self.assertNotIn(added, (z, a, b, c))
             with self.assertRaises(MessageNotFoundError):
@@ -88,7 +88,7 @@ class FeedMutationTest(UnitsContractCase):
         with as_module('a'):
             ids = [acts.kernel_add_message_atomic(root, text_message(t)) for t in 'abcde']
             new_ids = acts.kernel_replace_feed_range_atomic(root, ids[1], ids[3], (text_message('X'), text_message('Y')))
-            texts = [m.chunks()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
+            texts = [m.chunks_non_atomic()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
             self.assertEqual(texts, ['a', 'X', 'Y', 'e'])
             self.assertEqual(len(new_ids), 2)
             with self.assertRaises(FeedRangeError):
@@ -108,13 +108,13 @@ class FeedMutationTest(UnitsContractCase):
             replacement = text_message('R')
             replacement.meta.set(AREA_GLOBAL, 'role', 'y')
             acts.kernel_replace_messages_by_meta_atomic(root, 'role', (replacement,))
-            texts = [m.chunks()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
+            texts = [m.chunks_non_atomic()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
             self.assertEqual(texts, ['R', 'task', 'r3'], 'до первого сообщения без ключа')
             acts.kernel_replace_messages_by_meta_atomic(root, 'role', (), stop_when_key_not_found=False)
-            texts = [m.chunks()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
+            texts = [m.chunks_non_atomic()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
             self.assertEqual(texts, ['task'])
             acts.kernel_replace_messages_by_indexes_atomic(root, 0, 1, (text_message('t1'), text_message('t2')))
-            texts = [m.chunks()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
+            texts = [m.chunks_non_atomic()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
             self.assertEqual(texts, ['t1', 't2'])
 
 

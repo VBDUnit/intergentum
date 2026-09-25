@@ -9,8 +9,12 @@
     ToolActivity(Activity)   — плюс имя тула и модуль-владелец; исполняющийся код живёт в обвязке менеджера тулов
     Room(ToolActivity)       — плюс корневая активность; имя тула всегда `room` (комната — вид инструментальной)
 
-Поведения (тело, ожидание, завершение) нет ни у одной записи — только данные; наружу запись не отдаётся, только
-инфо-снимок той же иерархии (`ActivityInfo` / `AgentActivityInfo` / `ToolActivityInfo` / `RoomInfo`). Всё, кроме
+Поведения (тело, ожидание, завершение) нет ни у одного класса — только данные и методы-операции. Модулю активность
+отдаётся ЖИВЫМ объектом (`kernel_get_activity_atomic`): её публичные методы — делегаты в операции менеджера
+активностей (реализация одна, там же замок ядра и события); имена носят класс операции постфиксом, как функции
+ядра (вердикт 1.7), чтения неизменяемых полей — свойства. Лента наружу не отдаётся: она за методами активности.
+Инфо-снимок той же иерархии (`ActivityInfo` / `AgentActivityInfo` / `ToolActivityInfo` / `RoomInfo`) — для
+событий, GUI и снимков. Всё, кроме
 ленты и меты, неизменяемо после создания. Родословная — frozen-кортеж карточек предков по цепочке эмиттеров ВНУТРИ
 комнаты, от корня к создателю (`AgentCard` / `ToolCard`; комната в родословной — `ToolCard` с именем `room`); у
 корневой активности она пуста — комната внутрь родословной не входит.
@@ -166,17 +170,18 @@ class RoomInfo(ToolActivityInfo):
 class Activity(MutableObjectWithSubscribers):
     """База записей: поля закрыты; лента и мета живые, остальное неизменяемо. Поведения нет."""
 
-    __slots__ = ('_id', '_emitter_id', '_room_id', '_created', '_meta', '_feed', '_lineage')
+    __slots__ = ('_manager', '_id', '_emitter_id', '_room_id', '_created', '_meta', '_feed', '_lineage')
     ID_TYPE = None
     KIND = None
 
-    def __init__(self, identifier, emitter_id, room_id, created, feed, lineage):
+    def __init__(self, manager, identifier, emitter_id, room_id, created, feed, lineage):
         if type(self) is Activity:
             raise TypeError('Activity абстрактна: создавай AgentActivity, ToolActivity или Room')
         if not isinstance(identifier, self.ID_TYPE):
             raise TypeError(f'{type(self).__name__}: идентификатор — {self.ID_TYPE.__name__}, '
                             f'получено {type(identifier).__name__}')
         MutableObjectWithSubscribers.__init__(self)
+        self._manager = manager
         self._id = identifier
         self._emitter_id = emitter_id
         self._room_id = room_id
@@ -212,10 +217,6 @@ class Activity(MutableObjectWithSubscribers):
         return self._meta
 
     @property
-    def feed(self):
-        return self._feed
-
-    @property
     def lineage(self):
         return self._lineage
 
@@ -224,15 +225,110 @@ class Activity(MutableObjectWithSubscribers):
         """Признак корневой: эмиттер равен родительской комнате (концепт 030); отдельного флага нет."""
         return self._emitter_id is not None and self._emitter_id == self._room_id
 
-    def card(self):
+    def _card(self):
         raise NotImplementedError
 
     def _info_fields(self):
         return (self._id, self.KIND, self._emitter_id, self._room_id, self._created, self._lineage, self.is_root,
                 self._feed.change_counter)
 
-    def info(self):
+    def _info(self):
         raise NotImplementedError
+
+    # --- операции (делегаты в менеджер активностей; реализация одна) ---
+
+    def info_atomic(self):
+        return self._manager.kernel_get_activity_info_atomic(self._id)
+
+    def exists_atomic(self):
+        return self._manager.kernel_activity_exists_atomic(self._id)
+
+    def children_atomic(self):
+        return self._manager.kernel_get_child_activities_atomic(self._id)
+
+    def live_emitter_atomic(self):
+        return self._manager.kernel_find_live_emitter_atomic(self._id)
+
+    def top_room_atomic(self):
+        return self._manager.kernel_find_top_room_atomic(self._id)
+
+    def generation_atomic(self):
+        return self._manager.kernel_get_generation_atomic(self._id)
+
+    def feed_generations_atomic(self):
+        return self._manager.kernel_get_feed_generations_atomic(self._id)
+
+    def feed_length_atomic(self):
+        return self._manager.kernel_get_feed_length_atomic(self._id)
+
+    def get_message_atomic(self, message_id):
+        return self._manager.kernel_get_message_atomic(self._id, message_id)
+
+    def get_message_at_atomic(self, index):
+        return self._manager.kernel_get_message_at_atomic(self._id, index)
+
+    def messages_non_atomic(self, from_index=0, max_count=None):
+        """Живая выборка: кортеж живых сообщений на момент; `max_count` — потолок."""
+        return self._manager.kernel_get_feed_messages_non_atomic(self._id, from_index, max_count)
+
+    def feed_snapshot_non_atomic(self, from_index=0, max_count=None, light=False):
+        return self._manager.kernel_get_feed_snapshot_non_atomic(self._id, from_index, max_count, light)
+
+    def find_messages_atomic(self, meta_key, meta_value=None, backwards=True):
+        return self._manager.kernel_find_messages_atomic(self._id, meta_key, meta_value, backwards)
+
+    def find_in_lineage_atomic(self, meta_key, meta_value=None, first_only=False):
+        return self._manager.kernel_find_in_lineage_atomic(self._id, meta_key, meta_value, first_only)
+
+    def find_message_ascending_atomic(self, predicate, options):
+        return self._manager.kernel_find_message_ascending_atomic(self._id, predicate, options)
+
+    def collect_messages_ascending_atomic(self, predicate, options):
+        return self._manager.kernel_collect_messages_ascending_atomic(self._id, predicate, options)
+
+    def find_messages_iterative_non_atomic(self, predicate, batch=None, limit=None):
+        if batch is None:
+            return self._manager.kernel_find_messages_iterative_non_atomic(self._id, predicate, limit=limit)
+        return self._manager.kernel_find_messages_iterative_non_atomic(self._id, predicate, batch, limit)
+
+    def add_message_atomic(self, message):
+        return self._manager.kernel_add_message_atomic(self._id, message)
+
+    def insert_message_after_atomic(self, anchor_message_id, message):
+        return self._manager.kernel_insert_message_after_atomic(self._id, anchor_message_id, message)
+
+    def insert_message_at_atomic(self, index, message):
+        return self._manager.kernel_insert_message_at_atomic(self._id, index, message)
+
+    def remove_message_atomic(self, message_id):
+        return self._manager.kernel_remove_message_atomic(self._id, message_id)
+
+    def replace_message_content_atomic(self, message_id, source_message, meta_mode):
+        return self._manager.kernel_replace_message_content_atomic(self._id, message_id, source_message, meta_mode)
+
+    def replace_or_add_message_atomic(self, message_id_or_none, message):
+        return self._manager.kernel_replace_or_add_message_atomic(self._id, message_id_or_none, message)
+
+    def replace_feed_range_atomic(self, from_message_id, to_message_id, new_messages):
+        return self._manager.kernel_replace_feed_range_atomic(self._id, from_message_id, to_message_id, new_messages)
+
+    def replace_messages_by_meta_atomic(self, meta_key, new_messages, stop_when_key_not_found=True):
+        return self._manager.kernel_replace_messages_by_meta_atomic(self._id, meta_key, new_messages,
+                                                                    stop_when_key_not_found)
+
+    def replace_messages_by_indexes_atomic(self, start_index, count, new_messages):
+        return self._manager.kernel_replace_messages_by_indexes_atomic(self._id, start_index, count, new_messages)
+
+    def add_tool_call_message_atomic(self, tool_name, arguments, meta=None):
+        return self._manager.kernel_add_tool_call_message_atomic(self._id, tool_name, arguments, meta)
+
+    def create_tool_activity_atomic(self, params):
+        """Инструментальная активность с этой активностью как эмиттером."""
+        return self._manager.kernel_create_tool_activity_atomic(self._id, params)
+
+    def delete_atomic(self):
+        """Рубить с плеча (императив `020` §5); у корневой и комнаты — ошибка-указатель на снос комнаты."""
+        return self._manager.kernel_delete_activity_atomic(self._id)
 
     def __repr__(self):
         return f'{type(self).__name__}({self._id.value})'
@@ -245,10 +341,10 @@ class AgentActivity(Activity):
     ID_TYPE = AgentActivityId
     KIND = AGENT
 
-    def card(self):
+    def _card(self):
         return AgentCard(self._id, self._room_id)
 
-    def info(self):
+    def _info(self):
         return AgentActivityInfo(*self._info_fields())
 
 
@@ -259,10 +355,10 @@ class ToolActivity(Activity):
     ID_TYPE = ToolActivityId
     KIND = TOOL
 
-    def __init__(self, identifier, emitter_id, room_id, created, feed, lineage, tool_name, tool_owner):
+    def __init__(self, manager, identifier, emitter_id, room_id, created, feed, lineage, tool_name, tool_owner):
         if not isinstance(tool_name, str) or not tool_name:
             raise ValueError('имя тула инструментальной активности — непустая строка')
-        Activity.__init__(self, identifier, emitter_id, room_id, created, feed, lineage)
+        Activity.__init__(self, manager, identifier, emitter_id, room_id, created, feed, lineage)
         self._tool_name = tool_name
         self._tool_owner = tool_owner
 
@@ -274,10 +370,10 @@ class ToolActivity(Activity):
     def tool_owner(self):
         return self._tool_owner
 
-    def card(self):
+    def _card(self):
         return ToolCard(self._id, self._room_id, self._tool_name)
 
-    def info(self):
+    def _info(self):
         return ToolActivityInfo(*self._info_fields(), self._tool_name, self._tool_owner)
 
 
@@ -288,14 +384,29 @@ class Room(ToolActivity):
     ID_TYPE = RoomId
     KIND = ROOM
 
-    def __init__(self, identifier, emitter_id, parent_room_id, created, feed, lineage, tool_owner, root_id):
-        ToolActivity.__init__(self, identifier, emitter_id, parent_room_id, created, feed, lineage, ROOM_TOOL_NAME,
-                              tool_owner)
+    def __init__(self, manager, identifier, emitter_id, parent_room_id, created, feed, lineage, tool_owner, root_id):
+        ToolActivity.__init__(self, manager, identifier, emitter_id, parent_room_id, created, feed, lineage,
+                              ROOM_TOOL_NAME, tool_owner)
         self._root_id = root_id
 
     @property
     def root_id(self):
         return self._root_id
 
-    def info(self):
+    def _info(self):
         return RoomInfo(*self._info_fields(), self._tool_name, self._tool_owner, self._root_id)
+
+    def root_activity_atomic(self):
+        """Живая корневая активность комнаты."""
+        return self._manager.kernel_get_activity_atomic(self._root_id)
+
+    def create_agent_activity_atomic(self, params):
+        """Агентная активность в этой комнате (эмиттер — активность из контекста действия)."""
+        return self._manager.kernel_create_agent_activity_atomic(self._id, params)
+
+    def create_room_atomic(self, root_params, isolation=ISOLATION_LOCAL, meta=()):
+        """Вложенная комната; эмиттер — активность из контекста действия (внутри этой комнаты)."""
+        return self._manager.kernel_create_room_atomic(self._manager._default_author(), root_params, isolation, meta)
+
+    def delete_room_long_atomic(self):
+        return self._manager.kernel_delete_room_long_atomic(self._id)
