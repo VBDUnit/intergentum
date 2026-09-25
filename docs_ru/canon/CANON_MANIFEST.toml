@@ -11,8 +11,8 @@
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "d0fdcffef0f1f2f45725c7c92d7d50b4"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "6d156b3bbf4c4f9f1e157fe3fa5ae976"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "c5a76624c2d8fcfaac26a1d9c2fd1d3f"
-"docs_ru/canon/architecture/kernel/architecture_030_room.md" = "fea3f54ab93cffaf467489e462df43ce"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "7e27420f466700c251b80ba640f0a10b"
+"docs_ru/canon/architecture/kernel/architecture_030_room.md" = "8847e19910ba9b4b5c9f936619380ce3"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "9fa7c89225801d9b04e4ba3a8100956b"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "1e2b34a7f0e6a0dd0b03d4413f1fd85b"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "827f450ee3dd73115a421d640a90292e"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "bbc546d2838cd61d8d93f6a85110eec2"
@@ -242,4 +242,9 @@ files = 149
 [[history]]
 date = "2026-09-25"
 verdict = "ООПшное представление активностей с наследованием заместо процедурного + проброс живых meta и лент модулям (по указателю)"
+files = 149
+
+[[history]]
+date = "2026-09-26"
+verdict = "Коррекции формулировок по активностям"
 files = 149
