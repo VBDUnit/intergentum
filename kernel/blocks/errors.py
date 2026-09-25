@@ -42,3 +42,7 @@ class BlockSwapFileError(BlockError, PermissionError):
 
 class BlockLinkedFileError(BlockError, PermissionError):
     """Публичный файловый акт меняет файл под блоком-ссылкой при настройке `refuse`."""
+
+
+class BlockWatchLimitError(BlockError, RuntimeError):
+    """Потолок наблюдений ОС исчерпан, вытеснить нечего, реакция `raise`: блок-ссылка не создан."""

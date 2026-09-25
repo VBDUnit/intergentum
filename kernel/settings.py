@@ -50,6 +50,12 @@ BLOCK_SETTING_SPECS = {
     'block_watch_marks_corrupted': (False, 'bool'),
     # Разделяемый лок файла-ссылки на POSIX — по умолчанию выключен: дескриптор на каждую ссылку (вердикт п.5).
     'block_link_shared_lock': (False, 'bool'),
+    # Потолок числа наблюдений ОС за файлами (своп-файлы и файлы-ссылки вместе): 512 — заведомо ниже лимитов
+    # подписок ОС; при заполнении ссылка вытесняет наблюдение за своп-файлом (вердикт архитектора, отчёт 1.6 в. 4).
+    'block_watch_limit': (512, 'positive_int'),
+    # Ссылке не хватило наблюдения и вытеснять нечего: `ignore` — молча, `warn` — WARNING (по умолчанию),
+    # `raise` — отказ создать блок-ссылку. Наблюдение — помощь, не защита: сверка отпечатков работает и без него.
+    'block_watch_exhausted_reaction': ('warn', ('ignore', 'warn', 'raise')),
 }
 BLOCK_SETTINGS = tuple(BLOCK_SETTING_SPECS)
 
@@ -94,6 +100,9 @@ def validate_block_settings(given):
         raise ValueError('block_header_size больше block_always_cold_threshold: меняющих температуру блоков не будет')
     if out['block_swap_hysteresis_bytes'] >= out['block_swap_target_bytes']:
         raise ValueError('block_swap_hysteresis_bytes не меньше block_swap_target_bytes: мёртвая зона шире цели')
+    if out['block_max_read_bytes'] < out['block_always_cold_threshold']:
+        raise ValueError('block_max_read_bytes меньше block_always_cold_threshold: тело блока ниже порога вечной '
+                         'холодности читается одним вызовом и должно помещаться в предел разового чтения')
     return out
 
 

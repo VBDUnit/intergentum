@@ -128,11 +128,14 @@ class SettingsTest(FmaosTestCase):
         self.assertEqual(s.block_swap_period, 60.0)
         self.assertEqual((s.block_corrupted_reaction, s.block_hash_check, s.block_hash_max_size), ('warn', False, 4 << 30))
         self.assertEqual((s.block_chunk_size, s.block_max_read_bytes, s.block_swap_dir), (4 << 20, 1 << 30, None))
+        self.assertEqual((s.block_watch_limit, s.block_watch_exhausted_reaction), (512, 'warn'))
 
     def test_validation(self):
         for bad in (dict(block_header_size=0), dict(block_corrupted_reaction='ignore'), dict(block_swap_start_percent=101),
                     dict(block_hash_check='yes'), dict(block_swap_period=0), dict(block_header_size=10, block_always_cold_threshold=5),
-                    dict(block_swap_hysteresis_bytes=100, block_swap_target_bytes=100), dict(block_swap_dir='')):
+                    dict(block_swap_hysteresis_bytes=100, block_swap_target_bytes=100), dict(block_swap_dir=''),
+                    dict(block_max_read_bytes=100), dict(block_watch_limit=0),
+                    dict(block_watch_exhausted_reaction='loud')):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 KernelSettings(**bad)
         with self.assertRaises(TypeError):

@@ -105,7 +105,7 @@ SwapState = collections.namedtuple(
     'SwapState',
     'tick load ram start target hysteresis swap_enabled statistics_active blocks_total hot cold always_hot changing '
     'always_cold links swaps cools warms flips refusals cold_reads hash_checks corrupted reclassified tombstones held '
-    'twins_bytes')
+    'twins_bytes watched watch_evictions watch_skipped')
 
 #: Итог одного такта фоновой задачи (`kernel_run_swap_cycle_async`).
 CycleReport = collections.namedtuple(

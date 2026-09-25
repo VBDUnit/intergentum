@@ -107,7 +107,7 @@ class FsIntegrationTest(BlocksAsyncContractCase):
             use = kernel.blocks.kernel_is_file_used_by_block_atomic(path)
             seen.append((use.used, use.kind))
             return None
-        self.on_act(kernel, 'block.read.next', ask, phase='after', sync='async')
+        self.on_act(kernel, 'block.warm', ask, phase='after', sync='async')
         block = await kernel.blocks.kernel_create_block_from_file_async(path)
         self.assertTrue(seen)
         self.assertTrue(all(entry == (True, 'reading') for entry in seen), seen)

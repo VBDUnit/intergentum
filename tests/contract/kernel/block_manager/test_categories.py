@@ -90,6 +90,54 @@ class CategoriesTest(BlocksAsyncContractCase):
         self.assertEqual(bytes(kernel.blocks.kernel_try_read_block_atomic(hot, 0, 3000)), data)
         self.assert_no_warnings(kernel)
 
+    async def test_hot_copy_is_one_read_and_cold_copy_streams_without_ram(self):
+        """Минимум копий (вердикт по отчёту 1.6, в. 2): горячая копия файла — одно чтение `block.warm` на всё тело,
+        без окон; холодная по просьбе — поток файл → своп окнами `block.read.*`/`block.write.*`, тело в ОЗУ не
+        поднимается (ни `block.warm`, ни охлаждения), шапка и хеши берутся из потока."""
+        kernel = self.make_blocks_kernel(block_hash_check=True)
+        calls = []
+        for name in ('block.warm', 'block.read.next', 'block.write.next'):
+            self.on_act(kernel, name, lambda p, _n=name: calls.append(_n) or None, phase='after', sync='async')
+        data = payload(3 * 1024 + 100, seed=9)
+        path = self.write_file('src.bin', data)
+        hot = await kernel.blocks.kernel_create_block_from_file_async(path)
+        self.assertEqual(calls, ['block.warm'], 'горячая копия — ровно одно чтение всего тела')
+        self.assertEqual(bytes(kernel.blocks.kernel_try_read_block_atomic(hot, 0, len(data))), data)
+        del calls[:]
+        cold = await kernel.blocks.kernel_create_block_from_file_async(path, want_cold=True)
+        self.assertEqual((cold.category, cold.is_hot), (CHANGING, False))
+        self.assertNotIn('block.warm', calls, 'холодная копия не поднимает тело в ОЗУ')
+        self.assertEqual(calls.count('block.read.next'), calls.count('block.write.next') + 1, 'окно за окном плюс None')
+        self.assertEqual(calls.count('block.write.next'), 4, 'четыре окна по 1 КиБ на 3 КиБ + 100 байт')
+        state = kernel.blocks.kernel_get_swap_state_atomic()
+        self.assertEqual((state.cools, state.swaps, state.cold), (0, 1, 1), 'рождён холодным, не охлаждён')
+        self.assertEqual(len(self.swap_files()), 1)
+        self.assertEqual(bytes(kernel.blocks.kernel_try_read_block_atomic(cold, 0, HEADER)), data[:HEADER])
+        self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(cold, 100, 2000)), data[100:2100])
+        outcome = await kernel.blocks.kernel_request_temperature_async(cold, HOT)
+        self.assertTrue(outcome.changed, outcome.reason)
+        self.assertGreater(kernel.blocks.kernel_get_swap_state_atomic().hash_checks, 0, 'таблица хешей из потока проверена при нагреве')
+        self.assertEqual(bytes(kernel.blocks.kernel_try_read_block_atomic(cold, 0, len(data))), data)
+        self.assertFalse(cold.is_corrupted)
+        self.assert_no_warnings(kernel)
+
+    async def test_cold_copy_of_changing_source_leaves_no_swap_file(self):
+        kernel = self.make_blocks_kernel()
+        data = payload(3000, seed=3)
+        path = self.write_file('src.bin', data)
+
+        def grow_file(_payload):
+            with open(path, 'ab') as f:
+                f.write(b'x')
+            return None
+        self.on_act(kernel, 'block.read.next', grow_file, phase='after', sync='async')
+        with self.assertRaises(BlockSourceError):
+            await kernel.blocks.kernel_create_block_from_file_async(path, want_cold=True)
+        self.assertEqual(self.swap_files(), [], 'недописанный своп удалён')
+        self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().blocks_total, 0)
+        self.assertFalse(kernel.blocks.kernel_is_file_used_by_block_atomic(path).used)
+        self.assert_no_warnings(kernel)
+
     async def test_block_from_swap_file_is_refused(self):
         kernel = self.make_blocks_kernel()
         block = kernel.blocks.kernel_create_block_from_bytes_atomic(payload(1000))

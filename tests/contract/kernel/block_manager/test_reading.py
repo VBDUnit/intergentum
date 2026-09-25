@@ -60,7 +60,9 @@ class ReadingTest(BlocksAsyncContractCase):
         self.assert_no_warnings(kernel)
 
     async def test_range_errors(self):
-        kernel = self.make_blocks_kernel(block_max_read_bytes=1500)
+        # Предел разового чтения не ниже порога вечной холодности (валидация настроек): блок в 2000 байт при
+        # пороге 1500 — вечно холодный, читается асинхронно; ошибки диапазона одинаковы для обоих путей.
+        kernel = self.make_blocks_kernel(block_max_read_bytes=1500, block_always_cold_threshold=1500)
         block = kernel.blocks.kernel_create_block_from_bytes_atomic(payload(2000))
         for offset, size in ((-1, 10), (0, -1), (1995, 10), (2001, 0), (0, 1501)):
             with self.subTest(offset=offset, size=size):
@@ -68,7 +70,7 @@ class ReadingTest(BlocksAsyncContractCase):
                     kernel.blocks.kernel_try_read_block_atomic(block, offset, size)
                 with self.assertRaises(BlockRangeError):
                     await kernel.blocks.kernel_read_block_async(block, offset, size)
-        self.assertEqual(len(kernel.blocks.kernel_try_read_block_atomic(block, 0, 1500)), 1500)
+        self.assertEqual(len(await kernel.blocks.kernel_read_block_async(block, 0, 1500)), 1500)
         self.assert_no_warnings(kernel)
 
     async def test_async_read_cancellation_raises_and_closes_file(self):
