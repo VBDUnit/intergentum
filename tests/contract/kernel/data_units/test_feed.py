@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.7 §3.5: пачечная вставка — один повод; вето «перед добавлением»; удалённое сообщение живо у держателя
 с флагом; `max_count` — потолок; снимок неизменен после мутаций и сериализуем структурой; итерации по живой нет."""
-from kernel.activities import FeedRangeError, MessageNotFoundError
+from kernel.activities import ActivityNotFoundError, FeedRangeError, MessageNotFoundError
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message, MessageSnapshot
 from kernel.entities.meta import AREA_GLOBAL
@@ -27,7 +27,7 @@ class FeedMutationTest(UnitsContractCase):
         self.assertEqual(acts.kernel_get_feed_length_atomic(root), 2)
         self.assertEqual(acts.kernel_get_feed_length_atomic(other), 1)
         with as_module('a'):
-            with self.assertRaises(MessageNotFoundError):
+            with self.assertRaises(ActivityNotFoundError):
                 acts.kernel_add_multi_messages_atomic(((root, text_message('x')), (None, text_message('y'))))
         self.assertEqual(acts.kernel_get_feed_length_atomic(root), 2, 'либо все, либо ни одной')
 
@@ -105,7 +105,9 @@ class FeedMutationTest(UnitsContractCase):
                 if role:
                     message.meta.set(AREA_GLOBAL, 'role', 'x')
                 acts.kernel_add_message_atomic(root, message)
-            acts.kernel_replace_messages_by_meta_atomic(root, 'role', (text_message('R'),))
+            replacement = text_message('R')
+            replacement.meta.set(AREA_GLOBAL, 'role', 'y')
+            acts.kernel_replace_messages_by_meta_atomic(root, 'role', (replacement,))
             texts = [m.chunks()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)]
             self.assertEqual(texts, ['R', 'task', 'r3'], 'до первого сообщения без ключа')
             acts.kernel_replace_messages_by_meta_atomic(root, 'role', (), stop_when_key_not_found=False)

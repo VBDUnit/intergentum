@@ -1,0 +1,223 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Чанки — единицы содержимого сообщения (концепт 010 «Чанк»; арх 010 §6; навык `data-units` §4).
+
+Базовый `Chunk` плюс подтипы `TextChunk` и `BinaryChunk`, не единый класс с полем-объединением: методы чтения
+тела, размер, температура, флаг «ошибочный» существуют только у бинарного. Содержимое неизменяемо (`frozen`
+руками: `__setattr__` закрыт после конструктора — наследовать `dataclass(frozen=True)` нельзя, потому что
+чанк — `MutableObject` ради меты: её мутация двигает поколение чанка). Идентификатор ленивый: генерируется
+при первом обращении и кешируется разовым обходом заморозки.
+
+Видимая форма — «как имя файла»: кастомный хвост + расширение, иначе полный идентификатор + расширение.
+Расширение — отдельное поле (текст по умолчанию `txt`, бинарь — `bin`); из подсказки типа не выводится.
+Служебная обвязка (ленивые кеши вычислимых свойств) — у текстового при чанке, у бинарного при блоке
+(шарится между чанками одного блока); в снимки не входит.
+
+`BinaryChunk` держит блок (internal, наружу не отдаётся) и менеджер блоков; рождается только функциями ядра
+`kernel_create_binary_chunk_from_bytes_atomic` / `..._from_file_async` — конструктор принимает лишь готовый
+`ByteBlock`, байтами его не позвать.
+"""
+from kernel.blocks.block import ByteBlock
+from kernel.blocks.model import COLD, HOT, NOT_IN_RAM
+from kernel.entities.identifiers import ChunkId, custom_tail
+from kernel.entities.meta import Meta
+from sync.base import LEVEL_META
+from sync.collections_concurrent import ConcurrentDict
+from sync.mutable import MutableObject
+
+#: Потолок «попытаться прочитать весь чанк» — 128 МиБ (концепт 010 «Чтение чанка»).
+TRY_READ_ALL_LIMIT = 128 * 1024 * 1024
+#: Потолок «асинхронно прочитать весь чанк» — 256 МиБ (концепт 010 «Чтение чанка»).
+READ_ALL_LIMIT = 256 * 1024 * 1024
+#: Расширения по умолчанию (арх 010 §6).
+TEXT_EXTENSION = 'txt'
+BINARY_EXTENSION = 'bin'
+
+
+class ChunkFrozenError(AttributeError):
+    """Попытка изменить содержимое чанка: нужен новый чанк."""
+
+
+def _check_extension(extension):
+    if not isinstance(extension, str) or not extension or '.' in extension or '/' in extension or '\\' in extension:
+        raise ValueError(f'расширение чанка — непустая строка без точки и разделителей путей, получено {extension!r}')
+    return extension
+
+
+class Chunk(MutableObject):
+    """Общие поля: ленивый идентификатор, подсказка типа, мета (единственная мутабельная часть), расширение."""
+
+    __slots__ = ('_id', '_type_hint', '_extension', '_meta', '_frozen', '__weakref__')
+
+    def __init__(self, *, type_hint, extension, identifier):
+        if type(self) is Chunk:
+            raise TypeError('Chunk абстрактен: создавай TextChunk или (функцией ядра) BinaryChunk')
+        if type_hint is not None and not isinstance(type_hint, str):
+            raise TypeError(f'подсказка типа — строка или None, получено {type(type_hint).__name__}')
+        if identifier is not None and not isinstance(identifier, ChunkId):
+            raise TypeError(f'идентификатор чанка — ChunkId, получено {type(identifier).__name__}')
+        MutableObject.__init__(self)
+        object.__setattr__(self, '_id', identifier)
+        object.__setattr__(self, '_type_hint', type_hint)
+        object.__setattr__(self, '_extension', _check_extension(extension))
+        object.__setattr__(self, '_meta', Meta())
+        self._meta.subscribe(self, container=True)        # мутация меты тикает поколение чанка
+        object.__setattr__(self, '_frozen', True)
+
+    def __setattr__(self, name, value):
+        if getattr(self, '_frozen', False):
+            raise ChunkFrozenError(f'содержимое чанка неизменяемо: поле {name!r} не меняется — создай новый чанк')
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name):
+        raise ChunkFrozenError('содержимое чанка неизменяемо')
+
+    # --- идентификатор ---
+
+    @property
+    def id(self):
+        identifier = self._id
+        if identifier is None:
+            identifier = ChunkId.generate()
+            object.__setattr__(self, '_id', identifier)      # разовый обход заморозки — кеш ленивого поля
+        return identifier
+
+    @property
+    def identifier_generated(self):
+        return self._id is not None
+
+    @property
+    def custom_tail(self):
+        return custom_tail(self.id)
+
+    @property
+    def visible_name(self):
+        """Единая форма «как имя файла»: хвост + расширение либо полный идентификатор + расширение."""
+        tail = custom_tail(self.id)
+        return f'{tail if tail is not None else self.id.value}.{self._extension}'
+
+    # --- поля ---
+
+    @property
+    def type_hint(self):
+        return self._type_hint
+
+    @property
+    def extension(self):
+        return self._extension
+
+    @property
+    def meta(self):
+        return self._meta
+
+    def __repr__(self):
+        return f'{type(self).__name__}({self.visible_name if self._id is not None else "<без id>"})'
+
+
+class TextChunk(Chunk):
+    """Строка внутри; всегда «горячий», блока нет."""
+
+    __slots__ = ('_text', '_caches')
+
+    def __init__(self, text, *, type_hint=None, extension=TEXT_EXTENSION, identifier=None):
+        if not isinstance(text, str):
+            raise TypeError(f'текст чанка — строка, получено {type(text).__name__}')
+        object.__setattr__(self, '_text', text)
+        object.__setattr__(self, '_caches', None)
+        super().__init__(type_hint=type_hint, extension=extension, identifier=identifier)
+
+    @property
+    def text(self):
+        return self._text
+
+    @property
+    def caches(self):
+        """Служебная обвязка: ленивые кеши вычислимых свойств (оценки токенов по линейкам); не содержимое."""
+        caches = self._caches
+        if caches is None:
+            caches = ConcurrentDict(f'chunk-caches@{id(self):x}', level=LEVEL_META)
+            object.__setattr__(self, '_caches', caches)      # гонка двух создателей безобидна: кеш восстановим
+        return caches
+
+
+class BinaryChunk(Chunk):
+    """Оборачивает блок четырьмя методами чтения над менеджером блоков; блок наружу не отдаётся."""
+
+    __slots__ = ('_block', '_blocks')
+
+    def __init__(self, block, blocks, *, type_hint=None, extension=BINARY_EXTENSION, identifier=None):
+        if not isinstance(block, ByteBlock):
+            raise TypeError('бинарный чанк рождается только функциями ядра над менеджером блоков: '
+                            'kernel_create_binary_chunk_from_bytes_atomic / kernel_create_binary_chunk_from_file_async')
+        object.__setattr__(self, '_block', block)
+        object.__setattr__(self, '_blocks', blocks)
+        super().__init__(type_hint=type_hint, extension=extension, identifier=identifier)
+
+    @property
+    def size(self):
+        return self._block.size
+
+    @property
+    def temperature(self):
+        return HOT if self._block.is_hot else COLD
+
+    @property
+    def is_corrupted(self):
+        return self._block.is_corrupted
+
+    @property
+    def corruption_reason(self):
+        return self._block.corruption_reason
+
+    @property
+    def caches(self):
+        """Обвязка живёт при блоке — шарится между чанками одного блока."""
+        block = self._block
+        caches = block._caches
+        if caches is None:
+            caches = ConcurrentDict(f'block-caches:{block.key}', level=LEVEL_META)
+            block._caches = caches
+        return block._caches
+
+    def _same_block(self, other):
+        return isinstance(other, BinaryChunk) and other._block is self._block
+
+    # --- четыре метода чтения (арх 010 §5) ---
+
+    def try_read(self, offset, size):
+        """Синхронная попытка: байты (шапка у любого, тело у горячего) либо `NOT_IN_RAM`; ошибки — по канону."""
+        return self._blocks.kernel_try_read_block_atomic(self._block, offset, size)
+
+    async def read_async(self, offset, size):
+        return await self._blocks.kernel_read_block_async(self._block, offset, size)
+
+    def _check_limit(self, limit, what):
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+            raise ValueError(f'предел {what} — целое ≥ 0, получено {limit!r}')
+        if self._block.size > limit:
+            raise ValueError(f'чанк {self.visible_name} из {self._block.size} байт больше предела {what} {limit}: '
+                             f'читай диапазонами')
+
+    def try_read_all(self, limit=TRY_READ_ALL_LIMIT):
+        self._check_limit(limit, 'синхронного чтения целиком')
+        return self.try_read(0, self._block.size)
+
+    async def read_all_async(self, limit=READ_ALL_LIMIT):
+        self._check_limit(limit, 'асинхронного чтения целиком')
+        return await self.read_async(0, self._block.size)
+
+    # --- просьбы о температуре (решает менеджер; может отказать) ---
+
+    async def request_cool_async(self):
+        return await self._blocks.kernel_request_temperature_async(self._block, COLD)
+
+    async def request_warm_async(self):
+        return await self._blocks.kernel_request_temperature_async(self._block, HOT)
+
+    def debug_snapshot(self):
+        return {'id': str(self._id) if self._id is not None else None, 'extension': self._extension,
+                'type_hint': self._type_hint, 'block': self._block.debug_snapshot()}
+
+
+def is_not_in_ram(result):
+    return result is NOT_IN_RAM

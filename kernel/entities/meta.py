@@ -1,0 +1,590 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`Meta` — дополнительная информация сущностей (концепт 010 «Дополнительная информация»; арх 011; навык §5).
+
+Один класс на всю систему поверх `ConcurrentDict` слоя 006 (профиль «пишут и читают равноправно»): разбор
+префиксов областей, фильтрация по идентичности вызывающего, Interlocked-операции, скоупы ключей. Три области
+ключей верхнего уровня: глобальные (`key`), локальные (`module/key` — только владелец, для остальных не
+существуют), полулокальные (`*module/key` — читают все, пишет владелец). Префикс клеит ядро из идентичности
+вызывающего (`ActionContext`: имя модуля на вершине стека либо `kernel`) — строку `другой/ключ` модуль
+физически не пишет: `/` и `*` вне алфавита имён, значит подделка отвергается на разборе имени.
+
+Замок меты — самый внутренний уровень иерархии (`LEVEL_META`): под ним ничего не берётся и наружу ничего не
+зовётся. Мутация меты сущности, лежащей в ленте, есть изменение сущности (арх 011 «Мета и события»): такая
+мета несёт привязку (`_host`), и её мутирующие методы уходят в атомарную операцию ядра, которая берёт замок
+ядра, рождает события «перед/после» и уже внутри применяет мутацию к хранилищу под замком меты — порядок
+захвата «ядро снаружи, мета внутри» соблюдён по построению. Мета без привязки (чанк, активность, тул,
+сообщение вне ленты) применяет мутацию сразу.
+
+`Value` — замкнутый набор (арх 011 §1): `int`, `float`, `bool`, `str`, `None`, `Decimal`, `Fraction`,
+`datetime`, `timedelta`, `list`, `tuple`, `set`, `dict`; `bytes` отсутствует намеренно — байты живут в блоке.
+Ключи верхнего уровня — только `str`; ключи вложенных словарей — `int`, `str`, `bool` и кортежи из них.
+Циклы отвергаются здесь (иначе бесконечная рекурсия проверки); лимиты глубины и длины строк принуждает
+сериализация (078), не мета.
+"""
+import dataclasses
+import datetime
+import decimal
+import fractions
+import numbers
+
+from kernel.action_context import current_module
+from kernel.entities import epoch as world_epoch
+from sync.atomic import coerce_to_int
+from sync.base import LEVEL_META
+from sync.collections_concurrent import ConcurrentDict
+from kernel.entities.base import MutableObjectWithSubscribers
+
+AREA_GLOBAL = 'global'
+AREA_LOCAL = 'local'
+AREA_SEMILOCAL = 'semilocal'
+AREAS = (AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL)
+
+#: Владелец, когда в контексте действия нет модуля: само ядро (его ключи — служебные, как `simple_category`).
+KERNEL_OWNER = 'kernel'
+#: Алфавит имён ключей (арх 011 §2): латиница, цифры и `_.,;-+!^%&()[]{}#`; `/` и `*` — служебные, вне алфавита.
+KEY_ALPHABET = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.,;-+!^%&()[]{}#')
+#: Скаляры замкнутого набора `Value`.
+SCALAR_TYPES = (bool, int, float, str, type(None), decimal.Decimal, fractions.Fraction, datetime.datetime,
+                datetime.timedelta)
+#: Ключи вложенных словарей: `int`, `str`, `bool` и кортежи из них.
+NESTED_KEY_TYPES = (bool, int, str)
+
+#: Операции мутации (данные, не callable: атомарная операция ядра исполняет их по имени).
+OP_SET = 'set'
+OP_SET_MANY = 'set_many'
+OP_DELETE = 'delete'
+OP_TRY_DELETE = 'try_delete'
+OP_ADD = 'add'
+OP_EXCHANGE = 'exchange'
+OP_COMPARE_EXCHANGE = 'compare_exchange'
+OP_SCOPE_ENTER = 'scope_enter'
+OP_SCOPE_EXIT = 'scope_exit'
+OP_REPLACE_OWN = 'replace_own'
+OP_CLEAN = 'clean'
+OPERATIONS = frozenset((OP_SET, OP_SET_MANY, OP_DELETE, OP_TRY_DELETE, OP_ADD, OP_EXCHANGE, OP_COMPARE_EXCHANGE,
+                        OP_SCOPE_ENTER, OP_SCOPE_EXIT, OP_REPLACE_OWN, OP_CLEAN))
+
+
+class MetaError(ValueError):
+    """Общий предок ошибок меты."""
+
+
+class MetaValueError(MetaError, TypeError):
+    """Значение вне замкнутого набора `Value` (в том числе `bytes`), недопустимый ключ вложенного словаря, цикл."""
+
+
+class MetaKeyError(MetaError, KeyError):
+    """Имя ключа вне алфавита, подделка префикса области, отсутствующий или невидимый ключ."""
+
+    def __str__(self):
+        return self.args[0] if self.args else ''
+
+
+class MetaAccessError(MetaError, PermissionError):
+    """Запись в чужой полулокальный или локальный ключ (правило владения — без исключений, арх 011 §3)."""
+
+
+def validate_value(value, _seen=None):
+    """Проверить значение на замкнутый набор `Value`; вернуть его же. Циклы и `bytes` — `MetaValueError`."""
+    if isinstance(value, SCALAR_TYPES):
+        return value
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        raise MetaValueError('bytes в мете отсутствует намеренно: байты живут в блоке байт (арх 011 §1)')
+    if isinstance(value, (list, tuple, set, frozenset, dict)):
+        seen = _seen if _seen is not None else set()
+        marker = id(value)
+        if marker in seen:
+            raise MetaValueError('цикл в значении меты: взаимные ссылки эквивалентны бесконечной вложенности')
+        seen.add(marker)
+        try:
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if not isinstance(key, NESTED_KEY_TYPES) and not _is_nested_tuple_key(key):
+                        raise MetaValueError(f'ключ вложенного словаря — int, str, bool или кортеж из них, '
+                                             f'получено {type(key).__name__}')
+                    validate_value(item, seen)
+            else:
+                for item in value:
+                    validate_value(item, seen)
+        finally:
+            seen.discard(marker)
+        return value
+    raise MetaValueError(f'тип {type(value).__name__} вне набора Value меты (арх 011 §1)')
+
+
+def _is_nested_tuple_key(key):
+    return isinstance(key, tuple) and all(isinstance(part, NESTED_KEY_TYPES) or _is_nested_tuple_key(part) for part in key)
+
+
+def validate_key_name(name):
+    """Голое имя ключа: непустое, из алфавита, первый символ не цифра. Возвращает casefold-форму."""
+    if not isinstance(name, str) or not name:
+        raise MetaKeyError('имя ключа меты — непустая строка')
+    if name[0].isdigit():
+        raise MetaKeyError(f'имя ключа меты не начинается с цифры: {name!r}')
+    for char in name:
+        if char not in KEY_ALPHABET:
+            if char in '/*':
+                raise MetaKeyError(f'символ {char!r} в имени ключа {name!r} служебный: префикс области клеит ядро из '
+                                   f'идентичности вызывающего, руками его не пишут (арх 011 §2)')
+            raise MetaKeyError(f'символ {char!r} недопустим в имени ключа меты {name!r} (алфавит арх 011 §2)')
+    return name.casefold()
+
+
+def _identity():
+    module = current_module()
+    return module.casefold() if module is not None else KERNEL_OWNER
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class MetaKey:
+    """Видимый ключ: область, имя (casefold), владелец (`None` у глобальных)."""
+
+    area: str
+    name: str
+    owner: str | None
+
+    @property
+    def full(self):
+        if self.area == AREA_GLOBAL:
+            return self.name
+        if self.area == AREA_LOCAL:
+            return f'{self.owner}/{self.name}'
+        return f'*{self.owner}/{self.name}'
+
+
+def parse_full_key(full):
+    """Хранимое имя → `MetaKey` (сантехника хранилища; снаружи не видна)."""
+    if full.startswith('*'):
+        owner, _, name = full[1:].partition('/')
+        return MetaKey(AREA_SEMILOCAL, name, owner)
+    if '/' in full:
+        owner, _, name = full.partition('/')
+        return MetaKey(AREA_LOCAL, name, owner)
+    return MetaKey(AREA_GLOBAL, full, None)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class MetaMutation:
+    """Мутация меты как данные: операция, область, имя, аргументы, идентичность вызывающего."""
+
+    op: str
+    area: str | None
+    name: str | None
+    owner: str
+    value: object = None
+    comparand: object = None
+    delta: int = 0
+    pairs: tuple = ()
+    record: object = None
+
+    @property
+    def description(self):
+        return f'{self.op} {self.area}:{self.name}' if self.name is not None else self.op
+
+
+def _scope_record(legit_across_epochs):
+    return {'epoch': world_epoch.current(), 'across_epochs': bool(legit_across_epochs), 'entered': _entered_stamp()}
+
+
+def _entered_stamp():
+    # Метка входа — данные для сторожей хозяев ключей; берётся у ядра актом времени, если акты живы.
+    from kernel import system_acts
+    return system_acts.wall_clock_text_or_dash()
+
+
+def _record_alive(record, epoch):
+    return isinstance(record, dict) and (record.get('epoch') == epoch or bool(record.get('across_epochs')))
+
+
+class Meta(MutableObjectWithSubscribers):
+    """Дополнительная информация сущности; поведение одинаково у сообщения, чанка, активности, тула, модуля."""
+
+    __slots__ = ('_store', '_semi_index', '_host')
+
+    def __init__(self, name=None):
+        MutableObjectWithSubscribers.__init__(self)
+        self._store = ConcurrentDict(name if name is not None else f'meta@{id(self):x}', level=LEVEL_META)
+        # Полулокальные — «публичное поле с приватным сеттером»: голое имя уникально в пределах меты, владелец один.
+        self._semi_index = {}       # casefold-имя → владелец; пишется только под замком хранилища
+        self._host = None
+
+    # --- привязка к сущности в ленте (ставит менеджер активностей) ---
+
+    def _bind(self, host):
+        self._host = host
+
+    def _unbind(self):
+        self._host = None
+
+    @property
+    def is_bound(self):
+        return self._host is not None
+
+    # --- разбор ключей ---
+
+    def _resolve(self, area, key, owner, *, for_write):
+        """Полное хранимое имя ключа для идентичности `owner`; при записи — проверка владения."""
+        if area not in AREAS:
+            raise MetaKeyError(f'область ключа меты — одна из {AREAS}, получено {area!r}')
+        name = validate_key_name(key)
+        if area == AREA_GLOBAL:
+            return name
+        if area == AREA_LOCAL:
+            return f'{owner}/{name}'
+        holder = self._semi_index.get(name)
+        if holder is None:
+            if not for_write:
+                return f'*{owner}/{name}'
+            return f'*{owner}/{name}'
+        if for_write and holder != owner:
+            raise MetaAccessError(f'полулокальный ключ «{key}» принадлежит «{holder}»: пишет только владелец, '
+                                  f'«{owner}» может лишь читать (арх 011 §2)')
+        return f'*{holder}/{name}'
+
+    # --- чтения (read: под замком хранилища, без событий) ---
+
+    def try_get(self, area, key):
+        owner = _identity()
+        return self._store.try_get(self._resolve(area, key, owner, for_write=False))
+
+    def get(self, area, key):
+        found, value = self.try_get(area, key)
+        if not found:
+            raise MetaKeyError(f'ключа «{key}» области {area} нет или он не виден вызывающему «{_identity()}»')
+        return value
+
+    def has(self, area, key):
+        return self.try_get(area, key)[0]
+
+    def get_many(self, area, keys):
+        return tuple(self.try_get(area, key) for key in keys)
+
+    def keys(self):
+        """Отфильтрованный снимок: все глобальные, все полулокальные, свои локальные (арх 011 §2)."""
+        owner = _identity()
+        return tuple(key for key in (parse_full_key(full) for full in self._store.keys_snapshot())
+                     if key.area != AREA_LOCAL or key.owner == owner)
+
+    def pairs(self):
+        owner = _identity()
+        out = []
+        for full, value in self._store.snapshot():
+            key = parse_full_key(full)
+            if key.area != AREA_LOCAL or key.owner == owner:
+                out.append((key, value))
+        return tuple(out)
+
+    def values(self):
+        return tuple(value for _, value in self.pairs())
+
+    def size(self):
+        return len(self.keys())
+
+    def find_visible(self, name):
+        """`(найдено, значение)` по видимому имени в любой области: глобальный, полулокальный любого владельца,
+        свой локальный — для поиска по ключу меты (040 §3.1)."""
+        owner = _identity()
+        name = validate_key_name(name)
+        found, value = self._store.try_get(name)
+        if found:
+            return True, value
+        holder = self._semi_index.get(name)
+        if holder is not None:
+            found, value = self._store.try_get(f'*{holder}/{name}')
+            if found:
+                return True, value
+        return self._store.try_get(f'{owner}/{name}')
+
+    def all_pairs_raw(self):
+        """Все пары без фильтра — для снимков, снимаемых ядром (постулат снимков), не для модулей."""
+        return tuple((parse_full_key(full), value) for full, value in self._store.snapshot())
+
+    # --- мутации ---
+
+    def _run(self, mutation):
+        host = self._host
+        if host is not None:
+            return host.apply(mutation)
+        return self.apply_raw(mutation)
+
+    def set(self, area, key, value):
+        validate_value(value)
+        owner = _identity()
+        full = self._resolve(area, key, owner, for_write=True)
+        return self._run(MetaMutation(OP_SET, area, full, owner, value=value))
+
+    def set_many(self, area, pairs):
+        owner = _identity()
+        prepared = tuple((self._resolve(area, key, owner, for_write=True), validate_value(value)) for key, value in pairs)
+        return self._run(MetaMutation(OP_SET_MANY, area, None, owner, pairs=prepared))
+
+    def delete(self, area, key):
+        owner = _identity()
+        full = self._resolve(area, key, owner, for_write=True)
+        return self._run(MetaMutation(OP_DELETE, area, full, owner))
+
+    def try_delete(self, area, key):
+        owner = _identity()
+        full = self._resolve(area, key, owner, for_write=True)
+        return self._run(MetaMutation(OP_TRY_DELETE, area, full, owner))
+
+    def add(self, area, key, delta):
+        owner = _identity()
+        full = self._resolve(area, key, owner, for_write=True)
+        return self._run(MetaMutation(OP_ADD, area, full, owner, delta=coerce_to_int(delta)))
+
+    def increment(self, area, key):
+        return self.add(area, key, 1)
+
+    def decrement(self, area, key):
+        return self.add(area, key, -1)
+
+    def exchange(self, area, key, value):
+        validate_value(value)
+        owner = _identity()
+        full = self._resolve(area, key, owner, for_write=True)
+        return self._run(MetaMutation(OP_EXCHANGE, area, full, owner, value=value))
+
+    def compare_exchange(self, area, key, comparand, value):
+        validate_value(value)
+        owner = _identity()
+        full = self._resolve(area, key, owner, for_write=True)
+        return self._run(MetaMutation(OP_COMPARE_EXCHANGE, area, full, owner, value=value, comparand=comparand))
+
+    def scope(self, area, key, legit_across_epochs=False):
+        owner = _identity()
+        full = self._resolve(area, key, owner, for_write=True)
+        return _KeyScope(self, area, full, owner, legit_across_epochs)
+
+    def is_in_scope(self, area, key):
+        """Активен ли ключ: число > 0 ИЛИ есть живая запись скоупа; трупы чужих эпох вычищаются лениво."""
+        owner = _identity()
+        full = self._resolve(area, key, owner, for_write=False)
+        found, value = self._store.try_get(full)
+        if not found:
+            return False
+        epoch = world_epoch.current()
+        if isinstance(value, list):
+            live = [item for item in value if not isinstance(item, dict) or _record_alive(item, epoch)]
+            if len(live) != len(value):
+                # Ленивая чистка — мутация состояния: если мета привязана, идёт через ядро, как любая другая.
+                self._run(MetaMutation(OP_CLEAN, area, full, owner, value=epoch))
+                value = live
+        return _active(value)
+
+    # --- применение мутаций к хранилищу (под замком меты; зовёт либо сама мета, либо атомарная операция ядра) ---
+
+    def apply_raw(self, mutation):
+        if mutation.op not in OPERATIONS:
+            raise MetaError(f'операция меты {mutation.op!r} не существует')
+        with self._store._held():
+            result = self._apply_locked(mutation)
+        return result
+
+    def _apply_locked(self, mutation):
+        items = self._store._items
+        op, full = mutation.op, mutation.name
+        if op == OP_SET:
+            self._claim_semi(full, mutation.owner)
+            items[full] = mutation.value
+            self._tick()
+            return None
+        if op == OP_SET_MANY:
+            for full, value in mutation.pairs:
+                self._claim_semi(full, mutation.owner)
+                items[full] = value
+            if mutation.pairs:
+                self._tick()
+            return None
+        if op == OP_DELETE:
+            if full not in items:
+                raise MetaKeyError(f'ключа «{parse_full_key(full).name}» нет: удалять нечего')
+            value = items.pop(full)
+            self._release_semi(full)
+            self._tick()
+            return value
+        if op == OP_TRY_DELETE:
+            if full not in items:
+                return False, None
+            value = items.pop(full)
+            self._release_semi(full)
+            self._tick()
+            return True, value
+        if op == OP_ADD:
+            previous = items.get(full)
+            self._claim_semi(full, mutation.owner)
+            items[full] = _add_to(previous, mutation.delta)
+            self._tick()
+            return previous
+        if op == OP_EXCHANGE:
+            previous = items.get(full)
+            self._claim_semi(full, mutation.owner)
+            items[full] = mutation.value
+            self._tick()
+            return previous
+        if op == OP_COMPARE_EXCHANGE:
+            previous = items.get(full)
+            if previous == mutation.comparand:
+                self._claim_semi(full, mutation.owner)
+                items[full] = mutation.value
+                self._tick()
+            return previous
+        if op == OP_SCOPE_ENTER:
+            previous = items.get(full)
+            self._claim_semi(full, mutation.owner)
+            if isinstance(previous, list):
+                previous.append(mutation.record)
+                items[full] = previous
+            elif previous is None:
+                items[full] = [mutation.record]
+            else:
+                items[full] = [previous, mutation.record]
+            self._tick()
+            return None
+        if op == OP_SCOPE_EXIT:
+            current = items.get(full)
+            if isinstance(current, list):
+                try:
+                    current.remove(mutation.record)          # своя запись по значению — одна, экземпляр мультимножества
+                except ValueError:
+                    return False
+                self._collapse(items, full, current)
+                self._tick()
+                return True
+            return False
+        if op == OP_CLEAN:
+            current = items.get(full)
+            if isinstance(current, list):
+                epoch = mutation.value
+                live = [item for item in current if not isinstance(item, dict) or _record_alive(item, epoch)]
+                if len(live) != len(current):
+                    self._collapse(items, full, live)
+                    self._tick()
+            return None
+        if op == OP_REPLACE_OWN:
+            # Замена содержимого сообщения (040 §3.1): пары уже отобраны вызывающей операцией по правам владения.
+            for full_key in list(items):
+                key = parse_full_key(full_key)
+                if _writable(key, mutation.owner) and (mutation.area is None or key.area == mutation.area):
+                    items.pop(full_key)
+                    self._release_semi(full_key)
+            for full_key, value in mutation.pairs:
+                self._claim_semi(full_key, mutation.owner)
+                items[full_key] = value
+            self._tick()
+            return None
+        raise MetaError(f'операция меты {op!r} не реализована')
+
+    def _collapse(self, items, full, current):
+        numbers_only = [item for item in current if not isinstance(item, dict)]
+        if not current:
+            items.pop(full, None)
+            self._release_semi(full)
+        elif len(numbers_only) == len(current) and len(current) == 1:
+            items[full] = current[0]
+        else:
+            items[full] = current
+
+    def _claim_semi(self, full, owner):
+        if full.startswith('*'):
+            holder, _, name = full[1:].partition('/')
+            self._semi_index.setdefault(name, holder)
+
+    def _release_semi(self, full):
+        if full.startswith('*'):
+            holder, _, name = full[1:].partition('/')
+            self._semi_index.pop(name, None)
+
+    def _tick(self):
+        self.notify_change()
+
+    def debug_snapshot(self):
+        return {'store': self._store.debug_snapshot(), 'bound': self._host is not None,
+                'change_counter': self.change_counter}
+
+
+def _writable(key, owner):
+    return key.area == AREA_GLOBAL or key.owner == owner
+
+
+def _active(value):
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                return True                      # живые записи (мёртвые вычищены до вызова)
+            if isinstance(item, numbers.Number) and not isinstance(item, bool) and coerce_to_int(item) > 0:
+                return True
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, numbers.Number):
+        return coerce_to_int(value) > 0
+    return False
+
+
+def _add_to(previous, delta):
+    if isinstance(previous, list):
+        # Гибридный ключ: число живёт первым не-записным элементом списка (арх 011 §4).
+        for index, item in enumerate(previous):
+            if not isinstance(item, dict):
+                previous[index] = coerce_to_int(item) + delta
+                return previous
+        previous.insert(0, delta)
+        return previous
+    return coerce_to_int(previous) + delta
+
+
+class _KeyScope:
+    """`with meta.scope(...)`: вход и выход атомарны, выход гарантирован; брошенный скоуп ловит финализатор."""
+
+    __slots__ = ('_meta', '_area', '_full', '_owner', '_legit', '_record', '_entered', '__weakref__')
+
+    def __init__(self, meta, area, full, owner, legit):
+        self._meta = meta
+        self._area = area
+        self._full = full
+        self._owner = owner
+        self._legit = legit
+        self._record = None
+        self._entered = False
+
+    def __enter__(self):
+        if self._entered:
+            raise MetaError('скоуп ключа не входится повторно: возьми новый with')
+        self._record = _scope_record(self._legit)
+        self._meta._run(MetaMutation(OP_SCOPE_ENTER, self._area, self._full, self._owner, record=self._record))
+        self._entered = True
+        return self
+
+    def __exit__(self, *exc):
+        if self._entered:
+            self._entered = False
+            self._meta._run(MetaMutation(OP_SCOPE_EXIT, self._area, self._full, self._owner, record=self._record))
+        return False
+
+    def __del__(self):
+        if self._entered:
+            # Страховка от протечки (арх 011 §4): предупредить и убрать свою запись; на сборщик не полагаемся.
+            self._entered = False
+            reporter = _leak_reporter
+            if reporter is not None:
+                reporter(f'скоуп ключа «{parse_full_key(self._full).name}» брошен без выхода владельцем «{self._owner}»: '
+                         f'запись удалена финализатором')
+            try:
+                self._meta._run(MetaMutation(OP_SCOPE_EXIT, self._area, self._full, self._owner, record=self._record))
+            except (MetaError, RuntimeError) as error:
+                # Финализатор не имеет права ронять сборщик: вторую беду (ядро уже мертво, событие отвергнуто)
+                # докладываем тем же оповещением, а не молчим.
+                if reporter is not None:
+                    reporter(f'финализатор скоупа не смог убрать запись: {type(error).__name__}: {error}')
+
+
+_leak_reporter = None
+
+
+def set_leak_reporter(reporter):
+    """Куда финализатор брошенного скоупа шлёт предупреждение (ставит менеджер активностей: `_notify`)."""
+    global _leak_reporter
+    _leak_reporter = reporter

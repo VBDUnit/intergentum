@@ -14,6 +14,7 @@ Interlocked-сторожем (`Kernel._alive_flag`, CompareExchange 0→1) — �
 """
 import asyncio
 
+from kernel.activities.manager import KernelActivityManager
 from kernel.acts.manager import KernelExternalActsManager
 from kernel.atomic import atomic_operation
 from kernel.blocks.manager import KernelBlockManager
@@ -43,9 +44,10 @@ class Kernel:
 
     #: Порядок зависимостей (арх 040 §1.1 «Порядок загрузки подсистем ядра»): `KernelLock` — первым; менеджер
     #: актов — вторым (время и случайность ядро узнаёт только актами); затем оповещения и события; менеджер
-    #: блоков — после событий (оповещает при старте, рождает задачи; ходит на диск актами `block.*`).
+    #: блоков — после событий (оповещает при старте, рождает задачи; ходит на диск актами `block.*`); менеджер
+    #: активностей — после блоков (ленты держат сообщения с чанками, чанки — блоки; вердикт 1.6).
     SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('notifications', KernelNotifications),
-                  ('events', KernelEventManager), ('blocks', KernelBlockManager))
+                  ('events', KernelEventManager), ('blocks', KernelBlockManager), ('activities', KernelActivityManager))
     #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
     _alive_kernel = None
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
@@ -126,6 +128,10 @@ class Kernel:
     @property
     def blocks(self):
         return self._subsystem_for('blocks')
+
+    @property
+    def activities(self):
+        return self._subsystem_for('activities')
 
     def subsystem(self, name):
         return self._subsystem_for(name)

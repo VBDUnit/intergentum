@@ -97,7 +97,10 @@ class AscendingSearchTest(UnitsContractCase):
         room_id, root = self.room(kernel)
         self._mark(kernel, root, 'r1', {'answer': True})
         self._mark(kernel, root, 'r2', {'answer': False})
-        child = self.agent(kernel, room_id)
+        from kernel.entities.activity import AgentActivityParams
+        from tests.contract.kernel.data_units._support import as_activity
+        with as_activity('tester', root, room_id):
+            child = acts.kernel_create_agent_activity_atomic(room_id, AgentActivityParams())
         self._mark(kernel, child, 'c1')
         with as_module('a'):
             found = acts.kernel_find_messages_atomic(root, 'answer')

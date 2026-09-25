@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Unit-тесты единиц информации: замкнутый набор `Value`, алфавит имён, разбор префиксов, предикаты, формат
+печати вызова и первого сообщения, параметры создания (замысел автора; канон — в contract-тестах)."""
+import datetime
+import decimal
+import fractions
+
+from kernel.activities.model import format_first_message, format_tool_call
+from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
+from kernel.entities.chunks import TextChunk
+from kernel.entities.identifiers import ChunkId
+from kernel.entities.meta import (AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, MetaKey, MetaKeyError, MetaValueError,
+                                  parse_full_key, validate_key_name, validate_value)
+from kernel.entities.predicates import (ANY, COND_GREATER, MessagePredicate, PredicateError, SearchOptions)
+from tests.base import FmaosTestCase
+
+
+class ValueTest(FmaosTestCase):
+    def test_closed_set(self):
+        for good in (1, 1.5, True, 'x', None, decimal.Decimal(1), fractions.Fraction(1, 2), datetime.datetime(2026, 1, 1),
+                     datetime.timedelta(1), [1], (1,), {1}, frozenset({1}), {'a': [(1, 2)]}, {(1, 'a'): 2}):
+            self.assertIs(validate_value(good), good)
+        for bad in (b'', bytearray(), object(), {1.5: 1}, {b'k': 1}, [object()], complex(1, 1)):
+            with self.assertRaises(MetaValueError):
+                validate_value(bad)
+
+    def test_cycle_detected_and_shared_subobject_allowed(self):
+        shared = [1]
+        validate_value({'a': shared, 'b': shared})          # одна и та же ветка дважды — не цикл
+        loop = {'k': None}
+        loop['k'] = loop
+        with self.assertRaises(MetaValueError):
+            validate_value(loop)
+
+
+class KeyTest(FmaosTestCase):
+    def test_alphabet_and_casefold(self):
+        self.assertEqual(validate_key_name('Compress.Disable'), 'compress.disable')
+        self.assertEqual(validate_key_name('a_b-c+d!e^f%g&h(i)j[k]l{m}n#o,p;q'), 'a_b-c+d!e^f%g&h(i)j[k]l{m}n#o,p;q')
+        for bad in ('', '9a', 'a b', 'a/b', '*a', 'ключ', None):
+            with self.assertRaises(MetaKeyError):
+                validate_key_name(bad)
+
+    def test_parse_full_key(self):
+        self.assertEqual(parse_full_key('type'), MetaKey(AREA_GLOBAL, 'type', None))
+        self.assertEqual(parse_full_key('a/kitchen'), MetaKey(AREA_LOCAL, 'kitchen', 'a'))
+        self.assertEqual(parse_full_key('*a/state'), MetaKey(AREA_SEMILOCAL, 'state', 'a'))
+        self.assertEqual(parse_full_key('*a/state').full, '*a/state')
+
+
+class PredicateTest(FmaosTestCase):
+    def test_declarative_only_and_validation(self):
+        with self.assertRaises(PredicateError):
+            MessagePredicate()
+        with self.assertRaises(PredicateError):
+            MessagePredicate(author=lambda m: True)
+        with self.assertRaises(PredicateError):
+            MessagePredicate(meta_condition=COND_GREATER)
+        with self.assertRaises(PredicateError):
+            MessagePredicate(meta_key='k', kind='weird')
+        with self.assertRaises(PredicateError):
+            SearchOptions(limit=0)
+        self.assertIs(MessagePredicate(meta_key='k').author, ANY)
+
+
+class FormattingTest(FmaosTestCase):
+    def test_tool_call_yaml_lane(self):
+        # Без ядра идентификаторы не генерируются (актов времени нет) — готовая строка с хвостом «data» (base64url).
+        chunk = TextChunk('x', extension='csv', identifier=ChunkId('chunk_cherry_1314223481_k9x_blue_orange__ZGF0YQ'))
+        text, chunks = format_tool_call('read_file', (('path', '/a'), ('note', 'l1\nl2'), ('files', (chunk,))))
+        self.assertEqual(text, 'tool: read_file\npath: /a\nnote: |\n  l1\n  l2\nfiles: |\n  data.csv')
+        self.assertEqual(chunks, (chunk,))
+
+    def test_first_message_is_neutral(self):
+        self.assertEqual(format_first_message('noop', ()), ('тул `noop` вызван без аргументов', ()))
+        text, _ = format_first_message('sum', (('a', '1'),))
+        self.assertEqual(text, 'тул `sum` с аргументами:\na: 1')
+
+
+class ParamsTest(FmaosTestCase):
+    def test_params_validate_on_the_border(self):
+        with self.assertRaises(ValueError):
+            ToolLaunchParams('')
+        with self.assertRaises(TypeError):
+            ToolLaunchParams('t', (('a', 1),))
+        with self.assertRaises(TypeError):
+            ToolLaunchParams('t', (('a', ()),))
+        params = ToolLaunchParams('t', (('a', TextChunk('x')),), ((AREA_GLOBAL, 'k', 1),))
+        self.assertEqual(len(params.arguments[0][1]), 1, 'одиночный чанк — набор из одного')
+        with self.assertRaises(ValueError):
+            AgentActivityParams((('nowhere', 'k', 1),))
+        with self.assertRaises(MetaValueError):
+            AgentActivityParams(((AREA_GLOBAL, 'k', b'x'),))
