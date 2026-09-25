@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Golden-набор сериализации 078 — ДАННЫЕ канона (сгенерировано tools/golden_078.py; правка — вердиктом).
+# values — выражение кортежа значений верхнего уровня блока; байты — в case_<name>.bin.
+
+[[case]]
+name = "empty_block"
+values = "()"
+
+[[case]]
+name = "none"
+values = "(None,)"
+
+[[case]]
+name = "bools"
+values = "(True, False)"
+
+[[case]]
+name = "u8_bounds"
+values = "(0, 255)"
+
+[[case]]
+name = "u16_bounds"
+values = "(256, 65535)"
+
+[[case]]
+name = "u32_bounds"
+values = "(65536, 4294967295)"
+
+[[case]]
+name = "u64_bounds"
+values = "(4294967296, 18446744073709551615)"
+
+[[case]]
+name = "i8_bounds"
+values = "(-1, -128)"
+
+[[case]]
+name = "i16_bounds"
+values = "(-129, -32768)"
+
+[[case]]
+name = "i32_bounds"
+values = "(-32769, -2147483648)"
+
+[[case]]
+name = "i64_bounds"
+values = "(-2147483649, -9223372036854775808)"
+
+[[case]]
+name = "big_int"
+values = "(18446744073709551616, -9223372036854775809, 3 ** 200, -(10 ** 40))"
+
+[[case]]
+name = "floats"
+values = "(0.0, -0.0, 1.5, -2.25, 1e300, 5e-324)"
+
+[[case]]
+name = "float_specials"
+values = "(inf, -inf, nan)"
+
+[[case]]
+name = "strings"
+values = "(\"\", \"ascii\", \"кириллица\", \"日本語\", \"🎉 emoji\")"
+
+[[case]]
+name = "string_interning"
+values = "(\"abc\", \"abc\", \"xyz\", \"abc\", \"xyz\", \"\")"
+
+[[case]]
+name = "bytes_any_content"
+values = "(b\"\", b\"AB\", bytes(range(256)), b\"\\x89\\x04\\x30\\x01\\x05\\x09\\x19\\x92\")"
+
+[[case]]
+name = "text_vs_bytes"
+values = "(\"AB\", b\"AB\")"
+
+[[case]]
+name = "empties_do_not_shift"
+values = "([\"\", b\"\", [], \"после\"],)"
+
+[[case]]
+name = "decimal"
+values = "(Decimal(\"0\"), Decimal(\"-1.10\"), Decimal(\"1E+30\"), Decimal(\"123456789012345678901234567890.000000000001\"), Decimal(\"NaN\"))"
+
+[[case]]
+name = "fraction"
+values = "(Fraction(1, 3), Fraction(-10 ** 30, 7), Fraction(0, 1), Fraction(5, 1))"
+
+[[case]]
+name = "datetime_aware_utc"
+values = "(datetime(2026, 9, 25, 12, 30, 15, 123456, tzinfo=UTC),)"
+
+[[case]]
+name = "datetime_aware_offset"
+values = "(datetime(2026, 9, 25, 15, 30, 15, 123456, tzinfo=timezone(timedelta(hours=3))),)"
+
+[[case]]
+name = "datetime_naive_bounds"
+values = "(datetime(1, 1, 1), datetime(9999, 12, 31, 23, 59, 59, 999999), datetime(1970, 1, 1))"
+
+[[case]]
+name = "timespan"
+values = "(timedelta(0), timedelta(microseconds=-1), timedelta(days=-1, seconds=5, microseconds=7), timedelta(days=365))"
+
+[[case]]
+name = "list"
+values = "([1, \"a\", None, [2.5, b\"b\"]],)"
+
+[[case]]
+name = "tuple"
+values = "((1, (2, 3), ()),)"
+
+[[case]]
+name = "set"
+values = "({1, 2, 3}, set(), frozenset({\"x\"}))"
+
+[[case]]
+name = "dict_rich_keys"
+values = "({\"k\": 1, 2: \"v\", True: None, (1, \"x\"): [True], frozenset({7}): {}},)"
+
+[[case]]
+name = "nested_mixed"
+values = "({\"nested\": {\"deep\": [({\"x\": (b\"y\",)},)]}},)"
+
+[[case]]
+name = "dict_key_interning"
+values = "([{\"name\": 1, \"kind\": 2}, {\"name\": 3, \"kind\": 4}, \"name\"],)"
+
+[[case]]
+name = "many_values"
+values = "(1, \"два\", [3], (4,), {5}, {6: 7}, b\"8\", None, True, 9.0)"
+
+[[case]]
+name = "depth_32"
+values = "([[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],)"
+
+[[case]]
+name = "compressed_repeats"
+values = "([\"повтор \" * 200, b\"\\x00\" * 1000],)"
+compress = true
+
+[[case]]
+name = "compressed_small"
+values = "(1,)"
+compress = true

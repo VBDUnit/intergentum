@@ -18,7 +18,7 @@ GOLDEN_DIR = os.path.join(ROOT, 'tests', 'golden', 'serialization_078')
 #: Пространство имён выражений golden-случаев: только конструкторы замкнутого набора типов.
 GOLDEN_NAMESPACE = {'Decimal': decimal.Decimal, 'Fraction': fractions.Fraction, 'datetime': datetime.datetime,
                     'timedelta': datetime.timedelta, 'timezone': datetime.timezone, 'UTC': UTC, 'inf': float('inf'),
-                    'nan': float('nan'), 'frozenset': frozenset, 'set': set}
+                    'nan': float('nan'), 'frozenset': frozenset, 'set': set, 'bytes': bytes, 'range': range}
 
 
 def golden_cases():

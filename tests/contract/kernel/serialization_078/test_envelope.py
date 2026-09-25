@@ -87,7 +87,7 @@ class EnvelopeTest(SerializationContractCase):
         with self.assertRaises(BlockIntegrityError):
             kernel_deserialize_non_atomic(bytes(broken))
         with self.assertRaises(BlockIntegrityError):
-            kernel_deserialize_non_atomic(good[:-1] + b'\x00')       # конечная магия
+            kernel_deserialize_non_atomic(good[:-1] + bytes((good[-1] ^ 0xFF,)))       # конечная магия
         with self.assertRaises(SerializationError) as caught:
             kernel_deserialize_non_atomic(good[:len(good) // 2])     # обрыв
         self.assertIsInstance(caught.exception.offset, int)
@@ -112,12 +112,13 @@ class EnvelopeTest(SerializationContractCase):
         first = kernel_serialize_value_non_atomic('первый')
         second = kernel_serialize_value_non_atomic({'второй': [1, 2]})
         third = kernel_serialize_non_atomic(())
-        fourth = kernel_serialize_value_non_atomic(b'\x89\x04\x30\x01внутри тела стартовая магия')
+        inner = b'\x89\x04\x30\x01' + 'внутри тела стартовая магия'.encode()
+        fourth = kernel_serialize_value_non_atomic(inner)
         spoiled = bytearray(first)
         spoiled[len(fmt.START_MAGIC) + 4 + 2 + 1 + 3] ^= 0xFF
-        stream = b'\x00\x01мусор' + bytes(spoiled) + b'\xff\xfe' + second + third + fourth
+        stream = b'\x00\x01' + 'мусор'.encode() + bytes(spoiled) + b'\xff\xfe' + second + third + fourth
         values, report = kernel_deserialize_stream_non_atomic(stream)
-        self.assertEqual(values, (({'второй': [1, 2]},), (), (b'\x89\x04\x30\x01внутри тела стартовая магия',)))
+        self.assertEqual(values, (({'второй': [1, 2]},), (), (inner,)))
         self.assertGreaterEqual(len(report.skipped), 1, 'битый блок учтён как пропущенный')
         self.assertEqual(report.blocks, 3)
 

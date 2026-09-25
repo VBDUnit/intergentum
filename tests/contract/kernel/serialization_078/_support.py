@@ -31,6 +31,8 @@ def same(left, right):
         return same(sorted(left, key=repr), sorted(right, key=repr))
     if isinstance(left, dict):
         return len(left) == len(right) and all(k in right and same(v, right[k]) for k, v in left.items())
+    if isinstance(left, decimal.Decimal):
+        return str(left) == str(right)          # NaN ≠ NaN и у Decimal; строка канонична и хранит хвостовые нули
     if isinstance(left, datetime.datetime):
         return left == right and (left.tzinfo is None) == (right.tzinfo is None)
     return left == right
