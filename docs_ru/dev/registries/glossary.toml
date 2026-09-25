@@ -580,7 +580,6 @@ tool = [
     "create_file",
     "create_global_disk",
     "create_mirror_agent",
-    "create_room",
     "create_shading_global_disk",
     "create_shading_virtual_disk",
     "create_virtual_disk",
@@ -742,6 +741,7 @@ tool = [
     "render_pages_overview",
     "reply_email",
     "revoke_role",
+    "room",
     "run_in_background",
     "run_python",
     "run_python_unsandboxed",
@@ -1600,4 +1600,4 @@ meta_key = 69
 setting = 392
 notification = 179
 module = 43
-conflicts = 33
+conflicts = 30
