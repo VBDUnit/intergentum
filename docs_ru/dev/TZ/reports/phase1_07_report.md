@@ -22,8 +22,10 @@
 - `kernel/entities/message.py` — `Message` (закрытые поля, мутации только из ядра, флаг «удалено», поколение =
   `change_counter`, подписка мета → сообщение), `ServiceAuthor`, `MessageSnapshot`, `ChunkStub`.
 - `kernel/entities/feed.py` — `Feed` (порядок + адресация + растущий индекс хвостов), `FeedSnapshot` с `as_tuple()`.
-- `kernel/entities/activity.py` — `Activity` (один класс на три вида), `LineageCard`, `ActivityInfo`,
-  `ToolLaunchParams`/`AgentActivityParams` с проверкой на границе, константы видов и изоляции.
+- `kernel/entities/activity.py` — иерархия записей `Activity` → `AgentActivity` / `ToolActivity` → `Room`
+  (по вердикту архитектора: вид типом, поля вида у своего класса, поведения нет), карточки `AgentCard`/`ToolCard`,
+  инфо-снимки `AgentActivityInfo`/`ToolActivityInfo`/`RoomInfo`, `ToolLaunchParams`/`AgentActivityParams` с
+  проверкой на границе, константы видов и изоляции.
 - `kernel/entities/predicates.py` — `MessagePredicate`, `SearchOptions`, `PredicateError`.
 - `kernel/activities/` — `KernelActivityManager` (`_start` после блоков): реестр и индекс прямых детей; создание
   агентной / инструментальной (запись + первое сообщение от ядра, шов `_after_tool_activity_created` для 1.10) /
@@ -111,7 +113,7 @@
 - `kernel_advance_world_epoch_atomic()` — новая эпоха мира (для 1.15); `kernel/entities/epoch.py`.
 - `kernel_create_binary_chunk_from_bytes_atomic` / `kernel_create_binary_chunk_from_file_async` — рождение бинарного
   чанка над менеджером блоков (блок наружу не отдаётся, поэтому дверь нужна).
-- Классы: `ActivityInfo`, `LineageCard`, `MetaKey`, `MetaMutation`, `MetaMergeReport`, `MessageSnapshot`, `ChunkStub`,
+- Классы: `Activity`/`AgentActivity`/`ToolActivity`/`Room`, `ActivityInfo`/`AgentActivityInfo`/`ToolActivityInfo`/`RoomInfo`, `LineageCard`/`AgentCard`/`ToolCard`, `MetaKey`, `MetaMutation`, `MetaMergeReport`, `MessageSnapshot`, `ChunkStub`,
   `FeedSnapshot`, `MessagePredicate`, `SearchOptions`, `ServiceAuthor`; нагрузки `MessagePayload`, `MessagesPayload`,
   `MessageChangePayload`, `ActivityPayload`, `ActivityDeletePayload`.
 - Ошибки: `ActivityNotFoundError`, `MessageNotFoundError`, `RootActivityError`, `IsolationNotSupportedError`,

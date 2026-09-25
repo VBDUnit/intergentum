@@ -5,7 +5,7 @@
 снос поддерева; первое сообщение инструментальной активности пишет ядро; печать вызова тула."""
 from kernel.activities import (ActivityNotFoundError, IsolationNotSupportedError, KernelActivityManager,
                                RootActivityError)
-from kernel.entities.activity import AGENT, ROOM, TOOL, AgentActivityParams, LineageCard, ToolLaunchParams
+from kernel.entities.activity import (AGENT, ROOM, TOOL, AgentActivityParams, AgentCard, ToolCard, ToolLaunchParams)
 from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import AgentActivityId, ChunkId, RoomId, ToolActivityId, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
@@ -70,11 +70,13 @@ class RegistryTest(UnitsContractCase):
         self.assertTrue(acts.kernel_activity_exists_atomic(grandchild), 'дети продолжают жить')
         self.assertEqual(acts.kernel_get_child_activities_atomic(root), ())
         lineage = acts.kernel_get_activity_info_atomic(grandchild).lineage
-        self.assertEqual(lineage, (LineageCard(root, AGENT, None, room_id), LineageCard(tool_id, TOOL, 'create_agent', room_id)))
+        self.assertEqual(lineage, (AgentCard(root, room_id), ToolCard(tool_id, room_id, 'create_agent')))
+        self.assertFalse(hasattr(lineage[0], 'tool_name'), 'у агентной карточки поля «тул» нет')
+        self.assertEqual((lineage[0].kind, lineage[1].kind), (AGENT, TOOL))
         self.assertEqual(acts.kernel_get_emitter_atomic(grandchild), tool_id, 'эмиттер — факт рождения, не живость')
         self.assertEqual(acts.kernel_find_live_emitter_atomic(grandchild), root)
         with self.assertRaises(AttributeError):
-            lineage[0].tool_name = 'x'
+            lineage[1].tool_name = 'x'
 
     def test_agent_meta_is_reachable_by_id_and_activity_generation_ticks(self):
         kernel = self.make_units_kernel()

@@ -30,8 +30,9 @@ from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MER
                                      format_first_message, format_tool_call)
 from kernel.atomic import assert_allowed_here, atomic_operation, long_atomic_operation, check_deadline
 from kernel.entities import epoch as world_epoch
-from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_TOOL_NAME, TOOL, Activity,
-                                      AgentActivityParams, ToolLaunchParams, check_arguments, check_meta_pairs)
+from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, TOOL, AgentActivity,
+                                      AgentActivityParams, Room, ToolActivity, ToolLaunchParams, check_arguments,
+                                      check_meta_pairs)
 from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk
 from kernel.entities.feed import Feed, FeedSnapshot
 from kernel.entities.identifiers import (KINDS, AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
@@ -305,7 +306,7 @@ class KernelActivityManager(KernelSubsystem):
     def kernel_find_top_room_atomic(self, activity_id):
         """`(room_id, root_id)` самой верхней комнаты — подъём с пробоем границ комнат (только топология)."""
         activity = self._activity(activity_id)
-        room_id = activity.id if activity.kind == ROOM else activity.room_id
+        room_id = activity.id if isinstance(activity, Room) else activity.room_id
         if room_id is None:
             raise ActivityNotFoundError(f'активность {activity.id.value} вне комнат: верхней комнаты нет')
         while True:
@@ -326,7 +327,7 @@ class KernelActivityManager(KernelSubsystem):
 
     @staticmethod
     def _lineage_for(emitter, room_id):
-        if emitter is None or emitter.kind == ROOM or emitter.room_id != room_id:
+        if emitter is None or isinstance(emitter, Room) or emitter.room_id != room_id:
             return ()
         return emitter.lineage + (emitter.card(),)
 
@@ -370,15 +371,15 @@ class KernelActivityManager(KernelSubsystem):
         if not isinstance(params, AgentActivityParams):
             raise ActivityParamsError(f'параметры агентной активности — AgentActivityParams, получено {type(params).__name__}')
         room = self._activity(room_id)
-        if room.kind != ROOM:
+        if not isinstance(room, Room):
             raise ActivityParamsError(f'{room_id.value} — не комната: агентная активность создаётся в комнате')
         emitter_id = self._default_author()
         emitter = self._activity(emitter_id) if emitter_id is not None and self._registry.contains(emitter_id) else None
         self._emit_before(CREATE_AGENT, lambda: ActivityPayload(kind=AGENT, emitter_id=emitter_id, room_id=room_id,
                                                                 params=params))
         identifier = AgentActivityId.generate()
-        activity = Activity(identifier, AGENT, emitter.id if emitter is not None else None, room_id, None, None,
-                            system_acts.wall_clock_text(), Feed(identifier.value), self._lineage_for(emitter, room_id))
+        activity = AgentActivity(identifier, emitter.id if emitter is not None else None, room_id,
+                                 system_acts.wall_clock_text(), Feed(identifier.value), self._lineage_for(emitter, room_id))
         activity.feed.subscribe(activity, container=True)
         self._apply_meta_pairs(activity.meta, params.meta)
         self._register(activity)
@@ -394,13 +395,13 @@ class KernelActivityManager(KernelSubsystem):
         if not isinstance(params, ToolLaunchParams):
             raise ActivityParamsError(f'параметры запуска тула — ToolLaunchParams, получено {type(params).__name__}')
         emitter = self._activity(emitter_activity_id)
-        room_id = emitter.id if emitter.kind == ROOM else emitter.room_id
+        room_id = emitter.id if isinstance(emitter, Room) else emitter.room_id
         owner = _identity()
         self._emit_before(CREATE_TOOL, lambda: ActivityPayload(kind=TOOL, emitter_id=emitter.id, room_id=room_id,
                                                                params=params))
         identifier = ToolActivityId.generate()
-        activity = Activity(identifier, TOOL, emitter.id, room_id, params.tool_name, owner, system_acts.wall_clock_text(),
-                            Feed(identifier.value), self._lineage_for(emitter, room_id))
+        activity = ToolActivity(identifier, emitter.id, room_id, system_acts.wall_clock_text(), Feed(identifier.value),
+                                self._lineage_for(emitter, room_id), params.tool_name, owner)
         activity.feed.subscribe(activity, container=True)
         self._apply_meta_pairs(activity.meta, params.meta)
         self._register(activity)
@@ -419,15 +420,15 @@ class KernelActivityManager(KernelSubsystem):
             raise IsolationNotSupportedError(f'комната в режиме «{isolation}» — заход 1.14 (stdio, процессы); '
                                              f'в этом заходе комнаты только в текущем процессе')
         if isinstance(root_params, ToolLaunchParams):
-            root_kind, root_cls = TOOL, ToolActivityId
+            root_cls = ToolActivityId
         elif isinstance(root_params, AgentActivityParams):
-            root_kind, root_cls = AGENT, AgentActivityId
+            root_cls = AgentActivityId
         else:
             raise ActivityParamsError('параметры корневой — ToolLaunchParams или AgentActivityParams, '
                                       f'получено {type(root_params).__name__}')
         meta = check_meta_pairs(meta)
         emitter = self._activity(emitter_id) if emitter_id is not None else None
-        parent_room = None if emitter is None else (emitter.id if emitter.kind == ROOM else emitter.room_id)
+        parent_room = None if emitter is None else (emitter.id if isinstance(emitter, Room) else emitter.room_id)
         owner = _identity()
         self._emit_before(CREATE_ROOM, lambda: ActivityPayload(kind=ROOM, emitter_id=emitter_id, room_id=parent_room,
                                                                params=root_params))
@@ -435,10 +436,11 @@ class KernelActivityManager(KernelSubsystem):
         root_id = root_cls.generate()
         feed = Feed(root_id.value)
         created = system_acts.wall_clock_text()
-        room = Activity(room_id, ROOM, emitter_id, parent_room, ROOM_TOOL_NAME, owner, created, feed,
-                        self._lineage_for(emitter, parent_room), root_id=root_id)
-        root = Activity(root_id, root_kind, room_id, room_id, root_params.tool_name if root_kind == TOOL else None,
-                        owner if root_kind == TOOL else None, created, feed, ())
+        room = Room(room_id, emitter_id, parent_room, created, feed, self._lineage_for(emitter, parent_room), owner, root_id)
+        if root_cls is ToolActivityId:
+            root = ToolActivity(root_id, room_id, room_id, created, feed, (), root_params.tool_name, owner)
+        else:
+            root = AgentActivity(root_id, room_id, room_id, created, feed, ())
         # Контейнерное ребро ленты — корневая (владелец); комната — пассажир того же объекта.
         feed.subscribe(root, container=True)
         feed.subscribe(room, container=False)
@@ -446,7 +448,7 @@ class KernelActivityManager(KernelSubsystem):
         self._apply_meta_pairs(root.meta, root_params.meta)
         self._register(room)
         self._register(root)
-        if root_kind == TOOL:
+        if isinstance(root, ToolActivity):
             self._write_first_message(root, root_params.arguments)
             self._after_tool_activity_created(root)
         self._emit_after(CREATE_ROOM, lambda: ActivityPayload(activity_id=room_id, kind=ROOM, emitter_id=emitter_id,
@@ -478,7 +480,7 @@ class KernelActivityManager(KernelSubsystem):
     def kernel_delete_activity_atomic(self, activity_id):
         """Рубить с плеча: дети продолжают жить (их родословная помнит родителя). Корневую и комнату — нельзя."""
         activity = self._activity(activity_id)
-        if activity.kind == ROOM:
+        if isinstance(activity, Room):
             raise RootActivityError(f'{activity_id.value} — комната: используй kernel_delete_room_long_atomic')
         if activity.is_root:
             raise RootActivityError(f'{activity_id.value} — корневая активность комнаты {activity.room_id.value}: '
@@ -490,7 +492,7 @@ class KernelActivityManager(KernelSubsystem):
         """Снос комнаты: итеративный post-order по дереву детей (с кончиков ветвей к корню), на каждой активности —
         полное событие «перед удалением»; вложенные комнаты — тем же обходом."""
         room = self._activity(room_id)
-        if room.kind != ROOM:
+        if not isinstance(room, Room):
             raise RootActivityError(f'{room_id.value} — не комната')
         self._emit_before(DELETE_ROOM, lambda: ActivityDeletePayload(activity_id=room_id, kind=ROOM,
                                                                      emitter_id=room.emitter_id, room_id=room.room_id))

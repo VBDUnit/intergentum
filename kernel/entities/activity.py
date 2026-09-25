@@ -1,14 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Запись активности, параметры создания, родословная, инфо-снимок (концепт 020; арх 020 §1, §6.1; арх 040 §3.0).
+"""Записи активностей, параметры создания, родословная, инфо-снимки (концепт 020; арх 020 §1, §6.1; арх 030; арх 040 §3.0).
 
-`Activity` — внутренняя запись реестра, наружу целиком не отдаётся (только `ActivityInfo`). Один класс на три
-вида (агентная / инструментальная / комната): данные у видов почти одинаковы, а поведения у записи нет ни у
-одного — агентную двигает модуль извне, инструментальную — обвязка исполнения (менеджер тулов, 1.10). Всё,
-кроме ленты и меты, неизменяемо после создания. Родословная — frozen-кортеж карточек предков по цепочке
-эмиттеров ВНУТРИ комнаты, от корня к создателю: у корневой активности она пуста (комната внутрь родословной
-не входит — вердикт архитектора при открытии 1.7); карточка несёт имя тула, у агентной оно пустое (роли ядру
-неизвестны).
+Иерархия записей — по видам концепта 020/030 (вердикт архитектора, 1.7):
+
+    Activity                 — база: идентификатор, эмиттер, комната, время создания, мета, лента, родословная
+    AgentActivity(Activity)  — ничего сверх базы: агентная активность — структура данных, её двигает модуль извне
+    ToolActivity(Activity)   — плюс имя тула и модуль-владелец; исполняющийся код живёт в обвязке менеджера тулов
+    Room(ToolActivity)       — плюс корневая активность; имя тула всегда `room` (комната — вид инструментальной)
+
+Поведения (тело, ожидание, завершение) нет ни у одной записи — только данные; наружу запись не отдаётся, только
+инфо-снимок той же иерархии (`ActivityInfo` / `AgentActivityInfo` / `ToolActivityInfo` / `RoomInfo`). Всё, кроме
+ленты и меты, неизменяемо после создания. Родословная — frozen-кортеж карточек предков по цепочке эмиттеров ВНУТРИ
+комнаты, от корня к создателю (`AgentCard` / `ToolCard`; комната в родословной — `ToolCard` с именем `room`); у
+корневой активности она пуста — комната внутрь родословной не входит.
 """
 import dataclasses
 
@@ -17,6 +22,7 @@ from kernel.entities.chunks import Chunk
 from kernel.entities.identifiers import AgentActivityId, RoomId, ToolActivityId
 from kernel.entities.meta import AREAS, Meta, validate_key_name, validate_value
 
+#: Метки видов — для нагрузок событий и инфо-снимков (не дискриминатор в коде: код различает записи типом).
 AGENT = 'agent'
 TOOL = 'tool'
 ROOM = 'room'
@@ -28,8 +34,6 @@ ISOLATION_LOCAL = 'local'
 ISOLATION_PROCESS = 'process'
 ISOLATION_CONTAINER = 'container'
 ISOLATIONS = (ISOLATION_LOCAL, ISOLATION_PROCESS, ISOLATION_CONTAINER)
-
-ID_TYPES = {AGENT: AgentActivityId, TOOL: ToolActivityId, ROOM: RoomId}
 
 
 def check_meta_pairs(pairs):
@@ -66,9 +70,11 @@ def check_arguments(arguments):
     return tuple(out)
 
 
+# --- параметры создания (арх 020 §1) ---
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class ToolLaunchParams:
-    """Параметры запуска тула: имя, аргументы, пары меты создаваемой активности (арх 020 §1)."""
+    """Параметры запуска тула: имя, аргументы, пары меты создаваемой активности."""
 
     tool_name: str
     arguments: tuple = ()
@@ -91,60 +97,95 @@ class AgentActivityParams:
         object.__setattr__(self, 'meta', check_meta_pairs(self.meta))
 
 
+# --- карточки родословной (арх 020 §6.1) ---
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class LineageCard:
-    """Карточка предка: идентификатор, вид, имя тула (у агентной — `None`), комната."""
+    """Карточка предка: идентификатор и комната; вид — типом карточки."""
 
     activity_id: object
-    kind: str
-    tool_name: str | None
     room_id: object
 
+    @property
+    def kind(self):
+        raise NotImplementedError
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class AgentCard(LineageCard):
+    """Карточка агентного предка: ничего сверх базы (ролей ядро не знает)."""
+
+    @property
+    def kind(self):
+        return AGENT
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ToolCard(LineageCard):
+    """Карточка инструментального предка: имя тула (у комнаты — `room`)."""
+
+    tool_name: str = ''
+
+    @property
+    def kind(self):
+        return ROOM if self.tool_name == ROOM_TOOL_NAME else TOOL
+
+
+# --- инфо-снимки (наружу вместо записей; без ленты и без меты) ---
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ActivityInfo:
-    """Инфо-снимок активности (наружу вместо записи): без ленты и без меты."""
-
     id: object
     kind: str
     emitter_id: object
     room_id: object
-    tool_name: str | None
-    tool_owner: str | None
     created: str | None
     lineage: tuple
     is_root: bool
-    root_activity_id: object        # у комнаты — её корневая; у прочих — None
     generation: int
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class AgentActivityInfo(ActivityInfo):
+    pass
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ToolActivityInfo(ActivityInfo):
+    tool_name: str = ''
+    tool_owner: str | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RoomInfo(ToolActivityInfo):
+    root_activity_id: object = None
+
+
+# --- записи реестра ---
+
 class Activity(MutableObjectWithSubscribers):
-    """Запись реестра: поля закрыты; лента и мета живые, остальное неизменяемо."""
+    """База записей: поля закрыты; лента и мета живые, остальное неизменяемо. Поведения нет."""
 
-    __slots__ = ('_id', '_kind', '_emitter_id', '_room_id', '_tool_name', '_tool_owner', '_created', '_meta',
-                 '_feed', '_lineage', '_root_id')
+    __slots__ = ('_id', '_emitter_id', '_room_id', '_created', '_meta', '_feed', '_lineage')
+    ID_TYPE = None
+    KIND = None
 
-    def __init__(self, identifier, kind, emitter_id, room_id, tool_name, tool_owner, created, feed, lineage,
-                 root_id=None):
-        MutableObjectWithSubscribers.__init__(self)
-        if kind not in KINDS:
-            raise ValueError(f'вид активности — один из {KINDS}, получено {kind!r}')
-        if not isinstance(identifier, ID_TYPES[kind]):
-            raise TypeError(f'идентификатор активности вида {kind} — {ID_TYPES[kind].__name__}, '
+    def __init__(self, identifier, emitter_id, room_id, created, feed, lineage):
+        if type(self) is Activity:
+            raise TypeError('Activity абстрактна: создавай AgentActivity, ToolActivity или Room')
+        if not isinstance(identifier, self.ID_TYPE):
+            raise TypeError(f'{type(self).__name__}: идентификатор — {self.ID_TYPE.__name__}, '
                             f'получено {type(identifier).__name__}')
+        MutableObjectWithSubscribers.__init__(self)
         self._id = identifier
-        self._kind = kind
         self._emitter_id = emitter_id
         self._room_id = room_id
-        self._tool_name = tool_name
-        self._tool_owner = tool_owner
         self._created = created
         self._meta = Meta(f'activity.meta:{identifier.value}')
         self._meta.subscribe(self, container=True)
-        # Подписку ленты на активность (контейнерное ребро; у комнаты — пассажир) ставит менеджер: он знает, кто владелец.
+        # Подписку ленты на активность (контейнерное ребро; у комнаты — пассажир) ставит менеджер: он знает владельца.
         self._feed = feed
         self._lineage = tuple(lineage)
-        self._root_id = root_id
 
     @property
     def id(self):
@@ -152,7 +193,7 @@ class Activity(MutableObjectWithSubscribers):
 
     @property
     def kind(self):
-        return self._kind
+        return self.KIND
 
     @property
     def emitter_id(self):
@@ -161,14 +202,6 @@ class Activity(MutableObjectWithSubscribers):
     @property
     def room_id(self):
         return self._room_id
-
-    @property
-    def tool_name(self):
-        return self._tool_name
-
-    @property
-    def tool_owner(self):
-        return self._tool_owner
 
     @property
     def created(self):
@@ -187,20 +220,82 @@ class Activity(MutableObjectWithSubscribers):
         return self._lineage
 
     @property
-    def root_id(self):
-        return self._root_id
-
-    @property
     def is_root(self):
         """Признак корневой: эмиттер равен родительской комнате (концепт 030); отдельного флага нет."""
         return self._emitter_id is not None and self._emitter_id == self._room_id
 
     def card(self):
-        return LineageCard(self._id, self._kind, self._tool_name if self._kind != AGENT else None, self._room_id)
+        raise NotImplementedError
+
+    def _info_fields(self):
+        return (self._id, self.KIND, self._emitter_id, self._room_id, self._created, self._lineage, self.is_root,
+                self._feed.change_counter)
 
     def info(self):
-        return ActivityInfo(self._id, self._kind, self._emitter_id, self._room_id, self._tool_name, self._tool_owner,
-                            self._created, self._lineage, self.is_root, self._root_id, self._feed.change_counter)
+        raise NotImplementedError
 
     def __repr__(self):
-        return f'Activity({self._kind} {self._id.value})'
+        return f'{type(self).__name__}({self._id.value})'
+
+
+class AgentActivity(Activity):
+    """Агентная: лента плюс мета; никакого собственного кода — её двигает модуль-интерпретатор извне."""
+
+    __slots__ = ()
+    ID_TYPE = AgentActivityId
+    KIND = AGENT
+
+    def card(self):
+        return AgentCard(self._id, self._room_id)
+
+    def info(self):
+        return AgentActivityInfo(*self._info_fields())
+
+
+class ToolActivity(Activity):
+    """Инструментальная: вызов конкретного тула; тело исполняет обвязка менеджера тулов (1.10), не запись."""
+
+    __slots__ = ('_tool_name', '_tool_owner')
+    ID_TYPE = ToolActivityId
+    KIND = TOOL
+
+    def __init__(self, identifier, emitter_id, room_id, created, feed, lineage, tool_name, tool_owner):
+        if not isinstance(tool_name, str) or not tool_name:
+            raise ValueError('имя тула инструментальной активности — непустая строка')
+        Activity.__init__(self, identifier, emitter_id, room_id, created, feed, lineage)
+        self._tool_name = tool_name
+        self._tool_owner = tool_owner
+
+    @property
+    def tool_name(self):
+        return self._tool_name
+
+    @property
+    def tool_owner(self):
+        return self._tool_owner
+
+    def card(self):
+        return ToolCard(self._id, self._room_id, self._tool_name)
+
+    def info(self):
+        return ToolActivityInfo(*self._info_fields(), self._tool_name, self._tool_owner)
+
+
+class Room(ToolActivity):
+    """Комната: инструментальная активность с корневой; её лента — та же коллекция, что у корневой (арх 030 §1)."""
+
+    __slots__ = ('_root_id',)
+    ID_TYPE = RoomId
+    KIND = ROOM
+
+    def __init__(self, identifier, emitter_id, parent_room_id, created, feed, lineage, tool_owner, root_id):
+        ToolActivity.__init__(self, identifier, emitter_id, parent_room_id, created, feed, lineage, ROOM_TOOL_NAME,
+                              tool_owner)
+        self._root_id = root_id
+
+    @property
+    def root_id(self):
+        return self._root_id
+
+    def info(self):
+        return RoomInfo(*self._info_fields(), self._tool_name, self._tool_owner, self._root_id)
