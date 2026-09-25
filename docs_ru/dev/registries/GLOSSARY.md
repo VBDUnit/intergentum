@@ -630,7 +630,7 @@ _имена, которыми агент зовёт действие из лен
 | `create_file` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `create_global_disk` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `create_mirror_agent` | docs_ru/canon/architecture/modules/architecture_module_messengers.md | — |  |
-| `create_room` | docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | — |  |
+| `room` | docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | — |  |
 | `create_shading_global_disk` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `create_shading_virtual_disk` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `create_virtual_disk` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
