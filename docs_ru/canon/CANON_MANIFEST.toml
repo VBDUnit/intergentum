@@ -75,12 +75,8 @@
 "docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "e1f9316ec7ccadd107be32e41f347cc4"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "ed5133a47a59854606bfd51b0f39012b"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "184f8c3523f81bfbb403d05b285aeecf"
-<<<<<<< HEAD
-"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "ef7e5d1efa62781b557dc56353a9a9e9"
-"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "96978610c055ec87fbc498a43db6d43a"
-=======
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "3386071a98d7b18bb7f909b320cee385"
->>>>>>> 6b3efe9 (Переименование тула create_room в room, убрана ошибка с таймаутом тула комнаты)
+"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "96978610c055ec87fbc498a43db6d43a"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "8c75fbcec682fec4aff28bd4850a8fa2"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "946bc9a8a057197df9c914c3e714f49b"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "1f171c255e6b1b7fa4d3095f613bd51c"
@@ -237,3 +233,8 @@ files = 148
 date = "2026-09-25"
 verdict = "Тул create_room переименован в room, поправлена ошибка с таймаутом тула-комнаты в 60 секунд - выполнение тула комната есть существование комнаты, он может длиться сколь угодно долго пока существует его корневая активность. Выставлен таймаут 0 (неограничено)"
 files = 148
+
+[[history]]
+date = "2026-09-25"
+verdict = "- Косяк в манифесте из-за слияния"
+files = 149
