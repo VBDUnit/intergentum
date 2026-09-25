@@ -946,6 +946,9 @@ meta_key = [
     "recognizer.scanned",
     "roles.budget_left",
     "roles.lod",
+    "safe_shell.commands_used",
+    "safe_shell.exit_code",
+    "safe_shell.produced",
     "shell_commands.exit_code",
     "shell_commands.shell",
     "skills.lod",
@@ -977,8 +980,10 @@ setting = [
     "binary.search_max_hits",
     "budget.expensive_every_chars",
     "budget.max_us_per_chunk",
+    "cancel.grace_ms",
     "canonize.max_link_depth",
     "client.request_timeout_sec",
+    "commands.folder",
     "compress.canvas_pixels",
     "compress.max_images_in_answer",
     "compress.max_pixels",
@@ -1069,14 +1074,17 @@ setting = [
     "knowledge.*",
     "limits.chunk_upload_max",
     "limits.command_body_max",
+    "limits.commands_per_line",
     "limits.connect_timeout_s",
     "limits.cortisol_cap_bytes",
     "limits.default_max_bytes_total",
     "limits.default_max_tokens_total",
     "limits.default_times",
     "limits.download_timeout_s",
+    "limits.expanded_bytes",
     "limits.fetch_timeout_s",
     "limits.init_tools_cap",
+    "limits.input_bytes",
     "limits.listen_max_seconds",
     "limits.max_agents_per_graph",
     "limits.max_attachments",
@@ -1107,11 +1115,13 @@ setting = [
     "limits.min_every_messages",
     "limits.min_every_minutes",
     "limits.multiplier",
+    "limits.nesting",
     "limits.overflow_rules",
     "limits.parallel_downloads",
     "limits.path_max_chars",
     "limits.pause_resume_grace_sec",
     "limits.payload_max_bytes",
+    "limits.pipeline_links",
     "limits.poll_interval_s",
     "limits.preview_max_bytes",
     "limits.query_max_chars",
@@ -1128,6 +1138,7 @@ setting = [
     "limits.tool_timeout_sec",
     "limits.url_max_chars",
     "limits.variants_per_declaration",
+    "limits.word_bytes",
     "limits_image.default_format",
     "limits_image.default_raw",
     "limits_image.max_pixels",
@@ -1177,9 +1188,11 @@ setting = [
     "policy.reminders.probability_curve",
     "policy.reminders.rgb_curves",
     "pool.core_request_timeout_sec",
+    "pool.idle_seconds",
     "pool.idle_ttl_s",
     "pool.max_concurrent",
     "pool.max_workers",
+    "pool.size",
     "progress.min_percent",
     "progress.min_seconds",
     "prompt.inline_limit_tokens",
@@ -1486,6 +1499,11 @@ notification = [
     "roles.role_file_invalid",
     "roles.role_not_found",
     "roles.unknown_tool_in_role",
+    "safe_shell.command_conflict",
+    "safe_shell.command_failed",
+    "safe_shell.command_load_failed",
+    "safe_shell.teardown_failed",
+    "safe_shell.worker_died",
     "search.name_collision",
     "search.provider_error",
     "search.provider_invalid",
@@ -1552,6 +1570,7 @@ module = [
     "recorder",
     "resource_locks",
     "roles",
+    "safe_shell",
     "search",
     "shell_commands",
     "skills",
@@ -1571,8 +1590,8 @@ tool = 222
 event_semantic = 19
 event_derived = 82
 event_module = 5
-meta_key = 66
-setting = 382
-notification = 174
-module = 42
+meta_key = 69
+setting = 392
+notification = 179
+module = 43
 conflicts = 27

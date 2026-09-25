@@ -76,6 +76,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "ed5133a47a59854606bfd51b0f39012b"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "184f8c3523f81bfbb403d05b285aeecf"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "ef7e5d1efa62781b557dc56353a9a9e9"
+"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "96978610c055ec87fbc498a43db6d43a"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "8c75fbcec682fec4aff28bd4850a8fa2"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "946bc9a8a057197df9c914c3e714f49b"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "1f171c255e6b1b7fa4d3095f613bd51c"
