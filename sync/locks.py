@@ -344,10 +344,15 @@ class ReadWriteLock(WaitablePrimitive):
         self._write_depth += 1
 
     def _holders_alive(self):
-        writer = self._writer_thread
+        # Снимок держателей — под замком состояния: словари читателей мутируют параллельно, а обход словаря
+        # мимо замка на свободно-поточной сборке рвётся («dictionary changed size during iteration» — CI 3.13t,
+        # стресс лент 1.7). Секция — наносекунды, ожиданий под ней нет.
+        with self._condition:
+            writer = self._writer_thread
+            readers = tuple(self._reader_threads.values())
         if writer is not None and not writer.is_alive():
             return False
-        for thread in tuple(self._reader_threads.values()):
+        for thread in readers:
             if not thread.is_alive():
                 return False
         return True
@@ -369,17 +374,22 @@ class ReadWriteLock(WaitablePrimitive):
             return False
 
     def _holder_info(self):
-        writer = self._writer
+        with self._condition:
+            return self._holder_info_locked()
+
+    def _holder_info_locked(self):
+        """То же под уже взятым `_condition` (он нереентерабельный — из-под него зовётся только эта форма)."""
+        writer, depth, readers = self._writer, self._write_depth, tuple(self._readers)
         if writer:
-            return f'писатель {_label_of(writer)} (глубина {self._write_depth})'
-        readers = tuple(self._readers)
+            return f'писатель {_label_of(writer)} (глубина {depth})'
         if readers:
             return f'читатели ({len(readers)}): ' + ', '.join(_label_of(ident) for ident in readers)
         return None
 
     def _holder_threads(self):
-        writer = self._writer
-        return ((writer,) if writer else ()) + tuple(self._readers)
+        with self._condition:
+            writer, readers = self._writer, tuple(self._readers)
+        return ((writer,) if writer else ()) + readers
 
     # --- read ---
 
@@ -460,7 +470,7 @@ class ReadWriteLock(WaitablePrimitive):
         me = _get_ident()
         with self._condition:
             if self._writer != me:
-                raise RuntimeError(f'release_write «{self._name}» не писателем: держит {self._holder_info()}, '
+                raise RuntimeError(f'release_write «{self._name}» не писателем: держит {self._holder_info_locked()}, '
                                    f'отпускает {_label_of(me)}')
             self._write_depth -= 1
             if self._write_depth == 0:

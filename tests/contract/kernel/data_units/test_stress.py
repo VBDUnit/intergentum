@@ -2,6 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.7 §3.8: N потоков мутируют одну ленту атомарно и читают выборками — ни одного порванного чтения; мета под
 тысячей инкрементов сходится. Тысяча потоков — только под `--slow` (soak); здесь — десятки."""
+import traceback
+
 from kernel.entities.meta import AREA_GLOBAL, Meta
 from sync.threads import spawn_thread
 from tests.contract.kernel.data_units._support import UnitsContractCase, as_module, text_message
@@ -35,8 +37,8 @@ class FeedStressTest(UnitsContractCase):
                         length = acts.kernel_get_feed_length_atomic(root)
                         if length < 0:
                             raise AssertionError('отрицательная длина')
-            except BaseException as error:      # тест: собираем, чтобы упасть с диагностикой в главном потоке
-                errors.append(error)
+            except BaseException:               # тест: собираем, чтобы упасть с диагностикой в главном потоке
+                errors.append(traceback.format_exc())
                 raise
         handles = [spawn_thread(writer, sanity=deadline_sanity(), name=f'feed-writer-{i}', args=(i,))
                    for i in range(THREADS)]
