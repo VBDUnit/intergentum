@@ -6,4 +6,4 @@
 
 [session]
 area = "kernel"                                   # ядро и слой примитивов sync/ (модули — чужая область)
-tz = "TZ_phase1_07a_serialization_078"                # ТЗ-пакет этого захода
+tz = "TZ_phase1_08_globals_manager"                   # ТЗ-пакет этого захода

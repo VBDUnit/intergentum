@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""ТЗ 1.8 §3 п.9, 11: акты `global.var.*` — атомарная ступень (зовутся из-под `KernelLock` и из синхронного
+обработчика; сторож честности молчит на штатной нагрузке); событие `global_var_changed_non_atomic` — одно на
+запись/удаление, эмит вне замков (задачей после акта), на чтениях — нет; зеркалирование — отдельная задача, до
+рассылки (заход 1.14) — одно оповещение «недоступно»; приватные акты модулю не видны."""
+import asyncio
+import time
+
+from kernel.acts import KIND_ATOMIC, PRIVATE, PUBLIC
+from kernel.atomic import sync_handler_scope
+from kernel.events import FORM_SYNC
+from tests.contract.kernel.globals_manager._support import (CHANGED, GlobalsAsyncContractCase, GlobalsContractCase,
+                                                            act, as_module)
+
+PUBLIC_ACTS = ('get', 'try_get', 'set', 'exists', 'delete', 'keys', 'pairs', 'increment', 'decrement', 'add',
+               'exchange', 'compare_exchange', 'read_batch')
+
+
+class AtomicStepTest(GlobalsContractCase):
+    def test_public_acts_are_atomic_and_private_ones_are_hidden_from_modules(self):
+        kernel = self.make_globals_kernel()
+        for short in PUBLIC_ACTS:
+            passport = kernel.acts.kernel_get_act_atomic(f'global.var.{short}')
+            self.assertEqual((passport.kind, passport.visibility), (KIND_ATOMIC, PUBLIC), short)
+        passport = kernel.acts.kernel_get_act_atomic('global.var.kernel_set')
+        self.assertEqual(passport.visibility, PRIVATE)
+        with as_module('curious'):
+            self.assertEqual(kernel.acts.kernel_find_acts_atomic('global.var.kernel_*', 10), ())
+
+    def test_acts_run_under_the_kernel_lock_and_inside_a_sync_handler(self):
+        kernel = self.make_globals_kernel()
+        kernel.globals.kernel_global_set_atomic('x', 1)           # обёртка — атомарная операция: акт под замком
+        with sync_handler_scope('probe'):
+            act(kernel, 'global.var.set', 'x', 2)
+            self.assertEqual(act(kernel, 'global.var.get', 'x'), 2)
+        self.assertEqual(kernel.globals.kernel_global_get_atomic('x'), 2)
+
+    def test_honesty_guard_is_silent_on_ordinary_load(self):
+        kernel = self.make_globals_kernel()
+        for i in range(500):
+            act(kernel, 'global.var.set', f'k{i % 50}', [i, 'v' * (i % 200)])
+            act(kernel, 'global.var.get', f'k{i % 50}')
+            act(kernel, 'global.var.increment', 'n')
+        self.assertEqual(self.notifications(kernel, 'acts.atomic_lies'), ())
+
+
+class ChangeEventTest(GlobalsAsyncContractCase):
+    async def _drain(self, predicate, seconds=20.0):
+        stop_at = time.monotonic() + seconds
+        while not predicate():
+            if time.monotonic() > stop_at:
+                return False
+            await asyncio.sleep(0.005)
+        return True
+
+    async def test_one_event_per_write_or_delete_none_on_reads(self):
+        kernel = self.make_globals_kernel()
+        seen = []
+
+        def handler(payload):
+            # Вне замков: обработчик сам читает хранилище — под замком кластера это был бы самоподхват.
+            seen.append((payload.name, payload.deleted, payload.value, payload.initiator,
+                         act(kernel, 'global.var.try_get', payload.name)))
+        with as_module('watcher'):
+            kernel.events.kernel_subscribe_atomic(CHANGED, handler, FORM_SYNC)
+        with as_module('writer'):
+            act(kernel, 'global.var.set', 'a', 1)
+            act(kernel, 'global.var.set', 'a', 2)
+            act(kernel, 'global.var.increment', 'a')
+            for _ in range(5):
+                act(kernel, 'global.var.get', 'a')
+                act(kernel, 'global.var.exists', 'a')
+                act(kernel, 'global.var.read_batch', ('a',))
+            act(kernel, 'global.var.delete', 'a')
+            act(kernel, 'global.var.delete', 'a')              # не было — не изменение
+        self.assertTrue(await self._drain(lambda: len(seen) >= 4))
+        await asyncio.sleep(0.05)
+        self.assertEqual([(name, deleted, value, who) for name, deleted, value, who, _ in seen],
+                         [('a', False, 1, 'writer'), ('a', False, 2, 'writer'), ('a', False, 3, 'writer'),
+                          ('a', True, None, 'writer')])
+
+    async def test_mirroring_is_a_separate_task_and_reports_unavailability_once(self):
+        kernel = self.make_globals_kernel()
+        for i in range(10):
+            act(kernel, 'global.var.set', f'm{i}', i)
+        self.assertTrue(await self._drain(lambda: self.notifications(kernel, 'globals.mirroring_unavailable')))
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(self.notifications(kernel, 'globals.mirroring_unavailable')), 1)
