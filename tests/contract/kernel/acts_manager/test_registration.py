@@ -139,6 +139,21 @@ class RegistryTest(ActsContractCase):
             kernel.acts.kernel_get_act_atomic('test.nothing.read')
         self.assertIn('поставщик', str(caught.exception))
 
+    def test_unloading_a_module_removes_all_its_acts(self):
+        # Найдено в заходе 1.9: снятие актов модуля падало на любом вызове (снимок реестра — кортеж пар, не словарь).
+        kernel = self.make_acts_kernel()
+        with as_module('alpha'):
+            self.register(kernel, 'test.thing.read', echo)
+            self.register(kernel, 'test.thing.write', echo)
+        with as_module('beta'):
+            self.register(kernel, 'test.other.read', echo)
+        self.assertEqual(kernel.acts.kernel_delete_all_acts_of_atomic('alpha'), 2)
+        self.assertFalse(kernel.acts.kernel_act_exists_atomic('test.thing.read'))
+        self.assertFalse(kernel.acts.kernel_act_exists_atomic('test.thing.write'))
+        with as_module('beta'):
+            self.assertTrue(kernel.acts.kernel_act_exists_atomic('test.other.read'))
+        self.assertEqual(kernel.acts.kernel_delete_all_acts_of_atomic('nobody'), 0)
+
     def test_get_or_register_find_and_wrapped_class(self):
         kernel = self.make_acts_kernel()
         with as_module('alpha'):

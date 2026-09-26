@@ -1,0 +1,287 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`KernelRulesEngine` — движок деревьев утверждений (концепт 042; арх 042; каталог 042_builtin; записка).
+
+Шасси (навык `kernel` §9): хранит зарегистрированные типы утверждений, принуждает канон гейтами регистрации,
+собирает деревья и отдаёт их проверяющему. Ни одно встроенное утверждение движок не знает по имени: встроенные
+регистрируются тем же путём от имени ядра (поставщик `kernel/rules/builtin/`). Свои экземпляры у движка — только
+у классов, которые он обязан знать по канону: отрицание (цель нормализации `[не]`), константы (замена асинхронных
+узлов), заглушка (судьба ошибок загрузки).
+
+Реестр — `ReadWriteDict` плюс опубликованный словарь-снимок: мутации — атомарные операции под `KernelLock`,
+парсер и проверка читают снимок без замков. Модулям движок доступен через `ctx` (1.13); до него — методы
+подсистемы с идентичностью из `ActionContext`.
+"""
+import dataclasses
+
+from kernel import system_acts
+from kernel.action_context import current_module
+from kernel.atomic import atomic_operation
+from kernel.events import KERNEL_OWNER, EventPayload, declare_operation_events
+from kernel.rules import gates, parser as tree_parser
+from kernel.rules.errors import AssertionRegistrationError
+from kernel.rules.model import (NOT_PROVIDED, AssertionNode, AssertionTree, AsyncAssertion, CompositeAssertion,
+                                ConstantAssertion, ErrorAssertion, FunctionAssertion, NotAssertion, TreeEnvironment)
+from kernel.rules.schema import AssertionParameter, AssertionSchema
+from kernel.rules.errors import AssertionRaisedError, AssertionStubError
+from kernel.subsystem import KernelSubsystem
+from sync.collections_rw import ReadWriteDict
+
+#: Производные события реестра (050 §2: у каждой мутирующей операции ядра — пара «перед/после»).
+BEFORE_REGISTER, AFTER_REGISTER = declare_operation_events('kernel_register_assertion_atomic')
+BEFORE_DELETE, AFTER_DELETE = declare_operation_events('kernel_delete_assertion_atomic')
+
+#: Акт чтения глобальной переменной для живых параметров `{{global.*}}` (арх 042 §6: атомарный акт —
+#: разрешённое исключение белого списка синхронных контекстов).
+GLOBAL_READ_ACT = 'global.var.try_get'
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class AssertionRegistryPayload(EventPayload):
+    """Нагрузка производных событий реестра утверждений."""
+
+    assertion: str = ''
+    owner: str = ''
+    operation: str = ''
+
+
+def _prose(ru, en):
+    return (lambda params: ru.format(**params)), (lambda params: en.format(**params))
+
+
+class KernelRulesEngine(KernelSubsystem):
+    """Подсистема движка правил: реестр типов, гейты, загрузка и сохранение деревьев, асинхронная проверка."""
+
+    def __init__(self, kernel):
+        super().__init__(kernel, 'rules')
+        settings = kernel.settings
+        self._registry = ReadWriteDict('rules.registry')
+        #: Опубликованный снимок реестра (casefold-имя → тип): подменяется целиком под `KernelLock`.
+        self._view = {}
+        self._allowed = settings.rules_code_assertion_registrars
+        self._env = TreeEnvironment(self._read_global, settings.rules_max_reason_bytes,
+                                    settings.rules_sync_check_warning, None, self._notify)
+        self._global_act = None
+        self._not = None
+        self._stub = None
+        self._true = None
+        self._false = None
+
+    # --- сборка ---
+
+    def _start(self):
+        from kernel.rules import builtin
+        self._global_act = self._kernel.acts.kernel_get_act_atomic(GLOBAL_READ_ACT)
+        self._env.clock = system_acts.monotonic
+        self._register_intrinsics()
+        for spec in builtin.SPECS:
+            self.kernel_register_assertion_atomic(
+                spec.name, spec.body, spec.schema, spec.sync_allowed, spec.description, prose_ru=spec.prose_ru,
+                prose_en=spec.prose_en, can_run_sync=spec.can_run_sync, body_async=spec.body_async,
+                awaits=spec.awaits)
+
+    def _shutdown(self):
+        self._registry.clear()
+        self._view = {}
+
+    def _register_intrinsics(self):
+        """Классы, которые движок обязан знать сам (записка §2.1), — через ту же внутреннюю точку `_register`."""
+        inner = AssertionSchema((AssertionParameter('inner', 'assertion'),))
+        empty = AssertionSchema(())
+        self._not = NotAssertion('bool.not', KERNEL_OWNER, inner,
+                                 'отрицание: цель нормализации всех [не] (арх 042 §4)')
+        true_ru, true_en = _prose('всегда верно', 'always true')
+        false_ru, false_en = _prose('всегда ложно', 'always false')
+        self._true = ConstantAssertion('const.true', KERNEL_OWNER, empty, 'всегда верное утверждение', True,
+                                       true_ru, true_en)
+        self._false = ConstantAssertion('const.false', KERNEL_OWNER, empty, 'всегда ложное утверждение', False,
+                                        false_ru, false_en)
+        details = AssertionSchema((AssertionParameter('details', 'str', default=''),))
+        stub_ru, stub_en = _prose('утверждение недоступно ({details}) — проверка всегда падает с ошибкой',
+                                  'assertion unavailable ({details}) — checking always raises an error')
+        self._stub = ErrorAssertion('error.missing_assertion', KERNEL_OWNER, details,
+                                    'заглушка ненайденного типа: при проверке всегда исключение', AssertionStubError,
+                                    'details', stub_ru, stub_en)
+        text = AssertionSchema((AssertionParameter('text', 'str'),))
+        raise_ru, raise_en = _prose('всегда ошибка: «{text}»', 'always an error: «{text}»')
+        always = ErrorAssertion('error.always_raise', KERNEL_OWNER, text, 'всегда исключение с заданным текстом',
+                                AssertionRaisedError, 'text', raise_ru, raise_en)
+        for assertion in (self._not, self._true, self._false, self._stub, always):
+            self._register(assertion)
+
+    # --- служебное ---
+
+    @staticmethod
+    def _identity():
+        return current_module() or KERNEL_OWNER
+
+    def _publish_view(self):
+        self._view = dict(self._registry.snapshot())
+
+    def _read_global(self, name):
+        found, value = self._global_act.run(name).value
+        if not found:
+            raise LookupError(name)
+        return value
+
+    def _emit_registry(self, event, name, owner, operation):
+        events = self._kernel.events
+        if not events.has_subscribers(event):
+            return
+        result = events.kernel_emit_lazy_atomic(
+            event, lambda: AssertionRegistryPayload(assertion=name, owner=owner, operation=operation))
+        if result.vetoes:
+            raise AssertionRegistrationError(f'{operation} утверждения «{name}» отвергнута вето: '
+                                             + '; '.join(f'{who}: {why}' for who, why in result.vetoes))
+
+    def _register(self, assertion):
+        """Единственная внутренняя точка регистрации — и для встроенных, и для модульных."""
+        key = assertion.name
+        if key in self._view:
+            raise AssertionRegistrationError(f'имя утверждения «{key}» занято (владелец «{self._view[key].owner}»)')
+        self._emit_registry(BEFORE_REGISTER, key, assertion.owner, 'регистрация')
+        if not self._registry.try_add(key, assertion):
+            raise AssertionRegistrationError(f'имя утверждения «{key}» занято')
+        self._publish_view()
+        self._emit_registry(AFTER_REGISTER, key, assertion.owner, 'регистрация')
+        return assertion
+
+    # --- API реестра (атомарные) ---
+
+    @atomic_operation('rules.register')
+    def kernel_register_assertion_atomic(self, name, body, schema, sync_allowed, description, *, prose_ru=None,
+                                         prose_en=None, can_run_sync=None, body_async=None, awaits=False):
+        """Зарегистрировать утверждение от имени вызывающего (идентичность из контекста); гейты — записка §7."""
+        key = gates.check_name(name)
+        gates.check_prose(key, prose_ru, 'prose_ru')
+        gates.check_prose(key, prose_en, 'prose_en')
+        if not isinstance(sync_allowed, bool):
+            raise AssertionRegistrationError(f'утверждение «{key}»: sync_allowed — булево (самодекларация автора)')
+        if not isinstance(description, str):
+            raise AssertionRegistrationError(f'утверждение «{key}»: описание — строка')
+        if not isinstance(awaits, bool):
+            raise AssertionRegistrationError(f'утверждение «{key}»: awaits — булево')
+        schema = AssertionSchema(schema)
+        composite = gates.check_body(key, body, schema)
+        asynchronous = gates.check_async_hooks(key, schema, can_run_sync, body_async)
+        if composite and asynchronous:
+            raise AssertionRegistrationError(f'утверждение «{key}»: асинхронный вид (can_run_sync + body_async) — для '
+                                             f'листьев; составному асинхронные данные даёт kit.fetch при awaits=True')
+        if awaits and not composite:
+            raise AssertionRegistrationError(f'утверждение «{key}»: awaits=True — только у составного (генератор)')
+        owner = self._identity()
+        gates.check_code(key, owner, self._allowed, (body, prose_ru, prose_en, can_run_sync, body_async))
+        if composite:
+            assertion = CompositeAssertion(key, owner, schema, sync_allowed, description, prose_ru, prose_en, body,
+                                           awaits)
+        elif asynchronous:
+            assertion = AsyncAssertion(key, owner, schema, sync_allowed, description, prose_ru, prose_en, body,
+                                       can_run_sync, body_async)
+        else:
+            assertion = FunctionAssertion(key, owner, schema, sync_allowed, description, prose_ru, prose_en, body)
+        return self._register(assertion)
+
+    @atomic_operation('rules.delete')
+    def kernel_delete_assertion_atomic(self, name):
+        """Удалить утверждение — только владелец."""
+        identity = self._identity()
+        key = name.casefold() if isinstance(name, str) else name
+        assertion = self._view.get(key)
+        if assertion is None:
+            raise AssertionRegistrationError(f'утверждение «{name}» не зарегистрировано')
+        if assertion.owner != identity:
+            raise AssertionRegistrationError(f'утверждение «{name}» принадлежит «{assertion.owner}»: удаляет только '
+                                             f'владелец')
+        self._emit_registry(BEFORE_DELETE, key, identity, 'удаление')
+        self._registry.try_remove(key)
+        self._publish_view()
+        self._emit_registry(AFTER_DELETE, key, identity, 'удаление')
+
+    @atomic_operation('rules.delete_all_of')
+    def kernel_delete_all_assertions_of_atomic(self, module):
+        """Снять все утверждения модуля при его выгрузке (зовёт менеджер модулей); вернуть число снятых."""
+        removed = [key for key, assertion in self._registry.snapshot() if assertion.owner == module]
+        for key in removed:
+            self._registry.try_remove(key)
+        if removed:
+            self._publish_view()
+            self._notify('WARNING', 'rules.assertions_auto_removed',
+                         f'модуль «{module}»: снято утверждений {len(removed)} ({", ".join(removed[:10])}); деревья с '
+                         f'ними при следующей загрузке получат заглушки')
+        return len(removed)
+
+    @atomic_operation('rules.exists')
+    def kernel_assertion_exists_atomic(self, name):
+        return isinstance(name, str) and name.casefold() in self._view
+
+    @atomic_operation('rules.get_all')
+    def kernel_get_assertions_atomic(self):
+        """Кортеж зарегистрированных типов (неизменяемые объекты)."""
+        return tuple(self._view.values())
+
+    # --- деревья ---
+
+    def kernel_parse_assertion_tree_non_atomic(self, source, format='toml', *, name=None, strict=False):
+        """Собрать дерево из TOML-текста или готовой структуры (неатомарная: дерево бывает в миллион узлов)."""
+        if name is not None and not isinstance(name, str):
+            raise TypeError(f'имя дерева — строка или None, получено {type(name).__name__}')
+        builder = tree_parser.TreeParser(self._view, self._not, self._stub, self._env)
+        return builder.parse(source, format, name=name, strict=strict)
+
+    def kernel_serialize_assertion_tree_non_atomic(self, tree, format='toml'):
+        """Дерево → TOML-текст или структура (каноническая форма; заглушки — исходной структурой)."""
+        self._require_tree(tree)
+        return tree_parser.serialize_tree(tree, format)
+
+    async def kernel_check_assertion_tree_async(self, tree, data=NOT_PROVIDED, context=None):
+        """Асинхронная проверка дерева (умеет и синхронные узлы; арх 042 §cb)."""
+        self._require_tree(tree)
+        return await tree.check_async(data, context)
+
+    @atomic_operation('rules.tree_has_async_nodes')
+    def kernel_assertion_tree_has_async_nodes_atomic(self, tree):
+        """Есть ли в дереве асинхронные узлы — из кеша загрузки, мгновенно."""
+        self._require_tree(tree)
+        return tree.has_async_nodes
+
+    def kernel_assertion_tree_replace_async_nodes_non_atomic(self, tree, const_value):
+        """Новое дерево: асинхронные узлы заменены константой (`const.true` / `const.false`); исходное не тронуто."""
+        self._require_tree(tree)
+        if not isinstance(const_value, bool):
+            raise TypeError(f'константа замены — True или False, получено {const_value!r}')
+        constant = AssertionNode(self._true if const_value else self._false, {})
+
+        def rebuild(node):
+            if node.issue is None and node.assertion.is_async:
+                return constant
+            changed = False
+            params = {}
+            for key, value in node.params.items():
+                parameter = node.assertion.schema.get(key)
+                if parameter is not None and parameter.kind == 'assertion_ref':
+                    params[key] = value
+                elif isinstance(value, AssertionNode):
+                    params[key] = rebuild(value)
+                    changed = changed or params[key] is not value
+                elif isinstance(value, tuple) and value and isinstance(value[0], AssertionNode):
+                    params[key] = tuple(rebuild(item) for item in value)
+                    changed = changed or any(new is not old for new, old in zip(params[key], value))
+                else:
+                    params[key] = value
+            if not changed:
+                return node
+            return AssertionNode(node.assertion, params, raw=node.raw, issue=node.issue)
+        return AssertionTree(rebuild(tree.root), tree.name, tree.issues, self._env)
+
+    @staticmethod
+    def _require_tree(tree):
+        if not isinstance(tree, AssertionTree):
+            raise TypeError(f'ожидалось AssertionTree, получено {type(tree).__name__}')
+
+    def debug_snapshot(self):
+        snapshot = super().debug_snapshot()
+        snapshot['assertions'] = len(self._view)
+        snapshot['by_owner'] = {}
+        for assertion in self._view.values():
+            snapshot['by_owner'][assertion.owner] = snapshot['by_owner'].get(assertion.owner, 0) + 1
+        return snapshot

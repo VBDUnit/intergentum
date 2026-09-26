@@ -315,7 +315,7 @@ class KernelExternalActsManager(KernelSubsystem):
     def kernel_delete_all_acts_of_atomic(self, module):
         """Снять все акты модуля при его выгрузке (зовёт менеджер модулей); вернуть число снятых."""
         removed = 0
-        for key, act in tuple(self._registry.snapshot().items()):
+        for key, act in self._registry.snapshot():
             if act.owner == module and not act.is_shadowed:
                 act._kill()
                 self._registry.try_remove(key)

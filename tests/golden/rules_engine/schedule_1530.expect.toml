@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Ожидания golden-дерева: генерирует tools/golden_rules_engine.py (эталон — данные).
+canonical = "assert = \"dt.now_asserts\"\n\n[inner]\nassert = \"bool.all\"\n\n[[inner.inners]]\nassert = \"dt.hour_asserts\"\n\n[inner.inners.inner]\nassert = \"num.greater_or_equal\"\nvalue = 15\n\n[[inner.inners]]\nassert = \"bool.at_least_n\"\nn = 1\n\n[[inner.inners.inners]]\nassert = \"dt.hour_asserts\"\n\n[inner.inners.inners.inner]\nassert = \"num.greater_than\"\nvalue = 15\n\n[[inner.inners.inners]]\nassert = \"dt.minute_asserts\"\n\n[inner.inners.inners.inner]\nassert = \"num.greater_or_equal\"\nvalue = 30\n"
+prose_ru = "для текущего времени верно: (для часа верно: не меньше 15) и (верно не менее 1 из: (для часа верно: больше 15); (для минуты верно: не меньше 30))"
+prose_en = "for the current time: (for the hour: greater than or equal to 15) and (at least 1 of these hold: (for the hour: greater than 15); (for the minute: greater than or equal to 30))"
+node_count = 9
+
+[[checks]]
+argument = "любой"
+passes = true
+now = 2026-09-26T15:30:00+00:00
+
+[[checks]]
+argument = "любой"
+passes = false
+now = 2026-09-26T15:29:00+00:00
+
+[[checks]]
+argument = "любой"
+passes = true
+now = 2026-09-26T16:05:00+00:00
+
+[[checks]]
+argument = "любой"
+passes = false
+now = 2026-09-26T09:00:00+00:00
+
+[[checks]]
+argument = "любой"
+passes = true
+now = 2026-09-26T23:59:00+00:00

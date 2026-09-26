@@ -92,7 +92,19 @@ GLOBALS_SETTING_SPECS = {
     # События на чтениях — выключены: иначе шторм на горячем пути; включаются для отладки и аудита (арх 040 §5.3).
     'globals_read_events': (False, 'bool'),
 }
-EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS}
+#: Движок деревьев утверждений (заход 1.9; концепт 042; арх 042 §3, §5, §7).
+RULES_SETTING_SPECS = {
+    # Предельный размер сериализованного объяснения провала: 64 КБ (концепт 042 «Проброс причины»), дальше —
+    # усечение хвоста с явной пометкой.
+    'rules_max_reason_bytes': (64 * KIB, 'positive_int'),
+    # Кому разрешено регистрировать утверждения с регулярными выражениями и исполнением кода (арх 042 §3, вердикт
+    # v26.53-il): только безопасный интерпретатор; каноническое имя модуля — из реестра имён, в коде движка его нет.
+    'rules_code_assertion_registrars': (('typhon_light',), 'str_tuple'),
+    # Диагностика лживых деклараций sync_allowed: синхронная проверка в синхронном контексте дольше порога —
+    # предупреждение. 0 — выключено (концепт 042: «система вправе, но не обязана»; по умолчанию выключено).
+    'rules_sync_check_warning': (0.0, 'non_negative_seconds'),
+}
+EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 
@@ -109,6 +121,15 @@ def _check_block_value(name, value, rule):
         if value is not None and (not isinstance(value, str) or not value):
             raise ValueError(f'{name} — непустая строка или None, получено {value!r}')
         return value
+    if rule == 'str_tuple':
+        if (not isinstance(value, tuple) or
+                not all(isinstance(item, str) and item for item in value)):
+            raise ValueError(f'{name} — кортеж непустых строк, получено {value!r}')
+        return value
+    if rule == 'non_negative_seconds':
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            raise ValueError(f'{name} — секунды ≥ 0, получено {value!r}')
+        return float(value)
     if rule == 'positive_seconds':
         if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
             raise ValueError(f'{name} — положительные секунды, получено {value!r}')
@@ -125,7 +146,7 @@ def _check_block_value(name, value, rule):
 
 
 def validate_block_settings(given):
-    """Проверить настройки менеджеров блоков и глобальных, подставить умолчания; лишнее имя — ошибка."""
+    """Проверить настройки менеджеров блоков, глобальных и движка правил, подставить умолчания; лишнее имя — ошибка."""
     unknown = set(given) - set(EXTRA_SETTING_SPECS)
     if unknown:
         raise TypeError(f'неизвестные настройки ядра: {sorted(unknown)}')
