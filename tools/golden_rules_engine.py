@@ -22,6 +22,8 @@ from kernel.rules import CheckContext  # noqa: E402
 
 GOLDEN = os.path.join(ROOT, 'tests', 'golden', 'rules_engine')
 UTC = datetime.timezone.utc
+#: Заголовок лицензии эталонов (как его ставит tools/add_license_headers.py).
+HEADER = '# SPDX-License-Identifier: Apache-2.0\n# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)\n'
 
 
 def _at(hour, minute):
@@ -71,7 +73,7 @@ def build(kernel):
         if variables:
             expect['globals'] = dict(variables)
         expect['checks'] = rows
-        out[name] = '# Ожидания golden-дерева: генерирует tools/golden_rules_engine.py (эталон — данные).\n' + \
+        out[name] = HEADER + '# Ожидания golden-дерева: генерирует tools/golden_rules_engine.py (эталон — данные).\n' + \
             toml_writer.dumps(expect)
     return out
 

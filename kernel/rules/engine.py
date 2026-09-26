@@ -59,8 +59,12 @@ class KernelRulesEngine(KernelSubsystem):
         #: Опубликованный снимок реестра (casefold-имя → тип): подменяется целиком под `KernelLock`.
         self._view = {}
         self._allowed = settings.rules_code_assertion_registrars
+        #: Рендерер текста ядра (заход 1.12) для флага полного рендера параметров: до 1.12 его нет — проверка узла с
+        #: плейсхолдером внутри текста при включённом флаге честно бросает «недоступно».
         self._env = TreeEnvironment(self._read_global, settings.rules_max_reason_bytes,
-                                    settings.rules_sync_check_warning, None, self._notify)
+                                    settings.rules_sync_check_warning, None, self._notify,
+                                    full_render=settings.rules_full_render_parameters, render=None,
+                                    show_templates=settings.rules_reasons_show_templates)
         self._global_act = None
         self._not = None
         self._stub = None

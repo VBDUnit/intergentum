@@ -109,6 +109,29 @@
     подставленная глобальная переменная с секретом, её значение попадёт в причину. Варианты: (а) оставить: параметр
     — данные автора дерева; (б) в причинах всегда показывать исходный шаблон. Рекомендую (б) следующим шагом.
 
+## Вердикты архитектора и что по ним сделано
+1. **Форматы — TOML** (и готовая структура). Оставлено как есть.
+2. **«Может ли синхронно» и короткое замыкание** — в обсуждении (связано с вопросом 11).
+3. **Запрет тяжёлых деревьев и в атомарной операции** — принято; правка арх 042 §5 — вместе с остальными правками канона.
+4. **Язык причин в контексте** — принято.
+5. **Гейт на код** — в обсуждении: снятие защиты флагом автора вместо списка модулей в настройке ядра (ядро не знает
+   модулей); форма флага и правка арх 042 §3 — после решения.
+6. **Ссылка на другой аргумент `{ ref = "имя" }`** — сделано: значение из корневого аргумента-словаря; нет аргумента или
+   корень не словарь — `AssertionReferenceError`; вид параметра проверяется после подстановки; сохраняется ссылкой;
+   прозы называют аргумент; кривая ссылка — заглушка стадии «параметры». Тест `test_argument_refs.py`.
+7. **Токен-утверждения** — доп внесён в ТЗ 1.11 (состав и contract-тест №8) и в строку 1.11 генплана.
+8. **Нормализация текста — либа ядра** (как рекомендовано); уточнение про регулярки (статичные безопасные шаблоны в коде
+   допустимы) — в навыке `assertions` §15.
+9. **Полный рендер параметров — флагом ядра** `rules_full_render_parameters` (по умолчанию выключен): при включённом
+   флаге плейсхолдер внутри текста идёт в рендерер ядра, узел снимает у дерева «можно синхронно»; до 1.12 рендерера нет —
+   `AssertionUnavailableError`. Доп внесён в ТЗ 1.12 и строку 1.12 генплана. Тест `FullRenderFlagTest`.
+10. **Заглушки + strict** — принято.
+11. **Полное вычисление** — в обсуждении вместе с вопросом 2.
+12. **Регистр «не важен» у двух утверждений** — принято.
+13. **Шаблон вместо значения в причинах — настройкой ядра** `rules_reasons_show_templates` (по умолчанию включена):
+    подставленная строка сравнивается как значение, а в тексте причины печатается шаблоном (`ShownAsTemplate`). Тест
+    `ReasonsShowTemplatesTest`.
+
 ## Что нашёл в канонах
 - ТЗ §2 `can_run_sync(tree)` ↔ арх 042 §cb `can_run_sync(контекст)` у утверждения (вопрос 2).
 - Арх 042 §5 — принуждение только в синхронном обработчике ↔ З-10 арх 040 §2 про синхронные контексты (вопрос 3).
@@ -134,8 +157,10 @@
 - Ошибки: `RulesEngineError`, `AssertionRegistrationError`, `AssertionTreeError`, `AssertionTreeLimitError`,
   `AssertionTreeLoadError`, `AssertionCheckError`, `AssertionStubError`, `AssertionRaisedError`,
   `AssertionSyncViolationError`, `AsyncAssertionInSyncCheckError`, `AssertionLimitError`, `AssertionContextError`,
-  `AssertionGlobalError`, `AssertionUnavailableError`.
-- Настройки: `rules_max_reason_bytes`, `rules_code_assertion_registrars`, `rules_sync_check_warning`.
+  `AssertionGlobalError`, `AssertionUnavailableError`, `AssertionReferenceError` (вердикт 6). Классы по вердиктам:
+  `ArgumentRef`, `ShownAsTemplate`.
+- Настройки: `rules_max_reason_bytes`, `rules_code_assertion_registrars`, `rules_sync_check_warning`,
+  `rules_full_render_parameters`, `rules_reasons_show_templates` (по вердиктам 9 и 13).
 - Оповещения: `rules.tree_stubbed`, `rules.assertions_auto_removed`, `rules.slow_sync_check`.
 - Либы ядра: `kernel/lib/toml_writer.py`, `kernel/lib/text_normalize.py`. Оснастка: `tools/golden_rules_engine.py`.
 

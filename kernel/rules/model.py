@@ -25,9 +25,10 @@ from decimal import Decimal
 from kernel.atomic import current_handler_name, current_operation_name, in_atomic_operation, in_sync_handler
 from kernel.rules import evaluation, reasons
 from kernel.rules.errors import (AssertionContextError, AssertionGlobalError, AssertionLimitError,
-                                 AssertionRaisedError, AssertionStubError, AssertionSyncViolationError,
-                                 AsyncAssertionInSyncCheckError)
-from kernel.rules.schema import NODE, NODE_REF, NODES, LiveTemplate, ParameterValueError, prose_value
+                                 AssertionRaisedError, AssertionReferenceError, AssertionStubError,
+                                 AssertionSyncViolationError, AssertionUnavailableError, AsyncAssertionInSyncCheckError)
+from kernel.rules.schema import (NODE, NODE_REF, NODES, ArgumentRef, LiveTemplate, ParameterValueError, convert,
+                                 prose_value)
 
 SYNC_KIND = 'sync'
 ASYNC_KIND = 'async'
@@ -320,7 +321,7 @@ class NodeView:
 
 def _read_global(level, name):
     try:
-        return level.read_global(name)
+        return level.env.read_global(name)
     except AssertionGlobalError:
         raise
     except LookupError as error:
@@ -340,7 +341,7 @@ class AssertionNode:
         setter(self, 'params', frozen)
         setter(self, 'raw', raw)
         setter(self, 'issue', issue)
-        live = tuple(name for name, value in frozen.items() if isinstance(value, LiveTemplate))
+        live = tuple(name for name, value in frozen.items() if isinstance(value, (LiveTemplate, ArgumentRef)))
         setter(self, '_live', live)
         setter(self, '_static', self._handles(assertion.schema, frozen))
 
@@ -369,14 +370,39 @@ class AssertionNode:
         if not self._live:
             return self._static
         out = dict(self._static)
+        env = level.env
         for name in self._live:
-            template = self.params[name]
+            value = self.params[name]
+            if isinstance(value, ArgumentRef):
+                out[name] = self._reference(value, level)
+                continue
+            render = None
+            if env.full_render and value.has_embedded:
+                render = env.render
+                if render is None:
+                    raise AssertionUnavailableError(
+                        f'дерево «{level.tree_name}», узел «{self.assertion.name}», параметр «{name}»: включён полный '
+                        f'рендер параметров (rules_full_render_parameters), а рендерера текста ядра ещё нет (заход 1.12)')
             try:
-                out[name] = template.resolve(lambda variable: _read_global(level, variable))
+                out[name] = value.resolve(lambda variable: _read_global(level, variable), render, env.show_templates)
             except ParameterValueError as error:
                 raise AssertionGlobalError(f'дерево «{level.tree_name}», узел «{self.assertion.name}», параметр '
-                                           f'«{name}» после подстановки {template.raw!r}: {error}') from None
+                                           f'«{name}» после подстановки {value.raw!r}: {error}') from None
         return out
+
+    def _reference(self, ref, level):
+        root = level.root_argument
+        where = f'дерево «{level.tree_name}», узел «{self.assertion.name}», ссылка на аргумент «{ref.name}»'
+        if not isinstance(root, dict):
+            raise AssertionReferenceError(f'{where}: корневой аргумент проверки — не словарь аргументов '
+                                          f'({type(root).__name__})')
+        if ref.name not in root:
+            raise AssertionReferenceError(f'{where}: такого аргумента нет (есть: {", ".join(map(str, root)) or "—"})')
+        try:
+            return convert(ref.parameter, root[ref.name])
+        except ParameterValueError as error:
+            raise AssertionReferenceError(f'{where}: значение не годится параметру «{ref.parameter.name}»: {error}') \
+                from None
 
     def children(self, include_refs=True):
         schema = self.assertion.schema
@@ -398,6 +424,8 @@ class AssertionNode:
                 params[name] = value.prose(language)
             elif isinstance(value, tuple) and value and all(isinstance(item, AssertionNode) for item in value):
                 params[name] = tuple(item.prose(language) for item in value)
+            elif isinstance(value, ArgumentRef):
+                params[name] = f'значение аргумента «{value.name}»' if language == 'ru' else f'argument «{value.name}»'
             elif isinstance(value, (LiveTemplate, bytes)):
                 params[name] = prose_value(value)
             elif isinstance(value, tuple) and schema.get(name) is not None and schema.get(name).kind == 'bytes_list':
@@ -437,14 +465,19 @@ def check_argument_limits(value, where='аргумент'):
 class TreeEnvironment:
     """Что дерево берёт у движка: чтение глобальных, предел объяснения по умолчанию, замер и оповещение."""
 
-    __slots__ = ('read_global', 'max_reason_bytes', 'sync_warning', 'clock', 'notify')
+    __slots__ = ('read_global', 'max_reason_bytes', 'sync_warning', 'clock', 'notify', 'full_render', 'render',
+                 'show_templates')
 
-    def __init__(self, read_global, max_reason_bytes, sync_warning=0.0, clock=None, notify=None):
+    def __init__(self, read_global, max_reason_bytes, sync_warning=0.0, clock=None, notify=None, *,
+                 full_render=False, render=None, show_templates=True):
         self.read_global = read_global
         self.max_reason_bytes = max_reason_bytes
         self.sync_warning = sync_warning
         self.clock = clock
         self.notify = notify
+        self.full_render = full_render          # плейсхолдеры внутри текста — рендерером ядра (1.12), не склейкой
+        self.render = render                    # функция рендера текста (ставит заход 1.12) или None
+        self.show_templates = show_templates    # в причинах — шаблон параметра, а не подставленное значение
 
 
 class AssertionTree:
@@ -468,6 +501,9 @@ class AssertionTree:
             if not is_ref:
                 if not node.assertion.sync_allowed:
                     not_sync.append(node.assertion.name)
+                elif env.full_render and any(isinstance(value, LiveTemplate) and value.has_embedded
+                                             for value in node.params.values()):
+                    not_sync.append(f'{node.assertion.name} (полный рендер параметра)')
                 if node.assertion.is_async:
                     async_nodes.append(node.assertion.name)
             schema = node.assertion.schema
@@ -490,14 +526,14 @@ class AssertionTree:
 
     # --- проверка ---
 
-    def _level(self, context):
+    def _level(self, context, argument):
         if context is None:
             context = CheckContext()
         elif not isinstance(context, CheckContext):
             raise TypeError(f'контекст проверки — CheckContext, получено {type(context).__name__}')
         limit = context.max_reason_bytes or self._env.max_reason_bytes
-        level = evaluation.CheckLevel(context.reason_depth, context, evaluation.Budget(limit), self.name,
-                                      self._env.read_global)
+        level = evaluation.CheckLevel(context.reason_depth, context, evaluation.Budget(limit), self.name, self._env,
+                                      argument)
         return level, limit
 
     def _sync_gate(self):
@@ -521,7 +557,7 @@ class AssertionTree:
         """Синхронная проверка: `True` — пройдено; иное — причина провала; исключение — третий исход."""
         self._sync_gate()
         check_argument_limits(argument)
-        level, limit = self._level(context)
+        level, limit = self._level(context, argument)
         env = self._env
         measured = env.sync_warning > 0 and env.clock is not None and (in_sync_handler() or in_atomic_operation())
         started = env.clock() if measured else None
@@ -537,7 +573,7 @@ class AssertionTree:
     async def check_async(self, argument=NOT_PROVIDED, context=None):
         """Асинхронная проверка: асинхронные узлы — полной проверкой, синхронные — тем же ядром."""
         check_argument_limits(argument)
-        level, limit = self._level(context)
+        level, limit = self._level(context, argument)
         result = await evaluation.run_async(self.root, argument, level)
         return reasons.limit_reason(result, limit, level)
 

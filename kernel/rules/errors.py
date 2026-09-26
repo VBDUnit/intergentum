@@ -64,5 +64,10 @@ class AssertionGlobalError(AssertionCheckError):
     """Живой параметр `{{global.*}}`: переменной нет или её значение не годится параметру после подстановки."""
 
 
+class AssertionReferenceError(AssertionCheckError):
+    """Ссылка `{ ref = "имя" }` на другой аргумент: корень проверки не словарь, аргумента нет или его значение не
+    годится параметру."""
+
+
 class AssertionUnavailableError(AssertionCheckError):
     """Нужная утверждению функция ядра ещё не существует (функция токенов — менеджер мультимодальности)."""

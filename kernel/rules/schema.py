@@ -272,6 +272,8 @@ def prose_value(value):
     """Значение параметра → текст для прозы: списки через запятую, байты шестнадцатеричными, строки как есть."""
     if isinstance(value, LiveTemplate):
         return value.text
+    if isinstance(value, ArgumentRef):
+        return f'<{value.name}>'
     if isinstance(value, bytes):
         return value.hex(' ')
     if isinstance(value, (tuple, list, frozenset, set)):
@@ -314,6 +316,47 @@ def _split_template(text):
     return tuple(parts)
 
 
+class ShownAsTemplate(str):
+    """Подставленная строка, которая в тексте причин показывает исходный шаблон (`{{global.x}}`), а в сравнениях
+    работает как значение: `format`/`repr` → шаблон, все строковые операции — над значением (вердикт к отчёту 1.9,
+    вопрос 13: значение глобальной переменной не утекает в причины и дальше в лог)."""
+
+    def __new__(cls, value, template):
+        made = super().__new__(cls, value)
+        made.template = template
+        return made
+
+    def __format__(self, spec):
+        return format(self.template, spec)
+
+    def __repr__(self):
+        return repr(self.template)
+
+
+class ArgumentRef:
+    """Ссылка «параметр = другой аргумент» — `{ ref = "имя" }` в файле (вердикт к отчёту 1.9, вопрос 6): значение
+    берётся при проверке из корневого аргумента-словаря."""
+
+    __slots__ = ('parameter', 'name')
+
+    def __init__(self, parameter, name):
+        self.parameter = parameter
+        self.name = name
+
+    def __repr__(self):
+        return f'ArgumentRef({self.name!r})'
+
+
+def find_ref(parameter, value):
+    """`{ ref = "имя" }` → `ArgumentRef`; иная таблица с ключом `ref` — ошибка вида; прочее — `None`."""
+    if not isinstance(value, dict) or 'ref' not in value:
+        return None
+    name = value['ref']
+    if set(value) != {'ref'} or not isinstance(name, str) or not name:
+        raise ParameterValueError(f'ссылка на аргумент — таблица {{ ref = "имя" }} с непустым именем, получено {value!r}')
+    return ArgumentRef(parameter, name)
+
+
 class LiveTemplate:
     """Параметр с `{{global.*}}`: исходный текст и разобранные части; резолвится при каждой проверке."""
 
@@ -328,15 +371,27 @@ class LiveTemplate:
     def text(self):
         return self.raw if isinstance(self.raw, str) else ', '.join(str(item) for item in self.raw)
 
+    @staticmethod
+    def _whole(parts):
+        return len(parts) == 1 and isinstance(parts[0], tuple)
+
+    @property
+    def has_embedded(self):
+        """Есть ли плейсхолдер ВНУТРИ текста (не вся строка целиком) — такой подставляет склейка или рендерер."""
+        items = (self._parts,) if isinstance(self.raw, str) else self._parts
+        return any(parts and not self._whole(parts) for parts in items)
+
     @property
     def names(self):
         items = (self._parts,) if isinstance(self.raw, str) else self._parts
         return tuple(part[0] for parts in items if parts for part in parts if isinstance(part, tuple))
 
-    @staticmethod
-    def _fill(parts, read):
-        if len(parts) == 1 and isinstance(parts[0], tuple):
+    @classmethod
+    def _fill(cls, parts, read, render, text):
+        if cls._whole(parts):
             return read(parts[0][0])                    # целиком плейсхолдер — значение как есть, любого типа
+        if render is not None:
+            return render(text)                         # флаг полного рендера: рендерер ядра (заход 1.12)
         chunks = []
         for part in parts:
             if isinstance(part, str):
@@ -352,12 +407,19 @@ class LiveTemplate:
                                           f'внутри строки — только строки и числа')
         return ''.join(chunks)
 
-    def resolve(self, read):
-        """`read(имя)` → значение переменной (или исключение); вернуть каноническое значение параметра."""
+    def resolve(self, read, render=None, show_template=False):
+        """`read(имя)` → значение переменной (или исключение); `render(текст)` — полный рендер плейсхолдеров внутри
+        текста (или `None` — склейка); `show_template` — строки-результаты показывают в причинах шаблон."""
         if isinstance(self.raw, str):
-            filled = self._fill(self._parts, read)
+            filled = self._fill(self._parts, read, render, self.raw)
+            if show_template and isinstance(filled, str):
+                filled = ShownAsTemplate(filled, self.raw)
         else:
-            filled = [self._fill(parts, read) if parts else item for item, parts in zip(self.raw, self._parts)]
+            filled = [self._fill(parts, read, render, item) if parts else item
+                      for item, parts in zip(self.raw, self._parts)]
+            if show_template:
+                filled = [ShownAsTemplate(value, item) if parts and isinstance(value, str) else value
+                          for value, item, parts in zip(filled, self.raw, self._parts)]
         return convert(self.parameter, filled)
 
     def __repr__(self):

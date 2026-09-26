@@ -17,8 +17,8 @@ import tomllib
 from kernel.lib import toml_writer
 from kernel.rules.errors import AssertionTreeError, AssertionTreeLimitError, AssertionTreeLoadError
 from kernel.rules.model import MAX_DEPTH, MAX_NODES, AssertionNode, AssertionTree, LoadIssue, NotAssertion
-from kernel.rules.schema import (NODE, NODE_REF, NODES, LiveTemplate, ParameterValueError, convert, find_template,
-                                 serialize)
+from kernel.rules.schema import (NODE, NODE_REF, NODES, ArgumentRef, LiveTemplate, ParameterValueError, convert,
+                                 find_ref, find_template, serialize)
 
 FORMATS = ('toml', 'structure')
 _NEGATIONS = ('[не]', '[not]')
@@ -201,11 +201,15 @@ class TreeParser:
                     children.append((key, index, self._node_spec(item, assertion.name, key)))
                 params[key] = ()
             else:
-                template = find_template(parameter, value)
-                if template is not None:
-                    params[key] = template
-                    continue
                 try:
+                    reference = find_ref(parameter, value)
+                    if reference is not None:
+                        params[key] = reference
+                        continue
+                    template = find_template(parameter, value)
+                    if template is not None:
+                        params[key] = template
+                        continue
                     params[key] = convert(parameter, value)
                 except ParameterValueError as error:
                     raise _Stub(STAGE_PARAMETERS, f'параметр «{key}»: {error}', assertion.name) from None
@@ -263,6 +267,8 @@ def to_structure(node):
             out[parameter.name] = [to_structure(item) for item in value]
         elif isinstance(value, LiveTemplate):
             out[parameter.name] = value.raw if isinstance(value.raw, str) else list(value.raw)
+        elif isinstance(value, ArgumentRef):
+            out[parameter.name] = {'ref': value.name}
         else:
             out[parameter.name] = serialize(parameter, value)
     return out

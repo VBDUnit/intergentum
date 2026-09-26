@@ -57,14 +57,15 @@ class CheckLevel:
     аллоцирует миллион контекстов.
     """
 
-    __slots__ = ('reason_depth', 'context', 'budget', 'tree_name', 'read_global', '_deeper')
+    __slots__ = ('reason_depth', 'context', 'budget', 'tree_name', 'env', 'root_argument', '_deeper')
 
-    def __init__(self, reason_depth, context, budget, tree_name, read_global):
+    def __init__(self, reason_depth, context, budget, tree_name, env, root_argument=None):
         self.reason_depth = reason_depth
         self.context = context
         self.budget = budget
         self.tree_name = tree_name
-        self.read_global = read_global
+        self.env = env                      # окружение дерева: чтение глобальных, рендер, настройки показа
+        self.root_argument = root_argument  # корневой аргумент проверки — для ссылок `{ ref = "имя" }`
         self._deeper = None
 
     @property
@@ -87,7 +88,7 @@ class CheckLevel:
         deeper = self._deeper
         if deeper is None:
             depth = self.reason_depth - 1 if self.reason_depth > 0 else self.reason_depth
-            deeper = CheckLevel(depth, self.context, self.budget, self.tree_name, self.read_global)
+            deeper = CheckLevel(depth, self.context, self.budget, self.tree_name, self.env, self.root_argument)
             self._deeper = deeper
         return deeper
 

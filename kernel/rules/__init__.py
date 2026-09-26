@@ -7,7 +7,7 @@
 передан». Набор приёмов для составных утверждений — `kernel.rules.kit`.
 """
 from kernel.rules.errors import (AssertionCheckError, AssertionContextError, AssertionGlobalError, AssertionLimitError,
-                                 AssertionRaisedError, AssertionRegistrationError, AssertionStubError,
+                                 AssertionRaisedError, AssertionReferenceError, AssertionRegistrationError, AssertionStubError,
                                  AssertionSyncViolationError, AssertionTreeError, AssertionTreeLimitError,
                                  AssertionTreeLoadError, AssertionUnavailableError, AsyncAssertionInSyncCheckError,
                                  RulesEngineError)
