@@ -32,13 +32,15 @@ def _run_threads(test, workers):
 
 
 class OldOrNewTest(GlobalsContractCase):
-    def _reader(self, kernel, stop, mixed, reads):
+    def _reader(self, kernel, stop, mixed, reads, first_read=None):
         def read():
             while not stop.is_set():
                 found, value = act(kernel, 'global.var.try_get', 'big')
                 if not found:
                     continue
                 reads.append(1)
+                if first_read is not None:
+                    first_read.set()
                 if len(value) != BIG or len(set(value)) != 1:
                     mixed.append((len(value), sorted(set(value))[:5]))
         return read
@@ -46,16 +48,21 @@ class OldOrNewTest(GlobalsContractCase):
     def test_readers_never_see_a_mix_within_the_process(self):
         kernel = self.make_globals_kernel(globals_cluster_bytes=4 * CLUSTER)
         stop = threading.Event()
+        first_read = threading.Event()
         mixed, reads = [], []
 
         def write():
             try:
-                for version in range(1, 30):
-                    size = BIG
-                    act(kernel, 'global.var.set', 'big', [version] * size)
+                act(kernel, 'global.var.set', 'big', [1] * BIG)
+                # Пересечение с читателями — условие теста, а не удача расписания: без этой точки писатель на
+                # занятом раннере успевал все записи раньше старта читателей (CI 3.11: ни одного чтения).
+                if not first_read.wait(CHILD_DEADLINE):
+                    raise AssertionError('ни один читатель не прочёл первую версию')
+                for version in range(2, 30):
+                    act(kernel, 'global.var.set', 'big', [version] * BIG)
             finally:
                 stop.set()
-        _run_threads(self, [write] + [self._reader(kernel, stop, mixed, reads) for _ in range(6)])
+        _run_threads(self, [write] + [self._reader(kernel, stop, mixed, reads, first_read) for _ in range(6)])
         self.assertEqual(mixed, [], 'читатель увидел смесь версий')
         self.assertGreater(len(reads), 0)
 
