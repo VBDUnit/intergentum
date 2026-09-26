@@ -7,19 +7,19 @@
 "docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "87befb572b3b9e3ca84294c8e7e31402"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "0cc981620a9bdd8da81f605868cbd636"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "30321f5380d02070e94cb745f6e82ac9"
-"docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "09067bb5a8f7575ff3b1007debb0d9f7"
+"docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "2f1302727cf979c910c9b0d86b3c84f5"
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "d0fdcffef0f1f2f45725c7c92d7d50b4"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "6d156b3bbf4c4f9f1e157fe3fa5ae976"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "c5a76624c2d8fcfaac26a1d9c2fd1d3f"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "8847e19910ba9b4b5c9f936619380ce3"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "9fa7c89225801d9b04e4ba3a8100956b"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "73ebb95f9e07c7b7853e34f855a58013"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "1e2b34a7f0e6a0dd0b03d4413f1fd85b"
-"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "827f450ee3dd73115a421d640a90292e"
+"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "98be067eff853f344a8efeae59249347"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "bbc546d2838cd61d8d93f6a85110eec2"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "1497b6ab2c6498d7b63831000876b8cd"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "b54d98d728334472912846c961e49486"
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "20b73848b889d02e8de0e879505ab500"
-"docs_ru/canon/architecture/kernel/architecture_050_events.md" = "d8e1b323a61271ce87d7e2f09f1bcbe1"
+"docs_ru/canon/architecture/kernel/architecture_050_events.md" = "1cee4fd8374541cc4d02a985c5cc69d3"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "f8344552b1a7681c1bf4e360896719f1"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "e39952b7d8f443bc019d7cbda49ab398"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "6cb8d105637689ea5fbf2d0dd7964022"
@@ -89,7 +89,7 @@
 "docs_ru/canon/concept/kernel/concept_010_message.md" = "641d1bba94919db5dddec6cf12e59c76"
 "docs_ru/canon/concept/kernel/concept_020_activity.md" = "c670a192edfd96672a641720f7e00383"
 "docs_ru/canon/concept/kernel/concept_030_room.md" = "b2d64ecf3674592c89b2e647ffb1aa62"
-"docs_ru/canon/concept/kernel/concept_040_kernel.md" = "a1573a4641392ed10ca1169f778bfb8c"
+"docs_ru/canon/concept/kernel/concept_040_kernel.md" = "daf0bd6bdbb494e1aa64c7a7afab5000"
 "docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "5dbc2efa8ca50b6e942bd95a85eff756"
 "docs_ru/canon/concept/kernel/concept_042_kernel_rules_engine.md" = "a807c2f4acfa6fc73dd1f3f9ce017eb4"
 "docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "afa52124b004ac74acbc4fbe786cef8a"
@@ -247,4 +247,9 @@ files = 149
 [[history]]
 date = "2026-09-26"
 verdict = "Коррекции формулировок по активностям"
+files = 149
+
+[[history]]
+date = "2026-09-26"
+verdict = "+ Новые примитивы синхронизации + Множество как тип для глобальных переменных + DateTime/TimeDelta как допустимый тип для актов"
 files = 149
