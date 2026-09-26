@@ -160,6 +160,11 @@ class KernelExternalActsManager(KernelSubsystem):
     def has_quarantine(self, module):
         return self._quarantines.contains(module)
 
+    def quarantine_for_kernel(self):
+        """Карантин ядра — для подсистем ядра, кладущих живые объекты телам своих встроенных актов (арх 040 §5.2:
+        «хендлы сегментов и замков тело видит через карантин ядра»). Модулям не выдаётся."""
+        return self._quarantine_for(KERNEL_OWNER)
+
     def _visible(self, name, identity):
         """Акт по casefold-имени, если он виден вызывающему; иначе `None` (чужой приватный неотличим от отсутствия)."""
         act = self._view.get(name)

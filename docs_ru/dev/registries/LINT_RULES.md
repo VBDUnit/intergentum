@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 28. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
+Правил: 29. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
 
 | Правило | Области | Источник канона | Что запрещает |
 |---|---|---|---|
@@ -20,6 +20,7 @@
 | `event_name_postfix` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_050_events §2 (вердикт v26.53-lm: правило имён и скоупа) + events_catalog_scopes | имя события без постфикса скоупа: по постфиксу выбирается эмит (kernel_emit_atomic / kernel_emit_non_atomic) |
 | `event_scope_match` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_050_events §2 (вердикт v26.53-lm: правило имён и скоупа) + events_catalog_scopes | постфикс события не совпадает с классом эмита: kernel_emit_atomic принимает только _atomic/_long_atomic, kernel_emit_non_atomic — только _non_atomic/_async |
 | `forbidden_serializer` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/` | discipline_plate п.5 (сериализация одна, своя, бинарная — 078) | чужая сериализация: внутри системы одна — своя бинарная 078; байты в ней живут байтами |
+| `globals_segment_outside_acts` | `kernel/`, `modules/` | globals-manager §1 догма 1 / architecture_040_kernel §5.2 (глобальные — только актами global.var.*) | сегмент глобальных переменных мимо актов: разделяемая память — внешняя среда; читать, писать, создавать и удалять переменные — только актами global.var.* (обёртки kernel_global_* зовут их же) |
 | `json_outside_protocol` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/` | discipline_plate п.5 (сериализация одна, своя, бинарная — 078) | json вне границы чужого протокола: JSON живёт только там, где его требует чужая сторона (конфиги и конверты MCP, HTTP-API провайдеров, текст вызовов тулов от модели); внутри системы — 078 |
 | `kernel_class_prefix_outside_kernel` | `modules/`, `sync/` | architecture_000_overview §«конвенции имён» (п.1, FIX v10.3) | класс с префиксом Kernel вне ядра: префикс — привилегия ядра, по нему видно критическую подсистему |
 | `kernel_function_postfix` | `kernel/`, `kernel/acts/builtin/` | architecture_000_overview §«постфиксная реформа» | функция ядра без классового постфикса: имя обязано нести _atomic / _long_atomic / _non_atomic / _async |

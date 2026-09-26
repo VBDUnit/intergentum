@@ -211,6 +211,30 @@ def _check_license_header(unit):
     return [Violation(unit.rel, 1, 0, RULE_LICENSE, 'нет пары строк SPDX + Copyright в первых 25 строках')]
 
 
+#: Прямой доступ к сегменту глобальных переменных мимо актов `global.var.*` (навык `globals-manager`, догма 1:
+#: разделяемая память — внешняя среда). Межпроцессные примитивы «по имени» и хранилище живут в поставщике актов
+#: (`kernel/acts/builtin/global/`) и в `sync/`; из остального ядра и из модулей — только акты.
+SRC_GLOBALS = 'globals-manager §1 догма 1 / architecture_040_kernel §5.2 (глобальные — только актами global.var.*)'
+GLOBALS_SEGMENT_MODULES = ('sync.shared_memory',)
+GLOBALS_STORE_PACKAGE = 'kernel.acts.builtin.global'
+
+
+def _check_globals_segment(unit):
+    out = []
+    for node, name in _imports(unit.tree):
+        if any(name == module or name.startswith(module + '.') for module in GLOBALS_SEGMENT_MODULES):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_GLOBALS_SEGMENT, f'import {name}'))
+    for node in _calls(unit.tree):
+        full = dotted(node.func)
+        if full not in ('importlib.import_module', 'import_module', '__import__') or not node.args:
+            continue
+        target = node.args[0]
+        if (isinstance(target, ast.Constant) and isinstance(target.value, str)
+                and (target.value == GLOBALS_STORE_PACKAGE or target.value.startswith(GLOBALS_STORE_PACKAGE + '.'))):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_GLOBALS_SEGMENT, target.value))
+    return out
+
+
 RULE_THREADS = Rule(
     'bare_thread_primitives', SRC_006, NO_THREADS_AREAS,
     'голый примитив многопоточности: потоки и ожидания — только обёртками слоя 006, иначе поток стартует '
@@ -253,7 +277,13 @@ RULE_LICENSE = Rule(
     'файл кода без заголовка лицензии; дописать: python tools/add_license_headers.py (линтер не чинит)',
     _check_license_header)
 
+RULE_GLOBALS_SEGMENT = Rule(
+    'globals_segment_outside_acts', SRC_GLOBALS, NO_WORLD_AREAS,
+    'сегмент глобальных переменных мимо актов: разделяемая память — внешняя среда; читать, писать, создавать и '
+    'удалять переменные — только актами global.var.* (обёртки kernel_global_* зовут их же)',
+    _check_globals_segment)
+
 RULES = [
     RULE_THREADS, RULE_WORLD, RULE_THIRD_PARTY, RULE_SERIALIZER,
-    RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE,
+    RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT,
 ]

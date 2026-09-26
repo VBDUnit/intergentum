@@ -20,6 +20,7 @@ from kernel.atomic import atomic_operation
 from kernel.blocks.manager import KernelBlockManager
 from kernel.action_context import action_context_snapshot
 from kernel.events import KernelEventManager
+from kernel.globals.manager import KernelGlobalVariablesManager
 from kernel.lib.repetition import find_repetition
 from kernel.lock import KernelLock
 from kernel.notifications import BootLog, KernelNotifications
@@ -45,9 +46,11 @@ class Kernel:
     #: Порядок зависимостей (арх 040 §1.1 «Порядок загрузки подсистем ядра»): `KernelLock` — первым; менеджер
     #: актов — вторым (время и случайность ядро узнаёт только актами); затем оповещения и события; менеджер
     #: блоков — после событий (оповещает при старте, рождает задачи; ходит на диск актами `block.*`); менеджер
-    #: активностей — после блоков (ленты держат сообщения с чанками, чанки — блоки; вердикт 1.6).
+    #: активностей — после блоков (ленты держат сообщения с чанками, чанки — блоки; вердикт 1.6); менеджер глобальных —
+    #: после актов и событий (регистрирует тип события, память трогает только актами; навык `globals-manager` §0).
     SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('notifications', KernelNotifications),
-                  ('events', KernelEventManager), ('blocks', KernelBlockManager), ('activities', KernelActivityManager))
+                  ('events', KernelEventManager), ('blocks', KernelBlockManager), ('activities', KernelActivityManager),
+                  ('globals', KernelGlobalVariablesManager))
     #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
     _alive_kernel = None
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
@@ -132,6 +135,10 @@ class Kernel:
     @property
     def activities(self):
         return self._subsystem_for('activities')
+
+    @property
+    def globals(self):
+        return self._subsystem_for('globals')
 
     def subsystem(self, name):
         return self._subsystem_for(name)

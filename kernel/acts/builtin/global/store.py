@@ -1,0 +1,629 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Высокий слой: одно хранилище глобальных переменных (обычное или ядерное) — проект `design_globals_manager.md`.
+
+Хранилище = управляющий сегмент (шапка, заявки, блоки держателей замков, таблица кластеров, каталог) + куски-
+кластеры + файл байтовых замков. Операции над переменными — синхронные, из тел актов `global.var.*`.
+
+Порядок замков (иерархия, дедлок невозможен по построению): каталог → кластеры по возрастанию номера → пул.
+Все захваты кластеров — под замком каталога (R или W), поэтому под write-замком каталога кластерные замки ни у кого
+больше не взяты. Разбор и укладка 078 — вне замков (кроме Interlocked: сравнение требует прежнего значения под
+write-замком кластера). Полезная нагрузка блока: `[длина имени u16][имя UTF-8][блок 078]` — свёртка и конечная
+магия 078 ловят порванное значение при чтении (диагностика, не тихая порча).
+
+Мёртвый писатель: захват получает `DeadHolderError` (слот стёрт, замок свободен) → кластер помечается «пересобрать»
+(каталог — «пересчитать») → захват повторяется → следующий писатель пересобирает кластер по ручкам; происшествие —
+в журнал крючков (менеджер превратит его в оповещение).
+"""
+import os
+import sys
+import tempfile
+import time
+
+from sync.errors import DeadHolderError
+from sync.interprocess import pid_alive
+from sync.locks import Lock
+from sync.shared_memory import FileRangeMutex, LockFile, SharedReadWriteLock, SharedRWLockLayout, SharedSegment
+
+from .catalog import Catalog, name_hash, pack_place, unpack_place
+from .cluster import ClusterView
+from .layout import (BLOCK_HEADER, CATALOG_MUTEX_INDEX, CLUSTER_MAGIC, CLUSTER_MUTEX_BASE, CONTROL_MAGIC, F64,
+                     FLAG_CLOSING, H_CATALOG_CAPACITY, H_CLUSTER_BYTES, H_FLAGS, H_HEARTBEAT_STALE, H_KIND,
+                     H_MAGIC, H_MAX_CLUSTERS, H_MAX_FREE, H_MIN_FREE, H_READER_SLOTS, H_ROOT_HEARTBEAT, H_ROOT_PID,
+                     H_VERSION, H_WRITER_SLOTS, I64, LAYOUT_VERSION, POOL_MUTEX_INDEX, T_FLAG_FAT, U64,
+                     ControlLayout, align8)
+from .pool import ClusterPool
+
+KIND_ORDINARY = 'ordinary'
+KIND_KERNEL = 'kernel'
+_KIND_CODE = {KIND_ORDINARY: 0, KIND_KERNEL: 1}
+_KIND_LETTER = {KIND_ORDINARY: 'g', KIND_KERNEL: 'k'}
+#: Флаг управляющего сегмента: счётчики каталога пересчитать (мёртвый писатель каталога).
+_FLAG_CATALOG_RECOUNT = 2
+#: Флаг записи таблицы кластера: кластер пересобрать (мёртвый писатель кластера).
+_T_FLAG_REBUILD = 2
+
+#: Уровни иерархии замков хранилища — ЛИСТЬЯ (самые высокие): под ними только память и кеши процесса; брать их
+#: можно из-под любого замка системы, из-под них — ничего (код под замком кластера не зовёт домен `KernelLock`,
+#: арх 040 §5.1). Каталог внешний к кластерам, кластеры — к пулу; служебные замки состояния — самые внутренние.
+LEVEL_CATALOG = 100_000
+LEVEL_CLUSTER = 100_001
+LEVEL_POOL = 100_002
+LEVEL_STATE = 100_003
+#: Полоса уровней ядерного хранилища — выше обычного: согласованная пачка из обоих хранилищ берёт обычное первым.
+LEVEL_BAND = {KIND_ORDINARY: 0, KIND_KERNEL: 10}
+#: Ворота процесса — внешние ко всем замкам хранилищ (пачка из двух хранилищ берёт ворота обоих ДО их замков).
+LEVEL_GATE = {KIND_ORDINARY: 99_990, KIND_KERNEL: 99_991}
+
+
+def _lock_path(name):
+    return os.path.join(tempfile.gettempdir(), f'{name}.locks')
+
+
+def encode_payload(folded, blob):
+    raw = folded.encode('utf-8')
+    return len(raw).to_bytes(2, 'little') + raw + blob
+
+
+def decode_payload(payload):
+    length = int.from_bytes(payload[:2], 'little')
+    return payload[2:2 + length].decode('utf-8'), payload[2 + length:]
+
+
+class GlobalStore:
+    """Одно хранилище: каталог + пул + замки; операции над переменными по casefold-имени и байтам 078."""
+
+    def __init__(self, name, kind, control, lock_file, params, is_root, clock):
+        self.name = name
+        self.kind = kind
+        self.control = control
+        self.lock_file = lock_file
+        self.is_root = is_root
+        self.cluster_bytes = params['cluster_bytes']
+        self._stale = params['heartbeat_stale']
+        self._clock = clock
+        self._band = LEVEL_BAND[kind]
+        self.lock_layout = SharedRWLockLayout(readers=params['reader_slots'], writers=params['writer_slots'])
+        self.layout = ControlLayout(params['max_clusters'], params['catalog_capacity'], self.lock_layout.size)
+        self.pool_mutex = FileRangeMutex(lock_file, POOL_MUTEX_INDEX, name=f'{name}.pool',
+                                         level=LEVEL_POOL + self._band)
+        self.catalog_lock = SharedReadWriteLock(
+            control.buf, self.layout.lock_block(0),
+            FileRangeMutex(lock_file, CATALOG_MUTEX_INDEX, name=f'{name}.catalog.state',
+                           level=LEVEL_STATE + self._band),
+            layout=self.lock_layout, name=f'{name}.catalog', heartbeat_stale=self._stale, clock=clock,
+            level=LEVEL_CATALOG + self._band)
+        self.catalog = Catalog(control.buf, self.layout)
+        self.pool = ClusterPool(self)
+        #: Ворота процесса: одна операция хранилища в процессе за раз. Замер (записка §7): без ворот восемь потоков
+        #: одного процесса, толкаясь за служебные замки состояния, дают конвой GIL — 1,4 мс на операцию против
+        #: 0,19 мс в одиночку; с воротами — 0,33 мс. Между процессами ворот нет: там синхронизация — замки в памяти.
+        self._gate = Lock(f'{name}.gate', level=LEVEL_GATE[kind], floor_check=False)
+        self.hooks = None
+        self._closed = False
+
+    # --- рождение и подключение ---
+
+    @classmethod
+    def create(cls, base, kind, params, clock=time.time):
+        """Корень: создать управляющий сегмент и файл замков, разметить шапку, наполнить пул."""
+        if sys.byteorder != 'little':
+            raise RuntimeError('хранилище глобальных переменных рассчитано на little-endian машину')
+        name = base + _KIND_LETTER[kind]
+        lock_file = LockFile.open(_lock_path(name), create=True)
+        lock_layout = SharedRWLockLayout(readers=params['reader_slots'], writers=params['writer_slots'])
+        layout = ControlLayout(params['max_clusters'], params['catalog_capacity'], lock_layout.size)
+        control = SharedSegment.create(name + 'c', layout.size)
+        buf = control.buf
+        for field, value in ((H_VERSION, LAYOUT_VERSION), (H_KIND, _KIND_CODE[kind]),
+                             (H_CLUSTER_BYTES, params['cluster_bytes']), (H_MAX_CLUSTERS, params['max_clusters']),
+                             (H_CATALOG_CAPACITY, params['catalog_capacity']),
+                             (H_READER_SLOTS, params['reader_slots']), (H_WRITER_SLOTS, params['writer_slots']),
+                             (H_MIN_FREE, params['min_free']), (H_MAX_FREE, params['max_free'])):
+            U64.pack_into(buf, field, value)
+        I64.pack_into(buf, H_ROOT_PID, os.getpid())
+        F64.pack_into(buf, H_HEARTBEAT_STALE, params['heartbeat_stale'])
+        F64.pack_into(buf, H_ROOT_HEARTBEAT, clock())
+        U64.pack_into(buf, H_MAGIC, CONTROL_MAGIC)                     # магия — последней: разметка готова
+        store = cls(name, kind, control, lock_file, params, True, clock)
+        store.maintain()
+        return store
+
+    @classmethod
+    def attach(cls, base, kind, clock=time.time):
+        """Ребёнок: подключиться к хранилищу корня по имени; раскладка — из шапки."""
+        name = base + _KIND_LETTER[kind]
+        control = SharedSegment.attach(name + 'c')
+        buf = control.buf
+        from kernel.globals.errors import GlobalStoreStateError
+        if U64.unpack_from(buf, H_MAGIC)[0] != CONTROL_MAGIC:
+            control.close()
+            raise GlobalStoreStateError(f'сегмент «{name}c» не размечен как хранилище глобальных переменных')
+        version = U64.unpack_from(buf, H_VERSION)[0]
+        if version != LAYOUT_VERSION or U64.unpack_from(buf, H_KIND)[0] != _KIND_CODE[kind]:
+            control.close()
+            raise GlobalStoreStateError(f'хранилище «{name}»: раскладка версии {version} или чужой вид — ожидается '
+                                        f'версия {LAYOUT_VERSION}, вид {kind}')
+        params = {'cluster_bytes': U64.unpack_from(buf, H_CLUSTER_BYTES)[0],
+                  'max_clusters': U64.unpack_from(buf, H_MAX_CLUSTERS)[0],
+                  'catalog_capacity': U64.unpack_from(buf, H_CATALOG_CAPACITY)[0],
+                  'reader_slots': U64.unpack_from(buf, H_READER_SLOTS)[0],
+                  'writer_slots': U64.unpack_from(buf, H_WRITER_SLOTS)[0],
+                  'min_free': U64.unpack_from(buf, H_MIN_FREE)[0], 'max_free': U64.unpack_from(buf, H_MAX_FREE)[0],
+                  'heartbeat_stale': F64.unpack_from(buf, H_HEARTBEAT_STALE)[0]}
+        lock_file = LockFile.open(_lock_path(name))
+        return cls(name, kind, control, lock_file, params, False, clock)
+
+    def make_cluster_lock(self, index):
+        return SharedReadWriteLock(
+            self.control.buf, self.layout.lock_block(1 + index),
+            FileRangeMutex(self.lock_file, CLUSTER_MUTEX_BASE + index, name=f'{self.name}.k{index}.state',
+                           level=LEVEL_STATE + self._band),
+            layout=self.lock_layout, name=f'{self.name}.k{index}', heartbeat_stale=self._stale, clock=self._clock,
+            level=LEVEL_CLUSTER + self._band)
+
+    # --- жизнь ---
+
+    def root_pid(self):
+        return I64.unpack_from(self.control.buf, H_ROOT_PID)[0]
+
+    def sanity(self):
+        """Ожидание осмысленно: хранилище открыто, не закрывается, корень жив."""
+        if self._closed:
+            return False
+        if U64.unpack_from(self.control.buf, H_FLAGS)[0] & FLAG_CLOSING:
+            return False
+        return self.is_root or pid_alive(self.root_pid())
+
+    def _check_open(self):
+        if self._closed:
+            from kernel.globals.errors import GlobalStoreStateError
+            raise GlobalStoreStateError(f'хранилище «{self.name}» закрыто')
+
+    def maintain(self):
+        """Обслуживание пула (только корень): 2/4, толстые по заявкам, снос опустевших, heartbeat корня."""
+        if not self.is_root:
+            raise PermissionError(f'хранилище «{self.name}»: обслуживает пул только корень')
+        self._check_open()
+        return self.pool.maintain(self._clock())
+
+    def close(self):
+        """Отключиться; корень — пометить «закрывается», снести куски, управляющий сегмент и файл замков."""
+        if self._closed:
+            return
+        if self.is_root:
+            flags = U64.unpack_from(self.control.buf, H_FLAGS)[0]
+            U64.pack_into(self.control.buf, H_FLAGS, flags | FLAG_CLOSING)
+        self._closed = True
+        self.pool.close()
+        self.catalog_lock = None
+        self.control.close()
+        if self.is_root:
+            self.control.unlink()
+            self.lock_file.unlink()
+        else:
+            self.lock_file.close()
+
+    # --- происшествия ---
+
+    def _incident(self, code, text):
+        hooks = self.hooks
+        if hooks is not None:
+            hooks.note_incident(code, f'хранилище «{self.name}»: {text}')
+
+    def _on_dead_cluster_writer(self, index, error):
+        with self.pool_mutex.held(self.sanity):
+            at = self.layout.table_entry(index)
+            flags = U64.unpack_from(self.control.buf, at + 8)[0]
+            U64.pack_into(self.control.buf, at + 8, flags | _T_FLAG_REBUILD)
+        self._incident('globals.writer_recovered', f'кластер №{index}: {error}')
+
+    def _on_dead_catalog_writer(self, error):
+        flags = U64.unpack_from(self.control.buf, H_FLAGS)[0]
+        U64.pack_into(self.control.buf, H_FLAGS, flags | _FLAG_CATALOG_RECOUNT)
+        self._incident('globals.writer_recovered', f'каталог: {error}')
+
+    # --- замки с восстановлением ---
+
+    def _catalog(self, write):
+        lock = self.catalog_lock
+        while True:
+            try:
+                (lock.acquire_write if write else lock.acquire_read)(self.sanity)
+                break
+            except DeadHolderError as error:
+                self._on_dead_catalog_writer(error)
+        if write and U64.unpack_from(self.control.buf, H_FLAGS)[0] & _FLAG_CATALOG_RECOUNT:
+            self.catalog.recount()
+            flags = U64.unpack_from(self.control.buf, H_FLAGS)[0]
+            U64.pack_into(self.control.buf, H_FLAGS, flags & ~_FLAG_CATALOG_RECOUNT)
+        return lock
+
+    def _release_catalog(self, write):
+        (self.catalog_lock.release_write if write else self.catalog_lock.release_read)()
+
+    def _cluster(self, index, write):
+        lock = self.pool.lock(index)
+        while True:
+            try:
+                (lock.acquire_write if write else lock.acquire_read)(self.sanity)
+                break
+            except DeadHolderError as error:
+                self._on_dead_cluster_writer(index, error)
+        if write:
+            at = self.layout.table_entry(index)
+            if U64.unpack_from(self.control.buf, at + 8)[0] & _T_FLAG_REBUILD:
+                view = self.pool.view(index)
+                freed = view.rebuild()
+                self.pool.note_usage(view)
+                with self.pool_mutex.held(self.sanity):
+                    flags = U64.unpack_from(self.control.buf, at + 8)[0]
+                    U64.pack_into(self.control.buf, at + 8, flags & ~_T_FLAG_REBUILD)
+                self._incident('globals.cluster_rebuilt', f'кластер №{index} пересобран, утечек убрано: {freed}')
+        return lock
+
+    @staticmethod
+    def _release(lock, write):
+        (lock.release_write if write else lock.release_read)()
+
+    # --- поиск ---
+
+    def _locate(self, folded, hashed, write):
+        """Под замком каталога: найти запись имени, сверив имя в блоке под замком кластера.
+
+        Возврат `(слот, кластер, ручка, нагрузка-блоб, замок кластера — ВЗЯТ)` или `None`. Кандидаты с чужим именем
+        или со свободной ручкой (убитое посреди удаление) — не эта переменная."""
+        for slot, place in self.catalog.candidates(hashed):
+            index, handle = unpack_place(place)
+            lock = self._cluster(index, write)
+            try:
+                payload = self.pool.view(index).read(handle)
+            except BaseException:
+                self._release(lock, write)
+                raise
+            if payload is not None:
+                name, blob = decode_payload(payload)
+                if name == folded:
+                    return slot, index, handle, blob, lock
+            self._release(lock, write)
+        return None
+
+    # --- операции ---
+
+    def _read_unguarded(self, folded):
+        """Блоб 078 значения или `None` — переменной нет."""
+        self._check_open()
+        self._catalog(False)
+        try:
+            found = self._locate(folded, name_hash(folded), False)
+            if found is None:
+                return None
+            self._release(found[4], False)
+            return found[3]
+        finally:
+            self._release_catalog(False)
+
+    def contains(self, folded):
+        return self.read(folded) is not None
+
+    # --- публичные операции: через ворота процесса ---
+
+    def read(self, folded):
+        """Блоб 078 значения или `None` — переменной нет."""
+        with self._gate.held(self.sanity):
+            return self._read_unguarded(folded)
+
+    def write(self, folded, blob):
+        """Записать блоб 078 значения."""
+        with self._gate.held(self.sanity):
+            return self._write_unguarded(folded, blob)
+
+    def remove(self, folded):
+        """Удалить → было ли."""
+        with self._gate.held(self.sanity):
+            return self._remove_unguarded(folded)
+
+    def update(self, folded, compute):
+        """Interlocked над одной переменной → результат `compute`."""
+        with self._gate.held(self.sanity):
+            return self._update_unguarded(folded, compute)
+
+    def _write_unguarded(self, folded, blob):
+        """Записать блоб 078 значения: на месте (copy-on-write в том же кластере) или создать/переселить."""
+        self._check_open()
+        payload = encode_payload(folded, blob)
+        hashed = name_hash(folded)
+        if self._replace_in_place(folded, hashed, payload):
+            return
+        self._place(folded, hashed, lambda _found, _old: payload)
+
+    def _need(self, payload):
+        need = align8(BLOCK_HEADER + len(payload))
+        fat = need > self.cluster_bytes - ClusterView.overhead(False, self.cluster_bytes)
+        return need, fat
+
+    def _replace_in_place(self, folded, hashed, payload):
+        self._catalog(False)
+        try:
+            found = self._locate(folded, hashed, True)
+            if found is None:
+                return False
+            _slot, index, handle, _old, lock = found
+            try:
+                if bool(self.pool.entry(index)[1] & T_FLAG_FAT) != self._need(payload)[1]:
+                    return False                            # толстая ↔ обычная — переезд через каталог
+                view = self.pool.view(index)
+                if view.replace(handle, payload):
+                    self.pool.note_usage(view)
+                    return True
+                return False
+            finally:
+                self._release(lock, True)
+        finally:
+            self._release_catalog(False)
+
+    def _place(self, folded, hashed, make_payload):
+        """Под write-замком каталога: создать или переселить. `make_payload(found, old_blob)` → нагрузка | `None`
+        (не писать). Место под нагрузку заказывается у пула ДО замков; не хватило — повтор."""
+        need, fat = None, False
+        while True:
+            if need is not None:
+                self.pool.ensure_room(need, fat, strict=True)
+            self._catalog(True)
+            held = []
+            try:
+                found = self._locate(folded, hashed, True)
+                if found is not None:
+                    held.append(found[4])
+                payload = make_payload(found is not None, found[3] if found is not None else None)
+                if payload is None:
+                    return None
+                size, is_fat = self._need(payload)
+                target = self._put(payload, size, is_fat, found[1] if found is not None else None, held)
+                if target is None:
+                    need, fat = size, is_fat
+                    continue
+                index, handle = target
+                if found is None:
+                    self.catalog.insert(hashed, pack_place(index, handle))
+                    return None
+                slot, old_index, old_handle, _old, _lock = found
+                if (index, handle) != (old_index, old_handle):
+                    self.catalog.relocate(slot, pack_place(index, handle))
+                    old = self.pool.view(old_index)
+                    old.free(old_handle)
+                    self.pool.note_usage(old)
+                    if old.live_count() == 0:
+                        self.pool.release(old_index)
+                return None
+            finally:
+                for lock in reversed(held):
+                    self._release(lock, True)
+                self._release_catalog(True)
+
+    def _put(self, payload, size, fat, held_index, held):
+        """Положить нагрузку в подходящий кластер (под write-замком каталога) → `(кластер, ручка)` | `None`."""
+        if held_index is not None:
+            view = self.pool.view(held_index)
+            entry_fat = bool(self.pool.entry(held_index)[1] & T_FLAG_FAT)
+            if entry_fat == fat:
+                handle = self._put_into(view, payload)
+                if handle is not None:
+                    return held_index, handle
+        if fat:
+            index = self.pool.claim_fat(size)
+            return None if index is None else self._put_claimed(index, payload, held_index, held)
+        for index in self.pool.candidates(size):
+            if index == held_index:
+                continue
+            lock = self._cluster(index, True)
+            view = self.pool.view(index)
+            handle = self._put_into(view, payload)
+            if handle is not None:
+                held.append(lock)
+                return index, handle
+            self._release(lock, True)
+        index = self.pool.claim_free()
+        return None if index is None else self._put_claimed(index, payload, held_index, held)
+
+    def _put_into(self, view, payload):
+        handle = view.put(payload)
+        if handle is not None:
+            self.pool.note_usage(view)
+        return handle
+
+    def _put_claimed(self, index, payload, held_index, held):
+        lock = self._cluster(index, True)
+        held.append(lock)
+        handle = self._put_into(self.pool.view(index), payload)
+        if handle is None:
+            from kernel.globals.errors import GlobalStoreFullError
+            raise GlobalStoreFullError(f'хранилище «{self.name}»: свежий кусок №{index} не вместил значение '
+                                       f'({len(payload)} байт) — рассогласование расчёта размера')
+        return index, handle
+
+    def _remove_unguarded(self, folded):
+        """Удалить → было ли. Сначала ручка, потом надгробие каталога (§4 записки)."""
+        self._check_open()
+        hashed = name_hash(folded)
+        self._catalog(True)
+        try:
+            found = self._locate(folded, hashed, True)
+            if found is None:
+                return False
+            slot, index, handle, _old, lock = found
+            try:
+                view = self.pool.view(index)
+                view.free(handle)
+                self.pool.note_usage(view)
+                empty = view.live_count() == 0
+            finally:
+                self._release(lock, True)
+            self.catalog.remove(slot)
+            if empty:
+                self.pool.release(index)
+            return True
+        finally:
+            self._release_catalog(True)
+
+    def _update_unguarded(self, folded, compute):
+        """Interlocked: `compute(есть, старый_блоб) → (новый_блоб | None, результат)` под write-замком кластера.
+
+        Быстрый путь — на месте; не влезло или переменной нет — через write-замок каталога (там `compute`
+        зовётся снова по текущему значению — оно могло измениться между отпуском и захватом)."""
+        self._check_open()
+        hashed = name_hash(folded)
+        self._catalog(False)
+        try:
+            found = self._locate(folded, hashed, True)
+            if found is not None:
+                _slot, index, handle, old, lock = found
+                try:
+                    blob, result = compute(True, old)
+                    if blob is None:
+                        return result
+                    view = self.pool.view(index)
+                    if view.replace(handle, encode_payload(folded, blob)):
+                        self.pool.note_usage(view)
+                        return result
+                finally:
+                    self._release(lock, True)
+        finally:
+            self._release_catalog(False)
+        outcome = []
+
+        def make_payload(exists, old):
+            blob, result = compute(exists, old)
+            outcome[:] = [result]
+            return None if blob is None else encode_payload(folded, blob)
+        self._place(folded, hashed, make_payload)
+        return outcome[0]
+
+    def snapshot(self, names=None):
+        """Согласованный снимок одного хранилища: `((имя, блоб | None), …)`; `names=None` — все переменные."""
+        return snapshot_stores(((self, names),))[0]
+
+    def _snapshot_lock(self, names):
+        """Фаза 1: каталог R → все нужные кластеры R разом, по возрастанию номера; вернуть `(взятые, что читать)`."""
+        self._check_open()
+        self._catalog(False)
+        held = []
+        try:
+            if names is None:
+                wanted = [(None, unpack_place(place)) for _slot, _hash, place in self.catalog.entries()]
+            else:
+                wanted = [(folded, unpack_place(place)) for folded in names
+                          for _slot, place in self.catalog.candidates(name_hash(folded))]
+            for index in sorted({index for _name, (index, _handle) in wanted}):
+                held.append(self._cluster(index, False))
+        except BaseException:
+            self._snapshot_release(held)
+            raise
+        return held, wanted
+
+    def _snapshot_read(self, names, wanted):
+        """Фаза 2 (замки взяты): копии нагрузок, сверка имён."""
+        got = {}
+        order = []
+        for folded, (index, handle) in wanted:
+            payload = self.pool.view(index).read(handle)
+            if payload is None:
+                continue
+            name, blob = decode_payload(payload)
+            if folded is not None and name != folded:
+                continue
+            if name not in got:
+                order.append(name)
+            got[name] = blob
+        if names is None:
+            return tuple((name, got[name]) for name in order)
+        return tuple((folded, got.get(folded)) for folded in names)
+
+    def _snapshot_release(self, held):
+        for lock in reversed(held):
+            self._release(lock, False)
+        self._release_catalog(False)
+
+    # --- диагностика ---
+
+    def stats(self):
+        """Снимок для `debug_snapshot` — без гарантий согласованности (диагностика)."""
+        placement = {}
+        if not self._closed:
+            for _slot, _hash, place in self.catalog.entries():
+                index, handle = unpack_place(place)
+                try:
+                    payload = self.pool.view(index).read(handle)
+                except (FileNotFoundError, ValueError):
+                    continue
+                if payload is not None:
+                    placement[decode_payload(payload)[0]] = (index, handle)
+        clusters = self.pool.describe() if not self._closed else {}
+        return {'segment': self.name, 'kind': self.kind, 'root_pid': self.root_pid() if not self._closed else 0,
+                'is_root': self.is_root, 'variables': len(placement), 'placement': placement, 'clusters': clusters,
+                'free_clusters': sum(1 for c in clusters.values() if c['state'] == 'free' and not c['fat']),
+                'catalog_capacity': self.layout.catalog_capacity, 'cluster_bytes': self.cluster_bytes}
+
+
+def snapshot_stores(requests):
+    """Согласованный снимок нескольких хранилищ разом: `requests` — `((хранилище, имена | None), …)` в порядке
+    иерархии (обычное, затем ядерное). Все замки всех хранилищ держатся одновременно — снимок одного мгновения."""
+    gates = []
+    taken = []
+    try:
+        for store, _names in requests:
+            store._gate.acquire(store.sanity)
+            gates.append(store._gate)
+        for store, names in requests:
+            taken.append((store, names) + store._snapshot_lock(names))
+        return tuple(store._snapshot_read(names, wanted) for store, names, _held, wanted in taken)
+    finally:
+        for store, _names, held, _wanted in reversed(taken):
+            store._snapshot_release(held)
+        for gate in reversed(gates):
+            gate.release()
+
+
+def cleanup_orphans(prefix='fm'):
+    """Уборка осиротевших сегментов прошлых запусков (корень умер, не убрав): имя `fm<pid корня hex>_…`, pid мёртв,
+    внутри — магия хранилища. Только там, где сегменты видны файлами (`/dev/shm`); вернуть число убранных."""
+    removed = 0
+    shm_dir = '/dev/shm'
+    if os.path.isdir(shm_dir):
+        for entry in os.listdir(shm_dir):
+            pid = _orphan_pid(entry, prefix)
+            if pid is None or pid_alive(pid):
+                continue
+            path = os.path.join(shm_dir, entry)
+            try:
+                with open(path, 'rb') as handle:
+                    magic = handle.read(8)
+            except OSError:
+                continue
+            if len(magic) == 8 and int.from_bytes(magic, 'little') in (CONTROL_MAGIC, CLUSTER_MAGIC):
+                try:
+                    os.unlink(path)
+                    removed += 1
+                except OSError:
+                    pass
+    tmp = tempfile.gettempdir()
+    for entry in os.listdir(tmp):
+        if entry.endswith('.locks'):
+            pid = _orphan_pid(entry, prefix)
+            if pid is not None and not pid_alive(pid):
+                try:
+                    os.unlink(os.path.join(tmp, entry))
+                    removed += 1
+                except OSError:
+                    pass
+    return removed
+
+
+def _orphan_pid(entry, prefix):
+    if not entry.startswith(prefix) or '_' not in entry:
+        return None
+    head = entry[len(prefix):entry.index('_')]
+    try:
+        return int(head, 16)
+    except ValueError:
+        return None

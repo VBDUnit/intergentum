@@ -21,13 +21,13 @@ class ClustersTest(GlobalsContractCase):
     def test_fat_variable_gets_its_own_cluster_and_it_is_released_on_delete(self):
         kernel = self.make_globals_kernel()
         act(kernel, 'global.var.set', 'small', 1)
-        fat = 'f' * (2 * CLUSTER)
+        fat = [chr(97 + i) * 30_000 for i in range(5)]                    # ~150 КиБ > кластер 64 КиБ; строка — в пределе 2^16
         act(kernel, 'global.var.set', 'fat', fat)
         snapshot = self.snapshot(kernel)
         cluster = snapshot['placement']['fat'][0]
         info = snapshot['clusters'][cluster]
         self.assertTrue(info['fat'])
-        self.assertGreaterEqual(info['size'], 2 * CLUSTER)
+        self.assertGreaterEqual(info['size'], 2 * CLUSTER)       # 150 КиБ нагрузки — кусок не меньше 128 КиБ
         self.assertEqual(info['live'], 1, 'толстая — одна в своём кластере')
         self.assertEqual(act(kernel, 'global.var.get', 'fat'), fat)
         act(kernel, 'global.var.delete', 'fat')
@@ -74,3 +74,25 @@ class ClustersTest(GlobalsContractCase):
             act(kernel, 'global.var.delete', f'v{i}')
         self.assertTrue(wait_until(lambda: self.snapshot(kernel)['free_clusters'] <= 4), 'лишние свободные снесены')
         self.assertGreaterEqual(self.snapshot(kernel)['free_clusters'], 2)
+
+
+class ExhaustionTest(GlobalsContractCase):
+    def test_full_store_is_a_diagnosable_error_not_an_eternal_wait(self):
+        """Все номера кластеров заняты → `GlobalStoreFullError` с подсказкой настройки (и у корня, и у ребёнка);
+        после удаления места снова хватает."""
+        from kernel.globals.errors import GlobalStoreFullError
+        kernel = self.make_globals_kernel(globals_max_clusters=4, globals_min_free_clusters=1,
+                                          globals_max_free_clusters=1)
+        stored = []
+        with self.assertRaises(GlobalStoreFullError) as caught:
+            for i in range(1000):
+                act(kernel, 'global.var.set', f'fill{i}', chr(97 + i % 26) * 20_000)
+                stored.append(i)
+        self.assertIn('предел', str(caught.exception))
+        self.assertGreater(len(stored), 4)
+        with self.assertRaises(GlobalStoreFullError):
+            act(kernel, 'global.var.set', 'fat', [chr(97 + i) * 30_000 for i in range(5)])
+        for i in stored[:6]:
+            act(kernel, 'global.var.delete', f'fill{i}')
+        act(kernel, 'global.var.set', 'after', 'x' * 20_000)
+        self.assertEqual(act(kernel, 'global.var.get', 'after'), 'x' * 20_000)

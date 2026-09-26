@@ -31,6 +31,13 @@ class ManualResetEvent(WaitablePrimitive):
     def try_wait(self):
         return self._event.is_set()
 
+    def try_wait_for(self, timeout):
+        """Ждать взведения не дольше `timeout` секунд → взведено ли (ограниченное ожидание — не вечное: пауза
+        фонового потока между тактами с досрочной побудкой; зеркало `AsyncManualResetEvent.try_wait_for`)."""
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout < 0:
+            raise ValueError(f'timeout — неотрицательные секунды, получено {timeout!r}')
+        return self._try_once(timeout)
+
     def set(self):
         self._event.set()
 

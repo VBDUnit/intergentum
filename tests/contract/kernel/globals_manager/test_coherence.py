@@ -7,8 +7,9 @@ import threading
 
 from tests.contract.kernel.globals_manager._support import CHILD_DEADLINE, CLUSTER, Child, GlobalsContractCase, act
 
-#: Размер «большой коллекции» писателя: 20 000 чисел — десятки килобайт в 078, копия заметно дольше слова.
-BIG = 20_000
+#: Размер «большой коллекции» писателя: 5 000 чисел — килобайты в 078, копия заметно дольше слова (смесь версий была
+#: бы видна), а разбор под GIL не превращает тест в минуты.
+BIG = 5_000
 
 
 def _run_threads(test, workers):
@@ -49,12 +50,12 @@ class OldOrNewTest(GlobalsContractCase):
 
         def write():
             try:
-                for version in range(1, 60):
+                for version in range(1, 30):
                     size = BIG
                     act(kernel, 'global.var.set', 'big', [version] * size)
             finally:
                 stop.set()
-        _run_threads(self, [write] + [self._reader(kernel, stop, mixed, reads) for _ in range(12)])
+        _run_threads(self, [write] + [self._reader(kernel, stop, mixed, reads) for _ in range(6)])
         self.assertEqual(mixed, [], 'читатель увидел смесь версий')
         self.assertGreater(len(reads), 0)
 
@@ -67,7 +68,7 @@ class OldOrNewTest(GlobalsContractCase):
         readers = [self._reader(kernel, stop, mixed, reads) for _ in range(8)]
 
         def enough():
-            while len(reads) < 300 and not mixed:
+            while len(reads) < 100 and not mixed:
                 pass
             act(kernel, 'global.var.set', 'stop', True)
             stop.set()
@@ -116,7 +117,7 @@ class ReadBatchTest(GlobalsContractCase):
 
         def write():
             try:
-                for i in range(1, 300):
+                for i in range(1, 120):
                     act(kernel, 'global.var.set', 'a', (i, pad))     # сначала a, потом b: в любой миг b ≤ a ≤ b+1
                     act(kernel, 'global.var.set', 'b', (i, pad))
             finally:

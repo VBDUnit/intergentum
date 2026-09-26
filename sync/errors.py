@@ -58,3 +58,8 @@ class LockUpgradeError(SyncError):
 
 class SemaphoreOverflowError(SyncError, ValueError):
     """`Semaphore.release` сверх начального счётчика — баг парности (арх 006 §3: bounded)."""
+
+
+class LockLostError(SyncError):
+    """Замок отобран у живого держателя: его признали мёртвым по протухшему heartbeat (арх 040 §5.1), пока он
+    держал, — всё, что он сделал под замком после этого, могло пересечься со следующим держателем."""

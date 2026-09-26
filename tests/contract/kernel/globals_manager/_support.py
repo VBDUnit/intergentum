@@ -117,7 +117,53 @@ def _task_module_writes_kernel_name(kernel):
     return 'accepted'
 
 
+def _task_soak(kernel, prefix, threads, rounds):
+    """Смешанная нагрузка стресса: счётчик, перезапись разных размеров (переезды), удаление, пачки, снимки."""
+    runs = {name: kernel.acts.kernel_get_act_atomic(f'global.var.{name}').run
+            for name in ('increment', 'set', 'get', 'try_get', 'delete', 'read_batch', 'keys')}
+    acts = {name: (lambda run: lambda *args: run(*args).value)(run) for name, run in runs.items()}
+    errors = []
+
+    def worker(me):
+        try:
+            for step in range(rounds):
+                acts['increment']('soak_counter')
+                name = f'{prefix}{me}_{step % 23}'
+                acts['set'](name, 'v' * (50 + (step * 7919) % 30_000))
+                found, value = acts['try_get'](name)
+                if found and set(value) != {'v'}:
+                    raise AssertionError(f'{name}: порванное значение')
+                if step % 3 == 0:
+                    acts['delete'](f'{prefix}{me}_{(step * 5) % 23}')
+                if step % 11 == 0:
+                    acts['read_batch']((name, 'soak_counter'))
+                if step % 97 == 0:
+                    acts['keys']()
+        except BaseException as error:           # поток теста: ошибку отдаём родителю, не глотаем
+            errors.append(f'{type(error).__name__}: {error}')
+    workers = [threading.Thread(target=worker, args=(i,)) for i in range(threads)]
+    for thread in workers:
+        thread.start()
+    for thread in workers:
+        thread.join(CHILD_DEADLINE * 10)
+    if errors:
+        raise RuntimeError('; '.join(errors[:5]))
+    return threads * rounds
+
+
+def _task_fill_until_full(kernel):
+    """Ребёнок заполняет хранилище: исчерпание обязано прийти ошибкой, а не вечным ожиданием корня."""
+    for i in range(10_000):
+        try:
+            act(kernel, 'global.var.set', f'child_fill{i}', chr(97 + i % 26) * 20_000)
+        except RuntimeError as error:
+            return type(error).__name__
+    return 'never full'
+
+
 CHILD_TASKS = {
+    'fill_until_full': _task_fill_until_full,
+    'soak': _task_soak,
     'increment': _task_increment,
     'create_and_die': _task_create_and_die,
     'write_versions': _task_write_versions,
@@ -159,8 +205,8 @@ class Child:
     def wait_ready(self):
         self.test.assertTrue(self.ready.wait(CHILD_DEADLINE), 'дочернее ядро не дошло до готовности')
 
-    def result(self):
-        status, value = self.out.get(timeout=CHILD_DEADLINE)
+    def result(self, deadline=CHILD_DEADLINE):
+        status, value = self.out.get(timeout=deadline)
         self.process.join(CHILD_DEADLINE)
         self.test.assertEqual(status, 'ok', f'дочерний процесс упал: {value}')
         return value

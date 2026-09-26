@@ -1,0 +1,348 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Домен `global.var.*` — глобальные переменные в разделяемой памяти машины (арх 040 §5.2; навык `globals-manager`).
+
+Разделяемая память — внешняя среда (догма 1 навыка), поэтому доступ к переменным — акты, а память и её замки —
+здесь, в поставщике ядра. Публичные акты — атомарная ступень (только память; ожидание замка кластера —
+квантованные микросекунды): их можно звать из-под `KernelLock` и из синхронных обработчиков. Тела — функции без
+замыканий; хранилища (обычное и ядерное) и крючки менеджера — в карантине ядра.
+
+Маршрут: имя на `kernel_` (casefold) → ядерное хранилище, иначе обычное (правило несмешивания, арх 040 §5.1).
+Префиксный запрет: запись/удаление `kernel_*` модульным вызывающим (`ActionContext`: модуль, не ядро) — отказ.
+Тела событий не рождают (арх 041 §7): изменение дописывается в журнал крючков после отпуска замков — событие и
+зеркалирование делает задача менеджера.
+
+Имя пакета — `global` (из канона); это ключевое слово Python, поэтому внутри — относительные импорты, а снаружи —
+`importlib.import_module('kernel.acts.builtin.global')`.
+"""
+import os
+import secrets
+
+from kernel.action_context import current_module
+from kernel.acts.model import KIND_ATOMIC, KIND_BARE, PRIVATE, PUBLIC, SYNC, ActArgument
+from kernel.globals.errors import (GlobalStoreCorruptedError, GlobalStoreStateError, GlobalVariableAccessError,
+                                   GlobalVariableNotFoundError)
+from kernel.globals.values import KERNEL_PREFIX, is_kernel_name, normalize_name, validate_value
+from kernel.serialization import (SerializationError, kernel_deserialize_value_non_atomic,
+                                  kernel_serialize_value_non_atomic)
+from sync.atomic import coerce_to_int
+
+from .store import KIND_KERNEL, KIND_ORDINARY, GlobalStore, cleanup_orphans, snapshot_stores
+
+#: Ключи карантина ядра.
+ORDINARY_KEY = 'global.var.store.ordinary'
+KERNEL_KEY = 'global.var.store.kernel'
+HOOKS_KEY = 'global.var.hooks'
+#: Идентичность ядра в контексте действия (та же строка, что у владельца-ядра в менеджерах).
+KERNEL_IDENTITY = 'kernel'
+#: Первая ядерная переменная — глобальная пауза мира (арх 040 §5.1); есть с порога, снята.
+PAUSE_NAME = 'kernel_pause'
+CATEGORIES = ('system', 'local')
+
+
+# --- служебное ---
+
+def _store(quarantine, key):
+    found, store = quarantine.try_get(key)
+    if not found:
+        raise GlobalStoreStateError('хранилище глобальных переменных не подключено (global.var.open не звался или '
+                                    'ядро завершено)')
+    return store
+
+
+def _route(quarantine, folded):
+    return _store(quarantine, KERNEL_KEY if is_kernel_name(folded) else ORDINARY_KEY)
+
+
+def _caller():
+    return current_module() or KERNEL_IDENTITY
+
+
+def _guard_write(folded):
+    """Модульному вызывающему запись/удаление `kernel_*` запрещены (регистронезависимо — имя уже casefold)."""
+    caller = current_module()
+    if is_kernel_name(folded) and caller is not None and caller != KERNEL_IDENTITY:
+        raise GlobalVariableAccessError(f'модуль «{caller}» не может менять глобальную переменную «{folded}»: имена '
+                                        f'на «{KERNEL_PREFIX}» (регистронезависимо) пишет только ядро; читать — можно')
+
+
+def _hooks(quarantine):
+    found, hooks = quarantine.try_get(HOOKS_KEY)
+    return hooks if found else None
+
+
+def _note(quarantine, folded, value, deleted, previous=(False, None)):
+    hooks = _hooks(quarantine)
+    if hooks is not None:
+        hooks.note_change(folded, value, deleted, _caller(), previous[1], previous[0])
+
+
+def _write(quarantine, folded, value):
+    """Записать и отметить изменение; старое значение — только если его просит настройка (атомарно с записью)."""
+    blob = _encode(value)
+    store = _route(quarantine, folded)
+    hooks = _hooks(quarantine)
+    previous = (False, None)
+    if hooks is not None and hooks.want_previous:
+        previous = store.update(folded, lambda found, old: (blob, (found, _decode(folded, old) if found else None)))
+    else:
+        store.write(folded, blob)
+    _note(quarantine, folded, value, False, previous)
+
+
+def _encode(value):
+    return kernel_serialize_value_non_atomic(validate_value(value))
+
+
+def _decode(folded, blob):
+    try:
+        return kernel_deserialize_value_non_atomic(blob)
+    except SerializationError as error:
+        raise GlobalStoreCorruptedError(f'байты глобальной переменной «{folded}» не сходятся: {error}') from None
+
+
+# --- публичные атомарные акты ---
+
+def get(name, *, quarantine):
+    """Значение переменной; нет — `GlobalVariableNotFoundError`."""
+    folded = normalize_name(name)
+    blob = _route(quarantine, folded).read(folded)
+    if blob is None:
+        raise GlobalVariableNotFoundError(f'глобальной переменной «{folded}» нет')
+    return _decode(folded, blob)
+
+
+def try_get(name, *, quarantine):
+    """`(True, значение)` или `(False, None)`."""
+    folded = normalize_name(name)
+    blob = _route(quarantine, folded).read(folded)
+    return (False, None) if blob is None else (True, _decode(folded, blob))
+
+
+def exists(name, *, quarantine):
+    folded = normalize_name(name)
+    return _route(quarantine, folded).contains(folded)
+
+
+def set_value(name, value, *, quarantine):
+    """Записать значение (проверка набора концепта 040 — до записи)."""
+    folded = normalize_name(name)
+    _guard_write(folded)
+    _write(quarantine, folded, value)
+    return None
+
+
+def delete(name, *, quarantine):
+    """Удалить → было ли."""
+    folded = normalize_name(name)
+    _guard_write(folded)
+    store = _route(quarantine, folded)
+    hooks = _hooks(quarantine)
+    previous = (False, None)
+    if hooks is not None and hooks.want_previous:
+        blob = store.read(folded)                          # по настройке: лишнее чтение (арх 040 §5.3)
+        previous = (blob is not None, None if blob is None else _decode(folded, blob))
+    removed = store.remove(folded)
+    if removed:
+        _note(quarantine, folded, None, True, previous)
+    return removed
+
+
+def _both(quarantine):
+    return _store(quarantine, ORDINARY_KEY), _store(quarantine, KERNEL_KEY)
+
+
+def keys(*, quarantine):
+    """Имена всех переменных (снимок обоих хранилищ одного мгновения)."""
+    ordinary, kernel = _both(quarantine)
+    parts = snapshot_stores(((ordinary, None), (kernel, None)))
+    return tuple(name for part in parts for name, _blob in part)
+
+
+def pairs(*, quarantine):
+    """Пары `(имя, значение)` всех переменных — снимок-кортеж одного мгновения."""
+    ordinary, kernel = _both(quarantine)
+    parts = snapshot_stores(((ordinary, None), (kernel, None)))
+    return tuple((name, _decode(name, blob)) for part in parts for name, blob in part)
+
+
+def read_batch(names, *, quarantine):
+    """Согласованный снимок `((есть, значение), …)` по именам: замки кластеров — по возрастанию номеров."""
+    if not isinstance(names, (list, tuple)):
+        raise TypeError(f'read_batch ждёт список или кортеж имён, получено {type(names).__name__}')
+    folded = tuple(normalize_name(name) for name in names)
+    ordinary, kernel = _both(quarantine)
+    plain = tuple(dict.fromkeys(name for name in folded if not is_kernel_name(name)))
+    core = tuple(dict.fromkeys(name for name in folded if is_kernel_name(name)))
+    requests = tuple((store, wanted) for store, wanted in ((ordinary, plain), (kernel, core)) if wanted)
+    got = {}
+    for part in snapshot_stores(requests):
+        got.update(part)
+    out = []
+    for name in folded:
+        blob = got.get(name)
+        out.append((False, None) if blob is None else (True, _decode(name, blob)))
+    return tuple(out)
+
+
+def _interlocked(name, quarantine, compute):
+    """Interlocked над одной переменной (атомарность — write-замок кластера); вернуть предыдущее."""
+    folded = normalize_name(name)
+    _guard_write(folded)
+    written = []
+
+    def step(found, old_blob):
+        old = _decode(folded, old_blob) if found else None
+        new, write = compute(old)
+        if not write:
+            return None, old
+        written[:] = [new, found]
+        return _encode(new), old
+    previous = _route(quarantine, folded).update(folded, step)
+    if written:
+        _note(quarantine, folded, written[0], False, (written[1], previous))
+    return previous
+
+
+def add(name, delta, *, quarantine):
+    """Прибавить (семантика `Meta`: не-число — 0, нецелое усекается); вернуть предыдущее."""
+    step = coerce_to_int(delta)
+    return _interlocked(name, quarantine, lambda old: (coerce_to_int(old) + step, True))
+
+
+def increment(name, *, quarantine):
+    return _interlocked(name, quarantine, lambda old: (coerce_to_int(old) + 1, True))
+
+
+def decrement(name, *, quarantine):
+    return _interlocked(name, quarantine, lambda old: (coerce_to_int(old) - 1, True))
+
+
+def exchange(name, value, *, quarantine):
+    """Заменить; вернуть предыдущее."""
+    validate_value(value)
+    return _interlocked(name, quarantine, lambda old: (value, True))
+
+
+def compare_exchange(name, comparand, value, *, quarantine):
+    """Заменить только при равенстве текущего `comparand` (нет переменной — текущее `None`); вернуть предыдущее."""
+    validate_value(value)
+    return _interlocked(name, quarantine, lambda old: (value, old == comparand))
+
+
+# --- приватные акты ядра ---
+
+def bypass_set(name, value, *, quarantine):
+    """Запись в обход префиксного запрета (`kernel_set_global_variable_atomic`, пауза мира)."""
+    _write(quarantine, normalize_name(name), value)
+    return None
+
+
+def _params(options, prefix):
+    return {'cluster_bytes': options[prefix + 'cluster_bytes'], 'max_clusters': options[prefix + 'max_clusters'],
+            'catalog_capacity': options[prefix + 'catalog_capacity'], 'reader_slots': options['reader_slots'],
+            'writer_slots': options['writer_slots'], 'min_free': options['min_free_clusters'],
+            'max_free': options['max_free_clusters'], 'heartbeat_stale': options['heartbeat_stale']}
+
+
+def open_stores(segment, options, *, quarantine):
+    """Корень (`segment=None`): убрать сирот, создать оба хранилища; ребёнок: подключиться по имени. → имя."""
+    if quarantine.contains(ORDINARY_KEY):
+        raise GlobalStoreStateError('хранилище глобальных переменных уже подключено в этом процессе')
+    found, hooks = quarantine.try_get(HOOKS_KEY)
+    if segment is None:
+        cleanup_orphans()
+        base = f'fm{os.getpid():x}_{secrets.token_hex(3)}'
+        ordinary = GlobalStore.create(base, KIND_ORDINARY, _params(options, ''))
+        try:
+            kernel = GlobalStore.create(base, KIND_KERNEL, _params(options, 'kernel_'))
+        except BaseException:
+            ordinary.close()
+            raise
+    else:
+        base = segment
+        ordinary = GlobalStore.attach(base, KIND_ORDINARY)
+        try:
+            kernel = GlobalStore.attach(base, KIND_KERNEL)
+        except BaseException:
+            ordinary.close()
+            raise
+    if found:
+        ordinary.hooks = kernel.hooks = hooks
+    quarantine.set(ORDINARY_KEY, ordinary)
+    quarantine.set(KERNEL_KEY, kernel)
+    if segment is None:
+        kernel.write(PAUSE_NAME, _encode(False))           # первый ядерный флаг есть с порога: пауза снята
+    return base
+
+
+def maintain(*, quarantine):
+    """Фон корня: обслуживание пула обоих хранилищ → `(создано, снесено)`."""
+    created = removed = 0
+    for key in (ORDINARY_KEY, KERNEL_KEY):
+        store = _store(quarantine, key)
+        if store.is_root:
+            made, gone = store.maintain()
+            created += made
+            removed += gone
+    return (created, removed)
+
+
+def close_stores(*, quarantine):
+    """Отключиться (корень — снести сегменты и файл замков)."""
+    closed = 0
+    for key in (KERNEL_KEY, ORDINARY_KEY):
+        found, store = quarantine.try_remove(key)
+        if found:
+            store.close()
+            closed += 1
+    return closed
+
+
+def stats(*, quarantine):
+    """Снимок обоих хранилищ для отладочной панели."""
+    return {kind: _store(quarantine, key).stats() for kind, key in (('ordinary', ORDINARY_KEY), ('kernel', KERNEL_KEY))}
+
+
+# --- паспорта ---
+
+def _spec(name, body, description, arguments=(), kind=KIND_ATOMIC, visibility=PUBLIC):
+    from kernel.acts.builtin.providers import ActSpec
+    return ActSpec(name, body, CATEGORIES, arguments, SYNC, description, kind, visibility)
+
+
+_NAME = ActArgument('name', kind='str', description='имя переменной (без учёта регистра)')
+_VALUE = ActArgument('value', description='значение из набора концепта 040')
+
+
+def _acts(kernel=None):
+    return (
+        _spec('global.var.get', get, 'значение глобальной переменной', (_NAME,)),
+        _spec('global.var.try_get', try_get, '(есть, значение) глобальной переменной', (_NAME,)),
+        _spec('global.var.set', set_value, 'записать глобальную переменную', (_NAME, _VALUE)),
+        _spec('global.var.exists', exists, 'есть ли глобальная переменная', (_NAME,)),
+        _spec('global.var.delete', delete, 'удалить глобальную переменную → было ли', (_NAME,)),
+        _spec('global.var.keys', keys, 'имена всех глобальных переменных'),
+        _spec('global.var.pairs', pairs, 'пары (имя, значение) всех глобальных переменных'),
+        _spec('global.var.increment', increment, '+1 → предыдущее', (_NAME,)),
+        _spec('global.var.decrement', decrement, '−1 → предыдущее', (_NAME,)),
+        _spec('global.var.add', add, '+delta → предыдущее', (_NAME, ActArgument('delta', kind='number'))),
+        _spec('global.var.exchange', exchange, 'заменить → предыдущее', (_NAME, _VALUE)),
+        _spec('global.var.compare_exchange', compare_exchange, 'заменить при равенстве → предыдущее',
+              (_NAME, ActArgument('comparand'), _VALUE)),
+        _spec('global.var.read_batch', read_batch, 'согласованный снимок значений по именам',
+              (ActArgument('names', kind='list'),)),
+        _spec('global.var.kernel_set', bypass_set, 'запись в обход префиксного запрета (ядро)', (_NAME, _VALUE),
+              visibility=PRIVATE),
+        _spec('global.var.open', open_stores, 'создать (корень) или подключить хранилища',
+              (ActArgument('segment'), ActArgument('options', kind='dict')), kind=KIND_BARE, visibility=PRIVATE),
+        _spec('global.var.maintain', maintain, 'обслуживание пула кусков (корень)', kind=KIND_BARE,
+              visibility=PRIVATE),
+        _spec('global.var.close', close_stores, 'отключить хранилища (корень — снести)', kind=KIND_BARE,
+              visibility=PRIVATE),
+        _spec('global.var.stats', stats, 'снимок хранилищ для отладочной панели', visibility=PRIVATE),
+    )
+
+
+#: Паспорта актов домена — функция (как у `sys`): `ActSpec` живёт в `providers`, который импортирует нас.
+ACTS = _acts

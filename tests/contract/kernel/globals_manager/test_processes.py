@@ -11,7 +11,7 @@ from tests.contract.kernel.globals_manager._support import CLUSTER, Child, Globa
 class OwnershipTest(GlobalsContractCase):
     def test_variable_created_by_a_child_survives_its_death(self):
         kernel = self.make_globals_kernel()
-        big = 'z' * (3 * CLUSTER)                   # толстая: ребёнок просит корень о своём кластере
+        big = [chr(97 + i) * 30_000 for i in range(7)]                   # толстая (~210 КиБ): ребёнок просит корень о своём кластере
         Child(self, kernel.globals.segment_name, 'create_and_die', 'orphan', 'value').start().join()
         Child(self, kernel.globals.segment_name, 'create_and_die', 'orphan_fat', big).start().join()
         self.assertEqual(act(kernel, 'global.var.get', 'orphan'), 'value')
@@ -21,6 +21,14 @@ class OwnershipTest(GlobalsContractCase):
         kernel = self.make_globals_kernel()
         verdict = Child(self, kernel.globals.segment_name, 'module_writes_kernel_name').start().result()
         self.assertEqual(verdict, 'refused: GlobalVariableAccessError')
+
+
+class ChildExhaustionTest(GlobalsContractCase):
+    def test_child_gets_an_error_when_the_root_cannot_grow_the_pool(self):
+        kernel = self.make_globals_kernel(globals_max_clusters=4, globals_min_free_clusters=1,
+                                          globals_max_free_clusters=1)
+        verdict = Child(self, kernel.globals.segment_name, 'fill_until_full').start().result()
+        self.assertEqual(verdict, 'GlobalStoreFullError')
 
 
 class KilledUnderLoadTest(GlobalsContractCase):

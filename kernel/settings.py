@@ -59,6 +59,39 @@ BLOCK_SETTING_SPECS = {
 }
 BLOCK_SETTINGS = tuple(BLOCK_SETTING_SPECS)
 
+#: Настройки менеджера глобальных переменных (арх 040 §5; навык `globals-manager` §10). Раскладку сегмента
+#: определяет корень при создании: дети берут её из шапки сегмента, а не из своих настроек.
+GLOBALS_SETTING_SPECS = {
+    # Имя сегмента глобальных: `None` — мы корень и создаём сегмент сами; иначе — подключиться к корню по имени
+    # из конфигурации запуска (070 §2).
+    'globals_segment': (None, 'optional_str'),
+    # Объём кластера — единицы синхронизации: 1 МиБ (арх 040 §5.1, вердикт v26.53-kh).
+    'globals_cluster_bytes': (MIB, 'positive_int'),
+    # Политика кусков: свободных меньше 2 — выделить, больше 4 — освободить (навык §2).
+    'globals_min_free_clusters': (2, 'positive_int'),
+    'globals_max_free_clusters': (4, 'positive_int'),
+    # Предел числа кластеров обычного хранилища: 256 × 1 МиБ — четверть гигабайта переменных; толстые — тоже номера.
+    'globals_max_clusters': (256, 'positive_int'),
+    # Ёмкость каталога: 65 536 записей (сотни–тысячи переменных с запасом; потолок концепта — 1 090 592).
+    'globals_catalog_capacity': (65536, 'positive_int'),
+    # Ядерное хранилище (правило несмешивания): переменных единицы — кластер 64 КиБ, до 16 кластеров, каталог 1024.
+    'globals_kernel_cluster_bytes': (64 * KIB, 'positive_int'),
+    'globals_kernel_max_clusters': (16, 'positive_int'),
+    'globals_kernel_catalog_capacity': (1024, 'positive_int'),
+    # Слотов держателей на замок: читатели — по процессу (десятки процессов, 64 — запас на порядок); ожидающие
+    # писатели — по процессу (16).
+    'globals_reader_slots': (64, 'positive_int'),
+    'globals_writer_slots': (16, 'positive_int'),
+    # Порог протухания heartbeat держателя: 10 с при удержании в микросекунды (арх 040 §5.1).
+    'globals_heartbeat_stale': (10.0, 'positive_seconds'),
+    # Период фона корня (пул 2/4, заявки детей, heartbeat корня): 20 мс — ребёнок ждёт кусок не дольше десятков мс.
+    'globals_maintenance_period': (0.02, 'positive_seconds'),
+    # Старое значение в нагрузке события изменения — выключено: его добыча стоит лишнего чтения (арх 040 §5.3).
+    'globals_old_value_in_event': (False, 'bool'),
+}
+EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS}
+EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
+
 
 def _check_block_value(name, value, rule):
     if isinstance(rule, tuple):
@@ -89,13 +122,18 @@ def _check_block_value(name, value, rule):
 
 
 def validate_block_settings(given):
-    """Проверить настройки менеджера блоков, подставить умолчания; лишнее имя — ошибка."""
-    unknown = set(given) - set(BLOCK_SETTING_SPECS)
+    """Проверить настройки менеджеров блоков и глобальных, подставить умолчания; лишнее имя — ошибка."""
+    unknown = set(given) - set(EXTRA_SETTING_SPECS)
     if unknown:
         raise TypeError(f'неизвестные настройки ядра: {sorted(unknown)}')
     out = {}
-    for name, (default, rule) in BLOCK_SETTING_SPECS.items():
+    for name, (default, rule) in EXTRA_SETTING_SPECS.items():
         out[name] = _check_block_value(name, given.get(name, default), rule)
+    if out['globals_min_free_clusters'] > out['globals_max_free_clusters']:
+        raise ValueError('globals_min_free_clusters больше globals_max_free_clusters: пул будет дёргаться')
+    for prefix in ('globals_', 'globals_kernel_'):
+        if out[prefix + 'cluster_bytes'] < 16 * KIB:
+            raise ValueError(f'{prefix}cluster_bytes меньше 16 КиБ: разметка кластера съест его целиком')
     if out['block_header_size'] > out['block_always_cold_threshold']:
         raise ValueError('block_header_size больше block_always_cold_threshold: меняющих температуру блоков не будет')
     if out['block_swap_hysteresis_bytes'] >= out['block_swap_target_bytes']:
@@ -111,7 +149,7 @@ class KernelSettings:
 
     __slots__ = ('lock_quantum', 'long_hold_threshold', 'notification_ring', 'bootlog_whole_run', 'event_cascade_limit',
                  'atomic_act_threshold', 'atomic_act_lies_count', 'atomic_act_lies_window', 'act_max_objects',
-                 'act_max_bytes', 'debug') + BLOCK_SETTINGS
+                 'act_max_bytes', 'debug') + EXTRA_SETTINGS
 
     def __init__(self, *, lock_quantum=0.1, long_hold_threshold=0.15, notification_ring=256,
                  bootlog_whole_run=False, event_cascade_limit=16, atomic_act_threshold=0.3, atomic_act_lies_count=3,

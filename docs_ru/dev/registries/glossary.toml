@@ -111,6 +111,19 @@ kernel_function = [
     "kernel_get_tool_info_atomic",
     "kernel_get_tools_atomic",
     "kernel_get_tools_in_group_atomic",
+    "kernel_global_add_atomic",
+    "kernel_global_compare_exchange_atomic",
+    "kernel_global_decrement_atomic",
+    "kernel_global_delete_atomic",
+    "kernel_global_exchange_atomic",
+    "kernel_global_exists_atomic",
+    "kernel_global_get_atomic",
+    "kernel_global_get_keys_atomic",
+    "kernel_global_get_pairs_atomic",
+    "kernel_global_increment_atomic",
+    "kernel_global_read_batch_atomic",
+    "kernel_global_set_atomic",
+    "kernel_global_try_get_atomic",
     "kernel_hold_swap_files_atomic",
     "kernel_index_block_file_atomic",
     "kernel_insert_chunk_at_atomic",
@@ -1591,7 +1604,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 171
+kernel_function = 184
 kernel_class = 22
 global_variable = 1
 act = 103
@@ -1605,4 +1618,4 @@ meta_key = 69
 setting = 392
 notification = 179
 module = 43
-conflicts = 35
+conflicts = 48
