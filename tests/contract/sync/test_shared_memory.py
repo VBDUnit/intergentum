@@ -33,7 +33,7 @@ def _open_lock(segment_name, lock_path, *, clock=None, stale=10.0):
     segment = SharedSegment.attach(segment_name)
     lock_file = LockFile.open(lock_path)
     mutex = FileRangeMutex(lock_file, 1, name='state')
-    lock = SharedReadWriteLock(segment.buf, 0, mutex, layout=LAYOUT, name='rw', heartbeat_stale=stale, clock=clock)
+    lock = SharedReadWriteLock(segment, 0, mutex, layout=LAYOUT, name='rw', heartbeat_stale=stale, clock=clock)
     return segment, lock_file, lock
 
 
@@ -101,7 +101,7 @@ class _SharedCase(SyncContractCase):
         lock_file = LockFile.open(path, create=True)
         self.addCleanup(lock_file.unlink)
         mutex = FileRangeMutex(lock_file, 1, name='state')
-        lock = SharedReadWriteLock(segment.buf, 0, mutex, layout=LAYOUT, name='rw', heartbeat_stale=stale,
+        lock = SharedReadWriteLock(segment, 0, mutex, layout=LAYOUT, name='rw', heartbeat_stale=stale,
                                    clock=clock)
         lock.initialize()
         return name, path, segment, lock

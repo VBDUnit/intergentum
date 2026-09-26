@@ -98,14 +98,24 @@ def _attach_untracked(name):
 
 
 class SharedSegment:
-    """Именованный кусок разделяемой памяти: владелец создаёт и удаляет, остальные подключаются по имени."""
+    """Именованный кусок разделяемой памяти: владелец создаёт и удаляет, остальные подключаются по имени.
 
-    __slots__ = ('_shm', '_owner', '_name')
+    `buf` — СВОЙ `memoryview` у каждого потока поверх отображения сегмента: на свободно-поточной сборке счётчик
+    экспортов одного `memoryview` не потокобезопасен — `struct.pack_into` из многих потоков разом его портит
+    («negative export count», CI 3.13t захода 1.8). Держать `buf` в полях объектов нельзя: брать при обращении.
+    """
+
+    __slots__ = ('_shm', '_owner', '_name', '_mmap', '_local', '_views', '_guard', '_closed')
 
     def __init__(self, shm, owner, name):
         self._shm = shm
         self._owner = owner
         self._name = name
+        self._mmap = shm._mmap
+        self._local = threading.local()
+        self._views = []
+        self._guard = threading.Lock()
+        self._closed = False
 
     @classmethod
     def create(cls, name, size):
@@ -133,7 +143,16 @@ class SharedSegment:
 
     @property
     def buf(self):
-        return self._shm.buf
+        """`memoryview` сегмента для ТЕКУЩЕГО потока (создаётся при первом обращении потока)."""
+        view = getattr(self._local, 'view', None)
+        if view is None:
+            with self._guard:
+                if self._closed:
+                    raise ValueError(f'сегмент «{self._name}» закрыт')
+                view = memoryview(self._mmap)
+                self._views.append(view)
+            self._local.view = view
+        return view
 
     @property
     def size(self):
@@ -145,6 +164,11 @@ class SharedSegment:
 
     def close(self):
         """Отключиться (проекция процесса снимается); держать срезы `buf` после этого нельзя."""
+        with self._guard:
+            self._closed = True
+            views, self._views = self._views, []
+        for view in views:
+            view.release()
         try:
             self._shm.close()
         except BufferError as error:
@@ -342,6 +366,20 @@ class FileRangeMutex(WaitablePrimitive):
         return _Held(self, sanity, quantum, self.acquire, self.release)
 
 
+class BufferMemory:
+    """Обёртка обычного буфера (`bytearray`) под интерфейс «память с `buf`» — для тестов и частной памяти."""
+
+    __slots__ = ('buf',)
+
+    def __init__(self, buffer):
+        self.buf = buffer
+
+
+def as_memory(memory):
+    """Память с атрибутом `buf` (сегмент — свой `memoryview` на поток) или обёртка голого буфера."""
+    return memory if hasattr(memory, 'buf') and not isinstance(memory, memoryview) else BufferMemory(memory)
+
+
 # --- раскладка блока держателей ---
 
 _HEADER = 64
@@ -395,7 +433,7 @@ class SharedReadWriteLock(WaitablePrimitive):
     is_lock = True
     heavy = True
 
-    def __init__(self, buffer, offset, mutex, *, layout, name=None, heartbeat_stale=DEFAULT_HEARTBEAT_STALE,
+    def __init__(self, memory, offset, mutex, *, layout, name=None, heartbeat_stale=DEFAULT_HEARTBEAT_STALE,
                  clock=None, level=LEVEL_DEFAULT, quantum=None):
         super().__init__(name, level=level, spin=0, quantum=quantum, floor_check=False)
         if not isinstance(layout, SharedRWLockLayout):
@@ -404,9 +442,10 @@ class SharedReadWriteLock(WaitablePrimitive):
             raise TypeError('mutex — FileRangeMutex (служебный замок состояния)')
         if not isinstance(heartbeat_stale, (int, float)) or heartbeat_stale <= 0:
             raise ValueError(f'heartbeat_stale — положительные секунды, получено {heartbeat_stale!r}')
-        if offset < 0 or offset + layout.size > len(buffer):
-            raise ValueError(f'блок держателей [{offset}, {offset + layout.size}) вне буфера длиной {len(buffer)}')
-        self._buf = buffer
+        self._memory = as_memory(memory)
+        length = len(self._memory.buf)
+        if offset < 0 or offset + layout.size > length:
+            raise ValueError(f'блок держателей [{offset}, {offset + layout.size}) вне буфера длиной {length}')
         self._at = offset
         self._mutex = mutex
         self._layout = layout
@@ -420,6 +459,10 @@ class SharedReadWriteLock(WaitablePrimitive):
         self._waiter_hint = 0
 
     # --- память блока (только под служебным замком) ---
+
+    @property
+    def _buf(self):
+        return self._memory.buf
 
     def _head(self):
         return _HEAD.unpack_from(self._buf, self._at)

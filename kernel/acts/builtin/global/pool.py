@@ -31,7 +31,6 @@ class ClusterPool:
 
     def __init__(self, store):
         self._store = store
-        self._buf = store.control.buf
         self._layout = store.layout
         #: номер → (поколение, сегмент, вид). Корень держит свои сегменты владельцем (удалять — ему).
         self._views = {}
@@ -39,6 +38,10 @@ class ClusterPool:
         self._locks = {}
         #: Корень: номер → сегмент-владелец (созданные им куски).
         self._owned = {}
+
+    @property
+    def _buf(self):
+        return self._store.control.buf            # свой memoryview на поток (см. `SharedSegment.buf`)
 
     # --- таблица ---
 
@@ -88,7 +91,7 @@ class ClusterPool:
             segment = owned[1]
         else:
             segment = SharedSegment.attach(self.segment_name(index, generation))
-        view = ClusterView(segment.buf, index, generation)
+        view = ClusterView(segment, index, generation)
         record = self._views.setdefault(index, (generation, segment, view))
         return record[2]
 

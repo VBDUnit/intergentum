@@ -13,6 +13,8 @@
 """
 import hashlib
 
+from sync.shared_memory import as_memory
+
 from .layout import (C_HASH, C_PLACE, CATALOG_ENTRY, EMPTY, H_CATALOG_ACTIVE, H_CATALOG_DEAD, H_CATALOG_LIVE,
                      TOMBSTONE, U64, WORD)
 
@@ -32,12 +34,16 @@ def unpack_place(place):
 
 
 class Catalog:
-    __slots__ = ('_buf', '_layout', '_capacity')
+    __slots__ = ('_memory', '_layout', '_capacity')
 
-    def __init__(self, buf, layout):
-        self._buf = buf
+    def __init__(self, memory, layout):
+        self._memory = as_memory(memory)
         self._layout = layout
         self._capacity = layout.catalog_capacity
+
+    @property
+    def _buf(self):
+        return self._memory.buf
 
     @property
     def capacity(self):

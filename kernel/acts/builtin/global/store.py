@@ -88,12 +88,12 @@ class GlobalStore:
         self.pool_mutex = FileRangeMutex(lock_file, POOL_MUTEX_INDEX, name=f'{name}.pool',
                                          level=LEVEL_POOL + self._band)
         self.catalog_lock = SharedReadWriteLock(
-            control.buf, self.layout.lock_block(0),
+            control, self.layout.lock_block(0),
             FileRangeMutex(lock_file, CATALOG_MUTEX_INDEX, name=f'{name}.catalog.state',
                            level=LEVEL_STATE + self._band),
             layout=self.lock_layout, name=f'{name}.catalog', heartbeat_stale=self._stale, clock=clock,
             level=LEVEL_CATALOG + self._band)
-        self.catalog = Catalog(control.buf, self.layout)
+        self.catalog = Catalog(control, self.layout)
         self.pool = ClusterPool(self)
         #: Ворота процесса: одна операция хранилища в процессе за раз. Замер (записка §7): без ворот восемь потоков
         #: одного процесса, толкаясь за служебные замки состояния, дают конвой GIL — 1,4 мс на операцию против
@@ -156,7 +156,7 @@ class GlobalStore:
 
     def make_cluster_lock(self, index):
         return SharedReadWriteLock(
-            self.control.buf, self.layout.lock_block(1 + index),
+            self.control, self.layout.lock_block(1 + index),
             FileRangeMutex(self.lock_file, CLUSTER_MUTEX_BASE + index, name=f'{self.name}.k{index}.state',
                            level=LEVEL_STATE + self._band),
             layout=self.lock_layout, name=f'{self.name}.k{index}', heartbeat_stale=self._stale, clock=self._clock,

@@ -12,6 +12,8 @@
 после мёртвого писателя. Все методы — под замком кластера (read — `read`; остальное — write), кроме `format`
 (кусок ещё никому не выдан).
 """
+from sync.shared_memory import as_memory
+
 from .layout import (B_LENGTH, B_OWNER, B_SIZE, BLOCK_HEADER, CLUSTER_HEADER, CLUSTER_MAGIC, HANDLE, K_FLAGS,
                      K_GENERATION, K_HANDLES, K_HINT, K_INDEX, K_LIVE, K_MAGIC, K_SIZE, K_TAIL, K_USED, SPLIT_MIN,
                      U64, WORD, align8, data_start, handle_capacity)
@@ -20,10 +22,11 @@ from .layout import (B_LENGTH, B_OWNER, B_SIZE, BLOCK_HEADER, CLUSTER_HEADER, CL
 class ClusterView:
     """Вид кластера поверх буфера сегмента (проекция процесса)."""
 
-    __slots__ = ('_buf', 'index', 'generation', 'size', 'capacity', 'start')
+    __slots__ = ('_memory', 'index', 'generation', 'size', 'capacity', 'start')
 
-    def __init__(self, buf, index, generation):
-        self._buf = buf
+    def __init__(self, memory, index, generation):
+        self._memory = as_memory(memory)
+        buf = self._memory.buf
         if U64.unpack_from(buf, K_MAGIC)[0] != CLUSTER_MAGIC:
             raise ValueError(f'кластер №{index}: магии нет — сегмент не размечен или чужой')
         self.index = index
@@ -48,6 +51,10 @@ class ClusterView:
     def overhead(fat, size):
         """Байт до области блоков: сколько «съедает» разметка кластера этого размера."""
         return data_start(handle_capacity(size, fat))
+
+    @property
+    def _buf(self):
+        return self._memory.buf
 
     # --- поля ---
 
