@@ -3,6 +3,9 @@
 """ТЗ 1.8 §3 п.7, 8, 10: владение (переменная ребёнка переживает его смерть — сегменты выделяет только корень);
 убийство процесса под нагрузкой — следующий писатель проходит, хранилище цело; пауза — идемпотентна, ребёнок видит
 флаг мгновенно; префикс `kernel_` действует и в ребёнке."""
+import os
+import shutil
+import tempfile
 import time
 
 from tests.contract.kernel.globals_manager._support import CLUSTER, Child, GlobalsContractCase, act
@@ -21,6 +24,25 @@ class OwnershipTest(GlobalsContractCase):
         kernel = self.make_globals_kernel()
         verdict = Child(self, kernel.globals.segment_name, 'module_writes_kernel_name').start().result()
         self.assertEqual(verdict, 'refused: GlobalVariableAccessError')
+
+
+class ChildEnvironmentTest(GlobalsContractCase):
+    def test_child_with_another_tmpdir_still_finds_the_lock_file(self):
+        """Путь файла замков ребёнок берёт из шапки сегмента, а не из своего `TMPDIR` (окружения могут различаться)."""
+        kernel = self.make_globals_kernel()
+        other = tempfile.mkdtemp(prefix='fmaos-other-tmp-')
+        self.addCleanup(shutil.rmtree, other, True)
+        saved = os.environ.get('TMPDIR')
+        os.environ['TMPDIR'] = other
+        try:
+            child = Child(self, kernel.globals.segment_name, 'set_get', 'from_other_tmp', 42).start()
+        finally:
+            if saved is None:
+                os.environ.pop('TMPDIR', None)
+            else:
+                os.environ['TMPDIR'] = saved
+        self.assertEqual(child.result(), 42)
+        self.assertEqual(act(kernel, 'global.var.get', 'from_other_tmp'), 42)
 
 
 class ChildExhaustionTest(GlobalsContractCase):

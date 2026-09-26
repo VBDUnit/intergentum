@@ -13,6 +13,13 @@ from sync.collections_concurrent import ConcurrentQueue
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class GlobalRead:
+    act: str
+    names: tuple
+    initiator: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class GlobalChange:
     name: str
     value: object
@@ -25,13 +32,22 @@ class GlobalChange:
 class GlobalsHooks:
     """Журнал изменений и происшествий + будильник стока; `want_previous` — нужна ли старая величина в событии."""
 
-    __slots__ = ('_changes', '_incidents', '_wake', 'want_previous')
+    __slots__ = ('_changes', '_reads', '_incidents', '_wake', 'want_previous', 'want_reads')
 
-    def __init__(self, wake, want_previous=False):
+    def __init__(self, wake, want_previous=False, want_reads=False):
         self._changes = ConcurrentQueue('globals.changes')
+        self._reads = ConcurrentQueue('globals.reads')
         self._incidents = ConcurrentQueue('globals.incidents')
         self._wake = wake
         self.want_previous = want_previous
+        self.want_reads = want_reads
+
+    def note_read(self, act, names, initiator):
+        self._reads.enqueue(GlobalRead(act, tuple(names), initiator))
+        self._wake()
+
+    def drain_reads(self):
+        return self._drain(self._reads)
 
     def note_change(self, name, value, deleted, initiator, previous=None, has_previous=False):
         self._changes.enqueue(GlobalChange(name, value, deleted, initiator, previous, has_previous))
@@ -57,4 +73,4 @@ class GlobalsHooks:
         return self._drain(self._incidents)
 
     def pending(self):
-        return self._changes.size() + self._incidents.size()
+        return self._changes.size() + self._reads.size() + self._incidents.size()

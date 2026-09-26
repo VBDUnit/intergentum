@@ -22,11 +22,13 @@ from kernel import system_acts
 from kernel.action_context import ActionFrame, frame_scope
 from kernel.atomic import atomic_operation, detached_context, silent_acts_scope
 from kernel.events import KERNEL_OWNER
+from kernel.acts.errors import ActNotRegisteredError
 from kernel.globals.errors import GlobalVariableError
 from kernel.globals.hooks import GlobalsHooks
-from kernel.globals.model import GLOBAL_VAR_CHANGED, GlobalVarChangedPayload
+from kernel.globals.model import GLOBAL_VAR_CHANGED, GLOBAL_VAR_READ, GlobalVarChangedPayload, GlobalVarReadPayload
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import spawn_kernel_task
+from sync.base import in_loop_thread
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
 from sync.timers import AsyncPeriodicTimer
@@ -62,15 +64,16 @@ class KernelGlobalVariablesManager(KernelSubsystem):
             'reader_slots': settings.globals_reader_slots, 'writer_slots': settings.globals_writer_slots,
             'min_free_clusters': settings.globals_min_free_clusters,
             'max_free_clusters': settings.globals_max_free_clusters,
-            'heartbeat_stale': settings.globals_heartbeat_stale,
+            'long_hold': settings.globals_long_hold_threshold,
         }
         self._acts = None
         self._segment = None
-        self._hooks = GlobalsHooks(self._wake_drain, self._want_previous)
+        self._hooks = GlobalsHooks(self._wake_drain, self._want_previous, settings.globals_read_events)
         self._timer = None
         self._loop = None
         self._stop = ManualResetEvent('globals.maintenance.stop')
         self._maintenance = None
+        self._orphan_maintenance = None
         self._mirroring_reported = False
 
     # --- жизнь ---
@@ -93,9 +96,14 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         if self._maintenance is not None:
             self._stop.set()
             handle, self._maintenance = self._maintenance, None
-            stop_at = system_acts.monotonic() + MAINTENANCE_JOIN
-            # Исключение тела фона (не OSError и не ошибка хранилища) поднимается здесь — не глотается.
-            handle.result(lambda: system_acts.monotonic() < stop_at)
+            if in_loop_thread():
+                # Из потока цикла событий блокирующее ожидание запрещено (арх 006 §3): только сигнал. Такт фона и
+                # закрытие хранилища разведены воротами хранилища; поток выйдет на ближайшей проверке остановки.
+                self._orphan_maintenance = handle
+            else:
+                stop_at = system_acts.monotonic() + MAINTENANCE_JOIN
+                # Исключение тела фона (не OSError и не ошибка хранилища) поднимается здесь — не глотается.
+                handle.result(lambda: system_acts.monotonic() < stop_at)
         if self._acts is not None:
             self._acts['global.var.close'].run()
             self._kernel.acts.quarantine_for_kernel().try_remove(HOOKS_KEY)
@@ -138,7 +146,9 @@ class KernelGlobalVariablesManager(KernelSubsystem):
             try:
                 with silent_acts_scope():
                     act.run()
-            except (OSError, GlobalVariableError) as error:
+            except (OSError, GlobalVariableError, ActNotRegisteredError) as error:
+                if self._stop.is_set():
+                    return                          # ядро завершается: хранилище закрыто или акты сняты — штатно
                 # Нехватка памяти ОС под новый кусок, исчерпанные номера — не повод убивать фон: оповещение,
                 # следующий такт попробует снова; всё прочее летит наверх (ручка потока его хранит).
                 self._hooks.note_incident('globals.maintenance_failed', f'обслуживание пула не удалось: {error}')
@@ -154,10 +164,13 @@ class KernelGlobalVariablesManager(KernelSubsystem):
     async def _drain_tick(self, woken):
         for code, text in self._hooks.drain_incidents():
             self._notify('WARNING', code, text)
+        events = self._kernel.events
+        for read in self._hooks.drain_reads():
+            with frame_scope(ActionFrame(kind='task', module=read.initiator or KERNEL_OWNER)):
+                events.kernel_emit_non_atomic(GLOBAL_VAR_READ, GlobalVarReadPayload(act=read.act, names=read.names))
         changes = self._hooks.drain_changes()
         if not changes:
             return
-        events = self._kernel.events
         for change in changes:
             payload = GlobalVarChangedPayload(
                 name=change.name, value=change.value, deleted=change.deleted,

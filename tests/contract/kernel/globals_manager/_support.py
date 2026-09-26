@@ -161,7 +161,13 @@ def _task_fill_until_full(kernel):
     return 'never full'
 
 
+def _task_set_get(kernel, name, value):
+    act(kernel, 'global.var.set', name, value)
+    return act(kernel, 'global.var.get', name)
+
+
 CHILD_TASKS = {
+    'set_get': _task_set_get,
     'fill_until_full': _task_fill_until_full,
     'soak': _task_soak,
     'increment': _task_increment,

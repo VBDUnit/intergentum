@@ -5,7 +5,9 @@
 Дети системы — отдельные запуски, которые находят общие объекты по имени (арх 030 §4.2, 070 §5), поэтому здесь
 всё находится по имени: сегмент разделяемой памяти, файл байтовых замков, RW-замок со списком держателей в
 разделяемой памяти. Проверяется канон 040 §5.1: замок — не флаг, а список держателей (pid + heartbeat); убитый
-писатель не блокирует следующего; мёртвые читатели выметены; протухший heartbeat при живом pid → мёртвый.
+писатель не блокирует следующего; мёртвые читатели выметены. Смерть — только по доказательству (вердикт архитектора
+по вопросу 9 отчёта 1.8): pid не жив или жетон старта процесса другой (pid переиспользован); живой держатель с
+протухшим heartbeat замок сохраняет, ожидающий получает отчёт «долгое удержание».
 Дочерние процессы — `spawn`, тела — функции уровня модуля.
 """
 import multiprocessing
@@ -16,6 +18,7 @@ import threading
 import time
 
 from sync.errors import DeadHolderError, LockUpgradeError, WaitExhaustedError
+from sync.processes import LinuxProcessInspector, ProcessInspector, process_inspector
 from sync.shared_memory import (FileRangeMutex, LockFile, SharedReadWriteLock, SharedRWLockLayout,
                                 SharedSegment)
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity, wait_until
@@ -29,12 +32,29 @@ def _names():
     return f'fmt{token}', os.path.join(tempfile.gettempdir(), f'fmt{token}.locks')
 
 
-def _open_lock(segment_name, lock_path, *, clock=None, stale=10.0):
+def _open_lock(segment_name, lock_path, *, clock=None, long_hold=10.0, on_long_hold=None, processes=None):
     segment = SharedSegment.attach(segment_name)
     lock_file = LockFile.open(lock_path)
     mutex = FileRangeMutex(lock_file, 1, name='state')
-    lock = SharedReadWriteLock(segment, 0, mutex, layout=LAYOUT, name='rw', heartbeat_stale=stale, clock=clock)
+    lock = SharedReadWriteLock(segment, 0, mutex, layout=LAYOUT, name='rw', long_hold=long_hold, clock=clock,
+                               on_long_hold=on_long_hold, processes=processes)
     return segment, lock_file, lock
+
+
+class _RecycledPid(ProcessInspector):
+    """Сведения о процессах, где у pid `target` жетон старта «другой» — как если бы pid переиспользовала ОС."""
+
+    def __init__(self, target):
+        super().__init__()
+        self._real = process_inspector()
+        self._target = target
+
+    def is_alive(self, pid):
+        return self._real.is_alive(pid)
+
+    def start_token(self, pid):
+        token = self._real.start_token(pid)
+        return (token or 0) + 1 if pid == self._target else token
 
 
 def _stay(seconds):
@@ -93,7 +113,7 @@ class _Child:
 
 
 class _SharedCase(SyncContractCase):
-    def make_lock(self, *, clock=None, stale=10.0, extra=16):
+    def make_lock(self, *, clock=None, extra=16):
         name, path = _names()
         segment = SharedSegment.create(name, LAYOUT.size + extra)
         self.addCleanup(segment.unlink)
@@ -101,8 +121,7 @@ class _SharedCase(SyncContractCase):
         lock_file = LockFile.open(path, create=True)
         self.addCleanup(lock_file.unlink)
         mutex = FileRangeMutex(lock_file, 1, name='state')
-        lock = SharedReadWriteLock(segment, 0, mutex, layout=LAYOUT, name='rw', heartbeat_stale=stale,
-                                   clock=clock)
+        lock = SharedReadWriteLock(segment, 0, mutex, layout=LAYOUT, name='rw', clock=clock)
         lock.initialize()
         return name, path, segment, lock
 
@@ -257,19 +276,54 @@ class SharedReadWriteLockTest(_SharedCase):
         self.assertNotIn(pid, lock.reader_pids())
         lock.release_write()
 
-    def test_stale_heartbeat_of_a_live_pid_means_dead(self):
+    def test_live_holder_with_a_stale_heartbeat_keeps_the_lock_and_is_reported(self):
         name, path, _segment, _lock = self.make_lock()
         child = _Child(self, _child_holds_write, name, path)
         pid = child.start()
         self.addCleanup(child.kill)
-        # Часы «из будущего»: для этого наблюдателя heartbeat живого держателя протух (дамми-время, без сна).
-        _seg, _file, future = _open_lock(name, path, clock=lambda: time.time() + 1000.0, stale=10.0)
+        reports = []
+        # Часы «из будущего»: для этого наблюдателя heartbeat живого держателя давно протух (дамми-время, без сна).
+        _seg, _file, future = _open_lock(name, path, clock=lambda: time.time() + 1000.0,
+                                         on_long_hold=lambda role, who, seconds: reports.append((role, who, seconds)))
+        self.addCleanup(_seg.close)
+        with self.assertRaises(WaitExhaustedError) as caught:
+            future.acquire_write(deadline_sanity(0.3), QUANTUM)
+        self.assertNotIsInstance(caught.exception, DeadHolderError, 'живой держатель — не мертвец')
+        self.assertEqual(future.writer_pid(), pid, 'замок у живого держателя не отобран')
+        self.assertEqual([(role, who) for role, who, _ in reports], [('writer', pid)], 'одно предупреждение на удержание')
+        self.assertGreater(reports[0][2], 999.0)
+
+    def test_recycled_pid_with_another_start_token_means_dead(self):
+        name, path, _segment, _lock = self.make_lock()
+        child = _Child(self, _child_holds_write, name, path)
+        pid = child.start()
+        self.addCleanup(child.kill)
+        _seg, _file, observer = _open_lock(name, path, processes=_RecycledPid(pid))
         self.addCleanup(_seg.close)
         with self.assertRaises(DeadHolderError) as caught:
-            future.acquire_write(deadline_sanity(), QUANTUM)
+            observer.acquire_write(deadline_sanity(), QUANTUM)
         self.assertIn(str(pid), str(caught.exception))
-        future.acquire_write(deadline_sanity(), QUANTUM)
-        epoch = future.write_epoch()
-        self.assertTrue(future.still_writer(epoch))
-        future.release_write()
-        self.assertFalse(future.still_writer(epoch), 'эпоха ограждения: после отпуска писатель больше не владелец')
+        observer.acquire_write(deadline_sanity(), QUANTUM)
+        epoch = observer.write_epoch()
+        self.assertTrue(observer.still_writer(epoch))
+        observer.release_write()
+        self.assertFalse(observer.still_writer(epoch), 'эпоха ограждения: после отпуска писатель больше не владелец')
+
+
+class ProcessInspectorTest(SyncContractCase):
+    def test_factory_gives_the_platform_implementation_and_start_tokens_tell_processes_apart(self):
+        inspector = process_inspector()
+        self.assertIs(process_inspector(), inspector, 'один экземпляр на процесс')
+        if os.name == 'posix' and os.path.isdir('/proc'):
+            self.assertIsInstance(inspector, LinuxProcessInspector)
+        me = inspector.current()
+        self.assertEqual(me.pid, os.getpid())
+        self.assertTrue(inspector.is_same(me.pid, me.start_token))
+        if me.start_token:
+            self.assertFalse(inspector.is_same(me.pid, me.start_token + 1), 'другой жетон — другой процесс')
+        context = multiprocessing.get_context('spawn')
+        dead = context.Process(target=os.getpid)
+        dead.start()
+        dead.join(CHILD_DEADLINE)
+        self.assertFalse(inspector.is_alive(dead.pid))
+        self.assertIsNone(inspector.identity(dead.pid))

@@ -808,6 +808,7 @@ event_semantic = [
     "error_raised_atomic",
     "error_raised_non_atomic",
     "global_var_changed_non_atomic",
+    "global_var_read_non_atomic",
     "snapshot_before_taken_atomic",
     "snapshot_loaded_atomic",
     "snapshot_taken_non_atomic",
@@ -1611,7 +1612,7 @@ act = 103
 assertion = 202
 effector = 37
 tool = 222
-event_semantic = 19
+event_semantic = 20
 event_derived = 82
 event_module = 5
 meta_key = 69

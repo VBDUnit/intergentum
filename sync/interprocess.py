@@ -38,6 +38,7 @@ from sync import settings
 from sync.base import LEVEL_DEFAULT, WaitablePrimitive, validate_sanity
 from sync.errors import DeadHolderError, LockUpgradeError, SemaphoreOverflowError
 from sync.locks import _Held
+from sync.processes import process_inspector
 
 #: Слотов читателей у `InterprocessReadWriteLock` по умолчанию: комнаты и воркеры системы — десятки
 #: процессов, 64 — с запасом на порядок; слоты фиксированы, потому что разделяемая память не растёт.
@@ -58,54 +59,14 @@ META_LIMIT = 200
 FILE_LOCK_POLL = 0.001
 
 if sys.platform == 'win32':
-    import ctypes
     import msvcrt
-
-    _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-    _STILL_ACTIVE = 259
-    _ERROR_INVALID_PARAMETER = 87
-
-    def pid_alive(pid):
-        """Жив ли процесс с таким pid (Windows: открыть процесс и спросить код выхода)."""
-        if pid <= 0:
-            return False
-        if pid == os.getpid():
-            return True
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
-        if not handle:
-            # Доступ запрещён — процесс есть; «неверный параметр» — такого pid нет.
-            return kernel32.GetLastError() != _ERROR_INVALID_PARAMETER
-        try:
-            code = ctypes.c_ulong()
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return True
-            return code.value == _STILL_ACTIVE
-        finally:
-            kernel32.CloseHandle(handle)
 else:
     import fcntl
 
-    def pid_alive(pid):
-        """Жив ли процесс с таким pid (POSIX: сигнал 0; на Linux зомби считается мёртвым по /proc)."""
-        if pid <= 0:
-            return False
-        if pid == os.getpid():
-            return True
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        try:
-            with open(f'/proc/{pid}/stat', 'rb') as handle:
-                stat = handle.read()
-        except OSError:
-            return True
-        # Поле состояния — сразу после закрывающей скобки имени команды; 'Z' — зомби.
-        state = stat.rsplit(b')', 1)[-1].split()
-        return not (state and state[0] == b'Z')
+
+def pid_alive(pid):
+    """Жив ли процесс с таким pid — через дверь сведений о процессах (`sync.processes`)."""
+    return process_inspector().is_alive(pid)
 
 
 def _context(context):

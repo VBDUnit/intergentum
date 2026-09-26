@@ -15,14 +15,15 @@
 import os
 
 from sync.base import SpinWait
-from sync.interprocess import pid_alive
-from sync.shared_memory import SharedReadWriteLock, SharedSegment
+from sync.processes import process_inspector
+from sync.shared_memory import SharedSegment
 
 from .cluster import ClusterView
-from .layout import (ABSENT, ACTIVE, CREATING, F_CLUSTER, F_PID, F_SIZE, F_STATUS, FAT_CREATING, FAT_READY,
+from .requests import SharedMailboxTransport
+from .layout import (ABSENT, ACTIVE, CREATING, F_CLUSTER, F_PID, F_SIZE, F_STATUS, F_TOKEN, FAT_CREATING, FAT_READY,
                      FAT_REFUSED, FLAG_EXHAUSTED, H_FLAGS, H_REFILL_SERVED,
                      FAT_REQUESTED, FAT_SLOT, FAT_SLOTS, FREE, H_GENERATION, H_MAX_FREE, H_MIN_FREE,
-                     H_REFILL_REQUESTS, H_ROOT_HEARTBEAT, H_ROOT_PID, RETIRING, STATE_NAMES, T_FLAG_FAT, T_FLAGS,
+                     H_ROOT_HEARTBEAT, H_ROOT_PID, RETIRING, STATE_NAMES, T_FLAG_FAT, T_FLAGS,
                      T_FREE, T_GENERATION, T_LIVE, T_SIZE, T_STATE, F64, I64, U64, align8)
 
 
@@ -38,6 +39,10 @@ class ClusterPool:
         self._locks = {}
         #: Корень: номер → сегмент-владелец (созданные им куски).
         self._owned = {}
+        #: Доставка заявок корню — ВРЕМЕННОЕ РЕШЕНИЕ (почтовый ящик в сегменте) до рассылки захода 1.14;
+        #: замена — другой класс с интерфейсом `RootRequestTransport` (модуль `requests`).
+        self._requests = SharedMailboxTransport(self)
+        self._processes = process_inspector()
 
     @property
     def _buf(self):
@@ -136,16 +141,15 @@ class ClusterPool:
         self._set_entry(index, state=ACTIVE, free=view.free_bytes(), live=0)
 
     def claim_fat(self, need):
-        """Выдать готовый толстый кусок по своей заявке (под замком пула) → номер или `None`."""
-        me = os.getpid()
+        """Выдать готовый толстый кусок по своему ответу на доске (под замком пула) → номер или `None`."""
+        me = self._processes.current()
         with self._store.pool_mutex.held(self._store.sanity):
             for slot in range(FAT_SLOTS):
-                at = self._layout.fat_at + slot * FAT_SLOT
-                pid, size, status, index = (I64.unpack_from(self._buf, at + F_PID)[0],
-                                            U64.unpack_from(self._buf, at + F_SIZE)[0],
-                                            U64.unpack_from(self._buf, at + F_STATUS)[0],
-                                            U64.unpack_from(self._buf, at + F_CLUSTER)[0])
-                if pid == me and status == FAT_READY and size >= need:
+                at = self._fat_at(slot)
+                if (I64.unpack_from(self._buf, at + F_PID)[0] == me.pid
+                        and U64.unpack_from(self._buf, at + F_STATUS)[0] == FAT_READY
+                        and U64.unpack_from(self._buf, at + F_SIZE)[0] >= need):
+                    index = U64.unpack_from(self._buf, at + F_CLUSTER)[0]
                     state, flags, csize, generation, _free, _live = self.entry(index)
                     if state != FREE or not flags & T_FLAG_FAT:
                         continue
@@ -154,10 +158,33 @@ class ClusterPool:
                     return index
         return None
 
+    def _fat_at(self, slot):
+        return self._layout.fat_at + slot * FAT_SLOT
+
     def _clear_fat_slot(self, at):
-        for field in (F_SIZE, F_STATUS, F_CLUSTER):
+        for field in (F_SIZE, F_STATUS, F_CLUSTER, F_TOKEN):
             U64.pack_into(self._buf, at + field, 0)
         I64.pack_into(self._buf, at + F_PID, 0)
+
+    def fat_board_slot(self, pid):
+        """Под замком пула: слот доски ответов для заявителя `pid` — его прежний «заявлено» или свободный.
+        Слоты мертвецов (pid не жив или жетон другой) освобождаются попутно."""
+        free = -1
+        for slot in range(FAT_SLOTS):
+            at = self._fat_at(slot)
+            owner = I64.unpack_from(self._buf, at + F_PID)[0]
+            if owner and owner != pid and not self._processes.is_same(owner, U64.unpack_from(self._buf, at + F_TOKEN)[0]):
+                self._abandon_fat(at)
+                owner = 0
+            if owner == pid and U64.unpack_from(self._buf, at + F_STATUS)[0] == FAT_REQUESTED:
+                return slot
+            if owner == 0 and free < 0:
+                free = slot
+        if free < 0:
+            from kernel.globals.errors import GlobalStoreFullError
+            raise GlobalStoreFullError(f'хранилище «{self._store.name}»: все {FAT_SLOTS} слотов заявок на толстые '
+                                       f'кластеры заняты живыми процессами')
+        return free
 
     def fat_size(self, need):
         """Размер толстого куска под нагрузку `need`: разметка + блок, округлено до 64 КиБ."""
@@ -170,7 +197,7 @@ class ClusterPool:
             _state, flags, _size, _generation, _free, _live = self.entry(index)
             self._set_entry(index, state=RETIRING if flags & T_FLAG_FAT else FREE, live=0)
 
-    # --- заявки корню ---
+    # --- заявки корню (транспорт — `requests`; ответы — в сегменте) ---
 
     def ensure_room(self, need, fat, strict=False):
         """Без замков каталога и кластеров: место есть или будет (заявка корню + ожидание по Правилу 3).
@@ -178,16 +205,17 @@ class ClusterPool:
         `strict` — прошлая попытка положить не удалась, хотя оценки свободного места обещали: оценкам не верить,
         ждать свободный кусок (фрагментация или кончились ручки)."""
         if fat:
-            if self._fat_ready(need):
+            if self._fat_answer(need) == FAT_READY:
                 return
-            self._request_fat(need)
-            self._wait(lambda: self._fat_ready(need), refused=lambda: self._fat_refused(need))
+            me = self._processes.current()
+            with self._store.pool_mutex.held(self._store.sanity):
+                self._requests.request_fat(me.pid, me.start_token, need)
+            self._wait(lambda: self._fat_answer(need) == FAT_READY, refused=lambda: self._fat_refused(need))
             return
         if self.count(FREE, fat=False) or (not strict and self.candidates(need)):
             return
         with self._store.pool_mutex.held(self._store.sanity):
-            ticket = U64.unpack_from(self._buf, H_REFILL_REQUESTS)[0] + 1
-            U64.pack_into(self._buf, H_REFILL_REQUESTS, ticket)
+            ticket = self._requests.request_refill()
         # Отказу верим только от прохода корня, начатого ПОСЛЕ нашей заявки: флаг прошлого прохода мог устареть.
         self._wait(lambda: self.count(FREE, fat=False) > 0,
                    refused=lambda: self._exhausted() and U64.unpack_from(self._buf, H_REFILL_SERVED)[0] >= ticket)
@@ -196,49 +224,29 @@ class ClusterPool:
         return bool(U64.unpack_from(self._buf, H_FLAGS)[0] & FLAG_EXHAUSTED)
 
     def _set_exhausted(self, value):
-        """Под замком пула: флаг «корень не может выдать кусок — номера кончились»."""
+        """Под замком пула: флаг «корень не может выдать кусок — номера или память ОС кончились»."""
         flags = U64.unpack_from(self._buf, H_FLAGS)[0]
         U64.pack_into(self._buf, H_FLAGS, (flags | FLAG_EXHAUSTED) if value else (flags & ~FLAG_EXHAUSTED))
 
+    def _fat_answer(self, need):
+        """Ответ корня на мою заявку на толстый кусок: статус слота доски или `None` (заявки нет)."""
+        me = os.getpid()
+        for slot in range(FAT_SLOTS):
+            at = self._fat_at(slot)
+            if I64.unpack_from(self._buf, at + F_PID)[0] == me and U64.unpack_from(self._buf, at + F_SIZE)[0] >= need:
+                return U64.unpack_from(self._buf, at + F_STATUS)[0]
+        return None
+
     def _fat_refused(self, need):
-        me = os.getpid()
-        for slot in range(FAT_SLOTS):
-            at = self._layout.fat_at + slot * FAT_SLOT
-            if (I64.unpack_from(self._buf, at + F_PID)[0] == me
-                    and U64.unpack_from(self._buf, at + F_STATUS)[0] == FAT_REFUSED):
-                with self._store.pool_mutex.held(self._store.sanity):
-                    self._clear_fat_slot(at)
-                return True
-        return False
-
-    def _fat_ready(self, need):
-        me = os.getpid()
-        for slot in range(FAT_SLOTS):
-            at = self._layout.fat_at + slot * FAT_SLOT
-            if (I64.unpack_from(self._buf, at + F_PID)[0] == me and U64.unpack_from(self._buf, at + F_STATUS)[0]
-                    == FAT_READY and U64.unpack_from(self._buf, at + F_SIZE)[0] >= need):
-                return True
-        return False
-
-    def _request_fat(self, need):
+        if self._fat_answer(need) != FAT_REFUSED:
+            return False
         me = os.getpid()
         with self._store.pool_mutex.held(self._store.sanity):
             for slot in range(FAT_SLOTS):
-                at = self._layout.fat_at + slot * FAT_SLOT
-                pid = I64.unpack_from(self._buf, at + F_PID)[0]
-                if pid and pid != me and not pid_alive(pid):
-                    self._abandon_fat(at)                       # заявка мертвеца: кусок — на снос, слот свободен
-                    pid = 0
-                if pid == 0 or (pid == me and U64.unpack_from(self._buf, at + F_STATUS)[0] == FAT_REQUESTED):
-                    I64.pack_into(self._buf, at + F_PID, me)
-                    U64.pack_into(self._buf, at + F_SIZE, need)
-                    U64.pack_into(self._buf, at + F_CLUSTER, 0)
-                    U64.pack_into(self._buf, at + F_STATUS, FAT_REQUESTED)
-                    break
-            else:
-                from kernel.globals.errors import GlobalStoreFullError
-                raise GlobalStoreFullError(f'хранилище «{self._store.name}»: все {FAT_SLOTS} слотов заявок на толстые '
-                                           f'кластеры заняты живыми процессами')
+                at = self._fat_at(slot)
+                if I64.unpack_from(self._buf, at + F_PID)[0] == me and U64.unpack_from(self._buf, at + F_STATUS)[0] == FAT_REFUSED:
+                    self._clear_fat_slot(at)
+        return True
 
     def _abandon_fat(self, at):
         if U64.unpack_from(self._buf, at + F_STATUS)[0] == FAT_READY:
@@ -252,7 +260,7 @@ class ClusterPool:
         расти, отвечает отказом, а не молчанием."""
         from kernel.globals.errors import GlobalStoreFullError, GlobalStoreStateError
         if self._store.is_root:
-            self._store.maintain()
+            self._store._maintain_unguarded()          # ворота уже у нас — мы внутри операции
             if ready():
                 return
             if refused():
@@ -279,30 +287,39 @@ class ClusterPool:
         created = removed = 0
         F64.pack_into(self._buf, H_ROOT_HEARTBEAT, heartbeat)
         with self._store.pool_mutex.held(self._store.sanity):
-            serving = U64.unpack_from(self._buf, H_REFILL_REQUESTS)[0]
+            serving = self._requests.pending_refill()
+            requests = self._requests.pending_fat()
         min_free = U64.unpack_from(self._buf, H_MIN_FREE)[0]
         max_free = U64.unpack_from(self._buf, H_MAX_FREE)[0]
+        failures = []
         # Толстые по заявкам.
-        for slot in range(FAT_SLOTS):
-            at = self._layout.fat_at + slot * FAT_SLOT
+        for request in requests:
+            at = self._fat_at(request.slot)
             with self._store.pool_mutex.held(self._store.sanity):
-                pid = I64.unpack_from(self._buf, at + F_PID)[0]
-                status = U64.unpack_from(self._buf, at + F_STATUS)[0]
-                if pid and not pid_alive(pid):
+                if (I64.unpack_from(self._buf, at + F_PID)[0] != request.pid
+                        or U64.unpack_from(self._buf, at + F_STATUS)[0] != FAT_REQUESTED):
+                    continue                                        # слот уже не эта заявка
+                if not self._processes.is_same(request.pid, request.token):
                     self._abandon_fat(at)
                     continue
-                if status != FAT_REQUESTED:
-                    continue
-                size = self.fat_size(U64.unpack_from(self._buf, at + F_SIZE)[0])
+                size = self.fat_size(request.size)
                 index, generation = self._reserve_slot(size, fat=True)
                 if index is None:
                     U64.pack_into(self._buf, at + F_STATUS, FAT_REFUSED)      # номеров нет — отказ, не молчание
                     continue
                 # Заявка — «создаётся»: параллельное обслуживание (фон корня и ожидание в потоке корня) её не повторит.
                 U64.pack_into(self._buf, at + F_STATUS, FAT_CREATING)
-            self._create(index, generation, size, fat=True)
+            try:
+                self._create(index, generation, size, fat=True)
+            except OSError as error:
+                failures.append(error)
+                with self._store.pool_mutex.held(self._store.sanity):
+                    self._set_entry(index, state=ABSENT)
+                    if U64.unpack_from(self._buf, at + F_STATUS)[0] == FAT_CREATING:
+                        U64.pack_into(self._buf, at + F_STATUS, FAT_REFUSED)   # памяти ОС нет — отказ
+                continue
             with self._store.pool_mutex.held(self._store.sanity):
-                still = (I64.unpack_from(self._buf, at + F_PID)[0] == pid
+                still = (I64.unpack_from(self._buf, at + F_PID)[0] == request.pid
                          and U64.unpack_from(self._buf, at + F_STATUS)[0] == FAT_CREATING)
                 if still:
                     self._set_entry(index, state=FREE)
@@ -338,11 +355,28 @@ class ClusterPool:
         for index in doomed:
             self._destroy(index)
             removed += 1
+        made_standard = 0
         for index, generation in reserved:
-            self._create(index, generation, self._store.cluster_bytes, fat=False)
+            try:
+                self._create(index, generation, self._store.cluster_bytes, fat=False)
+            except OSError as error:
+                failures.append(error)
+                with self._store.pool_mutex.held(self._store.sanity):
+                    self._set_entry(index, state=ABSENT)
+                continue
             with self._store.pool_mutex.held(self._store.sanity):
                 self._set_entry(index, state=FREE)
             created += 1
+            made_standard += 1
+        if failures:
+            # Память ОС под куски кончилась (переполненный `/dev/shm` — в докере по умолчанию 64 МБ): ждущим — отказ,
+            # вызывающему — внятная ошибка (фон корня превратит её в оповещение).
+            with self._store.pool_mutex.held(self._store.sanity):
+                if not made_standard and not self.count(FREE, fat=False):
+                    self._set_exhausted(True)
+            from kernel.globals.errors import GlobalStoreFullError
+            raise GlobalStoreFullError(f'хранилище «{self._store.name}»: не хватает разделяемой памяти ОС под новые '
+                                       f'куски ({failures[0]}); на Linux это размер /dev/shm')
         return created, removed
 
     def _reserve_slot(self, size, fat):

@@ -21,15 +21,16 @@ import tempfile
 import time
 
 from sync.errors import DeadHolderError
-from sync.interprocess import pid_alive
+from sync.processes import process_inspector
 from sync.locks import Lock
 from sync.shared_memory import FileRangeMutex, LockFile, SharedReadWriteLock, SharedRWLockLayout, SharedSegment
 
 from .catalog import Catalog, name_hash, pack_place, unpack_place
 from .cluster import ClusterView
 from .layout import (BLOCK_HEADER, CATALOG_MUTEX_INDEX, CLUSTER_MAGIC, CLUSTER_MUTEX_BASE, CONTROL_MAGIC, F64,
-                     FLAG_CLOSING, H_CATALOG_CAPACITY, H_CLUSTER_BYTES, H_FLAGS, H_HEARTBEAT_STALE, H_KIND,
-                     H_MAGIC, H_MAX_CLUSTERS, H_MAX_FREE, H_MIN_FREE, H_READER_SLOTS, H_ROOT_HEARTBEAT, H_ROOT_PID,
+                     FLAG_CLOSING, H_CATALOG_CAPACITY, H_CLUSTER_BYTES, H_FLAGS, H_LONG_HOLD, H_KIND,
+                     H_LOCK_PATH_LENGTH, H_MAGIC, H_MAX_CLUSTERS, H_MAX_FREE, H_MIN_FREE, H_READER_SLOTS,
+                     H_ROOT_HEARTBEAT, H_ROOT_PID, H_ROOT_TOKEN, HEADER_BYTES, PATH_AREA,
                      H_VERSION, H_WRITER_SLOTS, I64, LAYOUT_VERSION, POOL_MUTEX_INDEX, T_FLAG_FAT, U64,
                      ControlLayout, align8)
 from .pool import ClusterPool
@@ -80,7 +81,7 @@ class GlobalStore:
         self.lock_file = lock_file
         self.is_root = is_root
         self.cluster_bytes = params['cluster_bytes']
-        self._stale = params['heartbeat_stale']
+        self._long_hold = params['long_hold']
         self._clock = clock
         self._band = LEVEL_BAND[kind]
         self.lock_layout = SharedRWLockLayout(readers=params['reader_slots'], writers=params['writer_slots'])
@@ -91,7 +92,8 @@ class GlobalStore:
             control, self.layout.lock_block(0),
             FileRangeMutex(lock_file, CATALOG_MUTEX_INDEX, name=f'{name}.catalog.state',
                            level=LEVEL_STATE + self._band),
-            layout=self.lock_layout, name=f'{name}.catalog', heartbeat_stale=self._stale, clock=clock,
+            layout=self.lock_layout, name=f'{name}.catalog', long_hold=self._long_hold, clock=clock,
+            on_long_hold=self._on_long_hold,
             level=LEVEL_CATALOG + self._band)
         self.catalog = Catalog(control, self.layout)
         self.pool = ClusterPool(self)
@@ -110,7 +112,11 @@ class GlobalStore:
         if sys.byteorder != 'little':
             raise RuntimeError('хранилище глобальных переменных рассчитано на little-endian машину')
         name = base + _KIND_LETTER[kind]
-        lock_file = LockFile.open(_lock_path(name), create=True)
+        lock_path = _lock_path(name)
+        encoded_path = lock_path.encode('utf-8')
+        if len(encoded_path) > PATH_AREA:
+            raise RuntimeError(f'путь файла замков длиннее {PATH_AREA} байт: {lock_path}')
+        lock_file = LockFile.open(lock_path, create=True)
         lock_layout = SharedRWLockLayout(readers=params['reader_slots'], writers=params['writer_slots'])
         layout = ControlLayout(params['max_clusters'], params['catalog_capacity'], lock_layout.size)
         control = SharedSegment.create(name + 'c', layout.size)
@@ -122,7 +128,10 @@ class GlobalStore:
                              (H_MIN_FREE, params['min_free']), (H_MAX_FREE, params['max_free'])):
             U64.pack_into(buf, field, value)
         I64.pack_into(buf, H_ROOT_PID, os.getpid())
-        F64.pack_into(buf, H_HEARTBEAT_STALE, params['heartbeat_stale'])
+        U64.pack_into(buf, H_ROOT_TOKEN, process_inspector().current().start_token)
+        buf[HEADER_BYTES:HEADER_BYTES + len(encoded_path)] = encoded_path      # ребёнок берёт путь отсюда, не из TMPDIR
+        U64.pack_into(buf, H_LOCK_PATH_LENGTH, len(encoded_path))
+        F64.pack_into(buf, H_LONG_HOLD, params['long_hold'])
         F64.pack_into(buf, H_ROOT_HEARTBEAT, clock())
         U64.pack_into(buf, H_MAGIC, CONTROL_MAGIC)                     # магия — последней: разметка готова
         store = cls(name, kind, control, lock_file, params, True, clock)
@@ -150,8 +159,10 @@ class GlobalStore:
                   'reader_slots': U64.unpack_from(buf, H_READER_SLOTS)[0],
                   'writer_slots': U64.unpack_from(buf, H_WRITER_SLOTS)[0],
                   'min_free': U64.unpack_from(buf, H_MIN_FREE)[0], 'max_free': U64.unpack_from(buf, H_MAX_FREE)[0],
-                  'heartbeat_stale': F64.unpack_from(buf, H_HEARTBEAT_STALE)[0]}
-        lock_file = LockFile.open(_lock_path(name))
+                  'long_hold': F64.unpack_from(buf, H_LONG_HOLD)[0]}
+        length = U64.unpack_from(buf, H_LOCK_PATH_LENGTH)[0]
+        lock_path = bytes(buf[HEADER_BYTES:HEADER_BYTES + length]).decode('utf-8')
+        lock_file = LockFile.open(lock_path)
         return cls(name, kind, control, lock_file, params, False, clock)
 
     def make_cluster_lock(self, index):
@@ -159,7 +170,8 @@ class GlobalStore:
             self.control, self.layout.lock_block(1 + index),
             FileRangeMutex(self.lock_file, CLUSTER_MUTEX_BASE + index, name=f'{self.name}.k{index}.state',
                            level=LEVEL_STATE + self._band),
-            layout=self.lock_layout, name=f'{self.name}.k{index}', heartbeat_stale=self._stale, clock=self._clock,
+            layout=self.lock_layout, name=f'{self.name}.k{index}', long_hold=self._long_hold, clock=self._clock,
+            on_long_hold=self._on_long_hold,
             level=LEVEL_CLUSTER + self._band)
 
     # --- жизнь ---
@@ -173,7 +185,10 @@ class GlobalStore:
             return False
         if U64.unpack_from(self.control.buf, H_FLAGS)[0] & FLAG_CLOSING:
             return False
-        return self.is_root or pid_alive(self.root_pid())
+        if self.is_root:
+            return True
+        # Корень жив — по доказательству: pid жив и жетон старта тот же (переиспользованный pid — не наш корень).
+        return process_inspector().is_same(self.root_pid(), U64.unpack_from(self.control.buf, H_ROOT_TOKEN)[0])
 
     def _check_open(self):
         if self._closed:
@@ -181,14 +196,30 @@ class GlobalStore:
             raise GlobalStoreStateError(f'хранилище «{self.name}» закрыто')
 
     def maintain(self):
-        """Обслуживание пула (только корень): 2/4, толстые по заявкам, снос опустевших, heartbeat корня."""
+        """Обслуживание пула (только корень): 2/4, толстые по заявкам, снос опустевших, heartbeat корня.
+
+        Через ворота процесса: такт фона и закрытие хранилища не пересекаются (закрытие ждёт конца такта)."""
+        with self._gate.held(self._gate_sanity):
+            return self._maintain_unguarded()
+
+    def _maintain_unguarded(self):
+        """Такт обслуживания под уже взятыми воротами (корень, ждущий кусок посреди своей операции)."""
         if not self.is_root:
             raise PermissionError(f'хранилище «{self.name}»: обслуживает пул только корень')
         self._check_open()
         return self.pool.maintain(self._clock())
 
+    def _gate_sanity(self):
+        return not self._closed
+
     def close(self):
         """Отключиться; корень — пометить «закрывается», снести куски, управляющий сегмент и файл замков."""
+        if self._closed:
+            return
+        with self._gate.held(self._gate_sanity):          # дождаться конца идущей операции или такта фона
+            self._close_unguarded()
+
+    def _close_unguarded(self):
         if self._closed:
             return
         if self.is_root:
@@ -210,6 +241,12 @@ class GlobalStore:
         hooks = self.hooks
         if hooks is not None:
             hooks.note_incident(code, f'хранилище «{self.name}»: {text}')
+
+    def _on_long_hold(self, role, pid, seconds):
+        """Живой держатель дольше порога: замок НЕ отбирается (вердикт 1.8, вопрос 9) — только предупреждение."""
+        who = {'writer': 'писатель', 'reader': 'читатель'}.get(role, role)
+        self._incident('globals.long_hold', f'{who} pid {pid} держит замок уже {seconds:.1f} с (порог '
+                                            f'{self._long_hold} с); держатель жив — замок не отбирается, ждём')
 
     def _on_dead_cluster_writer(self, index, error):
         with self.pool_mutex.held(self.sanity):
@@ -592,7 +629,7 @@ def cleanup_orphans(prefix='fm'):
     if os.path.isdir(shm_dir):
         for entry in os.listdir(shm_dir):
             pid = _orphan_pid(entry, prefix)
-            if pid is None or pid_alive(pid):
+            if pid is None or process_inspector().is_alive(pid):
                 continue
             path = os.path.join(shm_dir, entry)
             try:
@@ -610,7 +647,7 @@ def cleanup_orphans(prefix='fm'):
     for entry in os.listdir(tmp):
         if entry.endswith('.locks'):
             pid = _orphan_pid(entry, prefix)
-            if pid is not None and not pid_alive(pid):
+            if pid is not None and not process_inspector().is_alive(pid):
                 try:
                     os.unlink(os.path.join(tmp, entry))
                     removed += 1

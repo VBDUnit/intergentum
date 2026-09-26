@@ -3,6 +3,7 @@
 """ТЗ 1.8 §3 п.1–2 и поверхность API: префикс `kernel_` (регистронезависимо) — модулю запись запрещена, чтение
 разрешено, ядру и `kernel_set_global_variable_atomic` — можно; ограничения значений концепта 040 — отказ на записи;
 имена — casefold; семантика `try_get`/`delete`/`keys`/`pairs`/Interlocked как у `Meta` (возврат предыдущего)."""
+import datetime
 import decimal
 
 from kernel.globals.errors import GlobalVariableAccessError, GlobalVariableNotFoundError, GlobalVariableValueError
@@ -48,7 +49,7 @@ class KernelPrefixTest(GlobalsContractCase):
 class ValueRulesTest(GlobalsContractCase):
     def test_limits_of_the_concept_are_refused_on_write(self):
         kernel = self.make_globals_kernel()
-        refused = ('x' * (2 ** 16 + 1), [1, [2]], (1, (2,)), {'a': [1]}, [{'a': 1}], b'bytes', [b'x'], {1, 2},
+        refused = ('x' * (2 ** 16 + 1), [1, [2]], (1, (2,)), {'a': [1]}, [{'a': 1}], b'bytes', [b'x'], {(1, 2)},
                    list(range(2 ** 16 + 1)), 2 ** 1024 + 1, -(2 ** 1024) - 1, decimal.Decimal('1' * 257),
                    object(), {('t',): 1})
         for value in refused:
@@ -61,7 +62,10 @@ class ValueRulesTest(GlobalsContractCase):
         kernel = self.make_globals_kernel()
         allowed = (None, True, False, 0, -5, 2 ** 1024, -(2 ** 1024), 1.5, float('inf'), decimal.Decimal('1.10'),
                    '', 'текст', 'x' * 2 ** 16, [], [1, 'a', None, 2.5, True, decimal.Decimal('3')], (1, 'b'),
-                   {'k': 1, 2: 'v', True: None}, list(range(2 ** 16)))
+                   {'k': 1, 2: 'v', True: None}, list(range(2 ** 16)), {1, 'a', None}, set(),
+                   # Время — через границу акта (вердикт 1.8, вопрос 3); aware приводится к UTC (078).
+                   datetime.datetime(2026, 9, 26, 12, 0, 0, 5), datetime.timedelta(days=-1, microseconds=3),
+                   [datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc), datetime.timedelta(0)])
         for value in allowed:
             with self.subTest(value=repr(value)[:40]):
                 act(kernel, 'global.var.set', 'v', value)

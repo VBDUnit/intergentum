@@ -80,6 +80,31 @@ class ChangeEventTest(GlobalsAsyncContractCase):
                          [('a', False, 1, 'writer'), ('a', False, 2, 'writer'), ('a', False, 3, 'writer'),
                           ('a', True, None, 'writer')])
 
+    async def test_read_events_are_off_by_default_and_on_by_setting(self):
+        """Вердикт архитектора (вопрос 8 отчёта 1.8): событие чтений `global_var_read_non_atomic` — по настройке."""
+        quiet = self.make_globals_kernel()
+        heard = []
+        with as_module('auditor'):
+            quiet.events.kernel_subscribe_atomic('global_var_read_non_atomic', heard.append, FORM_SYNC)
+        act(quiet, 'global.var.set', 'r', 1)
+        act(quiet, 'global.var.get', 'r')
+        self.assertTrue(await self._drain(lambda: self.notifications(quiet, 'globals.mirroring_unavailable')))
+        self.assertEqual(heard, [], 'по умолчанию событий чтения нет')
+        quiet.shutdown()
+        loud = self.make_globals_kernel(globals_read_events=True)
+        heard = []
+        with as_module('auditor'):
+            loud.events.kernel_subscribe_atomic('global_var_read_non_atomic', heard.append, FORM_SYNC)
+        act(loud, 'global.var.set', 'r', 1)
+        with as_module('reader'):
+            act(loud, 'global.var.get', 'R')
+            act(loud, 'global.var.read_batch', ('r', 'missing'))
+            act(loud, 'global.var.keys')
+        self.assertTrue(await self._drain(lambda: len(heard) >= 3))
+        self.assertEqual([(p.act, p.names, p.initiator) for p in heard],
+                         [('global.var.get', ('r',), 'reader'), ('global.var.read_batch', ('r', 'missing'), 'reader'),
+                          ('global.var.keys', (), 'reader')])
+
     async def test_mirroring_is_a_separate_task_and_reports_unavailability_once(self):
         kernel = self.make_globals_kernel()
         for i in range(10):

@@ -11,7 +11,7 @@ Little-endian для полей; СЛОВА ПУБЛИКАЦИИ (ручка к�
 import struct
 
 #: Версия раскладки: растёт при любом изменении байт; чужая версия — отказ подключения.
-LAYOUT_VERSION = 1
+LAYOUT_VERSION = 2
 
 U64 = struct.Struct('<Q')
 I64 = struct.Struct('<q')
@@ -45,18 +45,23 @@ H_CATALOG_DEAD = 104        # надгробий активной половин
 H_REFILL_REQUESTS = 112     # счётчик заявок детей на пополнение пула
 H_GENERATION = 120          # счётчик поколений кусков
 H_FLAGS = 128               # бит 0 — хранилище закрывается
-H_HEARTBEAT_STALE = 136
+H_LONG_HOLD = 136          # порог долгого удержания замка (предупреждение, не смерть)
 H_CATALOG_ACTIVE = 144      # слово публикации: активная половина каталога (0/1)
 H_REFILL_SERVED = 152       # счётчик заявок на пополнение, учтённых последним проходом корня
+H_ROOT_TOKEN = 160          # жетон старта корня (личность корня = pid + жетон)
+H_LOCK_PATH_LENGTH = 168    # длина пути файла замков в области пути (байт UTF-8)
 HEADER_BYTES = 256
+#: Область пути файла замков — сразу за шапкой: ребёнок берёт путь отсюда, а не из своего `TMPDIR` (у корня и
+#: ребёнка окружение может различаться — тогда ребёнок не нашёл бы файл замков).
+PATH_AREA = 1024
 FLAG_CLOSING = 1
 #: Корень не смог выдать кусок: все номера кластеров заняты — ждущий получает `GlobalStoreFullError`, а не вечность.
 FLAG_EXHAUSTED = 4
 
 # --- заявки на толстые кластеры ---
 FAT_SLOTS = 16
-FAT_SLOT = 32
-F_PID, F_SIZE, F_STATUS, F_CLUSTER = 0, 8, 16, 24
+FAT_SLOT = 40
+F_PID, F_SIZE, F_STATUS, F_CLUSTER, F_TOKEN = 0, 8, 16, 24, 32
 FAT_FREE, FAT_REQUESTED, FAT_READY, FAT_CREATING, FAT_REFUSED = 0, 1, 2, 3, 4
 
 # --- таблица кластеров ---
@@ -87,7 +92,7 @@ class ControlLayout:
         self.max_clusters = max_clusters
         self.catalog_capacity = catalog_capacity
         self.lock_size = align8(lock_size)
-        self.fat_at = HEADER_BYTES
+        self.fat_at = HEADER_BYTES + PATH_AREA
         self.locks_at = self.fat_at + FAT_SLOTS * FAT_SLOT
         self.table_at = self.locks_at + (1 + max_clusters) * self.lock_size
         self.catalog_at = self.table_at + max_clusters * TABLE_ENTRY

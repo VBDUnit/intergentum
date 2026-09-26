@@ -7,6 +7,7 @@
 «оригинал → клон» (топология и циклы). Клон — всегда, включая `bytes`, `str` и кортежи: языковая
 неизменяемость не эксплуатируется. Быстрые пути: скаляры без обхода, `bytes` — копия куска памяти.
 """
+import datetime
 from decimal import Decimal
 from fractions import Fraction
 
@@ -22,9 +23,13 @@ _NUMBERS = (int, float, Decimal, Fraction)
 _CONTAINERS = (list, tuple, dict, set)
 #: Быстрая карта «тип → класс обработки» для точных типов (наследники — не допускаются: граница замкнута).
 _KIND_SCALAR, _KIND_NUMBER, _KIND_BYTES, _KIND_LIST, _KIND_TUPLE, _KIND_DICT, _KIND_SET = range(7)
+#: `datetime` и `timedelta` — скаляры границы по вердикту архитектора (вопрос 3 отчёта 1.8: набор глобальных их
+#: включает; правка арх 041 §4 — за архитектором): неизменяемые, фиксированного размера, клон — новый равный объект.
 _KIND_OF = {_NONE: _KIND_SCALAR, bool: _KIND_SCALAR, str: _KIND_SCALAR, int: _KIND_NUMBER, float: _KIND_NUMBER,
             Decimal: _KIND_NUMBER, Fraction: _KIND_NUMBER, bytes: _KIND_BYTES, list: _KIND_LIST, tuple: _KIND_TUPLE,
-            dict: _KIND_DICT, set: _KIND_SET}
+            dict: _KIND_DICT, set: _KIND_SET, datetime.datetime: _KIND_SCALAR, datetime.timedelta: _KIND_SCALAR}
+#: Байт представления времени для оценки размера: i64 микросекунд (как в 078).
+_TIME_BYTES = 8
 
 
 def _number_bytes(value):
@@ -90,7 +95,8 @@ def measure(value, max_objects, max_bytes, *, where):
 
 def _refuse_type(where, item):
     raise ActProtocolError(f'{where}: тип {type(item).__name__} за границей акта не допускается '
-                           f'(допустимы None, bool, str, int, float, Decimal, Fraction, list, dict, set, tuple, bytes)')
+                           f'(допустимы None, bool, str, int, float, Decimal, Fraction, datetime, timedelta, list, dict, '
+                           f'set, tuple, bytes)')
 
 
 def _scalar_bytes(where, item, kind):
@@ -101,6 +107,8 @@ def _scalar_bytes(where, item, kind):
         return size
     if kind == _KIND_BYTES or type(item) is str:
         return len(item)
+    if type(item) in (datetime.datetime, datetime.timedelta):
+        return _TIME_BYTES
     return 1
 
 
@@ -108,10 +116,8 @@ def _clone(value, memo):
     kind = _KIND_OF[type(value)]
     if kind == _KIND_NUMBER or value is None or value is True or value is False:
         return value
-    if kind == _KIND_SCALAR:
-        return (value + '\0')[:-1] if value else value       # новая строка той же длины; пустая — синглтон
-    if kind == _KIND_BYTES:
-        return bytes(memoryview(value))                      # копия куска памяти одним вызовом
+    if kind == _KIND_SCALAR or kind == _KIND_BYTES:
+        return _scalar_clone(value, kind)
     marker = id(value)
     found = memo.get(marker)
     if found is not None:
@@ -142,18 +148,21 @@ def clone(value):
     kind = _KIND_OF[type(value)]
     if kind == _KIND_NUMBER or value is None or value is True or value is False:
         return value
-    if kind == _KIND_BYTES:
-        return bytes(memoryview(value))
-    if kind == _KIND_SCALAR:
-        return (value + '\0')[:-1] if value else value
+    if kind == _KIND_BYTES or kind == _KIND_SCALAR:
+        return _scalar_clone(value, kind)
     return _clone(value, {})
 
 
 def _scalar_clone(value, kind):
     if kind == _KIND_BYTES:
-        return bytes(memoryview(value))
-    if type(value) is str:
-        return (value + '\0')[:-1] if value else value
+        return bytes(memoryview(value))                      # копия куска памяти одним вызовом
+    kind_of = type(value)
+    if kind_of is str:
+        return (value + '\0')[:-1] if value else value       # новая строка той же длины; пустая — синглтон
+    if kind_of is datetime.datetime:
+        return value.replace()                               # новый равный объект (tzinfo неизменяем — общий)
+    if kind_of is datetime.timedelta:
+        return datetime.timedelta(value.days, value.seconds, value.microseconds)
     return value
 
 

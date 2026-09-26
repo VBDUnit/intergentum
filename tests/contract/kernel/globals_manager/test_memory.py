@@ -31,9 +31,10 @@ class ClustersTest(GlobalsContractCase):
         self.assertEqual(info['live'], 1, 'толстая — одна в своём кластере')
         self.assertEqual(act(kernel, 'global.var.get', 'fat'), fat)
         act(kernel, 'global.var.delete', 'fat')
-        self.assertTrue(wait_until(lambda: cluster not in self.snapshot(kernel)['clusters']
-                                   or self.snapshot(kernel)['clusters'][cluster]['state'] != 'active'),
-                        'опустевший толстый кластер уходит на снос')
+        def released():                          # один снимок на проверку: фон корня сносит кластер между снимками
+            clusters = self.snapshot(kernel)['clusters']
+            return cluster not in clusters or clusters[cluster]['state'] != 'active'
+        self.assertTrue(wait_until(released), 'опустевший толстый кластер уходит на снос')
 
     def test_outgrowing_a_slot_moves_the_variable_and_readers_finish_the_old_value(self):
         kernel = self.make_globals_kernel()

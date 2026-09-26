@@ -82,12 +82,15 @@ GLOBALS_SETTING_SPECS = {
     # писатели — по процессу (16).
     'globals_reader_slots': (64, 'positive_int'),
     'globals_writer_slots': (16, 'positive_int'),
-    # Порог протухания heartbeat держателя: 10 с при удержании в микросекунды (арх 040 §5.1).
-    'globals_heartbeat_stale': (10.0, 'positive_seconds'),
+    # Порог долгого удержания замка: 10 с при удержании в микросекунды. Живой держатель замок не теряет — ожидающий
+    # выдаёт предупреждение `globals.long_hold` (вердикт 1.8, вопрос 9: смерть — только pid + жетон старта).
+    'globals_long_hold_threshold': (10.0, 'positive_seconds'),
     # Период фона корня (пул 2/4, заявки детей, heartbeat корня): 20 мс — ребёнок ждёт кусок не дольше десятков мс.
     'globals_maintenance_period': (0.02, 'positive_seconds'),
     # Старое значение в нагрузке события изменения — выключено: его добыча стоит лишнего чтения (арх 040 §5.3).
     'globals_old_value_in_event': (False, 'bool'),
+    # События на чтениях — выключены: иначе шторм на горячем пути; включаются для отладки и аудита (арх 040 §5.3).
+    'globals_read_events': (False, 'bool'),
 }
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)

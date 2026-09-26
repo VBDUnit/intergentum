@@ -143,11 +143,11 @@ class ValuesTest(FmaosTestCase):
 
     def test_values(self):
         for good in (None, True, 2 ** 1024, 1.5, decimal.Decimal('1.5'), 'x', datetime.datetime(2026, 1, 1),
-                     datetime.timedelta(1), [1, 'a', datetime.timedelta(0)], (1,), {'a': None, 1: 2.0}):
+                     datetime.timedelta(1), [1, 'a', datetime.timedelta(0)], (1,), {'a': None, 1: 2.0}, {1, 'b'}):
             self.assertIs(validate_value(good), good)
         # Предел «экспонента ≤ 1000 знаков» (концепт 040) в Python недостижим: контекст `decimal` не создаёт числа с
         # экспонентой длиннее 6 знаков — проверка в `values` остаётся страховкой для чужих контекстов.
-        for bad in (b'', {1}, frozenset(), [[1]], {'a': [1]}, {(1,): 1}, 2 ** 1024 + 1,
+        for bad in (b'', {(1,)}, frozenset(), [[1]], {'a': [1]}, {(1,): 1}, 2 ** 1024 + 1,
                     decimal.Decimal('1' * 257), object()):
             with self.assertRaises(GlobalVariableValueError):
                 validate_value(bad)
@@ -162,3 +162,29 @@ class SettingsTest(FmaosTestCase):
         with self.assertRaises(ValueError):
             KernelSettings(globals_segment='')
         self.assertEqual(KernelSettings().globals_cluster_bytes, 1024 * 1024)
+
+
+class SegmentReserveTest(FmaosTestCase):
+    def test_out_of_shared_memory_is_an_os_error_at_creation_not_a_sigbus_later(self):
+        """`/dev/shm` переполнен → `OSError` при создании сегмента, сегмент убран (а не SIGBUS на первом касании)."""
+        import errno
+        import os
+        import secrets
+        import sync.shared_memory as shared_memory
+        if getattr(os, 'posix_fallocate', None) is None:
+            self.skipTest('posix_fallocate на этой ОС нет — выделение ленивое')
+        name = f'fmt{secrets.token_hex(4)}'
+
+        def no_space(fd, offset, length):
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        saved = os.posix_fallocate
+        os.posix_fallocate = no_space
+        try:
+            with self.assertRaises(OSError) as caught:
+                shared_memory.SharedSegment.create(name, 1 << 20)
+        finally:
+            os.posix_fallocate = saved
+        self.assertEqual(caught.exception.errno, errno.ENOSPC)
+        self.assertIn('/dev/shm', str(caught.exception))
+        with self.assertRaises(FileNotFoundError):
+            shared_memory.SharedSegment.attach(name)

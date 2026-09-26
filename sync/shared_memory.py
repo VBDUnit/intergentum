@@ -16,7 +16,9 @@
 - `SharedReadWriteLock` — RW-замок, чьё состояние — байтовый блок в разделяемой памяти (канон 040 §5.1: «замок — не
   флаг, а список держателей»): слот писателя (pid, id потока, heartbeat, эпоха), слоты ожидающих писателей и слоты
   читателей (pid, счётчик, heartbeat). Переходы состояния — под `FileRangeMutex` (микросекунды). Живость держателя —
-  pid жив И heartbeat свежее порога протухания; мёртвые выметаются попутно; предпочтение писателя; без upgrade.
+  pid жив И жетон старта процесса совпал (`sync.processes`: переиспользованный pid отличим); мёртвые выметаются
+  попутно; предпочтение писателя; без upgrade. Heartbeat — диагностика: держатель дольше порога — обратный вызов
+  «долгое удержание», но не смерть (вердикт архитектора по вопросу 9 отчёта 1.8).
 
 Правило реакции на мёртвого держателя — как у всего этажа (шапка `sync/interprocess.py`): мёртвый писатель → слот
 стирается, ТЕКУЩИЙ ожидающий получает `DeadHolderError` с pid (защищённое состояние могло остаться недописанным),
@@ -42,15 +44,16 @@ from sync.base import LEVEL_DEFAULT, SpinWait, WaitablePrimitive, validate_sanit
 from sync.errors import DeadHolderError, LockLostError, LockUpgradeError
 from sync.interprocess import pid_alive
 from sync.locks import _Held
+from sync.processes import process_inspector
 
 if sys.platform == 'win32':
     import msvcrt
 else:
     import fcntl
 
-#: Порог протухания heartbeat по умолчанию: 10 с — на четыре порядка больше честного удержания (микросекунды),
-#: но заметно меньше «навсегда»: замёрзший держатель признаётся мёртвым за секунды (арх 040 §5.1).
-DEFAULT_HEARTBEAT_STALE = 10.0
+#: Порог долгого удержания по умолчанию: 10 с — на четыре порядка больше честного удержания (микросекунды). Живой
+#: держатель дольше порога замок НЕ теряет (вердикт 1.8, вопрос 9): ожидающий получает повод для предупреждения.
+DEFAULT_LONG_HOLD = 10.0
 
 
 class _PosixAttachment:
@@ -97,6 +100,23 @@ def _attach_untracked(name):
         return _PosixAttachment(name)
 
 
+def _reserve(shm, name, size):
+    """Выделить место под сегмент сразу. На Linux разделяемая память — tmpfs с ленивым выделением: если места нет
+    (в докере `/dev/shm` по умолчанию 64 МБ), процесс падает сигналом SIGBUS на первом касании страницы, а не получает
+    исключение. `posix_fallocate` превращает это в `OSError` при создании; где его нет — выделение остаётся ленивым."""
+    fallocate = getattr(os, 'posix_fallocate', None)
+    fd = getattr(shm, '_fd', -1)
+    if fallocate is None or fd < 0:
+        return
+    try:
+        fallocate(fd, 0, size)
+    except OSError as error:
+        shm.close()
+        shm.unlink()
+        raise OSError(error.errno, f'не хватает разделяемой памяти ОС под сегмент «{name}» ({size} байт): '
+                                   f'{error.strerror}; на Linux это размер /dev/shm') from None
+
+
 class SharedSegment:
     """Именованный кусок разделяемой памяти: владелец создаёт и удаляет, остальные подключаются по имени.
 
@@ -126,6 +146,7 @@ class SharedSegment:
             shm = shared_memory.SharedMemory(name=name, create=True, size=size)
         except FileExistsError:
             raise FileExistsError(f'сегмент разделяемой памяти «{name}» уже существует') from None
+        _reserve(shm, name, size)
         return cls(shm, True, name)
 
     @classmethod
@@ -385,14 +406,16 @@ def as_memory(memory):
 _HEADER = 64
 _SLOT = 32
 # Шапка блока: писатель (pid, id потока, heartbeat, эпоха) + итоги + счётчик эпох.
-_W_PID, _W_TID, _W_HB, _W_EPOCH, _READERS_TOTAL, _WAITING_TOTAL, _EPOCH_COUNTER = 0, 8, 16, 24, 32, 40, 48
-# Слот держателя: pid, счётчик, heartbeat.
-_S_PID, _S_COUNT, _S_HB = 0, 8, 16
+_W_PID, _W_TID, _W_HB, _W_EPOCH, _READERS_TOTAL, _WAITING_TOTAL, _EPOCH_COUNTER, _W_TOKEN = 0, 8, 16, 24, 32, 40, 48, 56
+# Слот держателя: pid, счётчик, heartbeat, жетон старта.
+_S_PID, _S_COUNT, _S_HB, _S_TOKEN = 0, 8, 16, 24
 
 _q = struct.Struct('<q')
+_Q = struct.Struct('<Q')
 _d = struct.Struct('<d')
-_HEAD = struct.Struct('<qqdQqqQ')      # писатель pid, id потока, heartbeat, эпоха; итоги читателей, ожидающих; счётчик
-_SLOT_STRUCT = struct.Struct('<qqd')  # слот: pid, счётчик, heartbeat
+_HEAD = struct.Struct('<qqdQqqQQ')     # писатель pid, id потока, heartbeat, эпоха; итоги читателей, ожидающих;
+                                      # счётчик эпох; жетон старта писателя
+_SLOT_STRUCT = struct.Struct('<qqdQ')  # слот: pid, счётчик, heartbeat, жетон старта процесса
 #: Первые шаги ожидания — чистые повторы (секция держателя — микросекунды), потом ожидание условия процесса с
 #: растущим таймаутом: поток своего процесса будит освобождение сразу, чужой процесс виден по истечении таймаута.
 _PURE_SPINS = 10
@@ -433,15 +456,17 @@ class SharedReadWriteLock(WaitablePrimitive):
     is_lock = True
     heavy = True
 
-    def __init__(self, memory, offset, mutex, *, layout, name=None, heartbeat_stale=DEFAULT_HEARTBEAT_STALE,
-                 clock=None, level=LEVEL_DEFAULT, quantum=None):
+    def __init__(self, memory, offset, mutex, *, layout, name=None, long_hold=DEFAULT_LONG_HOLD, clock=None,
+                 on_long_hold=None, processes=None, level=LEVEL_DEFAULT, quantum=None):
         super().__init__(name, level=level, spin=0, quantum=quantum, floor_check=False)
         if not isinstance(layout, SharedRWLockLayout):
             raise TypeError('layout — SharedRWLockLayout')
         if not isinstance(mutex, FileRangeMutex):
             raise TypeError('mutex — FileRangeMutex (служебный замок состояния)')
-        if not isinstance(heartbeat_stale, (int, float)) or heartbeat_stale <= 0:
-            raise ValueError(f'heartbeat_stale — положительные секунды, получено {heartbeat_stale!r}')
+        if not isinstance(long_hold, (int, float)) or long_hold <= 0:
+            raise ValueError(f'long_hold — положительные секунды, получено {long_hold!r}')
+        if on_long_hold is not None and not callable(on_long_hold):
+            raise TypeError('on_long_hold — вызываемый (роль, pid, секунды) или None')
         self._memory = as_memory(memory)
         length = len(self._memory.buf)
         if offset < 0 or offset + layout.size > length:
@@ -451,8 +476,12 @@ class SharedReadWriteLock(WaitablePrimitive):
         self._layout = layout
         self._readers_at = offset + layout.readers_at
         self._writers_at = offset + layout.writers_at
-        self._stale = float(heartbeat_stale)
+        self._long_hold = float(long_hold)
         self._clock = clock if clock is not None else time.time
+        #: «Долгое удержание»: `(роль, pid, секунды)` — зовётся вне служебного замка, раз на одно удержание.
+        self._on_long_hold = on_long_hold
+        self._reported = {}
+        self._processes = processes if processes is not None else process_inspector()
         self._thread = threading.local()
         self._condition = mutex._file.local_condition(mutex.index)
         self._reader_hint = 0
@@ -476,11 +505,31 @@ class SharedReadWriteLock(WaitablePrimitive):
     def _slot(self, base, index):
         return _SLOT_STRUCT.unpack_from(self._buf, base + index * _SLOT)
 
-    def _set_slot(self, base, index, pid, count, heartbeat):
-        _SLOT_STRUCT.pack_into(self._buf, base + index * _SLOT, pid, count, heartbeat)
+    def _set_slot(self, base, index, pid, count, heartbeat, token=0):
+        _SLOT_STRUCT.pack_into(self._buf, base + index * _SLOT, pid, count, heartbeat, token)
 
-    def _alive(self, pid, heartbeat, now):
-        return now - heartbeat < self._stale and pid_alive(pid)
+    def _alive(self, pid, token):
+        """Жив ли держатель: pid жив И жетон старта совпал — только по доказательству (вердикт 1.8, вопрос 9)."""
+        return self._processes.is_same(pid, token)
+
+    def _my_token(self):
+        return self._processes.current().start_token
+
+    def _note_hold(self, notes, role, pid, heartbeat, now):
+        """Под служебным замком: держатель дольше порога — в список для обратного вызова (раз на удержание)."""
+        if self._on_long_hold is None or not heartbeat or now - heartbeat < self._long_hold:
+            return
+        key = (role, pid, heartbeat)
+        if key in self._reported:
+            return
+        if len(self._reported) > 1024:
+            self._reported.clear()
+        self._reported[key] = True
+        notes.append((role, pid, now - heartbeat))
+
+    def _report(self, notes):
+        for role, pid, seconds in notes:
+            self._on_long_hold(role, pid, seconds)
 
     def initialize(self):
         """Обнулить блок держателей (владелец памяти, до первого использования)."""
@@ -513,26 +562,32 @@ class SharedReadWriteLock(WaitablePrimitive):
                 free = index
         return free
 
-    def _sweep_slots(self, base, count, total_field, now):
-        """Вымести мёртвые слоты (pid мёртв или heartbeat протух), вычесть их счётчики из итога; вернуть живых."""
+    def _sweep_slots(self, base, count, total_field, now, notes=None, role='reader'):
+        """Вымести мёртвые слоты (pid мёртв или жетон старта другой), вычесть их счётчики из итога; вернуть живых.
+
+        Живой, но долгий держатель остаётся; при `notes` он попадает в список «долгое удержание»."""
         live = 0
         for index in range(count):
-            pid, held, heartbeat = self._slot(base, index)
+            pid, held, heartbeat, token = self._slot(base, index)
             if not pid:
                 continue
-            if self._alive(pid, heartbeat, now):
+            if self._alive(pid, token):
                 live += held
+                if notes is not None:
+                    self._note_hold(notes, role, pid, heartbeat, now)
             else:
                 self._set_slot(base, index, 0, 0, 0.0)
                 self._set_q(total_field, self._get_q(total_field) - held)
         return live
 
-    def _writer_state(self, head, now):
+    def _writer_state(self, head, now, notes=None):
         """Писатель: 0 — свободно; pid живого — занято; мёртвый — слот стёрт, вернуть `-pid` (для ошибки)."""
-        pid, _tid, heartbeat = head[0], head[1], head[2]
+        pid, heartbeat, token = head[0], head[2], head[7]
         if not pid:
             return 0
-        if self._alive(pid, heartbeat, now):
+        if self._alive(pid, token):
+            if notes is not None:
+                self._note_hold(notes, 'writer', pid, heartbeat, now)
             return pid
         self._clear_writer()
         return -pid
@@ -542,11 +597,12 @@ class SharedReadWriteLock(WaitablePrimitive):
         _q.pack_into(self._buf, self._at + _W_TID, 0)
         _d.pack_into(self._buf, self._at + _W_HB, 0.0)
         _q.pack_into(self._buf, self._at + _W_EPOCH, 0)
+        _Q.pack_into(self._buf, self._at + _W_TOKEN, 0)
 
     def _dead_writer(self, pid, what):
         return DeadHolderError(self._name, elapsed=0.0, quanta=0, holder=f'писатель pid {pid} (МЁРТВ)', what=what,
-                               reason=f'писатель pid {pid} мёртв или его heartbeat протух; замок восстановлен, '
-                                      f'следующий захват пройдёт')
+                               reason=f'писатель pid {pid} мёртв (процесса нет или pid переиспользован — жетон старта '
+                                      f'другой); замок восстановлен, следующий захват пройдёт')
 
     def _wake_local(self):
         condition = self._condition
@@ -580,24 +636,29 @@ class SharedReadWriteLock(WaitablePrimitive):
 
     def _attempt_read(self, sanity):
         me = os.getpid()
-        with self._mutex.held(sanity):
-            now = self._clock()
-            head = self._head()
-            writer = self._writer_state(head, now)
-            if writer > 0:
-                return False
-            if writer == 0:
-                if head[5] > 0 and self._sweep_slots(self._writers_at, self._layout.writers, _WAITING_TOTAL, now) > 0:
-                    return False                               # предпочтение писателя
-                index = self._find_slot(self._readers_at, self._layout.readers, me, self._reader_hint)
-                if index < 0:
-                    raise RuntimeError(f'«{self._name}»: все {self._layout.readers} слотов читателей заняты живыми '
-                                       f'процессами — процессов больше, чем рассчитан замок')
-                pid, held, _ = self._slot(self._readers_at, index)
-                self._set_slot(self._readers_at, index, me, held + 1 if pid == me else 1, now)
-                self._set_q(_READERS_TOTAL, head[4] + 1)
-                self._reader_hint = index
-                return True
+        notes = []
+        try:
+            with self._mutex.held(sanity):
+                now = self._clock()
+                head = self._head()
+                writer = self._writer_state(head, now, notes)
+                if writer > 0:
+                    return False
+                if writer == 0:
+                    if head[5] > 0 and self._sweep_slots(self._writers_at, self._layout.writers, _WAITING_TOTAL,
+                                                         now) > 0:
+                        return False                           # предпочтение писателя
+                    index = self._find_slot(self._readers_at, self._layout.readers, me, self._reader_hint)
+                    if index < 0:
+                        raise RuntimeError(f'«{self._name}»: все {self._layout.readers} слотов читателей заняты '
+                                           f'живыми процессами — процессов больше, чем рассчитан замок')
+                    pid, held, _, _ = self._slot(self._readers_at, index)
+                    self._set_slot(self._readers_at, index, me, held + 1 if pid == me else 1, now, self._my_token())
+                    self._set_q(_READERS_TOTAL, head[4] + 1)
+                    self._reader_hint = index
+                    return True
+        finally:
+            self._report(notes)
         raise self._dead_writer(-writer, 'захват на чтение')
 
     def acquire_read(self, sanity, quantum=None):
@@ -626,19 +687,19 @@ class SharedReadWriteLock(WaitablePrimitive):
         self._thread.reads = self._reads() - 1
         with self._mutex.held(lambda: True):
             index = self._find_slot(self._readers_at, self._layout.readers, me, self._reader_hint)
-            pid, held, heartbeat = self._slot(self._readers_at, index) if index >= 0 else (0, 0, 0.0)
+            pid, held, heartbeat, token = self._slot(self._readers_at, index) if index >= 0 else (0, 0, 0.0, 0)
             lost = pid != me or held <= 0
             if not lost:
                 if held == 1:
                     self._set_slot(self._readers_at, index, 0, 0, 0.0)
                 else:
-                    self._set_slot(self._readers_at, index, me, held - 1, heartbeat)
+                    self._set_slot(self._readers_at, index, me, held - 1, heartbeat, token)
                 self._set_q(_READERS_TOTAL, self._get_q(_READERS_TOTAL) - 1)
         self._on_released()
         self._wake_local()
         if lost:
             raise LockLostError(f'«{self._name}»: слот читателя процесса {me} выметен, пока он держал чтение '
-                                f'(удержание дольше порога протухания {self._stale} с)')
+                                f'(его сочли мёртвым — pid или жетон старта не совпали)')
 
     def reading(self, sanity, quantum=None):
         return _Held(self, sanity, quantum, self.acquire_read, self.release_read)
@@ -652,10 +713,10 @@ class SharedReadWriteLock(WaitablePrimitive):
             index = self._find_slot(self._writers_at, self._layout.writers, me, self._waiter_hint)
             if index < 0:
                 raise RuntimeError(f'«{self._name}»: все {self._layout.writers} слотов ожидающих писателей заняты')
-            pid, held, _ = self._slot(self._writers_at, index)
+            pid, held, _, _ = self._slot(self._writers_at, index)
             held = (held if pid == me else 0) + delta
             if held > 0:
-                self._set_slot(self._writers_at, index, me, held, now)
+                self._set_slot(self._writers_at, index, me, held, now, self._my_token())
             else:
                 self._set_slot(self._writers_at, index, 0, 0, 0.0)
             self._set_q(_WAITING_TOTAL, max(0, self._get_q(_WAITING_TOTAL) + delta))
@@ -665,22 +726,27 @@ class SharedReadWriteLock(WaitablePrimitive):
 
     def _attempt_write(self, sanity):
         me = os.getpid()
-        with self._mutex.held(sanity):
-            now = self._clock()
-            head = self._head()
-            writer = self._writer_state(head, now)
-            if writer > 0:
-                self._touch_waiting(me, now)
-                return False
-            if writer == 0:
-                if head[4] > 0 and self._sweep_slots(self._readers_at, self._layout.readers, _READERS_TOTAL, now) > 0:
+        notes = []
+        try:
+            with self._mutex.held(sanity):
+                now = self._clock()
+                head = self._head()
+                writer = self._writer_state(head, now, notes)
+                if writer > 0:
                     self._touch_waiting(me, now)
                     return False
-                epoch = head[6] + 1
-                _HEAD.pack_into(self._buf, self._at, me, threading.get_ident(), now, epoch, self._get_q(_READERS_TOTAL),
-                                self._get_q(_WAITING_TOTAL), epoch)
-                self._thread.epoch = epoch
-                return True
+                if writer == 0:
+                    if head[4] > 0 and self._sweep_slots(self._readers_at, self._layout.readers, _READERS_TOTAL, now,
+                                                         notes) > 0:
+                        self._touch_waiting(me, now)
+                        return False
+                    epoch = head[6] + 1
+                    _HEAD.pack_into(self._buf, self._at, me, threading.get_ident(), now, epoch,
+                                    self._get_q(_READERS_TOTAL), self._get_q(_WAITING_TOTAL), epoch, self._my_token())
+                    self._thread.epoch = epoch
+                    return True
+        finally:
+            self._report(notes)
         raise self._dead_writer(-writer, 'захват на запись')
 
     def _touch_waiting(self, me, now):

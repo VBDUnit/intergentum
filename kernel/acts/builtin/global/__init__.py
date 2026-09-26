@@ -77,6 +77,13 @@ def _note(quarantine, folded, value, deleted, previous=(False, None)):
         hooks.note_change(folded, value, deleted, _caller(), previous[1], previous[0])
 
 
+def _read_noted(quarantine, act, names):
+    """Чтение — в журнал, только если события чтений включены настройкой (выкл по умолчанию: шторм)."""
+    hooks = _hooks(quarantine)
+    if hooks is not None and hooks.want_reads:
+        hooks.note_read(act, names, _caller())
+
+
 def _write(quarantine, folded, value):
     """Записать и отметить изменение; старое значение — только если его просит настройка (атомарно с записью)."""
     blob = _encode(value)
@@ -107,6 +114,7 @@ def get(name, *, quarantine):
     """Значение переменной; нет — `GlobalVariableNotFoundError`."""
     folded = normalize_name(name)
     blob = _route(quarantine, folded).read(folded)
+    _read_noted(quarantine, 'global.var.get', (folded,))
     if blob is None:
         raise GlobalVariableNotFoundError(f'глобальной переменной «{folded}» нет')
     return _decode(folded, blob)
@@ -116,12 +124,15 @@ def try_get(name, *, quarantine):
     """`(True, значение)` или `(False, None)`."""
     folded = normalize_name(name)
     blob = _route(quarantine, folded).read(folded)
+    _read_noted(quarantine, 'global.var.try_get', (folded,))
     return (False, None) if blob is None else (True, _decode(folded, blob))
 
 
 def exists(name, *, quarantine):
     folded = normalize_name(name)
-    return _route(quarantine, folded).contains(folded)
+    found = _route(quarantine, folded).contains(folded)
+    _read_noted(quarantine, 'global.var.exists', (folded,))
+    return found
 
 
 def set_value(name, value, *, quarantine):
@@ -156,6 +167,7 @@ def keys(*, quarantine):
     """Имена всех переменных (снимок обоих хранилищ одного мгновения)."""
     ordinary, kernel = _both(quarantine)
     parts = snapshot_stores(((ordinary, None), (kernel, None)))
+    _read_noted(quarantine, 'global.var.keys', ())
     return tuple(name for part in parts for name, _blob in part)
 
 
@@ -163,6 +175,7 @@ def pairs(*, quarantine):
     """Пары `(имя, значение)` всех переменных — снимок-кортеж одного мгновения."""
     ordinary, kernel = _both(quarantine)
     parts = snapshot_stores(((ordinary, None), (kernel, None)))
+    _read_noted(quarantine, 'global.var.pairs', ())
     return tuple((name, _decode(name, blob)) for part in parts for name, blob in part)
 
 
@@ -178,6 +191,7 @@ def read_batch(names, *, quarantine):
     got = {}
     for part in snapshot_stores(requests):
         got.update(part)
+    _read_noted(quarantine, 'global.var.read_batch', folded)
     out = []
     for name in folded:
         blob = got.get(name)
@@ -242,7 +256,7 @@ def _params(options, prefix):
     return {'cluster_bytes': options[prefix + 'cluster_bytes'], 'max_clusters': options[prefix + 'max_clusters'],
             'catalog_capacity': options[prefix + 'catalog_capacity'], 'reader_slots': options['reader_slots'],
             'writer_slots': options['writer_slots'], 'min_free': options['min_free_clusters'],
-            'max_free': options['max_free_clusters'], 'heartbeat_stale': options['heartbeat_stale']}
+            'max_free': options['max_free_clusters'], 'long_hold': options['long_hold']}
 
 
 def open_stores(segment, options, *, quarantine):

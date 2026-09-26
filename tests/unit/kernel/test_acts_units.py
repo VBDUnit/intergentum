@@ -107,3 +107,16 @@ class GuardTest(FmaosTestCase):
         self.assertEqual(notes[-1], ('WARNING', 'acts.atomic_lies'))
         guard.record(act, 0.5, 123.0)                        # счётчик сброшен после предупреждения
         self.assertEqual(sum(1 for _, c in notes if c == 'acts.atomic_lies'), 1)
+
+
+class BoundaryTimeTest(FmaosTestCase):
+    def test_datetime_and_timedelta_cross_the_boundary_as_new_equal_objects(self):
+        """Вердикт архитектора (вопрос 3 отчёта 1.8): время — скаляр границы; клон — новый равный объект."""
+        import datetime
+        from kernel.acts.boundary import pass_boundary
+        moment = datetime.datetime(2026, 9, 26, 12, 0, 0, 7, tzinfo=datetime.timezone.utc)
+        span = datetime.timedelta(days=2, microseconds=5)
+        out = pass_boundary(([moment], {'span': span}), 10 ** 6, 10 ** 12, where='тест')
+        self.assertEqual(out, ([moment], {'span': span}))
+        self.assertIsNot(out[0][0], moment)
+        self.assertIsNot(out[1]['span'], span)
