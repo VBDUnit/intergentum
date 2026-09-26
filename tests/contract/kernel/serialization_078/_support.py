@@ -72,7 +72,7 @@ def raw_block(body, *, version=fmt.VERSION, flags=0, checksum=None, end=fmt.END_
 SAMPLE_VALUES = (
     None, True, False, 0, 1, -1, 255, 256, 65535, 65536, 2 ** 32 - 1, 2 ** 32, 2 ** 63 - 1, 2 ** 64 - 1, -128, -129, -2 ** 63,
     2 ** 64, -2 ** 63 - 1, 10 ** 40, -(10 ** 40), 0.0, -0.0, 1.5, float('inf'), float('-inf'), float('nan'),
-    '', 'ascii', 'кириллица и 日本語 и 🎉', b'', b'\x00\xff\x89\x04\x30\x01', bytes(range(256)),
+    '', 'ascii', 'кириллица и 日本語 и 🎉', b'', b'\x00\xff' + fmt.START_MAGIC, bytes(range(256)),
     decimal.Decimal('0'), decimal.Decimal('-1.10'), decimal.Decimal('1E+30'), decimal.Decimal('NaN'),
     fractions.Fraction(1, 3), fractions.Fraction(-10 ** 30, 7),
     datetime.datetime(2026, 9, 25, 12, 30, 15, 123456, tzinfo=UTC),

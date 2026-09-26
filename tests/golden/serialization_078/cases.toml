@@ -69,7 +69,7 @@ values = "(\"abc\", \"abc\", \"xyz\", \"abc\", \"xyz\", \"\")"
 
 [[case]]
 name = "bytes_any_content"
-values = "(b\"\", b\"AB\", bytes(range(256)), b\"\\x89\\x04\\x30\\x01\\x05\\x09\\x19\\x92\")"
+values = "(b\"\", b\"AB\", bytes(range(256)), b\"\\x09\\xf8\\x2f\\x01\\x05\\x09\\x19\\x92\")"
 
 [[case]]
 name = "text_vs_bytes"

@@ -44,7 +44,7 @@ CASES = (
     ('float_specials', '(inf, -inf, nan)', False),
     ('strings', '("", "ascii", "кириллица", "日本語", "🎉 emoji")', False),
     ('string_interning', '("abc", "abc", "xyz", "abc", "xyz", "")', False),
-    ('bytes_any_content', '(b"", b"AB", bytes(range(256)), b"\\x89\\x04\\x30\\x01\\x05\\x09\\x19\\x92")', False),
+    ('bytes_any_content', '(b"", b"AB", bytes(range(256)), b"\\x09\\xf8\\x2f\\x01\\x05\\x09\\x19\\x92")', False),
     ('text_vs_bytes', '("AB", b"AB")', False),
     ('empties_do_not_shift', '(["", b"", [], "после"],)', False),
     ('decimal', '(Decimal("0"), Decimal("-1.10"), Decimal("1E+30"), Decimal("123456789012345678901234567890.000000000001"), Decimal("NaN"))', False),

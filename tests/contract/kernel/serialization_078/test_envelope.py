@@ -17,8 +17,8 @@ class EnvelopeTest(SerializationContractCase):
     def test_magics_version_flags_length_checksum_end_magic_byte_for_byte(self):
         block = kernel_serialize_value_non_atomic(7)
         body = u16(fmt.T_U8) + b'\x07'
-        self.assertEqual(fmt.START_MAGIC, b'\x89\x04\x30\x01')
-        self.assertEqual(fmt.EMPTY_MAGIC, b'\x89\x04\x30\x02')
+        self.assertEqual(fmt.START_MAGIC, b'\x09\xf8\x2f\x01')     # 19920905 как u32 LE — вердикт архитектора
+        self.assertEqual(fmt.EMPTY_MAGIC, b'\x09\xf8\x2f\x02')
         self.assertEqual(fmt.END_MAGIC[:4], b'\x05\x09\x19\x92')
         self.assertEqual(len(fmt.END_MAGIC), 16)
         self.assertEqual(block, fmt.START_MAGIC + struct.pack('<I', fmt.VERSION) + b'\x00\x00' + vint(len(body)) + body
@@ -46,7 +46,7 @@ class EnvelopeTest(SerializationContractCase):
 
     def test_bytes_of_any_content_travel_untouched_and_text_is_distinguished_by_id(self):
         """Канон-тесты 1 и 3: любые байты побайтно; `"AB"` и `b"AB"` различены типом, не содержимым."""
-        payload = b'\x00\xff\xfe\x89\x04\x30\x01\x05\x09\x19\x92' + bytes(range(256)) * 3 + 'текст'.encode() + b'\x80\x81'
+        payload = b'\x00\xff\xfe' + fmt.START_MAGIC + fmt.END_MAGIC[:4] + bytes(range(256)) * 3 + 'текст'.encode() + b'\x80\x81'
         self.assertEqual(kernel_deserialize_value_non_atomic(kernel_serialize_value_non_atomic(payload)), payload)
         text, raw = kernel_deserialize_value_non_atomic(kernel_serialize_value_non_atomic(('AB', b'AB')))
         self.assertIsInstance(text, str)
@@ -73,7 +73,7 @@ class EnvelopeTest(SerializationContractCase):
         with self.assertRaises(FormatVersionError):
             kernel_deserialize_non_atomic(raw_block(body, version=fmt.VERSION + 1))
         with self.assertRaises(SerializationError):
-            kernel_deserialize_non_atomic(b'\x89\x04\x30\x07' + raw_block(body)[4:])
+            kernel_deserialize_non_atomic(fmt.MAGIC_PREFIX + b'\x07' + raw_block(body)[4:])
         with self.assertRaises(SerializationError):
             kernel_deserialize_non_atomic(b'')
         with self.assertRaises(SerializationError):
@@ -112,7 +112,7 @@ class EnvelopeTest(SerializationContractCase):
         first = kernel_serialize_value_non_atomic('первый')
         second = kernel_serialize_value_non_atomic({'второй': [1, 2]})
         third = kernel_serialize_non_atomic(())
-        inner = b'\x89\x04\x30\x01' + 'внутри тела стартовая магия'.encode()
+        inner = fmt.START_MAGIC + 'внутри тела стартовая магия'.encode()
         fourth = kernel_serialize_value_non_atomic(inner)
         spoiled = bytearray(first)
         spoiled[len(fmt.START_MAGIC) + 4 + 2 + 1 + 3] ^= 0xFF
