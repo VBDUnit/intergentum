@@ -23,8 +23,8 @@ _NUMBERS = (int, float, Decimal, Fraction)
 _CONTAINERS = (list, tuple, dict, set)
 #: Быстрая карта «тип → класс обработки» для точных типов (наследники — не допускаются: граница замкнута).
 _KIND_SCALAR, _KIND_NUMBER, _KIND_BYTES, _KIND_LIST, _KIND_TUPLE, _KIND_DICT, _KIND_SET = range(7)
-#: `datetime` и `timedelta` — скаляры границы по вердикту архитектора (вопрос 3 отчёта 1.8: набор глобальных их
-#: включает; правка арх 041 §4 — за архитектором): неизменяемые, фиксированного размера, клон — новый равный объект.
+#: `datetime` и `timedelta` — скаляры границы (арх 041 §4, внесено по вердикту 1.8): неизменяемые, фиксированного
+#: размера, клон — новый равный объект.
 _KIND_OF = {_NONE: _KIND_SCALAR, bool: _KIND_SCALAR, str: _KIND_SCALAR, int: _KIND_NUMBER, float: _KIND_NUMBER,
             Decimal: _KIND_NUMBER, Fraction: _KIND_NUMBER, bytes: _KIND_BYTES, list: _KIND_LIST, tuple: _KIND_TUPLE,
             dict: _KIND_DICT, set: _KIND_SET, datetime.datetime: _KIND_SCALAR, datetime.timedelta: _KIND_SCALAR}
