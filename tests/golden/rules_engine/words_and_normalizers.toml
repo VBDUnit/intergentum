@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Нормализаторы против обхода фильтра: регистр, гомоглифы, раскладка; ни одного слова из запретного списка.
+assert = "str.norm.cased"
+mode = "lower"
+
+[inner]
+assert = "str.norm.homoglyphs_unified"
+target = "cyrillic"
+
+[inner.inner]
+assert = "str.each_word"
+
+[inner.inner.inner]
+assert = "[не]str.value_in"
+values = ["пароль", "токен"]

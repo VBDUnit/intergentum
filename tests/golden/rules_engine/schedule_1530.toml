@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Условие-расписание «каждый день в 15:30» (концепт 042 v26.50): час ≥ 15 и (час > 15 или минута ≥ 30).
+assert = "dt.now_asserts"
+
+[inner]
+assert = "bool.all"
+
+[[inner.inners]]
+assert = "dt.hour_asserts"
+inner = { assert = "num.greater_or_equal", value = 15 }
+
+[[inner.inners]]
+assert = "bool.at_least_n"
+n = 1
+
+[[inner.inners.inners]]
+assert = "dt.hour_asserts"
+inner = { assert = "num.greater_than", value = 15 }
+
+[[inner.inners.inners]]
+assert = "dt.minute_asserts"
+inner = { assert = "num.greater_or_equal", value = 30 }

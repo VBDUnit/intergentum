@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Права тула записи файла: только в рабочей папке, без выхода наверх, только текстовые расширения.
+assert = "bool.all"
+
+[[inners]]
+assert = "str.starts_with"
+prefix = "{{global.working_dir}}/"
+
+[[inners]]
+assert = "[не]str.contains"
+fragment = ".."
+
+[[inners]]
+assert = "str.suffix_from_last_in"
+marker = "."
+values = ["txt", "md", "toml"]
+case_sensitive = false

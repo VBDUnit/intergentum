@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Числа в тексте: не больше пяти, сумма в диапазоне, медиана положительна.
+assert = "str.numbers_as_list"
+kind = "any"
+
+[inner]
+assert = "bool.all"
+
+[[inner.inners]]
+assert = "list.size_in_range"
+min = 1
+max = 5
+
+[[inner.inners]]
+assert = "list.sum_asserts"
+inner = { assert = "num.in_range", min = 0, max = 100 }
+
+[[inner.inners]]
+assert = "list.median_asserts"
+inner = { assert = "num.greater_than", value = 0 }

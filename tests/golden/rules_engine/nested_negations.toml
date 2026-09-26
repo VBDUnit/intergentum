@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Отрицания: двойное схлопывается, тройное — одно, явный bool.not над сахаром — тоже схлопывается.
+assert = "bool.all"
+
+[[inners]]
+assert = "[не][не]str.starts_with"
+prefix = "a"
+
+[[inners]]
+assert = "[не][не][не]str.contains"
+fragment = "zz"
+
+[[inners]]
+assert = "bool.not"
+inner = { assert = "[not]str.ends_with", suffix = "!" }
