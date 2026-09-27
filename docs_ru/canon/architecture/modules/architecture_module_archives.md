@@ -505,7 +505,7 @@ get_application_x_archive_tokens
 
 ### Распознавание
 
-| имя | проверка | параметры | sync | prose_ru | prose_en |
+| имя | проверка | параметры | sync | prose("ru") | prose("en") |
 |---|---|---|---|---|---|
 | `archive.is_content` | чанк хранит архив — по сигнатуре первых байтов | `value` | да | «{value} — архив» | "{value} is an archive" |
 | `archive.is_supported` | архив, и его формат поддержан библиотекой модуля | `value` | да | «{value} — архив поддерживаемого формата» | "{value} is an archive in a supported format" |
@@ -515,7 +515,7 @@ get_application_x_archive_tokens
 
 ### Свойства архива
 
-| имя | проверка | параметры | sync | prose_ru | prose_en |
+| имя | проверка | параметры | sync | prose("ru") | prose("en") |
 |---|---|---|---|---|---|
 | `archive.is_encrypted` | архив или его члены зашифрованы | `value`, `bool` | **нет** | «{value} зашифрован» | "{value} is encrypted" |
 | `archive.listable_without_extract` | список членов доступен без распаковки | `value` | **нет** | «содержимое {value} видно без распаковки» | "contents of {value} can be listed without extraction" |
@@ -526,7 +526,7 @@ get_application_x_archive_tokens
 
 **У каждого — параметр глубины `depth`:** `top_only` | `recursive` | `recursive_into_archives`.
 
-| имя | проверка | параметры | sync | prose_ru | prose_en |
+| имя | проверка | параметры | sync | prose("ru") | prose("en") |
 |---|---|---|---|---|---|
 | `archive.every_name_matches` | для имени каждого члена верно вложенное | `value`, `kind` (файл / папка / оба), `inner`, `depth` | **нет** | «для имени каждого члена {value} верно: {inner}» | "for every member name of {value}: {inner}" |
 | `archive.name_match_count_in_range` | число членов, для имени которых верно вложенное, в диапазоне | `value`, `min?`, `max?`, `kind`, `inner`, `depth` | **нет** | «в {value} от {min} до {max} членов с именем, для которого верно: {inner}» | "{value} has {min}–{max} members whose name satisfies: {inner}" |
@@ -535,7 +535,7 @@ get_application_x_archive_tokens
 
 ### Над содержимым членов
 
-| имя | проверка | параметры | sync | prose_ru | prose_en |
+| имя | проверка | параметры | sync | prose("ru") | prose("en") |
 |---|---|---|---|---|---|
 | `archive.every_content_matches` | для содержимого каждого файла, прошедшего фильтры имени и размера, верно вложенное | `value`, `name_inner`, `size_inner`, `content_inner`, `depth` | **нет** | «для содержимого каждого подходящего файла {value} верно: {content_inner}» | "for the contents of every matching file in {value}: {content_inner}" |
 | `archive.content_match_count_in_range` | число подходящих файлов, для содержимого которых верно вложенное, в диапазоне | + `min?`, `max?`, `if_none` | **нет** | «в {value} от {min} до {max} подходящих файлов с содержимым, для которого верно: {content_inner}» | "{value} has {min}–{max} matching files whose contents satisfy: {content_inner}" |
@@ -550,7 +550,7 @@ get_application_x_archive_tokens
 
 **Кэпов на вход в утверждениях нет** — ограничение ресурсов делает библиотека (концепт). В формулировках утверждений и в текстах для агента механизм не упоминается.
 
-**`prose_ru` и `prose_en` — ручные:** утверждения попадают в права ролей и в тексты отказов.
+**`prose()` для "ru" и "en" — ручная:** утверждения попадают в права ролей и в тексты отказов.
 
 ---
 
