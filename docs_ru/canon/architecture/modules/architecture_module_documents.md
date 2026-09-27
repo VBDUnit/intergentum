@@ -1045,7 +1045,7 @@ get_application_vnd_openxmlformats_officedocument_spreadsheetml_sheet_tokens
 
 ### Распознавание
 
-| имя | проверка | параметры | sync | prose_ru | prose_en |
+| имя | проверка | параметры | sync | prose("ru") | prose("en") |
 |---|---|---|---|---|---|
 | `document.is_content` | чанк хранит документ: pdf по сигнатуре `%PDF`, office — zip, первая запись которого `[Content_Types].xml` | `value` | да | «{value} — документ» | "{value} is a document" |
 | `document.is_pdf` | чанк хранит pdf — по сигнатуре | `value` | да | «{value} — документ PDF» | "{value} is a PDF document" |
@@ -1057,7 +1057,7 @@ get_application_vnd_openxmlformats_officedocument_spreadsheetml_sheet_tokens
 
 ### Свойства
 
-| имя | проверка | параметры | sync | prose_ru | prose_en |
+| имя | проверка | параметры | sync | prose("ru") | prose("en") |
 |---|---|---|---|---|---|
 | `document.is_encrypted` | документ зашифрован | `value`, `bool` | **нет** | «{value} зашифрован» | "{value} is encrypted" |
 | `document.page_count_in_range` | число страниц, листов или слайдов в диапазоне | `value`, `min?`, `max?` | **нет** | «в {value} от {min} до {max} страниц» | "{value} has {min}–{max} pages" |
@@ -1066,7 +1066,7 @@ get_application_vnd_openxmlformats_officedocument_spreadsheetml_sheet_tokens
 
 **Свойства документа лежат глубже шапки.** Признак шифрования pdf записан в трейлере в конце файла; число страниц требует разбора структуры; таблицы — разбора содержимого. Все эти утверждения асинхронные и читают через `probe`.
 
-**`prose_ru` и `prose_en` — ручные:** утверждения попадают в права ролей и в тексты отказов. `{FMT}` подставляется названием формата.
+**`prose()` для "ru" и "en" — ручная:** утверждения попадают в права ролей и в тексты отказов. `{FMT}` подставляется названием формата.
 
 ---
 
