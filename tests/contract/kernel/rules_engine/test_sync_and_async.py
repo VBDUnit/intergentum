@@ -129,6 +129,18 @@ class AsyncViewSyncSideTest(RulesContractCase):
         self.verdicts.ready['вопрос'] = 'человек отказал'
         self.assertEqual(self.tree.check('вопрос')[1:], ['человек отказал'])
 
+    def test_sync_run_passes_when_the_async_branch_decides_nothing(self):
+        """Логика Клини (вердикт к отчёту 1.9, вопрос 2): `синх || асинх` синхронно — истина, если синхронная ветка
+        верна; иначе ответ зависит от асинхронной, и без готового вердикта — ошибка. Порядок веток не важен."""
+        for first, second in (('sync', 'async'), ('async', 'sync')):
+            with self.subTest(order=(first, second)):
+                branches = {'sync': {'assert': 'str.contains', 'fragment': 'ok'}, 'async': {'assert': 'test.ask_human'}}
+                tree = self.parse(self.kernel, {'assert': 'bool.at_least_n', 'n': 1,
+                                                'inners': [branches[first], branches[second]]})
+                self.assertIs(tree.check('ok, вопрос'), True)
+                with self.assertRaises(AsyncAssertionInSyncCheckError):
+                    tree.check('вопрос')
+
     def test_async_nodes_replaced_by_a_constant(self):
         rules = self.kernel.rules
         denied = rules.kernel_assertion_tree_replace_async_nodes_non_atomic(self.tree, False)

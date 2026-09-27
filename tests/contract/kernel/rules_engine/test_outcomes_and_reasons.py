@@ -56,21 +56,44 @@ class ThreeOutcomesTest(RulesContractCase):
         with self.assertRaises(Boom):
             self.check(self.kernel, {'assert': '[не]test.raises'}, 'x')
 
-    def test_exception_is_not_swallowed_by_combinators(self):
-        for spec in ({'assert': 'bool.all', 'inners': [{'assert': 'const.false'}, {'assert': 'test.raises'}]},
-                     {'assert': 'bool.at_least_n', 'n': 1, 'inners': [{'assert': 'const.true'},
+    def test_error_is_raised_when_the_answer_depends_on_it(self):
+        """Логика Клини (вердикт к отчёту 1.9, вопросы 2 и 11): ошибка ветки поднимается, если от неё зависит ответ."""
+        for spec in ({'assert': 'bool.all', 'inners': [{'assert': 'const.true'}, {'assert': 'test.raises'}]},
+                     {'assert': 'bool.at_least_n', 'n': 1, 'inners': [{'assert': 'const.false'},
                                                                         {'assert': 'test.raises'}]},
-                     {'assert': 'bool.none', 'inners': [{'assert': 'const.true'}, {'assert': 'test.raises'}]}):
+                     {'assert': 'bool.none', 'inners': [{'assert': 'const.false'}, {'assert': 'test.raises'}]},
+                     {'assert': 'bool.at_most_n', 'n': 0, 'inners': [{'assert': 'test.raises'}]}):
             with self.subTest(spec=spec['assert']):
                 with self.assertRaises(Boom):
                     self.check(self.kernel, spec, 'x')
 
+    def test_error_that_cannot_change_the_answer_is_not_raised(self):
+        cases = ((['const.false', 'test.raises'], 'bool.all', {}, False),
+                 (['test.raises', 'const.false'], 'bool.all', {}, False),            # порядок веток не важен
+                 (['const.true', 'test.raises'], 'bool.at_least_n', {'n': 1}, True),
+                 (['test.raises', 'const.true'], 'bool.at_least_n', {'n': 1}, True),
+                 (['const.true', 'test.raises'], 'bool.none', {}, False),
+                 (['const.true', 'const.true', 'test.raises'], 'bool.at_most_n', {'n': 1}, False))
+        for names, combinator, extra, expected in cases:
+            with self.subTest(combinator=combinator, names=names):
+                spec = {'assert': combinator, **extra, 'inners': [{'assert': name} for name in names]}
+                result = self.check(self.kernel, spec, 'x')
+                self.assertEqual(result is True, expected, result)
+
+    def test_stub_in_a_branch_that_decides_nothing(self):
+        tree = self.parse(self.kernel, {'assert': 'bool.at_least_n', 'n': 1, 'inners': [
+            {'assert': 'const.true'}, {'assert': 'nomodule.missing'}]})
+        self.assertEqual(len(tree.issues), 1)                     # заглушку видно при загрузке
+        self.assertIs(tree.check('x'), True)                      # ответ от неё не зависит
+
     def test_result_does_not_depend_on_reason_mode(self):
-        spec = {'assert': 'bool.all', 'inners': [{'assert': 'const.false'}, {'assert': 'test.raises'}]}
+        deciding = {'assert': 'bool.all', 'inners': [{'assert': 'const.true'}, {'assert': 'test.raises'}]}
+        irrelevant = {'assert': 'bool.all', 'inners': [{'assert': 'const.false'}, {'assert': 'test.raises'}]}
         for depth in (-1, 0, 1, 5):
             with self.subTest(reason_depth=depth):
                 with self.assertRaises(Boom):
-                    self.check(self.kernel, spec, 'x', CheckContext(reason_depth=depth))
+                    self.check(self.kernel, deciding, 'x', CheckContext(reason_depth=depth))
+                self.assertIsNot(self.check(self.kernel, irrelevant, 'x', CheckContext(reason_depth=depth)), True)
 
     def test_argument_can_be_omitted(self):
         tree = self.parse(self.kernel, {'assert': 'any.is_provided'})
@@ -93,8 +116,9 @@ class ReasonsTest(RulesContractCase):
         self.assertIn('причина-лист', result[1:])
 
     def test_several_failed_nested_reasons_are_all_listed(self):
-        result = self.check(self.kernel, {'assert': 'bool.all', 'inners': [
-            {'assert': 'test.returns'}, {'assert': 'test.returns'}, {'assert': 'const.true'}]}, 'p')
+        # «Хотя бы один из двух»: ответ решает только вторая ложь — обе причины в списке.
+        result = self.check(self.kernel, {'assert': 'bool.at_least_n', 'n': 1, 'inners': [
+            {'assert': 'test.returns'}, {'assert': 'test.returns'}]}, 'p')
         self.assertEqual(result[1:].count('p'), 2)
 
     def test_true_nested_that_causes_failure_becomes_an_explanation(self):
@@ -128,27 +152,30 @@ class ReasonsTest(RulesContractCase):
 
     def test_mass_assertion_respects_the_size_budget(self):
         values = ['bad'] * 50_000
-        result = self.check(self.kernel, {'assert': 'list.each', 'inner': {'assert': 'test.returns'}}, values,
-                            CheckContext(max_reason_bytes=2048))
+        # «Хотя бы один»: пока хоть один элемент впереди, провалы ответа не решают — причины копятся до конца.
+        result = self.check(self.kernel, {'assert': 'list.at_least_n', 'n': 1, 'inner': {'assert': 'test.returns'}},
+                            values, CheckContext(max_reason_bytes=2048))
         text = repr(result)
         self.assertLess(len(text.encode('utf-8')), 8192)
         self.assertIn('усечено', text)
 
-    def test_every_reachable_node_is_evaluated_whatever_the_reason_mode(self):
+    def test_evaluation_stops_once_decided_whatever_the_reason_mode(self):
+        """Короткое замыкание — оптимизация логики Клини: перебор до решения, одинаково при любом режиме объяснений."""
         seen = []
 
         def spy(argument):
             seen.append(argument)
             return argument > 0
         self.register(self.kernel, 'test.spy', spy)
+        cases = (({'assert': 'list.each'}, [1, -1]), ({'assert': 'list.at_least_n', 'n': 1}, [1]),
+                 ({'assert': 'list.none'}, [1]), ({'assert': 'list.at_least_n', 'n': 5}, [1, -1]))
         for depth in (0, -1):
-            for quantifier in ({'assert': 'list.each'}, {'assert': 'list.at_least_n', 'n': 1},
-                               {'assert': 'list.none'}):
-                with self.subTest(reason_depth=depth, quantifier=quantifier['assert']):
+            for quantifier, expected in cases:
+                with self.subTest(reason_depth=depth, quantifier=quantifier):
                     seen.clear()
                     spec = dict(quantifier, inner={'assert': 'test.spy'})
                     self.check(self.kernel, spec, [1, -1, 2, -2, 3], CheckContext(reason_depth=depth))
-                    self.assertEqual(seen, [1, -1, 2, -2, 3])     # без обрыва перебора (записка, факт 5)
+                    self.assertEqual(seen, expected)
 
     def test_reason_is_truncated_with_a_marker(self):
         long_reason = 'x' * 200_000

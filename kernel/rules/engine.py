@@ -58,7 +58,6 @@ class KernelRulesEngine(KernelSubsystem):
         self._registry = ReadWriteDict('rules.registry')
         #: Опубликованный снимок реестра (casefold-имя → тип): подменяется целиком под `KernelLock`.
         self._view = {}
-        self._allowed = settings.rules_code_assertion_registrars
         #: Рендерер текста ядра (заход 1.12) для флага полного рендера параметров: до 1.12 его нет — проверка узла с
         #: плейсхолдером внутри текста при включённом флаге честно бросает «недоступно».
         self._env = TreeEnvironment(self._read_global, settings.rules_max_reason_bytes,
@@ -154,8 +153,13 @@ class KernelRulesEngine(KernelSubsystem):
 
     @atomic_operation('rules.register')
     def kernel_register_assertion_atomic(self, name, body, schema, sync_allowed, description, *, prose_ru=None,
-                                         prose_en=None, can_run_sync=None, body_async=None, awaits=False):
-        """Зарегистрировать утверждение от имени вызывающего (идентичность из контекста); гейты — записка §7."""
+                                         prose_en=None, can_run_sync=None, body_async=None, awaits=False,
+                                         disable_code_protection_because_author_guarantees_safety=False):
+        """Зарегистрировать утверждение от имени вызывающего (идентичность из контекста); гейты — записка §7.
+
+        Флаг `disable_code_protection_because_author_guarantees_safety` снимает защиту «в теле нет регулярок и
+        исполнения кода» для этого утверждения: автор (модуль с безопасным интерпретатором) гарантирует безопасность;
+        снятие фиксируется оповещением `rules.code_protection_disabled`."""
         key = gates.check_name(name)
         gates.check_prose(key, prose_ru, 'prose_ru')
         gates.check_prose(key, prose_en, 'prose_en')
@@ -165,6 +169,9 @@ class KernelRulesEngine(KernelSubsystem):
             raise AssertionRegistrationError(f'утверждение «{key}»: описание — строка')
         if not isinstance(awaits, bool):
             raise AssertionRegistrationError(f'утверждение «{key}»: awaits — булево')
+        waived = disable_code_protection_because_author_guarantees_safety
+        if not isinstance(waived, bool):
+            raise AssertionRegistrationError(f'утверждение «{key}»: {gates.DISABLE_CODE_PROTECTION} — булево')
         schema = AssertionSchema(schema)
         composite = gates.check_body(key, body, schema)
         asynchronous = gates.check_async_hooks(key, schema, can_run_sync, body_async)
@@ -174,7 +181,12 @@ class KernelRulesEngine(KernelSubsystem):
         if awaits and not composite:
             raise AssertionRegistrationError(f'утверждение «{key}»: awaits=True — только у составного (генератор)')
         owner = self._identity()
-        gates.check_code(key, owner, self._allowed, (body, prose_ru, prose_en, can_run_sync, body_async))
+        if waived:
+            self._notify('INFO', 'rules.code_protection_disabled',
+                         f'утверждение «{key}» от «{owner}» зарегистрировано без защиты кода: автор гарантирует '
+                         f'безопасность ({gates.DISABLE_CODE_PROTECTION})')
+        else:
+            gates.check_code(key, owner, (body, prose_ru, prose_en, can_run_sync, body_async))
         if composite:
             assertion = CompositeAssertion(key, owner, schema, sync_allowed, description, prose_ru, prose_en, body,
                                            awaits)

@@ -3,7 +3,7 @@
 """ТЗ 1.9 §3 п.1: гейты регистрации утверждений (арх 042 §3; навык `assertions` §8; записка §7).
 
 Прозы обязательны; имя по конвенции (неймспейс, позитивная форма); коллизия — отказ; тело с `re`/`eval`/`exec`
-— только от разрешённого регистратора (по умолчанию модуль `typhon_light`, идентичность из контекста); схема
+— отказ всем, пока автор не снимет защиту флагом регистрации (вердикт к отчёту 1.9, вопрос 5); схема
 ложится на сигнатуру тела; удаляет только владелец; выгрузка модуля снимает все его утверждения.
 """
 import re
@@ -34,6 +34,10 @@ def _body_hidden_re(argument):
     def inner(value):
         return re.search('x', value)
     return inner(argument) is None
+
+
+_CODE_CASES = (('mod.with_re', _body_with_re, (P('pattern', 'str'),)), ('mod.with_eval', _body_with_eval, ()),
+               ('mod.with_exec', _body_with_exec, ()), ('mod.hidden_re', _body_hidden_re, ()))
 
 
 class RegistrationGatesTest(RulesContractCase):
@@ -80,33 +84,40 @@ class RegistrationGatesTest(RulesContractCase):
         with self.assertRaises(AssertionRegistrationError):
             self.register(kernel, 'str.starts_with', _body_ok, module='mod')     # встроенное — тоже занято
 
-    def test_regex_eval_exec_are_refused_for_everyone_but_the_allowed_registrar(self):
+    def test_regex_eval_exec_are_refused_without_the_author_waiver(self):
         kernel = self.make_rules_kernel()
-        cases = (('mod.with_re', _body_with_re, (P('pattern', 'str'),)), ('mod.with_eval', _body_with_eval, ()),
-                 ('mod.with_exec', _body_with_exec, ()), ('mod.hidden_re', _body_hidden_re, ()))
-        for name, body, schema in cases:
+        for name, body, schema in _CODE_CASES:
             with self.subTest(body=name):
                 with self.assertRaises(AssertionRegistrationError) as caught:
-                    self.register(kernel, name, body, schema, module='someone')
-                self.assertIn('typhon_light', str(caught.exception))
+                    self.register(kernel, name, body, schema, module='typhon_light')   # имя модуля ничего не даёт
+                self.assertIn('disable_code_protection_because_author_guarantees_safety', str(caught.exception))
                 with self.assertRaises(AssertionRegistrationError):
                     self.register(kernel, name, body, schema)               # ядру — тоже нельзя
-        for name, body, schema in cases:
-            with self.subTest(allowed=name):
-                self.register(kernel, 'typhon.' + name.split('.')[1], body, schema, module='typhon_light')
-                self.assertTrue(kernel.rules.kernel_assertion_exists_atomic('typhon.' + name.split('.')[1]))
+
+    def test_author_waiver_disables_the_code_protection_and_is_reported(self):
+        """Вердикт к отчёту 1.9, вопрос 5: модуль снимает защиту для своего утверждения флагом регистрации; ядро имён
+        модулей не знает; снятие фиксируется оповещением."""
+        kernel = self.make_rules_kernel()
+        for name, body, schema in _CODE_CASES:
+            with self.subTest(waived=name):
+                self.register(kernel, name, body, schema, module='any_interpreter',
+                              disable_code_protection_because_author_guarantees_safety=True)
+                self.assertTrue(kernel.rules.kernel_assertion_exists_atomic(name))
+        waived = [n for n in self.notifications(kernel, 'rules.code_protection_disabled')]
+        self.assertEqual(len(waived), len(_CODE_CASES))
+        self.assertIn('any_interpreter', str(waived[0].payload))
+
+    def test_waiver_flag_must_be_boolean(self):
+        kernel = self.make_rules_kernel()
+        with self.assertRaises(AssertionRegistrationError):
+            self.register(kernel, 'mod.is_ok', _body_ok, module='mod',
+                          disable_code_protection_because_author_guarantees_safety='yes')
 
     def test_regex_in_prose_is_refused_too(self):
         kernel = self.make_rules_kernel()
         with self.assertRaises(AssertionRegistrationError):
             self.register(kernel, 'mod.sly', _body_ok, module='mod',
                           prose_ru=lambda params: re.sub('a', 'b', 'текст'))
-
-    def test_allowed_registrars_come_from_kernel_settings(self):
-        kernel = self.make_rules_kernel(rules_code_assertion_registrars=('my_interpreter',))
-        self.register(kernel, 'mine.with_re', _body_with_re, (P('pattern', 'str'),), module='my_interpreter')
-        with self.assertRaises(AssertionRegistrationError):
-            self.register(kernel, 'typhon.with_re', _body_with_re, (P('pattern', 'str'),), module='typhon_light')
 
     def test_body_must_be_a_function(self):
         kernel = self.make_rules_kernel()

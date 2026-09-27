@@ -151,3 +151,27 @@ class ParserLimitsTest(FmaosTestCase):
         with mock.patch.object(parser, 'MAX_NODES', 10):
             with self.assertRaises(AssertionTreeLimitError):
                 self._builder().parse(spec, 'structure')
+
+
+class KleeneDecideTest(FmaosTestCase):
+    """Таблица решений логики Клини (вердикт к отчёту 1.9, вопросы 2 и 11): None — ответ зависит от сломанного или
+    непроверенного."""
+
+    def test_table(self):
+        from kernel.rules import kit
+        cases = (
+            (kit.EACH, 0, 1, 1, 1, 5, False),      # одна ложь решает И, что бы ни сломалось
+            (kit.EACH, 0, 2, 0, 1, 0, None),       # все верны, одна сломана — решает ошибка
+            (kit.EACH, 0, 2, 0, 0, 0, True),
+            (kit.NONE, 0, 1, 0, 1, 3, False),
+            (kit.NONE, 0, 0, 2, 1, 0, None),
+            (kit.AT_LEAST, 1, 1, 0, 3, 3, True),   # ИЛИ: одной истины хватает
+            (kit.AT_LEAST, 2, 0, 3, 1, 0, False),  # даже со сломанной не набрать двух
+            (kit.AT_LEAST, 2, 1, 1, 1, 0, None),
+            (kit.AT_MOST, 1, 2, 0, 0, 4, False),
+            (kit.AT_MOST, 1, 0, 3, 1, 0, True),    # даже если сломанная верна — не больше одной
+            (kit.AT_MOST, 1, 1, 0, 1, 0, None),
+        )
+        for mode, n, passed, failed, broken, remaining, expected in cases:
+            with self.subTest(mode=mode, passed=passed, failed=failed, broken=broken, remaining=remaining):
+                self.assertIs(kit.decide(mode, n, passed, failed, broken, remaining), expected)
