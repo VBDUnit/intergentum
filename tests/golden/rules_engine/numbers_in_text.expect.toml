@@ -2,9 +2,11 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Ожидания golden-дерева: генерирует tools/golden_rules_engine.py (эталон — данные).
 canonical = "assert = \"str.numbers_as_list\"\nkind = \"any\"\n\n[inner]\nassert = \"bool.all\"\n\n[[inner.inners]]\nassert = \"list.size_in_range\"\nmin = 1\nmax = 5\n\n[[inner.inners]]\nassert = \"list.sum_asserts\"\n\n[inner.inners.inner]\nassert = \"num.in_range\"\nmin = 0\nmax = 100\n\n[[inner.inners]]\nassert = \"list.median_asserts\"\n\n[inner.inners.inner]\nassert = \"num.greater_than\"\nvalue = 0\n"
-prose_ru = "для списка чисел строки (вид: any) верно: (в списке от 1 до 5 элементов) и (для суммы элементов списка верно: число от 0 до 100) и (для медианы элементов списка верно: больше 0)"
-prose_en = "for the list of numbers (any) in the string: (the list has from 1 to 5 items) and (for the sum of the list: a number from 0 to 100) and (for the median of the list: greater than 0)"
 node_count = 7
+
+[prose]
+ru = "для списка чисел строки (вид: any) верно: (в списке от 1 до 5 элементов) и (для суммы элементов списка верно: число от 0 до 100) и (для медианы элементов списка верно: больше 0)"
+en = "for the list of numbers (any) in the string: (the list has from 1 to 5 items) and (for the sum of the list: a number from 0 to 100) and (for the median of the list: greater than 0)"
 
 [[checks]]
 argument = "a1 b2 c3"

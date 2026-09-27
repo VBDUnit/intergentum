@@ -122,13 +122,13 @@ class ReasonsTest(RulesContractCase):
         self.assertEqual(result[1:].count('p'), 2)
 
     def test_true_nested_that_causes_failure_becomes_an_explanation(self):
-        result = self.check(self.kernel, {'assert': '[не]const.true'}, 'x')
+        result = self.check(self.kernel, {'assert': '[не]const.true'}, 'x', CheckContext(language='ru'))
         self.assertIsInstance(result, str)
         self.assertIn('верно', result)
         self.assertIn('следовательно', result)
 
-    def test_english_explanations_on_request(self):
-        result = self.check(self.kernel, {'assert': '[не]const.true'}, 'x', CheckContext(language='en'))
+    def test_english_is_the_default_language_of_explanations(self):
+        result = self.check(self.kernel, {'assert': '[не]const.true'}, 'x')
         self.assertIn('therefore', result)
 
     def test_depth_zero_builds_no_reasons(self):
@@ -154,7 +154,7 @@ class ReasonsTest(RulesContractCase):
         values = ['bad'] * 50_000
         # «Хотя бы один»: пока хоть один элемент впереди, провалы ответа не решают — причины копятся до конца.
         result = self.check(self.kernel, {'assert': 'list.at_least_n', 'n': 1, 'inner': {'assert': 'test.returns'}},
-                            values, CheckContext(max_reason_bytes=2048))
+                            values, CheckContext(max_reason_bytes=2048, language='ru'))
         text = repr(result)
         self.assertLess(len(text.encode('utf-8')), 8192)
         self.assertIn('усечено', text)
@@ -179,6 +179,7 @@ class ReasonsTest(RulesContractCase):
 
     def test_reason_is_truncated_with_a_marker(self):
         long_reason = 'x' * 200_000
-        result = self.check(self.kernel, {'assert': 'test.returns'}, long_reason, CheckContext(max_reason_bytes=1024))
+        result = self.check(self.kernel, {'assert': 'test.returns'}, long_reason,
+                            CheckContext(max_reason_bytes=1024, language='ru'))
         self.assertLessEqual(len(repr(result).encode('utf-8')), 4096)
         self.assertIn('усечено', repr(result))

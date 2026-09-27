@@ -133,10 +133,8 @@ def quantify(items, inner, mode, n, ctx, what):
         stop_ru = f'; проверено {checked} из {total} — дальше ответ не меняется'
         stop_en = f'; checked {checked} of {total} — the rest cannot change the answer'
     total = checked
-    prose_ru = inner.prose('ru') if inner is not None else ''
-    prose_en = inner.prose('en') if inner is not None else ''
-    about_ru = f' «{prose_ru}»' if prose_ru else ''
-    about_en = f' «{prose_en}»' if prose_en else ''
+    about = f' «{inner.prose(ctx.language)}»' if inner is not None else ''    # проза — на языке проверки
+    about_ru = about_en = about
     if mode in (EACH, AT_LEAST):
         labels = ', '.join(str(label) for label in failed_labels) + ('…' if failed > len(failed_labels) else '')
         if mode == EACH:
@@ -186,6 +184,7 @@ def transform(value, inner, ctx, what):
     if not ctx.wants_reason:
         return False
     ru, en = what
-    comment = ctx.text(f'для {ru} ({reasons.short_repr(value, 80)}) неверно «{inner.prose("ru")}»',
-                       f'for {en} ({reasons.short_repr(value, 80)}) «{inner.prose("en")}» does not hold')
+    prose = inner.prose(ctx.language)
+    comment = ctx.text(f'для {ru} ({reasons.short_repr(value, 80)}) неверно «{prose}»',
+                       f'for {en} ({reasons.short_repr(value, 80)}) «{prose}» does not hold')
     return [comment, result]

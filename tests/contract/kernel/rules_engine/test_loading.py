@@ -137,9 +137,9 @@ class NegationTest(RulesContractCase):
 
     def test_negation_prose(self):
         tree = self.parse(self.kernel, {'assert': '[не]str.contains', 'fragment': '..'})
-        self.assertIn('неверно, что', tree.prose_ru())
-        self.assertIn('..', tree.prose_ru())
-        self.assertIn('not true that', tree.prose_en())
+        self.assertIn('неверно, что', tree.prose('ru'))
+        self.assertIn('..', tree.prose('ru'))
+        self.assertIn('not true that', tree.prose('en'))
 
 
 class TomlTest(RulesContractCase):
@@ -227,19 +227,19 @@ class ProseTest(RulesContractCase):
         tree = self.parse(kernel, {'assert': 'bool.all', 'inners': [
             {'assert': 'str.starts_with', 'prefix': '/home/user/work'},
             {'assert': 'str.suffix_from_last_in', 'marker': '.', 'values': ['txt', 'md']}]})
-        ru, en = tree.prose_ru(), tree.prose_en()
+        ru, en = tree.prose('ru'), tree.prose('en')
         for text in (ru, en):
             self.assertIn('/home/user/work', text)
             self.assertIn('txt', text)
             self.assertNotIn('str.starts_with', text)            # фраза, а не сигнатура
         self.assertNotEqual(ru, en)
 
-    def test_every_builtin_has_both_proses(self):
+    def test_every_builtin_has_prose_in_ru_and_en(self):
         kernel = self.make_rules_kernel()
         for assertion in kernel.rules.kernel_get_assertions_atomic():
             with self.subTest(name=assertion.name):
-                self.assertTrue(callable(assertion.prose_ru))
-                self.assertTrue(callable(assertion.prose_en))
+                self.assertTrue(callable(assertion.proses['ru']))
+                self.assertTrue(callable(assertion.proses['en']))
 
     def test_reason_depth_context_is_immutable(self):
         context = CheckContext(reason_depth=3)

@@ -2,9 +2,11 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Ожидания golden-дерева: генерирует tools/golden_rules_engine.py (эталон — данные).
 canonical = "assert = \"str.norm.cased\"\nmode = \"lower\"\n\n[inner]\nassert = \"str.norm.homoglyphs_unified\"\ntarget = \"cyrillic\"\nunify_punctuation = true\n\n[inner.inner]\nassert = \"str.each_word\"\n\n[inner.inner.inner]\nassert = \"bool.not\"\n\n[inner.inner.inner.inner]\nassert = \"str.value_in\"\nvalues = [\"пароль\", \"токен\"]\ncase_sensitive = true\nyo_equals_ye = false\n"
-prose_ru = "в нижнем регистре верно: с похожими буквами, приведёнными к алфавиту cyrillic, верно: для каждого слова верно: неверно, что равна одной из строк: пароль, токен"
-prose_en = "in lowercase: with look-alike letters unified to cyrillic: for every word: it is not true that equals one of: пароль, токен"
 node_count = 5
+
+[prose]
+ru = "в нижнем регистре верно: с похожими буквами, приведёнными к алфавиту cyrillic, верно: для каждого слова верно: неверно, что равна одной из строк: пароль, токен"
+en = "in lowercase: with look-alike letters unified to cyrillic: for every word: it is not true that equals one of: пароль, токен"
 
 [[checks]]
 argument = "обычный текст"

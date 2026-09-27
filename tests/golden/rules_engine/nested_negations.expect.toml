@@ -2,9 +2,11 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Ожидания golden-дерева: генерирует tools/golden_rules_engine.py (эталон — данные).
 canonical = "assert = \"bool.all\"\n\n[[inners]]\nassert = \"str.starts_with\"\nprefix = \"a\"\ncase_sensitive = true\n\n[[inners]]\nassert = \"bool.not\"\n\n[inners.inner]\nassert = \"str.contains\"\nfragment = \"zz\"\ncase_sensitive = true\n\n[[inners]]\nassert = \"str.ends_with\"\nsuffix = \"!\"\ncase_sensitive = true\n"
-prose_ru = "(начинается с «a») и (неверно, что содержит «zz») и (оканчивается на «!»)"
-prose_en = "(starts with «a») and (it is not true that contains «zz») and (ends with «!»)"
 node_count = 5
+
+[prose]
+ru = "(начинается с «a») и (неверно, что содержит «zz») и (оканчивается на «!»)"
+en = "(starts with «a») and (it is not true that contains «zz») and (ends with «!»)"
 
 [[checks]]
 argument = "abc!"

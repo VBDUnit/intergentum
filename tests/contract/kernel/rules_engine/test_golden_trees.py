@@ -34,8 +34,8 @@ class GoldenTreesTest(RulesContractCase):
                 tree = rules.kernel_parse_assertion_tree_non_atomic(source, format='toml', strict=True)
                 self.assertEqual(rules.kernel_serialize_assertion_tree_non_atomic(tree, format='toml'),
                                  expect['canonical'])
-                self.assertEqual(tree.prose_ru(), expect['prose_ru'])
-                self.assertEqual(tree.prose_en(), expect['prose_en'])
+                for language, text in expect['prose'].items():
+                    self.assertEqual(tree.prose(language), text)
                 self.assertEqual(tree.node_count, expect['node_count'])
                 for check in expect['checks']:
                     context = CheckContext(now=check.get('now'))

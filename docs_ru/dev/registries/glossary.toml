@@ -831,6 +831,7 @@ event_derived = [
     "after_kernel_delete_act_atomic",
     "after_kernel_delete_activity_async",
     "after_kernel_delete_activity_atomic",
+    "after_kernel_delete_all_assertions_of_atomic",
     "after_kernel_delete_assertion_atomic",
     "after_kernel_delete_effector_atomic",
     "after_kernel_delete_room_long_atomic",
@@ -873,6 +874,7 @@ event_derived = [
     "before_kernel_delete_act_atomic",
     "before_kernel_delete_activity_async",
     "before_kernel_delete_activity_atomic",
+    "before_kernel_delete_all_assertions_of_atomic",
     "before_kernel_delete_assertion_atomic",
     "before_kernel_delete_effector_atomic",
     "before_kernel_delete_room_long_atomic",
@@ -1614,10 +1616,10 @@ assertion = 202
 effector = 37
 tool = 222
 event_semantic = 20
-event_derived = 82
+event_derived = 84
 event_module = 5
 meta_key = 69
 setting = 392
 notification = 179
 module = 43
-conflicts = 49
+conflicts = 48

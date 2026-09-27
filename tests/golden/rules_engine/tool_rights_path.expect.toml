@@ -2,9 +2,11 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Ожидания golden-дерева: генерирует tools/golden_rules_engine.py (эталон — данные).
 canonical = "assert = \"bool.all\"\n\n[[inners]]\nassert = \"str.starts_with\"\nprefix = \"{{global.working_dir}}/\"\ncase_sensitive = true\n\n[[inners]]\nassert = \"bool.not\"\n\n[inners.inner]\nassert = \"str.contains\"\nfragment = \"..\"\ncase_sensitive = true\n\n[[inners]]\nassert = \"str.suffix_from_last_in\"\nmarker = \".\"\nvalues = [\"txt\", \"md\", \"toml\"]\ncase_sensitive = false\n"
-prose_ru = "(начинается с «{{global.working_dir}}/») и (неверно, что содержит «..») и (всё после последнего «.» — одно из: txt, md, toml (без учёта регистра))"
-prose_en = "(starts with «{{global.working_dir}}/») and (it is not true that contains «..») and (everything after the last «.» is one of: txt, md, toml (case-insensitive))"
 node_count = 5
+
+[prose]
+ru = "(начинается с «{{global.working_dir}}/») и (неверно, что содержит «..») и (всё после последнего «.» — одно из: txt, md, toml (без учёта регистра))"
+en = "(starts with «{{global.working_dir}}/») and (it is not true that contains «..») and (everything after the last «.» is one of: txt, md, toml (case-insensitive))"
 
 [globals]
 working_dir = "/home/user/work"

@@ -139,10 +139,10 @@ class ParserLimitsTest(FmaosTestCase):
         def all_body(argument, inners):
             yield from ()
             return True
-        text = (lambda params: 'все', lambda params: 'all')
+        text = {'ru': lambda params: 'все', 'en': lambda params: 'all'}
         view = {'bool.all': CompositeAssertion('bool.all', 'kernel', AssertionSchema((AssertionParameter('inners', 'assertions'),)),
-                                               True, 'все', *text, all_body),
-                'const.true': ConstantAssertion('const.true', 'kernel', AssertionSchema(()), 'истина', True, *text)}
+                                               True, 'все', text, all_body),
+                'const.true': ConstantAssertion('const.true', 'kernel', AssertionSchema(()), 'истина', True, text)}
         return parser.TreeParser(view, None, None, TreeEnvironment(None, 1024))
 
     def test_node_limit(self):

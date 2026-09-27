@@ -10,7 +10,7 @@
 from kernel.rules import AssertionParameter
 from tests.contract.kernel.data_units._support import UnitsAsyncContractCase, UnitsContractCase, as_module
 
-__all__ = ('RulesContractCase', 'RulesAsyncContractCase', 'as_module', 'P', 'prose')
+__all__ = ('RulesContractCase', 'RulesAsyncContractCase', 'as_module', 'P', 'phrase')
 
 
 def P(name, kind='value', **extra):
@@ -18,8 +18,8 @@ def P(name, kind='value', **extra):
     return AssertionParameter(name, kind, **extra)
 
 
-def prose(text):
-    """Проза-заглушка для тестовых утверждений: фраза с подставленными параметрами."""
+def phrase(text):
+    """Фраза-заглушка прозы тестовых утверждений (на один язык): текст с подставленными параметрами."""
     return lambda params: text.format(**{key: value for key, value in params.items()})
 
 
@@ -29,17 +29,17 @@ class _RulesMixin:
 
     @staticmethod
     def register(kernel, name, body, schema=(), sync_allowed=True, description='тестовое утверждение', *,
-                 module=None, prose_ru=None, prose_en=None, **extra):
-        """Зарегистрировать утверждение от имени модуля (или ядра, если `module=None`)."""
+                 module=None, prose=None, **extra):
+        """Зарегистрировать утверждение от имени модуля (или ядра, если `module=None`); проза по умолчанию — ru и en."""
         rules = kernel.rules
-        prose_ru = prose_ru if prose_ru is not None else prose(f'тест {name}')
-        prose_en = prose_en if prose_en is not None else prose(f'test {name}')
+        if prose is None:
+            prose = {'ru': phrase(f'тест {name}'), 'en': phrase(f'test {name}')}
         if module is None:
             return rules.kernel_register_assertion_atomic(name, body, schema, sync_allowed, description,
-                                                          prose_ru=prose_ru, prose_en=prose_en, **extra)
+                                                          prose=prose, **extra)
         with as_module(module):
             return rules.kernel_register_assertion_atomic(name, body, schema, sync_allowed, description,
-                                                          prose_ru=prose_ru, prose_en=prose_en, **extra)
+                                                          prose=prose, **extra)
 
     @staticmethod
     def parse(kernel, spec, **kwargs):

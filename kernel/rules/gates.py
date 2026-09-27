@@ -115,10 +115,21 @@ def check_name(name):
     return key
 
 
-def check_prose(name, prose, label):
-    if prose is None or not callable(prose):
-        raise AssertionRegistrationError(f'утверждение «{name}»: {label} обязательна (концепт 042 «Обязательные '
-                                         f'методы прозы»): вызываемое params → фраза')
+def check_prose(name, prose, required):
+    """Проза — словарь «код языка → вызываемое params → фраза»; обязательные языки — `required` (ru, en)."""
+    if not isinstance(prose, dict) or not prose:
+        raise AssertionRegistrationError(
+            f'утверждение «{name}»: prose обязательна (концепт 042 «Обязательный метод прозы») — словарь '
+            f'{{"ru": фраза_ru, "en": фраза_en, …}}, где фраза — вызываемое params → текст; получено {type(prose).__name__}')
+    for language, function in prose.items():
+        if not isinstance(language, str) or not language:
+            raise AssertionRegistrationError(f'утверждение «{name}»: ключ prose — код языка строкой, получено {language!r}')
+        if not callable(function):
+            raise AssertionRegistrationError(f'утверждение «{name}»: prose["{language}"] — вызываемое params → фраза')
+    missing = [language for language in required if language not in prose]
+    if missing:
+        raise AssertionRegistrationError(f'утверждение «{name}»: в prose нет обязательных языков {missing} '
+                                         f'(обязательны как минимум {", ".join(required)})')
 
 
 def check_body(name, body, schema):

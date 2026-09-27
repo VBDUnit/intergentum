@@ -60,9 +60,9 @@ class ArgumentRefsTest(RulesContractCase):
 
     def test_reference_prose_names_the_argument(self):
         tree = self.parse(self.kernel, START_BEFORE_END)
-        self.assertIn('end', tree.prose_ru())
-        self.assertIn('аргумент', tree.prose_ru())
-        self.assertIn('argument', tree.prose_en())
+        self.assertIn('end', tree.prose('ru'))
+        self.assertIn('аргумент', tree.prose('ru'))
+        self.assertIn('argument', tree.prose('en'))
 
     def test_malformed_reference_is_a_parameters_stub(self):
         for value in ({'ref': 5}, {'ref': 'end', 'extra': 1}, {'ref': ''}):

@@ -13,7 +13,7 @@ import datetime
 from kernel.entities.chunks import is_not_in_ram
 from kernel.rules import kit, reasons
 from kernel.rules.builtin._base import (CS, BuiltinSpec, P, Why, composite, expect, fold, in_range, is_binary_chunk,
-                                        is_chunk, is_msg, is_text_chunk, leaf, prose_function, same)
+                                        is_chunk, is_msg, is_text_chunk, leaf, proses, same)
 from kernel.rules.builtin.str_ import token_spec, words
 from kernel.rules.errors import AssertionCheckError
 from kernel.rules.evaluation import NOT_READY
@@ -426,7 +426,7 @@ async def _equals_bytes_async(argument, bytes, ctx):
 bytes_type = bytes
 chunk_equals_bytes = BuiltinSpec(
     'chunk.equals_bytes', _equals_bytes_sync, (P('bytes', 'bytes'),), True, 'бинарный чанк равен набору байт',
-    prose_function('бинарный чанк равен байтам {bytes}', 'ru'), prose_function('a binary chunk equal to bytes {bytes}', 'en'),
+    proses('бинарный чанк равен байтам {bytes}', 'a binary chunk equal to bytes {bytes}'),
     can_run_sync=_equals_bytes_can, body_async=_equals_bytes_async)
 
 

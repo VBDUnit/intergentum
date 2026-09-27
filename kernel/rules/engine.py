@@ -20,11 +20,13 @@ from kernel.atomic import atomic_operation
 from kernel.events import KERNEL_OWNER, EventPayload, declare_operation_events
 from kernel.rules import gates, parser as tree_parser
 from kernel.rules.errors import AssertionRegistrationError
-from kernel.rules.model import (NOT_PROVIDED, AssertionNode, AssertionTree, AsyncAssertion, CompositeAssertion,
-                                ConstantAssertion, ErrorAssertion, FunctionAssertion, NotAssertion, TreeEnvironment)
+from kernel.rules.model import (NOT_PROVIDED, REQUIRED_LANGUAGES, AssertionNode, AssertionTree, AsyncAssertion,
+                                CompositeAssertion, ConstantAssertion, ErrorAssertion, FunctionAssertion, NotAssertion,
+                                TreeEnvironment)
 from kernel.rules.schema import AssertionParameter, AssertionSchema
 from kernel.rules.errors import AssertionRaisedError, AssertionStubError
 from kernel.subsystem import KernelSubsystem
+from sync.collections_concurrent import ConcurrentDict
 from sync.collections_rw import ReadWriteDict
 
 #: Производные события реестра (050 §2: у каждой мутирующей операции ядра — пара «перед/после»).
@@ -46,7 +48,7 @@ class AssertionRegistryPayload(EventPayload):
 
 
 def _prose(ru, en):
-    return (lambda params: ru.format(**params)), (lambda params: en.format(**params))
+    return {'ru': lambda params: ru.format(**params), 'en': lambda params: en.format(**params)}
 
 
 class KernelRulesEngine(KernelSubsystem):
@@ -65,6 +67,8 @@ class KernelRulesEngine(KernelSubsystem):
                                     full_render=settings.rules_full_render_parameters, render=None,
                                     show_templates=settings.rules_reasons_show_templates)
         self._global_act = None
+        #: Какие пары «утверждение — язык» уже дали предупреждение об отсутствии языка прозы (раз на пару).
+        self._prose_warned = ConcurrentDict('rules.prose_warned')
         self._not = None
         self._stub = None
         self._true = None
@@ -79,8 +83,8 @@ class KernelRulesEngine(KernelSubsystem):
         self._register_intrinsics()
         for spec in builtin.SPECS:
             self.kernel_register_assertion_atomic(
-                spec.name, spec.body, spec.schema, spec.sync_allowed, spec.description, prose_ru=spec.prose_ru,
-                prose_en=spec.prose_en, can_run_sync=spec.can_run_sync, body_async=spec.body_async,
+                spec.name, spec.body, spec.schema, spec.sync_allowed, spec.description, prose=spec.prose,
+                can_run_sync=spec.can_run_sync, body_async=spec.body_async,
                 awaits=spec.awaits)
 
     def _shutdown(self):
@@ -93,22 +97,20 @@ class KernelRulesEngine(KernelSubsystem):
         empty = AssertionSchema(())
         self._not = NotAssertion('bool.not', KERNEL_OWNER, inner,
                                  'отрицание: цель нормализации всех [не] (арх 042 §4)')
-        true_ru, true_en = _prose('всегда верно', 'always true')
-        false_ru, false_en = _prose('всегда ложно', 'always false')
         self._true = ConstantAssertion('const.true', KERNEL_OWNER, empty, 'всегда верное утверждение', True,
-                                       true_ru, true_en)
+                                       _prose('всегда верно', 'always true'))
         self._false = ConstantAssertion('const.false', KERNEL_OWNER, empty, 'всегда ложное утверждение', False,
-                                        false_ru, false_en)
+                                        _prose('всегда ложно', 'always false'))
         details = AssertionSchema((AssertionParameter('details', 'str', default=''),))
-        stub_ru, stub_en = _prose('утверждение недоступно ({details}) — проверка всегда падает с ошибкой',
-                                  'assertion unavailable ({details}) — checking always raises an error')
         self._stub = ErrorAssertion('error.missing_assertion', KERNEL_OWNER, details,
                                     'заглушка ненайденного типа: при проверке всегда исключение', AssertionStubError,
-                                    'details', stub_ru, stub_en)
+                                    'details', _prose('утверждение недоступно ({details}) — проверка всегда падает с '
+                                                      'ошибкой', 'assertion unavailable ({details}) — checking always '
+                                                                 'raises an error'))
         text = AssertionSchema((AssertionParameter('text', 'str'),))
-        raise_ru, raise_en = _prose('всегда ошибка: «{text}»', 'always an error: «{text}»')
         always = ErrorAssertion('error.always_raise', KERNEL_OWNER, text, 'всегда исключение с заданным текстом',
-                                AssertionRaisedError, 'text', raise_ru, raise_en)
+                                AssertionRaisedError, 'text', _prose('всегда ошибка: «{text}»',
+                                                                     'always an error: «{text}»'))
         for assertion in (self._not, self._true, self._false, self._stub, always):
             self._register(assertion)
 
@@ -120,6 +122,13 @@ class KernelRulesEngine(KernelSubsystem):
 
     def _publish_view(self):
         self._view = dict(self._registry.snapshot())
+
+    def _missing_prose_language(self, name, language):
+        """Прозы на языке нет: предупреждение раз на пару «утверждение — язык», откат делает сам тип (арх 042 §3)."""
+        if self._prose_warned.try_add((name, language), True):
+            self._notify('WARNING', 'rules.prose_language_missing',
+                         f'у утверждения «{name}» нет прозы на языке «{language}»: взята английская (или первая '
+                         f'имеющаяся)')
 
     def _read_global(self, name):
         found, value = self._global_act.run(name).value
@@ -152,8 +161,8 @@ class KernelRulesEngine(KernelSubsystem):
     # --- API реестра (атомарные) ---
 
     @atomic_operation('rules.register')
-    def kernel_register_assertion_atomic(self, name, body, schema, sync_allowed, description, *, prose_ru=None,
-                                         prose_en=None, can_run_sync=None, body_async=None, awaits=False,
+    def kernel_register_assertion_atomic(self, name, body, schema, sync_allowed, description, *, prose=None,
+                                         can_run_sync=None, body_async=None, awaits=False,
                                          disable_code_protection_because_author_guarantees_safety=False):
         """Зарегистрировать утверждение от имени вызывающего (идентичность из контекста); гейты — записка §7.
 
@@ -161,8 +170,7 @@ class KernelRulesEngine(KernelSubsystem):
         исполнения кода» для этого утверждения: автор (модуль с безопасным интерпретатором) гарантирует безопасность;
         снятие фиксируется оповещением `rules.code_protection_disabled`."""
         key = gates.check_name(name)
-        gates.check_prose(key, prose_ru, 'prose_ru')
-        gates.check_prose(key, prose_en, 'prose_en')
+        gates.check_prose(key, prose, REQUIRED_LANGUAGES)
         if not isinstance(sync_allowed, bool):
             raise AssertionRegistrationError(f'утверждение «{key}»: sync_allowed — булево (самодекларация автора)')
         if not isinstance(description, str):
@@ -181,20 +189,21 @@ class KernelRulesEngine(KernelSubsystem):
         if awaits and not composite:
             raise AssertionRegistrationError(f'утверждение «{key}»: awaits=True — только у составного (генератор)')
         owner = self._identity()
+        missing = self._missing_prose_language
         if waived:
             self._notify('INFO', 'rules.code_protection_disabled',
                          f'утверждение «{key}» от «{owner}» зарегистрировано без защиты кода: автор гарантирует '
                          f'безопасность ({gates.DISABLE_CODE_PROTECTION})')
         else:
-            gates.check_code(key, owner, (body, prose_ru, prose_en, can_run_sync, body_async))
+            gates.check_code(key, owner, (body, *prose.values(), can_run_sync, body_async))
         if composite:
-            assertion = CompositeAssertion(key, owner, schema, sync_allowed, description, prose_ru, prose_en, body,
-                                           awaits)
+            assertion = CompositeAssertion(key, owner, schema, sync_allowed, description, prose, body, awaits,
+                                           missing)
         elif asynchronous:
-            assertion = AsyncAssertion(key, owner, schema, sync_allowed, description, prose_ru, prose_en, body,
-                                       can_run_sync, body_async)
+            assertion = AsyncAssertion(key, owner, schema, sync_allowed, description, prose, body, can_run_sync,
+                                       body_async, missing)
         else:
-            assertion = FunctionAssertion(key, owner, schema, sync_allowed, description, prose_ru, prose_en, body)
+            assertion = FunctionAssertion(key, owner, schema, sync_allowed, description, prose, body, missing)
         return self._register(assertion)
 
     @atomic_operation('rules.delete')

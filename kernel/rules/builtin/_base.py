@@ -31,8 +31,7 @@ class BuiltinSpec:
     schema: tuple
     sync_allowed: bool
     description: str
-    prose_ru: object
-    prose_en: object
+    prose: dict
     can_run_sync: object = None
     body_async: object = None
     awaits: bool = False
@@ -71,6 +70,11 @@ def _prose_params(params, language):
     return out
 
 
+def proses(ru, en):
+    """Проза встроенного: словарь «язык → вызываемое params → фраза» из двух шаблонов (концепт 042)."""
+    return {'ru': prose_function(ru, 'ru'), 'en': prose_function(en, 'en')}
+
+
 def prose_function(template, language):
     if callable(template):
         return template
@@ -82,8 +86,7 @@ def prose_function(template, language):
 
 def leaf(name, schema, ru, en, description=None, sync=True):
     """Декоратор листа: функция `(argument, **params) → True | False | Why` → спецификация встроенного."""
-    prose_ru = prose_function(ru, 'ru')
-    prose_en = prose_function(en, 'en')
+    prose = proses(ru, en)
 
     def decorate(function):
         wants_ctx = 'ctx' in inspect.signature(function).parameters
@@ -96,23 +99,22 @@ def leaf(name, schema, ru, en, description=None, sync=True):
                 return False
             if isinstance(result, Why):
                 return ctx.text(result.ru, result.en)
-            prose = (prose_en if ctx.language == 'en' else prose_ru)(params)
-            return reasons.unmet(ctx, argument, prose)
+            text = prose.get(ctx.language, prose['en'])(params)
+            return reasons.unmet(ctx, argument, text)
         body.__name__ = body.__qualname__ = 'builtin_' + name.replace('.', '_')
-        return BuiltinSpec(name, body, tuple(schema), sync, description or _describe(ru), prose_ru, prose_en)
+        return BuiltinSpec(name, body, tuple(schema), sync, description or _describe(ru), prose)
     return decorate
 
 
 def composite(name, schema, ru, en, description=None, sync=True, awaits=False):
     """Декоратор составного: генератор `(argument, ctx, **params)` → спецификация встроенного."""
-    prose_ru = prose_function(ru, 'ru')
-    prose_en = prose_function(en, 'en')
+    prose = proses(ru, en)
 
     def decorate(function):
         def body(argument, ctx, **params):
             return (yield from function(argument, ctx, **params))
         body.__name__ = body.__qualname__ = 'builtin_' + name.replace('.', '_')
-        return BuiltinSpec(name, body, tuple(schema), sync, description or _describe(ru), prose_ru, prose_en,
+        return BuiltinSpec(name, body, tuple(schema), sync, description or _describe(ru), prose,
                            awaits=awaits)
     return decorate
 

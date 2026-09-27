@@ -32,7 +32,10 @@ from kernel.rules.schema import (NODE, NODE_REF, NODES, ArgumentRef, LiveTemplat
 
 SYNC_KIND = 'sync'
 ASYNC_KIND = 'async'
-LANGUAGES = ('ru', 'en')
+#: Языки прозы, обязательные у каждого утверждения (концепт 042 «Обязательный метод прозы»).
+REQUIRED_LANGUAGES = ('ru', 'en')
+#: Язык по умолчанию: причины провала, проза дерева, откат при отсутствии языка (арх 042 §3, §5).
+DEFAULT_LANGUAGE = 'en'
 
 #: Лимиты концепта 042: глубина дерева, узлы дерева и элементы проверяемого списка, аргумент, число.
 MAX_DEPTH = 256
@@ -65,7 +68,7 @@ class CheckContext:
     max_reason_bytes: int | None = None
     now: datetime.datetime | None = None
     call_id: object = None
-    language: str = 'ru'
+    language: str = DEFAULT_LANGUAGE
 
     def __post_init__(self):
         if not isinstance(self.reason_depth, int) or isinstance(self.reason_depth, bool):
@@ -75,8 +78,8 @@ class CheckContext:
             raise ValueError(f'max_reason_bytes — целое ≥ 1 или None, получено {self.max_reason_bytes!r}')
         if self.now is not None and not isinstance(self.now, datetime.datetime):
             raise TypeError(f'now — datetime или None, получено {type(self.now).__name__}')
-        if self.language not in LANGUAGES:
-            raise ValueError(f'language — одно из {LANGUAGES}, получено {self.language!r}')
+        if not isinstance(self.language, str) or not self.language:
+            raise ValueError(f'language — непустая строка-код языка (ru, en, …), получено {self.language!r}')
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -106,17 +109,17 @@ class Assertion:
     """Зарегистрированный тип утверждения. Неизменяем; живёт в реестре; узлы дерева ссылаются на него."""
 
     kind = SYNC_KIND
-    __slots__ = ('name', 'owner', 'schema', 'sync_allowed', 'description', 'prose_ru', 'prose_en', '_sealed')
+    __slots__ = ('name', 'owner', 'schema', 'sync_allowed', 'description', 'proses', '_missing_language', '_sealed')
 
-    def __init__(self, name, owner, schema, sync_allowed, description, prose_ru, prose_en):
+    def __init__(self, name, owner, schema, sync_allowed, description, prose, missing_language=None):
         setter = object.__setattr__
         setter(self, 'name', name)
         setter(self, 'owner', owner)
         setter(self, 'schema', schema)
         setter(self, 'sync_allowed', sync_allowed)
         setter(self, 'description', description)
-        setter(self, 'prose_ru', prose_ru)
-        setter(self, 'prose_en', prose_en)
+        setter(self, 'proses', types.MappingProxyType(dict(prose)))      # язык → вызываемое params → фраза
+        setter(self, '_missing_language', missing_language)             # (имя, язык) → оповещение, раз на пару
         setter(self, '_sealed', True)
 
     def __setattr__(self, name, value):
@@ -133,9 +136,18 @@ class Assertion:
     def has_nested(self):
         return self.schema.has_nested
 
-    def prose(self, params, language):
-        """Фраза узла: зарегистрированная проза с подставленными параметрами (вложенные — уже фразами)."""
-        function = self.prose_en if language == 'en' else self.prose_ru
+    @property
+    def languages(self):
+        return tuple(self.proses)
+
+    def prose(self, params, language=DEFAULT_LANGUAGE):
+        """Фраза узла на языке `language` (вложенные — уже фразами). Языка нет — предупреждение и откат на
+        английский, а если нет и его — на первый имеющийся (арх 042 §3)."""
+        function = self.proses.get(language)
+        if function is None:
+            if self._missing_language is not None:
+                self._missing_language(self.name, language)
+            function = self.proses.get(DEFAULT_LANGUAGE) or next(iter(self.proses.values()))
         text = function(params)
         return text if isinstance(text, str) else str(text)
 
@@ -152,8 +164,8 @@ class FunctionAssertion(Assertion):
 
     __slots__ = ('body', '_body_ctx')
 
-    def __init__(self, name, owner, schema, sync_allowed, description, prose_ru, prose_en, body):
-        super().__init__(name, owner, schema, sync_allowed, description, prose_ru, prose_en)
+    def __init__(self, name, owner, schema, sync_allowed, description, prose, body, missing_language=None):
+        super().__init__(name, owner, schema, sync_allowed, description, prose, missing_language)
         object.__setattr__(self, 'body', body)
         object.__setattr__(self, '_body_ctx', _accepts_ctx(body))
 
@@ -167,9 +179,9 @@ class AsyncAssertion(FunctionAssertion):
     kind = ASYNC_KIND
     __slots__ = ('can_run_sync', 'body_async', '_can_ctx', '_async_ctx')
 
-    def __init__(self, name, owner, schema, sync_allowed, description, prose_ru, prose_en, body, can_run_sync,
-                 body_async):
-        super().__init__(name, owner, schema, sync_allowed, description, prose_ru, prose_en, body)
+    def __init__(self, name, owner, schema, sync_allowed, description, prose, body, can_run_sync,
+                 body_async, missing_language=None):
+        super().__init__(name, owner, schema, sync_allowed, description, prose, body, missing_language)
         object.__setattr__(self, 'can_run_sync', can_run_sync)
         object.__setattr__(self, 'body_async', body_async)
         object.__setattr__(self, '_can_ctx', _accepts_ctx(can_run_sync))
@@ -199,8 +211,9 @@ class CompositeAssertion(Assertion):
 
     __slots__ = ('body', '_body_ctx', 'awaits')
 
-    def __init__(self, name, owner, schema, sync_allowed, description, prose_ru, prose_en, body, awaits=False):
-        super().__init__(name, owner, schema, sync_allowed, description, prose_ru, prose_en)
+    def __init__(self, name, owner, schema, sync_allowed, description, prose, body, awaits=False,
+                 missing_language=None):
+        super().__init__(name, owner, schema, sync_allowed, description, prose, missing_language)
         object.__setattr__(self, 'body', body)
         object.__setattr__(self, '_body_ctx', _accepts_ctx(body))
         object.__setattr__(self, 'awaits', bool(awaits))
@@ -236,7 +249,7 @@ class NotAssertion(CompositeAssertion):
     __slots__ = ()
 
     def __init__(self, name, owner, schema, description):
-        super().__init__(name, owner, schema, True, description, _not_prose_ru, _not_prose_en, _not_body)
+        super().__init__(name, owner, schema, True, description, {'ru': _not_prose_ru, 'en': _not_prose_en}, _not_body)
 
 
 class ConstantAssertion(Assertion):
@@ -244,8 +257,8 @@ class ConstantAssertion(Assertion):
 
     __slots__ = ('value',)
 
-    def __init__(self, name, owner, schema, description, value, prose_ru, prose_en):
-        super().__init__(name, owner, schema, True, description, prose_ru, prose_en)
+    def __init__(self, name, owner, schema, description, value, prose):
+        super().__init__(name, owner, schema, True, description, prose)
         object.__setattr__(self, 'value', bool(value))
 
     def start(self, value, params, level):
@@ -259,8 +272,8 @@ class ErrorAssertion(Assertion):
 
     __slots__ = ('error_class', 'parameter')
 
-    def __init__(self, name, owner, schema, description, error_class, parameter, prose_ru, prose_en):
-        super().__init__(name, owner, schema, True, description, prose_ru, prose_en)
+    def __init__(self, name, owner, schema, description, error_class, parameter, prose):
+        super().__init__(name, owner, schema, True, description, prose)
         object.__setattr__(self, 'error_class', error_class)
         object.__setattr__(self, 'parameter', parameter)
 
@@ -284,7 +297,7 @@ class Nested:
     def __call__(self, value):
         return evaluation.Eval(self.node, value)
 
-    def prose(self, language='ru'):
+    def prose(self, language=DEFAULT_LANGUAGE):
         return self.node.prose(language)
 
     @property
@@ -315,7 +328,7 @@ class NodeView:
     def has_nested(self):
         return any(True for _ in self.node.children(include_refs=False))
 
-    def prose(self, language='ru'):
+    def prose(self, language=DEFAULT_LANGUAGE):
         return self.node.prose(language)
 
 
@@ -416,7 +429,7 @@ class AssertionNode:
                     if isinstance(item, AssertionNode):
                         yield item
 
-    def prose(self, language='ru'):
+    def prose(self, language=DEFAULT_LANGUAGE):
         schema = self.assertion.schema
         params = {}
         for name, value in self.params.items():
@@ -583,11 +596,9 @@ class AssertionTree:
 
     # --- проза и обход ---
 
-    def prose_ru(self):
-        return self.root.prose('ru')
-
-    def prose_en(self):
-        return self.root.prose('en')
+    def prose(self, language=DEFAULT_LANGUAGE):
+        """Проза дерева: прозы узлов и связки по структуре, рекурсивно (концепт 042)."""
+        return self.root.prose(language)
 
     def iter_nodes(self):
         stack = [self.root]

@@ -9,7 +9,7 @@
 import re
 
 from kernel.rules import AssertionRegistrationError, AssertionSchema
-from tests.contract.kernel.rules_engine._support import P, RulesContractCase, as_module, prose
+from tests.contract.kernel.rules_engine._support import P, RulesContractCase, as_module, phrase
 
 
 def _body_ok(argument):
@@ -41,20 +41,37 @@ _CODE_CASES = (('mod.with_re', _body_with_re, (P('pattern', 'str'),)), ('mod.wit
 
 
 class RegistrationGatesTest(RulesContractCase):
-    def test_both_proses_are_mandatory(self):
+    def test_prose_with_ru_and_en_is_mandatory(self):
+        """Концепт 042 «Обязательный метод прозы» (правка 2026-09-27): одна проза с языком строкой; обязательны как
+        минимум ru и en."""
         kernel = self.make_rules_kernel()
         rules = kernel.rules
+        bad = (None, phrase('без языков'), {}, {'ru': phrase('только ru')}, {'en': phrase('only en')},
+               {'ru': phrase('ру'), 'en': 'не вызываемое'}, {'ru': phrase('ру'), 'en': phrase('en'), 7: phrase('?')})
         with as_module('mod'):
-            with self.assertRaises(AssertionRegistrationError) as caught:
-                rules.kernel_register_assertion_atomic('mod.a', _body_ok, (), True, 'x', prose_ru=None,
-                                                       prose_en=prose('a'))
-            self.assertIn('prose_ru', str(caught.exception))
-            with self.assertRaises(AssertionRegistrationError) as caught:
-                rules.kernel_register_assertion_atomic('mod.b', _body_ok, (), True, 'x', prose_ru=prose('б'),
-                                                       prose_en=None)
-            self.assertIn('prose_en', str(caught.exception))
-        self.assertFalse(rules.kernel_assertion_exists_atomic('mod.a'))
-        self.assertFalse(rules.kernel_assertion_exists_atomic('mod.b'))
+            for index, prose in enumerate(bad):
+                with self.subTest(prose=prose):
+                    with self.assertRaises(AssertionRegistrationError) as caught:
+                        rules.kernel_register_assertion_atomic(f'mod.a{index}', _body_ok, (), True, 'x', prose=prose)
+                    self.assertIn('prose', str(caught.exception))
+                    self.assertFalse(rules.kernel_assertion_exists_atomic(f'mod.a{index}'))
+            assertion = rules.kernel_register_assertion_atomic(
+                'mod.three', _body_ok, (), True, 'x',
+                prose={'ru': phrase('три'), 'en': phrase('three'), 'de': phrase('drei')})
+        self.assertEqual(sorted(assertion.languages), ['de', 'en', 'ru'])
+
+    def test_missing_prose_language_falls_back_to_english_with_a_warning(self):
+        kernel = self.make_rules_kernel()
+        self.register(kernel, 'mod.is_ok', _body_ok, module='mod',
+                      prose={'ru': phrase('равно ok'), 'en': phrase('equals ok')})
+        tree = self.parse(kernel, {'assert': 'mod.is_ok'})
+        self.assertEqual(tree.prose(), 'equals ok')                  # по умолчанию — английский
+        self.assertEqual(tree.prose('ru'), 'равно ok')
+        self.assertEqual(tree.prose('fr'), 'equals ok')
+        self.assertEqual(tree.prose('fr'), 'equals ok')
+        warnings = self.notifications(kernel, 'rules.prose_language_missing')
+        self.assertEqual(len(warnings), 1)                           # раз на пару «утверждение — язык»
+        self.assertIn('fr', str(warnings[0].payload))
 
     def test_registered_assertion_is_visible_with_its_passport(self):
         kernel = self.make_rules_kernel()
@@ -117,7 +134,7 @@ class RegistrationGatesTest(RulesContractCase):
         kernel = self.make_rules_kernel()
         with self.assertRaises(AssertionRegistrationError):
             self.register(kernel, 'mod.sly', _body_ok, module='mod',
-                          prose_ru=lambda params: re.sub('a', 'b', 'текст'))
+                          prose={'ru': lambda params: re.sub('a', 'b', 'текст'), 'en': phrase('sly')})
 
     def test_body_must_be_a_function(self):
         kernel = self.make_rules_kernel()

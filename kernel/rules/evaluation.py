@@ -94,7 +94,7 @@ class CheckLevel:
 
     def text(self, ru, en):
         """Фраза на языке проверки (комментарии движка и встроенных в причинах)."""
-        return en if self.context.language == 'en' else ru
+        return ru if self.context.language == 'ru' else en             # прочие языки — английский (арх 042 §5)
 
 
 class Eval:

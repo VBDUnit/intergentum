@@ -8,7 +8,7 @@
 принимается как «ноль» (идиома концепта).
 """
 from kernel.rules import kit, reasons
-from kernel.rules.builtin._base import (CS, BuiltinSpec, P, Why, prose_function, composite, expect, fold, in_range,
+from kernel.rules.builtin._base import (CS, BuiltinSpec, P, Why, proses, composite, expect, fold, in_range,
                                         is_str, leaf)
 from kernel.rules.errors import AssertionUnavailableError
 
@@ -384,7 +384,7 @@ async def _token_unavailable(argument, **params):
 
 def token_spec(name, schema, ru, en):
     """Асинхронный вид токен-утверждений (каталог v26.53-z): мгновенный ответ — только из готового кеша токенов."""
-    return BuiltinSpec(name, _token_body, schema, True, ru, prose_function(ru, 'ru'), prose_function(en, 'en'),
+    return BuiltinSpec(name, _token_body, schema, True, ru, proses(ru, en),
                        can_run_sync=_no_cache, body_async=_token_unavailable)
 
 

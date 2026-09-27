@@ -80,7 +80,7 @@ Assertion                    абстрактный тип: имя (casefold), �
 
 Общее у всех (база):
 - поля: `name`, `owner`, `schema`, `sync_allowed`, `description`, `kind` (`sync` / `async`);
-- `prose(node_params, language)` → фраза; вызывает зарегистрированные `prose_ru` / `prose_en` с параметрами,
+- `prose(node_params, language)` → фраза; вызывает зарегистрированные `prose()` для "ru" и "en" с параметрами,
   где вложенные узлы уже превращены в свои прозы, а живые параметры показаны шаблоном (`{{global.working_dir}}`);
 - `start(value, params, level)` — единственная точка, которую зовёт прогонщик: лист возвращает результат,
   составной — генератор, асинхронный — просьбу «асинхронный лист» (`AsyncLeaf`);
@@ -134,7 +134,7 @@ params-набор концепта), **`assertion_ref`** (вложенный у�
 Неизменяемое: `root`, `name` (для диагностики), кеши загрузки — `node_count`, `depth`, `is_sync_allowed`
 (И по флагам всех узлов), `has_async_nodes`, `issues` (кортеж `LoadIssue(stage, path, message)` — что стало
 заглушками). Методы: `check(argument=NOT_PROVIDED, context=None)` — синхронный прогон; `check_async(...)` —
-асинхронный; `can_run_sync()`; `prose_ru()`, `prose_en()` (рекурсивно по узлам); `iter_nodes()`.
+асинхронный; `can_run_sync()`; `prose(язык)` (рекурсивно по узлам); `iter_nodes()`.
 
 Проверка — метод дерева, не функция ядра (арх 042 §1). Функции ядра `kernel_check_assertion_tree_async`,
 `kernel_assertion_tree_has_async_nodes_atomic`, `kernel_assertion_tree_replace_async_nodes_non_atomic` —
@@ -258,7 +258,7 @@ YAML/JSON/XML канона 042 — в вопросы (JSON внутри сист
 
 | Функция | Класс | Что делает |
 |---|---|---|
-| `kernel_register_assertion_atomic(name, body, schema, sync_allowed, description, *, prose_ru, prose_en, can_run_sync=None, body_async=None)` | атомарная | гейты → тип → реестр; события «перед/после» |
+| `kernel_register_assertion_atomic(name, body, schema, sync_allowed, description, *, prose, can_run_sync=None, body_async=None)` | атомарная | гейты → тип → реестр; события «перед/после» |
 | `kernel_delete_assertion_atomic(name)` | атомарная | только владелец |
 | `kernel_delete_all_assertions_of_atomic(module)` | атомарная | снять всё модуля при выгрузке (как у актов) — новое имя |
 | `kernel_assertion_exists_atomic(name)` | атомарная | |
@@ -271,7 +271,7 @@ YAML/JSON/XML канона 042 — в вопросы (JSON внутри сист
 
 Гейты регистрации (каждый — contract-тест):
 1. имя — `неймспейс.имя` (латиница, цифры, `_`, не меньше двух сегментов), позитивная форма (§5);
-2. `prose_ru` и `prose_en` — вызываемые (обе обязательны);
+2. `prose()` для "ru" и "en" — вызываемые (обе обязательны);
 3. коллизия имени — ошибка;
 4. тело — функция (обычная → лист; генератор → составное); асинхронный вид — `can_run_sync` и `body_async`
    вместе, `body_async` — `async def`;
@@ -286,7 +286,7 @@ YAML/JSON/XML канона 042 — в вопросы (JSON внутри сист
 ## 8. Встроенные
 
 Каталог 042_builtin целиком, неймспейс на файл, каждое утверждение — спецификация `BuiltinSpec(name, body,
-schema, sync_allowed, description, prose_ru, prose_en[, can_run_sync, body_async])`. Приёмы, закрывающие
+schema, sync_allowed, description, prose[, can_run_sync, body_async])`. Приёмы, закрывающие
 повтор:
 - **квантификаторы** (`each_*` / `at_least_n_*` / `at_most_n_*` / `none`) — фабрики над «как достать элементы
   из аргумента» (слова, подстроки по разделителям, элементы списка, ключи и значения словаря, чанки сообщения

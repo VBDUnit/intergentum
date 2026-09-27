@@ -69,7 +69,7 @@ def build(kernel):
                 row['now'] = now
             rows.append(row)
         expect = {'canonical': rules.kernel_serialize_assertion_tree_non_atomic(tree, format='toml'),
-                  'prose_ru': tree.prose_ru(), 'prose_en': tree.prose_en(), 'node_count': tree.node_count}
+                  'prose': {'ru': tree.prose('ru'), 'en': tree.prose('en')}, 'node_count': tree.node_count}
         if variables:
             expect['globals'] = dict(variables)
         expect['checks'] = rows
