@@ -252,7 +252,7 @@ class SimpleRegistrationTest(ToolsAsyncContractCase):
         room_id, root = self.room(kernel)
         payload = await self.run_tool(kernel, root, 'add', (('a', '2'), ('b', '3')))
         self.assertEqual(payload.outcome, 'result')
-        self.assertEqual(len(kernel.acts.kernel_find_acts_atomic('act_for_tool_*', 10)), 0)
+        self.assertEqual(len(kernel.acts.kernel_find_acts_atomic('act_for_tool.*', 10)), 0)
 
     async def test_external_simple_tool_registers_a_private_act_and_marks(self):
         kernel = self.make_tools_kernel()
@@ -264,8 +264,10 @@ class SimpleRegistrationTest(ToolsAsyncContractCase):
             registration = kernel.tools.kernel_register_simple_tool_atomic(
                 'fetch', fetch, DESCRIPTION, (A('url'),), ('net', 'http'), external=True, default_timeout=5,
                 compress_prompt='Keep what matters for: {{context}}')
-        self.assertTrue(registration.act_name.startswith('act_for_tool_fetch_'))
-        self.assertEqual(len(registration.act_name), len('act_for_tool_fetch_') + 6)
+        # Имя авто-акта — по канону имён актов 041 §9 (сегменты через точку; вопрос архитектору: 044 §5 пишет
+        # `act_for_tool_<имя>_<суффикс>`, что гейт 041 отвергает).
+        self.assertTrue(registration.act_name.startswith('act_for_tool.fetch.'))
+        self.assertEqual(len(registration.act_name), len('act_for_tool.fetch.') + 6)
         meta = dict(registration.tool.meta)
         self.assertEqual(meta['simple_category'], ('net', 'http'))
         self.assertEqual(meta['auto_export_mark'], ('net', 'http'))
@@ -291,7 +293,7 @@ class SimpleRegistrationTest(ToolsAsyncContractCase):
                                                             external=True, default_timeout=1)
         self.assertFalse(kernel.tools.kernel_tool_exists_atomic('bad'))
         with as_module('m'):
-            self.assertEqual(kernel.acts.kernel_find_acts_atomic('act_for_tool_*', 10), ())
+            self.assertEqual(kernel.acts.kernel_find_acts_atomic('act_for_tool.*', 10), ())
 
     def test_categories_are_required_even_for_internal(self):
         kernel = self.make_tools_kernel()

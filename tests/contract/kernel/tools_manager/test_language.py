@@ -5,7 +5,7 @@
 языка у функций движка правил."""
 from kernel.language import SUPPORTED_LANGUAGES, resolve_language
 from kernel.rules import CheckContext
-from tests.contract.kernel.tools_manager._support import A, TOOL_FINISHED, ToolsAsyncContractCase, ToolsContractCase
+from tests.contract.kernel.tools_manager._support import keep, A, TOOL_FINISHED, ToolsAsyncContractCase, ToolsContractCase
 
 
 class LanguageSettingTest(ToolsContractCase):
@@ -60,7 +60,7 @@ class FeedTextsLanguageTest(ToolsAsyncContractCase):
 
                 self.register(kernel, 'broken', broken, (A('path'),))
                 texts = {}
-                self.subscribe(kernel, TOOL_FINISHED, lambda p: texts.setdefault('feed', self.texts(kernel, p.activity_id)))
+                self.subscribe(kernel, TOOL_FINISHED, lambda p: keep(texts, 'feed', self.texts(kernel, p.activity_id)))
                 await self.run_tool(kernel, root, 'broken', (('path', '/a'),))
                 self.assertTrue(texts['feed'][0].casefold().startswith(header))
                 self.assertIn(error_word, texts['feed'][-1].casefold())

@@ -74,9 +74,11 @@ class ChangeEventTest(GlobalsAsyncContractCase):
                 act(kernel, 'global.var.read_batch', ('a',))
             act(kernel, 'global.var.delete', 'a')
             act(kernel, 'global.var.delete', 'a')              # не было — не изменение
-        self.assertTrue(await self._drain(lambda: len(seen) >= 4))
+        # Запись `kernel_language` при старте ядра — не часть проверяемой картины: отбрасываем события ядра.
+        ours = lambda: [(name, deleted, value, who) for name, deleted, value, who, _ in seen if who != 'kernel']
+        self.assertTrue(await self._drain(lambda: len(ours()) >= 4))
         await asyncio.sleep(0.05)
-        self.assertEqual([(name, deleted, value, who) for name, deleted, value, who, _ in seen],
+        self.assertEqual(ours(),
                          [('a', False, 1, 'writer'), ('a', False, 2, 'writer'), ('a', False, 3, 'writer'),
                           ('a', True, None, 'writer')])
 

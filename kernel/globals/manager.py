@@ -25,6 +25,7 @@ from kernel.globals.errors import GlobalVariableError
 from kernel.globals.hooks import GlobalsHooks
 from kernel.globals.model import GLOBAL_VAR_CHANGED, GLOBAL_VAR_READ, GlobalVarChangedPayload, GlobalVarReadPayload
 from kernel.subsystem import KernelSubsystem
+from kernel import language as language_module
 from kernel.tasks import spawn_kernel_task
 from sync.base import in_loop_thread
 from sync.signals import ManualResetEvent
@@ -81,6 +82,9 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         self._acts = {name: acts.kernel_get_act_atomic(name) for name in ACT_NAMES}
         acts.quarantine_for_kernel().set(HOOKS_KEY, self._hooks)
         self._segment = self._acts['global.var.open'].run(self._segment_setting, dict(self._options)).value
+        # Язык системы — переменная ядра `kernel_language` (приложение к ТЗ 1.10 §7): читают все, пишет ядро.
+        if self.is_root:
+            self._acts['global.var.kernel_set'].run(language_module.GLOBAL_VARIABLE, self._kernel.language)
         self._timer = AsyncPeriodicTimer(DRAIN_PERIOD, self._drain_tick, name='globals.changes',
                                          sanity=self._kernel.is_alive, on_error=self._drain_failed)
         if self.is_root:

@@ -7,7 +7,7 @@
 import asyncio
 
 from kernel.entities.activity import AgentActivityParams
-from tests.contract.kernel.tools_manager._support import (TOOL_BODY_FINISHED_AFTER_DELETE, TOOL_FINISHED,
+from tests.contract.kernel.tools_manager._support import (keep, TOOL_BODY_FINISHED_AFTER_DELETE, TOOL_FINISHED,
                                                           ToolsAsyncContractCase, as_module)
 
 
@@ -34,7 +34,8 @@ class DeleteRunningActivityTest(ToolsAsyncContractCase):
         after = self.collect(self.kernel, TOOL_BODY_FINISHED_AFTER_DELETE)
         finished = self.collect(self.kernel, TOOL_FINISHED)
         activity_id = self.launch(self.kernel, self.root, 'waiting')
-        await self.wait_for(lambda: any(r.stage == 'running' for r in self.kernel.tools.kernel_get_running_tools_atomic()))
+        await self.wait_for(lambda: any(r.stage == 'running' and r.tool_name == 'waiting'
+                                        for r in self.kernel.tools.kernel_get_running_tools_atomic()))
         with as_module('tester'):
             self.kernel.activities.kernel_delete_activity_atomic(activity_id)
         self.assertFalse(self.kernel.activities.kernel_activity_exists_atomic(activity_id))
@@ -42,7 +43,7 @@ class DeleteRunningActivityTest(ToolsAsyncContractCase):
         self.assertEqual((after[0].activity_id, after[0].tool_name, after[0].outcome), (activity_id, 'waiting', 'stopped'))
         self.assertEqual(self.cancelled, [True])
         self.assertEqual(finished, [], 'событие «завершила исполнение» не выпускается: активности уже нет')
-        self.assertEqual(self.kernel.tools.kernel_get_running_tools_atomic(), ())
+        self.assertEqual([r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != 'room'], [])
         warnings = self.notifications(self.kernel, code='tools.body_finished_after_delete')
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0].severity, 'WARNING')
@@ -50,9 +51,10 @@ class DeleteRunningActivityTest(ToolsAsyncContractCase):
     async def test_async_delete_with_cancel_is_the_canonical_path(self):
         finished = self.collect(self.kernel, TOOL_FINISHED)
         texts = {}
-        self.subscribe(self.kernel, TOOL_FINISHED, lambda p: texts.setdefault('feed', self.texts(self.kernel, p.activity_id)))
+        self.subscribe(self.kernel, TOOL_FINISHED, lambda p: keep(texts, 'feed', self.texts(self.kernel, p.activity_id)))
         activity_id = self.launch(self.kernel, self.root, 'waiting')
-        await self.wait_for(lambda: any(r.stage == 'running' for r in self.kernel.tools.kernel_get_running_tools_atomic()))
+        await self.wait_for(lambda: any(r.stage == 'running' and r.tool_name == 'waiting'
+                                        for r in self.kernel.tools.kernel_get_running_tools_atomic()))
         with as_module('tester'):
             await self.kernel.activities.kernel_delete_activity_async(activity_id)
         self.assertFalse(self.kernel.activities.kernel_activity_exists_atomic(activity_id))

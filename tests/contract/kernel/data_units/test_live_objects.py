@@ -6,12 +6,14 @@
 import inspect
 
 from kernel.activities import REPLACE_ALL, RootActivityError
-from kernel.entities.activity import (AgentActivity, AgentActivityParams, Room, ToolActivity, ToolLaunchParams)
+from kernel.entities.activity import (AgentActivity, AgentActivityParams, RoomActivity, RoomLaunchParams, ToolActivity,
+                                      ToolLaunchParams)
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.predicates import MessagePredicate, SearchOptions
-from tests.contract.kernel.data_units._support import UnitsContractCase, as_activity, as_module, text_message
+from tests.contract.kernel.data_units._support import (UnitsContractCase, _ensure_tool, as_activity, as_module,
+                                                       text_message)
 
 
 class LiveActivityTest(UnitsContractCase):
@@ -20,7 +22,7 @@ class LiveActivityTest(UnitsContractCase):
         acts = kernel.activities
         room_id, root = self.room(kernel)
         room = acts.kernel_get_activity_atomic(room_id)
-        self.assertIsInstance(room, Room)
+        self.assertIsInstance(room, RoomActivity)
         self.assertIsInstance(room, ToolActivity)
         agent = room.root_activity_atomic()
         self.assertIsInstance(agent, AgentActivity)
@@ -90,6 +92,7 @@ class LiveActivityTest(UnitsContractCase):
         acts = kernel.activities
         room_id, root = self.room(kernel)
         agent = acts.kernel_get_activity_atomic(root)
+        _ensure_tool(kernel, 'create_agent', (), 'tester')
         tool_id = agent.create_tool_activity_atomic(ToolLaunchParams('create_agent'))
         tool = acts.kernel_get_activity_atomic(tool_id)
         with as_activity('tester', tool_id, room_id):
@@ -110,9 +113,9 @@ class LiveActivityTest(UnitsContractCase):
                                                                  SearchOptions(skip_start=True))[0], root)
             with self.assertRaises(RootActivityError):
                 agent.delete_atomic()
-            nested_id = acts.kernel_get_activity_atomic(room_id).create_room_atomic(AgentActivityParams())
+            nested_id = acts.kernel_get_activity_atomic(room_id).try_create_room_atomic(RoomLaunchParams(AgentActivityParams()))
             nested = acts.kernel_get_activity_atomic(nested_id)
-            self.assertIsInstance(nested, Room)
+            self.assertIsInstance(nested, RoomActivity)
             nested.delete_room_long_atomic()
             self.assertFalse(nested.exists_atomic())
             self.assertEqual(agent.info_atomic().generation, agent.generation_atomic())

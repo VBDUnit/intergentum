@@ -45,8 +45,8 @@ class StrictYamlTest(ToolsContractCase):
     def test_assertion_trees_in_yaml_and_toml_are_one_structure(self):
         kernel = self.make_tools_kernel()
         rules = kernel.rules
-        structure = {'assert': 'bool.all', 'inner': [{'assert': 'str.starts_with', 'prefix': '/srv'},
-                                                     {'assert': 'str.ends_with', 'suffix': '.csv', 'not': True}]}
+        structure = {'assert': 'bool.all', 'inners': [{'assert': 'str.starts_with', 'prefix': '/srv'},
+                                                     {'assert': '[not]str.ends_with', 'suffix': '.csv'}]}
         tree = rules.kernel_parse_assertion_tree_non_atomic(structure, format='structure')
         yaml_text = rules.kernel_serialize_assertion_tree_non_atomic(tree, format='yaml')
         toml_text = rules.kernel_serialize_assertion_tree_non_atomic(tree, format='toml')

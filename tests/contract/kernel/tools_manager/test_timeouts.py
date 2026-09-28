@@ -5,7 +5,7 @@
 родителя; переопределение оператора — только на новые вызовы."""
 import asyncio
 
-from tests.contract.kernel.tools_manager._support import TICK, TOOL_FINISHED, ToolsAsyncContractCase
+from tests.contract.kernel.tools_manager._support import keep, TICK, TOOL_FINISHED, ToolsAsyncContractCase
 
 
 class TimeoutsTest(ToolsAsyncContractCase):
@@ -44,7 +44,7 @@ class TimeoutsTest(ToolsAsyncContractCase):
         self.register(self.kernel, 'custom', self.waiting, default_timeout=1,
                       timeout_text={'ru': 'слишком долго', 'en': 'took too long'})
         texts = {}
-        self.subscribe(self.kernel, TOOL_FINISHED, lambda p: texts.setdefault('feed', self.texts(self.kernel, p.activity_id)))
+        self.subscribe(self.kernel, TOOL_FINISHED, lambda p: keep(texts, 'feed', self.texts(self.kernel, p.activity_id)))
         activity_id = self.launch(self.kernel, self.root, 'custom')
         await self.wait_gone(self.kernel, activity_id, seconds=5)
         self.assertEqual(texts['feed'][-1], 'took too long')

@@ -12,7 +12,7 @@ from kernel.entities.message import Message
 from kernel.lib import strict_yaml
 from kernel.tools import (NotInToolBodyError, SECRET_PLACEHOLDER, ToolArgumentsError, ToolDisabledError,
                           ToolNotFoundError)
-from tests.contract.kernel.tools_manager._support import (A, TOOL_FINISHED, ToolsAsyncContractCase, as_module)
+from tests.contract.kernel.tools_manager._support import (keep, A, TOOL_FINISHED, ToolsAsyncContractCase, as_module)
 
 
 class HarnessTest(ToolsAsyncContractCase):
@@ -75,7 +75,7 @@ class HarnessTest(ToolsAsyncContractCase):
 
         self.register(self.kernel, 'broken', broken, module='files')
         texts = {}
-        self.subscribe(self.kernel, TOOL_FINISHED, lambda p: texts.setdefault('feed', self.texts(self.kernel, p.activity_id)))
+        self.subscribe(self.kernel, TOOL_FINISHED, lambda p: keep(texts, 'feed', self.texts(self.kernel, p.activity_id)))
         payload = await self.run_tool(self.kernel, self.root, 'broken')
         self.assertEqual(payload.outcome, 'error')
         self.assertIn('file not found: /x', payload.error_text)
@@ -142,13 +142,14 @@ class HarnessTest(ToolsAsyncContractCase):
 
         self.register(self.kernel, 'waiting', waiting, module='m')
         activity_id = self.launch(self.kernel, self.root, 'waiting')
-        await self.wait_for(lambda: any(r.stage == 'running' for r in self.kernel.tools.kernel_get_running_tools_atomic()))
-        running = self.kernel.tools.kernel_get_running_tools_atomic()
+        await self.wait_for(lambda: any(r.stage == 'running' and r.tool_name == 'waiting'
+                                        for r in self.kernel.tools.kernel_get_running_tools_atomic()))
+        running = [r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != 'room']
         self.assertEqual([(r.activity_id, r.tool_name, r.owner, r.room_id) for r in running],
                          [(activity_id, 'waiting', 'm', self.room_id)])
         gate.append(True)
         await self.wait_gone(self.kernel, activity_id)
-        self.assertEqual(self.kernel.tools.kernel_get_running_tools_atomic(), ())
+        self.assertEqual([r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != 'room'], [])
 
 
 class LaunchCheckTest(ToolsAsyncContractCase):
@@ -180,7 +181,7 @@ class LaunchCheckTest(ToolsAsyncContractCase):
             return False
 
         texts = {}
-        self.subscribe(self.kernel, TOOL_FINISHED, lambda p: texts.setdefault('feed', self.texts(self.kernel, p.activity_id)))
+        self.subscribe(self.kernel, TOOL_FINISHED, lambda p: keep(texts, 'feed', self.texts(self.kernel, p.activity_id)))
         payload = await self.run_tool(self.kernel, self.root, 'guarded', launch_check=deny)
         self.assertEqual((self.calls, payload.outcome), (['check'], 'error'))
         self.assertIn('argument path is not allowed here', texts['feed'][-2])
@@ -276,7 +277,7 @@ class FirstMessageTest(ToolsAsyncContractCase):
         message = self.first(activity_id)
         with as_module('recognizer'):
             self.kernel.activities.kernel_append_chunk_atomic(
-                activity_id, message.id, TextChunk('---\nrecognizer.checks:\n  path: |\n    assert = "str.starts_with"\n'))
+                activity_id, message.id, TextChunk('\n---\nrecognizer.checks:\n  path: |\n    assert = "str.starts_with"\n'))
         text = ''.join(c.text for c in self.first(activity_id).chunks)
         documents = strict_yaml.loads(text)
         self.assertEqual(documents[0], {'path': '/srv/a'})
@@ -301,7 +302,8 @@ class PrintCallTest(ToolsAsyncContractCase):
         with as_module('caller'):
             message_id = acts.kernel_add_tool_call_message_atomic(self.root, 'unknown_tool', {'x': '1'})
         text = acts.kernel_get_message_atomic(self.root, message_id).chunks_non_atomic()[0].text
-        self.assertEqual(strict_yaml.loads(text), [{'tool': 'unknown_tool', 'x': '1'}], 'незарегистрированный — как есть')
+        self.assertEqual(text.rstrip('\n').split('\n'), ['tool: unknown_tool', 'x: 1'],
+                         'незарегистрированный — как есть; аргументы пишутся нетипизированно (по схеме — текст)')
 
     async def test_the_kernel_does_not_create_activities_from_printed_calls(self):
         self.register(self.kernel, 'x')

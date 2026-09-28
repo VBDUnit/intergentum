@@ -1,0 +1,911 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`KernelToolManager` — реестр тулов и обвязка исполнения инструментальных активностей (концепт 044; арх 044;
+арх 020 §2–§4; арх 030 §1; приложение к ТЗ 1.10; записка `design_tools_manager.md`).
+
+Шасси (навык `kernel` §9): реестры имён и алиасов (`ReadWriteDict`, одно casefold-пространство), состояние тула
+(`enabled`, `deleting`), реестр исполнений (`ConcurrentDict` id активности → запись), гейты регистрации, тикер
+таймаутов (1 Гц, на паузе стоит), упрощённая регистрация «тул [+ приватный акт]». Ни одного тула менеджер не знает
+по имени; единственное тело, принадлежащее ядру, — ждун комнаты, и оно вне реестра тулов.
+
+Стык с менеджером активностей — швы, которые тот зовёт из своих атомарных операций (под `KernelLock`):
+`resolve_for_launch` / `check_call_arguments` / `masked_arguments` при создании, `on_tool_activity_created` и
+`on_room_created` (регистрация исполнения, задача-обвязка), `on_activity_deleted` (отмена обвязки, побудка).
+Обвязка — задача цикла вне замка: кадр «тело тула» и скоуп разрешённых актов по флагу тула → функция-проверка
+вызывающего → тело → одна атомарная операция финала (финальное сообщение, событие «завершила исполнение»,
+удаление внутренней дверью). Ограничение актов — механика менеджера актов; здесь только открывается скоуп.
+
+Перебор состояний — записка §11: мутации реестров и состояния — под замком ядра; число живых активностей тула не
+хранится, а считается по реестру активностей; отмена задачи всегда уходит в поток цикла; финал атомарен, повторная
+отмена завершившейся задачи — пустая.
+"""
+import asyncio
+import dataclasses
+
+from kernel import system_acts
+from kernel.action_context import ActionFrame, action_context_snapshot, current_module, frame_scope
+from kernel.acts.errors import ActRegistrationError
+from kernel.acts.model import ASYNC, PRIVATE, ActArgument
+from kernel.acts.scope import allowed_acts_scope, unrestricted_acts_scope
+from kernel.atomic import atomic_operation, detached_context
+from kernel.entities.activity import ToolActivity
+from kernel.entities.chunks import Chunk, TextChunk
+from kernel.entities.identifiers import ToolActivityId, RoomId
+from kernel.entities.message import Message
+from kernel.entities.random import process_random_bytes
+from kernel.events import KERNEL_OWNER, EventPayload, declare_operation_events
+from kernel.lib import wildcards
+from kernel.subsystem import KernelSubsystem
+from kernel.tasks import spawn_kernel_task
+from kernel.tools import gates, texts
+from kernel.tools.errors import (NotInToolBodyError, ToolArgumentsError, ToolDeletingError, ToolDisabledError,
+                                 ToolInUseError, ToolNotFoundError, ToolRegistrationError)
+from kernel.tools.model import (ABSENT, ADDITIONAL_TOOLS_DESCRIPTION, ADDITIONAL_TOOLS_GROUP, CHUNKS, OUTCOME_ERROR,
+                                OUTCOME_RESULT, OUTCOME_STOPPED, OUTCOME_VOID, STAGE_CHECKING, STAGE_FINISHING,
+                                STAGE_RUNNING, STAGE_WAITING_LOOP, STOP_CANCELLED, STOP_DELETED, STOP_SHUTDOWN,
+                                STOP_TIMEOUT, STOP_UNLOADED, TEXT, TOOL_BODY_FINISHED_AFTER_DELETE, TOOL_FINISHED,
+                                GroupInfo, RunningTool, SimpleToolRegistration, Tool, ToolChanges,
+                                ToolFinishedPayload, ToolInfo)
+from sync import settings as sync_settings
+from sync.async_floor import AsyncAutoResetEvent
+from sync.base import in_loop_thread
+from sync.collections_concurrent import ConcurrentDict
+from sync.collections_rw import ReadWriteDict
+from sync.tasks import TaskHandle
+from sync.timers import AsyncPeriodicTimer
+
+#: Производные события операций реестра (050 §2).
+REGISTER = declare_operation_events('kernel_register_tool_atomic')
+REGISTER_SIMPLE = declare_operation_events('kernel_register_simple_tool_atomic')
+UPDATE = declare_operation_events('kernel_update_tool_atomic')
+DELETE = declare_operation_events('kernel_delete_tool_atomic')
+DELETE_ASYNC = declare_operation_events('kernel_delete_tool_async')
+SET_ENABLED = declare_operation_events('kernel_set_tool_enabled_atomic')
+
+#: Имя тула-комнаты в реестре исполнений и родословной (арх 030 §1); в реестре тулов его нет.
+ROOM_TOOL_NAME = 'room'
+#: Алфавит суффикса имени авто-акта упрощённой регистрации: base32 без гласных (арх 044 §5, техника «мяса» 005).
+_SUFFIX_ALPHABET = 'bcdfghjklmnpqrstvwxz23456789'
+_SUFFIX_LENGTH = 6
+#: Имя авто-акта — по канону имён актов 041 §9 (сегменты через точку): `act_for_tool.<тул>.<суффикс>`.
+SIMPLE_ACT_PREFIX = 'act_for_tool'
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class ToolRegistryPayload(EventPayload):
+    """Нагрузка производных событий реестра тулов."""
+
+    tool: str = ''
+    owner: str = ''
+    operation: str = ''
+
+
+class _ToolState:
+    """Изменяемое состояние тула (отдельно от frozen-регистрации); меняется только под `KernelLock`."""
+
+    __slots__ = ('enabled', 'deleting')
+
+    def __init__(self):
+        self.enabled = True
+        self.deleting = False
+
+
+class Execution:
+    """Запись реестра исполнений (арх 020 §3): что исполняется, кем, с каким таймаутом и причиной остановки."""
+
+    __slots__ = ('activity_id', 'tool', 'tool_name', 'owner', 'room_id', 'caller', 'launch_check', 'body',
+                 'real_arguments', 'external', 'timeout', 'elapsed', 'handle', 'stage', 'stop_reason', 'started',
+                 'is_waiter')
+
+    def __init__(self, activity_id, tool, tool_name, owner, room_id, caller, launch_check, body, real_arguments,
+                 external, timeout, is_waiter=False):
+        self.activity_id = activity_id
+        self.tool = tool
+        self.tool_name = tool_name
+        self.owner = owner
+        self.room_id = room_id
+        self.caller = caller
+        self.launch_check = launch_check
+        self.body = body
+        self.real_arguments = real_arguments
+        self.external = external
+        self.timeout = timeout
+        self.elapsed = 0
+        self.handle = None
+        self.stage = STAGE_WAITING_LOOP
+        self.stop_reason = None
+        self.started = None
+        self.is_waiter = is_waiter
+
+    def snapshot(self):
+        return RunningTool(self.activity_id, self.tool_name, self.owner, self.room_id, self.started, self.stage,
+                           self.stop_reason, self.timeout, self.elapsed)
+
+
+class KernelToolManager(KernelSubsystem):
+    """Подсистема тулов: реестр с гейтами, чтения, изменение и удаление, обвязка исполнения, таймауты."""
+
+    STOP_CANCELLED = STOP_CANCELLED
+    STOP_UNLOADED = STOP_UNLOADED
+
+    def __init__(self, kernel):
+        super().__init__(kernel, 'tools')
+        settings = kernel.settings
+        self._tools = ReadWriteDict('tools.registry')
+        self._aliases = ReadWriteDict('tools.aliases')
+        #: Опубликованные снимки реестров (casefold → …): подменяются целиком под `KernelLock`, читаются безлоково.
+        self._view = {}
+        self._alias_view = {}
+        self._state = ConcurrentDict('tools.state')
+        self._executions = ConcurrentDict('tools.executions')
+        self._overrides = {}                   # модуль → {имя тула → секунды} (оператор, `[tool_timeouts]`; шов 1.13)
+        self._tick = settings.tools_timeout_tick
+        self._quantum = settings.tools_wait_quantum
+        self._changes = AsyncAutoResetEvent(name='tools.changes')
+        self._timer = None
+        self._loop = None
+        self._pending = []
+        self._events = None
+        self._activities = None
+        self._variant = 0
+
+    # --- сборка ---
+
+    def _start(self):
+        self._events = self._kernel.events
+        self._activities = self._kernel.activities
+        self._timer = AsyncPeriodicTimer(self._tick, self._tick_async, name='tools.timeouts',
+                                         sanity=self._kernel.is_alive, on_error=self._tick_failed)
+
+    def _shutdown(self):
+        timer = self._timer
+        if timer is not None and timer.is_running():
+            timer.stop()
+        for execution in self._executions.values_snapshot():
+            if execution.stop_reason is None:
+                execution.stop_reason = STOP_SHUTDOWN
+                self._cancel_task(execution)
+        self._pending.clear()
+
+    def _on_event_loop_attached(self, loop):
+        self._loop = loop
+        self._timer.start(loop, spawn=self._spawn)
+        scheduled = 0
+        pending, self._pending = self._pending, []
+        for execution in pending:
+            self._schedule(execution, loop)
+            scheduled += 1
+        return scheduled
+
+    def _spawn(self, fn, *, name, loop):
+        return spawn_kernel_task(fn, name=name, loop=loop, context=detached_context())
+
+    # --- служебное ---
+
+    @staticmethod
+    def _identity():
+        module = current_module()
+        return module.casefold() if module is not None else KERNEL_OWNER
+
+    def _language(self):
+        return self._kernel.language
+
+    def _quantum_value(self):
+        return self._quantum if self._quantum is not None else sync_settings.current().quantum
+
+    def _publish(self):
+        self._view = dict(self._tools.snapshot())
+        self._alias_view = dict(self._aliases.snapshot())
+
+    def _emit_registry(self, pair, index, tool, owner, operation):
+        return self._events.kernel_emit_lazy_atomic(pair[index], lambda: ToolRegistryPayload(
+            tool=tool, owner=owner, operation=operation))
+
+    def _visible(self, tool, identity):
+        return tool.visible or tool.owner == identity
+
+    def _lookup(self, text, include_aliases=False):
+        """Резолв строки в тул двумя эшелонами (арх 044 §1): имена, затем алиасы; `(tool, by_alias)` либо `None`."""
+        key = text.casefold() if isinstance(text, str) else None
+        if key is None:
+            return None
+        tool = self._view.get(key)
+        if tool is not None:
+            return tool, False
+        if include_aliases:
+            name = self._alias_view.get(key)
+            if name is not None:
+                return self._view[name], True
+        return None
+
+    def _state_of(self, name):
+        found, state = self._state.try_get(name)
+        return state if found else None
+
+    def _effective_timeout(self, tool):
+        overrides = self._overrides.get(tool.owner)
+        if overrides and tool.name in overrides:
+            return overrides[tool.name]
+        return tool.default_timeout
+
+    def _info(self, tool):
+        return ToolInfo(tool.name, tool.aliases, dict(tool.description), tool.group, tool.visible, tool.required,
+                        tool.external, tool.meta, tool.arguments, tool.wraps_next_call, tool.default_timeout,
+                        self._effective_timeout(tool), dict(tool.timeout_text) if tool.timeout_text else None,
+                        tool.owner, self._language)
+
+    def _require(self, name, identity, *, for_owner=False):
+        found = self._lookup(name)
+        if found is None or not self._visible(found[0], identity):
+            raise ToolNotFoundError(f'тул «{name}» не зарегистрирован')
+        tool = found[0]
+        if for_owner and tool.owner != identity:
+            raise ToolRegistrationError(f'тул «{tool.name}» принадлежит модулю «{tool.owner}»: менять и удалять '
+                                        f'может только владелец')
+        return tool
+
+    def _check_collisions(self, name, aliases, *, except_tool=None):
+        for key in (name,) + aliases:
+            owner = self._view.get(key)
+            if owner is None:
+                alias_of = self._alias_view.get(key)
+                owner = self._view.get(alias_of) if alias_of is not None else None
+            if owner is None or owner is except_tool:
+                continue
+            state = self._state_of(owner.name)
+            if state is not None and state.deleting:
+                raise ToolRegistrationError(f'строка «{key}» занята тулом «{owner.name}», который ещё удаляется — '
+                                            f'подожди завершения удаления')
+            raise ToolRegistrationError(f'строка «{key}» занята: имя или алиас тула «{owner.name}» '
+                                        f'(одно пространство имён и алиасов, без учёта регистра)')
+
+    def _live_activity_ids(self, name):
+        return tuple(activity.id for activity in self._activities._registry.values_snapshot()
+                     if isinstance(activity, ToolActivity) and activity.tool_name == name)
+
+    def _tool_busy(self, name):
+        return bool(self._live_activity_ids(name)) or any(
+            execution.tool_name == name and not execution.is_waiter for execution in self._executions.values_snapshot())
+
+    def _build(self, name, body, description, arguments, *, aliases, group, external, meta, visible, required,
+               wraps_next_call, default_timeout, timeout_text, owner):
+        key = gates.check_name(name)
+        aliases = gates.check_aliases(key, aliases)
+        gates.check_body(key, body)
+        description = gates.check_description(key, description)
+        arguments = gates.check_arguments(key, arguments)
+        group = gates.check_group(key, group)
+        if group is None and not required:
+            group = ADDITIONAL_TOOLS_GROUP
+        return Tool(key, aliases, description, group, bool(visible), bool(required), bool(external),
+                    gates.check_meta(key, meta), arguments, body, bool(wraps_next_call),
+                    gates.check_timeout(key, default_timeout), gates.check_timeout_text(key, timeout_text), owner)
+
+    def _add(self, tool):
+        self._check_collisions(tool.name, tool.aliases)
+        self._tools.set(tool.name, tool)
+        for alias in tool.aliases:
+            self._aliases.set(alias, tool.name)
+        self._state.set(tool.name, _ToolState())
+        self._publish()
+
+    def _remove(self, tool):
+        self._tools.try_remove(tool.name)
+        for alias in tool.aliases:
+            self._aliases.try_remove(alias)
+        self._state.try_remove(tool.name)
+        self._publish()
+
+    # --- регистрация, изменение, удаление ---
+
+    @atomic_operation('tools.register')
+    def kernel_register_tool_atomic(self, name, body, description, arguments=(), *, aliases=(), group=None,
+                                    external=False, meta=(), visible=True, required=True, wraps_next_call=False,
+                                    default_timeout, timeout_text=None):
+        """Полная регистрация от имени вызывающего (идентичность из контекста); гейты — `kernel/tools/gates.py`."""
+        owner = self._identity()
+        tool = self._build(name, body, description, arguments, aliases=aliases, group=group, external=external,
+                           meta=meta, visible=visible, required=required, wraps_next_call=wraps_next_call,
+                           default_timeout=default_timeout, timeout_text=timeout_text, owner=owner)
+        self._check_collisions(tool.name, tool.aliases)
+        self._emit_registry(REGISTER, 0, tool.name, owner, 'регистрация')
+        self._add(tool)
+        self._emit_registry(REGISTER, 1, tool.name, owner, 'регистрация')
+        return self._info(tool)
+
+    @atomic_operation('tools.register_simple')
+    def kernel_register_simple_tool_atomic(self, name, body, description, arguments, categories, *, external,
+                                           compress_prompt=None, meta=(), aliases=(), group=None, visible=True,
+                                           required=True, wraps_next_call=False, default_timeout, timeout_text=None):
+        """Упрощённая регистрация (арх 044 §5): внутренний — только тул; внешний — приватный акт модуля
+        `act_for_tool.<имя>.<суффикс>` с телом автора и тул, чьё тело зовёт этот акт; ключи меты по канону."""
+        owner = self._identity()
+        key = gates.check_name(name)
+        categories = gates.check_categories(key, categories)
+        meta = list(gates.check_meta(key, meta))
+        if compress_prompt is not None:
+            if not isinstance(compress_prompt, str) or not compress_prompt:
+                raise ToolRegistrationError(f'тул «{key}»: compress_prompt — непустая строка-шаблон')
+            meta.append(('compress.result_prompt', compress_prompt))
+        act_name = None
+        tool_body = body
+        if external:
+            gates.check_body(key, body)
+            arguments_checked = gates.check_arguments(key, arguments)
+            act_name = f'{SIMPLE_ACT_PREFIX}.{key}.{self._suffix()}'
+            act_arguments = tuple(ActArgument(argument.name, secret=argument.secret,
+                                              kind='str' if argument.kind == TEXT else 'tuple')
+                                  for argument in arguments_checked)
+            try:
+                act = self._kernel.acts.kernel_register_act_atomic(
+                    act_name, body, categories, act_arguments, ASYNC,
+                    gates.check_description(key, description).get('en', ''), visibility=PRIVATE)
+            except ActRegistrationError as error:
+                raise ToolRegistrationError(f'тул «{key}»: тело не годится в акт внешнего взаимодействия: {error}') from None
+            names = tuple(argument.name for argument in arguments_checked)
+
+            async def call_act(**kwargs):
+                return (await act.run_async(*[kwargs.get(item) for item in names])).value
+
+            tool_body = call_act
+            meta.extend((('simple_category', categories), ('auto_export_mark', categories),
+                         ('auto_import_mark', categories)))
+        try:
+            tool = self._build(key, tool_body, description, arguments, aliases=aliases, group=group, external=external,
+                               meta=tuple(meta), visible=visible, required=required, wraps_next_call=wraps_next_call,
+                               default_timeout=default_timeout, timeout_text=timeout_text, owner=owner)
+            self._check_collisions(tool.name, tool.aliases)
+        except ToolRegistrationError:
+            if act_name is not None:
+                self._kernel.acts.kernel_delete_act_atomic(act_name)
+            raise
+        self._emit_registry(REGISTER_SIMPLE, 0, tool.name, owner, 'упрощённая регистрация')
+        self._add(tool)
+        self._emit_registry(REGISTER_SIMPLE, 1, tool.name, owner, 'упрощённая регистрация')
+        return SimpleToolRegistration(self._info(tool), act_name)
+
+    @staticmethod
+    def _suffix():
+        """6 знаков: первый — буква (сегмент имени акта не начинается с цифры, 041 §9), далее — base32 без гласных."""
+        data = process_random_bytes(_SUFFIX_LENGTH)
+        letters = _SUFFIX_ALPHABET.rstrip('23456789')
+        return letters[data[0] % len(letters)] + ''.join(_SUFFIX_ALPHABET[byte % len(_SUFFIX_ALPHABET)]
+                                                          for byte in data[1:])
+
+    @atomic_operation('tools.update')
+    def kernel_update_tool_atomic(self, name, changes):
+        """Изменение тула — подмена регистрации (приложение к ТЗ 1.10 §2): видна новым вызовам, работающее тело
+        доживает со старой; имя, алиасы и флаг внешнего взаимодействия изменению не подлежат."""
+        if not isinstance(changes, ToolChanges):
+            raise ToolRegistrationError(f'изменения тула — ToolChanges, получено {type(changes).__name__}')
+        owner = self._identity()
+        tool = self._require(name, owner, for_owner=True)
+        for field in ('name', 'aliases', 'external'):
+            if getattr(changes, field) is not ABSENT:
+                raise ToolRegistrationError(f'тул «{tool.name}»: поле «{field}» изменению не подлежит — '
+                                            f'удали тул и зарегистрируй заново')
+        values = {
+            'description': tool.description if changes.description is ABSENT else changes.description,
+            'arguments': tool.arguments if changes.arguments is ABSENT else changes.arguments,
+            'meta': tool.meta if changes.meta is ABSENT else changes.meta,
+            'group': tool.group if changes.group is ABSENT else changes.group,
+            'visible': tool.visible if changes.visible is ABSENT else changes.visible,
+            'required': tool.required if changes.required is ABSENT else changes.required,
+            'wraps_next_call': tool.wraps_next_call if changes.wraps_next_call is ABSENT else changes.wraps_next_call,
+            'default_timeout': tool.default_timeout if changes.default_timeout is ABSENT else changes.default_timeout,
+            'timeout_text': tool.timeout_text if changes.timeout_text is ABSENT else changes.timeout_text,
+        }
+        if values['description'] is tool.description:
+            values['description'] = dict(tool.description)
+        if values['timeout_text'] is tool.timeout_text and tool.timeout_text is not None:
+            values['timeout_text'] = dict(tool.timeout_text)
+        replaced = self._build(tool.name, tool.body, values['description'], values['arguments'], aliases=tool.aliases,
+                               group=values['group'], external=tool.external, meta=values['meta'],
+                               visible=values['visible'], required=values['required'],
+                               wraps_next_call=values['wraps_next_call'], default_timeout=values['default_timeout'],
+                               timeout_text=values['timeout_text'], owner=owner)
+        self._emit_registry(UPDATE, 0, tool.name, owner, 'изменение')
+        self._tools.set(tool.name, replaced)
+        self._publish()
+        self._emit_registry(UPDATE, 1, tool.name, owner, 'изменение')
+        return self._info(replaced)
+
+    @atomic_operation('tools.delete')
+    def kernel_delete_tool_atomic(self, name):
+        """Удалить сейчас — только владелец; живые инструментальные активности → ошибка со списком их id."""
+        owner = self._identity()
+        tool = self._require(name, owner, for_owner=True)
+        live = self._live_activity_ids(tool.name)
+        if live:
+            raise ToolInUseError(tool.name, live)
+        self._emit_registry(DELETE, 0, tool.name, owner, 'удаление')
+        self._remove(tool)
+        self._emit_registry(DELETE, 1, tool.name, owner, 'удаление')
+
+    @atomic_operation('tools.mark_deleting')
+    def _mark_deleting_atomic(self, name, deleting):
+        owner = self._identity()
+        tool = self._require(name, owner, for_owner=True) if deleting else self._view.get(name)
+        if tool is None:
+            return None
+        state = self._state_of(tool.name)
+        if deleting and state.deleting:
+            raise ToolDeletingError(f'тул «{tool.name}» уже удаляется (асинхронное удаление идёт)')
+        state.deleting = deleting
+        return tool
+
+    @atomic_operation('tools.finish_delete')
+    def _finish_delete_atomic(self, tool):
+        """Снять тул после нуля живых — перепроверка под замком (между проверкой и снятием могла родиться активность)."""
+        if self._tool_busy(tool.name):
+            return False
+        self._remove(tool)
+        return True
+
+    async def kernel_delete_tool_async(self, name):
+        """С момента вызова тул невидим и невызываем (арх 044 §6); ожидание нуля живых по Правилу 3; отмена
+        ожидания возвращает тул в строй."""
+        tool = self._mark_deleting_atomic(name, True)
+        owner = tool.owner
+        self._events.kernel_emit_non_atomic(DELETE_ASYNC[0], ToolRegistryPayload(tool=tool.name, owner=owner,
+                                                                                 operation='асинхронное удаление'))
+        try:
+            while True:
+                if not self._tool_busy(tool.name) and self._finish_delete_atomic(tool):
+                    break
+                await self._changes.try_wait_for(self._quantum_value())
+                if not self._kernel.is_alive():
+                    raise RuntimeError(f'ядро завершено во время удаления тула «{tool.name}»')
+        except asyncio.CancelledError:
+            self._mark_deleting_atomic(tool.name, False)
+            raise
+        self._events.kernel_emit_non_atomic(DELETE_ASYNC[1], ToolRegistryPayload(tool=tool.name, owner=owner,
+                                                                                 operation='асинхронное удаление'))
+
+    @atomic_operation('tools.set_enabled')
+    def kernel_set_tool_enabled_atomic(self, name, enabled):
+        owner = self._identity()
+        tool = self._require(name, owner, for_owner=True)
+        self._emit_registry(SET_ENABLED, 0, tool.name, owner, 'включение' if enabled else 'выключение')
+        self._state_of(tool.name).enabled = bool(enabled)
+        self._emit_registry(SET_ENABLED, 1, tool.name, owner, 'включение' if enabled else 'выключение')
+
+    def _set_module_timeout_overrides(self, module, overrides):
+        """Шов для менеджера модулей (1.13): переопределения оператора из `[tool_timeouts]`; только на новые вызовы."""
+        checked = {}
+        for tool_name, seconds in dict(overrides).items():
+            checked[gates.check_name(tool_name)] = gates.check_timeout(tool_name, seconds, 'переопределение таймаута')
+        self._overrides[module.casefold()] = checked
+
+    # --- чтения ---
+
+    def _reads_visible(self, tool, identity):
+        state = self._state_of(tool.name)
+        return self._visible(tool, identity) and state is not None and not state.deleting
+
+    @atomic_operation('tools.find')
+    def kernel_find_tool_atomic(self, text, include_aliases=False):
+        found = self._lookup(text, include_aliases)
+        if found is None or not self._reads_visible(found[0], self._identity()):
+            return None
+        return self._info(found[0]), found[1]
+
+    @atomic_operation('tools.exists')
+    def kernel_tool_exists_atomic(self, name):
+        found = self._lookup(name)
+        return found is not None and self._reads_visible(found[0], self._identity())
+
+    @atomic_operation('tools.get_all')
+    def kernel_get_tools_atomic(self):
+        identity = self._identity()
+        return tuple(self._info(tool) for key, tool in sorted(self._view.items())
+                     if self._reads_visible(tool, identity))
+
+    @atomic_operation('tools.get_in_group')
+    def kernel_get_tools_in_group_atomic(self, group):
+        identity = self._identity()
+        return tuple(self._info(tool) for key, tool in sorted(self._view.items())
+                     if tool.group == group and self._reads_visible(tool, identity))
+
+    @atomic_operation('tools.find_many')
+    def kernel_find_tools_atomic(self, pattern, max_results=64):
+        """Видимые тулы по подстановочному шаблону `*`/`?` (не регулярное выражение)."""
+        if not isinstance(pattern, str) or not pattern:
+            raise ValueError('шаблон поиска тулов — непустая строка')
+        if not isinstance(max_results, int) or max_results < 1:
+            raise ValueError('max_results — целое ≥ 1')
+        identity = self._identity()
+        pattern = pattern.casefold()
+        out = []
+        for key, tool in sorted(self._view.items()):
+            if wildcards.matches(pattern, key) and self._reads_visible(tool, identity):
+                out.append(self._info(tool))
+                if len(out) >= max_results:
+                    break
+        return tuple(out)
+
+    @atomic_operation('tools.get_info')
+    def kernel_get_tool_info_atomic(self, name):
+        found = self._lookup(name)
+        if found is None or not self._reads_visible(found[0], self._identity()):
+            raise ToolNotFoundError(f'тул «{name}» не зарегистрирован')
+        return self._info(found[0])
+
+    @atomic_operation('tools.get_group_info')
+    def kernel_get_group_info_atomic(self, group):
+        identity = self._identity()
+        members = [tool for key, tool in sorted(self._view.items())
+                   if tool.group == group and self._reads_visible(tool, identity)]
+        if not members:
+            raise ToolNotFoundError(f'группа тулов «{group}» пуста или не существует')
+        description = dict(ADDITIONAL_TOOLS_DESCRIPTION) if group == ADDITIONAL_TOOLS_GROUP else None
+        return GroupInfo(group, description, tuple(self._info(t) for t in members if not t.required),
+                         tuple(self._info(t) for t in members if t.required))
+
+    @atomic_operation('tools.get_current_tool')
+    def kernel_get_current_tool_atomic(self):
+        """Имя тула, чьё тело сейчас исполняется (ближайший кадр «тело тула»), или `None`."""
+        frame = self._current_tool_frame()
+        return frame.entity if frame is not None else None
+
+    @atomic_operation('tools.get_current_activity')
+    def kernel_get_current_activity_atomic(self):
+        """Живая инструментальная активность текущего тела тула (арх 020 §4; приложение к ТЗ 1.10 §8)."""
+        frame = self._current_tool_frame()
+        if frame is None:
+            raise NotInToolBodyError('kernel_get_current_activity_atomic() вне тела тула: в контексте действия нет '
+                                     'кадра «тело тула»')
+        return self._activities.kernel_get_activity_atomic(self._activity_id_from(frame.activity))
+
+    @staticmethod
+    def _current_tool_frame():
+        for frame in reversed(action_context_snapshot()):
+            if frame.kind == 'tool_body':
+                return frame
+        return None
+
+    @staticmethod
+    def _activity_id_from(text):
+        return RoomId(text) if text.startswith(RoomId._prefix()) else ToolActivityId(text)
+
+    @atomic_operation('tools.get_running')
+    def kernel_get_running_tools_atomic(self):
+        return tuple(execution.snapshot() for execution in self._executions.values_snapshot())
+
+    # --- швы менеджера активностей (под замком ядра) ---
+
+    def feed_texts(self):
+        return texts.pick(texts.FIRST_MESSAGE, self._language())
+
+    def secret_placeholder(self):
+        return texts.pick(texts.SECRET_PLACEHOLDER, self._language())
+
+    @staticmethod
+    def secret_names(tool):
+        return tool.secret_names
+
+    def secret_names_of(self, tool_name):
+        """Секретные аргументы по регистрации для печати вызова; тул не зарегистрирован — пусто (печать как есть)."""
+        found = self._lookup(tool_name, include_aliases=True)
+        return found[0].secret_names if found is not None else frozenset()
+
+    def resolve_for_launch(self, name):
+        """Тул для создания инструментальной активности: есть, виден вызывающему, не удаляется, включён."""
+        found = self._lookup(name, include_aliases=True)
+        if found is None or not self._visible(found[0], self._identity()):
+            raise ToolNotFoundError(f'тул «{name}» не зарегистрирован — инструментальная активность не создаётся')
+        tool = found[0]
+        state = self._state_of(tool.name)
+        if state is None or state.deleting:
+            raise ToolDeletingError(f'тул «{tool.name}» удаляется: новые вызовы отклонены')
+        if not state.enabled:
+            raise ToolDisabledError(f'тул «{tool.name}» отключён (kernel_set_tool_enabled_atomic)')
+        return tool
+
+    @staticmethod
+    def check_call_arguments(tool, arguments):
+        """Формальная проверка аргументов вызова по схеме регистрации (приложение к ТЗ 1.10 §3, §10)."""
+        given = {}
+        for name, value in arguments:
+            argument = tool.argument(name.casefold())
+            if argument is None:
+                raise ToolArgumentsError(f'тул «{tool.name}»: неизвестный аргумент «{name}»')
+            if argument.kind == TEXT and not isinstance(value, str):
+                raise ToolArgumentsError(f'тул «{tool.name}»: аргумент «{name}» — текст, получены вложения')
+            if argument.kind == CHUNKS and isinstance(value, str):
+                raise ToolArgumentsError(f'тул «{tool.name}»: аргумент «{name}» — вложения, получен текст')
+            given[argument.name] = value
+        for argument in tool.arguments:
+            if not argument.optional and argument.name not in given:
+                raise ToolArgumentsError(f'тул «{tool.name}»: обязательный аргумент «{argument.name}» не передан')
+        return given
+
+    def masked_arguments(self, tool, arguments):
+        placeholder = self.secret_placeholder()
+        secret = tool.secret_names
+        return tuple((name, placeholder if name.casefold() in secret and isinstance(value, str) else value)
+                     for name, value in arguments)
+
+    def on_tool_activity_created(self, activity, tool, params, caller):
+        """Шаги 3–4 из 020 §2: запись исполнения и задача-обвязка (постановка из атомарной операции легальна)."""
+        real = self.check_call_arguments(tool, params.arguments)
+        execution = Execution(activity.id, tool, tool.name, tool.owner, activity.room_id, caller, params.launch_check,
+                              tool.body, real, tool.external, self._effective_timeout(tool))
+        self._register_execution(execution)
+
+    def on_room_created(self, room):
+        """Тело-ждун комнаты — единственное тело, принадлежащее ядру (арх 030 §1): вне реестра тулов."""
+        execution = Execution(room.id, None, ROOM_TOOL_NAME, KERNEL_OWNER, room.room_id, KERNEL_OWNER, None,
+                              self._room_waiter_async, {'room_id': room.id}, True, 0, is_waiter=True)
+        self._register_execution(execution)
+
+    def _register_execution(self, execution):
+        execution.started = system_acts.wall_clock_text()
+        self._executions.set(execution.activity_id, execution)
+        loop = self._loop
+        if loop is None:
+            running = asyncio._get_running_loop()
+            if running is not None:
+                self._kernel._attach_event_loop(running)
+                self._notify('WARNING', 'kernel.loop_auto_attached',
+                             f'ядро прицепилось к работающему циклу само при запуске тула «{execution.tool_name}»: '
+                             f'сигнал kernel_attach_event_loop_non_atomic() не был дан')
+                loop = self._loop
+        if loop is None:
+            self._pending.append(execution)
+        else:
+            self._schedule(execution, loop)
+
+    def _schedule(self, execution, loop):
+        execution.handle = spawn_kernel_task(self._run_async, execution, name=f'tools.body:{execution.tool_name}',
+                                             loop=loop, on_done=lambda handle: self._task_done(execution, handle),
+                                             context=detached_context())
+
+    def _task_done(self, execution, handle):
+        """Задача-обвязка завершилась, а запись исполнения жива: отмена прилетела до первой строки обвязки (снос
+        активности сразу после постановки) или обвязка упала сама — финал доводится отсюда, а падение — громко."""
+        if not self._kernel.is_alive() or not self._executions.contains(execution.activity_id):
+            return
+        error = handle.error
+        if error is not None and not isinstance(error, asyncio.CancelledError):
+            self._notify('ERROR', 'tools.harness_failed',
+                         f'обвязка тула «{execution.tool_name}» ({execution.activity_id.value}) упала: '
+                         f'{type(error).__name__}: {error}; активность завершается принудительно')
+        execution.stage = STAGE_FINISHING
+        if execution.stop_reason is None:
+            execution.stop_reason = STOP_CANCELLED
+        self._finish_atomic(execution, OUTCOME_STOPPED,
+                            self._stop_note(execution, execution.stop_reason, self._language()),
+                            None if error is None else f'{type(error).__name__}: {error}')
+
+    def on_activity_deleted(self, activity):
+        """Активность снята с реестра (любой дорогой): работающее тело останавливается, ожидающие будятся."""
+        found, execution = self._executions.try_get(activity.id)
+        if found and execution.stop_reason is None and execution.stage != STAGE_FINISHING:
+            execution.stop_reason = STOP_DELETED
+            self._cancel_task(execution)
+        self._poke()
+
+    def cancel_execution(self, activity_id, reason):
+        found, execution = self._executions.try_get(activity_id)
+        if found and execution.stop_reason is None:
+            execution.stop_reason = reason
+            self._cancel_task(execution)
+
+    def execution_exists(self, activity_id):
+        return self._executions.contains(activity_id)
+
+    async def wait_execution_gone_async(self, activity_id):
+        while self._executions.contains(activity_id):
+            if not self._kernel.is_alive():
+                return
+            await self._changes.try_wait_for(self._quantum_value())
+
+    def _cancel_task(self, execution):
+        handle = execution.handle
+        task = handle.task if handle is not None else None
+        if task is None or task.done():
+            return
+        loop = self._loop
+        if loop is None or in_loop_thread():
+            task.cancel()
+        else:
+            loop.call_soon_threadsafe(task.cancel)
+
+    def _poke(self):
+        loop = self._loop
+        if loop is None:
+            return
+        if in_loop_thread():
+            self._changes.set()
+        else:
+            loop.call_soon_threadsafe(self._changes.set)
+
+    # --- обвязка (вне замка) ---
+
+    async def _run_async(self, execution):
+        """Задача-обвязка (арх 020 §2; записка §5.2): кадр, скоуп актов, функция-проверка, тело, финал."""
+        if execution.stop_reason is not None:
+            self._finish_atomic(execution, OUTCOME_STOPPED, None, None)
+            return
+        frame = ActionFrame(kind='tool_body', module=execution.owner, activity=execution.activity_id.value,
+                            room=execution.room_id.value if execution.room_id is not None else None,
+                            entity=execution.tool_name)
+        outcome, message, error_text = OUTCOME_VOID, None, None
+        language = self._language()
+        name = execution.tool_name
+        try:
+            with frame_scope(frame), allowed_acts_scope(('*',) if execution.external else ()):
+                allowed = True
+                if execution.launch_check is not None:
+                    execution.stage = STAGE_CHECKING
+                    with frame_scope(ActionFrame(kind='module_function', module=execution.caller,
+                                                 entity='launch_check')), unrestricted_acts_scope():
+                        try:
+                            allowed = bool(await execution.launch_check())
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as error:
+                            allowed = False
+                            error_text = f'{type(error).__name__}: {error}'
+                            message = self._note(texts.LAUNCH_CHECK_ERROR, language, execution,
+                                                 name=name, error=error_text)
+                    if not allowed and message is None:
+                        message = self._note(texts.LAUNCH_REFUSED, language, execution, name=name)
+                        error_text = 'launch refused by the pre-launch check'
+                if allowed:
+                    execution.stage = STAGE_RUNNING
+                    try:
+                        result = await execution.body(**execution.real_arguments)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as error:
+                        outcome = OUTCOME_ERROR
+                        error_text = f'{type(error).__name__}: {error}'
+                        message = self._note(texts.BODY_ERROR, language, execution, name=name, error=error_text)
+                        self._notify('ERROR', 'tools.body_error',
+                                     f'тело тула «{name}» (модуль «{execution.owner}», активность '
+                                     f'{execution.activity_id.value}) упало: {error_text}')
+                    else:
+                        outcome, message, error_text = self._result(execution, result, language)
+                else:
+                    outcome = OUTCOME_ERROR
+        except asyncio.CancelledError:
+            outcome = OUTCOME_STOPPED
+            reason = execution.stop_reason or STOP_CANCELLED
+            execution.stop_reason = reason
+            if reason == STOP_SHUTDOWN or not self._kernel.is_alive():
+                execution.stage = STAGE_FINISHING
+                self._executions.try_remove(execution.activity_id)
+                return                                  # ядро завершается: финала нет, писать некуда и нечем
+            message = self._stop_note(execution, reason, language)
+        finally:
+            execution.stage = STAGE_FINISHING
+        self._finish_atomic(execution, outcome, message, error_text)
+
+    def _stop_note(self, execution, reason, language):
+        """Замечание в ленту об остановке по причине: таймаут (банк или свой текст тула), выгрузка, отмена;
+        при удалении снаружи — ничего (писать некуда)."""
+        name = execution.tool_name
+        if reason == STOP_TIMEOUT:
+            self._variant += 1
+            if execution.tool is not None and execution.tool.timeout_text is not None:
+                return self._message(texts.pick(execution.tool.timeout_text, language), execution)
+            return self._message(texts.timeout_text(language, name, execution.timeout, self._variant), execution)
+        if reason == STOP_UNLOADED:
+            return self._note(texts.UNLOADED, language, execution, name=name)
+        if reason == STOP_CANCELLED:
+            return self._note(texts.INTERRUPTED, language, execution, name=name)
+        return None
+
+    @staticmethod
+    def _message(text, execution):
+        return Message((TextChunk(text),), author=execution.activity_id)
+
+    def _note(self, bank, language, execution, **values):
+        return self._message(texts.pick(bank, language).format(**values), execution)
+
+    def _result(self, execution, result, language):
+        """Исход тела: `None` — void; строка, чанк, кортеж строк и чанков, `Message` — финальное сообщение."""
+        if result is None:
+            return OUTCOME_VOID, None, None
+        if isinstance(result, Message):
+            if result.author is None:
+                result._set('_author', execution.activity_id)
+            return OUTCOME_RESULT, result, None
+        if isinstance(result, str):
+            return OUTCOME_RESULT, self._message(result, execution), None
+        if isinstance(result, Chunk):
+            return OUTCOME_RESULT, Message((result,), author=execution.activity_id), None
+        if isinstance(result, (tuple, list)) and result and all(isinstance(item, (str, Chunk)) for item in result):
+            chunks = tuple(TextChunk(item) if isinstance(item, str) else item for item in result)
+            return OUTCOME_RESULT, Message(chunks, author=execution.activity_id), None
+        error_text = f'unsupported result type {type(result).__name__}'
+        return OUTCOME_ERROR, self._note(texts.BAD_RESULT, language, execution, name=execution.tool_name,
+                                         type=type(result).__name__), error_text
+
+    @atomic_operation('tools.finish')
+    def _finish_atomic(self, execution, outcome, message, error_text):
+        """Финал одной атомарной операцией (арх 020 §2 шаги 3–6): активность жива — финальное сообщение, событие
+        «завершила исполнение», удаление внутренней дверью; активности нет — событие «тело завершилось после
+        удаления» и оповещение (не для ждуна). Запись исполнения снимается, ожидающие будятся."""
+        if not self._kernel.is_alive() or not self._executions.contains(execution.activity_id):
+            return
+        activities = self._activities
+        activity_id = execution.activity_id
+        found, activity = activities._registry.try_get(activity_id)
+        if found:
+            if message is not None:
+                activities._place(activity, message, None)
+            try:
+                self._events.kernel_emit_lazy_atomic(TOOL_FINISHED, lambda: ToolFinishedPayload(
+                    activity_id=activity_id, tool_name=execution.tool_name, room_id=execution.room_id, outcome=outcome,
+                    stop_reason=execution.stop_reason, error_text=error_text))
+            except Exception as error:
+                # Нарушение протокола обработчиком (событийный менеджер бросает эмитенту) не должно оставить
+                # активность бессмертной: финал доводится до удаления, а поломка — громко в оповещение.
+                self._notify('ERROR', 'tools.finish_event_failed',
+                             f'событие «{TOOL_FINISHED}» для «{execution.tool_name}» ({activity_id.value}) сорвано: '
+                             f'{type(error).__name__}: {error}; активность всё равно завершается')
+            self._executions.try_remove(activity_id)
+            activities._delete_by_harness(activity_id)
+        else:
+            self._executions.try_remove(activity_id)
+            self._events.kernel_emit_lazy_atomic(TOOL_BODY_FINISHED_AFTER_DELETE, lambda: ToolFinishedPayload(
+                activity_id=activity_id, tool_name=execution.tool_name, room_id=execution.room_id, outcome=outcome,
+                stop_reason=execution.stop_reason, error_text=error_text))
+            if not execution.is_waiter:
+                self._notify('WARNING', 'tools.body_finished_after_delete',
+                             f'тело тула «{execution.tool_name}» (активность {activity_id.value}) завершилось после '
+                             f'того, как активность была удалена снаружи (исход {outcome}); результат никуда не записан')
+        self._poke()
+
+    async def _room_waiter_async(self, room_id):
+        """Тело-ждун комнаты (арх 030 §1): ждать смерти корневой по Правилу 3, добрать содержимое сносом, вернуть void."""
+        activities = self._activities
+        root_id = activities.kernel_get_activity_atomic(room_id).root_id
+        while activities.kernel_activity_exists_atomic(root_id):
+            if not activities.kernel_activity_exists_atomic(room_id):
+                return None
+            await self._changes.try_wait_for(self._quantum_value())
+        if activities.kernel_activity_exists_atomic(room_id):
+            activities._delete_room_contents_long_atomic(room_id)
+        return None
+
+    # --- таймауты (арх 044 §7б) ---
+
+    def _paused(self):
+        found, value = self._kernel.globals.kernel_global_try_get_atomic('kernel_pause')
+        return bool(found and value)
+
+    async def _tick_async(self, woken):
+        if self._paused():
+            return
+        for execution in self._executions.values_snapshot():
+            if execution.timeout == 0 or execution.stop_reason is not None or execution.stage == STAGE_WAITING_LOOP:
+                continue
+            execution.elapsed += 1
+            # Счётчик — в тактах тикера; дедлайн — таймаут в секундах, переведённый в такты (1 Гц: такт = секунда).
+            if execution.elapsed * self._tick >= execution.timeout:
+                execution.stop_reason = STOP_TIMEOUT
+                self._cancel_task(execution)
+
+    def _tick_failed(self, error):
+        self._notify('ERROR', 'tools.timeout_tick_failed', f'такт тикера таймаутов упал: {error!r}')
+
+    # --- снимки (интерфейс; заход 1.15) ---
+
+    def _get_i_state(self):
+        """I-состояние менеджера: счётчики таймаутов по активностям (арх 044 §7б)."""
+        return tuple((execution.activity_id, execution.elapsed) for execution in self._executions.values_snapshot()
+                     if execution.timeout)
+
+    def _restore_tool_state(self, activity_id, state):
+        raise NotImplementedError('восстановление инструментальной активности из снимка — заход 1.15 (пер-туловая '
+                                  'тройка модуля, событие возврата функции-проверки, новый ждун комнаты)')
+
+    def debug_snapshot(self):
+        snapshot = super().debug_snapshot()
+        snapshot.update({'tools': len(self._view), 'aliases': len(self._alias_view),
+                         'running': self._executions.size(), 'pending': len(self._pending)})
+        return snapshot

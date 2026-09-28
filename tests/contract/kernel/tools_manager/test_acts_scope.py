@@ -17,8 +17,22 @@ from sync.tasks import spawn_task
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase, ToolsContractCase, as_module
 
 
+#: Тела актов — без замыканий (гейт 041 §2): счётчики вызовов — на уровне модуля теста.
+_CALLS = []
+
+
 def ping():
     return 'pong'
+
+
+def counting():
+    _CALLS.append(1)
+    return 'x'
+
+
+def probe():
+    _CALLS.append(1)
+    return 'ok'
 
 
 class ActsScopeMechanicsTest(ToolsContractCase):
@@ -34,12 +48,7 @@ class ActsScopeMechanicsTest(ToolsContractCase):
                                                                     kind=KIND_ATOMIC)
 
     def test_scope_allows_by_pattern_and_refuses_the_rest_before_the_body(self):
-        calls = []
-
-        def counting():
-            calls.append(1)
-            return 'x'
-
+        _CALLS.clear()
         with as_module('m'):
             act = self.kernel.acts.kernel_register_act_atomic('m.count', counting, ('test',), (), SYNC, 'c',
                                                               kind=KIND_ATOMIC)
@@ -50,7 +59,7 @@ class ActsScopeMechanicsTest(ToolsContractCase):
                     act.run()
                 self.assertIn('m.count', str(caught.exception))
                 self.assertIn('m.pi*', str(caught.exception))
-            self.assertEqual(calls, [], 'тело акта не вызывалось')
+            self.assertEqual(_CALLS, [], 'тело акта не вызывалось')
             with allowed_acts_scope(()):
                 with self.assertRaises(ActNotAllowedError):
                     self.act.run()
@@ -92,12 +101,7 @@ class ToolExternalFlagTest(ToolsAsyncContractCase):
         await super().asyncSetUp()
         self.kernel = self.make_tools_kernel()
         self.room_id, self.root = self.room(self.kernel)
-        self.body_calls = []
-
-        def probe():
-            self.body_calls.append(1)
-            return 'ok'
-
+        _CALLS.clear()
         with as_module('net'):
             self.act = self.kernel.acts.kernel_register_act_atomic('net.probe', probe, ('net',), (), SYNC, 'probe',
                                                                    kind=KIND_ATOMIC)
@@ -122,10 +126,10 @@ class ToolExternalFlagTest(ToolsAsyncContractCase):
         self.assertEqual(len(errors), 1)
         self.assertIn('internal', errors[0])
         self.assertIn('net.probe', errors[0])
-        self.assertEqual(self.body_calls, [], 'тело акта не вызывалось')
+        self.assertEqual(_CALLS, [], 'тело акта не вызывалось')
         payload = await self.run_tool(self.kernel, self.root, 'external')
         self.assertEqual(payload.outcome, 'result')
-        self.assertEqual(self.body_calls, [1])
+        self.assertEqual(_CALLS, [1])
 
     async def test_a_tool_without_the_flag_still_writes_to_its_feed(self):
         async def chatty(**kwargs):

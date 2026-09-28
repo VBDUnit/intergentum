@@ -37,7 +37,7 @@ class AscendingSearchTest(UnitsContractCase):
         self._mark(kernel, root, 'root', {'type': 'tool'})
         tool_id = self.tool(kernel, root)
         self._mark(kernel, tool_id, 'tool')
-        from kernel.entities.activity import AgentActivityParams
+        from kernel.entities.activity import AgentActivityParams, RoomLaunchParams
         from tests.contract.kernel.data_units._support import as_activity
         with as_activity('tester', tool_id, room_id):
             grandchild = acts.kernel_create_agent_activity_atomic(room_id, AgentActivityParams())
@@ -74,10 +74,10 @@ class AscendingSearchTest(UnitsContractCase):
         acts = kernel.activities
         outer_room, outer_root = self.room(kernel)
         self._mark(kernel, outer_root, 'outer')
-        from kernel.entities.activity import AgentActivityParams
+        from kernel.entities.activity import AgentActivityParams, RoomLaunchParams
         from tests.contract.kernel.data_units._support import as_activity
         with as_activity('tester', outer_root, outer_room):
-            inner_room = acts.kernel_create_room_atomic(outer_root, AgentActivityParams())
+            inner_room = acts.kernel_try_create_room_atomic(outer_root, RoomLaunchParams(AgentActivityParams()))
         inner_root = acts.kernel_get_activity_info_atomic(inner_room).root_activity_id
         self._mark(kernel, inner_root, 'inner')
         with as_module('a'):

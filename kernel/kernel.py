@@ -21,7 +21,9 @@ from kernel.blocks.manager import KernelBlockManager
 from kernel.action_context import action_context_snapshot
 from kernel.events import KernelEventManager
 from kernel.globals.manager import KernelGlobalVariablesManager
+from kernel import language as language_module
 from kernel.rules.engine import KernelRulesEngine
+from kernel.tools.manager import KernelToolManager
 from kernel.lib.repetition import find_repetition
 from kernel.lock import KernelLock
 from kernel.notifications import BootLog, KernelNotifications
@@ -49,10 +51,12 @@ class Kernel:
     #: блоков — после событий (оповещает при старте, рождает задачи; ходит на диск актами `block.*`); менеджер
     #: активностей — после блоков (ленты держат сообщения с чанками, чанки — блоки; вердикт 1.6); менеджер глобальных —
     #: после актов и событий (регистрирует тип события, память трогает только актами; навык `globals-manager` §0);
-    #: движок правил — последним (живые параметры `{{global.*}}` читает актом глобальных; записка 1.9 §1).
+    #: движок правил — после глобальных (живые параметры `{{global.*}}` читает актом глобальных; записка 1.9 §1);
+    #: менеджер тулов — последним (обвязка стоит на активностях, событиях, актах и языке; приложение к ТЗ 1.10).
     SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('notifications', KernelNotifications),
                   ('events', KernelEventManager), ('blocks', KernelBlockManager), ('activities', KernelActivityManager),
-                  ('globals', KernelGlobalVariablesManager), ('rules', KernelRulesEngine))
+                  ('globals', KernelGlobalVariablesManager), ('rules', KernelRulesEngine),
+                  ('tools', KernelToolManager))
     #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
     _alive_kernel = None
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
@@ -71,6 +75,7 @@ class Kernel:
         self._constructing = None
         self._alive = False
         self._event_loop = None
+        self._language = None
         # Флаг — сам факт «ядро собирается или живёт»: проверять `is_alive()` нельзя, окно между
         # регистрацией и стартом пустило бы второе ядро. CompareExchange 0→1 выигрывает ровно один конструктор.
         if Kernel._alive_flag.compare_exchange(0, 1) != 0:
@@ -146,6 +151,10 @@ class Kernel:
     def rules(self):
         return self._subsystem_for('rules')
 
+    @property
+    def tools(self):
+        return self._subsystem_for('tools')
+
     def subsystem(self, name):
         return self._subsystem_for(name)
 
@@ -155,6 +164,21 @@ class Kernel:
     @property
     def settings(self):
         return self._settings
+
+    @property
+    def language(self):
+        """Язык системы (`ru` / `en`): настройка `kernel_language`, при `auto` — язык ОС актом `sys.locale`
+        (первое обращение — после старта менеджера актов); умолчание всех функций с параметром языка."""
+        if self._language is None:
+            setting = self._settings.kernel_language
+            locale_text = None
+            if setting == language_module.AUTO:
+                from kernel.acts.builtin.sys import LOCALE_ACT_NAME
+                from kernel.atomic import silent_acts_scope
+                with silent_acts_scope():
+                    locale_text = self.acts.kernel_get_act_atomic(LOCALE_ACT_NAME).run().value
+            self._language = language_module.resolve_language(setting, locale_text)
+        return self._language
 
     @property
     def bootlog(self):

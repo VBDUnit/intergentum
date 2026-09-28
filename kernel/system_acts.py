@@ -8,6 +8,8 @@
 случайностью — диагностируемая ошибка. Каждый вызов здесь — полный конвейер акта (события, затенение, граница).
 """
 
+from kernel.acts import scope as acts_scope
+
 _acts = None
 
 
@@ -51,18 +53,23 @@ def _bound(what):
 
 def monotonic():
     """Монотонные секунды актом `sys.time.monotonic`."""
-    return _bound('монотонные часы').monotonic.run().value
+    with acts_scope.unrestricted_acts_scope():
+        return _bound('монотонные часы').monotonic.run().value
 
 
 def monotonic_or_none():
     """То же, но до привязки — `None` (сторожа, которым до старта актов мерить нечего)."""
     acts = _acts
-    return None if acts is None else acts.monotonic.run().value
+    if acts is None:
+        return None
+    with acts_scope.unrestricted_acts_scope():
+        return acts.monotonic.run().value
 
 
 def local_time():
     """`(год, месяц, день, час, минута, секунда, микросекунда, смещение UTC)` актом `sys.time.local`."""
-    return _bound('местное время').local.run().value
+    with acts_scope.unrestricted_acts_scope():
+        return _bound('местное время').local.run().value
 
 
 def wall_clock_text():
@@ -84,8 +91,10 @@ def local_day_time():
 
 def random_bytes(count):
     """Случайные байты актом `sys.random.bytes` — зерно генератора ядра, одно обращение за жизнь процесса."""
-    return _bound('случайные байты').random.run(count).value
+    with acts_scope.unrestricted_acts_scope():
+        return _bound('случайные байты').random.run(count).value
 
 
 def pid():
-    return _bound('id процесса').pid.run().value
+    with acts_scope.unrestricted_acts_scope():
+        return _bound('id процесса').pid.run().value

@@ -12,7 +12,7 @@ import shutil
 import tempfile
 
 from kernel.action_context import ActionFrame, frame_scope
-from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
+from kernel.entities.activity import AgentActivityParams, RoomLaunchParams, ToolLaunchParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.events import FORM_SYNC
@@ -30,6 +30,27 @@ PERIOD = 3600.0
 
 def as_module(name):
     return frame_scope(ActionFrame(kind='module_function', module=name))
+
+
+async def _never_returns(**kwargs):
+    """Тело тула-пустышки для тестов лент: ждёт, пока активность не снесут (тесты 1.7 управляют жизнью сами)."""
+    import asyncio
+    while True:
+        await asyncio.sleep(0.05)
+
+
+def _ensure_tool(kernel, name, arguments, module):
+    """Зарегистрировать тул-пустышку под данные аргументы, если его ещё нет (аргументы — по видам переданных)."""
+    from kernel.tools import ToolArgument
+    tools = kernel.tools
+    with as_module(module):
+        if tools.kernel_tool_exists_atomic(name):
+            return
+        specs = tuple(ToolArgument(arg_name, 'text' if isinstance(value, str) else 'chunks',
+                                   {'ru': f'аргумент {arg_name}', 'en': f'argument {arg_name}'}, optional=True)
+                      for arg_name, value in arguments)
+        tools.kernel_register_tool_atomic(name, _never_returns, {'ru': 'тул-пустышка', 'en': 'dummy tool'}, specs,
+                                          default_timeout=0)
 
 
 def as_activity(module, activity_id, room_id=None):
@@ -66,7 +87,10 @@ class _UnitsMixin:
         """Комната с корневой (по умолчанию агентной); вернуть `(room_id, root_id)`."""
         acts = kernel.activities
         with as_module(module):
-            room_id = acts.kernel_create_room_atomic(emitter, params if params is not None else AgentActivityParams())
+            root = params if params is not None else AgentActivityParams()
+            if isinstance(root, ToolLaunchParams):
+                _ensure_tool(kernel, root.tool_name, root.arguments, module)
+            room_id = acts.kernel_try_create_room_atomic(emitter, RoomLaunchParams(root))
             root_id = acts.kernel_get_activity_info_atomic(room_id).root_activity_id
         return room_id, root_id
 
@@ -77,6 +101,8 @@ class _UnitsMixin:
 
     @staticmethod
     def tool(kernel, emitter_id, name='dummy_tool', arguments=(), module='tester'):
+        """Инструментальная активность тула-пустышки: тул регистрируется по факту (с 1.10 ядро требует регистрацию)."""
+        _ensure_tool(kernel, name, arguments, module)
         with as_module(module):
             return kernel.activities.kernel_create_tool_activity_atomic(emitter_id, ToolLaunchParams(name, arguments))
 

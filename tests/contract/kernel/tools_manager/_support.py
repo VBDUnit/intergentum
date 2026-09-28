@@ -15,7 +15,7 @@ from tests.contract.kernel.data_units._support import UnitsAsyncContractCase, Un
 from tests.contract.sync._support import DEADLINE
 
 __all__ = ('ToolsContractCase', 'ToolsAsyncContractCase', 'as_module', 'A', 'DESCRIPTION', 'TOOL_FINISHED',
-           'TOOL_BODY_FINISHED_AFTER_DELETE')
+           'TOOL_BODY_FINISHED_AFTER_DELETE', 'keep')
 
 DESCRIPTION = {'ru': 'тестовый тул', 'en': 'test tool'}
 TOOL_FINISHED = 'tool_activity_finished_atomic'
@@ -32,6 +32,11 @@ def A(name, kind='text', *, optional=False, secret=False):
 
 async def noop_body(**kwargs):
     return None
+
+
+def keep(store, key, value):
+    """Запомнить значение в словаре из синхронного обработчика: обработчик обязан вернуть None."""
+    store.setdefault(key, value)
 
 
 class _ToolsMixin:

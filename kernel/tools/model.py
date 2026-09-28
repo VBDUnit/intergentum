@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Модель менеджера тулов (арх 044 §2; приложение к ТЗ 1.10 §1): неизменяемая регистрация `Tool`, аргумент
+`ToolArgument`, дескриптор изменений `ToolChanges`, снимки наружу (`ToolInfo`, `GroupInfo`, `RunningTool`,
+`SimpleToolRegistration`), нагрузки смысловых событий."""
+import dataclasses
+import types
+
+from kernel.events import SCOPE_UNDER_LOCK, EventPayload, declare_event_kind
+from kernel.language import DEFAULT_LANGUAGE
+
+TEXT = 'text'
+CHUNKS = 'chunks'
+ARGUMENT_KINDS = (TEXT, CHUNKS)
+#: Опциональный тул без группы получает эту группу при регистрации (концепт 044).
+ADDITIONAL_TOOLS_GROUP = 'additional_tools'
+ADDITIONAL_TOOLS_DESCRIPTION = {'ru': 'дополнительные скрытые тулы разной функциональности',
+                                'en': 'additional hidden tools of various functionality'}
+#: Зарезервированные имена аргументов (арх 044 §2.1): ключ имени тула во всех колеях вызова.
+RESERVED_ARGUMENT_NAMES = frozenset(('tool',))
+#: Потолок таймаута жизни: [0, 2⁶⁴), кламп везде (арх 044 §7б).
+MAX_TIMEOUT = 2 ** 64 - 1
+
+#: Исходы завершения исполнения (нагрузка события «завершила исполнение»).
+OUTCOME_RESULT = 'result'
+OUTCOME_VOID = 'void'
+OUTCOME_ERROR = 'error'
+OUTCOME_STOPPED = 'stopped'
+#: Причины остановки задачи-обвязки (приложение к ТЗ 1.10 §9).
+STOP_DELETED = 'deleted'
+STOP_CANCELLED = 'cancelled'
+STOP_TIMEOUT = 'timeout'
+STOP_UNLOADED = 'unloaded'
+STOP_SHUTDOWN = 'shutdown'
+#: Стадии записи исполнения (арх 020 §3).
+STAGE_WAITING_LOOP = 'waiting_loop'
+STAGE_CHECKING = 'checking'
+STAGE_RUNNING = 'running'
+STAGE_FINISHING = 'finishing'
+
+#: Смысловые события (каталог событий, строка 11; приложение к ТЗ 1.10 §9): под замком — выпускает атомарная
+#: операция финала обвязки.
+TOOL_FINISHED = declare_event_kind('tool_activity_finished_atomic', SCOPE_UNDER_LOCK,
+                                   'инструментальная активность завершила исполнение (активность цела, лента финальна)')
+TOOL_BODY_FINISHED_AFTER_DELETE = declare_event_kind(
+    'tool_body_finished_after_delete_atomic', SCOPE_UNDER_LOCK,
+    'тело тула завершилось после того, как его активность была удалена (снос снаружи)')
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class ToolFinishedPayload(EventPayload):
+    """Нагрузка событий завершения: идентификатор, тул, комната, исход, причина остановки, текст ошибки."""
+
+    activity_id: object = None
+    tool_name: str = ''
+    room_id: object = None
+    outcome: str = ''
+    stop_reason: str | None = None
+    error_text: str | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ToolArgument:
+    """Аргумент тула: имя, вид (`text` | `chunks`), описание (словарь языков), опциональность, секретность."""
+
+    name: str
+    kind: str = TEXT
+    description: object = None
+    optional: bool = False
+    secret: bool = False
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Tool:
+    """Регистрация тула — неизменяема; изменение тула — подмена записи (приложение к ТЗ 1.10 §2)."""
+
+    name: str
+    aliases: tuple
+    description: types.MappingProxyType
+    group: str | None
+    visible: bool
+    required: bool
+    external: bool
+    meta: tuple
+    arguments: tuple
+    body: object
+    wraps_next_call: bool
+    default_timeout: int
+    timeout_text: types.MappingProxyType | None
+    owner: str
+
+    @property
+    def secret_names(self):
+        return frozenset(argument.name for argument in self.arguments if argument.secret)
+
+    def argument(self, name):
+        for argument in self.arguments:
+            if argument.name == name:
+                return argument
+        return None
+
+
+class _Absent:
+    __slots__ = ()
+
+    def __repr__(self):
+        return 'ABSENT'
+
+
+#: «Поле не меняется» в дескрипторе изменений (отличимо от `None`, который бывает значением: группа).
+ABSENT = _Absent()
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class ToolChanges:
+    """Что меняется у тула (арх 044 §6): всё, кроме имени, алиасов и флага внешнего взаимодействия."""
+
+    name: object = ABSENT
+    aliases: object = ABSENT
+    external: object = ABSENT
+    description: object = ABSENT
+    arguments: object = ABSENT
+    meta: object = ABSENT
+    group: object = ABSENT
+    visible: object = ABSENT
+    required: object = ABSENT
+    wraps_next_call: object = ABSENT
+    default_timeout: object = ABSENT
+    timeout_text: object = ABSENT
+
+
+def describe(descriptions, language, system_language):
+    """Текст описания на языке: нет языка — язык системы, нет и его — английский, нет и его — первый."""
+    language = language or system_language()
+    text = descriptions.get(language)
+    if text is None:
+        text = descriptions.get(DEFAULT_LANGUAGE)
+    if text is None and descriptions:
+        text = next(iter(descriptions.values()))
+    return text
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ToolInfo:
+    """Дескриптор тула наружу: всё, кроме тела; снимок по природе."""
+
+    name: str
+    aliases: tuple
+    description: dict
+    group: str | None
+    visible: bool
+    required: bool
+    external: bool
+    meta: tuple
+    arguments: tuple
+    wraps_next_call: bool
+    default_timeout: int
+    effective_timeout: int
+    timeout_text: dict | None
+    owner: str
+    _language: object = dataclasses.field(default=None, repr=False, compare=False)
+
+    def describe(self, language=None):
+        return describe(self.description, language, self._language)
+
+    def describe_argument(self, name, language=None):
+        argument = next((item for item in self.arguments if item.name == name), None)
+        if argument is None:
+            raise KeyError(f'у тула «{self.name}» нет аргумента «{name}»')
+        return describe(argument.description, language, self._language)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class GroupInfo:
+    """Данные группы для каталога распознавателя: имя, описание (у `additional_tools`), тулы по обязательности."""
+
+    name: str
+    description: dict | None
+    optional_tools: tuple
+    required_tools: tuple
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RunningTool:
+    """Снимок записи реестра исполнений (арх 020 §3)."""
+
+    activity_id: object
+    tool_name: str
+    owner: str
+    room_id: object
+    started: str | None
+    stage: str
+    stop_reason: str | None
+    timeout: int
+    elapsed: int
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class SimpleToolRegistration:
+    """Итог упрощённой регистрации: дескриптор тула и имя приватного акта (`None` у внутреннего тула)."""
+
+    tool: ToolInfo
+    act_name: str | None

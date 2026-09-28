@@ -5,6 +5,7 @@
 Все акты — атомарные (ничего не ждут, спрашивают ОС/процесс из памяти), публичные, категории `system` +
 `local`. Тела — обычные функции без замыканий; единственное место ядра, где `time`/`os`/`secrets` легальны.
 """
+import locale
 import os
 import platform
 import secrets
@@ -58,6 +59,34 @@ def hostname():
 def env_get(name):
     """Значение переменной окружения или `None`."""
     return os.environ.get(name)
+
+
+LOCALE_ACT_NAME = 'sys.locale'
+
+
+def locale_text():
+    """Текст локали ОС для языка системы (`kernel_language = "auto"`) или `None`: POSIX — `LC_ALL`, `LC_MESSAGES`,
+    `LANG`; Windows — язык интерфейса пользователя; иначе — то, что знает `locale`."""
+    if sys.platform != 'win32':
+        for name in ('LC_ALL', 'LC_MESSAGES', 'LANG'):
+            value = os.environ.get(name)
+            if value:
+                return value
+    else:
+        try:
+            import ctypes
+            langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+            primary = langid & 0x3FF
+            names = {0x19: 'ru_RU', 0x09: 'en_US'}
+            if primary in names:
+                return names[primary]
+        except (OSError, AttributeError):
+            pass
+    try:
+        language, _ = locale.getlocale()
+    except ValueError:
+        return None
+    return language
 
 
 def cpu_count():
@@ -138,6 +167,7 @@ def _acts(kernel=None):
         _spec(PID_ACT_NAME, pid, 'идентификатор процесса'),
         _spec('sys.hostname', hostname, 'имя хоста'),
         _spec('sys.env.get', env_get, 'переменная окружения или None', (ActArgument('name', kind='str'),)),
+        _spec(LOCALE_ACT_NAME, locale_text, 'текст локали ОС или None'),
         _spec('sys.cpu_count', cpu_count, 'число процессоров'),
         _spec('sys.platform', platform_info, 'система, релиз, машина, версия python'),
         _spec(MEMORY_ACT_NAME, memory_info, 'ОЗУ машины без файла подкачки: (всего, доступно) байт или None'),
