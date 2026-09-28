@@ -163,7 +163,7 @@ kernel/kernel.py            — подсистема ('tools', KernelToolManager
 ## 7. Скоуп актов
 `kernel/acts/scope.py`: `contextvars`-переменная «действующее ограничение» (кортеж шаблонов или `None`);
 `allowed_acts_scope(patterns)` заменяет, `unrestricted_acts_scope()` снимает; выход восстанавливает.
-`ExternalAct.run` / `run_async`: ограничение есть и имя не подходит → `ActNotAllowedInScopeError` до события «перед».
+`ExternalAct.run` / `run_async`: ограничение есть и имя не подходит → `ActNotAllowedError` до события «перед».
 Антискоуп: `_OperationScope` (атомарные и долгие операции), обёртки `system_acts`, собственные вызовы актов
 менеджеров; `detached_context()` сбрасывает. Правило «последний скоуп заменяет предыдущие» — намеренно.
 
