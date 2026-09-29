@@ -65,8 +65,8 @@ class LiveActivityTest(UnitsContractCase):
             first = agent.add_message_atomic(text_message('1'))
             second = acts.kernel_add_message_atomic(root, text_message('2'))
             self.assertEqual([p.message_id for p in added], [first, second])
-            self.assertEqual(agent.feed_length_atomic(), 2)
-            self.assertEqual([m.chunks_non_atomic()[0].text for m in agent.messages_non_atomic()], ['1', '2'])
+            self.assertEqual(agent.feed_length_atomic(), 3, 'первое сообщение комнаты + два')
+            self.assertEqual([m.chunks_non_atomic()[0].text for m in agent.messages_non_atomic() if m.author != room_id], ['1', '2'])
             live = agent.get_message_atomic(first)
             self.assertEqual(live.activity_id, root)
             live.append_chunk_atomic(TextChunk('a'))
@@ -82,10 +82,10 @@ class LiveActivityTest(UnitsContractCase):
             self.assertTrue(live.is_deleted)
             self.assertIsNone(live.activity_id)
             self.assertEqual([p.message_id for p in removed], [first])
-            self.assertEqual(agent.feed_length_atomic(), 1)
+            self.assertEqual(agent.feed_length_atomic(), 2, 'первое сообщение комнаты и второе')
             # Комната и корневая — одна лента: методы обоих объектов видят одно.
-            self.assertEqual(room.feed_length_atomic(), 1)
-            self.assertEqual(room.feed_snapshot_non_atomic().messages[0].id, second)
+            self.assertEqual(room.feed_length_atomic(), 2)
+            self.assertEqual(room.feed_snapshot_non_atomic().messages[1].id, second)
 
     def test_activity_methods_for_lineage_children_and_deletion(self):
         kernel = self.make_units_kernel()

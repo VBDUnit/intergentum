@@ -7,7 +7,9 @@ import types
 
 from kernel.language import REQUIRED_LANGUAGES
 from kernel.tools.errors import ToolRegistrationError
-from kernel.tools.model import ARGUMENT_KINDS, MAX_TIMEOUT, RESERVED_ARGUMENT_NAMES, ToolArgument
+from kernel.entities.meta import AREAS, MetaKeyError, validate_key_name
+from kernel.tools.model import (ARGUMENT_KINDS, MAX_TIMEOUT, RESERVED_ARGUMENT_NAMES, TEXT, RoomAgentRootCreateParameters,
+                                RoomRootCreateParameters, RoomToolRootCreateParameters, ToolArgument)
 
 _NAME_CHARS = frozenset('abcdefghijklmnopqrstuvwxyz0123456789_')
 KERNEL_PREFIX = 'kernel_'
@@ -43,7 +45,7 @@ def check_body(name, body):
 
 def check_description(name, description, what='описание тула'):
     """Словарь «язык → непустой текст» с обязательными `ru` и `en`; вернуть неизменяемое отображение."""
-    if not isinstance(description, dict):
+    if not isinstance(description, (dict, types.MappingProxyType)):
         raise ToolRegistrationError(f'{what} «{name}» — словарь языков {{"ru": …, "en": …}}, получено '
                                     f'{type(description).__name__}')
     for language, text in description.items():
@@ -105,6 +107,47 @@ def check_group(name, group):
     if not isinstance(group, str) or not group.strip():
         raise ToolRegistrationError(f'тул «{name}»: группа — непустая строка или None')
     return group
+
+
+def check_room_root(name, root, arguments, wraps_next_call):
+    """Декларация корня комнатного тула (приложение §4а): класс из иерархии; объявленные аргументы существуют и
+    текстовые; корень-тул требует `wraps_next_call`, корень-агент его запрещает; ключи меты — по канону."""
+    if not isinstance(root, RoomRootCreateParameters) or type(root) is RoomRootCreateParameters:
+        raise ToolRegistrationError(f'комнатный тул «{name}»: декларация корня — RoomToolRootCreateParameters или '
+                                    f'RoomAgentRootCreateParameters, получено {type(root).__name__}')
+    by_name = {argument.name: argument for argument in arguments}
+
+    def declared(argument_name, what):
+        if not isinstance(argument_name, str) or argument_name.casefold() not in by_name:
+            raise ToolRegistrationError(f'комнатный тул «{name}»: {what} «{argument_name}» не объявлен среди аргументов')
+        argument = by_name[argument_name.casefold()]
+        if argument.kind != TEXT:
+            raise ToolRegistrationError(f'комнатный тул «{name}»: {what} «{argument_name}» должен быть текстовым')
+        return argument.name
+
+    isolation = declared(root.isolation_argument, 'аргумент изоляции') if root.isolation_argument is not None else None
+    if isinstance(root, RoomToolRootCreateParameters):
+        if not wraps_next_call:
+            raise ToolRegistrationError(f'комнатный тул «{name}»: корень-тул берётся из нагрузки следующего вызова — '
+                                        f'регистрация обязана нести wraps_next_call=True')
+        return RoomToolRootCreateParameters(isolation)
+    if wraps_next_call:
+        raise ToolRegistrationError(f'комнатный тул «{name}»: корень-агент несовместим с wraps_next_call')
+    meta_arguments = []
+    for item in root.meta_arguments:
+        if not isinstance(item, tuple) or len(item) != 3:
+            raise ToolRegistrationError(f'комнатный тул «{name}»: meta_arguments — тройки (аргумент, область, ключ), '
+                                        f'получено {item!r}')
+        argument_name, area, key = item
+        if area not in AREAS:
+            raise ToolRegistrationError(f'комнатный тул «{name}»: область меты — одна из {AREAS}, получено {area!r}')
+        try:
+            validate_key_name(key)
+        except MetaKeyError as error:
+            raise ToolRegistrationError(f'комнатный тул «{name}»: ключ меты «{key}» — {error}') from None
+        meta_arguments.append((declared(argument_name, 'аргумент меты корневой'), area, key))
+    message_arguments = tuple(declared(item, 'аргумент стартового сообщения') for item in root.message_arguments)
+    return RoomAgentRootCreateParameters(isolation, tuple(meta_arguments), message_arguments)
 
 
 def check_categories(name, categories):

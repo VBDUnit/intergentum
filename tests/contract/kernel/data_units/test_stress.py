@@ -45,7 +45,7 @@ class FeedStressTest(UnitsContractCase):
         for handle in handles:
             handle.join(deadline_sanity())
         self.assertEqual(errors, [])
-        expected = THREADS * (OPS - OPS // 3)
+        expected = THREADS * (OPS - OPS // 3) + 1               # плюс первое сообщение комнаты от ядра
         self.assertEqual(acts.kernel_get_feed_length_atomic(root), expected)
         snapshot = acts.kernel_get_feed_snapshot_non_atomic(root)
         self.assertEqual(len(snapshot.messages), expected)

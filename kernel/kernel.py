@@ -92,6 +92,9 @@ class Kernel:
             for name in self._order:
                 self._subsystems[name]._start()
                 self._started.append(name)
+                if name == 'acts':
+                    # Явный шаг сборки (приложение §15 п. 6): язык системы известен с момента, когда есть акт `sys.locale`.
+                    self._resolve_language()
                 self.notifications.kernel_notify_atomic('INFO', 'kernel.boot', f'_start {name}', source='kernel')
             self._phase = 'running'
             self.notifications.kernel_notify_atomic('INFO', 'kernel.boot', 'boot complete', source='kernel')
@@ -165,19 +168,25 @@ class Kernel:
     def settings(self):
         return self._settings
 
+    def _resolve_language(self):
+        """Шаг сборки: язык системы по настройке `kernel_language`, при `auto` — язык ОС атомарным актом `sys.locale`
+        (менеджер актов уже стартовал). Дальше значение неизменно; глобальную `kernel_language` пишет менеджер
+        глобальных при своём старте (публичная точка правды для модулей, агентов и других процессов)."""
+        setting = self._settings.kernel_language
+        locale_text = None
+        if setting == language_module.AUTO:
+            from kernel.acts.builtin.sys import LOCALE_ACT_NAME
+            from kernel.atomic import silent_acts_scope
+            with silent_acts_scope():
+                locale_text = self.acts.kernel_get_act_atomic(LOCALE_ACT_NAME).run().value
+        self._language = language_module.resolve_language(setting, locale_text)
+
     @property
     def language(self):
-        """Язык системы (`ru` / `en`): настройка `kernel_language`, при `auto` — язык ОС актом `sys.locale`
-        (первое обращение — после старта менеджера актов); умолчание всех функций с параметром языка."""
+        """Язык системы (`ru` / `en`), только чтение: определён явным шагом сборки после старта менеджера актов;
+        умолчание всех функций с параметром языка."""
         if self._language is None:
-            setting = self._settings.kernel_language
-            locale_text = None
-            if setting == language_module.AUTO:
-                from kernel.acts.builtin.sys import LOCALE_ACT_NAME
-                from kernel.atomic import silent_acts_scope
-                with silent_acts_scope():
-                    locale_text = self.acts.kernel_get_act_atomic(LOCALE_ACT_NAME).run().value
-            self._language = language_module.resolve_language(setting, locale_text)
+            raise KernelBuildPhaseError('язык системы ещё не определён: шаг сборки идёт после старта менеджера актов')
         return self._language
 
     @property

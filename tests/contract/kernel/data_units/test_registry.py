@@ -108,8 +108,9 @@ class RoomTest(UnitsContractCase):
         self.assertIs(acts._feed_of(room_id), acts._feed_of(root), 'буквально один объект')
         self.add(kernel, room_id, 'снаружи')
         self.add(kernel, root, 'изнутри')
-        self.assertEqual([m.chunks_non_atomic()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)], ['снаружи', 'изнутри'])
-        self.assertEqual(acts.kernel_get_feed_length_atomic(room_id), 2)
+        self.assertEqual([m.chunks_non_atomic()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root) if m.author != room_id],
+                         ['снаружи', 'изнутри'])
+        self.assertEqual(acts.kernel_get_feed_length_atomic(room_id), 3, 'первое сообщение комнаты + два')
 
     def test_root_may_be_a_tool_and_gets_the_first_message_from_the_kernel(self):
         kernel = self.make_units_kernel()
@@ -119,9 +120,9 @@ class RoomTest(UnitsContractCase):
         info = acts.kernel_get_activity_info_atomic(root)
         self.assertEqual((info.kind, info.tool_name, info.tool_owner), (TOOL, 'summarize', 'tester'))
         messages = acts.kernel_get_feed_messages_non_atomic(root)
-        self.assertEqual(len(messages), 1, 'гарантия ядра: в ленте инструментальной ≥ 1 сообщение')
-        self.assertEqual(messages[0].author, root)
-        text = messages[0].chunks_non_atomic()[0].text
+        self.assertEqual(len(messages), 2, 'гарантия ядра: первое сообщение комнаты, затем первое сообщение корневой')
+        self.assertEqual((messages[0].author, messages[1].author), (room_id, root))
+        text = messages[1].chunks_non_atomic()[0].text
         self.assertIn('summarize', text)
         self.assertIn('path', text)
         self.assertNotIn('начинает', text)

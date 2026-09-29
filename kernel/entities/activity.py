@@ -38,8 +38,9 @@ AGENT = 'agent'
 TOOL = 'tool'
 ROOM = 'room'
 KINDS = (AGENT, TOOL, ROOM)
-#: Имя тула, чьё тело принадлежит ядру, — комната (арх 030 §1).
-ROOM_TOOL_NAME = 'room'
+#: Зарезервированное имя аргумента вызова: нагрузка тула высшего порядка — съеденный распознавателем следующий
+#: вызов, разобранный (`ToolLaunchParams`); у комнатного тула с корнем-тулом из него строится корневая (§4а).
+PAYLOAD_ARGUMENT = 'tool'
 #: Режимы изоляции комнаты (арх 030 §4); удалённые — заход 1.14 (классы и параметры — 1.10).
 ISOLATION_LOCAL = 'local'
 ISOLATION_PROCESS = 'process'
@@ -63,12 +64,21 @@ def check_meta_pairs(pairs):
 
 
 def check_arguments(arguments):
-    """Аргументы вызова тула — `(имя, значение)`: значение — текст либо кортеж чанков (арх 020 §1)."""
+    """Аргументы вызова тула — `(имя, значение)`: значение — текст либо кортеж чанков (арх 020 §1); под
+    зарезервированным именем `tool` — только разобранный вызов-нагрузка (`ToolLaunchParams`, приложение §4а)."""
     out = []
     for pair in arguments:
         if not isinstance(pair, tuple) or len(pair) != 2 or not isinstance(pair[0], str) or not pair[0]:
             raise TypeError(f'аргумент вызова — кортеж (имя, значение), получено {pair!r}')
         name, value = pair
+        if name.casefold() == PAYLOAD_ARGUMENT:
+            if not isinstance(value, ToolLaunchParams):
+                raise TypeError(f'аргумент «{PAYLOAD_ARGUMENT}» зарезервирован под нагрузку тула высшего порядка — '
+                                f'разобранный вызов ToolLaunchParams, получено {type(value).__name__}')
+            out.append((PAYLOAD_ARGUMENT, value))
+            continue
+        if isinstance(value, ToolLaunchParams):
+            raise TypeError(f'вызов-нагрузка передаётся только под именем «{PAYLOAD_ARGUMENT}», не «{name}»')
         if isinstance(value, str):
             out.append((name, value))
             continue
@@ -179,13 +189,14 @@ class AgentCard(LineageCard):
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ToolCard(LineageCard):
-    """Карточка инструментального предка: имя тула (у комнаты — `room`)."""
+    """Карточка инструментального предка: имя тула; у комнаты — имя комнатного тула и признак `room`."""
 
     tool_name: str = ''
+    room: bool = False
 
     @property
     def kind(self):
-        return ROOM if self.tool_name == ROOM_TOOL_NAME else TOOL
+        return ROOM if self.room else TOOL
 
 
 # --- инфо-снимки (наружу вместо записей; без ленты и без меты) ---
@@ -453,20 +464,25 @@ class ToolActivity(Activity):
 
 
 class RoomActivity(ToolActivity):
-    """Комната (абстрактная): инструментальная активность с корневой; лента — та же коллекция, что у корневой
-    (арх 030 §1). Вид изоляции — типом наследника; создаёт только менеджер активностей."""
+    """Комната (абстрактная): инструментальная активность комнатного тула (приложение §4а) с корневой; лента — та же
+    коллекция, что у корневой (арх 030 §1). Рождается сразу комнатой — вместе с корневой, одной атомарной
+    операцией. Вид изоляции — типом наследника; создаёт только менеджер активностей."""
 
     __slots__ = ('_root_id',)
     ID_TYPE = RoomId
     KIND = ROOM
     ISOLATION = None
 
-    def __init__(self, manager, identifier, emitter_id, parent_room_id, created, feed, lineage, tool_owner, root_id):
+    def __init__(self, manager, identifier, emitter_id, parent_room_id, created, feed, lineage, tool_name, tool_owner,
+                 arguments, launch_checked, root_id):
         if type(self).ISOLATION is None:
             raise TypeError(f'{type(self).__name__} абстрактна: создавай комнату конкретного режима изоляции')
         ToolActivity.__init__(self, manager, identifier, emitter_id, parent_room_id, created, feed, lineage,
-                              ROOM_TOOL_NAME, tool_owner)
+                              tool_name, tool_owner, arguments, launch_checked)
         self._root_id = root_id
+
+    def _card(self):
+        return ToolCard(self._id, self._room_id, self._tool_name, True)
 
     @property
     def root_id(self):
@@ -488,12 +504,9 @@ class RoomActivity(ToolActivity):
         """Агентная активность в этой комнате (эмиттер — активность из контекста действия)."""
         return self._manager.kernel_create_agent_activity_atomic(self._id, params)
 
-    def try_create_room_atomic(self, params):
-        """Вложенная локальная комната; эмиттер — активность из контекста действия (внутри этой комнаты)."""
-        return self._manager.kernel_try_create_room_atomic(self._manager._default_author(), params)
-
-    async def create_room_async(self, params):
-        return await self._manager.kernel_create_room_async(self._manager._default_author(), params)
+    def create_room_activity_atomic(self, room_tool_name, params):
+        """Вложенная комната программной дверью (приложение §4а); эмиттер — активность из контекста действия."""
+        return self._manager.kernel_create_room_activity_atomic(self._manager._default_author(), room_tool_name, params)
 
     def delete_room_long_atomic(self):
         return self._manager.kernel_delete_room_long_atomic(self._id)

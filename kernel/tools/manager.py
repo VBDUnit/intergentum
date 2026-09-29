@@ -5,8 +5,10 @@
 
 Шасси (навык `kernel` §9): реестры имён и алиасов (`ReadWriteDict`, одно casefold-пространство), состояние тула
 (`enabled`, `deleting`), реестр исполнений (`ConcurrentDict` id активности → запись), гейты регистрации, тикер
-таймаутов (1 Гц, на паузе стоит), упрощённая регистрация «тул [+ приватный акт]». Ни одного тула менеджер не знает
-по имени; единственное тело, принадлежащее ядру, — ждун комнаты, и оно вне реестра тулов.
+таймаутов (1 Гц, на паузе стоит), упрощённая регистрация «тул [+ приватный акт]», комнатная регистрация
+(приложение §4а: без тела, без флага внешнего взаимодействия, декларация корня данными). Ни одного тула менеджер
+не знает по имени; единственное тело, принадлежащее ядру, — ждун комнаты: он исполняется под именем комнатного
+тула, которым комната порождена, и параметры корневой ядро собирает по декларации.
 
 Стык с менеджером активностей — швы, которые тот зовёт из своих атомарных операций (под `KernelLock`):
 `resolve_for_launch` / `check_call_arguments` / `masked_arguments` при создании, `on_tool_activity_created` и
@@ -28,7 +30,8 @@ from kernel.acts.errors import ActRegistrationError
 from kernel.acts.model import ASYNC, PRIVATE, ActArgument
 from kernel.acts.scope import allowed_acts_scope, unrestricted_acts_scope
 from kernel.atomic import atomic_operation, detached_context
-from kernel.entities.activity import ToolActivity
+from kernel.entities.activity import (ISOLATIONS, PAYLOAD_ARGUMENT, AgentActivityParams, RoomLaunchParams, ToolActivity,
+                                      ToolLaunchParams)
 from kernel.entities.chunks import Chunk, TextChunk
 from kernel.entities.identifiers import ToolActivityId, RoomId
 from kernel.entities.message import Message
@@ -44,7 +47,8 @@ from kernel.tools.model import (ABSENT, ADDITIONAL_TOOLS_DESCRIPTION, ADDITIONAL
                                 OUTCOME_RESULT, OUTCOME_STOPPED, OUTCOME_VOID, STAGE_CHECKING, STAGE_FINISHING,
                                 STAGE_RUNNING, STAGE_WAITING_LOOP, STOP_CANCELLED, STOP_DELETED, STOP_SHUTDOWN,
                                 STOP_TIMEOUT, STOP_UNLOADED, TEXT, TOOL_BODY_FINISHED_AFTER_DELETE, TOOL_FINISHED,
-                                GroupInfo, RunningTool, SimpleToolRegistration, Tool, ToolChanges,
+                                GroupInfo, RoomAgentRootCreateParameters, RoomToolChanges, RoomToolInfo,
+                                RoomToolRootCreateParameters, RunningTool, SimpleToolRegistration, Tool, ToolChanges,
                                 ToolFinishedPayload, ToolInfo)
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
@@ -57,13 +61,12 @@ from sync.timers import AsyncPeriodicTimer
 #: Производные события операций реестра (050 §2).
 REGISTER = declare_operation_events('kernel_register_tool_atomic')
 REGISTER_SIMPLE = declare_operation_events('kernel_register_simple_tool_atomic')
+REGISTER_ROOM = declare_operation_events('kernel_register_room_tool_atomic')
 UPDATE = declare_operation_events('kernel_update_tool_atomic')
 DELETE = declare_operation_events('kernel_delete_tool_atomic')
 DELETE_ASYNC = declare_operation_events('kernel_delete_tool_async')
 SET_ENABLED = declare_operation_events('kernel_set_tool_enabled_atomic')
 
-#: Имя тула-комнаты в реестре исполнений и родословной (арх 030 §1); в реестре тулов его нет.
-ROOM_TOOL_NAME = 'room'
 #: Алфавит суффикса имени авто-акта упрощённой регистрации: base32 без гласных (арх 044 §5, техника «мяса» 005).
 _SUFFIX_ALPHABET = 'bcdfghjklmnpqrstvwxz23456789'
 _SUFFIX_LENGTH = 6
@@ -95,7 +98,7 @@ class Execution:
 
     __slots__ = ('activity_id', 'tool', 'tool_name', 'owner', 'room_id', 'caller', 'launch_check', 'body',
                  'real_arguments', 'external', 'timeout', 'elapsed', 'handle', 'stage', 'stop_reason', 'started',
-                 'is_waiter')
+                 'is_waiter', 'held_start_messages')
 
     def __init__(self, activity_id, tool, tool_name, owner, room_id, caller, launch_check, body, real_arguments,
                  external, timeout, is_waiter=False):
@@ -116,6 +119,8 @@ class Execution:
         self.stop_reason = None
         self.started = None
         self.is_waiter = is_waiter
+        #: Стартовые сообщения корневой-агента, которые ждут успеха функции-проверки (приложение §4а).
+        self.held_start_messages = ()
 
     def snapshot(self):
         return RunningTool(self.activity_id, self.tool_name, self.owner, self.room_id, self.started, self.stage,
@@ -229,10 +234,13 @@ class KernelToolManager(KernelSubsystem):
         return tool.default_timeout
 
     def _info(self, tool):
-        return ToolInfo(tool.name, tool.aliases, dict(tool.description), tool.group, tool.visible, tool.required,
-                        tool.external, tool.meta, tool.arguments, tool.wraps_next_call, tool.default_timeout,
-                        self._effective_timeout(tool), dict(tool.timeout_text) if tool.timeout_text else None,
-                        tool.owner, self._language)
+        fields = (tool.name, tool.aliases, dict(tool.description), tool.group, tool.visible, tool.required,
+                  tool.external, tool.meta, tool.arguments, tool.wraps_next_call, tool.default_timeout,
+                  self._effective_timeout(tool), dict(tool.timeout_text) if tool.timeout_text else None,
+                  tool.owner, self._language)
+        if tool.is_room_tool:
+            return RoomToolInfo(*fields, tool.room_root)
+        return ToolInfo(*fields)
 
     def _require(self, name, identity, *, for_owner=False):
         found = self._lookup(name)
@@ -268,18 +276,25 @@ class KernelToolManager(KernelSubsystem):
             execution.tool_name == name and not execution.is_waiter for execution in self._executions.values_snapshot())
 
     def _build(self, name, body, description, arguments, *, aliases, group, external, meta, visible, required,
-               wraps_next_call, default_timeout, timeout_text, owner):
+               wraps_next_call, default_timeout, timeout_text, owner, room_root=None):
         key = gates.check_name(name)
         aliases = gates.check_aliases(key, aliases)
-        gates.check_body(key, body)
+        if room_root is None:
+            gates.check_body(key, body)
+        elif body is not None:
+            raise ToolRegistrationError(f'комнатный тул «{key}»: тела от модуля нет — тело комнаты ядерное (030 §1)')
         description = gates.check_description(key, description)
         arguments = gates.check_arguments(key, arguments)
+        if room_root is not None:
+            room_root = gates.check_room_root(key, room_root, arguments, wraps_next_call)
+            external = False
         group = gates.check_group(key, group)
         if group is None and not required:
             group = ADDITIONAL_TOOLS_GROUP
         return Tool(key, aliases, description, group, bool(visible), bool(required), bool(external),
                     gates.check_meta(key, meta), arguments, body, bool(wraps_next_call),
-                    gates.check_timeout(key, default_timeout), gates.check_timeout_text(key, timeout_text), owner)
+                    gates.check_timeout(key, default_timeout), gates.check_timeout_text(key, timeout_text), owner,
+                    room_root)
 
     def _add(self, tool):
         self._check_collisions(tool.name, tool.aliases)
@@ -311,6 +326,23 @@ class KernelToolManager(KernelSubsystem):
         self._emit_registry(REGISTER, 0, tool.name, owner, 'регистрация')
         self._add(tool)
         self._emit_registry(REGISTER, 1, tool.name, owner, 'регистрация')
+        return self._info(tool)
+
+    @atomic_operation('tools.register_room')
+    def kernel_register_room_tool_atomic(self, name, description, arguments, root, *, aliases=(), group=None, meta=(),
+                                         visible=True, required=True, wraps_next_call=False, default_timeout,
+                                         timeout_text=None):
+        """Комнатный тул (приложение §4а): регистрация без тела и без флага внешнего взаимодействия, с декларацией
+        корня (`RoomToolRootCreateParameters` | `RoomAgentRootCreateParameters`); при вызове ядро одной атомарной
+        операцией создаёт комнату с корневой и вешает ядерный ждун."""
+        owner = self._identity()
+        tool = self._build(name, None, description, arguments, aliases=aliases, group=group, external=False, meta=meta,
+                           visible=visible, required=required, wraps_next_call=wraps_next_call,
+                           default_timeout=default_timeout, timeout_text=timeout_text, owner=owner, room_root=root)
+        self._check_collisions(tool.name, tool.aliases)
+        self._emit_registry(REGISTER_ROOM, 0, tool.name, owner, 'регистрация комнатного тула')
+        self._add(tool)
+        self._emit_registry(REGISTER_ROOM, 1, tool.name, owner, 'регистрация комнатного тула')
         return self._info(tool)
 
     @atomic_operation('tools.register_simple')
@@ -380,6 +412,8 @@ class KernelToolManager(KernelSubsystem):
             raise ToolRegistrationError(f'изменения тула — ToolChanges, получено {type(changes).__name__}')
         owner = self._identity()
         tool = self._require(name, owner, for_owner=True)
+        if tool.is_room_tool != isinstance(changes, RoomToolChanges):
+            raise ToolRegistrationError(f'тул «{tool.name}»: {"комнатному тулу — RoomToolChanges" if tool.is_room_tool else "обычному тулу — ToolChanges, не RoomToolChanges"}')
         for field in ('name', 'aliases', 'external'):
             if getattr(changes, field) is not ABSENT:
                 raise ToolRegistrationError(f'тул «{tool.name}»: поле «{field}» изменению не подлежит — '
@@ -403,7 +437,9 @@ class KernelToolManager(KernelSubsystem):
                                group=values['group'], external=tool.external, meta=values['meta'],
                                visible=values['visible'], required=values['required'],
                                wraps_next_call=values['wraps_next_call'], default_timeout=values['default_timeout'],
-                               timeout_text=values['timeout_text'], owner=owner)
+                               timeout_text=values['timeout_text'], owner=owner,
+                               room_root=(tool.room_root if changes.root is ABSENT else changes.root)
+                               if tool.is_room_tool else None)
         self._emit_registry(UPDATE, 0, tool.name, owner, 'изменение')
         self._tools.set(tool.name, replaced)
         self._publish()
@@ -604,9 +640,16 @@ class KernelToolManager(KernelSubsystem):
 
     @staticmethod
     def check_call_arguments(tool, arguments):
-        """Формальная проверка аргументов вызова по схеме регистрации (приложение к ТЗ 1.10 §3, §10)."""
+        """Формальная проверка аргументов вызова по схеме регистрации (приложение к ТЗ 1.10 §3, §10); нагрузка под
+        `tool` — только у тула высшего порядка, у комнатного тула с корнем-тулом обязательна (§4а)."""
         given = {}
         for name, value in arguments:
+            if name == PAYLOAD_ARGUMENT:
+                if not tool.wraps_next_call:
+                    raise ToolArgumentsError(f'тул «{tool.name}»: нагрузка следующего вызова не принимается — тул не '
+                                             f'высшего порядка (wraps_next_call)')
+                given[PAYLOAD_ARGUMENT] = value
+                continue
             argument = tool.argument(name.casefold())
             if argument is None:
                 raise ToolArgumentsError(f'тул «{tool.name}»: неизвестный аргумент «{name}»')
@@ -618,13 +661,48 @@ class KernelToolManager(KernelSubsystem):
         for argument in tool.arguments:
             if not argument.optional and argument.name not in given:
                 raise ToolArgumentsError(f'тул «{tool.name}»: обязательный аргумент «{argument.name}» не передан')
+        if isinstance(tool.room_root, RoomToolRootCreateParameters) and PAYLOAD_ARGUMENT not in given:
+            raise ToolArgumentsError(f'комнатный тул «{tool.name}»: корень-тул берётся из следующего вызова, а нагрузки '
+                                     f'под «{PAYLOAD_ARGUMENT}» нет')
         return given
 
     def masked_arguments(self, tool, arguments):
+        """Аргументы для записи активности и первого сообщения: секреты — заглушкой по регистрации; у нагрузки —
+        по регистрации её тула (незарегистрированный — как есть)."""
         placeholder = self.secret_placeholder()
         secret = tool.secret_names
-        return tuple((name, placeholder if name.casefold() in secret and isinstance(value, str) else value)
-                     for name, value in arguments)
+        out = []
+        for name, value in arguments:
+            if name == PAYLOAD_ARGUMENT and isinstance(value, ToolLaunchParams):
+                inner = self.secret_names_of(value.tool_name)
+                masked = tuple((key, placeholder if key.casefold() in inner and isinstance(item, str) else item)
+                               for key, item in value.arguments)
+                out.append((name, dataclasses.replace(value, arguments=masked)))
+                continue
+            out.append((name, placeholder if name.casefold() in secret and isinstance(value, str) else value))
+        return tuple(out)
+
+    def build_room_launch(self, tool, params):
+        """Параметры комнаты из аргументов вызова комнатного тула по декларации корня (приложение §4а): ядро собирает
+        само, кода модуля нет. Корень-тул — нагрузка (с функцией-проверкой вызывающего); корень-агент — объявленные
+        аргументы в мету и стартовые сообщения (автора ставит запись в ленту: корневая)."""
+        root = tool.room_root
+        given = self.check_call_arguments(tool, params.arguments)
+        isolation = ISOLATIONS[0]
+        if root.isolation_argument is not None and root.isolation_argument in given:
+            isolation = given[root.isolation_argument]
+            if isolation not in ISOLATIONS:
+                raise ToolArgumentsError(f'комнатный тул «{tool.name}»: режим изоляции — один из {ISOLATIONS}, '
+                                         f'получено {isolation!r}')
+        if isinstance(root, RoomToolRootCreateParameters):
+            payload = given[PAYLOAD_ARGUMENT]
+            if params.launch_check is not None:
+                payload = dataclasses.replace(payload, launch_check=params.launch_check)
+            return RoomLaunchParams(payload, isolation, params.meta)
+        meta = tuple((area, key, given[argument]) for argument, area, key in root.meta_arguments if argument in given)
+        messages = tuple(Message((TextChunk(given[argument]),)) for argument in root.message_arguments
+                         if argument in given)
+        return RoomLaunchParams(AgentActivityParams(meta, start_messages=messages), isolation, params.meta)
 
     def on_tool_activity_created(self, activity, tool, params, caller):
         """Шаги 3–4 из 020 §2: запись исполнения и задача-обвязка (постановка из атомарной операции легальна)."""
@@ -633,10 +711,13 @@ class KernelToolManager(KernelSubsystem):
                               tool.body, real, tool.external, self._effective_timeout(tool))
         self._register_execution(execution)
 
-    def on_room_created(self, room):
-        """Тело-ждун комнаты — единственное тело, принадлежащее ядру (арх 030 §1): вне реестра тулов."""
-        execution = Execution(room.id, None, ROOM_TOOL_NAME, KERNEL_OWNER, room.room_id, KERNEL_OWNER, None,
-                              self._room_waiter_async, {'room_id': room.id}, True, 0, is_waiter=True)
+    def on_room_created(self, room, tool, caller, launch_check=None, held_start_messages=()):
+        """Тело-ждун комнаты — единственное тело, принадлежащее ядру (арх 030 §1), исполняется под именем комнатного
+        тула, его владельцем и таймаутом (§4а). Функция-проверки корня-агента — здесь; стартовые сообщения ждут её."""
+        execution = Execution(room.id, tool, tool.name, tool.owner, room.room_id, caller, launch_check,
+                              self._room_waiter_async, {'room_id': room.id}, False, self._effective_timeout(tool),
+                              is_waiter=True)
+        execution.held_start_messages = tuple(held_start_messages)
         self._register_execution(execution)
 
     def _register_execution(self, execution):
@@ -755,6 +836,10 @@ class KernelToolManager(KernelSubsystem):
                         error_text = 'launch refused by the pre-launch check'
                 if allowed:
                     execution.stage = STAGE_RUNNING
+                    if execution.held_start_messages:
+                        self._activities._release_start_messages_atomic(execution.activity_id,
+                                                                        execution.held_start_messages)
+                        execution.held_start_messages = ()
                     try:
                         result = await execution.body(**execution.real_arguments)
                     except asyncio.CancelledError:

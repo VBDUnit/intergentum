@@ -61,7 +61,7 @@ class RoomToolRegistrationTest(ToolsContractCase):
             self.register_room(self.kernel, 'r5', TOOL_ROOT, (A('isolation', kind='chunks', optional=True),),
                                wraps_next_call=True)
         with self.subTest('ключ меты не по канону'), self.assertRaises(ToolRegistrationError):
-            bad = RoomAgentRootCreateParameters(meta_arguments=(('role', AREA_GLOBAL, 'kernel_role'),))
+            bad = RoomAgentRootCreateParameters(meta_arguments=(('role', AREA_GLOBAL, 'bad key'),))
             self.register_room(self.kernel, 'r6', bad, (A('role'),))
         with self.subTest('флаг внешнего взаимодействия не принимается'), self.assertRaises(TypeError):
             self.register_room(self.kernel, 'r7', AGENT_ROOT, AGENT_ARGUMENTS, external=True)
@@ -84,11 +84,11 @@ class RoomToolRegistrationTest(ToolsContractCase):
                 self.tools.kernel_update_tool_atomic('agent_room', RoomToolChanges(arguments=(A('role'),)))
 
     def test_delete_refuses_while_a_room_lives(self):
-        self.register_room(self.kernel, 'agent_room', AGENT_ROOT, AGENT_ARGUMENTS)
+        self.register_room(self.kernel, 'my_room', AGENT_ROOT, AGENT_ARGUMENTS)
         room_id, _ = self.room(self.kernel)
-        nested = self.launch(self.kernel, room_id, 'agent_room', (('role', 'r'), ('task', 't')))
+        nested = self.launch(self.kernel, room_id, 'my_room', (('role', 'r'), ('task', 't')))
         with as_module('tester'), self.assertRaises(ToolInUseError) as caught:
-            self.tools.kernel_delete_tool_atomic('agent_room')
+            self.tools.kernel_delete_tool_atomic('my_room')
         self.assertEqual(caught.exception.activity_ids, (nested,))
 
 
@@ -148,7 +148,8 @@ class RoomCreationTest(ToolsAsyncContractCase):
         self.assertIsInstance(root, ToolActivity)
         self.assertEqual((root.tool_name, root.arguments), ('answer', (('x', '1'),)))
         first = self.texts(self.kernel, room.root_id)
-        self.assertEqual(strict_yaml.loads(first[0]), [{}, {'tool': 'answer', 'x': 1}], 'нагрузка — вторым документом')
+        self.assertEqual(strict_yaml.loads(first[0]), [{'tool': 'answer', 'x': 1}], 'нагрузка — вторым документом (первый — одни комментарии)')
+        self.assertIn('\n---\n', first[0])
         self.assertTrue(first[1].casefold().startswith('# tool `answer`'), 'следом — первое сообщение корневой')
         await self.wait_gone(self.kernel, room_id)
         self.assertFalse(self.acts.kernel_activity_exists_atomic(root.id))
@@ -184,7 +185,7 @@ class RoomCreationTest(ToolsAsyncContractCase):
         root = self.acts.kernel_get_activity_atomic(room.root_id)
         first = self.texts(self.kernel, room.root_id)
         self.assertNotIn('pw', ''.join(first))
-        self.assertEqual(strict_yaml.loads(first[0])[1]['password'], SECRET_PLACEHOLDER['en'])
+        self.assertEqual(strict_yaml.loads(first[0])[0]['password'], SECRET_PLACEHOLDER['en'])
         self.assertEqual(dict(root.arguments)['password'], SECRET_PLACEHOLDER['en'])
         self.assertEqual(dict(room.arguments)['tool'].arguments, (('user', 'bob'), ('password', SECRET_PLACEHOLDER['en'])))
         await self.wait_gone(self.kernel, room_id)

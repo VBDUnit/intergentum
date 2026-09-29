@@ -70,9 +70,39 @@ class ToolArgument:
     secret: bool = False
 
 
+# --- декларация корня комнатного тула (приложение к ТЗ 1.10 §4а) ---
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RoomRootCreateParameters:
+    """Декларация корня комнатного тула — данные, по которым ядро само собирает параметры корневой из аргументов
+    вызова (кода модуля под замком нет). База: имя текстового аргумента с режимом изоляции; нет — локальная."""
+
+    isolation_argument: str | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RoomToolRootCreateParameters(RoomRootCreateParameters):
+    """Корень — тул: корневая строится из нагрузки тула высшего порядка (съеденный распознавателем следующий вызов
+    под аргументом `tool`); регистрация обязана нести `wraps_next_call`."""
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RoomAgentRootCreateParameters(RoomRootCreateParameters):
+    """Корень — агент: `meta_arguments` — тройки `(аргумент, область меты, ключ)`: значение аргумента вызова кладётся
+    в мету корневой; `message_arguments` — аргументы, которые становятся стартовыми сообщениями ленты корневой
+    (автор — корневая). Что значат ключи — дело модулей (ролей ядро не знает)."""
+
+    meta_arguments: tuple = ()
+    message_arguments: tuple = ()
+
+
+ROOM_ROOT_KINDS = (RoomToolRootCreateParameters, RoomAgentRootCreateParameters)
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class Tool:
-    """Регистрация тула — неизменяема; изменение тула — подмена записи (приложение к ТЗ 1.10 §2)."""
+    """Регистрация тула — неизменяема; изменение тула — подмена записи (приложение к ТЗ 1.10 §2). У комнатного тула
+    (`room_root` задан) тела нет: тело — ядерный ждун, флаг внешнего взаимодействия всегда ложь."""
 
     name: str
     aliases: tuple
@@ -88,6 +118,11 @@ class Tool:
     default_timeout: int
     timeout_text: types.MappingProxyType | None
     owner: str
+    room_root: object = None
+
+    @property
+    def is_room_tool(self):
+        return self.room_root is not None
 
     @property
     def secret_names(self):
@@ -129,6 +164,13 @@ class ToolChanges:
     timeout_text: object = ABSENT
 
 
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class RoomToolChanges(ToolChanges):
+    """Изменения комнатного тула: всё, что у обычного, плюс декларация корня; принимается только комнатным тулом."""
+
+    root: object = ABSENT
+
+
 def describe(descriptions, language, system_language):
     """Текст описания на языке: нет языка — язык системы, нет и его — английский, нет и его — первый."""
     language = language or system_language()
@@ -168,6 +210,13 @@ class ToolInfo:
         if argument is None:
             raise KeyError(f'у тула «{self.name}» нет аргумента «{name}»')
         return describe(argument.description, language, self._language)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RoomToolInfo(ToolInfo):
+    """Дескриптор комнатного тула: как у тула плюс декларация корня; `external` всегда ложь."""
+
+    root: object = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
