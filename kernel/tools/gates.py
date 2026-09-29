@@ -7,9 +7,8 @@ import types
 
 from kernel.language import REQUIRED_LANGUAGES
 from kernel.tools.errors import ToolRegistrationError
-from kernel.entities.meta import AREAS, MetaKeyError, validate_key_name
 from kernel.tools.model import (ARGUMENT_KINDS, MAX_TIMEOUT, RESERVED_ARGUMENT_NAMES, TEXT, RoomAgentRootCreateParameters,
-                                RoomRootCreateParameters, RoomToolRootCreateParameters, ToolArgument)
+                                RoomToolRootCreateParameters, ToolArgument)
 
 _NAME_CHARS = frozenset('abcdefghijklmnopqrstuvwxyz0123456789_')
 KERNEL_PREFIX = 'kernel_'
@@ -109,45 +108,40 @@ def check_group(name, group):
     return group
 
 
-def check_room_root(name, root, arguments, wraps_next_call):
-    """Декларация корня комнатного тула (приложение §4а): класс из иерархии; объявленные аргументы существуют и
-    текстовые; корень-тул требует `wraps_next_call`, корень-агент его запрещает; ключи меты — по канону."""
-    if not isinstance(root, RoomRootCreateParameters) or type(root) is RoomRootCreateParameters:
-        raise ToolRegistrationError(f'комнатный тул «{name}»: декларация корня — RoomToolRootCreateParameters или '
-                                    f'RoomAgentRootCreateParameters, получено {type(root).__name__}')
-    by_name = {argument.name: argument for argument in arguments}
+def check_configure(name, function):
+    """Функция настройки корневой-агента (приложение §4а): обычная `def` уровня модуля — не корутина, не метод, без
+    замыканий (`__closure__` пуст, как у тел актов) и не вложенная; состояние модуля — через переменные модуля."""
+    if not isinstance(function, types.FunctionType):
+        raise ToolRegistrationError(f'комнатный тул «{name}»: функция настройки корневой — функция, получено '
+                                    f'{type(function).__name__}')
+    if inspect.iscoroutinefunction(function):
+        raise ToolRegistrationError(f'комнатный тул «{name}»: функция настройки корневой исполняется под замком ядра '
+                                    f'синхронно — async def не принимается')
+    if function.__closure__ or '<locals>' in function.__qualname__:
+        raise ToolRegistrationError(f'комнатный тул «{name}»: функция настройки корневой «{function.__qualname__}» — '
+                                    f'функция уровня модуля без замыканий (состояние модуля — переменные модуля)')
+    return function
 
-    def declared(argument_name, what):
-        if not isinstance(argument_name, str) or argument_name.casefold() not in by_name:
-            raise ToolRegistrationError(f'комнатный тул «{name}»: {what} «{argument_name}» не объявлен среди аргументов')
-        argument = by_name[argument_name.casefold()]
-        if argument.kind != TEXT:
-            raise ToolRegistrationError(f'комнатный тул «{name}»: {what} «{argument_name}» должен быть текстовым')
-        return argument.name
 
-    isolation = declared(root.isolation_argument, 'аргумент изоляции') if root.isolation_argument is not None else None
-    if isinstance(root, RoomToolRootCreateParameters):
-        if not wraps_next_call:
-            raise ToolRegistrationError(f'комнатный тул «{name}»: корень-тул берётся из нагрузки следующего вызова — '
-                                        f'регистрация обязана нести wraps_next_call=True')
+def check_room_root(name, root, arguments, expected):
+    """Декларация корня комнатного тула (приложение §4а): класс `expected` (вид корня задан регистрацией — подмена
+    вида при изменении невозможна); объявленный аргумент изоляции существует и текстовый; функция настройки — по
+    `check_configure`. Вернуть нормализованную декларацию."""
+    if type(root) is not expected:
+        raise ToolRegistrationError(f'комнатный тул «{name}»: декларация корня — {expected.__name__}, получено '
+                                    f'{type(root).__name__}')
+    isolation = root.isolation_argument
+    if isolation is not None:
+        by_name = {argument.name: argument for argument in arguments}
+        if not isinstance(isolation, str) or isolation.casefold() not in by_name:
+            raise ToolRegistrationError(f'комнатный тул «{name}»: аргумент изоляции «{isolation}» не объявлен среди '
+                                        f'аргументов')
+        if by_name[isolation.casefold()].kind != TEXT:
+            raise ToolRegistrationError(f'комнатный тул «{name}»: аргумент изоляции «{isolation}» должен быть текстовым')
+        isolation = by_name[isolation.casefold()].name
+    if expected is RoomToolRootCreateParameters:
         return RoomToolRootCreateParameters(isolation)
-    if wraps_next_call:
-        raise ToolRegistrationError(f'комнатный тул «{name}»: корень-агент несовместим с wraps_next_call')
-    meta_arguments = []
-    for item in root.meta_arguments:
-        if not isinstance(item, tuple) or len(item) != 3:
-            raise ToolRegistrationError(f'комнатный тул «{name}»: meta_arguments — тройки (аргумент, область, ключ), '
-                                        f'получено {item!r}')
-        argument_name, area, key = item
-        if area not in AREAS:
-            raise ToolRegistrationError(f'комнатный тул «{name}»: область меты — одна из {AREAS}, получено {area!r}')
-        try:
-            validate_key_name(key)
-        except MetaKeyError as error:
-            raise ToolRegistrationError(f'комнатный тул «{name}»: ключ меты «{key}» — {error}') from None
-        meta_arguments.append((declared(argument_name, 'аргумент меты корневой'), area, key))
-    message_arguments = tuple(declared(item, 'аргумент стартового сообщения') for item in root.message_arguments)
-    return RoomAgentRootCreateParameters(isolation, tuple(meta_arguments), message_arguments)
+    return RoomAgentRootCreateParameters(check_configure(name, root.configure), isolation)
 
 
 def check_categories(name, categories):

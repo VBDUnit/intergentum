@@ -5,14 +5,17 @@
 
 Шасси (навык `kernel` §9): реестры имён и алиасов (`ReadWriteDict`, одно casefold-пространство), состояние тула
 (`enabled`, `deleting`), реестр исполнений (`ConcurrentDict` id активности → запись), гейты регистрации, тикер
-таймаутов (1 Гц, на паузе стоит), упрощённая регистрация «тул [+ приватный акт]», комнатная регистрация
-(приложение §4а: без тела, без флага внешнего взаимодействия, декларация корня данными). Ни одного тула менеджер
-не знает по имени; единственное тело, принадлежащее ядру, — ждун комнаты: он исполняется под именем комнатного
-тула, которым комната порождена, и параметры корневой ядро собирает по декларации.
+таймаутов (1 Гц, на паузе стоит), упрощённая регистрация «тул [+ приватный акт]», комнатные регистрации
+(приложение §4а, третий круг: корень-тул из нагрузки следующего вызова, корень-агент через синхронную функцию
+настройки под замком; без тела, без флага внешнего взаимодействия). Единственный тул, который менеджер знает по
+имени и регистрирует сам, — `room` (владелец `kernel`): его тело — ждун комнаты, единственное тело ядра; из ленты
+`room` не вызывается, комнаты порождают комнатные тулы модулей и функции ядра создания комнат.
 
 Стык с менеджером активностей — швы, которые тот зовёт из своих атомарных операций (под `KernelLock`):
-`resolve_for_launch` / `check_call_arguments` / `masked_arguments` при создании, `on_tool_activity_created` и
-`on_room_created` (регистрация исполнения, задача-обвязка), `on_activity_deleted` (отмена обвязки, побудка).
+`resolve_for_launch` / `resolve_root_tool` / `check_call_arguments` / `room_call_parameters` / `masked_arguments`
+при создании, `on_tool_activity_created` и `on_room_created` (регистрация исполнения, задача-обвязка),
+`configure_room_root` (функция настройки корневой под замком от имени модуля) и `finish_stillborn_room` (комната,
+не пережившая настройку), `on_activity_deleted` (отмена обвязки, побудка).
 Обвязка — задача цикла вне замка: кадр «тело тула» и скоуп разрешённых актов по флагу тула → функция-проверка
 вызывающего → тело → одна атомарная операция финала (финальное сообщение, событие «завершила исполнение»,
 удаление внутренней дверью). Ограничение актов — механика менеджера актов; здесь только открывается скоуп.
@@ -30,7 +33,7 @@ from kernel.acts.errors import ActRegistrationError
 from kernel.acts.model import ASYNC, PRIVATE, ActArgument
 from kernel.acts.scope import allowed_acts_scope, unrestricted_acts_scope
 from kernel.atomic import atomic_operation, detached_context
-from kernel.entities.activity import (ISOLATIONS, PAYLOAD_ARGUMENT, AgentActivityParams, RoomLaunchParams, ToolActivity,
+from kernel.entities.activity import (ISOLATIONS, PAYLOAD_ARGUMENT, ROOM_TOOL_NAME, RoomActivity, ToolActivity,
                                       ToolLaunchParams)
 from kernel.entities.chunks import Chunk, TextChunk
 from kernel.entities.identifiers import ToolActivityId, RoomId
@@ -55,13 +58,13 @@ from sync.async_floor import AsyncAutoResetEvent
 from sync.base import in_loop_thread
 from sync.collections_concurrent import ConcurrentDict
 from sync.collections_rw import ReadWriteDict
-from sync.tasks import TaskHandle
 from sync.timers import AsyncPeriodicTimer
 
 #: Производные события операций реестра (050 §2).
 REGISTER = declare_operation_events('kernel_register_tool_atomic')
 REGISTER_SIMPLE = declare_operation_events('kernel_register_simple_tool_atomic')
-REGISTER_ROOM = declare_operation_events('kernel_register_room_tool_atomic')
+REGISTER_TOOL_ROOM = declare_operation_events('kernel_register_tool_room_tool_atomic')
+REGISTER_AGENT_ROOM = declare_operation_events('kernel_register_agent_room_tool_atomic')
 UPDATE = declare_operation_events('kernel_update_tool_atomic')
 DELETE = declare_operation_events('kernel_delete_tool_atomic')
 DELETE_ASYNC = declare_operation_events('kernel_delete_tool_async')
@@ -98,7 +101,7 @@ class Execution:
 
     __slots__ = ('activity_id', 'tool', 'tool_name', 'owner', 'room_id', 'caller', 'launch_check', 'body',
                  'real_arguments', 'external', 'timeout', 'elapsed', 'handle', 'stage', 'stop_reason', 'started',
-                 'is_waiter', 'held_start_messages')
+                 'is_waiter', 'deferred_configure')
 
     def __init__(self, activity_id, tool, tool_name, owner, room_id, caller, launch_check, body, real_arguments,
                  external, timeout, is_waiter=False):
@@ -119,8 +122,9 @@ class Execution:
         self.stop_reason = None
         self.started = None
         self.is_waiter = is_waiter
-        #: Стартовые сообщения корневой-агента, которые ждут успеха функции-проверки (приложение §4а).
-        self.held_start_messages = ()
+        #: У ждуна комнаты с корнем-агентом и функцией-проверкой: `(комнатный тул, аргументы вызова)` — настройка
+        #: корневой отложена до успеха проверки (приложение §4а); иначе `None`.
+        self.deferred_configure = None
 
     def snapshot(self):
         return RunningTool(self.activity_id, self.tool_name, self.owner, self.room_id, self.started, self.stage,
@@ -152,6 +156,7 @@ class KernelToolManager(KernelSubsystem):
         self._pending = []
         self._events = None
         self._activities = None
+        self._room = None
         self._variant = 0
 
     # --- сборка ---
@@ -159,6 +164,9 @@ class KernelToolManager(KernelSubsystem):
     def _start(self):
         self._events = self._kernel.events
         self._activities = self._kernel.activities
+        self._room = Tool(ROOM_TOOL_NAME, (), gates.check_description(ROOM_TOOL_NAME, texts.ROOM_DESCRIPTION), None,
+                          True, True, False, (), (), None, False, 0, None, KERNEL_OWNER)
+        self._add(self._room)
         self._timer = AsyncPeriodicTimer(self._tick, self._tick_async, name='tools.timeouts',
                                          sanity=self._kernel.is_alive, on_error=self._tick_failed)
 
@@ -268,8 +276,10 @@ class KernelToolManager(KernelSubsystem):
                                         f'(одно пространство имён и алиасов, без учёта регистра)')
 
     def _live_activity_ids(self, name):
+        """Живые инструментальные активности тула; у комнатного тула — порождённые им комнаты (§4а)."""
         return tuple(activity.id for activity in self._activities._registry.values_snapshot()
-                     if isinstance(activity, ToolActivity) and activity.tool_name == name)
+                     if isinstance(activity, ToolActivity)
+                     and (activity.tool_name == name or isinstance(activity, RoomActivity) and activity.room_tool == name))
 
     def _tool_busy(self, name):
         return bool(self._live_activity_ids(name)) or any(
@@ -281,12 +291,13 @@ class KernelToolManager(KernelSubsystem):
         aliases = gates.check_aliases(key, aliases)
         if room_root is None:
             gates.check_body(key, body)
-        elif body is not None:
-            raise ToolRegistrationError(f'комнатный тул «{key}»: тела от модуля нет — тело комнаты ядерное (030 §1)')
         description = gates.check_description(key, description)
         arguments = gates.check_arguments(key, arguments)
         if room_root is not None:
-            room_root = gates.check_room_root(key, room_root, arguments, wraps_next_call)
+            # Комнатный тул (§4а): вид корня задан регистрацией и не меняется; корень-тул — только тул высшего
+            # порядка (нагрузка следующего вызова), корень-агент — никогда.
+            expected = RoomToolRootCreateParameters if wraps_next_call else RoomAgentRootCreateParameters
+            room_root = gates.check_room_root(key, room_root, arguments, expected)
             external = False
         group = gates.check_group(key, group)
         if group is None and not required:
@@ -328,22 +339,39 @@ class KernelToolManager(KernelSubsystem):
         self._emit_registry(REGISTER, 1, tool.name, owner, 'регистрация')
         return self._info(tool)
 
-    @atomic_operation('tools.register_room')
-    def kernel_register_room_tool_atomic(self, name, description, arguments, root, *, aliases=(), group=None, meta=(),
-                                         visible=True, required=True, wraps_next_call=False, default_timeout,
-                                         timeout_text=None):
-        """Комнатный тул (приложение §4а): регистрация без тела и без флага внешнего взаимодействия, с декларацией
-        корня (`RoomToolRootCreateParameters` | `RoomAgentRootCreateParameters`); при вызове ядро одной атомарной
-        операцией создаёт комнату с корневой и вешает ядерный ждун."""
+    def _register_room_tool(self, events, name, description, arguments, root, wraps_next_call, aliases, group, meta,
+                            visible, required, default_timeout, timeout_text, what):
         owner = self._identity()
         tool = self._build(name, None, description, arguments, aliases=aliases, group=group, external=False, meta=meta,
                            visible=visible, required=required, wraps_next_call=wraps_next_call,
                            default_timeout=default_timeout, timeout_text=timeout_text, owner=owner, room_root=root)
         self._check_collisions(tool.name, tool.aliases)
-        self._emit_registry(REGISTER_ROOM, 0, tool.name, owner, 'регистрация комнатного тула')
+        self._emit_registry(events, 0, tool.name, owner, what)
         self._add(tool)
-        self._emit_registry(REGISTER_ROOM, 1, tool.name, owner, 'регистрация комнатного тула')
+        self._emit_registry(events, 1, tool.name, owner, what)
         return self._info(tool)
+
+    @atomic_operation('tools.register_tool_room')
+    def kernel_register_tool_room_tool_atomic(self, name, description, arguments=(),
+                                              root=RoomToolRootCreateParameters(), *, aliases=(), group=None, meta=(),
+                                              visible=True, required=True, default_timeout, timeout_text=None):
+        """Комнатный тул с корнем-тулом (приложение §4а): корневая — из нагрузки следующего вызова под `tool`;
+        `wraps_next_call` ставит ядро; тела и флага внешнего взаимодействия нет. При вызове ядро одной атомарной
+        операцией создаёт комнату с корневой и вешает ядерный ждун."""
+        return self._register_room_tool(REGISTER_TOOL_ROOM, name, description, arguments, root, True, aliases, group,
+                                        meta, visible, required, default_timeout, timeout_text,
+                                        'регистрация комнатного тула с корнем-тулом')
+
+    @atomic_operation('tools.register_agent_room')
+    def kernel_register_agent_room_tool_atomic(self, name, description, arguments, root, *, aliases=(), group=None,
+                                               meta=(), visible=True, required=True, default_timeout,
+                                               timeout_text=None):
+        """Комнатный тул с корнем-агентом (приложение §4а): `root.configure(agent, **аргументы_вызова) -> bool` —
+        синхронная функция настройки корневой, которую ядро зовёт под замком сразу после создания пустой корневой,
+        от имени модуля-регистратора; отказ, исключение или удаление корневой — комната завершается с ошибкой."""
+        return self._register_room_tool(REGISTER_AGENT_ROOM, name, description, arguments, root, False, aliases, group,
+                                        meta, visible, required, default_timeout, timeout_text,
+                                        'регистрация комнатного тула с корнем-агентом')
 
     @atomic_operation('tools.register_simple')
     def kernel_register_simple_tool_atomic(self, name, body, description, arguments, categories, *, external,
@@ -414,6 +442,8 @@ class KernelToolManager(KernelSubsystem):
         tool = self._require(name, owner, for_owner=True)
         if tool.is_room_tool != isinstance(changes, RoomToolChanges):
             raise ToolRegistrationError(f'тул «{tool.name}»: {"комнатному тулу — RoomToolChanges" if tool.is_room_tool else "обычному тулу — ToolChanges, не RoomToolChanges"}')
+        if tool.name == ROOM_TOOL_NAME:
+            raise ToolRegistrationError(f'тул «{ROOM_TOOL_NAME}» принадлежит ядру и не меняется')
         for field in ('name', 'aliases', 'external'):
             if getattr(changes, field) is not ABSENT:
                 raise ToolRegistrationError(f'тул «{tool.name}»: поле «{field}» изменению не подлежит — '
@@ -636,6 +666,16 @@ class KernelToolManager(KernelSubsystem):
             raise ToolDeletingError(f'тул «{tool.name}» удаляется: новые вызовы отклонены')
         if not state.enabled:
             raise ToolDisabledError(f'тул «{tool.name}» отключён (kernel_set_tool_enabled_atomic)')
+        if tool.name == ROOM_TOOL_NAME:
+            raise ToolArgumentsError(f'тул «{ROOM_TOOL_NAME}» ядра из ленты не вызывается: комнату порождает комнатный '
+                                     f'тул модуля либо kernel_create_tool_room_atomic / kernel_create_agent_room_atomic')
+        return tool
+
+    def resolve_root_tool(self, name):
+        """Тул для корневой комнаты (§4а): как для запуска, и вдобавок не комнатный — корневая комнаты не комната."""
+        tool = self.resolve_for_launch(name)
+        if tool.is_room_tool:
+            raise ToolArgumentsError(f'тул «{tool.name}» — комнатный: корневой активностью комнаты комната быть не может')
         return tool
 
     @staticmethod
@@ -682,27 +722,25 @@ class KernelToolManager(KernelSubsystem):
             out.append((name, placeholder if name.casefold() in secret and isinstance(value, str) else value))
         return tuple(out)
 
-    def build_room_launch(self, tool, params):
-        """Параметры комнаты из аргументов вызова комнатного тула по декларации корня (приложение §4а): ядро собирает
-        само, кода модуля нет. Корень-тул — нагрузка (с функцией-проверкой вызывающего); корень-агент — объявленные
-        аргументы в мету и стартовые сообщения (автора ставит запись в ленту: корневая)."""
-        root = tool.room_root
+    def room_call_parameters(self, tool, params):
+        """Вызов комнатного тула (§4а): аргументы по схеме → `(корень, изоляция, аргументы)`. Корень — нагрузка под
+        `tool` (с функцией-проверкой вызывающего, если была) у корня-тула, `None` у корня-агента; изоляция — из
+        объявленного аргумента (нет — локальная); аргументы — настоящие значения по именам регистрации (для
+        функции настройки корневой)."""
         given = self.check_call_arguments(tool, params.arguments)
+        root = tool.room_root
         isolation = ISOLATIONS[0]
         if root.isolation_argument is not None and root.isolation_argument in given:
             isolation = given[root.isolation_argument]
             if isolation not in ISOLATIONS:
                 raise ToolArgumentsError(f'комнатный тул «{tool.name}»: режим изоляции — один из {ISOLATIONS}, '
                                          f'получено {isolation!r}')
+        payload = None
         if isinstance(root, RoomToolRootCreateParameters):
             payload = given[PAYLOAD_ARGUMENT]
             if params.launch_check is not None:
                 payload = dataclasses.replace(payload, launch_check=params.launch_check)
-            return RoomLaunchParams(payload, isolation, params.meta)
-        meta = tuple((area, key, given[argument]) for argument, area, key in root.meta_arguments if argument in given)
-        messages = tuple(Message((TextChunk(given[argument]),)) for argument in root.message_arguments
-                         if argument in given)
-        return RoomLaunchParams(AgentActivityParams(meta, start_messages=messages), isolation, params.meta)
+        return payload, isolation, given
 
     def on_tool_activity_created(self, activity, tool, params, caller):
         """Шаги 3–4 из 020 §2: запись исполнения и задача-обвязка (постановка из атомарной операции легальна)."""
@@ -711,14 +749,49 @@ class KernelToolManager(KernelSubsystem):
                               tool.body, real, tool.external, self._effective_timeout(tool))
         self._register_execution(execution)
 
-    def on_room_created(self, room, tool, caller, launch_check=None, held_start_messages=()):
-        """Тело-ждун комнаты — единственное тело, принадлежащее ядру (арх 030 §1), исполняется под именем комнатного
-        тула, его владельцем и таймаутом (§4а). Функция-проверки корня-агента — здесь; стартовые сообщения ждут её."""
-        execution = Execution(room.id, tool, tool.name, tool.owner, room.room_id, caller, launch_check,
-                              self._room_waiter_async, {'room_id': room.id}, False, self._effective_timeout(tool),
-                              is_waiter=True)
-        execution.held_start_messages = tuple(held_start_messages)
+    def on_room_created(self, room, spawner, caller, launch_check=None, deferred_arguments=None):
+        """Тело-ждун комнаты — единственное тело, принадлежащее ядру (арх 030 §1): исполняется как тул `room`
+        ядра; таймаут и текст замечания — от породившего комнатного тула (`spawner`; `None` — программная дверь).
+        Функция-проверка корня-агента — здесь; настройка корневой при ней отложена до её успеха (§4а)."""
+        tool = spawner if spawner is not None else self._room
+        execution = Execution(room.id, tool, ROOM_TOOL_NAME, KERNEL_OWNER, room.room_id, caller, launch_check,
+                              self._room_waiter_async, {'room_id': room.id}, False,
+                              self._effective_timeout(spawner) if spawner is not None else 0, is_waiter=True)
+        if deferred_arguments is not None:
+            execution.deferred_configure = (spawner, deferred_arguments)
         self._register_execution(execution)
+
+    def configure_room_root(self, room, root, spawner, arguments):
+        """Функция настройки корневой-агента под замком (§4а): кадр `module_function` модуля-регистратора (мета и
+        авторство — его), настоящие аргументы вызова; после возврата корневая обязана быть жива. Вернуть
+        `(замечание, текст ошибки)` — `(None, None)` при успехе."""
+        language = self._language()
+        name = spawner.name
+        with frame_scope(ActionFrame(kind='module_function', module=spawner.owner, entity=name)):
+            try:
+                accepted = bool(spawner.room_root.configure(root, **arguments))
+            except Exception as error:
+                error_text = f'{type(error).__name__}: {error}'
+                self._notify('ERROR', 'tools.room_configure_error',
+                             f'функция настройки корневой комнатного тула «{name}» (модуль «{spawner.owner}», '
+                             f'комната {room.id.value}) упала: {error_text}')
+                return self._room_note(texts.ROOM_CONFIGURE_ERROR, language, room, name=name, error=error_text), error_text
+        if not self._activities._registry.contains(root.id):
+            return (self._room_note(texts.ROOM_ROOT_DELETED, language, room, name=name),
+                    'root activity deleted by the configure function')
+        if not accepted:
+            return (self._room_note(texts.ROOM_CONFIGURE_REFUSED, language, room, name=name),
+                    'root configuration refused by the room tool')
+        return None, None
+
+    def finish_stillborn_room(self, room, message, error_text):
+        """Комната, не пережившая настройку корневой в операции своего создания (§4а): замечание в ленту, событие
+        «завершила исполнение» с исходом «ошибка», снос — записи исполнения у неё не было и не будет."""
+        self._finish_live(room, ROOM_TOOL_NAME, room.room_id, None, OUTCOME_ERROR, message, error_text)
+
+    @staticmethod
+    def _room_note(bank, language, room, **values):
+        return Message((TextChunk(texts.pick(bank, language).format(**values)),), author=room.id)
 
     def _register_execution(self, execution):
         execution.started = system_acts.wall_clock_text()
@@ -834,12 +907,13 @@ class KernelToolManager(KernelSubsystem):
                     if not allowed and message is None:
                         message = self._note(texts.LAUNCH_REFUSED, language, execution, name=name)
                         error_text = 'launch refused by the pre-launch check'
+                if allowed and execution.deferred_configure is not None:
+                    message, error_text = self._activities._configure_room_root_atomic(
+                        execution.activity_id, *execution.deferred_configure)
+                    execution.deferred_configure = None
+                    allowed = message is None
                 if allowed:
                     execution.stage = STAGE_RUNNING
-                    if execution.held_start_messages:
-                        self._activities._release_start_messages_atomic(execution.activity_id,
-                                                                        execution.held_start_messages)
-                        execution.held_start_messages = ()
                     try:
                         result = await execution.body(**execution.real_arguments)
                     except asyncio.CancelledError:
@@ -916,24 +990,12 @@ class KernelToolManager(KernelSubsystem):
         удаления» и оповещение (не для ждуна). Запись исполнения снимается, ожидающие будятся."""
         if not self._kernel.is_alive() or not self._executions.contains(execution.activity_id):
             return
-        activities = self._activities
         activity_id = execution.activity_id
-        found, activity = activities._registry.try_get(activity_id)
+        found, activity = self._activities._registry.try_get(activity_id)
         if found:
-            if message is not None:
-                activities._place(activity, message, None)
-            try:
-                self._events.kernel_emit_lazy_atomic(TOOL_FINISHED, lambda: ToolFinishedPayload(
-                    activity_id=activity_id, tool_name=execution.tool_name, room_id=execution.room_id, outcome=outcome,
-                    stop_reason=execution.stop_reason, error_text=error_text))
-            except Exception as error:
-                # Нарушение протокола обработчиком (событийный менеджер бросает эмитенту) не должно оставить
-                # активность бессмертной: финал доводится до удаления, а поломка — громко в оповещение.
-                self._notify('ERROR', 'tools.finish_event_failed',
-                             f'событие «{TOOL_FINISHED}» для «{execution.tool_name}» ({activity_id.value}) сорвано: '
-                             f'{type(error).__name__}: {error}; активность всё равно завершается')
             self._executions.try_remove(activity_id)
-            activities._delete_by_harness(activity_id)
+            self._finish_live(activity, execution.tool_name, execution.room_id, execution.stop_reason, outcome,
+                              message, error_text)
         else:
             self._executions.try_remove(activity_id)
             self._events.kernel_emit_lazy_atomic(TOOL_BODY_FINISHED_AFTER_DELETE, lambda: ToolFinishedPayload(
@@ -943,6 +1005,25 @@ class KernelToolManager(KernelSubsystem):
                 self._notify('WARNING', 'tools.body_finished_after_delete',
                              f'тело тула «{execution.tool_name}» (активность {activity_id.value}) завершилось после '
                              f'того, как активность была удалена снаружи (исход {outcome}); результат никуда не записан')
+            self._poke()
+
+    def _finish_live(self, activity, tool_name, room_id, stop_reason, outcome, message, error_text):
+        """Финал живой активности (арх 020 §2 шаги 3–6): финальное сообщение, событие «завершила исполнение»,
+        удаление внутренней дверью (у комнаты — снос)."""
+        activities = self._activities
+        if message is not None:
+            activities._place(activity, message, None)
+        try:
+            self._events.kernel_emit_lazy_atomic(TOOL_FINISHED, lambda: ToolFinishedPayload(
+                activity_id=activity.id, tool_name=tool_name, room_id=room_id, outcome=outcome,
+                stop_reason=stop_reason, error_text=error_text))
+        except Exception as error:
+            # Нарушение протокола обработчиком (событийный менеджер бросает эмитенту) не должно оставить
+            # активность бессмертной: финал доводится до удаления, а поломка — громко в оповещение.
+            self._notify('ERROR', 'tools.finish_event_failed',
+                         f'событие «{TOOL_FINISHED}» для «{tool_name}» ({activity.id.value}) сорвано: '
+                         f'{type(error).__name__}: {error}; активность всё равно завершается')
+        activities._delete_by_harness(activity.id)
         self._poke()
 
     async def _room_waiter_async(self, room_id):

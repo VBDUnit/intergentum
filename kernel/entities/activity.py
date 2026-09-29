@@ -8,7 +8,8 @@
     AgentActivity(Activity)  — ничего сверх базы: агентная активность — структура данных, её двигает модуль извне
     ToolActivity(Activity)   — плюс имя тула, модуль-владелец, аргументы запуска (проекция — первое сообщение) и
                                признак «запуск с предварительной проверкой»; тело исполняет обвязка менеджера тулов
-    RoomActivity(ToolActivity)      — абстрактная: плюс корневая активность; имя тула всегда `room`
+    RoomActivity(ToolActivity)      — абстрактная: плюс корневая активность, режим изоляции и породивший
+                                      комнатный тул; имя тула всегда `room` (тул ядра)
       LocalRoomActivity             — комната в текущем процессе (арх 030 §4.1)
       RemoteRoomActivity            — абстрактная: оболочка над дочерним процессом (той же системой; арх 030 §4.2–4.3)
         RemoteProcessRoomActivity   — отдельный процесс (заход 1.14)
@@ -41,6 +42,9 @@ KINDS = (AGENT, TOOL, ROOM)
 #: Зарезервированное имя аргумента вызова: нагрузка тула высшего порядка — съеденный распознавателем следующий
 #: вызов, разобранный (`ToolLaunchParams`); у комнатного тула с корнем-тулом из него строится корневая (§4а).
 PAYLOAD_ARGUMENT = 'tool'
+#: Имя тула комнаты в реестре тулов, перечне работающих тел и родословной — регистрирует ядро (концепт 030;
+#: приложение к ТЗ 1.10 §4а); комнатный тул модуля, которым комната порождена, хранится у комнаты отдельно.
+ROOM_TOOL_NAME = 'room'
 #: Режимы изоляции комнаты (арх 030 §4); удалённые — заход 1.14 (классы и параметры — 1.10).
 ISOLATION_LOCAL = 'local'
 ISOLATION_PROCESS = 'process'
@@ -146,24 +150,6 @@ class AgentActivityParams:
         object.__setattr__(self, 'start_messages', check_start_messages(self.start_messages))
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class RoomLaunchParams:
-    """Параметры комнаты (арх 030 §4): корневая — `ToolLaunchParams` либо `AgentActivityParams`, режим изоляции,
-    пары меты самой комнаты."""
-
-    root: object
-    isolation: str = ISOLATION_LOCAL
-    meta: tuple = ()
-
-    def __post_init__(self):
-        if not isinstance(self.root, (ToolLaunchParams, AgentActivityParams)):
-            raise TypeError('параметры корневой — ToolLaunchParams или AgentActivityParams, '
-                            f'получено {type(self.root).__name__}')
-        if self.isolation not in ISOLATIONS:
-            raise ValueError(f'режим изоляции — один из {ISOLATIONS}, получено {self.isolation!r}')
-        object.__setattr__(self, 'meta', check_meta_pairs(self.meta))
-
-
 # --- карточки родословной (арх 020 §6.1) ---
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -189,7 +175,7 @@ class AgentCard(LineageCard):
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ToolCard(LineageCard):
-    """Карточка инструментального предка: имя тула; у комнаты — имя комнатного тула и признак `room`."""
+    """Карточка инструментального предка: имя тула; у комнаты — `room` и признак `room`."""
 
     tool_name: str = ''
     room: bool = False
@@ -230,6 +216,7 @@ class ToolActivityInfo(ActivityInfo):
 class RoomInfo(ToolActivityInfo):
     root_activity_id: object = None
     isolation: str = ISOLATION_LOCAL
+    room_tool: str | None = None
 
 
 # --- записи реестра ---
@@ -393,6 +380,14 @@ class Activity(MutableObjectWithSubscribers):
         """Инструментальная активность с этой активностью как эмиттером."""
         return self._manager.kernel_create_tool_activity_atomic(self._id, params)
 
+    def create_tool_room_atomic(self, params, isolation=ISOLATION_LOCAL, meta=()):
+        """Комната с корнем-тулом программной дверью, эта активность — эмиттер (приложение к ТЗ 1.10 §4а)."""
+        return self._manager.kernel_create_tool_room_atomic(self._id, params, isolation, meta)
+
+    def create_agent_room_atomic(self, params, isolation=ISOLATION_LOCAL, meta=()):
+        """Комната с корнем-агентом программной дверью, эта активность — эмиттер."""
+        return self._manager.kernel_create_agent_room_atomic(self._id, params, isolation, meta)
+
     def delete_atomic(self):
         """Рубить с плеча (императив `020` §5); у корневой и комнаты — ошибка-указатель на снос комнаты."""
         return self._manager.kernel_delete_activity_atomic(self._id)
@@ -464,21 +459,24 @@ class ToolActivity(Activity):
 
 
 class RoomActivity(ToolActivity):
-    """Комната (абстрактная): инструментальная активность комнатного тула (приложение §4а) с корневой; лента — та же
-    коллекция, что у корневой (арх 030 §1). Рождается сразу комнатой — вместе с корневой, одной атомарной
-    операцией. Вид изоляции — типом наследника; создаёт только менеджер активностей."""
+    """Комната (абстрактная): инструментальная активность тула `room` ядра с корневой; лента — та же коллекция, что
+    у корневой (арх 030 §1). Рождается сразу комнатой — вместе с корневой, одной атомарной операцией (приложение
+    к ТЗ 1.10 §4а). Хранит имя породившего комнатного тула (`None` у программной двери) и аргументы его вызова —
+    источник для повторной настройки корневой при восстановлении из снимка. Первого сообщения с аргументами у
+    комнаты нет. Вид изоляции — типом наследника; создаёт только менеджер активностей."""
 
-    __slots__ = ('_root_id',)
+    __slots__ = ('_room_tool', '_root_id')
     ID_TYPE = RoomId
     KIND = ROOM
     ISOLATION = None
 
     def __init__(self, manager, identifier, emitter_id, parent_room_id, created, feed, lineage, tool_name, tool_owner,
-                 arguments, launch_checked, root_id):
+                 room_tool, arguments, launch_checked, root_id):
         if type(self).ISOLATION is None:
             raise TypeError(f'{type(self).__name__} абстрактна: создавай комнату конкретного режима изоляции')
         ToolActivity.__init__(self, manager, identifier, emitter_id, parent_room_id, created, feed, lineage,
                               tool_name, tool_owner, arguments, launch_checked)
+        self._room_tool = room_tool
         self._root_id = root_id
 
     def _card(self):
@@ -489,12 +487,17 @@ class RoomActivity(ToolActivity):
         return self._root_id
 
     @property
+    def room_tool(self):
+        """Имя комнатного тула, которым комната порождена; `None` — программной дверью."""
+        return self._room_tool
+
+    @property
     def isolation(self):
         return type(self).ISOLATION
 
     def _info(self):
         return RoomInfo(*self._info_fields(), self._tool_name, self._tool_owner, self._arguments, self._launch_checked,
-                        self._root_id, type(self).ISOLATION)
+                        self._root_id, type(self).ISOLATION, self._room_tool)
 
     def root_activity_atomic(self):
         """Живая корневая активность комнаты."""
@@ -503,10 +506,6 @@ class RoomActivity(ToolActivity):
     def create_agent_activity_atomic(self, params):
         """Агентная активность в этой комнате (эмиттер — активность из контекста действия)."""
         return self._manager.kernel_create_agent_activity_atomic(self._id, params)
-
-    def create_room_activity_atomic(self, room_tool_name, params):
-        """Вложенная комната программной дверью (приложение §4а); эмиттер — активность из контекста действия."""
-        return self._manager.kernel_create_room_activity_atomic(self._manager._default_author(), room_tool_name, params)
 
     def delete_room_long_atomic(self):
         return self._manager.kernel_delete_room_long_atomic(self._id)

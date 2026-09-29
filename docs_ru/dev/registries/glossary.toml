@@ -32,15 +32,16 @@ kernel_function = [
     "kernel_commit_block_temperature_atomic",
     "kernel_create_activity_atomic",
     "kernel_create_agent_activity_atomic",
+    "kernel_create_agent_room_atomic",
     "kernel_create_binary_chunk_from_bytes_atomic",
     "kernel_create_binary_chunk_from_file_async",
     "kernel_create_block_from_bytes_atomic",
     "kernel_create_block_from_file_async",
     "kernel_create_capture_context_atomic",
-    "kernel_create_room_activity_atomic",
     "kernel_create_room_atomic",
     "kernel_create_room_from_snapshot_long_atomic",
     "kernel_create_tool_activity_atomic",
+    "kernel_create_tool_room_atomic",
     "kernel_decide_temperature_atomic",
     "kernel_delete_act_atomic",
     "kernel_delete_activity_async",
@@ -143,14 +144,15 @@ kernel_function = [
     "kernel_read_block_async",
     "kernel_reclassify_block_atomic",
     "kernel_register_act_atomic",
+    "kernel_register_agent_room_tool_atomic",
     "kernel_register_assertion_atomic",
     "kernel_register_cold_block_atomic",
     "kernel_register_effector_atomic",
     "kernel_register_event_kind_atomic",
     "kernel_register_link_block_atomic",
-    "kernel_register_room_tool_atomic",
     "kernel_register_simple_tool_atomic",
     "kernel_register_tool_atomic",
+    "kernel_register_tool_room_tool_atomic",
     "kernel_release_swap_files_atomic",
     "kernel_reload_module_async",
     "kernel_remove_chunk_atomic",
@@ -1612,7 +1614,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 189
+kernel_function = 191
 kernel_class = 22
 global_variable = 1
 act = 103
@@ -1626,4 +1628,4 @@ meta_key = 69
 setting = 392
 notification = 179
 module = 43
-conflicts = 52
+conflicts = 54
