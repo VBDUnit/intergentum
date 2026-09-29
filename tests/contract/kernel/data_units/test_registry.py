@@ -5,7 +5,7 @@
 снос поддерева; первое сообщение инструментальной активности пишет ядро; печать вызова тула."""
 from kernel.activities import (ActivityNotFoundError, KernelActivityManager,
                                RootActivityError)
-from kernel.entities.activity import (AGENT, ROOM, TOOL, AgentActivityParams, RoomLaunchParams, AgentCard, ToolCard, ToolLaunchParams)
+from kernel.entities.activity import (AGENT, ROOM, TOOL, AgentActivityParams, AgentCard, ToolCard, ToolLaunchParams)
 from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import AgentActivityId, ChunkId, RoomId, ToolActivityId, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
@@ -101,16 +101,15 @@ class RoomTest(UnitsContractCase):
         self.assertIsInstance(room_id, RoomId)
         info_room = acts.kernel_get_activity_info_atomic(room_id)
         info_root = acts.kernel_get_activity_info_atomic(root)
-        self.assertEqual((info_room.kind, info_room.tool_name, info_room.emitter_id), (ROOM, 'agent_room', None))
+        self.assertEqual((info_room.kind, info_room.tool_name, info_room.emitter_id), (ROOM, 'room', None))
         self.assertEqual(info_room.root_activity_id, root)
         self.assertTrue(info_root.is_root)
         self.assertEqual((info_root.emitter_id, info_root.room_id), (room_id, room_id))
         self.assertIs(acts._feed_of(room_id), acts._feed_of(root), 'буквально один объект')
         self.add(kernel, room_id, 'снаружи')
         self.add(kernel, root, 'изнутри')
-        self.assertEqual([m.chunks_non_atomic()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root) if m.author != room_id],
-                         ['снаружи', 'изнутри'])
-        self.assertEqual(acts.kernel_get_feed_length_atomic(room_id), 3, 'первое сообщение комнаты + два')
+        self.assertEqual([m.chunks_non_atomic()[0].text for m in acts.kernel_get_feed_messages_non_atomic(root)], ['снаружи', 'изнутри'])
+        self.assertEqual(acts.kernel_get_feed_length_atomic(room_id), 2)
 
     def test_root_may_be_a_tool_and_gets_the_first_message_from_the_kernel(self):
         kernel = self.make_units_kernel()
@@ -120,9 +119,9 @@ class RoomTest(UnitsContractCase):
         info = acts.kernel_get_activity_info_atomic(root)
         self.assertEqual((info.kind, info.tool_name, info.tool_owner), (TOOL, 'summarize', 'tester'))
         messages = acts.kernel_get_feed_messages_non_atomic(root)
-        self.assertEqual(len(messages), 2, 'гарантия ядра: первое сообщение комнаты, затем первое сообщение корневой')
-        self.assertEqual((messages[0].author, messages[1].author), (room_id, root))
-        text = messages[1].chunks_non_atomic()[0].text
+        self.assertEqual(len(messages), 1, 'гарантия ядра: в ленте инструментальной ≥ 1 сообщение')
+        self.assertEqual(messages[0].author, root)
+        text = messages[0].chunks_non_atomic()[0].text
         self.assertIn('summarize', text)
         self.assertIn('path', text)
         self.assertNotIn('начинает', text)
@@ -149,8 +148,7 @@ class RoomTest(UnitsContractCase):
         self.assertTrue(acts.kernel_activity_exists_atomic(root))
         from kernel.activities import IsolationNotSupportedError
         with as_module('tester'), self.assertRaises(IsolationNotSupportedError):
-            acts.kernel_create_room_activity_atomic(None, 'agent_room', RoomLaunchParams(AgentActivityParams(),
-                                                                                       isolation='process'))
+            acts.kernel_create_agent_room_atomic(None, AgentActivityParams(), isolation='process')
 
     def test_delete_room_is_post_order_with_events_and_takes_nested_rooms(self):
         kernel = self.make_units_kernel()

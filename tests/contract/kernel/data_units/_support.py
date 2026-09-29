@@ -12,7 +12,7 @@ import shutil
 import tempfile
 
 from kernel.action_context import ActionFrame, frame_scope
-from kernel.entities.activity import AgentActivityParams, RoomLaunchParams, ToolLaunchParams
+from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.events import FORM_SYNC
@@ -37,27 +37,6 @@ async def _never_returns(**kwargs):
     import asyncio
     while True:
         await asyncio.sleep(0.05)
-
-
-#: Имена комнатных тулов, которые тесты регистрируют по факту (приложение §4а): корень-агент и корень-тул.
-AGENT_ROOM_TOOL = 'agent_room'
-TOOL_ROOM_TOOL = 'tool_room'
-
-
-def _ensure_room_tool(kernel, name, module):
-    """Зарегистрировать комнатный тул под нужный вид корня, если его ещё нет (декларация без аргументов)."""
-    from kernel.tools import RoomAgentRootCreateParameters, RoomToolRootCreateParameters
-    tools = kernel.tools
-    with as_module(module):
-        if tools.kernel_tool_exists_atomic(name):
-            return
-        if name == TOOL_ROOM_TOOL:
-            tools.kernel_register_room_tool_atomic(name, {'ru': 'комната с корнем-тулом', 'en': 'tool-rooted room'},
-                                                   (), RoomToolRootCreateParameters(), wraps_next_call=True,
-                                                   default_timeout=0)
-        else:
-            tools.kernel_register_room_tool_atomic(name, {'ru': 'комната с корнем-агентом', 'en': 'agent-rooted room'},
-                                                   (), RoomAgentRootCreateParameters(), default_timeout=0)
 
 
 def _ensure_tool(kernel, name, arguments, module):
@@ -105,17 +84,16 @@ class _UnitsMixin:
 
     @staticmethod
     def room(kernel, params=None, emitter=None, module='tester'):
-        """Комната с корневой (по умолчанию агентной); вернуть `(room_id, root_id)`."""
+        """Комната с корневой программной дверью (приложение §4а): `ToolLaunchParams` — корень-тул (тул-пустышка
+        регистрируется по факту), иначе агентная; вернуть `(room_id, root_id)`."""
         acts = kernel.activities
         with as_module(module):
-            root = params if params is not None else AgentActivityParams()
-            if isinstance(root, ToolLaunchParams):
-                _ensure_tool(kernel, root.tool_name, root.arguments, module)
-                room_tool = TOOL_ROOM_TOOL
+            if isinstance(params, ToolLaunchParams):
+                _ensure_tool(kernel, params.tool_name, params.arguments, module)
+                room_id = acts.kernel_create_tool_room_atomic(emitter, params)
             else:
-                room_tool = AGENT_ROOM_TOOL
-            _ensure_room_tool(kernel, room_tool, module)
-            room_id = acts.kernel_create_room_activity_atomic(emitter, room_tool, RoomLaunchParams(root))
+                room_id = acts.kernel_create_agent_room_atomic(emitter, params if params is not None
+                                                               else AgentActivityParams())
             root_id = acts.kernel_get_activity_info_atomic(room_id).root_activity_id
         return room_id, root_id
 

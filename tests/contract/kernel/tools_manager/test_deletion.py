@@ -7,7 +7,7 @@
 import asyncio
 
 from kernel.entities.activity import AgentActivityParams
-from tests.contract.kernel.tools_manager._support import (keep, AGENT_ROOM_TOOL, TOOL_BODY_FINISHED_AFTER_DELETE,
+from tests.contract.kernel.tools_manager._support import (keep, TOOL_BODY_FINISHED_AFTER_DELETE,
                                                           TOOL_FINISHED, ToolsAsyncContractCase, as_module)
 
 
@@ -43,7 +43,7 @@ class DeleteRunningActivityTest(ToolsAsyncContractCase):
         self.assertEqual((after[0].activity_id, after[0].tool_name, after[0].outcome), (activity_id, 'waiting', 'stopped'))
         self.assertEqual(self.cancelled, [True])
         self.assertEqual(finished, [], 'событие «завершила исполнение» не выпускается: активности уже нет')
-        self.assertEqual([r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != AGENT_ROOM_TOOL], [])
+        self.assertEqual([r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != 'room'], [])
         warnings = self.notifications(self.kernel, code='tools.body_finished_after_delete')
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0].severity, 'WARNING')

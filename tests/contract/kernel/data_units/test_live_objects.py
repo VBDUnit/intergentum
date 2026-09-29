@@ -6,7 +6,7 @@
 import inspect
 
 from kernel.activities import REPLACE_ALL, RootActivityError
-from kernel.entities.activity import (AgentActivity, AgentActivityParams, RoomActivity, RoomLaunchParams, ToolActivity,
+from kernel.entities.activity import (AgentActivity, AgentActivityParams, RoomActivity, ToolActivity,
                                       ToolLaunchParams)
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
@@ -28,7 +28,7 @@ class LiveActivityTest(UnitsContractCase):
         self.assertIsInstance(agent, AgentActivity)
         self.assertIs(agent, acts.kernel_get_activity_atomic(root), 'живой объект, не копия')
         self.assertFalse(hasattr(agent, 'tool_name'), 'у агентной нет полей инструментальной')
-        self.assertEqual((room.tool_name, room.root_id), ('agent_room', root))
+        self.assertEqual((room.tool_name, room.root_id), ('room', root))
         self.assertTrue(agent.is_root)
         for name in ('feed', 'get_feed', 'feed_non_atomic'):
             self.assertFalse(hasattr(agent, name), 'лента наружу не отдаётся ни в каком виде')
@@ -65,8 +65,8 @@ class LiveActivityTest(UnitsContractCase):
             first = agent.add_message_atomic(text_message('1'))
             second = acts.kernel_add_message_atomic(root, text_message('2'))
             self.assertEqual([p.message_id for p in added], [first, second])
-            self.assertEqual(agent.feed_length_atomic(), 3, 'первое сообщение комнаты + два')
-            self.assertEqual([m.chunks_non_atomic()[0].text for m in agent.messages_non_atomic() if m.author != room_id], ['1', '2'])
+            self.assertEqual(agent.feed_length_atomic(), 2)
+            self.assertEqual([m.chunks_non_atomic()[0].text for m in agent.messages_non_atomic()], ['1', '2'])
             live = agent.get_message_atomic(first)
             self.assertEqual(live.activity_id, root)
             live.append_chunk_atomic(TextChunk('a'))
@@ -82,10 +82,10 @@ class LiveActivityTest(UnitsContractCase):
             self.assertTrue(live.is_deleted)
             self.assertIsNone(live.activity_id)
             self.assertEqual([p.message_id for p in removed], [first])
-            self.assertEqual(agent.feed_length_atomic(), 2, 'первое сообщение комнаты и второе')
+            self.assertEqual(agent.feed_length_atomic(), 1)
             # Комната и корневая — одна лента: методы обоих объектов видят одно.
-            self.assertEqual(room.feed_length_atomic(), 2)
-            self.assertEqual(room.feed_snapshot_non_atomic().messages[1].id, second)
+            self.assertEqual(room.feed_length_atomic(), 1)
+            self.assertEqual(room.feed_snapshot_non_atomic().messages[0].id, second)
 
     def test_activity_methods_for_lineage_children_and_deletion(self):
         kernel = self.make_units_kernel()
@@ -113,7 +113,7 @@ class LiveActivityTest(UnitsContractCase):
                                                                  SearchOptions(skip_start=True))[0], root)
             with self.assertRaises(RootActivityError):
                 agent.delete_atomic()
-            nested_id = acts.kernel_create_room_activity_atomic(room_id, 'agent_room', RoomLaunchParams(AgentActivityParams()))
+            nested_id = acts.kernel_create_agent_room_atomic(room_id, AgentActivityParams())
             nested = acts.kernel_get_activity_atomic(nested_id)
             self.assertIsInstance(nested, RoomActivity)
             nested.delete_room_long_atomic()
