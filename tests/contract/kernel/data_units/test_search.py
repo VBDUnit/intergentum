@@ -77,7 +77,7 @@ class AscendingSearchTest(UnitsContractCase):
         from kernel.entities.activity import AgentActivityParams, RoomLaunchParams
         from tests.contract.kernel.data_units._support import as_activity
         with as_activity('tester', outer_root, outer_room):
-            inner_room = acts.kernel_try_create_room_atomic(outer_root, RoomLaunchParams(AgentActivityParams()))
+            inner_room, _ = self.room(kernel, emitter=outer_root)
         inner_root = acts.kernel_get_activity_info_atomic(inner_room).root_activity_id
         self._mark(kernel, inner_root, 'inner')
         with as_module('a'):

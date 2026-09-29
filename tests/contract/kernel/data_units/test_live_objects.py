@@ -28,7 +28,7 @@ class LiveActivityTest(UnitsContractCase):
         self.assertIsInstance(agent, AgentActivity)
         self.assertIs(agent, acts.kernel_get_activity_atomic(root), 'живой объект, не копия')
         self.assertFalse(hasattr(agent, 'tool_name'), 'у агентной нет полей инструментальной')
-        self.assertEqual((room.tool_name, room.root_id), ('room', root))
+        self.assertEqual((room.tool_name, room.root_id), ('agent_room', root))
         self.assertTrue(agent.is_root)
         for name in ('feed', 'get_feed', 'feed_non_atomic'):
             self.assertFalse(hasattr(agent, name), 'лента наружу не отдаётся ни в каком виде')
@@ -113,7 +113,7 @@ class LiveActivityTest(UnitsContractCase):
                                                                  SearchOptions(skip_start=True))[0], root)
             with self.assertRaises(RootActivityError):
                 agent.delete_atomic()
-            nested_id = acts.kernel_get_activity_atomic(room_id).try_create_room_atomic(RoomLaunchParams(AgentActivityParams()))
+            nested_id = acts.kernel_create_room_activity_atomic(room_id, 'agent_room', RoomLaunchParams(AgentActivityParams()))
             nested = acts.kernel_get_activity_atomic(nested_id)
             self.assertIsInstance(nested, RoomActivity)
             nested.delete_room_long_atomic()

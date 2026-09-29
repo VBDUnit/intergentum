@@ -11,11 +11,13 @@ import time
 
 from kernel.entities.activity import ToolLaunchParams
 from kernel.tools import ToolArgument
-from tests.contract.kernel.data_units._support import UnitsAsyncContractCase, UnitsContractCase, as_module
+from kernel.tools import SECRET_PLACEHOLDER
+from tests.contract.kernel.data_units._support import (AGENT_ROOM_TOOL, TOOL_ROOM_TOOL, UnitsAsyncContractCase,
+                                                       UnitsContractCase, as_activity, as_module)
 from tests.contract.sync._support import DEADLINE
 
-__all__ = ('ToolsContractCase', 'ToolsAsyncContractCase', 'as_module', 'A', 'DESCRIPTION', 'TOOL_FINISHED',
-           'TOOL_BODY_FINISHED_AFTER_DELETE', 'keep')
+__all__ = ('ToolsContractCase', 'ToolsAsyncContractCase', 'as_module', 'as_activity', 'A', 'DESCRIPTION', 'TOOL_FINISHED',
+           'TOOL_BODY_FINISHED_AFTER_DELETE', 'SECRET_PLACEHOLDER', 'AGENT_ROOM_TOOL', 'TOOL_ROOM_TOOL', 'keep')
 
 DESCRIPTION = {'ru': 'тестовый тул', 'en': 'test tool'}
 TOOL_FINISHED = 'tool_activity_finished_atomic'
@@ -52,6 +54,14 @@ class _ToolsMixin:
         with as_module(module):
             return kernel.tools.kernel_register_tool_atomic(name, body, description, arguments,
                                                             default_timeout=default_timeout, **extra)
+
+    @staticmethod
+    def register_room(kernel, name, root, arguments=(), *, module='tester', description=DESCRIPTION,
+                      default_timeout=0, **extra):
+        """Зарегистрировать комнатный тул от имени модуля (приложение §4а)."""
+        with as_module(module):
+            return kernel.tools.kernel_register_room_tool_atomic(name, description, arguments, root,
+                                                                 default_timeout=default_timeout, **extra)
 
     @staticmethod
     def launch(kernel, emitter_id, name, arguments=(), *, module='tester', **params):

@@ -101,7 +101,7 @@ class RoomTest(UnitsContractCase):
         self.assertIsInstance(room_id, RoomId)
         info_room = acts.kernel_get_activity_info_atomic(room_id)
         info_root = acts.kernel_get_activity_info_atomic(root)
-        self.assertEqual((info_room.kind, info_room.tool_name, info_room.emitter_id), (ROOM, 'room', None))
+        self.assertEqual((info_room.kind, info_room.tool_name, info_room.emitter_id), (ROOM, 'agent_room', None))
         self.assertEqual(info_room.root_activity_id, root)
         self.assertTrue(info_root.is_root)
         self.assertEqual((info_root.emitter_id, info_root.room_id), (room_id, room_id))
@@ -146,10 +146,10 @@ class RoomTest(UnitsContractCase):
             with self.assertRaises(RootActivityError):
                 acts.kernel_delete_activity_atomic(room_id)
         self.assertTrue(acts.kernel_activity_exists_atomic(root))
-        with as_module('tester'):
-            self.assertIsNone(acts.kernel_try_create_room_atomic(None, RoomLaunchParams(AgentActivityParams(),
-                                                                                    isolation='process')),
-                              'удалённая комната атомарно не создаётся (1.14 — kernel_create_room_async)')
+        from kernel.activities import IsolationNotSupportedError
+        with as_module('tester'), self.assertRaises(IsolationNotSupportedError):
+            acts.kernel_create_room_activity_atomic(None, 'agent_room', RoomLaunchParams(AgentActivityParams(),
+                                                                                       isolation='process'))
 
     def test_delete_room_is_post_order_with_events_and_takes_nested_rooms(self):
         kernel = self.make_units_kernel()
@@ -157,8 +157,7 @@ class RoomTest(UnitsContractCase):
         room_id, root = self.room(kernel)
         child = self.agent(kernel, room_id)
         tool_id = self.tool(kernel, child)
-        with as_activity('tester', child, room_id):
-            nested = acts.kernel_try_create_room_atomic(child, RoomLaunchParams(AgentActivityParams()))
+        nested, _ = self.room(kernel, emitter=child)
         nested_root = acts.kernel_get_activity_info_atomic(nested).root_activity_id
         deleted = []
         self.subscribe(kernel, 'before_kernel_delete_activity_atomic', lambda p: deleted.append(p.activity_id))

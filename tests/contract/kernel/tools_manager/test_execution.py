@@ -12,7 +12,8 @@ from kernel.entities.message import Message
 from kernel.lib import strict_yaml
 from kernel.tools import (NotInToolBodyError, SECRET_PLACEHOLDER, ToolArgumentsError, ToolDisabledError,
                           ToolNotFoundError)
-from tests.contract.kernel.tools_manager._support import (keep, A, TOOL_FINISHED, ToolsAsyncContractCase, as_module)
+from tests.contract.kernel.tools_manager._support import (keep, A, AGENT_ROOM_TOOL, TOOL_FINISHED, ToolsAsyncContractCase,
+                                                          as_module)
 
 
 class HarnessTest(ToolsAsyncContractCase):
@@ -144,12 +145,12 @@ class HarnessTest(ToolsAsyncContractCase):
         activity_id = self.launch(self.kernel, self.root, 'waiting')
         await self.wait_for(lambda: any(r.stage == 'running' and r.tool_name == 'waiting'
                                         for r in self.kernel.tools.kernel_get_running_tools_atomic()))
-        running = [r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != 'room']
+        running = [r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != AGENT_ROOM_TOOL]
         self.assertEqual([(r.activity_id, r.tool_name, r.owner, r.room_id) for r in running],
                          [(activity_id, 'waiting', 'm', self.room_id)])
         gate.append(True)
         await self.wait_gone(self.kernel, activity_id)
-        self.assertEqual([r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != 'room'], [])
+        self.assertEqual([r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != AGENT_ROOM_TOOL], [])
 
 
 class LaunchCheckTest(ToolsAsyncContractCase):

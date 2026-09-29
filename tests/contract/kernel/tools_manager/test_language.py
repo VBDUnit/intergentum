@@ -15,6 +15,8 @@ class LanguageSettingTest(ToolsContractCase):
                 kernel = self.make_tools_kernel(kernel_language=language)
                 self.assertEqual(kernel.language, language)
                 self.assertEqual(kernel.globals.kernel_global_get_atomic('kernel_language'), language)
+                with self.assertRaises(AttributeError):
+                    kernel.language = 'ru'
                 kernel.shutdown()
 
     def test_auto_resolves_through_the_locale_act_with_english_fallback(self):

@@ -7,8 +7,8 @@
 import asyncio
 
 from kernel.entities.activity import AgentActivityParams
-from tests.contract.kernel.tools_manager._support import (keep, TOOL_BODY_FINISHED_AFTER_DELETE, TOOL_FINISHED,
-                                                          ToolsAsyncContractCase, as_module)
+from tests.contract.kernel.tools_manager._support import (keep, AGENT_ROOM_TOOL, TOOL_BODY_FINISHED_AFTER_DELETE,
+                                                          TOOL_FINISHED, ToolsAsyncContractCase, as_module)
 
 
 class DeleteRunningActivityTest(ToolsAsyncContractCase):
@@ -43,7 +43,7 @@ class DeleteRunningActivityTest(ToolsAsyncContractCase):
         self.assertEqual((after[0].activity_id, after[0].tool_name, after[0].outcome), (activity_id, 'waiting', 'stopped'))
         self.assertEqual(self.cancelled, [True])
         self.assertEqual(finished, [], 'событие «завершила исполнение» не выпускается: активности уже нет')
-        self.assertEqual([r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != 'room'], [])
+        self.assertEqual([r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != AGENT_ROOM_TOOL], [])
         warnings = self.notifications(self.kernel, code='tools.body_finished_after_delete')
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0].severity, 'WARNING')
@@ -82,9 +82,7 @@ class DeleteRunningActivityTest(ToolsAsyncContractCase):
 
     async def test_room_teardown_cancels_the_waiter_silently(self):
         after = self.collect(self.kernel, TOOL_BODY_FINISHED_AFTER_DELETE)
-        from kernel.entities.activity import RoomLaunchParams
-        with as_module('tester'):
-            nested = self.kernel.activities.kernel_try_create_room_atomic(self.root, RoomLaunchParams(AgentActivityParams()))
+        nested, _ = self.room(self.kernel, emitter=self.root)
         await self.wait_for(lambda: any(r.activity_id == nested for r in self.kernel.tools.kernel_get_running_tools_atomic()))
         with as_module('tester'):
             self.kernel.activities.kernel_delete_room_long_atomic(nested)

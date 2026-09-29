@@ -39,6 +39,27 @@ async def _never_returns(**kwargs):
         await asyncio.sleep(0.05)
 
 
+#: Имена комнатных тулов, которые тесты регистрируют по факту (приложение §4а): корень-агент и корень-тул.
+AGENT_ROOM_TOOL = 'agent_room'
+TOOL_ROOM_TOOL = 'tool_room'
+
+
+def _ensure_room_tool(kernel, name, module):
+    """Зарегистрировать комнатный тул под нужный вид корня, если его ещё нет (декларация без аргументов)."""
+    from kernel.tools import RoomAgentRootCreateParameters, RoomToolRootCreateParameters
+    tools = kernel.tools
+    with as_module(module):
+        if tools.kernel_tool_exists_atomic(name):
+            return
+        if name == TOOL_ROOM_TOOL:
+            tools.kernel_register_room_tool_atomic(name, {'ru': 'комната с корнем-тулом', 'en': 'tool-rooted room'},
+                                                   (), RoomToolRootCreateParameters(), wraps_next_call=True,
+                                                   default_timeout=0)
+        else:
+            tools.kernel_register_room_tool_atomic(name, {'ru': 'комната с корнем-агентом', 'en': 'agent-rooted room'},
+                                                   (), RoomAgentRootCreateParameters(), default_timeout=0)
+
+
 def _ensure_tool(kernel, name, arguments, module):
     """Зарегистрировать тул-пустышку под данные аргументы, если его ещё нет (аргументы — по видам переданных)."""
     from kernel.tools import ToolArgument
@@ -90,7 +111,11 @@ class _UnitsMixin:
             root = params if params is not None else AgentActivityParams()
             if isinstance(root, ToolLaunchParams):
                 _ensure_tool(kernel, root.tool_name, root.arguments, module)
-            room_id = acts.kernel_try_create_room_atomic(emitter, RoomLaunchParams(root))
+                room_tool = TOOL_ROOM_TOOL
+            else:
+                room_tool = AGENT_ROOM_TOOL
+            _ensure_room_tool(kernel, room_tool, module)
+            room_id = acts.kernel_create_room_activity_atomic(emitter, room_tool, RoomLaunchParams(root))
             root_id = acts.kernel_get_activity_info_atomic(room_id).root_activity_id
         return room_id, root_id
 
