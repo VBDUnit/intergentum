@@ -68,7 +68,7 @@ class CheckContext:
     max_reason_bytes: int | None = None
     now: datetime.datetime | None = None
     call_id: object = None
-    language: str = DEFAULT_LANGUAGE
+    language: str | None = None                 # `None` — язык системы (`Kernel.language`; приложение 1.10 §7)
 
     def __post_init__(self):
         if not isinstance(self.reason_depth, int) or isinstance(self.reason_depth, bool):
@@ -78,8 +78,8 @@ class CheckContext:
             raise ValueError(f'max_reason_bytes — целое ≥ 1 или None, получено {self.max_reason_bytes!r}')
         if self.now is not None and not isinstance(self.now, datetime.datetime):
             raise TypeError(f'now — datetime или None, получено {type(self.now).__name__}')
-        if not isinstance(self.language, str) or not self.language:
-            raise ValueError(f'language — непустая строка-код языка (ru, en, …), получено {self.language!r}')
+        if self.language is not None and (not isinstance(self.language, str) or not self.language):
+            raise ValueError(f'language — непустая строка-код языка (ru, en, …) или None, получено {self.language!r}')
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -140,9 +140,10 @@ class Assertion:
     def languages(self):
         return tuple(self.proses)
 
-    def prose(self, params, language=DEFAULT_LANGUAGE):
-        """Фраза узла на языке `language` (вложенные — уже фразами). Языка нет — предупреждение и откат на
+    def prose(self, params, language=None):
+        """Фраза узла на языке `language` (вложенные — уже фразами; `None` — английский). Языка нет — предупреждение и откат на
         английский, а если нет и его — на первый имеющийся (арх 042 §3)."""
+        language = language or DEFAULT_LANGUAGE
         function = self.proses.get(language)
         if function is None:
             if self._missing_language is not None:
@@ -297,7 +298,7 @@ class Nested:
     def __call__(self, value):
         return evaluation.Eval(self.node, value)
 
-    def prose(self, language=DEFAULT_LANGUAGE):
+    def prose(self, language=None):
         return self.node.prose(language)
 
     @property
@@ -328,7 +329,7 @@ class NodeView:
     def has_nested(self):
         return any(True for _ in self.node.children(include_refs=False))
 
-    def prose(self, language=DEFAULT_LANGUAGE):
+    def prose(self, language=None):
         return self.node.prose(language)
 
 
@@ -429,7 +430,8 @@ class AssertionNode:
                     if isinstance(item, AssertionNode):
                         yield item
 
-    def prose(self, language=DEFAULT_LANGUAGE):
+    def prose(self, language=None):
+        language = language or DEFAULT_LANGUAGE
         schema = self.assertion.schema
         params = {}
         for name, value in self.params.items():
@@ -479,10 +481,11 @@ class TreeEnvironment:
     """Что дерево берёт у движка: чтение глобальных, предел объяснения по умолчанию, замер и оповещение."""
 
     __slots__ = ('read_global', 'max_reason_bytes', 'sync_warning', 'clock', 'notify', 'full_render', 'render',
-                 'show_templates')
+                 'show_templates', 'language')
 
     def __init__(self, read_global, max_reason_bytes, sync_warning=0.0, clock=None, notify=None, *,
-                 full_render=False, render=None, show_templates=True):
+                 full_render=False, render=None, show_templates=True, language=None):
+        self.language = language or (lambda: DEFAULT_LANGUAGE)   # язык системы — функция (ядро отдаёт актуальный)
         self.read_global = read_global
         self.max_reason_bytes = max_reason_bytes
         self.sync_warning = sync_warning
@@ -544,6 +547,8 @@ class AssertionTree:
             context = CheckContext()
         elif not isinstance(context, CheckContext):
             raise TypeError(f'контекст проверки — CheckContext, получено {type(context).__name__}')
+        if context.language is None:
+            context = dataclasses.replace(context, language=self._env.language())
         limit = context.max_reason_bytes or self._env.max_reason_bytes
         level = evaluation.CheckLevel(context.reason_depth, context, evaluation.Budget(limit), self.name, self._env,
                                       argument)
@@ -596,9 +601,9 @@ class AssertionTree:
 
     # --- проза и обход ---
 
-    def prose(self, language=DEFAULT_LANGUAGE):
-        """Проза дерева: прозы узлов и связки по структуре, рекурсивно (концепт 042)."""
-        return self.root.prose(language)
+    def prose(self, language=None):
+        """Проза дерева на языке `language` (`None` — язык системы), рекурсивно по структуре (концепт 042)."""
+        return self.root.prose(language or self._env.language())
 
     def iter_nodes(self):
         stack = [self.root]

@@ -14,13 +14,13 @@
 import copy
 import tomllib
 
-from kernel.lib import toml_writer
+from kernel.lib import strict_yaml, toml_writer
 from kernel.rules.errors import AssertionTreeError, AssertionTreeLimitError, AssertionTreeLoadError
 from kernel.rules.model import MAX_DEPTH, MAX_NODES, AssertionNode, AssertionTree, LoadIssue, NotAssertion
 from kernel.rules.schema import (NODE, NODE_REF, NODES, ArgumentRef, LiveTemplate, ParameterValueError, convert,
                                  find_ref, find_template, serialize)
 
-FORMATS = ('toml', 'structure')
+FORMATS = ('toml', 'yaml', 'structure')
 _NEGATIONS = ('[не]', '[not]')
 STAGE_STRUCTURE = 'structure'
 STAGE_NAME = 'name'
@@ -67,10 +67,22 @@ class TreeParser:
 
     def parse(self, source, format='toml', *, name=None, strict=False):
         if format not in FORMATS:
-            raise ValueError(f'формат дерева — одно из {FORMATS}, получено {format!r} (YAML/JSON/XML канона 042 '
-                             f'не реализованы — вопрос архитектору в отчёте 1.9)')
+            raise ValueError(f'формат дерева — одно из {FORMATS}, получено {format!r} (JSON/XML канона 042 — '
+                             f'вердикт архитектора к отчёту 1.9: файлы — TOML, ленты — строгий YAML)')
         issues = []
-        if format == 'toml':
+        if format == 'yaml':
+            if not isinstance(source, str):
+                raise TypeError(f'YAML-дерево — текст, получено {type(source).__name__}')
+            try:
+                documents = strict_yaml.loads(source)
+            except strict_yaml.StrictYamlError as error:
+                issue = LoadIssue(STAGE_STRUCTURE, (), f'YAML не разбирается: {error}')
+                return self._finish(self._stub_node(source, issue), [issue], name, strict)
+            if len(documents) != 1:
+                issue = LoadIssue(STAGE_STRUCTURE, (), f'YAML-дерево — ровно один документ, получено {len(documents)}')
+                return self._finish(self._stub_node(source, issue), [issue], name, strict)
+            structure = documents[0]
+        elif format == 'toml':
             if not isinstance(source, str):
                 raise TypeError(f'TOML-дерево — текст, получено {type(source).__name__}')
             try:
@@ -285,5 +297,10 @@ def serialize_tree(tree, format='toml'):
     structure = to_structure(root)
     if not isinstance(structure, dict):
         raise AssertionTreeError(f'дерево «{tree.name}»: корень-заглушка — не таблица ({type(structure).__name__}), '
-                                 f'в TOML не записывается; сохраняй в format="structure"')
+                                 f'в {format.upper()} не записывается; сохраняй в format="structure"')
+    if format == 'yaml':
+        try:
+            return strict_yaml.dumps(structure)
+        except TypeError as error:
+            raise AssertionTreeError(f'дерево «{tree.name}» не выражается в строгом YAML: {error}') from None
     return toml_writer.dumps(structure)

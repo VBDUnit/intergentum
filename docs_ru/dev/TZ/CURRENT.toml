@@ -6,4 +6,4 @@
 
 [session]
 area = "kernel"                                   # ядро и слой примитивов sync/ (модули — чужая область)
-tz = "TZ_phase1_09_rules_engine"                        # ТЗ-пакет этого захода
+tz = "TZ_phase1_10_tools_manager"                        # ТЗ-пакет этого захода

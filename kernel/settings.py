@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Настройки ядра — неизменяемый объект; значения даёт до-ядерный `main` (чтение файлов — до ядра, 070 §2)."""
+from kernel.language import AUTO, LANGUAGE_SETTINGS
 from sync.settings import DEBUG_MINIMAL, DEBUG_MODES, DEBUG_OFF
 
 KIB = 1024
@@ -108,7 +109,18 @@ RULES_SETTING_SPECS = {
     # переменной (секрет) не утекает в причину и дальше в лог (вердикт к отчёту 1.9, вопрос 13).
     'rules_reasons_show_templates': (True, 'bool'),
 }
-EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS}
+#: Язык системы и менеджер тулов (заход 1.10; приложение к ТЗ 1.10 §7, §8).
+TOOL_SETTING_SPECS = {
+    # Язык системы: `ru` / `en` / `auto` (язык ОС актом `sys.locale`, нет среди поддерживаемых — английский).
+    # Фактический язык — в глобальной переменной `kernel_language`; умолчание всех функций с параметром языка.
+    'kernel_language': (AUTO, LANGUAGE_SETTINGS),
+    # Период тикера таймаутов инструментальных активностей: 1 Гц (арх 044 §7б); тестам нужен короче.
+    'tools_timeout_tick': (1.0, 'positive_seconds'),
+    # Квант ожиданий менеджера тулов (асинхронное удаление тула, ждун комнаты, ожидание завершения обвязки);
+    # `None` — квант слоя примитивов.
+    'tools_wait_quantum': (None, 'optional_positive_seconds'),
+}
+EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 
@@ -137,6 +149,12 @@ def _check_block_value(name, value, rule):
     if rule == 'positive_seconds':
         if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
             raise ValueError(f'{name} — положительные секунды, получено {value!r}')
+        return float(value)
+    if rule == 'optional_positive_seconds':
+        if value is None:
+            return None
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+            raise ValueError(f'{name} — положительные секунды или None, получено {value!r}')
         return float(value)
     if not isinstance(value, int) or isinstance(value, bool):
         raise ValueError(f'{name} — целое, получено {value!r}')

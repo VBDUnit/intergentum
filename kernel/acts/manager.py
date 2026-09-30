@@ -18,6 +18,7 @@ import re
 import types
 
 from kernel.acts import boundary
+from kernel.acts import scope as acts_scope
 from kernel.acts.act import ExternalAct, WrappedExternalAct, wants_parameter, ORIGINAL_PARAMETER, _Shadow
 from kernel.acts.errors import ActNotRegisteredError, ActRegistrationError, ActProtocolError, ActVetoedError
 from kernel.acts.guard import HonestyGuard
@@ -122,8 +123,9 @@ class KernelExternalActsManager(KernelSubsystem):
     # --- служебное ---
 
     def _tick(self):
-        """Тики сторожа честности — актом монотонных часов; внутри замера событий не рождается."""
-        with silent_acts_scope():
+        """Тики сторожа честности — актом монотонных часов ядра: внутри замера событий не рождается, ограничение
+        актов (скоуп тула) на собственный замер ядра не действует."""
+        with silent_acts_scope(), acts_scope.unrestricted_acts_scope():
             return self._clock().value
 
     def _live_events(self):

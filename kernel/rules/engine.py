@@ -65,7 +65,8 @@ class KernelRulesEngine(KernelSubsystem):
         self._env = TreeEnvironment(self._read_global, settings.rules_max_reason_bytes,
                                     settings.rules_sync_check_warning, None, self._notify,
                                     full_render=settings.rules_full_render_parameters, render=None,
-                                    show_templates=settings.rules_reasons_show_templates)
+                                    show_templates=settings.rules_reasons_show_templates,
+                                    language=lambda: kernel.language)
         self._global_act = None
         #: Какие пары «утверждение — язык» уже дали предупреждение об отсутствии языка прозы (раз на пару).
         self._prose_warned = ConcurrentDict('rules.prose_warned')

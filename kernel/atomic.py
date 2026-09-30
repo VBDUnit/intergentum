@@ -17,6 +17,7 @@ import functools
 
 from kernel import system_acts
 from kernel.action_context import ActionFrame, frame_scope
+from kernel.acts import scope as acts_scope
 from sync import context as sync_context
 
 ATOMIC_MARKER = 'atomic'
@@ -187,6 +188,7 @@ def detached_context():
 
 
 def _reset_lock_flags():
+    acts_scope.reset_restriction()
     _in_atomic.set(False)
     _operation_name.set(None)
     _in_sync_handler.set(False)
@@ -203,15 +205,19 @@ def _lock_of(owner):
 class _OperationScope:
     """Всё, что декоратор делает вокруг тела: флаг, имя, кадр, дедлайн — и всё обратно в `finally`."""
 
-    __slots__ = ('_name', '_deadline', '_tokens', '_frame')
+    __slots__ = ('_name', '_deadline', '_tokens', '_frame', '_acts')
 
     def __init__(self, name, deadline):
         self._name = name
         self._deadline = deadline
         self._tokens = None
         self._frame = frame_scope(ActionFrame(kind='atomic_operation', entity=name))
+        # Антискоуп актов: операция ядра действует от себя — ограничение тула на время операции снято
+        # (метки времени в лентах, акты `block.*`, синхронные обработчики внутри операции; приложение 1.10 §5).
+        self._acts = acts_scope.unrestricted_acts_scope()
 
     def __enter__(self):
+        self._acts.__enter__()
         self._tokens = (
             _in_atomic.set(True),
             _operation_name.set(self._name),
@@ -228,6 +234,7 @@ class _OperationScope:
         sync_context.current_operation.reset(sync_name)
         _operation_name.reset(name)
         _in_atomic.reset(flag)
+        self._acts.__exit__(*exc)
         return False
 
 

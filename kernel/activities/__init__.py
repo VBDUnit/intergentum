@@ -9,13 +9,13 @@ from kernel.entities.predicates import PredicateError
 from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MERGE_SILENT, MERGE_STRICT, META_MODES,
                                      PUBLIC_REPLACE_REST_MERGE, REPLACE_ALL, ActivityDeletePayload, ActivityPayload,
                                      MessageChangePayload, MessagePayload, MessagesPayload, MetaMergeReport,
-                                     format_first_message, format_tool_call)
+                                     first_message_parts, format_tool_call)
 
 __all__ = [
     'KernelActivityManager', 'DELETE_ROOM_DEADLINE', 'ITERATIVE_BATCH',
     'REPLACE_ALL', 'MERGE_OVERWRITE', 'MERGE_KEEP', 'MERGE_STRICT', 'PUBLIC_REPLACE_REST_MERGE', 'MERGE_SILENT',
     'KEEP_META', 'META_MODES', 'MetaMergeReport', 'MessagePayload', 'MessagesPayload', 'MessageChangePayload',
-    'ActivityPayload', 'ActivityDeletePayload', 'format_tool_call', 'format_first_message',
+    'ActivityPayload', 'ActivityDeletePayload', 'format_tool_call', 'first_message_parts',
     'ActivityError', 'ActivityNotFoundError', 'MessageNotFoundError', 'RootActivityError', 'IsolationNotSupportedError',
     'FeedRangeError', 'ChunkNotFoundError', 'MetaModeError', 'ActivityParamsError', 'PredicateError',
 ]

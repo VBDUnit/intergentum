@@ -3,7 +3,7 @@
 """ТЗ 1.7 §3.7 + комнаты (реестровая часть, вердикт при открытии захода): реестр — единственная точка правды;
 создание/удаление — события; дети переживают родителя; комната и корневая делят одну ленту; защита корневой;
 снос поддерева; первое сообщение инструментальной активности пишет ядро; печать вызова тула."""
-from kernel.activities import (ActivityNotFoundError, IsolationNotSupportedError, KernelActivityManager,
+from kernel.activities import (ActivityNotFoundError, KernelActivityManager,
                                RootActivityError)
 from kernel.entities.activity import (AGENT, ROOM, TOOL, AgentActivityParams, AgentCard, ToolCard, ToolLaunchParams)
 from kernel.entities.chunks import TextChunk
@@ -101,7 +101,7 @@ class RoomTest(UnitsContractCase):
         self.assertIsInstance(room_id, RoomId)
         info_room = acts.kernel_get_activity_info_atomic(room_id)
         info_root = acts.kernel_get_activity_info_atomic(root)
-        self.assertEqual((info_room.kind, info_room.tool_name, info_room.emitter_id), (ROOM, 'room', None))
+        self.assertEqual((info_room.kind, info_room.tool_name, info_room.emitter_id), (ROOM, None, None))
         self.assertEqual(info_room.root_activity_id, root)
         self.assertTrue(info_root.is_root)
         self.assertEqual((info_root.emitter_id, info_root.room_id), (room_id, room_id))
@@ -126,7 +126,9 @@ class RoomTest(UnitsContractCase):
         self.assertIn('path', text)
         self.assertNotIn('начинает', text)
         bare = self.tool(kernel, root, 'noop')
-        self.assertIn('без аргументов', acts.kernel_get_feed_messages_non_atomic(bare)[0].chunks_non_atomic()[0].text)
+        bare_text = acts.kernel_get_feed_messages_non_atomic(bare)[0].chunks_non_atomic()[0].text
+        self.assertTrue(bare_text.startswith('# ') and 'noop' in bare_text and '\n' not in bare_text,
+                        'без аргументов — одна строка-комментарий с именем тула')
         chunk = TextChunk('payload', identifier=new_identifier_with_custom_tail(ChunkId, 'input'))
         with_chunks = self.tool(kernel, root, 'read', (('files', (chunk,)),))
         first = acts.kernel_get_feed_messages_non_atomic(with_chunks)[0]
@@ -144,9 +146,9 @@ class RoomTest(UnitsContractCase):
             with self.assertRaises(RootActivityError):
                 acts.kernel_delete_activity_atomic(room_id)
         self.assertTrue(acts.kernel_activity_exists_atomic(root))
-        with as_module('tester'):
-            with self.assertRaises(IsolationNotSupportedError):
-                acts.kernel_create_room_atomic(None, AgentActivityParams(), isolation='process')
+        from kernel.activities import IsolationNotSupportedError
+        with as_module('tester'), self.assertRaises(IsolationNotSupportedError):
+            acts.kernel_create_agent_room_atomic(None, AgentActivityParams(), isolation='process')
 
     def test_delete_room_is_post_order_with_events_and_takes_nested_rooms(self):
         kernel = self.make_units_kernel()
@@ -154,8 +156,7 @@ class RoomTest(UnitsContractCase):
         room_id, root = self.room(kernel)
         child = self.agent(kernel, room_id)
         tool_id = self.tool(kernel, child)
-        with as_activity('tester', child, room_id):
-            nested = acts.kernel_create_room_atomic(child, AgentActivityParams())
+        nested, _ = self.room(kernel, emitter=child)
         nested_root = acts.kernel_get_activity_info_atomic(nested).root_activity_id
         deleted = []
         self.subscribe(kernel, 'before_kernel_delete_activity_atomic', lambda p: deleted.append(p.activity_id))
@@ -198,7 +199,7 @@ class ToolCallPrintTest(UnitsContractCase):
         text = message.chunks_non_atomic()[0].text
         self.assertTrue(text.startswith('tool: download\n'), text)
         self.assertIn('url: http://h/x', text)
-        self.assertIn('files: |\n  a.txt', text)
+        self.assertIn('files: a.txt', text)
         self.assertEqual(seen[0].message_id, mid)
         with as_module('x'):
             with self.assertRaises(ValueError):
