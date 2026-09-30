@@ -7,9 +7,9 @@
 (`enabled`, `deleting`), реестр исполнений (`ConcurrentDict` id активности → запись), гейты регистрации, тикер
 таймаутов (1 Гц, на паузе стоит), упрощённая регистрация «тул [+ приватный акт]», комнатные регистрации
 (приложение §4а, третий круг: корень-тул из нагрузки следующего вызова, корень-агент через синхронную функцию
-настройки под замком; без тела, без флага внешнего взаимодействия). Единственный тул, который менеджер знает по
-имени и регистрирует сам, — `room` (владелец `kernel`): его тело — ждун комнаты, единственное тело ядра; из ленты
-`room` не вызывается, комнаты порождают комнатные тулы модулей и функции ядра создания комнат.
+настройки под замком; без тела, без флага внешнего взаимодействия). Ни одного тула менеджер не знает по имени;
+единственное тело, принадлежащее ядру, — ждун комнаты: он исполняется под именем и владельцем породившего
+комнатного тула, а у комнаты от функции ядра создания комнат имени тула нет (её породил не тул).
 
 Стык с менеджером активностей — швы, которые тот зовёт из своих атомарных операций (под `KernelLock`):
 `resolve_for_launch` / `resolve_root_tool` / `check_call_arguments` / `room_call_parameters` / `masked_arguments`
@@ -33,8 +33,7 @@ from kernel.acts.errors import ActRegistrationError
 from kernel.acts.model import ASYNC, PRIVATE, ActArgument
 from kernel.acts.scope import allowed_acts_scope, unrestricted_acts_scope
 from kernel.atomic import atomic_operation, detached_context
-from kernel.entities.activity import (ISOLATIONS, PAYLOAD_ARGUMENT, ROOM_TOOL_NAME, RoomActivity, ToolActivity,
-                                      ToolLaunchParams)
+from kernel.entities.activity import ISOLATIONS, PAYLOAD_ARGUMENT, ToolActivity, ToolLaunchParams
 from kernel.entities.chunks import Chunk, TextChunk
 from kernel.entities.identifiers import ToolActivityId, RoomId
 from kernel.entities.message import Message
@@ -156,7 +155,6 @@ class KernelToolManager(KernelSubsystem):
         self._pending = []
         self._events = None
         self._activities = None
-        self._room = None
         self._variant = 0
 
     # --- сборка ---
@@ -164,9 +162,6 @@ class KernelToolManager(KernelSubsystem):
     def _start(self):
         self._events = self._kernel.events
         self._activities = self._kernel.activities
-        self._room = Tool(ROOM_TOOL_NAME, (), gates.check_description(ROOM_TOOL_NAME, texts.ROOM_DESCRIPTION), None,
-                          True, True, False, (), (), None, False, 0, None, KERNEL_OWNER)
-        self._add(self._room)
         self._timer = AsyncPeriodicTimer(self._tick, self._tick_async, name='tools.timeouts',
                                          sanity=self._kernel.is_alive, on_error=self._tick_failed)
 
@@ -276,10 +271,9 @@ class KernelToolManager(KernelSubsystem):
                                         f'(одно пространство имён и алиасов, без учёта регистра)')
 
     def _live_activity_ids(self, name):
-        """Живые инструментальные активности тула; у комнатного тула — порождённые им комнаты (§4а)."""
+        """Живые инструментальные активности тула (у комнатного тула — порождённые им комнаты: у них его имя)."""
         return tuple(activity.id for activity in self._activities._registry.values_snapshot()
-                     if isinstance(activity, ToolActivity)
-                     and (activity.tool_name == name or isinstance(activity, RoomActivity) and activity.room_tool == name))
+                     if isinstance(activity, ToolActivity) and activity.tool_name == name)
 
     def _tool_busy(self, name):
         return bool(self._live_activity_ids(name)) or any(
@@ -442,8 +436,6 @@ class KernelToolManager(KernelSubsystem):
         tool = self._require(name, owner, for_owner=True)
         if tool.is_room_tool != isinstance(changes, RoomToolChanges):
             raise ToolRegistrationError(f'тул «{tool.name}»: {"комнатному тулу — RoomToolChanges" if tool.is_room_tool else "обычному тулу — ToolChanges, не RoomToolChanges"}')
-        if tool.name == ROOM_TOOL_NAME:
-            raise ToolRegistrationError(f'тул «{ROOM_TOOL_NAME}» принадлежит ядру и не меняется')
         for field in ('name', 'aliases', 'external'):
             if getattr(changes, field) is not ABSENT:
                 raise ToolRegistrationError(f'тул «{tool.name}»: поле «{field}» изменению не подлежит — '
@@ -666,9 +658,6 @@ class KernelToolManager(KernelSubsystem):
             raise ToolDeletingError(f'тул «{tool.name}» удаляется: новые вызовы отклонены')
         if not state.enabled:
             raise ToolDisabledError(f'тул «{tool.name}» отключён (kernel_set_tool_enabled_atomic)')
-        if tool.name == ROOM_TOOL_NAME:
-            raise ToolArgumentsError(f'тул «{ROOM_TOOL_NAME}» ядра из ленты не вызывается: комнату порождает комнатный '
-                                     f'тул модуля либо kernel_create_tool_room_atomic / kernel_create_agent_room_atomic')
         return tool
 
     def resolve_root_tool(self, name):
@@ -750,11 +739,11 @@ class KernelToolManager(KernelSubsystem):
         self._register_execution(execution)
 
     def on_room_created(self, room, spawner, caller, launch_check=None, deferred_arguments=None):
-        """Тело-ждун комнаты — единственное тело, принадлежащее ядру (арх 030 §1): исполняется как тул `room`
-        ядра; таймаут и текст замечания — от породившего комнатного тула (`spawner`; `None` — программная дверь).
-        Функция-проверка корня-агента — здесь; настройка корневой при ней отложена до её успеха (§4а)."""
-        tool = spawner if spawner is not None else self._room
-        execution = Execution(room.id, tool, ROOM_TOOL_NAME, KERNEL_OWNER, room.room_id, caller, launch_check,
+        """Тело-ждун комнаты — единственное тело, принадлежащее ядру (арх 030 §1): исполняется под именем, владельцем
+        и таймаутом породившего комнатного тула (`spawner`); у комнаты от программной двери тула нет — имени и
+        владельца нет, таймаут вечный. Функция-проверка корня-агента — здесь; настройка корневой при ней отложена до
+        её успеха (§4а)."""
+        execution = Execution(room.id, spawner, room.tool_name, room.tool_owner, room.room_id, caller, launch_check,
                               self._room_waiter_async, {'room_id': room.id}, False,
                               self._effective_timeout(spawner) if spawner is not None else 0, is_waiter=True)
         if deferred_arguments is not None:
@@ -787,7 +776,7 @@ class KernelToolManager(KernelSubsystem):
     def finish_stillborn_room(self, room, message, error_text):
         """Комната, не пережившая настройку корневой в операции своего создания (§4а): замечание в ленту, событие
         «завершила исполнение» с исходом «ошибка», снос — записи исполнения у неё не было и не будет."""
-        self._finish_live(room, ROOM_TOOL_NAME, room.room_id, None, OUTCOME_ERROR, message, error_text)
+        self._finish_live(room, room.tool_name, room.room_id, None, OUTCOME_ERROR, message, error_text)
 
     @staticmethod
     def _room_note(bank, language, room, **values):
@@ -887,7 +876,7 @@ class KernelToolManager(KernelSubsystem):
                             entity=execution.tool_name)
         outcome, message, error_text = OUTCOME_VOID, None, None
         language = self._language()
-        name = execution.tool_name
+        name = self._display_name(execution, language)
         try:
             with frame_scope(frame), allowed_acts_scope(('*',) if execution.external else ()):
                 allowed = True
@@ -942,10 +931,15 @@ class KernelToolManager(KernelSubsystem):
             execution.stage = STAGE_FINISHING
         self._finish_atomic(execution, outcome, message, error_text)
 
+    @staticmethod
+    def _display_name(execution, language):
+        """Имя для замечаний: имя тула; у комнаты без тула — слово из банка."""
+        return execution.tool_name if execution.tool_name is not None else texts.pick(texts.NAMELESS_ROOM, language)
+
     def _stop_note(self, execution, reason, language):
         """Замечание в ленту об остановке по причине: таймаут (банк или свой текст тула), выгрузка, отмена;
         при удалении снаружи — ничего (писать некуда)."""
-        name = execution.tool_name
+        name = self._display_name(execution, language)
         if reason == STOP_TIMEOUT:
             self._variant += 1
             if execution.tool is not None and execution.tool.timeout_text is not None:

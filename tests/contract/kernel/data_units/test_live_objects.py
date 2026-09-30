@@ -28,7 +28,7 @@ class LiveActivityTest(UnitsContractCase):
         self.assertIsInstance(agent, AgentActivity)
         self.assertIs(agent, acts.kernel_get_activity_atomic(root), 'живой объект, не копия')
         self.assertFalse(hasattr(agent, 'tool_name'), 'у агентной нет полей инструментальной')
-        self.assertEqual((room.tool_name, room.root_id), ('room', root))
+        self.assertEqual((room.tool_name, room.root_id), (None, root))
         self.assertTrue(agent.is_root)
         for name in ('feed', 'get_feed', 'feed_non_atomic'):
             self.assertFalse(hasattr(agent, name), 'лента наружу не отдаётся ни в каком виде')

@@ -103,8 +103,7 @@ class RoomAgentRootCreateParameters(RoomRootCreateParameters):
 @dataclasses.dataclass(frozen=True, slots=True)
 class Tool:
     """Регистрация тула — неизменяема; изменение тула — подмена записи (приложение к ТЗ 1.10 §2). У комнатного тула
-    (`room_root` задан) и у тула `room` ядра тела нет: тело комнаты — ядерный ждун, флаг внешнего взаимодействия
-    всегда ложь."""
+    (`room_root` задан) тела нет: тело комнаты — ядерный ждун, флаг внешнего взаимодействия всегда ложь."""
 
     name: str
     aliases: tuple

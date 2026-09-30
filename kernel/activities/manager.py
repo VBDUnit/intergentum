@@ -14,7 +14,8 @@ RW-структуры лент.
 корневую и один объект `Feed`: корень-тул — из нагрузки следующего вызова, корень-агент — пустая корневая, которую
 тут же, под замком, настраивает синхронная функция комнатного тула от имени его модуля. Программные двери с готовыми
 параметрами — `kernel_create_tool_room_atomic` / `kernel_create_agent_room_atomic`; удалённые режимы — транспорт
-заход 1.14. Первого сообщения у комнаты нет; породивший тул и аргументы вызова — поля комнаты. Признак корневой,
+заход 1.14. Первого сообщения у комнаты нет; имя и владелец тула у комнаты — породившего комнатного тула (у комнаты
+от двери — `None`: её породил не тул), аргументы вызова — поле комнаты. Признак корневой,
 защита корневой от обычного удаления, итеративный снос поддерева. Стык с менеджером тулов (заход 1.10; приложение к ТЗ 1.10) — швы: при создании
 инструментальной активности — проверка «тул зарегистрирован и включён», формальная проверка аргументов, заглушка
 секретов, регистрация исполнения и постановка задачи-обвязки; при удалении — отмена обвязки; у комнаты — тело-ждун.
@@ -36,8 +37,7 @@ from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MER
                                      first_message_parts, format_tool_call)
 from kernel.atomic import assert_allowed_here, atomic_operation, long_atomic_operation, check_deadline
 from kernel.entities import epoch as world_epoch
-from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, ROOM_TOOL_NAME, TOOL,
-                                      AgentActivity, AgentActivityParams, RoomActivity, ToolActivity,
+from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, TOOL, AgentActivity, AgentActivityParams, RoomActivity, ToolActivity,
                                       ToolLaunchParams, check_arguments, check_meta_pairs)
 from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk
 from kernel.entities.feed import Feed, FeedSnapshot
@@ -458,7 +458,8 @@ class KernelActivityManager(KernelSubsystem):
         return identifier
 
     def _create_room(self, emitter, root_params, isolation, meta, *, spawner=None, arguments=None, launch_check=None):
-        """Комната (приложение §4а) — одна атомарная операция: `RoomActivity` тула `room` ядра, корневая (тул из
+        """Комната (приложение §4а) — одна атомарная операция: `RoomActivity` под именем породившего комнатного тула
+        (`spawner`; от двери — без имени тула), корневая (тул из
         `ToolLaunchParams` либо пустой агент из `AgentActivityParams`) и ОДИН объект ленты (арх 030 §1); у
         корневой-тула — первое сообщение и стартовые сообщения, запись исполнения; у корневой-агента — стартовые
         сообщения, затем функция настройки комнатного тула под замком (`spawner`; отказ — комната завершается с
@@ -484,8 +485,9 @@ class KernelActivityManager(KernelSubsystem):
         stored_arguments = tools.masked_arguments(spawner, tuple(arguments.items())) if spawner is not None else ()
         checked = launch_check is not None or (tool_rooted and root_params.launch_check is not None)
         room = ROOM_CLASSES[isolation](self, room_id, emitter_id, parent_room, created, feed,
-                                       self._lineage_for(emitter, parent_room), ROOM_TOOL_NAME, KERNEL_OWNER,
-                                       spawner.name if spawner is not None else None, stored_arguments, checked,
+                                       self._lineage_for(emitter, parent_room),
+                                       spawner.name if spawner is not None else None,
+                                       spawner.owner if spawner is not None else None, stored_arguments, checked,
                                        root_id)
         if tool_rooted:
             root = self._new_tool_activity(root_id, room_id, room_id, created, feed, (), root_params, root_tool)

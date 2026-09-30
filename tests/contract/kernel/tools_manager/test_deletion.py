@@ -43,7 +43,7 @@ class DeleteRunningActivityTest(ToolsAsyncContractCase):
         self.assertEqual((after[0].activity_id, after[0].tool_name, after[0].outcome), (activity_id, 'waiting', 'stopped'))
         self.assertEqual(self.cancelled, [True])
         self.assertEqual(finished, [], 'событие «завершила исполнение» не выпускается: активности уже нет')
-        self.assertEqual([r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != 'room'], [])
+        self.assertEqual([r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name is not None], [])
         warnings = self.notifications(self.kernel, code='tools.body_finished_after_delete')
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0].severity, 'WARNING')

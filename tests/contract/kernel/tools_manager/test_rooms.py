@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""ТЗ 1.10 §3 п.11 (приложение §4а, третий круг): тул `room` от ядра; два вида комнатных тулов —
+"""ТЗ 1.10 §3 п.11 (приложение §4а, третий круг): комната носит имя породившего комнатного тула (от двери — без
+имени тула); два вида комнатных тулов —
 `kernel_register_tool_room_tool_atomic` (корень из нагрузки под `tool`) и `kernel_register_agent_room_tool_atomic`
 (синхронная функция настройки корневой под замком); создание комнаты одной атомарной операцией из
 `kernel_create_tool_activity_atomic` (одна активность на вызов, корневая и общая лента в той же операции, первого
@@ -58,16 +59,14 @@ class RoomToolRegistrationTest(ToolsContractCase):
         self.kernel = self.make_tools_kernel()
         self.tools = self.kernel.tools
 
-    def test_room_is_registered_by_the_kernel_and_is_not_callable_from_a_feed(self):
-        info = self.tools.kernel_get_tool_info_atomic('room')
-        self.assertEqual((info.name, info.owner, info.external), ('room', 'kernel', False))
+    def test_there_is_no_kernel_room_tool(self):
+        self.assertFalse(self.tools.kernel_tool_exists_atomic('room'))
         room_id, root = self.room(self.kernel)
-        with self.assertRaises(ToolArgumentsError):
+        room = self.kernel.activities.kernel_get_activity_atomic(room_id)
+        self.assertEqual((room.tool_name, room.tool_owner), (None, None), 'комнату от двери породил не тул')
+        self.assertEqual(self.kernel.activities.kernel_get_activity_info_atomic(room_id).tool_name, None)
+        with self.assertRaises(ToolNotFoundError):
             self.launch(self.kernel, root, 'room')
-        with self.assertRaises(ToolRegistrationError):
-            self.register(self.kernel, 'room')
-        with self.assertRaises(ToolRegistrationError):
-            self.register(self.kernel, 'other', aliases=('room',))
 
     def test_two_kinds_of_room_tools(self):
         tool_room = self.register_tool_room(self.kernel, 'tool_room', TOOL_ARGUMENTS, isolation_argument='isolation')
@@ -169,7 +168,7 @@ class RoomCreationTest(ToolsAsyncContractCase):
         self.assertTrue(issubclass(RoomActivity, ToolActivity))
         for cls in (RoomActivity, RemoteRoomActivity):
             with self.assertRaises(TypeError):
-                cls(None, None, None, None, None, None, (), 'room', 'kernel', None, (), False, None)
+                cls(None, None, None, None, None, None, (), None, None, (), False, None)
 
     async def test_agent_room_is_one_activity_configured_under_the_lock(self):
         events = self.collect(self.kernel, 'after_kernel_create_agent_room_atomic')
@@ -178,7 +177,7 @@ class RoomCreationTest(ToolsAsyncContractCase):
         self.assertIsInstance(room_id, RoomId)
         room = self.acts.kernel_get_activity_atomic(room_id)
         self.assertIsInstance(room, LocalRoomActivity)
-        self.assertEqual((room.tool_name, room.tool_owner, room.room_tool), ('room', 'kernel', 'create_agent_room'))
+        self.assertEqual((room.tool_name, room.tool_owner), ('create_agent_room', 'roles'), 'имя и владелец — породившего тула')
         self.assertEqual(room.arguments, (('role', 'helper'), ('task', 'summarize')))
         root = self.acts.kernel_get_activity_atomic(room.root_id)
         self.assertEqual((root.room_id, root.emitter_id, root.is_root), (room_id, room_id, True))
@@ -191,8 +190,8 @@ class RoomCreationTest(ToolsAsyncContractCase):
         self.assertEqual(self.acts.kernel_get_child_activities_atomic(self.outer_root), (room_id,))
         await self.wait_for(lambda: any(r.activity_id == room_id for r in self.tools.kernel_get_running_tools_atomic()))
         records = [r for r in self.tools.kernel_get_running_tools_atomic() if r.room_id == self.outer_room]
-        self.assertEqual([(r.activity_id, r.tool_name, r.owner) for r in records], [(room_id, 'room', 'kernel')],
-                         'одна запись на комнату — ядерный ждун')
+        self.assertEqual([(r.activity_id, r.tool_name, r.owner) for r in records], [(room_id, 'create_agent_room', 'roles')],
+                         'одна запись на комнату — ядерный ждун под именем породившего тула')
         self.assertEqual([(p.kind, p.activity_id, p.root_activity_id) for p in events], [('room', room_id, room.root_id)])
 
     async def test_configure_refusal_error_and_deleted_root_end_the_room_with_an_error(self):
@@ -208,7 +207,7 @@ class RoomCreationTest(ToolsAsyncContractCase):
                 self.assertIsInstance(room_id, RoomId)
                 self.assertFalse(self.acts.kernel_activity_exists_atomic(room_id), 'комната завершилась с ошибкой')
                 payload = [p for p in finished if p.activity_id == room_id][0]
-                self.assertEqual((payload.tool_name, payload.outcome), ('room', 'error'))
+                self.assertEqual((payload.tool_name, payload.outcome), (name, 'error'))
                 self.assertIn(name, texts[room_id][-1])
                 if name == 'raising_room':
                     self.assertIn('KeyError', payload.error_text)
@@ -225,7 +224,7 @@ class RoomCreationTest(ToolsAsyncContractCase):
         self.subscribe(self.kernel, TOOL_FINISHED, lambda p: texts.__setitem__(p.activity_id, self.texts(self.kernel, p.activity_id)))
         room_id = self.launch(self.kernel, self.outer_root, 'tool_room', (('tool', ToolLaunchParams('answer', (('x', '1'),))),))
         room = self.acts.kernel_get_activity_atomic(room_id)
-        self.assertEqual((room.tool_name, room.room_tool), ('room', 'tool_room'))
+        self.assertEqual((room.tool_name, room.tool_owner), ('tool_room', 'tester'))
         self.assertEqual(dict(room.arguments)['tool'].tool_name, 'answer')
         root = self.acts.kernel_get_activity_atomic(room.root_id)
         self.assertIsInstance(root, ToolActivity)
@@ -237,7 +236,7 @@ class RoomCreationTest(ToolsAsyncContractCase):
         await self.wait_gone(self.kernel, room_id)
         self.assertFalse(self.acts.kernel_activity_exists_atomic(root.id))
         self.assertEqual([(p.tool_name, p.outcome) for p in finished if p.activity_id in (room_id, root.id)],
-                         [('answer', 'result'), ('room', 'void')], 'сначала корневая, потом комната')
+                         [('answer', 'result'), ('tool_room', 'void')], 'сначала корневая, потом комната')
         self.assertEqual(texts[room_id][-1], 'the answer to 1', 'ответ комнаты — ответ корневой')
 
     def test_payload_gates(self):
@@ -251,8 +250,6 @@ class RoomCreationTest(ToolsAsyncContractCase):
         with self.subTest('нагрузка — комнатный тул'), self.assertRaises(ToolArgumentsError):
             self.launch(self.kernel, self.outer_root, 'tool_room',
                         (('tool', ToolLaunchParams('create_agent_room', (('role', 'helper'), ('task', 't')))),))
-        with self.subTest('нагрузка — сама комната'), self.assertRaises(ToolArgumentsError):
-            self.launch(self.kernel, self.outer_root, 'tool_room', (('tool', ToolLaunchParams('room')),))
         with self.subTest('нагрузка обычному тулу без wraps_next_call'), self.assertRaises(ToolArgumentsError):
             self.launch(self.kernel, self.outer_root, 'answer', (('x', '1'), ('tool', ToolLaunchParams('answer', (('x', '2'),)))))
         with self.subTest('под именем tool — не вызов'), self.assertRaises(TypeError):
@@ -322,7 +319,7 @@ class RoomCreationTest(ToolsAsyncContractCase):
         await self.wait_gone(self.kernel, room_id)
         self.assertFalse(self.acts.kernel_activity_exists_atomic(root_id), 'снос вместе с корневой')
         payload = [p for p in finished if p.activity_id == room_id][0]
-        self.assertEqual((payload.tool_name, payload.outcome), ('room', 'error'))
+        self.assertEqual((payload.tool_name, payload.outcome), ('create_agent_room', 'error'))
         self.assertNotIn('go', texts['feed'], 'настройка так и не была вызвана')
 
     async def test_launch_check_of_a_tool_room_goes_to_the_root(self):
@@ -336,8 +333,8 @@ class RoomCreationTest(ToolsAsyncContractCase):
         self.assertTrue(room.root_activity_atomic().launch_checked)
         self.assertTrue(room.launch_checked)
         await self.wait_gone(self.kernel, room_id)
-        self.assertEqual([(p.tool_name, p.outcome) for p in finished if p.tool_name in ('answer', 'room')],
-                         [('answer', 'error'), ('room', 'void')])
+        self.assertEqual([(p.tool_name, p.outcome) for p in finished if p.tool_name in ('answer', 'tool_room')],
+                         [('answer', 'error'), ('tool_room', 'void')])
 
     async def test_programmatic_doors_with_ready_parameters(self):
         agent_events = self.collect(self.kernel, 'after_kernel_create_agent_room_atomic')
@@ -347,7 +344,7 @@ class RoomCreationTest(ToolsAsyncContractCase):
             room_id = self.acts.kernel_create_agent_room_atomic(None, AgentActivityParams(start_messages=start))
         room = self.acts.kernel_get_activity_atomic(room_id)
         self.assertIsNone(room.emitter_id)
-        self.assertEqual((room.tool_name, room.tool_owner, room.room_tool, room.arguments), ('room', 'kernel', None, ()))
+        self.assertEqual((room.tool_name, room.tool_owner, room.arguments), (None, None, ()), 'породил не тул')
         self.assertEqual(self.texts(self.kernel, room.root_id), ['role: helper', 'task: summarize'])
         self.assertEqual(self.acts.kernel_get_message_at_atomic(room.root_id, 0).author, room.root_id, 'автор по умолчанию — корневая')
         self.register(self.kernel, 'noop')
@@ -355,7 +352,7 @@ class RoomCreationTest(ToolsAsyncContractCase):
             nested = self.acts.kernel_create_tool_room_atomic(
                 self.outer_root, ToolLaunchParams('noop', start_messages=(Message((TextChunk('hint'),)),)))
         nested_room = self.acts.kernel_get_activity_atomic(nested)
-        self.assertEqual((nested_room.room_tool, nested_room.arguments), (None, ()))
+        self.assertEqual((nested_room.tool_name, nested_room.arguments), (None, ()))
         nested_texts = self.texts(self.kernel, nested_room.root_id)
         self.assertTrue(nested_texts[0].startswith('# '), 'первое сообщение корневого тула')
         self.assertEqual(nested_texts[1], 'hint')

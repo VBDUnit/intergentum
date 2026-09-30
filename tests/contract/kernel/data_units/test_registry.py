@@ -101,7 +101,7 @@ class RoomTest(UnitsContractCase):
         self.assertIsInstance(room_id, RoomId)
         info_room = acts.kernel_get_activity_info_atomic(room_id)
         info_root = acts.kernel_get_activity_info_atomic(root)
-        self.assertEqual((info_room.kind, info_room.tool_name, info_room.emitter_id), (ROOM, 'room', None))
+        self.assertEqual((info_room.kind, info_room.tool_name, info_room.emitter_id), (ROOM, None, None))
         self.assertEqual(info_room.root_activity_id, root)
         self.assertTrue(info_root.is_root)
         self.assertEqual((info_root.emitter_id, info_root.room_id), (room_id, room_id))

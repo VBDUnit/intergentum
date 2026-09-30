@@ -145,12 +145,12 @@ class HarnessTest(ToolsAsyncContractCase):
         activity_id = self.launch(self.kernel, self.root, 'waiting')
         await self.wait_for(lambda: any(r.stage == 'running' and r.tool_name == 'waiting'
                                         for r in self.kernel.tools.kernel_get_running_tools_atomic()))
-        running = [r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != 'room']
+        running = [r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name is not None]
         self.assertEqual([(r.activity_id, r.tool_name, r.owner, r.room_id) for r in running],
                          [(activity_id, 'waiting', 'm', self.room_id)])
         gate.append(True)
         await self.wait_gone(self.kernel, activity_id)
-        self.assertEqual([r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name != 'room'], [])
+        self.assertEqual([r for r in self.kernel.tools.kernel_get_running_tools_atomic() if r.tool_name is not None], [])
 
 
 class LaunchCheckTest(ToolsAsyncContractCase):
