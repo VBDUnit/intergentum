@@ -43,5 +43,5 @@ class SmallFixesTest(UnitsContractCase):
         with self.assertRaises(ValueError):
             normalize_path('relative', case_insensitive=False)
         kernel = self.make_units_kernel()
-        system = kernel.acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value[0]
+        system = kernel.acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value.system
         self.assertEqual(kernel.blocks.case_insensitive_paths, system == 'Windows')

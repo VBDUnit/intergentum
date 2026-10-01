@@ -26,12 +26,12 @@ class FsDomainTest(ActsContractCase):
             self.assertEqual(get('fs.file.append').run(path, b' world').value, 6)
             self.assertEqual(get('fs.file.read').run(path).value, b'hello world')
             info = get('fs.file.info').run(path).value
-            self.assertEqual(info['size'], 11)
-            for key in ('modified', 'created'):
+            self.assertEqual(info.size, 11)
+            for stamp in (info.modified, info.created):
                 # Второе ревью, S-02: время файла — `datetime` с поясом, как любое время в системе; наносекундный
                 # отпечаток для менеджера блоков — отдельный акт `block.stat`.
-                self.assertIsInstance(info[key], datetime.datetime, key)
-                self.assertIsNotNone(info[key].tzinfo, key)
+                self.assertIsInstance(stamp, datetime.datetime)
+                self.assertIsNotNone(stamp.tzinfo)
             self.assertEqual(get('fs.binary.read').run(path, 6, 3).value, b'wor')
             self.assertEqual(get('fs.binary.patch').run(path, 0, b'HELLO').value, 5)
             self.assertEqual(get('fs.binary.probe').run(path, 5).value, b'HELLO')
@@ -40,7 +40,7 @@ class FsDomainTest(ActsContractCase):
             self.assertFalse(get('fs.binary.check_filled').run(path, 0).value)
             self.assertEqual(len(get('fs.binary.hash').run(path, 'sha256').value), 64)
             listing = get('fs.dir.list').run(self.dir).value
-            self.assertEqual([e['name'] for e in listing], ['a.bin'])
+            self.assertEqual([e.name for e in listing], ['a.bin'])
             sub = os.path.join(self.dir, 'sub', 'deep')
             get('fs.dir.create').run(sub, True)
             self.assertTrue(get('fs.file.exists').run(sub).value)
