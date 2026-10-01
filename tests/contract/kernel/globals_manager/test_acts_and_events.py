@@ -7,6 +7,7 @@
 import asyncio
 import time
 
+from kernel.action_context import KERNEL_IDENTITY
 from kernel.acts import KIND_ATOMIC, PRIVATE, PUBLIC
 from kernel.atomic import sync_handler_scope
 from kernel.events import FORM_SYNC
@@ -75,8 +76,8 @@ class ChangeEventTest(GlobalsAsyncContractCase):
             act(kernel, 'global.var.delete', 'a')
             act(kernel, 'global.var.delete', 'a')              # не было — не изменение
         # Запись `kernel_language` при старте ядра — не часть проверяемой картины: отбрасываем события ядра
-        # (у них инициатора-модуля нет — второе ревью, S-07).
-        ours = lambda: [(name, deleted, value, who) for name, deleted, value, who, _ in seen if who is not None]
+        # (инициатор — идентичность ядра; одна сущность «кто», вердикт по второму ревью).
+        ours = lambda: [(name, deleted, value, who) for name, deleted, value, who, _ in seen if who != KERNEL_IDENTITY]
         self.assertTrue(await self._drain(lambda: len(ours()) >= 4))
         await asyncio.sleep(0.05)
         self.assertEqual(ours(),
@@ -108,8 +109,9 @@ class ChangeEventTest(GlobalsAsyncContractCase):
                          [('global.var.get', ('r',), 'reader'), ('global.var.read_batch', ('r', 'missing'), 'reader'),
                           ('global.var.keys', (), 'reader')])
 
-    async def test_kernel_initiated_change_has_no_module_in_its_frame(self):
-        """Второе ревью, S-07: задачу события ставит ядро — инициатор `None`, а не «модуль по имени kernel»."""
+    async def test_kernel_initiated_change_names_the_kernel_identity(self):
+        """Второе ревью, S-07 + вердикт: инициатор — одна сущность «кто»; у ядра это `KERNEL_IDENTITY`, а кадр
+        задачи при этом модуля не несёт."""
         kernel = self.make_globals_kernel()
         seen = {}
         with as_module('watcher'):
@@ -119,7 +121,7 @@ class ChangeEventTest(GlobalsAsyncContractCase):
         with as_module('writer'):
             act(kernel, 'global.var.set', 'w', 1)
         self.assertTrue(await self._drain(lambda: {'k', 'w'} <= set(seen)))
-        self.assertEqual((seen['k'], seen['w']), (None, 'writer'))
+        self.assertEqual((seen['k'], seen['w']), (KERNEL_IDENTITY, 'writer'))
 
     async def test_mirroring_is_a_separate_task_and_reports_unavailability_once(self):
         kernel = self.make_globals_kernel()
