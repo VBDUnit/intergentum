@@ -107,6 +107,19 @@ class ChangeEventTest(GlobalsAsyncContractCase):
                          [('global.var.get', ('r',), 'reader'), ('global.var.read_batch', ('r', 'missing'), 'reader'),
                           ('global.var.keys', (), 'reader')])
 
+    async def test_kernel_initiated_change_has_no_module_in_its_frame(self):
+        """Второе ревью, S-07: задачу события ставит ядро — инициатор `None`, а не «модуль по имени kernel»."""
+        kernel = self.make_globals_kernel()
+        seen = []
+        with as_module('watcher'):
+            kernel.events.kernel_subscribe_atomic(CHANGED, lambda payload: seen.append(payload.initiator) and None,
+                                                  FORM_SYNC)
+        kernel.globals.kernel_global_set_atomic('k', 1)
+        with as_module('writer'):
+            act(kernel, 'global.var.set', 'w', 1)
+        self.assertTrue(await self._drain(lambda: len(seen) >= 2))
+        self.assertEqual(seen, [None, 'writer'])
+
     async def test_mirroring_is_a_separate_task_and_reports_unavailability_once(self):
         kernel = self.make_globals_kernel()
         for i in range(10):
