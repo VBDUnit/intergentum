@@ -3,11 +3,11 @@
 """Гейт канона: `ObjectPool` (арх 006 §5 «пул объектов»; ТЗ §3 п.8)."""
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
-from sync.errors import WaitExhaustedError
+from sync.errors import FloorViolationError, WaitExhaustedError
 from sync.pool import ObjectPool
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
-from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
+from tests.contract.sync._support import QUANTUM, SyncAsyncContractCase, SyncContractCase, deadline_sanity
 
 #: Потоков в гонке на выдаче в contract-слое: 64; стадо в 1000 (ТЗ §3 п.8) — в `tests/soak/sync/` под `--slow`.
 N_THREADS = 64
@@ -123,3 +123,38 @@ class ObjectPoolTest(SyncContractCase):
                 f'потоков слоя: {len(sync_debug.threads_snapshot())}; первый: {outcomes[0]}')
         self.assertEqual(conflicts.get(), 0)
         self.assertLessEqual(pool.idle_count(), 8 + 2)
+
+
+class ObjectPoolSanityAndFloorTest(SyncAsyncContractCase):
+    """`holders_alive` — минимальный `sanity` пула наружу; `floor_check=False` — пул, который берут и из потока лупа
+    (ревизия 1.1–1.10, этап 3: пул наборов посещённых живёт под `KernelLock`)."""
+
+    def _hold_and_die(self, pool):
+        held = ManualResetEvent(name='held-and-dying')
+
+        def body():
+            pool._lock.acquire(deadline_sanity(), QUANTUM)
+            held.set()
+
+        handle = spawn_thread(body, sanity=deadline_sanity(), name='dying-holder')
+        held.wait(deadline_sanity(), QUANTUM)
+        handle.join(deadline_sanity(), QUANTUM)
+
+    def test_holders_alive_is_a_predicate_that_sees_a_dead_holder(self):
+        pool = ObjectPool(object, name='pool', floor_check=False)
+        self.assertTrue(callable(pool.holders_alive))
+        self.assertTrue(pool.holders_alive())
+        self._hold_and_die(pool)
+        self.assertFalse(pool.holders_alive())
+        with self.assertRaises(WaitExhaustedError):
+            pool.acquire(pool.holders_alive, QUANTUM)
+
+    async def test_floor_check_false_lets_the_pool_wait_from_the_loop_thread(self):
+        strict = ObjectPool(object, name='strict')
+        lenient = ObjectPool(object, name='lenient', floor_check=False)
+        self._hold_and_die(strict)
+        self._hold_and_die(lenient)
+        with self.assertRaises(FloorViolationError):
+            strict.acquire(deadline_sanity(), QUANTUM)
+        with self.assertRaises(WaitExhaustedError):
+            lenient.acquire(lenient.holders_alive, QUANTUM)
