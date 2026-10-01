@@ -14,15 +14,11 @@ Linux (`inotify` через ctypes), macOS/BSD (`kqueue`), Windows (`ReadDirecto
 import os
 import sys
 
-from sync.base import LEVEL_DEFAULT
+from sync.base import LEVEL_DEFAULT, holders_alive_sanity
 from sync.collections_concurrent import ConcurrentQueue
 from sync.locks import Lock
 
 RESCAN = '*'
-
-
-def _alive():
-    return True
 
 
 class FileSystemWatcherBase:
@@ -39,7 +35,7 @@ class FileSystemWatcherBase:
             self.add(path)
 
     def add(self, path):
-        with self._lock.held(_alive):
+        with self._lock.held(holders_alive_sanity(self._lock)):
             if path in self._paths:
                 return False
             self._paths.add(path)
@@ -47,7 +43,7 @@ class FileSystemWatcherBase:
             return True
 
     def remove(self, path):
-        with self._lock.held(_alive):
+        with self._lock.held(holders_alive_sanity(self._lock)):
             if path not in self._paths:
                 return False
             self._paths.discard(path)
@@ -55,7 +51,7 @@ class FileSystemWatcherBase:
             return True
 
     def paths(self):
-        with self._lock.held(_alive):
+        with self._lock.held(holders_alive_sanity(self._lock)):
             return tuple(self._paths)
 
     def drain(self):
@@ -125,7 +121,7 @@ class PollingWatcher(FileSystemWatcherBase):
 
     def _poll(self):
         changed = []
-        with self._lock.held(_alive):
+        with self._lock.held(holders_alive_sanity(self._lock)):
             for path, previous in tuple(self._stamps.items()):
                 current = self._stamp(path)
                 if current != previous:

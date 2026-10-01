@@ -13,7 +13,7 @@
 свободно-поточной сборке два потока порвали бы их пополам и выдали одинаковые числа.
 """
 from kernel import system_acts
-from sync.base import LEVEL_META
+from sync.base import LEVEL_META, holders_alive_sanity
 from sync.locks import Lock
 
 _MASK = (1 << 64) - 1
@@ -64,7 +64,7 @@ class IdentifierRandom:
         return result
 
     def next_u64(self):
-        with self._lock.held(_always_actual):
+        with self._lock.held(holders_alive_sanity(self._lock)):
             return self._next_locked()
 
     def next_below(self, bound):
@@ -72,7 +72,7 @@ class IdentifierRandom:
         if bound <= 0:
             raise ValueError(f'граница должна быть положительной, получено {bound!r}')
         limit = (1 << 64) - ((1 << 64) % bound)
-        with self._lock.held(_always_actual):
+        with self._lock.held(holders_alive_sanity(self._lock)):
             while True:
                 value = self._next_locked()
                 if value < limit:
@@ -80,16 +80,10 @@ class IdentifierRandom:
 
     def next_bytes(self, count):
         out = bytearray()
-        with self._lock.held(_always_actual):
+        with self._lock.held(holders_alive_sanity(self._lock)):
             while len(out) < count:
                 out += self._next_locked().to_bytes(8, 'little')
         return bytes(out[:count])
-
-
-def _always_actual():
-    # Замок генератора держится наносекунды только этим классом; минимум для проверки — «процесс жив»,
-    # а раз мы исполняемся — жив. Ожидание всё равно квантовано и не вечно по построению слоя.
-    return True
 
 
 #: Процессный генератор: один на процесс, засеивается при первом обращении после старта ядра.
@@ -103,7 +97,7 @@ def process_random():
     generator = _process
     if generator is not None:
         return generator
-    with _process_lock.held(_always_actual):
+    with _process_lock.held(holders_alive_sanity(_process_lock)):
         if _process is None:
             _process = IdentifierRandom(name='process-random')     # зерно — актами, один раз за жизнь процесса
         return _process

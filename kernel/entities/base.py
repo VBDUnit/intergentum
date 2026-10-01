@@ -15,40 +15,24 @@
 
 Многопоточность: набор подписчиков — под `sync.Lock` (мутации редки — подписка при рождении контейнера);
 уведомление читает СНИМОК набора и идёт по нему без замка, чтобы не держать замок ребёнка при входе в
-родителя (иначе иерархия замков разных объектов — источник дедлоков). Пул наборов посещённых — под тем
-же общим замком модуля; на горячем пути (нет подписчиков) ни замок, ни пул не трогаются.
+родителя (иначе иерархия замков разных объектов — источник дедлоков). Пул наборов посещённых —
+`sync.ObjectPool` слоя (арх 006 §5); на горячем пути (нет подписчиков) ни замок, ни пул не трогаются.
+`sanity` замков — минимум слоя «держатели живы» (арх 006 §2): константы не существует.
 """
 import weakref
 
-from sync.base import LEVEL_META
+from sync.base import LEVEL_META, holders_alive_sanity
 from sync.locks import Lock
 from sync.mutable import MutableObject, TrackedObject
+from sync.pool import ObjectPool
 
 #: Пул наборов посещённых для защиты от циклов: наборы переиспользуются, аллокация — только при росте
 #: глубины вложенных уведомлений сверх запаса; 8 — глубже дерево «сообщение → лента → активность → комната
-#: → корень» не бывает, а запас вдвое покрывает пассажиров механизма.
+#: → корень» не бывает, а запас вдвое покрывает пассажиров механизма. Уведомления идут и из-под `KernelLock`
+#: в потоке цикла, поэтому проверка этажей у замка пула снята, как у замков подписчиков.
 VISITED_POOL_SIZE = 8
-_pool = []
-_pool_lock = Lock('mutable-visited-pool', level=LEVEL_META, floor_check=False)
-
-
-def _alive():
-    # Замки этого модуля держатся наносекунды и только этим кодом; минимум для проверки — «процесс жив».
-    return True
-
-
-def _take_visited():
-    with _pool_lock.held(_alive):
-        if _pool:
-            return _pool.pop()
-    return set()
-
-
-def _give_visited(visited):
-    visited.clear()
-    with _pool_lock.held(_alive):
-        if len(_pool) < VISITED_POOL_SIZE:
-            _pool.append(visited)
+_visited_pool = ObjectPool(set, min_idle=0, max_idle=VISITED_POOL_SIZE, name='mutable-visited-pool', level=LEVEL_META,
+                           floor_check=False)
 
 
 class SubscriptionError(ValueError):
@@ -85,7 +69,8 @@ class MutableObjectWithSubscribers(MutableObject):
             raise SubscriptionError('регистрация себя подписчиком себя — ошибка')
         if not isinstance(subscriber, MutableObject):
             raise SubscriptionError(f'подписчик — MutableObject, получено {type(subscriber).__name__}')
-        with self._lock().held(_alive):
+        lock = self._lock()
+        with lock.held(holders_alive_sanity(lock)):
             live = [ref for ref in self._subscribers if ref() is not None]      # мёртвые — выметаем попутно
             if container:
                 current = self._container() if self._container is not None else None
@@ -100,7 +85,8 @@ class MutableObjectWithSubscribers(MutableObject):
 
     def unsubscribe(self, subscriber):
         """Снять подписку; `True` — была снята, `False` — такого подписчика не было."""
-        with self._lock().held(_alive):
+        lock = self._lock()
+        with lock.held(holders_alive_sanity(lock)):
             live = [ref for ref in self._subscribers if ref() is not None]
             kept = [ref for ref in live if ref() is not subscriber]
             found = len(kept) != len(live)
@@ -124,12 +110,13 @@ class MutableObjectWithSubscribers(MutableObject):
         MutableObject.notify_change(self)
         if not self._subscribers:
             return
-        visited = _take_visited()
+        visited = _visited_pool.acquire(_visited_pool.holders_alive)
         try:
             visited.add(id(self))
             self._propagate(visited)
         finally:
-            _give_visited(visited)
+            visited.clear()                      # деструктора у пула нет: чистит владелец перед возвратом
+            _visited_pool.release(visited)
 
     def _propagate(self, visited):
         for ref in self._subscribers:           # снимок-кортеж; замок не нужен

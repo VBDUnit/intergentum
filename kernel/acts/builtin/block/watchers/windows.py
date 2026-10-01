@@ -13,7 +13,7 @@ import ctypes.wintypes as wintypes
 import os
 
 from kernel.acts.builtin.block.watchers import RESCAN, FileSystemWatcherBase
-from sync.base import LEVEL_DEFAULT
+from sync.base import LEVEL_DEFAULT, holders_alive_sanity
 from sync.locks import Lock
 from sync.threads import spawn_thread
 
@@ -30,10 +30,6 @@ NOTIFY_FILTER = (FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES | 
 #: Буфер событий каталога: 64 КиБ — сотни записей; переполнение (ноль байт в ответе) → пересканировать всё.
 BUFFER_SIZE = 64 * 1024
 _INVALID_HANDLE = ctypes.c_void_p(-1).value
-
-
-def _alive():
-    return True
 
 
 class _DirectoryWatch:
@@ -65,7 +61,7 @@ class DirectoryChangesWatcher(FileSystemWatcherBase):
     def _on_add(self, path):
         directory = os.path.dirname(path)
         name = os.path.normcase(os.path.basename(path))
-        with self._dirs_lock.held(_alive):
+        with self._dirs_lock.held(holders_alive_sanity(self._dirs_lock)):
             watch = self._dirs.get(directory)
             if watch is None:
                 watch = _DirectoryWatch(directory)
@@ -77,7 +73,7 @@ class DirectoryChangesWatcher(FileSystemWatcherBase):
     def _on_remove(self, path):
         directory = os.path.dirname(path)
         name = os.path.normcase(os.path.basename(path))
-        with self._dirs_lock.held(_alive):
+        with self._dirs_lock.held(holders_alive_sanity(self._dirs_lock)):
             watch = self._dirs.get(directory)
             if watch is None:
                 return
@@ -123,7 +119,7 @@ class DirectoryChangesWatcher(FileSystemWatcherBase):
             offset += next_offset
 
     def _on_close(self):
-        with self._dirs_lock.held(_alive):
+        with self._dirs_lock.held(holders_alive_sanity(self._dirs_lock)):
             watches = tuple(self._dirs.values())
             self._dirs.clear()
         for watch in watches:

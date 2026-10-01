@@ -17,7 +17,7 @@ from sync.locks import Monitor
 
 class ObjectPool:
     def __init__(self, factory, *, destructor=None, min_idle=0, max_idle=None, hysteresis=0, max_total=None,
-                 name=None, level=LEVEL_DEFAULT):
+                 name=None, level=LEVEL_DEFAULT, floor_check=True):
         if not callable(factory):
             raise TypeError('factory пула — вызываемый объект без аргументов')
         if destructor is not None and not callable(destructor):
@@ -40,7 +40,8 @@ class ObjectPool:
         self._hysteresis = hysteresis
         self._max_total = max_total
         #: Монитор, не замок: при потолке `max_total` ожидающий `acquire` спит в `wait`, `release` — `pulse`.
-        self._lock = Monitor(name if name is not None else f'ObjectPool@{id(self):x}', level=level)
+        self._lock = Monitor(name if name is not None else f'ObjectPool@{id(self):x}', level=level,
+                             floor_check=floor_check)
         #: `sanity` внутренних захватов замка пула — минимум: держатель жив (навык §3).
         self._own_sanity = holders_alive_sanity(self._lock)
         self._idle = collections.deque()
@@ -53,6 +54,11 @@ class ObjectPool:
     @property
     def name(self):
         return self._lock.name
+
+    @property
+    def holders_alive(self):
+        """Минимальный `sanity` для `acquire` у владельца, которому нечего проверять кроме живости держателей замка пула."""
+        return self._own_sanity
 
     def _make(self):
         self._created += 1

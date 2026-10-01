@@ -17,17 +17,12 @@ import weakref
 
 from kernel.blocks.model import (ALWAYS_COLD, ALWAYS_HOT, CATEGORIES, CHANGING, FixedStorage, FullBody, Header)
 from sync.atomic import Atomic
-from sync.base import LEVEL_COLLECTION, LEVEL_META
+from sync.base import LEVEL_COLLECTION, LEVEL_META, holders_alive_sanity
 from sync.locks import ReadWriteLock
 
 #: Уровень замка блока в иерархии захвата: между замками коллекций менеджера (10) и `Meta` (20) — под замком
 #: блока реестры не трогаются, а мета сущностей может (арх 040 §2; `design_block_manager.md` §3.11).
 LEVEL_BLOCK = (LEVEL_COLLECTION + LEVEL_META) // 2
-
-
-def _alive():
-    # Замок блока держится микросекунды и только менеджером; минимум для проверки — «процесс жив».
-    return True
 
 
 class ByteBlock:
@@ -111,7 +106,7 @@ class ByteBlock:
             if self._lock is None:
                 self._lock = lock
             lock = self._lock
-        return lock.write_held(_alive)
+        return lock.write_held(holders_alive_sanity(lock))
 
     def _mark_corrupted(self, reason):
         """Взвести флаг (зовёт `kernel_mark_block_corrupted_atomic`); повторно — без изменений. Снять — нельзя."""

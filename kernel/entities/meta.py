@@ -233,8 +233,6 @@ class Meta(MutableObjectWithSubscribers):
             return f'{owner}/{name}'
         holder = self._semi_index.get(name)
         if holder is None:
-            if not for_write:
-                return f'*{owner}/{name}'
             return f'*{owner}/{name}'
         if for_write and holder != owner:
             raise MetaAccessError(f'полулокальный ключ «{key}» принадлежит «{holder}»: пишет только владелец, '
