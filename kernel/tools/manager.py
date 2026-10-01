@@ -35,7 +35,6 @@ from kernel.acts.scope import allowed_acts_scope, unrestricted_acts_scope
 from kernel.atomic import atomic_operation, detached_context
 from kernel.entities.activity import ISOLATIONS, PAYLOAD_ARGUMENT, ToolActivity, ToolLaunchParams
 from kernel.entities.chunks import Chunk, TextChunk
-from kernel.entities.identifiers import ToolActivityId, RoomId
 from kernel.entities.message import Message
 from kernel.entities.random import process_random_bytes
 from kernel.events import EventPayload, declare_operation_events
@@ -595,7 +594,7 @@ class KernelToolManager(KernelSubsystem):
         if frame is None:
             raise NotInToolBodyError('kernel_get_current_activity_atomic() вне тела тула: в контексте действия нет '
                                      'кадра «тело тула»')
-        return self._activities.kernel_get_activity_atomic(self._activity_id_from(frame.activity))
+        return self._activities.kernel_get_activity_atomic(frame.activity)
 
     @staticmethod
     def _current_tool_frame():
@@ -603,10 +602,6 @@ class KernelToolManager(KernelSubsystem):
             if frame.kind == 'tool_body':
                 return frame
         return None
-
-    @staticmethod
-    def _activity_id_from(text):
-        return RoomId(text) if text.startswith(RoomId._prefix()) else ToolActivityId(text)
 
     @atomic_operation('tools.get_running')
     def kernel_get_running_tools_atomic(self):
@@ -833,8 +828,8 @@ class KernelToolManager(KernelSubsystem):
         if execution.stop_reason is not None:
             self._finish_atomic(execution, OUTCOME_STOPPED, None, None)
             return
-        frame = ActionFrame(kind='tool_body', module=execution.owner, activity=execution.activity_id.value,
-                            room=execution.room_id.value if execution.room_id is not None else None,
+        frame = ActionFrame(kind='tool_body', module=execution.owner, activity=execution.activity_id,
+                            room=execution.room_id,
                             entity=execution.tool_name)
         outcome, message, error_text = OUTCOME_VOID, None, None
         language = self._language()

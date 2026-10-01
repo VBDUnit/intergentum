@@ -13,6 +13,8 @@
 import contextvars
 import dataclasses
 
+from kernel.entities.identifiers import Identifier
+
 #: Виды кадров (арх 040 §2.1): функция модуля / тело тула / обработчик события / акт / публичная функция /
 #: эффектор / атомарная операция ядра / задача. Кадр «задача» ставит ядро первым делом внутри любой своей
 #: asyncio-задачи (`kernel/tasks.py`); форма обработчика по кадру не различается: обработчик с кадром «задача»
@@ -29,13 +31,17 @@ class ActionFrame:
 
     kind: str
     module: str | None = None
-    activity: str | None = None
-    room: str | None = None
+    activity: Identifier | None = None       # id активности — сам идентификатор, не его текст (ноль разборов)
+    room: Identifier | None = None
     entity: str | None = None
 
     def __post_init__(self):
         if self.kind not in FRAME_KINDS:
             raise ValueError(f'вид кадра {self.kind!r} не существует; допустимые: {sorted(FRAME_KINDS)}')
+        for field in ('activity', 'room'):
+            value = getattr(self, field)
+            if value is not None and not isinstance(value, Identifier):
+                raise TypeError(f'кадр: {field} — Identifier или None, получено {type(value).__name__}')
 
 
 class _FrameScope:

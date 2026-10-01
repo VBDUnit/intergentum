@@ -42,7 +42,7 @@ from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, 
                                       ToolLaunchParams, check_arguments, check_meta_pairs)
 from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk
 from kernel.entities.feed import Feed, FeedSnapshot
-from kernel.entities.identifiers import (KINDS, AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
+from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
                                          ToolActivityId, custom_tail, new_identifier_with_custom_tail)
 from kernel.entities.message import ChunkStub, Message, MessageSnapshot
 from kernel.entities.meta import (AREA_GLOBAL, KERNEL_OWNER, OP_REPLACE_OWN, OP_SET, Meta, MetaMutation,
@@ -91,12 +91,6 @@ ITERATIVE_BATCH = 256
 
 
 _identity = current_identity
-
-
-def _id_from_text(text):
-    prefix = text.split('_', 1)[0]
-    kind = KINDS.get(prefix)
-    return kind(text) if kind is not None else None
 
 
 class _MessageBinding:
@@ -212,7 +206,7 @@ class KernelActivityManager(KernelSubsystem):
     def _default_author():
         for frame in reversed(action_context_snapshot()):
             if frame.activity is not None:
-                return _id_from_text(frame.activity)
+                return frame.activity
         return None
 
     @staticmethod
