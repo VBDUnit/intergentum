@@ -7,6 +7,7 @@ import tempfile
 
 from sync import settings
 from sync.interprocess import InterprocessMutex
+from sync.os_world import os_world
 from sync.shared_memory import FileRangeMutex, LockFile
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
 
@@ -35,7 +36,7 @@ class DebugModeTest(SyncContractCase):
         self.assertEqual(len(primitive.debug_snapshot()['history']), 1)
 
     def test_interprocess_mutex_takes_mode_from_settings(self):
-        self._history_appears_only_in_verbose(lambda tag: InterprocessMutex(name=f'ip-{tag}'))
+        self._history_appears_only_in_verbose(lambda tag: InterprocessMutex(name=f'ip-{tag}', world=os_world()))
 
     def test_file_range_mutex_takes_mode_from_settings(self):
         path = os.path.join(tempfile.mkdtemp(prefix='fmaos-debug-mode-'), 'ranges.locks')

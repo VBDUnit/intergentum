@@ -18,9 +18,10 @@ import threading
 import time
 
 from sync.errors import DeadHolderError, LockUpgradeError, WaitExhaustedError
-from sync.processes import LinuxProcessInspector, ProcessInspector, process_inspector
+from sync.os_world import os_world
 from sync.shared_memory import (FileRangeMutex, LockFile, SharedReadWriteLock, SharedRWLockLayout,
                                 SharedSegment)
+from sync.world import World
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity, wait_until
 
 CHILD_DEADLINE = 60.0
@@ -32,29 +33,32 @@ def _names():
     return f'fmt{token}', os.path.join(tempfile.gettempdir(), f'fmt{token}.locks')
 
 
-def _open_lock(segment_name, lock_path, *, clock=None, long_hold=10.0, on_long_hold=None, processes=None):
+def _open_lock(segment_name, lock_path, *, world=None, long_hold=10.0, on_long_hold=None):
     segment = SharedSegment.attach(segment_name)
     lock_file = LockFile.open(lock_path)
     mutex = FileRangeMutex(lock_file, 1, name='state')
-    lock = SharedReadWriteLock(segment, 0, mutex, layout=LAYOUT, name='rw', long_hold=long_hold, clock=clock,
-                               on_long_hold=on_long_hold, processes=processes)
+    lock = SharedReadWriteLock(segment, 0, mutex, layout=LAYOUT, world=world if world is not None else os_world(),
+                               name='rw', long_hold=long_hold, on_long_hold=on_long_hold)
     return segment, lock_file, lock
 
 
-class _RecycledPid(ProcessInspector):
-    """Сведения о процессах, где у pid `target` жетон старта «другой» — как если бы pid переиспользовала ОС."""
+def _world(**overrides):
+    """Мир из вызываемых ОС с подменой отдельных вопросов (поставщик — вердикт по вопросу 6 второго ревью)."""
+    real = os_world()
+    questions = dict(pid=real.pid, monotonic=real.monotonic, process_alive=real.process_alive,
+                     process_start_token=real.process_start_token)
+    questions.update(overrides)
+    return World(**questions)
 
-    def __init__(self, target):
-        super().__init__()
-        self._real = process_inspector()
-        self._target = target
 
-    def is_alive(self, pid):
-        return self._real.is_alive(pid)
+def _recycled_pid_world(target):
+    """Мир, где у pid `target` жетон старта «другой» — как если бы pid переиспользовала ОС."""
+    real = os_world()
 
-    def start_token(self, pid):
-        token = self._real.start_token(pid)
-        return (token or 0) + 1 if pid == self._target else token
+    def start_token(pid):
+        token = real.process_start_token(pid)
+        return (token or 0) + 1 if pid == target else token
+    return _world(process_start_token=start_token)
 
 
 def _stay(seconds):
@@ -113,7 +117,7 @@ class _Child:
 
 
 class _SharedCase(SyncContractCase):
-    def make_lock(self, *, clock=None, extra=16):
+    def make_lock(self, *, world=None, extra=16):
         name, path = _names()
         segment = SharedSegment.create(name, LAYOUT.size + extra)
         self.addCleanup(segment.unlink)
@@ -121,7 +125,8 @@ class _SharedCase(SyncContractCase):
         lock_file = LockFile.open(path, create=True)
         self.addCleanup(lock_file.unlink)
         mutex = FileRangeMutex(lock_file, 1, name='state')
-        lock = SharedReadWriteLock(segment, 0, mutex, layout=LAYOUT, name='rw', clock=clock)
+        lock = SharedReadWriteLock(segment, 0, mutex, layout=LAYOUT, world=world if world is not None else os_world(),
+                                   name='rw')
         lock.initialize()
         return name, path, segment, lock
 
@@ -283,7 +288,7 @@ class SharedReadWriteLockTest(_SharedCase):
         self.addCleanup(child.kill)
         reports = []
         # Часы «из будущего»: для этого наблюдателя heartbeat живого держателя давно протух (дамми-время, без сна).
-        _seg, _file, future = _open_lock(name, path, clock=lambda: time.time() + 1000.0,
+        _seg, _file, future = _open_lock(name, path, world=_world(monotonic=lambda: time.monotonic() + 1000.0),
                                          on_long_hold=lambda role, who, seconds: reports.append((role, who, seconds)))
         self.addCleanup(_seg.close)
         with self.assertRaises(WaitExhaustedError) as caught:
@@ -298,7 +303,7 @@ class SharedReadWriteLockTest(_SharedCase):
         child = _Child(self, _child_holds_write, name, path)
         pid = child.start()
         self.addCleanup(child.kill)
-        _seg, _file, observer = _open_lock(name, path, processes=_RecycledPid(pid))
+        _seg, _file, observer = _open_lock(name, path, world=_recycled_pid_world(pid))
         self.addCleanup(_seg.close)
         with self.assertRaises(DeadHolderError) as caught:
             observer.acquire_write(deadline_sanity(), QUANTUM)
@@ -308,22 +313,3 @@ class SharedReadWriteLockTest(_SharedCase):
         self.assertTrue(observer.still_writer(epoch))
         observer.release_write()
         self.assertFalse(observer.still_writer(epoch), 'эпоха ограждения: после отпуска писатель больше не владелец')
-
-
-class ProcessInspectorTest(SyncContractCase):
-    def test_factory_gives_the_platform_implementation_and_start_tokens_tell_processes_apart(self):
-        inspector = process_inspector()
-        self.assertIs(process_inspector(), inspector, 'один экземпляр на процесс')
-        if os.name == 'posix' and os.path.isdir('/proc'):
-            self.assertIsInstance(inspector, LinuxProcessInspector)
-        me = inspector.current()
-        self.assertEqual(me.pid, os.getpid())
-        self.assertTrue(inspector.is_same(me.pid, me.start_token))
-        if me.start_token:
-            self.assertFalse(inspector.is_same(me.pid, me.start_token + 1), 'другой жетон — другой процесс')
-        context = multiprocessing.get_context('spawn')
-        dead = context.Process(target=os.getpid)
-        dead.start()
-        dead.join(CHILD_DEADLINE)
-        self.assertFalse(inspector.is_alive(dead.pid))
-        self.assertIsNone(inspector.identity(dead.pid))

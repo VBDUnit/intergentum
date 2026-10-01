@@ -61,6 +61,7 @@ REL_BY_RULE = {
     'identity_outside_action_context': ('kernel/demo.py', 'kernel/demo.py'),
     'foreign_private_access': ('kernel/demo.py', 'kernel/demo.py'),
     'enumeration_literal_outside_owner': ('kernel/demo.py', 'kernel/demo.py'),
+    'sync_world_outside_provider': ('sync/demo.py', 'sync/demo.py'),
 }
 
 

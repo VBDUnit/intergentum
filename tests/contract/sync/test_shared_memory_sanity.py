@@ -8,6 +8,7 @@ import secrets
 import tempfile
 
 from sync.base import holders_alive_sanity
+from sync.os_world import os_world
 from sync.shared_memory import FileRangeMutex, LockFile, SharedReadWriteLock, SharedRWLockLayout, SharedSegment
 from tests.contract.sync._support import QUANTUM, SyncContractCase, die_holding, expect_exhausted
 
@@ -38,7 +39,7 @@ class SharedMemorySanityTest(SyncContractCase):
         self.addCleanup(segment.unlink)
         self.addCleanup(segment.close)
         mutex = FileRangeMutex(lock_file, 1, name='state')
-        lock = SharedReadWriteLock(segment, 0, mutex, layout=LAYOUT, name='rw')
+        lock = SharedReadWriteLock(segment, 0, mutex, layout=LAYOUT, world=os_world(), name='rw')
         lock.initialize()
         die_holding(self, mutex.acquire)
         expect_exhausted(self, lock.try_acquire_read, CEILING)

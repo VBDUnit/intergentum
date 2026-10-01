@@ -12,7 +12,8 @@ import time
 
 from sync.errors import WaitExhaustedError
 from sync.interprocess import (InterprocessManualResetEvent, InterprocessMutex,
-                               InterprocessReadWriteLock, InterprocessSemaphore, pid_alive)
+                               InterprocessReadWriteLock, InterprocessSemaphore)
+from sync.os_world import os_world
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
 
 #: Сколько ждать старта дочернего процесса: спавн интерпретатора — секунды на медленном CI, но конечен.
@@ -101,8 +102,8 @@ class InterprocessMutexTest(SyncContractCase):
     def test_dead_holder_is_detected_and_the_next_acquire_passes(self):
         """Дочерний держатель убит → `holder_alive()` = «нет», ожидание с ней — ошибка; захват проходит."""
         context = multiprocessing.get_context('spawn')
-        mutex = InterprocessMutex(name='ip-mutex', context=context)
-        started = InterprocessManualResetEvent(name='child-started', context=context)
+        mutex = InterprocessMutex(name='ip-mutex', world=os_world(), context=context)
+        started = InterprocessManualResetEvent(name='child-started', world=os_world(), context=context)
         child = _ChildProcess(self, _child_holds_mutex, mutex, started)
         pid = child.start(started)
         self.assertEqual(mutex.holder_pid(), pid)
@@ -111,7 +112,7 @@ class InterprocessMutexTest(SyncContractCase):
         with self.assertRaises(WaitExhaustedError):
             mutex.acquire(lambda: False, QUANTUM)
         child.kill()
-        self.assertFalse(pid_alive(pid))
+        self.assertFalse(os_world().process_alive(pid))
         self.assertFalse(mutex.holder_alive(), 'heartbeat: pid держателя мёртв')
         with self.assertRaises(WaitExhaustedError) as caught:
             mutex.acquire(lambda: True, QUANTUM)
@@ -124,8 +125,8 @@ class InterprocessMutexTest(SyncContractCase):
     def test_holder_dead_before_heartbeat_is_found_by_intention_slot(self):
         """Ревизия A.1: смерть между захватом семафора ОС и записью держателя видна по слоту намерения."""
         context = multiprocessing.get_context('spawn')
-        mutex = InterprocessMutex(name='ip-window', context=context)
-        started = InterprocessManualResetEvent(name='child-started', context=context)
+        mutex = InterprocessMutex(name='ip-window', world=os_world(), context=context)
+        started = InterprocessManualResetEvent(name='child-started', world=os_world(), context=context)
         child = _ChildProcess(self, _child_dies_in_window, mutex, started)
         pid = child.start(started)
         self.assertEqual(mutex.holder_pid(), 0, 'держатель не записан — окно')
@@ -141,8 +142,8 @@ class InterprocessMutexTest(SyncContractCase):
     def test_dead_holder_of_the_meta_lock_is_released(self):
         """Служебный замок состояния тоже с pid: умер под ним — следующий отпускает и проходит."""
         context = multiprocessing.get_context('spawn')
-        mutex = InterprocessMutex(name='ip-meta', context=context)
-        started = InterprocessManualResetEvent(name='child-started', context=context)
+        mutex = InterprocessMutex(name='ip-meta', world=os_world(), context=context)
+        started = InterprocessManualResetEvent(name='child-started', world=os_world(), context=context)
         child = _ChildProcess(self, _child_dies_holding_meta, mutex, started)
         pid = child.start(started)
         self.assertEqual(mutex._meta.holder_pid(), pid)
@@ -153,7 +154,7 @@ class InterprocessMutexTest(SyncContractCase):
 
     def test_heartbeat_records_holder_pid_and_mark(self):
         """Каждый захват пишет pid держателя и монотонную метку; освобождение — стирает."""
-        mutex = InterprocessMutex(name='ip-heartbeat')
+        mutex = InterprocessMutex(name='ip-heartbeat', world=os_world())
         mutex.acquire(deadline_sanity(), QUANTUM)
         snapshot = mutex.debug_snapshot()
         self.assertEqual(snapshot['holder_pid'], os.getpid())
@@ -166,8 +167,8 @@ class InterprocessSemaphoreTest(SyncContractCase):
     def test_dead_holder_slot_is_swept_and_permit_returned(self):
         """Держатель разрешения умер → его слот выметен, разрешение возвращено, захват проходит."""
         context = multiprocessing.get_context('spawn')
-        semaphore = InterprocessSemaphore(1, name='ip-sem', context=context)
-        started = InterprocessManualResetEvent(name='child-started', context=context)
+        semaphore = InterprocessSemaphore(1, name='ip-sem', world=os_world(), context=context)
+        started = InterprocessManualResetEvent(name='child-started', world=os_world(), context=context)
         child = _ChildProcess(self, _child_holds_semaphore, semaphore, started)
         pid = child.start(started)
         self.assertIn(pid, semaphore.holder_pids())
@@ -181,8 +182,8 @@ class InterprocessSemaphoreTest(SyncContractCase):
     def test_permit_holder_dead_before_slot_is_returned_by_intention(self):
         """Ревизия A.1: разрешение, взятое умершим до записи слота, возвращается по слоту намерения."""
         context = multiprocessing.get_context('spawn')
-        semaphore = InterprocessSemaphore(1, name='ip-sem-window', context=context)
-        started = InterprocessManualResetEvent(name='child-started', context=context)
+        semaphore = InterprocessSemaphore(1, name='ip-sem-window', world=os_world(), context=context)
+        started = InterprocessManualResetEvent(name='child-started', world=os_world(), context=context)
         child = _ChildProcess(self, _child_semaphore_dies_in_window, semaphore, started)
         child.start(started)
         self.assertEqual(semaphore.holder_pids(), ())
@@ -197,8 +198,8 @@ class InterprocessReadWriteLockTest(SyncContractCase):
     def test_zombie_reader_is_swept_and_writer_enters(self):
         """Читатель-зомби (убитый дочерний процесс в read-слоте) выметен — писатель входит."""
         context = multiprocessing.get_context('spawn')
-        lock = InterprocessReadWriteLock(name='ip-rw', context=context)
-        started = InterprocessManualResetEvent(name='child-started', context=context)
+        lock = InterprocessReadWriteLock(name='ip-rw', world=os_world(), context=context)
+        started = InterprocessManualResetEvent(name='child-started', world=os_world(), context=context)
         child = _ChildProcess(self, _child_holds_read, lock, started)
         pid = child.start(started)
         self.assertIn(pid, lock.reader_pids())
@@ -215,8 +216,8 @@ class InterprocessReadWriteLockTest(SyncContractCase):
         состояние под подозрением), замок восстановлен, следующий захват проходит — как у мьютекса.
         """
         context = multiprocessing.get_context('spawn')
-        lock = InterprocessReadWriteLock(name='ip-rw-w', context=context)
-        started = InterprocessManualResetEvent(name='child-started', context=context)
+        lock = InterprocessReadWriteLock(name='ip-rw-w', world=os_world(), context=context)
+        started = InterprocessManualResetEvent(name='child-started', world=os_world(), context=context)
         child = _ChildProcess(self, _child_holds_write, lock, started)
         pid = child.start(started)
         self.assertEqual(lock.writer_pid(), pid)
@@ -232,7 +233,7 @@ class InterprocessReadWriteLockTest(SyncContractCase):
     def test_writer_preference_within_one_process(self):
         """Предпочтение писателя и запрет upgrade — те же гейты, что у поточного `ReadWriteLock`."""
         from sync.errors import LockUpgradeError
-        lock = InterprocessReadWriteLock(name='ip-rw-local')
+        lock = InterprocessReadWriteLock(name='ip-rw-local', world=os_world())
         lock.acquire_read(deadline_sanity(), QUANTUM)
         with self.assertRaises(LockUpgradeError):
             lock.acquire_write(deadline_sanity(), QUANTUM)
@@ -247,7 +248,7 @@ class InterprocessEventTest(SyncContractCase):
     def test_child_sets_event_and_parent_wakes(self):
         """Событие переезжает в дочерний процесс при спавне; `set` там будит `wait` здесь."""
         context = multiprocessing.get_context('spawn')
-        event = InterprocessManualResetEvent(name='ip-event', context=context)
+        event = InterprocessManualResetEvent(name='ip-event', world=os_world(), context=context)
         child = _ChildProcess(self, _child_signals_event, event)
         child.process.start()
         event.wait(deadline_sanity(CHILD_DEADLINE), QUANTUM)
@@ -257,9 +258,9 @@ class InterprocessEventTest(SyncContractCase):
     def test_wait_on_event_of_a_dead_owner_is_exhausted(self):
         """Владелец события (кто обязан его взвести) мёртв → ожидание кончается ошибкой, не висит."""
         context = multiprocessing.get_context('spawn')
-        event = InterprocessManualResetEvent(name='ip-orphan', context=context)
-        started = InterprocessManualResetEvent(name='child-started', context=context)
-        mutex = InterprocessMutex(name='dummy', context=context)
+        event = InterprocessManualResetEvent(name='ip-orphan', world=os_world(), context=context)
+        started = InterprocessManualResetEvent(name='child-started', world=os_world(), context=context)
+        mutex = InterprocessMutex(name='dummy', world=os_world(), context=context)
         child = _ChildProcess(self, _child_holds_mutex, mutex, started)
         pid = child.start(started)
         event.set_owner(pid)
