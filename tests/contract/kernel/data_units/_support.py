@@ -55,8 +55,7 @@ def _ensure_tool(kernel, name, arguments, module):
 
 def as_activity(module, activity_id, room_id=None):
     """Кадр тела тула: активность и комната в контексте (автор сообщения по умолчанию — отсюда)."""
-    return frame_scope(ActionFrame(kind='tool_body', module=module, activity=str(activity_id),
-                                   room=str(room_id) if room_id is not None else None))
+    return frame_scope(ActionFrame(kind='tool_body', module=module, activity=activity_id, room=room_id))
 
 
 def text_message(text, author=None):

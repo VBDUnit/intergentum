@@ -5,6 +5,7 @@ import asyncio
 import threading
 
 from kernel.action_context import ActionFrame, action_context_snapshot, frame_scope
+from kernel.entities.identifiers import RoomId, ToolActivityId
 from kernel.lock import (GATED_KINDS, KernelGateError, KernelLock, assert_allowed_here, atomic_operation,
                          in_sync_handler, sync_handler_scope)
 from kernel.notifications import KernelNotifications
@@ -29,6 +30,8 @@ class Ops(KernelSubsystem):
 
 
 SUBSYSTEMS = (('lock', KernelLock), ('acts', __import__('kernel.acts.manager', fromlist=['KernelExternalActsManager']).KernelExternalActsManager), ('notifications', KernelNotifications), ('ops', Ops))
+TOOL_ID = ToolActivityId('tool_bell_0112300497_6br_earnest_bell')
+ROOM_ID = RoomId('room_bell_0112300497_6br_earnest_bell')
 FORBIDDEN = ('act', 'wait', 'render', 'iterative_search', 'long_atomic', 'async', 'task_wait')
 
 
@@ -74,7 +77,7 @@ class GateTest(KernelContractCase):
 
 class ActionContextTest(KernelContractCase):
     def test_push_pop_are_paired_even_on_exception(self):
-        frame = ActionFrame(kind='tool_body', module='files', activity='tool_x', room=None, entity='read_file')
+        frame = ActionFrame(kind='tool_body', module='files', activity=TOOL_ID, room=None, entity='read_file')
         self.assertEqual(action_context_snapshot(), ())
         with self.assertRaises(KeyError):
             with frame_scope(frame):
@@ -95,7 +98,7 @@ class ActionContextTest(KernelContractCase):
     def test_atomic_operation_pushes_its_own_frame_and_kernel_reads_a_snapshot(self):
         """Атомарная операция — кадр вида `atomic_operation`; `kernel_get_action_context_atomic` — снимок-кортеж."""
         kernel = self.make_kernel(subsystems=SUBSYSTEMS)
-        frame = ActionFrame(kind='tool_body', module='files', activity='tool_x', room='room_y', entity='read_file')
+        frame = ActionFrame(kind='tool_body', module='files', activity=TOOL_ID, room=ROOM_ID, entity='read_file')
         with frame_scope(frame):
             snapshot = kernel.subsystem('ops').context_atomic()
         self.assertIsInstance(snapshot, tuple)
