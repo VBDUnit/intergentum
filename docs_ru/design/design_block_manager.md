@@ -126,7 +126,7 @@ Microsoft о `GlobalMemoryStatusEx`, `ReadDirectoryChangesW`, `CreateFileW`.
 
 ```
 kernel/blocks/
-  __init__.py      — экспорт: KernelBlockManager, ByteBlock, ошибки, константы, NOT_IN_RAM
+  __init__.py      — экспорт: KernelBlockManager, ByteBlock, ошибки, константы
   errors.py        — BlockError и наследники
   model.py         — Header, FullBody, категории, температуры, FileBacking, TemperatureOutcome, FileUse
   block.py         — ByteBlock (структура, свойства, снимок состояния)
@@ -208,7 +208,7 @@ class ByteBlock: __slots__ = ('_key', '_size', '_header_len', '_category', '_sto
 3. storage = block._storage.get() (Atomic) либо поле
 4. FullBody → результат = view(storage.data, offset, size)
    Header и offset + size ≤ header_len → результат = view(header.data, offset, size)
-   иначе → NOT_IN_RAM (объект-признак, ложный в булевом контексте, не None и не пустые байты)
+   иначе → None («байтов в ОЗУ нет»; один стиль «не нашёл» у функций ядра — вердикт по второму ревью)
 5. меняющий температуру → block._reads.increment()
 6. флаг «после» (мог взвестись параллельно) → как в п. 2
 7. вернуть результат
@@ -229,7 +229,7 @@ class ByteBlock: __slots__ = ('_key', '_size', '_header_len', '_category', '_sto
 
 ```
 1. result = kernel_try_read_block_atomic(...)  (DRY: те же границы, флаг, шапка, горячий)
-2. result is not NOT_IN_RAM → return result (корутина без единого ожидания)
+2. result is not None → return result (корутина без единого ожидания)
 3. backing = block._file; None → BlockStateError «холодный блок без файла» (не бывает по построению)
 4. отпечаток «до»: (size, mtime_ns) = act block.stat(path); файла нет → пометить ошибочным (причина «файл
    отсутствует»), поднять ошибку акта как есть; расхождение → пометить ошибочным (атомарная функция) →
@@ -685,7 +685,7 @@ False (POSIX).
   `kernel/atomic.py`); тот же дефект был у асинхронной фазы менеджера событий — исправлен с contract-тестом.
 - Подписка наблюдателя (`block.watch.add`) — вне замка, у вызывающего после регистрации (акт из-под замка запрещён
   гейтом З-10); отказ подписки — WARNING `blocks.watch_failed`, чтение защищено сверкой отпечатков и без него.
-- Пустой диапазон (`size = 0`) — пустое readonly-представление у любого блока, не `NOT_IN_RAM`.
+- Пустой диапазон (`size = 0`) — пустое readonly-представление у любого блока, не `None`.
 - Ответ обёрткам `fs.*` — `kernel_check_file_access_atomic(act_name, path, mutating)`; `kernel_is_file_used_by_block_atomic`
   — для всех остальных (модуль файлов, тесты). Относительные пути обёртка не проверяет (зрячая канонизация — у модуля
   файлов); известное ограничение вместе с символьными ссылками (§4 п.21).

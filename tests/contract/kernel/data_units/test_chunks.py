@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.7 §3.1–3.2: чанк неизменяем по содержимому, мета изменяема, ленивый id, видимая форма, уникальность
 хвостов в ленте; текстовый чанк не имеет методов чтения тела, бинарный — четыре метода над менеджером блоков."""
-from kernel.blocks import COLD, HOT, NOT_IN_RAM
+from kernel.blocks import COLD, HOT
 from kernel.entities.chunks import BinaryChunk, ChunkFrozenError, TextChunk
 from kernel.entities.identifiers import ChunkId, custom_tail, new_identifier_with_custom_tail
 from kernel.entities.message import Message
@@ -101,8 +101,8 @@ class BinaryChunkReadingTest(UnitsAsyncContractCase):
         self.assertEqual(chunk.temperature, COLD)
         # Шапка — синхронно у любого блока; за шапкой — только асинхронно.
         self.assertEqual(bytes(chunk.try_read_atomic(0, HEADER)), body[:HEADER])
-        self.assertIs(chunk.try_read_atomic(0, HEADER + 1), NOT_IN_RAM)
-        self.assertIs(chunk.try_read_all_atomic(), NOT_IN_RAM)
+        self.assertIsNone(chunk.try_read_atomic(0, HEADER + 1))
+        self.assertIsNone(chunk.try_read_all_atomic())
         self.assertEqual(bytes(await chunk.read_async(HEADER, 100)), body[HEADER:HEADER + 100])
         self.assertEqual(bytes(await chunk.read_all_async()), body)
         with self.assertRaises(ValueError):

@@ -118,6 +118,7 @@ class Kernel:
                 self._bootlog.flush()                      # контрольная точка сборки — вне замка
             self._phase = 'running'
             self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', 'boot complete', source='kernel')
+            self._bootlog.flush()                          # последняя веха сборки лежит в файле, когда сборка вернулась
             if not self._settings.bootlog_whole_run:
                 self._bootlog.close()
         except BaseException:

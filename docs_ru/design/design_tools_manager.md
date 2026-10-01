@@ -95,7 +95,7 @@ kernel/kernel.py            — подсистема ('tools', KernelToolManager
 | `kernel_set_tool_enabled_atomic(name, enabled)` | атомарная |
 | `kernel_find_tool_atomic(text, include_aliases=False)` → `(ToolInfo, found_by_alias)` или `None` | атомарная |
 | `kernel_tool_exists_atomic`, `kernel_get_tools_atomic`, `kernel_get_tools_in_group_atomic`, `kernel_find_tools_atomic(pattern, max_results)`, `kernel_get_tool_info_atomic`, `kernel_get_group_info_atomic` | атомарные |
-| `kernel_get_current_tool_atomic()` / `kernel_get_current_activity_atomic()` | атомарные |
+| `kernel_find_current_tool_atomic()` / `kernel_get_current_activity_atomic()` | атомарные |
 | `kernel_get_running_tools_atomic()` | атомарная |
 
 Производные пары событий — у каждой мутирующей операции. Смысловые события: `tool_activity_finished_atomic`

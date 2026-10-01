@@ -582,8 +582,8 @@ class KernelToolManager(KernelSubsystem):
         return GroupInfo(group, description, tuple(self._info(t) for t in members if not t.required),
                          tuple(self._info(t) for t in members if t.required))
 
-    @atomic_operation('tools.get_current_tool')
-    def kernel_get_current_tool_atomic(self):
+    @atomic_operation('tools.find_current_tool')
+    def kernel_find_current_tool_atomic(self):
         """Имя тула, чьё тело сейчас исполняется (ближайший кадр «тело тула»), или `None`."""
         frame = self._current_tool_frame()
         return frame.entity if frame is not None else None
@@ -943,8 +943,8 @@ class KernelToolManager(KernelSubsystem):
         if not self._kernel.is_alive() or not self._executions.contains(execution.activity_id):
             return
         activity_id = execution.activity_id
-        found, activity = self._activities.kernel_try_get_activity_atomic(activity_id)
-        if found:
+        activity = self._activities.kernel_find_activity_atomic(activity_id)
+        if activity is not None:
             self._executions.try_remove(activity_id)
             self._finish_live(activity, execution.tool_name, execution.room_id, execution.stop_reason, outcome,
                               message, error_text)

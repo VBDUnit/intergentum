@@ -289,12 +289,14 @@ class KernelActivityManager(KernelSubsystem):
             return False
         return self._registry.contains(activity_id)
 
-    @atomic_operation('activities.try_get_activity')
-    def kernel_try_get_activity_atomic(self, activity_id):
-        """`(есть ли, живая активность)` — одна проверка вместо «спросить, потом взять» (конвенция `try_*`)."""
+    @atomic_operation('activities.find_activity')
+    def kernel_find_activity_atomic(self, activity_id):
+        """Живая активность по id или `None` — одна проверка вместо «спросить, потом взять» (стиль «не нашёл»:
+        `find` → объект или `None`, `get` → объект или ошибка; вердикт по S-14 второго ревью)."""
         if not isinstance(activity_id, (AgentActivityId, ToolActivityId, RoomId)):
-            return False, None
-        return self._registry.try_get(activity_id)
+            return None
+        found, activity = self._registry.try_get(activity_id)
+        return activity if found else None
 
     @atomic_operation('activities.get_activity')
     def kernel_get_activity_atomic(self, activity_id):
@@ -341,11 +343,12 @@ class KernelActivityManager(KernelSubsystem):
 
     @atomic_operation('activities.find_top_room')
     def kernel_find_top_room_atomic(self, activity_id):
-        """`(room_id, root_id)` самой верхней комнаты — подъём с пробоем границ комнат (только топология)."""
+        """`(room_id, root_id)` самой верхней комнаты — подъём с пробоем границ комнат (только топология);
+        активность вне комнат — `None`."""
         activity = self._activity(activity_id)
         room_id = activity.id if isinstance(activity, RoomActivity) else activity.room_id
         if room_id is None:
-            raise ActivityNotFoundError(f'активность {activity.id.value} вне комнат: верхней комнаты нет')
+            return None
         while True:
             room = self._activity(room_id)
             parent = room.room_id
@@ -842,11 +845,9 @@ class KernelActivityManager(KernelSubsystem):
 
     @atomic_operation('activities.find_message_ascending')
     def kernel_find_message_ascending_atomic(self, start_activity_id, predicate, options):
-        """Первое совпадение `(activity_id, сообщение)` вверх по родословной; нет — диагностируемая ошибка."""
+        """Первое совпадение `(activity_id, сообщение)` вверх по родословной; нет — `None`."""
         found = self._ascend(start_activity_id, predicate, options, True)
-        if not found:
-            raise MessageNotFoundError(f'по предикату {predicate!r} от {start_activity_id.value} вверх ничего не найдено')
-        return found[0]
+        return found[0] if found else None
 
     @atomic_operation('activities.collect_messages_ascending')
     def kernel_collect_messages_ascending_atomic(self, start_activity_id, predicate, options):
@@ -878,7 +879,7 @@ class KernelActivityManager(KernelSubsystem):
         self._check_message(message)
         if anchor is not None:
             position = activity._feed.index_of(anchor)
-            if position < 0:
+            if position is None:
                 raise MessageNotFoundError(f'якорного сообщения {anchor.value} в ленте {activity_id.value} нет')
             index = position + 1
         elif index is not None:
@@ -1163,8 +1164,8 @@ class KernelActivityManager(KernelSubsystem):
         activity = self._activity(activity_id)
         start = activity._feed.index_of(from_message_id)
         end = activity._feed.index_of(to_message_id)
-        if start < 0 or end < 0:
-            missing = from_message_id if start < 0 else to_message_id
+        if start is None or end is None:
+            missing = from_message_id if start is None else to_message_id
             raise FeedRangeError(f'якорь {missing.value} исчез из ленты {activity_id.value}: замена диапазона отвергнута')
         if end < start:
             raise FeedRangeError(f'якоря диапазона в обратном порядке: {from_message_id.value} после {to_message_id.value}')

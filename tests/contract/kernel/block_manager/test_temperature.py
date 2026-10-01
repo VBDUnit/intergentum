@@ -59,7 +59,7 @@ class TemperatureTest(BlocksAsyncContractCase):
                 t0 = time.perf_counter()
                 view = kernel.blocks.kernel_try_read_block_atomic(block, 10, 2000)
                 latencies.append(time.perf_counter() - t0)
-                if view is NOT_IN_RAM:
+                if view is None:
                     break
                 if bytes(view) != data[10:2010]:
                     errors.append(f'reader {i}: порванное чтение')

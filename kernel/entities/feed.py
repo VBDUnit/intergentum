@@ -54,7 +54,9 @@ class Feed(MutableObjectWithSubscribers):
         return self._by_id.contains(message_id)
 
     def index_of(self, message_id):
-        return self._order.index_where(lambda message: message.id == message_id)
+        """Позиция сообщения в ленте или `None`."""
+        index = self._order.index_where(lambda message: message.id == message_id)
+        return None if index < 0 else index
 
     def tail_taken(self, tail):
         return self._tails.contains(tail)

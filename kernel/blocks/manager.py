@@ -32,7 +32,7 @@ from kernel.blocks.errors import (BlockCategoryError, BlockCorruptedError, Block
                                   BlockReadError, BlockSourceError, BlockStateError, BlockSwapFileError,
                                   BlockWatchLimitError)
 from kernel.blocks.model import (ALWAYS_COLD, ALWAYS_HOT, CHANGING, COLD, FILE_LINK, FILE_READING, FILE_SWAP,
-                                 HOT, NOT_IN_RAM, OPERATION_COOL, OPERATION_WARM, TEMPERATURES, CycleReport,
+                                 HOT, OPERATION_COOL, OPERATION_WARM, TEMPERATURES, CycleReport,
                                  FileBacking, FileUse, FullBody, Header, SwapState, TemperatureOutcome)
 from kernel.entities.random import process_random_bytes
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
@@ -717,7 +717,7 @@ class KernelBlockManager(KernelSubsystem):
 
     @atomic_operation('blocks.try_read')
     def kernel_try_read_block_atomic(self, block, offset, size):
-        """Синхронная попытка: readonly `memoryview` (шапка у любого, тело у горячего) либо `NOT_IN_RAM`."""
+        """Синхронная попытка: readonly `memoryview` (шапка у любого, тело у горячего) либо `None` — байтов в ОЗУ нет."""
         self._check_block(block)
         self._check_range(block, offset, size)
         if size == 0:
@@ -732,7 +732,7 @@ class KernelBlockManager(KernelSubsystem):
         elif offset + size <= block._header_len:
             result = memoryview(storage.data)[offset:offset + size]
         else:
-            result = NOT_IN_RAM
+            result = None
         reads = block._reads
         if reads is not None:
             reads.increment()
@@ -752,7 +752,7 @@ class KernelBlockManager(KernelSubsystem):
     async def kernel_read_block_async(self, block, offset, size):
         """Асинхронное чтение: сначала синхронная попытка; «не получилось» → файл (своп или ссылка) актами."""
         result = self.kernel_try_read_block_atomic(block, offset, size)
-        if result is not NOT_IN_RAM:
+        if result is not None:
             return result
         backing = block._file
         if backing is None:

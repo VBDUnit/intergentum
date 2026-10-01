@@ -9,7 +9,7 @@ import zlib
 from kernel.acts.builtin.block import watchers
 from kernel.blocks import policy
 from kernel.blocks.block import Slot
-from kernel.blocks.model import NOT_IN_RAM, FixedStorage, FullBody, Header
+from kernel.blocks.model import FixedStorage, FullBody, Header
 from kernel.blocks.errors import BlockStateError
 from kernel.settings import KernelSettings
 from tests.base import FmaosTestCase
@@ -110,12 +110,6 @@ class ModelTest(FmaosTestCase):
         self.assertIsInstance(fixed.get(), Header)
         with self.assertRaises(BlockStateError):
             fixed.compare_exchange(fixed.get(), Header(b'y'))
-
-    def test_not_in_ram_is_false_but_distinct(self):
-        self.assertFalse(NOT_IN_RAM)
-        self.assertIsNot(NOT_IN_RAM, None)
-        self.assertNotEqual(NOT_IN_RAM, b'')
-        self.assertEqual(repr(NOT_IN_RAM), 'NOT_IN_RAM')
 
 
 class SettingsTest(FmaosTestCase):

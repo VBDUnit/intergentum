@@ -10,7 +10,6 @@
 """
 import datetime
 
-from kernel.entities.chunks import is_not_in_ram
 from kernel.rules import kit, reasons
 from kernel.rules.builtin._base import (CS, BuiltinSpec, P, Why, composite, expect, fold, in_range, is_binary_chunk,
                                         is_chunk, is_msg, is_text_chunk, leaf, proses, same)
@@ -45,7 +44,7 @@ def _head(chunk, size):
         return chunk.text.encode('utf-8')[:size]
     size = min(size, chunk.size)
     data = chunk.try_read_atomic(0, size)
-    if is_not_in_ram(data):
+    if data is None:
         raise AssertionCheckError(f'чанк {chunk.visible_name}: первые {size} байт не в памяти — магические байты '
                                   f'длиннее резидентной шапки блока')
     return bytes(data)
@@ -391,7 +390,7 @@ def _try_body(chunk):
         data = chunk.try_read_all_atomic()
     except ValueError:
         return NOT_READY
-    return NOT_READY if is_not_in_ram(data) else bytes(data)
+    return NOT_READY if data is None else bytes(data)
 
 
 def _equals_bytes_can(argument, bytes):

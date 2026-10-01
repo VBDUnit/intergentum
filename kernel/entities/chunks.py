@@ -18,7 +18,7 @@
 `ByteBlock`, байтами его не позвать.
 """
 from kernel.blocks.block import ByteBlock
-from kernel.blocks.model import COLD, HOT, NOT_IN_RAM
+from kernel.blocks.model import COLD, HOT
 from kernel.entities.identifiers import ChunkId, custom_tail
 from kernel.entities.meta import Meta
 from sync.base import LEVEL_META
@@ -185,7 +185,7 @@ class BinaryChunk(Chunk):
     # --- четыре метода чтения (арх 010 §5); имена — с классом операции, как у функций ядра (вердикт 1.7) ---
 
     def try_read_atomic(self, offset, size):
-        """Синхронная попытка: байты (шапка у любого, тело у горячего) либо `NOT_IN_RAM`; ошибки — по канону."""
+        """Синхронная попытка: байты (шапка у любого, тело у горячего) либо `None` — в ОЗУ их нет; ошибки — по канону."""
         return self._blocks.kernel_try_read_block_atomic(self._block, offset, size)
 
     async def read_async(self, offset, size):
@@ -217,7 +217,3 @@ class BinaryChunk(Chunk):
     def debug_snapshot_non_atomic(self):
         return {'id': str(self._id) if self._id is not None else None, 'extension': self._extension,
                 'type_hint': self._type_hint, 'block': self._block.debug_snapshot()}
-
-
-def is_not_in_ram(result):
-    return result is NOT_IN_RAM
