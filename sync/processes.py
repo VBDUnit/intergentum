@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Сведения о процессах ОС — одна дверь слоя: жив ли процесс, его «жетон старта», его личность.
+"""Сведения о процессах ОС — платформенные ответы на два вопроса мира: жив ли процесс и его «жетон старта».
 
-(арх 006 «Межпроцессный этаж»; вердикт архитектора по вопросу 9 отчёта 1.8: смерть держателя межпроцессного замка
-признаётся только по ДОКАЗАТЕЛЬСТВУ — pid не жив или жетон старта не совпал; протухший heartbeat живого процесса —
-не смерть, а повод для предупреждения.) Одного pid мало: ОС переиспользует номера, и новый процесс с тем же pid
-выглядел бы «живым держателем». Жетон старта — момент рождения процесса в единицах ОС: у переиспользованного pid
-он другой. Так же решают PostgreSQL, Qt `QLockFile`, Mercurial, py-filelock («ломать чужой замок только по
-доказательству смерти»).
+(арх 006 «Межпроцессный этаж»; вердикт архитектора по вопросу 9 отчёта 1.8.) Одного pid мало: ОС переиспользует
+номера, и новый процесс с тем же pid выглядел бы «живым держателем». Жетон старта — момент рождения процесса в
+единицах ОС: у переиспользованного pid он другой. Логика личности поверх этих двух ответов (`identity`, `current`,
+`is_same`) — одна на всех, в `sync/world.py::World`; сюда она не дублируется.
 
 Устройство: абстрактная база `ProcessInspector` → `PosixProcessInspector` (общее для Unix: `kill(pid, 0)`) →
 `LinuxProcessInspector` (`/proc/<pid>/stat`), `MacProcessInspector` (`sysctl KERN_PROC_PID`); отдельно
@@ -15,33 +13,21 @@
 один экземпляр на процесс; пользователю всё равно, какая ОС. Расширять — методами базы с реализацией в наследниках
 (так сюда лягут, например, путь исполняемого файла, родитель, ресурсы процесса).
 
-Платформенные ветки и `ctypes` — норма слоя (арх 006). Внешний мир здесь легален: слой ниже актов.
+Платформенные ветки и `ctypes` — норма слоя (арх 006). Прямые вызовы ОС здесь легальны: этот модуль вместе с
+`sync/os_world.py` — белый список мира слоя (линтер `sync_world_outside_provider`); остальной слой спрашивает
+`World`.
 """
-import dataclasses
 import os
 import struct
 import sys
 import threading
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class ProcessIdentity:
-    """Личность процесса: pid + жетон старта (0 — ОС жетона не отдаёт, личность держится на одном pid)."""
-
-    pid: int
-    start_token: int = 0
-
-
 class ProcessInspector:
-    """База: вопросы к ОС о процессах. Наследник реализует `is_alive` и `start_token`."""
+    """База: два вопроса к ОС о процессах. Наследник реализует `is_alive` и `start_token`."""
 
     #: Имя платформы — для диагностики.
     platform = 'abstract'
-
-    def __init__(self):
-        self._current = None
-
-    # --- что обязан уметь наследник ---
 
     def is_alive(self, pid):
         """Существует ли процесс `pid` (зомби — мёртв)."""
@@ -50,35 +36,6 @@ class ProcessInspector:
     def start_token(self, pid):
         """Жетон старта процесса `pid` (целое, единицы ОС) или `None`: процесса нет или ОС жетона не отдаёт."""
         raise NotImplementedError
-
-    # --- общее ---
-
-    def identity(self, pid):
-        """`ProcessIdentity` живого процесса или `None`, если его нет."""
-        if not self.is_alive(pid):
-            return None
-        token = self.start_token(pid)
-        return ProcessIdentity(pid, token or 0)
-
-    def current(self):
-        """Личность текущего процесса (кешируется: жетон своего процесса не меняется)."""
-        identity = self._current
-        if identity is None or identity.pid != os.getpid():
-            token = self.start_token(os.getpid())
-            identity = self._current = ProcessIdentity(os.getpid(), token or 0)
-        return identity
-
-    def is_same(self, pid, token):
-        """Тот же ли это процесс, что записан как `(pid, token)`: pid жив И жетон совпал.
-
-        Жетон `0` (не записан) или жетон, который ОС сейчас не отдала, — личность держится на одном pid: лучше
-        считать держателя живым, чем отобрать замок у живого по незнанию."""
-        if pid <= 0 or not self.is_alive(pid):
-            return False
-        if not token:
-            return True
-        actual = self.start_token(pid)
-        return actual is None or actual == token
 
     def __repr__(self):
         return f'{type(self).__name__}(platform={self.platform!r})'
@@ -149,7 +106,6 @@ class MacProcessInspector(PosixProcessInspector):
     _KINFO_PROC_SIZE = 648
 
     def __init__(self):
-        super().__init__()
         self._libc = None
         self._guard = threading.Lock()
 

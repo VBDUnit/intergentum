@@ -16,6 +16,7 @@ import time
 from kernel.acts import names as act_names
 from kernel.acts.model import ActArgument, KIND_ATOMIC, PUBLIC, SYNC
 from kernel.acts.results import LocalTime, MemoryInfo, PlatformInfo
+from sync.processes import process_inspector
 
 CATEGORIES = ('system', 'local')
 
@@ -47,6 +48,20 @@ def random_bytes(count):
 
 def pid():
     return os.getpid()
+
+
+def process_alive(pid):
+    """Существует ли процесс `pid` (зомби — мёртв); ответ платформы — `sync/processes.py`."""
+    if not isinstance(pid, int) or isinstance(pid, bool):
+        raise ValueError(f'sys.process.alive: pid — целое, получено {pid!r}')
+    return bool(process_inspector().is_alive(pid))
+
+
+def process_start_token(pid):
+    """Жетон старта процесса `pid` (целое в единицах ОС) или `None`: процесса нет или ОС жетона не отдаёт."""
+    if not isinstance(pid, int) or isinstance(pid, bool):
+        raise ValueError(f'sys.process.start_token: pid — целое, получено {pid!r}')
+    return process_inspector().start_token(pid) if pid > 0 else None
 
 
 def hostname():
@@ -160,6 +175,10 @@ def _acts(kernel=None):
         _spec(act_names.LOCAL_TIME_ACT_NAME, time_local, 'местное время кортежем'),
         _spec(act_names.ENTROPY_ACT_NAME, random_bytes, 'случайные байты', (ActArgument('count', kind='int'),)),
         _spec(act_names.PID_ACT_NAME, pid, 'идентификатор процесса'),
+        _spec(act_names.PROCESS_ALIVE_ACT_NAME, process_alive, 'жив ли процесс с таким pid',
+              (ActArgument('pid', kind='int'),)),
+        _spec(act_names.PROCESS_START_TOKEN_ACT_NAME, process_start_token, 'жетон старта процесса или None',
+              (ActArgument('pid', kind='int'),)),
         _spec(act_names.HOSTNAME_ACT_NAME, hostname, 'имя хоста'),
         _spec(act_names.ENV_GET_ACT_NAME, env_get, 'переменная окружения или None', (ActArgument('name', kind='str'),)),
         _spec(act_names.LOCALE_ACT_NAME, locale_text, 'текст локали ОС или None'),

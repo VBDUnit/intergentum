@@ -27,6 +27,7 @@ from kernel.globals.values import HOOKS_KEY, KERNEL_PREFIX, is_kernel_name, norm
 from kernel.serialization import (SerializationError, kernel_deserialize_value_non_atomic,
                                   kernel_serialize_value_non_atomic)
 from sync.atomic import coerce_to_int
+from sync.os_world import os_world
 
 from .store import KIND_KERNEL, KIND_ORDINARY, GlobalStore, cleanup_orphans, snapshot_stores
 
@@ -262,20 +263,23 @@ def open_stores(segment, options, *, quarantine):
     if quarantine.contains(ORDINARY_KEY):
         raise GlobalStoreStateError('хранилище глобальных переменных уже подключено в этом процессе')
     found, hooks = quarantine.try_get(HOOKS_KEY)
+    # Мир хранилища — ОС: тела актов и есть дверь во внешний мир, акт, зовущий акт `sys.*`, ушёл бы в рекурсию
+    # (вердикт архитектора по вопросу 6 второго ревью: белый список — механики менеджера актов).
+    world = os_world()
     if segment is None:
-        cleanup_orphans()
+        cleanup_orphans(world)
         base = f'fm{os.getpid():x}_{secrets.token_hex(3)}'
-        ordinary = GlobalStore.create(base, KIND_ORDINARY, _params(options, ''))
+        ordinary = GlobalStore.create(base, KIND_ORDINARY, _params(options, ''), world)
         try:
-            kernel = GlobalStore.create(base, KIND_KERNEL, _params(options, KERNEL_PREFIX))
+            kernel = GlobalStore.create(base, KIND_KERNEL, _params(options, KERNEL_PREFIX), world)
         except BaseException:
             ordinary.close()
             raise
     else:
         base = segment
-        ordinary = GlobalStore.attach(base, KIND_ORDINARY)
+        ordinary = GlobalStore.attach(base, KIND_ORDINARY, world)
         try:
-            kernel = GlobalStore.attach(base, KIND_KERNEL)
+            kernel = GlobalStore.attach(base, KIND_KERNEL, world)
         except BaseException:
             ordinary.close()
             raise

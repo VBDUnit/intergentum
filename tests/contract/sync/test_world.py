@@ -6,7 +6,6 @@
 — `spawn`."""
 import multiprocessing
 import os
-import pickle
 import time
 
 from sync.interprocess import InterprocessManualResetEvent, InterprocessMutex
@@ -25,6 +24,12 @@ def fake_world(**overrides):
                      process_start_token=real.process_start_token)
     questions.update(overrides)
     return World(**questions)
+
+
+def _child_reports_world(mutex, verdict):
+    """Тело ребёнка: приехавший примитив несёт мир ОС этого процесса и им же отвечает о себе."""
+    world = mutex.world
+    verdict.value = int(world is os_world() and world.pid() == os.getpid() and mutex.holder_pid() == 0)
 
 
 def _dead_child_pid():
@@ -120,7 +125,12 @@ class PrimitivesAskTheWorldTest(SyncContractCase):
             mutex.release()
 
     def test_primitive_sent_to_another_process_arrives_with_the_os_world(self):
-        mutex = InterprocessMutex(name='ip-travel', world=fake_world(pid=lambda: 1))
+        context = multiprocessing.get_context('spawn')
+        mutex = InterprocessMutex(name='ip-travel', world=fake_world(pid=lambda: 1), context=context)
         self.assertIsNot(mutex.world, os_world())
-        arrived = pickle.loads(pickle.dumps(mutex))
-        self.assertIs(arrived.world, os_world(), 'лямбды не едут в другой процесс: там мир — ОС, пока ядро не дало свой')
+        verdict = context.Value('i', -1)
+        child = context.Process(target=_child_reports_world, args=(mutex, verdict), daemon=True)
+        child.start()
+        child.join(CHILD_DEADLINE)
+        self.assertEqual(verdict.value, 1, 'лямбды не едут в другой процесс: там мир — ОС, пока ядро не дало свой')
+        self.assertIsNot(mutex.world, os_world(), 'у отправителя мир остался его')

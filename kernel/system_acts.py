@@ -6,11 +6,17 @@
 нет. Менеджер актов в `_start()` привязывает сюда зарегистрированные акты (`bind`), в `_shutdown()` отвязывает;
 до привязки времени у ядра нет: строки boot-лога идут без метки, сторожа не меряют, а обращение за
 случайностью — диагностируемая ошибка. Каждый вызов здесь — полный конвейер акта (события, затенение, граница).
+
+Здесь же — мир для примитивов слоя `sync/` (`world()`; вердикт архитектора по вопросу 6 второго ревью): после
+старта менеджера актов межпроцессные примитивы ядро создаёт с миром, каждый вопрос которого — акт (`sys.pid`,
+`sys.time.monotonic`, `sys.process.alive`, `sys.process.start_token`). Исключения — только там, где актов нет
+или где акт звал бы акт: сборка ядра до старта менеджера актов и тела встроенных актов берут `sync.os_world`.
 """
 
 import datetime
 
 from kernel.acts import scope as acts_scope
+from sync.world import World
 
 _acts = None
 
@@ -20,20 +26,25 @@ class KernelActsNotReadyError(RuntimeError):
 
 
 class _Bound:
-    __slots__ = ('monotonic', 'now', 'local', 'random', 'pid')
+    __slots__ = ('monotonic', 'now', 'local', 'random', 'pid', 'process_alive', 'process_start_token', 'world')
 
-    def __init__(self, monotonic, now, local, random, pid):
+    def __init__(self, monotonic, now, local, random, pid, process_alive, process_start_token):
         self.monotonic = monotonic
         self.now = now
         self.local = local
         self.random = random
         self.pid = pid
+        self.process_alive = process_alive
+        self.process_start_token = process_start_token
+        #: Мир примитивов слоя на этих актах — один на привязку (личность своего процесса кешируется в нём).
+        self.world = World(pid=_world_pid, monotonic=_world_monotonic, process_alive=_world_process_alive,
+                           process_start_token=_world_process_start_token)
 
 
-def bind(monotonic, now, local, random, pid):
+def bind(monotonic, now, local, random, pid, process_alive, process_start_token):
     """Привязать акты (объекты `ExternalAct`) — зовёт менеджер актов в конце своего `_start()`."""
     global _acts
-    _acts = _Bound(monotonic, now, local, random, pid)
+    _acts = _Bound(monotonic, now, local, random, pid, process_alive, process_start_token)
 
 
 def unbind():
@@ -102,3 +113,38 @@ def random_bytes(count):
 def pid():
     with acts_scope.unrestricted_acts_scope():
         return _bound('id процесса').pid.run().value
+
+
+def process_alive(pid):
+    """Жив ли процесс `pid` — актом `sys.process.alive`."""
+    with acts_scope.unrestricted_acts_scope():
+        return _bound('живость процесса').process_alive.run(pid).value
+
+
+def process_start_token(pid):
+    """Жетон старта процесса `pid` или `None` — актом `sys.process.start_token`."""
+    with acts_scope.unrestricted_acts_scope():
+        return _bound('жетон старта процесса').process_start_token.run(pid).value
+
+
+def world():
+    """Мир для примитивов слоя `sync/`: четыре вопроса — четыре акта; до привязки актов — ошибка."""
+    return _bound('мир примитивов слоя').world
+
+
+# Вопросы мира — именованные функции модуля (не замыкания на привязку): мир переживает перепривязку актов
+# только как объект, а отвечает всегда действующей привязкой — после `unbind()` вопрос падает диагностируемо.
+def _world_pid():
+    return pid()
+
+
+def _world_monotonic():
+    return monotonic()
+
+
+def _world_process_alive(pid):
+    return process_alive(pid)
+
+
+def _world_process_start_token(pid):
+    return process_start_token(pid)

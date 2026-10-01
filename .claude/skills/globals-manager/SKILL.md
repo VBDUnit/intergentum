@@ -165,10 +165,14 @@ description: Как писать менеджер глобальных пере�
   корня — поток. Исчерпание — отказ корня (`GlobalStoreFullError`), не вечное ожидание.
 - **Ворота процесса**: одна операция хранилища в процессе за раз — иначе конвой GIL (замеры в записке §6).
 - **Событие** — сток журнала крючков задачей, в кадре инициатора; зеркалирование — оповещение «недоступно» до 1.14.
-- **Процессы** — `sync/processes.py` *(по вердикту архитектора к 1.8)*: `ProcessInspector` (база: `is_alive`,
-  `start_token`, `identity`, `current`, `is_same(pid, token)`) → `LinuxProcessInspector`, `MacProcessInspector`
-  (через общий `PosixProcessInspector`), `WindowsProcessInspector`; фабрика `process_inspector()` выбирает по ОС.
-  Новое про процессы — методом базы и реализациями наследников, не `if sys.platform` по коду.
+- **Процессы и часы — мир хранилища** *(вердикты архитектора к 1.8 и по вопросам 3 и 6 второго ревью)*: хранилище
+  и все его замки получают при создании `World` (`sync/world.py`: `pid`, `monotonic`, `process_alive`,
+  `process_start_token`; поверх — `identity`, `current`, `is_same(pid, token)`). В телах актов `global.var.*` это
+  `os_world()` (`sync/os_world.py`): тело акта — дверь во внешний мир, акт, зовущий акт, ушёл бы в рекурсию.
+  Платформенные ответы о процессах — `sync/processes.py`: `ProcessInspector` (`is_alive`, `start_token`) →
+  `LinuxProcessInspector`, `MacProcessInspector` (через общий `PosixProcessInspector`), `WindowsProcessInspector`;
+  фабрика `process_inspector()` выбирает по ОС. Новое про процессы — методом базы и реализациями наследников, не
+  `if sys.platform` по коду. Heartbeat корня и держателей — монотонные секунды мира.
 - **Транспорт заявок корню — ВРЕМЕННОЕ РЕШЕНИЕ** *(вердикт архитектора)*: `requests.py`, интерфейс
   `RootRequestTransport`, реализация `SharedMailboxTransport` (почтовый ящик в управляющем сегменте). После
   рассылки 1.14 заменить реализацией на рамках — пул и хранилище не меняются (доп в ТЗ 1.14).

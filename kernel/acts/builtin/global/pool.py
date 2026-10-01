@@ -15,7 +15,6 @@
 import os
 
 from sync.base import SpinWait
-from sync.processes import process_inspector
 from sync.shared_memory import SharedSegment
 
 from .cluster import ClusterView
@@ -42,7 +41,7 @@ class ClusterPool:
         #: Доставка заявок корню — ВРЕМЕННОЕ РЕШЕНИЕ (почтовый ящик в сегменте) до рассылки захода 1.14;
         #: замена — другой класс с интерфейсом `RootRequestTransport` (модуль `requests`).
         self._requests = SharedMailboxTransport(self)
-        self._processes = process_inspector()
+        self._processes = store.world                 # мир хранилища: личность и живость процессов
 
     @property
     def _buf(self):

@@ -16,9 +16,12 @@
 - `SharedReadWriteLock` — RW-замок, чьё состояние — байтовый блок в разделяемой памяти (канон 040 §5.1: «замок — не
   флаг, а список держателей»): слот писателя (pid, id потока, heartbeat, эпоха), слоты ожидающих писателей и слоты
   читателей (pid, счётчик, heartbeat). Переходы состояния — под `FileRangeMutex` (микросекунды). Живость держателя —
-  pid жив И жетон старта процесса совпал (`sync.processes`: переиспользованный pid отличим); мёртвые выметаются
-  попутно; предпочтение писателя; без upgrade. Heartbeat — диагностика: держатель дольше порога — обратный вызов
-  «долгое удержание», но не смерть (вердикт архитектора по вопросу 9 отчёта 1.8).
+  pid жив И жетон старта процесса совпал (переиспользованный pid отличим); мёртвые выметаются попутно; предпочтение
+  писателя; без upgrade. Heartbeat — монотонные часы мира (вердикт по вопросу 3 второго ревью) и диагностика:
+  держатель дольше порога — обратный вызов «долгое удержание», но не смерть (вердикт архитектора по вопросу 9
+  отчёта 1.8). Свой pid, часы и суждения о живости замок берёт у поставщика `World` (`sync/world.py`), данного при
+  создании, — сам к ОС не ходит (вердикт по вопросу 6 второго ревью); субстрат (сегмент, байтовый замок файла) —
+  сам примитив.
 
 Правило реакции на мёртвого держателя — как у всего этажа (шапка `sync/interprocess.py`): мёртвый писатель → слот
 стирается, ТЕКУЩИЙ ожидающий получает `DeadHolderError` с pid (защищённое состояние могло остаться недописанным),
@@ -42,9 +45,8 @@ from multiprocessing import shared_memory
 from sync import settings
 from sync.base import LEVEL_DEFAULT, SpinWait, WaitablePrimitive, holders_alive_sanity, validate_sanity
 from sync.errors import DeadHolderError, LockLostError, LockUpgradeError
-from sync.interprocess import pid_alive
 from sync.locks import _Held
-from sync.processes import process_inspector
+from sync.world import World
 
 if sys.platform == 'win32':
     import msvcrt
@@ -361,7 +363,7 @@ class FileRangeMutex(WaitablePrimitive):
 
     def _holder_info(self):
         if self._owner is not None:
-            return f'поток {self._owner} процесса {os.getpid()}'
+            return f'поток {self._owner} этого процесса'
         return f'другой процесс (байт {self._index} файла {self._file.path})'
 
     def _holders_alive(self):
@@ -466,11 +468,13 @@ class SharedReadWriteLock(WaitablePrimitive):
     is_lock = True
     heavy = True
 
-    def __init__(self, memory, offset, mutex, *, layout, name=None, long_hold=DEFAULT_LONG_HOLD, clock=None,
-                 on_long_hold=None, processes=None, level=LEVEL_DEFAULT, quantum=None):
+    def __init__(self, memory, offset, mutex, *, layout, world, name=None, long_hold=DEFAULT_LONG_HOLD,
+                 on_long_hold=None, level=LEVEL_DEFAULT, quantum=None):
         super().__init__(name, level=level, spin=0, quantum=quantum, floor_check=False)
         if not isinstance(layout, SharedRWLockLayout):
             raise TypeError('layout — SharedRWLockLayout')
+        if not isinstance(world, World):
+            raise TypeError(f'world — World (поставщик сведений о мире), получено {type(world).__name__}')
         if not isinstance(mutex, FileRangeMutex):
             raise TypeError('mutex — FileRangeMutex (служебный замок состояния)')
         if not isinstance(long_hold, (int, float)) or long_hold <= 0:
@@ -489,11 +493,10 @@ class SharedReadWriteLock(WaitablePrimitive):
         self._readers_at = offset + layout.readers_at
         self._writers_at = offset + layout.writers_at
         self._long_hold = float(long_hold)
-        self._clock = clock if clock is not None else time.time
+        self._world = world
         #: «Долгое удержание»: `(роль, pid, секунды)` — зовётся вне служебного замка, раз на одно удержание.
         self._on_long_hold = on_long_hold
         self._reported = {}
-        self._processes = processes if processes is not None else process_inspector()
         self._thread = threading.local()
         self._condition = mutex._file.local_condition(mutex.index)
         self._reader_hint = 0
@@ -520,12 +523,17 @@ class SharedReadWriteLock(WaitablePrimitive):
     def _set_slot(self, base, index, pid, count, heartbeat, token=0):
         _SLOT_STRUCT.pack_into(self._buf, base + index * _SLOT, pid, count, heartbeat, token)
 
+    @property
+    def world(self):
+        """Поставщик сведений о мире, данный при создании."""
+        return self._world
+
     def _alive(self, pid, token):
         """Жив ли держатель: pid жив И жетон старта совпал — только по доказательству (вердикт 1.8, вопрос 9)."""
-        return self._processes.is_same(pid, token)
+        return self._world.is_same(pid, token)
 
     def _my_token(self):
-        return self._processes.current().start_token
+        return self._world.current().start_token
 
     def _note_hold(self, notes, role, pid, heartbeat, now):
         """Под служебным замком: держатель дольше порога — в список для обратного вызова (раз на удержание)."""
@@ -647,11 +655,11 @@ class SharedReadWriteLock(WaitablePrimitive):
     # --- read ---
 
     def _attempt_read(self, sanity):
-        me = os.getpid()
+        me = self._world.pid()
         notes = []
         try:
             with self._mutex.held(sanity):
-                now = self._clock()
+                now = self._world.monotonic()
                 head = self._head()
                 writer = self._writer_state(head, now, notes)
                 if writer > 0:
@@ -695,7 +703,7 @@ class SharedReadWriteLock(WaitablePrimitive):
     def release_read(self):
         if self._reads() <= 0:
             raise RuntimeError(f'release_read «{self._name}»: этот поток чтения не держит')
-        me = os.getpid()
+        me = self._world.pid()
         self._thread.reads = self._reads() - 1
         with self._mutex.held(self._mutex_sanity):
             index = self._find_slot(self._readers_at, self._layout.readers, me, self._reader_hint)
@@ -719,9 +727,9 @@ class SharedReadWriteLock(WaitablePrimitive):
     # --- write ---
 
     def _register_waiting(self, sanity, delta):
-        me = os.getpid()
+        me = self._world.pid()
         with self._mutex.held(sanity):
-            now = self._clock()
+            now = self._world.monotonic()
             index = self._find_slot(self._writers_at, self._layout.writers, me, self._waiter_hint)
             if index < 0:
                 raise RuntimeError(f'«{self._name}»: все {self._layout.writers} слотов ожидающих писателей заняты')
@@ -737,11 +745,11 @@ class SharedReadWriteLock(WaitablePrimitive):
             self._wake_local()                                 # читатели процесса ждали, пока писатель в очереди
 
     def _attempt_write(self, sanity):
-        me = os.getpid()
+        me = self._world.pid()
         notes = []
         try:
             with self._mutex.held(sanity):
-                now = self._clock()
+                now = self._world.monotonic()
                 head = self._head()
                 writer = self._writer_state(head, now, notes)
                 if writer > 0:
@@ -797,14 +805,14 @@ class SharedReadWriteLock(WaitablePrimitive):
         self._thread.epoch = 0
         with self._mutex.held(self._mutex_sanity):
             head = self._head()
-            owned = head[0] == os.getpid() and head[1] == threading.get_ident() and head[3] == epoch
+            owned = head[0] == self._world.pid() and head[1] == threading.get_ident() and head[3] == epoch
             if owned:
                 self._clear_writer()
         self._on_released()
         self._wake_local()
         if not owned:
             raise LockLostError(f'«{self._name}»: запись отобрана у потока {threading.get_ident()} процесса '
-                                f'{os.getpid()} — его признали мёртвым по протухшему heartbeat, пока он держал')
+                                f'{self._world.pid()} — его признали мёртвым по протухшему heartbeat, пока он держал')
 
     def writing(self, sanity, quantum=None):
         return _Held(self, sanity, quantum, self.acquire_write, self.release_write)
@@ -819,13 +827,13 @@ class SharedReadWriteLock(WaitablePrimitive):
             return False
         with self._mutex.held(self._mutex_sanity):
             head = self._head()
-            return head[0] == os.getpid() and head[1] == threading.get_ident() and head[3] == epoch
+            return head[0] == self._world.pid() and head[1] == threading.get_ident() and head[3] == epoch
 
     def refresh(self):
         """Обновить heartbeat своего удержания (долгая работа под замком: копия толстого значения)."""
-        me = os.getpid()
+        me = self._world.pid()
         with self._mutex.held(self._mutex_sanity):
-            now = self._clock()
+            now = self._world.monotonic()
             if self._writing() and self._get_q(_W_PID) == me:
                 _d.pack_into(self._buf, self._at + _W_HB, now)
             if self._reads():
@@ -844,7 +852,7 @@ class SharedReadWriteLock(WaitablePrimitive):
     def sweep_dead(self):
         """Вымести мёртвых держателей; вернуть pid мёртвого писателя (слот стёрт) или 0."""
         with self._mutex.held(self._mutex_sanity):
-            now = self._clock()
+            now = self._world.monotonic()
             self._sweep_slots(self._readers_at, self._layout.readers, _READERS_TOTAL, now)
             self._sweep_slots(self._writers_at, self._layout.writers, _WAITING_TOTAL, now)
             writer = self._writer_state(self._head(), now)
@@ -853,7 +861,7 @@ class SharedReadWriteLock(WaitablePrimitive):
     def _holder_info(self):
         writer = self._get_q(_W_PID)
         if writer:
-            return f'писатель pid {writer} ({"жив" if pid_alive(writer) else "МЁРТВ"})'
+            return f'писатель pid {writer} ({"жив" if self._world.process_alive(writer) else "МЁРТВ"})'
         readers = self.reader_pids()
         return 'читатели pid: ' + ', '.join(map(str, readers)) if readers else None
 

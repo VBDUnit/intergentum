@@ -16,6 +16,10 @@ LOCAL_TIME_ACT_NAME = 'sys.time.local'
 ENTROPY_ACT_NAME = 'sys.random.bytes'
 #: идентификатор процесса.
 PID_ACT_NAME = 'sys.pid'
+#: Жив ли процесс с таким pid (зомби — мёртв): вопрос мира примитивов слоя (`sync/world.py`).
+PROCESS_ALIVE_ACT_NAME = 'sys.process.alive'
+#: Жетон старта процесса (целое в единицах ОС) или None — отличает переиспользованный pid от прежнего процесса.
+PROCESS_START_TOKEN_ACT_NAME = 'sys.process.start_token'
 #: имя хоста.
 HOSTNAME_ACT_NAME = 'sys.hostname'
 #: переменная окружения.

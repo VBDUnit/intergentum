@@ -85,17 +85,20 @@
 замок сохраняет, ожидающий зовёт `on_long_hold` (хранилище → оповещение `globals.long_hold`); мёртвые выметаются
 попутно; предпочтение писателя; без upgrade (поток, держащий чтение, просит запись — `LockUpgradeError`).
 
-**`sync/processes.py` — сведения о процессах** (по установке архитектора: класс-помощник с наследниками по ОС и
-фабрикой, расширяемый): `ProcessInspector` (база: `is_alive`, `start_token`, `identity`, `current`, `is_same`) →
-`PosixProcessInspector` (`kill(pid, 0)`) → `LinuxProcessInspector` (`/proc/<pid>/stat`, поле `starttime`),
-`MacProcessInspector` (`sysctl KERN_PROC_PID`, момент старта из `kinfo_proc`; в CI не проверяется — CI только
-Linux); `WindowsProcessInspector` (`OpenProcess`, `GetProcessTimes`). Фабрика `process_inspector()` — один экземпляр
-на процесс; `ProcessIdentity(pid, start_token)`. Новые вопросы к ОС о процессах — методами базы.
+**`sync/world.py` — мир примитивов** (вердикт архитектора по вопросу 6 второго ревью): `World` из четырёх вызываемых
+(`pid`, `monotonic`, `process_alive`, `process_start_token`) с логикой личности поверх (`identity`, `current`,
+`is_same`; `ProcessIdentity(pid, start_token)`). Хранилище, его замки и пул получают мир при создании; в телах актов
+`global.var.*` это `os_world()` (`sync/os_world.py`). **`sync/processes.py` — платформенные ответы о процессах** (по
+установке архитектора: класс-помощник с наследниками по ОС и фабрикой, расширяемый): `ProcessInspector` (база:
+`is_alive`, `start_token`) → `PosixProcessInspector` (`kill(pid, 0)`) → `LinuxProcessInspector` (`/proc/<pid>/stat`,
+поле `starttime`), `MacProcessInspector` (`sysctl KERN_PROC_PID`, момент старта из `kinfo_proc`; в CI не проверяется
+— CI только Linux); `WindowsProcessInspector` (`OpenProcess`, `GetProcessTimes`). Фабрика `process_inspector()` —
+один экземпляр на процесс. Новые вопросы к ОС о процессах — методами базы.
 - `acquire_read(sanity, quantum=None)`, `try_acquire_read()`, `release_read()`, `reading(sanity)` — контекст;
 - `acquire_write(sanity, quantum=None)`, `try_acquire_write()`, `release_write()`, `writing(sanity)` — контекст;
 - `write_epoch()` — эпоха захвата писателем (маркер ограждения), `still_writer(epoch) → bool` — под служебным замком;
-- параметры: `long_hold` (порог предупреждения), `on_long_hold(роль, pid, секунды)`, `processes` (подмена сведений о
-  процессах — в тестах), `clock` (подмена часов heartbeat — в тестах);
+- параметры: `long_hold` (порог предупреждения), `on_long_hold(роль, pid, секунды)`, `world` (обязателен: мир
+  примитива — pid, монотонные часы heartbeat, живость и жетон старта процессов; в тестах подменяется целиком);
 - `sweep_dead() → pid мёртвого писателя | 0`, `holders()`, `debug_snapshot()`.
 - Мёртвый писатель (pid мёртв или жетон старта другой): слот стирается, ТЕКУЩИЙ ожидающий получает `DeadHolderError`
   с pid (правило 006: состояние под замком могло остаться недописанным — молча продолжать нельзя), следующий захват
@@ -236,7 +239,7 @@ Little-endian; слова публикации — нативный порядо
 [подсказка свободной ручки][хвост][занято байт][живых ручек][флаги]`, таблица ручек (по 8 байт), область блоков.
 Ёмкость ручек: обычный кластер — объём / 256 (4096 на 1 МиБ); толстый — 1.
 
-**Слот держателя** (32 байта): `[pid i64][счётчик или id потока i64][heartbeat f64 — стенные секунды][эпоха/резерв]`;
+**Слот держателя** (32 байта): `[pid i64][счётчик или id потока i64][heartbeat f64 — монотонные секунды мира][эпоха/резерв]`;
 блок держателей: шапка 64 байта `[писатель: pid, id потока, heartbeat, эпоха][всего читателей][всего ожидающих]` +
 слоты ожидающих писателей + слоты читателей.
 

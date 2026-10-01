@@ -47,14 +47,16 @@ from sync.collections_rw import ReadWriteDict, ReadWriteList, ReadWriteQueue, Re
 from sync.errors import (DeadHolderError, DeadlockCycleError, FloorViolationError, LockHierarchyError,
                          LockUpgradeError, SemaphoreOverflowError, SyncError, WaitExhaustedError)
 from sync.interprocess import (InterprocessManualResetEvent, InterprocessMutex,
-                               InterprocessReadWriteLock, InterprocessSemaphore, pid_alive)
+                               InterprocessReadWriteLock, InterprocessSemaphore)
 from sync.locks import Lock, Monitor, ReadWriteLock, RLock, Semaphore
 from sync.mutable import MutableObject
+from sync.os_world import os_world
 from sync.pool import ObjectPool
 from sync.queues import BlockingQueue
 from sync.settings import DEBUG_MINIMAL, DEBUG_OFF, DEBUG_VERBOSE, SyncSettings, configure, current
 from sync.signals import AutoResetEvent, ManualResetEvent
 from sync.threads import PoolTask, ThreadHandle, current_thread_wanted, run_blocking, run_in_pool, spawn_thread
 from sync.timers import AsyncPeriodicTimer
+from sync.world import ProcessIdentity, World
 
 __all__ = [name for name in dir() if not name.startswith('_')]

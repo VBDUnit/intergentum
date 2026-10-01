@@ -18,11 +18,10 @@ write-замком кластера). Полезная нагрузка блок
 import os
 import sys
 import tempfile
-import time
 
 from sync.errors import DeadHolderError
-from sync.processes import process_inspector
 from sync.locks import Lock
+from sync.world import World
 from sync.shared_memory import FileRangeMutex, LockFile, SharedReadWriteLock, SharedRWLockLayout, SharedSegment
 
 from .catalog import Catalog, name_hash, pack_place, unpack_place
@@ -74,7 +73,9 @@ def decode_payload(payload):
 class GlobalStore:
     """Одно хранилище: каталог + пул + замки; операции над переменными по casefold-имени и байтам 078."""
 
-    def __init__(self, name, kind, control, lock_file, params, is_root, clock):
+    def __init__(self, name, kind, control, lock_file, params, is_root, world):
+        if not isinstance(world, World):
+            raise TypeError(f'world — World (поставщик сведений о мире), получено {type(world).__name__}')
         self.name = name
         self.kind = kind
         self.control = control
@@ -82,7 +83,8 @@ class GlobalStore:
         self.is_root = is_root
         self.cluster_bytes = params['cluster_bytes']
         self._long_hold = params['long_hold']
-        self._clock = clock
+        #: Мир (pid, монотонные часы heartbeat, живость процессов) — один на хранилище и все его замки.
+        self.world = world
         self._band = LEVEL_BAND[kind]
         self.lock_layout = SharedRWLockLayout(readers=params['reader_slots'], writers=params['writer_slots'])
         self.layout = ControlLayout(params['max_clusters'], params['catalog_capacity'], self.lock_layout.size)
@@ -92,7 +94,7 @@ class GlobalStore:
             control, self.layout.lock_block(0),
             FileRangeMutex(lock_file, CATALOG_MUTEX_INDEX, name=f'{name}.catalog.state',
                            level=LEVEL_STATE + self._band),
-            layout=self.lock_layout, name=f'{name}.catalog', long_hold=self._long_hold, clock=clock,
+            layout=self.lock_layout, world=world, name=f'{name}.catalog', long_hold=self._long_hold,
             on_long_hold=self._on_long_hold,
             level=LEVEL_CATALOG + self._band)
         self.catalog = Catalog(control, self.layout)
@@ -107,7 +109,7 @@ class GlobalStore:
     # --- рождение и подключение ---
 
     @classmethod
-    def create(cls, base, kind, params, clock=time.time):
+    def create(cls, base, kind, params, world):
         """Корень: создать управляющий сегмент и файл замков, разметить шапку, наполнить пул."""
         if sys.byteorder != 'little':
             raise RuntimeError('хранилище глобальных переменных рассчитано на little-endian машину')
@@ -127,19 +129,20 @@ class GlobalStore:
                              (H_READER_SLOTS, params['reader_slots']), (H_WRITER_SLOTS, params['writer_slots']),
                              (H_MIN_FREE, params['min_free']), (H_MAX_FREE, params['max_free'])):
             U64.pack_into(buf, field, value)
-        I64.pack_into(buf, H_ROOT_PID, os.getpid())
-        U64.pack_into(buf, H_ROOT_TOKEN, process_inspector().current().start_token)
+        me = world.current()
+        I64.pack_into(buf, H_ROOT_PID, me.pid)
+        U64.pack_into(buf, H_ROOT_TOKEN, me.start_token)
         buf[HEADER_BYTES:HEADER_BYTES + len(encoded_path)] = encoded_path      # ребёнок берёт путь отсюда, не из TMPDIR
         U64.pack_into(buf, H_LOCK_PATH_LENGTH, len(encoded_path))
         F64.pack_into(buf, H_LONG_HOLD, params['long_hold'])
-        F64.pack_into(buf, H_ROOT_HEARTBEAT, clock())
+        F64.pack_into(buf, H_ROOT_HEARTBEAT, world.monotonic())
         U64.pack_into(buf, H_MAGIC, CONTROL_MAGIC)                     # магия — последней: разметка готова
-        store = cls(name, kind, control, lock_file, params, True, clock)
+        store = cls(name, kind, control, lock_file, params, True, world)
         store.maintain()
         return store
 
     @classmethod
-    def attach(cls, base, kind, clock=time.time):
+    def attach(cls, base, kind, world):
         """Ребёнок: подключиться к хранилищу корня по имени; раскладка — из шапки."""
         name = base + _KIND_LETTER[kind]
         control = SharedSegment.attach(name + 'c')
@@ -163,14 +166,14 @@ class GlobalStore:
         length = U64.unpack_from(buf, H_LOCK_PATH_LENGTH)[0]
         lock_path = bytes(buf[HEADER_BYTES:HEADER_BYTES + length]).decode('utf-8')
         lock_file = LockFile.open(lock_path)
-        return cls(name, kind, control, lock_file, params, False, clock)
+        return cls(name, kind, control, lock_file, params, False, world)
 
     def make_cluster_lock(self, index):
         return SharedReadWriteLock(
             self.control, self.layout.lock_block(1 + index),
             FileRangeMutex(self.lock_file, CLUSTER_MUTEX_BASE + index, name=f'{self.name}.k{index}.state',
                            level=LEVEL_STATE + self._band),
-            layout=self.lock_layout, name=f'{self.name}.k{index}', long_hold=self._long_hold, clock=self._clock,
+            layout=self.lock_layout, name=f'{self.name}.k{index}', long_hold=self._long_hold, world=self.world,
             on_long_hold=self._on_long_hold,
             level=LEVEL_CLUSTER + self._band)
 
@@ -188,7 +191,7 @@ class GlobalStore:
         if self.is_root:
             return True
         # Корень жив — по доказательству: pid жив и жетон старта тот же (переиспользованный pid — не наш корень).
-        return process_inspector().is_same(self.root_pid(), U64.unpack_from(self.control.buf, H_ROOT_TOKEN)[0])
+        return self.world.is_same(self.root_pid(), U64.unpack_from(self.control.buf, H_ROOT_TOKEN)[0])
 
     def _check_open(self):
         if self._closed:
@@ -207,7 +210,7 @@ class GlobalStore:
         if not self.is_root:
             raise PermissionError(f'хранилище «{self.name}»: обслуживает пул только корень')
         self._check_open()
-        return self.pool.maintain(self._clock())
+        return self.pool.maintain(self.world.monotonic())
 
     def _gate_sanity(self):
         return not self._closed
@@ -621,7 +624,7 @@ def snapshot_stores(requests):
             gate.release()
 
 
-def cleanup_orphans(prefix='fm'):
+def cleanup_orphans(world, prefix='fm'):
     """Уборка осиротевших сегментов прошлых запусков (корень умер, не убрав): имя `fm<pid корня hex>_…`, pid мёртв,
     внутри — магия хранилища. Только там, где сегменты видны файлами (`/dev/shm`); вернуть число убранных."""
     removed = 0
@@ -629,7 +632,7 @@ def cleanup_orphans(prefix='fm'):
     if os.path.isdir(shm_dir):
         for entry in os.listdir(shm_dir):
             pid = _orphan_pid(entry, prefix)
-            if pid is None or process_inspector().is_alive(pid):
+            if pid is None or world.process_alive(pid):
                 continue
             path = os.path.join(shm_dir, entry)
             try:
@@ -647,7 +650,7 @@ def cleanup_orphans(prefix='fm'):
     for entry in os.listdir(tmp):
         if entry.endswith('.locks'):
             pid = _orphan_pid(entry, prefix)
-            if pid is not None and not process_inspector().is_alive(pid):
+            if pid is not None and not world.process_alive(pid):
                 try:
                     os.unlink(os.path.join(tmp, entry))
                     removed += 1

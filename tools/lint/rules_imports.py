@@ -316,6 +316,34 @@ def _check_globals_segment(unit):
     return out
 
 
+#: Мир слоя примитивов — только через поставщика `World` (`sync/world.py`; вердикт архитектора по вопросу 6
+#: второго ревью): кто я, который час для heartbeat, жив ли процесс, его жетон старта примитив спрашивает у
+#: вызываемых, данных при создании. Прямые вопросы к ОС о процессах и времени живут в двух файлах слоя — белый
+#: список; физика ожидания (`time.monotonic` для дедлайна кванта, `time.sleep`) и субстрат примитива
+#: (`multiprocessing`, сегмент, байтовый замок файла) — сам примитив, не мир.
+SRC_WORLD = 'architecture_006_sync_primitives «Межпроцессный этаж» / вердикт по вопросу 6 второго ревью (мир — поставщиком)'
+WORLD_PROVIDER_FILES = ('sync/os_world.py', 'sync/processes.py')
+SYNC_WORLD_CALLS = frozenset(('os.getpid', 'os.getppid', 'os.kill', 'time.time', 'time.time_ns', 'time.localtime',
+                              'time.gmtime', 'os.times', 'os.uname'))
+SYNC_WORLD_MODULES = frozenset(('ctypes', 'ctypes.util', 'signal', 'psutil'))
+
+
+def _check_sync_world(unit):
+    if unit.rel in WORLD_PROVIDER_FILES:
+        return []
+    out = []
+    for node, name in _imports(unit.tree):
+        if name in SYNC_WORLD_MODULES or name.split('.')[0] in SYNC_WORLD_MODULES:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_SYNC_WORLD, f'import {name}'))
+    for node in _calls(unit.tree):
+        full = dotted(node.func)
+        if full in SYNC_WORLD_CALLS:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_SYNC_WORLD, full))
+        elif isinstance(node.func, ast.Name) and node.func.id == 'open':
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_SYNC_WORLD, 'open()'))
+    return out
+
+
 RULE_THREADS = Rule(
     'bare_thread_primitives', SRC_006, NO_THREADS_AREAS,
     'голый примитив многопоточности: потоки и ожидания — только обёртками слоя 006, иначе поток стартует '
@@ -368,6 +396,11 @@ RULE_LICENSE = Rule(
     'файл кода без заголовка лицензии; дописать: python tools/add_license_headers.py (линтер не чинит)',
     _check_license_header)
 
+RULE_SYNC_WORLD = Rule(
+    'sync_world_outside_provider', SRC_WORLD, (AREA_SYNC,),
+    'сведения о мире (pid, живость процесса, жетон старта, часы heartbeat) примитив слоя спрашивает у поставщика '
+    'World, данного при создании; прямые вопросы к ОС — только в sync/os_world.py и sync/processes.py',
+    _check_sync_world)
 RULE_GLOBALS_SEGMENT = Rule(
     'globals_segment_outside_acts', SRC_GLOBALS, NO_WORLD_AREAS,
     'сегмент глобальных переменных мимо актов: разделяемая память — внешняя среда; читать, писать, создавать и '
@@ -376,5 +409,5 @@ RULE_GLOBALS_SEGMENT = Rule(
 
 RULES = [
     RULE_THREADS, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_THIRD_PARTY, RULE_SERIALIZER,
-    RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT,
+    RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT, RULE_SYNC_WORLD,
 ]
