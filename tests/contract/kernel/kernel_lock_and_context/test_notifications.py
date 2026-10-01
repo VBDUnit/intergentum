@@ -1,40 +1,71 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Гейты канона `KernelNotifications` и boot-лога (арх 040 §1.1; навык `kernel` §11; ТЗ §3 п.8)."""
+"""Гейты канона `KernelNotifications` и boot-лога (арх 040 §1.1; навык `kernel` §11; ТЗ §3 п.8; вердикт архитектора
+по A-02 второго ревью): ядро получает ПУТЬ файла boot-лога; до старта менеджера актов пишет в него напрямую
+(единственная тропа без актов — актов ещё нет), после старта — только актом `fs.file.append` вне замка ядра
+(акт не атомарной ступени из-под `KernelLock` не зовётся — арх 041 §2), строки — в порядке рождения."""
+import os
+import tempfile
+
+from kernel.acts import ACT_RUN_BEFORE
+from kernel.acts import names as act_names
+from kernel.events import FORM_SYNC
 from kernel.notifications import SEVERITIES
-from tests.contract.kernel.kernel_lock_and_context._support import FlushCountingLog, KernelContractCase, settings
+from sync.atomic import Atomic
+from tests.contract.kernel.kernel_lock_and_context._support import KernelContractCase, settings
+from tests.contract.sync._support import wait_until
 
 
 class NotificationsTest(KernelContractCase):
-    def test_notify_writes_ring_and_bootlog_line_by_line_with_flush(self):
-        log = FlushCountingLog()
-        kernel = self.make_kernel(settings=settings(bootlog_whole_run=True), bootlog=log)
-        flushes_before = log.flushes
+    def _log_path(self):
+        folder = tempfile.mkdtemp(prefix='fmaos-bootlog-')
+        self.addCleanup(lambda: __import__('shutil').rmtree(folder, ignore_errors=True))
+        return os.path.join(folder, 'boot.log')
+
+    @staticmethod
+    def _text(path):
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+
+    def test_boot_lines_go_directly_before_acts_and_by_the_act_after(self):
+        path = self._log_path()
+        appends = Atomic(0)
+        kernel = self.make_kernel(settings=settings(bootlog_whole_run=True), bootlog_path=path)
+        text = self._text(path)
+        for piece in ('создан lock', 'создан acts', '_start lock', '_start acts', 'boot complete'):
+            self.assertIn(piece, text, 'вехи сборки — в файле, и до старта актов тоже')
+        kernel.events.kernel_subscribe_atomic(
+            ACT_RUN_BEFORE,
+            lambda payload: appends.increment() if payload.act == act_names.FS_FILE_APPEND_ACT_NAME else None, FORM_SYNC)
         kernel.notifications.kernel_notify_atomic('INFO', 'kernel.test.hello', 'привет, мир')
-        entry = kernel.notifications.ring_snapshot()[-1]
-        self.assertEqual((entry.severity, entry.code, entry.payload), ('INFO', 'kernel.test.hello', 'привет, мир'))
-        last = log.lines()[-1]
-        for piece in ('INFO', 'kernel.test.hello', 'привет, мир'):
-            self.assertIn(piece, last)
-        self.assertEqual(log.flushes, flushes_before + 1, 'одна строка — один flush')
+        self.assertTrue(wait_until(lambda: 'привет, мир' in self._text(path)))
+        self.assertGreaterEqual(appends.get(), 1, 'после старта актов строка легла в файл актом fs.file.append')
+        lines = [line for line in self._text(path).splitlines() if line]
+        self.assertEqual(lines[-1].split(' | ')[1:], ['kernel', 'INFO', 'kernel.test.hello', 'привет, мир'])
+        self.assertEqual(lines.index(next(l for l in lines if 'boot complete' in l)) + 1, len(lines) - 1,
+                         'порядок строк — порядок рождения оповещений')
 
-    def test_boot_milestones_and_boot_complete_close_the_stream_by_default(self):
-        log = FlushCountingLog()
-        kernel = self.make_kernel(bootlog=log)
-        text = log.getvalue()
-        for piece in ('создан lock', 'создан notifications', '_start lock', '_start notifications', 'boot complete'):
-            self.assertIn(piece, text)
-        self.assertTrue(log.closed, 'после «boot complete» поток закрыт по умолчанию')
-        self.assertIsNone(kernel.bootlog)
+    def test_boot_complete_closes_the_log_by_default(self):
+        path = self._log_path()
+        kernel = self.make_kernel(bootlog_path=path)
+        self.assertIn('boot complete', self._text(path))
+        self.assertIsNone(kernel.bootlog_path, 'после «boot complete» лог закрыт по умолчанию')
+        before = self._text(path)
         kernel.notifications.kernel_notify_atomic('INFO', 'kernel.test.after', 'после закрытия')   # не падает
+        self.assertEqual(self._text(path), before)
 
-    def test_whole_run_flag_keeps_the_stream_open(self):
-        log = FlushCountingLog()
-        kernel = self.make_kernel(settings=settings(bootlog_whole_run=True), bootlog=log)
-        self.assertFalse(log.closed)
-        self.assertIs(kernel.bootlog, log)
+    def test_whole_run_flag_keeps_the_log_to_shutdown(self):
+        path = self._log_path()
+        kernel = self.make_kernel(settings=settings(bootlog_whole_run=True), bootlog_path=path)
+        self.assertEqual(kernel.bootlog_path, path)
         kernel.shutdown()
-        self.assertIn('shutdown', log.getvalue())
+        self.assertIn('shutdown', self._text(path), 'строка завершения дописана до выхода из shutdown')
+        self.assertIsNone(kernel.bootlog_path)
+
+    def test_without_a_path_there_is_no_log(self):
+        kernel = self.make_kernel()
+        self.assertIsNone(kernel.bootlog_path)
+        kernel.notifications.kernel_notify_atomic('INFO', 'kernel.test.quiet', 'x')
 
     def test_ring_is_bounded_and_severity_validated(self):
         kernel = self.make_kernel(settings=settings(notification_ring=3))
