@@ -91,11 +91,8 @@ class ThreadHandle:
         self._done.set()
         loop = self._loop
         if loop is not None:
-            try:
-                loop.call_soon_threadsafe(self._async_done.set)
-            except RuntimeError:
-                # Луп уже закрыт — ждать результата из корутины некому; поточный `result()` работает.
-                pass
+            # Луп уже закрыт (False) — ждать результата из корутины некому; поточный `result()` работает.
+            self._async_done.set_from_thread(loop)
 
     def debug_snapshot(self):
         return {'name': self._name, 'ident': self._ident, 'done': self._done.is_set(),

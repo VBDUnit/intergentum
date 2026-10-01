@@ -25,6 +25,8 @@ RW-структуры лент.
 `kernel_change_message_meta_atomic` с событиями изменения сообщения (`meta_changed=True`, арх 011).
 """
 
+import asyncio
+
 from kernel import system_acts
 from kernel.action_context import action_context_snapshot, current_identity, current_module
 from kernel.activities.errors import (ActivityNotFoundError, ActivityParamsError, ChunkNotFoundError, FeedRangeError,
@@ -53,9 +55,9 @@ from kernel.events.errors import EventVetoedError
 from kernel.registry import emit_registry_after, emit_registry_before
 from kernel.subsystem import KernelSubsystem
 from sync import settings as sync_settings
-from sync.async_floor import AsyncAutoResetEvent
+from sync.async_floor import AsyncManualResetEvent
 from sync.atomic import Atomic
-from sync.base import in_loop_thread
+from sync.collections_concurrent import ConcurrentDict
 from sync.collections_rw import ReadWriteDict
 
 #: Производные события операций (арх 050 §2): имя выводится из операции, скоуп — из постфикса.
@@ -125,22 +127,17 @@ class KernelActivityManager(KernelSubsystem):
         self._deleted = Atomic(0)
         self._mutations = Atomic(0)
         self._vetoes = Atomic(0)
-        #: Побудка ожидающих смерти активности (вердикт по F-26): тикает каждое снятие с реестра.
-        self._deaths = AsyncAutoResetEvent(name='activities.deaths')
-        self._loop = None
+        #: Ждуны смерти активности (вердикт по F-26; второе ревью, R-05 — побудка адресная): id → (цикл ждуна,
+        #: событие). Запись заводит первый ждун, снимает смерть активности; ждун, ушедший раньше смерти, запись
+        #: не трогает — её заберёт смерть, а до неё она стоит ровно столько же, сколько сама активность.
+        self._death_waiters = ConcurrentDict('activities.death_waiters')
 
-    def _on_event_loop_attached(self, loop):
-        self._loop = loop
-        return 0
-
-    def _announce_death(self):
-        loop = self._loop
-        if loop is None:
-            return
-        if in_loop_thread():
-            self._deaths.set()
-        else:
-            loop.call_soon_threadsafe(self._deaths.set)
+    def _announce_death(self, activity_id):
+        """Снятие с реестра состоялось: будим ждунов этой активности (из любого потока — в поток их цикла)."""
+        found, entry = self._death_waiters.try_remove(activity_id)
+        if found:
+            loop, event = entry
+            event.set_from_thread(loop)
 
     def _start(self):
         self._events = self._kernel.events
@@ -598,7 +595,7 @@ class KernelActivityManager(KernelSubsystem):
         result.warn_if_vetoed(self._notify, 'activities.veto_ignored',
                               f'удаление активности {activity.id.value} — несущая механика пересылки, отменять поздно')
         self._unregister(activity)
-        self._announce_death()
+        self._announce_death(activity.id)
         activity._feed.unsubscribe(activity)
         if isinstance(activity, ToolActivity) and self._kernel.is_started('tools'):
             self._kernel.tools.on_activity_deleted(activity)
@@ -716,10 +713,17 @@ class KernelActivityManager(KernelSubsystem):
         """Дождаться, пока активности не станет (Правило 3): побудка — её удалением у этого менеджера, квант —
         страховка актуальности (`quantum` или квант слоя); ядро завершено — выход без ожидания."""
         wait = quantum if quantum is not None else sync_settings.current().quantum
+        if not self._registry.contains(activity_id):
+            return
+        # Порядок — семантика: сначала встать в ждуны, потом проверить наличие. Смерть, случившаяся между этими
+        # двумя шагами, уже видит запись и взводит событие; смерть до записи видна проверкой.
+        loop = asyncio.get_running_loop()
+        _, event = self._death_waiters.get_or_add(
+            activity_id, lambda: (loop, AsyncManualResetEvent(name=f'activities.death:{activity_id.value}')))
         while self._registry.contains(activity_id):
             if not self._kernel.is_alive():
                 return
-            await self._deaths.try_wait_for(wait)
+            await event.try_wait_for(wait)
 
     # --- ленты: чтение ---
 

@@ -15,7 +15,7 @@
 import asyncio
 import collections
 
-from sync.base import AsyncWaitablePrimitive, _AsyncWaiters, task_key, task_label, validate_sanity
+from sync.base import AsyncWaitablePrimitive, _AsyncWaiters, call_in_loop, task_key, task_label, validate_sanity
 from sync.errors import LockUpgradeError, SemaphoreOverflowError
 
 
@@ -401,9 +401,20 @@ class AsyncManualResetEvent(AsyncWaitablePrimitive):
     def try_wait(self):
         return self._set
 
+    async def try_wait_for(self, timeout):
+        """Одна попытка дождаться сигнала не дольше `timeout` секунд (одна ступень Правила 3 наружу, как у
+        `AsyncAutoResetEvent`): `True` — событие взведено."""
+        if not isinstance(timeout, (int, float)) or timeout < 0:
+            raise ValueError(f'timeout — неотрицательные секунды, получено {timeout!r}')
+        return await self._try_once(timeout)
+
     def set(self):
         self._set = True
         self._waiters.notify_all()
+
+    def set_from_thread(self, loop):
+        """Взвести из любого потока: исполняется в потоке `loop` (`call_in_loop`); `False` — цикл закрыт."""
+        return call_in_loop(loop, self.set)
 
     def clear(self):
         self._set = False
@@ -461,6 +472,10 @@ class AsyncAutoResetEvent(AsyncWaitablePrimitive):
         """Разбудить ровно одну ожидающую задачу (hand-off); без ожидающих — запомнить один сигнал."""
         if not self._waiters.notify(1):
             self._signaled = True
+
+    def set_from_thread(self, loop):
+        """Взвести из любого потока: исполняется в потоке `loop` (`call_in_loop`); `False` — цикл закрыт."""
+        return call_in_loop(loop, self.set)
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()

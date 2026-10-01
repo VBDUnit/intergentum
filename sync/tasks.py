@@ -16,7 +16,7 @@ import asyncio
 import contextvars
 
 from sync.async_floor import AsyncManualResetEvent
-from sync.base import validate_sanity
+from sync.base import call_in_loop, validate_sanity
 from sync.signals import ManualResetEvent
 
 
@@ -53,6 +53,14 @@ class TaskHandle:
 
     def is_done(self):
         return self._done.is_set()
+
+    def cancel(self):
+        """Отменить задачу из любого потока (отмена доезжает в поток её цикла): `False` — задачи ещё нет в цикле
+        или она уже завершена; отмена поставленной задачи, но ещё не стартовавшей, — штатная (`CancelledError`)."""
+        task = self._task
+        if task is None or task.done():
+            return False
+        return call_in_loop(task.get_loop(), task.cancel)
 
     def join(self, sanity, quantum=None):
         validate_sanity(sanity)

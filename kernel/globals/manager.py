@@ -69,7 +69,6 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         self._segment = None
         self._hooks = GlobalsHooks(self._wake_drain, self._want_previous, settings.globals_read_events)
         self._timer = None
-        self._loop = None
         self._stop = ManualResetEvent('globals.maintenance.stop')
         self._maintenance = None
         self._orphan_maintenance = None
@@ -112,7 +111,6 @@ class KernelGlobalVariablesManager(KernelSubsystem):
             self._acts = None
 
     def _on_event_loop_attached(self, loop):
-        self._loop = loop
         self._timer.start(loop, spawn=spawn_detached_kernel_task)
         return 0
 

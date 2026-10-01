@@ -150,7 +150,6 @@ class KernelToolManager(KernelSubsystem):
         self._quantum = settings.tools_wait_quantum
         self._changes = AsyncAutoResetEvent(name='tools.changes')
         self._timer = None
-        self._loop = None
         self._events = None
         self._activities = None
         self._variant = 0
@@ -173,7 +172,6 @@ class KernelToolManager(KernelSubsystem):
                 self._cancel_task(execution)
 
     def _on_event_loop_attached(self, loop):
-        self._loop = loop
         self._timer.start(loop, spawn=spawn_detached_kernel_task)
         return 0
 
@@ -816,25 +814,17 @@ class KernelToolManager(KernelSubsystem):
                 return
             await self._changes.try_wait_for(self._quantum_value())
 
-    def _cancel_task(self, execution):
-        handle = execution.handle
-        task = handle.task if handle is not None else None
-        if task is None or task.done():
-            return
-        loop = self._loop
-        if loop is None or in_loop_thread():
-            task.cancel()
-        else:
-            loop.call_soon_threadsafe(task.cancel)
+    @staticmethod
+    def _cancel_task(execution):
+        """Штатная отмена тела из любого потока (`TaskHandle.cancel`); задачи ещё или уже нет — ничего."""
+        if execution.handle is not None:
+            execution.handle.cancel()
 
     def _poke(self):
-        loop = self._loop
-        if loop is None:
-            return
-        if in_loop_thread():
-            self._changes.set()
-        else:
-            loop.call_soon_threadsafe(self._changes.set)
+        """Разбудить ожидающих изменений исполнений (из любого потока — в поток цикла); цикла нет — ждать некому."""
+        loop = self._kernel.event_loop
+        if loop is not None:
+            self._changes.set_from_thread(loop)
 
     # --- обвязка (вне замка) ---
 

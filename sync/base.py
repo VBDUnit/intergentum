@@ -104,6 +104,20 @@ def in_loop_thread():
     return asyncio._get_running_loop() is not None
 
 
+def call_in_loop(loop, fn):
+    """Исполнить `fn()` в потоке цикла `loop` — единственный переход «поток → цикл» слоя (арх 006 §3): из самого
+    потока цикла — сразу; из чужого — `call_soon_threadsafe`. `False` — цикл уже закрыт, исполнять некому (это не
+    ошибка вызывающего: будить мёртвый цикл нечем, а решать, что делать дальше, — ему)."""
+    if asyncio._get_running_loop() is loop:
+        fn()
+        return True
+    try:
+        loop.call_soon_threadsafe(fn)
+    except RuntimeError:
+        return False
+    return True
+
+
 class WaitablePrimitive:
     """Общее для всех ожидающих примитивов: имя, уровень, Slim, отладка, цикл Правила 3."""
 
