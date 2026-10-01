@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Встроенный домен `fs.*`/`fs.binary.*` (041_builtin): тела через конвейер, сессии и потоки через карантин."""
+import datetime
 import os
 import tempfile
 
@@ -24,7 +25,13 @@ class FsDomainTest(ActsContractCase):
             self.assertEqual(get('fs.file.write').run(path, b'hello').value, 5)
             self.assertEqual(get('fs.file.append').run(path, b' world').value, 6)
             self.assertEqual(get('fs.file.read').run(path).value, b'hello world')
-            self.assertEqual(get('fs.file.info').run(path).value['size'], 11)
+            info = get('fs.file.info').run(path).value
+            self.assertEqual(info['size'], 11)
+            for key in ('modified', 'created'):
+                # Второе ревью, S-02: время файла — `datetime` с поясом, как любое время в системе; наносекундный
+                # отпечаток для менеджера блоков — отдельный акт `block.stat`.
+                self.assertIsInstance(info[key], datetime.datetime, key)
+                self.assertIsNotNone(info[key].tzinfo, key)
             self.assertEqual(get('fs.binary.read').run(path, 6, 3).value, b'wor')
             self.assertEqual(get('fs.binary.patch').run(path, 0, b'HELLO').value, 5)
             self.assertEqual(get('fs.binary.probe').run(path, 5).value, b'HELLO')
