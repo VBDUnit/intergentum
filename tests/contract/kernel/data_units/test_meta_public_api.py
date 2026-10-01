@@ -93,10 +93,11 @@ class MetaPublicApiTest(UnitsContractCase):
                 meta.set(AREA_SEMILOCAL, 'flag', 2)
             self.assertEqual(meta.get(AREA_SEMILOCAL, 'flag'), 1)
         self.assertEqual([key.full for key, _ in meta.all_pairs_raw()], ['*a/flag'])
+        self.assertEqual(len(meta._store.snapshot()), 1, 'одно имя — одна запись: служебных ключей-арбитров нет')
 
     def test_store_is_a_concurrent_dict_and_not_exposed(self):
         meta = Meta()
         self.assertIsInstance(meta._store, ConcurrentDict)
         for name in ('store', 'storage', 'items', 'data'):
             self.assertFalse(hasattr(meta, name), 'хранилище наружу не отдаётся')
-        self.assertFalse(hasattr(meta, '_semi_index'), 'индекс полулокальных — в том же хранилище, служебными ключами')
+        self.assertFalse(hasattr(meta, '_semi_index'), 'индекса полулокальных имён нет: владелец лежит в записи')

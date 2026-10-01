@@ -104,6 +104,42 @@ class InterlockedTest(SyncContractCase):
         _race(factory)
         self.assertEqual(store.try_get('c'), (True, N_THREADS * PER_THREAD))
 
+    def test_update_or_remove_many_is_one_capture_and_all_or_nothing(self):
+        """`update_or_remove_many(keys, fn)`: `fn(ключ, найдено, прежнее) → (оставить, новое)` для каждого ключа под
+        одним захватом; решения считаются по состоянию до мутации, применяются разом; исключение `fn` — ничего не
+        применено; возвращает кортеж `(найдено, прежнее)` по ключам."""
+        store = ConcurrentDict('many')
+        store.set_many((('a', 1), ('b', 2), ('c', 3)))
+        outcome = store.update_or_remove_many(
+            ('a', 'b', 'd'), lambda key, found, old: (key != 'b', (old if found else 0) + 10))
+        self.assertEqual(outcome, ((True, 1), (True, 2), (False, None)))
+        self.assertEqual(dict(store.snapshot()), {'a': 11, 'c': 3, 'd': 10})
+
+        def refuse(key, found, old):
+            if key == 'c':
+                raise PermissionError('чужое')
+            return True, 0
+        with self.assertRaises(PermissionError):
+            store.update_or_remove_many(('a', 'c'), refuse)
+        self.assertEqual(dict(store.snapshot()), {'a': 11, 'c': 3, 'd': 10}, 'отказ — ничего не применено')
+        self.assertEqual(store.update_or_remove_many((), lambda key, found, old: (True, 1)), ())
+        counter = Atomic(0)
+
+        def bump(key, found, old):
+            return True, (old if found else 0) + 1
+
+        def factory(index, gate):
+            def body():
+                gate.wait(deadline_sanity(), QUANTUM)
+                for _ in range(PER_THREAD):
+                    store.update_or_remove_many(('x', 'y'), bump)
+                    counter.increment()
+            return body
+        _race(factory)
+        self.assertEqual(counter.get(), N_THREADS * PER_THREAD)
+        self.assertEqual(dict(store.snapshot())['x'], N_THREADS * PER_THREAD)
+        self.assertEqual(dict(store.snapshot())['y'], N_THREADS * PER_THREAD)
+
     def test_replace_where_removes_by_predicate_and_sets_pairs_in_one_capture(self):
         store = ConcurrentDict(name='d')
         store.set_many((('a/1', 1), ('a/2', 2), ('b/1', 3)))
