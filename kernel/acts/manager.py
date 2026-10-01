@@ -29,7 +29,7 @@ from kernel.acts.model import (ACT_PROTOCOL_ERROR, ACT_RUN_AFTER, ACT_RUN_BEFORE
                                ActAfterPayload, ActArgument, ActBeforePayload, ActCancelPayload,
                                ActProtocolErrorPayload, ActRegistryPayload)
 from kernel.acts.quarantine import QuarantineStore
-from kernel.action_context import KERNEL_IDENTITY, current_identity
+from kernel.action_context import KERNEL_IDENTITY, current_identity, identity_of
 from kernel.atomic import atomic_operation, in_atomic_operation, in_silent_acts, silent_acts_scope
 from kernel import system_acts
 from kernel.entities.random import process_random_bytes
@@ -316,7 +316,8 @@ class KernelExternalActsManager(KernelSubsystem):
     @atomic_operation('acts.delete_all_of')
     def kernel_delete_all_acts_of_atomic(self, module):
         """Снять все акты модуля при его выгрузке (зовёт менеджер модулей); вернуть число снятых."""
-        removed = self._registry.remove_where(lambda key, act: act.owner == module and not act.is_shadowed)
+        identity = identity_of(module)
+        removed = self._registry.remove_where(lambda key, act: act.owner == identity and not act.is_shadowed)
         for key, act in removed:
             act._kill()
             self._notify(SEVERITY_WARNING, 'acts.act_auto_removed', f'акт «{key}» модуля «{module}» снят при выгрузке')
@@ -406,8 +407,9 @@ class KernelExternalActsManager(KernelSubsystem):
     def kernel_unshadow_all_of_atomic(self, module):
         """Расстенить всё, что затенил модуль (выгрузка); вернуть число."""
         count = 0
+        identity = identity_of(module)
         for act in self._registry.values():
-            if act.is_shadowed and act.owner == module:
+            if act.is_shadowed and act.owner == identity:
                 act._set_shadow(None)
                 count += 1
                 self._notify(SEVERITY_INFO, 'acts.unshadowed', f'акт ядра «{act.name}» расстенён: модуль «{module}» выгружен')
@@ -416,7 +418,7 @@ class KernelExternalActsManager(KernelSubsystem):
     @atomic_operation('acts.drop_quarantine')
     def kernel_drop_quarantine_atomic(self, module):
         """Удалить карантин модуля после выгрузки (ресурсы закрывает сам модуль в `unload`)."""
-        removed, store = self._quarantines.try_remove(module)
+        removed, store = self._quarantines.try_remove(identity_of(module))
         if removed:
             self._notify(SEVERITY_INFO, 'acts.quarantine_dropped',
                          f'карантин модуля «{module}» удалён: ключей {store.size()}, талонов {store.talon_count()}')

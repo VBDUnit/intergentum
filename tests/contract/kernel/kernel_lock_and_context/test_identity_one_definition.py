@@ -36,7 +36,7 @@ class IdentityFunctionsTest(RulesContractCase):
         from tests.contract.kernel.data_units._support import as_module
         kernel = self.make_rules_kernel()
         with as_module('tester'):
-            self.register(kernel, 'test.identity.probe', lambda value: True, (AssertionParameter('value', 'value'),),
+            self.register(kernel, 'test.identity.probe', lambda argument, value: True, (AssertionParameter('value', 'value'),),
                           module='tester')
             kernel.events.kernel_subscribe_atomic('after_kernel_add_message_atomic', lambda payload: None, FORM_SYNC)
         self.assertEqual(kernel.rules.kernel_delete_all_assertions_of_atomic('Tester'), 1)

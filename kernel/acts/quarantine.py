@@ -8,7 +8,7 @@
 обратный маппинг «талон → объект» живёт только здесь, талон привязан к идентичности вызывающего, чужой
 талон отвергается.
 """
-from kernel.action_context import current_module
+from kernel.action_context import current_identity
 from kernel.acts.errors import TalonError
 from sync.collections_concurrent import ConcurrentDict
 
@@ -31,7 +31,7 @@ class QuarantineStore(ConcurrentDict):
 
     @staticmethod
     def _identity():
-        return current_module()
+        return current_identity()          # та же идентичность, под которой менеджер держит сам карантин
 
     def issue_talon(self, value):
         """Положить `value` под новый случайный талон, привязанный к идентичности вызывающего; вернуть талон."""

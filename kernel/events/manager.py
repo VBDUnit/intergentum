@@ -25,7 +25,7 @@ import re
 
 from kernel import system_acts
 from kernel.action_context import (ActionFrame, FRAME_HANDLER, KERNEL_IDENTITY, action_context_snapshot,
-                                   current_identity, current_module, frame_scope)
+                                   current_identity, current_module, frame_scope, identity_of)
 from kernel.atomic import (atomic_operation, current_operation_name, detached_context, in_act_body,
                            in_atomic_operation, sync_handler_scope)
 from kernel.events.cascade import cascade_step, find_cascade_ring
@@ -261,8 +261,9 @@ class KernelEventManager(KernelSubsystem):
     def kernel_unsubscribe_all_of_atomic(self, owner):
         """Автоснятие при выгрузке модуля (060): снять всё владельца, предупреждение по каждой; вернуть число."""
         removed = 0
+        identity = identity_of(owner)
         for sub in self._by_id.values_snapshot():
-            if sub.owner != owner:
+            if sub.owner != identity:
                 continue
             self._remove(sub)
             removed += 1

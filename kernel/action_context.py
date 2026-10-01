@@ -98,8 +98,19 @@ def current_module():
 KERNEL_IDENTITY = 'kernel'
 
 
-def current_identity():
-    """Идентичность вызывающего для владения: имя модуля с вершины стека в casefold либо `KERNEL_IDENTITY`
-    (арх 040 §2.1 — одно место вывода; арх 060 «Имя модуля» — casefold при сравнении)."""
-    module = current_module()
+def identity_of(module):
+    """Идентичность владения по имени модуля — единственное место вывода (арх 040 §2.1; арх 060 «Имя модуля»:
+    каноническое имя строчное, сравнение — casefold): `None` (модуля в контексте нет) — само ядро. На ней стоят
+    владение регистрациями и ключами, карантин актов, границы выгрузки модуля."""
     return module.casefold() if module is not None else KERNEL_IDENTITY
+
+
+def module_of_identity(identity):
+    """Обратно: имя модуля для кадра контекста по идентичности владения; у ядра модуля нет — `None`
+    («модуля по имени kernel» не существует)."""
+    return None if identity == KERNEL_IDENTITY else identity
+
+
+def current_identity():
+    """Идентичность вызывающего для владения: `identity_of` имени модуля с вершины стека."""
+    return identity_of(current_module())

@@ -15,7 +15,7 @@
 import dataclasses
 
 from kernel import system_acts
-from kernel.action_context import KERNEL_IDENTITY, current_identity
+from kernel.action_context import KERNEL_IDENTITY, current_identity, identity_of
 from kernel.atomic import atomic_operation
 from kernel.events import EventPayload, declare_operation_events
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
@@ -216,7 +216,8 @@ class KernelRulesEngine(KernelSubsystem):
     @atomic_operation('rules.delete_all_of')
     def kernel_delete_all_assertions_of_atomic(self, module):
         """Снять все утверждения модуля при его выгрузке (зовёт менеджер модулей); вернуть число снятых."""
-        removed = [key for key, _ in self._registry.remove_where(lambda key, assertion: assertion.owner == module)]
+        identity = identity_of(module)
+        removed = [key for key, _ in self._registry.remove_where(lambda key, assertion: assertion.owner == identity)]
         if removed:
             self._notify(SEVERITY_WARNING, 'rules.assertions_auto_removed',
                          f'модуль «{module}»: снято утверждений {len(removed)} ({", ".join(removed[:10])}); деревья с '

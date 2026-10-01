@@ -29,7 +29,7 @@ import dataclasses
 
 from kernel import system_acts
 from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_TOOL_BODY, action_context_snapshot,
-                                   current_identity, frame_scope)
+                                   current_identity, frame_scope, identity_of)
 from kernel.acts.errors import ActRegistrationError
 from kernel.acts.model import ASYNC, PRIVATE, ActArgument
 from kernel.acts.scope import allowed_acts_scope, unrestricted_acts_scope
@@ -515,7 +515,7 @@ class KernelToolManager(KernelSubsystem):
         checked = {}
         for tool_name, seconds in dict(overrides).items():
             checked[gates.check_name(tool_name)] = gates.check_timeout(tool_name, seconds, 'переопределение таймаута')
-        self._overrides[module.casefold()] = checked
+        self._overrides[identity_of(module)] = checked
 
     # --- чтения ---
 

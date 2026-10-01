@@ -17,7 +17,7 @@
 замок реентерабелен, секция хранилища — микросекунды, код под замком кластера домен `KernelLock` не зовёт.
 """
 from kernel import system_acts
-from kernel.action_context import ActionFrame, FRAME_TASK, KERNEL_IDENTITY, frame_scope
+from kernel.action_context import ActionFrame, FRAME_TASK, frame_scope, module_of_identity
 from kernel.atomic import atomic_operation, silent_acts_scope
 from kernel.acts.errors import ActNotRegisteredError
 from kernel.globals.errors import GlobalVariableError
@@ -163,7 +163,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
             self._notify(SEVERITY_WARNING, code, text)
         events = self._kernel.events
         for read in self._hooks.drain_reads():
-            with frame_scope(ActionFrame(kind=FRAME_TASK, module=read.initiator or KERNEL_IDENTITY)):
+            with frame_scope(ActionFrame(kind=FRAME_TASK, module=module_of_identity(read.initiator))):
                 events.kernel_emit_non_atomic(GLOBAL_VAR_READ, GlobalVarReadPayload(act=read.act, names=read.names))
         changes = self._hooks.drain_changes()
         if not changes:
@@ -174,7 +174,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
                 previous=change.previous if self._want_previous else None,
                 has_previous=change.has_previous if self._want_previous else False)
             # Инициатор события — модуль, чей акт записал: эмит в его кадре (менеджер событий берёт его из контекста).
-            with frame_scope(ActionFrame(kind=FRAME_TASK, module=change.initiator or KERNEL_IDENTITY)):
+            with frame_scope(ActionFrame(kind=FRAME_TASK, module=module_of_identity(change.initiator))):
                 events.kernel_emit_non_atomic(GLOBAL_VAR_CHANGED, payload)
         self._mirror(changes)
 
