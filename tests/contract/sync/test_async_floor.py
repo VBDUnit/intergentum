@@ -6,7 +6,7 @@ import asyncio
 from sync.async_floor import (AsyncAutoResetEvent, AsyncLock, AsyncManualResetEvent, AsyncMonitor, AsyncQueue,
                               AsyncReadWriteLock, AsyncRLock, AsyncSemaphore)
 from sync.errors import DeadlockCycleError, LockUpgradeError, SemaphoreOverflowError, WaitExhaustedError
-from tests.contract.sync._support import QUANTUM, SyncAsyncContractCase, deadline_sanity
+from tests.contract.sync._support import QUANTUM, SyncAsyncContractCase, SyncContractCase, deadline_sanity
 
 #: Число ожидающих задач в тестах «будит ровно одну из N».
 N_WAITERS = 5
@@ -219,3 +219,66 @@ class AsyncWaitGraphTest(SyncAsyncContractCase):
             self.assertIn('task-lock-two', str(outcome))
         self.assertFalse(first.is_held())
         self.assertFalse(second.is_held())
+
+
+#: Квант нарочно огромный: проснуться вовремя можно только по побудке, не по опросу.
+HUGE_QUANTUM = 30.0
+
+
+class SetFromThreadTest(SyncAsyncContractCase):
+    """Переход «поток → цикл» — примитив слоя, не копия `call_soon_threadsafe` у каждого пользователя
+    (второе ревью, R-04; арх 006 §3 железное правило этажей)."""
+
+    async def test_set_from_thread_wakes_a_waiting_coroutine(self):
+        from sync.threads import spawn_thread
+        loop = asyncio.get_running_loop()
+        for factory in (AsyncManualResetEvent, AsyncAutoResetEvent):
+            with self.subTest(kind=factory.__name__):
+                event = factory(name='from-thread')
+                waiter = asyncio.ensure_future(event.wait(deadline_sanity(), HUGE_QUANTUM))
+                await asyncio.sleep(0)
+                self.assertFalse(waiter.done())
+                setter = spawn_thread(lambda: event.set_from_thread(loop), sanity=deadline_sanity(), name='setter')
+                await asyncio.wait_for(waiter, 5.0)
+                self.assertTrue(await setter.result_async(deadline_sanity(), QUANTUM), 'цикл жив — побудка доставлена')
+
+    async def test_set_from_thread_inside_the_loop_sets_at_once(self):
+        event = AsyncManualResetEvent(name='in-loop')
+        self.assertTrue(event.set_from_thread(asyncio.get_running_loop()))
+        self.assertTrue(event.is_set())
+
+    async def test_manual_reset_try_wait_for_is_one_attempt(self):
+        event = AsyncManualResetEvent(name='attempt')
+        self.assertFalse(await event.try_wait_for(QUANTUM))
+        event.set()
+        self.assertTrue(await event.try_wait_for(0))
+        with self.assertRaises(ValueError):
+            await event.try_wait_for(-1)
+
+    async def test_task_handle_cancel_works_from_any_thread(self):
+        from sync.tasks import TaskHandle, spawn_task
+        from sync.threads import spawn_thread
+        self.assertFalse(TaskHandle('unscheduled').cancel(), 'задачи ещё нет — отменять нечего')
+        gate = AsyncManualResetEvent(name='never')
+
+        async def body():
+            await gate.wait(deadline_sanity(), HUGE_QUANTUM)
+        handle = spawn_task(body, name='cancel-me')
+        await asyncio.sleep(0)
+        self.assertTrue(handle.cancel(), 'из потока цикла')
+        with self.assertRaises(asyncio.CancelledError):
+            await handle.result_async(deadline_sanity(), QUANTUM)
+        self.assertFalse(handle.cancel(), 'завершённая — уже нет')
+        second = spawn_task(body, name='cancel-me-from-thread')
+        await asyncio.sleep(0)
+        canceller = spawn_thread(second.cancel, sanity=deadline_sanity(), name='canceller')
+        with self.assertRaises(asyncio.CancelledError):
+            await second.result_async(deadline_sanity(), QUANTUM)
+        self.assertTrue(await canceller.result_async(deadline_sanity(), QUANTUM))
+
+
+class SetFromThreadClosedLoopTest(SyncContractCase):
+    def test_set_from_thread_into_a_closed_loop_reports_false(self):
+        loop = asyncio.new_event_loop()
+        loop.close()
+        self.assertFalse(AsyncAutoResetEvent(name='orphan').set_from_thread(loop), 'будить некого — честное False')

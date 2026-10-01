@@ -6,8 +6,9 @@ import asyncio
 import time
 
 from kernel.entities.activity import AgentActivityParams
+from sync.threads import spawn_thread
 from tests.contract.kernel.data_units._support import UnitsAsyncContractCase, as_activity, as_module
-from tests.contract.sync._support import DEADLINE
+from tests.contract.sync._support import DEADLINE, QUANTUM, deadline_sanity
 
 #: Квант нарочно огромный: вернуться вовремя можно только по побудке, не по опросу.
 HUGE_QUANTUM = 30.0
@@ -29,6 +30,49 @@ class WaitActivityGoneTest(UnitsAsyncContractCase):
             acts.kernel_delete_activity_atomic(child)
         await asyncio.wait_for(waiter, DEADLINE)
         self.assertLess(time.monotonic() - started, 1.0, 'побудка удалением, не истечение кванта')
+
+    async def test_each_waiter_wakes_on_its_own_death_only(self):
+        """Второе ревью, R-05: N ждунов — смерть одной активности будит ровно её ждуна, остальные спят дальше."""
+        kernel = self.make_units_kernel()
+        acts = kernel.activities
+        room_id, root = self.room(kernel)
+        tool_id = self.tool(kernel, root)
+        with as_activity('tester', tool_id, room_id):
+            children = [acts.kernel_create_agent_activity_atomic(room_id, AgentActivityParams()) for _ in range(3)]
+        waiters = [asyncio.ensure_future(acts.kernel_wait_activity_gone_async(child, quantum=HUGE_QUANTUM))
+                   for child in children]
+        await asyncio.sleep(0.05)
+        started = time.monotonic()
+        with as_module('tester'):
+            acts.kernel_delete_activity_atomic(children[1])
+        await asyncio.wait_for(waiters[1], DEADLINE)
+        self.assertLess(time.monotonic() - started, 1.0)
+        await asyncio.sleep(0.05)
+        self.assertFalse(waiters[0].done())
+        self.assertFalse(waiters[2].done())
+        with as_module('tester'):
+            acts.kernel_delete_activity_atomic(children[0])
+            acts.kernel_delete_activity_atomic(children[2])
+        await asyncio.wait_for(asyncio.gather(waiters[0], waiters[2]), DEADLINE)
+
+    async def test_death_from_a_foreign_thread_wakes_the_waiter(self):
+        kernel = self.make_units_kernel()
+        acts = kernel.activities
+        room_id, root = self.room(kernel)
+        tool_id = self.tool(kernel, root)
+        with as_activity('tester', tool_id, room_id):
+            child = acts.kernel_create_agent_activity_atomic(room_id, AgentActivityParams())
+        waiter = asyncio.ensure_future(acts.kernel_wait_activity_gone_async(child, quantum=HUGE_QUANTUM))
+        await asyncio.sleep(0.05)
+
+        def killer():
+            with as_module('tester'):
+                acts.kernel_delete_activity_atomic(child)
+        started = time.monotonic()
+        handle = spawn_thread(killer, sanity=deadline_sanity(), name='killer')
+        await asyncio.wait_for(waiter, DEADLINE)
+        self.assertLess(time.monotonic() - started, 1.0, 'побудка из чужого потока — не квант')
+        await handle.result_async(deadline_sanity(), QUANTUM)
 
     async def test_returns_at_once_when_activity_is_already_gone(self):
         kernel = self.make_units_kernel()
