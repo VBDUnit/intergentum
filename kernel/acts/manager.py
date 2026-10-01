@@ -12,7 +12,6 @@
 под `KernelLock`, путь вызова акта глобальный лок не трогает. Карантины — по модулю, лениво. Сторож честности
 меряет атомарные акты телом акта времени (он сам не меряется).
 """
-import fnmatch
 import inspect
 import re
 import types
@@ -22,6 +21,7 @@ from kernel.acts import scope as acts_scope
 from kernel.acts.act import ExternalAct, WrappedExternalAct, wants_parameter, ORIGINAL_PARAMETER, _Shadow
 from kernel.acts.errors import ActNotRegisteredError, ActRegistrationError, ActProtocolError, ActVetoedError
 from kernel.acts.guard import HonestyGuard
+from kernel.lib import wildcards
 from kernel.acts.model import (ACT_PROTOCOL_ERROR, ACT_RUN_AFTER, ACT_RUN_BEFORE, ARGUMENT_KINDS, ASYNC,
                                ASYNC_ACT_CANCEL_AFTER, ASYNC_ACT_CANCEL_BEFORE, ASYNC_ACT_RUN_AFTER,
                                ASYNC_ACT_RUN_BEFORE, ATOMIC_ACT_RUN_AFTER, ATOMIC_ACT_RUN_BEFORE, KIND_ATOMIC,
@@ -333,7 +333,7 @@ class KernelExternalActsManager(KernelSubsystem):
 
     @atomic_operation('acts.find')
     def kernel_find_acts_atomic(self, pattern, max_results=1):
-        """Видимые акты по шаблону `?`/`*` (fnmatch, не регулярки), по имени, не больше `max_results`."""
+        """Видимые акты по шаблону `?`/`*` (сопоставитель либы ядра, без регулярок), по имени, не больше `max_results`."""
         if not isinstance(pattern, str) or not pattern:
             raise ValueError('шаблон поиска актов — непустая строка')
         if not isinstance(max_results, int) or max_results < 1:
@@ -342,7 +342,7 @@ class KernelExternalActsManager(KernelSubsystem):
         pattern = pattern.casefold()
         out = []
         for key in sorted(self._view):
-            if fnmatch.fnmatchcase(key, pattern):
+            if wildcards.matches(pattern, key):
                 act = self._view[key]
                 if act.visible_to(identity):
                     out.append(act)

@@ -18,7 +18,6 @@
 | `AutoResetEvent` | `sync/signals.py` | `set` будит ровно одного ЛОГИЧЕСКИ ожидающего и сбрасывается; без ожидающих — запоминает один сигнал. |
 | `DeadHolderError` | `sync/errors.py` | Межпроцессный держатель мёртв: heartbeat указывает на несуществующий pid (арх 006 §3). |
 | `DeadlockCycleError` | `sync/errors.py` | Граф ожидания замкнулся в цикл — дедлок (арх 006 §6 «граф „кто кого ждёт“»). |
-| `FileLock` | `sync/interprocess.py` | Файловый замок независимых процессов (`fcntl.flock` / `msvcrt.locking`): ОС отпускает сама. |
 | `FloorViolationError` | `sync/errors.py` | Железное правило этажей: блокирующее ожидание поточного примитива в потоке event loop (арх 006 §3). |
 | `InterprocessManualResetEvent` | `sync/interprocess.py` | Событие дочерних процессов над `multiprocessing.Event`; heartbeat — pid владельца (кто обязан взвести). |
 | `InterprocessMutex` | `sync/interprocess.py` | Мьютекс дочерних процессов над `multiprocessing.Lock` с heartbeat держателя и слотом намерения. |

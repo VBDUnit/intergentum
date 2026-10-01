@@ -11,7 +11,7 @@ import os
 import time
 
 from sync.errors import WaitExhaustedError
-from sync.interprocess import (FileLock, InterprocessManualResetEvent, InterprocessMutex,
+from sync.interprocess import (InterprocessManualResetEvent, InterprocessMutex,
                                InterprocessReadWriteLock, InterprocessSemaphore, pid_alive)
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
 
@@ -46,13 +46,6 @@ def _child_holds_write(lock, started):
 
 def _child_holds_semaphore(semaphore, started):
     semaphore.acquire(lambda: True, 0.05)
-    started.set()
-    _stay_forever(CHILD_DEADLINE)
-
-
-def _child_holds_file_lock(path, started):
-    lock = FileLock(path, name='child-file-lock')
-    lock.acquire(lambda: True, 0.05)
     started.set()
     _stay_forever(CHILD_DEADLINE)
 
@@ -275,18 +268,3 @@ class InterprocessEventTest(SyncContractCase):
             event.wait(lambda: True, QUANTUM)
 
 
-class FileLockTest(SyncContractCase):
-    def test_file_lock_is_released_by_the_os_when_the_holder_dies(self):
-        """Файловый замок: держатель убит — ОС отпускает сама, heartbeat не нужен; захват проходит."""
-        path = self.out_path('contract-file-lock')
-        context = multiprocessing.get_context('spawn')
-        started = InterprocessManualResetEvent(name='child-started', context=context)
-        child = _ChildProcess(self, _child_holds_file_lock, path, started)
-        child.start(started)
-        lock = FileLock(path, name='parent-file-lock')
-        self.assertFalse(lock.try_acquire())
-        with self.assertRaises(WaitExhaustedError):
-            lock.acquire(lambda: False, QUANTUM)
-        child.kill()
-        lock.acquire(deadline_sanity(), QUANTUM)
-        lock.release()

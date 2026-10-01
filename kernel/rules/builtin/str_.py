@@ -203,7 +203,7 @@ str_length_in_range = _str_leaf('str.length_in_range', (P('min', 'int'), P('max'
                                 'длина строки от {min} до {max} символов', 'string length from {min} to {max} characters',
                                 lambda s, **b: in_range(len(s), b['min'], b['max']))
 str_matches_wildcard = _str_leaf('str.matches_wildcard', (P('pattern', 'str'),), 'подходит под шаблон «{pattern}»',
-                                 'matches the wildcard «{pattern}»', lambda s, pattern: wildcards.matches(pattern, s, escape=True))
+                                 'matches the wildcard «{pattern}»', lambda s, pattern: wildcards.matches(pattern, s))
 str_value_in = _str_leaf('str.value_in', (P('values', 'str_list'), CS, P('yo_equals_ye', 'bool', False)),
                          'равна одной из строк: {values}{_cs}{_yo}', 'equals one of: {values}{_cs}{_yo}',
                          lambda s, values, case_sensitive, yo_equals_ye: fold(s, case_sensitive, yo_equals_ye) in

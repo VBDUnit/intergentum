@@ -7,15 +7,16 @@
 с возвратом к последней звёздочке: линейное время по длине строки на каждую звёздочку, без рекурсии.
 `*` — любая последовательность символов (в том числе пустая), `?` — ровно один символ; прочие символы —
 буквально. Регистр — параметр `case_sensitive` (умолчание — важен; без учёта — `casefold` обеих строк).
-`escape=True` — обратная косая экранирует следующий символ (`\*` — буквальная звёздочка): так сопоставляет
-утверждение `str.matches_wildcard` (контракт 1.9); имена тулов и актов экранирования не знают. Либа одна на ядро.
+Обратная косая экранирует следующий символ (`\*` — буквальная звёздочка, `\\` — буквальная косая; висячая
+косая в конце — литерал). Либа одна на ядро: ею сопоставляют тулы, области актов, поиск актов и утверждение
+`str.matches_wildcard`.
 """
 
 _STAR = object()
 _ANY = object()
 
 
-def _tokens(pattern, escape):
+def _tokens(pattern):
     """Шаблон → кортеж: литеральный символ, `_STAR` или `_ANY`; подряд идущие звёздочки схлопываются."""
     out = []
     escaped = False
@@ -23,7 +24,7 @@ def _tokens(pattern, escape):
         if escaped:
             out.append(char)
             escaped = False
-        elif escape and char == '\\':
+        elif char == '\\':
             escaped = True
         elif char == '*':
             if not out or out[-1] is not _STAR:
@@ -37,14 +38,14 @@ def _tokens(pattern, escape):
     return tuple(out)
 
 
-def matches(pattern, text, *, case_sensitive=True, escape=False):
+def matches(pattern, text, *, case_sensitive=True):
     """Подходит ли `text` под `pattern` целиком."""
     if not isinstance(pattern, str) or not isinstance(text, str):
         raise TypeError('шаблон и строка — str')
     if not case_sensitive:
         pattern = pattern.casefold()
         text = text.casefold()
-    tokens = _tokens(pattern, escape)
+    tokens = _tokens(pattern)
     p = t = 0
     star = -1
     mark = 0

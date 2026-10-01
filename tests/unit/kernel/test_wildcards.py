@@ -27,7 +27,8 @@ TABLE = (
     ('sys.time.now', 'sys.time.*', True, True),
     ('sys.timer', 'sys.time.*', True, False),
     ('a*b', 'a*b', True, True),
-    ('a\\*b', 'a\\*b', True, True),           # без экранирования обратная косая — буквальный символ
+    ('a*b', 'a\\*b', True, True),              # экранированная звёздочка — буквальная
+    ('a\\xb', 'a\\\\?b', True, True),           # экранированная косая — буквальная косая
 )
 
 
@@ -37,13 +38,11 @@ class WildcardsTest(FmaosTestCase):
             with self.subTest(text=text, pattern=pattern, case_sensitive=case_sensitive):
                 self.assertIs(wildcards.matches(pattern, text, case_sensitive=case_sensitive), expected)
 
-    def test_escape_makes_backslash_an_escape_only_when_asked(self):
-        self.assertTrue(wildcards.matches('a\\*b', 'a*b', escape=True))
-        self.assertFalse(wildcards.matches('a\\*b', 'axxb', escape=True))
-        self.assertFalse(wildcards.matches('a\\*b', 'axxb'))                # без escape обратная косая — литерал
-        self.assertTrue(wildcards.matches('a\\*b', 'a\\xxb'))               # а звёздочка — по-прежнему шаблон
-        self.assertFalse(wildcards.matches('a\\*b', 'a*b'))
-        self.assertTrue(wildcards.matches('a\\', 'a\\', escape=True))         # висячая косая — литерал
+    def test_backslash_escapes_the_next_character(self):
+        self.assertTrue(wildcards.matches('a\\*b', 'a*b'))
+        self.assertFalse(wildcards.matches('a\\*b', 'axxb'))
+        self.assertTrue(wildcards.matches('a\\', 'a\\'))                    # висячая косая — литерал
+        self.assertTrue(wildcards.matches('a\\\\b', 'a\\b'))
 
     def test_default_is_case_sensitive_as_before(self):
         self.assertTrue(wildcards.matches('a*', 'abc'))

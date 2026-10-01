@@ -28,7 +28,6 @@ quantum)`, у `sanity` умолчания нет; все ожидающие — 
 | `Async*`                 | `asyncio.Lock/Event/…` (без Правила 3) | —                   | —                             |
 | `AsyncPeriodicTimer`     | `asyncio.sleep` в цикле (запрещён)     | `PeriodicTimer`     | `ScheduledExecutorService`    |
 | `Interprocess*`          | `multiprocessing.*` + heartbeat| `Mutex`/`Semaphore` (named) | —                             |
-| `FileLock`               | `fcntl.flock`/`msvcrt.locking` | `FileStream.Lock`           | `FileChannel.lock`            |
 | `spawn_thread`/`run_in_pool`/`run_blocking` | `Thread`/`ThreadPoolExecutor`/`to_thread` | `Task.Run` | `ExecutorService` |
 
 `threading.Event` — это наш `ManualResetEvent`; `threading.Condition` — часть нашего `Monitor`;
@@ -47,7 +46,7 @@ from sync.collections_concurrent import ConcurrentDict, ConcurrentQueue
 from sync.collections_rw import ReadWriteDict, ReadWriteList, ReadWriteQueue, ReadWriteSet
 from sync.errors import (DeadHolderError, DeadlockCycleError, FloorViolationError, LockHierarchyError,
                          LockUpgradeError, SemaphoreOverflowError, SyncError, WaitExhaustedError)
-from sync.interprocess import (FileLock, InterprocessManualResetEvent, InterprocessMutex,
+from sync.interprocess import (InterprocessManualResetEvent, InterprocessMutex,
                                InterprocessReadWriteLock, InterprocessSemaphore, pid_alive)
 from sync.locks import Lock, Monitor, ReadWriteLock, RLock, Semaphore
 from sync.mutable import MutableObject

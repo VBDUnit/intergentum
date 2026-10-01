@@ -54,9 +54,6 @@ META_QUANTUM = 0.05
 #: Предел квантов ожидания служебного замка: 200 × 50 мс = 10 с — на порядки больше любой честной
 #: секции; дальше — диагностируемая ошибка, а не вечное ожидание.
 META_LIMIT = 200
-#: Шаг опроса файлового замка: у `flock`/`locking` нет ожидания с таймаутом — опрашиваем раз в 1 мс
-#: (минимальный сон, который планировщик честно выдерживает).
-FILE_LOCK_POLL = 0.001
 
 if sys.platform == 'win32':
     import msvcrt
@@ -728,82 +725,3 @@ class InterprocessReadWriteLock(_InterprocessBase):
         snapshot.update(writer_pid=self.writer_pid(), reader_pids=self.reader_pids(),
                         waiting_writer_pids=tuple(self._live_waiting_writers()))
         return snapshot
-
-
-class FileLock(WaitablePrimitive):
-    """Файловый замок независимых процессов (`fcntl.flock` / `msvcrt.locking`): ОС отпускает сама.
-
-    Не реентерабелен; на Windows — только эксклюзивный. Ожидание — опрос раз в `FILE_LOCK_POLL` внутри
-    кванта (у ОС нет ожидания с таймаутом), дальше — Правило 3 как у всех.
-    """
-
-    kind = 'FileLock'
-    is_lock = True
-    heavy = True
-
-    def __init__(self, path, name=None, *, level=LEVEL_DEFAULT, quantum=None):
-        super().__init__(name if name is not None else f'FileLock({path})', level=level, spin=0, quantum=quantum)
-        self._path = os.fspath(path)
-        self._fd = -1
-        self._held = False
-
-    @property
-    def path(self):
-        return self._path
-
-    def _lock_nb(self):
-        if self._fd < 0:
-            self._fd = os.open(self._path, os.O_RDWR | os.O_CREAT, 0o644)
-        try:
-            if sys.platform == 'win32':
-                msvcrt.locking(self._fd, msvcrt.LK_NBLCK, 1)
-            else:
-                fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return False
-        self._held = True
-        return True
-
-    def _try_once(self, timeout):
-        if self._lock_nb():
-            return True
-        if timeout <= 0:
-            return False
-        stop_at = time.monotonic() + timeout
-        while time.monotonic() < stop_at:
-            time.sleep(FILE_LOCK_POLL)
-            if self._lock_nb():
-                return True
-        return False
-
-    def _holder_info(self):
-        return f'pid {os.getpid()}' if self._held else f'другой процесс (файл {self._path})'
-
-    def acquire(self, sanity, quantum=None):
-        validate_sanity(sanity)
-        if not self._try_once(0):
-            self._wait(sanity, quantum, self._try_once)
-        self._on_acquired(settings.debug_mode())
-
-    def try_acquire(self):
-        if self._try_once(0):
-            self._on_acquired(settings.debug_mode())
-            return True
-        return False
-
-    def release(self):
-        if not self._held:
-            raise RuntimeError(f'release «{self._name}»: замок не взят')
-        self._held = False
-        try:
-            if sys.platform == 'win32':
-                msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(self._fd, fcntl.LOCK_UN)
-        finally:
-            os.close(self._fd)
-            self._fd = -1
-        self._on_released()
-
-    def held(self, sanity, quantum=None):
-        return _Held(self, sanity, quantum, self.acquire, self.release)
