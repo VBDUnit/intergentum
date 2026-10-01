@@ -69,7 +69,8 @@ class _UnitsMixin:
         self.addCleanup(lambda: shutil.rmtree(path, ignore_errors=True))
         return path
 
-    def make_units_kernel(self, **overrides):
+    def make_units_kernel(self, attach=True, **overrides):
+        """Ядро на тест; `attach=False` — без сигнала «цикл запущен» даже под работающим циклом (тесты автоприцепа)."""
         values = dict(block_header_size=HEADER, block_always_cold_threshold=THRESHOLD, block_chunk_size=1024,
                       block_swap_period=PERIOD, block_swap_start_percent=100, block_swap_start_bytes=1,
                       block_swap_target_percent=100, block_swap_target_bytes=1 << 40,
@@ -78,7 +79,7 @@ class _UnitsMixin:
         values.update(overrides)
         kernel = Kernel(settings=settings(**values))
         self.addCleanup(lambda: kernel.shutdown() if kernel.is_alive() else None)
-        if asyncio._get_running_loop() is not None:
+        if attach and asyncio._get_running_loop() is not None:
             kernel.kernel_attach_event_loop_non_atomic()
         return kernel
 
