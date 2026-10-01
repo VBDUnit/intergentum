@@ -19,6 +19,7 @@ from kernel.action_context import current_identity
 from kernel.atomic import atomic_operation
 from kernel.events import KERNEL_OWNER, EventPayload, declare_operation_events
 from kernel.rules import gates, parser as tree_parser
+from kernel.rules.builtin._base import proses
 from kernel.rules.errors import AssertionRegistrationError
 from kernel.rules.model import (NOT_PROVIDED, REQUIRED_LANGUAGES, AssertionNode, AssertionTree, AsyncAssertion,
                                 CompositeAssertion, ConstantAssertion, ErrorAssertion, FunctionAssertion, NotAssertion,
@@ -45,10 +46,6 @@ class AssertionRegistryPayload(EventPayload):
     assertion: str = ''
     owner: str = ''
     operation: str = ''
-
-
-def _prose(ru, en):
-    return {'ru': lambda params: ru.format(**params), 'en': lambda params: en.format(**params)}
 
 
 class KernelRulesEngine(KernelSubsystem):
@@ -99,18 +96,18 @@ class KernelRulesEngine(KernelSubsystem):
         self._not = NotAssertion('bool.not', KERNEL_OWNER, inner,
                                  'отрицание: цель нормализации всех [не] (арх 042 §4)')
         self._true = ConstantAssertion('const.true', KERNEL_OWNER, empty, 'всегда верное утверждение', True,
-                                       _prose('всегда верно', 'always true'))
+                                       proses('всегда верно', 'always true'))
         self._false = ConstantAssertion('const.false', KERNEL_OWNER, empty, 'всегда ложное утверждение', False,
-                                        _prose('всегда ложно', 'always false'))
+                                        proses('всегда ложно', 'always false'))
         details = AssertionSchema((AssertionParameter('details', 'str', default=''),))
         self._stub = ErrorAssertion('error.missing_assertion', KERNEL_OWNER, details,
                                     'заглушка ненайденного типа: при проверке всегда исключение', AssertionStubError,
-                                    'details', _prose('утверждение недоступно ({details}) — проверка всегда падает с '
+                                    'details', proses('утверждение недоступно ({details}) — проверка всегда падает с '
                                                       'ошибкой', 'assertion unavailable ({details}) — checking always '
                                                                  'raises an error'))
         text = AssertionSchema((AssertionParameter('text', 'str'),))
         always = ErrorAssertion('error.always_raise', KERNEL_OWNER, text, 'всегда исключение с заданным текстом',
-                                AssertionRaisedError, 'text', _prose('всегда ошибка: «{text}»',
+                                AssertionRaisedError, 'text', proses('всегда ошибка: «{text}»',
                                                                      'always an error: «{text}»'))
         for assertion in (self._not, self._true, self._false, self._stub, always):
             self._register(assertion)

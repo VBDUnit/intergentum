@@ -15,6 +15,7 @@ import inspect
 
 from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk
 from kernel.entities.message import Message
+from kernel.lib import text_normalize as tn
 from kernel.lib.values import values_equal
 from kernel.rules import reasons
 from kernel.rules.schema import REQUIRED, AssertionParameter, is_number, prose_value
@@ -172,11 +173,12 @@ def expect(kind, value):
 
 
 def fold(text, case_sensitive, yo_equals_ye=False):
-    """Строка к виду сравнения: без учёта регистра — casefold; «е=ё» — ё→е."""
+    """Строка к виду сравнения: без учёта регистра — casefold (не `lower`: «ß» → «ss»); «е=ё» — пары ё→е либы
+    нормализации текста (концепт 040 §6)."""
     if not case_sensitive:
         text = text.casefold()
     if yo_equals_ye:
-        text = text.replace('ё', 'е').replace('Ё', 'Е')
+        text = tn.replaced_in_order(text, tn.DEFAULT_YO_PAIRS)
     return text
 
 
