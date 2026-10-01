@@ -33,6 +33,7 @@ import decimal
 import fractions
 import numbers
 
+from kernel import system_acts
 from kernel.action_context import KERNEL_IDENTITY, current_identity
 from kernel.entities import epoch as world_epoch
 from sync.atomic import coerce_to_int
@@ -180,7 +181,7 @@ class MetaMutation:
     comparand: object = None
     delta: int = 0
     pairs: tuple = ()
-    record: object = None
+    record: dict | None = None              # запись скоупа: эпоха · флаг · метка входа (арх 011 §4)
 
     @property
     def description(self):
@@ -188,13 +189,10 @@ class MetaMutation:
 
 
 def _scope_record(legit_across_epochs):
-    return {'epoch': world_epoch.current(), 'across_epochs': bool(legit_across_epochs), 'entered': _entered_stamp()}
-
-
-def _entered_stamp():
-    # Метка входа — данные для сторожей хозяев ключей: `datetime` с поясом от ядра, если акты живы, иначе `None`.
-    from kernel import system_acts
-    return system_acts.local_datetime_or_none()
+    """Запись скоупа (арх 011 §4): эпоха мира · флаг «пережить смену эпохи» · метка входа (`datetime` с поясом;
+    до старта актов — `None`). Метка — данные для сторожей хозяев ключей, не для меты."""
+    return {'epoch': world_epoch.current(), 'across_epochs': bool(legit_across_epochs),
+            'entered': system_acts.local_datetime_or_none()}
 
 
 def _record_alive(record, epoch):

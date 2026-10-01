@@ -99,7 +99,7 @@ class Execution:
     """Запись реестра исполнений (арх 020 §3): что исполняется, кем, с каким таймаутом и причиной остановки."""
 
     __slots__ = ('activity_id', 'tool', 'tool_name', 'owner', 'room_id', 'caller', 'launch_check', 'body',
-                 'real_arguments', 'external', 'timeout', 'elapsed', 'handle', 'stage', 'stop_reason', 'started',
+                 'real_arguments', 'external', 'timeout', 'elapsed_ticks', 'handle', 'stage', 'stop_reason', 'started',
                  'is_waiter', 'deferred_configure')
 
     def __init__(self, activity_id, tool, tool_name, owner, room_id, caller, launch_check, body, real_arguments,
@@ -115,7 +115,7 @@ class Execution:
         self.real_arguments = real_arguments
         self.external = external
         self.timeout = timeout
-        self.elapsed = 0
+        self.elapsed_ticks = 0
         self.handle = None
         self.stage = STAGE_WAITING_LOOP
         self.stop_reason = None
@@ -127,7 +127,7 @@ class Execution:
 
     def snapshot(self):
         return RunningTool(self.activity_id, self.tool_name, self.owner, self.room_id, self.started, self.stage,
-                           self.stop_reason, self.timeout, self.elapsed)
+                           self.stop_reason, self.timeout, self.elapsed_ticks)
 
 
 class KernelToolManager(KernelSubsystem):
@@ -998,9 +998,9 @@ class KernelToolManager(KernelSubsystem):
         for execution in self._executions.values_snapshot():
             if execution.timeout == 0 or execution.stop_reason is not None or execution.stage == STAGE_WAITING_LOOP:
                 continue
-            execution.elapsed += 1
+            execution.elapsed_ticks += 1
             # Счётчик — в тактах тикера; дедлайн — таймаут в секундах, переведённый в такты (1 Гц: такт = секунда).
-            if execution.elapsed * self._tick >= execution.timeout:
+            if execution.elapsed_ticks * self._tick >= execution.timeout:
                 execution.stop_reason = STOP_TIMEOUT
                 self._cancel_task(execution)
 
@@ -1011,7 +1011,7 @@ class KernelToolManager(KernelSubsystem):
 
     def _get_i_state(self):
         """I-состояние менеджера: счётчики таймаутов по активностям (арх 044 §7б)."""
-        return tuple((execution.activity_id, execution.elapsed) for execution in self._executions.values_snapshot()
+        return tuple((execution.activity_id, execution.elapsed_ticks) for execution in self._executions.values_snapshot()
                      if execution.timeout)
 
     def _restore_tool_state(self, activity_id, state):

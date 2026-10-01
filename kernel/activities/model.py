@@ -6,6 +6,8 @@
 import dataclasses
 
 from kernel.entities.activity import PAYLOAD_ARGUMENT
+from kernel.entities.identifiers import Identifier
+from kernel.entities.message import Message
 from kernel.events.model import EventPayload
 from kernel.lib import strict_yaml
 
@@ -33,9 +35,9 @@ class MetaMergeReport:
 class MessagePayload(EventPayload):
     """Нагрузка событий добавления/вставки/удаления сообщения: живой объект, позиция (у добавления)."""
 
-    activity_id: object = None
-    message_id: object = None
-    message: object = None
+    activity_id: Identifier | None = None
+    message_id: Identifier | None = None
+    message: Message | None = None
     position: int | None = None
 
 
@@ -44,7 +46,7 @@ class MessagesPayload(EventPayload):
     """Нагрузка пачечных операций: кортеж `(activity_id, message)` — один повод на пачку."""
 
     items: tuple = ()
-    activity_id: object = None
+    activity_id: Identifier | None = None
     message_ids: tuple = ()
 
 
@@ -52,9 +54,9 @@ class MessagesPayload(EventPayload):
 class MessageChangePayload(EventPayload):
     """Нагрузка «перед/после изменением сообщения»: флаги `data_changed`/`meta_changed`, описание изменения."""
 
-    activity_id: object = None
-    message_id: object = None
-    message: object = None
+    activity_id: Identifier | None = None
+    message_id: Identifier | None = None
+    message: Message | None = None
     data_changed: bool = False
     meta_changed: bool = False
     change: str = ''
@@ -64,23 +66,23 @@ class MessageChangePayload(EventPayload):
 class ActivityPayload(EventPayload):
     """Нагрузка «перед/после созданием активности»: параметры создания и (после) идентификатор."""
 
-    activity_id: object = None
+    activity_id: Identifier | None = None
     kind: str = ''
-    emitter_id: object = None
-    room_id: object = None
-    params: object = None
-    root_activity_id: object = None
+    emitter_id: Identifier | None = None
+    room_id: Identifier | None = None
+    params: object = None                   # ToolLaunchParams | AgentActivityParams | параметры корневой комнаты
+    root_activity_id: Identifier | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class ActivityDeletePayload(EventPayload):
     """Нагрузка «перед/после удалением активности»: идентификатор, эмиттер, последнее сообщение (живое)."""
 
-    activity_id: object = None
+    activity_id: Identifier | None = None
     kind: str = ''
-    emitter_id: object = None
-    room_id: object = None
-    last_message: object = None
+    emitter_id: Identifier | None = None
+    room_id: Identifier | None = None
+    last_message: Message | None = None
     is_root: bool = False
 
 

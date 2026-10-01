@@ -68,16 +68,12 @@ def monotonic_or_none():
         return acts.monotonic.run().value
 
 
-def local_time():
-    """`(год, месяц, день, час, минута, секунда, микросекунда, смещение UTC)` актом `sys.time.local`."""
-    with acts_scope.unrestricted_acts_scope():
-        return _bound('местное время').local.run().value
-
-
 def local_datetime():
-    """Местное время как `datetime` с поясом — единственное представление времени у сущностей ядра (вердикт
-    архитектора, ревизия 1.1–1.10): создание активности, старт исполнения, время события, оповещение, запись скоупа."""
-    year, month, day, hour, minute, second, micro, offset = local_time()
+    """Местное время как `datetime` с поясом (актом `sys.time.local`) — единственное представление времени у
+    сущностей ядра (вердикт архитектора, ревизия 1.1–1.10): создание активности, старт исполнения, время события,
+    оповещение, запись скоупа; идентификаторы берут свой сегмент «ддччммссмс» отсюда же."""
+    with acts_scope.unrestricted_acts_scope():
+        year, month, day, hour, minute, second, micro, offset = _bound('местное время').local.run().value
     zone = datetime.timezone(datetime.timedelta(seconds=offset))
     return datetime.datetime(year, month, day, hour, minute, second, micro, tzinfo=zone)
 
@@ -95,12 +91,6 @@ def wall_clock_text():
 def wall_clock_text_or_dash():
     """Метка времени или прочерк до старта менеджера актов (строки boot-лога фазы сборки)."""
     return wall_clock_text() if _acts is not None else '--:--:--.---'
-
-
-def local_day_time():
-    """`(день, час, минута, секунда, миллисекунда)` — сегмент «ддччммссмс» идентификатора."""
-    _, _, day, hour, minute, second, micro, _ = local_time()
-    return day, hour, minute, second, micro // 1000
 
 
 def random_bytes(count):

@@ -26,12 +26,13 @@
 корневой активности она пуста — комната внутрь родословной не входит.
 """
 import dataclasses
+import datetime
 import inspect
 
 from kernel.entities.base import MutableObjectWithSubscribers
 from kernel.entities.chunks import Chunk
 from kernel.entities.message import Message
-from kernel.entities.identifiers import AgentActivityId, RoomId, ToolActivityId
+from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, ToolActivityId
 from kernel.entities.meta import AREAS, Meta, validate_key_name, validate_value
 
 #: Метки видов — для нагрузок событий и инфо-снимков (не дискриминатор в коде: код различает записи типом).
@@ -153,8 +154,8 @@ class AgentActivityParams:
 class LineageCard:
     """Карточка предка: идентификатор и комната; вид — типом карточки."""
 
-    activity_id: object
-    room_id: object
+    activity_id: Identifier
+    room_id: Identifier | None
 
     @property
     def kind(self):
@@ -175,7 +176,7 @@ class ToolCard(LineageCard):
     """Карточка инструментального предка: имя тула; у комнаты — признак `room` (имя — породившего комнатного тула,
     `None` у комнаты от программной двери)."""
 
-    tool_name: str | None = ''
+    tool_name: str | None = None
     room: bool = False
 
     @property
@@ -187,11 +188,11 @@ class ToolCard(LineageCard):
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ActivityInfo:
-    id: object
+    id: Identifier
     kind: str
-    emitter_id: object
-    room_id: object
-    created: object | None          # `datetime` с поясом из `system_acts.local_datetime()`
+    emitter_id: Identifier | None
+    room_id: Identifier | None
+    created: datetime.datetime | None       # с поясом, из `system_acts.local_datetime()`
     lineage: tuple
     is_root: bool
     generation: int
@@ -204,7 +205,7 @@ class AgentActivityInfo(ActivityInfo):
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ToolActivityInfo(ActivityInfo):
-    tool_name: str = ''
+    tool_name: str | None = None            # `None` — у комнаты от программной двери (тула нет)
     tool_owner: str | None = None
     arguments: tuple = ()
     launch_checked: bool = False
@@ -212,7 +213,7 @@ class ToolActivityInfo(ActivityInfo):
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class RoomInfo(ToolActivityInfo):
-    root_activity_id: object = None
+    root_activity_id: Identifier | None = None
     isolation: str = ISOLATION_LOCAL
 
 

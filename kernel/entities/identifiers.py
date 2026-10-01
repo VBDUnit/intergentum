@@ -37,8 +37,8 @@ class IdentifierError(ValueError):
 
 def _time_meat():
     """`ддччммссмс`: день + время до миллисекунды — «когда родился» при отладке (месяц и год выброшены)."""
-    day, hour, minute, second, millis = system_acts.local_day_time()
-    return f'{day:02d}{hour:02d}{minute:02d}{second:02d}{millis:02d}'[:10]
+    now = system_acts.local_datetime()
+    return f'{now.day:02d}{now.hour:02d}{now.minute:02d}{now.second:02d}{now.microsecond // 1000:02d}'[:10]
 
 
 def _base32_tail():

@@ -7,6 +7,7 @@
 `local`, у мутирующих — `irreversible`. Классы синхронности: одноразовые и сессионные — синхронные (как
 `fs.binary.*` по арх 041 §11), потоковые тройки — асинхронные (блокирующий шаг — в пуле слоя 006).
 """
+import datetime
 import functools
 import hashlib
 import os
@@ -21,7 +22,14 @@ READ = ('filesystem', 'local')
 WRITE = ('filesystem', 'local', 'irreversible')
 #: Дедлайн одного блокирующего шага потоковой тройки в пуле — конечный (вечного ожидания не существует).
 STEP_DEADLINE = 60.0
+#: Окно потокового чтения и хеширования — одно число на домен.
+CHUNK_SIZE = 1 << 20
 _MODES = {'read': 'rb', 'write': 'wb', 'rw': 'r+b', 'append': 'ab'}
+
+
+def _local(timestamp):
+    """Время файла — `datetime` с местным поясом: одно представление времени на систему (второе ревью, S-02)."""
+    return datetime.datetime.fromtimestamp(timestamp).astimezone()
 
 
 # --- fs.file.* ---
@@ -57,7 +65,7 @@ def file_info(path):
         st = os.stat(check_path(path))
     except OSError as error:
         raise diag(error, path) from None
-    return {'size': st.st_size, 'modified': st.st_mtime, 'created': st.st_ctime,
+    return {'size': st.st_size, 'modified': _local(st.st_mtime), 'created': _local(st.st_ctime),
             'is_dir': stat.S_ISDIR(st.st_mode), 'is_file': stat.S_ISREG(st.st_mode), 'mode': st.st_mode}
 
 
@@ -196,7 +204,7 @@ def binary_probe(path, count=512):
     return binary_read(path, 0, count)
 
 
-def binary_hash(path, algorithm='sha256', chunk_size=1 << 20):
+def binary_hash(path, algorithm='sha256', chunk_size=CHUNK_SIZE):
     try:
         digest = hashlib.new(algorithm)
     except ValueError:
@@ -236,7 +244,7 @@ def binary_scan_signature(path, signature, max_hits=1, forward=True, start=0, ma
     return hits
 
 
-def binary_check_filled(path, byte_value, chunk_size=1 << 20):
+def binary_check_filled(path, byte_value, chunk_size=CHUNK_SIZE):
     if not isinstance(byte_value, int) or not 0 <= byte_value <= 255:
         raise ValueError('значение байта — целое 0..255')
     try:
@@ -260,7 +268,7 @@ def _open_for(path, mode):
         raise diag(error, path) from None
 
 
-async def stream_read_begin(path, chunk_size=1 << 20, *, quarantine):
+async def stream_read_begin(path, chunk_size=CHUNK_SIZE, *, quarantine):
     handle = await run_blocking(_open_for, path, 'rb', sanity=deadline_sanity(STEP_DEADLINE))
     return quarantine.issue_talon((handle, chunk_size))
 
@@ -368,13 +376,13 @@ async def binary_patch_async(path, offset, data):
 async def binary_probe_async(path, count=512):
     return await run_blocking(binary_probe, path, count, sanity=deadline_sanity(STEP_DEADLINE))
 
-async def binary_hash_async(path, algorithm='sha256', chunk_size=1048576):
+async def binary_hash_async(path, algorithm='sha256', chunk_size=CHUNK_SIZE):
     return await run_blocking(binary_hash, path, algorithm, chunk_size, sanity=deadline_sanity(STEP_DEADLINE))
 
 async def binary_scan_signature_async(path, signature, max_hits=1, forward=True, start=0, mask=None):
     return await run_blocking(binary_scan_signature, path, signature, max_hits, forward, start, mask, sanity=deadline_sanity(STEP_DEADLINE))
 
-async def binary_check_filled_async(path, byte_value, chunk_size=1048576):
+async def binary_check_filled_async(path, byte_value, chunk_size=CHUNK_SIZE):
     return await run_blocking(binary_check_filled, path, byte_value, chunk_size, sanity=deadline_sanity(STEP_DEADLINE))
 
 

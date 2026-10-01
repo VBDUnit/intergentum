@@ -16,6 +16,7 @@
 неизменяемых полей — свойства без постфикса.
 """
 import dataclasses
+import datetime
 import enum
 
 from kernel.entities.base import MutableObjectWithSubscribers
@@ -202,7 +203,7 @@ class Message(MutableObjectWithSubscribers):
 class ChunkStub:
     """Заглушка бинарного чанка в облегчённом снимке: идентификатор, видимая форма, размер (подмена, не ссылка)."""
 
-    id: object
+    id: Identifier
     visible_name: str
     size: int
     type_hint: str | None
@@ -213,9 +214,9 @@ class ChunkStub:
 class MessageSnapshot:
     """Снимок сообщения по постулату снимков: копия меты, чанки как есть (или заглушки), поколение на момент."""
 
-    id: object
-    author: object
-    time: object
+    id: Identifier
+    author: Identifier | ServiceAuthor | None
+    time: datetime.datetime | None
     meta: tuple                 # ((MetaKey, значение), …) — видимые вызывающему пары
     chunks: tuple
     generation: int

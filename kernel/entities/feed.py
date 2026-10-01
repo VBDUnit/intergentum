@@ -14,6 +14,7 @@
 import dataclasses
 
 from kernel.entities.base import MutableObjectWithSubscribers
+from kernel.entities.identifiers import Identifier
 from sync.collections_rw import ReadWriteDict, ReadWriteList, ReadWriteSet
 
 
@@ -90,7 +91,7 @@ class Feed(MutableObjectWithSubscribers):
 class FeedSnapshot:
     """Снимок ленты: снимки сообщений (постулат снимков), поколение ленты на момент, идентификатор активности."""
 
-    activity_id: object
+    activity_id: Identifier
     generation: int
     messages: tuple
 

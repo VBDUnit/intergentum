@@ -4,8 +4,10 @@
 `ToolArgument`, дескриптор изменений `ToolChanges`, снимки наружу (`ToolInfo`, `GroupInfo`, `RunningTool`,
 `SimpleToolRegistration`), нагрузки смысловых событий."""
 import dataclasses
+import datetime
 import types
 
+from kernel.entities.identifiers import Identifier
 from kernel.events import SCOPE_UNDER_LOCK, EventPayload, declare_event_kind
 from kernel.language import pick_text
 
@@ -51,9 +53,9 @@ TOOL_BODY_FINISHED_AFTER_DELETE = declare_event_kind(
 class ToolFinishedPayload(EventPayload):
     """Нагрузка событий завершения: идентификатор, тул, комната, исход, причина остановки, текст ошибки."""
 
-    activity_id: object = None
+    activity_id: Identifier | None = None
     tool_name: str = ''
-    room_id: object = None
+    room_id: Identifier | None = None
     outcome: str = ''
     stop_reason: str | None = None
     error_text: str | None = None
@@ -65,7 +67,7 @@ class ToolArgument:
 
     name: str
     kind: str = TEXT
-    description: object = None
+    description: dict | None = None         # словарь языков
     optional: bool = False
     secret: bool = False
 
@@ -231,15 +233,15 @@ class GroupInfo:
 class RunningTool:
     """Снимок записи реестра исполнений (арх 020 §3)."""
 
-    activity_id: object
+    activity_id: Identifier
     tool_name: str
     owner: str
-    room_id: object
-    started: object | None          # `datetime` с поясом
+    room_id: Identifier | None
+    started: datetime.datetime | None       # с поясом; `None`, пока тело не стартовало
     stage: str
     stop_reason: str | None
-    timeout: int
-    elapsed: int
+    timeout: int                            # секунды; 0 — таймаута нет
+    elapsed_ticks: int                      # такты тикера `tools_timeout_tick` (арх 044 §7б), не секунды
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

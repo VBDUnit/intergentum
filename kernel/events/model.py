@@ -7,6 +7,7 @@
 стоп / вето(причина) / подмена(поля); три семантики не смешиваются, но могут сочетаться в одном объекте.
 """
 import dataclasses
+import datetime
 
 #: Скоуп эмита (арх 050 §2): под `KernelLock` — из атомарной операции; вне — из неатомарного источника.
 SCOPE_UNDER_LOCK = 'under_lock'
@@ -69,7 +70,7 @@ class EventPayload:
 
     event: str | None = None
     initiator: str | None = None
-    time: object | None = None      # `datetime` с поясом из `system_acts.local_datetime()`
+    time: datetime.datetime | None = None      # с поясом, из `system_acts.local_datetime()`
     substituted_by: tuple = ()
 
     SUBSTITUTABLE = frozenset()

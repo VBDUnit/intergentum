@@ -14,6 +14,7 @@
 """
 import collections
 import dataclasses
+import datetime
 import sys
 
 from kernel import system_acts
@@ -32,7 +33,7 @@ class Notification:
     """Оповещение ядра: время (`datetime`; `None` до старта актов), уровень, код `модуль.событие`, нагрузка,
     источник, контекст действия."""
 
-    time: object
+    time: datetime.datetime | None       # `None` — до старта актов
     severity: str
     code: str
     payload: object
