@@ -3,8 +3,8 @@
 """Реестр готовых механизмов: что исполнитель обязан взять, а не написать заново (плашка п.18; ТЗ ревизии 1.1–1.10 §4.6).
 
 Собирается из публичных имён слоя `sync/` (`__all__`), либ ядра `kernel/lib/*.py`, двери задач `kernel/tasks.py`,
-контекста действия `kernel/action_context.py`, атомарности `kernel/atomic.py`, языка `kernel/language.py` и общих
-помощников тел встроенных актов `kernel/acts/builtin/_shared.py`: имя → файл → первая строка докстринга. Руками не
+каркаса реестра `kernel/registry.py`, контекста действия `kernel/action_context.py`, атомарности `kernel/atomic.py`,
+языка `kernel/language.py` и общих помощников тел встроенных актов `kernel/acts/builtin/_shared.py`: имя → файл → первая строка докстринга. Руками не
 правится: новый механизм попадает сюда сам, как только у него есть публичное имя и докстринг.
 """
 import ast
@@ -18,6 +18,7 @@ HEADER = '# Реестр готовых механизмов (генерируе
 KERNEL_SECTIONS = (
     ('Идентичность и контекст', ('kernel/action_context.py', 'kernel/atomic.py')),
     ('Потоки и задачи', ('kernel/tasks.py',)),
+    ('Реестры сущностей', ('kernel/registry.py',)),
     ('Язык системы', ('kernel/language.py',)),
     ('Алгоритмы над данными', None),                      # kernel/lib/*.py
     ('Помощники тел актов', ('kernel/acts/builtin/_shared.py',)),

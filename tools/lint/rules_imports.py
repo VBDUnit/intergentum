@@ -34,6 +34,25 @@ BARE_THREAD_CALLS = (
     'asyncio.Lock', 'asyncio.Event', 'asyncio.Semaphore', 'asyncio.Queue', 'asyncio.Condition',
     'asyncio.to_thread', 'loop.run_in_executor', 'threading.Thread', 'threading.Lock',
 )
+#: Модули внешнего мира: импорт в областях `kernel`/`modules` запрещён целиком — узел импорта за псевдонимом
+#: не спрячешь (второе ревью, A-05). `datetime` остаётся (типы времени — не часы), `os` — только ради чистых
+#: строковых функций `os.path` (ниже).
+WORLD_MODULES = frozenset((
+    'time', 'socket', 'subprocess', 'shutil', 'pathlib', 'platform', 'locale', 'uuid', 'secrets', 'random',
+    'tempfile', 'glob', 'mmap', 'fcntl', 'msvcrt', 'select', 'signal', 'http', 'urllib', 'ssl', 'sqlite3', 'ctypes',
+    'asyncio.subprocess',
+))
+#: Из `os` — только чистые строковые функции путей (без обращения к диску и к процессу); `normcase` тоже знание о
+#: платформе — его даёт акт `sys.platform` (вердикт по A-06).
+OS_PURE = frozenset((
+    'os.sep', 'os.altsep', 'os.pathsep', 'os.linesep', 'os.path', 'os.path.sep', 'os.path.join', 'os.path.normpath',
+    'os.path.isabs', 'os.path.split', 'os.path.splitext', 'os.path.basename', 'os.path.dirname',
+    'os.path.commonpath', 'os.path.relpath',
+))
+#: Потоки процесса — тоже внешний мир (концепт 041). Дубль агонии ERROR/CRITICAL в stderr — единственная
+#: тропа, которой ядро сообщает о баге самих актов (вердикт архитектора по A-01).
+PROCESS_STREAMS = ('sys.stdin', 'sys.stdout', 'sys.stderr')
+STDERR_AGONY_FILES = ('kernel/notifications.py',)
 #: Внешняя среда: файл, сеть, процесс, время, окружение, случайность. Всё это — акты менеджера актов.
 WORLD_PREFIXES = (
     'os.environ', 'os.listdir', 'os.remove', 'os.rename', 'os.mkdir', 'os.makedirs', 'os.stat',
@@ -106,19 +125,79 @@ def _check_bare_threads(unit):
     return out
 
 
+def _is_world_module(name):
+    root = name.split('.')[0]
+    return root in WORLD_MODULES or name in WORLD_MODULES
+
+
 def _check_outside_world(unit):
+    """Четыре слоя одного запрета: импорт модуля внешнего мира; `os` вне чистых функций путей; вызовы-двери и
+    встроенные `open`/`input`; потоки процесса. Исключений в диагностике нет — всё внешнее идёт актами."""
     out = []
+    for node, name in _imports(unit.tree):
+        if _is_world_module(name):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, f'import {name}'))
+        elif isinstance(node, ast.ImportFrom) and (name == 'os' or name.startswith('os.')):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, f'from {name} import …'))
     for node in _calls(unit.tree):
         full = dotted(node.func)
         if full and full.startswith(WORLD_PREFIXES):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
         elif isinstance(node.func, ast.Name) and node.func.id in WORLD_BUILTINS:
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, node.func.id + '()'))
+    seen = set()
     for node in ast.walk(unit.tree):
-        if isinstance(node, ast.Attribute):
-            full = dotted(node)
-            if full in ('os.environ',):
+        if not isinstance(node, ast.Attribute):
+            continue
+        full = dotted(node)
+        if not full:
+            continue
+        if full.startswith('os.') and not full.startswith('os.path.') and full not in OS_PURE:
+            key = (node.lineno, node.col_offset)
+            if key not in seen:
+                seen.add(key)
                 out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
+        elif full.startswith('os.path.') and full not in OS_PURE and full.count('.') == 2:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
+        elif full in PROCESS_STREAMS and unit.rel not in STDERR_AGONY_FILES:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
+    return out
+
+
+#: Динамический импорт обходит любой запрет по имени модуля. Единственное место, где он нужен ядру, — ленивая
+#: выдача собственных имён пакета `kernel.acts` (PEP 562, разрыв цикла импортов); тела актов — своя область.
+DYNAMIC_IMPORT_FILES = ('kernel/acts/__init__.py',)
+DYNAMIC_IMPORT_CALLS = ('importlib.import_module', '__import__', 'importlib.util.module_from_spec',
+                        'importlib.util.spec_from_file_location')
+
+
+def _check_dynamic_import(unit):
+    if unit.rel in DYNAMIC_IMPORT_FILES:
+        return []
+    out = []
+    for node, name in _imports(unit.tree):
+        if name.split('.')[0] == 'importlib':
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DYNAMIC_IMPORT, f'import {name}'))
+    for node in _calls(unit.tree):
+        full = dotted(node.func) or (node.func.id if isinstance(node.func, ast.Name) else None)
+        if full in DYNAMIC_IMPORT_CALLS:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DYNAMIC_IMPORT, full))
+    return out
+
+
+#: Тела встроенных актов зовутся только конвейером менеджера актов: импорт пакета тел вне `kernel/acts/` — вызов
+#: тела напрямую (без границы типов, событий, карантина). Имена актов — `kernel/acts/names.py`.
+ACT_BODIES_PACKAGE = 'kernel.acts.builtin'
+ACT_BODIES_IMPORTERS = 'kernel/acts/'
+
+
+def _check_act_body_import(unit):
+    if unit.rel.startswith(ACT_BODIES_IMPORTERS):
+        return []
+    out = []
+    for node, name in _imports(unit.tree):
+        if name == ACT_BODIES_PACKAGE or name.startswith(ACT_BODIES_PACKAGE + '.'):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_ACT_BODY_IMPORT, f'import {name}'))
     return out
 
 
@@ -242,9 +321,19 @@ RULE_THREADS = Rule(
     _check_bare_threads)
 RULE_WORLD = Rule(
     'outside_world_outside_acts', SRC_041, NO_WORLD_AREAS,
-    'внешний мир напрямую: файл, сеть, процесс, время, окружение и случайность — только актами '
-    'внешнего взаимодействия, иначе нет ни надзора, ни трассы, ни снимков',
+    'всё взаимодействие с внешней средой — только актами внешнего взаимодействия: время, случайность, pid, '
+    'окружение, файлы, сеть, процессы и потоки процесса — тоже внешняя среда (концепт 041 правило 1; арх 041_builtin '
+    'домен sys; плашка п.6); импорт модуля внешнего мира, обращение к os вне чистых функций путей, open/input — отказ',
     _check_outside_world)
+RULE_DYNAMIC_IMPORT = Rule(
+    'dynamic_import', SRC_041, NO_WORLD_AREAS,
+    'динамический импорт (importlib, __import__) — обход запретов по имени модуля; импорты системы статические',
+    _check_dynamic_import)
+RULE_ACT_BODY_IMPORT = Rule(
+    'act_body_import_outside_acts', SRC_041, (AREA_KERNEL, AREA_MODULES),
+    'импорт тел встроенных актов (kernel.acts.builtin) вне kernel/acts/: тело зовётся только конвейером менеджера '
+    'актов, имя акта — из kernel/acts/names.py',
+    _check_act_body_import)
 RULE_THIRD_PARTY = Rule(
     'third_party_import', SRC_060, ALL_AREAS,
     'сторонний импорт: зависимостей у системы ровно ноль — либа своя или её нет',
@@ -284,6 +373,6 @@ RULE_GLOBALS_SEGMENT = Rule(
     _check_globals_segment)
 
 RULES = [
-    RULE_THREADS, RULE_WORLD, RULE_THIRD_PARTY, RULE_SERIALIZER,
+    RULE_THREADS, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_THIRD_PARTY, RULE_SERIALIZER,
     RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT,
 ]

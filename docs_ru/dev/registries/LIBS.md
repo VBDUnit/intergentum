@@ -2,7 +2,6 @@
 
 | Либа | Носитель | Версия | Репо | Статус | Паспорт | Расхождение копий |
 |---|---|---|---|---|---|---|
-| __pycache__ | kernel | — | — | — | НЕТ |  |
 | archivelib | archives |  |  | ready | да |  |
 | microbarcode | documents | 1.0 |  | ready | да |  |
 | microdoc | documents |  |  | in_progress | да |  |

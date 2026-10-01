@@ -21,6 +21,8 @@ def update(root: str) -> str:
     for host, pattern in (('kernel', 'kernel/lib/*/'), ('module', 'modules/*/lib/*/')):
         for d in sorted(glob.glob(os.path.join(root, pattern))):
             lib = os.path.basename(os.path.normpath(d))
+            if lib.startswith(('_', '.')):
+                continue        # `__pycache__` и служебные папки — не либы: результат один на чистом и грязном дереве
             holder = 'kernel' if host == 'kernel' else os.path.basename(os.path.dirname(os.path.dirname(os.path.normpath(d))))
             pp = _read_passport(d)
             rows.append({'lib': lib, 'holder': holder, 'version': (pp or {}).get('version', '—'),
