@@ -34,9 +34,11 @@ class NotificationsTest(KernelContractCase):
         text = self._text(path)
         for piece in ('создан lock', 'создан acts', '_start lock', '_start acts', 'boot complete'):
             self.assertIn(piece, text, 'вехи сборки — в файле, и до старта актов тоже')
-        kernel.events.kernel_subscribe_atomic(
-            ACT_RUN_BEFORE,
-            lambda payload: appends.increment() if payload.act == act_names.FS_FILE_APPEND_ACT_NAME else None, FORM_SYNC)
+
+        def count(payload):
+            if payload.act == act_names.FS_FILE_APPEND_ACT_NAME:
+                appends.increment()
+        kernel.events.kernel_subscribe_atomic(ACT_RUN_BEFORE, count, FORM_SYNC)
         kernel.notifications.kernel_notify_atomic('INFO', 'kernel.test.hello', 'привет, мир')
         self.assertTrue(wait_until(lambda: 'привет, мир' in self._text(path)))
         self.assertGreaterEqual(appends.get(), 1, 'после старта актов строка легла в файл актом fs.file.append')

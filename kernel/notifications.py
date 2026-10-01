@@ -31,6 +31,7 @@ SEVERITY_WARNING = 'WARNING'
 SEVERITY_ERROR = 'ERROR'
 SEVERITY_CRITICAL = 'CRITICAL'
 SEVERITIES = (SEVERITY_TRACE, SEVERITY_DEBUG, SEVERITY_INFO, SEVERITY_WARNING, SEVERITY_ERROR, SEVERITY_CRITICAL)
+
 #: С этого уровня — дубль в stderr минуя всё (защита агонии).
 STDERR_FROM = SEVERITY_ERROR
 
@@ -46,33 +47,6 @@ class Notification:
     payload: object
     source: str
     context: tuple
-
-
-class BootLog:
-    """Поток boot-лога: строка + `flush`; закрытый или отсутствующий поток — тихо ничего (это дубль, не летопись)."""
-
-    __slots__ = ('_stream',)
-
-    def __init__(self, stream):
-        self._stream = stream
-
-    @property
-    def stream(self):
-        stream = self._stream
-        return stream if stream is not None and not getattr(stream, 'closed', False) else None
-
-    def write(self, source, severity, code, text):
-        stream = self.stream
-        if stream is None:
-            return
-        stream.write(f'{system_acts.wall_clock_text_or_dash()} | {source} | {severity} | {code} | {text}\n')
-        stream.flush()
-
-    def close(self):
-        stream = self.stream
-        self._stream = None
-        if stream is not None:
-            stream.close()
 
 
 def redact(payload):
@@ -110,5 +84,5 @@ class KernelNotifications(KernelSubsystem):
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
         snapshot['ring'] = len(self._ring)
-        snapshot['bootlog_open'] = self._kernel.bootlog is not None
+        snapshot['bootlog_open'] = self._kernel.bootlog_path is not None
         return snapshot

@@ -27,7 +27,8 @@ from kernel.rules.engine import KernelRulesEngine
 from kernel.tools.manager import KernelToolManager
 from kernel.lib.repetition import find_repetition
 from kernel.lock import KernelLock
-from kernel.notifications import BootLog, KernelNotifications, SEVERITY_INFO
+from kernel.bootlog import BootLogger
+from kernel.notifications import KernelNotifications, SEVERITY_INFO
 from kernel.settings import KernelSettings
 from kernel.tasks import schedule_kernel_task
 from sync.atomic import Atomic
@@ -71,11 +72,11 @@ class Kernel:
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
     _alive_flag = Atomic(0)
 
-    def __init__(self, settings=None, bootlog=None, subsystems=None):
+    def __init__(self, settings=None, bootlog_path=None, subsystems=None):
         self._settings = settings if settings is not None else KernelSettings()
         if not isinstance(self._settings, KernelSettings):
             raise TypeError('settings — KernelSettings')
-        self._bootlog = BootLog(bootlog)
+        self._bootlog = BootLogger(bootlog_path)
         self._subsystems = {}
         self._order = tuple(name for name, _ in (subsystems if subsystems is not None else self.SUBSYSTEMS))
         self._started = []
@@ -109,9 +110,12 @@ class Kernel:
                 self._subsystems[name]._start()
                 self._started.append(name)
                 if name == 'acts':
-                    # Явный шаг сборки (приложение §15 п. 6): язык системы известен с момента, когда есть акт `sys.locale`.
+                    # Явный шаг сборки (приложение §15 п. 6): язык системы известен с момента, когда есть акт `sys.locale`;
+                    # с этого же момента boot-лог пишется только актом (вердикт по A-02 второго ревью).
                     self._resolve_language()
+                    self._bootlog.rebind_to_acts(self.acts.kernel_get_act_atomic(act_names.FS_FILE_APPEND_ACT_NAME))
                 self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', f'_start {name}', source='kernel')
+                self._bootlog.flush()                      # контрольная точка сборки — вне замка
             self._phase = 'running'
             self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', 'boot complete', source='kernel')
             if not self._settings.bootlog_whole_run:
@@ -205,9 +209,9 @@ class Kernel:
         return self._language
 
     @property
-    def bootlog(self):
-        """Открытый поток boot-лога или `None`."""
-        return self._bootlog.stream
+    def bootlog_path(self):
+        """Путь файла boot-лога, пока он открыт, или `None`."""
+        return self._bootlog.path
 
     @property
     def bootlog_writer(self):
@@ -235,6 +239,8 @@ class Kernel:
         self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', 'shutdown', source='kernel')
         try:
             for name in reversed(self._started):
+                if name == 'acts':
+                    self._bootlog.rebind_direct()      # актов не станет — остаток строк дописывается ими сейчас
                 self._subsystems[name]._shutdown()
                 self._stopped.append(name)
         finally:

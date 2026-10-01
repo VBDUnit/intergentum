@@ -4,7 +4,7 @@
 import asyncio
 
 from kernel.action_context import ActionFrame, current_frame, current_module, frame_scope
-from kernel.notifications import BootLog
+from kernel.bootlog import BootLogger
 from kernel.settings import KernelSettings
 from tests.contract.kernel.kernel_lock_and_context._support import KernelAsyncContractCase, KernelContractCase
 
@@ -35,11 +35,14 @@ class FramesTest(KernelContractCase):
 
 
 class BootLogTest(KernelContractCase):
-    def test_no_stream_is_silent(self):
-        log = BootLog(None)
-        self.assertIsNone(log.stream)
+    def test_no_path_is_silent(self):
+        log = BootLogger(None)
+        self.assertIsNone(log.path)
         log.write('kernel', 'INFO', 'kernel.boot', 'ничего')
+        log.flush()
         log.close()
+        with self.assertRaises(TypeError):
+            BootLogger('')
 
     def test_kernel_snapshot(self):
         kernel = self.make_kernel()

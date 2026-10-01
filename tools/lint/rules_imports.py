@@ -50,9 +50,10 @@ OS_PURE = frozenset((
     'os.path.commonpath', 'os.path.relpath',
 ))
 #: Потоки процесса — тоже внешний мир (концепт 041). Дубль агонии ERROR/CRITICAL в stderr — единственная
-#: тропа, которой ядро сообщает о баге самих актов (вердикт архитектора по A-01).
+#: тропа, которой ядро сообщает о баге самих актов (вердикт архитектора по A-01); там же — прямая запись boot-лога,
+#: пока менеджера актов нет (вердикт по A-02). Оба места — белый список канона (правит архитектор).
 PROCESS_STREAMS = ('sys.stdin', 'sys.stdout', 'sys.stderr')
-STDERR_AGONY_FILES = ('kernel/notifications.py',)
+PRE_ACTS_WORLD_FILES = ('kernel/notifications.py', 'kernel/bootlog.py')
 #: Внешняя среда: файл, сеть, процесс, время, окружение, случайность. Всё это — акты менеджера актов.
 WORLD_PREFIXES = (
     'os.environ', 'os.listdir', 'os.remove', 'os.rename', 'os.mkdir', 'os.makedirs', 'os.stat',
@@ -143,7 +144,8 @@ def _check_outside_world(unit):
         full = dotted(node.func)
         if full and full.startswith(WORLD_PREFIXES):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
-        elif isinstance(node.func, ast.Name) and node.func.id in WORLD_BUILTINS:
+        elif (isinstance(node.func, ast.Name) and node.func.id in WORLD_BUILTINS
+              and not (node.func.id == 'open' and unit.rel in PRE_ACTS_WORLD_FILES)):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, node.func.id + '()'))
     seen = set()
     for node in ast.walk(unit.tree):
@@ -159,7 +161,7 @@ def _check_outside_world(unit):
                 out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
         elif full.startswith('os.path.') and full not in OS_PURE and full.count('.') == 2:
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
-        elif full in PROCESS_STREAMS and unit.rel not in STDERR_AGONY_FILES:
+        elif full in PROCESS_STREAMS and unit.rel not in PRE_ACTS_WORLD_FILES:
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
     return out
 
