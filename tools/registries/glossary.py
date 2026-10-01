@@ -37,9 +37,10 @@ REMOVAL_MARKERS = ('отвергнут', 'отвергнута', 'удалён',
 #: Единичные метки архитектора: пишутся как имя, но именем не являются. Стоп-список — поимённый,
 #: чтобы случайный `kernel_<слово>` в прозе не выпал из реестра молча.
 SINGLE_LABELS = frozenset(('kernel_review',))
-#: Где объявлены переменные ядерного сегмента: у переменных классовых постфиксов нет, и требовать их
-#: от `kernel_pause` — значит требовать от переменной быть функцией (`040` §5.1).
-KERNEL_SEGMENT_SECTION = '### 5.1'
+#: Где объявлены переменные ядерного сегмента: раздел менеджера глобальных переменных `040` §5 целиком
+#: (`kernel_pause` — §5.1, `kernel_language` — §5.4). У переменных классовых постфиксов нет, и требовать их
+#: от переменной — значит требовать от неё быть функцией.
+KERNEL_SEGMENT_SECTION = '## 5. '
 
 #: Всё, что вынимается из текста, — в обратных кавычках; больше нигде имён не ищем.
 BACKTICKED = re.compile(r'`([^`\n]+)`')
@@ -190,7 +191,7 @@ def _canon_docs(root):
 
 
 def _kernel_segment_variables(root):
-    """Имена переменных ядерного сегмента из `040` §5.1: у переменных постфиксов не бывает."""
+    """Имена переменных ядерного сегмента из `040` §5 (до следующего раздела `## `): у переменных постфиксов не бывает."""
     path = os.path.join(root, KERNEL_DOCS, 'architecture_040_kernel.md')
     if not os.path.exists(path):
         return frozenset()
@@ -198,7 +199,7 @@ def _kernel_segment_variables(root):
     start = text.find(KERNEL_SEGMENT_SECTION)
     if start < 0:
         return frozenset()
-    end = text.find('\n### ', start + len(KERNEL_SEGMENT_SECTION))
+    end = text.find('\n## ', start + len(KERNEL_SEGMENT_SECTION))
     chunk = text[start:end if end > 0 else len(text)]
     return frozenset(t for t in _tokens(chunk) if t.startswith('kernel_') and _postfix(t) is None)
 

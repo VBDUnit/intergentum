@@ -5,5 +5,5 @@
 
 def subscribe_non_atomic(ctx, handler):
     ctx.kernel_subscribe_atomic('before_kernel_add_message_atomic', handler)
-    ctx.kernel_subscribe_atomic('after_kernel_create_activity_atomic', handler)
+    ctx.kernel_subscribe_atomic('after_kernel_create_tool_activity_atomic', handler)
     return None

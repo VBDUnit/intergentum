@@ -7,7 +7,6 @@ kernel_function = [
     "kernel_activity_exists_atomic",
     "kernel_add_message_atomic",
     "kernel_add_multi_messages_atomic",
-    "kernel_add_tool_argument_constraint_atomic",
     "kernel_add_tool_call_message_atomic",
     "kernel_adopt_block_atomic",
     "kernel_advance_world_epoch_atomic",
@@ -30,7 +29,6 @@ kernel_function = [
     "kernel_collect_includes_async",
     "kernel_collect_messages_ascending_atomic",
     "kernel_commit_block_temperature_atomic",
-    "kernel_create_activity_atomic",
     "kernel_create_agent_activity_atomic",
     "kernel_create_agent_room_atomic",
     "kernel_create_binary_chunk_from_bytes_atomic",
@@ -38,6 +36,7 @@ kernel_function = [
     "kernel_create_block_from_bytes_atomic",
     "kernel_create_block_from_file_async",
     "kernel_create_capture_context_atomic",
+    "kernel_create_room_async",
     "kernel_create_room_atomic",
     "kernel_create_room_from_snapshot_long_atomic",
     "kernel_create_tool_activity_atomic",
@@ -181,6 +180,7 @@ kernel_function = [
     "kernel_spawn_self_process_async",
     "kernel_subscribe_atomic",
     "kernel_tool_exists_atomic",
+    "kernel_try_create_room_atomic",
     "kernel_try_read_block_atomic",
     "kernel_unblock_process_spawn_atomic",
     "kernel_unload_module_async",
@@ -221,6 +221,7 @@ kernel_class = [
 ]
 
 global_variable = [
+    "kernel_language",
     "kernel_pause",
 ]
 
@@ -598,6 +599,7 @@ tool = [
     "create_agent",
     "create_agent_extended",
     "create_agent_graph",
+    "create_agent_room",
     "create_binary_file",
     "create_directory",
     "create_document",
@@ -766,7 +768,6 @@ tool = [
     "render_pages_overview",
     "reply_email",
     "revoke_role",
-    "room",
     "run_in_background",
     "run_python",
     "run_python_unsandboxed",
@@ -786,6 +787,7 @@ tool = [
     "set_priority",
     "set_role",
     "tar",
+    "tool_room",
     "unrar",
     "update_engine",
     "update_model",
@@ -821,19 +823,21 @@ event_semantic = [
     "snapshot_taken_non_atomic",
     "system_shutting_down_atomic",
     "tool_activity_finished_atomic",
+    "tool_body_finished_after_delete_atomic",
 ]
 
 event_derived = [
     "after_kernel_add_message_atomic",
     "after_kernel_add_multi_messages_atomic",
-    "after_kernel_add_tool_argument_constraint_atomic",
     "after_kernel_add_tool_call_message_atomic",
-    "after_kernel_create_activity_atomic",
     "after_kernel_create_agent_activity_atomic",
+    "after_kernel_create_agent_room_atomic",
     "after_kernel_create_capture_context_atomic",
+    "after_kernel_create_room_async",
     "after_kernel_create_room_atomic",
     "after_kernel_create_room_from_snapshot_long_atomic",
     "after_kernel_create_tool_activity_atomic",
+    "after_kernel_create_tool_room_atomic",
     "after_kernel_delete_act_atomic",
     "after_kernel_delete_activity_async",
     "after_kernel_delete_activity_atomic",
@@ -849,11 +853,13 @@ event_derived = [
     "after_kernel_insert_message_at_atomic",
     "after_kernel_load_module_async",
     "after_kernel_register_act_atomic",
+    "after_kernel_register_agent_room_tool_atomic",
     "after_kernel_register_assertion_atomic",
     "after_kernel_register_effector_atomic",
     "after_kernel_register_event_kind_atomic",
     "after_kernel_register_simple_tool_atomic",
     "after_kernel_register_tool_atomic",
+    "after_kernel_register_tool_room_tool_atomic",
     "after_kernel_remove_chunk_atomic",
     "after_kernel_remove_message_atomic",
     "after_kernel_replace_feed_range_atomic",
@@ -867,16 +873,18 @@ event_derived = [
     "after_kernel_shadow_act_atomic",
     "after_kernel_unload_module_async",
     "after_kernel_update_tool_async",
+    "after_kernel_update_tool_atomic",
     "before_kernel_add_message_atomic",
     "before_kernel_add_multi_messages_atomic",
-    "before_kernel_add_tool_argument_constraint_atomic",
     "before_kernel_add_tool_call_message_atomic",
-    "before_kernel_create_activity_atomic",
     "before_kernel_create_agent_activity_atomic",
+    "before_kernel_create_agent_room_atomic",
     "before_kernel_create_capture_context_atomic",
+    "before_kernel_create_room_async",
     "before_kernel_create_room_atomic",
     "before_kernel_create_room_from_snapshot_long_atomic",
     "before_kernel_create_tool_activity_atomic",
+    "before_kernel_create_tool_room_atomic",
     "before_kernel_delete_act_atomic",
     "before_kernel_delete_activity_async",
     "before_kernel_delete_activity_atomic",
@@ -890,11 +898,13 @@ event_derived = [
     "before_kernel_insert_message_after_atomic",
     "before_kernel_insert_message_at_atomic",
     "before_kernel_register_act_atomic",
+    "before_kernel_register_agent_room_tool_atomic",
     "before_kernel_register_assertion_atomic",
     "before_kernel_register_effector_atomic",
     "before_kernel_register_event_kind_atomic",
     "before_kernel_register_simple_tool_atomic",
     "before_kernel_register_tool_atomic",
+    "before_kernel_register_tool_room_tool_atomic",
     "before_kernel_remove_chunk_atomic",
     "before_kernel_remove_message_atomic",
     "before_kernel_replace_feed_range_atomic",
@@ -908,6 +918,7 @@ event_derived = [
     "before_kernel_shadow_act_atomic",
     "before_kernel_unload_module_async",
     "before_kernel_update_tool_async",
+    "before_kernel_update_tool_atomic",
 ]
 
 event_module = [
@@ -975,6 +986,7 @@ meta_key = [
     "python_scripts.isolation",
     "python_scripts.produced",
     "recognizer.confirm_guid",
+    "recognizer.deferred_checks",
     "recognizer.malformed_suspect",
     "recognizer.process_after_resume",
     "recognizer.scanned",
@@ -1042,6 +1054,7 @@ setting = [
     "defaults.image_format",
     "derived.<имя>.*",
     "derived.money_auto.enabled",
+    "descriptions.inference_language",
     "detector.allow_aliases",
     "detector.localizers",
     "detector.max_chain_depth",
@@ -1616,16 +1629,16 @@ module = [
 [counts]
 kernel_function = 191
 kernel_class = 22
-global_variable = 1
+global_variable = 2
 act = 103
 assertion = 202
 effector = 37
-tool = 222
-event_semantic = 20
-event_derived = 84
+tool = 223
+event_semantic = 21
+event_derived = 92
 event_module = 5
-meta_key = 69
-setting = 392
+meta_key = 70
+setting = 393
 notification = 179
 module = 43
-conflicts = 54
+conflicts = 48
