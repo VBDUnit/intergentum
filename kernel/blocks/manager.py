@@ -158,7 +158,7 @@ class KernelBlockManager(KernelSubsystem):
         acts = self._kernel.acts
         self._acts = {name: acts.kernel_get_act_atomic(name) for name in act_names.BLOCK_ACT_NAMES}
         self._memory_act = acts.kernel_get_act_atomic(act_names.MEMORY_ACT_NAME)
-        system = acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value[0]
+        system = acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value.system
         self._case_insensitive_paths = system == 'Windows'
         if self._swap_dir_setting is not None:
             self._swap_dir = self._normalize_path(self._swap_dir_setting)

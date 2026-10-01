@@ -14,8 +14,10 @@ import os
 import shutil
 import stat
 
+from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import check_bytes, check_path, deadline_sanity, diag, read_window
 from kernel.acts.model import ActArgument, KIND_BARE, KIND_WRAPPED, PUBLIC, SYNC, ASYNC
+from kernel.acts.results import DirEntry, DriveInfo, FileInfo
 from sync.threads import run_blocking
 
 READ = ('filesystem', 'local')
@@ -65,8 +67,8 @@ def file_info(path):
         st = os.stat(check_path(path))
     except OSError as error:
         raise diag(error, path) from None
-    return {'size': st.st_size, 'modified': _local(st.st_mtime), 'created': _local(st.st_ctime),
-            'is_dir': stat.S_ISDIR(st.st_mode), 'is_file': stat.S_ISREG(st.st_mode), 'mode': st.st_mode}
+    return FileInfo(st.st_size, _local(st.st_mtime), _local(st.st_ctime), stat.S_ISDIR(st.st_mode),
+                    stat.S_ISREG(st.st_mode), st.st_mode)
 
 
 def file_rename(source, target):
@@ -142,7 +144,7 @@ def dir_list(path):
                     size = entry.stat().st_size if entry.is_file() else 0
                 except OSError:
                     size = 0
-                out.append({'name': entry.name, 'is_dir': entry.is_dir(), 'is_file': entry.is_file(), 'size': size})
+                out.append(DirEntry(entry.name, entry.is_dir(), entry.is_file(), size))
             return out
     except OSError as error:
         raise diag(error, path) from None
@@ -172,7 +174,7 @@ def drive_list():
     out = []
     for root in roots:
         usage = shutil.disk_usage(root)
-        out.append({'path': root, 'total': usage.total, 'used': usage.used, 'free': usage.free})
+        out.append(DriveInfo(root, usage.total, usage.used, usage.free))
     return out
 
 
@@ -391,12 +393,12 @@ async def binary_check_filled_async(path, byte_value, chunk_size=CHUNK_SIZE):
 #: Акты, трогающие СОДЕРЖИМОЕ файла, — обёрнутые: `(позиции аргументов-путей, изменяет ли файл)`; у сессии
 #: изменение зависит от режима (`'mode'`). Метаданные и папки (`fs.file.info/exists`, `fs.dir.*`) — голые.
 GUARDED = {
-    'fs.file.read': ((0,), False), 'fs.file.write': ((0,), True), 'fs.file.append': ((0,), True),
-    'fs.file.rename': ((0, 1), True), 'fs.file.delete': ((0,), True), 'fs.file.session.open': ((0,), 'mode'),
-    'fs.binary.read': ((0,), False), 'fs.binary.write': ((0,), True), 'fs.binary.append': ((0,), True),
-    'fs.binary.patch': ((0,), True), 'fs.binary.probe': ((0,), False), 'fs.binary.hash': ((0,), False),
-    'fs.binary.scan_signature': ((0,), False), 'fs.binary.check_filled': ((0,), False),
-    'fs.binary.stream_read.begin': ((0,), False), 'fs.binary.stream_write.begin': ((0,), True),
+    act_names.FS_FILE_READ_ACT_NAME: ((0,), False), act_names.FS_FILE_WRITE_ACT_NAME: ((0,), True), act_names.FS_FILE_APPEND_ACT_NAME: ((0,), True),
+    act_names.FS_FILE_RENAME_ACT_NAME: ((0, 1), True), act_names.FS_FILE_DELETE_ACT_NAME: ((0,), True), act_names.FS_FILE_SESSION_OPEN_ACT_NAME: ((0,), 'mode'),
+    act_names.FS_BINARY_READ_ACT_NAME: ((0,), False), act_names.FS_BINARY_WRITE_ACT_NAME: ((0,), True), act_names.FS_BINARY_APPEND_ACT_NAME: ((0,), True),
+    act_names.FS_BINARY_PATCH_ACT_NAME: ((0,), True), act_names.FS_BINARY_PROBE_ACT_NAME: ((0,), False), act_names.FS_BINARY_HASH_ACT_NAME: ((0,), False),
+    act_names.FS_BINARY_SCAN_SIGNATURE_ACT_NAME: ((0,), False), act_names.FS_BINARY_CHECK_FILLED_ACT_NAME: ((0,), False),
+    act_names.FS_BINARY_STREAM_READ_BEGIN_ACT_NAME: ((0,), False), act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME: ((0,), True),
 }
 
 
@@ -434,47 +436,47 @@ def _acts(kernel=None):
         return ActSpec(name, body, categories, arguments, sync, description,
                        KIND_WRAPPED if wrapper is not None else KIND_BARE, PUBLIC, wrapper)
     specs = (
-        spec('fs.file.read', file_read, READ, 'прочитать файл целиком', (P,)),
-        spec('fs.file.write', file_write, WRITE, 'записать файл целиком', (P, D, ActArgument('overwrite', kind='bool'))),
-        spec('fs.file.append', file_append, WRITE, 'дописать в конец файла', (P, D)),
-        spec('fs.file.info', file_info, READ, 'метаданные файла', (P,)),
-        spec('fs.file.rename', file_rename, WRITE, 'переименовать', (ActArgument('source', kind='path'),
+        spec(act_names.FS_FILE_READ_ACT_NAME, file_read, READ, 'прочитать файл целиком', (P,)),
+        spec(act_names.FS_FILE_WRITE_ACT_NAME, file_write, WRITE, 'записать файл целиком', (P, D, ActArgument('overwrite', kind='bool'))),
+        spec(act_names.FS_FILE_APPEND_ACT_NAME, file_append, WRITE, 'дописать в конец файла', (P, D)),
+        spec(act_names.FS_FILE_INFO_ACT_NAME, file_info, READ, 'метаданные файла', (P,)),
+        spec(act_names.FS_FILE_RENAME_ACT_NAME, file_rename, WRITE, 'переименовать', (ActArgument('source', kind='path'),
                                                                     ActArgument('target', kind='path'))),
-        spec('fs.file.delete', file_delete, WRITE, 'удалить файл', (P,)),
-        spec('fs.file.exists', file_exists, READ, 'существует ли путь', (P,)),
-        spec('fs.file.session.open', session_open, READ, 'открыть файловую сессию → талон',
+        spec(act_names.FS_FILE_DELETE_ACT_NAME, file_delete, WRITE, 'удалить файл', (P,)),
+        spec(act_names.FS_FILE_EXISTS_ACT_NAME, file_exists, READ, 'существует ли путь', (P,)),
+        spec(act_names.FS_FILE_SESSION_OPEN_ACT_NAME, session_open, READ, 'открыть файловую сессию → талон',
              (P, ActArgument('mode', kind='str'))),
-        spec('fs.file.session.read', session_read, READ, 'читать с текущей позиции', (T, ActArgument('length', kind='int'))),
-        spec('fs.file.session.write', session_write, WRITE, 'писать с текущей позиции', (T, D)),
-        spec('fs.file.session.seek', session_seek, READ, 'позиционирование',
+        spec(act_names.FS_FILE_SESSION_READ_ACT_NAME, session_read, READ, 'читать с текущей позиции', (T, ActArgument('length', kind='int'))),
+        spec(act_names.FS_FILE_SESSION_WRITE_ACT_NAME, session_write, WRITE, 'писать с текущей позиции', (T, D)),
+        spec(act_names.FS_FILE_SESSION_SEEK_ACT_NAME, session_seek, READ, 'позиционирование',
              (T, ActArgument('position', kind='int'), ActArgument('whence', kind='int'))),
-        spec('fs.file.session.tell', session_tell, READ, 'текущая позиция', (T,)),
-        spec('fs.file.session.truncate', session_truncate, WRITE, 'усечение', (T, ActArgument('size', kind='int'))),
-        spec('fs.file.session.flush', session_flush, WRITE, 'сброс буферов', (T,)),
-        spec('fs.file.session.close', session_close, READ, 'закрыть сессию', (T,)),
-        spec('fs.dir.list', dir_list, READ, 'содержимое папки', (P,)),
-        spec('fs.dir.create', dir_create, WRITE, 'создать папку', (P, ActArgument('parents', kind='bool'))),
-        spec('fs.dir.delete', dir_delete, WRITE, 'удалить папку', (P, ActArgument('recursive', kind='bool'))),
-        spec('fs.drive.list', drive_list, READ, 'перечень носителей'),
-        spec('fs.binary.read', binary_read, READ, 'кусок файла offset+length',
+        spec(act_names.FS_FILE_SESSION_TELL_ACT_NAME, session_tell, READ, 'текущая позиция', (T,)),
+        spec(act_names.FS_FILE_SESSION_TRUNCATE_ACT_NAME, session_truncate, WRITE, 'усечение', (T, ActArgument('size', kind='int'))),
+        spec(act_names.FS_FILE_SESSION_FLUSH_ACT_NAME, session_flush, WRITE, 'сброс буферов', (T,)),
+        spec(act_names.FS_FILE_SESSION_CLOSE_ACT_NAME, session_close, READ, 'закрыть сессию', (T,)),
+        spec(act_names.FS_DIR_LIST_ACT_NAME, dir_list, READ, 'содержимое папки', (P,)),
+        spec(act_names.FS_DIR_CREATE_ACT_NAME, dir_create, WRITE, 'создать папку', (P, ActArgument('parents', kind='bool'))),
+        spec(act_names.FS_DIR_DELETE_ACT_NAME, dir_delete, WRITE, 'удалить папку', (P, ActArgument('recursive', kind='bool'))),
+        spec(act_names.FS_DRIVE_LIST_ACT_NAME, drive_list, READ, 'перечень носителей'),
+        spec(act_names.FS_BINARY_READ_ACT_NAME, binary_read, READ, 'кусок файла offset+length',
              (P, ActArgument('offset', kind='int'), ActArgument('length', kind='int'))),
-        spec('fs.binary.write', binary_write, WRITE, 'записать байты', (P, D, ActArgument('overwrite', kind='bool'))),
-        spec('fs.binary.append', binary_append, WRITE, 'дописать байты', (P, D)),
-        spec('fs.binary.patch', binary_patch, WRITE, 'заменить диапазон байт', (P, ActArgument('offset', kind='int'), D)),
-        spec('fs.binary.probe', binary_probe, READ, 'первые N байт', (P, ActArgument('count', kind='int'))),
-        spec('fs.binary.hash', binary_hash, READ, 'хеш файла', (P, ActArgument('algorithm', kind='str'))),
-        spec('fs.binary.scan_signature', binary_scan_signature, READ, 'поиск байтовой последовательности',
+        spec(act_names.FS_BINARY_WRITE_ACT_NAME, binary_write, WRITE, 'записать байты', (P, D, ActArgument('overwrite', kind='bool'))),
+        spec(act_names.FS_BINARY_APPEND_ACT_NAME, binary_append, WRITE, 'дописать байты', (P, D)),
+        spec(act_names.FS_BINARY_PATCH_ACT_NAME, binary_patch, WRITE, 'заменить диапазон байт', (P, ActArgument('offset', kind='int'), D)),
+        spec(act_names.FS_BINARY_PROBE_ACT_NAME, binary_probe, READ, 'первые N байт', (P, ActArgument('count', kind='int'))),
+        spec(act_names.FS_BINARY_HASH_ACT_NAME, binary_hash, READ, 'хеш файла', (P, ActArgument('algorithm', kind='str'))),
+        spec(act_names.FS_BINARY_SCAN_SIGNATURE_ACT_NAME, binary_scan_signature, READ, 'поиск байтовой последовательности',
              (P, ActArgument('signature', kind='bytes'), ActArgument('max_hits', kind='int'),
               ActArgument('forward', kind='bool'), ActArgument('start', kind='int'), ActArgument('mask', kind='bytes'))),
-        spec('fs.binary.check_filled', binary_check_filled, READ, 'все байты равны X', (P, ActArgument('byte_value', kind='int'))),
-        spec('fs.binary.stream_read.begin', stream_read_begin, READ, 'начать потоковое чтение → талон',
+        spec(act_names.FS_BINARY_CHECK_FILLED_ACT_NAME, binary_check_filled, READ, 'все байты равны X', (P, ActArgument('byte_value', kind='int'))),
+        spec(act_names.FS_BINARY_STREAM_READ_BEGIN_ACT_NAME, stream_read_begin, READ, 'начать потоковое чтение → талон',
              (P, ActArgument('chunk_size', kind='int')), ASYNC),
-        spec('fs.binary.stream_read.next', stream_read_next, READ, 'следующий кусок или None', (T,), ASYNC),
-        spec('fs.binary.stream_read.finish', stream_read_finish, READ, 'завершить потоковое чтение', (T,), ASYNC),
-        spec('fs.binary.stream_write.begin', stream_write_begin, WRITE, 'начать потоковую запись → талон',
+        spec(act_names.FS_BINARY_STREAM_READ_NEXT_ACT_NAME, stream_read_next, READ, 'следующий кусок или None', (T,), ASYNC),
+        spec(act_names.FS_BINARY_STREAM_READ_FINISH_ACT_NAME, stream_read_finish, READ, 'завершить потоковое чтение', (T,), ASYNC),
+        spec(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME, stream_write_begin, WRITE, 'начать потоковую запись → талон',
              (P, ActArgument('overwrite', kind='bool')), ASYNC),
-        spec('fs.binary.stream_write.next', stream_write_next, WRITE, 'записать кусок', (T, D), ASYNC),
-        spec('fs.binary.stream_write.finish', stream_write_finish, WRITE, 'завершить потоковую запись', (T,), ASYNC),
+        spec(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME, stream_write_next, WRITE, 'записать кусок', (T, D), ASYNC),
+        spec(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME, stream_write_finish, WRITE, 'завершить потоковую запись', (T,), ASYNC),
     )
     # Каждая синхронная операция существует и асинхронным двойником `<имя>_async` (то же тело в пуле); обёртка —
     # та же, что у синхронного (обёртка синхронна, тело двойника — async def, это допустимо у async-акта).

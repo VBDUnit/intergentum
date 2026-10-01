@@ -16,6 +16,7 @@ from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import check_path, deadline_sanity, diag, open_at, read_window
 from kernel.acts.builtin.block import watchers
 from kernel.acts.model import ASYNC, KIND_ATOMIC, KIND_BARE, PRIVATE, SYNC, ActArgument
+from kernel.acts.results import FileStamp
 from sync.threads import run_blocking
 
 READ = ('filesystem', 'local')
@@ -28,12 +29,12 @@ STEP_DEADLINE = 60.0
 # --- block.stat: отпечаток целостности (атомарный акт) ---
 
 def stat(path):
-    """`(размер, mtime_ns)` файла; файла нет — диагностируемая `FileNotFoundError`."""
+    """`FileStamp(размер, mtime_ns)` файла; файла нет — диагностируемая `FileNotFoundError`."""
     try:
         st = os.stat(check_path(path))
     except OSError as error:
         raise diag(error, path) from None
-    return (st.st_size, st.st_mtime_ns)
+    return FileStamp(st.st_size, st.st_mtime_ns)
 
 
 # --- block.read.begin/next/finish: чтение диапазона окнами (своп либо файл-ссылка) ---

@@ -15,6 +15,7 @@ import time
 
 from kernel.acts import names as act_names
 from kernel.acts.model import ActArgument, KIND_ATOMIC, PUBLIC, SYNC
+from kernel.acts.results import LocalTime, MemoryInfo, PlatformInfo
 
 CATEGORIES = ('system', 'local')
 
@@ -33,8 +34,8 @@ def time_local():
     """Местное время кортежем `(год, месяц, день, час, минута, секунда, микросекунда, смещение UTC в секундах)`."""
     now = time.time()
     local = time.localtime(now)
-    return (local.tm_year, local.tm_mon, local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec,
-            int((now - int(now)) * 1_000_000), local.tm_gmtoff)
+    return LocalTime(local.tm_year, local.tm_mon, local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec,
+                     int((now - int(now)) * 1_000_000), local.tm_gmtoff)
 
 
 def random_bytes(count):
@@ -90,7 +91,7 @@ def cpu_count():
 
 def platform_info():
     """`(система, релиз, машина, версия python)`."""
-    return (platform.system(), platform.release(), platform.machine(), platform.python_version())
+    return PlatformInfo(platform.system(), platform.release(), platform.machine(), platform.python_version())
 
 
 
@@ -105,7 +106,7 @@ def _memory_linux():
                 available = int(line.split()[1]) * 1024
             if total is not None and available is not None:
                 break
-    return (total, available)
+    return MemoryInfo(total, available)
 
 
 def _memory_windows():
@@ -120,8 +121,8 @@ def _memory_windows():
     status = MemoryStatusEx()
     status.dwLength = ctypes.sizeof(MemoryStatusEx)
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-        return (None, None)
-    return (int(status.ullTotalPhys), int(status.ullAvailPhys))
+        return MemoryInfo(None, None)
+    return MemoryInfo(int(status.ullTotalPhys), int(status.ullAvailPhys))
 
 
 def _memory_posix():
@@ -129,10 +130,10 @@ def _memory_posix():
         pages = os.sysconf('SC_PHYS_PAGES')
         page = os.sysconf('SC_PAGE_SIZE')
     except (ValueError, OSError, AttributeError):
-        return (None, None)
+        return MemoryInfo(None, None)
     if pages <= 0 or page <= 0:
-        return (None, None)
-    return (pages * page, None)
+        return MemoryInfo(None, None)
+    return MemoryInfo(pages * page, None)
 
 
 def memory_info():

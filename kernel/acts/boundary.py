@@ -12,6 +12,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 from kernel.acts.errors import ActProtocolError
+from kernel.acts.results import RECORDS
 
 #: Предел представления числа (арх 041 §4): 1024 байта.
 MAX_NUMBER_BYTES = 1024
@@ -22,12 +23,15 @@ _PLAIN_SCALARS = (_NONE, bool, str)
 _NUMBERS = (int, float, Decimal, Fraction)
 _CONTAINERS = (list, tuple, dict, set)
 #: Быстрая карта «тип → класс обработки» для точных типов (наследники — не допускаются: граница замкнута).
-_KIND_SCALAR, _KIND_NUMBER, _KIND_BYTES, _KIND_LIST, _KIND_TUPLE, _KIND_DICT, _KIND_SET = range(7)
+_KIND_SCALAR, _KIND_NUMBER, _KIND_BYTES, _KIND_LIST, _KIND_TUPLE, _KIND_DICT, _KIND_SET, _KIND_RECORD = range(8)
 #: `datetime` и `timedelta` — скаляры границы (арх 041 §4, внесено по вердикту 1.8): неизменяемые, фиксированного
 #: размера, клон — новый равный объект.
 _KIND_OF = {_NONE: _KIND_SCALAR, bool: _KIND_SCALAR, str: _KIND_SCALAR, int: _KIND_NUMBER, float: _KIND_NUMBER,
             Decimal: _KIND_NUMBER, Fraction: _KIND_NUMBER, bytes: _KIND_BYTES, list: _KIND_LIST, tuple: _KIND_TUPLE,
             dict: _KIND_DICT, set: _KIND_SET, datetime.datetime: _KIND_SCALAR, datetime.timedelta: _KIND_SCALAR}
+#: Записи-результаты встроенных актов (`kernel/acts/results.py`) — единственные наследники кортежа за границей:
+#: обходятся как кортежи, клонируются с сохранением вида. Чужой именованный кортеж — отказ.
+_KIND_OF.update({record: _KIND_RECORD for record in RECORDS})
 #: Байт представления времени для оценки размера: i64 микросекунд (как в 078).
 _TIME_BYTES = 8
 
@@ -96,7 +100,7 @@ def measure(value, max_objects, max_bytes, *, where):
 def _refuse_type(where, item):
     raise ActProtocolError(f'{where}: тип {type(item).__name__} за границей акта не допускается '
                            f'(допустимы None, bool, str, int, float, Decimal, Fraction, datetime, timedelta, list, dict, '
-                           f'set, tuple, bytes)')
+                           f'set, tuple, bytes и записи-результаты встроенных актов kernel/acts/results.py)')
 
 
 def _scalar_bytes(where, item, kind):
@@ -139,6 +143,8 @@ def _clone(value, memo):
         out.update(_clone(sub, memo) for sub in value)
         return out
     out = tuple(_clone(sub, memo) for sub in value)          # кортеж: элементы клонируются раньше, чем он сам
+    if kind == _KIND_RECORD:
+        out = type(value)(*out)
     memo[marker] = out
     return out
 
