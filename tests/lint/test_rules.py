@@ -54,6 +54,10 @@ REL_BY_RULE = {
     'event_derived_from_operation': ('kernel/demo.py', 'kernel/demo.py'),
     'entity_method_postfix': ('kernel/entities/message.py', 'kernel/entities/message.py'),
     'globals_segment_outside_acts': ('kernel/globals/manager.py', 'kernel/globals/manager.py'),
+    'sync_private_access': ('kernel/demo.py', 'kernel/demo.py'),
+    'constant_sanity': ('kernel/demo.py', 'kernel/demo.py'),
+    'identity_outside_action_context': ('kernel/demo.py', 'kernel/demo.py'),
+    'foreign_private_access': ('kernel/demo.py', 'kernel/demo.py'),
 }
 
 

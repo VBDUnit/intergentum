@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 29. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
+Правил: 33. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
 
 | Правило | Области | Источник канона | Что запрещает |
 |---|---|---|---|
@@ -12,6 +12,7 @@
 | `atomic_no_yield` | `kernel/`, `kernel/acts/builtin/` | architecture_040_kernel §2 (декоратор atomic_operation; З-10) | генератор из атомарной: тело продолжится вне лока, атомарность перестанет существовать |
 | `bare_thread_primitives` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_006_sync_primitives §6а (голые примитивы запрещены — линтер бьёт по импортам) | голый примитив многопоточности: потоки и ожидания — только обёртками слоя 006, иначе поток стартует с пустым контекстом и белый список ядра видит «чистые» флаги |
 | `base64_outside_protocol` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/` | discipline_plate п.5 (сериализация одна, своя, бинарная — 078) | base64 вне границы чужого протокола: внутри системы байты живут байтами, кодировать их в текст незачем; на чужой границе (data-URI, inline-данные MCP и HTTP) он неизбежен — и только там |
+| `constant_sanity` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_006_sync_primitives §2 (вердикт v26.53-gd: always_wait не существует; sanity — минимум) | константный sanity (lambda: True или функция «return True»): это always_wait под другим именем; минимум — holders_alive_sanity(замок) или предикат владельца |
 | `cross_module_import` | `modules/`, `kernel/`, `kernel/acts/builtin/`, `sync/` | architecture_060_modules / discipline_plate п.3 (ядро не зависит от модулей; модуль — через ctx) | прямой импорт чужого модуля: ядро не зависит от модулей никогда, а модуль ходит к соседу только публичной функцией по обязательной процедуре (загружен? есть? сигнатура?) |
 | `dynamic_regex` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/` | discipline_plate п.5 (re — только статичные шаблоны из кода; остальное — TyphonRegex) | регекс по нелитеральному шаблону: шаблон от агента или извне идёт в TyphonRegex, не в re |
 | `entity_method_postfix` | `kernel/`, `kernel/acts/builtin/` | architecture_000_overview §«Контракт модуль ↔ ядро» (живые объекты; вердикт 1.7: методы сущностей носят класс операции) | публичный метод живой сущности ядра без классового постфикса: метод объекта — операция ядра, класс читается из имени; чтение неизменяемого поля — свойство |
@@ -20,7 +21,9 @@
 | `event_name_postfix` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_050_events §2 (вердикт v26.53-lm: правило имён и скоупа) + events_catalog_scopes | имя события без постфикса скоупа: по постфиксу выбирается эмит (kernel_emit_atomic / kernel_emit_non_atomic) |
 | `event_scope_match` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_050_events §2 (вердикт v26.53-lm: правило имён и скоупа) + events_catalog_scopes | постфикс события не совпадает с классом эмита: kernel_emit_atomic принимает только _atomic/_long_atomic, kernel_emit_non_atomic — только _non_atomic/_async |
 | `forbidden_serializer` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/` | discipline_plate п.5 (сериализация одна, своя, бинарная — 078) | чужая сериализация: внутри системы одна — своя бинарная 078; байты в ней живут байтами |
+| `foreign_private_access` | `kernel/`, `kernel/acts/builtin/` | architecture_040_kernel §1.1, §3.0 (подсистемы — через публичные операции); навык kernel §9 | приватное другой подсистемы ядра через её поле: подсистемы говорят публичными kernel_*-функциями с классом атомарности в имени; нет нужной — она добавляется владельцу |
 | `globals_segment_outside_acts` | `kernel/`, `modules/` | globals-manager §1 догма 1 / architecture_040_kernel §5.2 (глобальные — только актами global.var.*) | сегмент глобальных переменных мимо актов: разделяемая память — внешняя среда; читать, писать, создавать и удалять переменные — только актами global.var.* (обёртки kernel_global_* зовут их же) |
+| `identity_outside_action_context` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_040_kernel §2.1 (идентичность — из ActionContext, одно место) + architecture_060 «Имя модуля» | вывод идентичности вызывающего мимо kernel/action_context.py (current_module() or …, литерал «kernel»): владение — только current_identity() и KERNEL_IDENTITY |
 | `json_outside_protocol` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/` | discipline_plate п.5 (сериализация одна, своя, бинарная — 078) | json вне границы чужого протокола: JSON живёт только там, где его требует чужая сторона (конфиги и конверты MCP, HTTP-API провайдеров, текст вызовов тулов от модели); внутри системы — 078 |
 | `kernel_class_prefix_outside_kernel` | `modules/`, `sync/` | architecture_000_overview §«конвенции имён» (п.1, FIX v10.3) | класс с префиксом Kernel вне ядра: префикс — привилегия ядра, по нему видно критическую подсистему |
 | `kernel_function_postfix` | `kernel/`, `kernel/acts/builtin/` | architecture_000_overview §«постфиксная реформа» | функция ядра без классового постфикса: имя обязано нести _atomic / _long_atomic / _non_atomic / _async |
@@ -32,6 +35,7 @@
 | `outside_world_outside_acts` | `kernel/`, `modules/` | concept_041_external_acts / discipline_plate п.6 (внешний мир — только актами) | внешний мир напрямую: файл, сеть, процесс, время, окружение и случайность — только актами внешнего взаимодействия, иначе нет ни надзора, ни трассы, ни снимков |
 | `postfix_decorator_match` | `kernel/`, `kernel/acts/builtin/` | architecture_040_kernel §2 (декоратор atomic_operation; З-10) | постфикс и декоратор расходятся: лок берёт декоратор, а не руки — одна точка правды |
 | `print_or_logging` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/` | discipline_plate п.8 (оповещения ядра вместо print/логов; логгера в системе нет) | print или logging в коде системы: логгера в системе нет, есть оповещения ядра с кодом |
+| `sync_private_access` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_006_sync_primitives §5 (составные операции — методами коллекции, никогда замком снаружи) | приватное поле коллекции или замка слоя снаружи слоя: нет нужного метода — расширение слоя с contract-тестом, не обход |
 | `third_party_import` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `tools/`, `tests/` | architecture_060_modules §«зависимости» (сторонних пакетов не бывает) | сторонний импорт: зависимостей у системы ровно ноль — либа своя или её нет |
 
 ## Узаконенные исключения областей
