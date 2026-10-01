@@ -29,9 +29,10 @@ STDERR_FROM = 'ERROR'
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Notification:
-    """Оповещение ядра: время (текст), уровень, код `модуль.событие`, нагрузка, источник, контекст действия."""
+    """Оповещение ядра: время (`datetime`; `None` до старта актов), уровень, код `модуль.событие`, нагрузка,
+    источник, контекст действия."""
 
-    time: str
+    time: object
     severity: str
     code: str
     payload: object
@@ -86,7 +87,7 @@ class KernelNotifications(KernelSubsystem):
         if source is None:
             source = current_module() or KERNEL_IDENTITY
         payload = redact(payload)
-        entry = Notification(system_acts.wall_clock_text_or_dash(), severity, code, payload, source,
+        entry = Notification(system_acts.local_datetime_or_none(), severity, code, payload, source,
                              action_context_snapshot())
         self._ring.append(entry)
         self._kernel.bootlog_writer.write(source, severity, code, str(payload))

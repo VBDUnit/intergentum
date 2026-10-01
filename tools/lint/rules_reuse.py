@@ -24,8 +24,7 @@ SRC_040_1_1 = 'architecture_040_kernel §1.1, §3.0 (подсистемы — ч
 #: строка снимается вместе с исполнением вердикта (отчёт ревизии, раздел «Вопросы архитектору»).
 PENDING_VERDICTS = {
     'sync_private_access': {},
-    'constant_sanity': {'sync/shared_memory.py': 'ревизия 1.1–1.10, новая находка: sanity файлового мьютекса '
-                                                 'разделяемого RW-замка — константа'},
+    'constant_sanity': {},
     'foreign_private_access': {},
 }
 

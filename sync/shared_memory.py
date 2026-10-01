@@ -40,7 +40,7 @@ import time
 from multiprocessing import shared_memory
 
 from sync import settings
-from sync.base import LEVEL_DEFAULT, SpinWait, WaitablePrimitive, validate_sanity
+from sync.base import LEVEL_DEFAULT, SpinWait, WaitablePrimitive, holders_alive_sanity, validate_sanity
 from sync.errors import DeadHolderError, LockLostError, LockUpgradeError
 from sync.interprocess import pid_alive
 from sync.locks import _Held
@@ -329,6 +329,7 @@ class FileRangeMutex(WaitablePrimitive):
         self._index = index
         self._local = lock_file.local_lock(index)
         self._owner = None
+        self._owner_thread = None       # объект потока-держателя этого процесса: живость за O(1) (арх 006 §2)
 
     @property
     def index(self):
@@ -340,6 +341,7 @@ class FileRangeMutex(WaitablePrimitive):
                 return False
             if self._file.try_lock(self._index):
                 self._owner = threading.get_ident()
+                self._owner_thread = threading.current_thread()
                 return True
             self._local.release()
             return False
@@ -350,6 +352,7 @@ class FileRangeMutex(WaitablePrimitive):
         while True:
             if self._file.try_lock(self._index):
                 self._owner = threading.get_ident()
+                self._owner_thread = threading.current_thread()
                 return True
             if time.monotonic() >= stop_at:
                 self._local.release()
@@ -360,6 +363,12 @@ class FileRangeMutex(WaitablePrimitive):
         if self._owner is not None:
             return f'поток {self._owner} процесса {os.getpid()}'
         return f'другой процесс (байт {self._index} файла {self._file.path})'
+
+    def _holders_alive(self):
+        """Минимум для ожидающего: поток-держатель этого процесса жив; держатель в другом процессе — ОС отпустит
+        замок записи при его смерти сама, поэтому проверять нечего."""
+        owner = self._owner_thread
+        return owner is None or owner.is_alive()
 
     def acquire(self, sanity, quantum=None):
         validate_sanity(sanity)
@@ -377,6 +386,7 @@ class FileRangeMutex(WaitablePrimitive):
         if self._owner != threading.get_ident():
             raise RuntimeError(f'release «{self._name}»: мьютекс не взят этим потоком (держит {self._owner})')
         self._owner = None
+        self._owner_thread = None
         try:
             self._file.unlock(self._index)
         finally:
@@ -473,6 +483,8 @@ class SharedReadWriteLock(WaitablePrimitive):
             raise ValueError(f'блок держателей [{offset}, {offset + layout.size}) вне буфера длиной {length}')
         self._at = offset
         self._mutex = mutex
+        #: `sanity` внутренних захватов служебного мьютекса — минимум «держатель жив» (арх 006 §2), не константа.
+        self._mutex_sanity = holders_alive_sanity(mutex)
         self._layout = layout
         self._readers_at = offset + layout.readers_at
         self._writers_at = offset + layout.writers_at
@@ -674,7 +686,7 @@ class SharedReadWriteLock(WaitablePrimitive):
     def try_acquire_read(self):
         if self._writing():
             return False
-        if self._attempt_read(lambda: True):
+        if self._attempt_read(self._mutex_sanity):
             self._thread.reads = self._reads() + 1
             self._on_acquired(settings.debug_mode())
             return True
@@ -685,7 +697,7 @@ class SharedReadWriteLock(WaitablePrimitive):
             raise RuntimeError(f'release_read «{self._name}»: этот поток чтения не держит')
         me = os.getpid()
         self._thread.reads = self._reads() - 1
-        with self._mutex.held(lambda: True):
+        with self._mutex.held(self._mutex_sanity):
             index = self._find_slot(self._readers_at, self._layout.readers, me, self._reader_hint)
             pid, held, heartbeat, token = self._slot(self._readers_at, index) if index >= 0 else (0, 0, 0.0, 0)
             lost = pid != me or held <= 0
@@ -767,13 +779,13 @@ class SharedReadWriteLock(WaitablePrimitive):
                 self._wait(sanity, quantum, lambda timeout: self._poll(self._attempt_write, timeout, sanity),
                            what='захват на запись')
             finally:
-                self._register_waiting(lambda: True, -1)
+                self._register_waiting(self._mutex_sanity, -1)
         self._on_acquired(settings.debug_mode())
 
     def try_acquire_write(self):
         if self._reads() > 0 or self._writing():
             return False
-        if self._attempt_write(lambda: True):
+        if self._attempt_write(self._mutex_sanity):
             self._on_acquired(settings.debug_mode())
             return True
         return False
@@ -783,7 +795,7 @@ class SharedReadWriteLock(WaitablePrimitive):
         if not epoch:
             raise RuntimeError(f'release_write «{self._name}»: этот поток запись не держит')
         self._thread.epoch = 0
-        with self._mutex.held(lambda: True):
+        with self._mutex.held(self._mutex_sanity):
             head = self._head()
             owned = head[0] == os.getpid() and head[1] == threading.get_ident() and head[3] == epoch
             if owned:
@@ -805,14 +817,14 @@ class SharedReadWriteLock(WaitablePrimitive):
         """Под служебным замком: этот поток всё ещё писатель с эпохой `epoch` (замок не отобран)."""
         if not epoch:
             return False
-        with self._mutex.held(lambda: True):
+        with self._mutex.held(self._mutex_sanity):
             head = self._head()
             return head[0] == os.getpid() and head[1] == threading.get_ident() and head[3] == epoch
 
     def refresh(self):
         """Обновить heartbeat своего удержания (долгая работа под замком: копия толстого значения)."""
         me = os.getpid()
-        with self._mutex.held(lambda: True):
+        with self._mutex.held(self._mutex_sanity):
             now = self._clock()
             if self._writing() and self._get_q(_W_PID) == me:
                 _d.pack_into(self._buf, self._at + _W_HB, now)
@@ -831,7 +843,7 @@ class SharedReadWriteLock(WaitablePrimitive):
 
     def sweep_dead(self):
         """Вымести мёртвых держателей; вернуть pid мёртвого писателя (слот стёрт) или 0."""
-        with self._mutex.held(lambda: True):
+        with self._mutex.held(self._mutex_sanity):
             now = self._clock()
             self._sweep_slots(self._readers_at, self._layout.readers, _READERS_TOTAL, now)
             self._sweep_slots(self._writers_at, self._layout.writers, _WAITING_TOTAL, now)

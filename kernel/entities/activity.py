@@ -191,7 +191,7 @@ class ActivityInfo:
     kind: str
     emitter_id: object
     room_id: object
-    created: str | None
+    created: object | None          # `datetime` с поясом из `system_acts.local_datetime()`
     lineage: tuple
     is_root: bool
     generation: int

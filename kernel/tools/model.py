@@ -235,7 +235,7 @@ class RunningTool:
     tool_name: str
     owner: str
     room_id: object
-    started: str | None
+    started: object | None          # `datetime` с поясом
     stage: str
     stop_reason: str | None
     timeout: int

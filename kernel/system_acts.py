@@ -8,6 +8,8 @@
 случайностью — диагностируемая ошибка. Каждый вызов здесь — полный конвейер акта (события, затенение, граница).
 """
 
+import datetime
+
 from kernel.acts import scope as acts_scope
 
 _acts = None
@@ -72,10 +74,22 @@ def local_time():
         return _bound('местное время').local.run().value
 
 
+def local_datetime():
+    """Местное время как `datetime` с поясом — единственное представление времени у сущностей ядра (вердикт
+    архитектора, ревизия 1.1–1.10): создание активности, старт исполнения, время события, оповещение, запись скоупа."""
+    year, month, day, hour, minute, second, micro, offset = local_time()
+    zone = datetime.timezone(datetime.timedelta(seconds=offset))
+    return datetime.datetime(year, month, day, hour, minute, second, micro, tzinfo=zone)
+
+
+def local_datetime_or_none():
+    """То же, но до привязки актов — `None` (оповещения и записи фазы сборки)."""
+    return local_datetime() if _acts is not None else None
+
+
 def wall_clock_text():
-    """`ЧЧ:ММ:СС.ммм` местного времени для строк boot-лога и оповещений."""
-    _, _, _, hour, minute, second, micro, _ = local_time()
-    return f'{hour:02d}:{minute:02d}:{second:02d}.{micro // 1000:03d}'
+    """`ЧЧ:ММ:СС.ммм` местного времени — только для строк boot-лога (человеку в файл), не для хранения."""
+    return local_datetime().strftime('%H:%M:%S.%f')[:-3]
 
 
 def wall_clock_text_or_dash():

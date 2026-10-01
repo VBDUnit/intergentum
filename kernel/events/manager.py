@@ -340,7 +340,7 @@ class KernelEventManager(KernelSubsystem):
             payload = factory()
             if not isinstance(payload, EventPayload):
                 raise TypeError(f'фабрика нагрузки события «{name}» вернула {type(payload).__name__}, не EventPayload')
-        payload = dataclasses.replace(payload, event=name, initiator=current_module(), time=system_acts.wall_clock_text())
+        payload = dataclasses.replace(payload, event=name, initiator=current_module(), time=system_acts.local_datetime())
         # Шаг 2 — каскад: глубина и хвост в контексте, порог и детектор повторений; `finally` внутри `with`.
         with cascade_step(name) as step:
             if step.depth > self._limit:

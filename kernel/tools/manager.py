@@ -772,7 +772,7 @@ class KernelToolManager(KernelSubsystem):
         return Message((TextChunk(texts.pick(bank, language).format(**values)),), author=room.id)
 
     def _register_execution(self, execution):
-        execution.started = system_acts.wall_clock_text()
+        execution.started = system_acts.local_datetime()
         self._executions.set(execution.activity_id, execution)
         execution.handle = TaskHandle(f'tools.body:{execution.tool_name}',
                                       lambda handle: self._task_done(execution, handle))

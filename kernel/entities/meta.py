@@ -192,9 +192,9 @@ def _scope_record(legit_across_epochs):
 
 
 def _entered_stamp():
-    # Метка входа — данные для сторожей хозяев ключей; берётся у ядра актом времени, если акты живы.
+    # Метка входа — данные для сторожей хозяев ключей: `datetime` с поясом от ядра, если акты живы, иначе `None`.
     from kernel import system_acts
-    return system_acts.wall_clock_text_or_dash()
+    return system_acts.local_datetime_or_none()
 
 
 def _record_alive(record, epoch):

@@ -24,7 +24,6 @@ RW-структуры лент.
 Мета сообщения в ленте привязана к ленте (`_MessageMetaHost`): её мутация идёт через
 `kernel_change_message_meta_atomic` с событиями изменения сообщения (`meta_changed=True`, арх 011).
 """
-import datetime
 
 from kernel import system_acts
 from kernel.action_context import action_context_snapshot, current_identity, current_module
@@ -205,10 +204,9 @@ class KernelActivityManager(KernelSubsystem):
     def _emit_after(self, pair, factory):
         return self._events.kernel_emit_lazy_atomic(pair[1], factory)
 
-    def _now(self):
-        year, month, day, hour, minute, second, micro, offset = system_acts.local_time()
-        zone = datetime.timezone(datetime.timedelta(seconds=offset))
-        return datetime.datetime(year, month, day, hour, minute, second, micro, tzinfo=zone)
+    @staticmethod
+    def _now():
+        return system_acts.local_datetime()
 
     @staticmethod
     def _default_author():
@@ -438,7 +436,7 @@ class KernelActivityManager(KernelSubsystem):
                                                                 params=params))
         identifier = AgentActivityId.generate()
         activity = AgentActivity(self, identifier, emitter.id if emitter is not None else None, room_id,
-                                 system_acts.wall_clock_text(), Feed(identifier.value), self._lineage_for(emitter, room_id))
+                                 system_acts.local_datetime(), Feed(identifier.value), self._lineage_for(emitter, room_id))
         activity._feed.subscribe(activity, container=True)
         self._apply_meta_pairs(activity.meta, params.meta)
         self._register(activity)
@@ -468,7 +466,7 @@ class KernelActivityManager(KernelSubsystem):
         self._emit_before(CREATE_TOOL, lambda: ActivityPayload(kind=TOOL, emitter_id=emitter.id, room_id=room_id,
                                                                params=params))
         identifier = ToolActivityId.generate()
-        activity = self._new_tool_activity(identifier, emitter.id, room_id, system_acts.wall_clock_text(),
+        activity = self._new_tool_activity(identifier, emitter.id, room_id, system_acts.local_datetime(),
                                            Feed(identifier.value), self._lineage_for(emitter, room_id), params, tool)
         activity._feed.subscribe(activity, container=True)
         self._apply_meta_pairs(activity.meta, params.meta)
@@ -504,7 +502,7 @@ class KernelActivityManager(KernelSubsystem):
         room_id = RoomId.generate()
         root_id = ToolActivityId.generate() if tool_rooted else AgentActivityId.generate()
         feed = Feed(root_id.value)
-        created = system_acts.wall_clock_text()
+        created = system_acts.local_datetime()
         stored_arguments = tools.masked_arguments(spawner, tuple(arguments.items())) if spawner is not None else ()
         checked = launch_check is not None or (tool_rooted and root_params.launch_check is not None)
         room = ROOM_CLASSES[isolation](self, room_id, emitter_id, parent_room, created, feed,

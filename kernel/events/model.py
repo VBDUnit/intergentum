@@ -69,7 +69,7 @@ class EventPayload:
 
     event: str | None = None
     initiator: str | None = None
-    time: str | None = None
+    time: object | None = None      # `datetime` с поясом из `system_acts.local_datetime()`
     substituted_by: tuple = ()
 
     SUBSTITUTABLE = frozenset()
