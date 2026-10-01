@@ -74,7 +74,7 @@
 | `frame_scope` | `kernel/action_context.py` | — |
 | `action_context_snapshot` | `kernel/action_context.py` | Снимок-кортеж кадров текущего контекста (внутреннее чтение; модулям — `kernel_get_action_context_atomic`). |
 | `current_frame` | `kernel/action_context.py` | — |
-| `current_module` | `kernel/action_context.py` | Каноническое имя модуля с вершины стека или `None` (источник оповещений, авторство). |
+| `current_module` | `kernel/action_context.py` | Имя модуля с вершины стека или `None` — структурный факт «чей код исполняется» (для кадров и гейтов); |
 | `identity_of` | `kernel/action_context.py` | Идентичность владения по имени модуля — единственное место вывода (арх 040 §2.1; арх 060 «Имя модуля»: |
 | `module_of_identity` | `kernel/action_context.py` | Обратно: имя модуля для кадра контекста по идентичности владения; у ядра модуля нет — `None` |
 | `current_identity` | `kernel/action_context.py` | Идентичность вызывающего для владения: `identity_of` имени модуля с вершины стека. |

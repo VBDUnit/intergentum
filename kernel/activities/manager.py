@@ -28,8 +28,7 @@ RW-структуры лент.
 import asyncio
 
 from kernel import system_acts
-from kernel.action_context import (FRAME_TOOL_BODY, KERNEL_IDENTITY, action_context_snapshot, current_identity,
-                                   current_module)
+from kernel.action_context import FRAME_TOOL_BODY, KERNEL_IDENTITY, action_context_snapshot, current_identity
 from kernel.activities.errors import (ActivityNotFoundError, ActivityParamsError, ChunkNotFoundError, FeedRangeError,
                                       IsolationNotSupportedError, MessageNotFoundError, MetaModeError,
                                       RootActivityError)
@@ -553,7 +552,7 @@ class KernelActivityManager(KernelSubsystem):
         из кода модуля, не из тела тула."""
         if emitter_activity_id is not None:
             return self._activity(emitter_activity_id)
-        if current_module() is None or any(frame.kind == FRAME_TOOL_BODY for frame in action_context_snapshot()):
+        if current_identity() == KERNEL_IDENTITY or any(frame.kind == FRAME_TOOL_BODY for frame in action_context_snapshot()):
             raise ActivityParamsError('комната без эмиттера — только из кода модуля, не из тела тула')
         return None
 

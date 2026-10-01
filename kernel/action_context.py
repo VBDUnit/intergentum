@@ -87,7 +87,8 @@ def current_frame():
 
 
 def current_module():
-    """Каноническое имя модуля с вершины стека или `None` (источник оповещений, авторство)."""
+    """Имя модуля с вершины стека или `None` — структурный факт «чей код исполняется» (для кадров и гейтов);
+    всё, что отвечает на вопрос «кто» наружу, — `current_identity()`."""
     for frame in reversed(_stack.get()):
         if frame.module is not None:
             return frame.module

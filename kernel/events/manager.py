@@ -25,7 +25,7 @@ import re
 
 from kernel import system_acts
 from kernel.action_context import (ActionFrame, FRAME_HANDLER, KERNEL_IDENTITY, action_context_snapshot,
-                                   current_identity, current_module, frame_scope, identity_of)
+                                   current_identity, frame_scope, identity_of)
 from kernel.atomic import (atomic_operation, current_operation_name, detached_context, in_act_body,
                            in_atomic_operation, sync_handler_scope)
 from kernel.events.cascade import cascade_step, find_cascade_ring
@@ -332,7 +332,7 @@ class KernelEventManager(KernelSubsystem):
             payload = factory()
             if not isinstance(payload, EventPayload):
                 raise TypeError(f'фабрика нагрузки события «{name}» вернула {type(payload).__name__}, не EventPayload')
-        payload = dataclasses.replace(payload, event=name, initiator=current_module(), time=system_acts.local_datetime())
+        payload = dataclasses.replace(payload, event=name, initiator=current_identity(), time=system_acts.local_datetime())
         # Шаг 2 — каскад: глубина и хвост в контексте, порог и детектор повторений; `finally` внутри `with`.
         with cascade_step(name) as step:
             if step.depth > self._limit:
