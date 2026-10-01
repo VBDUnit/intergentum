@@ -3,7 +3,7 @@
 """`KernelToolManager` — реестр тулов и обвязка исполнения инструментальных активностей (концепт 044; арх 044;
 арх 020 §2–§4; арх 030 §1; приложение к ТЗ 1.10; записка `design_tools_manager.md`).
 
-Шасси (навык `kernel` §9): реестры имён и алиасов (`ReadWriteDict`, одно casefold-пространство), состояние тула
+Шасси (навык `kernel` §9): реестры имён и алиасов (`EntityRegistry` ядра, одно casefold-пространство), состояние тула
 (`enabled`, `deleting`), реестр исполнений (`ConcurrentDict` id активности → запись), гейты регистрации, тикер
 таймаутов (1 Гц, на паузе стоит), упрощённая регистрация «тул [+ приватный акт]», комнатные регистрации
 (приложение §4а, третий круг: корень-тул из нагрузки следующего вызова, корень-агент через синхронную функцию
@@ -57,7 +57,7 @@ from sync.async_floor import AsyncAutoResetEvent
 from sync.base import in_loop_thread
 from sync.tasks import TaskHandle
 from sync.collections_concurrent import ConcurrentDict
-from sync.collections_rw import ReadWriteDict
+from kernel.registry import EntityRegistry, emit_registry_event
 from sync.timers import AsyncPeriodicTimer
 
 #: Производные события операций реестра (050 §2).
@@ -140,11 +140,9 @@ class KernelToolManager(KernelSubsystem):
     def __init__(self, kernel):
         super().__init__(kernel, 'tools')
         settings = kernel.settings
-        self._tools = ReadWriteDict('tools.registry')
-        self._aliases = ReadWriteDict('tools.aliases')
+        self._registry = EntityRegistry('tools.registry')         # имя → `Tool`; снимок для чтений публикует реестр
+        self._aliases = EntityRegistry('tools.aliases')           # алиас → имя тула
         #: Опубликованные снимки реестров (casefold → …): подменяются целиком под `KernelLock`, читаются безлоково.
-        self._view = {}
-        self._alias_view = {}
         self._state = ConcurrentDict('tools.state')
         self._executions = ConcurrentDict('tools.executions')
         self._overrides = {}                   # модуль → {имя тула → секунды} (оператор, `[tool_timeouts]`; шов 1.13)
@@ -191,13 +189,9 @@ class KernelToolManager(KernelSubsystem):
     def _quantum_value(self):
         return self._quantum if self._quantum is not None else sync_settings.current().quantum
 
-    def _publish(self):
-        self._view = dict(self._tools.snapshot())
-        self._alias_view = dict(self._aliases.snapshot())
-
-    def _emit_registry(self, pair, index, tool, owner, operation):
-        return self._events.kernel_emit_lazy_atomic(pair[index], lambda: ToolRegistryPayload(
-            tool=tool, owner=owner, operation=operation))
+    def _registry_event(self, pair, index, tool, owner, operation):
+        return emit_registry_event(self._events, pair[index], lambda: ToolRegistryPayload(
+            tool=tool, owner=owner, operation=operation), ToolRegistrationError, f'{operation} тула «{tool}»')
 
     def _visible(self, tool, identity):
         return tool.visible or tool.owner == identity
@@ -207,13 +201,13 @@ class KernelToolManager(KernelSubsystem):
         key = text.casefold() if isinstance(text, str) else None
         if key is None:
             return None
-        tool = self._view.get(key)
+        tool = self._registry.get(key)
         if tool is not None:
             return tool, False
         if include_aliases:
-            name = self._alias_view.get(key)
+            name = self._aliases.get(key)
             if name is not None:
-                return self._view[name], True
+                return self._registry.get(name), True
         return None
 
     def _state_of(self, name):
@@ -247,10 +241,10 @@ class KernelToolManager(KernelSubsystem):
 
     def _check_collisions(self, name, aliases, *, except_tool=None):
         for key in (name,) + aliases:
-            owner = self._view.get(key)
+            owner = self._registry.get(key)
             if owner is None:
-                alias_of = self._alias_view.get(key)
-                owner = self._view.get(alias_of) if alias_of is not None else None
+                alias_of = self._aliases.get(key)
+                owner = self._registry.get(alias_of) if alias_of is not None else None
             if owner is None or owner is except_tool:
                 continue
             state = self._state_of(owner.name)
@@ -292,18 +286,16 @@ class KernelToolManager(KernelSubsystem):
 
     def _add(self, tool):
         self._check_collisions(tool.name, tool.aliases)
-        self._tools.set(tool.name, tool)
+        self._registry.set(tool.name, tool)
         for alias in tool.aliases:
             self._aliases.set(alias, tool.name)
         self._state.set(tool.name, _ToolState())
-        self._publish()
 
     def _remove(self, tool):
-        self._tools.try_remove(tool.name)
+        self._registry.try_remove(tool.name)
         for alias in tool.aliases:
             self._aliases.try_remove(alias)
         self._state.try_remove(tool.name)
-        self._publish()
 
     # --- регистрация, изменение, удаление ---
 
@@ -317,9 +309,9 @@ class KernelToolManager(KernelSubsystem):
                            meta=meta, visible=visible, required=required, wraps_next_call=wraps_next_call,
                            default_timeout=default_timeout, timeout_text=timeout_text, owner=owner)
         self._check_collisions(tool.name, tool.aliases)
-        self._emit_registry(REGISTER, 0, tool.name, owner, 'регистрация')
+        self._registry_event(REGISTER, 0, tool.name, owner, 'регистрация')
         self._add(tool)
-        self._emit_registry(REGISTER, 1, tool.name, owner, 'регистрация')
+        self._registry_event(REGISTER, 1, tool.name, owner, 'регистрация')
         return self._info(tool)
 
     def _register_room_tool(self, events, name, description, arguments, root, wraps_next_call, aliases, group, meta,
@@ -329,9 +321,9 @@ class KernelToolManager(KernelSubsystem):
                            visible=visible, required=required, wraps_next_call=wraps_next_call,
                            default_timeout=default_timeout, timeout_text=timeout_text, owner=owner, room_root=root)
         self._check_collisions(tool.name, tool.aliases)
-        self._emit_registry(events, 0, tool.name, owner, what)
+        self._registry_event(events, 0, tool.name, owner, what)
         self._add(tool)
-        self._emit_registry(events, 1, tool.name, owner, what)
+        self._registry_event(events, 1, tool.name, owner, what)
         return self._info(tool)
 
     @atomic_operation('tools.register_tool_room')
@@ -402,9 +394,9 @@ class KernelToolManager(KernelSubsystem):
             if act_name is not None:
                 self._kernel.acts.kernel_delete_act_atomic(act_name)
             raise
-        self._emit_registry(REGISTER_SIMPLE, 0, tool.name, owner, 'упрощённая регистрация')
+        self._registry_event(REGISTER_SIMPLE, 0, tool.name, owner, 'упрощённая регистрация')
         self._add(tool)
-        self._emit_registry(REGISTER_SIMPLE, 1, tool.name, owner, 'упрощённая регистрация')
+        self._registry_event(REGISTER_SIMPLE, 1, tool.name, owner, 'упрощённая регистрация')
         return SimpleToolRegistration(self._info(tool), act_name)
 
     @staticmethod
@@ -451,10 +443,9 @@ class KernelToolManager(KernelSubsystem):
                                timeout_text=values['timeout_text'], owner=owner,
                                room_root=(tool.room_root if changes.root is ABSENT else changes.root)
                                if tool.is_room_tool else None)
-        self._emit_registry(UPDATE, 0, tool.name, owner, 'изменение')
-        self._tools.set(tool.name, replaced)
-        self._publish()
-        self._emit_registry(UPDATE, 1, tool.name, owner, 'изменение')
+        self._registry_event(UPDATE, 0, tool.name, owner, 'изменение')
+        self._registry.set(tool.name, replaced)
+        self._registry_event(UPDATE, 1, tool.name, owner, 'изменение')
         return self._info(replaced)
 
     @atomic_operation('tools.delete')
@@ -465,14 +456,14 @@ class KernelToolManager(KernelSubsystem):
         live = self._live_activity_ids(tool.name)
         if live:
             raise ToolInUseError(tool.name, live)
-        self._emit_registry(DELETE, 0, tool.name, owner, 'удаление')
+        self._registry_event(DELETE, 0, tool.name, owner, 'удаление')
         self._remove(tool)
-        self._emit_registry(DELETE, 1, tool.name, owner, 'удаление')
+        self._registry_event(DELETE, 1, tool.name, owner, 'удаление')
 
     @atomic_operation('tools.mark_deleting')
     def _mark_deleting_atomic(self, name, deleting):
         owner = self._identity()
-        tool = self._require(name, owner, for_owner=True) if deleting else self._view.get(name)
+        tool = self._require(name, owner, for_owner=True) if deleting else self._registry.get(name)
         if tool is None:
             return None
         state = self._state_of(tool.name)
@@ -513,9 +504,9 @@ class KernelToolManager(KernelSubsystem):
     def kernel_set_tool_enabled_atomic(self, name, enabled):
         owner = self._identity()
         tool = self._require(name, owner, for_owner=True)
-        self._emit_registry(SET_ENABLED, 0, tool.name, owner, 'включение' if enabled else 'выключение')
+        self._registry_event(SET_ENABLED, 0, tool.name, owner, 'включение' if enabled else 'выключение')
         self._state_of(tool.name).enabled = bool(enabled)
-        self._emit_registry(SET_ENABLED, 1, tool.name, owner, 'включение' if enabled else 'выключение')
+        self._registry_event(SET_ENABLED, 1, tool.name, owner, 'включение' if enabled else 'выключение')
 
     def _set_module_timeout_overrides(self, module, overrides):
         """Шов для менеджера модулей (1.13): переопределения оператора из `[tool_timeouts]`; только на новые вызовы."""
@@ -545,13 +536,13 @@ class KernelToolManager(KernelSubsystem):
     @atomic_operation('tools.get_all')
     def kernel_get_tools_atomic(self):
         identity = self._identity()
-        return tuple(self._info(tool) for key, tool in sorted(self._view.items())
+        return tuple(self._info(tool) for key, tool in self._registry.items()
                      if self._reads_visible(tool, identity))
 
     @atomic_operation('tools.get_in_group')
     def kernel_get_tools_in_group_atomic(self, group):
         identity = self._identity()
-        return tuple(self._info(tool) for key, tool in sorted(self._view.items())
+        return tuple(self._info(tool) for key, tool in self._registry.items()
                      if tool.group == group and self._reads_visible(tool, identity))
 
     @atomic_operation('tools.find_many')
@@ -564,7 +555,7 @@ class KernelToolManager(KernelSubsystem):
         identity = self._identity()
         pattern = pattern.casefold()
         out = []
-        for key, tool in sorted(self._view.items()):
+        for key, tool in self._registry.items():
             if wildcards.matches(pattern, key) and self._reads_visible(tool, identity):
                 out.append(self._info(tool))
                 if len(out) >= max_results:
@@ -581,7 +572,7 @@ class KernelToolManager(KernelSubsystem):
     @atomic_operation('tools.get_group_info')
     def kernel_get_group_info_atomic(self, group):
         identity = self._identity()
-        members = [tool for key, tool in sorted(self._view.items())
+        members = [tool for key, tool in self._registry.items()
                    if tool.group == group and self._reads_visible(tool, identity)]
         if not members:
             raise ToolNotFoundError(f'группа тулов «{group}» пуста или не существует')
@@ -1040,6 +1031,6 @@ class KernelToolManager(KernelSubsystem):
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
-        snapshot.update({'tools': len(self._view), 'aliases': len(self._alias_view),
+        snapshot.update({'tools': self._registry.size(), 'aliases': self._aliases.size(),
                          'running': self._executions.size(), 'pending': self._kernel.deferred_tasks_count()})
         return snapshot

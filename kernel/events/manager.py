@@ -36,6 +36,7 @@ from kernel.events.model import (EMPTY_RESULT, FORM_ASYNC_TASK, FORM_SYNC, FORMS
                                  EmitResult, EventKind, EventPayload, HandlerResult, Subscription, scope_of_name)
 from kernel.subsystem import KernelSubsystem
 from sync.atomic import Atomic
+from kernel.registry import EntityRegistry
 from sync.collections_rw import ReadWriteDict, ReadWriteList
 from kernel.tasks import schedule_or_defer_kernel_task
 from sync.tasks import TaskHandle
@@ -81,10 +82,7 @@ class KernelEventManager(KernelSubsystem):
 
     def __init__(self, kernel):
         super().__init__(kernel, 'events')
-        self._states = ReadWriteDict('events.kinds')
-        #: Опубликованный снимок реестра типов для горячего пути: обычный словарь, подменяется целиком под
-        #: `KernelLock` при регистрации; читается без замка (ссылка атомарна, содержимое не мутируется).
-        self._view = {}
+        self._kinds = EntityRegistry('events.kinds')              # имя типа → `_KindState`; снимок публикует реестр
         self._by_id = ReadWriteDict('events.subscriptions')
         self._ids = Atomic(0)
         self._criticality = _default_criticality
@@ -100,16 +98,11 @@ class KernelEventManager(KernelSubsystem):
     def _start(self):
         # Производные типы объявленных операций: скоуп из постфикса операции, владелец — ядро.
         for name, scope, operation in declared_operation_events():
-            self._states.try_add(name, _KindState(EventKind(name, f'производное событие операции {operation}',
-                                                            KERNEL_OWNER, scope)))
+            self._kinds.try_add(name, _KindState(EventKind(name, f'производное событие операции {operation}',
+                                                           KERNEL_OWNER, scope)))
         # Смысловые типы, объявленные на уровне процесса подсистемами, стартующими раньше (акты; арх 041 §7).
         for name, scope, description in declared_event_kinds():
-            self._states.try_add(name, _KindState(EventKind(name, description, KERNEL_OWNER, scope)))
-        self._publish_view()
-
-    def _publish_view(self):
-        """Опубликовать новый снимок реестра типов (под `KernelLock`); старый снимок дочитают его читатели."""
-        self._view = dict(self._states.snapshot())
+            self._kinds.try_add(name, _KindState(EventKind(name, description, KERNEL_OWNER, scope)))
 
     # --- служебное ---
 
@@ -125,7 +118,7 @@ class KernelEventManager(KernelSubsystem):
 
     def has_subscribers(self, name):
         """Есть ли подписчики у типа — чтение опубликованного снимка без замков (горячий путь эмитентов)."""
-        state = self._view.get(name)
+        state = self._kinds.get(name)
         if state is None:
             raise KeyError(f'типа события «{name}» нет в реестре: тип регистрируют раньше подписчиков и эмитентов')
         return state.total > 0
@@ -135,7 +128,7 @@ class KernelEventManager(KernelSubsystem):
         return current_identity()
 
     def _state(self, name):
-        state = self._view.get(name)
+        state = self._kinds.get(name)
         if state is None:
             raise KeyError(f'типа события «{name}» нет в реестре: тип регистрируют раньше подписчиков и эмитентов')
         return state
@@ -157,25 +150,24 @@ class KernelEventManager(KernelSubsystem):
         if not isinstance(description, str):
             raise EventKindError(f'описание типа «{name}» — строка')
         kind = EventKind(name, description, self._owner(), scope)
-        if not self._states.try_add(name, _KindState(kind)):
+        if not self._kinds.try_add(name, _KindState(kind)):
             raise EventKindError(f'тип события «{name}» уже зарегистрирован (владелец «{self._state(name).kind.owner}»)')
-        self._publish_view()
         return kind
 
     @atomic_operation('events.kind_exists')
     def kernel_event_kind_exists_atomic(self, name):
-        return self._states.contains(name)
+        return self._kinds.contains(name)
 
     @atomic_operation('events.get_kinds')
     def kernel_get_event_kinds_atomic(self):
-        return tuple(state.kind for state in self._states.values_snapshot())
+        return tuple(state.kind for state in self._kinds.values())
 
     # --- подписки ---
 
     @atomic_operation('events.subscribe')
     def kernel_subscribe_atomic(self, name, handler, form, priority=0, emits=()):
         """Подписка: владелец из контекста; не идемпотентна; форма ↔ класс обработчика; `emits`-граф без синхронных колец."""
-        state = self._view.get(name)
+        state = self._kinds.get(name)
         if state is None:
             raise SubscriptionError(f'подписка на несуществующий тип «{name}»: тип регистрируют раньше подписчиков')
         if not callable(handler):
@@ -191,7 +183,7 @@ class KernelEventManager(KernelSubsystem):
             raise SubscriptionError(f'приоритет — знаковое целое, получено {priority!r}')
         emits = tuple(emits)
         for emitted in emits:
-            if not self._states.contains(emitted):
+            if not self._kinds.contains(emitted):
                 raise SubscriptionError(f'в emits подписки на «{name}» назван несуществующий тип «{emitted}»')
         owner = self._owner()
         if any(sub.handler is handler for sub in state.subs.snapshot()):
@@ -316,7 +308,7 @@ class KernelEventManager(KernelSubsystem):
     def _emit(self, name, payload, factory, locked):
         # Шаг 0 — снимок реестра без замка; постфикс типа обязан совпадать с классом эмита (арх 050 §1–§2);
         # неатомарный эмит из-под замка — нарушение класса (линтер и здесь).
-        state = self._view.get(name)
+        state = self._kinds.get(name)
         if state is None:
             raise KeyError(f'типа события «{name}» нет в реестре: тип регистрируют раньше подписчиков и эмитентов')
         if (state.kind.scope == SCOPE_UNDER_LOCK) != locked:
@@ -457,7 +449,7 @@ class KernelEventManager(KernelSubsystem):
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
-        snapshot.update({'kinds': self._states.size(), 'subscriptions': self._by_id.size(),
+        snapshot.update({'kinds': self._kinds.size(), 'subscriptions': self._by_id.size(),
                          'pending_async': self.pending_async_count(),
                          'loop_attached': self._kernel.event_loop is not None,
                          'emits': self._emits.get(), 'vetoes': self._vetoes.get(), 'stops': self._stops.get(),

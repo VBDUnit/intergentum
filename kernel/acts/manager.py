@@ -8,7 +8,7 @@
 из поставщиков `kernel/acts/builtin/`); одна пара событий на вызов, ленивая нагрузка; сам ни на что не
 подписывается.
 
-Реестр — `ReadWriteDict` плюс опубликованный словарь-снимок для горячего пути; мутации — атомарные операции
+Реестр — `EntityRegistry` ядра (RW-словарь внутри плюс опубликованный снимок для горячего пути); мутации — атомарные операции
 под `KernelLock`, путь вызова акта глобальный лок не трогает. Карантины — по модулю, лениво. Сторож честности
 меряет атомарные акты телом акта времени (он сам не меряется).
 """
@@ -37,6 +37,7 @@ from kernel.events import (KERNEL_OWNER, SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK, d
                            declare_operation_events)
 from kernel.subsystem import KernelSubsystem
 from sync.atomic import Atomic
+from kernel.registry import EntityRegistry, emit_registry_event
 from sync.collections_rw import ReadWriteDict
 
 #: Имя акта — `домен.объект.операция`: латиница, цифры, `_`, `.`; не с цифры; не меньше двух сегментов.
@@ -73,9 +74,7 @@ class KernelExternalActsManager(KernelSubsystem):
 
     def __init__(self, kernel):
         super().__init__(kernel, 'acts')
-        self._registry = ReadWriteDict('acts.registry')
-        #: Опубликованный снимок реестра (имя → акт): подменяется целиком под `KernelLock`, читается без замков.
-        self._view = {}
+        self._registry = EntityRegistry('acts.registry')          # снимок для горячего пути публикует сам реестр
         self._quarantines = ReadWriteDict('acts.quarantines')
         settings = kernel.settings
         self._max_objects = settings.act_max_objects
@@ -104,20 +103,19 @@ class KernelExternalActsManager(KernelSubsystem):
                 self.kernel_register_act_atomic(spec.name, spec.body, spec.categories, spec.arguments, spec.sync,
                                                 spec.description, kind=spec.kind, visibility=spec.visibility,
                                                 wrapper=spec.wrapper)
-        self._clock_act = self._view[providers.CLOCK_ACT_NAME]
+        self._clock_act = self._registry.get(providers.CLOCK_ACT_NAME)
         self._clock_act._measured = False                 # акт времени сам не замеряется — иначе бесконечность
         self._clock = self._clock_act.run
         # Дверь ядра к системным актам: с этого момента у ядра есть время и случайность (арх 041_builtin «sys»).
-        system_acts.bind(self._clock_act, self._view[providers.WALL_CLOCK_ACT_NAME],
-                         self._view[providers.LOCAL_TIME_ACT_NAME], self._view[providers.ENTROPY_ACT_NAME],
-                         self._view[providers.PID_ACT_NAME])
+        get = self._registry.get
+        system_acts.bind(self._clock_act, get(providers.WALL_CLOCK_ACT_NAME), get(providers.LOCAL_TIME_ACT_NAME),
+                         get(providers.ENTROPY_ACT_NAME), get(providers.PID_ACT_NAME))
 
     def _shutdown(self):
         system_acts.unbind()
-        for act in self._view.values():
+        for act in self._registry.values():
             act._kill()
         self._registry.clear()
-        self._view = {}
         self._quarantines.clear()
 
     # --- служебное ---
@@ -149,9 +147,6 @@ class KernelExternalActsManager(KernelSubsystem):
     def _identity():
         return current_identity()
 
-    def _publish_view(self):
-        self._view = dict(self._registry.snapshot())
-
     def _quarantine_for(self, module):
         found, store = self._quarantines.try_get(module)
         if found:
@@ -169,7 +164,7 @@ class KernelExternalActsManager(KernelSubsystem):
 
     def _visible(self, name, identity):
         """Акт по casefold-имени, если он виден вызывающему; иначе `None` (чужой приватный неотличим от отсутствия)."""
-        act = self._view.get(name)
+        act = self._registry.get(name)
         if act is None or not act.visible_to(identity):
             return None
         return act
@@ -247,17 +242,17 @@ class KernelExternalActsManager(KernelSubsystem):
         elif wrapper is not None:
             raise ActRegistrationError(f'акт «{name}»: обёртка только у ступени «wrapped», получена у «{kind}»')
 
-    def _emit_registry(self, event, act_name, owner, operation):
+    def _registry_event(self, event, act_name, owner, operation):
+        """Производное событие реестра общим контрактом ядра (`kernel/registry.py`) плюс счётчики диагностики."""
         if not self._subscribers(event):
             return None
         self._payloads_built.increment()
-        result = self._events.kernel_emit_lazy_atomic(
-            event, lambda: ActRegistryPayload(act=act_name, owner=owner, operation=operation))
-        if result.vetoes:
+        try:
+            return emit_registry_event(self._events, event, lambda: ActRegistryPayload(
+                act=act_name, owner=owner, operation=operation), ActRegistrationError, f'{operation} акта «{act_name}»')
+        except ActRegistrationError:
             self._vetoes.increment()
-            raise ActRegistrationError(f'{operation} акта «{act_name}» отвергнута вето: '
-                                       + '; '.join(f'{who}: {why}' for who, why in result.vetoes))
-        return result
+            raise
 
     # --- API реестра (атомарные, через ctx) ---
 
@@ -270,9 +265,9 @@ class KernelExternalActsManager(KernelSubsystem):
         self._check_body(name, body, sync)
         owner = self._identity()
         key = name.casefold()
-        if key in self._view:
+        if self._registry.contains(key):
             raise ActRegistrationError(f'имя акта «{name}» занято')       # без раскрытия чужого приватного
-        self._emit_registry(BEFORE_REGISTER, key, owner, 'регистрация')
+        self._registry_event(BEFORE_REGISTER, key, owner, 'регистрация')
         if kind == KIND_WRAPPED:
             act = WrappedExternalAct(self, key, body, wrapper, categories, arguments, sync, description, visibility,
                                      owner)
@@ -280,8 +275,7 @@ class KernelExternalActsManager(KernelSubsystem):
             act = ExternalAct(self, key, body, categories, arguments, sync, description, kind, visibility, owner)
         if not self._registry.try_add(key, act):
             raise ActRegistrationError(f'имя акта «{name}» занято')
-        self._publish_view()
-        self._emit_registry(AFTER_REGISTER, key, owner, 'регистрация')
+        self._registry_event(AFTER_REGISTER, key, owner, 'регистрация')
         return act
 
     @atomic_operation('acts.get_or_register')
@@ -307,25 +301,19 @@ class KernelExternalActsManager(KernelSubsystem):
                                        f'расстеняется (kernel_unshadow_act_atomic), а не удаляется')
         if act.owner != identity:
             raise ActRegistrationError(f'акт «{name}» принадлежит «{act.owner}»: удаляет только владелец')
-        self._emit_registry(BEFORE_DELETE, key, identity, 'удаление')
+        self._registry_event(BEFORE_DELETE, key, identity, 'удаление')
         act._kill()
         self._registry.try_remove(key)
-        self._publish_view()
-        self._emit_registry(AFTER_DELETE, key, identity, 'удаление')
+        self._registry_event(AFTER_DELETE, key, identity, 'удаление')
 
     @atomic_operation('acts.delete_all_of')
     def kernel_delete_all_acts_of_atomic(self, module):
         """Снять все акты модуля при его выгрузке (зовёт менеджер модулей); вернуть число снятых."""
-        removed = 0
-        for key, act in self._registry.snapshot():
-            if act.owner == module and not act.is_shadowed:
-                act._kill()
-                self._registry.try_remove(key)
-                removed += 1
-                self._notify('WARNING', 'acts.act_auto_removed', f'акт «{key}» модуля «{module}» снят при выгрузке')
-        if removed:
-            self._publish_view()
-        return removed
+        removed = self._registry.remove_where(lambda key, act: act.owner == module and not act.is_shadowed)
+        for key, act in removed:
+            act._kill()
+            self._notify('WARNING', 'acts.act_auto_removed', f'акт «{key}» модуля «{module}» снят при выгрузке')
+        return len(removed)
 
     @atomic_operation('acts.exists')
     def kernel_act_exists_atomic(self, name):
@@ -341,9 +329,8 @@ class KernelExternalActsManager(KernelSubsystem):
         identity = self._identity()
         pattern = pattern.casefold()
         out = []
-        for key in sorted(self._view):
+        for key, act in self._registry.items():
             if wildcards.matches(pattern, key):
-                act = self._view[key]
                 if act.visible_to(identity):
                     out.append(act)
                     if len(out) >= max_results:
@@ -360,7 +347,7 @@ class KernelExternalActsManager(KernelSubsystem):
     @atomic_operation('acts.get_all')
     def kernel_get_acts_atomic(self):
         identity = self._identity()
-        return tuple(act for key, act in sorted(self._view.items()) if act.visible_to(identity))
+        return tuple(act for key, act in self._registry.items() if act.visible_to(identity))
 
     # --- затенение (арх 041 §3.1) ---
 
@@ -389,9 +376,9 @@ class KernelExternalActsManager(KernelSubsystem):
         if new_kind == KIND_ATOMIC and act.kind != KIND_ATOMIC and wants_parameter(body, ORIGINAL_PARAMETER):
             raise ActRegistrationError(f'акт «{name}»: атомарный, затеняющий {act.kind}, оригинал звать не может '
                                        f'(параметр «{ORIGINAL_PARAMETER}» недопустим)')
-        self._emit_registry(BEFORE_SHADOW, key, identity, 'затенение')
+        self._registry_event(BEFORE_SHADOW, key, identity, 'затенение')
         act._set_shadow(_Shadow(identity, body, wrapper, new_kind))
-        self._emit_registry(AFTER_SHADOW, key, identity, 'затенение')
+        self._registry_event(AFTER_SHADOW, key, identity, 'затенение')
         return act
 
     @atomic_operation('acts.unshadow')
@@ -399,20 +386,20 @@ class KernelExternalActsManager(KernelSubsystem):
         """Снять своё затенение: акт ядра возвращается с исходным телом."""
         identity = self._identity()
         key = name.casefold()
-        act = self._view.get(key)
+        act = self._registry.get(key)
         if act is None or not act.is_shadowed:
             raise ActNotRegisteredError(f'акт «{name}» не затенён')
         if act.owner != identity:
             raise ActRegistrationError(f'акт «{name}» затенён модулем «{act.owner}»: расстеняет только затенитель')
-        self._emit_registry(BEFORE_UNSHADOW, key, identity, 'расстенение')
+        self._registry_event(BEFORE_UNSHADOW, key, identity, 'расстенение')
         act._set_shadow(None)
-        self._emit_registry(AFTER_UNSHADOW, key, identity, 'расстенение')
+        self._registry_event(AFTER_UNSHADOW, key, identity, 'расстенение')
 
     @atomic_operation('acts.unshadow_all_of')
     def kernel_unshadow_all_of_atomic(self, module):
         """Расстенить всё, что затенил модуль (выгрузка); вернуть число."""
         count = 0
-        for act in self._view.values():
+        for act in self._registry.values():
             if act.is_shadowed and act.owner == module:
                 act._set_shadow(None)
                 count += 1
@@ -512,8 +499,8 @@ class KernelExternalActsManager(KernelSubsystem):
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
-        snapshot.update({'acts': len(self._view), 'quarantines': self._quarantines.size(),
-                         'shadowed': sum(1 for act in self._view.values() if act.is_shadowed),
+        snapshot.update({'acts': self._registry.size(), 'quarantines': self._quarantines.size(),
+                         'shadowed': sum(1 for act in self._registry.values() if act.is_shadowed),
                          'calls': self._calls.get(), 'vetoes': self._vetoes.get(),
                          'protocol_errors': self._protocol_errors.get(), 'payloads_built': self._payloads_built.get(),
                          'substitutions': self._substitutions.get(), 'guard': self._guard.debug_snapshot()})

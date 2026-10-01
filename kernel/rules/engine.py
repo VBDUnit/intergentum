@@ -8,7 +8,7 @@
 у классов, которые он обязан знать по канону: отрицание (цель нормализации `[не]`), константы (замена асинхронных
 узлов), заглушка (судьба ошибок загрузки).
 
-Реестр — `ReadWriteDict` плюс опубликованный словарь-снимок: мутации — атомарные операции под `KernelLock`,
+Реестр — `EntityRegistry` ядра (RW-словарь внутри плюс опубликованный снимок): мутации — атомарные операции под `KernelLock`,
 парсер и проверка читают снимок без замков. Модулям движок доступен через `ctx` (1.13); до него — методы
 подсистемы с идентичностью из `ActionContext`.
 """
@@ -29,7 +29,7 @@ from kernel.rules.schema import AssertionParameter, AssertionSchema
 from kernel.rules.errors import AssertionRaisedError, AssertionStubError
 from kernel.subsystem import KernelSubsystem
 from sync.collections_concurrent import ConcurrentDict
-from sync.collections_rw import ReadWriteDict
+from kernel.registry import EntityRegistry, emit_registry_event
 
 #: Производные события реестра (050 §2: у каждой мутирующей операции ядра — пара «перед/после»).
 BEFORE_REGISTER, AFTER_REGISTER = declare_operation_events('kernel_register_assertion_atomic')
@@ -55,9 +55,7 @@ class KernelRulesEngine(KernelSubsystem):
     def __init__(self, kernel):
         super().__init__(kernel, 'rules')
         settings = kernel.settings
-        self._registry = ReadWriteDict('rules.registry')
-        #: Опубликованный снимок реестра (casefold-имя → тип): подменяется целиком под `KernelLock`.
-        self._view = {}
+        self._registry = EntityRegistry('rules.registry')         # снимок для чтений без замка публикует сам реестр
         #: Рендерер текста ядра (заход 1.12) для флага полного рендера параметров: до 1.12 его нет — проверка узла с
         #: плейсхолдером внутри текста при включённом флаге честно бросает «недоступно».
         self._env = TreeEnvironment(self._read_global, settings.rules_max_reason_bytes,
@@ -88,7 +86,6 @@ class KernelRulesEngine(KernelSubsystem):
 
     def _shutdown(self):
         self._registry.clear()
-        self._view = {}
 
     def _register_intrinsics(self):
         """Классы, которые движок обязан знать сам (записка §2.1), — через ту же внутреннюю точку `_register`."""
@@ -119,9 +116,6 @@ class KernelRulesEngine(KernelSubsystem):
     def _identity():
         return current_identity()
 
-    def _publish_view(self):
-        self._view = dict(self._registry.snapshot())
-
     def _missing_prose_language(self, name, language):
         """Прозы на языке нет: предупреждение раз на пару «утверждение — язык», откат делает сам тип (арх 042 §3)."""
         if self._prose_warned.try_add((name, language), True):
@@ -135,27 +129,22 @@ class KernelRulesEngine(KernelSubsystem):
             raise LookupError(name)
         return value
 
-    def _emit_registry(self, event, name, owner, operation):
-        events = self._kernel.events
-        if not events.has_subscribers(event):
-            return
-        result = events.kernel_emit_lazy_atomic(
-            event, lambda: AssertionRegistryPayload(assertion=name, owner=owner, operation=operation))
-        if result.vetoes:
-            raise AssertionRegistrationError(f'{operation} утверждения «{name}» отвергнута вето: '
-                                             + '; '.join(f'{who}: {why}' for who, why in result.vetoes))
-
     def _register(self, assertion):
         """Единственная внутренняя точка регистрации — и для встроенных, и для модульных."""
         key = assertion.name
-        if key in self._view:
-            raise AssertionRegistrationError(f'имя утверждения «{key}» занято (владелец «{self._view[key].owner}»)')
-        self._emit_registry(BEFORE_REGISTER, key, assertion.owner, 'регистрация')
+        taken = self._registry.get(key)
+        if taken is not None:
+            raise AssertionRegistrationError(f'имя утверждения «{key}» занято (владелец «{taken.owner}»)')
+        self._registry_event(BEFORE_REGISTER, key, assertion.owner, 'регистрация')
         if not self._registry.try_add(key, assertion):
             raise AssertionRegistrationError(f'имя утверждения «{key}» занято')
-        self._publish_view()
-        self._emit_registry(AFTER_REGISTER, key, assertion.owner, 'регистрация')
+        self._registry_event(AFTER_REGISTER, key, assertion.owner, 'регистрация')
         return assertion
+
+    def _registry_event(self, event, name, owner, operation):
+        return emit_registry_event(self._kernel.events, event, lambda: AssertionRegistryPayload(
+            assertion=name, owner=owner, operation=operation), AssertionRegistrationError,
+            f'{operation} утверждения «{name}»')
 
     # --- API реестра (атомарные) ---
 
@@ -210,25 +199,21 @@ class KernelRulesEngine(KernelSubsystem):
         """Удалить утверждение — только владелец."""
         identity = self._identity()
         key = name.casefold() if isinstance(name, str) else name
-        assertion = self._view.get(key)
+        assertion = self._registry.get(key)
         if assertion is None:
             raise AssertionRegistrationError(f'утверждение «{name}» не зарегистрировано')
         if assertion.owner != identity:
             raise AssertionRegistrationError(f'утверждение «{name}» принадлежит «{assertion.owner}»: удаляет только '
                                              f'владелец')
-        self._emit_registry(BEFORE_DELETE, key, identity, 'удаление')
+        self._registry_event(BEFORE_DELETE, key, identity, 'удаление')
         self._registry.try_remove(key)
-        self._publish_view()
-        self._emit_registry(AFTER_DELETE, key, identity, 'удаление')
+        self._registry_event(AFTER_DELETE, key, identity, 'удаление')
 
     @atomic_operation('rules.delete_all_of')
     def kernel_delete_all_assertions_of_atomic(self, module):
         """Снять все утверждения модуля при его выгрузке (зовёт менеджер модулей); вернуть число снятых."""
-        removed = [key for key, assertion in self._registry.snapshot() if assertion.owner == module]
-        for key in removed:
-            self._registry.try_remove(key)
+        removed = [key for key, _ in self._registry.remove_where(lambda key, assertion: assertion.owner == module)]
         if removed:
-            self._publish_view()
             self._notify('WARNING', 'rules.assertions_auto_removed',
                          f'модуль «{module}»: снято утверждений {len(removed)} ({", ".join(removed[:10])}); деревья с '
                          f'ними при следующей загрузке получат заглушки')
@@ -236,12 +221,12 @@ class KernelRulesEngine(KernelSubsystem):
 
     @atomic_operation('rules.exists')
     def kernel_assertion_exists_atomic(self, name):
-        return isinstance(name, str) and name.casefold() in self._view
+        return isinstance(name, str) and self._registry.contains(name.casefold())
 
     @atomic_operation('rules.get_all')
     def kernel_get_assertions_atomic(self):
         """Кортеж зарегистрированных типов (неизменяемые объекты)."""
-        return tuple(self._view.values())
+        return tuple(self._registry.values())
 
     # --- деревья ---
 
@@ -249,7 +234,7 @@ class KernelRulesEngine(KernelSubsystem):
         """Собрать дерево из TOML-текста или готовой структуры (неатомарная: дерево бывает в миллион узлов)."""
         if name is not None and not isinstance(name, str):
             raise TypeError(f'имя дерева — строка или None, получено {type(name).__name__}')
-        builder = tree_parser.TreeParser(self._view, self._not, self._stub, self._env)
+        builder = tree_parser.TreeParser(self._registry, self._not, self._stub, self._env)
         return builder.parse(source, format, name=name, strict=strict)
 
     def kernel_serialize_assertion_tree_non_atomic(self, tree, format='toml'):
@@ -304,8 +289,8 @@ class KernelRulesEngine(KernelSubsystem):
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
-        snapshot['assertions'] = len(self._view)
+        snapshot['assertions'] = self._registry.size()
         snapshot['by_owner'] = {}
-        for assertion in self._view.values():
+        for assertion in self._registry.values():
             snapshot['by_owner'][assertion.owner] = snapshot['by_owner'].get(assertion.owner, 0) + 1
         return snapshot
