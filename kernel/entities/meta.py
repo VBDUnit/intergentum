@@ -7,12 +7,19 @@
 ответственности (вердикт архитектора по F-02 ревизии 1.1–1.10): потокобезопасная работа с ключами и значениями —
 дело словаря слоя (его Interlocked-методы и многоключевые мутации), области видимости, владение и скоупы — дело
 меты, а что значат конкретные ключи и значения — дело того, кто метой пользуется. Хранилище наружу не отдаётся,
-к его внутренностям мета не прикасается; индекс полулокальных имён (имя → владелец) живёт в том же хранилище
-служебными ключами `*/имя` — форма с пустым владельцем недостижима для ключей пользователей по алфавиту имён. Три области
-ключей верхнего уровня: глобальные (`key`), локальные (`module/key` — только владелец, для остальных не
-существуют), полулокальные (`*module/key` — читают все, пишет владелец). Префикс клеит ядро из идентичности
-вызывающего (`ActionContext`: имя модуля на вершине стека либо `kernel`) — строку `другой/ключ` модуль
-физически не пишет: `/` и `*` вне алфавита имён, значит подделка отвергается на разборе имени.
+к его внутренностям мета не прикасается.
+
+Раскладка хранилища (вердикт архитектора по вопросу 1 второго ревью, R-02): ключ — `(область, пространство, имя)`,
+где пространство — владелец только у локальных ключей (его собственная кухня: одно имя у разных модулей — разные
+ключи), у глобальных и полулокальных — `None`; значение — запись `MetaRecord(владелец, значение)`. Политика доступа
+— область ключа плюс владелец из записи: глобальный пишут все (владельца нет), локальный видит только владелец,
+полулокальный читают все, пишет владелец. Поэтому инвариант «одно полулокальное имя — один владелец» держится
+одним захватом замка словаря: запись существует — владелец сверяется под тем же замком, записи нет — пишущий
+становится владельцем; ни индекса имён, ни арбитра, ни окна между двумя захватами. Полное имя `*module/key` /
+`module/key` / `key` — ПРЕДСТАВЛЕНИЕ ключа (`MetaKey.full`) для снимков, документов и диагностики, не ключ
+хранилища. Префикс в нём клеит ядро из идентичности вызывающего (`ActionContext`: имя модуля на вершине стека либо
+`kernel`) — строку `другой/ключ` модуль физически не пишет: `/` и `*` вне алфавита имён, значит подделка
+отвергается на разборе имени.
 
 Замок меты — самый внутренний уровень иерархии (`LEVEL_META`): под ним ничего не берётся и наружу ничего не
 зовётся. Мутация меты сущности, лежащей в ленте, есть изменение сущности (арх 011 «Мета и события»): такая
@@ -142,7 +149,7 @@ _identity = current_identity
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class MetaKey:
-    """Видимый ключ: область, имя (casefold), владелец (`None` у глобальных)."""
+    """Видимый ключ: область, имя (casefold), владелец (`None` у глобальных). `full` — представление."""
 
     area: str
     name: str
@@ -150,6 +157,7 @@ class MetaKey:
 
     @property
     def full(self):
+        """Полное имя `key` / `module/key` / `*module/key` — представление для снимков и документов, не ключ хранилища."""
         if self.area == AREA_GLOBAL:
             return self.name
         if self.area == AREA_LOCAL:
@@ -157,20 +165,29 @@ class MetaKey:
         return f'*{self.owner}/{self.name}'
 
 
-def parse_full_key(full):
-    """Хранимое имя → `MetaKey` (сантехника хранилища; снаружи не видна)."""
-    if full.startswith('*'):
-        owner, _, name = full[1:].partition('/')
-        return MetaKey(AREA_SEMILOCAL, name, owner)
-    if '/' in full:
-        owner, _, name = full.partition('/')
-        return MetaKey(AREA_LOCAL, name, owner)
-    return MetaKey(AREA_GLOBAL, full, None)
+@dataclasses.dataclass(frozen=True, slots=True)
+class MetaRecord:
+    """Запись хранилища: владелец (`None` у глобальных) и значение; политика доступа — область ключа + владелец."""
+
+    owner: str | None
+    value: object
+
+
+def storage_key(area, name, owner):
+    """Ключ хранилища `(область, пространство, имя)`: пространство — владелец только у локальных (сантехника меты)."""
+    return (area, owner if area == AREA_LOCAL else None, name)
+
+
+def visible_key(slot, record):
+    """Ключ хранилища и запись → видимый `MetaKey`."""
+    area, _space, name = slot
+    return MetaKey(area, name, record.owner)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class MetaMutation:
-    """Мутация меты как данные: операция, область, имя, аргументы, идентичность вызывающего."""
+    """Мутация меты как данные: операция, область, голое имя, аргументы, идентичность вызывающего; `pairs` —
+    `((MetaKey, значение), …)` у многоключевых операций. Ключи хранилища мутация не несёт — это кухня меты."""
 
     op: str
     area: str | None
@@ -222,45 +239,32 @@ class Meta(MutableObjectWithSubscribers):
 
     # --- разбор ключей ---
 
-    def _resolve(self, area, key, owner, *, for_write):
-        """Полное хранимое имя ключа для идентичности `owner`; при записи — проверка владения."""
+    @staticmethod
+    def _name(area, key):
+        """Проверить область и имя; вернуть casefold-имя. Владение здесь не проверяется: оно решается под замком
+        словаря по записи (одним захватом с самой мутацией)."""
         if area not in AREAS:
             raise MetaKeyError(f'область ключа меты — одна из {AREAS}, получено {area!r}')
-        name = validate_key_name(key)
-        if area == AREA_GLOBAL:
-            return name
-        if area == AREA_LOCAL:
-            return f'{owner}/{name}'
-        holder = self._semi_holder(name)
-        if holder is None:
-            return f'*{owner}/{name}'
-        if for_write and holder != owner:
-            raise MetaAccessError(f'полулокальный ключ «{key}» принадлежит «{holder}»: пишет только владелец, '
-                                  f'«{owner}» может лишь читать (арх 011 §2)')
-        return f'*{holder}/{name}'
+        return validate_key_name(key)
 
-    # --- служебные ключи индекса полулокальных имён ---
+    def _read(self, slot):
+        """`(найдено, значение)` по ключу хранилища: читают все, кому ключ виден (чужой локальный недостижим по ключу)."""
+        found, record = self._store.try_get(slot)
+        return (True, record.value) if found else (False, None)
 
-    @staticmethod
-    def _service_key(name):
-        return f'*/{name}'
-
-    @staticmethod
-    def _is_service(full):
-        return full.startswith('*/')
-
-    def _semi_holder(self, name):
-        found, holder = self._store.try_get(self._service_key(name))
-        return holder if found else None
-
-    def _user_pairs(self):
-        return tuple((full, value) for full, value in self._store.snapshot() if not self._is_service(full))
+    def _visible_pairs(self, owner):
+        """Снимок видимых пар: все глобальные, все полулокальные, свои локальные (арх 011 §2)."""
+        out = []
+        for slot, record in self._store.snapshot():
+            if slot[0] == AREA_LOCAL and slot[1] != owner:
+                continue
+            out.append((visible_key(slot, record), record.value))
+        return tuple(out)
 
     # --- чтения (read: под замком хранилища, без событий) ---
 
     def try_get(self, area, key):
-        owner = _identity()
-        return self._store.try_get(self._resolve(area, key, owner, for_write=False))
+        return self._read(storage_key(area, self._name(area, key), _identity()))
 
     def get(self, area, key):
         found, value = self.try_get(area, key)
@@ -276,18 +280,10 @@ class Meta(MutableObjectWithSubscribers):
 
     def keys(self):
         """Отфильтрованный снимок: все глобальные, все полулокальные, свои локальные (арх 011 §2)."""
-        owner = _identity()
-        return tuple(key for key in (parse_full_key(full) for full, _ in self._user_pairs())
-                     if key.area != AREA_LOCAL or key.owner == owner)
+        return tuple(key for key, _ in self._visible_pairs(_identity()))
 
     def pairs(self):
-        owner = _identity()
-        out = []
-        for full, value in self._user_pairs():
-            key = parse_full_key(full)
-            if key.area != AREA_LOCAL or key.owner == owner:
-                out.append((key, value))
-        return tuple(out)
+        return self._visible_pairs(_identity())
 
     def values(self):
         return tuple(value for _, value in self.pairs())
@@ -300,19 +296,15 @@ class Meta(MutableObjectWithSubscribers):
         свой локальный — для поиска по ключу меты (040 §3.1)."""
         owner = _identity()
         name = validate_key_name(name)
-        found, value = self._store.try_get(name)
-        if found:
-            return True, value
-        holder = self._semi_holder(name)
-        if holder is not None:
-            found, value = self._store.try_get(f'*{holder}/{name}')
+        for area in (AREA_GLOBAL, AREA_SEMILOCAL, AREA_LOCAL):
+            found, value = self._read(storage_key(area, name, owner))
             if found:
                 return True, value
-        return self._store.try_get(f'{owner}/{name}')
+        return False, None
 
     def all_pairs_raw(self):
         """Все пары без фильтра — для снимков, снимаемых ядром (постулат снимков), не для модулей."""
-        return tuple((parse_full_key(full), value) for full, value in self._user_pairs())
+        return tuple((visible_key(slot, record), record.value) for slot, record in self._store.snapshot())
 
     # --- мутации ---
 
@@ -325,28 +317,29 @@ class Meta(MutableObjectWithSubscribers):
     def set(self, area, key, value):
         validate_value(value)
         owner = _identity()
-        full = self._resolve(area, key, owner, for_write=True)
-        return self._run(MetaMutation(OP_SET, area, full, owner, value=value))
+        name = self._name(area, key)
+        return self._run(MetaMutation(OP_SET, area, name, owner, value=value))
 
     def set_many(self, area, pairs):
         owner = _identity()
-        prepared = tuple((self._resolve(area, key, owner, for_write=True), validate_value(value)) for key, value in pairs)
+        prepared = tuple((MetaKey(area, self._name(area, key), None if area == AREA_GLOBAL else owner),
+                          validate_value(value)) for key, value in pairs)
         return self._run(MetaMutation(OP_SET_MANY, area, None, owner, pairs=prepared))
 
     def delete(self, area, key):
         owner = _identity()
-        full = self._resolve(area, key, owner, for_write=True)
-        return self._run(MetaMutation(OP_DELETE, area, full, owner))
+        name = self._name(area, key)
+        return self._run(MetaMutation(OP_DELETE, area, name, owner))
 
     def try_delete(self, area, key):
         owner = _identity()
-        full = self._resolve(area, key, owner, for_write=True)
-        return self._run(MetaMutation(OP_TRY_DELETE, area, full, owner))
+        name = self._name(area, key)
+        return self._run(MetaMutation(OP_TRY_DELETE, area, name, owner))
 
     def add(self, area, key, delta):
         owner = _identity()
-        full = self._resolve(area, key, owner, for_write=True)
-        return self._run(MetaMutation(OP_ADD, area, full, owner, delta=coerce_to_int(delta)))
+        name = self._name(area, key)
+        return self._run(MetaMutation(OP_ADD, area, name, owner, delta=coerce_to_int(delta)))
 
     def increment(self, area, key):
         return self.add(area, key, 1)
@@ -357,25 +350,25 @@ class Meta(MutableObjectWithSubscribers):
     def exchange(self, area, key, value):
         validate_value(value)
         owner = _identity()
-        full = self._resolve(area, key, owner, for_write=True)
-        return self._run(MetaMutation(OP_EXCHANGE, area, full, owner, value=value))
+        name = self._name(area, key)
+        return self._run(MetaMutation(OP_EXCHANGE, area, name, owner, value=value))
 
     def compare_exchange(self, area, key, comparand, value):
         validate_value(value)
         owner = _identity()
-        full = self._resolve(area, key, owner, for_write=True)
-        return self._run(MetaMutation(OP_COMPARE_EXCHANGE, area, full, owner, value=value, comparand=comparand))
+        name = self._name(area, key)
+        return self._run(MetaMutation(OP_COMPARE_EXCHANGE, area, name, owner, value=value, comparand=comparand))
 
     def scope(self, area, key, legit_across_epochs=False):
         owner = _identity()
-        full = self._resolve(area, key, owner, for_write=True)
-        return _KeyScope(self, area, full, owner, legit_across_epochs)
+        name = self._name(area, key)
+        return _KeyScope(self, area, name, owner, legit_across_epochs)
 
     def is_in_scope(self, area, key):
         """Активен ли ключ: число > 0 ИЛИ есть живая запись скоупа; трупы чужих эпох вычищаются лениво."""
         owner = _identity()
-        full = self._resolve(area, key, owner, for_write=False)
-        found, value = self._store.try_get(full)
+        name = self._name(area, key)
+        found, value = self._read(storage_key(area, name, owner))
         if not found:
             return False
         epoch = world_epoch.current()
@@ -383,7 +376,7 @@ class Meta(MutableObjectWithSubscribers):
             live = [item for item in value if not isinstance(item, dict) or _record_alive(item, epoch)]
             if len(live) != len(value):
                 # Ленивая чистка — мутация состояния: если мета привязана, идёт через ядро, как любая другая.
-                self._run(MetaMutation(OP_CLEAN, area, full, owner, value=epoch))
+                self._run(MetaMutation(OP_CLEAN, area, name, owner, value=epoch))
                 value = live
         return _active(value)
 
@@ -391,107 +384,105 @@ class Meta(MutableObjectWithSubscribers):
 
     def apply_raw(self, mutation):
         """Применить мутацию к хранилищу публичными методами словаря: каждая операция по ключу — один захват его
-        замка (Interlocked по построению); захват полулокального имени — отдельный ключ-арбитр `*/имя`."""
-        op, full, owner = mutation.op, mutation.name, mutation.owner
-        store = self._store
+        замка, и под этим же захватом сверяется владелец записи (Interlocked по построению, арбитра нет)."""
+        op, area, owner = mutation.op, mutation.area, mutation.owner
         if op == OP_SET:
-            self._claim_semi(full, owner)
-            store.set(full, mutation.value)
+            self._mutate(area, mutation.name, owner, lambda found, old: (True, mutation.value))
             self._tick()
             return None
         if op == OP_SET_MANY:
-            for full, _ in mutation.pairs:
-                self._claim_semi(full, owner)
-            store.set_many(mutation.pairs)
             if mutation.pairs:
+                self._mutate_many(tuple((key, lambda found, old, value=value: (True, value))
+                                        for key, value in mutation.pairs), owner)
                 self._tick()
             return None
         if op == OP_DELETE:
-            found, value = store.try_remove(full)
+            found, value = self._mutate(area, mutation.name, owner, lambda found, old: (False, None))
             if not found:
-                raise MetaKeyError(f'ключа «{parse_full_key(full).name}» нет: удалять нечего')
-            self._release_semi(full)
+                raise MetaKeyError(f'ключа «{mutation.name}» нет: удалять нечего')
             self._tick()
             return value
         if op == OP_TRY_DELETE:
-            found, value = store.try_remove(full)
+            found, value = self._mutate(area, mutation.name, owner, lambda found, old: (False, None))
             if found:
-                self._release_semi(full)
                 self._tick()
             return found, value
         if op == OP_ADD:
-            self._claim_semi(full, owner)
             delta = mutation.delta
-            found, previous = store.update_or_remove(full, lambda had, old: (True, _add_to(old if had else None, delta)))
+            found, previous = self._mutate(area, mutation.name, owner,
+                                           lambda found, old: (True, _add_to(old if found else None, delta)))
             self._tick()
             return previous
         if op == OP_EXCHANGE:
-            self._claim_semi(full, owner)
-            found, previous = store.exchange(full, mutation.value)
+            found, previous = self._mutate(area, mutation.name, owner, lambda found, old: (True, mutation.value))
             self._tick()
             return previous
         if op == OP_COMPARE_EXCHANGE:
-            self._claim_semi(full, owner)
-            found, previous = store.compare_exchange(full, mutation.comparand, mutation.value)
-            if previous == mutation.comparand:
+            comparand, value = mutation.comparand, mutation.value
+            found, previous = self._mutate(area, mutation.name, owner,
+                                           lambda found, old: (True, value) if (old if found else None) == comparand
+                                           else (found, old))
+            if previous == comparand:
                 self._tick()
             return previous
         if op == OP_SCOPE_ENTER:
-            self._claim_semi(full, owner)
             record = mutation.record
-            store.update_or_remove(full, lambda had, old: (True, _with_record(old if had else None, record)))
+            self._mutate(area, mutation.name, owner, lambda found, old: (True, _with_record(old if found else None, record)))
             self._tick()
             return None
         if op == OP_SCOPE_EXIT:
             outcome = []
             record = mutation.record
-            store.update_or_remove(full, lambda had, old: _without_record(had, old, record, outcome))
-            if outcome and not store.contains(full):
-                self._release_semi(full)
+            self._mutate(area, mutation.name, owner, lambda found, old: _without_record(found, old, record, outcome))
             if outcome:
                 self._tick()
             return bool(outcome)
         if op == OP_CLEAN:
             epoch = mutation.value
             changed = []
-            store.update_or_remove(full, lambda had, old: _without_dead(had, old, epoch, changed))
-            if changed and not store.contains(full):
-                self._release_semi(full)
+            self._mutate(area, mutation.name, owner, lambda found, old: _without_dead(found, old, epoch, changed))
             if changed:
                 self._tick()
             return None
         if op == OP_REPLACE_OWN:
-            # Замена содержимого сообщения (040 §3.1): пары уже отобраны вызывающей операцией по правам владения.
-            area = mutation.area
-            for full_key, _ in mutation.pairs:
-                self._claim_semi(full_key, owner)
-            removed = store.replace_where(
-                lambda key, value: not self._is_service(key) and _writable(parse_full_key(key), owner)
-                and (area is None or parse_full_key(key).area == area),
-                mutation.pairs)
-            kept = {full_key for full_key, _ in mutation.pairs}
-            for full_key, _ in removed:
-                if full_key not in kept:
-                    self._release_semi(full_key)
+            # Замена содержимого сообщения (040 §3.1): снять все свои ключи (области `area`, если задана) и положить
+            # пары — одним захватом; чужое полулокальное имя среди пар — отказ владения, ничего не применено.
+            incoming = {storage_key(key.area, key.name, key.owner): value for key, value in mutation.pairs}
+            removable = tuple(slot for slot, record in self._store.snapshot()
+                              if slot not in incoming and _writable(slot, record, owner)
+                              and (area is None or slot[0] == area))
+
+            def decide(slot, found, record):
+                if slot in incoming:
+                    _check_owner(slot, found, record, owner)
+                    return True, MetaRecord(_record_owner(slot, owner), incoming[slot])
+                return (False, None) if found and _writable(slot, record, owner) else (found, record)
+            self._store.update_or_remove_many(removable + tuple(incoming), decide)
             self._tick()
             return None
         raise MetaError(f'операция меты {op!r} не существует')
 
-    def _claim_semi(self, full, owner):
-        """Захватить полулокальное имя за владельцем: ключ-арбитр `*/имя` берётся атомарно; имя чужое — отказ
-        (гонка двух владельцев за новое имя решается здесь, а не записью под своим префиксом рядом)."""
-        if full.startswith('*') and not self._is_service(full):
-            holder, _, name = full[1:].partition('/')
-            actual = self._store.get_or_add(self._service_key(name), lambda: holder)
-            if actual != holder:
-                raise MetaAccessError(f'полулокальный ключ «{name}» принадлежит «{actual}»: пишет только владелец, '
-                                      f'«{holder}» может лишь читать (арх 011 §2)')
+    def _mutate(self, area, name, owner, fn):
+        """Одна операция по ключу под одним захватом: сверка владельца записи, затем `fn(найдено, прежнее значение)
+        → (оставить, новое значение)`. Вернуть `(найдено, прежнее значение)`."""
+        slot = storage_key(area, name, owner)
 
-    def _release_semi(self, full):
-        """Снять арбитра имени, если ключ владельца ушёл (чужого арбитра не трогаем)."""
-        if full.startswith('*') and not self._is_service(full):
-            holder, _, name = full[1:].partition('/')
-            self._store.update_or_remove(self._service_key(name), lambda had, old: (had and old != holder, old))
+        def step(found, record):
+            _check_owner(slot, found, record, owner)
+            keep, value = fn(found, record.value if found else None)
+            return keep, (MetaRecord(_record_owner(slot, owner), value) if keep else None)
+        found, record = self._store.update_or_remove(slot, step)
+        return found, (record.value if found else None)
+
+    def _mutate_many(self, items, owner):
+        """`items` — `((MetaKey, fn), …)`: та же сверка владельца у каждого ключа, всё под одним захватом, всё или ничего."""
+        by_slot = {storage_key(key.area, key.name, key.owner): fn for key, fn in items}
+
+        def decide(slot, found, record):
+            _check_owner(slot, found, record, owner)
+            keep, value = by_slot[slot](found, record.value if found else None)
+            return keep, (MetaRecord(_record_owner(slot, owner), value) if keep else None)
+        return self._store.update_or_remove_many(tuple(by_slot), decide)
 
     def _tick(self):
         self.notify_change()
@@ -501,8 +492,20 @@ class Meta(MutableObjectWithSubscribers):
                 'change_counter': self.change_counter}
 
 
-def _writable(key, owner):
-    return key.area == AREA_GLOBAL or key.owner == owner
+def _record_owner(slot, owner):
+    """Владелец в записи: у глобальных — нет, у остальных — пишущий."""
+    return None if slot[0] == AREA_GLOBAL else owner
+
+
+def _check_owner(slot, found, record, owner):
+    """Под замком словаря: существующую полулокальную запись пишет только её владелец (арх 011 §2)."""
+    if found and slot[0] == AREA_SEMILOCAL and record.owner != owner:
+        raise MetaAccessError(f'полулокальный ключ «{slot[2]}» принадлежит «{record.owner}»: пишет только владелец, '
+                              f'«{owner}» может лишь читать (арх 011 §2)')
+
+
+def _writable(slot, record, owner):
+    return slot[0] == AREA_GLOBAL or record.owner == owner
 
 
 def _active(value):
@@ -576,12 +579,12 @@ def _add_to(previous, delta):
 class _KeyScope:
     """`with meta.scope(...)`: вход и выход атомарны, выход гарантирован; брошенный скоуп ловит финализатор."""
 
-    __slots__ = ('_meta', '_area', '_full', '_owner', '_legit', '_record', '_entered', '__weakref__')
+    __slots__ = ('_meta', '_area', '_name', '_owner', '_legit', '_record', '_entered', '__weakref__')
 
-    def __init__(self, meta, area, full, owner, legit):
+    def __init__(self, meta, area, name, owner, legit):
         self._meta = meta
         self._area = area
-        self._full = full
+        self._name = name
         self._owner = owner
         self._legit = legit
         self._record = None
@@ -591,14 +594,14 @@ class _KeyScope:
         if self._entered:
             raise MetaError('скоуп ключа не входится повторно: возьми новый with')
         self._record = _scope_record(self._legit)
-        self._meta._run(MetaMutation(OP_SCOPE_ENTER, self._area, self._full, self._owner, record=self._record))
+        self._meta._run(MetaMutation(OP_SCOPE_ENTER, self._area, self._name, self._owner, record=self._record))
         self._entered = True
         return self
 
     def __exit__(self, *exc):
         if self._entered:
             self._entered = False
-            self._meta._run(MetaMutation(OP_SCOPE_EXIT, self._area, self._full, self._owner, record=self._record))
+            self._meta._run(MetaMutation(OP_SCOPE_EXIT, self._area, self._name, self._owner, record=self._record))
         return False
 
     def __del__(self):
@@ -607,10 +610,10 @@ class _KeyScope:
             self._entered = False
             reporter = _leak_reporter
             if reporter is not None:
-                reporter(f'скоуп ключа «{parse_full_key(self._full).name}» брошен без выхода владельцем «{self._owner}»: '
+                reporter(f'скоуп ключа «{self._name}» брошен без выхода владельцем «{self._owner}»: '
                          f'запись удалена финализатором')
             try:
-                self._meta._run(MetaMutation(OP_SCOPE_EXIT, self._area, self._full, self._owner, record=self._record))
+                self._meta._run(MetaMutation(OP_SCOPE_EXIT, self._area, self._name, self._owner, record=self._record))
             except (MetaError, RuntimeError) as error:
                 # Финализатор не имеет права ронять сборщик: вторую беду (ядро уже мертво, событие отвергнуто)
                 # докладываем тем же оповещением, а не молчим.

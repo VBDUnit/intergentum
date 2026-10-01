@@ -228,7 +228,7 @@ class KernelActivityManager(KernelSubsystem):
         else:
             copy = TextChunk(chunk.text, type_hint=chunk.type_hint, extension=chunk.extension, identifier=identifier)
         for key, value in chunk.meta.all_pairs_raw():
-            copy.meta.apply_raw(MetaMutation(OP_SET, key.area, key.full, key.owner or KERNEL_IDENTITY, value=value))
+            copy.meta.apply_raw(MetaMutation(OP_SET, key.area, key.name, key.owner or KERNEL_IDENTITY, value=value))
         return copy
 
     def _unique_chunk(self, feed, chunk):
@@ -1047,16 +1047,15 @@ class KernelActivityManager(KernelSubsystem):
         writable, invisible, current, collisions = self._merge_plan(target, source_meta, owner)
         replaced, kept = [], []
         if mode == REPLACE_ALL:
-            target.apply_raw(MetaMutation(OP_REPLACE_OWN, None, None, owner,
-                                          pairs=tuple((key.full, value) for key, value in writable)))
+            target.apply_raw(MetaMutation(OP_REPLACE_OWN, None, None, owner, pairs=tuple(writable)))
             replaced = [key.name for key, value in writable if key.full in current and current[key.full] != value]
             return MetaMergeReport(tuple(replaced), (), invisible)
         if mode == PUBLIC_REPLACE_REST_MERGE:
-            publics = tuple((key.full, value) for key, value in writable if key.area == AREA_GLOBAL)
+            publics = tuple((key, value) for key, value in writable if key.area == AREA_GLOBAL)
             target.apply_raw(MetaMutation(OP_REPLACE_OWN, AREA_GLOBAL, None, owner, pairs=publics))
             for key, value in writable:
                 if key.area != AREA_GLOBAL:
-                    target.apply_raw(MetaMutation(OP_SET, key.area, key.full, owner, value=value))
+                    target.apply_raw(MetaMutation(OP_SET, key.area, key.name, owner, value=value))
             replaced = [key.name for key, value in writable if key.full in current and current[key.full] != value]
             return MetaMergeReport(tuple(replaced), (), invisible)
         if mode == MERGE_STRICT and collisions:
@@ -1068,7 +1067,7 @@ class KernelActivityManager(KernelSubsystem):
                 continue
             if collided:
                 replaced.append(key.name)
-            target.apply_raw(MetaMutation(OP_SET, key.area, key.full, owner, value=value))
+            target.apply_raw(MetaMutation(OP_SET, key.area, key.name, owner, value=value))
         if collisions and mode in (MERGE_OVERWRITE, MERGE_KEEP):
             self._notify(SEVERITY_WARNING, 'activities.meta_merge_collision',
                          f'слияние меты ({mode}) владельца «{owner}»: коллизии по ключам '

@@ -11,8 +11,8 @@ from kernel.tools.texts import FIRST_MESSAGE
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import ChunkId
-from kernel.entities.meta import (AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, MetaKey, MetaKeyError, MetaValueError,
-                                  parse_full_key, validate_key_name, validate_value)
+from kernel.entities.meta import (AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, MetaKey, MetaKeyError, MetaRecord,
+                                  MetaValueError, storage_key, validate_key_name, validate_value, visible_key)
 from kernel.entities.predicates import (ANY, COND_GREATER, MessagePredicate, PredicateError, SearchOptions)
 from tests.base import FmaosTestCase
 
@@ -43,11 +43,18 @@ class KeyTest(FmaosTestCase):
             with self.assertRaises(MetaKeyError):
                 validate_key_name(bad)
 
-    def test_parse_full_key(self):
-        self.assertEqual(parse_full_key('type'), MetaKey(AREA_GLOBAL, 'type', None))
-        self.assertEqual(parse_full_key('a/kitchen'), MetaKey(AREA_LOCAL, 'kitchen', 'a'))
-        self.assertEqual(parse_full_key('*a/state'), MetaKey(AREA_SEMILOCAL, 'state', 'a'))
-        self.assertEqual(parse_full_key('*a/state').full, '*a/state')
+    def test_full_name_is_a_representation_and_storage_key_is_area_space_name(self):
+        """Полное имя — представление ключа (вердикт по вопросу 1 второго ревью), парсера у него нет; ключ хранилища —
+        область, пространство владельца (только у локальных) и имя; владелец — в записи."""
+        self.assertEqual(MetaKey(AREA_GLOBAL, 'type', None).full, 'type')
+        self.assertEqual(MetaKey(AREA_LOCAL, 'kitchen', 'a').full, 'a/kitchen')
+        self.assertEqual(MetaKey(AREA_SEMILOCAL, 'state', 'a').full, '*a/state')
+        self.assertEqual(storage_key(AREA_GLOBAL, 'type', 'a'), (AREA_GLOBAL, None, 'type'))
+        self.assertEqual(storage_key(AREA_LOCAL, 'kitchen', 'a'), (AREA_LOCAL, 'a', 'kitchen'))
+        self.assertEqual(storage_key(AREA_SEMILOCAL, 'state', 'a'), (AREA_SEMILOCAL, None, 'state'))
+        self.assertEqual(visible_key((AREA_SEMILOCAL, None, 'state'), MetaRecord('a', 1)),
+                         MetaKey(AREA_SEMILOCAL, 'state', 'a'))
+        self.assertEqual(visible_key((AREA_GLOBAL, None, 'type'), MetaRecord(None, 1)), MetaKey(AREA_GLOBAL, 'type', None))
 
 
 class PredicateTest(FmaosTestCase):
