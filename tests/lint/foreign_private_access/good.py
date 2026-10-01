@@ -22,3 +22,12 @@ class Demo(KernelSubsystem):
 class _Inner:
     def __init__(self):
         self._value = 1
+
+
+class Door:
+    def __init__(self, kernel):
+        self._kernel = kernel
+
+    def defer(self, kernel, handle, fn, args, context):
+        deferred, loop = kernel.try_defer_task(handle, fn, args, context)
+        return deferred, loop, self._kernel.event_loop

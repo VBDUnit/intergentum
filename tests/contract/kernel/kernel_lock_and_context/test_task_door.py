@@ -16,12 +16,17 @@ from kernel.lock import atomic_operation
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
 from kernel.tools import ToolArgument
+from sync.atomic import Atomic
+from sync.signals import ManualResetEvent
 from sync.tasks import TaskHandle
+from sync.threads import spawn_thread
 from tests.contract.kernel.data_units._support import (THRESHOLD, UnitsAsyncContractCase, UnitsContractCase,
                                                        as_module)
 from tests.contract.sync._support import QUANTUM, deadline_sanity
 
 CODE = 'kernel.loop_auto_attached'
+RACERS = 16
+PER_RACER = 64
 
 
 class _Poster(KernelSubsystem):
@@ -131,3 +136,66 @@ class DetachedTaskTest(UnitsAsyncContractCase):
         self.assertFalse(observed['atomic'])
         self.assertIn('poster', observed['modules'])
         self.assertEqual(observed['kinds'][-1], 'task')
+
+
+class SignalRaceTest(UnitsContractCase):
+    """Второе ревью, R-01: проверка «цикл есть?» и постановка в очередь отложенных — одно неделимое действие
+    против сигнала «цикл запущен»; задача, поставленная из потока во время сигнала, не теряется никогда."""
+
+    def test_try_defer_task_is_the_public_door_of_deferral(self):
+        kernel = self.make_units_kernel(attach=False)
+        seen = []
+
+        async def job():
+            seen.append(1)
+
+        handle = TaskHandle('deferred')
+        self.assertEqual(kernel.try_defer_task(handle, job, (), detached_context()), (True, None))
+        self.assertEqual(kernel.deferred_tasks_count(), 1)
+
+        async def main():
+            loop = asyncio.get_running_loop()
+            self.assertEqual(kernel.kernel_attach_event_loop_non_atomic(), 1)
+            await handle.result_async(deadline_sanity(), QUANTUM)
+            self.assertEqual(seen, [1])
+            deferred, known = kernel.try_defer_task(TaskHandle('late'), job, (), detached_context())
+            self.assertFalse(deferred, 'цикл известен — ставит вызывающий, очередь не растёт')
+            self.assertIs(known, loop)
+            self.assertEqual(kernel.deferred_tasks_count(), 0)
+
+        asyncio.run(main())
+
+    def test_no_task_is_lost_when_threads_race_the_signal(self):
+        kernel = self.make_units_kernel(attach=False)
+        ran = Atomic(0)
+        posted = Atomic(0)
+        gate = ManualResetEvent(name='racers-gate')
+
+        async def job():
+            ran.increment()
+
+        def racer():
+            gate.wait(deadline_sanity(), QUANTUM)
+            for _ in range(PER_RACER):
+                schedule_or_defer_kernel_task(kernel, TaskHandle('racer'), job, (), context=detached_context(),
+                                              reason='гонке с сигналом')
+                posted.increment()
+
+        total = RACERS * PER_RACER
+
+        async def main():
+            racers = [spawn_thread(racer, sanity=deadline_sanity(), name=f'racer-{index}') for index in range(RACERS)]
+            gate.set()
+            sanity = deadline_sanity()
+            while posted.get() < total // 4 and sanity():
+                await asyncio.sleep(0)
+            kernel.kernel_attach_event_loop_non_atomic()
+            for handle in racers:
+                await handle.result_async(deadline_sanity(), QUANTUM)
+            sanity = deadline_sanity()
+            while ran.get() < total and sanity():
+                await asyncio.sleep(QUANTUM)
+
+        asyncio.run(main())
+        self.assertEqual(kernel.deferred_tasks_count(), 0, 'после сигнала в очереди отложенных пусто')
+        self.assertEqual(ran.get(), total, 'каждая поставленная задача исполнена')

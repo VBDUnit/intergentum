@@ -23,3 +23,14 @@ class Demo(KernelSubsystem):
 class _Inner:
     def __init__(self):
         self._value = 1
+
+
+class Door:
+    """Приватное `Kernel` — через параметр `kernel` и через `self._kernel` (второе ревью, R-16)."""
+
+    def __init__(self, kernel):
+        self._kernel = kernel
+
+    def defer(self, kernel, handle):
+        kernel._defer_task(handle)  # НАРУШЕНИЕ
+        return self._kernel._event_loop  # НАРУШЕНИЕ
