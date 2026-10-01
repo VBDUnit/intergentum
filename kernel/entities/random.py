@@ -2,9 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Собственный генератор случайности ядра (арх 005, вердикт v26.53-z).
 
-Генерация id — НЕ внешнее взаимодействие: зерно берётся один раз за жизнь процесса при первом обращении
-после старта ядра — актами `sys.random.bytes`, `sys.pid` и `sys.time.monotonic` через дверь
-`kernel/system_acts.py`; до старта ядра генератора нет (обращение — диагностируемая ошибка). Дальше —
+Генерация id — НЕ внешнее взаимодействие: генератор ядра засеивается один раз при инициализации — при первом
+обращении после старта ядра, актом `sys.random.bytes` (с примесью pid и монотонных тиков того же обращения) через
+дверь `kernel/system_acts.py`; дальше актов нет; до старта ядра генератора нет (обращение — диагностируемая ошибка). Дальше —
 быстрый PRNG, потокобезопасно. Тот же процессный генератор даёт непрозрачные талоны карантина актов (041 §5). Алгоритм — xoshiro256** (Blackman, Vigna):
 256 бит состояния, период 2^256−1, четыре сдвига и умножение на шаг — не криптостойкий, и не должен быть:
 нужен разброс, а не секретность; страховка от коллизий — проверка при вливании снимка (005).
@@ -40,7 +40,7 @@ class IdentifierRandom:
 
     def __init__(self, seed=None, name='identifier-random'):
         if seed is None:
-            # Одно обращение к внешней среде за жизнь генератора — тремя актами через дверь ядра.
+            # Одно обращение к внешней среде за жизнь генератора — засев при инициализации через дверь ядра.
             entropy = int.from_bytes(system_acts.random_bytes(SEED_BYTES), 'little')
             pid = system_acts.pid()
             ticks = int(system_acts.monotonic() * 1_000_000_000)
@@ -99,7 +99,7 @@ def process_random():
         return generator
     with _process_lock.held(holders_alive_sanity(_process_lock)):
         if _process is None:
-            _process = IdentifierRandom(name='process-random')     # зерно — актами, один раз за жизнь процесса
+            _process = IdentifierRandom(name='process-random')     # засев один раз при инициализации
         return _process
 
 
