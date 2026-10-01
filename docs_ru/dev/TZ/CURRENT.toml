@@ -6,4 +6,4 @@
 
 [session]
 area = "kernel"                                   # ядро и слой примитивов sync/ (модули — чужая область)
-tz = "phase1_01_10_review_tz"        # ТЗ-пакет этого захода
+tz = "phase1_revision_review2"           # второе ревью ревизии 1.1–1.10 (code_reviews/phase1_revision_review2.md)
