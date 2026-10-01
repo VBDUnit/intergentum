@@ -194,7 +194,8 @@ CASES = {
     # --- str.norm ---
     'str.norm.cased': [({'mode': 'lower', 'inner': value_in('abc')}, 'AbC', True),
                        ({'mode': 'upper', 'inner': value_in('ABC')}, 'abc', True),
-                       ({'mode': 'upper', 'inner': value_in('abc')}, 'abc', False)],
+                       ({'mode': 'upper', 'inner': value_in('abc')}, 'abc', False),
+                       ({'mode': 'casefold', 'inner': value_in('strasse')}, 'Straße', True)],
     'str.norm.mapped': [({'inner': value_in('елка')}, 'ёлка', True), ({'pairs': [['a', 'b']], 'inner': value_in('bbc')}, 'abc', True),
                         ({'inner': value_in('елка')}, 'ель', False)],
     'str.norm.trimmed': [({'inner': value_in('x')}, '  x\t', True), ({'mode': 'leading', 'inner': value_in('x')}, '  x ', False),

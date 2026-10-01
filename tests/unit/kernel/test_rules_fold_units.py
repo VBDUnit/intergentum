@@ -19,10 +19,15 @@ class FoldTest(FmaosTestCase):
         self.assertEqual(_base.fold('Ёж', True, yo_equals_ye=True), 'Еж')  # регистр важен: ё→е и Ё→Е
         self.assertEqual(_base.fold('Ёж', True), 'Ёж')
 
-    def test_fold_replaces_through_the_library(self):
+    def test_fold_is_a_composition_of_the_library(self):
+        """Вердикт архитектора (ревизия 1.1–1.10, вопрос 10): у `cased` есть режим `casefold`; `fold` — чистая композиция."""
+        self.assertEqual(tn.cased('Straße', 'casefold'), 'strasse')
+        self.assertEqual(tn.cased('Straße', 'lower'), 'straße')
         self.assertIs(_base.fold.__globals__['tn'], tn)
         source = __import__('inspect').getsource(_base.fold)
         self.assertNotIn(".replace('ё'", source)
+        self.assertNotIn('.casefold()', source)
+        self.assertIn("cased(text, 'casefold')", source)
         self.assertIn('replaced_in_order', source)
 
 

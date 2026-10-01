@@ -16,14 +16,20 @@ MARK = 'CANON-QUESTION'
 
 
 class ActivitiesPublicContractTest(FmaosTestCase):
-    def test_no_private_registry_access_from_tools_manager(self):
-        lines = inspect.getsource(tools_manager).splitlines()
-        offenders = []
-        for index, line in enumerate(lines):
-            if re.search(r'activities\._[a-z]', line) and MARK not in line and MARK not in lines[index - 1]:
-                offenders.append((index + 1, line.strip()))
+    def test_no_private_access_from_tools_manager(self):
+        """Вердикт архитектора по F-21: контракт комнат публичный, приватных вызовов и пометок не осталось."""
+        source = inspect.getsource(tools_manager)
+        offenders = [(index + 1, line.strip()) for index, line in enumerate(source.splitlines())
+                     if re.search(r'activities\._[a-z]', line)]
         self.assertEqual(offenders, [])
-        self.assertNotIn('_activities._registry', inspect.getsource(tools_manager))
+        self.assertNotIn(MARK, source)
+
+    def test_room_contract_functions_are_public_with_postfixes(self):
+        for name in ('kernel_configure_room_root_atomic', 'kernel_place_message_atomic',
+                     'kernel_finish_activity_atomic', 'kernel_delete_room_contents_long_atomic'):
+            self.assertTrue(hasattr(KernelActivityManager, name), name)
+        for private in ('_configure_room_root_atomic', '_delete_by_harness', '_delete_room_contents_long_atomic'):
+            self.assertFalse(hasattr(KernelActivityManager, private), private)
 
     def test_called_activity_functions_are_public_with_postfix_and_in_glossary(self):
         source = inspect.getsource(tools_manager)
