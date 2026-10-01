@@ -124,8 +124,6 @@ def _check_foreign_private_access(unit):
     if _pending('foreign_private_access', unit):
         return []
     fields = _subsystem_fields(unit.tree)
-    if not fields:
-        return []
     out = []
     for func in ast.walk(unit.tree):
         if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -140,8 +138,11 @@ def _check_foreign_private_access(unit):
             if not (isinstance(node, ast.Attribute) and _private_attr(node.attr)):
                 continue
             owner = node.value
-            foreign = ((isinstance(owner, ast.Attribute) and _is_self(owner.value) and owner.attr in fields)
-                       or (isinstance(owner, ast.Name) and owner.id in aliases))
+            # Чужое — подсистема в поле, её псевдоним и само ядро: параметр `kernel` или поле `self._kernel`
+            # (второе ревью, R-16: дверь задач ходила в приватное `Kernel`, детектор этого не видел).
+            foreign = ((isinstance(owner, ast.Attribute) and _is_self(owner.value)
+                        and (owner.attr in fields or owner.attr == '_kernel'))
+                       or (isinstance(owner, ast.Name) and (owner.id in aliases or owner.id == 'kernel')))
             if foreign:
                 out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_FOREIGN_PRIVATE, ast.unparse(node)))
     return out
@@ -164,8 +165,8 @@ RULE_IDENTITY = Rule(
     _check_identity_outside_action_context)
 RULE_FOREIGN_PRIVATE = Rule(
     'foreign_private_access', SRC_040_1_1, (AREA_KERNEL, AREA_KERNEL_ACT_BODIES),
-    'приватное другой подсистемы ядра через её поле: подсистемы говорят публичными kernel_*-функциями с классом '
-    'атомарности в имени; нет нужной — она добавляется владельцу',
+    'приватное другой подсистемы или самого Kernel (через поле подсистемы, параметр kernel, self._kernel): '
+    'подсистемы говорят публичными функциями с классом атомарности в имени; нет нужной — она добавляется владельцу',
     _check_foreign_private_access)
 
 RULES = [RULE_SYNC_PRIVATE, RULE_CONSTANT_SANITY, RULE_IDENTITY, RULE_FOREIGN_PRIVATE]

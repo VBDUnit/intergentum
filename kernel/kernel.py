@@ -30,7 +30,9 @@ from kernel.notifications import BootLog, KernelNotifications
 from kernel.settings import KernelSettings
 from kernel.tasks import schedule_kernel_task
 from sync.atomic import Atomic
+from sync.base import LEVEL_COLLECTION, LEVEL_KERNEL_LOCK, holders_alive_sanity
 from sync.collections_rw import ReadWriteQueue
+from sync.locks import Lock
 
 
 class KernelAlreadyAliveError(RuntimeError):
@@ -43,6 +45,10 @@ class KernelBuildPhaseError(RuntimeError):
 
 class KernelNotAliveError(RuntimeError):
     """Обращение к ядру после `shutdown`."""
+
+
+#: Уровень замка цикла: внутри `KernelLock`, снаружи коллекций слоя.
+LEVEL_EVENT_LOOP = (LEVEL_KERNEL_LOCK + LEVEL_COLLECTION) // 2
 
 
 class Kernel:
@@ -79,6 +85,11 @@ class Kernel:
         self._event_loop = None
         #: Задачи, поставленные через дверь `kernel/tasks.py` до сигнала «цикл запущен»: сигнал стравливает их первыми.
         self._deferred_tasks = ReadWriteQueue('kernel.deferred_tasks')
+        #: Замок цикла: «цикл есть?» + постановка в отложенные и «поставить цикл» + стравливание — неделимы друг
+        #: против друга (второе ревью, R-01): иначе задача из потока между проверкой и сигналом терялась навсегда.
+        #: Берётся и под `KernelLock`, и из потоков; под ним — только очередь отложенных (коллекция слоя).
+        self._loop_lock = Lock('kernel.event_loop', level=LEVEL_EVENT_LOOP, floor_check=False)
+        self._loop_sanity = holders_alive_sanity(self._loop_lock)
         self._language = None
         # Флаг — сам факт «ядро собирается или живёт»: проверять `is_alive()` нельзя, окно между
         # регистрацией и стартом пустило бы второе ядро. CompareExchange 0→1 выигрывает ровно один конструктор.
@@ -245,9 +256,16 @@ class Kernel:
         """Цикл, который ядру дал `main` сигналом «цикл запущен», или `None` до него."""
         return self._event_loop
 
-    def _defer_task(self, handle, fn, args, context):
-        """Отложить задачу до сигнала «цикл запущен» (зовёт только дверь `kernel/tasks.py`)."""
-        self._deferred_tasks.enqueue((handle, fn, args, context))
+    def try_defer_task(self, handle, fn, args, context):
+        """Отложить задачу до сигнала «цикл запущен», если цикла ещё нет: `(True, None)`; цикл уже известен —
+        `(False, цикл)`, и ставит задачу вызывающий. Проверка и постановка — под замком цикла, против сигнала
+        неделимы. Зовёт дверь `kernel/tasks.py`."""
+        with self._loop_lock.held(self._loop_sanity):
+            loop = self._event_loop
+            if loop is None:
+                self._deferred_tasks.enqueue((handle, fn, args, context))
+                return True, None
+            return False, loop
 
     def deferred_tasks_count(self):
         """Сколько задач ждёт сигнала «цикл запущен»."""
@@ -269,15 +287,17 @@ class Kernel:
         """Прицепить цикл (сигнал `main` или страховка менеджера событий); вернуть число стравленных задач."""
         if not self._alive:
             raise KernelNotAliveError('Kernel не жив: цикл прикреплять некуда')
-        if self._event_loop is loop:
-            return 0
-        if self._event_loop is not None:
-            raise RuntimeError('ядру уже дан другой цикл: один процесс — один цикл')
-        self._event_loop = loop
-        drained = 0
-        for handle, fn, args, context in self._deferred_tasks.drain():
-            schedule_kernel_task(handle, fn, args, loop, context)
-            drained += 1
+        with self._loop_lock.held(self._loop_sanity):
+            if self._event_loop is loop:
+                return 0
+            if self._event_loop is not None:
+                raise RuntimeError('ядру уже дан другой цикл: один процесс — один цикл')
+            self._event_loop = loop
+            drained = 0
+            # Стравливание под тем же замком: задача, поставленная после него, встаёт в цикл только позже отложенных.
+            for handle, fn, args, context in self._deferred_tasks.drain():
+                schedule_kernel_task(handle, fn, args, loop, context)
+                drained += 1
         for name in self._started:
             drained += int(self._subsystems[name]._on_event_loop_attached(loop) or 0)
         self.notifications.kernel_notify_atomic('INFO', 'kernel.boot', f'цикл запущен; стравлено задач: {drained}',

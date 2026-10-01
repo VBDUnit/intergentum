@@ -10,7 +10,8 @@
 Здесь же — единственная дверь «поставить сейчас или по сигналу» (`schedule_or_defer_kernel_task`): цикл известен —
 задача ставится; сигнала «цикл запущен» (070 §2 шаг 7) не было, а цикл уже работает — ядро прицепляется к нему
 само и шумит одним оповещением `kernel.loop_auto_attached`; цикла нет — задача ложится в очередь отложенных
-`Kernel`, которую сигнал стравливает первой, до обхода подсистем. Менеджеры своих очередей и страховок не держат.
+`Kernel` (`Kernel.try_defer_task`: проверка и постановка неделимы против сигнала), которую сигнал стравливает первой,
+до обхода подсистем. Менеджеры своих очередей и страховок не держат; дверь говорит с `Kernel` только публично.
 """
 import asyncio
 import contextvars
@@ -50,17 +51,16 @@ def schedule_or_defer_kernel_task(kernel, handle, fn, args, *, context, reason):
     (страховка встраивания, 070 §2 шаг 7 — с оповещением `kernel.loop_auto_attached`, `reason` — при чём это
     случилось, в предложном падеже) либо отложить до сигнала «цикл запущен». Возвращает ту же ручку."""
     loop = kernel.event_loop
+    if loop is None and asyncio._get_running_loop() is not None:
+        kernel.kernel_attach_event_loop_non_atomic()
+        kernel.notifications.kernel_notify_atomic(
+            'WARNING', 'kernel.loop_auto_attached',
+            f'ядро прицепилось к работающему циклу само при {reason}: сигнал '
+            f'kernel_attach_event_loop_non_atomic() не был дан', source='kernel')
+        loop = kernel.event_loop
     if loop is None:
-        running = asyncio._get_running_loop()
-        if running is not None:
-            kernel._attach_event_loop(running)
-            kernel.notifications.kernel_notify_atomic(
-                'WARNING', 'kernel.loop_auto_attached',
-                f'ядро прицепилось к работающему циклу само при {reason}: сигнал '
-                f'kernel_attach_event_loop_non_atomic() не был дан', source='kernel')
-            loop = running
-    if loop is None:
-        kernel._defer_task(handle, fn, args, context)
-    else:
-        schedule_kernel_task(handle, fn, args, loop, context)
+        deferred, loop = kernel.try_defer_task(handle, fn, args, context)
+        if deferred:
+            return handle
+    schedule_kernel_task(handle, fn, args, loop, context)
     return handle
