@@ -51,11 +51,14 @@ DEFAULT_YO_PAIRS = (('Ё', 'Е'), ('ё', 'е'))
 
 
 def cased(text, mode):
+    """Регистр: `lower`, `upper` или `casefold` (вид для сравнения без учёта регистра: «ß» → «ss»)."""
     if mode == 'lower':
         return text.lower()
     if mode == 'upper':
         return text.upper()
-    raise ValueError(f'регистр — lower или upper, получено {mode!r}')
+    if mode == 'casefold':
+        return text.casefold()
+    raise ValueError(f'регистр — lower, upper или casefold, получено {mode!r}')
 
 
 def replaced_in_order(text, pairs):

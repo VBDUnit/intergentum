@@ -29,6 +29,7 @@ kernel_function = [
     "kernel_collect_includes_async",
     "kernel_collect_messages_ascending_atomic",
     "kernel_commit_block_temperature_atomic",
+    "kernel_configure_room_root_atomic",
     "kernel_create_agent_activity_atomic",
     "kernel_create_agent_room_atomic",
     "kernel_create_binary_chunk_from_bytes_atomic",
@@ -49,6 +50,7 @@ kernel_function = [
     "kernel_delete_all_assertions_of_atomic",
     "kernel_delete_assertion_atomic",
     "kernel_delete_effector_atomic",
+    "kernel_delete_room_contents_long_atomic",
     "kernel_delete_room_long_atomic",
     "kernel_delete_tool_async",
     "kernel_delete_tool_atomic",
@@ -76,6 +78,7 @@ kernel_function = [
     "kernel_find_tool_atomic",
     "kernel_find_tools_atomic",
     "kernel_find_top_room_atomic",
+    "kernel_finish_activity_atomic",
     "kernel_generate_variant_text_non_atomic",
     "kernel_get_act_atomic",
     "kernel_get_action_context_atomic",
@@ -141,6 +144,7 @@ kernel_function = [
     "kernel_notify_atomic",
     "kernel_parse_assertion_tree_non_atomic",
     "kernel_pause_world_atomic",
+    "kernel_place_message_atomic",
     "kernel_read_block_async",
     "kernel_reclassify_block_atomic",
     "kernel_register_act_atomic",
@@ -191,6 +195,7 @@ kernel_function = [
     "kernel_unsubscribe_atomic",
     "kernel_update_tool_async",
     "kernel_update_tool_atomic",
+    "kernel_wait_activity_gone_async",
     "kernel_wait_world_resumed_async",
     "kernel_world_lock_acquire_async",
     "kernel_world_lock_release_async",
@@ -1628,7 +1633,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 192
+kernel_function = 197
 kernel_class = 22
 global_variable = 2
 act = 103
@@ -1642,4 +1647,4 @@ meta_key = 70
 setting = 393
 notification = 179
 module = 43
-conflicts = 49
+conflicts = 54

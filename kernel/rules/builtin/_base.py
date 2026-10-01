@@ -176,7 +176,7 @@ def fold(text, case_sensitive, yo_equals_ye=False):
     """Строка к виду сравнения: без учёта регистра — casefold (не `lower`: «ß» → «ss»); «е=ё» — пары ё→е либы
     нормализации текста (концепт 040 §6)."""
     if not case_sensitive:
-        text = text.casefold()
+        text = tn.cased(text, 'casefold')
     if yo_equals_ye:
         text = tn.replaced_in_order(text, tn.DEFAULT_YO_PAIRS)
     return text

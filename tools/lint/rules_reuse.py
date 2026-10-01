@@ -26,7 +26,7 @@ PENDING_VERDICTS = {
     'sync_private_access': {},
     'constant_sanity': {'sync/shared_memory.py': 'ревизия 1.1–1.10, новая находка: sanity файлового мьютекса '
                                                  'разделяемого RW-замка — константа'},
-    'foreign_private_access': {'kernel/tools/manager.py': 'ревью 1.1–1.10 §7.4 п.7 (F-21: контракт комнат)'},
+    'foreign_private_access': {},
 }
 
 #: Приватные поля коллекций и замков слоя `sync/` — контракт слоя с самим собой.

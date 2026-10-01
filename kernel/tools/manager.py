@@ -874,8 +874,7 @@ class KernelToolManager(KernelSubsystem):
                         message = self._note(texts.LAUNCH_REFUSED, language, execution, name=name)
                         error_text = 'launch refused by the pre-launch check'
                 if allowed and execution.deferred_configure is not None:
-                    # CANON-QUESTION: ревью 1.1–1.10, F-21 — публичная функция менеджера активностей по вердикту §7.4 п.7.
-                    message, error_text = self._activities._configure_room_root_atomic(
+                    message, error_text = self._activities.kernel_configure_room_root_atomic(
                         execution.activity_id, *execution.deferred_configure)
                     execution.deferred_configure = None
                     allowed = message is None
@@ -984,8 +983,7 @@ class KernelToolManager(KernelSubsystem):
         удаление внутренней дверью (у комнаты — снос)."""
         activities = self._activities
         if message is not None:
-            # CANON-QUESTION: ревью 1.1–1.10, F-21 — укладка финального сообщения публичной функцией по вердикту §7.4 п.7.
-            activities._place(activity, message, None)
+            activities.kernel_place_message_atomic(activity.id, message)
         try:
             self._events.kernel_emit_lazy_atomic(TOOL_FINISHED, lambda: ToolFinishedPayload(
                 activity_id=activity.id, tool_name=tool_name, room_id=room_id, outcome=outcome,
@@ -996,21 +994,16 @@ class KernelToolManager(KernelSubsystem):
             self._notify('ERROR', 'tools.finish_event_failed',
                          f'событие «{TOOL_FINISHED}» для «{tool_name}» ({activity.id.value}) сорвано: '
                          f'{type(error).__name__}: {error}; активность всё равно завершается')
-        # CANON-QUESTION: ревью 1.1–1.10, F-21 — финал активности обвязкой публичной функцией по вердикту §7.4 п.7.
-        activities._delete_by_harness(activity.id)
+        activities.kernel_finish_activity_atomic(activity.id)
         self._poke()
 
     async def _room_waiter_async(self, room_id):
         """Тело-ждун комнаты (арх 030 §1): ждать смерти корневой по Правилу 3, добрать содержимое сносом, вернуть void."""
         activities = self._activities
         root_id = activities.kernel_get_activity_atomic(room_id).root_id
-        while activities.kernel_activity_exists_atomic(root_id):
-            if not activities.kernel_activity_exists_atomic(room_id):
-                return None
-            await self._changes.try_wait_for(self._quantum_value())
+        await activities.kernel_wait_activity_gone_async(root_id, self._quantum_value())
         if activities.kernel_activity_exists_atomic(room_id):
-            # CANON-QUESTION: ревью 1.1–1.10, F-21 — снос содержимого комнаты публичной функцией по вердикту §7.4 п.7.
-            activities._delete_room_contents_long_atomic(room_id)
+            activities.kernel_delete_room_contents_long_atomic(room_id)
         return None
 
     # --- таймауты (арх 044 §7б) ---

@@ -51,7 +51,10 @@ from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, MessagePredica
 from kernel.entities.random import process_random_bytes
 from kernel.events import declare_operation_events
 from kernel.subsystem import KernelSubsystem
+from sync import settings as sync_settings
+from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
+from sync.base import in_loop_thread
 from sync.collections_rw import ReadWriteDict
 
 #: Производные события операций (арх 050 §2): имя выводится из операции, скоуп — из постфикса.
@@ -121,6 +124,22 @@ class KernelActivityManager(KernelSubsystem):
         self._deleted = Atomic(0)
         self._mutations = Atomic(0)
         self._vetoes = Atomic(0)
+        #: Побудка ожидающих смерти активности (вердикт по F-26): тикает каждое снятие с реестра.
+        self._deaths = AsyncAutoResetEvent(name='activities.deaths')
+        self._loop = None
+
+    def _on_event_loop_attached(self, loop):
+        self._loop = loop
+        return 0
+
+    def _announce_death(self):
+        loop = self._loop
+        if loop is None:
+            return
+        if in_loop_thread():
+            self._deaths.set()
+        else:
+            loop.call_soon_threadsafe(self._deaths.set)
 
     def _start(self):
         self._events = self._kernel.events
@@ -552,9 +571,10 @@ class KernelActivityManager(KernelSubsystem):
         return self._create_room(self._door_emitter(emitter_activity_id), params, isolation, check_meta_pairs(meta))
 
     @atomic_operation('activities.configure_room_root')
-    def _configure_room_root_atomic(self, room_id, spawner, arguments):
+    def kernel_configure_room_root_atomic(self, room_id, spawner, arguments):
         """Отложенная настройка корневой-агента после успеха функции-проверки (§4а) — отдельной атомарной
-        операцией из обвязки ждуна; комнаты или корневой уже нет — ничего. Вернуть `(замечание, текст ошибки)`."""
+        операцией из обвязки ждуна менеджера тулов (`spawner` — комнатный тул, породивший комнату); комнаты или
+        корневой уже нет — ничего. Вернуть `(замечание, текст ошибки)`."""
         found, room = self._registry.try_get(room_id)
         if not found:
             return None, None
@@ -579,6 +599,7 @@ class KernelActivityManager(KernelSubsystem):
                          f'вето на удаление активности {activity.id.value} не предусмотрено (несущая механика '
                          f'пересылки; отменять поздно): {"; ".join(f"{who}: {why}" for who, why in result.vetoes)}')
         self._unregister(activity)
+        self._announce_death()
         activity._feed.unsubscribe(activity)
         if isinstance(activity, ToolActivity) and self._kernel.is_started('tools'):
             self._kernel.tools.on_activity_deleted(activity)
@@ -597,9 +618,11 @@ class KernelActivityManager(KernelSubsystem):
                                     f'используй kernel_delete_room_long_atomic')
         self._delete_one(activity)
 
-    def _delete_by_harness(self, activity_id):
-        """Внутренняя дверь обвязки (приложение к ТЗ 1.10 §3, §4): штатная смерть после возврата тела — и у
-        корневой-тула, и у самой комнаты (защита корневой — для внешних вызывающих). Нет активности — ничего."""
+    @atomic_operation('activities.finish')
+    def kernel_finish_activity_atomic(self, activity_id):
+        """Финал инструментальной активности обвязкой менеджера тулов (приложение к ТЗ 1.10 §3, §4): штатная смерть
+        после возврата тела — и у корневой-тула, и у самой комнаты (защита корневой — для внешних вызывающих:
+        `kernel_delete_activity_atomic` её не удаляет). Нет активности — `False`."""
         found, activity = self._registry.try_get(activity_id)
         if found:
             if isinstance(activity, RoomActivity):
@@ -683,13 +706,33 @@ class KernelActivityManager(KernelSubsystem):
                                                                     emitter_id=room.emitter_id, room_id=room.room_id))
 
     @long_atomic_operation('activities.delete_room_contents', DELETE_ROOM_DEADLINE)
-    def _delete_room_contents_long_atomic(self, room_id):
-        """Снос содержимого комнаты без неё самой — для тела-ждуна после смерти корневой (арх 030 §1)."""
+    def kernel_delete_room_contents_long_atomic(self, room_id):
+        """Снос содержимого комнаты без неё самой — для тела-ждуна после смерти корневой (арх 030 §1); комнаты
+        нет — ничего."""
         found, room = self._registry.try_get(room_id)
         if found:
             self._delete_room_tree(room, include_room=False)
 
+    async def kernel_wait_activity_gone_async(self, activity_id, quantum=None):
+        """Дождаться, пока активности не станет (Правило 3): побудка — её удалением у этого менеджера, квант —
+        страховка актуальности (`quantum` или квант слоя); ядро завершено — выход без ожидания."""
+        wait = quantum if quantum is not None else sync_settings.current().quantum
+        while self._registry.contains(activity_id):
+            if not self._kernel.is_alive():
+                return
+            await self._deaths.try_wait_for(wait)
+
     # --- ленты: чтение ---
+
+    @atomic_operation('activities.place_message')
+    def kernel_place_message_atomic(self, activity_id, message):
+        """Уложить сообщение в конец ленты без пары событий «добавлено» — финальное сообщение обвязки менеджера
+        тулов внутри её собственной операции финала (арх 020 §2 шаг 3; событие финала — `tool_activity_finished`).
+        Вернуть id сообщения."""
+        activity = self._activity(activity_id)
+        self._check_message(message)
+        self._place(activity, message, None)
+        return message.id
 
     @atomic_operation('activities.get_feed_length')
     def kernel_get_feed_length_atomic(self, activity_id):

@@ -17,7 +17,7 @@ def _norm(name, schema, ru, en, what, operation):
     return body
 
 
-str_norm_cased = _norm('str.norm.cased', (P('mode', 'choice', 'lower', ('lower', 'upper')),),
+str_norm_cased = _norm('str.norm.cased', (P('mode', 'choice', 'lower', ('lower', 'upper', 'casefold')),),
                        lambda p: f'в {"нижнем" if p["mode"] == "lower" else "верхнем"} регистре верно: {p["inner"]}',
                        lambda p: f'in {p["mode"]}case: {p["inner"]}', ('строки в едином регистре', 'the case-folded string'),
                        lambda text, mode: tn.cased(text, mode))

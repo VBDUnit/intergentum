@@ -123,7 +123,7 @@
 | `loads` | `kernel/lib/strict_yaml.py` | Разобрать текст в список документов (пустые документы — только комментарии — опускаются). |
 | `format_pair` | `kernel/lib/strict_yaml.py` | Одна пара «ключ: значение» верхнего уровня (без завершающего перевода строки) — для сборки текста по частям. |
 | `dumps` | `kernel/lib/strict_yaml.py` | Структура → текст подмножества (с завершающим переводом строки); `documents=True` — список документов |
-| `cased` | `kernel/lib/text_normalize.py` | — |
+| `cased` | `kernel/lib/text_normalize.py` | Регистр: `lower`, `upper` или `casefold` (вид для сравнения без учёта регистра: «ß» → «ss»). |
 | `replaced_in_order` | `kernel/lib/text_normalize.py` | Замены подстрок по очереди: каждая пара применяется к результату предыдущей. |
 | `translated_at_once` | `kernel/lib/text_normalize.py` | Одновременные замены (типографика): на каждой позиции — длиннейшее совпадение, цепочек нет (а→б, б→в |
 | `trimmed` | `kernel/lib/text_normalize.py` | — |
