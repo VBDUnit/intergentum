@@ -8,6 +8,7 @@
 уровня процесса (как реестр классов), а типы по нему заводит `KernelEventManager` в `_start()`.
 """
 from kernel.events.model import scope_of_name
+from kernel.lib.names import KERNEL_PREFIX
 
 _DECLARED = {}
 _DECLARED_KINDS = {}
@@ -15,7 +16,7 @@ _DECLARED_KINDS = {}
 
 def declare_operation_events(operation_name):
     """Объявить пару производных типов для операции ядра; вернуть `(before, after)`. Идемпотентно."""
-    if not isinstance(operation_name, str) or not operation_name.startswith('kernel_'):
+    if not isinstance(operation_name, str) or not operation_name.startswith(KERNEL_PREFIX):
         raise ValueError(f'производные события выводятся из операций ядра kernel_*; получено {operation_name!r}')
     scope = scope_of_name(operation_name)
     if scope is None:

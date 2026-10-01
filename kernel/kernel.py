@@ -26,7 +26,7 @@ from kernel.rules.engine import KernelRulesEngine
 from kernel.tools.manager import KernelToolManager
 from kernel.lib.repetition import find_repetition
 from kernel.lock import KernelLock
-from kernel.notifications import BootLog, KernelNotifications
+from kernel.notifications import BootLog, KernelNotifications, SEVERITY_INFO
 from kernel.settings import KernelSettings
 from kernel.tasks import schedule_kernel_task
 from sync.atomic import Atomic
@@ -100,7 +100,7 @@ class Kernel:
             for name, factory in (subsystems if subsystems is not None else self.SUBSYSTEMS):
                 self._constructing = name
                 self._subsystems[name] = factory(self)
-                self._bootlog.write('kernel', 'INFO', 'kernel.boot', f'создан {name}')
+                self._bootlog.write('kernel', SEVERITY_INFO, 'kernel.boot', f'создан {name}')
             self._constructing = None
             self._phase = 'starting'
             self._alive = True
@@ -110,9 +110,9 @@ class Kernel:
                 if name == 'acts':
                     # Явный шаг сборки (приложение §15 п. 6): язык системы известен с момента, когда есть акт `sys.locale`.
                     self._resolve_language()
-                self.notifications.kernel_notify_atomic('INFO', 'kernel.boot', f'_start {name}', source='kernel')
+                self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', f'_start {name}', source='kernel')
             self._phase = 'running'
-            self.notifications.kernel_notify_atomic('INFO', 'kernel.boot', 'boot complete', source='kernel')
+            self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', 'boot complete', source='kernel')
             if not self._settings.bootlog_whole_run:
                 self._bootlog.close()
         except BaseException:
@@ -232,7 +232,7 @@ class Kernel:
         """Финализация подсистем в обратном порядке; ядро становится мёртвым, место в процессе освобождается."""
         if not self._alive:
             raise KernelNotAliveError('Kernel уже завершён')
-        self.notifications.kernel_notify_atomic('INFO', 'kernel.boot', 'shutdown', source='kernel')
+        self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', 'shutdown', source='kernel')
         try:
             for name in reversed(self._started):
                 self._subsystems[name]._shutdown()
@@ -300,7 +300,7 @@ class Kernel:
                 drained += 1
         for name in self._started:
             drained += int(self._subsystems[name]._on_event_loop_attached(loop) or 0)
-        self.notifications.kernel_notify_atomic('INFO', 'kernel.boot', f'цикл запущен; стравлено задач: {drained}',
+        self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', f'цикл запущен; стравлено задач: {drained}',
                                                 source='kernel')
         return drained
 

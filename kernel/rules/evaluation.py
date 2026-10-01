@@ -15,6 +15,7 @@
 """
 import types
 
+from kernel.language import RUSSIAN
 from kernel.rules.errors import AsyncAssertionInSyncCheckError
 
 
@@ -94,7 +95,7 @@ class CheckLevel:
 
     def text(self, ru, en):
         """Фраза на языке проверки (комментарии движка и встроенных в причинах)."""
-        return ru if self.context.language == 'ru' else en             # прочие языки — английский (арх 042 §5)
+        return ru if self.context.language == RUSSIAN else en             # прочие языки — английский (арх 042 §5)
 
 
 class Eval:

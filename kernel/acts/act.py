@@ -11,12 +11,12 @@
 import asyncio
 import inspect
 
-from kernel.action_context import ActionFrame, action_context_snapshot, current_identity, frame_scope
+from kernel.action_context import (ActionFrame, FRAME_ACT, FRAME_TOOL_BODY, KERNEL_IDENTITY,
+                                   action_context_snapshot, current_identity, frame_scope)
 from kernel.acts import scope as acts_scope
 from kernel.acts.errors import ActNotAllowedError, ActNotRegisteredError, ActProtocolError
 from kernel.acts.model import (ASYNC, KIND_ATOMIC, KIND_WRAPPED, PUBLIC, SECRET_MASK, SYNC, ActOutcome)
-from kernel.atomic import KernelGateError, act_body_scope, assert_allowed_here, in_atomic_operation
-from kernel.events import KERNEL_OWNER
+from kernel.atomic import GATE_ACT, KernelGateError, act_body_scope, assert_allowed_here, in_atomic_operation
 
 #: Типы результата, для которых граница выхода — одна проверка типа: числа и `None` не клонируются (граница §4).
 _TRIVIAL_RESULTS = frozenset((int, float, bool, type(None)))
@@ -88,7 +88,7 @@ class ExternalAct:
 
     @property
     def is_kernel_act(self):
-        return self.owner == KERNEL_OWNER
+        return self.owner == KERNEL_IDENTITY
 
     @property
     def is_shadowed(self):
@@ -134,7 +134,7 @@ class ExternalAct:
     def _frame_for(self, caller):
         frame = self._frames.get(caller)
         if frame is None:
-            frame = self._frames[caller] = ActionFrame(kind='act', module=caller, entity=self.name)
+            frame = self._frames[caller] = ActionFrame(kind=FRAME_ACT, module=caller, entity=self.name)
         return frame
 
     def _quarantine_owner(self):
@@ -280,7 +280,7 @@ class ExternalAct:
         if not acts_scope.is_allowed(self.name):
             restriction = acts_scope.current_restriction()
             who = current_identity()
-            tool = next((frame.entity for frame in reversed(action_context_snapshot()) if frame.kind == 'tool_body'),
+            tool = next((frame.entity for frame in reversed(action_context_snapshot()) if frame.kind == FRAME_TOOL_BODY),
                         None)
             where = f'тул «{tool}» модуля «{who}»' if tool is not None else f'вызывающий «{who}»'
             raise ActNotAllowedError(
@@ -289,7 +289,7 @@ class ExternalAct:
 
     def _gate_z10(self):
         try:
-            assert_allowed_here('act')
+            assert_allowed_here(GATE_ACT)
         except KernelGateError as error:
             raise KernelGateError(f'акт «{self.name}» (ступень {self.kind}): {error}') from None
 

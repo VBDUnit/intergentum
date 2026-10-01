@@ -13,16 +13,18 @@
 """
 import types
 
-SUPPORTED_LANGUAGES = ('ru', 'en')
+RUSSIAN = 'ru'
+ENGLISH = 'en'
+SUPPORTED_LANGUAGES = (RUSSIAN, ENGLISH)
 #: Языки, обязательные у всякого двуязычного текста системы (описания тулов и аргументов, прозы утверждений).
 REQUIRED_LANGUAGES = SUPPORTED_LANGUAGES
-DEFAULT_LANGUAGE = 'en'
+DEFAULT_LANGUAGE = ENGLISH
 AUTO = 'auto'
 LANGUAGE_SETTINGS = SUPPORTED_LANGUAGES + (AUTO,)
 GLOBAL_VARIABLE = 'kernel_language'
 
 #: Имена языков, которыми ОС называет локаль словами (Windows: «Russian_Russia.1251»).
-_BY_NAME = {'russian': 'ru', 'english': 'en'}
+_BY_NAME = {'russian': RUSSIAN, 'english': ENGLISH}
 
 
 def language_code(locale_text):

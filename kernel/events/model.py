@@ -8,6 +8,7 @@
 """
 import dataclasses
 import datetime
+from kernel.notifications import SEVERITY_WARNING
 
 #: Скоуп эмита (арх 050 §2): под `KernelLock` — из атомарной операции; вне — из неатомарного источника.
 SCOPE_UNDER_LOCK = 'under_lock'
@@ -159,7 +160,7 @@ class EmitResult:
         if self.vetoes:
             from kernel.events.errors import vetoes_text
             reason = why or 'событие «после», откатывать нечего'
-            notify('WARNING', code, f'вето на событие «{self.event}» не предусмотрено ({reason}): '
+            notify(SEVERITY_WARNING, code, f'вето на событие «{self.event}» не предусмотрено ({reason}): '
                                     f'{vetoes_text(self.vetoes)}')
 
 

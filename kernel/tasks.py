@@ -16,13 +16,14 @@
 import asyncio
 import contextvars
 
-from kernel.action_context import ActionFrame, frame_scope
+from kernel.action_context import ActionFrame, FRAME_TASK, frame_scope
 from kernel.atomic import detached_context
+from kernel.notifications import SEVERITY_WARNING
 from sync.tasks import TaskHandle, schedule_task
 
 
 async def _framed(name, fn, args):
-    with frame_scope(ActionFrame(kind='task', entity=name)):
+    with frame_scope(ActionFrame(kind=FRAME_TASK, entity=name)):
         return await fn(*args)
 
 
@@ -54,7 +55,7 @@ def schedule_or_defer_kernel_task(kernel, handle, fn, args, *, context, reason):
     if loop is None and asyncio._get_running_loop() is not None:
         kernel.kernel_attach_event_loop_non_atomic()
         kernel.notifications.kernel_notify_atomic(
-            'WARNING', 'kernel.loop_auto_attached',
+            SEVERITY_WARNING, 'kernel.loop_auto_attached',
             f'ядро прицепилось к работающему циклу само при {reason}: сигнал '
             f'kernel_attach_event_loop_non_atomic() не был дан', source='kernel')
         loop = kernel.event_loop

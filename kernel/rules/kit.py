@@ -14,6 +14,7 @@
 - `fetch(sync_attempt, fetch_async, what)` — данные, которые бывают только асинхронно (тело бинарного чанка):
   синхронный прогон берёт мгновенный ответ или бросает диагностируемую ошибку, асинхронный — ждёт.
 """
+from kernel.language import ENGLISH
 from kernel.rules import reasons
 from kernel.rules.evaluation import NOT_READY, Fetch
 from kernel.rules.model import check_argument_limits
@@ -165,7 +166,7 @@ def quantify(items, inner, mode, n, ctx, what):
 
 def over_values(values, inner, label_ru, label_en, ctx):
     """Элементы одного значения для `quantify`: подпись «элемент №k» / «слово 'x'» на языке проверки."""
-    english = ctx.language == 'en'
+    english = ctx.language == ENGLISH
     for index, value in enumerate(values, 1):
         yield (f'{label_en} #{index}' if english else f'{label_ru} №{index}'), inner, value
 

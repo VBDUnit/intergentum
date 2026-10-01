@@ -169,4 +169,43 @@ RULE_FOREIGN_PRIVATE = Rule(
     'подсистемы говорят публичными функциями с классом атомарности в имени; нет нужной — она добавляется владельцу',
     _check_foreign_private_access)
 
-RULES = [RULE_SYNC_PRIVATE, RULE_CONSTANT_SANITY, RULE_IDENTITY, RULE_FOREIGN_PRIVATE]
+#: Перечисления ядра: литерал → файлы-владельцы констант (второе ревью, S-08…S-12). Снаружи владельца литерал
+#: такого перечисления — дефект: опечатка ловится только в рантайме, а второе написание расползается.
+_NOTIFICATIONS = ('kernel/notifications.py',)
+_CONTEXT = ('kernel/action_context.py',)
+_ATOMIC = ('kernel/atomic.py',)
+ENUMERATION_OWNERS = {
+    'TRACE': _NOTIFICATIONS, 'DEBUG': _NOTIFICATIONS, 'INFO': _NOTIFICATIONS, 'WARNING': _NOTIFICATIONS,
+    'ERROR': _NOTIFICATIONS, 'CRITICAL': _NOTIFICATIONS,
+    'module_function': _CONTEXT, 'tool_body': _CONTEXT, 'handler': _CONTEXT, 'public_function': _CONTEXT,
+    'effector': _CONTEXT, 'atomic_operation': _CONTEXT, 'task': _CONTEXT,
+    'act': _CONTEXT + _ATOMIC,                      # вид кадра и вид гейта — два перечисления с общим словом
+    'atomic_act': _ATOMIC, 'iterative_search': _ATOMIC, 'long_atomic': _ATOMIC, 'task_wait': _ATOMIC,
+    'kernel_': ('kernel/lib/names.py',),
+}
+SRC_ENUMERATIONS = 'навык general-coding §8 (имена — по файлам); концепт 040 (уровни оповещений); арх 040 §2.1 (виды кадров)'
+
+
+def _check_enumeration_literals(unit):
+    out = []
+    exported = set()                                   # строки `__all__` — имена, не перечисления
+    for node in ast.walk(unit.tree):
+        if (isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == '__all__' for t in node.targets)):
+            exported.update(id(item) for item in ast.walk(node.value) if isinstance(item, ast.Constant))
+    for node in ast.walk(unit.tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or id(node) in exported:
+            continue
+        owners = ENUMERATION_OWNERS.get(node.value)
+        if owners is not None and unit.rel not in owners:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_ENUMERATION_LITERAL,
+                                 f'{node.value!r} — константа из {" или ".join(owners)}'))
+    return out
+
+
+RULE_ENUMERATION_LITERAL = Rule(
+    'enumeration_literal_outside_owner', SRC_ENUMERATIONS, (AREA_KERNEL, AREA_KERNEL_ACT_BODIES),
+    'литерал перечисления ядра (уровень оповещения, вид кадра контекста, вид гейта замка, ядерный префикс) вне '
+    'файла-владельца: берётся константа владельца — одно написание, опечатка ловится до запуска',
+    _check_enumeration_literals)
+
+RULES = [RULE_SYNC_PRIVATE, RULE_CONSTANT_SANITY, RULE_IDENTITY, RULE_FOREIGN_PRIVATE, RULE_ENUMERATION_LITERAL]

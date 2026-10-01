@@ -29,12 +29,13 @@ from kernel.acts.model import (ACT_PROTOCOL_ERROR, ACT_RUN_AFTER, ACT_RUN_BEFORE
                                ActAfterPayload, ActArgument, ActBeforePayload, ActCancelPayload,
                                ActProtocolErrorPayload, ActRegistryPayload)
 from kernel.acts.quarantine import QuarantineStore
-from kernel.action_context import current_identity
+from kernel.action_context import KERNEL_IDENTITY, current_identity
 from kernel.atomic import atomic_operation, in_atomic_operation, in_silent_acts, silent_acts_scope
 from kernel import system_acts
 from kernel.entities.random import process_random_bytes
-from kernel.events import (KERNEL_OWNER, SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK, declare_event_kind,
+from kernel.events import (SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK, declare_event_kind,
                            declare_operation_events)
+from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from sync.atomic import Atomic
 from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
@@ -160,7 +161,7 @@ class KernelExternalActsManager(KernelSubsystem):
     def quarantine_for_kernel(self):
         """Карантин ядра — для подсистем ядра, кладущих живые объекты телам своих встроенных актов (арх 040 §5.2:
         «хендлы сегментов и замков тело видит через карантин ядра»). Модулям не выдаётся."""
-        return self._quarantine_for(KERNEL_OWNER)
+        return self._quarantine_for(KERNEL_IDENTITY)
 
     def _visible(self, name, identity):
         """Акт по casefold-имени, если он виден вызывающему; иначе `None` (чужой приватный неотличим от отсутствия)."""
@@ -205,7 +206,7 @@ class KernelExternalActsManager(KernelSubsystem):
                 raise ActRegistrationError(f'акт «{name}»: категория {category!r} — не строка конвенции '
                                            f'(латиница, цифры, «_», «.»)')
             if category not in KNOWN_CATEGORIES and not _SECRET_CATEGORY.match(category):
-                self._notify('WARNING', 'acts.unknown_category',
+                self._notify(SEVERITY_WARNING, 'acts.unknown_category',
                              f'акт «{name}»: категория «{category}» вне конвенции концепта 041 — зарегистрирован, '
                              f'но надзор её не знает')
         if not isinstance(arguments, tuple):
@@ -318,7 +319,7 @@ class KernelExternalActsManager(KernelSubsystem):
         removed = self._registry.remove_where(lambda key, act: act.owner == module and not act.is_shadowed)
         for key, act in removed:
             act._kill()
-            self._notify('WARNING', 'acts.act_auto_removed', f'акт «{key}» модуля «{module}» снят при выгрузке')
+            self._notify(SEVERITY_WARNING, 'acts.act_auto_removed', f'акт «{key}» модуля «{module}» снят при выгрузке')
         return len(removed)
 
     @atomic_operation('acts.exists')
@@ -368,7 +369,7 @@ class KernelExternalActsManager(KernelSubsystem):
         if not act.is_kernel_act:
             raise ActRegistrationError(f'акт «{name}» — акт модуля «{act.owner}»: затенять можно только акты ядра'
                                        + (' (уже затенён)' if act.is_shadowed else ''))
-        if identity == KERNEL_OWNER:
+        if identity == KERNEL_IDENTITY:
             raise ActRegistrationError(f'акт «{name}»: ядро само себя не затеняет — затенение делает модуль')
         new_kind = act.kind if kind is None else kind
         if new_kind not in KINDS:
@@ -409,7 +410,7 @@ class KernelExternalActsManager(KernelSubsystem):
             if act.is_shadowed and act.owner == module:
                 act._set_shadow(None)
                 count += 1
-                self._notify('INFO', 'acts.unshadowed', f'акт ядра «{act.name}» расстенён: модуль «{module}» выгружен')
+                self._notify(SEVERITY_INFO, 'acts.unshadowed', f'акт ядра «{act.name}» расстенён: модуль «{module}» выгружен')
         return count
 
     @atomic_operation('acts.drop_quarantine')
@@ -417,7 +418,7 @@ class KernelExternalActsManager(KernelSubsystem):
         """Удалить карантин модуля после выгрузки (ресурсы закрывает сам модуль в `unload`)."""
         removed, store = self._quarantines.try_remove(module)
         if removed:
-            self._notify('INFO', 'acts.quarantine_dropped',
+            self._notify(SEVERITY_INFO, 'acts.quarantine_dropped',
                          f'карантин модуля «{module}» удалён: ключей {store.size()}, талонов {store.talon_count()}')
         return removed
 
@@ -430,7 +431,7 @@ class KernelExternalActsManager(KernelSubsystem):
                                           where=f'акт «{act.name}», {"вход" if direction == "input" else "выход"}')
         except ActProtocolError as error:
             self._protocol_errors.increment()
-            self._notify('WARNING', 'acts.protocol_error', str(error))
+            self._notify(SEVERITY_WARNING, 'acts.protocol_error', str(error))
             if not in_atomic_operation() and self._subscribers(ACT_PROTOCOL_ERROR):
                 self._emit(ACT_PROTOCOL_ERROR, lambda: ActProtocolErrorPayload(act=act.name, caller=caller,
                                                                                direction=direction,
@@ -452,7 +453,7 @@ class KernelExternalActsManager(KernelSubsystem):
     def _veto(self, act, phase, result):
         self._vetoes.increment()
         error = ActVetoedError(act.name, phase, result.vetoes)
-        self._notify('WARNING', 'acts.vetoed', str(error))
+        self._notify(SEVERITY_WARNING, 'acts.vetoed', str(error))
         raise error
 
     def _before(self, events, act, args, hints, caller, locked):

@@ -24,7 +24,6 @@
 import collections
 import os
 
-from kernel import system_acts
 from kernel.atomic import atomic_operation, detached_context
 from kernel.blocks import policy
 from kernel.blocks.block import ByteBlock, Slot
@@ -35,6 +34,7 @@ from kernel.blocks.model import (ALWAYS_COLD, ALWAYS_HOT, CHANGING, COLD, FILE_L
                                  HOT, NOT_IN_RAM, OPERATION_COOL, OPERATION_WARM, TEMPERATURES, CycleReport,
                                  FileBacking, FileUse, FullBody, Header, SwapState, TemperatureOutcome)
 from kernel.entities.random import process_random_bytes
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
 from sync.async_floor import AsyncLock
@@ -149,7 +149,7 @@ class KernelBlockManager(KernelSubsystem):
         self._acts = {name: acts.kernel_get_act_atomic(name) for name in ACT_NAMES}
         self._memory_act = acts.kernel_get_act_atomic(MEMORY_ACT_NAME)
         if self._swap_dir is None:
-            self._notify('WARNING', 'blocks.swap_disabled',
+            self._notify(SEVERITY_WARNING, 'blocks.swap_disabled',
                          'каталог свопа не задан (block_swap_dir): охлаждение выключено, блоки-ссылки работают')
         self._timer = AsyncPeriodicTimer(self._settings.block_swap_period, self._timer_tick, name='blocks.swap',
                                          sanity=self._kernel.is_alive, on_error=self._cycle_failed)
@@ -211,7 +211,7 @@ class KernelBlockManager(KernelSubsystem):
         total, _available = self._memory_act.run().value
         if total is None and not self._ram_unknown_reported:
             self._ram_unknown_reported = True
-            self._notify('WARNING', 'blocks.ram_unknown',
+            self._notify(SEVERITY_WARNING, 'blocks.ram_unknown',
                          'объём ОЗУ машины неизвестен (sys.memory.info): пороги свопа — только абсолютные')
         return total
 
@@ -233,7 +233,7 @@ class KernelBlockManager(KernelSubsystem):
             slot.warn_count = 0
         if slot.warn_count < self._settings.block_corrupted_warnings_per_tick:
             slot.warn_count += 1
-            self._notify('WARNING', 'blocks.read_of_corrupted',
+            self._notify(SEVERITY_WARNING, 'blocks.read_of_corrupted',
                          f'чтение ошибочного блока {block._key}: {block._corruption_reason}')
 
     def _react_corrupted(self, block):
@@ -275,7 +275,7 @@ class KernelBlockManager(KernelSubsystem):
             if mutable:
                 self._launch(block, OPERATION_COOL)
             else:
-                self._notify('WARNING', 'blocks.no_swap_kept_hot',
+                self._notify(SEVERITY_WARNING, 'blocks.no_swap_kept_hot',
                              f'блок {block._key} из {size} байт вечно холодный, но своп выключен: остаётся в ОЗУ '
                              f'(block_no_swap_policy=keep_hot)')
         elif want_cold and category == CHANGING and self._swap_dir is not None:
@@ -569,7 +569,7 @@ class KernelBlockManager(KernelSubsystem):
         try:
             if backing is not None and backing.kind == FILE_SWAP:
                 if self._fingerprint(backing.path) != backing.fingerprint:
-                    self._notify('WARNING', 'blocks.swap_twin_changed',
+                    self._notify(SEVERITY_WARNING, 'blocks.swap_twin_changed',
                                  f'своп-двойник блока {block._key} изменён снаружи ({backing.path}): перезаписан из ОЗУ')
                     backing = await self._write_swap_async(block, storage, backing.path)
             else:
@@ -577,7 +577,7 @@ class KernelBlockManager(KernelSubsystem):
                     return TemperatureOutcome(False, False, 'своп выключен (block_swap_dir не задан)')
                 backing = await self._write_swap_async(block, storage, None)
         except OSError as error:
-            self._notify('ERROR', 'blocks.swap_failed',
+            self._notify(SEVERITY_ERROR, 'blocks.swap_failed',
                          f'охлаждение блока {block._key} не удалось: {type(error).__name__}: {error}')
             self._defer_slot(block)
             return TemperatureOutcome(True, False, f'запись свопа не удалась: {error}')
@@ -587,7 +587,7 @@ class KernelBlockManager(KernelSubsystem):
             self._watch_add(backing.path, FILE_SWAP)
         if self.kernel_commit_block_temperature_atomic(block, storage, storage.header, OPERATION_COOL):
             return TemperatureOutcome(True, True, 'охлаждён')
-        self._notify('ERROR', 'blocks.invariant',
+        self._notify(SEVERITY_ERROR, 'blocks.invariant',
                      f'блок {block._key}: хранилище подменено не менеджером во время охлаждения')
         return TemperatureOutcome(True, False, 'хранилище подменено во время охлаждения')
 
@@ -664,14 +664,14 @@ class KernelBlockManager(KernelSubsystem):
                 self.kernel_mark_block_corrupted_atomic(block, self._describe_mismatch(before, after))
                 return TemperatureOutcome(False, False, 'файл блока изменился во время нагрева')
         except OSError as error:
-            self._notify('ERROR', 'blocks.warm_failed',
+            self._notify(SEVERITY_ERROR, 'blocks.warm_failed',
                          f'нагрев блока {block._key} не удался: {type(error).__name__}: {error}')
             self._defer_slot(block)
             return TemperatureOutcome(True, False, f'чтение свопа не удалось: {error}')
         new = FullBody(body, header)
         if self.kernel_commit_block_temperature_atomic(block, header, new, OPERATION_WARM):
             return TemperatureOutcome(True, True, 'нагрет')
-        self._notify('ERROR', 'blocks.invariant',
+        self._notify(SEVERITY_ERROR, 'blocks.invariant',
                      f'блок {block._key}: хранилище подменено не менеджером во время нагрева')
         return TemperatureOutcome(True, False, 'хранилище подменено во время нагрева')
 
@@ -685,7 +685,7 @@ class KernelBlockManager(KernelSubsystem):
             raise ValueError('причина пометки — непустая строка')
         if block._mark_corrupted(reason):
             self._corrupted_count.increment()
-            self._notify('WARNING', 'blocks.corrupted',
+            self._notify(SEVERITY_WARNING, 'blocks.corrupted',
                          f'блок {block._key} ({block._category}, {block._size} байт) помечен ошибочным: {reason}')
             return True
         return False
@@ -695,7 +695,7 @@ class KernelBlockManager(KernelSubsystem):
         """Внутренняя переклассификация ошибочного блока в вечно холодный (арх 010 §4)."""
         if block._reclassify_always_cold():
             self._reclassified.increment()
-            self._notify('INFO', 'blocks.reclassified',
+            self._notify(SEVERITY_INFO, 'blocks.reclassified',
                          f'блок {block._key}: файл вырос до {actual_size} байт (порог {self._threshold}) — '
                          f'переклассифицирован в вечно холодный, нагрев запрещён')
 
@@ -858,7 +858,7 @@ class KernelBlockManager(KernelSubsystem):
             if self._settings.block_linked_file_write == 'refuse':
                 raise BlockLinkedFileError(f'{act_name}: файл {path} используется блоком ({use.kind}); изменение '
                                            f'отвергнуто (block_linked_file_write=refuse)')
-            self._notify('WARNING', 'blocks.linked_file_write',
+            self._notify(SEVERITY_WARNING, 'blocks.linked_file_write',
                          f'{act_name} изменяет файл {path}, который используется блоком ({use.kind}, ключи {use.keys})')
         return None
 
@@ -885,7 +885,7 @@ class KernelBlockManager(KernelSubsystem):
             if victim is None:
                 self._watch_skipped.increment()
                 if kind == FILE_LINK and self._settings.block_watch_exhausted_reaction == 'warn':
-                    self._notify('WARNING', 'blocks.watch_limit',
+                    self._notify(SEVERITY_WARNING, 'blocks.watch_limit',
                                  f'потолок наблюдений block_watch_limit={self._settings.block_watch_limit} исчерпан: '
                                  f'файл-ссылка {path} без наблюдения (сверка отпечатков остаётся)')
                 return
@@ -895,7 +895,7 @@ class KernelBlockManager(KernelSubsystem):
             self._act('block.watch.add').run(talon, path)
         except OSError as error:
             # Наблюдение — ранний сигнал, не защита: сверка отпечатков до и после чтения работает и без него.
-            self._notify('WARNING', 'blocks.watch_failed', f'наблюдение за {path} не установлено: {error}')
+            self._notify(SEVERITY_WARNING, 'blocks.watch_failed', f'наблюдение за {path} не установлено: {error}')
             return
         self._watched.set(path, kind)
 
@@ -932,7 +932,7 @@ class KernelBlockManager(KernelSubsystem):
         if isinstance(error, BlockStateError) and self._acts is None:
             return                          # такт застал завершение ядра посреди работы — не ошибка
         if self._kernel.is_alive():
-            self._notify('ERROR', 'blocks.cycle_failed', f'такт свопа упал: {type(error).__name__}: {error}')
+            self._notify(SEVERITY_ERROR, 'blocks.cycle_failed', f'такт свопа упал: {type(error).__name__}: {error}')
 
     async def kernel_run_swap_cycle_async(self):
         """Явный такт фоновой задачи (тесты, панель): тот же код, что у таймера; такты не накладываются."""
@@ -1073,7 +1073,7 @@ class KernelBlockManager(KernelSubsystem):
                 try:
                     self._act('block.delete').run(backing.path)
                 except OSError as error:
-                    self._notify('WARNING', 'blocks.cleanup_failed',
+                    self._notify(SEVERITY_WARNING, 'blocks.cleanup_failed',
                                  f'своп-файл {backing.path} умершего блока {slot.key} не удалён: {error}')
         else:
             self._links.add_or_update(backing.path, (), lambda keys: tuple(k for k in keys if k != slot.key))
@@ -1099,7 +1099,7 @@ class KernelBlockManager(KernelSubsystem):
             self._watch_remove(backing.path)
             self._act('block.delete').run(backing.path)
             dropped += 1
-            self._notify('INFO', 'blocks.corrupted_swap_dropped',
+            self._notify(SEVERITY_INFO, 'blocks.corrupted_swap_dropped',
                          f'своп-файл ошибочного блока {key} удалён ({backing.path}): читать его нельзя (реакция raise)')
         return dropped
 
@@ -1151,7 +1151,7 @@ class KernelBlockManager(KernelSubsystem):
             if backing.kind == FILE_SWAP and block.is_hot:
                 continue                                    # двойник: истина в ОЗУ, перепишется при охлаждении
             count += 1
-            self._notify('WARNING', 'blocks.file_changed',
+            self._notify(SEVERITY_WARNING, 'blocks.file_changed',
                          f'файл под блоком {slot.key} изменён снаружи ({backing.path}): '
                          f'{self._describe_mismatch(backing.fingerprint, actual)}')
             if self._settings.block_watch_marks_corrupted:

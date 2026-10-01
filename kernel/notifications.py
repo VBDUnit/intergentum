@@ -22,10 +22,17 @@ from kernel.action_context import KERNEL_IDENTITY, action_context_snapshot, curr
 from kernel.atomic import atomic_operation
 from kernel.subsystem import KernelSubsystem
 
-#: Уровни оповещений (концепт 040): TRACE..CRITICAL.
-SEVERITIES = ('TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL')
+#: Уровни оповещений (концепт 040): TRACE..CRITICAL — константами, литералы вне этого файла ловит линтер
+#: (`enumeration_literal_outside_owner`; второе ревью, S-08).
+SEVERITY_TRACE = 'TRACE'
+SEVERITY_DEBUG = 'DEBUG'
+SEVERITY_INFO = 'INFO'
+SEVERITY_WARNING = 'WARNING'
+SEVERITY_ERROR = 'ERROR'
+SEVERITY_CRITICAL = 'CRITICAL'
+SEVERITIES = (SEVERITY_TRACE, SEVERITY_DEBUG, SEVERITY_INFO, SEVERITY_WARNING, SEVERITY_ERROR, SEVERITY_CRITICAL)
 #: С этого уровня — дубль в stderr минуя всё (защита агонии).
-STDERR_FROM = 'ERROR'
+STDERR_FROM = SEVERITY_ERROR
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

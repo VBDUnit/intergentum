@@ -28,17 +28,19 @@ import asyncio
 import dataclasses
 
 from kernel import system_acts
-from kernel.action_context import ActionFrame, action_context_snapshot, current_identity, frame_scope
+from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_TOOL_BODY, action_context_snapshot,
+                                   current_identity, frame_scope)
 from kernel.acts.errors import ActRegistrationError
 from kernel.acts.model import ASYNC, PRIVATE, ActArgument
 from kernel.acts.scope import allowed_acts_scope, unrestricted_acts_scope
 from kernel.atomic import atomic_operation, detached_context
-from kernel.entities.activity import ISOLATIONS, PAYLOAD_ARGUMENT, ToolActivity, ToolLaunchParams
+from kernel.entities.activity import ISOLATIONS, PAYLOAD_ARGUMENT, ToolLaunchParams
 from kernel.entities.chunks import Chunk, TextChunk
 from kernel.entities.message import Message
 from kernel.entities.random import process_random_bytes
 from kernel.events import EventPayload, declare_operation_events
 from kernel.lib import wildcards
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
 from kernel.tools import gates, texts
@@ -53,7 +55,6 @@ from kernel.tools.model import (ABSENT, ADDITIONAL_TOOLS_DESCRIPTION, ADDITIONAL
                                 ToolFinishedPayload, ToolInfo)
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
-from sync.base import in_loop_thread
 from sync.tasks import TaskHandle
 from sync.collections_concurrent import ConcurrentDict
 from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
@@ -599,7 +600,7 @@ class KernelToolManager(KernelSubsystem):
     @staticmethod
     def _current_tool_frame():
         for frame in reversed(action_context_snapshot()):
-            if frame.kind == 'tool_body':
+            if frame.kind == FRAME_TOOL_BODY:
                 return frame
         return None
 
@@ -733,12 +734,12 @@ class KernelToolManager(KernelSubsystem):
         `(замечание, текст ошибки)` — `(None, None)` при успехе."""
         language = self._language()
         name = spawner.name
-        with frame_scope(ActionFrame(kind='module_function', module=spawner.owner, entity=name)):
+        with frame_scope(ActionFrame(kind=FRAME_MODULE_FUNCTION, module=spawner.owner, entity=name)):
             try:
                 accepted = bool(spawner.room_root.configure(root, **arguments))
             except Exception as error:
                 error_text = f'{type(error).__name__}: {error}'
-                self._notify('ERROR', 'tools.room_configure_error',
+                self._notify(SEVERITY_ERROR, 'tools.room_configure_error',
                              f'функция настройки корневой комнатного тула «{name}» (модуль «{spawner.owner}», '
                              f'комната {room.id.value}) упала: {error_text}')
                 return self._room_note(texts.ROOM_CONFIGURE_ERROR, language, room, name=name, error=error_text), error_text
@@ -776,7 +777,7 @@ class KernelToolManager(KernelSubsystem):
             return
         error = handle.error
         if error is not None and not isinstance(error, asyncio.CancelledError):
-            self._notify('ERROR', 'tools.harness_failed',
+            self._notify(SEVERITY_ERROR, 'tools.harness_failed',
                          f'обвязка тула «{execution.tool_name}» ({execution.activity_id.value}) упала: '
                          f'{type(error).__name__}: {error}; активность завершается принудительно')
         execution.stage = STAGE_FINISHING
@@ -828,7 +829,7 @@ class KernelToolManager(KernelSubsystem):
         if execution.stop_reason is not None:
             self._finish_atomic(execution, OUTCOME_STOPPED, None, None)
             return
-        frame = ActionFrame(kind='tool_body', module=execution.owner, activity=execution.activity_id,
+        frame = ActionFrame(kind=FRAME_TOOL_BODY, module=execution.owner, activity=execution.activity_id,
                             room=execution.room_id,
                             entity=execution.tool_name)
         outcome, message, error_text = OUTCOME_VOID, None, None
@@ -839,7 +840,7 @@ class KernelToolManager(KernelSubsystem):
                 allowed = True
                 if execution.launch_check is not None:
                     execution.stage = STAGE_CHECKING
-                    with frame_scope(ActionFrame(kind='module_function', module=execution.caller,
+                    with frame_scope(ActionFrame(kind=FRAME_MODULE_FUNCTION, module=execution.caller,
                                                  entity='launch_check')), unrestricted_acts_scope():
                         try:
                             allowed = bool(await execution.launch_check())
@@ -868,7 +869,7 @@ class KernelToolManager(KernelSubsystem):
                         outcome = OUTCOME_ERROR
                         error_text = f'{type(error).__name__}: {error}'
                         message = self._note(texts.BODY_ERROR, language, execution, name=name, error=error_text)
-                        self._notify('ERROR', 'tools.body_error',
+                        self._notify(SEVERITY_ERROR, 'tools.body_error',
                                      f'тело тула «{name}» (модуль «{execution.owner}», активность '
                                      f'{execution.activity_id.value}) упало: {error_text}')
                     else:
@@ -953,7 +954,7 @@ class KernelToolManager(KernelSubsystem):
                 activity_id=activity_id, tool_name=execution.tool_name, room_id=execution.room_id, outcome=outcome,
                 stop_reason=execution.stop_reason, error_text=error_text))
             if not execution.is_waiter:
-                self._notify('WARNING', 'tools.body_finished_after_delete',
+                self._notify(SEVERITY_WARNING, 'tools.body_finished_after_delete',
                              f'тело тула «{execution.tool_name}» (активность {activity_id.value}) завершилось после '
                              f'того, как активность была удалена снаружи (исход {outcome}); результат никуда не записан')
             self._poke()
@@ -971,7 +972,7 @@ class KernelToolManager(KernelSubsystem):
         except Exception as error:
             # Нарушение протокола обработчиком (событийный менеджер бросает эмитенту) не должно оставить
             # активность бессмертной: финал доводится до удаления, а поломка — громко в оповещение.
-            self._notify('ERROR', 'tools.finish_event_failed',
+            self._notify(SEVERITY_ERROR, 'tools.finish_event_failed',
                          f'событие «{TOOL_FINISHED}» для «{tool_name}» ({activity.id.value}) сорвано: '
                          f'{type(error).__name__}: {error}; активность всё равно завершается')
         activities.kernel_finish_activity_atomic(activity.id)
@@ -1005,7 +1006,7 @@ class KernelToolManager(KernelSubsystem):
                 self._cancel_task(execution)
 
     def _tick_failed(self, error):
-        self._notify('ERROR', 'tools.timeout_tick_failed', f'такт тикера таймаутов упал: {error!r}')
+        self._notify(SEVERITY_ERROR, 'tools.timeout_tick_failed', f'такт тикера таймаутов упал: {error!r}')
 
     # --- снимки (интерфейс; заход 1.15) ---
 

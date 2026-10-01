@@ -15,9 +15,10 @@
 import dataclasses
 
 from kernel import system_acts
-from kernel.action_context import current_identity
+from kernel.action_context import KERNEL_IDENTITY, current_identity
 from kernel.atomic import atomic_operation
-from kernel.events import KERNEL_OWNER, EventPayload, declare_operation_events
+from kernel.events import EventPayload, declare_operation_events
+from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.rules import gates, parser as tree_parser
 from kernel.rules.builtin._base import proses
 from kernel.rules.errors import AssertionRegistrationError
@@ -91,20 +92,20 @@ class KernelRulesEngine(KernelSubsystem):
         """Классы, которые движок обязан знать сам (записка §2.1), — через ту же внутреннюю точку `_register`."""
         inner = AssertionSchema((AssertionParameter('inner', 'assertion'),))
         empty = AssertionSchema(())
-        self._not = NotAssertion('bool.not', KERNEL_OWNER, inner,
+        self._not = NotAssertion('bool.not', KERNEL_IDENTITY, inner,
                                  'отрицание: цель нормализации всех [не] (арх 042 §4)')
-        self._true = ConstantAssertion('const.true', KERNEL_OWNER, empty, 'всегда верное утверждение', True,
+        self._true = ConstantAssertion('const.true', KERNEL_IDENTITY, empty, 'всегда верное утверждение', True,
                                        proses('всегда верно', 'always true'))
-        self._false = ConstantAssertion('const.false', KERNEL_OWNER, empty, 'всегда ложное утверждение', False,
+        self._false = ConstantAssertion('const.false', KERNEL_IDENTITY, empty, 'всегда ложное утверждение', False,
                                         proses('всегда ложно', 'always false'))
         details = AssertionSchema((AssertionParameter('details', 'str', default=''),))
-        self._stub = ErrorAssertion('error.missing_assertion', KERNEL_OWNER, details,
+        self._stub = ErrorAssertion('error.missing_assertion', KERNEL_IDENTITY, details,
                                     'заглушка ненайденного типа: при проверке всегда исключение', AssertionStubError,
                                     'details', proses('утверждение недоступно ({details}) — проверка всегда падает с '
                                                       'ошибкой', 'assertion unavailable ({details}) — checking always '
                                                                  'raises an error'))
         text = AssertionSchema((AssertionParameter('text', 'str'),))
-        always = ErrorAssertion('error.always_raise', KERNEL_OWNER, text, 'всегда исключение с заданным текстом',
+        always = ErrorAssertion('error.always_raise', KERNEL_IDENTITY, text, 'всегда исключение с заданным текстом',
                                 AssertionRaisedError, 'text', proses('всегда ошибка: «{text}»',
                                                                      'always an error: «{text}»'))
         for assertion in (self._not, self._true, self._false, self._stub, always):
@@ -119,7 +120,7 @@ class KernelRulesEngine(KernelSubsystem):
     def _missing_prose_language(self, name, language):
         """Прозы на языке нет: предупреждение раз на пару «утверждение — язык», откат делает сам тип (арх 042 §3)."""
         if self._prose_warned.try_add((name, language), True):
-            self._notify('WARNING', 'rules.prose_language_missing',
+            self._notify(SEVERITY_WARNING, 'rules.prose_language_missing',
                          f'у утверждения «{name}» нет прозы на языке «{language}»: взята английская (или первая '
                          f'имеющаяся)')
 
@@ -182,7 +183,7 @@ class KernelRulesEngine(KernelSubsystem):
         owner = self._identity()
         missing = self._missing_prose_language
         if waived:
-            self._notify('INFO', 'rules.code_protection_disabled',
+            self._notify(SEVERITY_INFO, 'rules.code_protection_disabled',
                          f'утверждение «{key}» от «{owner}» зарегистрировано без защиты кода: автор гарантирует '
                          f'безопасность ({gates.DISABLE_CODE_PROTECTION})')
         else:
@@ -217,7 +218,7 @@ class KernelRulesEngine(KernelSubsystem):
         """Снять все утверждения модуля при его выгрузке (зовёт менеджер модулей); вернуть число снятых."""
         removed = [key for key, _ in self._registry.remove_where(lambda key, assertion: assertion.owner == module)]
         if removed:
-            self._notify('WARNING', 'rules.assertions_auto_removed',
+            self._notify(SEVERITY_WARNING, 'rules.assertions_auto_removed',
                          f'модуль «{module}»: снято утверждений {len(removed)} ({", ".join(removed[:10])}); деревья с '
                          f'ними при следующей загрузке получат заглушки')
         return len(removed)

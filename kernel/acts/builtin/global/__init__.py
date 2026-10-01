@@ -267,7 +267,7 @@ def open_stores(segment, options, *, quarantine):
         base = f'fm{os.getpid():x}_{secrets.token_hex(3)}'
         ordinary = GlobalStore.create(base, KIND_ORDINARY, _params(options, ''))
         try:
-            kernel = GlobalStore.create(base, KIND_KERNEL, _params(options, 'kernel_'))
+            kernel = GlobalStore.create(base, KIND_KERNEL, _params(options, KERNEL_PREFIX))
         except BaseException:
             ordinary.close()
             raise

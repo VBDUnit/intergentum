@@ -14,9 +14,10 @@ import datetime
 import decimal
 
 from kernel.globals.errors import GlobalVariableNameError, GlobalVariableValueError
+from kernel.lib.names import KERNEL_PREFIX
 
-#: Ядерный префикс (арх 040 §5.1): писать такие имена может только ядро и `kernel_set_global_variable_atomic`.
-KERNEL_PREFIX = 'kernel_'
+# Ядерный префикс `KERNEL_PREFIX` (арх 040 §5.1) — из `kernel/lib/names.py`: писать такие имена может только ядро и
+# `kernel_set_global_variable_atomic`.
 #: Предел длины имени в символах: канон числа не называет; 1024 — с запасом на осмысленные имена, при этом имя
 #: хранится в каждом блоке значения (сверка при поиске) и не должно раздувать сегмент.
 NAME_MAX = 1024

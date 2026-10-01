@@ -6,12 +6,11 @@ import inspect
 import types
 
 from kernel.language import check_language_bank
-from kernel.lib.names import check_identifier
+from kernel.lib.names import KERNEL_PREFIX, check_identifier
 from kernel.tools.errors import ToolRegistrationError
 from kernel.tools.model import (ARGUMENT_KINDS, MAX_TIMEOUT, RESERVED_ARGUMENT_NAMES, TEXT, RoomAgentRootCreateParameters,
                                 RoomToolRootCreateParameters, ToolArgument)
 
-KERNEL_PREFIX = 'kernel_'
 
 
 def check_name(name, what='имя тула'):

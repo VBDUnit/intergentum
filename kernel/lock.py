@@ -18,6 +18,7 @@ from kernel.atomic import (ATOMIC_MARKER, GATED_KINDS, LONG_ATOMIC_MARKER, Atomi
                            OperationDeadlineError, assert_allowed_here, atomic_operation, check_deadline,
                            current_handler_name, current_operation_name, in_atomic_operation, in_sync_handler,
                            long_atomic_operation, sync_handler_scope)
+from kernel.notifications import SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from sync.base import LEVEL_KERNEL_LOCK
 from sync.errors import WaitExhaustedError
@@ -86,7 +87,7 @@ class _Held:
         held = system_acts.monotonic() - self._since
         if held > self._lock._threshold:
             self._lock._kernel.notifications.kernel_notify_atomic(
-                'WARNING', 'kernel.lock.long_hold',
+                SEVERITY_WARNING, 'kernel.lock.long_hold',
                 f'операция «{self._name}» держала KernelLock {held * 1000:.1f} мс (порог '
                 f'{self._lock._threshold * 1000:.0f} мс)', source='lock')
 
@@ -133,7 +134,7 @@ class KernelLock(KernelSubsystem):
 
     def report_deadline_exceeded(self, name, deadline):
         self._kernel.notifications.kernel_notify_atomic(
-            'WARNING', 'kernel.lock.deadline_exceeded',
+            SEVERITY_WARNING, 'kernel.lock.deadline_exceeded',
             f'операция «{name}» класса _long_atomic превысила дедлайн {deadline} с', source='lock')
 
     def debug_snapshot(self):

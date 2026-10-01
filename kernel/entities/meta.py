@@ -34,7 +34,7 @@ import fractions
 import numbers
 
 from kernel import system_acts
-from kernel.action_context import KERNEL_IDENTITY, current_identity
+from kernel.action_context import current_identity
 from kernel.entities import epoch as world_epoch
 from sync.atomic import coerce_to_int
 from sync.base import LEVEL_META
@@ -47,7 +47,6 @@ AREA_SEMILOCAL = 'semilocal'
 AREAS = (AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL)
 
 #: Владелец, когда в контексте действия нет модуля: само ядро (его ключи — служебные, как `simple_category`).
-KERNEL_OWNER = KERNEL_IDENTITY
 #: Алфавит имён ключей (арх 011 §2): латиница, цифры и `_.,;-+!^%&()[]{}#`; `/` и `*` — служебные, вне алфавита.
 KEY_ALPHABET = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.,;-+!^%&()[]{}#')
 #: Скаляры замкнутого набора `Value`.

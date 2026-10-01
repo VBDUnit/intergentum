@@ -23,7 +23,8 @@ import types
 from decimal import Decimal
 
 from kernel.atomic import current_handler_name, current_operation_name, in_atomic_operation, in_sync_handler
-from kernel.language import DEFAULT_LANGUAGE, REQUIRED_LANGUAGES, pick_text
+from kernel.language import DEFAULT_LANGUAGE, REQUIRED_LANGUAGES, RUSSIAN, pick_text
+from kernel.notifications import SEVERITY_WARNING
 from kernel.rules import evaluation, reasons
 from kernel.rules.errors import (AssertionContextError, AssertionGlobalError, AssertionLimitError,
                                  AssertionRaisedError, AssertionReferenceError, AssertionStubError,
@@ -439,7 +440,7 @@ class AssertionNode:
             elif isinstance(value, tuple) and value and all(isinstance(item, AssertionNode) for item in value):
                 params[name] = tuple(item.prose(language) for item in value)
             elif isinstance(value, ArgumentRef):
-                params[name] = f'значение аргумента «{value.name}»' if language == 'ru' else f'argument «{value.name}»'
+                params[name] = f'значение аргумента «{value.name}»' if language == RUSSIAN else f'argument «{value.name}»'
             elif isinstance(value, (LiveTemplate, bytes)):
                 params[name] = prose_value(value)
             elif isinstance(value, tuple) and schema.get(name) is not None and schema.get(name).kind == 'bytes_list':
@@ -582,7 +583,7 @@ class AssertionTree:
         if measured:
             spent = env.clock() - started
             if spent > env.sync_warning and env.notify is not None:
-                env.notify('WARNING', 'rules.slow_sync_check',
+                env.notify(SEVERITY_WARNING, 'rules.slow_sync_check',
                            f'дерево «{self.name}» проверялось синхронно {spent:.3f} с в синхронном контексте (порог '
                            f'{env.sync_warning} с): возможна ложная декларация sync_allowed у одного из утверждений')
         return reasons.limit_reason(result, limit, level)

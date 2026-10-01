@@ -24,8 +24,8 @@ import inspect
 import re
 
 from kernel import system_acts
-from kernel.action_context import (KERNEL_IDENTITY, ActionFrame, action_context_snapshot, current_identity,
-                                   current_module, frame_scope)
+from kernel.action_context import (ActionFrame, FRAME_HANDLER, KERNEL_IDENTITY, action_context_snapshot,
+                                   current_identity, current_module, frame_scope)
 from kernel.atomic import (atomic_operation, current_operation_name, detached_context, in_act_body,
                            in_atomic_operation, sync_handler_scope)
 from kernel.events.cascade import cascade_step, find_cascade_ring
@@ -34,6 +34,7 @@ from kernel.events.errors import (EventCascadeError, EventKindError, EventScopeE
                                   SubscriptionError, SubscriptionRingError)
 from kernel.events.model import (EMPTY_RESULT, FORM_ASYNC_TASK, FORM_SYNC, FORMS, SCOPE_UNDER_LOCK, SCOPES,
                                  EmitResult, EventKind, EventPayload, HandlerResult, Subscription, scope_of_name)
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from sync.atomic import Atomic
 from kernel.registry import EntityRegistry
@@ -44,10 +45,8 @@ from sync.tasks import TaskHandle
 #: Имя типа события — английский snake_case в casefold (арх 050 §2); шаблон статичный, из кода.
 _NAME = re.compile(r'^[a-z][a-z0-9_]*$')
 #: Владелец регистраций самого ядра (типы подсистем, подписки ядра), когда в контексте нет модуля.
-KERNEL_OWNER = KERNEL_IDENTITY
 #: Кадр, по которому считается эхо: обработчик модуля X этого же события уже в стеке (арх 050 §3.1);
 #: форма обработчика роли не играет — асинхронный отличается кадром «задача» ниже по стеку (арх 040 §2.1).
-_HANDLER_FRAME = 'handler'
 
 
 class _KindState:
@@ -99,10 +98,10 @@ class KernelEventManager(KernelSubsystem):
         # Производные типы объявленных операций: скоуп из постфикса операции, владелец — ядро.
         for name, scope, operation in declared_operation_events():
             self._kinds.try_add(name, _KindState(EventKind(name, f'производное событие операции {operation}',
-                                                           KERNEL_OWNER, scope)))
+                                                           KERNEL_IDENTITY, scope)))
         # Смысловые типы, объявленные на уровне процесса подсистемами, стартующими раньше (акты; арх 041 §7).
         for name, scope, description in declared_event_kinds():
-            self._kinds.try_add(name, _KindState(EventKind(name, description, KERNEL_OWNER, scope)))
+            self._kinds.try_add(name, _KindState(EventKind(name, description, KERNEL_IDENTITY, scope)))
 
     # --- служебное ---
 
@@ -218,7 +217,7 @@ class KernelEventManager(KernelSubsystem):
         ring = self._find_path(edges, emits, name, sync_only=False)
         if ring is not None:
             text = ' → '.join((name,) + ring)
-            self._notify('WARNING', 'events.emits_ring_async',
+            self._notify(SEVERITY_WARNING, 'events.emits_ring_async',
                          f'подписка «{owner}» на «{name}» замыкает кольцо через асинхронное ребро: {text} — легально, если затухает')
 
     @staticmethod
@@ -267,7 +266,7 @@ class KernelEventManager(KernelSubsystem):
                 continue
             self._remove(sub)
             removed += 1
-            self._notify('WARNING', 'events.subscription_auto_removed',
+            self._notify(SEVERITY_WARNING, 'events.subscription_auto_removed',
                          f'подписка {sub.id} модуля «{owner}» на «{sub.event}» ({sub.form}) снята ядром: модуль не снял её сам')
         return removed
 
@@ -339,14 +338,14 @@ class KernelEventManager(KernelSubsystem):
                 self._cascades_cut.increment()
                 text = (f'каскад событий глубже порога {self._limit}: глубина {step.depth}, цепочка '
                         f'{" → ".join(step.tail)}')
-                self._notify('ERROR', 'events.cascade_exceeded', text)
+                self._notify(SEVERITY_ERROR, 'events.cascade_exceeded', text)
                 raise EventCascadeError(text, step.depth, step.tail)
             ring = find_cascade_ring(step.tail)
             if ring is not None:
                 self._cascades_cut.increment()
                 text = (f'повтор в цепочке событий: блок {" → ".join(ring.pattern)} повторился {ring.repeats} раза '
                         f'на глубине {step.depth}: {" → ".join(step.tail)} — кольцо разорвано раньше порога {self._limit}')
-                self._notify('ERROR', 'events.cascade_exceeded', text)
+                self._notify(SEVERITY_ERROR, 'events.cascade_exceeded', text)
                 raise EventCascadeError(text, step.depth, step.tail)
             # Шаги 3–5 — синхронная фаза.
             payload, delivered, vetoes, stopped_by, substitutions, echoes = self._sync_phase(state, name, payload)
@@ -358,7 +357,7 @@ class KernelEventManager(KernelSubsystem):
     @staticmethod
     def _is_echo(owner, name):
         for frame in action_context_snapshot():
-            if frame.kind == _HANDLER_FRAME and frame.module == owner and frame.entity == name:
+            if frame.kind == FRAME_HANDLER and frame.module == owner and frame.entity == name:
                 return True
         return False
 
@@ -373,7 +372,7 @@ class KernelEventManager(KernelSubsystem):
                 echoes.append(sub.owner)
                 self._echoes.increment()
                 continue
-            frame = ActionFrame(kind='handler', module=sub.owner, entity=name)
+            frame = ActionFrame(kind=FRAME_HANDLER, module=sub.owner, entity=name)
             with frame_scope(frame), sync_handler_scope(f'{sub.owner}:{getattr(sub.handler, "__name__", "?")}'):
                 result = sub.handler(payload)            # исключение не глотается: летит эмитировавшей операции
             delivered.append(sub.owner)
@@ -428,10 +427,10 @@ class KernelEventManager(KernelSubsystem):
 
     async def _run_handler(self, sub, payload, name):
         # Кадр «задача» уже поставлен обёрткой задач ядра; здесь — кадр обработчика (форма читается по стеку).
-        with frame_scope(ActionFrame(kind='handler', module=sub.owner, entity=name)):
+        with frame_scope(ActionFrame(kind=FRAME_HANDLER, module=sub.owner, entity=name)):
             result = await sub.handler(payload)
         if isinstance(result, HandlerResult) and (result.veto_reason is not None or result.substitutions):
-            self._notify('WARNING', 'events.async_result_ignored',
+            self._notify(SEVERITY_WARNING, 'events.async_result_ignored',
                          f'асинхронный обработчик «{sub.owner}» события «{name}» вернул '
                          f'{"вето" if result.veto_reason is not None else ""}'
                          f'{" и " if result.veto_reason is not None and result.substitutions else ""}'
@@ -442,7 +441,7 @@ class KernelEventManager(KernelSubsystem):
         def on_done(handle):
             # Перехват ошибки фоновой задачи (080 слой 2): виновник — владелец подписки; `ErrorKind` — заход 16.
             if handle.error is not None:
-                self._notify('ERROR', 'events.handler_failed',
+                self._notify(SEVERITY_ERROR, 'events.handler_failed',
                              f'асинхронный обработчик «{sub.owner}» события «{name}» упал: '
                              f'{type(handle.error).__name__}: {handle.error}')
         return on_done

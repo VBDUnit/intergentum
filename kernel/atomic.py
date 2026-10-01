@@ -16,7 +16,7 @@ import contextvars
 import functools
 
 from kernel import system_acts
-from kernel.action_context import ActionFrame, frame_scope
+from kernel.action_context import ActionFrame, FRAME_ATOMIC_OPERATION, frame_scope
 from kernel.acts import scope as acts_scope
 from sync import context as sync_context
 
@@ -26,11 +26,21 @@ LONG_ATOMIC_MARKER = 'long_atomic'
 #: Категории, стоящие за гейтом (навык `kernel-lock` §4): акты кроме атомарных, ожидания примитивов, рендер,
 #: итеративный поиск по лентам, `_long_atomic`/`_async` из-под замка, фоновые задачи с ожиданием результата.
 #: `atomic_act` — единственная разрешённая: ничего не ждёт, только спрашивает ОС из памяти.
-GATED_KINDS = frozenset(('act', 'atomic_act', 'wait', 'render', 'iterative_search', 'long_atomic', 'async', 'task_wait'))
+GATE_ACT = 'act'
+GATE_ATOMIC_ACT = 'atomic_act'
+GATE_WAIT = 'wait'
+GATE_RENDER = 'render'
+GATE_ITERATIVE_SEARCH = 'iterative_search'
+GATE_LONG_ATOMIC = 'long_atomic'
+GATE_ASYNC = 'async'
+GATE_TASK_WAIT = 'task_wait'
+GATED_KINDS = frozenset((GATE_ACT, GATE_ATOMIC_ACT, GATE_WAIT, GATE_RENDER, GATE_ITERATIVE_SEARCH, GATE_LONG_ATOMIC,
+                         GATE_ASYNC, GATE_TASK_WAIT))
 _KIND_TEXT = {
-    'act': 'акт внешнего взаимодействия (не атомарный)', 'wait': 'ожидание примитива', 'render': 'рендер текста',
-    'iterative_search': 'итеративный поиск по лентам', 'long_atomic': 'операция класса _long_atomic',
-    'async': 'функция класса _async', 'task_wait': 'фоновая задача с ожиданием результата',
+    GATE_ACT: 'акт внешнего взаимодействия (не атомарный)', GATE_WAIT: 'ожидание примитива',
+    GATE_RENDER: 'рендер текста', GATE_ITERATIVE_SEARCH: 'итеративный поиск по лентам',
+    GATE_LONG_ATOMIC: 'операция класса _long_atomic', GATE_ASYNC: 'функция класса _async',
+    GATE_TASK_WAIT: 'фоновая задача с ожиданием результата',
 }
 
 _in_atomic = contextvars.ContextVar('fmaos_in_atomic_operation', default=False)
@@ -211,7 +221,7 @@ class _OperationScope:
         self._name = name
         self._deadline = deadline
         self._tokens = None
-        self._frame = frame_scope(ActionFrame(kind='atomic_operation', entity=name))
+        self._frame = frame_scope(ActionFrame(kind=FRAME_ATOMIC_OPERATION, entity=name))
         # Антискоуп актов: операция ядра действует от себя — ограничение тула на время операции снято
         # (метки времени в лентах, акты `block.*`, синхронные обработчики внутри операции; приложение 1.10 §5).
         self._acts = acts_scope.unrestricted_acts_scope()
@@ -242,7 +252,7 @@ def _wrap(fn, name, marker, deadline):
     @functools.wraps(fn)
     def wrapper(self, *args, **kwargs):
         if marker == LONG_ATOMIC_MARKER:
-            assert_allowed_here('long_atomic')
+            assert_allowed_here(GATE_LONG_ATOMIC)
         lock = _lock_of(self)
         with lock.held(name, lock.default_sanity, None) as held:
             with _OperationScope(name, deadline):

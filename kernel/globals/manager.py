@@ -17,13 +17,13 @@
 замок реентерабелен, секция хранилища — микросекунды, код под замком кластера домен `KernelLock` не зовёт.
 """
 from kernel import system_acts
-from kernel.action_context import ActionFrame, frame_scope
+from kernel.action_context import ActionFrame, FRAME_TASK, KERNEL_IDENTITY, frame_scope
 from kernel.atomic import atomic_operation, silent_acts_scope
-from kernel.events import KERNEL_OWNER
 from kernel.acts.errors import ActNotRegisteredError
 from kernel.globals.errors import GlobalVariableError
 from kernel.globals.hooks import GlobalsHooks
 from kernel.globals.model import GLOBAL_VAR_CHANGED, GLOBAL_VAR_READ, GlobalVarChangedPayload, GlobalVarReadPayload
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel import language as language_module
 from kernel.tasks import spawn_detached_kernel_task
@@ -160,10 +160,10 @@ class KernelGlobalVariablesManager(KernelSubsystem):
 
     async def _drain_tick(self, woken):
         for code, text in self._hooks.drain_incidents():
-            self._notify('WARNING', code, text)
+            self._notify(SEVERITY_WARNING, code, text)
         events = self._kernel.events
         for read in self._hooks.drain_reads():
-            with frame_scope(ActionFrame(kind='task', module=read.initiator or KERNEL_OWNER)):
+            with frame_scope(ActionFrame(kind=FRAME_TASK, module=read.initiator or KERNEL_IDENTITY)):
                 events.kernel_emit_non_atomic(GLOBAL_VAR_READ, GlobalVarReadPayload(act=read.act, names=read.names))
         changes = self._hooks.drain_changes()
         if not changes:
@@ -174,7 +174,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
                 previous=change.previous if self._want_previous else None,
                 has_previous=change.has_previous if self._want_previous else False)
             # Инициатор события — модуль, чей акт записал: эмит в его кадре (менеджер событий берёт его из контекста).
-            with frame_scope(ActionFrame(kind='task', module=change.initiator or KERNEL_OWNER)):
+            with frame_scope(ActionFrame(kind=FRAME_TASK, module=change.initiator or KERNEL_IDENTITY)):
                 events.kernel_emit_non_atomic(GLOBAL_VAR_CHANGED, payload)
         self._mirror(changes)
 
@@ -183,12 +183,12 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         До неё — одно оповещение на процесс: контейнерам изменения не доезжают."""
         if not self._mirroring_reported:
             self._mirroring_reported = True
-            self._notify('INFO', 'globals.mirroring_unavailable',
+            self._notify(SEVERITY_INFO, 'globals.mirroring_unavailable',
                          f'зеркалирование глобальных переменных в контейнеры недоступно: рассылки '
                          f'kernel_broadcast_atomic ещё нет (заход 1.14); изменений не доставлено: {len(changes)} и далее')
 
     def _drain_failed(self, error):
-        self._notify('ERROR', 'globals.drain_failed', f'сток журнала глобальных переменных упал: {error!r}')
+        self._notify(SEVERITY_ERROR, 'globals.drain_failed', f'сток журнала глобальных переменных упал: {error!r}')
 
     # --- обёртки над актами (арх 040 §5.2) ---
 

@@ -9,6 +9,7 @@
 операции чтения тиков.
 """
 from sync.collections_concurrent import ConcurrentDict
+from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 
 
 class HonestyGuard:
@@ -35,11 +36,11 @@ class HonestyGuard:
             act.name, (now,), lambda old: tuple(t for t in old if t >= window_start) + (now,))
         if self._last_stall_report is None or now - self._last_stall_report >= self._window:
             self._last_stall_report = now
-            self._notify('INFO', 'acts.world_stalled',
+            self._notify(SEVERITY_INFO, 'acts.world_stalled',
                          f'мир стоял {elapsed:.3f} с на атомарном акте «{act.name}»: порог {self._threshold:.3f} с')
         if len(recent) >= self._count:
             self._exceeds.set(act.name, ())
-            self._notify('WARNING', 'acts.atomic_lies',
+            self._notify(SEVERITY_WARNING, 'acts.atomic_lies',
                          f'акт «{act.name}» (владелец «{act.owner}») объявлен атомарным, но {len(recent)} раза за '
                          f'{self._window:.0f} с превысил порог {self._threshold:.3f} с (последний — {elapsed:.3f} с)')
         return True

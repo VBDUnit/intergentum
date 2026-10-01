@@ -19,8 +19,16 @@ from kernel.entities.identifiers import Identifier
 #: эффектор / атомарная операция ядра / задача. Кадр «задача» ставит ядро первым делом внутри любой своей
 #: asyncio-задачи (`kernel/tasks.py`); форма обработчика по кадру не различается: обработчик с кадром «задача»
 #: ниже в стеке — асинхронный.
-FRAME_KINDS = frozenset(('module_function', 'tool_body', 'handler', 'act', 'public_function', 'effector',
-                         'atomic_operation', 'task'))
+FRAME_MODULE_FUNCTION = 'module_function'
+FRAME_TOOL_BODY = 'tool_body'
+FRAME_HANDLER = 'handler'
+FRAME_ACT = 'act'
+FRAME_PUBLIC_FUNCTION = 'public_function'
+FRAME_EFFECTOR = 'effector'
+FRAME_ATOMIC_OPERATION = 'atomic_operation'
+FRAME_TASK = 'task'
+FRAME_KINDS = frozenset((FRAME_MODULE_FUNCTION, FRAME_TOOL_BODY, FRAME_HANDLER, FRAME_ACT, FRAME_PUBLIC_FUNCTION,
+                         FRAME_EFFECTOR, FRAME_ATOMIC_OPERATION, FRAME_TASK))
 
 _stack = contextvars.ContextVar('fmaos_action_context', default=())
 

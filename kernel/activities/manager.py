@@ -28,7 +28,8 @@ RW-структуры лент.
 import asyncio
 
 from kernel import system_acts
-from kernel.action_context import action_context_snapshot, current_identity, current_module
+from kernel.action_context import (FRAME_TOOL_BODY, KERNEL_IDENTITY, action_context_snapshot, current_identity,
+                                   current_module)
 from kernel.activities.errors import (ActivityNotFoundError, ActivityParamsError, ChunkNotFoundError, FeedRangeError,
                                       IsolationNotSupportedError, MessageNotFoundError, MetaModeError,
                                       RootActivityError)
@@ -36,7 +37,8 @@ from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MER
                                      PUBLIC_REPLACE_REST_MERGE, REPLACE_ALL, ActivityDeletePayload, ActivityPayload,
                                      MessageChangePayload, MessagePayload, MessagesPayload, MetaMergeReport,
                                      first_message_parts, format_tool_call)
-from kernel.atomic import assert_allowed_here, atomic_operation, long_atomic_operation, check_deadline
+from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
+                           long_atomic_operation)
 from kernel.entities import epoch as world_epoch
 from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, TOOL, AgentActivity, AgentActivityParams, RoomActivity, ToolActivity,
                                       ToolLaunchParams, check_arguments, check_meta_pairs)
@@ -45,13 +47,15 @@ from kernel.entities.feed import Feed, FeedSnapshot
 from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
                                          ToolActivityId, custom_tail, new_identifier_with_custom_tail)
 from kernel.entities.message import ChunkStub, Message, MessageSnapshot
-from kernel.entities.meta import (AREA_GLOBAL, KERNEL_OWNER, OP_REPLACE_OWN, OP_SET, Meta, MetaMutation,
+from kernel.entities.meta import (AREA_GLOBAL, OP_REPLACE_OWN, OP_SET, Meta, MetaMutation,
                                   set_leak_reporter)
 from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, MessagePredicate, SearchOptions,
                                          check_predicate)
 from kernel.entities.random import process_random_bytes
 from kernel.events import declare_operation_events
 from kernel.events.errors import EventVetoedError
+from kernel.lib.names import KERNEL_PREFIX
+from kernel.notifications import SEVERITY_WARNING
 from kernel.registry import emit_registry_after, emit_registry_before
 from kernel.subsystem import KernelSubsystem
 from sync import settings as sync_settings
@@ -145,7 +149,7 @@ class KernelActivityManager(KernelSubsystem):
         world_epoch.unbind()
 
     def _report_scope_leak(self, text):
-        self._notify('WARNING', 'activities.meta_scope_leaked', text)
+        self._notify(SEVERITY_WARNING, 'activities.meta_scope_leaked', text)
 
     @staticmethod
     def _new_epoch():
@@ -225,7 +229,7 @@ class KernelActivityManager(KernelSubsystem):
         else:
             copy = TextChunk(chunk.text, type_hint=chunk.type_hint, extension=chunk.extension, identifier=identifier)
         for key, value in chunk.meta.all_pairs_raw():
-            copy.meta.apply_raw(MetaMutation(OP_SET, key.area, key.full, key.owner or KERNEL_OWNER, value=value))
+            copy.meta.apply_raw(MetaMutation(OP_SET, key.area, key.full, key.owner or KERNEL_IDENTITY, value=value))
         return copy
 
     def _unique_chunk(self, feed, chunk):
@@ -542,7 +546,7 @@ class KernelActivityManager(KernelSubsystem):
         из кода модуля, не из тела тула."""
         if emitter_activity_id is not None:
             return self._activity(emitter_activity_id)
-        if current_module() is None or any(frame.kind == 'tool_body' for frame in action_context_snapshot()):
+        if current_module() is None or any(frame.kind == FRAME_TOOL_BODY for frame in action_context_snapshot()):
             raise ActivityParamsError('комната без эмиттера — только из кода модуля, не из тела тула')
         return None
 
@@ -844,7 +848,7 @@ class KernelActivityManager(KernelSubsystem):
 
     def kernel_find_messages_iterative_non_atomic(self, activity_id, predicate, batch=ITERATIVE_BATCH, limit=None):
         """Итеративный поиск порциями без замка ядра; из-под замка и из синхронного обработчика — гейт З-10."""
-        assert_allowed_here('iterative_search')
+        assert_allowed_here(GATE_ITERATIVE_SEARCH)
         predicate = check_predicate(predicate)
         if not isinstance(batch, int) or isinstance(batch, bool) or batch < 1:
             raise ValueError(f'порция — целое ≥ 1, получено {batch!r}')
@@ -1057,7 +1061,7 @@ class KernelActivityManager(KernelSubsystem):
                 replaced.append(key.name)
             target.apply_raw(MetaMutation(OP_SET, key.area, key.full, owner, value=value))
         if collisions and mode in (MERGE_OVERWRITE, MERGE_KEEP):
-            self._notify('WARNING', 'activities.meta_merge_collision',
+            self._notify(SEVERITY_WARNING, 'activities.meta_merge_collision',
                          f'слияние меты ({mode}) владельца «{owner}»: коллизии по ключам '
                          f'{", ".join(key.name for key, _ in collisions)} — '
                          f'{"заменены" if mode == MERGE_OVERWRITE else "оставлены старые"}')
@@ -1199,7 +1203,7 @@ class KernelActivityManager(KernelSubsystem):
     @atomic_operation('activities.add_tool_call_message')
     def kernel_add_tool_call_message_atomic(self, activity_id, tool_name, arguments, meta=None):
         """Единственная дверь печати вызова тула (арх 044 §5а): канонический текст + мета вызывающего одной операцией."""
-        if not isinstance(tool_name, str) or not tool_name or tool_name.casefold().startswith('kernel_'):
+        if not isinstance(tool_name, str) or not tool_name or tool_name.casefold().startswith(KERNEL_PREFIX):
             raise ValueError(f'имя тула — непустая строка без префикса kernel_, получено {tool_name!r}')
         if isinstance(arguments, dict):
             arguments = tuple(arguments.items())

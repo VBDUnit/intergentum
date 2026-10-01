@@ -15,6 +15,7 @@ import copy
 import tomllib
 
 from kernel.lib import strict_yaml, toml_writer
+from kernel.notifications import SEVERITY_WARNING
 from kernel.rules.errors import AssertionTreeError, AssertionTreeLimitError, AssertionTreeLoadError
 from kernel.rules.model import MAX_DEPTH, MAX_NODES, AssertionNode, AssertionTree, LoadIssue, NotAssertion
 from kernel.rules.schema import (NODE, NODE_REF, NODES, ArgumentRef, LiveTemplate, ParameterValueError, convert,
@@ -108,7 +109,7 @@ class TreeParser:
         if tree.node_count > MAX_NODES:
             raise AssertionTreeLimitError(f'дерево «{tree.name}»: узлов {tree.node_count} больше {MAX_NODES}')
         if issues and self._env.notify is not None:
-            self._env.notify('WARNING', 'rules.tree_stubbed',
+            self._env.notify(SEVERITY_WARNING, 'rules.tree_stubbed',
                              f'дерево «{tree.name}» загружено с заглушками: {len(issues)} узл.; ' +
                              '; '.join(f'{issue.stage} {"/".join(map(str, issue.path)) or "<корень>"}: {issue.message}'
                                        for issue in issues[:5]))
