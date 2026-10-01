@@ -12,6 +12,7 @@
 import os
 import sys
 
+from kernel.acts.builtin._shared import check_path, deadline_sanity, diag, open_at, read_window
 from kernel.acts.builtin.block import watchers
 from kernel.acts.model import ASYNC, KIND_ATOMIC, KIND_BARE, PRIVATE, SYNC, ActArgument
 from sync.threads import run_blocking
@@ -23,50 +24,18 @@ WRITE = ('filesystem', 'local', 'irreversible')
 STEP_DEADLINE = 60.0
 
 
-def _path(path):
-    if not isinstance(path, str) or not path:
-        raise ValueError('путь — непустая строка')
-    return path
-
-
-def _diag(error, path):
-    if isinstance(error, FileNotFoundError):
-        return FileNotFoundError(f'файл не найден: {path}')
-    if isinstance(error, PermissionError):
-        return PermissionError(f'нет прав: {path}')
-    if isinstance(error, IsADirectoryError):
-        return IsADirectoryError(f'это папка, не файл: {path}')
-    return error
-
-
-def _deadline_sanity(seconds):
-    import time
-    stop_at = time.monotonic() + seconds
-    return lambda: time.monotonic() < stop_at
-
-
 # --- block.stat: отпечаток целостности (атомарный акт) ---
 
 def stat(path):
     """`(размер, mtime_ns)` файла; файла нет — диагностируемая `FileNotFoundError`."""
     try:
-        st = os.stat(_path(path))
+        st = os.stat(check_path(path))
     except OSError as error:
-        raise _diag(error, path) from None
+        raise diag(error, path) from None
     return (st.st_size, st.st_mtime_ns)
 
 
 # --- block.read.begin/next/finish: чтение диапазона окнами (своп либо файл-ссылка) ---
-
-def _open_at(path, offset):
-    try:
-        handle = open(_path(path), 'rb')
-    except OSError as error:
-        raise _diag(error, path) from None
-    if offset:
-        handle.seek(offset)
-    return handle
-
 
 async def read_begin(path, offset, length, window, *, quarantine):
     """Открыть файл на чтение `length` байт со смещения `offset` окнами по `window` → талон."""
@@ -75,7 +44,7 @@ async def read_begin(path, offset, length, window, *, quarantine):
             raise ValueError(f'block.read.begin: {label} — целое ≥ 0, получено {value!r}')
     if window == 0:
         raise ValueError('block.read.begin: окно — целое ≥ 1')
-    handle = await run_blocking(_open_at, path, offset, sanity=_deadline_sanity(STEP_DEADLINE))
+    handle = await run_blocking(open_at, path, offset, sanity=deadline_sanity(STEP_DEADLINE))
     # Состояние сессии — список (изменяемый): [дескриптор, осталось байт, окно].
     return quarantine.issue_talon([handle, length, window])
 
@@ -86,7 +55,7 @@ async def read_next(talon, *, quarantine):
     handle, remaining, window = session
     if remaining <= 0:
         return None
-    piece = await run_blocking(handle.read, min(window, remaining), sanity=_deadline_sanity(STEP_DEADLINE))
+    piece = await run_blocking(handle.read, min(window, remaining), sanity=deadline_sanity(STEP_DEADLINE))
     if not piece:
         session[1] = 0
         return None
@@ -104,18 +73,18 @@ def read_finish(talon, *, quarantine):
 # --- block.write.begin/next/finish: запись тела в своп-файл (временный файл → атомарная замена) ---
 
 def _open_tmp(tmp_path):
-    directory = os.path.dirname(_path(tmp_path))
+    directory = os.path.dirname(check_path(tmp_path))
     if directory:
         os.makedirs(directory, exist_ok=True)
     try:
         return open(tmp_path, 'wb')
     except OSError as error:
-        raise _diag(error, tmp_path) from None
+        raise diag(error, tmp_path) from None
 
 
 async def write_begin(tmp_path, *, quarantine):
     """Создать каталог при нужде, открыть временный файл → талон."""
-    handle = await run_blocking(_open_tmp, tmp_path, sanity=_deadline_sanity(STEP_DEADLINE))
+    handle = await run_blocking(_open_tmp, tmp_path, sanity=deadline_sanity(STEP_DEADLINE))
     return quarantine.issue_talon([handle, tmp_path])
 
 
@@ -124,7 +93,7 @@ async def write_next(talon, data, *, quarantine):
     if not isinstance(data, bytes):
         raise TypeError(f'block.write.next: данные — bytes, получено {type(data).__name__}')
     handle, _ = quarantine.by_talon(talon)
-    return await run_blocking(handle.write, data, sanity=_deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(handle.write, data, sanity=deadline_sanity(STEP_DEADLINE))
 
 
 def _finish_write(handle, tmp_path, final_path):
@@ -146,26 +115,17 @@ def _finish_write(handle, tmp_path, final_path):
 async def write_finish(talon, final_path, *, quarantine):
     """Закрыть и атомарно заменить временный файл итоговым; `final_path=None` — отменить (временный удалить)."""
     handle, tmp_path = quarantine.revoke_talon(talon)
-    return await run_blocking(_finish_write, handle, tmp_path, final_path, sanity=_deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(_finish_write, handle, tmp_path, final_path, sanity=deadline_sanity(STEP_DEADLINE))
 
 
 # --- block.warm: окно тела для нагрева ---
-
-def _read_window(path, offset, length):
-    try:
-        with open(_path(path), 'rb') as handle:
-            handle.seek(offset)
-            return handle.read(length)
-    except OSError as error:
-        raise _diag(error, path) from None
-
 
 async def warm(path, offset, length):
     """Прочитать окно `offset+length` файла (последовательное копирование из свопа в ОЗУ)."""
     for label, value in (('offset', offset), ('length', length)):
         if not isinstance(value, int) or value < 0:
             raise ValueError(f'block.warm: {label} — целое ≥ 0, получено {value!r}')
-    return await run_blocking(_read_window, path, offset, length, sanity=_deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(read_window, path, offset, length, sanity=deadline_sanity(STEP_DEADLINE))
 
 
 # --- block.link / block.unlink: лок файла-ссылки ---
@@ -212,7 +172,7 @@ else:
 
 def link(path, shared_lock, *, quarantine):
     """Взять лок файла-ссылки (Windows — всегда; POSIX — по флагу) → талон либо `None`, если лока нет."""
-    record = _lock_file(_path(path), bool(shared_lock))
+    record = _lock_file(check_path(path), bool(shared_lock))
     if record is None:
         return None
     return quarantine.issue_talon(record)
@@ -229,7 +189,7 @@ def unlink(talon, *, quarantine):
 def delete(path):
     """Удалить файл; отсутствие — `False`, не ошибка (уборка идемпотентна)."""
     try:
-        os.remove(_path(path))
+        os.remove(check_path(path))
     except FileNotFoundError:
         return False
     return True
@@ -241,17 +201,17 @@ def watch_begin(paths, *, quarantine):
     """Создать платформенный наблюдатель за путями → талон."""
     if not isinstance(paths, (tuple, list)):
         raise TypeError('block.watch.begin: пути — кортеж строк')
-    watcher = watchers.create(tuple(_path(p) for p in paths))
+    watcher = watchers.create(tuple(check_path(p) for p in paths))
     return quarantine.issue_talon(watcher)
 
 
 def watch_add(talon, path, *, quarantine):
-    quarantine.by_talon(talon).add(_path(path))
+    quarantine.by_talon(talon).add(check_path(path))
     return None
 
 
 def watch_remove(talon, path, *, quarantine):
-    quarantine.by_talon(talon).remove(_path(path))
+    quarantine.by_talon(talon).remove(check_path(path))
     return None
 
 

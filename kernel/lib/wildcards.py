@@ -6,23 +6,54 @@
 к катастрофическому откату (арх 044 §7а); `fnmatch` строит регулярку из шаблона. Здесь — проход двумя указателями
 с возвратом к последней звёздочке: линейное время по длине строки на каждую звёздочку, без рекурсии.
 `*` — любая последовательность символов (в том числе пустая), `?` — ровно один символ; прочие символы —
-буквально. Сравнение — как есть; casefold делает вызывающий, если нужен.
+буквально. Регистр — параметр `case_sensitive` (умолчание — важен; без учёта — `casefold` обеих строк).
+`escape=True` — обратная косая экранирует следующий символ (`\*` — буквальная звёздочка): так сопоставляет
+утверждение `str.matches_wildcard` (контракт 1.9); имена тулов и актов экранирования не знают. Либа одна на ядро.
 """
 
+_STAR = object()
+_ANY = object()
 
-def matches(pattern, text):
+
+def _tokens(pattern, escape):
+    """Шаблон → кортеж: литеральный символ, `_STAR` или `_ANY`; подряд идущие звёздочки схлопываются."""
+    out = []
+    escaped = False
+    for char in pattern:
+        if escaped:
+            out.append(char)
+            escaped = False
+        elif escape and char == '\\':
+            escaped = True
+        elif char == '*':
+            if not out or out[-1] is not _STAR:
+                out.append(_STAR)
+        elif char == '?':
+            out.append(_ANY)
+        else:
+            out.append(char)
+    if escaped:
+        out.append('\\')
+    return tuple(out)
+
+
+def matches(pattern, text, *, case_sensitive=True, escape=False):
     """Подходит ли `text` под `pattern` целиком."""
     if not isinstance(pattern, str) or not isinstance(text, str):
         raise TypeError('шаблон и строка — str')
+    if not case_sensitive:
+        pattern = pattern.casefold()
+        text = text.casefold()
+    tokens = _tokens(pattern, escape)
     p = t = 0
     star = -1
     mark = 0
-    n, m = len(pattern), len(text)
+    n, m = len(tokens), len(text)
     while t < m:
-        if p < n and (pattern[p] == '?' or pattern[p] == text[t]):
+        if p < n and tokens[p] is not _STAR and (tokens[p] is _ANY or tokens[p] == text[t]):
             p += 1
             t += 1
-        elif p < n and pattern[p] == '*':
+        elif p < n and tokens[p] is _STAR:
             star = p
             mark = t
             p += 1
@@ -32,7 +63,7 @@ def matches(pattern, text):
             t = mark
         else:
             return False
-    while p < n and pattern[p] == '*':
+    while p < n and tokens[p] is _STAR:
         p += 1
     return p == n
 

@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Общие помощники тел встроенных актов `fs.*` и `block.*` (ревизия 1.1–1.10, этап 8; арх 041 §2, 041_builtin).
+
+Тела актов — функции модуля без замыканий; импорт помощника из соседнего модуля замыкания не создаёт (гейт тела
+проверяет `__closure__` и `co_freevars`). Здесь — проверка пути и байт, диагностика ошибок ОС единым текстом,
+дедлайн-предикат для блокирующего шага в пуле, открытие со смещением и чтение окна. Единственное место ядра
+(вместе с доменами `fs`, `block`, `sys`), где `open`/`os`/`time` легальны.
+"""
+import time
+
+
+def check_path(path):
+    if not isinstance(path, str) or not path:
+        raise ValueError('путь — непустая строка')
+    return path
+
+
+def check_bytes(data):
+    if not isinstance(data, bytes):
+        raise TypeError(f'данные — bytes, получено {type(data).__name__}')
+    return data
+
+
+def diag(error, path):
+    """Ошибка ОС → та же ошибка с человеческим текстом и путём; незнакомая — как есть."""
+    if isinstance(error, FileNotFoundError):
+        return FileNotFoundError(f'файл не найден: {path}')
+    if isinstance(error, PermissionError):
+        return PermissionError(f'нет прав: {path}')
+    if isinstance(error, IsADirectoryError):
+        return IsADirectoryError(f'это папка, не файл: {path}')
+    if isinstance(error, FileExistsError):
+        return FileExistsError(f'уже существует: {path}')
+    return error
+
+
+def deadline_sanity(seconds):
+    """`sanity` блокирующего шага в пуле: «дедлайн ещё не истёк» (вечного ожидания не существует)."""
+    stop_at = time.monotonic() + seconds
+    return lambda: time.monotonic() < stop_at
+
+
+def open_at(path, offset, mode='rb'):
+    """Открыть файл и встать на смещение; ошибки ОС — диагностируемые."""
+    try:
+        handle = open(check_path(path), mode)
+    except OSError as error:
+        raise diag(error, path) from None
+    if offset:
+        handle.seek(offset)
+    return handle
+
+
+def read_window(path, offset=0, length=None):
+    """Прочитать `length` байт со смещения `offset` (`None` — до конца файла); ошибки ОС — диагностируемые."""
+    try:
+        with open(check_path(path), 'rb') as handle:
+            if offset:
+                handle.seek(offset)
+            return handle.read() if length is None else handle.read(length)
+    except OSError as error:
+        raise diag(error, path) from None

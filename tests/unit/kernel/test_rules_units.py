@@ -5,11 +5,11 @@
 import datetime
 import math
 import re
-import time
 import tomllib
 from unittest import mock
 
 from kernel.lib import text_normalize as tn
+from kernel.lib import wildcards
 from kernel.lib import toml_writer
 from kernel.rules import evaluation, gates, parser, reasons
 from kernel.rules.builtin import str_
@@ -57,17 +57,7 @@ class TextNormalizeTest(FmaosTestCase):
 
 
 class StringScannersTest(FmaosTestCase):
-    def test_wildcard(self):
-        self.assertTrue(str_.wildcard_match('report-2026.txt', 'report-*.t?t'))
-        self.assertFalse(str_.wildcard_match('report.txt', 'rep?rt*x'))
-        self.assertTrue(str_.wildcard_match('', '*'))
-        self.assertTrue(str_.wildcard_match('A.TXT', '*.txt', case_sensitive=False))
-
-    def test_wildcard_has_no_exponential_backtracking(self):
-        started = time.perf_counter()
-        self.assertFalse(str_.wildcard_match('a' * 20_000, '*a*a*a*a*a*a*a*a*b'))
-        self.assertLess(time.perf_counter() - started, 5.0)
-
+    # Сопоставитель шаблонов — либа ядра `kernel/lib/wildcards.py`, её таблица — `test_wildcards.py` (ревизия 1.1–1.10).
     def test_words_split_numbers(self):
         self.assertEqual(str_.words('Привет, мир_1! 2x'), ['Привет', 'мир_1', '2x'])
         self.assertEqual(str_.split_by('a<>b<c', ['<', '<>']), ['a', 'b', 'c'])
@@ -130,7 +120,7 @@ class CodeGateTest(FmaosTestCase):
         self.assertTrue(gates.find_code_mechanisms(lambda s: re.match('a', s)))
 
     def test_plain_code_is_clean(self):
-        self.assertEqual(gates.find_code_mechanisms(lambda s: s.startswith('a'), str_.wildcard_match), ())
+        self.assertEqual(gates.find_code_mechanisms(lambda s: s.startswith('a'), wildcards.matches), ())
 
 
 class ParserLimitsTest(FmaosTestCase):

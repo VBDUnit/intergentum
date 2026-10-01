@@ -2,73 +2,18 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Встроенные `str.*` (каталог 042_builtin §3; концепт 042 «Утверждения для строк»).
 
-Регулярных выражений нет (гейт распространяется и на ядро): шаблон `*`/`?` — свой сопоставитель с одной точкой
-отката (O(n·m) в худшем случае, без экспоненты); слова, числа, разбиение по разделителям — свои сканеры.
+Регулярных выражений нет (гейт распространяется и на ядро): шаблон `*`/`?` — сопоставитель либы ядра
+`kernel/lib/wildcards.py` (одна точка отката, без экспоненты); слова, числа, разбиение по разделителям — свои сканеры.
 Регистр — параметр `case_sensitive` (умолчание — важен), «е=ё» — `yo_equals_ye`. Невозможный диапазон `−1..0`
 принимается как «ноль» (идиома концепта).
 """
+from kernel.lib import wildcards
 from kernel.rules import kit, reasons
 from kernel.rules.builtin._base import (CS, BuiltinSpec, P, Why, proses, composite, expect, fold, in_range,
                                         is_str, leaf)
 from kernel.rules.errors import AssertionUnavailableError
 
 # --- сканеры ---
-
-
-def _wildcard_tokens(pattern):
-    tokens = []
-    escaped = False
-    for char in pattern:
-        if escaped:
-            tokens.append(char)
-            escaped = False
-        elif char == '\\':
-            escaped = True
-        elif char == '*':
-            if not tokens or tokens[-1] is not STAR:
-                tokens.append(STAR)
-        elif char == '?':
-            tokens.append(ANY)
-        else:
-            tokens.append(char)
-    if escaped:
-        tokens.append('\\')
-    return tokens
-
-
-class _Wild:
-    __slots__ = ('name',)
-
-    def __init__(self, name):
-        self.name = name
-
-
-STAR = _Wild('*')
-ANY = _Wild('?')
-
-
-def wildcard_match(text, pattern, case_sensitive=True):
-    """`*` — любая последовательность, `?` — один символ, `\\` экранирует; целиком строка."""
-    tokens = _wildcard_tokens(fold(pattern, case_sensitive))
-    text = fold(text, case_sensitive)
-    t = p = 0
-    star_token = star_text = -1
-    while t < len(text):
-        if p < len(tokens) and tokens[p] is not STAR and (tokens[p] is ANY or tokens[p] == text[t]):
-            t += 1
-            p += 1
-        elif p < len(tokens) and tokens[p] is STAR:
-            star_token, star_text = p, t
-            p += 1
-        elif star_token >= 0:
-            star_text += 1
-            t = star_text
-            p = star_token + 1
-        else:
-            return False
-    while p < len(tokens) and tokens[p] is STAR:
-        p += 1
-    return p == len(tokens)
 
 
 def _word_char(char):
@@ -258,7 +203,7 @@ str_length_in_range = _str_leaf('str.length_in_range', (P('min', 'int'), P('max'
                                 'длина строки от {min} до {max} символов', 'string length from {min} to {max} characters',
                                 lambda s, **b: in_range(len(s), b['min'], b['max']))
 str_matches_wildcard = _str_leaf('str.matches_wildcard', (P('pattern', 'str'),), 'подходит под шаблон «{pattern}»',
-                                 'matches the wildcard «{pattern}»', lambda s, pattern: wildcard_match(s, pattern))
+                                 'matches the wildcard «{pattern}»', lambda s, pattern: wildcards.matches(pattern, s, escape=True))
 str_value_in = _str_leaf('str.value_in', (P('values', 'str_list'), CS, P('yo_equals_ye', 'bool', False)),
                          'равна одной из строк: {values}{_cs}{_yo}', 'equals one of: {values}{_cs}{_yo}',
                          lambda s, values, case_sensitive, yo_equals_ye: fold(s, case_sensitive, yo_equals_ye) in
