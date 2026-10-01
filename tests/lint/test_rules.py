@@ -58,6 +58,7 @@ REL_BY_RULE = {
     'constant_sanity': ('kernel/demo.py', 'kernel/demo.py'),
     'identity_outside_action_context': ('kernel/demo.py', 'kernel/demo.py'),
     'foreign_private_access': ('kernel/demo.py', 'kernel/demo.py'),
+    'enumeration_literal_outside_owner': ('kernel/demo.py', 'kernel/demo.py'),
 }
 
 
