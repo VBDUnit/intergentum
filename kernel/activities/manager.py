@@ -49,6 +49,8 @@ from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, MessagePredica
                                          check_predicate)
 from kernel.entities.random import process_random_bytes
 from kernel.events import declare_operation_events
+from kernel.events.errors import EventVetoedError
+from kernel.registry import emit_registry_after, emit_registry_before
 from kernel.subsystem import KernelSubsystem
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
@@ -195,14 +197,15 @@ class KernelActivityManager(KernelSubsystem):
 
     def _emit_before(self, pair, factory):
         """Событие «перед»: вето → диагностируемая ошибка вызвавшему (контракт отказа, 050 п.4)."""
-        result = self._events.kernel_emit_lazy_atomic(pair[0], factory)
-        if result.vetoes:
+        try:
+            return emit_registry_before(self._events, pair[0], factory)
+        except EventVetoedError:
             self._vetoes.increment()
-            result.raise_if_vetoed()
-        return result
+            raise
 
     def _emit_after(self, pair, factory):
-        return self._events.kernel_emit_lazy_atomic(pair[1], factory)
+        """Событие «после»: откатывать нечего — вето даёт одно предупреждение `activities.veto_ignored`."""
+        return emit_registry_after(self._events, pair[1], factory, self._notify, 'activities.veto_ignored')
 
     @staticmethod
     def _now():
@@ -592,10 +595,8 @@ class KernelActivityManager(KernelSubsystem):
         result = self._events.kernel_emit_lazy_atomic(DELETE[0], lambda: ActivityDeletePayload(
             activity_id=activity.id, kind=activity.kind, emitter_id=activity.emitter_id, room_id=activity.room_id,
             last_message=last_message, is_root=activity.is_root))
-        if result.vetoes:
-            self._notify('WARNING', 'activities.veto_ignored',
-                         f'вето на удаление активности {activity.id.value} не предусмотрено (несущая механика '
-                         f'пересылки; отменять поздно): {"; ".join(f"{who}: {why}" for who, why in result.vetoes)}')
+        result.warn_if_vetoed(self._notify, 'activities.veto_ignored',
+                              f'удаление активности {activity.id.value} — несущая механика пересылки, отменять поздно')
         self._unregister(activity)
         self._announce_death()
         activity._feed.unsubscribe(activity)

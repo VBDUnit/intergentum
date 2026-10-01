@@ -32,12 +32,16 @@ class EventCascadeError(RuntimeError):
         self.tail = tail
 
 
+def vetoes_text(vetoes):
+    """Перечень вето «кто: почему; …» — одна форма на ядро (ошибки, предупреждения, диагностика)."""
+    return '; '.join(f'{owner}: {reason}' for owner, reason in vetoes)
+
+
 class EventVetoedError(RuntimeError):
     """Событие «перед …» ветировано: эмитирующая операция превращает вето в эту ошибку вызвавшему."""
 
     def __init__(self, event, vetoes):
-        reasons = '; '.join(f'{owner}: {reason}' for owner, reason in vetoes)
-        super().__init__(f'событие «{event}» ветировано — {reasons}')
+        super().__init__(f'событие «{event}» ветировано — {vetoes_text(vetoes)}')
         self.event = event
         self.vetoes = vetoes
 

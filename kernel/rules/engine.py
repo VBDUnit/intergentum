@@ -29,7 +29,7 @@ from kernel.rules.schema import AssertionParameter, AssertionSchema
 from kernel.rules.errors import AssertionRaisedError, AssertionStubError
 from kernel.subsystem import KernelSubsystem
 from sync.collections_concurrent import ConcurrentDict
-from kernel.registry import EntityRegistry, emit_registry_event
+from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
 
 #: Производные события реестра (050 §2: у каждой мутирующей операции ядра — пара «перед/после»).
 BEFORE_REGISTER, AFTER_REGISTER = declare_operation_events('kernel_register_assertion_atomic')
@@ -138,13 +138,16 @@ class KernelRulesEngine(KernelSubsystem):
         self._registry_event(BEFORE_REGISTER, key, assertion.owner, 'регистрация')
         if not self._registry.try_add(key, assertion):
             raise AssertionRegistrationError(f'имя утверждения «{key}» занято')
-        self._registry_event(AFTER_REGISTER, key, assertion.owner, 'регистрация')
+        self._registry_event(AFTER_REGISTER, key, assertion.owner, 'регистрация', after=True)
         return assertion
 
-    def _registry_event(self, event, name, owner, operation):
-        return emit_registry_event(self._kernel.events, event, lambda: AssertionRegistryPayload(
-            assertion=name, owner=owner, operation=operation), AssertionRegistrationError,
-            f'{operation} утверждения «{name}»')
+    def _registry_event(self, event, name, owner, operation, *, after=False):
+        def payload():
+            return AssertionRegistryPayload(assertion=name, owner=owner, operation=operation)
+        if after:
+            return emit_registry_after(self._kernel.events, event, payload, self._notify, 'rules.veto_ignored')
+        return emit_registry_before(self._kernel.events, event, payload, AssertionRegistrationError,
+                                    f'{operation} утверждения «{name}»')
 
     # --- API реестра (атомарные) ---
 
@@ -207,7 +210,7 @@ class KernelRulesEngine(KernelSubsystem):
                                              f'владелец')
         self._registry_event(BEFORE_DELETE, key, identity, 'удаление')
         self._registry.try_remove(key)
-        self._registry_event(AFTER_DELETE, key, identity, 'удаление')
+        self._registry_event(AFTER_DELETE, key, identity, 'удаление', after=True)
 
     @atomic_operation('rules.delete_all_of')
     def kernel_delete_all_assertions_of_atomic(self, module):

@@ -8,8 +8,9 @@
 и наружу не отдаётся; реестр отвечает за то, что отличает реестр от словаря: **опубликованный снимок** для чтений
 без замка (горячий путь: обычный `dict`, подменяется целиком под `KernelLock` после каждой мутации; старый снимок
 дочитают его читатели), выдачи в порядке ключей, снятие пачки сущностей по условию одним захватом. Чего реестр
-не знает: владельцев, событий, гейтов, оповещений — это дело менеджера. Пара производных событий реестра с
-контрактом «вето → ошибка регистрации» — `emit_registry_event` рядом: один контракт на все менеджеры.
+не знает: владельцев, событий, гейтов, оповещений — это дело менеджера. Пара производных событий реестра —
+`emit_registry_before` / `emit_registry_after` рядом, один контракт на все менеджеры (арх 050 §4): вето у события
+«перед» — ошибка операции вызвавшему; у события «после» откатывать нечего — вето даёт одно предупреждение.
 """
 from sync.collections_rw import ReadWriteDict
 
@@ -94,13 +95,22 @@ class EntityRegistry:
         return snapshot
 
 
-def emit_registry_event(events, event, payload_factory, error_class, what):
-    """Эмит производного события реестра (пара «перед»/«после» регистрации, удаления, изменения): без подписчиков —
-    `None` без сборки нагрузки; вето синхронного обработчика — `error_class` с перечнем «кто: почему». Вернуть
-    результат эмита."""
-    if events is None or not events.has_subscribers(event):
+def emit_registry_before(events, event, payload_factory, error_class=None, what=None):
+    """Событие «перед …» реестра (регистрация, удаление, изменение): нагрузка собирается лениво; вето синхронного
+    обработчика — `error_class(«what отвергнута вето: кто: почему»)`, без класса — `EventVetoedError`. Менеджера
+    событий ещё нет (`None`) — события нет, `None`. Вернуть результат эмита."""
+    if events is None:
         return None
     result = events.kernel_emit_lazy_atomic(event, payload_factory)
-    if result.vetoes:
-        raise error_class(f'{what} отвергнута вето: ' + '; '.join(f'{who}: {why}' for who, why in result.vetoes))
+    result.raise_if_vetoed(error_class, what)
+    return result
+
+
+def emit_registry_after(events, event, payload_factory, notify, code):
+    """Событие «после …» реестра: операция состоялась, вето отменить её не может — одно предупреждение `code`
+    через `notify` с перечнем «кто: почему», исключения нет. Вернуть результат эмита."""
+    if events is None:
+        return None
+    result = events.kernel_emit_lazy_atomic(event, payload_factory)
+    result.warn_if_vetoed(notify, code)
     return result

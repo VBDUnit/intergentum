@@ -57,7 +57,7 @@ from sync.async_floor import AsyncAutoResetEvent
 from sync.base import in_loop_thread
 from sync.tasks import TaskHandle
 from sync.collections_concurrent import ConcurrentDict
-from kernel.registry import EntityRegistry, emit_registry_event
+from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
 from sync.timers import AsyncPeriodicTimer
 
 #: Производные события операций реестра (050 §2).
@@ -190,8 +190,12 @@ class KernelToolManager(KernelSubsystem):
         return self._quantum if self._quantum is not None else sync_settings.current().quantum
 
     def _registry_event(self, pair, index, tool, owner, operation):
-        return emit_registry_event(self._events, pair[index], lambda: ToolRegistryPayload(
-            tool=tool, owner=owner, operation=operation), ToolRegistrationError, f'{operation} тула «{tool}»')
+        """Пара событий реестра: `index` 0 — «перед» (вето есть отказ), 1 — «после» (вето даёт предупреждение)."""
+        def payload():
+            return ToolRegistryPayload(tool=tool, owner=owner, operation=operation)
+        if index:
+            return emit_registry_after(self._events, pair[1], payload, self._notify, 'tools.veto_ignored')
+        return emit_registry_before(self._events, pair[0], payload, ToolRegistrationError, f'{operation} тула «{tool}»')
 
     def _visible(self, tool, identity):
         return tool.visible or tool.owner == identity

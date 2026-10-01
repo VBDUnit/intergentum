@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Ошибки менеджера актов — диагностируемые, с именем акта и причиной (арх 041; навык `acts-manager` §3–§4)."""
+from kernel.events.errors import vetoes_text
 
 
 class ActRegistrationError(ValueError):
@@ -26,7 +27,7 @@ class ActVetoedError(RuntimeError):
         self.act = act
         self.phase = phase
         self.vetoes = tuple(vetoes)
-        reasons = '; '.join(f'{owner}: {reason}' for owner, reason in self.vetoes)
+        reasons = vetoes_text(self.vetoes)
         super().__init__(f'акт «{act}» отвергнут вето ({phase}): {reasons}')
 
 

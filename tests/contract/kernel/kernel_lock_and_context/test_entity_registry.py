@@ -4,9 +4,10 @@
 ревизии 1.1–1.10; арх 040 §1.1; навык `kernel` §9): RW-словарь внутри и наружу не отдаётся, снимок публикуется
 после каждой мутации, менеджеры актов, правил, событий и тулов стоят на нём композицией."""
 import inspect
+import types
 
 from kernel.acts import manager as acts_manager
-from kernel.events import EMPTY_RESULT, FORM_SYNC, HandlerResult
+from kernel.events import EMPTY_RESULT, FORM_SYNC, EmitResult, HandlerResult
 from kernel.events import manager as events_manager
 from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
 from kernel.rules import engine as rules_engine
@@ -35,7 +36,7 @@ class _Events:
         if not self.subscribers:
             return EMPTY_RESULT
         self.built += 1
-        return type('R', (), {'vetoes': self.vetoes, 'payload': type('P', (), {'event': event})()})()
+        return EmitResult(payload=types.SimpleNamespace(event=event), vetoes=self.vetoes)
 
 
 class EntityRegistryTest(UnitsContractCase):

@@ -137,11 +137,29 @@ class EmitResult:
     def vetoed(self):
         return bool(self.vetoes)
 
-    def raise_if_vetoed(self):
-        """Контракт отказа (концепт 050 п.4): вето → диагностируемая ошибка вызвавшему с причинами."""
+    @property
+    def event(self):
+        return self.payload.event if self.payload is not None else '?'
+
+    def raise_if_vetoed(self, error_class=None, what=None):
+        """Контракт отказа для событий «перед» (арх 050 §4): вето → диагностируемая ошибка вызвавшему с причинами.
+        `error_class` — ошибка операции (регистрации, удаления…) с текстом «`what` отвергнута вето: кто: почему»;
+        без него — `EventVetoedError` события."""
+        if not self.vetoes:
+            return
+        from kernel.events.errors import EventVetoedError, vetoes_text
+        if error_class is None:
+            raise EventVetoedError(self.event, self.vetoes)
+        raise error_class(f'{what or self.event} отвергнута вето: {vetoes_text(self.vetoes)}')
+
+    def warn_if_vetoed(self, notify, code, why=None):
+        """Вето там, где ему нечего отменять (события «после» и несущие механики): одно предупреждение `code`
+        через `notify(уровень, код, текст)`, без исключения (второе ревью, R-03)."""
         if self.vetoes:
-            from kernel.events.errors import EventVetoedError
-            raise EventVetoedError(self.payload.event if self.payload is not None else '?', self.vetoes)
+            from kernel.events.errors import vetoes_text
+            reason = why or 'событие «после», откатывать нечего'
+            notify('WARNING', code, f'вето на событие «{self.event}» не предусмотрено ({reason}): '
+                                    f'{vetoes_text(self.vetoes)}')
 
 
 #: Результат эмита без подписчиков — один на процесс: ноль аллокаций на самом горячем пути (арх 050 §4).

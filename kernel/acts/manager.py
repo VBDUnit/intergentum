@@ -37,7 +37,7 @@ from kernel.events import (KERNEL_OWNER, SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK, d
                            declare_operation_events)
 from kernel.subsystem import KernelSubsystem
 from sync.atomic import Atomic
-from kernel.registry import EntityRegistry, emit_registry_event
+from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
 from sync.collections_rw import ReadWriteDict
 
 #: Имя акта — `домен.объект.операция`: латиница, цифры, `_`, `.`; не с цифры; не меньше двух сегментов.
@@ -242,14 +242,20 @@ class KernelExternalActsManager(KernelSubsystem):
         elif wrapper is not None:
             raise ActRegistrationError(f'акт «{name}»: обёртка только у ступени «wrapped», получена у «{kind}»')
 
-    def _registry_event(self, event, act_name, owner, operation):
-        """Производное событие реестра общим контрактом ядра (`kernel/registry.py`) плюс счётчики диагностики."""
+    def _registry_event(self, event, act_name, owner, operation, *, after=False):
+        """Производное событие реестра общим контрактом ядра (`kernel/registry.py`) плюс счётчики диагностики:
+        «перед» — вето есть отказ операции; «после» (`after=True`) — вето даёт предупреждение."""
         if not self._subscribers(event):
             return None
         self._payloads_built.increment()
+
+        def payload():
+            return ActRegistryPayload(act=act_name, owner=owner, operation=operation)
+        if after:
+            return emit_registry_after(self._events, event, payload, self._notify, 'acts.veto_ignored')
         try:
-            return emit_registry_event(self._events, event, lambda: ActRegistryPayload(
-                act=act_name, owner=owner, operation=operation), ActRegistrationError, f'{operation} акта «{act_name}»')
+            return emit_registry_before(self._events, event, payload, ActRegistrationError,
+                                        f'{operation} акта «{act_name}»')
         except ActRegistrationError:
             self._vetoes.increment()
             raise
@@ -275,7 +281,7 @@ class KernelExternalActsManager(KernelSubsystem):
             act = ExternalAct(self, key, body, categories, arguments, sync, description, kind, visibility, owner)
         if not self._registry.try_add(key, act):
             raise ActRegistrationError(f'имя акта «{name}» занято')
-        self._registry_event(AFTER_REGISTER, key, owner, 'регистрация')
+        self._registry_event(AFTER_REGISTER, key, owner, 'регистрация', after=True)
         return act
 
     @atomic_operation('acts.get_or_register')
@@ -304,7 +310,7 @@ class KernelExternalActsManager(KernelSubsystem):
         self._registry_event(BEFORE_DELETE, key, identity, 'удаление')
         act._kill()
         self._registry.try_remove(key)
-        self._registry_event(AFTER_DELETE, key, identity, 'удаление')
+        self._registry_event(AFTER_DELETE, key, identity, 'удаление', after=True)
 
     @atomic_operation('acts.delete_all_of')
     def kernel_delete_all_acts_of_atomic(self, module):
@@ -378,7 +384,7 @@ class KernelExternalActsManager(KernelSubsystem):
                                        f'(параметр «{ORIGINAL_PARAMETER}» недопустим)')
         self._registry_event(BEFORE_SHADOW, key, identity, 'затенение')
         act._set_shadow(_Shadow(identity, body, wrapper, new_kind))
-        self._registry_event(AFTER_SHADOW, key, identity, 'затенение')
+        self._registry_event(AFTER_SHADOW, key, identity, 'затенение', after=True)
         return act
 
     @atomic_operation('acts.unshadow')
@@ -393,7 +399,7 @@ class KernelExternalActsManager(KernelSubsystem):
             raise ActRegistrationError(f'акт «{name}» затенён модулем «{act.owner}»: расстеняет только затенитель')
         self._registry_event(BEFORE_UNSHADOW, key, identity, 'расстенение')
         act._set_shadow(None)
-        self._registry_event(AFTER_UNSHADOW, key, identity, 'расстенение')
+        self._registry_event(AFTER_UNSHADOW, key, identity, 'расстенение', after=True)
 
     @atomic_operation('acts.unshadow_all_of')
     def kernel_unshadow_all_of_atomic(self, module):
