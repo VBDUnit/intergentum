@@ -23,7 +23,7 @@ SRC_040_1_1 = 'architecture_040_kernel §1.1, §3.0 (подсистемы — ч
 #: Файлы, где правило временно молчит: вопрос архитектору поставлен ревью, код помечен `CANON-QUESTION`;
 #: строка снимается вместе с исполнением вердикта (отчёт ревизии, раздел «Вопросы архитектору»).
 PENDING_VERDICTS = {
-    'sync_private_access': {'kernel/entities/meta.py': 'ревью 1.1–1.10 §5 п.1 (F-02: Meta над ConcurrentDict)'},
+    'sync_private_access': {},
     'constant_sanity': {'sync/shared_memory.py': 'ревизия 1.1–1.10, новая находка: sanity файлового мьютекса '
                                                  'разделяемого RW-замка — константа'},
     'foreign_private_access': {'kernel/tools/manager.py': 'ревью 1.1–1.10 §7.4 п.7 (F-21: контракт комнат)'},

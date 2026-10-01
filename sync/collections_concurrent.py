@@ -11,6 +11,7 @@
 """
 import collections
 
+from sync.atomic import coerce_to_int
 from sync.base import LEVEL_COLLECTION, holders_alive_sanity, validate_sanity
 from sync.locks import Lock
 from sync.mutable import MutableObject
@@ -111,6 +112,76 @@ class ConcurrentDict(MutableObject):
                 self.notify_change()
                 return True
             return False
+
+    # --- Interlocked по ключу: возвращают `(было ли, прежнее)` — семантика едина с `Atomic` и `Meta` (арх 006 §4) ---
+
+    def add(self, key, delta):
+        """Прибавить `delta` (целое) к значению ключа: не-число — 0, нецелое усекается; отсутствующий ключ — `delta`."""
+        with self._held():
+            found = key in self._items
+            previous = self._items.get(key)
+            self._items[key] = (coerce_to_int(previous) if found else 0) + delta
+            self.notify_change()
+            return found, previous
+
+    def exchange(self, key, value):
+        """Положить значение, вернуть прежнее."""
+        with self._held():
+            found = key in self._items
+            previous = self._items.get(key)
+            self._items[key] = value
+            self.notify_change()
+            return found, previous
+
+    def compare_exchange(self, key, comparand, value):
+        """Положить `value`, только если текущее равно `comparand`; отсутствующий ключ равен только `None`."""
+        with self._held():
+            found = key in self._items
+            previous = self._items.get(key)
+            if previous == comparand:
+                self._items[key] = value
+                self.notify_change()
+            return found, previous
+
+    def update_or_remove(self, key, fn):
+        """`fn(найдено, прежнее) → (оставить, новое)` под замком: `оставить=False` снимает ключ. Вернуть
+        `(найдено, прежнее)`. `fn` — быстрая, без чужих замков и ожиданий (как `add`/`update` у `add_or_update`)."""
+        with self._held():
+            found = key in self._items
+            previous = self._items.get(key)
+            keep, new = fn(found, previous)
+            if keep:
+                self._items[key] = new
+                self.notify_change()
+            elif found:
+                del self._items[key]
+                self.notify_change()
+            return found, previous
+
+    # --- многоключевые мутации одним захватом ---
+
+    def set_many(self, pairs):
+        pairs = tuple(pairs)
+        if not pairs:
+            return
+        with self._held():
+            for key, value in pairs:
+                self._items[key] = value
+            self.notify_change()
+
+    def replace_where(self, predicate, pairs):
+        """Снять все пары, для которых `predicate(ключ, значение)` истинен, и положить `pairs` — одним захватом;
+        вернуть кортеж снятых пар. `predicate` — быстрый, без чужих замков."""
+        pairs = tuple(pairs)
+        with self._held():
+            removed = tuple((key, value) for key, value in self._items.items() if predicate(key, value))
+            for key, _ in removed:
+                del self._items[key]
+            for key, value in pairs:
+                self._items[key] = value
+            if removed or pairs:
+                self.notify_change()
+            return removed
 
     def clear(self):
         with self._held():

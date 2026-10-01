@@ -3,7 +3,12 @@
 """`Meta` — дополнительная информация сущностей (концепт 010 «Дополнительная информация»; арх 011; навык §5).
 
 Один класс на всю систему поверх `ConcurrentDict` слоя 006 (профиль «пишут и читают равноправно»): разбор
-префиксов областей, фильтрация по идентичности вызывающего, Interlocked-операции, скоупы ключей. Три области
+префиксов областей, фильтрация по идентичности вызывающего, Interlocked-операции, скоупы ключей. Разделение
+ответственности (вердикт архитектора по F-02 ревизии 1.1–1.10): потокобезопасная работа с ключами и значениями —
+дело словаря слоя (его Interlocked-методы и многоключевые мутации), области видимости, владение и скоупы — дело
+меты, а что значат конкретные ключи и значения — дело того, кто метой пользуется. Хранилище наружу не отдаётся,
+к его внутренностям мета не прикасается; индекс полулокальных имён (имя → владелец) живёт в том же хранилище
+служебными ключами `*/имя` — форма с пустым владельцем недостижима для ключей пользователей по алфавиту имён. Три области
 ключей верхнего уровня: глобальные (`key`), локальные (`module/key` — только владелец, для остальных не
 существуют), полулокальные (`*module/key` — читают все, пишет владелец). Префикс клеит ядро из идентичности
 вызывающего (`ActionContext`: имя модуля на вершине стека либо `kernel`) — строку `другой/ключ` модуль
@@ -199,13 +204,11 @@ def _record_alive(record, epoch):
 class Meta(MutableObjectWithSubscribers):
     """Дополнительная информация сущности; поведение одинаково у сообщения, чанка, активности, тула, модуля."""
 
-    __slots__ = ('_store', '_semi_index', '_host')
+    __slots__ = ('_store', '_host')
 
     def __init__(self, name=None):
         MutableObjectWithSubscribers.__init__(self)
         self._store = ConcurrentDict(name if name is not None else f'meta@{id(self):x}', level=LEVEL_META)
-        # Полулокальные — «публичное поле с приватным сеттером»: голое имя уникально в пределах меты, владелец один.
-        self._semi_index = {}       # casefold-имя → владелец; пишется только под замком хранилища
         self._host = None
 
     # --- привязка к сущности в ленте (ставит менеджер активностей) ---
@@ -231,13 +234,30 @@ class Meta(MutableObjectWithSubscribers):
             return name
         if area == AREA_LOCAL:
             return f'{owner}/{name}'
-        holder = self._semi_index.get(name)
+        holder = self._semi_holder(name)
         if holder is None:
             return f'*{owner}/{name}'
         if for_write and holder != owner:
             raise MetaAccessError(f'полулокальный ключ «{key}» принадлежит «{holder}»: пишет только владелец, '
                                   f'«{owner}» может лишь читать (арх 011 §2)')
         return f'*{holder}/{name}'
+
+    # --- служебные ключи индекса полулокальных имён ---
+
+    @staticmethod
+    def _service_key(name):
+        return f'*/{name}'
+
+    @staticmethod
+    def _is_service(full):
+        return full.startswith('*/')
+
+    def _semi_holder(self, name):
+        found, holder = self._store.try_get(self._service_key(name))
+        return holder if found else None
+
+    def _user_pairs(self):
+        return tuple((full, value) for full, value in self._store.snapshot() if not self._is_service(full))
 
     # --- чтения (read: под замком хранилища, без событий) ---
 
@@ -260,13 +280,13 @@ class Meta(MutableObjectWithSubscribers):
     def keys(self):
         """Отфильтрованный снимок: все глобальные, все полулокальные, свои локальные (арх 011 §2)."""
         owner = _identity()
-        return tuple(key for key in (parse_full_key(full) for full in self._store.keys_snapshot())
+        return tuple(key for key in (parse_full_key(full) for full, _ in self._user_pairs())
                      if key.area != AREA_LOCAL or key.owner == owner)
 
     def pairs(self):
         owner = _identity()
         out = []
-        for full, value in self._store.snapshot():
+        for full, value in self._user_pairs():
             key = parse_full_key(full)
             if key.area != AREA_LOCAL or key.owner == owner:
                 out.append((key, value))
@@ -286,7 +306,7 @@ class Meta(MutableObjectWithSubscribers):
         found, value = self._store.try_get(name)
         if found:
             return True, value
-        holder = self._semi_index.get(name)
+        holder = self._semi_holder(name)
         if holder is not None:
             found, value = self._store.try_get(f'*{holder}/{name}')
             if found:
@@ -295,7 +315,7 @@ class Meta(MutableObjectWithSubscribers):
 
     def all_pairs_raw(self):
         """Все пары без фильтра — для снимков, снимаемых ядром (постулат снимков), не для модулей."""
-        return tuple((parse_full_key(full), value) for full, value in self._store.snapshot())
+        return tuple((parse_full_key(full), value) for full, value in self._user_pairs())
 
     # --- мутации ---
 
@@ -373,125 +393,108 @@ class Meta(MutableObjectWithSubscribers):
     # --- применение мутаций к хранилищу (под замком меты; зовёт либо сама мета, либо атомарная операция ядра) ---
 
     def apply_raw(self, mutation):
-        if mutation.op not in OPERATIONS:
-            raise MetaError(f'операция меты {mutation.op!r} не существует')
-        with self._store._held():
-            result = self._apply_locked(mutation)
-        return result
-
-    def _apply_locked(self, mutation):
-        items = self._store._items
-        op, full = mutation.op, mutation.name
+        """Применить мутацию к хранилищу публичными методами словаря: каждая операция по ключу — один захват его
+        замка (Interlocked по построению); захват полулокального имени — отдельный ключ-арбитр `*/имя`."""
+        op, full, owner = mutation.op, mutation.name, mutation.owner
+        store = self._store
         if op == OP_SET:
-            self._claim_semi(full, mutation.owner)
-            items[full] = mutation.value
+            self._claim_semi(full, owner)
+            store.set(full, mutation.value)
             self._tick()
             return None
         if op == OP_SET_MANY:
-            for full, value in mutation.pairs:
-                self._claim_semi(full, mutation.owner)
-                items[full] = value
+            for full, _ in mutation.pairs:
+                self._claim_semi(full, owner)
+            store.set_many(mutation.pairs)
             if mutation.pairs:
                 self._tick()
             return None
         if op == OP_DELETE:
-            if full not in items:
+            found, value = store.try_remove(full)
+            if not found:
                 raise MetaKeyError(f'ключа «{parse_full_key(full).name}» нет: удалять нечего')
-            value = items.pop(full)
             self._release_semi(full)
             self._tick()
             return value
         if op == OP_TRY_DELETE:
-            if full not in items:
-                return False, None
-            value = items.pop(full)
-            self._release_semi(full)
-            self._tick()
-            return True, value
+            found, value = store.try_remove(full)
+            if found:
+                self._release_semi(full)
+                self._tick()
+            return found, value
         if op == OP_ADD:
-            previous = items.get(full)
-            self._claim_semi(full, mutation.owner)
-            items[full] = _add_to(previous, mutation.delta)
+            self._claim_semi(full, owner)
+            delta = mutation.delta
+            found, previous = store.update_or_remove(full, lambda had, old: (True, _add_to(old if had else None, delta)))
             self._tick()
             return previous
         if op == OP_EXCHANGE:
-            previous = items.get(full)
-            self._claim_semi(full, mutation.owner)
-            items[full] = mutation.value
+            self._claim_semi(full, owner)
+            found, previous = store.exchange(full, mutation.value)
             self._tick()
             return previous
         if op == OP_COMPARE_EXCHANGE:
-            previous = items.get(full)
+            self._claim_semi(full, owner)
+            found, previous = store.compare_exchange(full, mutation.comparand, mutation.value)
             if previous == mutation.comparand:
-                self._claim_semi(full, mutation.owner)
-                items[full] = mutation.value
                 self._tick()
             return previous
         if op == OP_SCOPE_ENTER:
-            previous = items.get(full)
-            self._claim_semi(full, mutation.owner)
-            if isinstance(previous, list):
-                previous.append(mutation.record)
-                items[full] = previous
-            elif previous is None:
-                items[full] = [mutation.record]
-            else:
-                items[full] = [previous, mutation.record]
+            self._claim_semi(full, owner)
+            record = mutation.record
+            store.update_or_remove(full, lambda had, old: (True, _with_record(old if had else None, record)))
             self._tick()
             return None
         if op == OP_SCOPE_EXIT:
-            current = items.get(full)
-            if isinstance(current, list):
-                try:
-                    current.remove(mutation.record)          # своя запись по значению — одна, экземпляр мультимножества
-                except ValueError:
-                    return False
-                self._collapse(items, full, current)
+            outcome = []
+            record = mutation.record
+            store.update_or_remove(full, lambda had, old: _without_record(had, old, record, outcome))
+            if outcome and not store.contains(full):
+                self._release_semi(full)
+            if outcome:
                 self._tick()
-                return True
-            return False
+            return bool(outcome)
         if op == OP_CLEAN:
-            current = items.get(full)
-            if isinstance(current, list):
-                epoch = mutation.value
-                live = [item for item in current if not isinstance(item, dict) or _record_alive(item, epoch)]
-                if len(live) != len(current):
-                    self._collapse(items, full, live)
-                    self._tick()
+            epoch = mutation.value
+            changed = []
+            store.update_or_remove(full, lambda had, old: _without_dead(had, old, epoch, changed))
+            if changed and not store.contains(full):
+                self._release_semi(full)
+            if changed:
+                self._tick()
             return None
         if op == OP_REPLACE_OWN:
             # Замена содержимого сообщения (040 §3.1): пары уже отобраны вызывающей операцией по правам владения.
-            for full_key in list(items):
-                key = parse_full_key(full_key)
-                if _writable(key, mutation.owner) and (mutation.area is None or key.area == mutation.area):
-                    items.pop(full_key)
+            area = mutation.area
+            for full_key, _ in mutation.pairs:
+                self._claim_semi(full_key, owner)
+            removed = store.replace_where(
+                lambda key, value: not self._is_service(key) and _writable(parse_full_key(key), owner)
+                and (area is None or parse_full_key(key).area == area),
+                mutation.pairs)
+            kept = {full_key for full_key, _ in mutation.pairs}
+            for full_key, _ in removed:
+                if full_key not in kept:
                     self._release_semi(full_key)
-            for full_key, value in mutation.pairs:
-                self._claim_semi(full_key, mutation.owner)
-                items[full_key] = value
             self._tick()
             return None
-        raise MetaError(f'операция меты {op!r} не реализована')
-
-    def _collapse(self, items, full, current):
-        numbers_only = [item for item in current if not isinstance(item, dict)]
-        if not current:
-            items.pop(full, None)
-            self._release_semi(full)
-        elif len(numbers_only) == len(current) and len(current) == 1:
-            items[full] = current[0]
-        else:
-            items[full] = current
+        raise MetaError(f'операция меты {op!r} не существует')
 
     def _claim_semi(self, full, owner):
-        if full.startswith('*'):
+        """Захватить полулокальное имя за владельцем: ключ-арбитр `*/имя` берётся атомарно; имя чужое — отказ
+        (гонка двух владельцев за новое имя решается здесь, а не записью под своим префиксом рядом)."""
+        if full.startswith('*') and not self._is_service(full):
             holder, _, name = full[1:].partition('/')
-            self._semi_index.setdefault(name, holder)
+            actual = self._store.get_or_add(self._service_key(name), lambda: holder)
+            if actual != holder:
+                raise MetaAccessError(f'полулокальный ключ «{name}» принадлежит «{actual}»: пишет только владелец, '
+                                      f'«{holder}» может лишь читать (арх 011 §2)')
 
     def _release_semi(self, full):
-        if full.startswith('*'):
+        """Снять арбитра имени, если ключ владельца ушёл (чужого арбитра не трогаем)."""
+        if full.startswith('*') and not self._is_service(full):
             holder, _, name = full[1:].partition('/')
-            self._semi_index.pop(name, None)
+            self._store.update_or_remove(self._service_key(name), lambda had, old: (had and old != holder, old))
 
     def _tick(self):
         self.notify_change()
@@ -520,15 +523,56 @@ def _active(value):
     return False
 
 
+def _with_record(previous, record):
+    """Вход в скоуп: запись добавляется к списку записей; число — остаётся первым элементом гибридного ключа."""
+    if isinstance(previous, list):
+        return previous + [record]
+    if previous is None:
+        return [record]
+    return [previous, record]
+
+
+def _without_record(had, previous, record, outcome):
+    """Выход из скоупа: своя запись снимается по значению (одна — экземпляр мультимножества); `outcome` получает
+    отметку, если запись была; ключ без записей и чисел снимается, одно число остаётся числом; ключа нет — нет."""
+    if not had or not isinstance(previous, list) or record not in previous:
+        return had, previous
+    current = list(previous)
+    current.remove(record)
+    outcome.append(True)
+    return _collapsed(current)
+
+
+def _without_dead(had, previous, epoch, changed):
+    """Ленивая чистка записей чужих эпох; `changed` получает отметку, если что-то снято; ключа нет — нет."""
+    if not had or not isinstance(previous, list):
+        return had, previous
+    live = [item for item in previous if not isinstance(item, dict) or _record_alive(item, epoch)]
+    if len(live) == len(previous):
+        return True, previous
+    changed.append(True)
+    return _collapsed(live)
+
+
+def _collapsed(current):
+    """`(оставить, значение)` для списка после снятия записи: пусто — ключ уходит; одно число — само число."""
+    if not current:
+        return False, None
+    if len(current) == 1 and not isinstance(current[0], dict):
+        return True, current[0]
+    return True, current
+
+
 def _add_to(previous, delta):
     if isinstance(previous, list):
-        # Гибридный ключ: число живёт первым не-записным элементом списка (арх 011 §4).
-        for index, item in enumerate(previous):
+        # Гибридный ключ: число живёт первым не-записным элементом списка (арх 011 §4); список — новый, не мутация.
+        current = list(previous)
+        for index, item in enumerate(current):
             if not isinstance(item, dict):
-                previous[index] = coerce_to_int(item) + delta
-                return previous
-        previous.insert(0, delta)
-        return previous
+                current[index] = coerce_to_int(item) + delta
+                return current
+        current.insert(0, delta)
+        return current
     return coerce_to_int(previous) + delta
 
 
