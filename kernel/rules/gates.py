@@ -18,6 +18,8 @@ import builtins
 import inspect
 import types
 
+from kernel.language import check_language_bank
+from kernel.lib.names import check_identifier
 from kernel.rules.errors import AssertionRegistrationError
 from kernel.rules.schema import NODES
 
@@ -99,16 +101,12 @@ def check_name(name):
     """Имя по конвенции каталога 042_builtin §0 → casefold; иначе отказ."""
     if not isinstance(name, str):
         raise AssertionRegistrationError(f'имя утверждения — строка, получено {type(name).__name__}')
-    key = name.casefold()
-    segments = key.split('.')
+    segments = name.split('.')
     if len(segments) < 2:
         raise AssertionRegistrationError(f'имя утверждения {name!r} — «неймспейс.имя» (не меньше двух сегментов)')
-    for segment in segments:
-        if (not segment or not segment.isascii() or not (segment[0].isalpha() or segment[0] == '_') or
-                not all(char.isalnum() or char == '_' for char in segment)):
-            raise AssertionRegistrationError(f'имя утверждения {name!r}: сегмент {segment!r} — латиница, цифры и «_», '
-                                             f'не с цифры')
-    last = segments[-1]
+    key = '.'.join(check_identifier(segment, AssertionRegistrationError, f'имя утверждения {name!r}: сегмент')
+                   for segment in segments)
+    last = key.rsplit('.', 1)[1]
     if last.startswith('not_') or '_not_' in last or last.endswith('_not'):
         raise AssertionRegistrationError(f'имя утверждения {name!r} не в позитивной форме: отрицание даёт bool.not '
                                          f'в дереве (каталог 042_builtin §0), а не отдельное имя')
@@ -116,20 +114,10 @@ def check_name(name):
 
 
 def check_prose(name, prose, required):
-    """Проза — словарь «код языка → вызываемое params → фраза»; обязательные языки — `required` (ru, en)."""
-    if not isinstance(prose, dict) or not prose:
-        raise AssertionRegistrationError(
-            f'утверждение «{name}»: prose обязательна (концепт 042 «Обязательный метод прозы») — словарь '
-            f'{{"ru": фраза_ru, "en": фраза_en, …}}, где фраза — вызываемое params → текст; получено {type(prose).__name__}')
-    for language, function in prose.items():
-        if not isinstance(language, str) or not language:
-            raise AssertionRegistrationError(f'утверждение «{name}»: ключ prose — код языка строкой, получено {language!r}')
-        if not callable(function):
-            raise AssertionRegistrationError(f'утверждение «{name}»: prose["{language}"] — вызываемое params → фраза')
-    missing = [language for language in required if language not in prose]
-    if missing:
-        raise AssertionRegistrationError(f'утверждение «{name}»: в prose нет обязательных языков {missing} '
-                                         f'(обязательны как минимум {", ".join(required)})')
+    """Проза обязательна (концепт 042 «Обязательный метод прозы») — словарь «код языка → вызываемое params → фраза»
+    с обязательными языками: общий гейт словарей языков; `required` сохранён для сигнатуры (языки — `kernel.language`)."""
+    check_language_bank(name, prose, AssertionRegistrationError, 'prose утверждения', callable,
+                        'вызываемое params → фраза')
 
 
 def check_body(name, body, schema):

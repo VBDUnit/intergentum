@@ -4,7 +4,7 @@
 вводная и завершающая строки первого сообщения, заглушка секретного аргумента, ошибка тела, замечание о таймауте,
 «прервано», отказ предварительной проверки, выгрузка модуля, отказ настройки корневой комнаты, имя комнаты без
 тула. Язык — язык системы."""
-from kernel.language import DEFAULT_LANGUAGE
+from kernel.language import pick_text
 
 FIRST_MESSAGE = {
     'ru': {'header': '# тул `{name}` вызван с аргументами:',
@@ -48,8 +48,8 @@ TIMEOUT = {
 
 
 def pick(bank, language):
-    """Значение банка на языке с откатом на английский."""
-    return bank.get(language) or bank[DEFAULT_LANGUAGE]
+    """Значение банка на языке; откат — общей цепочкой `kernel.language.pick_text`."""
+    return pick_text(bank, language)
 
 
 def timeout_text(language, name, seconds, variant):

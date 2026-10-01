@@ -21,7 +21,8 @@ from kernel.events import KERNEL_OWNER, EventPayload, declare_operation_events
 from kernel.rules import gates, parser as tree_parser
 from kernel.rules.builtin._base import proses
 from kernel.rules.errors import AssertionRegistrationError
-from kernel.rules.model import (NOT_PROVIDED, REQUIRED_LANGUAGES, AssertionNode, AssertionTree, AsyncAssertion,
+from kernel.language import REQUIRED_LANGUAGES
+from kernel.rules.model import (NOT_PROVIDED, AssertionNode, AssertionTree, AsyncAssertion,
                                 CompositeAssertion, ConstantAssertion, ErrorAssertion, FunctionAssertion, NotAssertion,
                                 TreeEnvironment)
 from kernel.rules.schema import AssertionParameter, AssertionSchema

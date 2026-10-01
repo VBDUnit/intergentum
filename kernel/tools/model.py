@@ -7,7 +7,7 @@ import dataclasses
 import types
 
 from kernel.events import SCOPE_UNDER_LOCK, EventPayload, declare_event_kind
-from kernel.language import DEFAULT_LANGUAGE
+from kernel.language import pick_text
 
 TEXT = 'text'
 CHUNKS = 'chunks'
@@ -174,14 +174,9 @@ class RoomToolChanges(ToolChanges):
 
 
 def describe(descriptions, language, system_language):
-    """Текст описания на языке: нет языка — язык системы, нет и его — английский, нет и его — первый."""
-    language = language or system_language()
-    text = descriptions.get(language)
-    if text is None:
-        text = descriptions.get(DEFAULT_LANGUAGE)
-    if text is None and descriptions:
-        text = next(iter(descriptions.values()))
-    return text
+    """Текст описания на языке: нет языка — язык системы, нет и его — английский, нет и его — первый
+    (цепочка `kernel.language.pick_text`); `system_language` — функция, ядро отдаёт актуальный."""
+    return pick_text(descriptions, language, system_language() if system_language is not None else None)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

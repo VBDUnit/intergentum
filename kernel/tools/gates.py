@@ -5,22 +5,19 @@
 import inspect
 import types
 
-from kernel.language import REQUIRED_LANGUAGES
+from kernel.language import check_language_bank
+from kernel.lib.names import check_identifier
 from kernel.tools.errors import ToolRegistrationError
 from kernel.tools.model import (ARGUMENT_KINDS, MAX_TIMEOUT, RESERVED_ARGUMENT_NAMES, TEXT, RoomAgentRootCreateParameters,
                                 RoomToolRootCreateParameters, ToolArgument)
 
-_NAME_CHARS = frozenset('abcdefghijklmnopqrstuvwxyz0123456789_')
 KERNEL_PREFIX = 'kernel_'
 
 
 def check_name(name, what='имя тула'):
-    """snake_case латиницей, не с цифры, без префикса `kernel_` (регистронезависимо); вернуть casefold."""
-    if not isinstance(name, str) or not name:
-        raise ToolRegistrationError(f'{what} — непустая строка, получено {name!r}')
-    key = name.casefold()
-    if key[0].isdigit() or any(char not in _NAME_CHARS for char in key):
-        raise ToolRegistrationError(f'{what} «{name}» не по канону: латиница, цифры и «_», не с цифры')
+    """snake_case латиницей, не с цифры (общий гейт идентификаторов), без префикса `kernel_` (регистронезависимо);
+    вернуть casefold."""
+    key = check_identifier(name, ToolRegistrationError, what)
     if key.startswith(KERNEL_PREFIX):
         raise ToolRegistrationError(f'{what} «{name}»: префикс «kernel_» — привилегия функций ядра')
     return key
@@ -43,16 +40,10 @@ def check_body(name, body):
 
 
 def check_description(name, description, what='описание тула'):
-    """Словарь «язык → непустой текст» с обязательными `ru` и `en`; вернуть неизменяемое отображение."""
-    if not isinstance(description, (dict, types.MappingProxyType)):
-        raise ToolRegistrationError(f'{what} «{name}» — словарь языков {{"ru": …, "en": …}}, получено '
-                                    f'{type(description).__name__}')
-    for language, text in description.items():
-        if not isinstance(language, str) or not language or not isinstance(text, str) or not text.strip():
-            raise ToolRegistrationError(f'{what} «{name}»: язык «{language}» — непустая строка текста')
-    missing = [language for language in REQUIRED_LANGUAGES if language not in description]
-    if missing:
-        raise ToolRegistrationError(f'{what} «{name}»: нет обязательных языков {missing} (канон 044: ru и en)')
+    """Словарь «язык → непустой текст» с обязательными `ru` и `en` (общий гейт словарей языков); вернуть
+    неизменяемое отображение."""
+    check_language_bank(name, description, ToolRegistrationError, what,
+                        lambda text: isinstance(text, str) and bool(text.strip()), 'непустая строка текста')
     return types.MappingProxyType(dict(description))
 
 

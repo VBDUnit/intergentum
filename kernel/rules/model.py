@@ -23,6 +23,7 @@ import types
 from decimal import Decimal
 
 from kernel.atomic import current_handler_name, current_operation_name, in_atomic_operation, in_sync_handler
+from kernel.language import DEFAULT_LANGUAGE, REQUIRED_LANGUAGES, pick_text
 from kernel.rules import evaluation, reasons
 from kernel.rules.errors import (AssertionContextError, AssertionGlobalError, AssertionLimitError,
                                  AssertionRaisedError, AssertionReferenceError, AssertionStubError,
@@ -32,10 +33,8 @@ from kernel.rules.schema import (NODE, NODE_REF, NODES, ArgumentRef, LiveTemplat
 
 SYNC_KIND = 'sync'
 ASYNC_KIND = 'async'
-#: Языки прозы, обязательные у каждого утверждения (концепт 042 «Обязательный метод прозы»).
-REQUIRED_LANGUAGES = ('ru', 'en')
-#: Язык по умолчанию: причины провала, проза дерева, откат при отсутствии языка (арх 042 §3, §5).
-DEFAULT_LANGUAGE = 'en'
+# Языки прозы (концепт 042 «Обязательный метод прозы») и язык по умолчанию (арх 042 §3, §5) — из `kernel.language`,
+# одного источника языка системы; `REQUIRED_LANGUAGES` реэкспортируется для движка.
 
 #: Лимиты концепта 042: глубина дерева, узлы дерева и элементы проверяемого списка, аргумент, число.
 MAX_DEPTH = 256
@@ -148,7 +147,7 @@ class Assertion:
         if function is None:
             if self._missing_language is not None:
                 self._missing_language(self.name, language)
-            function = self.proses.get(DEFAULT_LANGUAGE) or next(iter(self.proses.values()))
+            function = pick_text(self.proses, language)
         text = function(params)
         return text if isinstance(text, str) else str(text)
 
