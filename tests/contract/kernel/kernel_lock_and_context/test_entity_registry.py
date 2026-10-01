@@ -6,12 +6,15 @@
 import inspect
 
 from kernel.acts import manager as acts_manager
+from kernel.events import EMPTY_RESULT, FORM_SYNC, HandlerResult
 from kernel.events import manager as events_manager
-from kernel.registry import EntityRegistry, emit_registry_event
+from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
 from kernel.rules import engine as rules_engine
+from kernel.tools import ToolArgument
 from kernel.tools import manager as tools_manager
 from sync.collections_rw import ReadWriteDict
-from tests.contract.kernel.data_units._support import UnitsContractCase
+from tests.contract.kernel.data_units._support import UnitsContractCase, as_module, text_message
+from tests.contract.kernel.tools_manager._support import noop_body
 
 
 class _Vetoed(Exception):
@@ -28,9 +31,11 @@ class _Events:
         return self.subscribers
 
     def kernel_emit_lazy_atomic(self, event, factory):
+        # Как настоящий менеджер: без подписчиков фабрика не зовётся и возвращается пустой итог.
+        if not self.subscribers:
+            return EMPTY_RESULT
         self.built += 1
-        factory()
-        return type('R', (), {'vetoes': self.vetoes})()
+        return type('R', (), {'vetoes': self.vetoes, 'payload': type('P', (), {'event': event})()})()
 
 
 class EntityRegistryTest(UnitsContractCase):
@@ -72,16 +77,62 @@ class EntityRegistryTest(UnitsContractCase):
         self.assertEqual(registry.keys(), ('o.a',))
         self.assertEqual(registry.remove_where(lambda key, value: False), ())
 
-    def test_emit_registry_event_contract(self):
+    def test_before_event_turns_veto_into_the_registration_error(self):
+        """Арх 050 §4: вето — для событий «перед»; эмитировавшая операция превращает его в ошибку вызвавшему."""
         quiet = _Events(False)
-        self.assertIsNone(emit_registry_event(quiet, 'e', lambda: 1, _Vetoed, 'регистрация'))
+        self.assertFalse(emit_registry_before(quiet, 'e', lambda: 1, _Vetoed, 'регистрация').vetoed)
         self.assertEqual(quiet.built, 0, 'без подписчиков нагрузка не собирается')
-        loud = _Events(True)
-        self.assertIsNotNone(emit_registry_event(loud, 'e', lambda: 1, _Vetoed, 'регистрация'))
+        self.assertFalse(emit_registry_before(_Events(True), 'e', lambda: 1, _Vetoed, 'регистрация').vetoed)
         with self.assertRaises(_Vetoed) as caught:
-            emit_registry_event(_Events(True, (('mod', 'нельзя'),)), 'e', lambda: 1, _Vetoed, 'регистрация акта «x»')
+            emit_registry_before(_Events(True, (('mod', 'нельзя'),)), 'e', lambda: 1, _Vetoed, 'регистрация акта «x»')
+        self.assertIn('регистрация акта «x»', str(caught.exception))
         self.assertIn('mod: нельзя', str(caught.exception))
-        self.assertIsNone(emit_registry_event(None, 'e', lambda: 1, _Vetoed, 'что угодно'))
+        self.assertIsNone(emit_registry_before(None, 'e', lambda: 1, _Vetoed, 'что угодно'))
+
+    def test_after_event_turns_veto_into_one_warning_without_error(self):
+        """Второе ревью, R-03: у события «после» откатывать нечего — вето не ошибка, а одно предупреждение."""
+        notes = []
+
+        def notify(severity, code, payload=None):
+            notes.append((severity, code, str(payload)))
+        vetoed = _Events(True, (('mod', 'нельзя'), ('other', 'тоже')))
+        result = emit_registry_after(vetoed, 'after_e', lambda: 1, notify, 'demo.veto_ignored')
+        self.assertTrue(result.vetoes)
+        self.assertEqual(len(notes), 1)
+        severity, code, text = notes[0]
+        self.assertEqual((severity, code), ('WARNING', 'demo.veto_ignored'))
+        self.assertIn('after_e', text)
+        self.assertIn('mod: нельзя; other: тоже', text)
+        self.assertFalse(emit_registry_after(_Events(True), 'after_e', lambda: 1, notify, 'demo.veto_ignored').vetoed)
+        self.assertIsNone(emit_registry_after(None, 'after_e', lambda: 1, notify, 'demo.veto_ignored'))
+        self.assertEqual(len(notes), 1)
+
+    def test_veto_on_after_register_tool_keeps_the_tool_and_warns_once(self):
+        kernel = self.make_units_kernel()
+        with as_module('watcher'):
+            kernel.events.kernel_subscribe_atomic('after_kernel_register_tool_atomic',
+                                                  lambda payload: HandlerResult().with_veto('поздно'), FORM_SYNC)
+        with as_module('tester'):
+            kernel.tools.kernel_register_tool_atomic('probe', noop_body, {'ru': 'тул', 'en': 'tool'},
+                                                     (ToolArgument('x', 'text', {'ru': 'х', 'en': 'x'}, optional=True),),
+                                                     default_timeout=0)
+        self.assertTrue(kernel.tools.kernel_tool_exists_atomic('probe'), 'регистрация состоялась')
+        warned = self.notifications(kernel, code='tools.veto_ignored', severity='WARNING')
+        self.assertEqual(len(warned), 1)
+        self.assertIn('watcher: поздно', str(warned[0].payload))
+
+    def test_veto_on_after_add_message_keeps_the_message_and_warns_once(self):
+        kernel = self.make_units_kernel()
+        _, root = self.room(kernel)
+        with as_module('watcher'):
+            kernel.events.kernel_subscribe_atomic('after_kernel_add_message_atomic',
+                                                  lambda payload: HandlerResult().with_veto('поздно'), FORM_SYNC)
+        with as_module('tester'):
+            message_id = kernel.activities.kernel_add_message_atomic(root, text_message('hi'))
+        self.assertTrue(kernel.activities.kernel_get_message_atomic(root, message_id) is not None)
+        warned = self.notifications(kernel, code='activities.veto_ignored', severity='WARNING')
+        self.assertEqual(len(warned), 1)
+        self.assertIn('watcher: поздно', str(warned[0].payload))
 
     def test_four_managers_stand_on_the_registry(self):
         kernel = self.make_units_kernel()
