@@ -36,6 +36,8 @@ REL_BY_RULE = {
     'kernel_class_prefix_outside_kernel': ('modules/demo/state.py', 'modules/demo/state.py'),
     'bare_thread_primitives': ('modules/demo/state.py', 'modules/demo/state.py'),
     'outside_world_outside_acts': ('modules/demo/state.py', 'modules/demo/state.py'),
+    'dynamic_import': ('kernel/demo.py', 'kernel/demo.py'),
+    'act_body_import_outside_acts': ('kernel/demo.py', 'kernel/demo.py'),
     'third_party_import': ('modules/demo/state.py', 'modules/demo/state.py'),
     'forbidden_serializer': ('modules/demo/state.py', 'modules/demo/state.py'),
     'json_outside_protocol': ('modules/demo/state.py', 'modules/mcp_server/protocol.py'),

@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Внешний мир напрямую: ни надзора, ни трассы, ни снимков."""
+"""Внешний мир напрямую: ни надзора, ни трассы, ни снимков — импортом, вызовом, атрибутом и потоком процесса."""
 import os
-import time
+import sys
+import time  # НАРУШЕНИЕ
+from time import monotonic  # НАРУШЕНИЕ
+import pathlib  # НАРУШЕНИЕ
+from os import getcwd  # НАРУШЕНИЕ
 
 
 def read_settings_non_atomic(path):
@@ -10,3 +14,10 @@ def read_settings_non_atomic(path):
     home = os.environ.get('HOME')  # НАРУШЕНИЕ
     with open(path) as f:  # НАРУШЕНИЕ
         return f.read(), stamp, home
+
+
+def peek(path):
+    pid = os.getpid()  # НАРУШЕНИЕ
+    exists = os.path.exists(path)  # НАРУШЕНИЕ
+    sys.stderr.write('agony\n')  # НАРУШЕНИЕ
+    return pid, exists, monotonic(), pathlib.Path(path), getcwd()
