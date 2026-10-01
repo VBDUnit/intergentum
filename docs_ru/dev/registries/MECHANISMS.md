@@ -1,0 +1,152 @@
+# Реестр готовых механизмов (генерируется `tools/registries/mechanisms.py`; руками не править)
+
+Перед новой функцией-помощником, обёрткой, циклом ожидания, очередью, пулом, сравнением значений или выводом идентичности исполнитель ищет здесь и грепом по названным файлам (плашка п.18). Второй экземпляр механизма в кодовой базе — дефект.
+
+## Ожидание и замки (слой `sync/`)
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `AsyncAutoResetEvent` | `sync/async_floor.py` | — |
+| `AsyncLock` | `sync/async_floor.py` | — |
+| `AsyncManualResetEvent` | `sync/async_floor.py` | — |
+| `AsyncMonitor` | `sync/async_floor.py` | Реентерабельный замок + `wait`/`pulse`/`pulse_all` для задач. |
+| `AsyncQueue` | `sync/async_floor.py` | Неограниченная очередь для задач: `enqueue` без ожидания, `dequeue(sanity, quantum)` по Правилу 3. |
+| `AsyncRLock` | `sync/async_floor.py` | — |
+| `AsyncReadWriteLock` | `sync/async_floor.py` | Много читателей / один писатель для задач; предпочтение писателя; без upgrade; реентерабелен. |
+| `AsyncSemaphore` | `sync/async_floor.py` | — |
+| `Atomic` | `sync/atomic.py` | — |
+| `AutoResetEvent` | `sync/signals.py` | `set` будит ровно одного ЛОГИЧЕСКИ ожидающего и сбрасывается; без ожидающих — запоминает один сигнал. |
+| `DeadHolderError` | `sync/errors.py` | Межпроцессный держатель мёртв: heartbeat указывает на несуществующий pid (арх 006 §3). |
+| `DeadlockCycleError` | `sync/errors.py` | Граф ожидания замкнулся в цикл — дедлок (арх 006 §6 «граф „кто кого ждёт“»). |
+| `FileLock` | `sync/interprocess.py` | Файловый замок независимых процессов (`fcntl.flock` / `msvcrt.locking`): ОС отпускает сама. |
+| `FloorViolationError` | `sync/errors.py` | Железное правило этажей: блокирующее ожидание поточного примитива в потоке event loop (арх 006 §3). |
+| `InterprocessManualResetEvent` | `sync/interprocess.py` | Событие дочерних процессов над `multiprocessing.Event`; heartbeat — pid владельца (кто обязан взвести). |
+| `InterprocessMutex` | `sync/interprocess.py` | Мьютекс дочерних процессов над `multiprocessing.Lock` с heartbeat держателя и слотом намерения. |
+| `InterprocessReadWriteLock` | `sync/interprocess.py` | RW-замок на разделяемой памяти: слот писателя + слоты ожидающих писателей + слоты читателей. |
+| `InterprocessSemaphore` | `sync/interprocess.py` | Bounded-семафор дочерних процессов; разрешение — слот (pid + метка); намерение — до захвата ОС. |
+| `Lock` | `sync/locks.py` | Нереентерабельный замок поверх `threading.Lock` с учётом держателя. |
+| `LockHierarchyError` | `sync/errors.py` | Нарушение иерархии захвата: взят замок уровня ниже уже удерживаемого (навык §6; арх 040 §2). |
+| `LockUpgradeError` | `sync/errors.py` | Попытка upgrade read→write у `ReadWriteLock` — дедлок-ловушка, запрещена (арх 006 §3). |
+| `ManualResetEvent` | `sync/signals.py` | — |
+| `Monitor` | `sync/locks.py` | Реентерабельный замок + `wait(sanity, quantum)` / `pulse()` / `pulse_all()` (C# `Monitor`). |
+| `MutableObject` | `sync/mutable.py` | Мутабельная сущность: счётчик изменений по праву рождения. |
+| `RLock` | `sync/locks.py` | Реентерабельный замок: тот же поток входит повторно; отвечает «взят ли мною» (нужно `KernelLock`). |
+| `ReadWriteLock` | `sync/locks.py` | Много читателей / один писатель; предпочтение писателя; без upgrade; реентерабелен по потоку. |
+| `Semaphore` | `sync/locks.py` | Bounded-семафор: `release` сверх начального счётчика — `SemaphoreOverflowError`. |
+| `SemaphoreOverflowError` | `sync/errors.py` | `Semaphore.release` сверх начального счётчика — баг парности (арх 006 §3: bounded). |
+| `SpinWait` | `sync/base.py` | Лестница ожидания как `SpinWait` в C#: чистый повтор → уступить процессор → `sleep(0)` → `sleep(1 мс)`. |
+| `SyncError` | `sync/errors.py` | Корень ошибок слоя. |
+| `SyncSettings` | `sync/settings.py` | Неизменяемый набор настроек слоя. |
+| `WaitExhaustedError` | `sync/errors.py` | Ожидание исчерпано: `sanity` ответил «ждать больше нечего» (Правило 3, арх 006 §2). |
+| `configure` | `sync/settings.py` | Задать настройки слоя (ядро — при старте; тесты — в `setUp`). Возвращает прежние. |
+| `current` | `sync/settings.py` | Действующие настройки слоя. |
+| `pid_alive` | `sync/interprocess.py` | Жив ли процесс с таким pid — через дверь сведений о процессах (`sync.processes`). |
+
+## Коллекции, очереди и пул (слой `sync/`)
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `BlockingQueue` | `sync/queues.py` | — |
+| `ConcurrentDict` | `sync/collections_concurrent.py` | — |
+| `ConcurrentQueue` | `sync/collections_concurrent.py` | Неблокирующая очередь на `deque`: `enqueue` / `try_dequeue` / `snapshot`. |
+| `ObjectPool` | `sync/pool.py` | — |
+| `ReadWriteDict` | `sync/collections_rw.py` | — |
+| `ReadWriteList` | `sync/collections_rw.py` | — |
+| `ReadWriteQueue` | `sync/collections_rw.py` | FIFO под RW-замком — для очередей, которые часто просматривают. |
+| `ReadWriteSet` | `sync/collections_rw.py` | — |
+
+## Потоки, процессы и таймеры (слой `sync/`)
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `AsyncPeriodicTimer` | `sync/timers.py` | Периодический таймер асинхронного этажа: `start(loop)`, `poke()`, `stop()`. |
+| `PoolTask` | `sync/threads.py` | Задача пула потоков: та же ручка, исполняется воркером пула. |
+| `ThreadHandle` | `sync/threads.py` | Ручка потока, запущенного `spawn_thread`: `join`/`result` по Правилу 3, `wanted()`. |
+| `current_thread_wanted` | `sync/threads.py` | Из тела потока: актуальна ли ещё его работа (по `sanity` запуска); вне наших потоков — `True`. |
+| `run_blocking` | `sync/threads.py` | Из корутины: исполнить блокирующую функцию в пуле и дождаться результата, не блокируя луп. |
+| `run_in_pool` | `sync/threads.py` | Отправить `fn(*args)` в пул с копией контекста; вернуть `PoolTask` (результат — по Правилу 3). |
+| `spawn_thread` | `sync/threads.py` | Запустить поток с копией контекста; вернуть `ThreadHandle`. |
+
+## Идентичность и контекст
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `ActionFrame` | `kernel/action_context.py` | Кадр контекста действия: вид + идентичность (имена и id, никаких снимков лент). |
+| `frame_scope` | `kernel/action_context.py` | — |
+| `action_context_snapshot` | `kernel/action_context.py` | Снимок-кортеж кадров текущего контекста (внутреннее чтение; модулям — `kernel_get_action_context_atomic`). |
+| `current_frame` | `kernel/action_context.py` | — |
+| `current_module` | `kernel/action_context.py` | Каноническое имя модуля с вершины стека или `None` (источник оповещений, авторство). |
+| `current_identity` | `kernel/action_context.py` | Идентичность вызывающего для владения: имя модуля с вершины стека в casefold либо `KERNEL_IDENTITY` |
+| `AtomicPostfixError` | `kernel/atomic.py` | Имя функции и декоратор расходятся: обещание без исполнения или исполнение без обещания. |
+| `KernelGateError` | `kernel/atomic.py` | Гейт белого списка З-10: запрещённое из-под замка / из синхронного обработчика. |
+| `OperationDeadlineError` | `kernel/atomic.py` | Дедлайн `_long_atomic` истёк в точке проверки `check_deadline()`. |
+| `in_atomic_operation` | `kernel/atomic.py` | — |
+| `in_sync_handler` | `kernel/atomic.py` | — |
+| `current_operation_name` | `kernel/atomic.py` | — |
+| `current_handler_name` | `kernel/atomic.py` | — |
+| `in_act_body` | `kernel/atomic.py` | Имя акта, чьё тело исполняется в текущем контексте, или `None` (ставит только конвейер актов). |
+| `act_body_scope` | `kernel/atomic.py` | — |
+| `in_silent_acts` | `kernel/atomic.py` | — |
+| `silent_acts_scope` | `kernel/atomic.py` | — |
+| `assert_allowed_here` | `kernel/atomic.py` | Гейт З-10: под `in_atomic_operation`/`in_sync_handler` категория `kind` запрещена — диагностируемая ошибка. |
+| `sync_handler_scope` | `kernel/atomic.py` | — |
+| `check_deadline` | `kernel/atomic.py` | Точка проверки дедлайна внутри тела `_long_atomic`: истёк — `OperationDeadlineError`. |
+| `detached_context` | `kernel/atomic.py` | Копия текущего контекста без флагов замка и обработчика — для задач, которые ставятся из-под замка. |
+| `atomic_operation` | `kernel/atomic.py` | `@atomic_operation("имя")` для `*_atomic`: захват замка, флаг, имя, кадр; тело — микросекунды. |
+| `long_atomic_operation` | `kernel/atomic.py` | `@long_atomic_operation("имя", deadline)` для `*_long_atomic`: то же плюс дедлайн и `check_deadline()`. |
+
+## Потоки и задачи
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `schedule_kernel_task` | `kernel/tasks.py` | Поставить `fn(*args)` задачей ядра в `loop` с контекстом `context`; внутри задачи — кадр «задача». |
+| `spawn_kernel_task` | `kernel/tasks.py` | Создать ручку и поставить задачу ядра; контекст — снимок текущего, если не передан. |
+| `spawn_detached_kernel_task` | `kernel/tasks.py` | Задача ядра с отсоединённым контекстом (`detached_context`): для постановки из-под замка и из таймеров |
+| `schedule_or_defer_kernel_task` | `kernel/tasks.py` | Поставить `fn(*args)` задачей ядра сейчас, если цикл известен; иначе — прицепиться к работающему циклу |
+
+## Язык системы
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `language_code` | `kernel/language.py` | Код языка из текста локали (`ru_RU.UTF-8`, `Russian_Russia.1251`, `en-US`) или `None`. |
+| `pick_text` | `kernel/language.py` | Значение словаря языков с одной цепочкой отката: язык → язык системы → английский → первое имеющееся; |
+| `check_language_bank` | `kernel/language.py` | Гейт словаря «код языка → значение»: словарь не пуст, ключи — коды языков строками, каждое значение проходит |
+| `resolve_language` | `kernel/language.py` | Язык системы по настройке и тексту локали ОС. |
+
+## Алгоритмы над данными
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `check_identifier` | `kernel/lib/names.py` | Проверить идентификатор и вернуть его casefold; нарушение — `error_class` с текстом про `what`. |
+| `Repetition` | `kernel/lib/repetition.py` | Повтор в конце последовательности: блок, длина блока, число повторов подряд, длина покрытого хвоста. |
+| `find_repetition` | `kernel/lib/repetition.py` | Самый длинный периодический суффикс с периодом ≥ `min_period` и ≥ `min_repeats` полных повторов, или `None`. |
+| `StrictYamlError` | `kernel/lib/strict_yaml.py` | Текст вне строгого подмножества или неверная структура; `line` и `column` — с единицы. |
+| `loads` | `kernel/lib/strict_yaml.py` | Разобрать текст в список документов (пустые документы — только комментарии — опускаются). |
+| `format_pair` | `kernel/lib/strict_yaml.py` | Одна пара «ключ: значение» верхнего уровня (без завершающего перевода строки) — для сборки текста по частям. |
+| `dumps` | `kernel/lib/strict_yaml.py` | Структура → текст подмножества (с завершающим переводом строки); `documents=True` — список документов |
+| `cased` | `kernel/lib/text_normalize.py` | — |
+| `replaced_in_order` | `kernel/lib/text_normalize.py` | Замены подстрок по очереди: каждая пара применяется к результату предыдущей. |
+| `translated_at_once` | `kernel/lib/text_normalize.py` | Одновременные замены (типографика): на каждой позиции — длиннейшее совпадение, цепочек нет (а→б, б→в |
+| `trimmed` | `kernel/lib/text_normalize.py` | — |
+| `deduped` | `kernel/lib/text_normalize.py` | Повтор одного и того же символа из набора подряд → один символ. |
+| `layout_switched` | `kernel/lib/text_normalize.py` | Смена раскладки: `ru` — набранное в английской раскладке в русскую; `en` — наоборот; `opposite` — обе. |
+| `brackets_unified` | `kernel/lib/text_normalize.py` | — |
+| `homoglyphs_unified` | `kernel/lib/text_normalize.py` | Визуально одинаковые буквы → алфавит `target` (`cyrillic` / `latin`); опционально — простая пунктуация. |
+| `normalize` | `kernel/lib/text_normalize.py` | Выполнить операции по порядку: `(имя, {параметры})`. |
+| `TomlWriteError` | `kernel/lib/toml_writer.py` | Значение не выражается в TOML (None, байты, чужой тип, нестроковый ключ). |
+| `dumps` | `kernel/lib/toml_writer.py` | Таблица (dict) → текст TOML с завершающим переводом строки. |
+| `values_equal` | `kernel/lib/values.py` | Равны ли два значения; `case_sensitive` касается только строк. |
+| `matches` | `kernel/lib/wildcards.py` | Подходит ли `text` под `pattern` целиком. |
+| `matches_any` | `kernel/lib/wildcards.py` | Подходит ли строка хотя бы под один шаблон кортежа (объединение по «или»). |
+| `check_patterns` | `kernel/lib/wildcards.py` | Проверить кортеж шаблонов: непустые строки; вернуть кортеж. |
+
+## Помощники тел актов
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `check_path` | `kernel/acts/builtin/_shared.py` | — |
+| `check_bytes` | `kernel/acts/builtin/_shared.py` | — |
+| `diag` | `kernel/acts/builtin/_shared.py` | Ошибка ОС → та же ошибка с человеческим текстом и путём; незнакомая — как есть. |
+| `deadline_sanity` | `kernel/acts/builtin/_shared.py` | `sanity` блокирующего шага в пуле: «дедлайн ещё не истёк» (вечного ожидания не существует). |
+| `open_at` | `kernel/acts/builtin/_shared.py` | Открыть файл и встать на смещение; ошибки ОС — диагностируемые. |
+| `read_window` | `kernel/acts/builtin/_shared.py` | Прочитать `length` байт со смещения `offset` (`None` — до конца файла); ошибки ОС — диагностируемые. |
