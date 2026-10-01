@@ -18,6 +18,8 @@ class FeedApiTest(UnitsContractCase):
         self.assertEqual(feed.try_get_at(1), (True, second))
         self.assertEqual(feed.try_get_at(2), (False, None))
         self.assertEqual(feed.try_get_at(-1), (True, second))
+        self.assertEqual(feed.index_of(second.id), 1)
+        self.assertIsNone(feed.index_of(text_message('x').id), 'индекса нет — None, не -1')
 
     def test_manager_reads_by_index_through_the_feed_method(self):
         kernel = self.make_units_kernel()

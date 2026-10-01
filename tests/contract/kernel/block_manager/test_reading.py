@@ -6,7 +6,7 @@
 import asyncio
 import time
 
-from kernel.blocks import COLD, NOT_IN_RAM, BlockRangeError
+from kernel.blocks import COLD, BlockRangeError
 from tests.contract.kernel.block_manager._support import (BlocksAsyncContractCase, CHUNK, HEADER, payload)
 
 #: Задержка каждого окна чтения в тесте отмены: 20 мс × 16 окон — чтение заведомо переживёт отмену.
@@ -23,11 +23,8 @@ class ReadingTest(BlocksAsyncContractCase):
         self.assertEqual(bytes(inside), data[:HEADER])
         self.assertEqual(bytes(kernel.blocks.kernel_try_read_block_atomic(block, HEADER - 4, 4)), data[HEADER - 4:HEADER])
         crossing = kernel.blocks.kernel_try_read_block_atomic(block, HEADER - 4, 8)
-        self.assertIs(crossing, NOT_IN_RAM)
-        self.assertFalse(crossing)                       # ложный признак, но не None и не пустые байты
-        self.assertIsNot(crossing, None)
-        self.assertNotEqual(crossing, b'')
-        self.assertIs(kernel.blocks.kernel_try_read_block_atomic(block, HEADER, 1), NOT_IN_RAM)
+        self.assertIsNone(crossing, 'попытка не удалась — None (вердикт по S-14: один стиль «не нашёл»)')
+        self.assertIsNone(kernel.blocks.kernel_try_read_block_atomic(block, HEADER, 1))
         self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, HEADER - 4, 8)), data[HEADER - 4:HEADER + 4])
         self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, 0, 2000)), data)
         self.assert_no_warnings(kernel)

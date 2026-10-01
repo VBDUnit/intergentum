@@ -9,7 +9,7 @@ from tests.base import FmaosTestCase
 POSTFIXES = ('_atomic', '_long_atomic', '_async', '_non_atomic')
 ROOM_CONTRACT = ('kernel_configure_room_root_atomic', 'kernel_place_message_atomic', 'kernel_finish_activity_atomic',
                  'kernel_delete_room_contents_long_atomic', 'kernel_get_activities_of_tool_atomic',
-                 'kernel_wait_activity_gone_async', 'kernel_try_get_activity_atomic')
+                 'kernel_wait_activity_gone_async', 'kernel_find_activity_atomic')
 
 
 class ActivitiesPublicContractTest(FmaosTestCase):

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Мелкие находки второго ревью одним файлом: R-14 — `kernel_try_get_activity_atomic` по конвенции `try_*`;
+"""Мелкие находки второго ревью одним файлом: R-14 — `kernel_find_activity_atomic` (find: объект или None);
 S-04 — неизвестный префикс у идентификатора с хвостом автора; A-04 — имена встроенных актов объявлены публично в
 `kernel/acts/names.py`, и каждое имя там зарегистрировано; A-06 — регистр путей менеджера блоков — по платформе,
 узнанной актом `sys.platform`, преобразование — чистая строка."""
@@ -11,15 +11,13 @@ from tests.contract.kernel.data_units._support import UnitsContractCase
 
 
 class SmallFixesTest(UnitsContractCase):
-    def test_try_get_activity_follows_the_try_convention(self):
+    def test_find_activity_returns_the_activity_or_none(self):
         kernel = self.make_units_kernel()
         room_id, root = self.room(kernel)
-        found, activity = kernel.activities.kernel_try_get_activity_atomic(root)
-        self.assertTrue(found)
-        self.assertEqual(activity.id, root)
-        self.assertEqual(kernel.activities.kernel_try_get_activity_atomic('not-an-id'), (False, None))
+        self.assertEqual(kernel.activities.kernel_find_activity_atomic(root).id, root)
+        self.assertIsNone(kernel.activities.kernel_find_activity_atomic('not-an-id'))
         kernel.activities.kernel_delete_room_long_atomic(room_id)
-        self.assertEqual(kernel.activities.kernel_try_get_activity_atomic(root), (False, None))
+        self.assertIsNone(kernel.activities.kernel_find_activity_atomic(root))
 
     def test_unknown_prefix_with_custom_tail_is_an_identifier_error(self):
         self.make_units_kernel()

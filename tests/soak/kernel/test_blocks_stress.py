@@ -9,7 +9,7 @@ import asyncio
 import gc
 import time
 
-from kernel.blocks import COLD, HOT, NOT_IN_RAM
+from kernel.blocks import COLD, HOT
 from sync.atomic import Atomic
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
@@ -46,7 +46,7 @@ class BlocksStressTest(BlocksAsyncContractCase):
                 index = (i * 7 + n) % BLOCKS
                 offset = (n * 131 + i) % (SIZE - 300)
                 view = kernel.blocks.kernel_try_read_block_atomic(blocks[index], offset, 300)
-                if view is not NOT_IN_RAM and bytes(view) != datas[index][offset:offset + 300]:
+                if view is not None and bytes(view) != datas[index][offset:offset + 300]:
                     errors.append(f'reader {i}: порванное чтение блока {index} @ {offset}')
                     return
                 reads.increment()

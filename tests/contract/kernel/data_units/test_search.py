@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.7 §3.6: поиск вверх по родословной пропускает мёртвых предков, останавливается на корневой и на границе
 комнаты; предикат — только декларативный (callable → ошибка); итеративный поиск — из-под замка запрещён."""
-from kernel.activities import MessageNotFoundError, PredicateError
+from kernel.activities import PredicateError
 from kernel.atomic import KernelGateError
 from kernel.entities.message import MessageSnapshot
 from kernel.entities.meta import AREA_GLOBAL
@@ -62,9 +62,8 @@ class AscendingSearchTest(UnitsContractCase):
             skipped = acts.kernel_collect_messages_ascending_atomic(grandchild, MessagePredicate(meta_key='who'),
                                                                     SearchOptions(skip_start=True))
             self.assertEqual([m.chunks_non_atomic()[0].text for _, m in skipped], ['root'])
-            with self.assertRaises(MessageNotFoundError):
-                acts.kernel_find_message_ascending_atomic(grandchild, MessagePredicate(meta_key='nothing'),
-                                                          SearchOptions())
+            self.assertIsNone(acts.kernel_find_message_ascending_atomic(grandchild, MessagePredicate(meta_key='nothing'),
+                                                                        SearchOptions()), 'find: нет — None')
             snapshots = acts.kernel_collect_messages_ascending_atomic(grandchild, MessagePredicate(meta_key='who'),
                                                                       SearchOptions(snapshot=True))
             self.assertIsInstance(snapshots[0][1], MessageSnapshot)

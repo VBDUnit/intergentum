@@ -4,8 +4,7 @@
 → ссылка без копирования; из своп-файла → отказ (концепт 010 «Вечно горячие/холодные»; арх 010 §4)."""
 import os
 
-from kernel.blocks import (ALWAYS_COLD, ALWAYS_HOT, CHANGING, COLD, HOT, BlockCategoryError, BlockSourceError,
-                           NOT_IN_RAM)
+from kernel.blocks import (ALWAYS_COLD, ALWAYS_HOT, CHANGING, COLD, HOT, BlockCategoryError, BlockSourceError)
 from tests.contract.kernel.block_manager._support import (BlocksAsyncContractCase, HEADER, THRESHOLD, payload)
 
 
@@ -56,7 +55,7 @@ class CategoriesTest(BlocksAsyncContractCase):
         self.assertFalse(warm.accepted)
         self.assertIn('вечно холод', warm.reason)
         self.assertFalse(block.is_hot)
-        self.assertIs(kernel.blocks.kernel_try_read_block_atomic(block, HEADER - 1, 2), NOT_IN_RAM)
+        self.assertIsNone(kernel.blocks.kernel_try_read_block_atomic(block, HEADER - 1, 2))
         self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, 0, THRESHOLD + 1)), data)
         self.assert_no_warnings(kernel)
 

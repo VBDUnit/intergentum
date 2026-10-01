@@ -29,7 +29,7 @@ class HarnessTest(ToolsAsyncContractCase):
             frame = current_frame()
             activity = self.kernel.tools.kernel_get_current_activity_atomic()
             seen.update(kind=frame.kind, module=frame.module, activity=activity, tool=frame.entity,
-                        current=self.kernel.tools.kernel_get_current_tool_atomic(), path=path, limit=limit)
+                        current=self.kernel.tools.kernel_find_current_tool_atomic(), path=path, limit=limit)
             return 'read:' + path
 
         self.register(self.kernel, 'read_file', body, (A('path'), A('limit', optional=True)), module='files')
@@ -44,7 +44,7 @@ class HarnessTest(ToolsAsyncContractCase):
         self.assertEqual(payload.tool_name, 'read_file')
         with self.assertRaises(NotInToolBodyError):
             self.kernel.tools.kernel_get_current_activity_atomic()
-        self.assertIsNone(self.kernel.tools.kernel_get_current_tool_atomic())
+        self.assertIsNone(self.kernel.tools.kernel_find_current_tool_atomic())
 
     async def test_return_writes_the_final_message_and_void_writes_nothing(self):
         feeds = {}

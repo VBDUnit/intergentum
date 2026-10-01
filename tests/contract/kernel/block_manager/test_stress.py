@@ -4,7 +4,7 @@
 (навык `block-manager` §1 п.5; `general-coding` §13.4). Contract-масштаб — ≤ 64 потоков; тысячные — soak."""
 import asyncio
 
-from kernel.blocks import COLD, HOT, NOT_IN_RAM
+from kernel.blocks import COLD, HOT
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
 from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, HEADER, payload
@@ -32,7 +32,7 @@ class StressTest(BlocksAsyncContractCase):
                 index = (i + n) % BLOCKS
                 offset = (n * 37) % (SIZE - 200)
                 view = kernel.blocks.kernel_try_read_block_atomic(blocks[index], offset, 200)
-                if view is NOT_IN_RAM:
+                if view is None:
                     misses[0] += 1
                     if offset + 200 <= HEADER:
                         errors.append(f'reader {i}: диапазон внутри шапки не прочитан синхронно')

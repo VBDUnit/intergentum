@@ -6,7 +6,7 @@
 import asyncio
 import time
 
-from kernel.blocks import COLD, HOT, NOT_IN_RAM
+from kernel.blocks import COLD, HOT
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
 from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, HEADER, payload
@@ -75,7 +75,7 @@ class TemperatureTest(BlocksAsyncContractCase):
         self.assertEqual(errors, [])
         self.assertGreater(reads[0], 0, 'ни одного чтения во время охлаждения — задержка не сработала')
         self.assertLess(max(latencies), INSTANT, 'чтение ждало смену температуры — Ошибка 2')
-        self.assertIs(kernel.blocks.kernel_try_read_block_atomic(block, 10, 2000), NOT_IN_RAM)
+        self.assertIsNone(kernel.blocks.kernel_try_read_block_atomic(block, 10, 2000))
         self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, 10, 2000)), data[10:2010])
         # Четыре читателя крутятся на атомарном чтении: поток, взявший замок, вытесняется переключением GIL, и сторож
         # удержания замка меряет вытеснение, а не работу (порог в тестах 50 мс). Канон 040 §2: единичные превышения
