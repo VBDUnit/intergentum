@@ -102,3 +102,8 @@ def configure(settings):
 def current():
     """Действующие настройки слоя."""
     return _current
+
+
+def debug_mode():
+    """Действующий режим отладки слоя (`DEBUG_OFF` / `DEBUG_MINIMAL` / `DEBUG_VERBOSE`) — одно место чтения."""
+    return _current.debug

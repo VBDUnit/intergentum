@@ -52,6 +52,16 @@ class BlockingQueue(WaitablePrimitive, MutableObject):
             return True, box[0]
         return False, None
 
+    def drain(self):
+        """Забрать всё накопленное кортежем в порядке постановки и опустошить очередь под условием — одним захватом."""
+        with self._condition:
+            if not self._items:
+                return ()
+            out = tuple(self._items)
+            self._items.clear()
+            self.notify_change()
+            return out
+
     def size(self):
         with self._condition:
             return len(self._items)

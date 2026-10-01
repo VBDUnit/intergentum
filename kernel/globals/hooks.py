@@ -47,7 +47,7 @@ class GlobalsHooks:
         self._wake()
 
     def drain_reads(self):
-        return self._drain(self._reads)
+        return self._reads.drain()
 
     def note_change(self, name, value, deleted, initiator, previous=None, has_previous=False):
         self._changes.enqueue(GlobalChange(name, value, deleted, initiator, previous, has_previous))
@@ -57,20 +57,11 @@ class GlobalsHooks:
         self._incidents.enqueue((code, text))
         self._wake()
 
-    @staticmethod
-    def _drain(queue):
-        out = []
-        while True:
-            found, item = queue.try_dequeue()
-            if not found:
-                return out
-            out.append(item)
-
     def drain_changes(self):
-        return self._drain(self._changes)
+        return self._changes.drain()
 
     def drain_incidents(self):
-        return self._drain(self._incidents)
+        return self._incidents.drain()
 
     def pending(self):
         return self._changes.size() + self._reads.size() + self._incidents.size()

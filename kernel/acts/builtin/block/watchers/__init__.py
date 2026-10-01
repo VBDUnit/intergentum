@@ -9,13 +9,13 @@ Linux (`inotify` через ctypes), macOS/BSD (`kqueue`), Windows (`ReadDirecto
 откатывается на опрос. Живут внутри тел актов: внешний мир, сюда ядру дороги нет.
 
 Многопоточность: нативные наблюдатели читают события в потоке слоя (`spawn_thread`), складывают пути в
-`deque` (append/popleft потокобезопасны), `drain` забирает их в потоке вызывающего. Набор путей — под `Lock` слоя.
+`ConcurrentQueue` слоя, `drain` забирает их в потоке вызывающего её же `drain()`. Набор путей — под `Lock` слоя.
 """
-import collections
 import os
 import sys
 
 from sync.base import LEVEL_DEFAULT
+from sync.collections_concurrent import ConcurrentQueue
 from sync.locks import Lock
 
 RESCAN = '*'
@@ -33,7 +33,7 @@ class FileSystemWatcherBase:
     def __init__(self, paths=()):
         self._lock = Lock(f'watcher:{self.kind}', level=LEVEL_DEFAULT)
         self._paths = set()
-        self._events = collections.deque()
+        self._events = ConcurrentQueue(f'watcher:{self.kind}:events')
         self._closed = False
         for path in paths:
             self.add(path)
@@ -60,12 +60,7 @@ class FileSystemWatcherBase:
 
     def drain(self):
         """Забрать накопленные события (без ожидания); повторы схлопываются, `RESCAN` — один и первым."""
-        events = []
-        while True:
-            try:
-                events.append(self._events.popleft())
-            except IndexError:
-                break
+        events = list(self._events.drain())
         events.extend(self._poll())
         if not events:
             return ()
@@ -84,7 +79,7 @@ class FileSystemWatcherBase:
         self._on_close()
 
     def _emit(self, path):
-        self._events.append(path)
+        self._events.enqueue(path)
 
     # --- контракт реализации ---
 
@@ -102,7 +97,7 @@ class FileSystemWatcherBase:
         """Освободить ресурсы ОС."""
 
     def debug_snapshot(self):
-        return {'kind': self.kind, 'paths': len(self._paths), 'queued': len(self._events), 'closed': self._closed}
+        return {'kind': self.kind, 'paths': len(self._paths), 'queued': self._events.size(), 'closed': self._closed}
 
 
 class PollingWatcher(FileSystemWatcherBase):

@@ -221,7 +221,3 @@ def wait_graph_snapshot():
     """Кортеж пар (поток, примитив) — кто кого ждёт сейчас (только `verbose`)."""
     with _graph_lock:
         return tuple((_label_of_key(key), primitive.name) for key, primitive in _waiting.items())
-
-
-def debug_mode():
-    return settings.current().debug

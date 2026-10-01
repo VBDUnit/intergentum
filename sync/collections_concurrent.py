@@ -160,6 +160,24 @@ class ConcurrentQueue(MutableObject):
     def snapshot(self):
         return tuple(self._items.copy())
 
+    def drain(self):
+        """Забрать всё накопленное кортежем в порядке постановки и оставить очередь пустой.
+
+        Замка у очереди нет (арх 006 §3 «вне этажей»: `deque` потокобезопасен на `append`/`popleft`), поэтому
+        «снимок и очистка одним захватом» здесь — цикл `popleft` до `IndexError`: каждый элемент уходит ровно одному
+        вычерпывающему, а конкурентные `enqueue` не теряются (они либо попали в этот `drain`, либо в следующий).
+        """
+        out = []
+        items = self._items
+        while True:
+            try:
+                out.append(items.popleft())
+            except IndexError:
+                break
+        if out:
+            self.notify_change()
+        return tuple(out)
+
     def clear(self):
         if self._items:
             self._items.clear()

@@ -269,14 +269,14 @@ class InterprocessMutex(_InterprocessBase):
         def body():
             if not self._try_once(0):
                 self._wait(sanity, quantum, self._try_once)
-            self._on_acquired(_debug_mode())
+            self._on_acquired(settings.debug_mode())
 
         self._with_intent(body)
 
     def try_acquire(self):
         def body():
             if self._try_once(0):
-                self._on_acquired(_debug_mode())
+                self._on_acquired(settings.debug_mode())
                 return True
             return False
 
@@ -406,14 +406,14 @@ class InterprocessSemaphore(_InterprocessBase):
         def body():
             if not self._try_once(0):
                 self._wait(sanity, quantum, self._try_once)
-            self._on_acquired(_debug_mode())
+            self._on_acquired(settings.debug_mode())
 
         self._with_intent(body)
 
     def try_acquire(self):
         def body():
             if self._try_once(0):
-                self._on_acquired(_debug_mode())
+                self._on_acquired(settings.debug_mode())
                 return True
             return False
 
@@ -615,11 +615,11 @@ class InterprocessReadWriteLock(_InterprocessBase):
         validate_sanity(sanity)
         if not self._try_read_once(0):
             self._wait(sanity, quantum, self._try_read_once, what='захват на чтение')
-        self._on_acquired(_debug_mode())
+        self._on_acquired(settings.debug_mode())
 
     def try_acquire_read(self):
         if self._try_read_once(0):
-            self._on_acquired(_debug_mode())
+            self._on_acquired(settings.debug_mode())
             return True
         return False
 
@@ -665,7 +665,7 @@ class InterprocessReadWriteLock(_InterprocessBase):
         with self._meta:
             self._refuse_upgrade(me)
         if self._try_write_once(0):
-            self._on_acquired(_debug_mode())
+            self._on_acquired(settings.debug_mode())
             return
         with self._meta:
             index = self._free_slot(self._waiting_writers)
@@ -681,13 +681,13 @@ class InterprocessReadWriteLock(_InterprocessBase):
                         self._waiting_writers[slot] = 0
                         break
                 self._condition.notify_all()
-        self._on_acquired(_debug_mode())
+        self._on_acquired(settings.debug_mode())
 
     def try_acquire_write(self):
         with self._meta:
             self._refuse_upgrade(os.getpid())
         if self._try_write_once(0):
-            self._on_acquired(_debug_mode())
+            self._on_acquired(settings.debug_mode())
             return True
         return False
 
@@ -783,11 +783,11 @@ class FileLock(WaitablePrimitive):
         validate_sanity(sanity)
         if not self._try_once(0):
             self._wait(sanity, quantum, self._try_once)
-        self._on_acquired(_debug_mode())
+        self._on_acquired(settings.debug_mode())
 
     def try_acquire(self):
         if self._try_once(0):
-            self._on_acquired(_debug_mode())
+            self._on_acquired(settings.debug_mode())
             return True
         return False
 
@@ -807,7 +807,3 @@ class FileLock(WaitablePrimitive):
 
     def held(self, sanity, quantum=None):
         return _Held(self, sanity, quantum, self.acquire, self.release)
-
-
-def _debug_mode():
-    return settings.current().debug

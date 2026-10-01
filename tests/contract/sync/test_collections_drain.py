@@ -45,11 +45,13 @@ class DrainTest(SyncContractCase):
                 gate = ManualResetEvent(name='gate')
 
                 def writer(base):
-                    gate.wait(deadline_sanity(), QUANTUM)
-                    for i in range(PER_WRITER):
-                        queue.enqueue(base + i)
+                    def body():
+                        gate.wait(deadline_sanity(), QUANTUM)
+                        for i in range(PER_WRITER):
+                            queue.enqueue(base + i)
+                    return body
 
-                handles = [spawn_thread(writer, w * PER_WRITER, sanity=deadline_sanity(), name=f'writer-{w}')
+                handles = [spawn_thread(writer(w * PER_WRITER), sanity=deadline_sanity(), name=f'writer-{w}')
                            for w in range(N_WRITERS)]
                 collected = []
                 gate.set()

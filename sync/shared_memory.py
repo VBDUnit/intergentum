@@ -365,11 +365,11 @@ class FileRangeMutex(WaitablePrimitive):
         validate_sanity(sanity)
         if not self._try_once(0):
             self._wait(sanity, quantum, self._try_once)
-        self._on_acquired(_debug_mode())
+        self._on_acquired(settings.debug_mode())
 
     def try_acquire(self):
         if self._try_once(0):
-            self._on_acquired(_debug_mode())
+            self._on_acquired(settings.debug_mode())
             return True
         return False
 
@@ -669,14 +669,14 @@ class SharedReadWriteLock(WaitablePrimitive):
             self._wait(sanity, quantum, lambda timeout: self._poll(self._attempt_read, timeout, sanity),
                        what='захват на чтение')
         self._thread.reads = self._reads() + 1
-        self._on_acquired(_debug_mode())
+        self._on_acquired(settings.debug_mode())
 
     def try_acquire_read(self):
         if self._writing():
             return False
         if self._attempt_read(lambda: True):
             self._thread.reads = self._reads() + 1
-            self._on_acquired(_debug_mode())
+            self._on_acquired(settings.debug_mode())
             return True
         return False
 
@@ -768,13 +768,13 @@ class SharedReadWriteLock(WaitablePrimitive):
                            what='захват на запись')
             finally:
                 self._register_waiting(lambda: True, -1)
-        self._on_acquired(_debug_mode())
+        self._on_acquired(settings.debug_mode())
 
     def try_acquire_write(self):
         if self._reads() > 0 or self._writing():
             return False
         if self._attempt_write(lambda: True):
-            self._on_acquired(_debug_mode())
+            self._on_acquired(settings.debug_mode())
             return True
         return False
 
@@ -851,7 +851,3 @@ class SharedReadWriteLock(WaitablePrimitive):
         snapshot.update(writer_pid=head[0], readers=head[4], waiting_writers=head[5], reader_pids=self.reader_pids(),
                         epoch=head[6])
         return snapshot
-
-
-def _debug_mode():
-    return settings.current().debug

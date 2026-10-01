@@ -322,6 +322,16 @@ class ReadWriteQueue(_ReadWriteCollection):
                 return True, item
             return False, None
 
+    def drain(self):
+        """Забрать всё накопленное кортежем в порядке постановки и опустошить очередь одним захватом write-замка."""
+        with self._write():
+            if not self._items:
+                return ()
+            out = tuple(self._items)
+            self._items.clear()
+            self.notify_change()
+            return out
+
     def clear(self):
         with self._write():
             if self._items:
