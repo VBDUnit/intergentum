@@ -16,6 +16,9 @@ import decimal
 from kernel.globals.errors import GlobalVariableNameError, GlobalVariableValueError
 from kernel.lib.names import KERNEL_PREFIX
 
+#: Ключ карантина ядра, под которым менеджер глобальных отдаёт телам актов крючки журнала (`GlobalsHooks`): один
+#: контракт менеджера и тела — одно объявление.
+HOOKS_KEY = 'global.var.hooks'
 # Ядерный префикс `KERNEL_PREFIX` (арх 040 §5.1) — из `kernel/lib/names.py`: писать такие имена может только ядро и
 # `kernel_set_global_variable_atomic`.
 #: Предел длины имени в символах: канон числа не называет; 1024 — с запасом на осмысленные имена, при этом имя

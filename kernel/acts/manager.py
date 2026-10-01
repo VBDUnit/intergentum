@@ -18,6 +18,7 @@ import types
 
 from kernel.acts import boundary
 from kernel.acts import scope as acts_scope
+from kernel.acts import names as act_names
 from kernel.acts.act import ExternalAct, WrappedExternalAct, wants_parameter, ORIGINAL_PARAMETER, _Shadow
 from kernel.acts.errors import ActNotRegisteredError, ActRegistrationError, ActProtocolError, ActVetoedError
 from kernel.acts.guard import HonestyGuard
@@ -104,13 +105,13 @@ class KernelExternalActsManager(KernelSubsystem):
                 self.kernel_register_act_atomic(spec.name, spec.body, spec.categories, spec.arguments, spec.sync,
                                                 spec.description, kind=spec.kind, visibility=spec.visibility,
                                                 wrapper=spec.wrapper)
-        self._clock_act = self._registry.get(providers.CLOCK_ACT_NAME)
+        self._clock_act = self._registry.get(act_names.CLOCK_ACT_NAME)
         self._clock_act._measured = False                 # акт времени сам не замеряется — иначе бесконечность
         self._clock = self._clock_act.run
         # Дверь ядра к системным актам: с этого момента у ядра есть время и случайность (арх 041_builtin «sys»).
         get = self._registry.get
-        system_acts.bind(self._clock_act, get(providers.WALL_CLOCK_ACT_NAME), get(providers.LOCAL_TIME_ACT_NAME),
-                         get(providers.ENTROPY_ACT_NAME), get(providers.PID_ACT_NAME))
+        system_acts.bind(self._clock_act, get(act_names.WALL_CLOCK_ACT_NAME), get(act_names.LOCAL_TIME_ACT_NAME),
+                         get(act_names.ENTROPY_ACT_NAME), get(act_names.PID_ACT_NAME))
 
     def _shutdown(self):
         system_acts.unbind()

@@ -12,6 +12,7 @@
 import os
 import sys
 
+from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import check_path, deadline_sanity, diag, open_at, read_window
 from kernel.acts.builtin.block import watchers
 from kernel.acts.model import ASYNC, KIND_ATOMIC, KIND_BARE, PRIVATE, SYNC, ActArgument
@@ -233,28 +234,28 @@ def _acts(kernel=None):
     def spec(name, body, categories, description, arguments=(), sync=SYNC, kind=KIND_BARE):
         return ActSpec(name, body, categories, arguments, sync, description, kind, PRIVATE)
     return (
-        spec('block.stat', stat, READ, 'отпечаток файла: размер и время изменения (нс)', (P,), SYNC, KIND_ATOMIC),
-        spec('block.read.begin', read_begin, READ, 'начать чтение диапазона файла окнами → талон',
+        spec(act_names.BLOCK_STAT_ACT_NAME, stat, READ, 'отпечаток файла: размер и время изменения (нс)', (P,), SYNC, KIND_ATOMIC),
+        spec(act_names.BLOCK_READ_BEGIN_ACT_NAME, read_begin, READ, 'начать чтение диапазона файла окнами → талон',
              (P, ActArgument('offset', kind='int'), ActArgument('length', kind='int'),
               ActArgument('window', kind='int')), ASYNC),
-        spec('block.read.next', read_next, READ, 'следующее окно или None', (T,), ASYNC),
-        spec('block.read.finish', read_finish, READ, 'закрыть файл чтения', (T,)),
-        spec('block.write.begin', write_begin, WRITE, 'открыть временный своп-файл → талон',
+        spec(act_names.BLOCK_READ_NEXT_ACT_NAME, read_next, READ, 'следующее окно или None', (T,), ASYNC),
+        spec(act_names.BLOCK_READ_FINISH_ACT_NAME, read_finish, READ, 'закрыть файл чтения', (T,)),
+        spec(act_names.BLOCK_WRITE_BEGIN_ACT_NAME, write_begin, WRITE, 'открыть временный своп-файл → талон',
              (ActArgument('tmp_path', kind='path'),), ASYNC),
-        spec('block.write.next', write_next, WRITE, 'записать окно', (T, ActArgument('data', kind='bytes')), ASYNC),
-        spec('block.write.finish', write_finish, WRITE, 'закрыть и атомарно заменить временный файл итоговым',
+        spec(act_names.BLOCK_WRITE_NEXT_ACT_NAME, write_next, WRITE, 'записать окно', (T, ActArgument('data', kind='bytes')), ASYNC),
+        spec(act_names.BLOCK_WRITE_FINISH_ACT_NAME, write_finish, WRITE, 'закрыть и атомарно заменить временный файл итоговым',
              (T, ActArgument('final_path', kind='path')), ASYNC),
-        spec('block.warm', warm, READ, 'окно тела для нагрева',
+        spec(act_names.BLOCK_WARM_ACT_NAME, warm, READ, 'окно тела для нагрева',
              (P, ActArgument('offset', kind='int'), ActArgument('length', kind='int')), ASYNC),
-        spec('block.link', link, READ, 'лок файла-ссылки → талон или None', (P, ActArgument('shared_lock', kind='bool'))),
-        spec('block.unlink', unlink, READ, 'снять лок файла-ссылки', (T,)),
-        spec('block.delete', delete, WRITE, 'удалить своп-файл (отсутствие — False)', (P,)),
-        spec('block.watch.begin', watch_begin, READ, 'наблюдатель изменений файлов → талон',
+        spec(act_names.BLOCK_LINK_ACT_NAME, link, READ, 'лок файла-ссылки → талон или None', (P, ActArgument('shared_lock', kind='bool'))),
+        spec(act_names.BLOCK_UNLINK_ACT_NAME, unlink, READ, 'снять лок файла-ссылки', (T,)),
+        spec(act_names.BLOCK_DELETE_ACT_NAME, delete, WRITE, 'удалить своп-файл (отсутствие — False)', (P,)),
+        spec(act_names.BLOCK_WATCH_BEGIN_ACT_NAME, watch_begin, READ, 'наблюдатель изменений файлов → талон',
              (ActArgument('paths', kind='tuple'),)),
-        spec('block.watch.add', watch_add, READ, 'добавить путь в наблюдение', (T, P)),
-        spec('block.watch.remove', watch_remove, READ, 'снять путь с наблюдения', (T, P)),
-        spec('block.watch.next', watch_next, READ, 'накопленные события: кортеж путей или (\'*\',)', (T,)),
-        spec('block.watch.finish', watch_finish, READ, 'остановить наблюдатель', (T,)),
+        spec(act_names.BLOCK_WATCH_ADD_ACT_NAME, watch_add, READ, 'добавить путь в наблюдение', (T, P)),
+        spec(act_names.BLOCK_WATCH_REMOVE_ACT_NAME, watch_remove, READ, 'снять путь с наблюдения', (T, P)),
+        spec(act_names.BLOCK_WATCH_NEXT_ACT_NAME, watch_next, READ, 'накопленные события: кортеж путей или (\'*\',)', (T,)),
+        spec(act_names.BLOCK_WATCH_FINISH_ACT_NAME, watch_finish, READ, 'остановить наблюдатель', (T,)),
     )
 
 

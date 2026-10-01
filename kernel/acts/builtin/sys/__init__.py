@@ -13,13 +13,9 @@ import socket
 import sys
 import time
 
+from kernel.acts import names as act_names
 from kernel.acts.model import ActArgument, KIND_ATOMIC, PUBLIC, SYNC
 
-CLOCK_ACT_NAME = 'sys.time.monotonic'
-WALL_CLOCK_ACT_NAME = 'sys.time.now'
-LOCAL_TIME_ACT_NAME = 'sys.time.local'
-ENTROPY_ACT_NAME = 'sys.random.bytes'
-PID_ACT_NAME = 'sys.pid'
 CATEGORIES = ('system', 'local')
 
 
@@ -61,7 +57,6 @@ def env_get(name):
     return os.environ.get(name)
 
 
-LOCALE_ACT_NAME = 'sys.locale'
 
 
 def locale_text():
@@ -98,7 +93,6 @@ def platform_info():
     return (platform.system(), platform.release(), platform.machine(), platform.python_version())
 
 
-MEMORY_ACT_NAME = 'sys.memory.info'
 
 
 def _memory_linux():
@@ -160,17 +154,17 @@ def _spec(name, body, description, arguments=()):
 
 def _acts(kernel=None):
     return (
-        _spec(WALL_CLOCK_ACT_NAME, time_now, 'секунды эпохи по стенным часам'),
-        _spec(CLOCK_ACT_NAME, time_monotonic, 'монотонные секунды процесса'),
-        _spec(LOCAL_TIME_ACT_NAME, time_local, 'местное время кортежем'),
-        _spec(ENTROPY_ACT_NAME, random_bytes, 'случайные байты', (ActArgument('count', kind='int'),)),
-        _spec(PID_ACT_NAME, pid, 'идентификатор процесса'),
-        _spec('sys.hostname', hostname, 'имя хоста'),
-        _spec('sys.env.get', env_get, 'переменная окружения или None', (ActArgument('name', kind='str'),)),
-        _spec(LOCALE_ACT_NAME, locale_text, 'текст локали ОС или None'),
-        _spec('sys.cpu_count', cpu_count, 'число процессоров'),
-        _spec('sys.platform', platform_info, 'система, релиз, машина, версия python'),
-        _spec(MEMORY_ACT_NAME, memory_info, 'ОЗУ машины без файла подкачки: (всего, доступно) байт или None'),
+        _spec(act_names.WALL_CLOCK_ACT_NAME, time_now, 'секунды эпохи по стенным часам'),
+        _spec(act_names.CLOCK_ACT_NAME, time_monotonic, 'монотонные секунды процесса'),
+        _spec(act_names.LOCAL_TIME_ACT_NAME, time_local, 'местное время кортежем'),
+        _spec(act_names.ENTROPY_ACT_NAME, random_bytes, 'случайные байты', (ActArgument('count', kind='int'),)),
+        _spec(act_names.PID_ACT_NAME, pid, 'идентификатор процесса'),
+        _spec(act_names.HOSTNAME_ACT_NAME, hostname, 'имя хоста'),
+        _spec(act_names.ENV_GET_ACT_NAME, env_get, 'переменная окружения или None', (ActArgument('name', kind='str'),)),
+        _spec(act_names.LOCALE_ACT_NAME, locale_text, 'текст локали ОС или None'),
+        _spec(act_names.CPU_COUNT_ACT_NAME, cpu_count, 'число процессоров'),
+        _spec(act_names.PLATFORM_ACT_NAME, platform_info, 'система, релиз, машина, версия python'),
+        _spec(act_names.MEMORY_ACT_NAME, memory_info, 'ОЗУ машины без файла подкачки: (всего, доступно) байт или None'),
     )
 
 

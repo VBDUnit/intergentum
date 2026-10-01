@@ -6,7 +6,7 @@ S-04 — неизвестный префикс у идентификатора �
 узнанной актом `sys.platform`, преобразование — чистая строка."""
 from kernel.acts import names as act_names
 from kernel.blocks import normalize_path
-from kernel.entities.identifiers import IdentifierError, new_identifier_with_custom_tail
+from kernel.entities.identifiers import IdentifierError, custom_tail, new_identifier_with_custom_tail
 from tests.contract.kernel.data_units._support import UnitsContractCase
 
 
@@ -25,7 +25,7 @@ class SmallFixesTest(UnitsContractCase):
         self.make_units_kernel()
         with self.assertRaises(IdentifierError):
             new_identifier_with_custom_tail('zzz', 'x')
-        self.assertEqual(new_identifier_with_custom_tail('msg', 'x').custom_tail, 'x')
+        self.assertEqual(custom_tail(new_identifier_with_custom_tail('msg', 'x')), 'x')
 
     def test_every_public_act_name_is_registered(self):
         kernel = self.make_units_kernel()

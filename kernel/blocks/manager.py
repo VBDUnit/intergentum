@@ -24,6 +24,7 @@
 import collections
 import os
 
+from kernel.acts import names as act_names
 from kernel.atomic import atomic_operation, detached_context
 from kernel.blocks import policy
 from kernel.blocks.block import ByteBlock, Slot
@@ -46,10 +47,6 @@ from sync.timers import AsyncPeriodicTimer
 
 #: Имена приватных актов домена `block` (041_builtin; `design_block_manager.md` §3.10), которые менеджер берёт
 #: в `_start()`. Имя акта ОЗУ — публичного атомарного (вердикт 3).
-ACT_NAMES = ('block.stat', 'block.read.begin', 'block.read.next', 'block.read.finish', 'block.write.begin',
-             'block.write.next', 'block.write.finish', 'block.warm', 'block.link', 'block.unlink', 'block.delete',
-             'block.watch.begin', 'block.watch.add', 'block.watch.remove', 'block.watch.next', 'block.watch.finish')
-MEMORY_ACT_NAME = 'sys.memory.info'
 #: Байт случайности в имени своп-файла: 4 = 8 hex-знаков — коллизия имён при одном ключе невозможна на практике.
 SWAP_NAME_RANDOM_BYTES = 4
 SWAP_SUFFIX = '.swap'
@@ -80,13 +77,16 @@ class _Operation:
 _Plan = collections.namedtuple('_Plan', 'aged load active forced cool warm drops twins twins_bytes')
 
 
-def normalize_path(path):
-    """Чистая строковая нормализация абсолютного пути (без обращения к диску); относительный — ошибка."""
+def normalize_path(path, case_insensitive):
+    """Чистая строковая нормализация абсолютного пути (без обращения к диску); относительный — ошибка.
+    Регистр — по флагу платформы, который менеджер узнаёт актом `sys.platform` (вердикт по A-06 второго ревью),
+    а не по ОС, под которой случайно исполняется код."""
     if not isinstance(path, str) or not path:
         raise ValueError('путь — непустая строка')
     if not os.path.isabs(path):
         raise ValueError(f'путь должен быть абсолютным: {path!r} (зрячая канонизация — у модуля файлов)')
-    return os.path.normcase(os.path.normpath(path))
+    normalized = os.path.normpath(path)
+    return normalized.casefold() if case_insensitive else normalized
 
 
 def _under(directory, path):
@@ -104,7 +104,9 @@ class KernelBlockManager(KernelSubsystem):
         self._threshold = settings.block_always_cold_threshold
         self._chunk = settings.block_chunk_size
         self._reaction = settings.block_corrupted_reaction
-        self._swap_dir = normalize_path(settings.block_swap_dir) if settings.block_swap_dir is not None else None
+        self._swap_dir_setting = settings.block_swap_dir
+        self._swap_dir = None                      # нормализуется в `_start`, когда известен регистр путей
+        self._case_insensitive_paths = False
         self._slots = ReadWriteDict('blocks.slots')
         self._links = ReadWriteDict('blocks.links')        # путь → кортеж ключей блоков-ссылок
         self._swaps = ReadWriteDict('blocks.swaps')        # путь своп-файла → ключ блока
@@ -144,16 +146,28 @@ class KernelBlockManager(KernelSubsystem):
 
     # --- жизненный цикл ---
 
+    @property
+    def case_insensitive_paths(self):
+        """Регистр путей платформы (по акту `sys.platform` при старте) — ключи файлов-ссылок и свопа."""
+        return self._case_insensitive_paths
+
+    def _normalize_path(self, path):
+        return normalize_path(path, self._case_insensitive_paths)
+
     def _start(self):
         acts = self._kernel.acts
-        self._acts = {name: acts.kernel_get_act_atomic(name) for name in ACT_NAMES}
-        self._memory_act = acts.kernel_get_act_atomic(MEMORY_ACT_NAME)
+        self._acts = {name: acts.kernel_get_act_atomic(name) for name in act_names.BLOCK_ACT_NAMES}
+        self._memory_act = acts.kernel_get_act_atomic(act_names.MEMORY_ACT_NAME)
+        system = acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value[0]
+        self._case_insensitive_paths = system == 'Windows'
+        if self._swap_dir_setting is not None:
+            self._swap_dir = self._normalize_path(self._swap_dir_setting)
         if self._swap_dir is None:
             self._notify(SEVERITY_WARNING, 'blocks.swap_disabled',
                          'каталог свопа не задан (block_swap_dir): охлаждение выключено, блоки-ссылки работают')
         self._timer = AsyncPeriodicTimer(self._settings.block_swap_period, self._timer_tick, name='blocks.swap',
                                          sanity=self._kernel.is_alive, on_error=self._cycle_failed)
-        self._watch_talon = self._acts['block.watch.begin'].run(()).value
+        self._watch_talon = self._acts[act_names.BLOCK_WATCH_BEGIN_ACT_NAME].run(()).value
 
     def _shutdown(self):
         timer = self._timer
@@ -167,10 +181,10 @@ class KernelBlockManager(KernelSubsystem):
         for slot in self._slots.values_snapshot():
             backing = slot.file
             if backing is not None and backing.talon is not None:
-                self._acts['block.unlink'].run(backing.talon)
+                self._acts[act_names.BLOCK_UNLINK_ACT_NAME].run(backing.talon)
                 slot.file = backing._replace(talon=None)
         if self._watch_talon is not None:
-            self._acts['block.watch.finish'].run(self._watch_talon)
+            self._acts[act_names.BLOCK_WATCH_FINISH_ACT_NAME].run(self._watch_talon)
             self._watch_talon = None
         self._acts = None
 
@@ -201,7 +215,7 @@ class KernelBlockManager(KernelSubsystem):
     def _fingerprint(self, path):
         """`(размер, mtime_ns)` актом `block.stat`; файла нет — `None`. Зовётся вне `KernelLock`."""
         try:
-            size, mtime = self._act('block.stat').run(path).value
+            size, mtime = self._act(act_names.BLOCK_STAT_ACT_NAME).run(path).value
         except FileNotFoundError:
             return None
         return (size, mtime)
@@ -312,7 +326,7 @@ class KernelBlockManager(KernelSubsystem):
     async def kernel_create_block_from_file_async(self, path, *, want_cold=False):
         """Создать блок из содержимого файла: больше порога → блок-ссылка без копирования; иначе копия
         (горячая, либо холодная в своп по просьбе). Своп-файл ядра источником быть не может."""
-        path = normalize_path(path)
+        path = self._normalize_path(path)
         if self._is_swap_path(path):
             raise BlockSourceError(f'{path}: своп-файл ядра источником блока быть не может (концепт 010)')
         fingerprint = self._fingerprint(path)
@@ -327,7 +341,7 @@ class KernelBlockManager(KernelSubsystem):
         try:
             # Одно чтение на всё тело (минимум копий: клон на границе акта — единственная копия в ОЗУ; полученный
             # `bytes` и есть хранилище блока). Помещается в предел разового чтения по валидации настроек.
-            body = (await self._act('block.warm').run_async(path, 0, size)).value
+            body = (await self._act(act_names.BLOCK_WARM_ACT_NAME).run_async(path, 0, size)).value
             after = self._fingerprint(path)
             if after != fingerprint:
                 raise BlockSourceError(f'{path}: файл изменился во время создания блока ({self._describe_mismatch(fingerprint, after)})')
@@ -355,13 +369,13 @@ class KernelBlockManager(KernelSubsystem):
             header_parts = []
             table = []
             total = 0
-            write_talon = (await self._act('block.write.begin').run_async(swap_path + TMP_SUFFIX)).value
+            write_talon = (await self._act(act_names.BLOCK_WRITE_BEGIN_ACT_NAME).run_async(swap_path + TMP_SUFFIX)).value
             finished = False
             try:
-                read_talon = (await self._act('block.read.begin').run_async(path, 0, size, self._chunk)).value
+                read_talon = (await self._act(act_names.BLOCK_READ_BEGIN_ACT_NAME).run_async(path, 0, size, self._chunk)).value
                 try:
                     while True:
-                        piece = (await self._act('block.read.next').run_async(read_talon)).value
+                        piece = (await self._act(act_names.BLOCK_READ_NEXT_ACT_NAME).run_async(read_talon)).value
                         if piece is None:
                             break
                         if len(piece) != min(self._chunk, size - total):
@@ -371,19 +385,19 @@ class KernelBlockManager(KernelSubsystem):
                             header_parts.append(piece[:header_len - total])
                         if hashing:
                             table.append(policy.crc_of(piece))
-                        await self._act('block.write.next').run_async(write_talon, piece)
+                        await self._act(act_names.BLOCK_WRITE_NEXT_ACT_NAME).run_async(write_talon, piece)
                         total += len(piece)
                 finally:
-                    finish = self._cleanup_act('block.read.finish')
+                    finish = self._cleanup_act(act_names.BLOCK_READ_FINISH_ACT_NAME)
                     if finish is not None:
                         finish.run(read_talon)
                 if total != size:
                     raise BlockSourceError(f'{path}: файл дал {total} байт из {size} — усечён во время создания блока')
                 finished = True
-                await self._act('block.write.finish').run_async(write_talon, swap_path)
+                await self._act(act_names.BLOCK_WRITE_FINISH_ACT_NAME).run_async(write_talon, swap_path)
                 written = True
             finally:
-                cancel = None if finished else self._cleanup_act('block.write.finish')
+                cancel = None if finished else self._cleanup_act(act_names.BLOCK_WRITE_FINISH_ACT_NAME)
                 if cancel is not None:
                     await cancel.run_async(write_talon, None)
             after = self._fingerprint(path)
@@ -395,7 +409,7 @@ class KernelBlockManager(KernelSubsystem):
         except BaseException:
             if written:
                 try:
-                    self._act('block.delete').run(swap_path)
+                    self._act(act_names.BLOCK_DELETE_ACT_NAME).run(swap_path)
                 except OSError:
                     pass                    # источник уже сообщил об ошибке; осиротевший своп подберёт уборка старта
             raise
@@ -424,7 +438,7 @@ class KernelBlockManager(KernelSubsystem):
             raise BlockWatchLimitError(f'{path}: потолок наблюдений block_watch_limit='
                                        f'{self._settings.block_watch_limit} исчерпан, вытеснить нечего: блок-ссылка '
                                        f'не создан (block_watch_exhausted_reaction=raise)')
-        talon = self._act('block.link').run(path, self._settings.block_link_shared_lock).value
+        talon = self._act(act_names.BLOCK_LINK_ACT_NAME).run(path, self._settings.block_link_shared_lock).value
         try:
             header_len = min(size, self._header_size)
             pieces = []
@@ -443,7 +457,7 @@ class KernelBlockManager(KernelSubsystem):
                                        f'({self._describe_mismatch(fingerprint, after)})')
         except BaseException:
             if talon is not None:
-                self._act('block.unlink').run(talon)
+                self._act(act_names.BLOCK_UNLINK_ACT_NAME).run(talon)
             raise
         backing = FileBacking(FILE_LINK, path, fingerprint, hashes, talon)
         block = self.kernel_register_link_block_atomic(size, header, backing)
@@ -599,15 +613,15 @@ class KernelBlockManager(KernelSubsystem):
         data = storage.data
         view = memoryview(data)
         size = len(view)
-        talon = (await self._act('block.write.begin').run_async(tmp_path)).value
+        talon = (await self._act(act_names.BLOCK_WRITE_BEGIN_ACT_NAME).run_async(tmp_path)).value
         finished = False
         try:
             for start in range(0, size, self._chunk):
-                await self._act('block.write.next').run_async(talon, bytes(view[start:start + self._chunk]))
+                await self._act(act_names.BLOCK_WRITE_NEXT_ACT_NAME).run_async(talon, bytes(view[start:start + self._chunk]))
             finished = True
-            await self._act('block.write.finish').run_async(talon, path)
+            await self._act(act_names.BLOCK_WRITE_FINISH_ACT_NAME).run_async(talon, path)
         finally:
-            cancel = None if finished else self._cleanup_act('block.write.finish')
+            cancel = None if finished else self._cleanup_act(act_names.BLOCK_WRITE_FINISH_ACT_NAME)
             if cancel is not None:
                 await cancel.run_async(talon, None)
         fingerprint = self._fingerprint(path)
@@ -647,7 +661,7 @@ class KernelBlockManager(KernelSubsystem):
                 if self._reaction == 'raise':
                     return TemperatureOutcome(False, False, 'файл блока изменён снаружи')
             # Одно чтение на всё тело: клон на границе акта — единственная копия, `bytes` становится хранилищем.
-            body = (await self._act('block.warm').run_async(path, 0, size)).value
+            body = (await self._act(act_names.BLOCK_WARM_ACT_NAME).run_async(path, 0, size)).value
             if len(body) != size:
                 self.kernel_mark_block_corrupted_atomic(block, f'файл усечён: прочитано {len(body)} байт из {size}')
                 return TemperatureOutcome(False, False, 'файл блока усечён')
@@ -760,10 +774,10 @@ class KernelBlockManager(KernelSubsystem):
         pieces = []
         total = 0
         index = first
-        talon = (await self._act('block.read.begin').run_async(path, start, length, self._chunk)).value
+        talon = (await self._act(act_names.BLOCK_READ_BEGIN_ACT_NAME).run_async(path, start, length, self._chunk)).value
         try:
             while True:
-                piece = (await self._act('block.read.next').run_async(talon)).value
+                piece = (await self._act(act_names.BLOCK_READ_NEXT_ACT_NAME).run_async(talon)).value
                 if piece is None:
                     break
                 if hashes is not None:
@@ -775,7 +789,7 @@ class KernelBlockManager(KernelSubsystem):
                 pieces.append(piece)
                 total += len(piece)
         finally:
-            finish = self._cleanup_act('block.read.finish')
+            finish = self._cleanup_act(act_names.BLOCK_READ_FINISH_ACT_NAME)
             if finish is not None:
                 finish.run(talon)
         after = self._fingerprint(path)
@@ -809,17 +823,17 @@ class KernelBlockManager(KernelSubsystem):
         """Прочитать диапазон файла окнами через тройку `block.read.*`; каждое окно — в `consume(piece)`."""
         if length <= 0:
             return 0
-        talon = (await self._act('block.read.begin').run_async(path, start, length, window)).value
+        talon = (await self._act(act_names.BLOCK_READ_BEGIN_ACT_NAME).run_async(path, start, length, window)).value
         total = 0
         try:
             while True:
-                piece = (await self._act('block.read.next').run_async(talon)).value
+                piece = (await self._act(act_names.BLOCK_READ_NEXT_ACT_NAME).run_async(talon)).value
                 if piece is None:
                     return total
                 consume(piece)
                 total += len(piece)
         finally:
-            finish = self._cleanup_act('block.read.finish')
+            finish = self._cleanup_act(act_names.BLOCK_READ_FINISH_ACT_NAME)
             if finish is not None:
                 finish.run(talon)
 
@@ -843,7 +857,7 @@ class KernelBlockManager(KernelSubsystem):
     @atomic_operation('blocks.is_file_used')
     def kernel_is_file_used_by_block_atomic(self, path):
         """Используется ли файл блоком сейчас: своп ядра / блок-ссылка / читается при создании (арх 040 §6.2)."""
-        return self._file_use(normalize_path(path))
+        return self._file_use(self._normalize_path(path))
 
     @atomic_operation('blocks.check_file_access')
     def kernel_check_file_access_atomic(self, act_name, path, mutating):
@@ -851,7 +865,7 @@ class KernelBlockManager(KernelSubsystem):
         предупреждение или отказ по настройке `block_linked_file_write`. Относительный путь не проверяется."""
         if not isinstance(path, str) or not os.path.isabs(path):
             return None
-        use = self._file_use(normalize_path(path))
+        use = self._file_use(self._normalize_path(path))
         if use.kind == FILE_SWAP:
             raise BlockSwapFileError(f'{act_name}: {path} — своп-файл ядра, для fs.* закрыт (концепт 010)')
         if use.used and mutating:
@@ -892,7 +906,7 @@ class KernelBlockManager(KernelSubsystem):
             self._watch_remove(victim)
             self._watch_evictions.increment()
         try:
-            self._act('block.watch.add').run(talon, path)
+            self._act(act_names.BLOCK_WATCH_ADD_ACT_NAME).run(talon, path)
         except OSError as error:
             # Наблюдение — ранний сигнал, не защита: сверка отпечатков до и после чтения работает и без него.
             self._notify(SEVERITY_WARNING, 'blocks.watch_failed', f'наблюдение за {path} не установлено: {error}')
@@ -902,7 +916,7 @@ class KernelBlockManager(KernelSubsystem):
     def _watch_remove(self, path):
         talon = self._watch_talon
         if talon is not None and self._watched.try_remove(path)[0]:
-            self._act('block.watch.remove').run(talon, path)
+            self._act(act_names.BLOCK_WATCH_REMOVE_ACT_NAME).run(talon, path)
 
     # --- удержание записей свопа для снимков (интерфейс, заход 15) ---
 
@@ -1071,7 +1085,7 @@ class KernelBlockManager(KernelSubsystem):
             self._watch_remove(backing.path)
             if delete_swap:
                 try:
-                    self._act('block.delete').run(backing.path)
+                    self._act(act_names.BLOCK_DELETE_ACT_NAME).run(backing.path)
                 except OSError as error:
                     self._notify(SEVERITY_WARNING, 'blocks.cleanup_failed',
                                  f'своп-файл {backing.path} умершего блока {slot.key} не удалён: {error}')
@@ -1082,7 +1096,7 @@ class KernelBlockManager(KernelSubsystem):
                 self._links.try_remove(backing.path)
                 self._watch_remove(backing.path)
             if backing.talon is not None:
-                self._act('block.unlink').run(backing.talon)
+                self._act(act_names.BLOCK_UNLINK_ACT_NAME).run(backing.talon)
 
     async def _drop_corrupted_swaps_async(self, keys):
         dropped = 0
@@ -1097,7 +1111,7 @@ class KernelBlockManager(KernelSubsystem):
             block._set_file(None)
             self._swaps.try_remove(backing.path)
             self._watch_remove(backing.path)
-            self._act('block.delete').run(backing.path)
+            self._act(act_names.BLOCK_DELETE_ACT_NAME).run(backing.path)
             dropped += 1
             self._notify(SEVERITY_INFO, 'blocks.corrupted_swap_dropped',
                          f'своп-файл ошибочного блока {key} удалён ({backing.path}): читать его нельзя (реакция raise)')
@@ -1121,7 +1135,7 @@ class KernelBlockManager(KernelSubsystem):
             block._set_file(None)
             self._swaps.try_remove(backing.path)
             self._watch_remove(backing.path)
-            self._act('block.delete').run(backing.path)
+            self._act(act_names.BLOCK_DELETE_ACT_NAME).run(backing.path)
             twins_bytes -= slot.size
             deleted += 1
         self._twins_bytes = twins_bytes
@@ -1132,7 +1146,7 @@ class KernelBlockManager(KernelSubsystem):
         talon = self._watch_talon
         if talon is None:
             return 0
-        changed = self._act('block.watch.next').run(talon).value
+        changed = self._act(act_names.BLOCK_WATCH_NEXT_ACT_NAME).run(talon).value
         if not changed:
             return 0
         paths = set(changed)

@@ -18,10 +18,12 @@
 """
 from kernel import system_acts
 from kernel.action_context import ActionFrame, FRAME_TASK, frame_scope, module_of_identity
+from kernel.acts import names as act_names
 from kernel.atomic import atomic_operation, silent_acts_scope
 from kernel.acts.errors import ActNotRegisteredError
 from kernel.globals.errors import GlobalVariableError
 from kernel.globals.hooks import GlobalsHooks
+from kernel.globals.values import HOOKS_KEY
 from kernel.globals.model import GLOBAL_VAR_CHANGED, GLOBAL_VAR_READ, GlobalVarChangedPayload, GlobalVarReadPayload
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
@@ -33,12 +35,11 @@ from sync.threads import spawn_thread
 from sync.timers import AsyncPeriodicTimer
 
 #: Ключ крючков в карантине ядра (тот же, что у тел актов).
-HOOKS_KEY = 'global.var.hooks'
 PAUSE_NAME = 'kernel_pause'
-ACT_NAMES = ('global.var.get', 'global.var.try_get', 'global.var.set', 'global.var.exists', 'global.var.delete',
-             'global.var.keys', 'global.var.pairs', 'global.var.increment', 'global.var.decrement', 'global.var.add',
-             'global.var.exchange', 'global.var.compare_exchange', 'global.var.read_batch', 'global.var.kernel_set',
-             'global.var.open', 'global.var.maintain', 'global.var.close', 'global.var.stats')
+ACT_NAMES = (act_names.GLOBAL_VAR_GET_ACT_NAME, act_names.GLOBAL_VAR_TRY_GET_ACT_NAME, act_names.GLOBAL_VAR_SET_ACT_NAME, act_names.GLOBAL_VAR_EXISTS_ACT_NAME, act_names.GLOBAL_VAR_DELETE_ACT_NAME,
+             act_names.GLOBAL_VAR_KEYS_ACT_NAME, act_names.GLOBAL_VAR_PAIRS_ACT_NAME, act_names.GLOBAL_VAR_INCREMENT_ACT_NAME, act_names.GLOBAL_VAR_DECREMENT_ACT_NAME, act_names.GLOBAL_VAR_ADD_ACT_NAME,
+             act_names.GLOBAL_VAR_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_COMPARE_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_READ_BATCH_ACT_NAME, act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME,
+             act_names.GLOBAL_VAR_OPEN_ACT_NAME, act_names.GLOBAL_VAR_MAINTAIN_ACT_NAME, act_names.GLOBAL_VAR_CLOSE_ACT_NAME, act_names.GLOBAL_VAR_STATS_ACT_NAME)
 #: Запасной период стока журнала: сток будится записью; раз в секунду — на случай пропущенной побудки.
 DRAIN_PERIOD = 1.0
 #: Предел ожидания остановки фонового потока корня при завершении: такт — миллисекунды.
@@ -80,10 +81,10 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         acts = self._kernel.acts
         self._acts = {name: acts.kernel_get_act_atomic(name) for name in ACT_NAMES}
         acts.quarantine_for_kernel().set(HOOKS_KEY, self._hooks)
-        self._segment = self._acts['global.var.open'].run(self._segment_setting, dict(self._options)).value
+        self._segment = self._acts[act_names.GLOBAL_VAR_OPEN_ACT_NAME].run(self._segment_setting, dict(self._options)).value
         # Язык системы — переменная ядра `kernel_language` (приложение к ТЗ 1.10 §7): читают все, пишет ядро.
         if self.is_root:
-            self._acts['global.var.kernel_set'].run(language_module.GLOBAL_VARIABLE, self._kernel.language)
+            self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(language_module.GLOBAL_VARIABLE, self._kernel.language)
         self._timer = AsyncPeriodicTimer(DRAIN_PERIOD, self._drain_tick, name='globals.changes',
                                          sanity=self._kernel.is_alive, on_error=self._drain_failed)
         if self.is_root:
@@ -106,7 +107,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
                 # Исключение тела фона (не OSError и не ошибка хранилища) поднимается здесь — не глотается.
                 handle.result(lambda: system_acts.monotonic() < stop_at)
         if self._acts is not None:
-            self._acts['global.var.close'].run()
+            self._acts[act_names.GLOBAL_VAR_CLOSE_ACT_NAME].run()
             self._kernel.acts.quarantine_for_kernel().try_remove(HOOKS_KEY)
             self._acts = None
 
@@ -138,7 +139,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
 
     def _maintenance_loop(self):
         """Такт фона корня: пул 2/4, заявки детей, heartbeat корня; пауза между тактами — побудкой остановки."""
-        act = self._acts['global.var.maintain']
+        act = self._acts[act_names.GLOBAL_VAR_MAINTAIN_ACT_NAME]
         while not self._stop.is_set():
             try:
                 with silent_acts_scope():
@@ -194,61 +195,61 @@ class KernelGlobalVariablesManager(KernelSubsystem):
 
     @atomic_operation('globals.get')
     def kernel_global_get_atomic(self, name):
-        return self._act('global.var.get').run(name).value
+        return self._act(act_names.GLOBAL_VAR_GET_ACT_NAME).run(name).value
 
     @atomic_operation('globals.try_get')
     def kernel_global_try_get_atomic(self, name):
-        return self._act('global.var.try_get').run(name).value
+        return self._act(act_names.GLOBAL_VAR_TRY_GET_ACT_NAME).run(name).value
 
     @atomic_operation('globals.set')
     def kernel_global_set_atomic(self, name, value):
-        return self._act('global.var.set').run(name, value).value
+        return self._act(act_names.GLOBAL_VAR_SET_ACT_NAME).run(name, value).value
 
     @atomic_operation('globals.exists')
     def kernel_global_exists_atomic(self, name):
-        return self._act('global.var.exists').run(name).value
+        return self._act(act_names.GLOBAL_VAR_EXISTS_ACT_NAME).run(name).value
 
     @atomic_operation('globals.delete')
     def kernel_global_delete_atomic(self, name):
-        return self._act('global.var.delete').run(name).value
+        return self._act(act_names.GLOBAL_VAR_DELETE_ACT_NAME).run(name).value
 
     @atomic_operation('globals.get_keys')
     def kernel_global_get_keys_atomic(self):
-        return self._act('global.var.keys').run().value
+        return self._act(act_names.GLOBAL_VAR_KEYS_ACT_NAME).run().value
 
     @atomic_operation('globals.get_pairs')
     def kernel_global_get_pairs_atomic(self):
-        return self._act('global.var.pairs').run().value
+        return self._act(act_names.GLOBAL_VAR_PAIRS_ACT_NAME).run().value
 
     @atomic_operation('globals.increment')
     def kernel_global_increment_atomic(self, name):
-        return self._act('global.var.increment').run(name).value
+        return self._act(act_names.GLOBAL_VAR_INCREMENT_ACT_NAME).run(name).value
 
     @atomic_operation('globals.decrement')
     def kernel_global_decrement_atomic(self, name):
-        return self._act('global.var.decrement').run(name).value
+        return self._act(act_names.GLOBAL_VAR_DECREMENT_ACT_NAME).run(name).value
 
     @atomic_operation('globals.add')
     def kernel_global_add_atomic(self, name, delta):
-        return self._act('global.var.add').run(name, delta).value
+        return self._act(act_names.GLOBAL_VAR_ADD_ACT_NAME).run(name, delta).value
 
     @atomic_operation('globals.exchange')
     def kernel_global_exchange_atomic(self, name, value):
-        return self._act('global.var.exchange').run(name, value).value
+        return self._act(act_names.GLOBAL_VAR_EXCHANGE_ACT_NAME).run(name, value).value
 
     @atomic_operation('globals.compare_exchange')
     def kernel_global_compare_exchange_atomic(self, name, comparand, value):
-        return self._act('global.var.compare_exchange').run(name, comparand, value).value
+        return self._act(act_names.GLOBAL_VAR_COMPARE_EXCHANGE_ACT_NAME).run(name, comparand, value).value
 
     @atomic_operation('globals.read_batch')
     def kernel_global_read_batch_atomic(self, names):
-        return self._act('global.var.read_batch').run(tuple(names)).value
+        return self._act(act_names.GLOBAL_VAR_READ_BATCH_ACT_NAME).run(tuple(names)).value
 
     @atomic_operation('globals.set_bypass')
     def kernel_set_global_variable_atomic(self, name, value):
         """Запись в обход префиксного запрета (арх 040 §5.1): канонический пользователь — bootstrap, применяющий
         зеркальную рамку в контейнере; иное применение — нарушение канона, диагностируемое ревью."""
-        return self._act('global.var.kernel_set').run(name, value).value
+        return self._act(act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME).run(name, value).value
 
     # --- пауза мира (арх 040 §5.1) ---
 
@@ -256,12 +257,12 @@ class KernelGlobalVariablesManager(KernelSubsystem):
     def kernel_pause_world_atomic(self):
         """Глобальная пауза: `kernel_pause` := True (идемпотентно). Дети видят сразу (физика сегмента), контейнеры —
         зеркалированием (заход 1.14). Семантика паузы — у потребителей."""
-        return self._act('global.var.kernel_set').run(PAUSE_NAME, True).value
+        return self._act(act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME).run(PAUSE_NAME, True).value
 
     @atomic_operation('globals.resume_world')
     def kernel_resume_world_atomic(self):
         """Снять глобальную паузу: `kernel_pause` := False (идемпотентно)."""
-        return self._act('global.var.kernel_set').run(PAUSE_NAME, False).value
+        return self._act(act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME).run(PAUSE_NAME, False).value
 
     # --- диагностика ---
 
@@ -270,5 +271,5 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         snapshot.update(segment=self._segment, is_root=self.is_root, pending=self._hooks.pending())
         if self._acts is not None:
             with silent_acts_scope():
-                snapshot.update(self._acts['global.var.stats'].run().value)
+                snapshot.update(self._acts[act_names.GLOBAL_VAR_STATS_ACT_NAME].run().value)
         return snapshot

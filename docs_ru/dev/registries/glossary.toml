@@ -186,6 +186,7 @@ kernel_function = [
     "kernel_subscribe_atomic",
     "kernel_tool_exists_atomic",
     "kernel_try_create_room_atomic",
+    "kernel_try_get_activity_atomic",
     "kernel_try_read_block_atomic",
     "kernel_unblock_process_spawn_atomic",
     "kernel_unload_module_async",
@@ -1633,7 +1634,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 197
+kernel_function = 198
 kernel_class = 22
 global_variable = 2
 act = 103
@@ -1647,4 +1648,4 @@ meta_key = 70
 setting = 393
 notification = 179
 module = 43
-conflicts = 54
+conflicts = 55

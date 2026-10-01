@@ -943,8 +943,8 @@ class KernelToolManager(KernelSubsystem):
         if not self._kernel.is_alive() or not self._executions.contains(execution.activity_id):
             return
         activity_id = execution.activity_id
-        if self._activities.kernel_activity_exists_atomic(activity_id):
-            activity = self._activities.kernel_get_activity_atomic(activity_id)
+        found, activity = self._activities.kernel_try_get_activity_atomic(activity_id)
+        if found:
             self._executions.try_remove(activity_id)
             self._finish_live(activity, execution.tool_name, execution.room_id, execution.stop_reason, outcome,
                               message, error_text)

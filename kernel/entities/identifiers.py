@@ -229,7 +229,10 @@ def new_id(kind):
 def new_identifier_with_custom_tail(kind, author_text):
     """Штатный префикс + `__` + закодированный хвост автора; запреты и предел — отказом, не санацией."""
     if isinstance(kind, str):
-        kind = KINDS.get(kind) or new_id(kind)
+        try:
+            kind = KINDS[kind]
+        except KeyError:
+            raise IdentifierError(f'неизвестный вид идентификатора {kind!r}; известны: {", ".join(KINDS)}') from None
     encoded = _encode_tail(author_text)
     return kind(f'{kind._prefix()}_{_new_body()}__{encoded}')
 

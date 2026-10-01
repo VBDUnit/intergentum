@@ -16,6 +16,7 @@ import dataclasses
 
 from kernel import system_acts
 from kernel.action_context import KERNEL_IDENTITY, current_identity, identity_of
+from kernel.acts import names as act_names
 from kernel.atomic import atomic_operation
 from kernel.events import EventPayload, declare_operation_events
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
@@ -38,7 +39,7 @@ BEFORE_DELETE, AFTER_DELETE = declare_operation_events('kernel_delete_assertion_
 
 #: Акт чтения глобальной переменной для живых параметров `{{global.*}}` (арх 042 §6: атомарный акт —
 #: разрешённое исключение белого списка синхронных контекстов).
-GLOBAL_READ_ACT = 'global.var.try_get'
+GLOBAL_READ_ACT = act_names.GLOBAL_VAR_TRY_GET_ACT_NAME
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)

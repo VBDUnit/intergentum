@@ -290,6 +290,13 @@ class KernelActivityManager(KernelSubsystem):
             return False
         return self._registry.contains(activity_id)
 
+    @atomic_operation('activities.try_get_activity')
+    def kernel_try_get_activity_atomic(self, activity_id):
+        """`(есть ли, живая активность)` — одна проверка вместо «спросить, потом взять» (конвенция `try_*`)."""
+        if not isinstance(activity_id, (AgentActivityId, ToolActivityId, RoomId)):
+            return False, None
+        return self._registry.try_get(activity_id)
+
     @atomic_operation('activities.get_activity')
     def kernel_get_activity_atomic(self, activity_id):
         """Живая активность (`AgentActivity` / `ToolActivity` / комната): поля закрыты, операции — методами."""
@@ -930,15 +937,17 @@ class KernelActivityManager(KernelSubsystem):
         self._emit_after(REMOVE, lambda: MessagePayload(activity_id=activity_id, message_id=message_id, message=message))
 
     def _change(self, pair, activity, message, description, apply, *, data=True, meta=False):
-        """Изменение сообщения: события «перед/после» с флагами, между ними — `apply()` (внутренний код ядра)."""
-        self._emit_before(pair, lambda: MessageChangePayload(activity_id=activity.id, message_id=message.id,
-                                                             message=message, data_changed=data, meta_changed=meta,
-                                                             change=description))
+        """Изменение сообщения: события «перед/после» с флагами, между ними — `apply()` (внутренний код ядра).
+        `description` — текст либо вызываемое: вычисляется только при сборке нагрузки (есть подписчики), чтобы
+        описание не рождало побочных эффектов вроде ленивого идентификатора чанка (второе ревью, R-09)."""
+        def payload():
+            change = description() if callable(description) else description
+            return MessageChangePayload(activity_id=activity.id, message_id=message.id, message=message,
+                                        data_changed=data, meta_changed=meta, change=change)
+        self._emit_before(pair, payload)
         result = apply()
         self._mutations.increment()
-        self._emit_after(pair, lambda: MessageChangePayload(activity_id=activity.id, message_id=message.id,
-                                                            message=message, data_changed=data, meta_changed=meta,
-                                                            change=description))
+        self._emit_after(pair, payload)
         return result
 
     @atomic_operation('activities.change_message_meta')
@@ -963,7 +972,7 @@ class KernelActivityManager(KernelSubsystem):
 
         def apply():
             message._append_chunk(self._unique_chunk(activity._feed, chunk))
-        self._change(APPEND_CHUNK, activity, message, f'append chunk {chunk.visible_name}', apply)
+        self._change(APPEND_CHUNK, activity, message, lambda: f'append chunk {chunk.visible_name}', apply)
 
     @atomic_operation('activities.insert_chunk_at')
     def kernel_insert_chunk_at_atomic(self, activity_id, message_id, index, chunk):

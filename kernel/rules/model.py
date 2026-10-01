@@ -140,10 +140,11 @@ class Assertion:
     def languages(self):
         return tuple(self.proses)
 
-    def prose(self, params, language=None):
-        """Фраза узла на языке `language` (вложенные — уже фразами; `None` — английский). Языка нет — предупреждение и откат на
-        английский, а если нет и его — на первый имеющийся (арх 042 §3)."""
-        language = language or DEFAULT_LANGUAGE
+    def prose(self, params, language):
+        """Фраза утверждения на языке `language` (вложенные — уже фразами). Язык здесь обязателен: его разрешает
+        граница — дерево (`AssertionTree.prose`) или контекст проверки — один раз, через язык системы (второе
+        ревью, R-17). Языка нет — предупреждение и откат на английский, а если нет и его — на первый имеющийся
+        (арх 042 §3)."""
         function = self.proses.get(language)
         if function is None:
             if self._missing_language is not None:
@@ -298,7 +299,7 @@ class Nested:
     def __call__(self, value):
         return evaluation.Eval(self.node, value)
 
-    def prose(self, language=None):
+    def prose(self, language):
         return self.node.prose(language)
 
     @property
@@ -329,7 +330,7 @@ class NodeView:
     def has_nested(self):
         return any(True for _ in self.node.children(include_refs=False))
 
-    def prose(self, language=None):
+    def prose(self, language):
         return self.node.prose(language)
 
 
@@ -430,8 +431,7 @@ class AssertionNode:
                     if isinstance(item, AssertionNode):
                         yield item
 
-    def prose(self, language=None):
-        language = language or DEFAULT_LANGUAGE
+    def prose(self, language):
         schema = self.assertion.schema
         params = {}
         for name, value in self.params.items():

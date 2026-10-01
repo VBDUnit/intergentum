@@ -15,6 +15,7 @@ Interlocked-сторожем (`Kernel._alive_flag`, CompareExchange 0→1) — �
 import asyncio
 
 from kernel.activities.manager import KernelActivityManager
+from kernel.acts import names as act_names
 from kernel.acts.manager import KernelExternalActsManager
 from kernel.atomic import atomic_operation
 from kernel.blocks.manager import KernelBlockManager
@@ -190,10 +191,9 @@ class Kernel:
         setting = self._settings.kernel_language
         locale_text = None
         if setting == language_module.AUTO:
-            from kernel.acts.builtin.sys import LOCALE_ACT_NAME
             from kernel.atomic import silent_acts_scope
             with silent_acts_scope():
-                locale_text = self.acts.kernel_get_act_atomic(LOCALE_ACT_NAME).run().value
+                locale_text = self.acts.kernel_get_act_atomic(act_names.LOCALE_ACT_NAME).run().value
         self._language = language_module.resolve_language(setting, locale_text)
 
     @property

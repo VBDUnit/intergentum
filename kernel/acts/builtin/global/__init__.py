@@ -19,10 +19,11 @@ import os
 import secrets
 
 from kernel.action_context import KERNEL_IDENTITY, current_identity
+from kernel.acts import names as act_names
 from kernel.acts.model import KIND_ATOMIC, KIND_BARE, PRIVATE, PUBLIC, SYNC, ActArgument
 from kernel.globals.errors import (GlobalStoreCorruptedError, GlobalStoreStateError, GlobalVariableAccessError,
                                    GlobalVariableNotFoundError)
-from kernel.globals.values import KERNEL_PREFIX, is_kernel_name, normalize_name, validate_value
+from kernel.globals.values import HOOKS_KEY, KERNEL_PREFIX, is_kernel_name, normalize_name, validate_value
 from kernel.serialization import (SerializationError, kernel_deserialize_value_non_atomic,
                                   kernel_serialize_value_non_atomic)
 from sync.atomic import coerce_to_int
@@ -32,7 +33,6 @@ from .store import KIND_KERNEL, KIND_ORDINARY, GlobalStore, cleanup_orphans, sna
 #: Ключи карантина ядра.
 ORDINARY_KEY = 'global.var.store.ordinary'
 KERNEL_KEY = 'global.var.store.kernel'
-HOOKS_KEY = 'global.var.hooks'
 #: Первая ядерная переменная — глобальная пауза мира (арх 040 §5.1); есть с порога, снята.
 PAUSE_NAME = 'kernel_pause'
 CATEGORIES = ('system', 'local')
@@ -112,7 +112,7 @@ def get(name, *, quarantine):
     """Значение переменной; нет — `GlobalVariableNotFoundError`."""
     folded = normalize_name(name)
     blob = _route(quarantine, folded).read(folded)
-    _read_noted(quarantine, 'global.var.get', (folded,))
+    _read_noted(quarantine, act_names.GLOBAL_VAR_GET_ACT_NAME, (folded,))
     if blob is None:
         raise GlobalVariableNotFoundError(f'глобальной переменной «{folded}» нет')
     return _decode(folded, blob)
@@ -122,14 +122,14 @@ def try_get(name, *, quarantine):
     """`(True, значение)` или `(False, None)`."""
     folded = normalize_name(name)
     blob = _route(quarantine, folded).read(folded)
-    _read_noted(quarantine, 'global.var.try_get', (folded,))
+    _read_noted(quarantine, act_names.GLOBAL_VAR_TRY_GET_ACT_NAME, (folded,))
     return (False, None) if blob is None else (True, _decode(folded, blob))
 
 
 def exists(name, *, quarantine):
     folded = normalize_name(name)
     found = _route(quarantine, folded).contains(folded)
-    _read_noted(quarantine, 'global.var.exists', (folded,))
+    _read_noted(quarantine, act_names.GLOBAL_VAR_EXISTS_ACT_NAME, (folded,))
     return found
 
 
@@ -165,7 +165,7 @@ def keys(*, quarantine):
     """Имена всех переменных (снимок обоих хранилищ одного мгновения)."""
     ordinary, kernel = _both(quarantine)
     parts = snapshot_stores(((ordinary, None), (kernel, None)))
-    _read_noted(quarantine, 'global.var.keys', ())
+    _read_noted(quarantine, act_names.GLOBAL_VAR_KEYS_ACT_NAME, ())
     return tuple(name for part in parts for name, _blob in part)
 
 
@@ -173,7 +173,7 @@ def pairs(*, quarantine):
     """Пары `(имя, значение)` всех переменных — снимок-кортеж одного мгновения."""
     ordinary, kernel = _both(quarantine)
     parts = snapshot_stores(((ordinary, None), (kernel, None)))
-    _read_noted(quarantine, 'global.var.pairs', ())
+    _read_noted(quarantine, act_names.GLOBAL_VAR_PAIRS_ACT_NAME, ())
     return tuple((name, _decode(name, blob)) for part in parts for name, blob in part)
 
 
@@ -189,7 +189,7 @@ def read_batch(names, *, quarantine):
     got = {}
     for part in snapshot_stores(requests):
         got.update(part)
-    _read_noted(quarantine, 'global.var.read_batch', folded)
+    _read_noted(quarantine, act_names.GLOBAL_VAR_READ_BATCH_ACT_NAME, folded)
     out = []
     for name in folded:
         blob = got.get(name)
@@ -329,30 +329,30 @@ _VALUE = ActArgument('value', description='значение из набора к
 
 def _acts(kernel=None):
     return (
-        _spec('global.var.get', get, 'значение глобальной переменной', (_NAME,)),
-        _spec('global.var.try_get', try_get, '(есть, значение) глобальной переменной', (_NAME,)),
-        _spec('global.var.set', set_value, 'записать глобальную переменную', (_NAME, _VALUE)),
-        _spec('global.var.exists', exists, 'есть ли глобальная переменная', (_NAME,)),
-        _spec('global.var.delete', delete, 'удалить глобальную переменную → было ли', (_NAME,)),
-        _spec('global.var.keys', keys, 'имена всех глобальных переменных'),
-        _spec('global.var.pairs', pairs, 'пары (имя, значение) всех глобальных переменных'),
-        _spec('global.var.increment', increment, '+1 → предыдущее', (_NAME,)),
-        _spec('global.var.decrement', decrement, '−1 → предыдущее', (_NAME,)),
-        _spec('global.var.add', add, '+delta → предыдущее', (_NAME, ActArgument('delta', kind='number'))),
-        _spec('global.var.exchange', exchange, 'заменить → предыдущее', (_NAME, _VALUE)),
-        _spec('global.var.compare_exchange', compare_exchange, 'заменить при равенстве → предыдущее',
+        _spec(act_names.GLOBAL_VAR_GET_ACT_NAME, get, 'значение глобальной переменной', (_NAME,)),
+        _spec(act_names.GLOBAL_VAR_TRY_GET_ACT_NAME, try_get, '(есть, значение) глобальной переменной', (_NAME,)),
+        _spec(act_names.GLOBAL_VAR_SET_ACT_NAME, set_value, 'записать глобальную переменную', (_NAME, _VALUE)),
+        _spec(act_names.GLOBAL_VAR_EXISTS_ACT_NAME, exists, 'есть ли глобальная переменная', (_NAME,)),
+        _spec(act_names.GLOBAL_VAR_DELETE_ACT_NAME, delete, 'удалить глобальную переменную → было ли', (_NAME,)),
+        _spec(act_names.GLOBAL_VAR_KEYS_ACT_NAME, keys, 'имена всех глобальных переменных'),
+        _spec(act_names.GLOBAL_VAR_PAIRS_ACT_NAME, pairs, 'пары (имя, значение) всех глобальных переменных'),
+        _spec(act_names.GLOBAL_VAR_INCREMENT_ACT_NAME, increment, '+1 → предыдущее', (_NAME,)),
+        _spec(act_names.GLOBAL_VAR_DECREMENT_ACT_NAME, decrement, '−1 → предыдущее', (_NAME,)),
+        _spec(act_names.GLOBAL_VAR_ADD_ACT_NAME, add, '+delta → предыдущее', (_NAME, ActArgument('delta', kind='number'))),
+        _spec(act_names.GLOBAL_VAR_EXCHANGE_ACT_NAME, exchange, 'заменить → предыдущее', (_NAME, _VALUE)),
+        _spec(act_names.GLOBAL_VAR_COMPARE_EXCHANGE_ACT_NAME, compare_exchange, 'заменить при равенстве → предыдущее',
               (_NAME, ActArgument('comparand'), _VALUE)),
-        _spec('global.var.read_batch', read_batch, 'согласованный снимок значений по именам',
+        _spec(act_names.GLOBAL_VAR_READ_BATCH_ACT_NAME, read_batch, 'согласованный снимок значений по именам',
               (ActArgument('names', kind='list'),)),
-        _spec('global.var.kernel_set', bypass_set, 'запись в обход префиксного запрета (ядро)', (_NAME, _VALUE),
+        _spec(act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME, bypass_set, 'запись в обход префиксного запрета (ядро)', (_NAME, _VALUE),
               visibility=PRIVATE),
-        _spec('global.var.open', open_stores, 'создать (корень) или подключить хранилища',
+        _spec(act_names.GLOBAL_VAR_OPEN_ACT_NAME, open_stores, 'создать (корень) или подключить хранилища',
               (ActArgument('segment'), ActArgument('options', kind='dict')), kind=KIND_BARE, visibility=PRIVATE),
-        _spec('global.var.maintain', maintain, 'обслуживание пула кусков (корень)', kind=KIND_BARE,
+        _spec(act_names.GLOBAL_VAR_MAINTAIN_ACT_NAME, maintain, 'обслуживание пула кусков (корень)', kind=KIND_BARE,
               visibility=PRIVATE),
-        _spec('global.var.close', close_stores, 'отключить хранилища (корень — снести)', kind=KIND_BARE,
+        _spec(act_names.GLOBAL_VAR_CLOSE_ACT_NAME, close_stores, 'отключить хранилища (корень — снести)', kind=KIND_BARE,
               visibility=PRIVATE),
-        _spec('global.var.stats', stats, 'снимок хранилищ для отладочной панели', visibility=PRIVATE),
+        _spec(act_names.GLOBAL_VAR_STATS_ACT_NAME, stats, 'снимок хранилищ для отладочной панели', visibility=PRIVATE),
     )
 
 
