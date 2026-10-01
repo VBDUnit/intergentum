@@ -11,7 +11,7 @@
 import asyncio
 import inspect
 
-from kernel.action_context import ActionFrame, action_context_snapshot, current_module, frame_scope
+from kernel.action_context import ActionFrame, action_context_snapshot, current_identity, frame_scope
 from kernel.acts import scope as acts_scope
 from kernel.acts.errors import ActNotAllowedError, ActNotRegisteredError, ActProtocolError
 from kernel.acts.model import (ASYNC, KIND_ATOMIC, KIND_WRAPPED, PUBLIC, SECRET_MASK, SYNC, ActOutcome)
@@ -193,7 +193,7 @@ class ExternalAct:
             raise ActNotRegisteredError(f'акт «{self.name}» не зарегистрирован (удалён)')
         self._check_scope()
         # Шаг 2 — идентичность вызывающего из контекста и кадр «акт».
-        caller = current_module() or KERNEL_OWNER
+        caller = current_identity()
         with frame_scope(self._frame_for(caller)):
             # Шаг 3 — гейт З-10: из-под замка и синхронного обработчика — только атомарные.
             kind = self.kind
@@ -247,7 +247,7 @@ class ExternalAct:
         if not self._alive:
             raise ActNotRegisteredError(f'акт «{self.name}» не зарегистрирован (удалён)')
         self._check_scope()
-        caller = current_module() or KERNEL_OWNER
+        caller = current_identity()
         with frame_scope(self._frame_for(caller)):
             self._gate_z10()
             if args:
@@ -279,7 +279,7 @@ class ExternalAct:
         """Шаг 1а: действует ограничение и имя не подходит — отказ до кадра, событий и тела."""
         if not acts_scope.is_allowed(self.name):
             restriction = acts_scope.current_restriction()
-            who = current_module() or KERNEL_OWNER
+            who = current_identity()
             tool = next((frame.entity for frame in reversed(action_context_snapshot()) if frame.kind == 'tool_body'),
                         None)
             where = f'тул «{tool}» модуля «{who}»' if tool is not None else f'вызывающий «{who}»'

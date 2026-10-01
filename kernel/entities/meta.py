@@ -28,7 +28,7 @@ import decimal
 import fractions
 import numbers
 
-from kernel.action_context import current_module
+from kernel.action_context import KERNEL_IDENTITY, current_identity
 from kernel.entities import epoch as world_epoch
 from sync.atomic import coerce_to_int
 from sync.base import LEVEL_META
@@ -41,7 +41,7 @@ AREA_SEMILOCAL = 'semilocal'
 AREAS = (AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL)
 
 #: Владелец, когда в контексте действия нет модуля: само ядро (его ключи — служебные, как `simple_category`).
-KERNEL_OWNER = 'kernel'
+KERNEL_OWNER = KERNEL_IDENTITY
 #: Алфавит имён ключей (арх 011 §2): латиница, цифры и `_.,;-+!^%&()[]{}#`; `/` и `*` — служебные, вне алфавита.
 KEY_ALPHABET = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.,;-+!^%&()[]{}#')
 #: Скаляры замкнутого набора `Value`.
@@ -132,9 +132,7 @@ def validate_key_name(name):
     return name.casefold()
 
 
-def _identity():
-    module = current_module()
-    return module.casefold() if module is not None else KERNEL_OWNER
+_identity = current_identity
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

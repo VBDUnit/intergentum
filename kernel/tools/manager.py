@@ -28,7 +28,7 @@ import asyncio
 import dataclasses
 
 from kernel import system_acts
-from kernel.action_context import ActionFrame, action_context_snapshot, current_module, frame_scope
+from kernel.action_context import ActionFrame, action_context_snapshot, current_identity, frame_scope
 from kernel.acts.errors import ActRegistrationError
 from kernel.acts.model import ASYNC, PRIVATE, ActArgument
 from kernel.acts.scope import allowed_acts_scope, unrestricted_acts_scope
@@ -38,7 +38,7 @@ from kernel.entities.chunks import Chunk, TextChunk
 from kernel.entities.identifiers import ToolActivityId, RoomId
 from kernel.entities.message import Message
 from kernel.entities.random import process_random_bytes
-from kernel.events import KERNEL_OWNER, EventPayload, declare_operation_events
+from kernel.events import EventPayload, declare_operation_events
 from kernel.lib import wildcards
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import spawn_kernel_task
@@ -192,8 +192,7 @@ class KernelToolManager(KernelSubsystem):
 
     @staticmethod
     def _identity():
-        module = current_module()
-        return module.casefold() if module is not None else KERNEL_OWNER
+        return current_identity()
 
     def _language(self):
         return self._kernel.language

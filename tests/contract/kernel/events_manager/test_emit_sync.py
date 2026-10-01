@@ -43,7 +43,7 @@ class OrderTest(EventsContractCase):
                 kernel.events.kernel_subscribe_atomic(UNDER, make(owner), FORM_SYNC, priority=priority)
         result = kernel.subsystem('emitter').emit_atomic(UNDER, Note(text='x'))
         self.assertEqual(seen, ['Gamma', 'alpha', 'beta', 'delta'])
-        self.assertEqual(result.delivered, ('Gamma', 'alpha', 'beta', 'delta'))
+        self.assertEqual(result.delivered, ('gamma', 'alpha', 'beta', 'delta'))
         self.assert_no_warnings(kernel)
 
 

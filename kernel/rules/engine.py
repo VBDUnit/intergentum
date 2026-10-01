@@ -15,7 +15,7 @@
 import dataclasses
 
 from kernel import system_acts
-from kernel.action_context import current_module
+from kernel.action_context import current_identity
 from kernel.atomic import atomic_operation
 from kernel.events import KERNEL_OWNER, EventPayload, declare_operation_events
 from kernel.rules import gates, parser as tree_parser
@@ -119,7 +119,7 @@ class KernelRulesEngine(KernelSubsystem):
 
     @staticmethod
     def _identity():
-        return current_module() or KERNEL_OWNER
+        return current_identity()
 
     def _publish_view(self):
         self._view = dict(self._registry.snapshot())

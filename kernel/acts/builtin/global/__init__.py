@@ -18,7 +18,7 @@
 import os
 import secrets
 
-from kernel.action_context import current_module
+from kernel.action_context import KERNEL_IDENTITY, current_identity
 from kernel.acts.model import KIND_ATOMIC, KIND_BARE, PRIVATE, PUBLIC, SYNC, ActArgument
 from kernel.globals.errors import (GlobalStoreCorruptedError, GlobalStoreStateError, GlobalVariableAccessError,
                                    GlobalVariableNotFoundError)
@@ -33,8 +33,6 @@ from .store import KIND_KERNEL, KIND_ORDINARY, GlobalStore, cleanup_orphans, sna
 ORDINARY_KEY = 'global.var.store.ordinary'
 KERNEL_KEY = 'global.var.store.kernel'
 HOOKS_KEY = 'global.var.hooks'
-#: Идентичность ядра в контексте действия (та же строка, что у владельца-ядра в менеджерах).
-KERNEL_IDENTITY = 'kernel'
 #: Первая ядерная переменная — глобальная пауза мира (арх 040 §5.1); есть с порога, снята.
 PAUSE_NAME = 'kernel_pause'
 CATEGORIES = ('system', 'local')
@@ -55,13 +53,13 @@ def _route(quarantine, folded):
 
 
 def _caller():
-    return current_module() or KERNEL_IDENTITY
+    return current_identity()
 
 
 def _guard_write(folded):
     """Модульному вызывающему запись/удаление `kernel_*` запрещены (регистронезависимо — имя уже casefold)."""
-    caller = current_module()
-    if is_kernel_name(folded) and caller is not None and caller != KERNEL_IDENTITY:
+    caller = current_identity()
+    if is_kernel_name(folded) and caller != KERNEL_IDENTITY:
         raise GlobalVariableAccessError(f'модуль «{caller}» не может менять глобальную переменную «{folded}»: имена '
                                         f'на «{KERNEL_PREFIX}» (регистронезависимо) пишет только ядро; читать — можно')
 

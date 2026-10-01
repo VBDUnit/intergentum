@@ -27,7 +27,7 @@ RW-структуры лент.
 import datetime
 
 from kernel import system_acts
-from kernel.action_context import action_context_snapshot, current_module
+from kernel.action_context import action_context_snapshot, current_identity, current_module
 from kernel.activities.errors import (ActivityNotFoundError, ActivityParamsError, ChunkNotFoundError, FeedRangeError,
                                       IsolationNotSupportedError, MessageNotFoundError, MetaModeError,
                                       RootActivityError)
@@ -83,9 +83,7 @@ DELETE_ROOM_DEADLINE = 30.0
 ITERATIVE_BATCH = 256
 
 
-def _identity():
-    module = current_module()
-    return module.casefold() if module is not None else KERNEL_OWNER
+_identity = current_identity
 
 
 def _id_from_text(text):

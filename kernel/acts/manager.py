@@ -29,7 +29,7 @@ from kernel.acts.model import (ACT_PROTOCOL_ERROR, ACT_RUN_AFTER, ACT_RUN_BEFORE
                                ActAfterPayload, ActArgument, ActBeforePayload, ActCancelPayload,
                                ActProtocolErrorPayload, ActRegistryPayload)
 from kernel.acts.quarantine import QuarantineStore
-from kernel.action_context import current_module
+from kernel.action_context import current_identity
 from kernel.atomic import atomic_operation, in_atomic_operation, in_silent_acts, silent_acts_scope
 from kernel import system_acts
 from kernel.entities.random import process_random_bytes
@@ -147,7 +147,7 @@ class KernelExternalActsManager(KernelSubsystem):
 
     @staticmethod
     def _identity():
-        return current_module() or KERNEL_OWNER
+        return current_identity()
 
     def _publish_view(self):
         self._view = dict(self._registry.snapshot())

@@ -25,7 +25,8 @@ import inspect
 import re
 
 from kernel import system_acts
-from kernel.action_context import ActionFrame, action_context_snapshot, current_module, frame_scope
+from kernel.action_context import (KERNEL_IDENTITY, ActionFrame, action_context_snapshot, current_identity,
+                                   current_module, frame_scope)
 from kernel.atomic import (atomic_operation, current_operation_name, detached_context, in_act_body,
                            in_atomic_operation, sync_handler_scope)
 from kernel.events.cascade import cascade_step, find_cascade_ring
@@ -43,7 +44,7 @@ from sync.tasks import TaskHandle
 #: Имя типа события — английский snake_case в casefold (арх 050 §2); шаблон статичный, из кода.
 _NAME = re.compile(r'^[a-z][a-z0-9_]*$')
 #: Владелец регистраций самого ядра (типы подсистем, подписки ядра), когда в контексте нет модуля.
-KERNEL_OWNER = 'kernel'
+KERNEL_OWNER = KERNEL_IDENTITY
 #: Кадр, по которому считается эхо: обработчик модуля X этого же события уже в стеке (арх 050 §3.1);
 #: форма обработчика роли не играет — асинхронный отличается кадром «задача» ниже по стеку (арх 040 §2.1).
 _HANDLER_FRAME = 'handler'
@@ -144,7 +145,7 @@ class KernelEventManager(KernelSubsystem):
 
     @staticmethod
     def _owner():
-        return current_module() or KERNEL_OWNER
+        return current_identity()
 
     def _state(self, name):
         state = self._view.get(name)

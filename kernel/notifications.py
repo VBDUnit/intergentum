@@ -17,7 +17,7 @@ import dataclasses
 import sys
 
 from kernel import system_acts
-from kernel.action_context import action_context_snapshot, current_module
+from kernel.action_context import KERNEL_IDENTITY, action_context_snapshot, current_module
 from kernel.atomic import atomic_operation
 from kernel.subsystem import KernelSubsystem
 
@@ -84,7 +84,7 @@ class KernelNotifications(KernelSubsystem):
         if not isinstance(code, str) or '.' not in code or code.startswith('.') or code.endswith('.'):
             raise ValueError(f'код оповещения — «модуль.событие», получено {code!r}')
         if source is None:
-            source = current_module() or 'kernel'
+            source = current_module() or KERNEL_IDENTITY
         payload = redact(payload)
         entry = Notification(system_acts.wall_clock_text_or_dash(), severity, code, payload, source,
                              action_context_snapshot())

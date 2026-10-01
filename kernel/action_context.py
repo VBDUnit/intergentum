@@ -78,3 +78,14 @@ def current_module():
         if frame.module is not None:
             return frame.module
     return None
+
+
+#: Идентичность вызывающего, когда в контексте действия нет модуля: само ядро (владелец его регистраций и ключей).
+KERNEL_IDENTITY = 'kernel'
+
+
+def current_identity():
+    """Идентичность вызывающего для владения: имя модуля с вершины стека в casefold либо `KERNEL_IDENTITY`
+    (арх 040 §2.1 — одно место вывода; арх 060 «Имя модуля» — casefold при сравнении)."""
+    module = current_module()
+    return module.casefold() if module is not None else KERNEL_IDENTITY
