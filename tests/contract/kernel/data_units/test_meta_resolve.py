@@ -1,15 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Разрешение полулокального ключа без держателя (ревизия 1.1–1.10, этап 3, F-14): чтение и запись дают
-одно хранимое имя — поведение фиксируется до снятия мёртвой ветки."""
-from kernel.entities.meta import AREA_SEMILOCAL, Meta
-from tests.base import FmaosTestCase
+"""Разрешение полулокального ключа (арх 011 §2): имя без держателя при первой записи достаётся пишущему; дальше
+чтение и запись любого вызывающего разрешаются в один хранимый ключ держателя — читать могут все, писать только он."""
+from kernel.entities.meta import AREA_SEMILOCAL, Meta, MetaAccessError
+from tests.contract.kernel.data_units._support import UnitsContractCase, as_module
 
 
-class MetaResolveTest(FmaosTestCase):
-    def test_semilocal_without_holder_resolves_the_same_for_read_and_write(self):
+class MetaResolveTest(UnitsContractCase):
+    def test_read_and_write_resolve_to_the_holder_key(self):
+        self.make_units_kernel()
         meta = Meta()
-        read = meta._resolve(AREA_SEMILOCAL, 'state', 'files', for_write=False)
-        write = meta._resolve(AREA_SEMILOCAL, 'state', 'files', for_write=True)
-        self.assertEqual(read, write)
-        self.assertEqual(read, '*files/state')
+        with as_module('files'):
+            meta.set(AREA_SEMILOCAL, 'state', 'busy')
+        self.assertEqual([key.full for key, _ in meta.all_pairs_raw()], ['*files/state'])
+        with as_module('other'):
+            self.assertEqual(meta.get(AREA_SEMILOCAL, 'state'), 'busy', 'чтение чужого — по ключу держателя')
+            with self.assertRaises(MetaAccessError):
+                meta.set(AREA_SEMILOCAL, 'state', 'free')
+        with as_module('files'):
+            meta.set(AREA_SEMILOCAL, 'state', 'free')
+        self.assertEqual([(key.full, value) for key, value in meta.all_pairs_raw()], [('*files/state', 'free')])

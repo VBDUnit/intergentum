@@ -27,6 +27,51 @@ def deadline_sanity(seconds=DEADLINE):
     return lambda: time.monotonic() < stop_at
 
 
+def die_holding(test, acquire, fillers=0):
+    """Захватить примитив в чужом потоке и выйти из потока, не отпуская его (мёртвый держатель).
+
+    `fillers` — потоков-прокладок после смерти держателя: ОС отдаёт идентификатор мёртвого потока следующему
+    рождённому, и ожидающий с тем же идентификатором выглядел бы для реентерабельного замка его хозяином.
+    """
+    from sync.signals import ManualResetEvent
+    from sync.threads import spawn_thread
+    held = ManualResetEvent(name='held-and-dying')
+
+    def body():
+        acquire(deadline_sanity(), QUANTUM)
+        held.set()
+
+    handle = spawn_thread(body, sanity=deadline_sanity(), name='dying-holder')
+    held.wait(deadline_sanity(), QUANTUM)
+    handle.join(deadline_sanity(), QUANTUM)
+    if fillers:
+        release = ManualResetEvent(name='release-fillers')
+        threads = [spawn_thread(lambda: release.wait(deadline_sanity(), QUANTUM), sanity=deadline_sanity(),
+                                name=f'filler-{i}') for i in range(fillers)]
+        test.addCleanup(lambda: [f.join(deadline_sanity(), QUANTUM) for f in threads])
+        test.addCleanup(release.set)
+    return handle
+
+
+def expect_exhausted(test, action, ceiling=1.0):
+    """Действие в своём потоке обязано упасть `WaitExhaustedError` не позже `ceiling` секунд: при константном
+    `sanity` оно висело бы вечно, и тест обязан это увидеть, а не повиснуть вместе с ним."""
+    from sync.errors import WaitExhaustedError
+    from sync.threads import spawn_thread
+    outcome = []
+
+    def body():
+        try:
+            action()
+            outcome.append(None)
+        except Exception as error:           # любая ошибка — в вердикт теста, не в молчание потока
+            outcome.append(error)
+
+    handle = spawn_thread(body, sanity=deadline_sanity(), name='waiter')
+    test.assertTrue(wait_until(handle.is_done, ceiling), 'ожидающий не получил ошибку за потолок: sanity — константа')
+    test.assertIsInstance(outcome[0], WaitExhaustedError, repr(outcome))
+
+
 def wait_until(predicate, seconds=DEADLINE):
     """Дождаться истинности предиката лестницей `SpinWait` (без сна на фиксированное время).
 

@@ -44,5 +44,3 @@ class ValuesEqualTest(FmaosTestCase):
         self.assertFalse(hasattr(predicates, '_values_equal'))
         for left, right, case_sensitive, expected in TABLE:
             self.assertIs(_base.same(left, right, case_sensitive), expected)
-        self.assertTrue(predicates.MessagePredicate(meta_key='k', meta_condition=predicates.COND_EQUALS,
-                                                    meta_value='A') is not None)

@@ -23,12 +23,11 @@ class FoldTest(FmaosTestCase):
         """Вердикт архитектора (ревизия 1.1–1.10, вопрос 10): у `cased` есть режим `casefold`; `fold` — чистая композиция."""
         self.assertEqual(tn.cased('Straße', 'casefold'), 'strasse')
         self.assertEqual(tn.cased('Straße', 'lower'), 'straße')
-        self.assertIs(_base.fold.__globals__['tn'], tn)
-        source = __import__('inspect').getsource(_base.fold)
-        self.assertNotIn(".replace('ё'", source)
-        self.assertNotIn('.casefold()', source)
-        self.assertIn("cased(text, 'casefold')", source)
-        self.assertIn('replaced_in_order', source)
+        for text in ('Ёж', 'ЁЖИК-ёжик', 'Straße', 'MIXED ёЁ'):
+            for case_sensitive in (False, True):
+                steps = (() if case_sensitive else (('cased', {'mode': 'casefold'}),)) + \
+                        (('replaced_in_order', {'pairs': tn.DEFAULT_YO_PAIRS}),)
+                self.assertEqual(_base.fold(text, case_sensitive, yo_equals_ye=True), tn.normalize(text, steps), text)
 
 
 class ProsesTest(FmaosTestCase):

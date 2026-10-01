@@ -22,6 +22,7 @@ from sync.tasks import TaskHandle
 from sync.threads import spawn_thread
 from tests.contract.kernel.data_units._support import (THRESHOLD, UnitsAsyncContractCase, UnitsContractCase,
                                                        as_module)
+from tests.contract.kernel.tools_manager._support import noop_body
 from tests.contract.sync._support import QUANTUM, deadline_sanity
 
 CODE = 'kernel.loop_auto_attached'
@@ -36,10 +37,6 @@ class _Poster(KernelSubsystem):
     def spawn_atomic(self, fn, loop):
         with frame_scope(ActionFrame(kind='module_function', module='poster')):
             return spawn_detached_kernel_task(fn, name='poster', loop=loop)
-
-
-async def noop_body(**kwargs):
-    return None
 
 
 class DeferralTest(UnitsContractCase):
@@ -102,7 +99,9 @@ class AutoAttachTest(UnitsAsyncContractCase):
         self.assertIn('блока', str(warned[0].payload))
         self.assertEqual(warned[0].source, 'kernel')
 
-    async def test_tool_execution_without_signal_warns_through_the_same_door(self):
+    async def test_room_waiter_attaches_first_and_later_tool_executions_add_no_warning(self):
+        """Первая задача ядра в комнате без сигнала — ждун комнаты: он и прицепляет цикл с одним предупреждением;
+        исполнения тулов идут той же дверью под уже прицепленным циклом и второго предупреждения не дают."""
         kernel = self.make_units_kernel(attach=False, kernel_language='en')
         with as_module('tester'):
             kernel.tools.kernel_register_tool_atomic('probe', noop_body, {'ru': 'тул', 'en': 'tool'},

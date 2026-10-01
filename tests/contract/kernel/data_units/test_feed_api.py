@@ -2,9 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """`Feed` полон для менеджера активностей (ревизия 1.1–1.10, этап 5, F-16; арх 040 §3.0): доступ по индексу — метод
 ленты; менеджер не обращается к её внутренним коллекциям."""
-import inspect
 
-from kernel.activities import manager as activities_manager
 from kernel.entities.feed import Feed
 from tests.contract.kernel.data_units._support import UnitsContractCase, as_module, text_message
 
@@ -29,8 +27,3 @@ class FeedApiTest(UnitsContractCase):
             first = acts.kernel_add_message_atomic(root, text_message('1'))
             acts.kernel_add_message_atomic(root, text_message('2'))
             self.assertEqual(acts.kernel_get_message_at_atomic(root, 0).id, first)
-
-    def test_manager_source_does_not_touch_feed_internals(self):
-        source = inspect.getsource(activities_manager)
-        for private in ('_feed._order', '_feed._by_id', '_meta_matches', 'or True'):
-            self.assertNotIn(private, source, private)

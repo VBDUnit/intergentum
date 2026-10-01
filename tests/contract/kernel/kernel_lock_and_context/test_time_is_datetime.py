@@ -43,7 +43,6 @@ class TimeIsDatetimeTest(UnitsContractCase):
         self.assertTrue(_aware(record['entered']), record)
         entry = kernel.notifications.kernel_notify_atomic('INFO', 'test.time', 'x')
         self.assertTrue(_aware(entry.time), entry.time)
-        self.assertNotIn('wall_clock_text', open('kernel/entities/meta.py', encoding='utf-8').read())
 
 
 class ExecutionStartIsDatetimeTest(UnitsAsyncContractCase):

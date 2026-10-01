@@ -83,9 +83,17 @@ class WaitActivityGoneTest(UnitsAsyncContractCase):
             acts.kernel_delete_activity_atomic(tool_id)
         await asyncio.wait_for(acts.kernel_wait_activity_gone_async(tool_id, quantum=HUGE_QUANTUM), 1.0)
 
-    async def test_room_waiter_uses_the_primitive(self):
-        import inspect
-        from kernel.tools import manager
-        source = inspect.getsource(manager.KernelToolManager._room_waiter_async)
-        self.assertIn('kernel_wait_activity_gone_async', source)
-        self.assertNotIn('_changes.try_wait_for', source)
+    async def test_room_waiter_is_woken_by_the_root_death_not_by_the_quantum(self):
+        """Ждун комнаты (арх 030 §1) стоит на этом примитиве: при огромном кванте тулов содержимое комнаты
+        сносится сразу после смерти корневой."""
+        kernel = self.make_units_kernel(tools_wait_quantum=HUGE_QUANTUM)
+        acts = kernel.activities
+        room_id, root = self.room(kernel)
+        with as_module('tester'):
+            child = acts.kernel_create_agent_activity_atomic(room_id, AgentActivityParams())
+        await asyncio.sleep(0.05)
+        started = time.monotonic()
+        acts.kernel_finish_activity_atomic(root)
+        gone = acts.kernel_wait_activity_gone_async(child, quantum=HUGE_QUANTUM)
+        await asyncio.wait_for(gone, DEADLINE)
+        self.assertLess(time.monotonic() - started, 2.0, 'снос содержимого — по побудке, не по кванту')

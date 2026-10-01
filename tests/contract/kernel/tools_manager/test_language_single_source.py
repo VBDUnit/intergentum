@@ -21,13 +21,10 @@ RU_ONLY = {'ru': 'рус'}
 
 class LanguageConstantsTest(ToolsContractCase):
     def test_constants_defined_once(self):
-        self.assertIs(rules_model.DEFAULT_LANGUAGE, language.DEFAULT_LANGUAGE)
+        # Кортежи — объекты: `is` различает копию и один источник (у строк это скрыло бы интернирование).
         self.assertIs(rules_model.REQUIRED_LANGUAGES, language.REQUIRED_LANGUAGES)
         self.assertIs(rules_engine.REQUIRED_LANGUAGES, language.REQUIRED_LANGUAGES)
-        for module in (rules_model, rules_engine):
-            source = __import__('inspect').getsource(module)
-            self.assertNotIn("DEFAULT_LANGUAGE = '", source)
-            self.assertNotIn("REQUIRED_LANGUAGES = (", source)
+        self.assertEqual(rules_model.DEFAULT_LANGUAGE, language.DEFAULT_LANGUAGE)
 
 
 class PickTextTest(ToolsContractCase):

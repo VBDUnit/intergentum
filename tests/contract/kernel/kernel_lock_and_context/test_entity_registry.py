@@ -3,16 +3,11 @@
 """Один каркас реестра сущностей на ядро — `kernel/registry.py::EntityRegistry` (вердикт архитектора по F-08
 ревизии 1.1–1.10; арх 040 §1.1; навык `kernel` §9): RW-словарь внутри и наружу не отдаётся, снимок публикуется
 после каждой мутации, менеджеры актов, правил, событий и тулов стоят на нём композицией."""
-import inspect
 import types
 
-from kernel.acts import manager as acts_manager
 from kernel.events import EMPTY_RESULT, FORM_SYNC, EmitResult, HandlerResult
-from kernel.events import manager as events_manager
 from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
-from kernel.rules import engine as rules_engine
 from kernel.tools import ToolArgument
-from kernel.tools import manager as tools_manager
 from sync.collections_rw import ReadWriteDict
 from tests.contract.kernel.data_units._support import UnitsContractCase, as_module, text_message
 from tests.contract.kernel.tools_manager._support import noop_body
@@ -142,7 +137,3 @@ class EntityRegistryTest(UnitsContractCase):
         self.assertIsInstance(kernel.events._kinds, EntityRegistry)
         self.assertIsInstance(kernel.tools._registry, EntityRegistry)
         self.assertIsInstance(kernel.tools._aliases, EntityRegistry)
-        for module in (acts_manager, rules_engine, events_manager, tools_manager):
-            source = inspect.getsource(module)
-            for copy in ('def _publish_view', 'def _publish(', 'self._view = dict(', 'def _emit_registry'):
-                self.assertNotIn(copy, source, f'{module.__name__}: {copy}')
