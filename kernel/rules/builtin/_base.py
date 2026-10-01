@@ -15,6 +15,7 @@ import inspect
 
 from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk
 from kernel.entities.message import Message
+from kernel.lib.values import values_equal
 from kernel.rules import reasons
 from kernel.rules.schema import REQUIRED, AssertionParameter, is_number, prose_value
 
@@ -180,22 +181,9 @@ def fold(text, case_sensitive, yo_equals_ye=False):
 
 
 def same(left, right, case_sensitive=True):
-    """Равенство значений набора Value: bool отличим от чисел; числа — по значению; строки — с регистром/без."""
-    if isinstance(left, bool) or isinstance(right, bool):
-        return isinstance(left, bool) and isinstance(right, bool) and left == right
-    if is_number(left) and is_number(right):
-        try:
-            return left == right
-        except (TypeError, ValueError):
-            return False
-    if isinstance(left, str) and isinstance(right, str):
-        return fold(left, case_sensitive) == fold(right, case_sensitive)
-    if type(left) is not type(right) and not (isinstance(left, (list, tuple)) and isinstance(right, (list, tuple))):
-        return False
-    try:
-        return left == right
-    except (TypeError, ValueError):
-        return False
+    """Равенство значений набора Value — общее сравнение ядра `kernel/lib/values.py` (bool отличим от чисел; числа —
+    по значению; строки — с регистром/без)."""
+    return values_equal(left, right, case_sensitive=case_sensitive)
 
 
 def in_range(value, low, high):

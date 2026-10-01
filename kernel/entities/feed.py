@@ -45,6 +45,10 @@ class Feed(MutableObjectWithSubscribers):
     def try_get(self, message_id):
         return self._by_id.try_get(message_id)
 
+    def try_get_at(self, index):
+        """`(найдено, сообщение)` по позиции в ленте (отрицательная — с конца), без исключений."""
+        return self._order.try_get(index)
+
     def contains(self, message_id):
         return self._by_id.contains(message_id)
 

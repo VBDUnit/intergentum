@@ -10,7 +10,7 @@
 RW-структуры лент.
 
 Комнаты (приложение к ТЗ 1.10 §4а, третий круг): комнату порождает комнатный тул — `kernel_create_tool_activity_atomic`
-по признаку регистрации уходит на отдельную ветку и одной атомарной операцией создаёт комнату (тул `room` ядра),
+по признаку регистрации уходит на отдельную ветку и одной атомарной операцией создаёт комнату,
 корневую и один объект `Feed`: корень-тул — из нагрузки следующего вызова, корень-агент — пустая корневая, которую
 тут же, под замком, настраивает синхронная функция комнатного тула от имени его модуля. Программные двери с готовыми
 параметрами — `kernel_create_tool_room_atomic` / `kernel_create_agent_room_atomic`; удалённые режимы — транспорт
@@ -46,7 +46,8 @@ from kernel.entities.identifiers import (KINDS, AgentActivityId, ChunkId, Identi
 from kernel.entities.message import ChunkStub, Message, MessageSnapshot
 from kernel.entities.meta import (AREA_GLOBAL, KERNEL_OWNER, OP_REPLACE_OWN, OP_SET, Meta, MetaMutation,
                                   set_leak_reporter)
-from kernel.entities.predicates import SearchOptions, check_predicate
+from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, MessagePredicate, SearchOptions,
+                                         check_predicate)
 from kernel.entities.random import process_random_bytes
 from kernel.events import declare_operation_events
 from kernel.subsystem import KernelSubsystem
@@ -218,7 +219,7 @@ class KernelActivityManager(KernelSubsystem):
 
     def _unique_chunk(self, feed, chunk):
         """Хвост занят в ленте → чанк-копия по ссылке на то же содержимое с припиской ` (2)`, ` (3)`… (арх 005)."""
-        tail = custom_tail(chunk.id) if chunk.identifier_generated or True else None
+        tail = custom_tail(chunk.id) if chunk.identifier_generated else None      # id ленивый: без хвоста не трогаем
         if tail is None:
             return chunk
         if not feed.tail_taken(tail):
@@ -233,9 +234,7 @@ class KernelActivityManager(KernelSubsystem):
 
     def _ensure_unique_tails(self, feed, message):
         for index, chunk in enumerate(message.chunks_non_atomic()):
-            if custom_tail(chunk.id) is None:
-                continue
-            unique = self._unique_chunk(feed, chunk)
+            unique = self._unique_chunk(feed, chunk)           # без хвоста чанк возвращается как есть, id не трогается
             if unique is not chunk:
                 message._replace_chunk_at(index, unique)
 
@@ -695,7 +694,7 @@ class KernelActivityManager(KernelSubsystem):
 
     @atomic_operation('activities.get_message_at')
     def kernel_get_message_at_atomic(self, activity_id, index):
-        found, message = self._activity(activity_id)._feed._order.try_get(index)
+        found, message = self._activity(activity_id)._feed.try_get_at(index)
         if not found:
             raise MessageNotFoundError(f'в ленте {activity_id.value} нет сообщения с индексом {index}')
         return message
@@ -727,28 +726,25 @@ class KernelActivityManager(KernelSubsystem):
                             tuple(self._message_snapshot(message, light) for message in messages))
 
     @staticmethod
-    def _meta_matches(message, key, value):
-        found, actual = message.meta.find_visible(key)
-        if not found:
-            return False
-        if value is None:
-            return True
-        if isinstance(actual, str) and isinstance(value, str):
-            return actual.casefold() == value.casefold()
-        return actual == value
+    def _meta_key_predicate(meta_key, meta_value):
+        """Предикат «ключ меты есть» (`meta_value is None`) либо «ключ равен значению» (строки — без регистра)."""
+        if meta_value is None:
+            return MessagePredicate(meta_key=meta_key, meta_condition=COND_EXISTS)
+        return MessagePredicate(meta_key=meta_key, meta_condition=COND_EQUALS, meta_value=meta_value)
 
     @atomic_operation('activities.find_messages')
     def kernel_find_messages_atomic(self, activity_id, meta_key, meta_value=None, backwards=True):
         """Поиск по текущей ленте по ключу меты (и значению); задом наперёд по умолчанию."""
-        messages = self._activity(activity_id)._feed.messages()
-        if backwards:
-            messages = messages[::-1]
-        return tuple((message.id, message) for message in messages if self._meta_matches(message, meta_key, meta_value))
+        found = self._ascend(activity_id, self._meta_key_predicate(meta_key, meta_value),
+                             SearchOptions(stop_at_start=True, backwards=backwards), False)
+        return tuple((message.id, message) for _, message in found)
 
     def _trajectory(self, start, options):
         """Своя лента → ленты ЖИВЫХ предков по родословной в пределах комнаты; мёртвые пропускаются."""
         if not options.skip_start:
             yield start
+        if options.stop_at_start:
+            return
         cards = tuple(reversed(start.lineage))
         if options.stop_at_emitter:
             cards = cards[:1]
@@ -784,15 +780,8 @@ class KernelActivityManager(KernelSubsystem):
     @atomic_operation('activities.find_in_lineage')
     def kernel_find_in_lineage_atomic(self, activity_id, meta_key, meta_value=None, first_only=False):
         """Как `kernel_find_messages_atomic`, но восходяще по родословной в пределах комнаты."""
-        start = self._activity(activity_id)
-        out = []
-        for activity in self._trajectory(start, SearchOptions()):
-            for message in activity._feed.messages()[::-1]:
-                if self._meta_matches(message, meta_key, meta_value):
-                    out.append((message.id, message))
-                    if first_only:
-                        return tuple(out)
-        return tuple(out)
+        found = self._ascend(activity_id, self._meta_key_predicate(meta_key, meta_value), SearchOptions(), first_only)
+        return tuple((message.id, message) for _, message in found)
 
     @atomic_operation('activities.find_message_ascending')
     def kernel_find_message_ascending_atomic(self, start_activity_id, predicate, options):
@@ -995,13 +984,7 @@ class KernelActivityManager(KernelSubsystem):
         ключи, на которые у вызывающего есть право записи; чужие остаются как есть в любом режиме."""
         if mode == KEEP_META:
             return MetaMergeReport()
-        writable, invisible = [], 0
-        for key, value in source_meta.all_pairs_raw():
-            if key.area == AREA_GLOBAL or key.owner == owner:
-                writable.append((key, value))
-            else:
-                invisible += 1
-        current = {key.full: value for key, value in target.all_pairs_raw()}
+        writable, invisible, current, collisions = self._merge_plan(target, source_meta, owner)
         replaced, kept = [], []
         if mode == REPLACE_ALL:
             target.apply_raw(MetaMutation(OP_REPLACE_OWN, None, None, owner,
@@ -1016,10 +999,8 @@ class KernelActivityManager(KernelSubsystem):
                     target.apply_raw(MetaMutation(OP_SET, key.area, key.full, owner, value=value))
             replaced = [key.name for key, value in writable if key.full in current and current[key.full] != value]
             return MetaMergeReport(tuple(replaced), (), invisible)
-        collisions = [(key, value) for key, value in writable if key.full in current and current[key.full] != value]
         if mode == MERGE_STRICT and collisions:
-            names = ', '.join(key.name for key, _ in collisions)
-            raise MetaModeError(f'строгое слияние меты: коллизии по ключам {names} — операция не выполнена')
+            self._refuse_strict(collisions)
         for key, value in writable:
             collided = key.full in current and current[key.full] != value
             if collided and mode == MERGE_KEEP:
@@ -1047,8 +1028,7 @@ class KernelActivityManager(KernelSubsystem):
         owner = _identity()
 
         def apply():
-            chunks = tuple(self._unique_chunk(activity._feed, chunk) if custom_tail(chunk.id) is not None else chunk
-                           for chunk in source_message.chunks_non_atomic())
+            chunks = tuple(self._unique_chunk(activity._feed, chunk) for chunk in source_message.chunks_non_atomic())
             message._replace_chunks(chunks)
             return self._merge_meta(message.meta, source_message.meta, meta_mode, owner)
         if meta_mode == MERGE_STRICT:
@@ -1058,12 +1038,28 @@ class KernelActivityManager(KernelSubsystem):
                             data=True, meta=meta_mode != KEEP_META)
 
     @staticmethod
-    def _merge_meta_dry_run(target, source_meta, owner):
+    def _merge_plan(target, source_meta, owner):
+        """Отбор для слияния меты без записи: `(writable, invisible, current, collisions)` — пары источника, на
+        которые у `owner` есть право записи; число чужих; действующая мета по полному имени; коллизии значений."""
+        writable, invisible = [], 0
+        for key, value in source_meta.all_pairs_raw():
+            if key.area == AREA_GLOBAL or key.owner == owner:
+                writable.append((key, value))
+            else:
+                invisible += 1
         current = {key.full: value for key, value in target.all_pairs_raw()}
-        collisions = [key.name for key, value in source_meta.all_pairs_raw()
-                      if (key.area == AREA_GLOBAL or key.owner == owner) and key.full in current and current[key.full] != value]
+        collisions = [(key, value) for key, value in writable if key.full in current and current[key.full] != value]
+        return writable, invisible, current, collisions
+
+    @staticmethod
+    def _refuse_strict(collisions):
+        names = ', '.join(key.name for key, _ in collisions)
+        raise MetaModeError(f'строгое слияние меты: коллизии по ключам {names} — операция не выполнена')
+
+    def _merge_meta_dry_run(self, target, source_meta, owner):
+        collisions = self._merge_plan(target, source_meta, owner)[3]
         if collisions:
-            raise MetaModeError(f'строгое слияние меты: коллизии по ключам {", ".join(collisions)} — операция не выполнена')
+            self._refuse_strict(collisions)
 
     @atomic_operation('activities.replace_or_add_message')
     def kernel_replace_or_add_message_atomic(self, activity_id, message_id_or_none, message):
@@ -1079,8 +1075,8 @@ class KernelActivityManager(KernelSubsystem):
         owner = _identity()
 
         def apply():
-            existing._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk) if custom_tail(chunk.id) is not None
-                                           else chunk for chunk in message.chunks_non_atomic()))
+            existing._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk)
+                                           for chunk in message.chunks_non_atomic()))
             self._merge_meta(existing.meta, message.meta, MERGE_SILENT, owner)
             return existing.id
         return self._change(REPLACE_OR_ADD, activity, existing, 'replace or add', apply, data=True, meta=True)
@@ -1122,8 +1118,9 @@ class KernelActivityManager(KernelSubsystem):
         activity = self._activity(activity_id)
         new_messages = tuple(self._check_message(message) for message in new_messages)
         matched = []
+        predicate = self._meta_key_predicate(meta_key, None)
         for message in activity._feed.messages():
-            if self._meta_matches(message, meta_key, None):
+            if predicate.matches(message):
                 matched.append(message)
             elif stop_when_key_not_found:
                 break

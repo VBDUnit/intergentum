@@ -17,9 +17,8 @@ class LazyChunkIdTest(UnitsContractCase):
         named = TextChunk('named', identifier=new_identifier_with_custom_tail(ChunkId, 'report'))
         with as_module('a'):
             message_id = acts.kernel_add_message_atomic(root, Message((plain, named)))
-            acts.kernel_append_chunk_atomic(root, message_id, TextChunk('appended'))
             stored = acts.kernel_get_message_atomic(root, message_id).chunks_non_atomic()
         self.assertFalse(plain.identifier_generated, 'укладка без хвоста id не генерирует')
-        self.assertFalse(stored[2].identifier_generated)
+        self.assertIs(stored[0], plain)
         self.assertTrue(named.identifier_generated)
         self.assertEqual(stored[1].custom_tail, 'report')

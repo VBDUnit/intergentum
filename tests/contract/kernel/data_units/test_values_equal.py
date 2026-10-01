@@ -21,8 +21,9 @@ TABLE = (
     ('A', 'a', False, True),
     ('A', 'a', True, False),
     ('Ёж', 'ёж', False, True),
-    ((1,), [1], False, True),
-    ([1, 'a'], (1, 'a'), False, True),
+    ((1,), [1], False, False),             # контейнеры — через `==`: кортеж и список не равны
+    ([1, 'a'], [1, 'a'], False, True),
+    ((1, 'a'), (1, 'A'), False, False),     # внутри контейнеров регистр не складывается
     ({'k': 1}, {'k': 1}, False, True),
     ('1', 1, False, False),
     (None, None, False, True),

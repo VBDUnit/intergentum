@@ -11,6 +11,7 @@ import numbers
 
 from kernel.entities.identifiers import Identifier
 from kernel.entities.message import ServiceAuthor
+from kernel.lib.values import values_equal
 
 COND_EXISTS = 'exists'
 COND_EQUALS = 'equals'
@@ -42,12 +43,6 @@ ANY = _Any()
 
 class PredicateError(TypeError):
     """Предикат не декларативный (callable, чужой тип) или составлен с ошибкой."""
-
-
-def _values_equal(left, right):
-    if isinstance(left, str) and isinstance(right, str):
-        return left.casefold() == right.casefold()           # текст — без учёта регистра (концепт 040)
-    return left == right
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -104,9 +99,9 @@ def _compare(condition, value, wanted):
     if condition == COND_EXISTS:
         return True
     if condition == COND_EQUALS:
-        return _values_equal(value, wanted)
+        return values_equal(value, wanted)                   # текст — без учёта регистра (концепт 040)
     if condition == COND_NOT_EQUALS:
-        return not _values_equal(value, wanted)
+        return not values_equal(value, wanted)
     if not isinstance(value, numbers.Number) or not isinstance(wanted, numbers.Number):
         return False
     if condition == COND_GREATER:
@@ -127,10 +122,12 @@ def check_predicate(predicate):
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class SearchOptions:
-    """Опции восходящего поиска (арх 040 §3.2): пропустить стартовую; не выше непосредственного эмиттера;
-    направление по ленте; лимит просмотренных сообщений; отдавать снимки вместо живых ссылок."""
+    """Опции восходящего поиска (арх 040 §3.2): пропустить стартовую; не выше стартовой (только её лента); не выше
+    непосредственного эмиттера; направление по ленте; лимит просмотренных сообщений; отдавать снимки вместо живых
+    ссылок."""
 
     skip_start: bool = False
+    stop_at_start: bool = False
     stop_at_emitter: bool = False
     backwards: bool = True
     limit: int | None = None
@@ -139,3 +136,5 @@ class SearchOptions:
     def __post_init__(self):
         if self.limit is not None and (not isinstance(self.limit, int) or isinstance(self.limit, bool) or self.limit < 1):
             raise PredicateError(f'лимит просмотренных — целое ≥ 1 или None, получено {self.limit!r}')
+        if self.stop_at_start and self.skip_start:
+            raise PredicateError('stop_at_start вместе со skip_start не оставляет ни одной ленты')
