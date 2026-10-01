@@ -41,7 +41,7 @@ from kernel.entities.random import process_random_bytes
 from kernel.events import EventPayload, declare_operation_events
 from kernel.lib import wildcards
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import spawn_kernel_task
+from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
 from kernel.tools import gates, texts
 from kernel.tools.errors import (NotInToolBodyError, ToolArgumentsError, ToolDeletingError, ToolDisabledError,
                                  ToolInUseError, ToolNotFoundError, ToolRegistrationError)
@@ -55,6 +55,7 @@ from kernel.tools.model import (ABSENT, ADDITIONAL_TOOLS_DESCRIPTION, ADDITIONAL
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
 from sync.base import in_loop_thread
+from sync.tasks import TaskHandle
 from sync.collections_concurrent import ConcurrentDict
 from sync.collections_rw import ReadWriteDict
 from sync.timers import AsyncPeriodicTimer
@@ -152,7 +153,6 @@ class KernelToolManager(KernelSubsystem):
         self._changes = AsyncAutoResetEvent(name='tools.changes')
         self._timer = None
         self._loop = None
-        self._pending = []
         self._events = None
         self._activities = None
         self._variant = 0
@@ -173,20 +173,11 @@ class KernelToolManager(KernelSubsystem):
             if execution.stop_reason is None:
                 execution.stop_reason = STOP_SHUTDOWN
                 self._cancel_task(execution)
-        self._pending.clear()
 
     def _on_event_loop_attached(self, loop):
         self._loop = loop
-        self._timer.start(loop, spawn=self._spawn)
-        scheduled = 0
-        pending, self._pending = self._pending, []
-        for execution in pending:
-            self._schedule(execution, loop)
-            scheduled += 1
-        return scheduled
-
-    def _spawn(self, fn, *, name, loop):
-        return spawn_kernel_task(fn, name=name, loop=loop, context=detached_context())
+        self._timer.start(loop, spawn=spawn_detached_kernel_task)
+        return 0
 
     # --- служебное ---
 
@@ -784,24 +775,12 @@ class KernelToolManager(KernelSubsystem):
     def _register_execution(self, execution):
         execution.started = system_acts.wall_clock_text()
         self._executions.set(execution.activity_id, execution)
-        loop = self._loop
-        if loop is None:
-            running = asyncio._get_running_loop()
-            if running is not None:
-                self._kernel._attach_event_loop(running)
-                self._notify('WARNING', 'kernel.loop_auto_attached',
-                             f'ядро прицепилось к работающему циклу само при запуске тула «{execution.tool_name}»: '
-                             f'сигнал kernel_attach_event_loop_non_atomic() не был дан')
-                loop = self._loop
-        if loop is None:
-            self._pending.append(execution)
-        else:
-            self._schedule(execution, loop)
-
-    def _schedule(self, execution, loop):
-        execution.handle = spawn_kernel_task(self._run_async, execution, name=f'tools.body:{execution.tool_name}',
-                                             loop=loop, on_done=lambda handle: self._task_done(execution, handle),
-                                             context=detached_context())
+        execution.handle = TaskHandle(f'tools.body:{execution.tool_name}',
+                                      lambda handle: self._task_done(execution, handle))
+        # Цикла ещё нет — дверь ядра копит до сигнала; работает без сигнала — прицепляет и шумит (070 §2 шаг 7).
+        schedule_or_defer_kernel_task(self._kernel, execution.handle, self._run_async, (execution,),
+                                      context=detached_context(),
+                                      reason=f'запуске «{self._display_name(execution, self._language())}»')
 
     def _task_done(self, execution, handle):
         """Задача-обвязка завершилась, а запись исполнения жива: отмена прилетела до первой строки обвязки (снос
@@ -1066,5 +1045,5 @@ class KernelToolManager(KernelSubsystem):
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
         snapshot.update({'tools': len(self._view), 'aliases': len(self._alias_view),
-                         'running': self._executions.size(), 'pending': len(self._pending)})
+                         'running': self._executions.size(), 'pending': self._kernel.deferred_tasks_count()})
         return snapshot

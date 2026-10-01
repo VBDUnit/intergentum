@@ -6,10 +6,17 @@
 вида `task` поверх копии стека постановщика — всё, что выше него в стеке, исполняется в корутине;
 вложенные задачи дают несколько таких кадров. Слой `sync/` про кадры не знает (он ниже ядра), поэтому
 кадр ставит эта обёртка, а не `sync.tasks`.
+
+Здесь же — единственная дверь «поставить сейчас или по сигналу» (`schedule_or_defer_kernel_task`): цикл известен —
+задача ставится; сигнала «цикл запущен» (070 §2 шаг 7) не было, а цикл уже работает — ядро прицепляется к нему
+само и шумит одним оповещением `kernel.loop_auto_attached`; цикла нет — задача ложится в очередь отложенных
+`Kernel`, которую сигнал стравливает первой, до обхода подсистем. Менеджеры своих очередей и страховок не держат.
 """
+import asyncio
 import contextvars
 
 from kernel.action_context import ActionFrame, frame_scope
+from kernel.atomic import detached_context
 from sync.tasks import TaskHandle, schedule_task
 
 
@@ -29,4 +36,31 @@ def spawn_kernel_task(fn, *args, name, loop, on_done=None, context=None):
     """Создать ручку и поставить задачу ядра; контекст — снимок текущего, если не передан."""
     handle = TaskHandle(name, on_done)
     schedule_kernel_task(handle, fn, args, loop, context if context is not None else contextvars.copy_context())
+    return handle
+
+
+def spawn_detached_kernel_task(fn, *args, name, loop, on_done=None):
+    """Задача ядра с отсоединённым контекстом (`detached_context`): для постановки из-под замка и из таймеров
+    подсистем — кадры постановщика едут в задачу, флаги замка и обработчика нет."""
+    return spawn_kernel_task(fn, *args, name=name, loop=loop, on_done=on_done, context=detached_context())
+
+
+def schedule_or_defer_kernel_task(kernel, handle, fn, args, *, context, reason):
+    """Поставить `fn(*args)` задачей ядра сейчас, если цикл известен; иначе — прицепиться к работающему циклу
+    (страховка встраивания, 070 §2 шаг 7 — с оповещением `kernel.loop_auto_attached`, `reason` — при чём это
+    случилось, в предложном падеже) либо отложить до сигнала «цикл запущен». Возвращает ту же ручку."""
+    loop = kernel.event_loop
+    if loop is None:
+        running = asyncio._get_running_loop()
+        if running is not None:
+            kernel._attach_event_loop(running)
+            kernel.notifications.kernel_notify_atomic(
+                'WARNING', 'kernel.loop_auto_attached',
+                f'ядро прицепилось к работающему циклу само при {reason}: сигнал '
+                f'kernel_attach_event_loop_non_atomic() не был дан', source='kernel')
+            loop = running
+    if loop is None:
+        kernel._defer_task(handle, fn, args, context)
+    else:
+        schedule_kernel_task(handle, fn, args, loop, context)
     return handle

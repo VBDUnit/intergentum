@@ -19,7 +19,6 @@
 со снимком контекста. До сигнала «цикл запущен» асинхронные обработчики копятся и стравливаются по
 порядку (вердикт архитектора, 1.4).
 """
-import asyncio
 import dataclasses
 import inspect
 import re
@@ -37,8 +36,8 @@ from kernel.events.model import (EMPTY_RESULT, FORM_ASYNC_TASK, FORM_SYNC, FORMS
                                  EmitResult, EventKind, EventPayload, HandlerResult, Subscription, scope_of_name)
 from kernel.subsystem import KernelSubsystem
 from sync.atomic import Atomic
-from sync.collections_rw import ReadWriteDict, ReadWriteList, ReadWriteQueue
-from kernel.tasks import schedule_kernel_task
+from sync.collections_rw import ReadWriteDict, ReadWriteList
+from kernel.tasks import schedule_or_defer_kernel_task
 from sync.tasks import TaskHandle
 
 #: Имя типа события — английский snake_case в casefold (арх 050 §2); шаблон статичный, из кода.
@@ -87,9 +86,7 @@ class KernelEventManager(KernelSubsystem):
         #: `KernelLock` при регистрации; читается без замка (ссылка атомарна, содержимое не мутируется).
         self._view = {}
         self._by_id = ReadWriteDict('events.subscriptions')
-        self._pending = ReadWriteQueue('events.pending_async')
         self._ids = Atomic(0)
-        self._loop = None
         self._criticality = _default_criticality
         self._limit = kernel.settings.event_cascade_limit
         # Счётчики диагностики (арх 050 §1): не подписки, а Interlocked-счётчики.
@@ -114,17 +111,6 @@ class KernelEventManager(KernelSubsystem):
         """Опубликовать новый снимок реестра типов (под `KernelLock`); старый снимок дочитают его читатели."""
         self._view = dict(self._states.snapshot())
 
-    def _on_event_loop_attached(self, loop):
-        self._loop = loop
-        drained = 0
-        while True:
-            found, job = self._pending.try_dequeue()
-            if not found:
-                return drained
-            handle, fn, args, context = job
-            schedule_kernel_task(handle, fn, args, loop, context)
-            drained += 1
-
     # --- служебное ---
 
     def set_owner_criticality_resolver(self, resolver):
@@ -134,7 +120,8 @@ class KernelEventManager(KernelSubsystem):
         self._criticality = resolver
 
     def pending_async_count(self):
-        return self._pending.size()
+        """Сколько задач ждёт сигнала «цикл запущен» — очередь отложенных ядра (дверь `kernel/tasks.py`)."""
+        return self._kernel.deferred_tasks_count()
 
     def has_subscribers(self, name):
         """Есть ли подписчики у типа — чтение опубликованного снимка без замков (горячий путь эмитентов)."""
@@ -433,17 +420,6 @@ class KernelEventManager(KernelSubsystem):
         # Снимок контекста момента эмита — один на фазу; флаги замка и обработчика в задачу не едут: эмит из-под
         # замка или из синхронного обработчика иначе запретил бы асинхронному обработчику акты (заход 1.6).
         context = detached_context()
-        loop = self._loop
-        if loop is None:
-            running = asyncio._get_running_loop()
-            if running is not None:
-                # Страховка встраивания (070 §2 шаг 7): сигнала не было, а эмит пришёл из корутины работающего
-                # цикла — прицепляемся сами и шумим: любая самостоятельность ядра — WARNING.
-                self._kernel._attach_event_loop(running)
-                self._notify('WARNING', 'kernel.loop_auto_attached',
-                             f'ядро прицепилось к работающему циклу само при эмите «{name}»: сигнал '
-                             f'kernel_attach_event_loop_non_atomic() не был дан')
-                loop = self._loop
         tasks = []
         for sub in state.async_view:
             if self._is_echo(sub.owner, name):
@@ -452,11 +428,9 @@ class KernelEventManager(KernelSubsystem):
                 continue
             handle = TaskHandle(f'{sub.owner}:{getattr(sub.handler, "__name__", "?")}@{name}',
                                 on_done=self._make_done_callback(sub, name))
-            job = (handle, self._run_handler, (sub, payload, name), context)
-            if loop is None:
-                self._pending.enqueue(job)                # цикла ещё нет — копим до сигнала «цикл запущен»
-            else:
-                schedule_kernel_task(handle, self._run_handler, (sub, payload, name), loop, context)
+            # Цикла ещё нет — дверь ядра копит до сигнала «цикл запущен»; есть — ставит; работает без сигнала — прицепляет.
+            schedule_or_defer_kernel_task(self._kernel, handle, self._run_handler, (sub, payload, name),
+                                          context=context, reason=f'эмите «{name}»')
             tasks.append(handle)
         return tuple(tasks)
 
@@ -484,7 +458,8 @@ class KernelEventManager(KernelSubsystem):
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
         snapshot.update({'kinds': self._states.size(), 'subscriptions': self._by_id.size(),
-                         'pending_async': self._pending.size(), 'loop_attached': self._loop is not None,
+                         'pending_async': self.pending_async_count(),
+                         'loop_attached': self._kernel.event_loop is not None,
                          'emits': self._emits.get(), 'vetoes': self._vetoes.get(), 'stops': self._stops.get(),
                          'cascades_cut': self._cascades_cut.get(), 'substitutions': self._substitutions.get(),
                          'echoes': self._echoes.get()})

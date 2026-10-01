@@ -21,7 +21,6 @@
 `deque` (обратный вызов слабой ссылки срабатывает в произвольном потоке в произвольной точке, любой замок там —
 дедлок). Порядок захвата: `KernelLock` → реестр → замок блока; под замком блока реестры не трогаются.
 """
-import asyncio
 import collections
 import os
 
@@ -37,7 +36,7 @@ from kernel.blocks.model import (ALWAYS_COLD, ALWAYS_HOT, CHANGING, COLD, FILE_L
                                  FileBacking, FileUse, FullBody, Header, SwapState, TemperatureOutcome)
 from kernel.entities.random import process_random_bytes
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import schedule_kernel_task, spawn_kernel_task
+from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
 from sync.async_floor import AsyncLock
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
@@ -139,7 +138,6 @@ class KernelBlockManager(KernelSubsystem):
         self._acts = None
         self._memory_act = None
         self._loop = None
-        self._pending = []                                  # операции, ждущие цикла (до сигнала «цикл запущен»)
         self._timer = None
         self._cycle_lock = AsyncLock('blocks.cycle')
         self._watch_talon = None
@@ -179,16 +177,8 @@ class KernelBlockManager(KernelSubsystem):
 
     def _on_event_loop_attached(self, loop):
         self._loop = loop
-        self._timer.start(loop, spawn=self._spawn)
-        scheduled = 0
-        pending, self._pending = self._pending, []
-        for op in pending:
-            schedule_kernel_task(op.handle, self._operate_async, (op,), loop, detached_context())
-            scheduled += 1
-        return scheduled
-
-    def _spawn(self, fn, *, name, loop):
-        return spawn_kernel_task(fn, name=name, loop=loop, context=detached_context())
+        self._timer.start(loop, spawn=spawn_detached_kernel_task)
+        return 0
 
     # --- служебное ---
 
@@ -486,20 +476,9 @@ class KernelBlockManager(KernelSubsystem):
         if previous is not None:
             return previous
         op.handle = TaskHandle(f'blocks.{kind}:{block._key}')
-        loop = self._loop
-        if loop is None:
-            running = asyncio._get_running_loop()
-            if running is not None:
-                # Страховка встраивания (070 §2 шаг 7): цикл есть, сигнала не было — прицепляемся и шумим.
-                self._kernel._attach_event_loop(running)
-                self._notify('WARNING', 'kernel.loop_auto_attached',
-                             f'ядро прицепилось к работающему циклу само при операции {kind} блока {block._key}: '
-                             f'сигнал kernel_attach_event_loop_non_atomic() не был дан')
-                loop = self._loop
-        if loop is None:
-            self._pending.append(op)
-        else:
-            schedule_kernel_task(op.handle, self._operate_async, (op,), loop, detached_context())
+        # Цикла ещё нет — дверь ядра копит до сигнала; работает без сигнала — прицепляет и шумит (070 §2 шаг 7).
+        schedule_or_defer_kernel_task(self._kernel, op.handle, self._operate_async, (op,), context=detached_context(),
+                                      reason=f'операции {kind} блока {block._key}')
         return op
 
     async def _operate_async(self, op):

@@ -18,7 +18,7 @@
 """
 from kernel import system_acts
 from kernel.action_context import ActionFrame, frame_scope
-from kernel.atomic import atomic_operation, detached_context, silent_acts_scope
+from kernel.atomic import atomic_operation, silent_acts_scope
 from kernel.events import KERNEL_OWNER
 from kernel.acts.errors import ActNotRegisteredError
 from kernel.globals.errors import GlobalVariableError
@@ -26,7 +26,7 @@ from kernel.globals.hooks import GlobalsHooks
 from kernel.globals.model import GLOBAL_VAR_CHANGED, GLOBAL_VAR_READ, GlobalVarChangedPayload, GlobalVarReadPayload
 from kernel.subsystem import KernelSubsystem
 from kernel import language as language_module
-from kernel.tasks import spawn_kernel_task
+from kernel.tasks import spawn_detached_kernel_task
 from sync.base import in_loop_thread
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
@@ -113,11 +113,8 @@ class KernelGlobalVariablesManager(KernelSubsystem):
 
     def _on_event_loop_attached(self, loop):
         self._loop = loop
-        self._timer.start(loop, spawn=self._spawn)
+        self._timer.start(loop, spawn=spawn_detached_kernel_task)
         return 0
-
-    def _spawn(self, fn, *, name, loop):
-        return spawn_kernel_task(fn, name=name, loop=loop, context=detached_context())
 
     @property
     def is_root(self):

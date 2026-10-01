@@ -103,14 +103,15 @@ class AutoAttachTest(UnitsAsyncContractCase):
             kernel.tools.kernel_register_tool_atomic('probe', noop_body, {'ru': 'тул', 'en': 'tool'},
                                                      (ToolArgument('x', 'text', {'ru': 'х', 'en': 'x'},
                                                                    optional=True),), default_timeout=0)
+        # Первое исполнение, которое регистрирует менеджер тулов, — ждун комнаты (у комнаты от двери тула нет).
         room_id, root = self.room(kernel)
+        self.assertIs(kernel.event_loop, asyncio.get_running_loop())
         with as_module('tester'):
             kernel.activities.kernel_create_tool_activity_atomic(root, ToolLaunchParams('probe', ()))
-            self.assertIs(kernel.event_loop, asyncio.get_running_loop())
             kernel.activities.kernel_create_tool_activity_atomic(root, ToolLaunchParams('probe', ()))
         warned = self._warnings(kernel)
         self.assertEqual(len(warned), 1)
-        self.assertIn('probe', str(warned[0].payload))
+        self.assertIn('tool-less room', str(warned[0].payload))
         self.assertEqual(warned[0].source, 'kernel')
 
 
