@@ -300,6 +300,13 @@ class KernelActivityManager(KernelSubsystem):
         found, children = self._children.try_get(activity_id)
         return children if found else ()
 
+    @atomic_operation('activities.get_activities_of_tool')
+    def kernel_get_activities_of_tool_atomic(self, tool_name):
+        """Кортеж id живых инструментальных активностей с этим именем тула (у комнатного тула — порождённые им
+        комнаты: они носят его имя). Занятость тула при удалении (арх 044 §5) менеджер тулов спрашивает здесь."""
+        return tuple(activity.id for activity in self._registry.values_snapshot()
+                     if isinstance(activity, ToolActivity) and activity.tool_name == tool_name)
+
     @atomic_operation('activities.find_live_emitter')
     def kernel_find_live_emitter_atomic(self, activity_id):
         """Ближайший живой предок по родословной; корневая жива, пока жива комната — для неё это сама комната."""

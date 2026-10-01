@@ -262,8 +262,7 @@ class KernelToolManager(KernelSubsystem):
 
     def _live_activity_ids(self, name):
         """Живые инструментальные активности тула (у комнатного тула — порождённые им комнаты: у них его имя)."""
-        return tuple(activity.id for activity in self._activities._registry.values_snapshot()
-                     if isinstance(activity, ToolActivity) and activity.tool_name == name)
+        return self._activities.kernel_get_activities_of_tool_atomic(name)
 
     def _tool_busy(self, name):
         return bool(self._live_activity_ids(name)) or any(
@@ -755,7 +754,7 @@ class KernelToolManager(KernelSubsystem):
                              f'функция настройки корневой комнатного тула «{name}» (модуль «{spawner.owner}», '
                              f'комната {room.id.value}) упала: {error_text}')
                 return self._room_note(texts.ROOM_CONFIGURE_ERROR, language, room, name=name, error=error_text), error_text
-        if not self._activities._registry.contains(root.id):
+        if not self._activities.kernel_activity_exists_atomic(root.id):
             return (self._room_note(texts.ROOM_ROOT_DELETED, language, room, name=name),
                     'root activity deleted by the configure function')
         if not accepted:
@@ -875,6 +874,7 @@ class KernelToolManager(KernelSubsystem):
                         message = self._note(texts.LAUNCH_REFUSED, language, execution, name=name)
                         error_text = 'launch refused by the pre-launch check'
                 if allowed and execution.deferred_configure is not None:
+                    # CANON-QUESTION: ревью 1.1–1.10, F-21 — публичная функция менеджера активностей по вердикту §7.4 п.7.
                     message, error_text = self._activities._configure_room_root_atomic(
                         execution.activity_id, *execution.deferred_configure)
                     execution.deferred_configure = None
@@ -963,8 +963,8 @@ class KernelToolManager(KernelSubsystem):
         if not self._kernel.is_alive() or not self._executions.contains(execution.activity_id):
             return
         activity_id = execution.activity_id
-        found, activity = self._activities._registry.try_get(activity_id)
-        if found:
+        if self._activities.kernel_activity_exists_atomic(activity_id):
+            activity = self._activities.kernel_get_activity_atomic(activity_id)
             self._executions.try_remove(activity_id)
             self._finish_live(activity, execution.tool_name, execution.room_id, execution.stop_reason, outcome,
                               message, error_text)
@@ -984,6 +984,7 @@ class KernelToolManager(KernelSubsystem):
         удаление внутренней дверью (у комнаты — снос)."""
         activities = self._activities
         if message is not None:
+            # CANON-QUESTION: ревью 1.1–1.10, F-21 — укладка финального сообщения публичной функцией по вердикту §7.4 п.7.
             activities._place(activity, message, None)
         try:
             self._events.kernel_emit_lazy_atomic(TOOL_FINISHED, lambda: ToolFinishedPayload(
@@ -995,6 +996,7 @@ class KernelToolManager(KernelSubsystem):
             self._notify('ERROR', 'tools.finish_event_failed',
                          f'событие «{TOOL_FINISHED}» для «{tool_name}» ({activity.id.value}) сорвано: '
                          f'{type(error).__name__}: {error}; активность всё равно завершается')
+        # CANON-QUESTION: ревью 1.1–1.10, F-21 — финал активности обвязкой публичной функцией по вердикту §7.4 п.7.
         activities._delete_by_harness(activity.id)
         self._poke()
 
@@ -1007,6 +1009,7 @@ class KernelToolManager(KernelSubsystem):
                 return None
             await self._changes.try_wait_for(self._quantum_value())
         if activities.kernel_activity_exists_atomic(room_id):
+            # CANON-QUESTION: ревью 1.1–1.10, F-21 — снос содержимого комнаты публичной функцией по вердикту §7.4 п.7.
             activities._delete_room_contents_long_atomic(room_id)
         return None
 
