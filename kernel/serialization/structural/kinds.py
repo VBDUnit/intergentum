@@ -18,6 +18,8 @@ from kernel.serialization.record import Record
 from kernel.serialization.structural.modes import META_ALL
 from kernel.serialization.structural.registry import (DanglingBodyError, PackNeedsAsyncError, StructureError,
                                                       StructureKind, kernel_register_structure_kind_non_atomic)
+from kernel.serialization.structural.values import (LABEL_OBJECT_LINK, LABEL_SHARED_OBJECT, refuse_service_pack,
+                                                    refuse_service_unpack)
 
 LABEL_META = 0x0030
 LABEL_BINARY_CHUNK_BODY_REF = 0x0040
@@ -347,17 +349,22 @@ def _message_head(message, context):
             pack_meta(message.meta, context))
 
 
+def _message_children(message):
+    return message.chunks_non_atomic()
+
+
 def pack_message(message, context):
+    """Чанки — через обход значений контекста: чанк, встреченный и в сообщении, и рядом, едет один раз."""
     head = _message_head(message, context)
-    chunks = tuple(pack_chunk(chunk, context) for chunk in message.chunks_non_atomic())
+    chunks = tuple(context.pack_value_non_atomic(chunk) for chunk in _message_children(message))
     return Record(LABEL_MESSAGE, head + (chunks,))
 
 
 async def pack_message_async(message, context):
     head = _message_head(message, context)
     chunks = []
-    for chunk in message.chunks_non_atomic():
-        chunks.append(await pack_chunk_async(chunk, context))
+    for chunk in _message_children(message):
+        chunks.append(await context.pack_value_async(chunk))
     return Record(LABEL_MESSAGE, head + (tuple(chunks),))
 
 
@@ -397,7 +404,9 @@ KINDS_OF_THIS_LAYER = (
                   unpack_binary_body_ref_async),
     StructureKind(LABEL_BODY, VERSION, pack_body, unpack_body),
     StructureKind(LABEL_MESSAGE, VERSION, pack_message, unpack_message, pack_message_async, unpack_message_async,
-                  entity_types=(Message,)),
+                  entity_types=(Message,), children=_message_children),
+    StructureKind(LABEL_SHARED_OBJECT, VERSION, refuse_service_pack, refuse_service_unpack),
+    StructureKind(LABEL_OBJECT_LINK, VERSION, refuse_service_pack, refuse_service_unpack),
 )
 
 for _kind in KINDS_OF_THIS_LAYER:
@@ -405,5 +414,5 @@ for _kind in KINDS_OF_THIS_LAYER:
 del _kind
 
 __all__ = ['LABEL_META', 'LABEL_BINARY_CHUNK_BODY_REF', 'LABEL_TEXT_CHUNK', 'LABEL_BINARY_CHUNK_INLINE',
-           'LABEL_BINARY_CHUNK_FILE', 'LABEL_BODY', 'LABEL_MESSAGE', 'FILE_OWN', 'FILE_FOREIGN', 'FileReference',
+           'LABEL_BINARY_CHUNK_FILE', 'LABEL_BODY', 'LABEL_MESSAGE', 'LABEL_SHARED_OBJECT', 'LABEL_OBJECT_LINK', 'FILE_OWN', 'FILE_FOREIGN', 'FileReference',
            'BODY_PAYLOAD_BYTES', 'BODY_PAYLOAD_FILE', 'Chunk']

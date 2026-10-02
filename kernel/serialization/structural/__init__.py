@@ -17,7 +17,8 @@ from kernel.serialization.structural.context import (DetachedUnpackContext, Kern
 from kernel.serialization.structural.detached import FileBody
 from kernel.serialization.structural.kinds import (FILE_FOREIGN, FILE_KINDS, FILE_OWN, LABEL_BINARY_CHUNK_BODY_REF,
                                                    LABEL_BINARY_CHUNK_FILE, LABEL_BINARY_CHUNK_INLINE, LABEL_BODY,
-                                                   LABEL_MESSAGE, LABEL_META, LABEL_TEXT_CHUNK, FileReference)
+                                                   LABEL_MESSAGE, LABEL_META, LABEL_OBJECT_LINK, LABEL_SHARED_OBJECT,
+                                                   LABEL_TEXT_CHUNK, FileReference)
 from kernel.serialization.structural.modes import (BODY_BYTES, BODY_FILE_REF, BODY_FORMS, META_ALL, META_AREAS_MODES,
                                                    META_VISIBLE, RECIPIENT_DURABLE_STORAGE,
                                                    RECIPIENT_PROCESS_WITH_KERNEL, RECIPIENT_PROCESS_WITHOUT_KERNEL,
@@ -38,7 +39,7 @@ __all__ = [
     'BODY_BYTES', 'BODY_FILE_REF', 'BODY_FORMS', 'META_ALL', 'META_VISIBLE', 'META_AREAS_MODES',
     'FILE_OWN', 'FILE_FOREIGN', 'FILE_KINDS',
     'LABEL_META', 'LABEL_TEXT_CHUNK', 'LABEL_BINARY_CHUNK_INLINE', 'LABEL_BINARY_CHUNK_BODY_REF',
-    'LABEL_BINARY_CHUNK_FILE', 'LABEL_BODY', 'LABEL_MESSAGE',
+    'LABEL_BINARY_CHUNK_FILE', 'LABEL_BODY', 'LABEL_MESSAGE', 'LABEL_SHARED_OBJECT', 'LABEL_OBJECT_LINK',
     'StructureKind', 'kernel_register_structure_kind_non_atomic', 'kernel_find_structure_kind_non_atomic',
     'StructureError', 'StructureRegistryError', 'UnknownStructureError', 'StructureVersionError', 'DanglingBodyError',
     'ForeignOwnFileError', 'ForeignFileChangedError', 'DetachedBodyChangedError', 'PackModesError', 'PackNeedsAsyncError',

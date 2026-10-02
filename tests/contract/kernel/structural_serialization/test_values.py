@@ -49,7 +49,9 @@ class ValueShapesTest(StructuralContractCase):
         self.assertIs(type(packed), dict)
         self.assertEqual(packed['quality'], 90)
         self.assertIs(type(packed['frames']), list)
-        self.assertEqual([r.label for r in packed['frames']], [LABEL_BINARY_CHUNK_INLINE, LABEL_BINARY_CHUNK_INLINE])
+        self.assertEqual(packed['frames'][0].label, LABEL_SHARED_OBJECT, 'первый чанк встречается дважды — общий объект')
+        self.assertEqual(packed['frames'][0].fields[2].label, LABEL_BINARY_CHUNK_INLINE)
+        self.assertEqual(packed['frames'][1].label, LABEL_BINARY_CHUNK_INLINE)
         self.assertIs(type(packed['tags']), tuple)
         self.assertEqual(packed['tags'][0], 'a')
         self.assertEqual(packed['tags'][1].label, LABEL_TEXT_CHUNK)
@@ -58,7 +60,7 @@ class ValueShapesTest(StructuralContractCase):
         self.assertIs(type(packed['set']), frozenset)
         self.assertIsNone(packed['none'])
         self.assertEqual(packed['raw'].label, UNREGISTERED_LABEL, 'незарегистрированная запись — данные, остаётся записью')
-        self.assertEqual(packed['raw'].fields[1][0].label, LABEL_BINARY_CHUNK_INLINE, 'а поля её обходятся')
+        self.assertEqual(packed['raw'].fields[1][0].label, LABEL_OBJECT_LINK, 'а поля её обходятся: тот же чанк — ссылка')
         self.assertEqual(len(result.bodies), 0, 'без дедупликации тела — внутри записей')
         # Исходное значение не тронуто.
         self.assertIs(value['frames'][0], first)
@@ -80,7 +82,7 @@ class ValueShapesTest(StructuralContractCase):
         self.assertEqual(restored['misc'], value['misc'])
         self.assertEqual(restored['set'], frozenset({1, 2}))
         self.assertIsInstance(restored['raw'], Record)
-        self.assertIsInstance(restored['raw'].fields[1][0], BinaryChunk)
+        self.assertIs(restored['raw'].fields[1][0], restored['frames'][0], 'один чанк — один объект')
         self.assert_no_warnings(kernel)
 
     def test_elementary_value_passes_through_and_entity_at_root_is_a_record(self):
@@ -100,13 +102,14 @@ class ValueShapesTest(StructuralContractCase):
         context = PackContext(modes(dedup_bodies=False), kernel=kernel)
         packed = context.pack_value_non_atomic(value)
         context.finish_non_atomic()
-        self.assertEqual([r.label for r in packed[1]], [LABEL_MESSAGE, LABEL_MESSAGE])
-        self.assertEqual(packed[2]['reply_to'].label, LABEL_MESSAGE)
+        self.assertEqual([r.label for r in packed[1]], [LABEL_SHARED_OBJECT, LABEL_MESSAGE])
+        self.assertEqual(packed[1][0].fields[2].label, LABEL_MESSAGE)
+        self.assertEqual(packed[2]['reply_to'].label, LABEL_OBJECT_LINK)
         restored = KernelUnpackContext(kernel).unpack_value_non_atomic(packed)
         self.assertEqual(restored[0], 'batch')
         self.assertEqual([type(m) for m in restored[1]], [Message, Message])
         self.assertEqual([c.text for c in restored[1][1].chunks_non_atomic()], ['два'])
-        self.assertEqual(restored[2]['reply_to'].id, messages[0].id)
+        self.assertIs(restored[2]['reply_to'], restored[1][0], 'одно сообщение — один объект')
         self.assertEqual(restored[1][0].id, messages[0].id)
         self.assertEqual(bytes(restored[1][0].chunks_non_atomic()[1].try_read_all_atomic(limit=100)), payload(100, 3))
 
@@ -148,7 +151,8 @@ class ValueIdentityAndCyclesTest(StructuralContractCase):
         a['Field2'] = b
         b['Field'] = a
         for root, check in ((a, lambda r: (r['Field1'] is r, r['Field2']['Field'] is r, r['Field2']['name'] == 'b')),
-                            (b, lambda r: (r['Field']['Field2'] is r, r['Field']['Field1'] is r['Field']))):
+                            (b, lambda r: (r['Field']['Field2'] is r, r['Field']['Field1'] is r['Field'],
+                                           r['Field']['name'] == 'a'))):
             for unpack in (KernelUnpackContext(kernel), DetachedUnpackContext()):
                 context = PackContext(modes(), kernel=kernel)
                 packed = context.pack_value_non_atomic(root)
@@ -205,7 +209,7 @@ class ValueIdentityAndCyclesTest(StructuralContractCase):
         self.assertEqual(packed['msg'].fields[2].label, LABEL_MESSAGE)
         self.assertEqual(packed['msg'].fields[2].fields[-1][0].label, LABEL_OBJECT_LINK, 'чанк в сообщении — та же ссылка')
         self.assertEqual(packed['msg2'].label, LABEL_OBJECT_LINK)
-        self.assertEqual(len(result.bodies), 1, 'равные тела дедуплицированы ниже, по содержимому')
+        self.assertEqual(len(result.bodies), 2, 'дедупликация тел — по знаку тела: у двух чанков с равными байтами тела разные')
         unpack = KernelUnpackContext(kernel)
         for body in result.bodies:
             unpack.feed_body_non_atomic(body)
@@ -294,10 +298,10 @@ class ValueAsyncTest(StructuralAsyncContractCase):
             context.pack_value_non_atomic(value)
         packed = await context.pack_value_async(value)
         result = context.finish_non_atomic()
-        cold_records = (packed['frames'][1], packed['msg'].fields[-1][0])
-        self.assertEqual([r.label for r in cold_records], [LABEL_BINARY_CHUNK_BODY_REF] * 2)
-        self.assertEqual(cold_records[0].fields[5], cold_records[1].fields[5], 'тело холодного уехало один раз')
-        self.assertEqual(len(result.bodies), 2, 'горячее и холодное — по записи тела')
+        self.assertEqual(packed['frames'][1].label, LABEL_SHARED_OBJECT, 'холодный чанк встречается дважды')
+        self.assertEqual(packed['frames'][1].fields[2].label, LABEL_BINARY_CHUNK_BODY_REF)
+        self.assertEqual(packed['msg'].fields[-1][0].label, LABEL_OBJECT_LINK, 'в сообщении — ссылка на тот же объект')
+        self.assertEqual(len(result.bodies), 2, 'горячее и холодное — по записи тела, холодное читалось один раз')
         unpack = KernelUnpackContext(kernel)
         for body in result.bodies:
             unpack.feed_body_non_atomic(body)

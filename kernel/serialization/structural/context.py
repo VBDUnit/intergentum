@@ -11,6 +11,10 @@
 Контекст восстановления хранит записи тел, которыми его накормили (ссылка без тела — ошибка), и даёт видам
 фабрики сущностей: с ядром — функции ядра (чанк из байт, чанк-ссылка из чужого файла со сверкой привезённого
 отпечатка; собственный файл другого ядра — отказ), без ядра — чанки стороны без ядра.
+
+Всё, что контексты принимают, идёт одним путём — обходом значений (`values`): сущность по одной — частный случай
+значения. Обход живёт один внешний вызов (память объектов — повторы и кольца), вложенные вызовы из видов (чанки
+сообщения) продолжают тот же обход. Контекст — одной нити: это одна передача, не разделяемое состояние.
 """
 import collections
 
@@ -34,6 +38,15 @@ PackResult = collections.namedtuple('PackResult', 'bodies hold_id')
 #: План тела одного чанка: `reference` — ссылка на файл либо `None` (тело байтами).
 BodyPlan = collections.namedtuple('BodyPlan', 'reference')
 
+_CHUNKS = (TextChunk, BinaryChunk, DetachedBinaryChunk)
+
+
+def _expect(value, types, what):
+    if not isinstance(value, types):
+        names = ', '.join(t.__name__ for t in (types if isinstance(types, tuple) else (types,)))
+        raise TypeError(f'{what} — {names}, получено {type(value).__name__}')
+    return value
+
 
 class PackContext:
     """Одна передача: режимы, дедупликация тел, удержание. Методы носят класс операции в имени."""
@@ -54,6 +67,7 @@ class PackContext:
         self._hold_id = None
         self._own_file_refs = 0
         self._finished = False
+        self._walk = None
 
     @property
     def modes(self):
@@ -73,39 +87,53 @@ class PackContext:
 
     # --- укладка ---
 
-    def pack_meta_non_atomic(self, meta):
-        return kinds.pack_meta(meta, self)
-
-    def pack_text_chunk_non_atomic(self, chunk):
-        return kinds.pack_text_chunk(chunk, self)
-
-    def pack_chunk_non_atomic(self, chunk):
-        """Текст, тело в памяти или ссылка — синхронно; тело из файла байтами — `PackNeedsAsyncError`."""
-        self._check_open()
-        return kinds.pack_chunk(chunk, self)
-
-    async def pack_chunk_async(self, chunk):
-        self._check_open()
-        return await kinds.pack_chunk_async(chunk, self)
-
-    def pack_message_non_atomic(self, message):
-        self._check_open()
-        return kinds.pack_message(message, self)
-
-    async def pack_message_async(self, message):
-        self._check_open()
-        return await kinds.pack_message_async(message, self)
-
     def pack_value_non_atomic(self, value):
-        """Значение любой формы и вложенности (словари, списки, кортежи, множества, записи; внутри — чанки,
-        сообщения, мета): та же форма, сущности — записями по режимам контекста. Кольцо ссылок —
-        `ValueCycleError`, чужой тип — `UnsupportedValueError`, тело из файла байтами — `PackNeedsAsyncError`."""
+        """Значение любой формы, вложенности и топологии ссылок (словари, списки, кортежи, множества, записи;
+        внутри — чанки, сообщения, мета; повторы и кольца): та же форма, сущности — записями по режимам контекста,
+        повторный объект — ссылкой. Чужой тип — `UnsupportedValueError`, тело из файла байтами —
+        `PackNeedsAsyncError`."""
         self._check_open()
-        return values.pack_value(value, self)
+        walk, outermost = self._value_walk()
+        try:
+            return walk.pack(value)
+        finally:
+            if outermost:
+                self._walk = None
 
     async def pack_value_async(self, value):
         self._check_open()
-        return await values.pack_value_async(value, self)
+        walk, outermost = self._value_walk()
+        try:
+            return await walk.pack_async(value)
+        finally:
+            if outermost:
+                self._walk = None
+
+    def pack_meta_non_atomic(self, meta):
+        return self.pack_value_non_atomic(_expect(meta, Meta, 'мета'))
+
+    def pack_text_chunk_non_atomic(self, chunk):
+        return self.pack_value_non_atomic(_expect(chunk, TextChunk, 'текстовый чанк'))
+
+    def pack_chunk_non_atomic(self, chunk):
+        """Текст, тело в памяти или ссылка — синхронно; тело из файла байтами — `PackNeedsAsyncError`."""
+        return self.pack_value_non_atomic(_expect(chunk, _CHUNKS, 'чанк'))
+
+    async def pack_chunk_async(self, chunk):
+        return await self.pack_value_async(_expect(chunk, _CHUNKS, 'чанк'))
+
+    def pack_message_non_atomic(self, message):
+        return self.pack_value_non_atomic(_expect(message, Message, 'сообщение'))
+
+    async def pack_message_async(self, message):
+        return await self.pack_value_async(_expect(message, Message, 'сообщение'))
+
+    def _value_walk(self):
+        """Текущий обход значений: внешний вызов рождает его, вложенные (из видов) продолжают."""
+        if self._walk is None:
+            self._walk = values.PackWalk(self)
+            return self._walk, True
+        return self._walk, False
 
     def finish_non_atomic(self):
         """Закрыть контекст: записи тел и удержание — вызывающему; он отпускает удержание сам. Удержание, под
@@ -167,6 +195,7 @@ class _UnpackContext:
 
     def __init__(self):
         self._bodies = {}
+        self._walk = None
 
     def feed_body_non_atomic(self, record):
         """Зарегистрировать запись тела; записи тел обязаны приходить раньше ссылок на них."""
@@ -182,27 +211,40 @@ class _UnpackContext:
                                     f'(записи тел идут раньше ссылок)')
         return found
 
-    def unpack_non_atomic(self, record):
-        """Запись → сущность без ввода-вывода; нужен файл — `PackNeedsAsyncError`."""
-        if not isinstance(record, Record):
-            raise TypeError(f'восстанавливается запись (Record), получено {type(record).__name__}')
-        return kind_of(record).unpack(record, self)
-
-    async def unpack_async(self, record):
-        if not isinstance(record, Record):
-            raise TypeError(f'восстанавливается запись (Record), получено {type(record).__name__}')
-        kind = kind_of(record)
-        if kind.unpack_async is not None:
-            return await kind.unpack_async(record, self)
-        return kind.unpack(record, self)
-
     def unpack_value_non_atomic(self, value):
         """Значение любой формы с записями зарегистрированных видов внутри → та же форма с живыми сущностями;
-        прочие записи — данные. Кольцо — `ValueCycleError`, чужой тип — `UnsupportedValueError`."""
-        return values.unpack_value(value, self)
+        общие объекты и кольца — с той же идентичностью; прочие записи — данные. Чужой тип —
+        `UnsupportedValueError`; нужен файл — `PackNeedsAsyncError`."""
+        walk, outermost = self._value_walk()
+        try:
+            return walk.unpack(value, outermost)
+        finally:
+            if outermost:
+                self._walk = None
 
     async def unpack_value_async(self, value):
-        return await values.unpack_value_async(value, self)
+        walk, outermost = self._value_walk()
+        try:
+            return await walk.unpack_async(value, outermost)
+        finally:
+            if outermost:
+                self._walk = None
+
+    def unpack_non_atomic(self, record):
+        """Запись сущности → сущность без ввода-вывода; незнакомая метка — `UnknownStructureError` (здесь запись
+        обещана быть сущностью, в отличие от записи-данных внутри значения); нужен файл — `PackNeedsAsyncError`."""
+        kind_of(_expect(record, Record, 'восстанавливаемая запись'))
+        return self.unpack_value_non_atomic(record)
+
+    async def unpack_async(self, record):
+        kind_of(_expect(record, Record, 'восстанавливаемая запись'))
+        return await self.unpack_value_async(record)
+
+    def _value_walk(self):
+        if self._walk is None:
+            self._walk = values.UnpackWalk(self)
+            return self._walk, True
+        return self._walk, False
 
     # --- фабрики для видов ---
 

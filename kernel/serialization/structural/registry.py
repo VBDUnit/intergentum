@@ -71,7 +71,8 @@ class UnsupportedValueError(StructureError, TypeError):
 class StructureKind:
     """Вид структуры: метка, версия раскладки, укладчик и восстановитель (`fn(значение, контекст)`), при нужде —
     их асинхронные двойники (чтение тел из файлов); `entity_types` — классы сущностей, которые обход значений
-    укладывает этим видом (по `isinstance`, через цепочку наследования)."""
+    укладывает этим видом (по `isinstance`, через цепочку наследования); `children` — функция «сущность → её вложенные
+    сущности» (чанки сообщения; сообщения ленты в 1.15), по которой обход считает повторы объектов внутри сущностей."""
 
     label: int
     version: int
@@ -80,6 +81,7 @@ class StructureKind:
     pack_async: object = None
     unpack_async: object = None
     entity_types: tuple = ()
+    children: object = None
 
     def __post_init__(self):
         if type(self.label) is not int or self.label < 0:
@@ -95,6 +97,8 @@ class StructureKind:
                 raise StructureRegistryError(f'{name} вида 0x{self.label:04x} — вызываемый объект или None')
         if type(self.entity_types) is not tuple or not all(isinstance(item, type) for item in self.entity_types):
             raise StructureRegistryError(f'entity_types вида 0x{self.label:04x} — кортеж классов')
+        if self.children is not None and not callable(self.children):
+            raise StructureRegistryError(f'children вида 0x{self.label:04x} — вызываемый объект или None')
 
 
 _KINDS = ReadWriteDict('serialization.structural.kinds')
