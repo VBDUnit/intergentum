@@ -6,4 +6,4 @@
 
 [session]
 area = "kernel"                                   # ядро и слой примитивов sync/ (модули — чужая область)
-tz = "phase1_revision_review2"           # второе ревью ревизии 1.1–1.10 (code_reviews/phase1_revision_review2.md)
+tz = "TZ_phase1_11a_structural_serialization"   # структурный слой сериализации (TZ_phase1_11a_structural_serialization.md)
