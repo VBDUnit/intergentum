@@ -110,7 +110,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_find_messages_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:795 |  |
 | `kernel_find_messages_iterative_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:855 |  |
 | `kernel_find_repetition_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:325 |  |
-| `kernel_find_structure_kind_non_atomic` | — | kernel/serialization/structural/registry.py:99 |  |
+| `kernel_find_structure_kind_non_atomic` | — | kernel/serialization/structural/registry.py:119 |  |
 | `kernel_find_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/tools/manager.py:527 |  |
 | `kernel_find_tools_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/tools/manager.py:551 |  |
 | `kernel_find_top_room_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_autocompress.md | kernel/activities/manager.py:344 |  |
@@ -192,7 +192,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_register_event_kind_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:138 |  |
 | `kernel_register_link_block_atomic` | — | kernel/blocks/manager.py:474 |  |
 | `kernel_register_simple_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/tools/manager.py:354 |  |
-| `kernel_register_structure_kind_non_atomic` | — | kernel/serialization/structural/registry.py:90 |  |
+| `kernel_register_structure_kind_non_atomic` | — | kernel/serialization/structural/registry.py:105 |  |
 | `kernel_register_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/tools/manager.py:305 |  |
 | `kernel_register_tool_room_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | kernel/tools/manager.py:332 |  |
 | `kernel_release_swap_files_atomic` | — | kernel/blocks/manager.py:967 |  |
@@ -266,7 +266,7 @@ _префикс `Kernel` — привилегия ядра_
 | `KernelSnapshotManager` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `KernelSubsystem` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/subsystem.py:16 |  |
 | `KernelToolManager` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/tools/manager.py:134 |  |
-| `KernelUnpackContext` | — | kernel/serialization/structural/context.py:203 |  |
+| `KernelUnpackContext` | — | kernel/serialization/structural/context.py:222 |  |
 
 ## Глобальные переменные ядерного сегмента
 
@@ -1748,7 +1748,7 @@ _канонические имена по именам арх-доков_
 - `kernel_drop_quarantine_atomic` — есть в коде (kernel/acts/manager.py:424), нет в доках
 - `kernel_find_activity_atomic` — есть в коде (kernel/activities/manager.py:292), нет в доках
 - `kernel_find_current_tool_atomic` — есть в коде (kernel/tools/manager.py:586), нет в доках
-- `kernel_find_structure_kind_non_atomic` — есть в коде (kernel/serialization/structural/registry.py:99), нет в доках
+- `kernel_find_structure_kind_non_atomic` — есть в коде (kernel/serialization/structural/registry.py:119), нет в доках
 - `kernel_finish_activity_atomic` — есть в коде (kernel/activities/manager.py:624), нет в доках
 - `kernel_get_activities_of_tool_atomic` — есть в коде (kernel/activities/manager.py:326), нет в доках
 - `kernel_get_block_body_location_atomic` — есть в коде (kernel/blocks/manager.py:925), нет в доках
@@ -1775,7 +1775,7 @@ _канонические имена по именам арх-доков_
 - `kernel_reclassify_block_atomic` — есть в коде (kernel/blocks/manager.py:709), нет в доках
 - `kernel_register_cold_block_atomic` — есть в коде (kernel/blocks/manager.py:479), нет в доках
 - `kernel_register_link_block_atomic` — есть в коде (kernel/blocks/manager.py:474), нет в доках
-- `kernel_register_structure_kind_non_atomic` — есть в коде (kernel/serialization/structural/registry.py:90), нет в доках
+- `kernel_register_structure_kind_non_atomic` — есть в коде (kernel/serialization/structural/registry.py:105), нет в доках
 - `kernel_release_swap_files_atomic` — есть в коде (kernel/blocks/manager.py:967), нет в доках
 - `kernel_request_temperature_async` — есть в коде (kernel/blocks/manager.py:510), нет в доках
 - `kernel_run_swap_cycle_async` — есть в коде (kernel/blocks/manager.py:987), нет в доках

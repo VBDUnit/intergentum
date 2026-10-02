@@ -39,7 +39,7 @@ class ValueShapesTest(StructuralContractCase):
         value = {'quality': 90, 'frames': [first, second], 'tags': ('a', text), 'meta': meta,
                  'misc': {('k', 1): decimal.Decimal('1.5'), 'when': datetime.datetime(2026, 1, 2, 3, 4, 5, 6)},
                  'set': frozenset({1, 2}), 'none': None, 'raw': Record(UNREGISTERED_LABEL, (1, [first]))}
-        context = PackContext(modes(), kernel=kernel)
+        context = PackContext(modes(dedup_bodies=False), kernel=kernel)
         packed = context.pack_value_non_atomic(value)
         result = context.finish_non_atomic()
         # Форма та же; сущности — записи своих видов; элементарные значения — как есть.
@@ -56,7 +56,7 @@ class ValueShapesTest(StructuralContractCase):
         self.assertIsNone(packed['none'])
         self.assertEqual(packed['raw'].label, UNREGISTERED_LABEL, 'незарегистрированная запись — данные, остаётся записью')
         self.assertEqual(packed['raw'].fields[1][0].label, LABEL_BINARY_CHUNK_INLINE, 'а поля её обходятся')
-        self.assertEqual(len(result.bodies), 0, 'горячие тела — внутри записей')
+        self.assertEqual(len(result.bodies), 0, 'без дедупликации тела — внутри записей')
         # Исходное значение не тронуто.
         self.assertIs(value['frames'][0], first)
         # Базовый слой принимает результат целиком; восстановление возвращает ту же форму с живыми сущностями.
@@ -94,7 +94,7 @@ class ValueShapesTest(StructuralContractCase):
         chunk = self.hot_chunk(kernel, payload(100, 3))
         messages = [Message((TextChunk('один'), chunk)), Message((TextChunk('два'),))]
         value = ('batch', messages, {'reply_to': messages[0]})
-        context = PackContext(modes(), kernel=kernel)
+        context = PackContext(modes(dedup_bodies=False), kernel=kernel)
         packed = context.pack_value_non_atomic(value)
         context.finish_non_atomic()
         self.assertEqual([r.label for r in packed[1]], [LABEL_MESSAGE, LABEL_MESSAGE])
@@ -167,9 +167,9 @@ class ValueCyclesTest(StructuralContractCase):
         context = PackContext(modes(), kernel=kernel)
         packed = context.pack_value_non_atomic(value)
         result = context.finish_non_atomic()
-        self.assertEqual(packed['left'][0].label, LABEL_BINARY_CHUNK_INLINE, 'первое вхождение — тело внутри')
-        self.assertEqual(packed['right'][0].label, LABEL_BINARY_CHUNK_BODY_REF, 'повтор — ссылка на запись тела')
-        self.assertEqual(packed['again'][1][0][0].label, LABEL_BINARY_CHUNK_BODY_REF)
+        records = (packed['left'][0], packed['right'][0], packed['again'][0][0], packed['again'][1][0][0])
+        self.assertEqual([r.label for r in records], [LABEL_BINARY_CHUNK_BODY_REF] * 4, 'дедупликация: тело — записью тела')
+        self.assertEqual({r.fields[5] for r in records}, {1}, 'все четыре вхождения — одна запись тела')
         self.assertEqual(len(result.bodies), 1)
         unpack = KernelUnpackContext(kernel)
         for body in result.bodies:
@@ -227,9 +227,10 @@ class ValueAsyncTest(StructuralAsyncContractCase):
             context.pack_value_non_atomic(value)
         packed = await context.pack_value_async(value)
         result = context.finish_non_atomic()
-        self.assertEqual(packed['frames'][1].label, LABEL_BINARY_CHUNK_INLINE)
-        self.assertEqual(packed['msg'].fields[-1][0].label, LABEL_BINARY_CHUNK_BODY_REF, 'тело холодного уехало один раз')
-        self.assertEqual(len(result.bodies), 1)
+        cold_records = (packed['frames'][1], packed['msg'].fields[-1][0])
+        self.assertEqual([r.label for r in cold_records], [LABEL_BINARY_CHUNK_BODY_REF] * 2)
+        self.assertEqual(cold_records[0].fields[5], cold_records[1].fields[5], 'тело холодного уехало один раз')
+        self.assertEqual(len(result.bodies), 2, 'горячее и холодное — по записи тела')
         unpack = KernelUnpackContext(kernel)
         for body in result.bodies:
             unpack.feed_body_non_atomic(body)

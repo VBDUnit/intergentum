@@ -7,9 +7,9 @@
 снимков; различаются только режимы (`PackModes`). О байтах слой не знает (это базовый слой), о том, что
 потребитель сделает с записями, — тоже.
 
-Публичная поверхность: режимы и адресаты (`modes`), контексты укладки и восстановления (`context`), реестр видов и
-ошибки (`registry`), метки видов и ссылка на файл (`kinds`), источник тела в файле для стороны без ядра
-(`detached`). Снаружи менеджера блоков есть только чанк: слово «блок» в именах и ошибках слоя не встречается.
+Публичная поверхность: режимы и адресаты (`modes`), контексты укладки и восстановления (`context`; в них же —
+обход значения любой формы и вложенности, `values`), реестр видов и ошибки (`registry`), метки видов и ссылка на
+файл (`kinds`), источник тела в файле для стороны без ядра (`detached`). Снаружи менеджера блоков есть только чанк: слово «блок» в именах и ошибках слоя не встречается.
 """
 from kernel.serialization.structural import kinds as _kinds          # регистрация видов этого захода при импорте
 from kernel.serialization.structural.context import (DetachedUnpackContext, KernelUnpackContext, PackContext,
@@ -26,7 +26,8 @@ from kernel.serialization.structural.registry import (DanglingBodyError, Detache
                                                       ForeignFileChangedError, ForeignOwnFileError, PackModesError,
                                                       PackNeedsAsyncError, StructureError, StructureKind,
                                                       StructureRegistryError, StructureVersionError,
-                                                      UnknownStructureError, kernel_find_structure_kind_non_atomic,
+                                                      UnknownStructureError, UnsupportedValueError, ValueCycleError,
+                                                      kernel_find_structure_kind_non_atomic,
                                                       kernel_register_structure_kind_non_atomic)
 
 del _kinds
@@ -41,4 +42,5 @@ __all__ = [
     'StructureKind', 'kernel_register_structure_kind_non_atomic', 'kernel_find_structure_kind_non_atomic',
     'StructureError', 'StructureRegistryError', 'UnknownStructureError', 'StructureVersionError', 'DanglingBodyError',
     'ForeignOwnFileError', 'ForeignFileChangedError', 'DetachedBodyChangedError', 'PackModesError', 'PackNeedsAsyncError',
+    'ValueCycleError', 'UnsupportedValueError',
 ]

@@ -20,7 +20,7 @@ from kernel.entities.chunks import BinaryChunk, DetachedBinaryChunk, TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import Meta
 from kernel.serialization.record import Record
-from kernel.serialization.structural import kinds
+from kernel.serialization.structural import kinds, values
 from kernel.serialization.structural.detached import FileBody
 from kernel.serialization.structural.kinds import (BODY_PAYLOAD_BYTES, FILE_FOREIGN, FILE_OWN, LABEL_BODY,
                                                    FileReference)
@@ -95,6 +95,17 @@ class PackContext:
     async def pack_message_async(self, message):
         self._check_open()
         return await kinds.pack_message_async(message, self)
+
+    def pack_value_non_atomic(self, value):
+        """Значение любой формы и вложенности (словари, списки, кортежи, множества, записи; внутри — чанки,
+        сообщения, мета): та же форма, сущности — записями по режимам контекста. Кольцо ссылок —
+        `ValueCycleError`, чужой тип — `UnsupportedValueError`, тело из файла байтами — `PackNeedsAsyncError`."""
+        self._check_open()
+        return values.pack_value(value, self)
+
+    async def pack_value_async(self, value):
+        self._check_open()
+        return await values.pack_value_async(value, self)
 
     def finish_non_atomic(self):
         """Закрыть контекст: записи тел и удержание — вызывающему; он отпускает удержание сам. Удержание, под
@@ -184,6 +195,14 @@ class _UnpackContext:
         if kind.unpack_async is not None:
             return await kind.unpack_async(record, self)
         return kind.unpack(record, self)
+
+    def unpack_value_non_atomic(self, value):
+        """Значение любой формы с записями зарегистрированных видов внутри → та же форма с живыми сущностями;
+        прочие записи — данные. Кольцо — `ValueCycleError`, чужой тип — `UnsupportedValueError`."""
+        return values.unpack_value(value, self)
+
+    async def unpack_value_async(self, value):
+        return await values.unpack_value_async(value, self)
 
     # --- фабрики для видов ---
 

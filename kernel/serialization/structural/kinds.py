@@ -387,15 +387,17 @@ async def unpack_message_async(record, context):
 
 
 KINDS_OF_THIS_LAYER = (
-    StructureKind(LABEL_META, VERSION, pack_meta, unpack_meta),
-    StructureKind(LABEL_TEXT_CHUNK, VERSION, pack_text_chunk, unpack_text_chunk),
-    StructureKind(LABEL_BINARY_CHUNK_INLINE, VERSION, pack_binary_chunk, unpack_binary_inline, pack_binary_chunk_async),
+    StructureKind(LABEL_META, VERSION, pack_meta, unpack_meta, entity_types=(Meta,)),
+    StructureKind(LABEL_TEXT_CHUNK, VERSION, pack_text_chunk, unpack_text_chunk, entity_types=(TextChunk,)),
+    StructureKind(LABEL_BINARY_CHUNK_INLINE, VERSION, pack_binary_chunk, unpack_binary_inline, pack_binary_chunk_async,
+                  entity_types=(BinaryChunk, DetachedBinaryChunk)),
     StructureKind(LABEL_BINARY_CHUNK_FILE, VERSION, pack_binary_chunk, unpack_binary_file, pack_binary_chunk_async,
                   unpack_binary_file_async),
     StructureKind(LABEL_BINARY_CHUNK_BODY_REF, VERSION, pack_binary_chunk, unpack_binary_body_ref, pack_binary_chunk_async,
                   unpack_binary_body_ref_async),
     StructureKind(LABEL_BODY, VERSION, pack_body, unpack_body),
-    StructureKind(LABEL_MESSAGE, VERSION, pack_message, unpack_message, pack_message_async, unpack_message_async),
+    StructureKind(LABEL_MESSAGE, VERSION, pack_message, unpack_message, pack_message_async, unpack_message_async,
+                  entity_types=(Message,)),
 )
 
 for _kind in KINDS_OF_THIS_LAYER:

@@ -58,10 +58,20 @@ class PackNeedsAsyncError(StructureError):
     """Синхронная укладка или восстановление требует чтения файла: нужен асинхронный вариант."""
 
 
+class ValueCycleError(StructureError):
+    """Обход значения встретил кольцо ссылок: контейнер содержит сам себя (прямо или через другие)."""
+
+
+class UnsupportedValueError(StructureError, TypeError):
+    """Обход значения встретил объект, который не является ни значением базового слоя, ни сущностью с
+    зарегистрированным видом."""
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class StructureKind:
     """Вид структуры: метка, версия раскладки, укладчик и восстановитель (`fn(значение, контекст)`), при нужде —
-    их асинхронные двойники (чтение тел из файлов)."""
+    их асинхронные двойники (чтение тел из файлов); `entity_types` — классы сущностей, которые обход значений
+    укладывает этим видом (по `isinstance`, через цепочку наследования)."""
 
     label: int
     version: int
@@ -69,6 +79,7 @@ class StructureKind:
     unpack: object
     pack_async: object = None
     unpack_async: object = None
+    entity_types: tuple = ()
 
     def __post_init__(self):
         if type(self.label) is not int or self.label < 0:
@@ -82,17 +93,26 @@ class StructureKind:
             value = getattr(self, name)
             if value is not None and not callable(value):
                 raise StructureRegistryError(f'{name} вида 0x{self.label:04x} — вызываемый объект или None')
+        if type(self.entity_types) is not tuple or not all(isinstance(item, type) for item in self.entity_types):
+            raise StructureRegistryError(f'entity_types вида 0x{self.label:04x} — кортеж классов')
 
 
 _KINDS = ReadWriteDict('serialization.structural.kinds')
+#: Класс сущности → вид, которым обход значений её укладывает (точный класс; поиск идёт по цепочке наследования).
+_ENTITY_KINDS = ReadWriteDict('serialization.structural.entity_kinds')
 
 
 def kernel_register_structure_kind_non_atomic(kind):
     """Зарегистрировать вид; занятая метка — `StructureRegistryError` (вторых правд о раскладке не бывает)."""
     if not isinstance(kind, StructureKind):
         raise TypeError(f'вид структуры — StructureKind, получено {type(kind).__name__}')
+    for entity_type in kind.entity_types:
+        if _ENTITY_KINDS.contains(entity_type):
+            raise StructureRegistryError(f'класс сущности {entity_type.__name__} уже укладывается другим видом')
     if not _KINDS.try_add(kind.label, kind):
         raise StructureRegistryError(f'метка вида 0x{kind.label:04x} уже зарегистрирована')
+    for entity_type in kind.entity_types:
+        _ENTITY_KINDS.set(entity_type, kind)
     return kind
 
 
@@ -100,6 +120,15 @@ def kernel_find_structure_kind_non_atomic(label):
     """Вид по метке либо `None` — не зарегистрирован (стиль «не нашёл»)."""
     found, kind = _KINDS.try_get(label)
     return kind if found else None
+
+
+def kind_for_entity(value):
+    """Вид, укладывающий сущность этого класса (или его предка), либо `None` — значение не сущность слоя."""
+    for cls in type(value).__mro__:
+        found, kind = _ENTITY_KINDS.try_get(cls)
+        if found:
+            return kind
+    return None
 
 
 def kind_of(record):
@@ -116,4 +145,8 @@ def kind_of(record):
 
 def forget_for_tests(label):
     """Снять вид, зарегистрированный тестом; боевой код видов не снимает."""
+    found, kind = _KINDS.try_get(label)
+    if found:
+        for entity_type in kind.entity_types:
+            _ENTITY_KINDS.try_remove(entity_type)
     _KINDS.try_remove(label)
