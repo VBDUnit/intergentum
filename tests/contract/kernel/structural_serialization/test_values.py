@@ -2,8 +2,10 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.11а §3.13: структурный слой универсален — укладывает и восстанавливает ЛЮБУЮ форму значения любой
 вложенности (словари, списки, кортежи, множества, записи с сущностями внутри — чанками, сообщениями, метой),
-сохраняя форму; кольцо ссылок (`a.Field1 = a; a.Field2 = b; b.Field = a`) — диагностируемая ошибка с путём, не
-бесконечная рекурсия; общая ветка без кольца — законна; чужой тип — ошибка с путём; глубина ограничена."""
+сохраняя форму и ИДЕНТИЧНОСТЬ: объект, встреченный дважды, едет один раз и ссылкой, а восстанавливается одним
+объектом; кольца ссылок любой топологии (`a.Field1 = a; a.Field2 = b; b.Field = a`, кольцо через кортеж и
+список) восстанавливаются как есть; чужой тип — ошибка с путём; глубина ограничена; значение без повторов
+укладывается байт-в-байт как прежде."""
 import datetime
 import decimal
 
@@ -13,8 +15,9 @@ from kernel.entities.meta import AREA_SEMILOCAL, Meta
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
 from kernel.serialization.record import Record
 from kernel.serialization.structural import (LABEL_BINARY_CHUNK_BODY_REF, LABEL_BINARY_CHUNK_INLINE, LABEL_MESSAGE,
-                                             LABEL_META, LABEL_TEXT_CHUNK, DetachedUnpackContext, KernelUnpackContext,
-                                             PackContext, PackNeedsAsyncError, StructureError, UnsupportedValueError,
+                                             LABEL_META, LABEL_OBJECT_LINK, LABEL_SHARED_OBJECT, LABEL_TEXT_CHUNK,
+                                             DetachedUnpackContext, KernelUnpackContext, PackContext,
+                                             PackNeedsAsyncError, StructureError, UnsupportedValueError,
                                              ValueCycleError)
 from tests.contract.kernel.structural_serialization._support import (COLD_SIZE, StructuralAsyncContractCase,
                                                                      StructuralContractCase, as_module, modes,
@@ -122,60 +125,124 @@ class ValueShapesTest(StructuralContractCase):
         self.assertEqual(bytes(restored['frames'][1].try_read_all_atomic(limit=64)), payload(64, 4))
 
 
-class ValueCyclesTest(StructuralContractCase):
-    def test_self_reference_is_a_diagnosable_error_with_a_path(self):
+class ValueIdentityAndCyclesTest(StructuralContractCase):
+    def test_self_reference_round_trips_as_the_same_object(self):
         kernel = self.make_kernel_for_structures()
         a = []
         a.append(a)
         context = PackContext(modes(), kernel=kernel)
-        with self.assertRaises(ValueCycleError) as caught:
-            context.pack_value_non_atomic({'x': a})
-        self.assertIsInstance(caught.exception, StructureError)
-        self.assertIn("['x'][0]", str(caught.exception))
-        self.assertIn('кольцо', str(caught.exception))
+        packed = context.pack_value_non_atomic({'x': a})
+        self.assertEqual(packed['x'].label, LABEL_SHARED_OBJECT, 'первое вхождение — общий объект с номером')
+        self.assertEqual(packed['x'].fields[2][0].label, LABEL_OBJECT_LINK, 'повтор — ссылка на номер')
+        self.assertEqual(packed['x'].fields[1], packed['x'].fields[2][0].fields[1], 'ссылка указывает на тот же номер')
+        restored_values, _ = kernel_deserialize_non_atomic(kernel_serialize_non_atomic((packed,)))
+        restored = KernelUnpackContext(kernel).unpack_value_non_atomic(restored_values[0])
+        self.assertIs(type(restored['x']), list)
+        self.assertIs(restored['x'][0], restored['x'])
 
-    def test_architects_graph_a_a_b_a_is_refused_not_recursed(self):
-        """a.Field1 = a; a.Field2 = b; b.Field = a — словарями."""
+    def test_architects_graph_a_a_b_a_round_trips_with_identity(self):
+        """a.Field1 = a; a.Field2 = b; b.Field = a — словарями; с обеих точек входа."""
         kernel = self.make_kernel_for_structures()
-        a, b = {}, {}
+        a, b = {'name': 'a'}, {'name': 'b'}
         a['Field1'] = a
         a['Field2'] = b
         b['Field'] = a
-        context = PackContext(modes(), kernel=kernel)
-        with self.assertRaises(ValueCycleError) as caught:
-            context.pack_value_non_atomic(a)
-        self.assertIn("['Field1']", str(caught.exception))
-        with self.assertRaises(ValueCycleError) as caught:
-            context.pack_value_non_atomic(b)
-        self.assertIn("['Field']['Field1']", str(caught.exception), 'путь ведёт к месту замыкания кольца')
-        # То же — через список и кортеж внутри.
+        for root, check in ((a, lambda r: (r['Field1'] is r, r['Field2']['Field'] is r, r['Field2']['name'] == 'b')),
+                            (b, lambda r: (r['Field']['Field2'] is r, r['Field']['Field1'] is r['Field']))):
+            for unpack in (KernelUnpackContext(kernel), DetachedUnpackContext()):
+                context = PackContext(modes(), kernel=kernel)
+                packed = context.pack_value_non_atomic(root)
+                restored_values, _ = kernel_deserialize_non_atomic(kernel_serialize_non_atomic((packed,)))
+                restored = unpack.unpack_value_non_atomic(restored_values[0])
+                self.assertEqual(check(restored), (True, True, True))
+        # Исходный граф не тронут.
+        self.assertIs(a['Field1'], a)
+        self.assertIs(b['Field'], a)
+
+    def test_rings_through_immutable_containers_round_trip(self):
+        """Кольца, которые Python собрать может, собирает и получатель: кортеж → список → кортеж → …"""
+        kernel = self.make_kernel_for_structures()
+        # ring = [({'k': ring},)]
         ring = [None]
         ring[0] = ({'k': ring},)
-        with self.assertRaises(ValueCycleError):
-            context.pack_value_non_atomic(ring)
-        # Восстановитель — та же защита.
-        with self.assertRaises(ValueCycleError):
-            KernelUnpackContext(kernel).unpack_value_non_atomic(a)
-        with self.assertRaises(ValueCycleError):
-            DetachedUnpackContext().unpack_value_non_atomic(ring)
+        # T = (M,), M = [C], C = (T,) — вход с неизменяемого, назад через неизменяемый.
+        m = []
+        t = (m,)
+        c = (t, 'c')
+        m.append(c)
+        # Запись пользователя в кольце: rec = Record(L, (l,)), l = [rec].
+        l = []
+        rec = Record(UNREGISTERED_LABEL, (l, 7))
+        l.append(rec)
+        for root, check in ((ring, lambda r: r[0][0]['k'] is r),
+                            (t, lambda r: r[0][0][0] is r and r[0][0][1] == 'c' and type(r[0][0]) is tuple),
+                            (m, lambda r: r[0][0][0] is r),
+                            (rec, lambda r: isinstance(r, Record) and r.fields[0][0] is r and r.fields[1] == 7),
+                            ({'t': t, 'm': m}, lambda r: r['t'][0] is r['m'] and r['m'][0][0] is r['t'])):
+            context = PackContext(modes(), kernel=kernel)
+            packed = context.pack_value_non_atomic(root)
+            restored_values, _ = kernel_deserialize_non_atomic(kernel_serialize_non_atomic((packed,)))
+            restored = KernelUnpackContext(kernel).unpack_value_non_atomic(restored_values[0])
+            self.assertTrue(check(restored), f'топология не восстановилась: {root!r:.80}')
 
-    def test_shared_branch_without_a_ring_is_legal_and_deduplicated(self):
+    def test_shared_branch_stays_shared_and_entities_restore_once(self):
         kernel = self.make_kernel_for_structures()
         chunk = self.hot_chunk(kernel, payload(80, 5))
+        other = self.hot_chunk(kernel, payload(80, 5))        # другой объект на равном теле
         shared = [chunk, 'x']
-        value = {'left': shared, 'right': shared, 'again': [shared, (shared,)]}
+        message = Message((chunk, TextChunk('m')))
+        value = {'left': shared, 'right': shared, 'again': [shared, (shared,)], 'solo': chunk, 'twin': other,
+                 'msg': message, 'msg2': message}
         context = PackContext(modes(), kernel=kernel)
         packed = context.pack_value_non_atomic(value)
         result = context.finish_non_atomic()
-        records = (packed['left'][0], packed['right'][0], packed['again'][0][0], packed['again'][1][0][0])
-        self.assertEqual([r.label for r in records], [LABEL_BINARY_CHUNK_BODY_REF] * 4, 'дедупликация: тело — записью тела')
-        self.assertEqual({r.fields[5] for r in records}, {1}, 'все четыре вхождения — одна запись тела')
-        self.assertEqual(len(result.bodies), 1)
+        self.assertEqual(packed['left'].label, LABEL_SHARED_OBJECT)
+        self.assertEqual(packed['right'].label, LABEL_OBJECT_LINK)
+        self.assertEqual(packed['left'].fields[2][0].label, LABEL_SHARED_OBJECT, 'чанк внутри общего списка — общий')
+        self.assertEqual(packed['solo'].label, LABEL_OBJECT_LINK, 'тот же чанк снаружи — ссылка')
+        self.assertEqual(packed['twin'].label, LABEL_BINARY_CHUNK_BODY_REF, 'другой объект — своя запись')
+        self.assertEqual(packed['msg'].label, LABEL_SHARED_OBJECT)
+        self.assertEqual(packed['msg'].fields[2].label, LABEL_MESSAGE)
+        self.assertEqual(packed['msg'].fields[2].fields[-1][0].label, LABEL_OBJECT_LINK, 'чанк в сообщении — та же ссылка')
+        self.assertEqual(packed['msg2'].label, LABEL_OBJECT_LINK)
+        self.assertEqual(len(result.bodies), 1, 'равные тела дедуплицированы ниже, по содержимому')
         unpack = KernelUnpackContext(kernel)
         for body in result.bodies:
             unpack.feed_body_non_atomic(body)
-        restored = unpack.unpack_value_non_atomic(packed)
+        restored_values, _ = kernel_deserialize_non_atomic(kernel_serialize_non_atomic((packed,)))
+        restored = unpack.unpack_value_non_atomic(restored_values[0])
+        self.assertIs(restored['left'], restored['right'])
+        self.assertIs(restored['again'][1][0], restored['left'])
+        self.assertIs(restored['left'][0], restored['solo'])
+        self.assertIsNot(restored['twin'], restored['solo'])
+        self.assertIs(restored['msg'], restored['msg2'])
+        self.assertIs(restored['msg'].chunks_non_atomic()[0], restored['solo'], 'один чанк — один объект, один id')
+        self.assertEqual(restored['solo'].id, chunk.id)
         self.assertEqual(bytes(restored['again'][1][0][0].try_read_all_atomic(limit=80)), payload(80, 5))
+        self.assert_no_warnings(kernel)
+
+    def test_value_without_repeats_packs_as_before_and_deterministically(self):
+        kernel = self.make_kernel_for_structures()
+        text = TextChunk('t')
+        value = {'a': [1, 2, (3, 4)], 'b': text, 'c': {'d': frozenset({5})}}
+        first = PackContext(modes(), kernel=kernel).pack_value_non_atomic(value)
+        second = PackContext(modes(), kernel=kernel).pack_value_non_atomic(value)
+        self.assertEqual(kernel_serialize_non_atomic((first,)), kernel_serialize_non_atomic((second,)))
+        self.assertEqual(first['b'].label, LABEL_TEXT_CHUNK, 'без повторов служебных записей нет')
+        self.assertEqual(first['a'], [1, 2, (3, 4)])
+
+    def test_unbuildable_ring_from_hand_made_records_is_a_diagnosable_error(self):
+        """Кольцо целиком из неизменяемых контейнеров Python собрать не может — такое приходит только из чужих
+        данных; получатель даёт `ValueCycleError` с путём, не падает."""
+        kernel = self.make_kernel_for_structures()
+        link = Record(LABEL_OBJECT_LINK, (1, 0))
+        shared = Record(LABEL_SHARED_OBJECT, (1, 0, (link,)))
+        with self.assertRaises(ValueCycleError) as caught:
+            KernelUnpackContext(kernel).unpack_value_non_atomic({'x': shared})
+        self.assertIsInstance(caught.exception, StructureError)
+        self.assertIn("['x']", str(caught.exception))
+        with self.assertRaises(StructureError):
+            DetachedUnpackContext().unpack_value_non_atomic([Record(LABEL_OBJECT_LINK, (1, 9))])   # ссылка в никуда
 
     def test_depth_beyond_the_limit_is_an_error_not_a_crash(self):
         kernel = self.make_kernel_for_structures()
@@ -237,10 +304,16 @@ class ValueAsyncTest(StructuralAsyncContractCase):
         restored = await unpack.unpack_value_async(packed)
         self.assertEqual(bytes(await restored['frames'][1].read_all_async()), payload(COLD_SIZE, 6))
         self.assertEqual(bytes(await restored['msg'].chunks_non_atomic()[0].read_all_async()), payload(COLD_SIZE, 6))
+        self.assertIs(restored['frames'][1], restored['msg'].chunks_non_atomic()[0], 'один холодный чанк — один объект')
         a = [1]
-        a.append({'me': a})
-        with self.assertRaises(ValueCycleError):
-            await context.__class__(modes(), kernel=kernel).pack_value_async(a)
-        with self.assertRaises(ValueCycleError):
-            await unpack.unpack_value_async(a)
+        a.append({'me': a, 'cold': cold})
+        again = PackContext(modes(), kernel=kernel)
+        packed = await again.pack_value_async(a)
+        bodies = again.finish_non_atomic().bodies
+        unpack = KernelUnpackContext(kernel)
+        for body in bodies:
+            unpack.feed_body_non_atomic(body)
+        restored = await unpack.unpack_value_async(packed)
+        self.assertIs(restored[1]['me'], restored)
+        self.assertEqual(bytes(await restored[1]['cold'].read_all_async()), payload(COLD_SIZE, 6))
         self.assert_no_warnings(kernel)
