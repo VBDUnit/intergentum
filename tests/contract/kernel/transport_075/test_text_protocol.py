@@ -15,12 +15,14 @@ from tests.contract.kernel.transport_075._support import (TransportContractCase,
 
 class TextEncodingTest(TransportContractCase):
     def test_single_text_chunk_is_a_line(self):
+        self.make_transport_kernel()                 # сущности рождаются только при живом ядре (время, идентификаторы)
         protocol = self.text_protocol()
         data, hold = protocol.encode_message(text_only('привет'))
         self.assertEqual(bytes(data), 'привет\r\n'.encode('utf-8'))
         self.assertIsNone(hold)
 
     def test_text_chunks_are_concatenated_and_empty_message_is_empty_line(self):
+        self.make_transport_kernel()
         protocol = self.text_protocol()
         data, _ = protocol.encode_message(text_only('a', 'b', 'c'))
         self.assertEqual(bytes(data), b'abc\r\n')
@@ -30,6 +32,7 @@ class TextEncodingTest(TransportContractCase):
         self.assertEqual(bytes(data), b'\r\n')
 
     def test_newlines_become_vt_after_escaping_live_vt(self):
+        self.make_transport_kernel()
         protocol = self.text_protocol()
         data, _ = protocol.encode_message(text_only('a\nb\v\nc\v\v'))
         # Сначала экран живого \v (\v → \v\v), потом перенос (\n → \v): порядок строг.
@@ -73,6 +76,7 @@ class TextEncodingTest(TransportContractCase):
         self.assertEqual(bytes(data), b'x\r\n')
 
     def test_capabilities_and_objects(self):
+        self.make_transport_kernel()
         protocol = self.text_protocol()
         caps = protocol.capabilities
         self.assertTrue(caps.encode_text_chunks and caps.decode_text_chunks)
@@ -100,7 +104,7 @@ class TextDecodingTest(TransportContractCase):
 
     def test_any_slicing_gives_the_same_messages(self):
         expected = ['one', 'two', 'tri\vx\ny\r', None, '{"a":1}', '{"b":2}']
-        protocol = self.text_protocol()
+        protocol = self.text_protocol(self.make_transport_kernel())
         self.assertEqual(self._texts(self.feed_all(protocol.decoder(), self.STREAM)), expected)
         self.assertEqual(self._texts(self.feed_all(protocol.decoder(), self.STREAM, step=1)), expected)
         rnd = random.Random(7)
@@ -115,7 +119,7 @@ class TextDecodingTest(TransportContractCase):
             self.assertEqual(self._texts(units), expected)
 
     def test_decoded_message_shape(self):
-        unit = self.feed_all(self.text_protocol().decoder(), b'line\r\n')[0]
+        unit = self.feed_all(self.text_protocol(self.make_transport_kernel()).decoder(), b'line\r\n')[0]
         message = unit.value
         self.assertIsInstance(message, Message)
         self.assertIsNone(message.author)
@@ -125,16 +129,17 @@ class TextDecodingTest(TransportContractCase):
         self.assertEqual(unit.diagnostics, ())
 
     def test_invalid_utf8_becomes_replacement_with_diagnostic(self):
-        units = self.feed_all(self.text_protocol().decoder(), b'ab\xff\xfecd\r\nok\r\n')
+        units = self.feed_all(self.text_protocol(self.make_transport_kernel()).decoder(), b'ab\xff\xfecd\r\nok\r\n')
         self.assertEqual(units[0].value.chunks_non_atomic()[0].text, 'ab��cd')
         self.assertEqual(len(units[0].diagnostics), 1)
         self.assertIn('UTF-8', units[0].diagnostics[0].text)
         self.assertEqual(units[1].diagnostics, ())
 
     def test_tail_without_terminator_is_delivered_at_finish(self):
-        decoder = self.text_protocol().decoder()
+        kernel = self.make_transport_kernel()
+        decoder = self.text_protocol(kernel).decoder()
         self.assertEqual(decoder.feed(b'tail'), ())
         units = decoder.finish()
         self.assertEqual(len(units), 1)
         self.assertEqual(units[0].value.chunks_non_atomic()[0].text, 'tail')
-        self.assertEqual(self.text_protocol().decoder().finish(), ())
+        self.assertEqual(self.text_protocol(kernel).decoder().finish(), ())

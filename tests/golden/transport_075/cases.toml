@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Golden-набор транспорта — ДАННЫЕ канона (сгенерировано tools/golden_075.py; правка — вердиктом).
+# protocol — text | native; name — имя случая (строитель — builders.build_<protocol>(name));
+# байты — в <protocol>_<name>.bin.
+
+[[case]]
+protocol = "text"
+name = "single_line"
+
+[[case]]
+protocol = "text"
+name = "concatenated_chunks"
+
+[[case]]
+protocol = "text"
+name = "multiline_with_live_vt"
+
+[[case]]
+protocol = "text"
+name = "binary_stub"
+
+[[case]]
+protocol = "text"
+name = "binary_data_uri"
+
+[[case]]
+protocol = "text"
+name = "empty_message"
+
+[[case]]
+protocol = "text"
+name = "meta_dropped"
+
+[[case]]
+protocol = "text"
+name = "two_json_messages"
+
+[[case]]
+protocol = "native"
+name = "message_text_binary_meta"
+
+[[case]]
+protocol = "native"
+name = "empty_message"
+
+[[case]]
+protocol = "native"
+name = "object_nested"
+
+[[case]]
+protocol = "native"
+name = "object_with_message_inside"
+
+[[case]]
+protocol = "native"
+name = "object_shared_chunk"

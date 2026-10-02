@@ -30,13 +30,21 @@ async def _within(coro, seconds=CHILD_DEADLINE):
     return await asyncio.wait_for(coro, seconds)
 
 
+async def _close_as_owner(child, link):
+    """Талоны выданы владельцу — закрывать ими тоже владельцу (идентичность вызывающего, арх 041 §5)."""
+    with as_module('owner'):
+        await link.close_async()
+        await child.close_async()
+
+
 class NativeChildTest(TransportAsyncContractCase):
     async def _spawn(self, kernel):
         with as_module('owner'):
             child = await ChildProcess.spawn_async(kernel, NATIVE_CHILD, cwd=ROOT, env=_env(), name='native-echo')
-        link = self.transceiver(child.channel(), self.native_protocol(kernel), kernel=kernel,
-                                alive=child.alive_non_atomic, name='to-native')
-        self.addAsyncCleanup(child.close_async)
+            # Задача чтения наследует контекст создателя: талоны выданы владельцу, значит и читать ими — владельцу.
+            link = self.transceiver(child.channel(), self.native_protocol(kernel), kernel=kernel,
+                                    alive=child.alive_non_atomic, name='to-native')
+        self.addAsyncCleanup(_close_as_owner, child, link)
         return child, link
 
     async def test_message_object_and_message_inside_object_round_trip(self):
@@ -101,7 +109,8 @@ class NativeChildTest(TransportAsyncContractCase):
             await child.close_async(kill_timeout=CHILD_DEADLINE)
             await child.close_async()
             self.assertIsNotNone(child.exit_code)
-        store = kernel.acts.quarantine_for_kernel()
+        from kernel.action_context import identity_of
+        store = kernel.acts._quarantine_for(identity_of('owner'))
         self.assertEqual(store.talon_count(), 0, 'талоны процесса и потоков погашены')
 
 
@@ -109,9 +118,9 @@ class TextChildTest(TransportAsyncContractCase):
     async def _spawn(self, kernel):
         with as_module('owner'):
             child = await ChildProcess.spawn_async(kernel, TEXT_CHILD, name='text-echo')
-        link = self.transceiver(child.channel(), self.text_protocol(kernel), kernel=kernel,
-                                alive=child.alive_non_atomic, name='to-text')
-        self.addAsyncCleanup(child.close_async)
+            link = self.transceiver(child.channel(), self.text_protocol(kernel), kernel=kernel,
+                                    alive=child.alive_non_atomic, name='to-text')
+        self.addAsyncCleanup(_close_as_owner, child, link)
         return child, link
 
     async def test_dumb_program_echoes_our_lines(self):

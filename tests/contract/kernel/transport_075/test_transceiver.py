@@ -119,7 +119,7 @@ class TransceiverQueuesTest(TransportAsyncContractCase):
         b = self.transceiver(right, self.native_protocol(kernel), kernel=kernel, name='b')
         big = [self.hot_chunk(kernel, payload(200_000, i)) for i in range(4)]
         await asyncio.gather(*(a.send_object_async({'i': i, 'c': big[i]}) for i in range(4)))
-        seen = sorted((await _within(b.pop_object_async()))['i'] for _ in range(4))
+        seen = sorted([(await _within(b.pop_object_async()))['i'] for _ in range(4)])
         self.assertEqual(seen, [0, 1, 2, 3])
         self.assertEqual(len(left.written), 4, 'каждая единица — одна запись канала целиком')
 

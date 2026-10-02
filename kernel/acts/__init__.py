@@ -11,7 +11,8 @@ _MODEL = ('KIND_ATOMIC', 'KIND_BARE', 'KIND_WRAPPED', 'KINDS', 'SYNC', 'ASYNC', 
           'ActBeforePayload', 'ActAfterPayload', 'ActCancelPayload', 'ActProtocolErrorPayload', 'ActRegistryPayload',
           'ACT_RUN_BEFORE', 'ACT_RUN_AFTER', 'ATOMIC_ACT_RUN_BEFORE', 'ATOMIC_ACT_RUN_AFTER', 'ASYNC_ACT_RUN_BEFORE',
           'ASYNC_ACT_RUN_AFTER', 'ASYNC_ACT_CANCEL_BEFORE', 'ASYNC_ACT_CANCEL_AFTER', 'ACT_PROTOCOL_ERROR')
-_ERRORS = ('ActRegistrationError', 'ActNotRegisteredError', 'ActProtocolError', 'ActVetoedError', 'TalonError')
+_ERRORS = ('ActRegistrationError', 'ActNotRegisteredError', 'ActProtocolError', 'ActVetoedError', 'TalonError',
+           'ProcessSpawnBlockedError')
 _ACT = ('ExternalAct', 'WrappedExternalAct')
 _MANAGER = ('KernelExternalActsManager',)
 _QUARANTINE = ('QuarantineStore',)

@@ -56,8 +56,10 @@ PROCESS_STREAMS = ('sys.stdin', 'sys.stdout', 'sys.stderr')
 PRE_ACTS_WORLD_FILES = ('kernel/notifications.py', 'kernel/bootlog.py')
 #: Сторона БЕЗ ЯДРА (воркер пула): источник тела чанка в файле читает файл сам — там нет ни ядра, ни актов по
 #: построению (заход 1.11а, `design_structural_serialization.md` §3.7; строка белого списка концепта 041 — правка
-#: архитектора по ТЗ 1.11а §4 п.3). Исключение — область «этот файл»; остальные правила на нём действуют.
-KERNELLESS_SIDE_FILES = ('kernel/serialization/structural/detached.py',)
+#: архитектора по ТЗ 1.11а §4 п.3). Канал байт на сырых дескрипторах (`DescriptorChannel`, заход 1.11б, ТЗ §2.4 и
+#: §3 п.1: решение архитектора) — тот же случай: существует только у стороны без ядра и сам отказывает, если в
+#: процессе стартовал менеджер актов. Исключение — область «этот файл»; остальные правила на нём действуют.
+KERNELLESS_SIDE_FILES = ('kernel/serialization/structural/detached.py', 'kernel/transport/channel.py')
 #: Внешняя среда: файл, сеть, процесс, время, окружение, случайность. Всё это — акты менеджера актов.
 WORLD_PREFIXES = (
     'os.environ', 'os.listdir', 'os.remove', 'os.rename', 'os.mkdir', 'os.makedirs', 'os.stat',
@@ -233,6 +235,9 @@ def _check_forbidden_serializers(unit):
 #: захода 1.2). Только этот файл; JSON здесь по-прежнему запрещён.
 BASE64_IDENTIFIER_FILES = (
     ('kernel/entities/identifiers.py', 'architecture_005_primitives «Кастомный хвост идентификатора» (base64url в хвосте)'),
+    # Текстовый протокол транспорта — граница с ЧУЖОЙ программой: бинарный чанк до порога едет data-URI
+    # (RFC 2397, base64) — там он неизбежен; внутри системы байты по-прежнему байтами (ТЗ 1.11б §2.5, решение архитектора).
+    ('kernel/transport/text_protocol.py', 'ТЗ 1.11б §2.5 (текстовый протокол: data-URI бинарного чанка для чужой программы)'),
 )
 
 

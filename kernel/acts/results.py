@@ -23,6 +23,11 @@ PlatformInfo = collections.namedtuple('PlatformInfo', 'system release machine py
 MemoryInfo = collections.namedtuple('MemoryInfo', 'total available')
 #: `block.stat`: отпечаток целостности файла — размер и время изменения в наносекундах.
 FileStamp = collections.namedtuple('FileStamp', 'size mtime_ns')
+#: `proc.spawn`: талоны процесса и трёх его потоков (ТЗ 1.11б §2.6).
+ProcessHandles = collections.namedtuple('ProcessHandles', 'process stdin stdout stderr')
+#: `stdio.self`: талоны собственных потоков процесса.
+StdioHandles = collections.namedtuple('StdioHandles', 'stdin stdout stderr')
 
 #: Все записи, которые граница типов пропускает и клонирует как записи (замкнутый перечень).
-RECORDS = frozenset((FileInfo, DirEntry, DriveInfo, LocalTime, PlatformInfo, MemoryInfo, FileStamp))
+RECORDS = frozenset((FileInfo, DirEntry, DriveInfo, LocalTime, PlatformInfo, MemoryInfo, FileStamp, ProcessHandles,
+                     StdioHandles))

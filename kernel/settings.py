@@ -126,8 +126,21 @@ STRUCTURAL_SETTING_SPECS = {
     # байтами, когда режим укладки ссылку разрешает; меньше порога — байтами всегда. Умолчание — 4 МиБ.
     'structural_file_ref_threshold': (4 * MIB, 'positive_int'),
 }
+#: Настройки транспорта между процессами (ТЗ 1.11б §2.9).
+TRANSPORT_SETTING_SPECS = {
+    # Квант ожиданий приёмопередатчика и каналов: 50 мс — межпоточный коридор слоя 006, не греет процессор.
+    'transport_wait_quantum': (0.05, 'positive_seconds'),
+    # Потолок входящей единицы нативного протокола — потолок блока 078: выше блок не собрать, значит заголовок врёт.
+    'transport_max_unit_bytes': (4 * GIB, 'positive_int'),
+    # Порция чтения канала: 1 МиБ — как окно потокового чтения файлов.
+    'transport_read_chunk_bytes': (MIB, 'positive_int'),
+    # Хвост stderr дочернего процесса кольцевым буфером: 64 КиБ хватает на трассу падения.
+    'transport_stderr_tail_bytes': (64 * KIB, 'positive_int'),
+    # Ожидание штатного завершения ребёнка при закрытии перед принудительным: 5 с.
+    'transport_kill_timeout': (5.0, 'positive_seconds'),
+}
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
-                       **STRUCTURAL_SETTING_SPECS}
+                       **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 

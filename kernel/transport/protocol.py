@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Протокол транспорта — контракт (ТЗ 1.11б §2.3): единица обмена (сообщение или объект) ↔ байты; чистый, без
+ввода-вывода; границы единиц в потоке — его забота и только его. Паспорт способностей честен; потоковый декодер
+синхронен: скормили байты любой нарезки — получили ноль или больше готовых единиц.
+
+Модуль — лист: ядра не импортирует (им пользуется сторона без ядра).
+"""
+import collections
+import dataclasses
+
+from kernel.transport.errors import TransportCapabilityError
+
+#: Род единицы на проводе и в исходах декодера.
+UNIT_MESSAGE = 1
+UNIT_OBJECT = 2
+KIND_MESSAGE = 'message'
+KIND_OBJECT = 'object'
+#: Исход «единица прочитана целиком, но восстановить её нельзя» (незнакомая метка записи и подобное): поток
+#: синхронен, приёмопередатчик жив, единица выброшена с оповещением.
+KIND_ERROR = 'error'
+KINDS = (KIND_MESSAGE, KIND_OBJECT, KIND_ERROR)
+
+#: Диагностика декодера, не ломающая поток: код, текст, позиция в потоке (байт).
+Diagnostic = collections.namedtuple('Diagnostic', 'code text position')
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TransportCapabilities:
+    """Паспорт протокола: что умеет кодировать и декодировать и теряет ли данные."""
+
+    encode_text_chunks: bool
+    encode_binary_chunks: bool
+    encode_meta_and_ids: bool
+    encode_objects: bool
+    decode_text_chunks: bool
+    decode_binary_chunks: bool
+    decode_meta_and_ids: bool
+    decode_objects: bool
+    lossy: bool
+
+
+class DecodedUnit:
+    """Готовая единица из потока: `kind`, `value`, `diagnostics`. Значение, требующее асинхронного довосстановления
+    (тело чанка в чужом файле), дорешивается `resolve_async()`; у остальных он возвращает `value` сразу."""
+
+    __slots__ = ('kind', 'value', 'diagnostics', '_resolver')
+
+    def __init__(self, kind, value, diagnostics=(), resolver=None):
+        if kind not in KINDS:
+            raise ValueError(f'род единицы — один из {KINDS}, получено {kind!r}')
+        self.kind = kind
+        self.value = value
+        self.diagnostics = tuple(diagnostics)
+        self._resolver = resolver
+
+    @property
+    def is_pending(self):
+        return self._resolver is not None
+
+    async def resolve_async(self):
+        resolver = self._resolver
+        if resolver is not None:
+            self.value = await resolver()
+            self._resolver = None
+        return self.value
+
+    def __repr__(self):
+        return f'DecodedUnit({self.kind}, pending={self.is_pending}, diagnostics={len(self.diagnostics)})'
+
+
+class TransportDecoder:
+    """Потоковый декодер: `feed(bytes) -> tuple[DecodedUnit, ...]`, `finish() -> tuple[DecodedUnit, ...]`;
+    ошибка протокола — `TransportProtocolError`, после неё декодер непригоден."""
+
+    def feed(self, data):
+        raise NotImplementedError
+
+    def finish(self):
+        raise NotImplementedError
+
+
+class TransportProtocol:
+    """Базовый класс протокола; реализации переопределяют всё, что ниже."""
+
+    @property
+    def capabilities(self):
+        raise NotImplementedError
+
+    @property
+    def max_unit_bytes(self):
+        raise NotImplementedError
+
+    def encode_message(self, message):
+        """Сообщение → `(байты, идентификатор удержания или None)`; тело холодного чанка — `PackNeedsAsyncError`."""
+        raise NotImplementedError
+
+    async def encode_message_async(self, message):
+        raise NotImplementedError
+
+    def encode_object(self, value):
+        raise NotImplementedError
+
+    async def encode_object_async(self, value):
+        raise NotImplementedError
+
+    def decoder(self):
+        raise NotImplementedError
+
+    def _refuse_objects(self):
+        raise TransportCapabilityError(f'протокол {type(self).__name__} объектов не умеет — только сообщения')

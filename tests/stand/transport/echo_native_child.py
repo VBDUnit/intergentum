@@ -20,6 +20,7 @@ os.dup2(2, 1)
 sys.stdout = sys.stderr
 
 from kernel.entities.chunks import DetachedBinaryChunk  # noqa: E402
+from kernel.entities.identifiers import ChunkId  # noqa: E402
 from kernel.serialization import format as fmt  # noqa: E402
 from kernel.serialization.structural import (DetachedUnpackContext, PackModes,  # noqa: E402
                                              RECIPIENT_PROCESS_WITHOUT_KERNEL)
@@ -61,7 +62,10 @@ async def _serve_objects(link):
             os._exit(9)
         elif command == 'big':
             body = bytes(bytearray(range(256)) * (int(value['size']) // 256))
-            await link.send_object_async({'chunk': DetachedBinaryChunk(body, type_hint='application/octet-stream')})
+            # Идентификаторы рождает только ядро; у стороны без ядра идентификатор чанка — заданный.
+            chunk = DetachedBinaryChunk(body, type_hint='application/octet-stream',
+                                        identifier=ChunkId('chunk_echo_0509199200_bcd_big_child'))
+            await link.send_object_async({'chunk': chunk})
         else:
             await link.send_object_async(value)
 

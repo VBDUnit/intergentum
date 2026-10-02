@@ -25,6 +25,7 @@ from kernel.globals.manager import KernelGlobalVariablesManager
 from kernel import language as language_module
 from kernel.rules.engine import KernelRulesEngine
 from kernel.tools.manager import KernelToolManager
+from kernel.entities.random import process_random_bytes
 from kernel.lib.repetition import find_repetition
 from kernel.lock import KernelLock
 from kernel.bootlog import BootLogger
@@ -33,7 +34,7 @@ from kernel.settings import KernelSettings
 from kernel.tasks import schedule_kernel_task
 from sync.atomic import Atomic
 from sync.base import LEVEL_COLLECTION, LEVEL_KERNEL_LOCK, holders_alive_sanity
-from sync.collections_rw import ReadWriteQueue
+from sync.collections_rw import ReadWriteQueue, ReadWriteSet
 from sync.locks import Lock
 
 
@@ -93,6 +94,9 @@ class Kernel:
         self._loop_lock = Lock('kernel.event_loop', level=LEVEL_EVENT_LOOP, floor_check=False)
         self._loop_sanity = holders_alive_sanity(self._loop_lock)
         self._language = None
+        #: Живые блокировки запуска процессов (арх 040 §3.1): жетоны держателей; читается обёрткой `proc.spawn` без
+        #: `KernelLock` (коллекция слоя 006), меняется атомарными функциями ниже; в снимок не едет.
+        self._spawn_blocks = ReadWriteSet('kernel.spawn_blocks')
         # Флаг — сам факт «ядро собирается или живёт»: проверять `is_alive()` нельзя, окно между
         # регистрацией и стартом пустило бы второе ядро. CompareExchange 0→1 выигрывает ровно один конструктор.
         if Kernel._alive_flag.compare_exchange(0, 1) != 0:
@@ -329,6 +333,24 @@ class Kernel:
         дверь для модулей. Что считать зацикливанием — решает вызывающий.
         """
         return find_repetition(sequence, min_period=min_period, min_repeats=min_repeats)
+
+    @atomic_operation('kernel.block_process_spawn')
+    def kernel_block_process_spawn_atomic(self):
+        """Заблокировать запуск процессов (арх 040 §3.1): жетон держателя; пока набор непуст, акт `proc.spawn`
+        отказывает. Блокировок может быть много, снимает каждый свою."""
+        while True:
+            token = process_random_bytes(16).hex()
+            if self._spawn_blocks.add(token):
+                return token
+
+    @atomic_operation('kernel.unblock_process_spawn')
+    def kernel_unblock_process_spawn_atomic(self, token):
+        """Снять блокировку по жетону: `False` — такого жетона нет (уже снята или чужой)."""
+        return self._spawn_blocks.try_remove(token)
+
+    def process_spawn_block_count(self):
+        """Число живых блокировок запуска — чтение без `KernelLock` (обёртка акта `proc.spawn` замок не держит)."""
+        return self._spawn_blocks.size()
 
     def debug_snapshot(self):
         return {'alive': self._alive, 'phase': self._phase, 'started': tuple(self._started),

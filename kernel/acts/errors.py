@@ -36,3 +36,7 @@ class TalonError(KeyError):
 
     def __str__(self):
         return self.args[0] if self.args else ''
+
+
+class ProcessSpawnBlockedError(PermissionError):
+    """Запуск процессов заблокирован: набор живых блокировок ядра непуст (арх 040 §3.1; гейт `proc.spawn`)."""

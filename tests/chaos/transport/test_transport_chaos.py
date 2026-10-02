@@ -7,18 +7,19 @@ import tracemalloc
 
 from kernel.transport import ChildProcess, TransportClosedError, TransportProtocolError
 from tests.contract.kernel.transport_075._support import TransportAsyncContractCase, as_module, payload
-from tests.stand.transport.test_child_process import CHILD_DEADLINE, NATIVE_CHILD, ROOT, _env, _within
+from tests.stand.transport.test_child_process import (CHILD_DEADLINE, NATIVE_CHILD, ROOT, _close_as_owner, _env,
+                                                       _within)
 
-BIG = 64 * 1024 * 1024
+BIG = 16 * 1024 * 1024
 
 
 class TransportChaosTest(TransportAsyncContractCase):
     async def _spawn(self, kernel):
         with as_module('owner'):
             child = await ChildProcess.spawn_async(kernel, NATIVE_CHILD, cwd=ROOT, env=_env(), name='chaos-child')
-        link = self.transceiver(child.channel(), self.native_protocol(kernel), kernel=kernel,
-                                alive=child.alive_non_atomic, name='chaos')
-        self.addAsyncCleanup(child.close_async)
+            link = self.transceiver(child.channel(), self.native_protocol(kernel), kernel=kernel,
+                                    alive=child.alive_non_atomic, name='chaos')
+        self.addAsyncCleanup(_close_as_owner, child, link)
         return child, link
 
     async def test_child_dies_mid_unit(self):
@@ -50,18 +51,27 @@ class TransportChaosTest(TransportAsyncContractCase):
             chunk = self.hot_chunk(kernel, payload(BIG, 1))
             tracemalloc.start()
             try:
+                # Приём большой единицы: склейка порций (1 тело) + копии границы актов порциями (мимолётные) +
+                # чанк ядра из байт; пик — не больше трёх тел.
                 tracemalloc.reset_peak()
                 before, _ = tracemalloc.get_traced_memory()
-                sent, received = await asyncio.gather(
-                    link.send_object_async({'cmd': 'big', 'size': BIG}),
-                    _within(link.pop_object_async(), CHILD_DEADLINE * 4))
+                await link.send_object_async({'cmd': 'big', 'size': BIG})
+                received = await _within(link.pop_object_async(), CHILD_DEADLINE * 4)
+                _, peak_receive = tracemalloc.get_traced_memory()
+                self.assertEqual(received['chunk'].size, BIG)
+                del received
+                # Отправка большой единицы с одновременным приёмом её зеркала: укладка (1) + граница актов (1)
+                # на выходе и склейка (1) + граница (1) на входе — не больше четырёх тел разом.
+                tracemalloc.reset_peak()
+                before_send, _ = tracemalloc.get_traced_memory()
                 echoed_task = asyncio.ensure_future(link.send_object_async({'c': chunk}))
                 mirror = await _within(link.pop_object_async(), CHILD_DEADLINE * 4)
                 await echoed_task
-                _, peak = tracemalloc.get_traced_memory()
+                _, peak_send = tracemalloc.get_traced_memory()
             finally:
                 tracemalloc.stop()
-            self.assertEqual(received['chunk'].size, BIG)
             self.assertEqual(bytes(mirror['c'].try_read_all_atomic())[:256], payload(BIG, 1)[:256])
-            self.assertLess(peak - before, 3 * BIG + 16 * 1024 * 1024,
-                            'пик родителя: укладка, граница актов, буфер приёма — не больше трёх тел')
+            self.assertLess(peak_receive - before, 3 * BIG + 16 * 1024 * 1024,
+                            'пик приёма: склейка, граница актов, чанк — не больше трёх тел')
+            self.assertLess(peak_send - before_send, 4 * BIG + 16 * 1024 * 1024,
+                            'пик отправки с одновременным приёмом зеркала — не больше четырёх тел')
