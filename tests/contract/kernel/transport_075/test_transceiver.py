@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""ТЗ 1.11б §4.6: приёмопередатчик на паре каналов в памяти — две очереди, Правило 3, закрытие, ошибки протокола,
+способности, одновременные отправки без перемешивания, оповещения о потерях."""
+import asyncio
+
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
+from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PROTOCOL_ERROR, TransportCapabilityError,
+                              TransportClosedError, TransportProtocolError)
+from tests.contract.kernel.transport_075._support import (QUANTUM, TransportAsyncContractCase, memory_channel_pair,
+                                                          payload, text_only)
+from tests.contract.sync._support import DEADLINE
+
+
+async def _within(coro, seconds=DEADLINE):
+    return await asyncio.wait_for(coro, seconds)
+
+
+class TransceiverQueuesTest(TransportAsyncContractCase):
+    async def _pair(self, kernel, native=True):
+        left, right = memory_channel_pair()
+        make = (lambda: self.native_protocol(kernel)) if native else (lambda: self.text_protocol(kernel))
+        a = self.transceiver(left, make(), kernel=kernel, name='a')
+        b = self.transceiver(right, make(), kernel=kernel, name='b')
+        return a, b
+
+    async def test_messages_and_objects_arrive_in_order_each_to_its_queue(self):
+        kernel = self.make_transport_kernel()
+        a, b = await self._pair(kernel)
+        await a.send_message_async(text_only('m1'))
+        await a.send_object_async({'o': 1})
+        await a.send_message_async(text_only('m2'))
+        await a.send_object_async({'o': 2})
+        self.assertEqual((await _within(b.pop_object_async()))['o'], 1)
+        self.assertEqual((await _within(b.pop_message_async())).chunks_non_atomic()[0].text, 'm1')
+        self.assertEqual((await _within(b.pop_message_async())).chunks_non_atomic()[0].text, 'm2')
+        self.assertEqual((await _within(b.pop_object_async()))['o'], 2)
+        # Обратное направление — та же пара.
+        await b.send_message_async(text_only('back'))
+        self.assertEqual((await _within(a.pop_message_async())).chunks_non_atomic()[0].text, 'back')
+        self.assertFalse(a.is_closed)
+        self.assertIs(a.capabilities, a.protocol.capabilities)
+
+    async def test_pop_waits_by_quanta_and_wakes_on_unit(self):
+        kernel = self.make_transport_kernel()
+        a, b = await self._pair(kernel)
+        waiter = asyncio.ensure_future(b.pop_message_async())
+        await asyncio.sleep(QUANTUM * 3)
+        self.assertFalse(waiter.done(), 'без единицы ожидание продолжается')
+        await a.send_message_async(text_only('late'))
+        self.assertEqual((await _within(waiter)).chunks_non_atomic()[0].text, 'late')
+
+    async def test_dead_peer_with_empty_queue_ends_the_wait(self):
+        kernel = self.make_transport_kernel()
+        left, right = memory_channel_pair()
+        alive = [True]
+        b = self.transceiver(right, self.native_protocol(kernel), kernel=kernel, alive=lambda: alive[0], name='b')
+        waiter = asyncio.ensure_future(b.pop_object_async())
+        await asyncio.sleep(QUANTUM)
+        alive[0] = False
+        with self.assertRaises(TransportClosedError):
+            await _within(waiter)
+        # Но единицы, уже лежащие в очереди, отдаются и после смерти собеседника.
+        a = self.transceiver(left, self.native_protocol(kernel), kernel=kernel, name='a')
+        alive2 = [True]
+        c = self.transceiver(right, self.native_protocol(kernel), kernel=kernel, alive=lambda: alive2[0], name='c')
+        await a.send_object_async(7)
+        await asyncio.sleep(QUANTUM * 3)
+        alive2[0] = False
+        self.assertEqual(await _within(c.pop_object_async()), 7)
+
+    async def test_close_wakes_waiters_and_is_idempotent(self):
+        kernel = self.make_transport_kernel()
+        a, b = await self._pair(kernel)
+        waiter = asyncio.ensure_future(b.pop_message_async())
+        await asyncio.sleep(QUANTUM)
+        await b.close_async()
+        with self.assertRaises(TransportClosedError) as caught:
+            await _within(waiter)
+        self.assertEqual(caught.exception.reason, CLOSE_CLOSED)
+        self.assertEqual(b.close_reason, CLOSE_CLOSED)
+        await b.close_async()
+        with self.assertRaises(TransportClosedError):
+            await b.send_object_async(1)
+        with self.assertRaises(TransportClosedError):
+            await b.pop_object_async()
+
+    async def test_peer_eof_delivers_queued_units_then_closes(self):
+        kernel = self.make_transport_kernel()
+        a, b = await self._pair(kernel)
+        await a.send_object_async('last')
+        await a.close_async()
+        self.assertEqual(await _within(b.pop_object_async()), 'last')
+        with self.assertRaises(TransportClosedError) as caught:
+            await _within(b.pop_object_async())
+        self.assertEqual(caught.exception.reason, CLOSE_EOF)
+        self.assertTrue(self.notifications(kernel, 'transport.closed_by_peer', SEVERITY_INFO))
+
+    async def test_protocol_error_closes_with_notification(self):
+        kernel = self.make_transport_kernel()
+        left, right = memory_channel_pair()
+        b = self.transceiver(right, self.native_protocol(kernel), kernel=kernel, name='b')
+        waiter = asyncio.ensure_future(b.pop_message_async())
+        await left.push_bytes_async(b'not a block at all\r\n')
+        with self.assertRaises(TransportProtocolError):
+            await _within(waiter)
+        self.assertEqual(b.close_reason, CLOSE_PROTOCOL_ERROR)
+        with self.assertRaises(TransportProtocolError):
+            await b.pop_object_async()
+        notes = self.notifications(kernel, 'transport.protocol_error', SEVERITY_WARNING)
+        self.assertEqual(len(notes), 1)
+
+    async def test_concurrent_sends_do_not_interleave(self):
+        kernel = self.make_transport_kernel()
+        left, right = memory_channel_pair()
+        a = self.transceiver(left, self.native_protocol(kernel), kernel=kernel, name='a')
+        b = self.transceiver(right, self.native_protocol(kernel), kernel=kernel, name='b')
+        big = [self.hot_chunk(kernel, payload(200_000, i)) for i in range(4)]
+        await asyncio.gather(*(a.send_object_async({'i': i, 'c': big[i]}) for i in range(4)))
+        seen = sorted((await _within(b.pop_object_async()))['i'] for _ in range(4))
+        self.assertEqual(seen, [0, 1, 2, 3])
+        self.assertEqual(len(left.written), 4, 'каждая единица — одна запись канала целиком')
+
+    async def test_capability_refusal_and_lossy_notification(self):
+        kernel = self.make_transport_kernel()
+        left, right = memory_channel_pair()
+        a = self.transceiver(left, self.text_protocol(kernel), kernel=kernel, name='a')
+        b = self.transceiver(right, self.text_protocol(kernel), kernel=kernel, name='b')
+        with self.assertRaises(TransportCapabilityError):
+            await a.send_object_async({'x': 1})
+        self.assertEqual(left.written, [], 'канала не коснулись')
+        chunk = self.hot_chunk(kernel, payload(10, 1), extension='png')
+        await a.send_message_async(Message((TextChunk('see'), chunk)))
+        text = (await _within(b.pop_message_async())).chunks_non_atomic()[0].text
+        self.assertIn(chunk.visible_name, text)
+        self.assertTrue(self.notifications(kernel, 'transport.lossy_encoding', SEVERITY_INFO))

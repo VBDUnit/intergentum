@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""ТЗ 1.11б §4.7: акты `proc.*` и `stdio.*` — гейт блокировок запуска, непрозрачные талоны, тройка чтения с
+таймаутом, запись и закрытие stdin, ожидание с кодом и гашением талона, живость, завершение, собственные потоки,
+двойники `_async`; ни один акт не берёт `KernelLock`."""
+import asyncio
+import os
+import sys
+import tempfile
+import time
+
+from kernel.acts import ActNotRegisteredError, ProcessSpawnBlockedError, TalonError
+from kernel.acts import names as act_names
+from kernel.acts.model import KIND_ATOMIC, KIND_BARE, KIND_WRAPPED
+from tests.contract.kernel.transport_075._support import TransportAsyncContractCase, TransportContractCase, as_module
+from tests.contract.sync._support import DEADLINE
+
+ECHO = [sys.executable, '-u', '-c',
+        'import sys\n'
+        'for line in sys.stdin.buffer:\n'
+        '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+        'sys.stderr.write("bye\\n"); sys.exit(0)\n']
+SLEEPER = [sys.executable, '-c', 'import time; time.sleep(60)']
+
+
+def _exit_with(code):
+    return [sys.executable, '-c', f'import sys; sys.exit({code})']
+
+
+class ProcActsTest(TransportAsyncContractCase):
+    async def test_spawn_gate_blocks_until_all_tokens_released(self):
+        kernel = self.make_transport_kernel()
+        get = kernel.acts.kernel_get_act_atomic
+        witness = os.path.join(tempfile.mkdtemp(prefix='fmaos-proc-'), 'w.txt')
+        argv = [sys.executable, '-c', f'open({witness!r}, "w").write("x")']
+        first = kernel.kernel_block_process_spawn_atomic()
+        second = kernel.kernel_block_process_spawn_atomic()
+        self.assertEqual(kernel.process_spawn_block_count(), 2)
+        with as_module('user'):
+            with self.assertRaises(ProcessSpawnBlockedError) as caught:
+                get(act_names.PROC_SPAWN_ACT_NAME).run(argv, None, None)
+            self.assertIn('2', str(caught.exception))
+            self.assertTrue(kernel.kernel_unblock_process_spawn_atomic(first))
+            with self.assertRaises(ProcessSpawnBlockedError):
+                get(act_names.PROC_SPAWN_ACT_NAME).run(argv, None, None)
+            self.assertFalse(os.path.exists(witness), 'побочных эффектов у отказа нет')
+            self.assertTrue(kernel.kernel_unblock_process_spawn_atomic(second))
+            self.assertFalse(kernel.kernel_unblock_process_spawn_atomic(second), 'повторное снятие — False')
+            handles = get(act_names.PROC_SPAWN_ACT_NAME).run(argv, None, None).value
+            code = await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, DEADLINE)
+            self.assertEqual(code.value, 0)
+        self.assertTrue(os.path.exists(witness))
+        self.assertEqual(get(act_names.PROC_SPAWN_ACT_NAME).kind, KIND_WRAPPED)
+        self.assertIn('irreversible', get(act_names.PROC_SPAWN_ACT_NAME).categories)
+        self.assertIn('process', get(act_names.PROC_SPAWN_ACT_NAME).categories)
+
+    async def test_talons_are_opaque_and_bound_to_identity(self):
+        kernel = self.make_transport_kernel()
+        get = kernel.acts.kernel_get_act_atomic
+        with as_module('owner'):
+            handles = get(act_names.PROC_SPAWN_ACT_NAME).run(_exit_with(0), None, None).value
+        for talon in handles:
+            self.assertIsInstance(talon, str)
+            self.assertEqual(len(talon), 32, 'талон — 128 бит в hex, не pid и не fd')
+        self.assertEqual(len(set(handles)), 4)
+        with as_module('stranger'):
+            with self.assertRaises(TalonError):
+                get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process)
+        with as_module('owner'):
+            await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, DEADLINE)
+            for talon in (handles.stdin, handles.stdout, handles.stderr):
+                get(act_names.STDIO_CLOSE_ACT_NAME).run(talon)
+
+    async def test_wait_returns_code_and_revokes_talon_kill_and_alive_are_honest(self):
+        kernel = self.make_transport_kernel()
+        get = kernel.acts.kernel_get_act_atomic
+        with as_module('owner'):
+            handles = get(act_names.PROC_SPAWN_ACT_NAME).run(SLEEPER, None, None).value
+            self.assertTrue(get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process).value)
+            self.assertTrue((await get(act_names.PROC_ALIVE_ASYNC_ACT_NAME).run_async(handles.process)).value)
+            self.assertIsNone((await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, 0.05)).value,
+                              'таймаут — None, не исключение')
+            self.assertTrue(get(act_names.PROC_KILL_ACT_NAME).run(handles.process).value)
+            code = (await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, DEADLINE)).value
+            self.assertIsNotNone(code)
+            self.assertNotEqual(code, 0)
+            with self.assertRaises(TalonError):
+                get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process)
+            exited = get(act_names.PROC_SPAWN_ACT_NAME).run(_exit_with(3), None, None).value
+            self.assertEqual((await get(act_names.PROC_WAIT_ACT_NAME).run_async(exited.process, DEADLINE)).value, 3)
+            dead = get(act_names.PROC_SPAWN_ACT_NAME).run(_exit_with(0), None, None).value
+            # Дать процессу завершиться, затем kill мёртвого → False; wait убирает зомби и отдаёт 0.
+            self.assertEqual((await get(act_names.PROC_WAIT_ACT_NAME).run_async(dead.process, DEADLINE)).value, 0)
+            for h in (handles, exited, dead):
+                for talon in (h.stdin, h.stdout, h.stderr):
+                    get(act_names.STDIO_CLOSE_ACT_NAME).run(talon)
+
+    async def test_kill_of_finished_process_is_false(self):
+        kernel = self.make_transport_kernel()
+        get = kernel.acts.kernel_get_act_atomic
+        with as_module('owner'):
+            handles = get(act_names.PROC_SPAWN_ACT_NAME).run(_exit_with(0), None, None).value
+            deadline = time.monotonic() + DEADLINE
+            while get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process).value and time.monotonic() < deadline:
+                await asyncio.sleep(0.02)
+            self.assertFalse(get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process).value)
+            self.assertFalse(get(act_names.PROC_KILL_ACT_NAME).run(handles.process).value, 'мёртвого не убить')
+            self.assertEqual((await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, DEADLINE)).value, 0)
+            for talon in (handles.stdin, handles.stdout, handles.stderr):
+                get(act_names.STDIO_CLOSE_ACT_NAME).run(talon)
+
+
+class StdioActsTest(TransportAsyncContractCase):
+    async def test_read_triple_write_and_close(self):
+        kernel = self.make_transport_kernel()
+        get = kernel.acts.kernel_get_act_atomic
+        with as_module('owner'):
+            handles = get(act_names.PROC_SPAWN_ACT_NAME).run(ECHO, None, None).value
+            reader = (await get(act_names.STDIO_READ_BEGIN_ACT_NAME).run_async(handles.stdout, 4096)).value
+            self.assertEqual((await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader, 0.05)).value, b'',
+                             'ребёнок молчит — пустые байты по таймауту, не исключение и не None')
+            await get(act_names.STDIO_WRITE_ACT_NAME).run_async(handles.stdin, b'ping\n')
+            got = b''
+            while not got.endswith(b'ping\n'):
+                piece = (await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader, DEADLINE)).value
+                self.assertIsNotNone(piece)
+                got += piece
+            get(act_names.STDIO_CLOSE_ACT_NAME).run(handles.stdin)      # конец потока ребёнку
+            while True:
+                piece = (await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader, DEADLINE)).value
+                if piece is None:
+                    break
+            await get(act_names.STDIO_READ_FINISH_ACT_NAME).run_async(reader)
+            with self.assertRaises(TalonError):
+                await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader, 0.01)
+            err_reader = (await get(act_names.STDIO_READ_BEGIN_ACT_NAME).run_async(handles.stderr, 4096)).value
+            tail = b''
+            while True:
+                piece = (await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(err_reader, DEADLINE)).value
+                if piece is None:
+                    break
+                tail += piece
+            self.assertEqual(tail, b'bye\n')
+            await get(act_names.STDIO_READ_FINISH_ACT_NAME).run_async(err_reader)
+            self.assertEqual((await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, DEADLINE)).value, 0)
+            get(act_names.STDIO_CLOSE_ACT_NAME).run(handles.stdout)
+            get(act_names.STDIO_CLOSE_ACT_NAME).run(handles.stderr)
+            with self.assertRaises(TalonError):
+                get(act_names.STDIO_CLOSE_ACT_NAME).run(handles.stderr)
+
+    async def test_self_handles(self):
+        kernel = self.make_transport_kernel()
+        get = kernel.acts.kernel_get_act_atomic
+        with as_module('owner'):
+            own = get(act_names.STDIO_SELF_ACT_NAME).run().value
+            again = get(act_names.STDIO_SELF_ACT_NAME).run().value
+        self.assertEqual(len(set(own) | set(again)), 6, 'каждый вызов — новые талоны')
+        self.assertEqual(own._fields, ('stdin', 'stdout', 'stderr'))
+
+    def test_registration_shape(self):
+        kernel = self.make_transport_kernel()
+        get = kernel.acts.kernel_get_act_atomic
+        for name in act_names.PROC_ACT_NAMES + act_names.STDIO_ACT_NAMES:
+            act = get(name)
+            self.assertTrue(act.is_kernel_act, name)
+            self.assertNotEqual(act.kind, KIND_ATOMIC, f'{name}: ввод-вывод и процессы атомарными не бывают')
+            self.assertIn(act.kind, (KIND_BARE, KIND_WRAPPED))
+        self.assertEqual(get(act_names.PROC_ALIVE_ASYNC_ACT_NAME).name, 'proc.alive_async')
+        for name in ('proc.spawn', 'proc.kill', 'stdio.self', 'stdio.close'):
+            self.assertIsNotNone(get(f'{name}_async'), f'у синхронного {name} есть двойник')
+        with self.assertRaises(ActNotRegisteredError):
+            get('proc.list')
