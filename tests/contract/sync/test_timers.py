@@ -61,7 +61,7 @@ class TimerContractTest(SyncAsyncContractCase):
         recorder.fired.clear()
         thread = spawn_thread(timer.poke, sanity=deadline_sanity(), name='poker')
         await recorder.fired.wait(deadline_sanity(), QUANTUM)
-        thread.join(deadline_sanity(), QUANTUM)
+        await thread.result_async(deadline_sanity(), QUANTUM)
         self.assertEqual(recorder.calls, [True, True])
         timer.stop()
         await self._stopped(timer)

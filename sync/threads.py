@@ -17,9 +17,11 @@
 import asyncio
 import contextvars
 import threading
+import time
 
 from sync import debug, settings
-from sync.base import LEVEL_DEFAULT, validate_sanity
+from sync.base import LEVEL_DEFAULT, resolve_quantum, validate_sanity
+from sync.errors import WaitExhaustedError
 from sync.locks import Lock
 from sync.queues import BlockingQueue
 from sync.signals import ManualResetEvent
@@ -37,6 +39,7 @@ class ThreadHandle:
         self._result = None
         self._error = None
         self._ident = 0
+        self._thread = None
         self._loop = None
         self._async_done = None
 
@@ -53,12 +56,35 @@ class ThreadHandle:
         return bool(self._sanity())
 
     def is_done(self):
-        return self._done.is_set()
+        """Поток завершён целиком: тело вернулось И поток ОС вышел (то же обещание, что у `join`)."""
+        thread = self._thread
+        return self._done.is_set() and (thread is None or not thread.is_alive())
 
     def join(self, sanity, quantum=None):
-        """Дождаться завершения по Правилу 3 (исключение тела здесь не поднимается — см. `result`)."""
+        """Дождаться завершения по Правилу 3 (исключение тела здесь не поднимается — см. `result`).
+
+        Завершение — это выход потока ОС, а не только возврат тела: событие «готово» взводится в `finally`
+        обёртки, пока поток ещё жив, и между взводом и выходом `threading.Thread.is_alive()` остаётся истиной.
+        Кто после `join` смотрит на живость потока (проверка живых держателей замков), иначе увидел бы
+        покойника живым — на свободно-поточной сборке это окно видно постоянно (CI 3.13t). Поэтому после
+        события дожидаемся выхода потока тем же Правилом 3: окно — микросекунды, квант — потолок шага.
+        """
         validate_sanity(sanity)
         self._done.wait(sanity, quantum)
+        thread = self._thread
+        if thread is None or not thread.is_alive():
+            return
+        step = resolve_quantum(quantum)
+        started = time.monotonic()
+        quanta = 0
+        while True:
+            thread.join(step)
+            if not thread.is_alive():
+                return
+            quanta += 1
+            if not sanity():
+                raise WaitExhaustedError(f'thread-exit:{self._name}', elapsed=time.monotonic() - started,
+                                         quanta=quanta, holder=None, what='выход потока')
 
     def result(self, sanity, quantum=None):
         """Дождаться и вернуть результат; исключение тела поднимается здесь."""
@@ -68,7 +94,11 @@ class ThreadHandle:
         return self._result
 
     async def result_async(self, sanity, quantum=None):
-        """То же из корутины: ожидание — асинхронным этажом, поток лупа не блокируется."""
+        """То же из корутины: ожидание — асинхронным этажом, поток лупа не блокируется.
+
+        Обещание — «результат готов», не «поток ОС вышел»: дождаться выхода потока из лупа нечем, не
+        блокируя его. Кому нужен именно выход потока — `join` из потока (например, через `run_blocking`).
+        """
         validate_sanity(sanity)
         if self._async_done is None:
             raise RuntimeError(f'result_async «{self._name}»: задача создана не из потока event loop — '
@@ -128,6 +158,7 @@ def spawn_thread(fn, *, sanity, name, args=(), daemon=True):
     # регистрация изнутри нового потока опаздывает на настоящем параллелизме (CI 3.13t). `ident` известен
     # сразу после `start()`.
     handle._ident = thread.ident
+    handle._thread = thread
     debug.register_thread(handle._ident, handle.name, handle._spawned_by)
     return handle
 

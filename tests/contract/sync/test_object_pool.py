@@ -6,7 +6,7 @@ from sync.collections_concurrent import ConcurrentDict
 from sync.errors import FloorViolationError, WaitExhaustedError
 from sync.pool import ObjectPool
 from sync.signals import ManualResetEvent
-from sync.threads import spawn_thread
+from sync.threads import run_blocking, spawn_thread
 from tests.contract.sync._support import QUANTUM, SyncAsyncContractCase, SyncContractCase, deadline_sanity, die_holding
 
 #: Потоков в гонке на выдаче в contract-слое: 64; стадо в 1000 (ТЗ §3 п.8) — в `tests/soak/sync/` под `--slow`.
@@ -141,8 +141,10 @@ class ObjectPoolSanityAndFloorTest(SyncAsyncContractCase):
     async def test_floor_check_false_lets_the_pool_wait_from_the_loop_thread(self):
         strict = ObjectPool(object, name='strict')
         lenient = ObjectPool(object, name='lenient', floor_check=False)
-        die_holding(self, strict._lock.acquire)
-        die_holding(self, lenient._lock.acquire)
+        # Смерть держателя устраивается в потоке пула: `die_holding` ждёт поточными примитивами, а из потока лупа
+        # это само нарушение этажа — на удачных таймингах ожидание проскакивало быстрым путём, на 3.13t нет.
+        for pool in (strict, lenient):
+            await run_blocking(die_holding, self, pool._lock.acquire, sanity=deadline_sanity(), quantum=QUANTUM)
         with self.assertRaises(FloorViolationError):
             strict.acquire(deadline_sanity(), QUANTUM)
         with self.assertRaises(WaitExhaustedError):

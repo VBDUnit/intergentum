@@ -34,7 +34,8 @@ class StressTest(StructuralAsyncContractCase):
                 errors.append(error)
         threads = [spawn_thread(work, sanity=kernel.is_alive, name=f'pack-{i}', args=(i,)) for i in range(THREADS)]
         for thread in threads:
-            thread.join(deadline_sanity(DEADLINE))
+            # Из корутины — асинхронным этажом: поточный `join` в потоке лупа — нарушение этажа (арх 006 §3).
+            await thread.result_async(deadline_sanity(DEADLINE))
         self.assertEqual(errors, [])
         self.assertEqual(self.swap_state(kernel).held, THREADS, 'каждый контекст держит своё удержание')
         for path in paths:

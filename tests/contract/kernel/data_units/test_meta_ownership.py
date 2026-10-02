@@ -130,8 +130,13 @@ class MetaOwnershipRaceTest(UnitsContractCase):
         observed = []
 
         def a_body(attempt):
+            # Флаг смотрится ДО записи: все потоки `a` — один владелец, и соседний поток `a` может снять ключ, только
+            # что поставленный этим, после чего `b` займёт имя и взведёт флаг. Флаг, увиденный ПОСЛЕ успешной записи,
+            # ничего не доказывает — запись могла состояться раньше захвата `b`. Флаг, увиденный ДО записи, означает:
+            # `b` уже держит имя (его запись предшествует взводу флага), и запись `a` обязана быть отвергнута.
+            b_holds = taken_by_b.is_set()
             meta.set(AREA_SEMILOCAL, 'n', attempt)
-            if taken_by_b.is_set():
+            if b_holds:
                 a_wrote_after_b.append(attempt)
             meta.try_delete(AREA_SEMILOCAL, 'n')
 
