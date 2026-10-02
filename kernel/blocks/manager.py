@@ -32,6 +32,7 @@ from kernel.blocks.errors import (BlockCategoryError, BlockCorruptedError, Block
                                   BlockReadError, BlockSourceError, BlockStateError, BlockSwapFileError,
                                   BlockWatchLimitError)
 from kernel.blocks.model import (ALWAYS_COLD, ALWAYS_HOT, CHANGING, COLD, FILE_LINK, FILE_READING, FILE_SWAP,
+                                 PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE, BodyLocation,
                                  HOT, OPERATION_COOL, OPERATION_WARM, TEMPERATURES, CycleReport,
                                  FileBacking, FileUse, FullBody, Header, SwapState, TemperatureOutcome)
 from kernel.entities.random import process_random_bytes
@@ -119,7 +120,7 @@ class KernelBlockManager(KernelSubsystem):
         #: Надгробия — голый `deque`: `append` из обратного вызова слабой ссылки не берёт ни одного замка.
         self._tombstones = collections.deque()
         self._held_tombstones = []                          # надгробия со своп-файлами, отложенные удержанием
-        self._holds = {}                                    # удержания записей свопа для снимков (заход 15)
+        self._holds = {}                                    # удержания собственных файлов тел (снимки; передача ссылок 1.11а)
         self._hold_seq = Atomic(0)
         self._keys = Atomic(0)
         self._load = Atomic(0)
@@ -918,11 +919,46 @@ class KernelBlockManager(KernelSubsystem):
         if talon is not None and self._watched.try_remove(path)[0]:
             self._act(act_names.BLOCK_WATCH_REMOVE_ACT_NAME).run(talon, path)
 
-    # --- удержание записей свопа для снимков (интерфейс, заход 15) ---
+    # --- расположение тела наружу и снятие файла с блока (заход 1.11а) ---
+
+    @atomic_operation('blocks.body_location')
+    def kernel_get_block_body_location_atomic(self, block):
+        """Где лежит тело — в чанковых словах (`BodyLocation`): горячий → в памяти (ссылка на двойник не выдаётся:
+        истина в ОЗУ, файл перепишется при охлаждении); холодный со своп-файлом → собственный файл системы;
+        блок-ссылка → чужой файл; холодный без файла (своп выброшен) — читать неоткуда, ошибка состояния."""
+        self._check_block(block)
+        size = block._size
+        if type(block._storage.get()) is FullBody:
+            return BodyLocation(PLACEMENT_IN_MEMORY, size, None, None, None, None)
+        backing = block._file
+        if backing is None:
+            raise BlockStateError(f'блок {block._key} холодный без файла: тела нет ни в памяти, ни в файле')
+        placement = PLACEMENT_OWN_FILE if backing.kind == FILE_SWAP else PLACEMENT_FOREIGN_FILE
+        hash_chunk = self._chunk if backing.hashes is not None else None
+        return BodyLocation(placement, size, backing.path, backing.fingerprint, backing.hashes, hash_chunk)
+
+    @atomic_operation('blocks.detach_file')
+    def kernel_detach_block_file_atomic(self, block):
+        """Снять собственный файл с блока (двойник сверх бюджета, своп ошибочного под `raise`): под `KernelLock`
+        проверяется, что удержаний нет, и файл снимается с блока и реестра; вернуть запись о файле для удаления
+        вне замка либо `None` — удержание живо или файла нет. Одна операция с проверкой удержания: «взять
+        удержание → спросить расположение» и «решить снять → удалить» линеаризуются одним замком."""
+        if self._holds:
+            return None
+        backing = block._file
+        if backing is None or backing.kind != FILE_SWAP:
+            return None
+        block._set_file(None)
+        self._swaps.try_remove(backing.path)
+        return backing
+
+    # --- удержание собственных файлов тел (снимки — заход 15; передача ссылок — структурный слой, заход 1.11а) ---
 
     @atomic_operation('blocks.hold_swap_files')
     def kernel_hold_swap_files_atomic(self):
-        """Удержать своп-файлы умерших блоков от удаления (снимок в работе); вернуть идентификатор удержания."""
+        """Удержать собственные файлы тел: пока живо хоть одно удержание, менеджер не удаляет ни один своп-файл —
+        ни надгробий, ни двойников сверх бюджета, ни файлов ошибочных под `raise`. Берётся на время, пока
+        ссылка на файл «в полёте» (захват снимка, задание воркеру); вернуть идентификатор удержания."""
         hold_id = self._hold_seq.increment() + 1
         self._holds[hold_id] = True
         return hold_id
@@ -1105,11 +1141,11 @@ class KernelBlockManager(KernelSubsystem):
             if not found:
                 continue
             block = slot.ref()
-            backing = block._file if block is not None else None
-            if block is None or backing is None or backing.kind != FILE_SWAP or block.is_hot:
+            if block is None or block.is_hot:
                 continue
-            block._set_file(None)
-            self._swaps.try_remove(backing.path)
+            backing = self.kernel_detach_block_file_atomic(block)      # под удержанием — None: файл живёт
+            if backing is None:
+                continue
             self._watch_remove(backing.path)
             self._act(act_names.BLOCK_DELETE_ACT_NAME).run(backing.path)
             dropped += 1
@@ -1127,13 +1163,11 @@ class KernelBlockManager(KernelSubsystem):
             if not found:
                 continue
             block = slot.ref()
-            backing = block._file if block is not None else None
-            if block is None or backing is None or backing.kind != FILE_SWAP or not block.is_hot:
+            if block is None or not block.is_hot or block._op.get() is not None:
                 continue
-            if block._op.get() is not None:
+            backing = self.kernel_detach_block_file_atomic(block)      # под удержанием — None: двойник живёт
+            if backing is None:
                 continue
-            block._set_file(None)
-            self._swaps.try_remove(backing.path)
             self._watch_remove(backing.path)
             self._act(act_names.BLOCK_DELETE_ACT_NAME).run(backing.path)
             twins_bytes -= slot.size

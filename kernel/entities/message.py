@@ -53,13 +53,17 @@ class Message(MutableObjectWithSubscribers):
 
     __slots__ = ('_id', '_author', '_time', '_meta', '_chunks', '_deleted', '_binding', '_frozen')
 
-    def __init__(self, chunks=(), *, author=None, identifier=None):
+    def __init__(self, chunks=(), *, author=None, identifier=None, time=None):
         MutableObjectWithSubscribers.__init__(self)
         if identifier is not None and not isinstance(identifier, MessageId):
             raise TypeError(f'идентификатор сообщения — MessageId, получено {type(identifier).__name__}')
+        if time is not None and not isinstance(time, datetime.datetime):
+            raise TypeError(f'время сообщения — datetime или None, получено {type(time).__name__}')
         object.__setattr__(self, '_id', identifier if identifier is not None else MessageId.generate())
         object.__setattr__(self, '_author', check_author(author))
-        object.__setattr__(self, '_time', None)
+        # Время ставит ядро при укладке в ленту; восстановленное сообщение (снимок, структурная запись — 1.11а)
+        # приходит с прежним временем и при укладке в ленту получает новое, как любое другое.
+        object.__setattr__(self, '_time', time)
         meta = Meta(f'message.meta:{self._id.value}')
         object.__setattr__(self, '_meta', meta)
         meta.subscribe(self, container=True)          # мутация меты — мутация сообщения: поколение +1

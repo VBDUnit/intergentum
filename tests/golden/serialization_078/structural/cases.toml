@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Golden-набор структурного слоя — ДАННЫЕ канона (сгенерировано tools/golden_078_structural.py; правка — вердиктом).
+# name — имя случая; строитель — builders.build(name); байты — в case_<name>.bin.
+
+[[case]]
+name = "meta_three_areas"
+
+[[case]]
+name = "text_chunk"
+
+[[case]]
+name = "binary_inline"
+
+[[case]]
+name = "binary_file_own"
+
+[[case]]
+name = "binary_file_foreign_hashed"
+
+[[case]]
+name = "body_dedup"
+
+[[case]]
+name = "message"

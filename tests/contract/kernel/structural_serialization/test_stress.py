@@ -8,7 +8,7 @@ from kernel.serialization.structural import (BODY_FILE_REF, LABEL_BINARY_CHUNK_B
                                              RECIPIENT_PROCESS_WITHOUT_KERNEL, DetachedUnpackContext, PackContext)
 from sync.threads import spawn_thread
 from tests.contract.kernel.structural_serialization._support import StructuralAsyncContractCase, modes
-from tests.contract.sync._support import DEADLINE
+from tests.contract.sync._support import DEADLINE, deadline_sanity
 
 THREADS = 16
 CHUNKS = 8
@@ -32,9 +32,9 @@ class StressTest(StructuralAsyncContractCase):
                 results[index] = (records, context.finish_non_atomic())
             except BaseException as error:              # поток теста: любая беда — в список, не молча
                 errors.append(error)
-        threads = [spawn_thread(work, (i,), name=f'pack-{i}') for i in range(THREADS)]
+        threads = [spawn_thread(work, sanity=kernel.is_alive, name=f'pack-{i}', args=(i,)) for i in range(THREADS)]
         for thread in threads:
-            thread.join(DEADLINE)
+            thread.join(deadline_sanity(DEADLINE))
         self.assertEqual(errors, [])
         self.assertEqual(self.swap_state(kernel).held, THREADS, 'каждый контекст держит своё удержание')
         for path in paths:

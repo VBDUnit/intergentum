@@ -15,7 +15,7 @@ from kernel.action_context import (ActionFrame, FRAME_ACT, FRAME_TOOL_BODY, KERN
                                    action_context_snapshot, current_identity, frame_scope)
 from kernel.acts import scope as acts_scope
 from kernel.acts.errors import ActNotAllowedError, ActNotRegisteredError, ActProtocolError
-from kernel.acts.model import (ASYNC, KIND_ATOMIC, KIND_WRAPPED, PUBLIC, SECRET_MASK, SYNC, ActOutcome)
+from kernel.acts.model import (ASYNC, KIND_ATOMIC, KIND_WRAPPED, PRIVATE, PUBLIC, SECRET_MASK, SYNC, ActOutcome)
 from kernel.atomic import GATE_ACT, KernelGateError, act_body_scope, assert_allowed_here, in_atomic_operation
 
 #: Типы результата, для которых граница выхода — одна проверка типа: числа и `None` не клонируются (граница §4).
@@ -152,7 +152,7 @@ class ExternalAct:
             state[0] = True
             kwargs = {}
             if act._body_wants_quarantine:
-                kwargs[QUARANTINE_PARAMETER] = act._manager._quarantine_for(act._owner)
+                kwargs[QUARANTINE_PARAMETER] = act._manager._quarantine_for(act._owner, act.visibility == PRIVATE)
             return act._body(*args, **kwargs)
         return original
 
@@ -160,11 +160,11 @@ class ExternalAct:
         shadow = self._shadow
         if shadow is None:
             if self._body_wants_quarantine:
-                return {QUARANTINE_PARAMETER: self._manager._quarantine_for(self._owner)}
+                return {QUARANTINE_PARAMETER: self._manager._quarantine_for(self._owner, self.visibility == PRIVATE)}
             return None
         kwargs = {}
         if shadow.wants_quarantine:
-            kwargs[QUARANTINE_PARAMETER] = self._manager._quarantine_for(shadow.owner)
+            kwargs[QUARANTINE_PARAMETER] = self._manager._quarantine_for(shadow.owner, self.visibility == PRIVATE)
         if shadow.wants_original:
             kwargs[ORIGINAL_PARAMETER] = self._make_original()
         return kwargs or None

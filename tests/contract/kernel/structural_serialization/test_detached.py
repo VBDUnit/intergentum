@@ -120,13 +120,12 @@ class DetachedReceiverTest(StructuralAsyncContractCase):
             if child.is_alive():
                 child.kill()
             kernel.blocks.kernel_release_swap_files_atomic(result.hold_id)
-        # Родитель взводит флаг сам — обычным чтением через чанк, задевающим файл.
+        # Родитель взводит флаг сам — обычным чтением через чанк, задевающим файл (реакция `warn`: байты отданы с
+        # предупреждением, флаг взведён; при `raise` было бы исключение).
         self.assertFalse(cold.is_corrupted)
-        with self.assertRaises(Exception):
-            await cold.read_all_async()
+        await cold.read_all_async()
         self.assertTrue(cold.is_corrupted)
         self.assertFalse(link.is_corrupted)
-        with self.assertRaises(Exception):
-            await link.read_all_async()
+        await link.read_all_async()
         self.assertTrue(link.is_corrupted)
         self.assert_no_warnings(kernel, allowed=('blocks.corrupted', 'blocks.read_of_corrupted', 'blocks.file_changed'))

@@ -150,12 +150,15 @@ class KernelExternalActsManager(KernelSubsystem):
     def _identity():
         return current_identity()
 
-    def _quarantine_for(self, module):
+    def _quarantine_for(self, module, private=False):
+        """Карантин владельца (один на владельца): телам публичных актов — как есть (талоны привязаны к
+        вызывающему); телам приватных — представление владельца (талоны от его имени: вызывающий приватного
+        акта по построению он сам, модуль на стеке — инициатор)."""
         found, store = self._quarantines.try_get(module)
-        if found:
-            return store
-        # Талоны — из процессного генератора ядра (засеян актом один раз за жизнь процесса; арх 005).
-        return self._quarantines.get_or_add(module, lambda: QuarantineStore(module, process_random_bytes))
+        if not found:
+            # Талоны — из процессного генератора ядра (засеян актом один раз за жизнь процесса; арх 005).
+            store = self._quarantines.get_or_add(module, lambda: QuarantineStore(module, process_random_bytes))
+        return store.owner_view() if private else store
 
     def has_quarantine(self, module):
         return self._quarantines.contains(module)

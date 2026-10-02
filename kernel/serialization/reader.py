@@ -15,6 +15,7 @@ import zlib
 from kernel.serialization import format as fmt
 from kernel.serialization.errors import (BlockIntegrityError, BlockSizeError, DepthLimitError, FormatVersionError,
                                          SerializationError, UnknownTypeError)
+from kernel.serialization.record import Record
 
 _EPOCH_NAIVE = datetime.datetime(1970, 1, 1)
 _EPOCH_UTC = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
@@ -91,81 +92,140 @@ class _Body:
 
     def read_value(self, *, as_key=False):
         """Одно значение с текущей позиции. `as_key` — значение станет ключом словаря: множество читается
-        замороженным, иначе оно не хешируется (кортеж и так неизменяем)."""
+        замороженным, иначе оно не хешируется (кортеж и так неизменяем). Чтение выбирается по таблице `READERS`
+        и таблицам числовых укладок; незнакомый идентификатор — ошибка с позицией."""
         at = self.position
         (type_id,) = fmt.unpack_u16_from(self._take(2))
-        if type_id == fmt.T_NONE:
-            return None
-        if type_id == fmt.T_TRUE:
-            return True
-        if type_id == fmt.T_FALSE:
-            return False
+        reader = READERS.get(type_id)
+        if reader is not None:
+            return reader(self, at, as_key)
         int_format = fmt.INT_FORMATS.get(type_id)
         if int_format is not None:
             return fmt.unpack_little(int_format, self._take(fmt.calcsize(int_format)))[0]
         float_format = fmt.FLOAT_FORMATS.get(type_id)
         if float_format is not None:
             return fmt.unpack_little(float_format, self._take(fmt.calcsize(float_format)))[0]
-        if type_id == fmt.T_STRING or type_id == fmt.T_STRING_REF:
-            return self._string(type_id)
-        if type_id == fmt.T_BYTES:
-            return bytes(self._take(self._vint()))
-        if type_id == fmt.T_LIST or type_id == fmt.T_TUPLE or type_id == fmt.T_SET:
-            self._enter()
-            count = self._vint()
-            items = [self.read_value(as_key=as_key or type_id == fmt.T_SET) for _ in range(count)]
-            self.depth -= 1
-            if type_id == fmt.T_LIST:
-                if as_key:
-                    raise self._fail('список в роли ключа словаря: не хешируется', at)
-                return items
-            if type_id == fmt.T_TUPLE:
-                return tuple(items)
-            return frozenset(items) if as_key else set(items)
-        if type_id == fmt.T_DICT:
-            if as_key:
-                raise self._fail('словарь в роли ключа словаря: не хешируется', at)
-            self._enter()
-            count = self._vint()
-            mapping = {}
-            for _ in range(count):
-                key = self.read_value(as_key=True)
-                mapping[key] = self.read_value()
-            self.depth -= 1
-            return mapping
-        if type_id == fmt.T_BIG_INT:
-            return self._big_int_body()
-        if type_id == fmt.T_DECIMAL:
-            text = self._string(fmt.unpack_u16_from(self._take(2))[0])
-            try:
-                return decimal.Decimal(text)
-            except decimal.InvalidOperation:
-                raise self._fail(f'строка {text!r} — не десятичное число', at) from None
-        if type_id == fmt.T_FRACTION:
-            numerator = self._big_int_body()
-            denominator = self._big_int_body()
-            if denominator == 0:
-                raise self._fail('знаменатель дроби равен нулю', at)
-            return fractions.Fraction(numerator, denominator)
-        if type_id == fmt.T_DATETIME:
-            micros = fmt.unpack_little('<q', self._take(8))[0]
-            aware = self._take(1)[0]
-            if aware > 1:
-                raise self._fail(f'флаг aware {aware}: допустимы 0 и 1', self.position - 1)
-            epoch = _EPOCH_UTC if aware else _EPOCH_NAIVE
-            try:
-                return epoch + datetime.timedelta(microseconds=micros)
-            except OverflowError:
-                raise self._fail(f'момент {micros} мкс от эпохи вне диапазона datetime', at) from None
-        if type_id == fmt.T_TIMESPAN:
-            return datetime.timedelta(microseconds=fmt.unpack_little('<q', self._take(8))[0])
         raise UnknownTypeError(self.base + at, type_id)
+
+    def _read_none(self, at, as_key):
+        return None
+
+    def _read_true(self, at, as_key):
+        return True
+
+    def _read_false(self, at, as_key):
+        return False
+
+    def _read_string(self, at, as_key):
+        return self._string(fmt.T_STRING)
+
+    def _read_string_ref(self, at, as_key):
+        return self._string(fmt.T_STRING_REF)
+
+    def _read_bytes(self, at, as_key):
+        return bytes(self._take(self._vint()))
+
+    def _read_sequence(self, as_key):
+        self._enter()
+        count = self._vint()
+        items = [self.read_value(as_key=as_key) for _ in range(count)]
+        self.depth -= 1
+        return items
+
+    def _read_list(self, at, as_key):
+        items = self._read_sequence(as_key)
+        if as_key:
+            raise self._fail('список в роли ключа словаря: не хешируется', at)
+        return items
+
+    def _read_tuple(self, at, as_key):
+        return tuple(self._read_sequence(as_key))
+
+    def _read_set(self, at, as_key):
+        items = self._read_sequence(True)
+        return frozenset(items) if as_key else set(items)
+
+    def _read_dict(self, at, as_key):
+        if as_key:
+            raise self._fail('словарь в роли ключа словаря: не хешируется', at)
+        self._enter()
+        count = self._vint()
+        mapping = {}
+        for _ in range(count):
+            key = self.read_value(as_key=True)
+            mapping[key] = self.read_value()
+        self.depth -= 1
+        return mapping
+
+    def _read_record(self, at, as_key):
+        """Запись: [vint метка][vint число полей][поля…] → `Record`; ключом словаря быть не может."""
+        if as_key:
+            raise self._fail('запись в роли ключа словаря: не хешируется', at)
+        self._enter()
+        label = self._vint()
+        count = self._vint()
+        fields = tuple(self.read_value() for _ in range(count))
+        self.depth -= 1
+        return Record(label, fields)
+
+    def _read_big_int(self, at, as_key):
+        return self._big_int_body()
+
+    def _read_decimal(self, at, as_key):
+        text = self._string(fmt.unpack_u16_from(self._take(2))[0])
+        try:
+            return decimal.Decimal(text)
+        except decimal.InvalidOperation:
+            raise self._fail(f'строка {text!r} — не десятичное число', at) from None
+
+    def _read_fraction(self, at, as_key):
+        numerator = self._big_int_body()
+        denominator = self._big_int_body()
+        if denominator == 0:
+            raise self._fail('знаменатель дроби равен нулю', at)
+        return fractions.Fraction(numerator, denominator)
+
+    def _read_datetime(self, at, as_key):
+        micros = fmt.unpack_little('<q', self._take(8))[0]
+        aware = self._take(1)[0]
+        if aware > 1:
+            raise self._fail(f'флаг aware {aware}: допустимы 0 и 1', self.position - 1)
+        epoch = _EPOCH_UTC if aware else _EPOCH_NAIVE
+        try:
+            return epoch + datetime.timedelta(microseconds=micros)
+        except OverflowError:
+            raise self._fail(f'момент {micros} мкс от эпохи вне диапазона datetime', at) from None
+
+    def _read_timespan(self, at, as_key):
+        return datetime.timedelta(microseconds=fmt.unpack_little('<q', self._take(8))[0])
 
     def read_all(self):
         values = []
         while self.position < len(self.data):
             values.append(self.read_value())
         return tuple(values)
+
+
+#: Таблица чтений базового слоя: идентификатор типа → метод разборщика (числовые укладки — `INT_FORMATS` и
+#: `FLOAT_FORMATS` формата). Данные модуля, не API: набор замкнут, регистрации снаружи не существует.
+READERS = {
+    fmt.T_NONE: _Body._read_none,
+    fmt.T_TRUE: _Body._read_true,
+    fmt.T_FALSE: _Body._read_false,
+    fmt.T_STRING: _Body._read_string,
+    fmt.T_STRING_REF: _Body._read_string_ref,
+    fmt.T_BYTES: _Body._read_bytes,
+    fmt.T_LIST: _Body._read_list,
+    fmt.T_TUPLE: _Body._read_tuple,
+    fmt.T_SET: _Body._read_set,
+    fmt.T_DICT: _Body._read_dict,
+    fmt.T_RECORD: _Body._read_record,
+    fmt.T_BIG_INT: _Body._read_big_int,
+    fmt.T_DECIMAL: _Body._read_decimal,
+    fmt.T_FRACTION: _Body._read_fraction,
+    fmt.T_DATETIME: _Body._read_datetime,
+    fmt.T_TIMESPAN: _Body._read_timespan,
+}
 
 
 def _parse_block(data, offset, *, max_depth, max_block_bytes):

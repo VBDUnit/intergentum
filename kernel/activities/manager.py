@@ -227,8 +227,7 @@ class KernelActivityManager(KernelSubsystem):
                                identifier=identifier)
         else:
             copy = TextChunk(chunk.text, type_hint=chunk.type_hint, extension=chunk.extension, identifier=identifier)
-        for key, value in chunk.meta.all_pairs_raw():
-            copy.meta.apply_raw(MetaMutation(OP_SET, key.area, key.name, key.owner or KERNEL_IDENTITY, value=value))
+        copy.meta.restore_pairs_raw((key.area, key.name, key.owner, value) for key, value in chunk.meta.all_pairs_raw())
         return copy
 
     def _unique_chunk(self, feed, chunk):

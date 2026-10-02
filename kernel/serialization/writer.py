@@ -13,11 +13,11 @@ import zlib
 
 from kernel.serialization import format as fmt
 from kernel.serialization.errors import BlockSizeError, DepthLimitError, IncompatibleValueError
+from kernel.serialization.record import Record
 
 _EPOCH_NAIVE = datetime.datetime(1970, 1, 1)
 _EPOCH_UTC = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 _MICROSECOND = datetime.timedelta(microseconds=1)
-_BYTES_TYPES = (bytes, bytearray, memoryview)
 
 
 def _magnitude_bytes(value):
@@ -127,47 +127,64 @@ class _Writer:
     # -- значение ------------------------------------------------------------------------------------------------
 
     def write_value(self, value):
-        """Одно значение: [u16 id][тело]. Порядок проверок — bool РАНЬШЕ int (камень примитивов №1)."""
-        out = self.out
-        if value is None:
-            out += fmt.pack_u16(fmt.T_NONE)
-        elif value is True:
-            out += fmt.pack_u16(fmt.T_TRUE)
-        elif value is False:
-            out += fmt.pack_u16(fmt.T_FALSE)
-        elif type(value) is int:
-            self._write_int_body(value)
-        elif type(value) is float:
-            out += fmt.pack_u16(fmt.T_F64) + fmt.pack_little('<d', value)
-        elif type(value) is str:
-            self._write_string_body(value)
-        elif type(value) in _BYTES_TYPES:
-            out += fmt.pack_u16(fmt.T_BYTES)
-            fmt.write_vint(len(value), out)
-            out += value
-            self._check_size()
-        elif type(value) is list:
-            self._write_items(fmt.T_LIST, value, value)
-        elif type(value) is tuple:
-            self._write_items(fmt.T_TUPLE, value, value)
-        elif type(value) is dict:
-            self._write_dict(value)
-        elif type(value) in (set, frozenset):
-            self._write_items(fmt.T_SET, value, value)
-        elif type(value) is decimal.Decimal:
-            out += fmt.pack_u16(fmt.T_DECIMAL)
-            self._write_string_body(str(value))
-        elif type(value) is fractions.Fraction:
-            out += fmt.pack_u16(fmt.T_FRACTION)
-            self._write_big_int_body(value.numerator)
-            self._write_big_int_body(value.denominator)
-        elif type(value) is datetime.datetime:
-            self._write_datetime(value)
-        elif type(value) is datetime.timedelta:
-            out += fmt.pack_u16(fmt.T_TIMESPAN) + fmt.pack_little('<q', value // _MICROSECOND)
-        else:
-            # Подклассы (IntEnum, именованные кортежи, датаклассы) — чужие: точное восстановление типа невозможно.
+        """Одно значение: [u16 id][тело]. Укладка выбирается ТОЧНЫМ типом по таблице `WRITERS` — подклассы
+        (IntEnum, именованные кортежи, датаклассы, bool-подобные) в таблице отсутствуют и потому чужие: точное
+        восстановление типа невозможно. `bool` и `int` — разные ключи таблицы (камень примитивов №1)."""
+        writer = WRITERS.get(type(value))
+        if writer is None:
             self._refuse(value, 'чужой тип')
+        else:
+            writer(self, value)
+
+    def _write_none(self, value):
+        self.out += fmt.pack_u16(fmt.T_NONE)
+
+    def _write_bool(self, value):
+        self.out += fmt.pack_u16(fmt.T_TRUE if value else fmt.T_FALSE)
+
+    def _write_float(self, value):
+        self.out += fmt.pack_u16(fmt.T_F64) + fmt.pack_little('<d', value)
+
+    def _write_bytes(self, value):
+        out = self.out
+        out += fmt.pack_u16(fmt.T_BYTES)
+        fmt.write_vint(len(value), out)
+        out += value
+        self._check_size()
+
+    def _write_list(self, value):
+        self._write_items(fmt.T_LIST, value, value)
+
+    def _write_tuple(self, value):
+        self._write_items(fmt.T_TUPLE, value, value)
+
+    def _write_set(self, value):
+        self._write_items(fmt.T_SET, value, value)
+
+    def _write_decimal(self, value):
+        self.out += fmt.pack_u16(fmt.T_DECIMAL)
+        self._write_string_body(str(value))
+
+    def _write_fraction(self, value):
+        self.out += fmt.pack_u16(fmt.T_FRACTION)
+        self._write_big_int_body(value.numerator)
+        self._write_big_int_body(value.denominator)
+
+    def _write_timespan(self, value):
+        self.out += fmt.pack_u16(fmt.T_TIMESPAN) + fmt.pack_little('<q', value // _MICROSECOND)
+
+    def _write_record(self, record):
+        """Запись: [u16 id][vint метка][vint число полей][поля…]; глубина и кольца — как у коллекции."""
+        if not self._enter(record):
+            return
+        self.out += fmt.pack_u16(fmt.T_RECORD)
+        fmt.write_vint(record.label, self.out)
+        fmt.write_vint(len(record.fields), self.out)
+        for index, item in enumerate(record.fields):
+            self.path.append(f'[запись 0x{record.label:04x}][{index}]')
+            self.write_value(item)
+            self.path.pop()
+        self._leave(record)
 
     def _write_dict(self, mapping):
         if not self._enter(mapping):
@@ -209,6 +226,30 @@ class _Writer:
         if len(block) > self.max_block_bytes:
             raise BlockSizeError(len(block), f'блок {len(block)} байт больше предела {self.max_block_bytes}')
         return block
+
+
+#: Таблица укладок базового слоя: ТОЧНЫЙ тип Python → метод писателя. Это данные модуля, не API: набор замкнут
+#: (арх 078 §5), новый тип канона — строка здесь и строка в таблице читателя; регистрации снаружи не существует.
+WRITERS = {
+    type(None): _Writer._write_none,
+    bool: _Writer._write_bool,
+    int: _Writer._write_int_body,
+    float: _Writer._write_float,
+    str: _Writer._write_string_body,
+    bytes: _Writer._write_bytes,
+    bytearray: _Writer._write_bytes,
+    memoryview: _Writer._write_bytes,
+    list: _Writer._write_list,
+    tuple: _Writer._write_tuple,
+    dict: _Writer._write_dict,
+    set: _Writer._write_set,
+    frozenset: _Writer._write_set,
+    decimal.Decimal: _Writer._write_decimal,
+    fractions.Fraction: _Writer._write_fraction,
+    datetime.datetime: _Writer._write_datetime,
+    datetime.timedelta: _Writer._write_timespan,
+    Record: _Writer._write_record,
+}
 
 
 def kernel_serialize_non_atomic(values, *, compress=False, max_depth=fmt.DEFAULT_MAX_DEPTH,

@@ -7,7 +7,6 @@
 безопасными умолчаниями теста; тела по ссылке — только там, где тест просит. Файлы тесты трогают напрямую:
 это оснастка, ей внешний мир разрешён.
 """
-import asyncio
 import os
 
 from kernel.blocks.model import COLD
@@ -79,10 +78,6 @@ class _StructuralMixin:
             f.write(extra)
         stat = os.stat(path)
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
-
-    @staticmethod
-    def run(coro):
-        return asyncio.run(coro)
 
 
 class StructuralContractCase(_StructuralMixin, UnitsContractCase):

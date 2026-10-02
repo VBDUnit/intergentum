@@ -120,7 +120,14 @@ TOOL_SETTING_SPECS = {
     # `None` — квант слоя примитивов.
     'tools_wait_quantum': (None, 'optional_positive_seconds'),
 }
-EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS}
+#: Структурный слой сериализации (заход 1.11а; `design_structural_serialization.md` §3.1).
+STRUCTURAL_SETTING_SPECS = {
+    # Порог размера тела чанка, с которого тело в файле (собственном или чужом) едет ссылкой на файл, а не
+    # байтами, когда режим укладки ссылку разрешает; меньше порога — байтами всегда. Умолчание — 4 МиБ.
+    'structural_file_ref_threshold': (4 * MIB, 'positive_int'),
+}
+EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
+                       **STRUCTURAL_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 

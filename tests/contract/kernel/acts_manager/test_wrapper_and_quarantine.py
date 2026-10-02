@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Обёртка (тело ≤ 1 раза, `external_touched`) и карантин с талонами (арх 041 §2.1, §5; ТЗ §3 п.5–6)."""
-from kernel.acts import ActProtocolError, TalonError
+from kernel.acts import PRIVATE, ActProtocolError, TalonError
 from tests.contract.kernel.acts_manager._support import (CALLS, KIND_WRAPPED, ActsContractCase, as_module, echo,
                                                          issue_talon, redeem_talon, revoke_talon)
 
@@ -107,3 +107,34 @@ class QuarantineTest(ActsContractCase):
         with as_module('caller'), self.assertRaises(TalonError):
             read.run(talon)                                            # новый пустой карантин талона не знает
         self.assertEqual(len(self.notifications(kernel, code='acts.quarantine_dropped')), 1)
+
+
+class PrivateActTalonTest(QuarantineTest):
+    """Талон приватного акта принадлежит владельцу акта, не инициатору на стеке (заход 1.11а: диагноз по талону
+    наблюдения менеджера блоков, выданному при старте и предъявленному при создании чанка-ссылки модулем)."""
+
+    def test_private_act_talon_survives_a_change_of_initiator(self):
+        kernel = self.make_acts_kernel()
+        with as_module('provider'):
+            begin = self.register(kernel, 'test.private.begin', issue_talon, visibility=PRIVATE)
+            read = self.register(kernel, 'test.private.read', redeem_talon, visibility=PRIVATE)
+            finish = self.register(kernel, 'test.private.finish', revoke_talon, visibility=PRIVATE)
+        with as_module('first_initiator'):
+            talon = begin.run('ресурс владельца').value
+        with as_module('second_initiator'):
+            self.assertEqual(read.run(talon).value, 'ресурс владельца', 'приватный акт: талон владельца, не инициатора')
+        talon_kernel = begin.run('без инициатора').value
+        with as_module('third_initiator'):
+            self.assertEqual(finish.run(talon_kernel).value, 'без инициатора')
+        with as_module('first_initiator'):
+            self.assertEqual(finish.run(talon).value, 'ресурс владельца')
+            with self.assertRaises(TalonError):
+                read.run(talon)
+
+    def test_public_act_talons_stay_bound_to_the_caller(self):
+        kernel = self.make_acts_kernel()
+        begin, read, _finish = self._acts(kernel)
+        with as_module('caller'):
+            talon = begin.run('моё').value
+        with as_module('intruder'), self.assertRaises(TalonError):
+            read.run(talon)

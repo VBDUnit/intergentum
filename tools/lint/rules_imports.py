@@ -54,6 +54,10 @@ OS_PURE = frozenset((
 #: пока менеджера актов нет (вердикт по A-02). Оба места — белый список канона (правит архитектор).
 PROCESS_STREAMS = ('sys.stdin', 'sys.stdout', 'sys.stderr')
 PRE_ACTS_WORLD_FILES = ('kernel/notifications.py', 'kernel/bootlog.py')
+#: Сторона БЕЗ ЯДРА (воркер пула): источник тела чанка в файле читает файл сам — там нет ни ядра, ни актов по
+#: построению (заход 1.11а, `design_structural_serialization.md` §3.7; строка белого списка концепта 041 — правка
+#: архитектора по ТЗ 1.11а §4 п.3). Исключение — область «этот файл»; остальные правила на нём действуют.
+KERNELLESS_SIDE_FILES = ('kernel/serialization/structural/detached.py',)
 #: Внешняя среда: файл, сеть, процесс, время, окружение, случайность. Всё это — акты менеджера актов.
 WORLD_PREFIXES = (
     'os.environ', 'os.listdir', 'os.remove', 'os.rename', 'os.mkdir', 'os.makedirs', 'os.stat',
@@ -133,7 +137,10 @@ def _is_world_module(name):
 
 def _check_outside_world(unit):
     """Четыре слоя одного запрета: импорт модуля внешнего мира; `os` вне чистых функций путей; вызовы-двери и
-    встроенные `open`/`input`; потоки процесса. Исключений в диагностике нет — всё внешнее идёт актами."""
+    встроенные `open`/`input`; потоки процесса. Исключений в диагностике нет — всё внешнее идёт актами; сторона без
+    ядра (`KERNELLESS_SIDE_FILES`) — за пределами ядра, актов там не существует."""
+    if unit.rel in KERNELLESS_SIDE_FILES:
+        return []
     out = []
     for node, name in _imports(unit.tree):
         if _is_world_module(name):

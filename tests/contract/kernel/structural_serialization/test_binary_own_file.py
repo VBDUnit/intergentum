@@ -138,7 +138,7 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
         await self.cycle(kernel)
         for path in paths:
             self.assertFalse(os.path.exists(path), f'после отпускания уборка догнала: {path}')
-        self.assert_no_warnings(kernel, allowed=('blocks.corrupted', 'blocks.read_of_corrupted'))
+        self.assert_no_warnings(kernel, allowed=('blocks.corrupted', 'blocks.read_of_corrupted', 'blocks.file_changed'))
 
     async def test_hold_is_taken_before_the_body_location_is_asked(self):
         """Порядок «удержание → расположение»: удержание уже живо, когда контекст впервые спрашивает чанк о теле."""

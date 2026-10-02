@@ -57,6 +57,7 @@ kernel_function = [
     "kernel_deserialize_non_atomic",
     "kernel_deserialize_stream_non_atomic",
     "kernel_deserialize_value_non_atomic",
+    "kernel_detach_block_file_atomic",
     "kernel_detect_text_encoding_non_atomic",
     "kernel_drop_quarantine_atomic",
     "kernel_effector_exists_atomic",
@@ -77,6 +78,7 @@ kernel_function = [
     "kernel_find_messages_atomic",
     "kernel_find_messages_iterative_non_atomic",
     "kernel_find_repetition_atomic",
+    "kernel_find_structure_kind_non_atomic",
     "kernel_find_tool_atomic",
     "kernel_find_tools_atomic",
     "kernel_find_top_room_atomic",
@@ -90,6 +92,7 @@ kernel_function = [
     "kernel_get_activity_meta_atomic",
     "kernel_get_acts_atomic",
     "kernel_get_assertions_atomic",
+    "kernel_get_block_body_location_atomic",
     "kernel_get_child_activities_atomic",
     "kernel_get_chunk_tokens_non_atomic",
     "kernel_get_chunks_tokens_non_atomic",
@@ -157,6 +160,7 @@ kernel_function = [
     "kernel_register_event_kind_atomic",
     "kernel_register_link_block_atomic",
     "kernel_register_simple_tool_atomic",
+    "kernel_register_structure_kind_non_atomic",
     "kernel_register_tool_atomic",
     "kernel_register_tool_room_tool_atomic",
     "kernel_release_swap_files_atomic",
@@ -226,6 +230,7 @@ kernel_class = [
     "KernelSnapshotManager",
     "KernelSubsystem",
     "KernelToolManager",
+    "KernelUnpackContext",
 ]
 
 global_variable = [
@@ -1635,8 +1640,8 @@ module = [
 ]
 
 [counts]
-kernel_function = 199
-kernel_class = 22
+kernel_function = 203
+kernel_class = 23
 global_variable = 2
 act = 103
 assertion = 202
@@ -1649,4 +1654,4 @@ meta_key = 70
 setting = 393
 notification = 179
 module = 43
-conflicts = 56
+conflicts = 60

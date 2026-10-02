@@ -7,13 +7,15 @@ from kernel.blocks.errors import (BlockCategoryError, BlockCorruptedError, Block
                                   BlockSwapFileError, BlockWatchLimitError)
 from kernel.blocks.manager import KernelBlockManager, normalize_path
 from kernel.blocks.model import (ALWAYS_COLD, ALWAYS_HOT, CATEGORIES, CHANGING, COLD, FILE_LINK, FILE_READING,
-                                 FILE_SWAP, HOT, TEMPERATURES, CycleReport, FileBacking, FileUse,
+                                 FILE_SWAP, HOT, PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY,
+                                 PLACEMENT_OWN_FILE, PLACEMENTS, TEMPERATURES, BodyLocation, CycleReport, FileBacking, FileUse,
                                  FullBody, Header, SwapState, TemperatureOutcome)
 
 __all__ = [
     'KernelBlockManager', 'ByteBlock', 'Header', 'FullBody', 'HOT', 'COLD', 'TEMPERATURES',
     'ALWAYS_HOT', 'CHANGING', 'ALWAYS_COLD', 'CATEGORIES', 'FILE_SWAP', 'FILE_LINK', 'FILE_READING',
-    'FileBacking', 'FileUse', 'TemperatureOutcome', 'SwapState', 'CycleReport', 'LEVEL_BLOCK', 'normalize_path',
+    'FileBacking', 'FileUse', 'TemperatureOutcome', 'SwapState', 'CycleReport', 'BodyLocation',
+    'PLACEMENT_IN_MEMORY', 'PLACEMENT_OWN_FILE', 'PLACEMENT_FOREIGN_FILE', 'PLACEMENTS', 'LEVEL_BLOCK', 'normalize_path',
     'BlockError', 'BlockRangeError', 'BlockCorruptedError', 'BlockCategoryError', 'BlockSourceError',
     'BlockStateError', 'BlockReadError', 'BlockSwapFileError', 'BlockLinkedFileError', 'BlockWatchLimitError',
 ]

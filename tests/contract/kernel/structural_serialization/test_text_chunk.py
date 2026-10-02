@@ -41,8 +41,8 @@ class TextChunkTest(StructuralContractCase):
         chunk = self._chunk()
         record = PackContext(modes(keep_ids=False), kernel=kernel).pack_text_chunk_non_atomic(chunk)
         restored = KernelUnpackContext(kernel).unpack_non_atomic(record)
-        self.assertNotEqual(restored.id, chunk.id)
         self.assertFalse(restored.identifier_generated, 'идентификатор ленивый: до обращения не рождается')
+        self.assertNotEqual(restored.id, chunk.id)
         self.assertEqual(restored.text, chunk.text)
         self.assertEqual(restored.extension, 'md')
 

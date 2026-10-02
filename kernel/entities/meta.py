@@ -306,6 +306,30 @@ class Meta(MutableObjectWithSubscribers):
         """Все пары без фильтра — для снимков, снимаемых ядром (постулат снимков), не для модулей."""
         return tuple((visible_key(slot, record), record.value) for slot, record in self._store.snapshot())
 
+    def restore_pairs_raw(self, entries):
+        """Положить записи с владельцами КАК В ЗАПИСИ одним захватом словаря — зеркало `all_pairs_raw` для ядра
+        (копия чанка с хвостом, восстановление из снимка и из структурной записи — заход 1.11а), не для модулей:
+        `set`/`set_many` подставляют владельца из контекста действия и чужого положить не могут. `entries` —
+        `(область, имя, владелец|None, значение)`; имя и значение проверяются как у обычной записи, у глобальных
+        владельца нет, у остальных он обязателен; существующие записи перезаписываются."""
+        items = []
+        for area, name, owner, value in entries:
+            name = self._name(area, name)
+            validate_value(value)
+            if area == AREA_GLOBAL:
+                owner = None
+            elif not isinstance(owner, str) or not owner:
+                raise MetaKeyError(f'у ключа «{name}» области {area} владелец обязателен, получено {owner!r}')
+            items.append((storage_key(area, name, owner), MetaRecord(owner, value)))
+        if not items:
+            return
+        by_slot = dict(items)
+
+        def decide(slot, found, record):
+            return True, by_slot[slot]
+        self._store.update_or_remove_many(tuple(by_slot), decide)
+        self._tick()
+
     # --- мутации ---
 
     def _run(self, mutation):
