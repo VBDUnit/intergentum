@@ -6,4 +6,4 @@
 
 [session]
 area = "kernel"                                   # ядро и слой примитивов sync/ (модули — чужая область)
-tz = "TZ_phase1_11a_structural_serialization"   # структурный слой сериализации (TZ_phase1_11a_structural_serialization.md)
+tz = "TZ_phase1_11b_transport_protocol"         # транспорт между процессами (TZ_phase1_11b_transport_protocol.md)
