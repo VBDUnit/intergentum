@@ -333,9 +333,11 @@ act = [
     "ssh.run.begin",
     "ssh.run.finish",
     "ssh.run.next",
+    "stdio.close",
     "stdio.read.begin",
     "stdio.read.finish",
     "stdio.read.next",
+    "stdio.self",
     "stdio.write",
     "sys.cpu_count",
     "sys.env.get",
@@ -1041,6 +1043,7 @@ setting = [
     "budget.max_us_per_chunk",
     "cancel.grace_ms",
     "canonize.max_link_depth",
+    "channel.launch_params_timeout_sec",
     "client.request_timeout_sec",
     "commands.folder",
     "compress.canvas_pixels",
@@ -1328,7 +1331,6 @@ setting = [
     "shells.allow_wsl",
     "shells.extra",
     "shells.windows_default",
-    "slave.launch_params_timeout_sec",
     "snapshots.enabled",
     "snapshots.max_files",
     "snapshots.on_reset",
@@ -1418,7 +1420,6 @@ notification = [
     "archives.unsafe_member_rejected",
     "autocompress.compress_failed",
     "autocompress.no_compress_module",
-    "bootstrap.frame_resync",
     "bootstrap.launch_params_timeout",
     "bootstrap.output_queue_overflow",
     "bootstrap.root_create_failed",
@@ -1643,7 +1644,7 @@ module = [
 kernel_function = 203
 kernel_class = 23
 global_variable = 2
-act = 103
+act = 105
 assertion = 202
 effector = 37
 tool = 223
@@ -1652,6 +1653,6 @@ event_derived = 92
 event_module = 5
 meta_key = 70
 setting = 393
-notification = 179
+notification = 178
 module = 43
 conflicts = 60
