@@ -3,7 +3,10 @@
 """Писатель 078: значения замкнутого набора → самодостаточный блок (конверт §2 + тело §3).
 
 Контекст записи (таблица интернирования строк, путь спуска, счётчик глубины) живёт один вызов (арх 078 §4).
-Сборка — в `bytearray`; тело сжимается zlib по флагу; свёртка — над телом «как едет».
+Сборка: мелкие значения — в рабочий `bytearray`, крупная байтовая нагрузка (от `LARGE_PAYLOAD_BYTES`) — отдельным
+сегментом по ссылке, без копии; блок собирается одним `join` конверта и сегментов — байты источника ложатся в блок
+ровно один раз (вердикт архитектора при 1.11а: снимки гоняют тела чанков через этот путь часто). Свёртка — над
+телом «как едет», по сегментам; тело сжимается zlib по флагу (сжатие — своя копия, неизбежная).
 Никакого ввода-вывода внутри: функции синхронные, класс `_non_atomic`.
 """
 import datetime
@@ -41,6 +44,8 @@ class _Writer:
         self.on_incompatible = on_incompatible
         self.warnings = warnings
         self.out = bytearray()
+        self.segments = []
+        self.flushed = 0
         self.strings = {}
         self.path = []
         self.on_path = set()
@@ -51,17 +56,29 @@ class _Writer:
     def _path_text(self):
         return 'корень' + ''.join(self.path)
 
+    @property
+    def position(self):
+        """Смещение в теле блока: уже отложенные сегменты плюс рабочий буфер."""
+        return self.flushed + len(self.out)
+
+    def _flush(self):
+        """Рабочий буфер — в сегменты; дальше пишется новый буфер."""
+        if self.out:
+            self.segments.append(bytes(self.out))
+            self.flushed += len(self.out)
+            self.out = bytearray()
+
     def _refuse(self, value, reason):
         """Чужое значение: ошибка с путём (режим error) либо none + предупреждение (режим warn_skip)."""
         text = f'{self._path_text()}: {reason} (тип {type(value).__name__}) — вне замкнутого набора типов 078'
         if self.on_incompatible == fmt.ON_ERROR:
-            raise IncompatibleValueError(len(self.out), text)
+            raise IncompatibleValueError(self.position, text)
         self.warnings.append(f'{text}; значение заменено на none')
         self.out += fmt.pack_u16(fmt.T_NONE)
 
     def _check_size(self):
-        if len(self.out) > self.max_block_bytes:
-            raise BlockSizeError(len(self.out), f'тело блока больше предела {self.max_block_bytes} байт')
+        if self.position > self.max_block_bytes:
+            raise BlockSizeError(self.position, f'тело блока больше предела {self.max_block_bytes} байт')
 
     def _write_string_body(self, text):
         """Строка с интернированием: первое вхождение — 0x0010 и номер, повтор — 0x0011 [vint номер]."""
@@ -73,7 +90,7 @@ class _Writer:
         try:
             encoded = text.encode('utf-8')
         except UnicodeEncodeError as error:
-            raise IncompatibleValueError(len(self.out), f'{self._path_text()}: строка не кодируется в UTF-8 '
+            raise IncompatibleValueError(self.position, f'{self._path_text()}: строка не кодируется в UTF-8 '
                                                         f'({error.reason}, позиция {error.start})') from None
         self.strings[text] = len(self.strings)
         self.out += fmt.pack_u16(fmt.T_STRING)
@@ -104,7 +121,7 @@ class _Writer:
             self._refuse(container, 'кольцо: коллекция содержит саму себя')
             return False
         if self.depth >= self.max_depth:
-            raise DepthLimitError(len(self.out), f'{self._path_text()}: вложенность глубже предела {self.max_depth}')
+            raise DepthLimitError(self.position, f'{self._path_text()}: вложенность глубже предела {self.max_depth}')
         self.depth += 1
         self.on_path.add(id(container))
         return True
@@ -146,10 +163,17 @@ class _Writer:
         self.out += fmt.pack_u16(fmt.T_F64) + fmt.pack_little('<d', value)
 
     def _write_bytes(self, value):
+        """Байты: заголовок — в буфер; крупная нагрузка — сегментом по ссылке (одна копия — при сборке блока)."""
         out = self.out
         out += fmt.pack_u16(fmt.T_BYTES)
         fmt.write_vint(len(value), out)
-        out += value
+        if len(value) >= fmt.LARGE_PAYLOAD_BYTES:
+            self._flush()
+            view = memoryview(value)
+            self.segments.append(view)
+            self.flushed += len(view)
+        else:
+            out += value
         self._check_size()
 
     def _write_list(self, value):
@@ -213,19 +237,24 @@ class _Writer:
     # -- конверт -------------------------------------------------------------------------------------------------
 
     def envelope(self, compress):
-        """Конверт §2 вокруг собранного тела; свёртка — над телом «как едет» (сжатым, если сжато)."""
-        body = bytes(self.out)
+        """Конверт §2 вокруг собранного тела; свёртка — над телом «как едет» (сжатым, если сжато). Блок собирается
+        одним `join`: каждый сегмент тела копируется ровно один раз."""
+        self._flush()
+        pieces = self.segments
+        length = self.flushed
         flags = 0
         if compress:
-            body = zlib.compress(body)
+            packer = zlib.compressobj()
+            body = b''.join([packer.compress(piece) for piece in pieces] + [packer.flush()])
+            pieces, length = [body], len(body)
             flags |= fmt.FLAG_COMPRESSED
-        length = bytearray()
-        fmt.write_vint(len(body), length)
-        block = fmt.START_MAGIC + fmt.pack_u32(fmt.VERSION) + fmt.pack_u16(flags) + bytes(length) + body \
-            + fmt.pack_u64(fmt.fold_checksum(body)) + fmt.END_MAGIC
-        if len(block) > self.max_block_bytes:
-            raise BlockSizeError(len(block), f'блок {len(block)} байт больше предела {self.max_block_bytes}')
-        return block
+        head = bytearray(fmt.START_MAGIC + fmt.pack_u32(fmt.VERSION) + fmt.pack_u16(flags))
+        fmt.write_vint(length, head)
+        total = len(head) + length + 8 + len(fmt.END_MAGIC)
+        if total > self.max_block_bytes:
+            raise BlockSizeError(total, f'блок {total} байт больше предела {self.max_block_bytes}')
+        tail = fmt.pack_u64(fmt.fold_checksum_segments(pieces)) + fmt.END_MAGIC
+        return b''.join([head, *pieces, tail])
 
 
 #: Таблица укладок базового слоя: ТОЧНЫЙ тип Python → метод писателя. Это данные модуля, не API: набор замкнут

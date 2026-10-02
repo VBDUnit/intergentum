@@ -34,6 +34,8 @@ FILE_OWN = 'own'
 FILE_FOREIGN = 'foreign'
 FILE_KINDS = (FILE_OWN, FILE_FOREIGN)
 
+#: Тело байтами: после базового слоя — `bytes`; внутри процесса (без базового слоя) — представление памяти чанка.
+BYTES_LIKE = (bytes, memoryview)
 #: Форма тела в записи тела.
 BODY_PAYLOAD_BYTES = 'bytes'
 BODY_PAYLOAD_FILE = 'file'
@@ -180,11 +182,10 @@ def pack_binary_chunk(chunk, context):
         if context.modes.dedup_bodies and context.body_known(chunk.body_token):
             data = b''                                 # тело уже уехало записью: читать повторно незачем
         else:
-            view = chunk.try_read_all_atomic(limit=chunk.size)
-            if view is None:
+            data = chunk.try_read_all_atomic(limit=chunk.size)      # представление памяти тела: без копии
+            if data is None:
                 raise PackNeedsAsyncError(f'тело чанка {chunk.visible_name} не в памяти: укладка байтами — '
                                           f'асинхронно (pack_chunk_async)')
-            data = bytes(view)
     return _binary_record(chunk, context, plan, data)
 
 
@@ -197,7 +198,7 @@ async def pack_binary_chunk_async(chunk, context):
         if context.modes.dedup_bodies and context.body_known(chunk.body_token):
             data = b''
         else:
-            data = bytes(await chunk.read_all_async(limit=chunk.size))
+            data = await chunk.read_all_async(limit=chunk.size)     # как отдал чанк: байты файла или вид памяти
     return _binary_record(chunk, context, plan, data)
 
 
@@ -212,8 +213,8 @@ def _finish_binary(chunk, meta_record, context):
 
 def unpack_binary_inline(record, context):
     _version, identifier, hint, extension, size, data, meta_record = _fields(record, 7, 'бинарного чанка с телом внутри')
-    if not isinstance(data, bytes) or len(data) != size:
-        raise StructureError(f'чанк {_binary_name(identifier, extension)}: тело {len(data) if isinstance(data, bytes) else "?"} '
+    if not isinstance(data, BYTES_LIKE) or len(data) != size:
+        raise StructureError(f'чанк {_binary_name(identifier, extension)}: тело {len(data) if isinstance(data, BYTES_LIKE) else "?"} '
                              f'байт не совпадает с размером {size}')
     chunk = context.make_binary_from_bytes(data, _check_str(hint, 'подсказка типа', True), _check_str(extension, 'расширение'),
                                            _identifier(ChunkId, identifier))
@@ -251,7 +252,7 @@ def _body_ref_parts(record, context):
     name = _binary_name(identifier, extension)
     payload_kind, payload = context.body(number, name)
     if payload_kind == BODY_PAYLOAD_BYTES:
-        if not isinstance(payload, bytes) or len(payload) != size:
+        if not isinstance(payload, BYTES_LIKE) or len(payload) != size:
             raise StructureError(f'чанк {name}: тело записи №{number} не совпадает с размером {size}')
         reference = None
     else:
@@ -290,7 +291,7 @@ def unpack_body(record, context):
     _version, number, payload_kind, payload = _fields(record, 4, 'тела')
     if type(number) is not int or payload_kind not in (BODY_PAYLOAD_BYTES, BODY_PAYLOAD_FILE):
         raise StructureError('запись тела: номер — целое, форма — байты или файл')
-    if payload_kind == BODY_PAYLOAD_BYTES and not isinstance(payload, bytes):
+    if payload_kind == BODY_PAYLOAD_BYTES and not isinstance(payload, BYTES_LIKE):
         raise StructureError(f'запись тела №{number}: байты ожидались, получено {type(payload).__name__}')
     if payload_kind == BODY_PAYLOAD_FILE:
         _reference_from(payload, f'запись тела №{number}')

@@ -10,7 +10,7 @@ import tracemalloc
 from kernel.serialization import format as fmt, kernel_deserialize_non_atomic, kernel_serialize_non_atomic
 from tests.contract.kernel.serialization_078._support import SerializationContractCase, raw_block, u16, vint
 
-PAYLOAD = 32 * 1024 * 1024
+PAYLOAD = 16 * 1024 * 1024
 
 
 def _peak_extra(action):

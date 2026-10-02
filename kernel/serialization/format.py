@@ -74,6 +74,8 @@ DEFAULT_MAX_DEPTH = 32
 DEFAULT_MAX_BLOCK_BYTES = 4 * 1024 * 1024 * 1024
 #: Служебный varint не длиннее десяти байт (контракт «≤ 64 бита», арх 078 §3.0а).
 MAX_VINT_BYTES = 10
+#: Байтовая нагрузка от этого размера не копируется в рабочий буфер писателя, а ложится в блок один раз при сборке.
+LARGE_PAYLOAD_BYTES = 64 * 1024
 
 #: Режимы несовместимости (арх 078 §3.6): запись — чужой тип; чтение — незнакомый id.
 ON_ERROR = 'error'
@@ -139,4 +141,34 @@ def fold_checksum(body):
             acc ^= word
     if whole != len(view):
         acc ^= int.from_bytes(view[whole:], 'little')
+    return acc
+
+
+def fold_checksum_segments(segments):
+    """Та же свёртка над телом, собранным из сегментов, без их склейки: границы сегментов могут не совпадать с
+    границами слов — неполное слово переносится через границу (`pending`)."""
+    acc = 0
+    pending = bytearray()
+    for segment in segments:
+        view = memoryview(segment)
+        if view.format != 'B':
+            view = view.cast('B')
+        size = len(view)
+        start = 0
+        if pending:
+            take = min(8 - len(pending), size)
+            pending += view[:take]
+            start = take
+            if len(pending) < 8:
+                continue
+            acc ^= int.from_bytes(pending, 'little')
+            pending.clear()
+        whole = start + (size - start) - (size - start) % 8
+        if whole > start:
+            for (word,) in struct.iter_unpack('<Q', view[start:whole]):
+                acc ^= word
+        if whole < size:
+            pending += view[whole:]
+    if pending:
+        acc ^= int.from_bytes(pending, 'little')
     return acc

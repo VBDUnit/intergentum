@@ -213,8 +213,8 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_run_swap_cycle_async` | — | kernel/blocks/manager.py:987 |  |
 | `kernel_sanitize_path_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `kernel_serialize_assertion_tree_non_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | kernel/rules/engine.py:246 |  |
-| `kernel_serialize_non_atomic` | — | kernel/serialization/writer.py:255 |  |
-| `kernel_serialize_value_non_atomic` | — | kernel/serialization/writer.py:275 |  |
+| `kernel_serialize_non_atomic` | — | kernel/serialization/writer.py:284 |  |
+| `kernel_serialize_value_non_atomic` | — | kernel/serialization/writer.py:304 |  |
 | `kernel_set_global_variable_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/canon/concept/kernel/concept_040_kernel.md | kernel/globals/manager.py:249 |  |
 | `kernel_set_snapshot_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `kernel_set_tool_enabled_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/tools/manager.py:506 |  |
@@ -1779,8 +1779,8 @@ _канонические имена по именам арх-доков_
 - `kernel_release_swap_files_atomic` — есть в коде (kernel/blocks/manager.py:967), нет в доках
 - `kernel_request_temperature_async` — есть в коде (kernel/blocks/manager.py:510), нет в доках
 - `kernel_run_swap_cycle_async` — есть в коде (kernel/blocks/manager.py:987), нет в доках
-- `kernel_serialize_non_atomic` — есть в коде (kernel/serialization/writer.py:255), нет в доках
-- `kernel_serialize_value_non_atomic` — есть в коде (kernel/serialization/writer.py:275), нет в доках
+- `kernel_serialize_non_atomic` — есть в коде (kernel/serialization/writer.py:284), нет в доках
+- `kernel_serialize_value_non_atomic` — есть в коде (kernel/serialization/writer.py:304), нет в доках
 - `kernel_try_read_block_atomic` — есть в коде (kernel/blocks/manager.py:720), нет в доках
 - `kernel_unshadow_act_atomic` — есть в коде (kernel/acts/manager.py:398), нет в доках
 - `kernel_unshadow_all_of_atomic` — есть в коде (kernel/acts/manager.py:412), нет в доках
