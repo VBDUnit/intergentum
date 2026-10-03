@@ -13,13 +13,13 @@
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "2ea726203bff5ebcf36f7029f1da86cb"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "0c01a861d54f65fd66aa5bd57b64d6ab"
 "docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "e95c159c501dca97ee223ca51557a3f6"
-"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "fab8acc322448c0a7551ee9714dccc46"
+"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "c05d10d3647b9751c199f026753d0634"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "28242b811ebcbcddd2b47676b46d8d66"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "bbc546d2838cd61d8d93f6a85110eec2"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "9318a420ca77e5e57eb722dfb895f4bc"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "42b089928077ab0e06ff64576cfb13d0"
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "ad941dceb644e1da7b07c4f82bfd6df3"
-"docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "11b71dec53edc54d6cef1fc23938db56"
+"docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "5d2c8a197c9cd2b9a8d4e0de8df34932"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "4c2af4b819f507ab9ce5b32cffd4ca4e"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "c9a2db453ad1b7b91de783b69553da8d"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "6935b891092035d2a5b9183552f16834"
@@ -283,4 +283,14 @@ files = 149
 [[history]]
 date = "2026-10-03"
 verdict = "Канонизирован пул потоков"
+files = 150
+
+[[history]]
+date = "2026-10-03"
+verdict = "Канонизирован пул процессов*"
+files = 150
+
+[[history]]
+date = "2026-10-04"
+verdict = "Мелкие правки"
 files = 150
