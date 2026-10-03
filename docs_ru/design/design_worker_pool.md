@@ -13,10 +13,12 @@
 | `sync/async_pool.py` | `AsyncObjectPool` — асинхронный пул объектов слоя; `PoolClosedError` — в `sync/errors.py` |
 | `kernel/workers/errors.py` | ошибки воркера и пула |
 | `kernel/workers/tasks.py` | `WorkerTask`, `CallTask`, `ExitTask`, `TaskResult`, `TaskFailure`, проверка функции, виды структурного слоя |
-| `kernel/workers/executor.py` | `WorkerExecutor` — сторона воркера без ядра; функция ленивого импорта; точка входа `python -m` |
+| `kernel/workers/executor.py` | `WorkerExecutor` — сторона воркера без ядра; функция ленивого импорта `resolve_callable` |
+| `launch/worker.py` | точка входа процесса-воркера `python -m launch.worker`: перенаправление stdout, цикл событий (до-ядерный код вне `kernel/`) |
 | `kernel/workers/worker.py` | `RemoteWorker`, `WorkerBackend`, `ProcessWorkerBackend`, `InProcessWorkerBackend`, `TaskOutcome` |
 | `kernel/workers/pool.py` | `RemoteWorkerPool` |
 | `kernel/acts/builtin/sys/__init__.py` | новый атомарный акт `sys.executable` — путь интерпретатора для запуска воркера |
+| `kernel/kernel.py`, `kernel/globals/manager.py` | `Kernel.cpu_count` — шаг сборки после старта менеджера актов; дубль — глобальная `kernel_cpu_count` |
 
 ## 1. Что переиспользовано
 - **Транспорт 11б целиком**: `ChildProcess` (запуск актом, канал, хвост stderr, код выхода, закрытие), `Transceiver`
@@ -87,3 +89,15 @@
 `ProcessWorkerBackend`, `InProcessWorkerBackend`, `TaskOutcome`, `RemoteWorkerPool`, `WorkerTask`, `CallTask`,
 `ExitTask`, `TaskResult`, `TaskFailure`, `WorkerExecutor`, ошибки `RemoteWorkerError` и наследники; акт
 `sys.executable` (`EXECUTABLE_ACT_NAME`); метки видов `0x0300`–`0x0303`.
+
+## 7. Изменения по ходу реализации
+- **Точка входа воркера вне `kernel/`.** Процессу-воркеру нужен владелец цикла событий (`asyncio.run`), а инвариант
+  встраивания (канон 070; contract-тест сборки ядра) запрещает это в `kernel/`: ядро циклом не владеет никогда. По
+  канону 070 владелец цикла — точка входа процесса, до-ядерный код. Места для точек входа в репозитории пока нет;
+  временно — пакет верхнего уровня `launch/` (`python -m launch.worker`), вопрос архитектору в отчёте.
+  Под `-m` модуль точки входа — главный, поэтому код задач видит дескриптор протокола как
+  `sys.modules['__main__'].WORKER_PROTOCOL_FD` (нужно только хаос-тестам).
+- **Число ядер — свойство ядра** (вердикт архитектора): `Kernel.cpu_count` определяется один раз шагом сборки сразу
+  после старта менеджера актов, рядом с языком системы, и неизменно; менеджер глобальных в корневом процессе пишет
+  намеренный дубль `kernel_cpu_count` рядом с `kernel_language`. Пул берёт умолчание из свойства, акт заново не зовёт.
+
