@@ -11,13 +11,14 @@ import ast
 import sys
 
 from tools.lint.core import (
-    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_SYNC, ALL_AREAS, SYSTEM_AREAS,
+    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_LAUNCH, AREA_MODULES, AREA_SYNC, ALL_AREAS, SYSTEM_AREAS,
     Rule, Violation, dotted,
 )
 
 #: Области, где код системы живёт по полным правилам: без голых потоков и без двери наружу мимо актов.
-NO_THREADS_AREAS = (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES)
-#: Где запрещён внешний мир напрямую: всё, кроме тел встроенных актов и слоя примитивов.
+NO_THREADS_AREAS = (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_LAUNCH)
+#: Где запрещён внешний мир напрямую: всё, кроме тел встроенных актов, слоя примитивов и точек входа процессов
+#: (`launch/` — до-ядерный код: актов ещё нет, канон 070 §2 шаг 3).
 NO_WORLD_AREAS = (AREA_KERNEL, AREA_MODULES)
 
 #: Поточная тропа подтверждений мирового лока — единственное узаконенное исключение правила о голых

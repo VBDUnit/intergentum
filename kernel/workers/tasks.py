@@ -15,6 +15,7 @@
 import sys
 import types
 
+from kernel.lib.callables import free_variables, is_lambda, is_nested
 from kernel.serialization.record import Record
 from kernel.serialization.structural import (StructureError, StructureKind,
                                              kernel_register_structure_kind_non_atomic)
@@ -63,10 +64,11 @@ def callable_path(fn):
         raise RemoteCallableError(f'задача — функция уровня модуля, статический метод или метод класса, получено '
                                   f'{type(fn).__name__}')
     module, qualname = function.__module__, function.__qualname__
-    if function.__closure__ or function.__code__.co_freevars:
-        raise RemoteCallableError(f'функция {qualname!r} с замыканием ({", ".join(function.__code__.co_freevars)}): '
+    captured = free_variables(function)
+    if captured:
+        raise RemoteCallableError(f'функция {qualname!r} с замыканием ({", ".join(captured)}): '
                                   f'замыкание в процесс воркера не едет')
-    if '<lambda>' in qualname or '<locals>' in qualname:
+    if is_lambda(function) or is_nested(function):
         raise RemoteCallableError(f'функция {qualname!r} — лямбда или вложенная: путь к ней не ведёт, в процессе '
                                   f'воркера её не найти')
     if not module or module == '__main__':

@@ -135,6 +135,9 @@
 
 | Имя | Файл | Что это |
 |---|---|---|
+| `free_variables` | `kernel/lib/callables.py` | Имена переменных, которые функция захватила из объемлющей области (замыкание); пусто — не захватывает. |
+| `is_nested` | `kernel/lib/callables.py` | Функция объявлена внутри другой функции: путь к ней снаружи не ведёт. |
+| `is_lambda` | `kernel/lib/callables.py` | Функция — лямбда: имени, по которому её найти, нет. |
 | `check_identifier` | `kernel/lib/names.py` | Проверить идентификатор и вернуть его casefold; нарушение — `error_class` с текстом про `what`. |
 | `Repetition` | `kernel/lib/repetition.py` | Повтор в конце последовательности: блок, длина блока, число повторов подряд, длина покрытого хвоста. |
 | `find_repetition` | `kernel/lib/repetition.py` | Самый длинный периодический суффикс с периодом ≥ `min_period` и ≥ `min_repeats` полных повторов, или `None`. |

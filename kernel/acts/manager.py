@@ -37,6 +37,7 @@ from kernel.entities.random import process_random_bytes
 from kernel.events import (SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK, declare_event_kind,
                            declare_operation_events)
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
+from kernel.lib.callables import free_variables
 from kernel.subsystem import KernelSubsystem
 from sync.atomic import Atomic
 from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
@@ -182,8 +183,9 @@ class KernelExternalActsManager(KernelSubsystem):
         if not isinstance(body, types.FunctionType):
             raise ActRegistrationError(f'акт «{name}»: {label} — функция (def / async def), получено '
                                        f'{type(body).__name__}')
-        if body.__closure__ is not None or body.__code__.co_freevars:
-            raise ActRegistrationError(f'акт «{name}»: {label} с замыканием ({", ".join(body.__code__.co_freevars)}) '
+        captured = free_variables(body)
+        if captured or body.__closure__ is not None:
+            raise ActRegistrationError(f'акт «{name}»: {label} с замыканием ({", ".join(captured)}) '
                                        f'— тело акта работает только с аргументами, карантином и внешней средой')
         is_async = inspect.iscoroutinefunction(body)
         if sync == SYNC and is_async:
