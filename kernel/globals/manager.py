@@ -36,6 +36,9 @@ from sync.timers import AsyncPeriodicTimer
 
 #: Ключ крючков в карантине ядра (тот же, что у тел актов).
 PAUSE_NAME = 'kernel_pause'
+#: Число логических ядер — намеренный дубль свойства `Kernel.cpu_count` (по образцу `kernel_language`): читают все,
+#: пишет ядро при старте менеджера глобальных в корневом процессе.
+CPU_COUNT_NAME = 'kernel_cpu_count'
 ACT_NAMES = (act_names.GLOBAL_VAR_GET_ACT_NAME, act_names.GLOBAL_VAR_TRY_GET_ACT_NAME, act_names.GLOBAL_VAR_SET_ACT_NAME, act_names.GLOBAL_VAR_EXISTS_ACT_NAME, act_names.GLOBAL_VAR_DELETE_ACT_NAME,
              act_names.GLOBAL_VAR_KEYS_ACT_NAME, act_names.GLOBAL_VAR_PAIRS_ACT_NAME, act_names.GLOBAL_VAR_INCREMENT_ACT_NAME, act_names.GLOBAL_VAR_DECREMENT_ACT_NAME, act_names.GLOBAL_VAR_ADD_ACT_NAME,
              act_names.GLOBAL_VAR_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_COMPARE_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_READ_BATCH_ACT_NAME, act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME,
@@ -85,6 +88,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         # Язык системы — переменная ядра `kernel_language` (приложение к ТЗ 1.10 §7): читают все, пишет ядро.
         if self.is_root:
             self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(language_module.GLOBAL_VARIABLE, self._kernel.language)
+            self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(CPU_COUNT_NAME, self._kernel.cpu_count)
         self._timer = AsyncPeriodicTimer(DRAIN_PERIOD, self._drain_tick, name='globals.changes',
                                          sanity=self._kernel.is_alive, on_error=self._drain_failed)
         if self.is_root:

@@ -11,7 +11,6 @@
 import contextvars
 
 from kernel import system_acts
-from kernel.acts import names as act_names
 from kernel.workers.errors import RemoteWorkerPoolClosedError
 from kernel.workers.worker import MODE_PROCESS, MODES, STOP_EMERGENCY, STOP_HYBRID, RemoteWorker
 from sync.async_pool import AsyncObjectPool
@@ -33,7 +32,7 @@ class RemoteWorkerPool:
             raise ValueError(f'режим воркеров — один из {MODES}, получено {mode!r}')
         if not isinstance(name, str) or not name:
             raise TypeError('имя пула обязательно — по нему он и его воркеры видны в диагностике')
-        cpus = kernel.acts.kernel_get_act_atomic(act_names.CPU_COUNT_ACT_NAME).run().value
+        cpus = kernel.cpu_count
         self._kernel = kernel
         self._name = name
         self._mode = mode

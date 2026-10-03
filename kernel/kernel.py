@@ -94,6 +94,7 @@ class Kernel:
         self._loop_lock = Lock('kernel.event_loop', level=LEVEL_EVENT_LOOP, floor_check=False)
         self._loop_sanity = holders_alive_sanity(self._loop_lock)
         self._language = None
+        self._cpu_count = None
         #: Живые блокировки запуска процессов (арх 040 §3.1): жетоны держателей; читается обёрткой `proc.spawn` без
         #: `KernelLock` (коллекция слоя 006), меняется атомарными функциями ниже; в снимок не едет.
         self._spawn_blocks = ReadWriteSet('kernel.spawn_blocks')
@@ -117,6 +118,7 @@ class Kernel:
                     # Явный шаг сборки (приложение §15 п. 6): язык системы известен с момента, когда есть акт `sys.locale`;
                     # с этого же момента boot-лог пишется только актом (вердикт по A-02 второго ревью).
                     self._resolve_language()
+                    self._resolve_cpu_count()
                     self._bootlog.rebind_to_acts(self.acts.kernel_get_act_atomic(act_names.FS_FILE_APPEND_ACT_NAME))
                 self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', f'_start {name}', source='kernel')
                 self._bootlog.flush()                      # контрольная точка сборки — вне замка
@@ -204,6 +206,22 @@ class Kernel:
             with silent_acts_scope():
                 locale_text = self.acts.kernel_get_act_atomic(act_names.LOCALE_ACT_NAME).run().value
         self._language = language_module.resolve_language(setting, locale_text)
+
+    def _resolve_cpu_count(self):
+        """Шаг сборки (по образцу языка системы): число логических ядер — один раз за жизнь процесса атомарным актом
+        `sys.cpu_count` (менеджер актов уже стартовал). Дальше значение неизменно; глобальную `kernel_cpu_count` пишет
+        менеджер глобальных при своём старте в корневом процессе (публичная точка правды для модулей и процессов)."""
+        from kernel.atomic import silent_acts_scope
+        with silent_acts_scope():
+            self._cpu_count = self.acts.kernel_get_act_atomic(act_names.CPU_COUNT_ACT_NAME).run().value
+
+    @property
+    def cpu_count(self):
+        """Число логических ядер машины, только чтение: определено явным шагом сборки после старта менеджера актов;
+        умолчания всех, кому оно нужно (потолок пула воркеров), берут его отсюда, а не зовут акт заново."""
+        if self._cpu_count is None:
+            raise KernelBuildPhaseError('число ядер ещё не определено: шаг сборки идёт после старта менеджера актов')
+        return self._cpu_count
 
     @property
     def language(self):
