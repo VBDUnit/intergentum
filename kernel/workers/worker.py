@@ -18,7 +18,6 @@ import inspect
 import os
 
 from kernel import system_acts
-from kernel.acts import names as act_names
 from kernel.serialization.structural import (BODY_FILE_REF, DetachedUnpackContext, KernelUnpackContext, PackModes,
                                              RECIPIENT_PROCESS_WITHOUT_KERNEL, StructureError)
 from kernel.tasks import schedule_or_defer_kernel_task
@@ -140,8 +139,7 @@ class ProcessWorkerBackend(WorkerBackend):
     async def _ensure_started(self):
         if self._link is not None:
             return
-        executable = self._kernel.acts.kernel_get_act_atomic(act_names.EXECUTABLE_ACT_NAME).run().value
-        self._child = await ChildProcess.spawn_async(self._kernel, (executable, '-m', EXECUTOR_MODULE), cwd=ROOT,
+        self._child = await ChildProcess.spawn_async(self._kernel, (self._kernel.executable, '-m', EXECUTOR_MODULE), cwd=ROOT,
                                                      name=f'worker.{self._name}')
         protocol = NativeTransportProtocol(pack_modes=self._pack_modes, unpack_context=KernelUnpackContext(self._kernel),
                                            kernel=self._kernel, max_unit_bytes=self._kernel.settings.transport_max_unit_bytes)

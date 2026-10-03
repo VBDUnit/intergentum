@@ -234,6 +234,7 @@ kernel_class = [
 ]
 
 global_variable = [
+    "kernel_cpu_count",
     "kernel_language",
     "kernel_pause",
 ]
@@ -1643,7 +1644,7 @@ module = [
 [counts]
 kernel_function = 203
 kernel_class = 23
-global_variable = 2
+global_variable = 3
 act = 105
 assertion = 202
 effector = 37

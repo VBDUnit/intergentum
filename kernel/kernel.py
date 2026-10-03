@@ -95,6 +95,7 @@ class Kernel:
         self._loop_sanity = holders_alive_sanity(self._loop_lock)
         self._language = None
         self._cpu_count = None
+        self._executable = None
         #: Живые блокировки запуска процессов (арх 040 §3.1): жетоны держателей; читается обёрткой `proc.spawn` без
         #: `KernelLock` (коллекция слоя 006), меняется атомарными функциями ниже; в снимок не едет.
         self._spawn_blocks = ReadWriteSet('kernel.spawn_blocks')
@@ -119,6 +120,7 @@ class Kernel:
                     # с этого же момента boot-лог пишется только актом (вердикт по A-02 второго ревью).
                     self._resolve_language()
                     self._resolve_cpu_count()
+                    self._resolve_executable()
                     self._bootlog.rebind_to_acts(self.acts.kernel_get_act_atomic(act_names.FS_FILE_APPEND_ACT_NAME))
                 self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', f'_start {name}', source='kernel')
                 self._bootlog.flush()                      # контрольная точка сборки — вне замка
@@ -214,6 +216,21 @@ class Kernel:
         from kernel.atomic import silent_acts_scope
         with silent_acts_scope():
             self._cpu_count = self.acts.kernel_get_act_atomic(act_names.CPU_COUNT_ACT_NAME).run().value
+
+    def _resolve_executable(self):
+        """Шаг сборки: путь интерпретатора текущего процесса — один раз атомарным актом `sys.executable` (арх
+        041_builtin домен `sys`; арх 040: неизменное значение внешней среды узнаётся один раз и хранится)."""
+        from kernel.atomic import silent_acts_scope
+        with silent_acts_scope():
+            self._executable = self.acts.kernel_get_act_atomic(act_names.EXECUTABLE_ACT_NAME).run().value
+
+    @property
+    def executable(self):
+        """Путь интерпретатора текущего процесса, только чтение: определён шагом сборки после старта менеджера актов;
+        им запускаются процессы-воркеры (`045`), акт заново не зовётся."""
+        if self._executable is None:
+            raise KernelBuildPhaseError('путь интерпретатора ещё не определён: шаг сборки идёт после старта менеджера актов')
+        return self._executable
 
     @property
     def cpu_count(self):

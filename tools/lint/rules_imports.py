@@ -219,6 +219,20 @@ def _check_act_body_import(unit):
     return out
 
 
+#: Либы ядра — чистые утилиты для кода ядра; модулям их напрямую звать нельзя, дверь — `kernel_*_atomic` (арх 040 §6.3).
+KERNEL_LIB_PACKAGE = 'kernel.lib'
+
+
+def _check_kernel_lib_from_modules(unit):
+    out = []
+    for node, name in _imports(unit.tree):
+        if name == KERNEL_LIB_PACKAGE or name.startswith(KERNEL_LIB_PACKAGE + '.'):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_KERNEL_LIB_FROM_MODULES, f'import {name}'))
+        elif name == 'kernel' and isinstance(node, ast.ImportFrom) and any(a.name == 'lib' for a in node.names):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_KERNEL_LIB_FROM_MODULES, 'from kernel import lib'))
+    return out
+
+
 def _check_third_party(unit):
     out = []
     stdlib = set(sys.stdlib_module_names)
@@ -383,6 +397,11 @@ RULE_ACT_BODY_IMPORT = Rule(
     'импорт тел встроенных актов (kernel.acts.builtin) вне kernel/acts/: тело зовётся только конвейером менеджера '
     'актов, имя акта — из kernel/acts/names.py',
     _check_act_body_import)
+RULE_KERNEL_LIB_FROM_MODULES = Rule(
+    'kernel_lib_from_modules', 'architecture_040_kernel §6.3 (либы ядра модулям напрямую звать нельзя)', (AREA_MODULES,),
+    'модуль импортирует либу ядра (kernel.lib) напрямую: чистые утилиты ядра — для кода ядра; модулю — дверь '
+    'kernel_*_atomic поверх либы, нет двери — просить её у ядра',
+    _check_kernel_lib_from_modules)
 RULE_THIRD_PARTY = Rule(
     'third_party_import', SRC_060, ALL_AREAS,
     'сторонний импорт: зависимостей у системы ровно ноль — либа своя или её нет',
@@ -427,6 +446,7 @@ RULE_GLOBALS_SEGMENT = Rule(
     _check_globals_segment)
 
 RULES = [
-    RULE_THREADS, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_THIRD_PARTY, RULE_SERIALIZER,
+    RULE_THREADS, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES, RULE_THIRD_PARTY,
+    RULE_SERIALIZER,
     RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT, RULE_SYNC_WORLD,
 ]
