@@ -342,8 +342,17 @@ act = [
     "stdio.write",
     "sys.cpu_count",
     "sys.env.get",
+    "sys.executable",
     "sys.hostname",
+    "sys.locale",
+    "sys.memory.info",
     "sys.pid",
+    "sys.platform",
+    "sys.process.alive",
+    "sys.process.start_token",
+    "sys.random.bytes",
+    "sys.time.local",
+    "sys.time.monotonic",
     "sys.time.now",
 ]
 
@@ -1645,7 +1654,7 @@ module = [
 kernel_function = 203
 kernel_class = 23
 global_variable = 3
-act = 105
+act = 114
 assertion = 202
 effector = 37
 tool = 223

@@ -7,7 +7,7 @@
 | Функции ядра | 203 |
 | Классы ядра | 23 |
 | Глобальные переменные ядерного сегмента | 3 |
-| Акты внешнего взаимодействия | 105 |
+| Акты внешнего взаимодействия | 114 |
 | Утверждения | 202 |
 | Эффекторы | 37 |
 | Тулы | 223 |
@@ -386,8 +386,17 @@ _`домен.объект.операция`_
 | `stdio.write` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `sys.cpu_count` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `sys.env.get` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `sys.executable` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `sys.hostname` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `sys.locale` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `sys.memory.info` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `sys.pid` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `sys.platform` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `sys.process.alive` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `sys.process.start_token` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `sys.random.bytes` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `sys.time.local` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `sys.time.monotonic` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `sys.time.now` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 
 ## Утверждения
