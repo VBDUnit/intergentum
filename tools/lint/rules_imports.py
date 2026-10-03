@@ -58,8 +58,11 @@ PRE_ACTS_WORLD_FILES = ('kernel/notifications.py', 'kernel/bootlog.py')
 #: построению (заход 1.11а, `design_structural_serialization.md` §3.7; строка белого списка концепта 041 — правка
 #: архитектора по ТЗ 1.11а §4 п.3). Канал байт на сырых дескрипторах (`DescriptorChannel`, заход 1.11б, ТЗ §2.4 и
 #: §3 п.1: решение архитектора) — тот же случай: существует только у стороны без ядра и сам отказывает, если в
-#: процессе стартовал менеджер актов. Исключение — область «этот файл»; остальные правила на нём действуют.
-KERNELLESS_SIDE_FILES = ('kernel/serialization/structural/detached.py', 'kernel/transport/channel.py')
+#: процессе стартовал менеджер актов. Исполнитель воркера (заход 1.11в, ТЗ §2.4: сырые дескрипторы, живость
+#: родителя) — тот же случай: процесс без ядра сам есть внешняя среда. Исключение — область «этот файл»; остальные
+#: правила на нём действуют.
+KERNELLESS_SIDE_FILES = ('kernel/serialization/structural/detached.py', 'kernel/transport/channel.py',
+                         'kernel/workers/executor.py')
 #: Внешняя среда: файл, сеть, процесс, время, окружение, случайность. Всё это — акты менеджера актов.
 WORLD_PREFIXES = (
     'os.environ', 'os.listdir', 'os.remove', 'os.rename', 'os.mkdir', 'os.makedirs', 'os.stat',
@@ -177,7 +180,10 @@ def _check_outside_world(unit):
 
 #: Динамический импорт обходит любой запрет по имени модуля. Единственное место, где он нужен ядру, — ленивая
 #: выдача собственных имён пакета `kernel.acts` (PEP 562, разрыв цикла импортов); тела актов — своя область.
-DYNAMIC_IMPORT_FILES = ('kernel/acts/__init__.py',)
+#: Второе — ленивый импорт функции задачи в исполнителе воркера по пути (заход 1.11в, ТЗ §2.4): задача едет путём,
+#: модуль импортируется по имени; внутри файла импорт по строке живёт в одной функции `resolve_callable` — это
+#: стережёт AST-тест `tests/contract/kernel/worker_pool/test_layer_purity.py`.
+DYNAMIC_IMPORT_FILES = ('kernel/acts/__init__.py', 'kernel/workers/executor.py')
 DYNAMIC_IMPORT_CALLS = ('importlib.import_module', '__import__', 'importlib.util.module_from_spec',
                         'importlib.util.spec_from_file_location')
 

@@ -7,6 +7,7 @@ import os
 import tempfile
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.serialization.structural import BODY_FILE_REF, RECIPIENT_PROCESS_WITHOUT_KERNEL, PackModes
 from kernel.workers import (OUTCOME_DIED, OUTCOME_FAILED, OUTCOME_OK, OUTCOME_TIMEOUT, STOP_EMERGENCY, STOP_GRACEFUL,
                             STOP_HYBRID, RemoteTaskError, RemoteTaskTimeoutError, RemoteWorkerBusyError,
                             RemoteWorkerDiedError, RemoteWorkerStoppedError)
@@ -45,7 +46,10 @@ class ProcessWorkerTest(WorkerAsyncCase):
 
     async def test_cold_chunk_travels_by_reference_and_hold_is_released(self):
         kernel = self.make_worker_kernel()
-        worker = self.worker(kernel)
+        # Порог «тело ссылкой» по умолчанию — настройка ядра (4 МиБ); здесь ноль: любое тело из файла — ссылкой.
+        worker = self.worker(kernel, pack_modes=PackModes(recipient=RECIPIENT_PROCESS_WITHOUT_KERNEL,
+                                                          own_file_body=BODY_FILE_REF, foreign_file_body=BODY_FILE_REF,
+                                                          file_ref_threshold=0))
         chunk = await self.cold_chunk(kernel, seed=7)
         report = await within(worker.run_async(samples.read_chunk, (chunk,)))
         self.assertTrue(report['by_reference'], 'холодное тело читается воркером по ссылке на файл')

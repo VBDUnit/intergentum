@@ -104,6 +104,11 @@ def cpu_count():
     return os.cpu_count() or 1
 
 
+def executable():
+    """Путь интерпретатора текущего процесса (пустая строка — интерпретатор не знает своего пути)."""
+    return sys.executable or ''
+
+
 def platform_info():
     """`(система, релиз, машина, версия python)`."""
     return PlatformInfo(platform.system(), platform.release(), platform.machine(), platform.python_version())
@@ -184,6 +189,7 @@ def _acts(kernel=None):
         _spec(act_names.LOCALE_ACT_NAME, locale_text, 'текст локали ОС или None'),
         _spec(act_names.CPU_COUNT_ACT_NAME, cpu_count, 'число процессоров'),
         _spec(act_names.PLATFORM_ACT_NAME, platform_info, 'система, релиз, машина, версия python'),
+        _spec(act_names.EXECUTABLE_ACT_NAME, executable, 'путь интерпретатора текущего процесса'),
         _spec(act_names.MEMORY_ACT_NAME, memory_info, 'ОЗУ машины без файла подкачки: (всего, доступно) байт или None'),
     )
 

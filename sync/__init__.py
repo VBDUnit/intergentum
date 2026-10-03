@@ -36,16 +36,17 @@ quantum)`, у `sanity` умолчания нет; все ожидающие — 
 Раскладка пакета: `settings` (настройки слоя), `errors`, `context` (что читает слой из `contextvars`),
 `base` (`SpinWait`, `WaitablePrimitive`, цикл Правила 3), `locks`, `signals`, `queues`, `atomic`,
 `mutable` (`MutableObject` — временно, до захода 1.2), `collections_rw`, `collections_concurrent`,
-`pool`, `async_floor`, `timers` (периодический таймер), `threads`, `interprocess`, `debug` (диагностика: потоки, иерархия, граф).
+`pool`, `async_pool` (асинхронный пул объектов), `async_floor`, `timers` (периодический таймер), `threads`, `interprocess`, `debug` (диагностика: потоки, иерархия, граф).
 """
 from sync.async_floor import (AsyncAutoResetEvent, AsyncLock, AsyncManualResetEvent, AsyncMonitor, AsyncQueue,
                               AsyncReadWriteLock, AsyncRLock, AsyncSemaphore)
+from sync.async_pool import AsyncObjectPool
 from sync.atomic import Atomic
 from sync.base import LEVEL_COLLECTION, LEVEL_DEFAULT, LEVEL_KERNEL_LOCK, LEVEL_META, SpinWait
 from sync.collections_concurrent import ConcurrentDict, ConcurrentQueue
 from sync.collections_rw import ReadWriteDict, ReadWriteList, ReadWriteQueue, ReadWriteSet
 from sync.errors import (DeadHolderError, DeadlockCycleError, FloorViolationError, LockHierarchyError,
-                         LockUpgradeError, SemaphoreOverflowError, SyncError, WaitExhaustedError)
+                         LockUpgradeError, PoolClosedError, SemaphoreOverflowError, SyncError, WaitExhaustedError)
 from sync.interprocess import (InterprocessManualResetEvent, InterprocessMutex,
                                InterprocessReadWriteLock, InterprocessSemaphore)
 from sync.locks import Lock, Monitor, ReadWriteLock, RLock, Semaphore
