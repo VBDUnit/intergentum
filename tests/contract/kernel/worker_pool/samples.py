@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Функции-образцы задач воркера (ТЗ 1.11в §4). Модуль импортируется по имени — в воркере это делает исполнитель,
+как с настоящей задачей. Здесь внешний мир трогается напрямую: это код задачи, исполняемый в процессе без ядра."""
+import asyncio
+import os
+import sys
+import time
+
+
+def add(a, b):
+    return a + b
+
+
+def returns_nothing():
+    pass
+
+
+async def async_mul(a, b):
+    await asyncio.sleep(0)
+    return a * b
+
+
+def raise_value(text):
+    raise ValueError(text)
+
+
+def exit_with(code):
+    os._exit(code)
+
+
+def report_pid():
+    return os.getpid()
+
+
+def report_pid_slowly(seconds):
+    time.sleep(seconds)
+    return os.getpid()
+
+
+def is_imported(module):
+    return module in sys.modules
+
+
+def print_and_return(value):
+    print('посторонний вывод кода задачи')
+    sys.stdout.flush()
+    return value
+
+
+def mutate_and_count(items):
+    items.append('добавлено в воркере')
+    return len(items)
+
+
+def echo(value):
+    return value
+
+
+def hang_with_witness(path):
+    with open(path, 'a', encoding='utf-8') as witness:
+        witness.write('x')
+    time.sleep(3600)
+
+
+def sleep_then(seconds, value):
+    time.sleep(seconds)
+    return value
+
+
+def garbage_into_channel():
+    """Записать мусор прямо в канал протокола исполнителя (chaos): дескриптор исполнитель кладёт в свой модуль."""
+    fd = sys.modules['__main__'].WORKER_PROTOCOL_FD
+    os.write(fd, b'GARBAGE IN THE WORKER CHANNEL\r\n')
+    return 'мусор записан'
+
+
+def die_mid_reply():
+    """Начать запись блока 078 в канал и умереть посреди него (chaos)."""
+    from kernel.serialization import format as fmt
+    fd = sys.modules['__main__'].WORKER_PROTOCOL_FD
+    os.write(fd, fmt.START_MAGIC + fmt.pack_u32(fmt.VERSION) + fmt.pack_u16(0) + b'\x80\x80\x01' + b'\x00' * 64)
+    os._exit(9)
+
+
+class Holder:
+    @staticmethod
+    def static_add(a, b):
+        return a + b
+
+    @classmethod
+    def class_name(cls):
+        return cls.__name__
+
+    def bound(self):
+        return 'экземпляр'
+
+
+def make_nested():
+    def nested():
+        return 'вложенная'
+    return nested
+
+
+def _decorate(function):
+    def inner(*args, **kwargs):
+        return function(*args, **kwargs)
+    return inner
+
+
+@_decorate
+def decorated_without_wraps():
+    return 'обёрнута'
+
+
+async def read_chunk(chunk):
+    """Прочитать тело чанка стороны без ядра (из памяти или по ссылке на файл) и сказать, откуда."""
+    data = bytes(await chunk.read_async(0, chunk.size))
+    return {'size': len(data), 'head': data[:16], 'by_reference': chunk.try_read_atomic(0, 0) is None}

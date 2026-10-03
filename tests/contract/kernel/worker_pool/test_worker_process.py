@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""ТЗ 1.11в §2.5, §4 п.3–4: воркер в отдельном процессе — результат, ленивый импорт, исходы и хост-постметод,
+таймаут без повтора, смерть, одна задача за раз, задачи из чужого контекста, три режима остановки."""
+import asyncio
+import os
+import tempfile
+
+from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.workers import (OUTCOME_DIED, OUTCOME_FAILED, OUTCOME_OK, OUTCOME_TIMEOUT, STOP_EMERGENCY, STOP_GRACEFUL,
+                            STOP_HYBRID, RemoteTaskError, RemoteTaskTimeoutError, RemoteWorkerBusyError,
+                            RemoteWorkerDiedError, RemoteWorkerStoppedError)
+from tests.contract.kernel.worker_pool import lazy_target, samples
+from tests.contract.kernel.worker_pool._support import LAZY_TARGET, WorkerAsyncCase, as_module, within
+from tests.contract.kernel.transport_075._support import payload
+from tests.contract.sync._support import QUANTUM, deadline_sanity
+
+
+class ProcessWorkerTest(WorkerAsyncCase):
+    async def test_result_lives_in_another_process_and_import_is_lazy(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        self.assertEqual(await within(worker.run_async(samples.add, (2, 3))), 5)
+        pid = await within(worker.run_async(samples.report_pid))
+        self.assertNotEqual(pid, os.getpid())
+        self.assertFalse(await within(worker.run_async(samples.is_imported, (LAZY_TARGET,))),
+                         'модуль задачи не импортирован до первой задачи из него')
+        self.assertEqual(await within(worker.run_async(lazy_target.import_count)), 1)
+        self.assertEqual(await within(worker.run_async(lazy_target.import_count)), 1, 'импорт один раз')
+        self.assertEqual(await within(worker.run_async(samples.report_pid)), pid, 'тот же процесс')
+
+    async def test_void_async_kwargs_and_chunks(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        self.assertIsNone(await within(worker.run_async(samples.returns_nothing)))
+        self.assertEqual(await within(worker.run_async(samples.async_mul, (6, 7))), 42)
+        self.assertEqual(await within(worker.run_async(samples.add, kwargs={'a': 1, 'b': 2})), 3)
+        with as_module('owner'):
+            body = payload(5000, 3)
+            chunk = self.hot_chunk(kernel, body, type_hint='image/png', extension='png')
+        back = await within(worker.run_async(samples.echo, ({'chunk': chunk, 'text': TextChunk('т')},)))
+        self.assertIsInstance(back['chunk'], BinaryChunk, 'чанк стороны без ядра стал чанком ядра у родителя')
+        self.assertEqual(bytes(back['chunk'].try_read_all_atomic()), body)
+        self.assertEqual(back['text'].text, 'т')
+
+    async def test_cold_chunk_travels_by_reference_and_hold_is_released(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        chunk = await self.cold_chunk(kernel, seed=7)
+        report = await within(worker.run_async(samples.read_chunk, (chunk,)))
+        self.assertTrue(report['by_reference'], 'холодное тело читается воркером по ссылке на файл')
+        self.assertEqual(report['size'], chunk.size)
+        self.assertEqual(report['head'], bytes(await chunk.read_async(0, 16)))
+        self.assertEqual(self.swap_state(kernel).held, 0, 'удержание файла отпущено после исхода задачи')
+
+    async def test_task_exception_keeps_worker_alive_and_post_sees_every_outcome(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        outcomes = []
+        pid = await within(worker.run_async(samples.report_pid, post=outcomes.append))
+        with self.assertRaises(RemoteTaskError) as caught:
+            await within(worker.run_async(samples.raise_value, ('сломалось',), post=outcomes.append))
+        self.assertEqual(caught.exception.type_name, 'ValueError')
+        self.assertIn('сломалось', caught.exception.text)
+        self.assertIn('raise_value', caught.exception.traceback_text)
+        self.assertEqual(await within(worker.run_async(samples.report_pid)), pid, 'воркер жив после исключения задачи')
+        with self.assertRaises(RemoteWorkerDiedError) as died:
+            await within(worker.run_async(samples.exit_with, (3,), post=outcomes.append))
+        self.assertEqual(died.exception.exit_code, 3)
+        self.assertEqual([o.status for o in outcomes], [OUTCOME_OK, OUTCOME_FAILED, OUTCOME_DIED])
+        self.assertTrue(outcomes[1].worker_usable)
+        self.assertFalse(outcomes[2].worker_usable)
+        with self.assertRaises(RemoteWorkerDiedError):
+            await within(worker.run_async(samples.report_pid))
+
+    async def test_timeout_kills_and_never_repeats(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        witness = os.path.join(tempfile.mkdtemp(prefix='fmaos-worker-'), 'witness.txt')
+        outcomes = []
+        with self.assertRaises(RemoteTaskTimeoutError):
+            await within(worker.run_async(samples.hang_with_witness, (witness,), timeout=QUANTUM * 50,
+                                          post=outcomes.append))
+        self.assertEqual([o.status for o in outcomes], [OUTCOME_TIMEOUT])
+        with open(witness, encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'x', 'задача исполнена ровно один раз')
+
+    async def test_one_task_at_a_time(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        first = asyncio.ensure_future(worker.run_async(samples.sleep_then, (0.5, 'первая')))
+        await asyncio.sleep(QUANTUM)
+        with self.assertRaises(RemoteWorkerBusyError):
+            await worker.run_async(samples.add, (1, 1))
+        await within(worker.wait_idle_async(deadline_sanity(), QUANTUM))
+        self.assertEqual(await first, 'первая')
+        await within(worker.wait_idle_async(deadline_sanity(), QUANTUM))   # без задачи — сразу
+
+    async def test_tasks_from_another_identity_use_owner_talons(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        with as_module('stranger'):
+            self.assertEqual(await within(worker.run_async(samples.add, (1, 2))), 3)
+        with as_module('another'):
+            self.assertEqual(await within(worker.run_async(samples.add, (2, 2))), 4)
+
+    async def test_stray_print_does_not_break_the_channel(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        self.assertEqual(await within(worker.run_async(samples.print_and_return, ('цел',))), 'цел')
+        self.assertEqual(await within(worker.run_async(samples.add, (1, 1))), 2)
+
+
+class ProcessWorkerStopTest(WorkerAsyncCase):
+    async def test_graceful_stop_exits_with_zero(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        await within(worker.run_async(samples.add, (1, 1)))
+        self.assertEqual(await within(worker.stop_async(STOP_GRACEFUL)), 0)
+        self.assertEqual(await within(worker.stop_async(STOP_GRACEFUL)), 0, 'повторная остановка — без эффекта')
+        with self.assertRaises(RemoteWorkerStoppedError):
+            await worker.run_async(samples.add, (1, 1))
+
+    async def test_emergency_stop_kills(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        pid = await within(worker.run_async(samples.report_pid))
+        code = await within(worker.stop_async(STOP_EMERGENCY))
+        self.assertNotEqual(code, 0)
+        self.assertFalse(self._alive(kernel, pid))
+
+    async def test_hybrid_stop_kills_a_hung_worker_after_timeout(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        pid = await within(worker.run_async(samples.report_pid))
+        hung = asyncio.ensure_future(worker.run_async(samples.sleep_then, (3600, 'никогда')))
+        await asyncio.sleep(QUANTUM * 5)
+        code = await within(worker.stop_async(STOP_HYBRID, timeout=QUANTUM * 25))
+        self.assertNotEqual(code, 0)
+        self.assertFalse(self._alive(kernel, pid))
+        with self.assertRaises((RemoteWorkerDiedError, RemoteWorkerStoppedError)):
+            await within(hung)
+
+    async def test_stop_before_first_task_spawns_nothing(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        self.assertIsNone(await within(worker.stop_async(STOP_GRACEFUL)))
+
+    @staticmethod
+    def _alive(kernel, pid):
+        from kernel.acts import names
+        with as_module('owner'):
+            return kernel.acts.kernel_get_act_atomic(names.PROCESS_ALIVE_ACT_NAME).run(pid).value
+
