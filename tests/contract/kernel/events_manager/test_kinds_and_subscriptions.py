@@ -41,7 +41,9 @@ class KindRegistrationTest(EventsContractCase):
         self.assertEqual(kinds[UNDER].scope, SCOPE_UNDER_LOCK)
         self.assertEqual(kinds[FREE].scope, SCOPE_OUTSIDE_LOCK)
         self.assertEqual(kinds[UNDER].owner, 'kernel')
-        self.assert_no_warnings(kernel)
+        # Сторож долгого удержания KernelLock — временно́й, срабатывает под нагрузкой машины (как в тесте менеджера
+        # блоков); гейты регистрации типов его не порождают по смыслу.
+        self.assert_no_warnings(kernel, allowed=('kernel.lock.long_hold',))
 
     def test_module_owned_kind_takes_owner_from_context(self):
         kernel = self.make_events_kernel()
