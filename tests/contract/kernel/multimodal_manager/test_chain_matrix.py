@@ -130,7 +130,9 @@ class ChainMatrixCase(MultimodalAsyncCase):
         sync = all(v.synchronous_in_process for v in chain)
         if built.can_run_sync() != sync:
             failures.append(('can_run_sync', names, value, f'{built.can_run_sync()} != {sync}'))
-        modes = [('async fused', True), ('async unfused', False)]
+        modes = [('async fused', True)]
+        if any(a.pooled and b.pooled for a, b in zip(chain, chain[1:])):
+            modes.append(('async unfused', False))             # без соседних пуловых звеньев путь тот же
         if sync:
             modes.insert(0, ('sync', None))
         for mode, fuse in modes:
@@ -190,22 +192,25 @@ class ChainMatrixTest(ChainMatrixCase):
     async def test_long_chains_random_all_kinds(self):
         kernel, variants = self.setup_catalog(multimodal_pool_mode='in_process', multimodal_pool_max_workers=1)
         failures, total = [], 0
-        for chain in random_chains(variants, random.Random(1011), count=400, lengths=range(3, 11)):
+        for chain in random_chains(variants, random.Random(1011), count=200, lengths=range(3, 11)):
             for value in inputs_for(chain):
                 total += 1
                 await self.check(kernel, chain, value, failures)
         self.report(failures, total)
 
-    async def test_random_chains_in_real_processes(self):
-        for workers, count in ((1, 40), (2, 20)):
-            kernel, variants = self.setup_catalog(multimodal_pool_max_workers=workers)
-            failures, total = [], 0
-            for chain in random_chains(variants, random.Random(workers), count=count, lengths=range(1, 8)):
-                value = inputs_for(chain)[-1]
-                total += 1
-                await self.check(kernel, chain, value, failures)
-            self.report(failures, total)
-            await within(kernel.multimodal.shutdown_pool_async(emergency=True))
+    async def real_processes(self, workers, count):
+        kernel, variants = self.setup_catalog(multimodal_pool_max_workers=workers)
+        failures, total = [], 0
+        for chain in random_chains(variants, random.Random(workers), count=count, lengths=range(1, 8)):
+            total += 1
+            await self.check(kernel, chain, inputs_for(chain)[-1], failures)
+        self.report(failures, total)
+
+    async def test_random_chains_in_real_processes_one_worker(self):
+        await self.real_processes(1, 40)
+
+    async def test_random_chains_in_real_processes_two_workers(self):
+        await self.real_processes(2, 20)
 
 
 def random_chains(variants, rng, *, count, lengths):

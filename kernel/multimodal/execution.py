@@ -70,7 +70,10 @@ class EffectorExecution:
             raise EffectorExecutionError(f'эффектор «{effector.name}»: тип входа «{chunk_type(chunk)}» вне '
                                          f'объявленных {effector.input_types}')
 
-    def check_input(self, effector, value):
+    def check_element(self, effector, value):
+        """Проверить один элемент входа по виду звена — одинаково для входа при открытии и для каждого элемента
+        входного потока: генератору — структура (лояльно по схеме, в потолках), остальным — чанк или непустой набор
+        чанков объявленных типов. Мощность (элемент или поток) — отдельная ось и правил элемента не меняет."""
         if effector.KIND == KIND_GENERATOR:
             if value is None and effector.input_schema is None:
                 return None
@@ -80,11 +83,6 @@ class EffectorExecution:
                 return check_structure(value, **self._manager.structure_limits())
             except StructureError as error:
                 raise EffectorExecutionError(f'эффектор «{effector.name}»: {error}') from error
-        if effector.input_stream:
-            if value is not None:
-                raise EffectorExecutionError(f'эффектор «{effector.name}» принимает поток: вход подаётся элементами '
-                                             f'(feed), не при открытии')
-            return None
         if isinstance(value, (list, tuple)):
             if not value:
                 raise EffectorExecutionError(f'эффектор «{effector.name}»: пустой набор чанков на входе')
@@ -94,12 +92,14 @@ class EffectorExecution:
         self._check_chunk(effector, value)
         return value
 
-    def check_item(self, effector, item):
-        """Проверить элемент входного потока: звену, принимающему поток, — чанк по типам; иначе — как вход."""
+    def check_input(self, effector, value):
+        """Вход при открытии сеанса: у звена, принимающего поток, входа нет — элементы подаются `feed`."""
         if effector.input_stream:
-            self._check_chunk(effector, item)
-            return item
-        return self.check_input(effector, item)
+            if value is not None:
+                raise EffectorExecutionError(f'эффектор «{effector.name}» принимает поток: вход подаётся элементами '
+                                             f'(feed), не при открытии')
+            return None
+        return self.check_element(effector, value)
 
     # --- автоконверт ---
 
@@ -259,7 +259,7 @@ class _HandleBase:
             raise EffectorExecutionError(f'сеанс эффектора «{self._effector.name}» не открыт или уже закрыт')
 
     def _item(self, item):
-        return self._execution.check_item(self._effector, item)
+        return self._execution.check_element(self._effector, item)
 
     def _outputs(self, values):
         return [self._execution.finish_result(self._effector, value) for value in values]

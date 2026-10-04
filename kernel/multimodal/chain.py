@@ -283,7 +283,7 @@ class EffectorChain:
                 await lease.run_async(session_open, (ref, None, None))
                 ended = False
                 async for item in upstream:
-                    state, value = await lease.run_async(segment_push, (ref, execution.check_item(first, item)))
+                    state, value = await lease.run_async(segment_push, (ref, execution.check_element(first, item)))
                     while state == SEGMENT_ITEM:
                         yield execution.finish_result(last, value)
                         state, value = await lease.run_async(segment_pull, (ref,))
