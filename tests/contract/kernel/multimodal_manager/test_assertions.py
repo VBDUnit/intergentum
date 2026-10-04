@@ -60,11 +60,13 @@ class AssertionsUseManagerTest(MultimodalAsyncCase):
         self.assertIs(await exact.check_async(message), True)
         self.assertIs(exact.check(message), True, 'все чанки в кеше — синхронно')
 
-    async def test_string_tokens_async(self):
+    async def test_string_tokens_sync_and_async(self):
         kernel = self.make_kernel()
         tree = self.parse(kernel, {'assert': 'str.token_count_in_range', 'min': 1, 'max': 20})
         self.assertIs(await tree.check_async('короткий текст'), True)
-        with self.assertRaises(AsyncAssertionInSyncCheckError):
-            tree.check('короткий текст')                           # у строки кеша нет — вид асинхронный (каталог)
+        self.assertIs(tree.check('короткий текст'), True,
+                      'оценка строки — арифметика по символам: синхронно (вердикт архитектора 1.11г)')
+        self.assertIsNot(self.parse(kernel, {'assert': 'str.token_count_in_range', 'min': 0, 'max': 1})
+                         .check('много много много слов тут'), True)
         self.assertIsNot(await self.parse(kernel, {'assert': 'str.token_count_in_range', 'min': 0, 'max': 1})
                          .check_async('много много много слов тут'), True)

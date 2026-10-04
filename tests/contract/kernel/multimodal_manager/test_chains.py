@@ -5,6 +5,7 @@
 пуловые звенья объединяются в одном воркере, и результат байт-в-байт тот же; ошибка называет звено; ручная сборка
 проверяет совместимость."""
 import os
+import re
 import tempfile
 
 from kernel.events import FORM_SYNC
@@ -140,3 +141,48 @@ class FusionTest(MultimodalAsyncCase):
         unfused = [c.text async for c in chain.iterate_async(self.text('3'), fuse=False)]
         self.assertEqual([t.rsplit('@', 1)[0] for t in fused], [t.rsplit('@', 1)[0] for t in unfused])
         self.assertGreater(len(seen) - fused_acquisitions, 1, 'без объединения — аренда на звено')
+
+    async def test_stream_input_link_fuses_with_its_neighbours(self):
+        kernel = self.make_kernel()
+        self.pooled(kernel, 'processor_text_frames', samples.Frames, output_stream=True,
+                    parameters=(Field('start', 'int', default=0),))
+        self.pooled(kernel, 'processor_text_pid', samples.PidText)
+        self.pooled(kernel, 'processor_text_join', samples.Concat, input_stream=True)
+        self.pooled(kernel, 'processor_text_stamp', samples.PidText)
+        chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_frames', 'processor_text_pid',
+                                                             'processor_text_join', 'processor_text_stamp'))
+        self.assertFalse(chain.output_stream, 'накопитель над потоком — один результат')
+        seen = self.acquisitions(kernel)
+        fused = (await within(chain.run_async(self.text('3')))).text
+        self.assertEqual(len(seen), 1, 'звено, принимающее поток, объединяется с соседями — одна аренда')
+        pids = set(re.findall(r'@(\d+)', fused))
+        self.assertEqual(len(pids), 1, 'все звенья — в одном воркере')
+        self.assertNotEqual(pids.pop(), str(os.getpid()))
+        unfused = (await within(chain.run_async(self.text('3'), fuse=False))).text
+        self.assertEqual(re.sub(r'@\d+', '', fused), re.sub(r'@\d+', '', unfused))
+        self.assertEqual(re.sub(r'@\d+', '', fused), 'кадр 0кадр 1кадр 2')
+
+    async def test_segment_fed_by_a_stream_sees_the_whole_stream(self):
+        kernel = self.make_kernel()
+        self.register(kernel, Processor(name='processor_text_frames', session=samples.Frames, types=TEXT,
+                                        output_stream=True, parameters=(Field('start', 'int', default=0),)))
+        self.pooled(kernel, 'processor_text_join', samples.Concat, input_stream=True)
+        self.pooled(kernel, 'processor_text_stamp', samples.PidText)
+        chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_frames', 'processor_text_join',
+                                                             'processor_text_stamp'))
+        seen = self.acquisitions(kernel)
+        result = (await within(chain.run_async(self.text('3')))).text
+        self.assertEqual(result.rsplit('@', 1)[0], 'кадр 0кадр 1кадр 2',
+                         'накопитель в сегменте получает весь входной поток, а не по элементу')
+        self.assertEqual(len(seen), 1)
+
+    async def test_fused_segment_is_lazy(self):
+        kernel = self.make_kernel()
+        self.pooled(kernel, 'processor_text_endless', samples.EndlessWithWitness, output_stream=True)
+        self.pooled(kernel, 'processor_text_pid', samples.PidText)
+        chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_endless', 'processor_text_pid'))
+        with tempfile.TemporaryDirectory() as folder:
+            iterator = chain.iterate_async(self.text(os.path.join(folder, 'w')))
+            self.assertEqual((await within(iterator.__anext__())).text.rsplit('@', 1)[0], 'первый',
+                             'объединённый сегмент тянет следующий результат по запросу')
+            await iterator.aclose()
