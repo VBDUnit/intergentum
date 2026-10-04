@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 38. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
+Правил: 42. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
 
 | Правило | Области | Источник канона | Что запрещает |
 |---|---|---|---|
@@ -23,6 +23,10 @@
 | `event_exists_in_registry` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_050_events §2 (вердикт v26.53-lm: правило имён и скоупа) + events_catalog_scopes | событие, которого нет в реестре имён: подписка или эмит по выдуманному имени не сработает никогда и молча — имя берётся из глоссария, а не из памяти |
 | `event_name_postfix` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_050_events §2 (вердикт v26.53-lm: правило имён и скоупа) + events_catalog_scopes | имя события без постфикса скоупа: по постфиксу выбирается эмит (kernel_emit_atomic / kernel_emit_non_atomic) |
 | `event_scope_match` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_050_events §2 (вердикт v26.53-lm: правило имён и скоупа) + events_catalog_scopes | постфикс события не совпадает с классом эмита: kernel_emit_atomic принимает только _atomic/_long_atomic, kernel_emit_non_atomic — только _non_atomic/_async |
+| `external_boundary` | `modules/` | TZ_phase1_11d_multimodal_manager §1 п.11–14 (код внешней среды в модулях; до правки концепта 041) | код системы лезет в код внешней среды мимо ссылки «класс внешней среды» |
+| `external_class_reference` | `modules/` | TZ_phase1_11d_multimodal_manager §1 п.11–14 (код внешней среды в модулях; до правки концепта 041) | ссылка «класс внешней среды» не ведёт к классу сеанса внешней среды |
+| `external_fragment_shape` | `modules/` | TZ_phase1_11d_multimodal_manager §1 п.11–14 (код внешней среды в модулях; до правки концепта 041) | участок внешней среды не по форме |
+| `external_no_kernel` | `external_environment/`, `modules/` | TZ_phase1_11d_multimodal_manager §1 п.11–14 (код внешней среды в модулях; до правки концепта 041) | код внешней среды поднимает ядро системы |
 | `forbidden_serializer` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `launch/` | discipline_plate п.5 (сериализация одна, своя, бинарная — 078) | чужая сериализация: внутри системы одна — своя бинарная 078; байты в ней живут байтами |
 | `foreign_private_access` | `kernel/`, `kernel/acts/builtin/` | architecture_040_kernel §1.1, §3.0 (подсистемы — через публичные операции); навык kernel §9 | приватное другой подсистемы или самого Kernel (через поле подсистемы, параметр kernel, self._kernel): подсистемы говорят публичными функциями с классом атомарности в имени; нет нужной — она добавляется владельцу |
 | `globals_segment_outside_acts` | `kernel/`, `modules/` | globals-manager §1 догма 1 / architecture_040_kernel §5.2 (глобальные — только актами global.var.*) | сегмент глобальных переменных мимо актов: разделяемая память — внешняя среда; читать, писать, создавать и удалять переменные — только актами global.var.* (обёртки kernel_global_* зовут их же) |

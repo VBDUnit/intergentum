@@ -23,6 +23,9 @@ AREA_MODULES = 'modules'            # модули
 AREA_TOOLS = 'tools'                # оснастка РАЗРАБОТКИ системы (не тулы агентов — те в modules/*/tools/)
 AREA_TESTS = 'tests'                # тесты
 AREA_LAUNCH = 'launch'              # точки входа процессов — до-ядерный код (канон 070 §2; вердикт при сдаче 1.11в)
+#: Код внешней среды в модулях (ТЗ 1.11г §1 п.11): исполняется вне системы (в воркере), с ней — только актами.
+#: Правила системы на нём не действуют; действуют правила внешней среды (`rules_external`). Не системная область.
+AREA_EXTERNAL = 'external_environment'
 
 #: Код самой системы: здесь действуют все запреты канона без скидок.
 SYSTEM_AREAS = (AREA_SYNC, AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_LAUNCH)
@@ -35,6 +38,11 @@ ALL_AREAS = SYSTEM_AREAS + DEV_AREAS
 #: Фикстуры правил (`tests/lint/<id>/bad.py`) — намеренно грязный код, данные тестов, а не код системы:
 #: линтер по ним не ходит, иначе он вечно красный на собственных тестах.
 FIXTURES_PREFIX = 'tests/lint/'
+#: Разметка кода внешней среды: папка на любой глубине модуля, пометка файла в шапке, метки участка.
+EXTERNAL_DIR = 'external_environment'
+EXTERNAL_FILE_MARK = '# external-environment'
+FRAGMENT_BEGIN = '# begin-external-environment-fragment'
+FRAGMENT_END = '# end-external-environment-fragment'
 #: Папки, которых нет в обходе никогда.
 SKIP_DIRS = {'.git', '__pycache__', 'node_modules', '.venv'}
 
@@ -65,12 +73,14 @@ class Rule:
     `message` — текст диагностики.
     """
 
-    def __init__(self, id, source, scope, message, check):
+    def __init__(self, id, source, scope, message, check, *, external=False):
         self.id = id
         self.source = source
         self.scope = tuple(scope)
         self.message = message
         self.check = check
+        #: Правило о внешней среде: действует и внутри участков внешней среды (правила системы там молчат).
+        self.external = external
 
     def applies_to(self, unit):
         return unit.area in self.scope
@@ -86,6 +96,24 @@ class FileUnit:
         self.text = text
         self.lines = text.splitlines()
         self.tree = tree
+        self.fragments, self.fragment_errors = scan_fragments(self.lines) if area == AREA_MODULES else ((), ())
+
+    @property
+    def root(self):
+        """Корень репозитория файла: путь минус относительный путь (у фикстур с подставным путём — корень системы)."""
+        path = os.path.abspath(self.path).replace(os.sep, '/')
+        if path.endswith('/' + self.rel):
+            return path[:-len(self.rel) - 1]
+        return ROOT
+
+    @property
+    def dotted(self):
+        """Точечное имя модуля Питона по относительному пути (`modules/demo/state.py` → `modules.demo.state`)."""
+        name = self.rel[:-3].replace('/', '.')
+        return name[:-len('.__init__')] if name.endswith('.__init__') else name
+
+    def in_fragment(self, line):
+        return any(begin <= line <= end for begin, end in self.fragments)
 
     @property
     def is_module_main(self):
@@ -98,6 +126,46 @@ class FileUnit:
         """Имя модуля, которому принадлежит файл, или `None`."""
         parts = self.rel.split('/')
         return parts[1] if len(parts) > 2 and parts[0] == AREA_MODULES else None
+
+
+def scan_fragments(lines):
+    """Участки внешней среды: пары меток (строка начала, строка конца) и ошибки разметки (строка, текст)."""
+    fragments, errors = [], []
+    begin = None
+    for number, line in enumerate(lines, 1):
+        text = line.strip()
+        if text.startswith(FRAGMENT_BEGIN):
+            if begin is not None:
+                errors.append((begin, 'участок не закрыт до следующего начала (вложенных участков нет)'))
+            begin = number
+        elif text.startswith(FRAGMENT_END):
+            if begin is None:
+                errors.append((number, 'конец участка без начала'))
+            else:
+                fragments.append((begin, number))
+                begin = None
+    if begin is not None:
+        errors.append((begin, 'участок не закрыт до конца файла'))
+    return tuple(fragments), tuple(errors)
+
+
+def has_external_mark(lines):
+    """Пометка файла внешней среды — строкой среди комментариев шапки (до первого кода)."""
+    for line in lines:
+        text = line.strip()
+        if not text:
+            continue
+        if not text.startswith('#'):
+            return False
+        if text == EXTERNAL_FILE_MARK:
+            return True
+    return False
+
+
+def is_external_rel(rel):
+    """Файл модуля лежит в папке внешней среды (на любой глубине)."""
+    parts = rel.split('/')
+    return parts[0] == AREA_MODULES and EXTERNAL_DIR in parts[:-1]
 
 
 def area_of(rel):
@@ -133,6 +201,8 @@ def parse(path, rel, area):
     """Разобрать один файл в `FileUnit`; синтаксическая ошибка — не наше дело, пусть падает громко."""
     with open(path, encoding='utf-8') as f:
         text = f.read()
+    if area == AREA_MODULES and (is_external_rel(rel) or has_external_mark(text.splitlines())):
+        area = AREA_EXTERNAL
     return FileUnit(path, rel, area, text, ast.parse(text, filename=rel))
 
 
@@ -142,7 +212,11 @@ def check_units(units, rules):
     for rule in sorted(rules, key=lambda r: r.id):
         for unit in units:
             if rule.applies_to(unit):
-                found.extend(rule.check(unit))
+                violations = rule.check(unit)
+                if unit.fragments and not rule.external:
+                    # Участок внешней среды — код вне системы: правила системы на нём молчат.
+                    violations = [v for v in violations if not unit.in_fragment(v.line)]
+                found.extend(violations)
     return found
 
 
