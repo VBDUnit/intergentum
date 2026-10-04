@@ -140,7 +140,8 @@ class FusionTest(MultimodalAsyncCase):
         self.assertEqual(fused_acquisitions, 1, 'сегмент — одна аренда')
         unfused = [c.text async for c in chain.iterate_async(self.text('3'), fuse=False)]
         self.assertEqual([t.rsplit('@', 1)[0] for t in fused], [t.rsplit('@', 1)[0] for t in unfused])
-        self.assertGreater(len(seen) - fused_acquisitions, 1, 'без объединения — аренда на звено')
+        self.assertEqual(len(seen) - fused_acquisitions, 1,
+                         'без объединения — те же звенья отдельными сеансами, но аренда на цепочку одна')
 
     async def test_stream_input_link_fuses_with_its_neighbours(self):
         kernel = self.make_kernel()
@@ -186,3 +187,23 @@ class FusionTest(MultimodalAsyncCase):
             self.assertEqual((await within(iterator.__anext__())).text.rsplit('@', 1)[0], 'первый',
                              'объединённый сегмент тянет следующий результат по запросу')
             await iterator.aclose()
+
+    async def test_chain_never_holds_two_leases_runs_on_one_worker(self):
+        """Цепочка берёт одну аренду на всё исполнение: открытые сеансы потоковых звеньев не держат по воркеру
+        каждый, и цепочка не ждёт сама себя при любом потолке воркеров (захват с ожиданием — дедлок)."""
+        kernel = self.make_kernel(multimodal_pool_max_workers=1)
+        self.pooled(kernel, 'processor_text_frames', samples.Frames, output_stream=True,
+                    parameters=(Field('start', 'int', default=0),))
+        self.pooled(kernel, 'processor_text_pid', samples.PidText)
+        self.register(kernel, self.processor())                       # звено в процессе между пуловыми
+        self.pooled(kernel, 'processor_text_join', samples.Concat, input_stream=True)
+        self.pooled(kernel, 'processor_text_stamp', samples.PidText)
+        chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_frames', 'processor_text_pid',
+                                                             'processor_text_upper', 'processor_text_join',
+                                                             'processor_text_stamp'))
+        seen = self.acquisitions(kernel)
+        fused = (await within(chain.run_async(self.text('3')))).text
+        unfused = (await within(chain.run_async(self.text('3'), fuse=False))).text
+        self.assertEqual(len(seen), 2, 'по одной аренде на исполнение цепочки')
+        self.assertEqual(re.sub(r'@\d+', '', fused), re.sub(r'@\d+', '', unfused))
+        self.assertEqual(re.sub(r'@\d+', '', fused), 'КАДР 0КАДР 1КАДР 2')
