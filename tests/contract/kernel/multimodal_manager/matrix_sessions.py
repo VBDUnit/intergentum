@@ -94,15 +94,15 @@ class SyncFail(SyncLink):
     """Звено, падающее на первом элементе (проверка уборки после ошибки посреди цепочки)."""
 
     def next(self):
-        raise ValueError(f'сбой звена {self.parameters["tag"]}')
+        raise ValueError("сбой звена")
 
     def feed(self, item):
-        raise ValueError(f'сбой звена {self.parameters["tag"]}')
+        raise ValueError("сбой звена")
 
 
 class AsyncFail(AsyncLink):
     async def next(self):
-        raise ValueError(f'сбой звена {self.parameters["tag"]}')
+        raise ValueError("сбой звена")
 
     async def feed(self, item):
-        raise ValueError(f'сбой звена {self.parameters["tag"]}')
+        raise ValueError("сбой звена")

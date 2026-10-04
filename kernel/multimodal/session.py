@@ -199,16 +199,32 @@ class _Source:
         pass
 
 
-class _ItemStage:
+class _Stage:
+    """Общее у стадий сегмента: имя звена и общий на сегмент учёт упавшего звена (первое — где родилось)."""
+
+    def __init__(self, name, failure):
+        self.name, self._failure = name, failure
+
+    async def pull(self):
+        try:
+            return await self._pull()
+        except Exception:
+            if not self._failure:
+                self._failure.append(self.name)
+            raise
+
+
+class _ItemStage(_Stage):
     """Звено «элемент → …» над потоком: на каждый входной элемент — свой сеанс; «элемент → элемент» —
     отображение (один результат), «элемент → поток» — все результаты сеанса по одному."""
 
-    def __init__(self, session_class, parameters, output_stream, upstream):
+    def __init__(self, name, failure, session_class, parameters, output_stream, upstream):
+        super().__init__(name, failure)
         self._class, self._parameters, self._output_stream = session_class, parameters, output_stream
         self._upstream = upstream
         self._session = None
 
-    async def pull(self):
+    async def _pull(self):
         while True:
             if self._session is not None:
                 result = await _call(self._session.next)
@@ -234,17 +250,18 @@ class _ItemStage:
             await self._drop()
 
 
-class _StreamStage:
+class _StreamStage(_Stage):
     """Звено, принимающее поток: один сеанс на весь входной поток; `feed` на каждый элемент, `finish` в конце;
     выходы отдаются по одному."""
 
-    def __init__(self, session_class, parameters, upstream):
+    def __init__(self, name, failure, session_class, parameters, upstream):
+        super().__init__(name, failure)
         self._class, self._parameters, self._upstream = session_class, parameters, upstream
         self._session = None
         self._ready = collections.deque()
         self._finished = False
 
-    async def pull(self):
+    async def _pull(self):
         while True:
             if self._ready:
                 return SEGMENT_ITEM, self._ready.popleft()
@@ -276,8 +293,9 @@ class ChainSession(AsyncEffectorSession):
     (`segment_push`), закрывает вход (`segment_close_input`) и тянет результаты (`segment_pull`) по одному. Звенья —
     стадии, каждая тянет следующий элемент у предыдущей по запросу: промежуточные результаты остаются в воркере,
     ленивость та же, что у цепочки; звено, принимающее поток, видит весь входной поток сегмента, а не по элементу.
-    Аргументы: классы звеньев (приехали путями и стали классами), затем список `(параметры, принимает_поток,
-    отдаёт_поток)` по звеньям."""
+    Аргументы: классы звеньев (приехали путями и стали классами), затем список `(имя, параметры, принимает_поток,
+    отдаёт_поток)` по звеньям. Упавшее звено сегмент запоминает (`failed_link`): исключение уезжает к хозяину
+    текстом, а назвать звено хозяин должен так же, как в остальных режимах."""
 
     def __init__(self, *arguments):
         *classes, specs = arguments
@@ -286,16 +304,23 @@ class ChainSession(AsyncEffectorSession):
         self._links = [(session_class, *spec) for session_class, spec in zip(classes, specs)]
         self._source = None
         self._stages = []
+        self._failure = []
+
+    @property
+    def failed_link(self):
+        """Имя звена, в котором родилось исключение, или `None`."""
+        return self._failure[0] if self._failure else None
 
     async def open(self, input=None):
         await self.close()
         self._source = stage = _Source()
         self._stages = []
-        for session_class, parameters, input_stream, output_stream in self._links:
+        self._failure = []
+        for session_class, name, parameters, input_stream, output_stream in self._links:
             if input_stream:
-                stage = _StreamStage(session_class, parameters, stage)
+                stage = _StreamStage(name, self._failure, session_class, parameters, stage)
             else:
-                stage = _ItemStage(session_class, parameters, output_stream, stage)
+                stage = _ItemStage(name, self._failure, session_class, parameters, output_stream, stage)
             self._stages.append(stage)
 
     async def setup(self, parameters):

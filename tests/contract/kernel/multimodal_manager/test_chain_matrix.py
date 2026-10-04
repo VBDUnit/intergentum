@@ -274,7 +274,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
                     problems.append((mode, names, 'ошибка звена не дошла до вызывающего'))
                 except Exception as error:
                     text = f'{error} {" ".join(getattr(error, "__notes__", ()))}'
-                    if bad.name not in text and bad.link.tag not in text:
+                    if f'«{bad.name}»' not in text:
                         problems.append((mode, names, f'ошибка не называет звено: {type(error).__name__}: {text[:200]}'))
                 for residue in self.residue(kernel, before):
                     problems.append((mode, names, f'после ошибки: {residue}'))
