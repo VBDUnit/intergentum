@@ -481,10 +481,10 @@ class TreeEnvironment:
     """Что дерево берёт у движка: чтение глобальных, предел объяснения по умолчанию, замер и оповещение."""
 
     __slots__ = ('read_global', 'max_reason_bytes', 'sync_warning', 'clock', 'notify', 'full_render', 'render',
-                 'show_templates', 'language')
+                 'show_templates', 'language', 'multimodal')
 
     def __init__(self, read_global, max_reason_bytes, sync_warning=0.0, clock=None, notify=None, *,
-                 full_render=False, render=None, show_templates=True, language=None):
+                 full_render=False, render=None, show_templates=True, language=None, multimodal=None):
         self.language = language or (lambda: DEFAULT_LANGUAGE)   # язык системы — функция (ядро отдаёт актуальный)
         self.read_global = read_global
         self.max_reason_bytes = max_reason_bytes
@@ -494,6 +494,9 @@ class TreeEnvironment:
         self.full_render = full_render          # плейсхолдеры внутри текста — рендерером ядра (1.12), не склейкой
         self.render = render                    # функция рендера текста (ставит заход 1.12) или None
         self.show_templates = show_templates    # в причинах — шаблон параметра, а не подставленное значение
+        #: Менеджер мультимодального контента — функция (он стартует позже движка) или None: утверждения пользуются
+        #: его эффекторами и функциями токенов через `ctx.multimodal` (ТЗ 1.11г §1 п.29).
+        self.multimodal = multimodal
 
 
 class AssertionTree:

@@ -9,9 +9,9 @@
 """
 from kernel.lib import wildcards
 from kernel.rules import kit, reasons
-from kernel.rules.builtin._base import (CS, BuiltinSpec, P, Why, proses, composite, expect, fold, in_range,
+from kernel.rules.builtin._base import (CS, P, Why, composite, expect, fold, in_range,
                                         is_str, leaf)
-from kernel.rules.errors import AssertionUnavailableError
+from kernel.rules.builtin.tokens import str_token_count_in_range
 
 # --- сканеры ---
 
@@ -306,35 +306,6 @@ str_prefix_until_in = _str_leaf('str.prefix_until_in', (P('marker', 'str'), P('v
 str_suffix_from_last_in = _str_leaf('str.suffix_from_last_in', (P('marker', 'str'), P('values', 'str_list'), CS),
                                     'всё после последнего «{marker}» — одно из: {values}{_cs}',
                                     'everything after the last «{marker}» is one of: {values}{_cs}', _suffix_from_last_in)
-
-
-# --- асинхронный вид: токены (функция токенов — менеджер мультимодальности, заход 1.11) ---
-
-def _token_schema():
-    return (P('min', 'int'), P('max', 'int'))
-
-
-def _no_cache(argument, **params):
-    return False
-
-
-def _token_body(argument, **params):
-    return False
-
-
-async def _token_unavailable(argument, **params):
-    raise AssertionUnavailableError('подсчёт токенов — функция менеджера мультимодальности (арх 043 §7, заход 1.11): '
-                                    'в этом ядре её ещё нет')
-
-
-def token_spec(name, schema, ru, en):
-    """Асинхронный вид токен-утверждений (каталог v26.53-z): мгновенный ответ — только из готового кеша токенов."""
-    return BuiltinSpec(name, _token_body, schema, True, ru, proses(ru, en),
-                       can_run_sync=_no_cache, body_async=_token_unavailable)
-
-
-str_token_count_in_range = token_spec('str.token_count_in_range', _token_schema(), 'примерно от {min} до {max} токенов',
-                                      'approximately {min} to {max} tokens')
 
 
 # --- составные ---

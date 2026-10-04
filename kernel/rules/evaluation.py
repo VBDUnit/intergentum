@@ -16,7 +16,7 @@
 import types
 
 from kernel.language import RUSSIAN
-from kernel.rules.errors import AsyncAssertionInSyncCheckError
+from kernel.rules.errors import AssertionUnavailableError, AsyncAssertionInSyncCheckError
 
 
 class _NotReady:
@@ -68,6 +68,17 @@ class CheckLevel:
         self.env = env                      # окружение дерева: чтение глобальных, рендер, настройки показа
         self.root_argument = root_argument  # корневой аргумент проверки — для ссылок `{ ref = "имя" }`
         self._deeper = None
+
+    @property
+    def multimodal(self):
+        """Менеджер мультимодального контента — эффекторы, цепочки, функции токенов (ТЗ 1.11г §1 п.29); его нет в
+        ядре — `AssertionUnavailableError`."""
+        provider = getattr(self.env, 'multimodal', None)
+        manager = provider() if provider is not None else None
+        if manager is None:
+            raise AssertionUnavailableError('менеджера мультимодального контента нет в этом ядре — утверждение, '
+                                            'которому он нужен, проверить нечем')
+        return manager
 
     @property
     def wants_reason(self):

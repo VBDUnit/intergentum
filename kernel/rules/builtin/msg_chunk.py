@@ -13,7 +13,8 @@ import datetime
 from kernel.rules import kit, reasons
 from kernel.rules.builtin._base import (CS, BuiltinSpec, P, Why, composite, expect, fold, in_range, is_binary_chunk,
                                         is_chunk, is_msg, is_text_chunk, leaf, proses, same)
-from kernel.rules.builtin.str_ import token_spec, words
+from kernel.rules.builtin.str_ import words
+from kernel.rules.builtin.tokens import chunk_token_count_in_range, msg_total_token_count_in_range
 from kernel.rules.errors import AssertionCheckError
 from kernel.rules.evaluation import NOT_READY
 from kernel.rules.model import dt_now
@@ -267,10 +268,6 @@ msg_chunk_hints_only_from = _msg_leaf(
                                   P('case_sensitive', 'bool', False)),
     'подсказки типа всех чанков — из списка {values} (также разрешены: {also_allow}){_cs}',
     'every chunk type hint is one of {values} (also allowed: {also_allow}){_cs}', _hints_only_from)
-msg_total_token_count_in_range = token_spec('msg.total_token_count_in_range', (P('min', 'int'), P('max', 'int'), _KIND),
-                                            'примерно от {min} до {max} токенов ({kind})',
-                                            'approximately {min} to {max} tokens ({kind})')
-
 
 # --- msg: составные ---
 
@@ -377,10 +374,6 @@ chunk_has_magic_or_hint = _chunk_leaf(
                                 P('hint_values', 'str_list'), P('case_sensitive', 'bool', False)),
     'чанк начинается с одного из {magic_variants} или его подсказка типа — одна из {hint_values}{_cs}',
     'the chunk starts with one of {magic_variants} or its type hint is one of {hint_values}{_cs}', _hint_or_magic)
-chunk_token_count_in_range = token_spec('chunk.token_count_in_range', (P('min', 'int'), P('max', 'int'), _KIND),
-                                        'примерно от {min} до {max} токенов ({kind})',
-                                        'approximately {min} to {max} tokens ({kind})')
-
 
 # --- chunk: тело целиком (асинхронный вид) ---
 

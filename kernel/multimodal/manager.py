@@ -29,6 +29,7 @@ from kernel.multimodal.execution import EffectorExecution
 from kernel.multimodal.gates import check_effector
 from kernel.multimodal.router import EffectorRouter
 from kernel.multimodal.stock import stock_effectors
+from kernel.multimodal.tokens import UNCOUNTED, TokenCounter
 from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
 from kernel.subsystem import KernelSubsystem
 from kernel.workers import RemoteWorkerPool
@@ -65,6 +66,7 @@ class KernelMultimodalManager(KernelSubsystem):
         self._pool = None
         self.execution = EffectorExecution(self)
         self.router = EffectorRouter(self, settings)
+        self.tokens = TokenCounter(self)
 
     # --- сборка ---
 
@@ -278,6 +280,30 @@ class KernelMultimodalManager(KernelSubsystem):
         return self.router.find(source, target, max_steps=max_steps, use_analyzers=use_analyzers,
                                 use_generators=use_generators, synchronous=synchronous,
                                 preferred_execution=preferred_execution)
+
+    # --- функции токенов (неатомарные: могут дёргать анализаторы произвольной цены) ---
+
+    def kernel_get_chunk_tokens_non_atomic(self, chunk, unknown=UNCOUNTED, *, estimator=None, upper_bound=False):
+        """Примерные токены чанка любого типа; не посчитать — `unknown` (по умолчанию −1)."""
+        return self.tokens.chunk(chunk, unknown, estimator=estimator, upper_bound=upper_bound)
+
+    def kernel_get_chunks_tokens_non_atomic(self, chunks, fallback=None, *, estimator=None, upper_bound=False):
+        """`(сумма посчитанного, кортеж непосчитанных)`; с лямбдой — непосчитанные добираются ею."""
+        return self.tokens.chunks(chunks, fallback, estimator=estimator, upper_bound=upper_bound)
+
+    def kernel_get_message_tokens_non_atomic(self, message, fallback=None, *, estimator=None, upper_bound=False):
+        return self.tokens.message(message, fallback, estimator=estimator, upper_bound=upper_bound)
+
+    def kernel_get_messages_tokens_non_atomic(self, messages, fallback=None, *, estimator=None, upper_bound=False):
+        return self.tokens.messages(messages, fallback, estimator=estimator, upper_bound=upper_bound)
+
+    def cached_chunk_tokens(self, chunk, *, estimator=None, upper_bound=False):
+        """Токены чанка из его кеша или `None` — для мгновенного ответа токен-утверждений (ничего не считает)."""
+        return self.tokens.cached(chunk, estimator=estimator, upper_bound=upper_bound)
+
+    def estimate_text_tokens(self, text, *, estimator=None, upper_bound=False):
+        """Примерные токены строки оценщиком менеджера."""
+        return self.tokens.estimate_text(text, estimator=estimator, upper_bound=upper_bound)
 
     @atomic_operation('multimodal.normalize_type_hint')
     def kernel_normalize_type_hint_atomic(self, hint):

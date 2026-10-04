@@ -64,7 +64,7 @@ class KernelRulesEngine(KernelSubsystem):
                                     settings.rules_sync_check_warning, None, self._notify,
                                     full_render=settings.rules_full_render_parameters, render=None,
                                     show_templates=settings.rules_reasons_show_templates,
-                                    language=lambda: kernel.language)
+                                    language=lambda: kernel.language, multimodal=self._multimodal)
         self._global_act = None
         #: Какие пары «утверждение — язык» уже дали предупреждение об отсутствии языка прозы (раз на пару).
         self._prose_warned = ConcurrentDict('rules.prose_warned')
@@ -72,6 +72,11 @@ class KernelRulesEngine(KernelSubsystem):
         self._stub = None
         self._true = None
         self._false = None
+
+    def _multimodal(self):
+        """Менеджер мультимодального контента или `None`: он стартует позже движка, поэтому берётся при проверке."""
+        kernel = self._kernel
+        return kernel.subsystem('multimodal') if 'multimodal' in kernel.subsystem_names() else None
 
     # --- сборка ---
 
