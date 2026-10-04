@@ -48,7 +48,9 @@ def _check_env(env):
 
 def spawn(argv, cwd=None, env=None, new_group=False, *, quarantine):
     """Запустить процесс; потоки — пайпы без буферизации; четыре талона карантина. `new_group` — процесс в своей
-    группе (сессии): `proc.kill` убивает группу целиком, процессы, запущенные ребёнком, сиротами не остаются."""
+    группе (сессии): тогда `proc.kill(tree=True)` убьёт его вместе с потомками. Дерево процессов ОС сама не убивает
+    ни на одной платформе, а собрать потомков в момент убийства надёжно нельзя (сироты уходят к init, pid
+    переиспользуются) — поэтому группа назначается при запуске."""
     argv = _check_argv(argv)
     if cwd is not None and (not isinstance(cwd, str) or not cwd):
         raise ValueError('proc.spawn: cwd — непустая строка или None')
@@ -60,7 +62,7 @@ def spawn(argv, cwd=None, env=None, new_group=False, *, quarantine):
                                    cwd=cwd, env=env, bufsize=0, start_new_session=new_group)
     except OSError as error:
         raise OSError(f'proc.spawn: не удалось запустить {argv[0]!r}: {error}') from None
-    # Признак своей группы живёт на объекте процесса: по нему `proc.kill` решает, убивать ли группу.
+    # Признак своей группы живёт на объекте процесса: по нему `proc.kill(tree=True)` знает, что убивать есть что.
     process.own_group = new_group and hasattr(os, 'killpg')
     return ProcessHandles(quarantine.issue_talon(process), quarantine.issue_talon(process.stdin),
                           quarantine.issue_talon(process.stdout), quarantine.issue_talon(process.stderr))
@@ -89,12 +91,19 @@ async def wait(talon, timeout, *, quarantine):
     return code
 
 
-def kill(talon, *, quarantine):
-    """Принудительно завершить: `True` — сигнал послан, `False` — процесс уже завершён. Процесс в своей группе —
-    убивается группа целиком (и тогда, когда сам лидер уже вышел, а его дети ещё живы)."""
+def kill(talon, tree=False, *, quarantine):
+    """Принудительно завершить: `True` — сигнал послан самому процессу, `False` — он уже завершён. `tree=True` —
+    вместе с потомками: убивается группа процесса целиком (и тогда, когда сам он уже вышел, а потомки живы); процесс,
+    запущенный без своей группы (`proc.spawn(new_group=True)`), деревом не убивается — ошибка, не тихое убийство
+    одного процесса."""
+    if not isinstance(tree, bool):
+        raise ValueError(f'proc.kill: tree — булево, получено {tree!r}')
     process = quarantine.by_talon(talon)
     exited = process.poll() is not None
-    if getattr(process, 'own_group', False):
+    if tree:
+        if not getattr(process, 'own_group', False):
+            raise ValueError('proc.kill: tree=True — только для процесса, запущенного в своей группе '
+                             '(proc.spawn с new_group=True): потомков без группы надёжно не найти')
         try:
             os.killpg(process.pid, SIGKILL)
         except ProcessLookupError:
@@ -117,8 +126,9 @@ async def alive_async(talon, *, quarantine):
     return await run_blocking(functools.partial(alive, talon, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
 
 
-async def kill_async(talon, *, quarantine):
-    return await run_blocking(functools.partial(kill, talon, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
+async def kill_async(talon, tree=False, *, quarantine):
+    return await run_blocking(functools.partial(kill, talon, tree, quarantine=quarantine),
+                              sanity=deadline_sanity(STEP_DEADLINE))
 
 
 def _spawn_guard(kernel, *args, call_body, raise_external_touched):
@@ -143,7 +153,8 @@ def _acts(kernel=None):
         ActSpec(act_names.PROC_ALIVE_ACT_NAME, alive, CATEGORIES, (T,), SYNC, 'жив ли процесс', KIND_BARE, PUBLIC),
         ActSpec(act_names.PROC_WAIT_ACT_NAME, wait, CATEGORIES, (T, ActArgument('timeout', kind='number')), ASYNC,
                 'дождаться завершения: код выхода (талон погашен) или None', KIND_BARE, PUBLIC),
-        ActSpec(act_names.PROC_KILL_ACT_NAME, kill, IRREVERSIBLE, (T,), SYNC, 'принудительно завершить', KIND_BARE, PUBLIC),
+        ActSpec(act_names.PROC_KILL_ACT_NAME, kill, IRREVERSIBLE, (T, ActArgument('tree', kind='bool')), SYNC,
+                'принудительно завершить (tree — вместе с потомками)', KIND_BARE, PUBLIC),
     )
     twins = tuple(ActSpec(f'{s.name}_async', globals()[f'{s.body.__name__}_async'], s.categories, s.arguments, ASYNC,
                           f'{s.description} (асинхронно)', s.kind, PUBLIC, s.wrapper)

@@ -42,7 +42,7 @@ class ChildProcess:
     @classmethod
     async def spawn_async(cls, kernel, argv, *, cwd=None, env=None, new_group=False, stderr_tail_bytes=None, name):
         """Запустить процесс актом `proc.spawn` (блокировки запуска проверяет акт); `new_group` — в своей группе
-        процессов: убийство убивает группу целиком."""
+        процессов: тогда `kill_async(tree=True)` убивает его вместе с потомками."""
         if kernel is None:
             raise TypeError('ChildProcess: нужно ядро — процесс запускается актом')
         if not isinstance(name, str) or not name:
@@ -135,11 +135,11 @@ class ChildProcess:
             self._exit_code = code
         return code
 
-    async def kill_async(self):
-        """`True` — сигнал послан; `False` — процесс уже завершён. Процесс в своей группе добивается группой и после
-        выхода лидера, пока его талон не погашен уборкой."""
+    async def kill_async(self, *, tree=False):
+        """`True` — сигнал послан; `False` — процесс уже завершён. `tree=True` — вместе с потомками (процесс запущен
+        с `new_group`): группа добивается и после выхода лидера, пока его талон не погашен уборкой."""
         try:
-            return bool(self._kill_act.run(self._handles.process).value)
+            return bool(self._kill_act.run(self._handles.process, tree).value)
         except TalonError:
             return False
 
@@ -151,7 +151,7 @@ class ChildProcess:
         except TalonError:
             pass
 
-    async def close_async(self, *, kill_timeout=None):
+    async def close_async(self, *, kill_timeout=None, kill_tree=False):
         """Идемпотентно: закрыть канал (stdin — конец потока ребёнку), дождаться, при нужде убить и дождаться ещё
         раз, остановить чтение stderr, погасить талоны."""
         if self._closed:
@@ -164,7 +164,7 @@ class ChildProcess:
             self._close_talon(self._handles.stdin)
             self._close_talon(self._handles.stdout)
         if await self.wait_async(timeout) is None:
-            await self.kill_async()
+            await self.kill_async(tree=kill_tree)
             await self.wait_async(timeout)
         await self._stderr_channel.close_async()
 

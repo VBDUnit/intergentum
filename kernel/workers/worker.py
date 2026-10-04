@@ -146,7 +146,8 @@ class ProcessWorkerBackend(WorkerBackend):
     async def _ensure_started(self):
         if self._link is not None:
             return
-        # Своя группа процессов: убийство воркера убивает и процессы, которые запустил код задач.
+        # Своя группа процессов при запуске и убийство деревом (`tree=True`) — механизм слоя актов; пул им лишь
+        # пользуется: убийство воркера убивает и процессы, которые запустил код задач.
         self._child = await ChildProcess.spawn_async(self._kernel, (self._kernel.executable, '-m', EXECUTOR_MODULE), cwd=ROOT,
                                                      new_group=True, name=f'worker.{self._name}')
         protocol = NativeTransportProtocol(pack_modes=self._pack_modes, unpack_context=KernelUnpackContext(self._kernel),
@@ -160,7 +161,7 @@ class ProcessWorkerBackend(WorkerBackend):
         if self._link is not None:
             await self._link.close_async()
         if self._child is not None:
-            await self._child.close_async()
+            await self._child.close_async(kill_tree=True)
             self._exit_code = self._child.exit_code
         self._finished = True
 
@@ -170,7 +171,7 @@ class ProcessWorkerBackend(WorkerBackend):
         timeout = self._kernel.settings.transport_kill_timeout
         code = await child.wait_async(timeout)
         if code is None:
-            await child.kill_async()
+            await child.kill_async(tree=True)
             code = await child.wait_async(timeout)
         self._dead = RemoteWorkerDiedError(f'воркер «{self._name}» умер ({type(cause).__name__}: {cause})',
                                            exit_code=code, stderr_tail=child.stderr_tail)
@@ -187,7 +188,7 @@ class ProcessWorkerBackend(WorkerBackend):
             return await handle.result_async(lambda: system_acts.monotonic() < deadline, self._quantum)
         except WaitExhaustedError:
             handle.cancel()
-            await self._child.kill_async()
+            await self._child.kill_async(tree=True)
             await self._finish_process()
             self._dead = RemoteWorkerStoppedError(f'воркер «{self._name}» убит по таймауту задачи')
             self._emit(WORKER_STOPPED, reason=REASON_TIMEOUT)
@@ -224,7 +225,7 @@ class ProcessWorkerBackend(WorkerBackend):
             self._finished = True
             return None
         if mode == STOP_EMERGENCY:
-            await child.kill_async()
+            await child.kill_async(tree=True)
         else:
             if timeout is None:
                 timeout = GRACEFUL_STOP_TIMEOUT if mode == STOP_GRACEFUL else HYBRID_STOP_TIMEOUT
@@ -235,7 +236,7 @@ class ProcessWorkerBackend(WorkerBackend):
             if await child.wait_async(timeout) is None:
                 if mode == STOP_GRACEFUL:
                     return None                    # штатная остановка не убивает: процесс жив, решать владельцу
-                await child.kill_async()
+                await child.kill_async(tree=True)
         await child.wait_async(self._kernel.settings.transport_kill_timeout)
         await self._finish_process()
         if self._dead is None:

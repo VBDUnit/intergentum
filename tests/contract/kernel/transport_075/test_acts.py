@@ -123,7 +123,8 @@ class ProcActsTest(TransportAsyncContractCase):
             grandchild = int(open(witness).read())
             try:
                 self.assertTrue(get(act_names.PROC_KILL_ACT_NAME).run(handles.process, False).value)
-                await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, 0.5)
+                while get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process).value and time.monotonic() < deadline:
+                    await asyncio.sleep(0.02)                    # не wait: он погасил бы талон процесса
                 self.assertFalse(_gone(grandchild), 'без tree убит только сам процесс, потомок жив')
                 self.assertFalse(get(act_names.PROC_KILL_ACT_NAME).run(handles.process, True).value,
                                  'сам процесс уже завершён')
