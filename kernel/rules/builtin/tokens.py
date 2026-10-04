@@ -4,8 +4,9 @@
 `str.token_count_in_range`, `chunk.token_count_in_range`, `msg.total_token_count_in_range`.
 
 Считает менеджер мультимодального контента (`ctx.multimodal`): строка — оценщиком текста, чанк — функцией токенов
-(текст — оценщиком, бинарный — анализатором типа). Мгновенный синхронный ответ — только из готового кеша токенов
-чанка; у строки кеша нет — только асинхронно. «Не посчитано» (нет подсказки или анализатора) — провал с причиной,
+(текст — оценщиком, бинарный — анализатором типа). Строка — синхронно всегда: оценка — арифметика по символам
+(вердикт архитектора 1.11г; каталог объявлял асинхронный вид). Чанк и сообщение синхронно отвечают из готового кеша
+токенов чанка, асинхронно — считают. «Не посчитано» (нет подсказки или анализатора) — провал с причиной,
 а не ошибка. Движок не меняется: только тела и крючки готовности.
 """
 from kernel.rules import reasons
@@ -44,15 +45,8 @@ def _chunks_of(argument, kind):
 
 # --- строка ---
 
-def _str_ready(argument, **params):
-    return False                               # у строки кеша нет: мгновенного ответа не бывает
-
-
-def _str_sync(argument, ctx, **params):
-    return False
-
-
-async def _str_async(argument, ctx, min, max):
+def _str_body(argument, ctx, min, max):
+    """Оценка строки — арифметика по символам, микросекунды: синхронно (вердикт архитектора 1.11г)."""
     if not isinstance(argument, str):
         return _verdict(expect('str', argument), argument, ctx, {'min': min, 'max': max}, _STR_SPEC_PROSE)
     count = ctx.multimodal.estimate_text_tokens(argument)
@@ -130,8 +124,8 @@ async def _msg_async(argument, ctx, min, max, kind):
 _STR_SPEC_PROSE = proses(*_STR_PROSE)
 _SET_SPEC_PROSE = proses(*_SET_PROSE)
 
-str_token_count_in_range = BuiltinSpec('str.token_count_in_range', _str_sync, _RANGE, True, _STR_PROSE[0],
-                                       _STR_SPEC_PROSE, can_run_sync=_str_ready, body_async=_str_async)
+str_token_count_in_range = BuiltinSpec('str.token_count_in_range', _str_body, _RANGE, True, _STR_PROSE[0],
+                                       _STR_SPEC_PROSE)
 chunk_token_count_in_range = BuiltinSpec('chunk.token_count_in_range', _chunk_sync, _RANGE + (_KIND,), True,
                                          _SET_PROSE[0], _SET_SPEC_PROSE, can_run_sync=_chunk_ready,
                                          body_async=_chunk_async)

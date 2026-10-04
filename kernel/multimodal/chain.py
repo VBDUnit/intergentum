@@ -7,16 +7,19 @@
 звено принимает любые), генератор — первым или после анализатора, после анализатора — генератор или конец, структуры
 анализатора и генератора сверяются по схемам (если обе объявлены).
 
-Мощность — как в LINQ: «элемент → элемент» над потоком — отображение, «элемент → поток» — поток, «поток → элемент» —
-элемент, «поток → поток» — поток; цепочка — поток, если поток на выходе последнего звена. Исполнение ленивое:
-звенья — асинхронные генераторы, следующий элемент тянется по запросу. Синхронно — только если каждое звено может
-синхронно. Подряд идущие пуловые звенья, не принимающие поток, объединяются в один сегмент на одном арендованном
-воркере (`ChainSession`): промежуточные результаты не пересекают границу процессов. Исключение тела звена несёт
-заметку с именем звена (тип исключения сохранён).
+Тип значений и мощность (одно значение или поток) — независимые оси, как `T` и `IEnumerable<T>` (вердикт
+архитектора 1.11г). Правило мощности — как в LINQ: звено «элемент → элемент» после потока применяется к каждому
+элементу (`Select`) и даёт поток; «элемент → поток» после потока — поток (`SelectMany`); «поток → элемент» —
+элемент; «поток → поток» — поток. Исполнение ленивое: звенья — асинхронные генераторы, следующий элемент тянется по
+запросу. Синхронно — только если каждое звено может синхронно. Подряд идущие пуловые звенья любой мощности
+объединяются в один сегмент на одном арендованном воркере (`ChainSession` — сам звено «поток → поток»):
+промежуточные результаты не пересекают границу процессов. Исключение тела звена несёт заметку с именем звена (тип
+исключения сохранён).
 """
 from kernel.multimodal.effectors import EXECUTION_POOL_ONLY, KIND_ANALYZER, KIND_GENERATOR
 from kernel.multimodal.errors import EffectorChainError, EffectorExecutionError
-from kernel.multimodal.session import ChainSession, session_close, session_open, session_step
+from kernel.multimodal.session import (SEGMENT_END, SEGMENT_ITEM, ChainSession, segment_close_input, segment_pull,
+                                      segment_push, session_close, session_open)
 from kernel.workers.errors import RemoteWorkerError
 from kernel.workers.tasks import CallablePath
 
@@ -194,13 +197,12 @@ class EffectorChain:
         return self._iterate(input, parameters or {}, preferred_execution, fuse)
 
     def _segments(self, preferred, fuse):
-        """Звенья группами: объединяемый пуловый сегмент (два и больше подряд пуловых, не принимающих поток) или
+        """Звенья группами: объединяемый пуловый сегмент (два и больше подряд пуловых звеньев любой мощности) или
         одиночное звено."""
         groups, run = [], []
         execution = self._manager.execution
         for link in self._links:
-            fusible = (fuse and not link.input_stream
-                       and execution.place_of(link, preferred, quiet=True) == EXECUTION_POOL_ONLY)
+            fusible = fuse and execution.place_of(link, preferred, quiet=True) == EXECUTION_POOL_ONLY
             if fusible:
                 run.append(link)
                 continue
@@ -242,8 +244,10 @@ class EffectorChain:
             raise _note(error, link)
 
     async def _segment_async(self, links, parameters, upstream):
-        """Объединённый сегмент: одна аренда с ключами всех звеньев, `ChainSession` в воркере; вход сверяется с
-        первым звеном, выход — с последним."""
+        """Объединённый сегмент: одна аренда с ключами всех звеньев, `ChainSession` в воркере. Сегмент — звено
+        «поток → поток»: каждый входной элемент подаётся в воркер, результаты тянутся по одному, пока сегменту не
+        понадобится следующий вход; в конце вход закрывается и тянется хвост. Вход сверяется с первым звеном,
+        выход — с последним."""
         manager = self._manager
         execution = manager.execution
         entered = []
@@ -252,19 +256,27 @@ class EffectorChain:
                 manager._enter(link)
                 entered.append(link)
             classes = [execution.session_path(link) for link in links]
-            specs = [(execution.check_parameters(link, parameters.get(link.name)), link.output_stream)
-                     for link in links]
+            specs = [(execution.check_parameters(link, parameters.get(link.name)), link.input_stream,
+                      link.output_stream) for link in links]
             first, last = links[0], links[-1]
             async with manager.pool.lease_async(key=tuple(link.name for link in links)) as lease:
                 try:
                     ref = await lease.create_async(CallablePath.of(ChainSession), (*classes, specs))
+                    await lease.run_async(session_open, (ref, None, None))
+                    ended = False
                     async for item in upstream:
-                        await lease.run_async(session_open, (ref, execution.check_input(first, item), None))
-                        while True:
-                            has, value = await lease.run_async(session_step, (ref,))
-                            if not has:
-                                break
+                        state, value = await lease.run_async(segment_push, (ref, execution.check_item(first, item)))
+                        while state == SEGMENT_ITEM:
                             yield execution.finish_result(last, value)
+                            state, value = await lease.run_async(segment_pull, (ref,))
+                        if state == SEGMENT_END:
+                            ended = True
+                            break
+                    if not ended:
+                        state, value = await lease.run_async(segment_close_input, (ref,))
+                        while state == SEGMENT_ITEM:
+                            yield execution.finish_result(last, value)
+                            state, value = await lease.run_async(segment_pull, (ref,))
                     await lease.run_async(session_close, (ref,))
                     await lease.release_async(ref)
                 except RemoteWorkerError as error:

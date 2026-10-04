@@ -94,6 +94,13 @@ class EffectorExecution:
         self._check_chunk(effector, value)
         return value
 
+    def check_item(self, effector, item):
+        """Проверить элемент входного потока: звену, принимающему поток, — чанк по типам; иначе — как вход."""
+        if effector.input_stream:
+            self._check_chunk(effector, item)
+            return item
+        return self.check_input(effector, item)
+
     # --- автоконверт ---
 
     def _needs_conversion(self, effector, value):
@@ -248,8 +255,7 @@ class _HandleBase:
             raise EffectorExecutionError(f'сеанс эффектора «{self._effector.name}» не открыт или уже закрыт')
 
     def _item(self, item):
-        self._execution._check_chunk(self._effector, item)
-        return item
+        return self._execution.check_item(self._effector, item)
 
     def _outputs(self, values):
         return [self._execution.finish_result(self._effector, value) for value in values]

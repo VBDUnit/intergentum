@@ -15,11 +15,13 @@
 сеанс у них не ждёт ничего, поэтому менеджер прогоняет их и синхронно (`drive`). Конец потока через границу
 процессов не ездит: функции отвечают `(есть, значение)` и списками.
 """
+import collections
 import inspect
 
 __all__ = ('END_OF_STREAM', 'EffectorSession', 'AsyncEffectorSession', 'SingleShotSession', 'AsyncSingleShotSession',
            'SESSION_METHODS', 'is_async_session', 'invoke_session', 'session_open', 'session_setup', 'session_step',
-           'session_feed', 'session_finish', 'session_close', 'drive', 'ChainSession')
+           'session_feed', 'session_finish', 'session_close', 'drive', 'ChainSession', 'SEGMENT_ITEM',
+           'SEGMENT_NEED_INPUT', 'SEGMENT_END', 'segment_push', 'segment_close_input', 'segment_pull')
 
 
 class _EndOfStream:
@@ -175,62 +177,156 @@ def drive(coroutine):
     raise RuntimeError('синхронный сеанс эффектора чего-то ждёт: исполнять его синхронно нельзя')
 
 
-async def _one(item):
-    yield item
+#: Ответы объединённого сегмента на запрос следующего результата.
+SEGMENT_ITEM = 'item'
+SEGMENT_NEED_INPUT = 'need_input'
+SEGMENT_END = 'end'
 
 
-async def _through(session_class, parameters, output_stream, upstream):
-    """Звено сегмента над потоком: «элемент → элемент» — отображение, «элемент → поток» — поток на каждый элемент."""
-    async for item in upstream:
-        if not output_stream:
-            has, result = await invoke_session(session_class, item, parameters)
-            if has:
-                yield result
-            continue
-        session = session_class()
-        await _call(session.open, item)
-        try:
-            await _call(session.setup, parameters)
-            while True:
-                result = await _call(session.next)
-                if result is END_OF_STREAM:
-                    break
-                yield result
-        finally:
+class _Source:
+    """Вход сегмента: элементы, поданные хозяином; кончились, а вход не закрыт — «нужен вход»."""
+
+    def __init__(self):
+        self.items = collections.deque()
+        self.closed = False
+
+    async def pull(self):
+        if self.items:
+            return SEGMENT_ITEM, self.items.popleft()
+        return (SEGMENT_END, None) if self.closed else (SEGMENT_NEED_INPUT, None)
+
+    async def close(self):
+        pass
+
+
+class _ItemStage:
+    """Звено «элемент → …» над потоком: на каждый входной элемент — свой сеанс; «элемент → элемент» —
+    отображение (один результат), «элемент → поток» — все результаты сеанса по одному."""
+
+    def __init__(self, session_class, parameters, output_stream, upstream):
+        self._class, self._parameters, self._output_stream = session_class, parameters, output_stream
+        self._upstream = upstream
+        self._session = None
+
+    async def pull(self):
+        while True:
+            if self._session is not None:
+                result = await _call(self._session.next)
+                if result is not END_OF_STREAM and self._output_stream:
+                    return SEGMENT_ITEM, result
+                await self._drop()
+                if result is not END_OF_STREAM:
+                    return SEGMENT_ITEM, result
+            state, item = await self._upstream.pull()
+            if state != SEGMENT_ITEM:
+                return state, None
+            session = self._class()
+            await _call(session.open, item)
+            self._session = session
+            await _call(session.setup, self._parameters)
+
+    async def _drop(self):
+        session, self._session = self._session, None
+        await _call(session.close)
+
+    async def close(self):
+        if self._session is not None:
+            await self._drop()
+
+
+class _StreamStage:
+    """Звено, принимающее поток: один сеанс на весь входной поток; `feed` на каждый элемент, `finish` в конце;
+    выходы отдаются по одному."""
+
+    def __init__(self, session_class, parameters, upstream):
+        self._class, self._parameters, self._upstream = session_class, parameters, upstream
+        self._session = None
+        self._ready = collections.deque()
+        self._finished = False
+
+    async def pull(self):
+        while True:
+            if self._ready:
+                return SEGMENT_ITEM, self._ready.popleft()
+            if self._finished:
+                return SEGMENT_END, None
+            if self._session is None:
+                session = self._class()
+                await _call(session.open, None)
+                self._session = session
+                await _call(session.setup, self._parameters)
+            state, item = await self._upstream.pull()
+            if state == SEGMENT_NEED_INPUT:
+                return state, None
+            if state == SEGMENT_ITEM:
+                self._ready.extend(await _call(self._session.feed, item) or ())
+            else:
+                self._ready.extend(await _call(self._session.finish) or ())
+                self._finished = True
+
+    async def close(self):
+        session, self._session = self._session, None
+        if session is not None:
             await _call(session.close)
 
 
 class ChainSession(AsyncEffectorSession):
     """Объединённый сегмент цепочки на стороне воркера (ТЗ 1.11г §1 п.24; записка §5.2): сеанс над сеансами подряд
-    идущих пуловых звеньев, не принимающих поток. Промежуточные результаты остаются в воркере; ленивость та же, что у
-    цепочки, — следующий результат тянется по запросу. Аргументы: классы звеньев (приехали путями и стали классами),
-    затем список `(параметры, отдаёт_поток)` по звеньям."""
+    идущих пуловых звеньев любой мощности. Сегмент — сам звено «поток → поток»: хозяин подаёт входные элементы
+    (`segment_push`), закрывает вход (`segment_close_input`) и тянет результаты (`segment_pull`) по одному. Звенья —
+    стадии, каждая тянет следующий элемент у предыдущей по запросу: промежуточные результаты остаются в воркере,
+    ленивость та же, что у цепочки; звено, принимающее поток, видит весь входной поток сегмента, а не по элементу.
+    Аргументы: классы звеньев (приехали путями и стали классами), затем список `(параметры, принимает_поток,
+    отдаёт_поток)` по звеньям."""
 
     def __init__(self, *arguments):
         *classes, specs = arguments
         if len(classes) != len(specs) or not classes:
             raise ValueError('сегмент цепочки: по одному описанию на класс звена')
-        self._links = [(session_class, parameters, output_stream)
-                       for session_class, (parameters, output_stream) in zip(classes, specs)]
-        self._results = None
+        self._links = [(session_class, *spec) for session_class, spec in zip(classes, specs)]
+        self._source = None
+        self._stages = []
 
     async def open(self, input=None):
         await self.close()
-        stream = _one(input)
-        for session_class, parameters, output_stream in self._links:
-            stream = _through(session_class, parameters, output_stream, stream)
-        self._results = stream
+        self._source = stage = _Source()
+        self._stages = []
+        for session_class, parameters, input_stream, output_stream in self._links:
+            if input_stream:
+                stage = _StreamStage(session_class, parameters, stage)
+            else:
+                stage = _ItemStage(session_class, parameters, output_stream, stage)
+            self._stages.append(stage)
 
     async def setup(self, parameters):
         pass                                   # параметры звеньев приехали при создании сегмента
 
-    async def next(self):
-        try:
-            return await self._results.__anext__()
-        except StopAsyncIteration:
-            return END_OF_STREAM
+    def push(self, item):
+        self._source.items.append(item)
+
+    def close_input(self):
+        self._source.closed = True
+
+    async def pull(self):
+        return await self._stages[-1].pull()
 
     async def close(self):
-        results, self._results = self._results, None
-        if results is not None:
-            await results.aclose()
+        stages, self._stages = self._stages, []
+        for stage in stages:
+            await stage.close()
+
+
+async def segment_push(session, item):
+    """Подать элемент сегменту и запросить следующий результат: `(состояние, значение)`."""
+    session.push(item)
+    return await session.pull()
+
+
+async def segment_close_input(session):
+    """Закрыть вход сегмента и запросить следующий результат."""
+    session.close_input()
+    return await session.pull()
+
+
+async def segment_pull(session):
+    return await session.pull()

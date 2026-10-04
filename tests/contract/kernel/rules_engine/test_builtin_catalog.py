@@ -105,7 +105,9 @@ CASES = {
     'str.length_in_range': [({'min': 2, 'max': 3}, 'ab', True), ({'min': 2, 'max': 3}, 'abcd', False),
                             ({'min': 2, 'max': 3}, 5, False), ({'min': -1, 'max': 0}, '', True),
                             ({'min': -1, 'max': 0}, 'a', False)],
-    'str.token_count_in_range': [({'min': 0, 'max': 10}, 'короткий текст', AsyncAssertionInSyncCheckError)],
+    # синхронное: оценка строки — арифметика по символам (вердикт архитектора 1.11г; каталог объявлял асинхронный вид)
+    'str.token_count_in_range': [({'min': 0, 'max': 10}, 'короткий текст', True),
+                                 ({'min': 0, 'max': 1}, 'много много много слов тут', False)],
     'str.matches_wildcard': [({'pattern': '*.t?t'}, 'a.txt', True), ({'pattern': '*.t?t'}, 'a.tt', False),
                              ({'pattern': '*.t?t'}, '.txt', True), ({'pattern': 'a\\*b'}, 'a*b', True),
                              ({'pattern': 'a\\*b'}, 'axb', False), ({'pattern': '*a*a*a*a*b'}, 'a' * 3000, False)],
