@@ -185,16 +185,17 @@ class EffectorChain:
 
     # --- асинхронно ---
 
-    async def run_async(self, input=None, parameters=None, *, preferred_execution=None, fuse=True):
+    async def run_async(self, input=None, parameters=None, *, preferred_execution=None, fuse=True, lease=None):
+        """`lease` — аренда вызывающего (автоконверт внутри исполнения цепочки): вторая аренда не берётся."""
         if self._output_stream:
             raise EffectorChainError(f'цепочка {self.names} отдаёт поток — iterate_async')
-        items = [item async for item in self._iterate(input, parameters or {}, preferred_execution, fuse)]
+        items = [item async for item in self._iterate(input, parameters or {}, preferred_execution, fuse, lease)]
         return self._only(items)
 
-    def iterate_async(self, input=None, parameters=None, *, preferred_execution=None, fuse=True):
+    def iterate_async(self, input=None, parameters=None, *, preferred_execution=None, fuse=True, lease=None):
         if not self._output_stream:
             raise EffectorChainError(f'цепочка {self.names} отдаёт один результат — run_async')
-        return self._iterate(input, parameters or {}, preferred_execution, fuse)
+        return self._iterate(input, parameters or {}, preferred_execution, fuse, lease)
 
     def _segments(self, preferred, fuse):
         """Звенья группами: объединяемый пуловый сегмент (два и больше подряд пуловых звеньев любой мощности) или
@@ -212,21 +213,38 @@ class EffectorChain:
         groups.extend([run] if len(run) > 1 else [[member] for member in run])
         return groups
 
-    async def _iterate(self, input, parameters, preferred, fuse):
+    async def _iterate(self, input, parameters, preferred, fuse, lease):
+        """Одна аренда на всё исполнение цепочки: все пуловые звенья — объединённые и нет — работают на ней.
+        Аренда на звено держала бы по воркеру на каждый открытый сеанс потокового звена, и при потолке воркеров
+        меньше их числа цепочка ждала бы сама себя (захват с ожиданием). Ключи лимита — всех пуловых звеньев."""
+        groups = self._segments(preferred, fuse)
+        execution = self._manager.execution
+        keys = tuple(dict.fromkeys(link.name for group in groups for link in group
+                                   if len(group) > 1 or execution.place_of(link, preferred, quiet=True)
+                                   == EXECUTION_POOL_ONLY))
+        if lease is not None or not keys:
+            async for item in self._pipeline(groups, input, parameters, preferred, lease):
+                yield item
+            return
+        async with self._manager.pool.lease_async(key=keys) as own:
+            async for item in self._pipeline(groups, input, parameters, preferred, own):
+                yield item
+
+    async def _pipeline(self, groups, input, parameters, preferred, lease):
         stream = _one(input)
-        for group in self._segments(preferred, fuse):
+        for group in groups:
             if len(group) == 1:
-                stream = self._link_async(group[0], parameters.get(group[0].name), preferred, stream)
+                stream = self._link_async(group[0], parameters.get(group[0].name), preferred, stream, lease)
             else:
-                stream = self._segment_async(group, parameters, stream)
+                stream = self._segment_async(group, parameters, stream, lease)
         async for item in stream:
             yield item
 
-    @staticmethod
-    async def _link_async(link, parameters, preferred, upstream):
+    async def _link_async(self, link, parameters, preferred, upstream, lease):
+        execution = self._manager.execution
         try:
             if link.input_stream:
-                async with link.session_async(None, parameters, preferred_execution=preferred) as session:
+                async with execution.session_async(link, None, parameters, preferred, lease) as session:
                     async for item in upstream:
                         for produced in await session.feed_async(item):
                             yield produced
@@ -235,16 +253,16 @@ class EffectorChain:
                 return
             async for item in upstream:
                 if link.output_stream:
-                    async with link.session_async(item, parameters, preferred_execution=preferred) as session:
+                    async with execution.session_async(link, item, parameters, preferred, lease) as session:
                         async for produced in session:
                             yield produced
                 else:
-                    yield await link.invoke_async(item, parameters, preferred_execution=preferred)
+                    yield await execution.invoke_async(link, item, parameters, preferred, lease)
         except Exception as error:
             raise _note(error, link)
 
-    async def _segment_async(self, links, parameters, upstream):
-        """Объединённый сегмент: одна аренда с ключами всех звеньев, `ChainSession` в воркере. Сегмент — звено
+    async def _segment_async(self, links, parameters, upstream, lease):
+        """Объединённый сегмент на аренде цепочки: `ChainSession` в воркере. Сегмент — звено
         «поток → поток»: каждый входной элемент подаётся в воркер, результаты тянутся по одному, пока сегменту не
         понадобится следующий вход; в конце вход закрывается и тянется хвост. Вход сверяется с первым звеном,
         выход — с последним."""
@@ -259,29 +277,35 @@ class EffectorChain:
             specs = [(execution.check_parameters(link, parameters.get(link.name)), link.input_stream,
                       link.output_stream) for link in links]
             first, last = links[0], links[-1]
-            async with manager.pool.lease_async(key=tuple(link.name for link in links)) as lease:
-                try:
-                    ref = await lease.create_async(CallablePath.of(ChainSession), (*classes, specs))
-                    await lease.run_async(session_open, (ref, None, None))
-                    ended = False
-                    async for item in upstream:
-                        state, value = await lease.run_async(segment_push, (ref, execution.check_item(first, item)))
-                        while state == SEGMENT_ITEM:
-                            yield execution.finish_result(last, value)
-                            state, value = await lease.run_async(segment_pull, (ref,))
-                        if state == SEGMENT_END:
-                            ended = True
-                            break
-                    if not ended:
-                        state, value = await lease.run_async(segment_close_input, (ref,))
-                        while state == SEGMENT_ITEM:
-                            yield execution.finish_result(last, value)
-                            state, value = await lease.run_async(segment_pull, (ref,))
-                    await lease.run_async(session_close, (ref,))
-                    await lease.release_async(ref)
-                except RemoteWorkerError as error:
-                    raise EffectorExecutionError(f'сегмент цепочки {tuple(link.name for link in links)}: исполнение '
-                                                 f'в пуле не удалось — {error}') from error
+            ref = None
+            try:
+                ref = await lease.create_async(CallablePath.of(ChainSession), (*classes, specs))
+                await lease.run_async(session_open, (ref, None, None))
+                ended = False
+                async for item in upstream:
+                    state, value = await lease.run_async(segment_push, (ref, execution.check_item(first, item)))
+                    while state == SEGMENT_ITEM:
+                        yield execution.finish_result(last, value)
+                        state, value = await lease.run_async(segment_pull, (ref,))
+                    if state == SEGMENT_END:
+                        ended = True
+                        break
+                if not ended:
+                    state, value = await lease.run_async(segment_close_input, (ref,))
+                    while state == SEGMENT_ITEM:
+                        yield execution.finish_result(last, value)
+                        state, value = await lease.run_async(segment_pull, (ref,))
+            except RemoteWorkerError as error:
+                raise EffectorExecutionError(f'сегмент цепочки {tuple(link.name for link in links)}: исполнение '
+                                             f'в пуле не удалось — {error}') from error
+            finally:
+                # Аренда — цепочки: объект сегмента освобождается здесь при любом исходе (и при досрочной
+                # остановке итерации), иначе на выходе из аренды он считался бы неосвобождённым.
+                if ref is not None and lease.broken is None and not lease.expired:
+                    try:
+                        await lease.run_async(session_close, (ref,))
+                    finally:
+                        await lease.release_async(ref)
         finally:
             for link in entered:
                 manager._leave(link)

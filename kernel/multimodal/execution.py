@@ -128,11 +128,11 @@ class EffectorExecution:
             return value
         return self._conversion_route(effector, value, True, preferred).run(value, preferred_execution=preferred)
 
-    async def convert_async(self, effector, value, preferred):
+    async def convert_async(self, effector, value, preferred, lease=None):
         if not self._needs_conversion(effector, value):
             return value
         return await self._conversion_route(effector, value, False, preferred).run_async(
-            value, preferred_execution=preferred)
+            value, preferred_execution=preferred, lease=lease)
 
     def check_parameters(self, effector, parameters):
         try:
@@ -206,8 +206,9 @@ class EffectorExecution:
         finally:
             manager._leave(effector)
 
-    async def invoke_async(self, effector, input, parameters, preferred):
-        input = await self.convert_async(effector, input, preferred)
+    async def invoke_async(self, effector, input, parameters, preferred, lease=None):
+        """`lease` — аренда вызывающего (цепочки): пуловое исполнение идёт на ней, своей аренды не берётся."""
+        input = await self.convert_async(effector, input, preferred, lease)
         manager = self._manager
         manager._enter(effector)
         try:
@@ -215,9 +216,12 @@ class EffectorExecution:
                 value = self.check_input(effector, input)
                 params = self.check_parameters(effector, parameters)
                 if self.place_of(effector, preferred) == EXECUTION_POOL_ONLY:
+                    task = (self.session_path(effector), value, params)
                     try:
-                        has, result = await manager.pool.run_async(
-                            invoke_session, (self.session_path(effector), value, params), key=effector.name)
+                        if lease is not None:
+                            has, result = await lease.run_async(invoke_session, task)
+                        else:
+                            has, result = await manager.pool.run_async(invoke_session, task, key=effector.name)
                     except RemoteWorkerError as error:
                         raise self._pool_error(effector, error) from error
                 else:
@@ -237,8 +241,8 @@ class EffectorExecution:
         self._require_sync(effector, preferred)
         return SyncSessionHandle(self, effector, input, parameters)
 
-    def session_async(self, effector, input, parameters, preferred):
-        return AsyncSessionHandle(self, effector, input, parameters, preferred)
+    def session_async(self, effector, input, parameters, preferred, lease=None):
+        return AsyncSessionHandle(self, effector, input, parameters, preferred, lease)
 
 
 class _HandleBase:
@@ -323,14 +327,15 @@ class SyncSessionHandle(_HandleBase):
 
 class AsyncSessionHandle(_HandleBase):
     """Асинхронный сеанс эффектора (`async with effector.session_async(...) as s`): в процессе — экземпляр класса
-    здесь же; в пуле — удалённый объект на арендованном воркере (ключ лимита — имя эффектора)."""
+    здесь же; в пуле — удалённый объект на арендованном воркере (ключ лимита — имя эффектора). С арендой вызывающего
+    (цепочка) объект создаётся на ней, своей аренды сеанс не берёт и чужую не возвращает."""
 
-    def __init__(self, execution, effector, input, parameters, preferred):
+    def __init__(self, execution, effector, input, parameters, preferred, lease=None):
         super().__init__(execution, effector, input, parameters)
         self._preferred = preferred
         self._in_pool = False
         self._scope = None
-        self._lease = None
+        self._lease = lease
         self._ref = None
         self._session = None
 
@@ -353,9 +358,10 @@ class AsyncSessionHandle(_HandleBase):
                 value = execution.check_input(effector, self._input)
                 params = execution.check_parameters(effector, self._parameters)
                 self._in_pool = execution.place_of(effector, self._preferred) == EXECUTION_POOL_ONLY
-                if self._in_pool:
+                if self._in_pool and self._lease is None:
                     self._scope = manager.pool.lease_async(key=effector.name)
                     self._lease = await self._scope.__aenter__()
+                if self._in_pool:
                     try:
                         self._ref = await self._lease.create_async(execution.session_path(effector))
                     except RemoteWorkerError as error:
@@ -410,13 +416,13 @@ class AsyncSessionHandle(_HandleBase):
             return
         self._closed = True
         try:
-            if self._scope is not None:
-                try:
-                    if self._ref is not None and self._lease.broken is None and not self._lease.expired:
-                        await self._lease.release_async(self._ref)
-                except RemoteWorkerError:
-                    pass                       # аренда сломана — выход из неё спишет воркер
-                finally:
+            try:
+                if self._ref is not None and self._lease.broken is None and not self._lease.expired:
+                    await self._lease.release_async(self._ref)
+            except RemoteWorkerError:
+                pass                           # аренда сломана — выход из неё спишет воркер
+            finally:
+                if self._scope is not None:
                     await self._scope.__aexit__(None, None, None)
         finally:
             self._execution._manager._leave(self._effector)
