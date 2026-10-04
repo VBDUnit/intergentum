@@ -63,6 +63,10 @@ REL_BY_RULE = {
     'foreign_private_access': ('kernel/demo.py', 'kernel/demo.py'),
     'enumeration_literal_outside_owner': ('kernel/demo.py', 'kernel/demo.py'),
     'sync_world_outside_provider': ('sync/demo.py', 'sync/demo.py'),
+    'external_fragment_shape': ('modules/demo/state.py', 'modules/demo/state.py'),
+    'external_no_kernel': ('modules/demo/external_environment/codec.py', 'modules/demo/external_environment/codec.py'),
+    'external_boundary': ('modules/demo/state.py', 'modules/demo/state.py'),
+    'external_class_reference': ('modules/demo/state.py', 'modules/demo/state.py'),
 }
 
 
