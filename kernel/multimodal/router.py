@@ -31,11 +31,6 @@ MAX_STEPS_LIMIT = 256
 _STRUCTURE = 'structure'
 
 
-def route_key(chain):
-    """Ключ сравнения маршрутов — один на систему (поиск и автоконверт): стоимость, число звеньев, имена."""
-    return chain.cost, len(chain.names), chain.names
-
-
 def parse_pins(entries):
     """Закрепления из настройки: `тип_из|тип_в|эффектор,эффектор` → {(из, в): (имена)}; негодная строка — ошибка."""
     pins = {}

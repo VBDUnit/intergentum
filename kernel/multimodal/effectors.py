@@ -243,15 +243,10 @@ class Processor(Effector):
     """Обработчик: тот же тип на входе и выходе (`types`); извлекатель — обработчик с именем по роли `extractor_`."""
 
     KIND = KIND_PROCESSOR
-    __slots__ = ('_autoconvert',)
+    __slots__ = ()
 
-    def __init__(self, *, types=(), autoconvert=False, **passport):
+    def __init__(self, *, types=(), **passport):
         super().__init__(input_types=types, output_types=types, **passport)
-        self._autoconvert = autoconvert
-
-    @property
-    def autoconvert(self):
-        return self._autoconvert
 
 
 class Converter(Effector):
@@ -294,20 +289,15 @@ class Analyzer(Effector):
     """Анализатор: контент → структура; схема выхода обязательна у маршрутизируемого."""
 
     KIND = KIND_ANALYZER
-    __slots__ = ('_output_schema', '_autoconvert')
+    __slots__ = ('_output_schema',)
 
-    def __init__(self, *, output_schema=None, autoconvert=False, **passport):
+    def __init__(self, *, output_schema=None, **passport):
         super().__init__(**passport)
         self._output_schema = Schema(output_schema) if output_schema is not None else None
-        self._autoconvert = autoconvert
 
     @property
     def output_schema(self):
         return self._output_schema
-
-    @property
-    def autoconvert(self):
-        return self._autoconvert
 
 
 #: Базовые классы сеанса — для гейтов («класс сеанса — наследник одного из них»).

@@ -190,20 +190,19 @@ class EffectorChain:
 
     # --- асинхронно ---
 
-    async def run_async(self, input=None, parameters=None, *, preferred_execution=None, fuse=True, lease=None):
-        """`lease` — аренда вызывающего (автоконверт внутри исполнения цепочки): вторая аренда не берётся."""
+    async def run_async(self, input=None, parameters=None, *, preferred_execution=None, fuse=True):
         if self._output_stream:
             raise EffectorChainError(f'цепочка {self.names} отдаёт поток — iterate_async')
-        async with contextlib.aclosing(self._iterate(input, parameters or {}, preferred_execution, fuse, lease)) as items:
+        async with contextlib.aclosing(self._iterate(input, parameters or {}, preferred_execution, fuse)) as items:
             return self._only([item async for item in items])
 
-    def iterate_async(self, input=None, parameters=None, *, preferred_execution=None, fuse=True, lease=None):
+    def iterate_async(self, input=None, parameters=None, *, preferred_execution=None, fuse=True):
         """Асинхронный генератор результатов. Прерывая итерацию раньше конца, закрой его (`aclose` или
         `contextlib.aclosing`): `async for` в Python сам генератор не закрывает, и сеансы звеньев (с объектами в
         воркере) жили бы до сборщика мусора."""
         if not self._output_stream:
             raise EffectorChainError(f'цепочка {self.names} отдаёт один результат — run_async')
-        return self._iterate(input, parameters or {}, preferred_execution, fuse, lease)
+        return self._iterate(input, parameters or {}, preferred_execution, fuse)
 
     def _segments(self, preferred, fuse):
         """Звенья группами: объединяемый пуловый сегмент (два и больше подряд пуловых звеньев любой мощности) или
@@ -221,7 +220,7 @@ class EffectorChain:
         groups.extend([run] if len(run) > 1 else [[member] for member in run])
         return groups
 
-    async def _iterate(self, input, parameters, preferred, fuse, lease):
+    async def _iterate(self, input, parameters, preferred, fuse):
         """Одна аренда на всё исполнение цепочки: все пуловые звенья — объединённые и нет — работают на ней.
         Аренда на звено держала бы по воркеру на каждый открытый сеанс потокового звена, и при потолке воркеров
         меньше их числа цепочка ждала бы сама себя (захват с ожиданием). Ключи лимита — всех пуловых звеньев."""
@@ -230,8 +229,8 @@ class EffectorChain:
         keys = tuple(dict.fromkeys(link.name for group in groups for link in group
                                    if len(group) > 1 or execution.place_of(link, preferred, quiet=True)
                                    == EXECUTION_POOL_ONLY))
-        if lease is not None or not keys:
-            async with contextlib.aclosing(self._pipeline(groups, input, parameters, preferred, lease)) as items:
+        if not keys:
+            async with contextlib.aclosing(self._pipeline(groups, input, parameters, preferred, None)) as items:
                 async for item in items:
                     yield item
             return

@@ -158,5 +158,3 @@ def _check_kind_specific(name, effector):
             _refuse(name, 'кодировщик объявляет, поддерживает ли сжатие без потерь и с потерями (оба — булевы)')
     if isinstance(effector, Converter) and not effector.pairs:
         _refuse(name, 'конвертер объявляет словарь пар «тип входа → тип выхода»')
-    if effector.KIND in (KIND_PROCESSOR, KIND_ANALYZER) and not isinstance(effector.autoconvert, bool):
-        _refuse(name, 'autoconvert — булево')
