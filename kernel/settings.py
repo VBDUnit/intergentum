@@ -170,6 +170,11 @@ MULTIMODAL_SETTING_SPECS = {
     # Потолки структуры анализатора и генератора: байты строк и байтовых значений, глубина вложенности.
     'multimodal_structure_max_bytes': (MIB, 'positive_int'),
     'multimodal_structure_max_depth': (32, 'positive_int'),
+    # Маршрутизатор: максимум звеньев маршрута по умолчанию (1–256), закреплённые маршруты (строки
+    # `тип_из|тип_в|эффектор,эффектор` — используются без поиска, невозможное — ошибка) и исключённые из автомаршрутов.
+    'multimodal_route_max_steps': (3, 'positive_int'),
+    'multimodal_route_pins': ((), 'str_tuple'),
+    'multimodal_route_excluded': ((), 'str_tuple'),
 }
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,

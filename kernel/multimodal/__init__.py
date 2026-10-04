@@ -11,8 +11,9 @@ from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ON
                                          KIND_ANALYZER, KIND_CONVERTER, KIND_DECODER, KIND_ENCODER, KIND_GENERATOR,
                                          KIND_PROCESSOR, PREFER_IN_PROCESS, PREFER_POOL, PREFERENCES, Analyzer,
                                          Converter, Decoder, Effector, Encoder, ExternalClass, Generator, Processor)
-from kernel.multimodal.errors import (EffectorExecutionError, EffectorInUseError, EffectorNotRegisteredError,
-                                      EffectorRegistrationError, MultimodalError, StructureError)
+from kernel.multimodal.errors import (EffectorChainError, EffectorExecutionError, EffectorInUseError,
+                                      EffectorNotRegisteredError, EffectorRegistrationError, EffectorRouteError,
+                                      MultimodalError, StructureError)
 from kernel.multimodal.schema import REQUIRED, Field, Schema, check_structure
 from kernel.multimodal.session import (END_OF_STREAM, AsyncEffectorSession, AsyncSingleShotSession, EffectorSession,
                                        SingleShotSession)
@@ -25,5 +26,5 @@ __all__ = [
     'PREFER_IN_PROCESS', 'PREFER_POOL', 'PREFERENCES',
     'KIND_ENCODER', 'KIND_DECODER', 'KIND_PROCESSOR', 'KIND_CONVERTER', 'KIND_GENERATOR', 'KIND_ANALYZER',
     'MultimodalError', 'EffectorRegistrationError', 'EffectorNotRegisteredError', 'EffectorInUseError',
-    'EffectorExecutionError', 'StructureError',
+    'EffectorExecutionError', 'StructureError', 'EffectorChainError', 'EffectorRouteError',
 ]

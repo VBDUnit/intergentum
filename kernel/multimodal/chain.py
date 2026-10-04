@@ -1,0 +1,279 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Цепочка эффекторов (ТЗ 1.11г §1 п.21–24, §2.6; записка §5).
+
+Цепочка — объект, исполняется сама (как эффектор). Собирает её маршрутизатор или вызывающий руками
+(`kernel_build_chain_atomic`); сборка проверяет совместимость звеньев: типы выхода и входа сходятся (универсальное
+звено принимает любые), генератор — первым или после анализатора, после анализатора — генератор или конец, структуры
+анализатора и генератора сверяются по схемам (если обе объявлены).
+
+Мощность — как в LINQ: «элемент → элемент» над потоком — отображение, «элемент → поток» — поток, «поток → элемент» —
+элемент, «поток → поток» — поток; цепочка — поток, если поток на выходе последнего звена. Исполнение ленивое:
+звенья — асинхронные генераторы, следующий элемент тянется по запросу. Синхронно — только если каждое звено может
+синхронно. Подряд идущие пуловые звенья, не принимающие поток, объединяются в один сегмент на одном арендованном
+воркере (`ChainSession`): промежуточные результаты не пересекают границу процессов. Исключение тела звена несёт
+заметку с именем звена (тип исключения сохранён).
+"""
+from kernel.multimodal.effectors import EXECUTION_POOL_ONLY, KIND_ANALYZER, KIND_GENERATOR
+from kernel.multimodal.errors import EffectorChainError, EffectorExecutionError
+from kernel.multimodal.session import ChainSession, session_close, session_open, session_step
+from kernel.workers.errors import RemoteWorkerError
+from kernel.workers.tasks import CallablePath
+
+ITEM = 'item'
+STREAM = 'stream'
+
+
+def _produced_types(effector):
+    return effector.output_types or (effector.input_types if effector.KIND not in (KIND_ANALYZER,) else ())
+
+
+def schemas_compatible(produced, wanted):
+    """Структура анализатора (`produced`) годится генератору (`wanted`): каждое обязательное поле генератора есть
+    у анализатора и его вид приводится к нужному лояльными правилами. Без схемы у любой стороны — не судим (`None`)."""
+    if produced is None or wanted is None:
+        return None
+    for field in wanted:
+        source = produced.get(field.name)
+        if source is None:
+            if field.required:
+                return False
+            continue
+        if field.kind in ('any', source.kind) or source.kind == 'any':
+            continue
+        if (source.kind, field.kind) in (('int', 'float'), ('float', 'int')):
+            continue
+        return False
+    return True
+
+
+NOTE_PREFIX = 'звено цепочки — эффектор'
+
+
+def _note(error, effector):
+    """Заметка с именем звена — одна, у звена, где исключение родилось (выше по цепочке оно лишь проходит)."""
+    notes = getattr(error, '__notes__', ())
+    if not any(note.startswith(NOTE_PREFIX) for note in notes):
+        error.add_note(f'{NOTE_PREFIX} «{effector.name}»')
+    return error
+
+
+class EffectorChain:
+    """Цепочка звеньев-эффекторов: `run`/`iterate` (синхронно), `run_async`/`iterate_async`."""
+
+    __slots__ = ('_manager', '_links', '_output_stream', '_cost', '_lossy')
+
+    def __init__(self, manager, links):
+        if not links:
+            raise EffectorChainError('цепочка без звеньев')
+        self._manager = manager
+        self._links = tuple(links)
+        self._check()
+        state = ITEM
+        for link in self._links:
+            if link.input_stream:
+                state = STREAM if link.output_stream else ITEM
+            elif link.output_stream:
+                state = STREAM
+        self._output_stream = state == STREAM
+        self._lossy = sum(1 for link in self._links if link.lossy)
+        self._cost = 1000 * self._lossy + sum(link.cost for link in self._links)
+
+    def _check(self):
+        for index, link in enumerate(self._links):
+            if not link.is_alive:
+                raise EffectorChainError(f'звено «{link.name}» не зарегистрировано')
+            previous = self._links[index - 1] if index else None
+            if link.KIND == KIND_GENERATOR and previous is not None and previous.KIND != KIND_ANALYZER:
+                raise EffectorChainError(f'генератор «{link.name}» стоит первым или после анализатора')
+            if previous is None:
+                continue
+            if previous.KIND == KIND_ANALYZER:
+                if link.KIND != KIND_GENERATOR:
+                    raise EffectorChainError(f'после анализатора «{previous.name}» — генератор или конец цепочки, '
+                                             f'а не «{link.name}»')
+                if schemas_compatible(previous.output_schema, link.input_schema) is False:
+                    raise EffectorChainError(f'структура анализатора «{previous.name}» не годится генератору '
+                                             f'«{link.name}» по схемам')
+                continue
+            produced = _produced_types(previous)
+            if link.universal or previous.universal or not produced:
+                continue
+            if not set(produced) & set(link.input_types):
+                raise EffectorChainError(f'выход «{previous.name}» {produced} не сходится со входом «{link.name}» '
+                                         f'{link.input_types}')
+
+    # --- свойства ---
+
+    @property
+    def links(self):
+        return self._links
+
+    @property
+    def names(self):
+        return tuple(link.name for link in self._links)
+
+    @property
+    def output_stream(self):
+        return self._output_stream
+
+    @property
+    def cost(self):
+        """Стоимость по формуле маршрутизатора: `1000 × число_lossy + Σ cost`."""
+        return self._cost
+
+    @property
+    def lossy_links(self):
+        return self._lossy
+
+    def can_run_sync(self, preferred_execution=None):
+        return all(link.can_run_sync(preferred_execution) for link in self._links)
+
+    def __repr__(self):
+        return f'EffectorChain({" → ".join(self.names)})'
+
+    # --- синхронно ---
+
+    def _require_sync(self, preferred):
+        if not self.can_run_sync(preferred):
+            raise EffectorExecutionError(f'цепочка {self.names} синхронно не исполняется: есть асинхронное или пуловое '
+                                         f'звено — только асинхронно')
+
+    def run(self, input=None, parameters=None, *, preferred_execution=None):
+        if self._output_stream:
+            raise EffectorChainError(f'цепочка {self.names} отдаёт поток — iterate')
+        self._require_sync(preferred_execution)
+        return self._only(list(self._iterate_sync(input, parameters or {}, preferred_execution)))
+
+    def iterate(self, input=None, parameters=None, *, preferred_execution=None):
+        if not self._output_stream:
+            raise EffectorChainError(f'цепочка {self.names} отдаёт один результат — run')
+        self._require_sync(preferred_execution)
+        return self._iterate_sync(input, parameters or {}, preferred_execution)
+
+    def _only(self, items):
+        if len(items) != 1:
+            raise EffectorExecutionError(f'цепочка {self.names}: ожидался один результат, получено {len(items)}')
+        return items[0]
+
+    def _iterate_sync(self, input, parameters, preferred):
+        stream = iter((input,))
+        for link in self._links:
+            stream = self._link_sync(link, parameters.get(link.name), preferred, stream)
+        yield from stream
+
+    @staticmethod
+    def _link_sync(link, parameters, preferred, upstream):
+        try:
+            if link.input_stream:
+                with link.session(None, parameters, preferred_execution=preferred) as session:
+                    for item in upstream:
+                        yield from session.feed(item)
+                    yield from session.finish()
+                return
+            for item in upstream:
+                if link.output_stream:
+                    with link.session(item, parameters, preferred_execution=preferred) as session:
+                        yield from session
+                else:
+                    yield link.invoke(item, parameters, preferred_execution=preferred)
+        except Exception as error:
+            raise _note(error, link)
+
+    # --- асинхронно ---
+
+    async def run_async(self, input=None, parameters=None, *, preferred_execution=None, fuse=True):
+        if self._output_stream:
+            raise EffectorChainError(f'цепочка {self.names} отдаёт поток — iterate_async')
+        items = [item async for item in self._iterate(input, parameters or {}, preferred_execution, fuse)]
+        return self._only(items)
+
+    def iterate_async(self, input=None, parameters=None, *, preferred_execution=None, fuse=True):
+        if not self._output_stream:
+            raise EffectorChainError(f'цепочка {self.names} отдаёт один результат — run_async')
+        return self._iterate(input, parameters or {}, preferred_execution, fuse)
+
+    def _segments(self, preferred, fuse):
+        """Звенья группами: объединяемый пуловый сегмент (два и больше подряд пуловых, не принимающих поток) или
+        одиночное звено."""
+        groups, run = [], []
+        execution = self._manager.execution
+        for link in self._links:
+            fusible = (fuse and not link.input_stream
+                       and execution.place_of(link, preferred, quiet=True) == EXECUTION_POOL_ONLY)
+            if fusible:
+                run.append(link)
+                continue
+            groups.extend([run] if len(run) > 1 else [[member] for member in run])
+            run = []
+            groups.append([link])
+        groups.extend([run] if len(run) > 1 else [[member] for member in run])
+        return groups
+
+    async def _iterate(self, input, parameters, preferred, fuse):
+        stream = _one(input)
+        for group in self._segments(preferred, fuse):
+            if len(group) == 1:
+                stream = self._link_async(group[0], parameters.get(group[0].name), preferred, stream)
+            else:
+                stream = self._segment_async(group, parameters, stream)
+        async for item in stream:
+            yield item
+
+    @staticmethod
+    async def _link_async(link, parameters, preferred, upstream):
+        try:
+            if link.input_stream:
+                async with link.session_async(None, parameters, preferred_execution=preferred) as session:
+                    async for item in upstream:
+                        for produced in await session.feed_async(item):
+                            yield produced
+                    for produced in await session.finish_async():
+                        yield produced
+                return
+            async for item in upstream:
+                if link.output_stream:
+                    async with link.session_async(item, parameters, preferred_execution=preferred) as session:
+                        async for produced in session:
+                            yield produced
+                else:
+                    yield await link.invoke_async(item, parameters, preferred_execution=preferred)
+        except Exception as error:
+            raise _note(error, link)
+
+    async def _segment_async(self, links, parameters, upstream):
+        """Объединённый сегмент: одна аренда с ключами всех звеньев, `ChainSession` в воркере; вход сверяется с
+        первым звеном, выход — с последним."""
+        manager = self._manager
+        execution = manager.execution
+        entered = []
+        try:
+            for link in links:
+                manager._enter(link)
+                entered.append(link)
+            classes = [execution.session_path(link) for link in links]
+            specs = [(execution.check_parameters(link, parameters.get(link.name)), link.output_stream)
+                     for link in links]
+            first, last = links[0], links[-1]
+            async with manager.pool.lease_async(key=tuple(link.name for link in links)) as lease:
+                try:
+                    ref = await lease.create_async(CallablePath.of(ChainSession), (*classes, specs))
+                    async for item in upstream:
+                        await lease.run_async(session_open, (ref, execution.check_input(first, item), None))
+                        while True:
+                            has, value = await lease.run_async(session_step, (ref,))
+                            if not has:
+                                break
+                            yield execution.finish_result(last, value)
+                    await lease.run_async(session_close, (ref,))
+                    await lease.release_async(ref)
+                except RemoteWorkerError as error:
+                    raise EffectorExecutionError(f'сегмент цепочки {tuple(link.name for link in links)}: исполнение '
+                                                 f'в пуле не удалось — {error}') from error
+        finally:
+            for link in entered:
+                manager._leave(link)
+
+
+async def _one(item):
+    yield item

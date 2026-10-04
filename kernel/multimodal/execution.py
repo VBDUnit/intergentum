@@ -20,7 +20,7 @@ from kernel.lib.type_hints import OCTET_STREAM, TEXT_PLAIN
 from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY,
                                          KIND_ANALYZER, KIND_GENERATOR, PREFER_IN_PROCESS, PREFER_POOL, PREFERENCES,
                                          ExternalClass)
-from kernel.multimodal.errors import EffectorExecutionError, StructureError
+from kernel.multimodal.errors import EffectorExecutionError, EffectorRouteError, StructureError
 from kernel.multimodal.schema import check_structure
 from kernel.multimodal.session import (drive, invoke_session, session_close, session_feed, session_finish,
                                        session_open, session_setup, session_step)
@@ -94,6 +94,39 @@ class EffectorExecution:
         self._check_chunk(effector, value)
         return value
 
+    # --- автоконверт ---
+
+    def _needs_conversion(self, effector, value):
+        return (getattr(effector, 'autoconvert', False) and isinstance(value, Chunk) and not effector.universal
+                and chunk_type(value) not in effector.input_types)
+
+    def _conversion_route(self, effector, value, synchronous, preferred):
+        """Маршрут к ближайшему поддерживаемому входному типу по той же стоимости; нет — ошибка эффектора."""
+        best = None
+        for target in effector.input_types:
+            try:
+                route = self._manager.router.find(chunk_type(value), target, synchronous=synchronous,
+                                                  preferred_execution=preferred)
+            except EffectorRouteError:
+                continue
+            if best is None or (route.cost, route.names) < (best.cost, best.names):
+                best = route
+        if best is None:
+            raise EffectorExecutionError(f'эффектор «{effector.name}»: тип входа «{chunk_type(value)}» не '
+                                         f'поддерживается, маршрута автоконверта к {effector.input_types} нет')
+        return best
+
+    def convert(self, effector, value, preferred):
+        if not self._needs_conversion(effector, value):
+            return value
+        return self._conversion_route(effector, value, True, preferred).run(value, preferred_execution=preferred)
+
+    async def convert_async(self, effector, value, preferred):
+        if not self._needs_conversion(effector, value):
+            return value
+        return await self._conversion_route(effector, value, False, preferred).run_async(
+            value, preferred_execution=preferred)
+
     def check_parameters(self, effector, parameters):
         try:
             return effector.parameters.coerce({} if parameters is None else parameters, unknown_is_error=True,
@@ -154,6 +187,7 @@ class EffectorExecution:
 
     def invoke(self, effector, input, parameters, preferred):
         self._require_sync(effector, preferred)
+        input = self.convert(effector, input, preferred)
         manager = self._manager
         manager._enter(effector)
         try:
@@ -166,6 +200,7 @@ class EffectorExecution:
             manager._leave(effector)
 
     async def invoke_async(self, effector, input, parameters, preferred):
+        input = await self.convert_async(effector, input, preferred)
         manager = self._manager
         manager._enter(effector)
         try:

@@ -22,10 +22,12 @@ from kernel.entities.chunks import DetachedBinaryChunk
 from kernel.events import EventPayload, declare_operation_events
 from kernel.lib import wildcards
 from kernel.lib.type_hints import normalize_type_hint
-from kernel.multimodal.errors import (EffectorExecutionError, EffectorInUseError, EffectorNotRegisteredError,
-                                      EffectorRegistrationError)
+from kernel.multimodal.chain import EffectorChain
+from kernel.multimodal.errors import (EffectorChainError, EffectorExecutionError, EffectorInUseError,
+                                      EffectorNotRegisteredError, EffectorRegistrationError)
 from kernel.multimodal.execution import EffectorExecution
 from kernel.multimodal.gates import check_effector
+from kernel.multimodal.router import EffectorRouter
 from kernel.multimodal.stock import stock_effectors
 from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
 from kernel.subsystem import KernelSubsystem
@@ -62,6 +64,7 @@ class KernelMultimodalManager(KernelSubsystem):
         self._events = None
         self._pool = None
         self.execution = EffectorExecution(self)
+        self.router = EffectorRouter(self, settings)
 
     # --- сборка ---
 
@@ -163,6 +166,7 @@ class KernelMultimodalManager(KernelSubsystem):
         if not self._registry.try_add(key, effector):
             effector._alive = False
             raise EffectorRegistrationError(f'имя эффектора «{key}» занято')
+        self.router.reset()
         self._registry_event(AFTER_REGISTER, key, owner, 'регистрация', after=True)
         return effector
 
@@ -180,6 +184,7 @@ class KernelMultimodalManager(KernelSubsystem):
     def _remove(self, effector):
         effector._alive = False
         self._registry.try_remove(effector.name)
+        self.router.reset()
 
     @atomic_operation('multimodal.mark_deleting')
     def _mark_deleting_atomic(self, name):
@@ -252,6 +257,27 @@ class KernelMultimodalManager(KernelSubsystem):
     @atomic_operation('multimodal.get_effectors')
     def kernel_get_effectors_atomic(self):
         return tuple(self._registry.values())
+
+    @atomic_operation('multimodal.build_chain')
+    def kernel_build_chain_atomic(self, names):
+        """Цепочка руками из имён эффекторов — с проверкой совместимости звеньев (как у маршрутизатора)."""
+        if isinstance(names, str) or not isinstance(names, (list, tuple)):
+            raise EffectorChainError('звенья цепочки — список или кортеж имён эффекторов')
+        links = []
+        for name in names:
+            effector = self._registry.get(name.casefold()) if isinstance(name, str) else None
+            if effector is None:
+                raise EffectorChainError(f'звено «{name}» не зарегистрировано')
+            links.append(effector)
+        return EffectorChain(self, links)
+
+    def kernel_find_route_non_atomic(self, source, target, *, max_steps=None, use_analyzers=False,
+                                     use_generators=False, synchronous=False, preferred_execution=None):
+        """Маршрут преобразования типа `source` в `target` — цепочка (не исполняется). Поиск по графу, кеш, закрепления;
+        исполнение — методами цепочки."""
+        return self.router.find(source, target, max_steps=max_steps, use_analyzers=use_analyzers,
+                                use_generators=use_generators, synchronous=synchronous,
+                                preferred_execution=preferred_execution)
 
     @atomic_operation('multimodal.normalize_type_hint')
     def kernel_normalize_type_hint_atomic(self, hint):

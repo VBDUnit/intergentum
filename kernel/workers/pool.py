@@ -189,8 +189,23 @@ class RemoteWorkerPool:
     # --- лимит по ключу ---
 
     async def _enter_key(self, key):
+        """Место по ключу (или по каждому ключу кортежа — в порядке сортировки: общий порядок захвата исключает
+        взаимную блокировку двух держателей пересекающихся наборов); вернуть взятое для `_leave_key`."""
         if key is None or not self._max_per_key:
             return None
+        if isinstance(key, tuple):
+            taken = []
+            try:
+                for single in sorted(set(key)):
+                    taken.append((single, await self._enter_single_key(single)))
+            except BaseException:
+                for single, gate in reversed(taken):
+                    self._leave_single_key(single, gate)
+                raise
+            return tuple(taken)
+        return ((key, await self._enter_single_key(key)),)
+
+    async def _enter_single_key(self, key):
         gate = self._keys.get(key)
         if gate is None:
             gate = self._keys[key] = _KeyGate(AsyncSemaphore(self._max_per_key, name=f'workers.{self._name}.key',
@@ -205,10 +220,14 @@ class RemoteWorkerPool:
             raise
         return gate
 
-    def _leave_key(self, key, gate):
-        if gate is not None:
-            gate.semaphore.release()
-            self._forget_key(key, gate)
+    def _leave_key(self, key, taken):
+        if taken is not None:
+            for single, gate in reversed(taken):
+                self._leave_single_key(single, gate)
+
+    def _leave_single_key(self, key, gate):
+        gate.semaphore.release()
+        self._forget_key(key, gate)
 
     def _forget_key(self, key, gate):
         gate.users -= 1
@@ -219,7 +238,8 @@ class RemoteWorkerPool:
 
     async def run_async(self, fn, args=(), kwargs=None, *, timeout=None, key=None):
         """Исполнить задачу свободным воркером (или новым, или дождавшись освободившегося); вернуть результат.
-        `key` — ключ лимита одновременных задач (`max_per_key`); место по ключу берётся до выдачи воркера."""
+        `key` — ключ лимита одновременных задач (`max_per_key`) или кортеж ключей; место по ключу берётся до выдачи
+        воркера."""
         gate = await self._enter_key(key)
         try:
             worker = await self._acquire()

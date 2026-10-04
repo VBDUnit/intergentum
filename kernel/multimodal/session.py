@@ -19,7 +19,7 @@ import inspect
 
 __all__ = ('END_OF_STREAM', 'EffectorSession', 'AsyncEffectorSession', 'SingleShotSession', 'AsyncSingleShotSession',
            'SESSION_METHODS', 'is_async_session', 'invoke_session', 'session_open', 'session_setup', 'session_step',
-           'session_feed', 'session_finish', 'session_close', 'drive')
+           'session_feed', 'session_finish', 'session_close', 'drive', 'ChainSession')
 
 
 class _EndOfStream:
@@ -173,3 +173,64 @@ def drive(coroutine):
         return stop.value
     coroutine.close()
     raise RuntimeError('синхронный сеанс эффектора чего-то ждёт: исполнять его синхронно нельзя')
+
+
+async def _one(item):
+    yield item
+
+
+async def _through(session_class, parameters, output_stream, upstream):
+    """Звено сегмента над потоком: «элемент → элемент» — отображение, «элемент → поток» — поток на каждый элемент."""
+    async for item in upstream:
+        if not output_stream:
+            has, result = await invoke_session(session_class, item, parameters)
+            if has:
+                yield result
+            continue
+        session = session_class()
+        await _call(session.open, item)
+        try:
+            await _call(session.setup, parameters)
+            while True:
+                result = await _call(session.next)
+                if result is END_OF_STREAM:
+                    break
+                yield result
+        finally:
+            await _call(session.close)
+
+
+class ChainSession(AsyncEffectorSession):
+    """Объединённый сегмент цепочки на стороне воркера (ТЗ 1.11г §1 п.24; записка §5.2): сеанс над сеансами подряд
+    идущих пуловых звеньев, не принимающих поток. Промежуточные результаты остаются в воркере; ленивость та же, что у
+    цепочки, — следующий результат тянется по запросу. Аргументы: классы звеньев (приехали путями и стали классами),
+    затем список `(параметры, отдаёт_поток)` по звеньям."""
+
+    def __init__(self, *arguments):
+        *classes, specs = arguments
+        if len(classes) != len(specs) or not classes:
+            raise ValueError('сегмент цепочки: по одному описанию на класс звена')
+        self._links = [(session_class, parameters, output_stream)
+                       for session_class, (parameters, output_stream) in zip(classes, specs)]
+        self._results = None
+
+    async def open(self, input=None):
+        await self.close()
+        stream = _one(input)
+        for session_class, parameters, output_stream in self._links:
+            stream = _through(session_class, parameters, output_stream, stream)
+        self._results = stream
+
+    async def setup(self, parameters):
+        pass                                   # параметры звеньев приехали при создании сегмента
+
+    async def next(self):
+        try:
+            return await self._results.__anext__()
+        except StopAsyncIteration:
+            return END_OF_STREAM
+
+    async def close(self):
+        results, self._results = self._results, None
+        if results is not None:
+            await results.aclose()

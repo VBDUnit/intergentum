@@ -19,6 +19,7 @@ kernel_function = [
     "kernel_block_process_spawn_atomic",
     "kernel_broadcast_atomic",
     "kernel_broadcast_received_atomic",
+    "kernel_build_chain_atomic",
     "kernel_call_module_function_async",
     "kernel_call_module_function_atomic",
     "kernel_call_module_function_non_atomic",
@@ -79,6 +80,7 @@ kernel_function = [
     "kernel_find_messages_atomic",
     "kernel_find_messages_iterative_non_atomic",
     "kernel_find_repetition_atomic",
+    "kernel_find_route_non_atomic",
     "kernel_find_structure_kind_non_atomic",
     "kernel_find_tool_atomic",
     "kernel_find_tools_atomic",
@@ -1652,7 +1654,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 204
+kernel_function = 206
 kernel_class = 23
 global_variable = 3
 act = 114
@@ -1666,4 +1668,4 @@ meta_key = 70
 setting = 393
 notification = 178
 module = 43
-conflicts = 61
+conflicts = 63
