@@ -119,18 +119,38 @@ class RouterTest(MultimodalAsyncCase):
         self.converter(kernel, 'converter_test_cheap', 'test/a', 'test/b', cost=1)
         self.assertEqual(self.route(kernel, 'test/a', 'test/b').names, ('converter_test_cheap',))
 
-    async def test_autoconvert_for_processor_and_analyzer(self):
+    async def test_effector_never_routes_by_itself_the_caller_builds_the_route(self):
+        """Вердикт архитектора 1.11г: эффектор — исполнитель, маршрутизатор — планировщик, и зовут его явно.
+        Флага автоконверта нет; чужой тип — ошибка эффектора, маршрутизатор при этом не вызывается ни разу; нужная
+        автоматика — явная сборка «маршрут + эффектор» одной цепочкой."""
         kernel = self.make_kernel()
         self.converter(kernel, 'converter_test_ap', 'test/a', 'text/plain')
-        upper = self.register(kernel, self.processor(autoconvert=True))
-        self.assertEqual((await within(upper.invoke_async(self.text('x', 'test/a')))).text, 'X>TEXT/PLAIN')
-        strict = self.register(kernel, self.processor('processor_text_strict'))
-        from kernel.multimodal import EffectorExecutionError
-        with self.assertRaises(EffectorExecutionError):
-            await within(strict.invoke_async(self.text('x', 'test/a')))
-        decoder_input = self.register(kernel, self.analyzer('analyzer_text_size2', session=samples.TextLength,
-                                                            input_types=('text/plain',), autoconvert=True))
-        self.assertEqual(decoder_input.invoke(self.text('xy', 'test/a')), {'value': len('xy>text/plain')})
+        with self.assertRaises(TypeError):
+            self.processor('processor_text_auto', autoconvert=True)
+        with self.assertRaises(TypeError):
+            self.analyzer('analyzer_text_auto', input_types=('text/plain',), autoconvert=True)
+        upper = self.register(kernel, self.processor())
+        size = self.register(kernel, self.analyzer('analyzer_text_size2', session=samples.TextLength,
+                                                   input_types=('text/plain',)))
+        router = kernel.multimodal.router
+        calls = []
+        original = router.find
+        router.find = lambda *args, **kwargs: calls.append(args) or original(*args, **kwargs)
+        try:
+            from kernel.multimodal import EffectorExecutionError
+            with self.assertRaises(EffectorExecutionError):
+                await within(upper.invoke_async(self.text('x', 'test/a')))
+            with self.assertRaises(EffectorExecutionError):
+                upper.invoke(self.text('x', 'test/a'))
+            with self.assertRaises(EffectorExecutionError):
+                size.invoke(self.text('xy', 'test/a'))
+            self.assertEqual(calls, [], 'эффектор сам маршрутизатор не зовёт')
+        finally:
+            router.find = original
+        route = self.route(kernel, 'test/a', 'text/plain')
+        chain = kernel.multimodal.kernel_build_chain_atomic(route.names + ('processor_text_upper',))
+        self.assertEqual((await within(chain.run_async(self.text('x', 'test/a')))).text, 'X>TEXT/PLAIN')
+        self.assertEqual(chain.run(self.text('x', 'test/a')).text, 'X>TEXT/PLAIN')
 
     async def test_pool_edges_in_async_routes(self):
         kernel = self.make_kernel()
