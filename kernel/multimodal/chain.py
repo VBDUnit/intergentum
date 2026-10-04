@@ -161,30 +161,53 @@ class EffectorChain:
             raise EffectorExecutionError(f'цепочка {self.names}: ожидался один результат, получено {len(items)}')
         return items[0]
 
-    def _iterate_sync(self, input, parameters, preferred):
-        stream = _one_sync(input)
-        for link in self._links:
-            stream = self._link_sync(link, parameters.get(link.name), preferred, stream)
-        yield from stream                         # закрытие внешнего генератора `yield from` передаёт внутрь
+    def _hold(self):
+        """Исполнение цепочки — одно использование каждого её звена: войти во все звенья разом (до аренды и
+        первого шага) и держать их до конца или остановки. Иначе звено «элемент → элемент», в которое входят на
+        время каждого вызова, между элементами свободно: асинхронное удаление снимало бы его посреди работающей
+        цепочки, а звено с открытым сеансом — нет; поведение зависело бы от мощности и режима объединения."""
+        manager, entered = self._manager, []
+        try:
+            for link in self._links:
+                manager._enter(link)
+                entered.append(link)
+        except BaseException:
+            self._release(entered)
+            raise
+        return entered
 
-    @staticmethod
-    def _link_sync(link, parameters, preferred, upstream):
+    def _release(self, entered):
+        for link in entered:
+            self._manager._leave(link)
+
+    def _iterate_sync(self, input, parameters, preferred):
+        entered = self._hold()
+        try:
+            stream = _one_sync(input)
+            for link in self._links:
+                stream = self._link_sync(link, parameters.get(link.name), preferred, stream)
+            yield from stream                     # закрытие внешнего генератора `yield from` передаёт внутрь
+        finally:
+            self._release(entered)
+
+    def _link_sync(self, link, parameters, preferred, upstream):
         """Звено закрывает свой источник при любом выходе (остановка, ошибка): иначе звенья выше по цепочке висят
         с открытыми сеансами, пока их не добьёт сборщик мусора (их держит, например, трассировка исключения)."""
         try:
             with contextlib.closing(upstream):
+                execution = self._manager.execution
                 if link.input_stream:
-                    with link.session(None, parameters, preferred_execution=preferred) as session:
+                    with execution.session(link, None, parameters, preferred, held=True) as session:
                         for item in upstream:
                             yield from session.feed(item)
                         yield from session.finish()
                     return
                 for item in upstream:
                     if link.output_stream:
-                        with link.session(item, parameters, preferred_execution=preferred) as session:
+                        with execution.session(link, item, parameters, preferred, held=True) as session:
                             yield from session
                     else:
-                        yield link.invoke(item, parameters, preferred_execution=preferred)
+                        yield execution.invoke(link, item, parameters, preferred, held=True)
         except Exception as error:
             raise _note(error, link)
 
@@ -229,16 +252,20 @@ class EffectorChain:
         keys = tuple(dict.fromkeys(link.name for group in groups for link in group
                                    if len(group) > 1 or execution.place_of(link, preferred, quiet=True)
                                    == EXECUTION_POOL_ONLY))
-        if not keys:
-            async with contextlib.aclosing(self._pipeline(groups, input, parameters, preferred, None)) as items:
-                async for item in items:
-                    yield item
-            return
-        async with self._manager.pool.lease_async(key=keys) as own:
-            # Конвейер закрывается внутри аренды: сеансы звеньев освобождают объекты, пока аренда открыта.
-            async with contextlib.aclosing(self._pipeline(groups, input, parameters, preferred, own)) as items:
-                async for item in items:
-                    yield item
+        entered = self._hold()                    # до аренды: удаляемое звено отвергается сразу, а не ждёт воркер
+        try:
+            if not keys:
+                async with contextlib.aclosing(self._pipeline(groups, input, parameters, preferred, None)) as items:
+                    async for item in items:
+                        yield item
+                return
+            async with self._manager.pool.lease_async(key=keys) as own:
+                # Конвейер закрывается внутри аренды: сеансы звеньев освобождают объекты, пока аренда открыта.
+                async with contextlib.aclosing(self._pipeline(groups, input, parameters, preferred, own)) as items:
+                    async for item in items:
+                        yield item
+        finally:
+            self._release(entered)
 
     async def _pipeline(self, groups, input, parameters, preferred, lease):
         stream = _one(input)
@@ -257,7 +284,7 @@ class EffectorChain:
         try:
             async with contextlib.aclosing(upstream):
                 if link.input_stream:
-                    async with execution.session_async(link, None, parameters, preferred, lease) as session:
+                    async with execution.session_async(link, None, parameters, preferred, lease, held=True) as session:
                         async for item in upstream:
                             for produced in await session.feed_async(item):
                                 yield produced
@@ -266,11 +293,12 @@ class EffectorChain:
                     return
                 async for item in upstream:
                     if link.output_stream:
-                        async with execution.session_async(link, item, parameters, preferred, lease) as session:
+                        async with execution.session_async(link, item, parameters, preferred, lease,
+                                                           held=True) as session:
                             async for produced in session:
                                 yield produced
                     else:
-                        yield await execution.invoke_async(link, item, parameters, preferred, lease)
+                        yield await execution.invoke_async(link, item, parameters, preferred, lease, held=True)
         except Exception as error:
             raise _note(error, link)
 
@@ -279,14 +307,9 @@ class EffectorChain:
         «поток → поток»: каждый входной элемент подаётся в воркер, результаты тянутся по одному, пока сегменту не
         понадобится следующий вход; в конце вход закрывается и тянется хвост. Вход сверяется с первым звеном,
         выход — с последним."""
-        manager = self._manager
-        execution = manager.execution
-        entered = []
+        execution = self._manager.execution
         stack = contextlib.AsyncExitStack()
         try:
-            for link in links:
-                manager._enter(link)
-                entered.append(link)
             classes = [execution.session_path(link) for link in links]
             specs = [(link.name, execution.check_parameters(link, parameters.get(link.name)), link.input_stream,
                       link.output_stream) for link in links]
@@ -324,11 +347,7 @@ class EffectorChain:
                     finally:
                         await lease.release_async(ref)
         finally:
-            try:
-                await stack.aclose()
-            finally:
-                for link in entered:
-                    manager._leave(link)
+            await stack.aclose()
 
 
     @staticmethod

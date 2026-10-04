@@ -160,10 +160,19 @@ class EffectorExecution:
 
     # --- разовый вызов ---
 
-    def invoke(self, effector, input, parameters, preferred):
+    def enter(self, effector, held):
+        """Вход исполнения: новый запуск проверяет «удаляется» и прибавляет счётчик; шаг цепочки, которая уже
+        держит звено (`held`), — нет: это не новый запуск, а часть идущего использования."""
+        if not held:
+            self._manager._enter(effector)
+
+    def leave(self, effector, held):
+        if not held:
+            self._manager._leave(effector)
+
+    def invoke(self, effector, input, parameters, preferred, held=False):
         self._require_sync(effector, preferred)
-        manager = self._manager
-        manager._enter(effector)
+        self.enter(effector, held)
         try:
             with self._frame(effector):
                 value = self.check_input(effector, input)
@@ -171,12 +180,13 @@ class EffectorExecution:
                 has, result = drive(invoke_session(effector.session_class, value, params))
                 return self._single(effector, has, result)
         finally:
-            manager._leave(effector)
+            self.leave(effector, held)
 
-    async def invoke_async(self, effector, input, parameters, preferred, lease=None):
-        """`lease` — аренда вызывающего (цепочки): пуловое исполнение идёт на ней, своей аренды не берётся."""
+    async def invoke_async(self, effector, input, parameters, preferred, lease=None, held=False):
+        """`lease` — аренда вызывающего (цепочки): пуловое исполнение идёт на ней, своей аренды не берётся;
+        `held` — звено уже удерживается цепочкой."""
         manager = self._manager
-        manager._enter(effector)
+        self.enter(effector, held)
         try:
             with self._frame(effector):
                 value = self.check_input(effector, input)
@@ -194,7 +204,7 @@ class EffectorExecution:
                     has, result = await invoke_session(effector.session_class, value, params)
                 return self._single(effector, has, result)
         finally:
-            manager._leave(effector)
+            self.leave(effector, held)
 
     def _single(self, effector, has, result):
         if not has:
@@ -203,16 +213,17 @@ class EffectorExecution:
 
     # --- сеансы ---
 
-    def session(self, effector, input, parameters, preferred):
+    def session(self, effector, input, parameters, preferred, held=False):
         self._require_sync(effector, preferred)
-        return SyncSessionHandle(self, effector, input, parameters)
+        return SyncSessionHandle(self, effector, input, parameters, held)
 
-    def session_async(self, effector, input, parameters, preferred, lease=None):
-        return AsyncSessionHandle(self, effector, input, parameters, preferred, lease)
+    def session_async(self, effector, input, parameters, preferred, lease=None, held=False):
+        return AsyncSessionHandle(self, effector, input, parameters, preferred, lease, held)
 
 
 class _HandleBase:
-    def __init__(self, execution, effector, input, parameters):
+    def __init__(self, execution, effector, input, parameters, held=False):
+        self._held = held
         self._execution = execution
         self._effector = effector
         self._input = input
@@ -236,7 +247,7 @@ class SyncSessionHandle(_HandleBase):
 
     def __enter__(self):
         execution, effector = self._execution, self._effector
-        execution._manager._enter(effector)
+        execution.enter(effector, self._held)
         try:
             with execution._frame(effector):
                 value = execution.check_input(effector, self._input)
@@ -244,7 +255,7 @@ class SyncSessionHandle(_HandleBase):
                 self._session = effector.session_class()
                 drive(session_open(self._session, value, params))
         except BaseException:
-            execution._manager._leave(effector)
+            execution.leave(effector, self._held)
             raise
         self._opened = True
         return self
@@ -288,7 +299,7 @@ class SyncSessionHandle(_HandleBase):
             with self._execution._frame(self._effector):
                 drive(session_close(self._session))
         finally:
-            self._execution._manager._leave(self._effector)
+            self._execution.leave(self._effector, self._held)
 
 
 class AsyncSessionHandle(_HandleBase):
@@ -296,8 +307,8 @@ class AsyncSessionHandle(_HandleBase):
     здесь же; в пуле — удалённый объект на арендованном воркере (ключ лимита — имя эффектора). С арендой вызывающего
     (цепочка) объект создаётся на ней, своей аренды сеанс не берёт и чужую не возвращает."""
 
-    def __init__(self, execution, effector, input, parameters, preferred, lease=None):
-        super().__init__(execution, effector, input, parameters)
+    def __init__(self, execution, effector, input, parameters, preferred, lease=None, held=False):
+        super().__init__(execution, effector, input, parameters, held)
         self._preferred = preferred
         self._in_pool = False
         self._scope = None
@@ -318,7 +329,7 @@ class AsyncSessionHandle(_HandleBase):
     async def __aenter__(self):
         execution, effector = self._execution, self._effector
         manager = execution._manager
-        manager._enter(effector)
+        execution.enter(effector, self._held)
         try:
             with execution._frame(effector):
                 value = execution.check_input(effector, self._input)
@@ -391,4 +402,4 @@ class AsyncSessionHandle(_HandleBase):
                 if self._scope is not None:
                     await self._scope.__aexit__(None, None, None)
         finally:
-            self._execution._manager._leave(self._effector)
+            self._execution.leave(self._effector, self._held)
