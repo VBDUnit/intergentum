@@ -28,7 +28,7 @@ from kernel.transport.errors import TransportClosedError
 from kernel.transport.native_protocol import NativeTransportProtocol
 from kernel.transport.transceiver import Transceiver
 from kernel.workers.errors import RemoteObjectError
-from kernel.workers.tasks import RemoteObjectRef, TaskFailure, TaskResult, WorkerTask
+from kernel.workers.tasks import CallablePath, RemoteObjectRef, TaskFailure, TaskResult, WorkerTask
 
 def resolve_callable(module, qualname):
     """Функция по пути: импорт модуля по имени (один раз — дальше из `sys.modules`) и спуск по полному имени."""
@@ -75,11 +75,16 @@ class WorkerSide:
         except KeyError:
             raise RemoteObjectError(f'объекта #{object_id} в воркере нет: освобождён или не создавался') from None
 
+    def _argument(self, value):
+        if isinstance(value, RemoteObjectRef):
+            return self._object(value.object_id)
+        if isinstance(value, CallablePath):
+            return resolve_callable(value.module, value.qualname)
+        return value
+
     def _resolve(self, args, kwargs):
-        """Ссылки на верхнем уровне аргументов → живые объекты таблицы."""
-        args = tuple(self._object(a.object_id) if isinstance(a, RemoteObjectRef) else a for a in args)
-        kwargs = {k: self._object(v.object_id) if isinstance(v, RemoteObjectRef) else v for k, v in kwargs.items()}
-        return args, kwargs
+        """Аргументы верхнего уровня: ссылка → живой объект таблицы, путь к вызываемому → сам вызываемый."""
+        return tuple(self._argument(a) for a in args), {k: self._argument(v) for k, v in kwargs.items()}
 
     async def invoke(self, module, qualname, args, kwargs):
         args, kwargs = self._resolve(args, kwargs)

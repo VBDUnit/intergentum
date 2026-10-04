@@ -155,8 +155,25 @@ WORKERS_SETTING_SPECS = {
     # Писать оповещения ядра о событиях пулов воркеров (запуск, смерть, задачи, выдача и возврат).
     'workers_trace_notifications': (False, 'bool'),
 }
+#: Менеджер мультимодального контента (ТЗ 1.11г §2.5; арх 043 §8а — настройки `[pool].*`).
+MULTIMODAL_SETTING_SPECS = {
+    # Потолок всех воркеров пула менеджера; `None` — умолчание пула воркеров (max(2, число ядер)).
+    'multimodal_pool_max_workers': (None, 'optional_positive_int'),
+    # Потолок свободных воркеров; `None` — умолчание пула воркеров (min(3, число ядер)).
+    'multimodal_pool_max_free': (None, 'optional_non_negative_int'),
+    # Таймаут задачи эффектора в пуле: 120 с — кодирование крупного контента легитимно дольше типовых операций.
+    'multimodal_pool_task_timeout': (120.0, 'positive_seconds'),
+    # Сколько задач одного эффектора исполняются одновременно; 0 — без лимита (лимит по ключу пула).
+    'multimodal_pool_max_per_effector': (0, 'non_negative_int'),
+    # Режим воркеров пула: `process` — отдельные процессы; `in_process` — для отладки (копии, таймаут лишь сообщает).
+    'multimodal_pool_mode': ('process', ('process', 'in_process')),
+    # Потолки структуры анализатора и генератора: байты строк и байтовых значений, глубина вложенности.
+    'multimodal_structure_max_bytes': (MIB, 'positive_int'),
+    'multimodal_structure_max_depth': (32, 'positive_int'),
+}
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
-                       **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS}
+                       **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,
+                       **MULTIMODAL_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 
@@ -192,6 +209,10 @@ def _check_block_value(name, value, rule):
         if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
             raise ValueError(f'{name} — положительные секунды или None, получено {value!r}')
         return float(value)
+    if rule in ('optional_positive_int', 'optional_non_negative_int'):
+        if value is None:
+            return None
+        rule = rule.removeprefix('optional_')
     if not isinstance(value, int) or isinstance(value, bool):
         raise ValueError(f'{name} — целое, получено {value!r}')
     if rule == 'percent' and not 0 <= value <= 100:

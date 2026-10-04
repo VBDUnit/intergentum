@@ -154,8 +154,12 @@
 | `brackets_unified` | `kernel/lib/text_normalize.py` | — |
 | `homoglyphs_unified` | `kernel/lib/text_normalize.py` | Визуально одинаковые буквы → алфавит `target` (`cyrillic` / `latin`); опционально — простая пунктуация. |
 | `normalize` | `kernel/lib/text_normalize.py` | Выполнить операции по порядку: `(имя, {параметры})`. |
+| `TokenProfile` | `kernel/lib/tokens.py` | Профиль коэффициентов оценщика по классам символов (токенов на единицу). |
+| `TextTokenEstimator` | `kernel/lib/tokens.py` | Базовый класс оценщика: `estimate(текст) → int`, `upper_bound(текст) → int` (не меньше оценки). |
+| `CharClassTokenEstimator` | `kernel/lib/tokens.py` | Оценщик по классам символов с профилем коэффициентов (умолчание — `O200K`). |
 | `TomlWriteError` | `kernel/lib/toml_writer.py` | Значение не выражается в TOML (None, байты, чужой тип, нестроковый ключ). |
 | `dumps` | `kernel/lib/toml_writer.py` | Таблица (dict) → текст TOML с завершающим переводом строки. |
+| `normalize_type_hint` | `kernel/lib/type_hints.py` | Подсказка типа → фрагмент имени: латиница, цифры и `_`, нижний регистр. |
 | `values_equal` | `kernel/lib/values.py` | Равны ли два значения; `case_sensitive` касается только строк. |
 | `matches` | `kernel/lib/wildcards.py` | Подходит ли `text` под `pattern` целиком. |
 | `matches_any` | `kernel/lib/wildcards.py` | Подходит ли строка хотя бы под один шаблон кортежа (объединение по «или»). |

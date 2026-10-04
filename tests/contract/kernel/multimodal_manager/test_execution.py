@@ -44,7 +44,8 @@ class SessionTest(MultimodalAsyncCase):
     async def test_iterating_session_with_setup_as_seek(self):
         kernel = self.make_kernel()
         frames = self.register(kernel, Processor(name='processor_text_frames', session=samples.Frames,
-                                                 types=('text/plain',), output_stream=True))
+                                                 types=('text/plain',), output_stream=True,
+                                                 parameters=(Field('start', 'int', default=0),)))
         with frames.session(self.text('5')) as session:
             first = next(session)
             session.setup({'start': 3})
@@ -111,7 +112,7 @@ class PoolExecutionTest(MultimodalAsyncCase):
         self.assertEqual(len(infos), 1)
 
     async def test_large_chunk_travels_by_reference(self):
-        kernel = self.make_kernel(structural_file_ref_threshold=1024)
+        kernel = self.make_kernel(structural_file_ref_threshold=512)    # холодный чанк опоры — 1000 байт
         where = self.register(kernel, self.analyzer('analyzer_test_pidpool', session=samples.PidAnalyzer,
                                                     execution=EXECUTION_POOL_ONLY))
         cold = await self.cold_chunk(kernel, type_hint='test/raw')

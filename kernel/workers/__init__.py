@@ -19,7 +19,7 @@ from kernel.workers.events import (WORKER_ACQUIRED, WORKER_DIED, WORKER_DISCARDE
                                    WorkerEventPayload)
 from kernel.workers.executor import WorkerExecutor, WorkerSide
 from kernel.workers.pool import RemoteWorkerPool, WorkerLease
-from kernel.workers.tasks import (CallTask, ExitTask, ObjectsCleared, RemoteObjectRef, TaskFailure, TaskResult,
+from kernel.workers.tasks import (CallablePath, CallTask, ExitTask, ObjectsCleared, RemoteObjectRef, TaskFailure, TaskResult,
                                   WorkerTask)
 from kernel.workers.worker import (MODE_IN_PROCESS, MODE_PROCESS, OUTCOME_BROKEN, OUTCOME_DIED, OUTCOME_FAILED,
                                    OUTCOME_OK, OUTCOME_TIMEOUT, STOP_EMERGENCY, STOP_GRACEFUL, STOP_HYBRID,
@@ -29,7 +29,7 @@ from kernel.workers.worker import (MODE_IN_PROCESS, MODE_PROCESS, OUTCOME_BROKEN
 __all__ = [
     'RemoteWorker', 'WorkerBackend', 'ProcessWorkerBackend', 'InProcessWorkerBackend', 'TaskOutcome',
     'RemoteWorkerPool', 'WorkerLease', 'WorkerTask', 'CallTask', 'ExitTask', 'TaskResult', 'TaskFailure',
-    'RemoteObjectRef', 'ObjectsCleared', 'WorkerExecutor', 'WorkerSide',
+    'RemoteObjectRef', 'ObjectsCleared', 'CallablePath', 'WorkerExecutor', 'WorkerSide',
     'MODE_PROCESS', 'MODE_IN_PROCESS', 'STOP_GRACEFUL', 'STOP_EMERGENCY', 'STOP_HYBRID',
     'OUTCOME_OK', 'OUTCOME_FAILED', 'OUTCOME_DIED', 'OUTCOME_TIMEOUT', 'OUTCOME_BROKEN',
     'LEFTOVER_DISCARD', 'LEFTOVER_WARN',

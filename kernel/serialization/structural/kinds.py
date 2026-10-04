@@ -76,7 +76,13 @@ def _identifier(kind, text):
 
 
 def _id_text(entity, context):
-    return str(entity.id) if context.modes.keep_ids else None
+    """Идентификатор в записи. Ленивый идентификатор, которого ещё нет, сторона без ядра не рождает (случайность —
+    только актом ядра): запись едет без него, получатель родит свой (найдено пулом воркеров, заход 1.11г)."""
+    if not context.modes.keep_ids:
+        return None
+    if context.kernel is None and not getattr(entity, 'identifier_generated', True):
+        return None
+    return str(entity.id)
 
 
 # --- мета (0x0030) -----------------------------------------------------------------------------------------------

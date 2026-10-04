@@ -129,3 +129,25 @@ class DetachedReceiverTest(StructuralAsyncContractCase):
         await link.read_all_async()
         self.assertTrue(link.is_corrupted)
         self.assert_no_warnings(kernel, allowed=('blocks.corrupted', 'blocks.read_of_corrupted', 'blocks.file_changed'))
+
+
+class KernellessIdentityTest(StructuralAsyncContractCase):
+    """Сторона без ядра не рождает ленивый идентификатор (случайность — только актом ядра): чанк, созданный там и
+    ещё без идентификатора, едет без него — получатель родит свой (найдено пулом воркеров, заход 1.11г)."""
+
+    async def test_fresh_chunks_travel_without_identifier(self):
+        from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
+        from kernel.serialization.structural import RECIPIENT_PROCESS_WITH_KERNEL
+        text = TextChunk('создан в воркере')
+        binary = DetachedBinaryChunk(b'bytes', type_hint='test/raw')
+        context = PackContext(modes(recipient=RECIPIENT_PROCESS_WITH_KERNEL))
+        for chunk in (text, binary):
+            record = context.pack_value_non_atomic(chunk)
+            self.assertIsNone(record.fields[1], 'идентификатора нет — запись без него')
+            self.assertFalse(chunk.identifier_generated, 'сторона без ядра идентификатор не родила')
+        named = TextChunk('с идентификатором')
+        kernel = self.make_kernel_for_structures()
+        identifier = str(named.id)
+        self.assertEqual(PackContext(modes(recipient=RECIPIENT_PROCESS_WITH_KERNEL)).pack_value_non_atomic(named)
+                         .fields[1], identifier, 'уже рождённый идентификатор едет как есть')
+        self.assertIsNotNone(kernel)

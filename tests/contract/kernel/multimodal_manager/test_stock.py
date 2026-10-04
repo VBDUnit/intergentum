@@ -34,7 +34,7 @@ class StockEffectorsTest(MultimodalAsyncCase):
         self.assertGreater(self.get(kernel, 'analyzer_text_tokens').invoke(text)['value'], 0)
         self.assertEqual(self.get(kernel, 'analyzer_binary_size').invoke(binary), {'value': 4})
         self.assertEqual(self.get(kernel, 'analyzer_binary_head').invoke(binary, {'count': 2}), {'value': b'\x01\x02'})
-        self.assertEqual(self.get(kernel, 'analyzer_any_meta_value').invoke(self.text('x'), {'key': 'нет'}),
+        self.assertEqual(self.get(kernel, 'analyzer_any_meta_value').invoke(self.text('x'), {'key': 'absent_key'}),
                          {'value': None})
 
     async def test_text_processors(self):

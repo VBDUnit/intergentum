@@ -25,6 +25,7 @@ from kernel.globals.manager import KernelGlobalVariablesManager
 from kernel import language as language_module
 from kernel.rules.engine import KernelRulesEngine
 from kernel.tools.manager import KernelToolManager
+from kernel.multimodal.manager import KernelMultimodalManager
 from kernel.workers import events as _worker_events  # noqa: F401 — объявление событий пула до старта менеджера событий
 from kernel.entities.random import process_random_bytes
 from kernel.lib.repetition import find_repetition
@@ -68,7 +69,7 @@ class Kernel:
     SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('notifications', KernelNotifications),
                   ('events', KernelEventManager), ('blocks', KernelBlockManager), ('activities', KernelActivityManager),
                   ('globals', KernelGlobalVariablesManager), ('rules', KernelRulesEngine),
-                  ('tools', KernelToolManager))
+                  ('tools', KernelToolManager), ('multimodal', KernelMultimodalManager))
     #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
     _alive_kernel = None
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
@@ -187,6 +188,10 @@ class Kernel:
     @property
     def tools(self):
         return self._subsystem_for('tools')
+
+    @property
+    def multimodal(self):
+        return self._subsystem_for('multimodal')
 
     def subsystem(self, name):
         return self._subsystem_for(name)

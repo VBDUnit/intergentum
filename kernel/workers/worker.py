@@ -30,7 +30,7 @@ from kernel.workers.events import (REASON_STOP, REASON_TIMEOUT, WORKER_DIED, WOR
 from kernel.workers.executor import WorkerSide, failure_of, result_pack_modes
 from kernel.workers.tasks import (CallMethodTask, CallTask, ClearObjectsTask, CreateObjectTask, ExitTask,
                                   GetAttributeTask, NextTask, ObjectsCleared, ReleaseObjectTask, RemoteObjectRef,
-                                  SetAttributeTask, TaskFailure, TaskResult, callable_path, check_references)
+                                  SetAttributeTask, TaskFailure, TaskResult, check_references, path_of)
 from sync.atomic import Atomic
 from sync.async_floor import AsyncManualResetEvent
 from sync.errors import WaitExhaustedError
@@ -450,7 +450,7 @@ class RemoteWorker:
     async def create_async(self, fn, args=(), kwargs=None, *, timeout=None, post=None):
         """Создать удалённый объект: вызвать класс или функцию по пути в воркере; вернуть ссылку на результат."""
         def make():
-            module, qualname = callable_path(fn)
+            module, qualname = path_of(fn)
             task = CreateObjectTask(module, qualname, args, kwargs)
             check_references(task.args, task.kwargs, self._token)
             return task

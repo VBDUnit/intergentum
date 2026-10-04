@@ -40,6 +40,7 @@ LABEL_RELEASE_OBJECT_TASK = 0x0308
 LABEL_NEXT_TASK = 0x0309
 LABEL_CLEAR_OBJECTS_TASK = 0x030A
 LABEL_OBJECT_REF = 0x030B
+LABEL_CALLABLE_PATH = 0x030C
 VERSION = 1
 
 
@@ -106,6 +107,40 @@ def _class_path(cls):
     if _resolve_here(module, qualname) is not cls:
         raise RemoteCallableError(f'путь {module}.{qualname} ведёт не к этому классу (подмена): воркер создал бы другой')
     return module, qualname
+
+
+class CallablePath:
+    """Путь к вызываемому (модуль и полное имя) без импорта у хоста: для кода, который процесс родителя не
+    импортирует (код внешней среды). Годится вместо функции в задаче и создании объекта; аргументом верхнего уровня
+    превращается в воркере в сам вызываемый объект. Проверить путь у хоста нечем — его проверяет воркер."""
+
+    __slots__ = ('module', 'qualname')
+
+    def __init__(self, module, qualname):
+        _check_path(module, qualname)
+        self.module = module
+        self.qualname = qualname
+
+    @classmethod
+    def of(cls, fn):
+        """Путь к функции или классу текущего процесса — с проверками задачи (`callable_path`)."""
+        return cls(*callable_path(fn))
+
+    def __eq__(self, other):
+        return isinstance(other, CallablePath) and (other.module, other.qualname) == (self.module, self.qualname)
+
+    def __hash__(self):
+        return hash((self.module, self.qualname))
+
+    def __repr__(self):
+        return f'CallablePath({self.module}.{self.qualname})'
+
+
+def path_of(fn):
+    """Путь задачи: `CallablePath` — как есть (без импорта у хоста), иначе — проверенный путь функции или класса."""
+    if isinstance(fn, CallablePath):
+        return fn.module, fn.qualname
+    return callable_path(fn)
 
 
 # --- ссылки на удалённые объекты ---------------------------------------------------------------------------------
@@ -222,7 +257,7 @@ class CallTask(WorkerTask):
 
     @classmethod
     def from_callable(cls, fn, args=(), kwargs=None):
-        module, qualname = callable_path(fn)
+        module, qualname = path_of(fn)
         return cls(module, qualname, args, kwargs)
 
     async def do_work(self, side):
@@ -538,6 +573,15 @@ def _unpack_ref(record, context):
     return RemoteObjectRef(object_id, worker_token, worker_name)
 
 
+def _pack_path(path, context):
+    return Record(LABEL_CALLABLE_PATH, (VERSION, path.module, path.qualname))
+
+
+def _unpack_path(record, context):
+    _version, module, qualname = _fields(record, 3, 'пути к вызываемому')
+    return CallablePath(module, qualname)
+
+
 KINDS = (
     StructureKind(LABEL_CALL_TASK, VERSION, _pack_call, _unpack_call, _pack_call_async, _unpack_call_async,
                   entity_types=(CallTask,), children=lambda task: (task.args, task.kwargs)),
@@ -556,6 +600,7 @@ KINDS = (
     _single_id_kind(LABEL_NEXT_TASK, NextTask, 'шага итерации'),
     StructureKind(LABEL_CLEAR_OBJECTS_TASK, VERSION, _pack_clear, _unpack_clear, entity_types=(ClearObjectsTask,)),
     StructureKind(LABEL_OBJECT_REF, VERSION, _pack_ref, _unpack_ref, entity_types=(RemoteObjectRef,)),
+    StructureKind(LABEL_CALLABLE_PATH, VERSION, _pack_path, _unpack_path, entity_types=(CallablePath,)),
 )
 
 for _kind in KINDS:

@@ -1,0 +1,314 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Эффектор — паспорт и класс сеанса (концепт и арх 043 §2; ТЗ 1.11г §1 п.1–9, §2.4; записка §4).
+
+Эффектор — как «эффект» в программах обработки контента: стек эффекторов последовательно преобразует контент, и тип
+контента по ходу может меняться. Модуль создаёт паспорт конкретного вида (`Decoder`, `Encoder`, `Processor`,
+`Converter`, `Generator`, `Analyzer`) и регистрирует его в менеджере (`kernel_register_effector_atomic`). Экземпляр
+эффектора — сеанс: один на каждое использование, со своим состоянием.
+
+Паспорт неизменяем: имя, вид, типы входа и выхода, схема параметров, класс сеанса (или ссылка «класс внешней среды»
+`ExternalClass` — код, который процесс системы не импортирует), способ исполнения, признаки потока, атрибуты
+маршрутизации. Исполнение — методами самого эффектора (`invoke`, `invoke_async`, `session`, `session_async`): объект
+в руках вызывающего, как акт; работу делает менеджер, к которому эффектор привязан регистрацией. Гейты — в `gates`.
+
+Модуль ядра не импортирует: паспорта создают модули и стоковые эффекторы, исполнение берёт привязанный менеджер.
+"""
+from kernel.multimodal.errors import EffectorExecutionError
+from kernel.multimodal.schema import Schema
+from kernel.multimodal.session import AsyncEffectorSession, EffectorSession, is_async_session
+
+__all__ = ('EXECUTION_IN_PROCESS_ONLY', 'EXECUTION_POOL_ONLY', 'EXECUTION_BOTH', 'EXECUTIONS', 'PREFER_IN_PROCESS',
+           'PREFER_POOL', 'PREFERENCES', 'KIND_ENCODER', 'KIND_DECODER', 'KIND_PROCESSOR', 'KIND_CONVERTER',
+           'KIND_GENERATOR', 'KIND_ANALYZER', 'ExternalClass', 'Effector', 'Encoder', 'Decoder', 'Processor',
+           'Converter', 'Generator', 'Analyzer')
+
+EXECUTION_IN_PROCESS_ONLY = 'in_process_only'
+EXECUTION_POOL_ONLY = 'pool_only'
+EXECUTION_BOTH = 'both'
+EXECUTIONS = (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, EXECUTION_BOTH)
+#: Желаемое исполнение при вызове (применяется, где регистрация дала выбор).
+PREFER_IN_PROCESS = 'in_process'
+PREFER_POOL = 'pool'
+PREFERENCES = (PREFER_IN_PROCESS, PREFER_POOL)
+
+KIND_ENCODER = 'encoder'
+KIND_DECODER = 'decoder'
+KIND_PROCESSOR = 'processor'
+KIND_CONVERTER = 'converter'
+KIND_GENERATOR = 'generator'
+KIND_ANALYZER = 'analyzer'
+
+
+class ExternalClass:
+    """Ссылка на класс сеанса во внешней среде (модуль и имя) — без импорта у процесса системы: код внешней среды
+    живёт вне системы и исполняется только в воркере. Ссылку статически проверяет линтер (`external_class_reference`)."""
+
+    __slots__ = ('module', 'qualname')
+
+    def __init__(self, module, qualname):
+        if not isinstance(module, str) or not module or not isinstance(qualname, str) or not qualname:
+            raise TypeError('класс внешней среды — непустые строки модуля и имени')
+        self.module = module
+        self.qualname = qualname
+
+    def __eq__(self, other):
+        return isinstance(other, ExternalClass) and (other.module, other.qualname) == (self.module, self.qualname)
+
+    def __hash__(self):
+        return hash((self.module, self.qualname))
+
+    def __repr__(self):
+        return f'ExternalClass({self.module}.{self.qualname})'
+
+
+def _hints(values):
+    if isinstance(values, str):
+        values = (values,)
+    return tuple(value.casefold() if isinstance(value, str) else value for value in (values or ()))
+
+
+class Effector:
+    """Паспорт эффектора (абстрактный; регистрируются подвиды)."""
+
+    KIND = None
+
+    __slots__ = ('_name', '_session', '_input_types', '_output_types', '_parameters', '_execution', '_input_stream',
+                 '_output_stream', '_routable', '_lossy', '_cost', '_universal', '_prose', '_manager', '_owner',
+                 '_state', '_alive')
+
+    def __init__(self, *, name, session, input_types=(), output_types=(), parameters=(), execution=EXECUTION_IN_PROCESS_ONLY,
+                 input_stream=False, output_stream=False, routable=False, lossy=None, cost=100, universal=False,
+                 prose=None):
+        if self.KIND is None:
+            raise TypeError('Effector — абстрактный паспорт: регистрируется конкретный вид (Decoder, Encoder, …)')
+        self._name = name.casefold() if isinstance(name, str) else name
+        self._session = session
+        self._input_types = _hints(input_types)
+        self._output_types = _hints(output_types)
+        self._parameters = parameters if isinstance(parameters, Schema) else Schema(tuple(parameters or ()))
+        self._execution = execution
+        self._input_stream = input_stream
+        self._output_stream = output_stream
+        self._routable = routable
+        self._lossy = lossy
+        self._cost = cost
+        self._universal = universal
+        self._prose = prose
+        self._manager = None
+        self._owner = None
+        self._state = None
+        self._alive = False
+
+    # --- паспорт ---
+
+    @property
+    def name(self):
+        return self._name
+
+    @property
+    def kind(self):
+        return self.KIND
+
+    @property
+    def session_class(self):
+        return self._session
+
+    @property
+    def input_types(self):
+        return self._input_types
+
+    @property
+    def output_types(self):
+        return self._output_types
+
+    @property
+    def parameters(self):
+        return self._parameters
+
+    @property
+    def execution(self):
+        return self._execution
+
+    @property
+    def input_stream(self):
+        return self._input_stream
+
+    @property
+    def output_stream(self):
+        return self._output_stream
+
+    @property
+    def routable(self):
+        return self._routable
+
+    @property
+    def lossy(self):
+        return self._lossy
+
+    @property
+    def cost(self):
+        return self._cost
+
+    @property
+    def universal(self):
+        return self._universal
+
+    @property
+    def prose(self):
+        return self._prose
+
+    @property
+    def owner(self):
+        return self._owner
+
+    @property
+    def is_alive(self):
+        return self._alive
+
+    @property
+    def is_external(self):
+        return isinstance(self._session, ExternalClass)
+
+    @property
+    def asynchronous(self):
+        """Сеанс асинхронный; у класса внешней среды неизвестно процессу системы — `None`."""
+        return None if self.is_external else is_async_session(self._session)
+
+    def __repr__(self):
+        return f'{type(self).__name__}({self._name!r})'
+
+    # --- исполнение (работу делает привязанный менеджер) ---
+
+    def _executor(self):
+        if self._manager is None or not self._alive:
+            raise EffectorExecutionError(f'эффектор «{self._name}» не зарегистрирован (снят или ещё не регистрировался)')
+        return self._manager.execution
+
+    def can_run_sync(self, preferred_execution=None):
+        """Можно ли исполнить синхронно: сеанс синхронный и исполняется в процессе системы."""
+        if not self._alive or self.is_external or self.asynchronous:
+            return False
+        return self._manager.execution.place_of(self, preferred_execution, quiet=True) == EXECUTION_IN_PROCESS_ONLY
+
+    def can_run_async(self):
+        """Асинхронно можно всегда, пока эффектор зарегистрирован."""
+        return self._alive
+
+    def invoke(self, input=None, parameters=None, *, preferred_execution=None):
+        """Одна итерация синхронно (только если `can_run_sync`)."""
+        return self._executor().invoke(self, input, parameters, preferred_execution)
+
+    async def invoke_async(self, input=None, parameters=None, *, preferred_execution=None):
+        """Одна итерация асинхронно — в процессе или в пуле по способу исполнения."""
+        return await self._executor().invoke_async(self, input, parameters, preferred_execution)
+
+    def session(self, input=None, parameters=None, *, preferred_execution=None):
+        """Синхронный сеанс (`with`): итерация, `setup`, `feed`, `finish` (только если `can_run_sync`)."""
+        return self._executor().session(self, input, parameters, preferred_execution)
+
+    def session_async(self, input=None, parameters=None, *, preferred_execution=None):
+        """Асинхронный сеанс (`async with`): асинхронная итерация, `setup_async`, `feed_async`, `finish_async`."""
+        return self._executor().session_async(self, input, parameters, preferred_execution)
+
+
+class Encoder(Effector):
+    """Кодировщик: сырьё → кодированный формат; объявляет сжатие без потерь и с потерями (оба «нет» — легально)."""
+
+    KIND = KIND_ENCODER
+    __slots__ = ('_lossless_compression', '_lossy_compression')
+
+    def __init__(self, *, lossless_compression=None, lossy_compression=None, **passport):
+        super().__init__(**passport)
+        self._lossless_compression = lossless_compression
+        self._lossy_compression = lossy_compression
+
+    @property
+    def lossless_compression(self):
+        return self._lossless_compression
+
+    @property
+    def lossy_compression(self):
+        return self._lossy_compression
+
+
+class Decoder(Effector):
+    """Декодировщик: кодированный формат → сырьё."""
+
+    KIND = KIND_DECODER
+    __slots__ = ()
+
+
+class Processor(Effector):
+    """Обработчик: тот же тип на входе и выходе (`types`); извлекатель — обработчик с именем по роли `extractor_`."""
+
+    KIND = KIND_PROCESSOR
+    __slots__ = ('_autoconvert',)
+
+    def __init__(self, *, types=(), autoconvert=False, **passport):
+        super().__init__(input_types=types, output_types=types, **passport)
+        self._autoconvert = autoconvert
+
+    @property
+    def autoconvert(self):
+        return self._autoconvert
+
+
+class Converter(Effector):
+    """Конвертер: словарь пар «тип входа → тип выхода»."""
+
+    KIND = KIND_CONVERTER
+    __slots__ = ('_pairs',)
+
+    def __init__(self, *, pairs=None, **passport):
+        pairs = dict(pairs or {})
+        outputs = []
+        for value in pairs.values():
+            if value not in outputs:
+                outputs.append(value)
+        super().__init__(input_types=tuple(pairs), output_types=tuple(outputs), **passport)
+        self._pairs = {key.casefold() if isinstance(key, str) else key: value.casefold() if isinstance(value, str)
+                       else value for key, value in pairs.items()}
+
+    @property
+    def pairs(self):
+        return dict(self._pairs)
+
+
+class Generator(Effector):
+    """Генератор: структура → контент; схема входа обязательна у маршрутизируемого."""
+
+    KIND = KIND_GENERATOR
+    __slots__ = ('_input_schema',)
+
+    def __init__(self, *, input_schema=None, **passport):
+        super().__init__(**passport)
+        self._input_schema = Schema(input_schema) if input_schema is not None else None
+
+    @property
+    def input_schema(self):
+        return self._input_schema
+
+
+class Analyzer(Effector):
+    """Анализатор: контент → структура; схема выхода обязательна у маршрутизируемого."""
+
+    KIND = KIND_ANALYZER
+    __slots__ = ('_output_schema', '_autoconvert')
+
+    def __init__(self, *, output_schema=None, autoconvert=False, **passport):
+        super().__init__(**passport)
+        self._output_schema = Schema(output_schema) if output_schema is not None else None
+        self._autoconvert = autoconvert
+
+    @property
+    def output_schema(self):
+        return self._output_schema
+
+    @property
+    def autoconvert(self):
+        return self._autoconvert
+
+
+#: Базовые классы сеанса — для гейтов («класс сеанса — наследник одного из них»).
+SESSION_BASES = (EffectorSession, AsyncEffectorSession)
