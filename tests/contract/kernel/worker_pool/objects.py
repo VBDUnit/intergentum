@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Образцы удалённых объектов воркера (ТЗ 1.11г §2.2): классы, генераторы, функции над несколькими объектами.
+Модуль импортируется по имени в воркере, как настоящий код задачи; внешний мир здесь трогается напрямую."""
+import asyncio
+import os
+import subprocess
+import sys
+import time
+
+#: Сюда «утекает» объект, который держит на себя ссылку вне таблицы воркера.
+LEAKED = []
+
+
+class Counter:
+    def __init__(self, start=0):
+        self.value = start
+
+    def add(self, step=1):
+        self.value += step
+        return self.value
+
+    async def add_async(self, step):
+        await asyncio.sleep(0)
+        self.value += step
+        return self.value
+
+    def pid(self):
+        return os.getpid()
+
+    def slow(self, seconds):
+        time.sleep(seconds)
+        return self.value
+
+
+class Leaky:
+    """Объект, который не умирает при удалении из таблицы: ссылка на него лежит в модуле."""
+
+    def __init__(self):
+        LEAKED.append(self)
+
+
+def numbers(count):
+    for index in range(count):
+        yield index
+
+
+async def numbers_async(count):
+    for index in range(count):
+        await asyncio.sleep(0)
+        yield index
+
+
+def endless_with_witness(path):
+    """Генератор: первый элемент сразу, второй — никогда (свидетель — файл с числом выданных)."""
+    with open(path, 'a', encoding='utf-8') as witness:
+        witness.write('1')
+    yield 'первый'
+    time.sleep(3600)
+    yield 'второй'
+
+
+def sum_counters(first, second):
+    return first.value + second.value
+
+
+def counter_type(obj):
+    return type(obj).__name__
+
+
+def spawn_grandchild():
+    """Запустить долгий процесс-внука и вернуть его pid (проверка убийства группы)."""
+    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3600)'])
+    return child.pid
+
+
+def make_local_class():
+    class Local:
+        pass
+    return Local
+
+
+def window(seconds):
+    """Окно исполнения `(начало, конец)` по монотонным часам машины (проверка одновременности по ключу)."""
+    start = time.monotonic()
+    time.sleep(seconds)
+    return start, time.monotonic()
