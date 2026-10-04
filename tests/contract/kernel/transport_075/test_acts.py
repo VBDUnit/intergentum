@@ -23,6 +23,15 @@ ECHO = [sys.executable, '-u', '-c',
 SLEEPER = [sys.executable, '-c', 'import time; time.sleep(60)']
 
 
+def _gone(pid):
+    """Процесс завершён: его нет или он зомби (ждёт уборки родителем)."""
+    try:
+        with open(f'/proc/{pid}/stat', encoding='ascii') as stat:
+            return stat.read().rsplit(')', 1)[1].split()[0] == 'Z'
+    except FileNotFoundError:
+        return True
+
+
 def _exit_with(code):
     return [sys.executable, '-c', f'import sys; sys.exit({code})']
 
@@ -92,6 +101,47 @@ class ProcActsTest(TransportAsyncContractCase):
             # Дать процессу завершиться, затем kill мёртвого → False; wait убирает зомби и отдаёт 0.
             self.assertEqual((await get(act_names.PROC_WAIT_ACT_NAME).run_async(dead.process, DEADLINE)).value, 0)
             for h in (handles, exited, dead):
+                for talon in (h.stdin, h.stdout, h.stderr):
+                    get(act_names.STDIO_CLOSE_ACT_NAME).run(talon)
+
+    async def test_kill_tree_is_explicit_and_needs_own_group(self):
+        """Дерево процессов ОС сама не убивает (ни POSIX, ни Windows): группа назначается при запуске
+        (`new_group`), убийство потомков — явной просьбой `proc.kill(tree=True)` (вердикт архитектора 1.11г)."""
+        kernel = self.make_transport_kernel()
+        get = kernel.acts.kernel_get_act_atomic
+        witness = os.path.join(tempfile.mkdtemp(prefix='fmaos-tree-'), 'pid.txt')
+        parent = [sys.executable, '-c',
+                  'import subprocess, sys, time\n'
+                  'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
+                  f'open({witness!r}, "w").write(str(child.pid))\n'
+                  'time.sleep(60)\n']
+        with as_module('owner'):
+            handles = get(act_names.PROC_SPAWN_ACT_NAME).run(parent, None, None, True).value
+            deadline = time.monotonic() + DEADLINE
+            while not (os.path.exists(witness) and open(witness).read()) and time.monotonic() < deadline:
+                await asyncio.sleep(0.02)
+            grandchild = int(open(witness).read())
+            try:
+                self.assertTrue(get(act_names.PROC_KILL_ACT_NAME).run(handles.process, False).value)
+                await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, 0.5)
+                self.assertFalse(_gone(grandchild), 'без tree убит только сам процесс, потомок жив')
+                self.assertFalse(get(act_names.PROC_KILL_ACT_NAME).run(handles.process, True).value,
+                                 'сам процесс уже завершён')
+                for _ in range(100):
+                    if _gone(grandchild):
+                        break
+                    await asyncio.sleep(0.05)
+                self.assertTrue(_gone(grandchild), 'tree=True убивает группу и после выхода лидера')
+            finally:
+                if not _gone(grandchild):
+                    os.kill(grandchild, 9)
+            await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, DEADLINE)
+            plain = get(act_names.PROC_SPAWN_ACT_NAME).run(SLEEPER, None, None).value
+            with self.assertRaises(ValueError):
+                get(act_names.PROC_KILL_ACT_NAME).run(plain.process, True)    # без своей группы дерева нет
+            self.assertTrue(get(act_names.PROC_KILL_ACT_NAME).run(plain.process).value)
+            await get(act_names.PROC_WAIT_ACT_NAME).run_async(plain.process, DEADLINE)
+            for h in (handles, plain):
                 for talon in (h.stdin, h.stdout, h.stderr):
                     get(act_names.STDIO_CLOSE_ACT_NAME).run(talon)
 
