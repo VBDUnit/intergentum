@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""ТЗ 1.11г §1 п.21–24, §2.6: цепочка — объект, исполняется сама; звенья по осям «принимает / отдаёт» (элемент или
+поток), мощность цепочки как в LINQ; исполнение ленивое; синхронно — только если все звенья могут; подряд идущие
+пуловые звенья объединяются в одном воркере, и результат байт-в-байт тот же; ошибка называет звено; ручная сборка
+проверяет совместимость."""
+import os
+import tempfile
+
+from kernel.events import FORM_SYNC
+from kernel.multimodal import (EXECUTION_POOL_ONLY, Analyzer, Converter, EffectorChainError, EffectorExecutionError,
+                               Field, Generator, Processor, Schema)
+from kernel.workers import WORKER_ACQUIRED
+from tests.contract.kernel.multimodal_manager import samples
+from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module, within
+
+TEXT = ('text/plain',)
+
+
+class ChainTest(MultimodalAsyncCase):
+    def frames(self, kernel, **kwargs):
+        return self.register(kernel, Processor(name='processor_text_frames', session=samples.Frames, types=TEXT,
+                                               output_stream=True, parameters=(Field('start', 'int', default=0),),
+                                               **kwargs))
+
+    def upper(self, kernel, **kwargs):
+        return self.register(kernel, self.processor(**kwargs))
+
+    def chain(self, kernel, *names):
+        return kernel.multimodal.kernel_build_chain_atomic(names)
+
+    async def test_stream_through_item_link_stays_a_stream(self):
+        kernel = self.make_kernel()
+        self.frames(kernel)
+        self.upper(kernel)
+        chain = self.chain(kernel, 'processor_text_frames', 'processor_text_upper')
+        self.assertTrue(chain.output_stream, 'разовое звено над потоком — отображение')
+        self.assertEqual([c.text for c in chain.iterate(self.text('3'))], ['КАДР 0', 'КАДР 1', 'КАДР 2'])
+        self.assertEqual([c.text async for c in chain.iterate_async(self.text('2'), {'processor_text_upper':
+                                                                                    {'suffix': '!'}})],
+                         ['КАДР 0!', 'КАДР 1!'])
+
+    async def test_aggregator_makes_a_single_result(self):
+        kernel = self.make_kernel()
+        self.frames(kernel)
+        self.register(kernel, Processor(name='processor_text_join', session=samples.Concat, types=TEXT,
+                                        input_stream=True))
+        chain = self.chain(kernel, 'processor_text_frames', 'processor_text_join')
+        self.assertFalse(chain.output_stream)
+        self.assertEqual((await within(chain.run_async(self.text('3')))).text, 'кадр 0кадр 1кадр 2')
+        with self.assertRaises(EffectorChainError):
+            chain.iterate(self.text('3'))                        # одиночный результат не итерируется
+
+    async def test_lazy_execution_takes_first_item_of_endless_stream(self):
+        kernel = self.make_kernel()
+        self.register(kernel, Processor(name='processor_text_endless', session=samples.EndlessWithWitness,
+                                        types=TEXT, output_stream=True))
+        self.upper(kernel)
+        chain = self.chain(kernel, 'processor_text_endless', 'processor_text_upper')
+        with tempfile.TemporaryDirectory() as folder:
+            iterator = chain.iterate_async(self.text(os.path.join(folder, 'w')))
+            self.assertEqual((await within(iterator.__anext__())).text, 'ПЕРВЫЙ')
+            await iterator.aclose()
+
+    async def test_sync_only_when_all_links_can(self):
+        kernel = self.make_kernel()
+        self.upper(kernel)
+        self.register(kernel, Processor(name='processor_text_count', session=samples.AsyncCounter, types=TEXT,
+                                        output_stream=True))
+        self.assertTrue(self.chain(kernel, 'processor_text_upper').can_run_sync())
+        mixed = self.chain(kernel, 'processor_text_count', 'processor_text_upper')
+        self.assertFalse(mixed.can_run_sync())
+        with self.assertRaises(EffectorExecutionError):
+            list(mixed.iterate(self.text('-')))
+        self.assertEqual([c.text async for c in mixed.iterate_async(self.text('-'))], ['1', '0'])
+
+    async def test_error_names_the_link(self):
+        kernel = self.make_kernel()
+        self.upper(kernel)
+        self.register(kernel, self.analyzer('analyzer_text_failing', session=samples.Failing, input_types=TEXT))
+        chain = self.chain(kernel, 'processor_text_upper', 'analyzer_text_failing')
+        with self.assertRaises(ValueError) as caught:
+            await within(chain.run_async(self.text('x')))
+        self.assertIn('битый вход', str(caught.exception))
+        self.assertIn('analyzer_text_failing', ' '.join(getattr(caught.exception, '__notes__', ())),
+                      'исключение тела звена несёт заметку с именем звена (тип сохранён)')
+
+    async def test_manual_build_checks_compatibility_and_positions(self):
+        kernel = self.make_kernel()
+        self.upper(kernel)
+        self.register(kernel, self.decoder())
+        self.register(kernel, Analyzer(name='analyzer_text_describe', session=samples.Describe, input_types=TEXT,
+                                       output_schema=Schema((Field('title', 'str'), Field('width', 'int')))))
+        self.register(kernel, Generator(name='generator_text_painter', session=samples.Painter, output_types=TEXT,
+                                        input_schema=Schema((Field('title', 'str'), Field('width', 'float')))))
+        with self.assertRaises(EffectorChainError):
+            self.chain(kernel, 'processor_text_upper', 'decoder_test_packed')        # типы не сходятся
+        with self.assertRaises(EffectorChainError):
+            self.chain(kernel, 'analyzer_text_describe', 'processor_text_upper')     # после анализатора — генератор
+        with self.assertRaises(EffectorChainError):
+            self.chain(kernel, 'processor_text_upper', 'generator_text_painter')     # генератор — первым
+        chain = self.chain(kernel, 'analyzer_text_describe', 'generator_text_painter', 'processor_text_upper')
+        self.assertEqual((await within(chain.run_async(self.text('ab')))).text, 'AB:2.0')
+        with self.assertRaises(EffectorChainError):
+            self.chain(kernel)
+        with self.assertRaises(EffectorChainError):
+            self.chain(kernel, 'processor_text_ghost')
+
+
+class FusionTest(MultimodalAsyncCase):
+    def pooled(self, kernel, name, session, **kwargs):
+        return self.register(kernel, Processor(name=name, session=session, types=TEXT, execution=EXECUTION_POOL_ONLY,
+                                               **kwargs))
+
+    def acquisitions(self, kernel):
+        seen = []
+
+        def handler(payload):
+            seen.append(payload.worker)
+
+        with as_module('observer'):
+            kernel.events.kernel_subscribe_atomic(WORKER_ACQUIRED, handler, FORM_SYNC)
+        return seen
+
+    async def test_fused_and_unfused_give_the_same_result(self):
+        kernel = self.make_kernel()
+        self.pooled(kernel, 'processor_text_frames', samples.Frames, output_stream=True,
+                    parameters=(Field('start', 'int', default=0),))
+        self.pooled(kernel, 'processor_text_pid', samples.PidText)
+        self.pooled(kernel, 'processor_text_upper', samples.Upper, parameters=(Field('suffix', 'str', default=''),))
+        chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_frames', 'processor_text_pid',
+                                                             'processor_text_upper'))
+        seen = self.acquisitions(kernel)
+        fused = [c.text async for c in chain.iterate_async(self.text('3'))]
+        fused_acquisitions = len(seen)
+        pids = {text.rsplit('@', 1)[1] for text in fused}
+        self.assertEqual(len(pids), 1, 'объединённый сегмент — один воркер')
+        self.assertNotEqual(pids.pop(), str(os.getpid()))
+        self.assertEqual(fused_acquisitions, 1, 'сегмент — одна аренда')
+        unfused = [c.text async for c in chain.iterate_async(self.text('3'), fuse=False)]
+        self.assertEqual([t.rsplit('@', 1)[0] for t in fused], [t.rsplit('@', 1)[0] for t in unfused])
+        self.assertGreater(len(seen) - fused_acquisitions, 1, 'без объединения — аренда на звено')

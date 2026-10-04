@@ -155,3 +155,34 @@ class Painter(SingleShotSession):
 
 class Plain:
     """Не сеанс."""
+
+
+class Retype(SingleShotSession):
+    """Конвертер для маршрутов: текст + «>тип», подсказка — тип из параметра `to` (умолчание у каждой регистрации)."""
+
+    def process(self, input, parameters):
+        return TextChunk(f'{input.text}>{parameters["to"]}', type_hint=parameters['to'])
+
+
+class AsyncRetype(AsyncSingleShotSession):
+    async def process(self, input, parameters):
+        return TextChunk(f'{input.text}>{parameters["to"]}', type_hint=parameters['to'])
+
+
+class PidText(SingleShotSession):
+    """Обработчик: дописать pid исполнителя."""
+
+    def process(self, input, parameters):
+        return TextChunk(f'{input.text}@{os.getpid()}', type_hint=input.type_hint)
+
+
+class Describe(SingleShotSession):
+    """Анализатор → структура `{title, width}` для сцепки с генератором."""
+
+    def process(self, input, parameters):
+        return {'title': input.text, 'width': len(input.text)}
+
+
+class TextLength(SingleShotSession):
+    def process(self, input, parameters):
+        return {'value': len(input.text)}
