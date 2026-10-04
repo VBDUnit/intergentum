@@ -23,10 +23,15 @@ from kernel.serialization.structural import (BODY_FILE_REF, DetachedUnpackContex
 from kernel.tasks import schedule_or_defer_kernel_task
 from kernel.transport import (KIND_ERROR, ChildProcess, NativeTransportProtocol, Transceiver, TransportClosedError,
                               TransportError)
-from kernel.workers.errors import (RemoteProtocolError, RemoteTaskError, RemoteTaskTimeoutError, RemoteWorkerBusyError,
-                                   RemoteWorkerDiedError, RemoteWorkerStoppedError)
-from kernel.workers.executor import failure_of, resolve_callable, result_pack_modes
-from kernel.workers.tasks import CallTask, ExitTask, TaskFailure, TaskResult
+from kernel.workers.errors import (RemoteObjectError, RemoteProtocolError, RemoteTaskError, RemoteTaskTimeoutError,
+                                   RemoteWorkerBusyError, RemoteWorkerDiedError, RemoteWorkerStoppedError)
+from kernel.workers.events import (REASON_STOP, REASON_TIMEOUT, WORKER_DIED, WORKER_STARTED, WORKER_STOPPED,
+                                   WORKER_TASK_FINISHED, WORKER_TASK_STARTED, emit_worker_event)
+from kernel.workers.executor import WorkerSide, failure_of, result_pack_modes
+from kernel.workers.tasks import (CallMethodTask, CallTask, ClearObjectsTask, CreateObjectTask, ExitTask,
+                                  GetAttributeTask, NextTask, ObjectsCleared, ReleaseObjectTask, RemoteObjectRef,
+                                  SetAttributeTask, TaskFailure, TaskResult, callable_path, check_references)
+from sync.atomic import Atomic
 from sync.async_floor import AsyncManualResetEvent
 from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle, spawn_task
@@ -92,7 +97,8 @@ def _interpret(reply, name):
 class WorkerBackend:
     """Абстрактный бэкенд: исполнить задачу, остановиться."""
 
-    async def call_async(self, task, timeout):
+    async def call_async(self, task, timeout, on_start):
+        """Исполнить задачу; `on_start()` — ровно один раз, когда воркер готов и задача уходит на исполнение."""
         raise NotImplementedError
 
     async def stop_async(self, mode, timeout):
@@ -102,11 +108,12 @@ class WorkerBackend:
 class ProcessWorkerBackend(WorkerBackend):
     """Задача исполняется в дочернем процессе (`ChildProcess` + `Transceiver` 11б); процесс поднимается лениво."""
 
-    def __init__(self, kernel, *, owner_context, name, pack_modes):
+    def __init__(self, kernel, *, owner_context, name, pack_modes, emit):
         self._kernel = kernel
         self._owner_context = owner_context
         self._name = name
         self._pack_modes = pack_modes
+        self._emit = emit
         self._quantum = kernel.settings.transport_wait_quantum
         self._child = None
         self._link = None
@@ -128,8 +135,8 @@ class ProcessWorkerBackend(WorkerBackend):
             handle.cancel()
             raise
 
-    async def call_async(self, task, timeout):
-        return await self._in_owner(self._call, task, timeout)
+    async def call_async(self, task, timeout, on_start):
+        return await self._in_owner(self._call, task, timeout, on_start)
 
     async def stop_async(self, mode, timeout):
         return await self._in_owner(self._stop, mode, timeout)
@@ -139,12 +146,14 @@ class ProcessWorkerBackend(WorkerBackend):
     async def _ensure_started(self):
         if self._link is not None:
             return
+        # Своя группа процессов: убийство воркера убивает и процессы, которые запустил код задач.
         self._child = await ChildProcess.spawn_async(self._kernel, (self._kernel.executable, '-m', EXECUTOR_MODULE), cwd=ROOT,
-                                                     name=f'worker.{self._name}')
+                                                     new_group=True, name=f'worker.{self._name}')
         protocol = NativeTransportProtocol(pack_modes=self._pack_modes, unpack_context=KernelUnpackContext(self._kernel),
                                            kernel=self._kernel, max_unit_bytes=self._kernel.settings.transport_max_unit_bytes)
         self._link = Transceiver(self._child.channel(), protocol, alive=self._child.alive_non_atomic,
                                  kernel=self._kernel, quantum=self._quantum, name=f'worker.{self._name}')
+        self._emit(WORKER_STARTED)
 
     async def _finish_process(self):
         """Закрыть приёмопередатчик и процесс (идемпотентно); код выхода — запомнить."""
@@ -166,6 +175,7 @@ class ProcessWorkerBackend(WorkerBackend):
         self._dead = RemoteWorkerDiedError(f'воркер «{self._name}» умер ({type(cause).__name__}: {cause})',
                                            exit_code=code, stderr_tail=child.stderr_tail)
         await self._finish_process()
+        self._emit(WORKER_DIED, status=f'exit {code}')
         raise self._dead from cause
 
     async def _receive(self, link, timeout):
@@ -180,15 +190,17 @@ class ProcessWorkerBackend(WorkerBackend):
             await self._child.kill_async()
             await self._finish_process()
             self._dead = RemoteWorkerStoppedError(f'воркер «{self._name}» убит по таймауту задачи')
+            self._emit(WORKER_STOPPED, reason=REASON_TIMEOUT)
             raise RemoteTaskTimeoutError(f'задача воркера «{self._name}» не уложилась в {timeout} с: воркер убит, '
                                          f'повтора не будет') from None
 
-    async def _call(self, task, timeout):
+    async def _call(self, task, timeout, on_start):
         if self._dead is not None:
             raise self._dead
         if self._finished:
             raise RemoteWorkerStoppedError(f'воркер «{self._name}» остановлен')
         await self._ensure_started()
+        on_start()
         link = self._link
         hold_id = None
         try:
@@ -228,6 +240,7 @@ class ProcessWorkerBackend(WorkerBackend):
         await self._finish_process()
         if self._dead is None:
             self._dead = RemoteWorkerStoppedError(f'воркер «{self._name}» остановлен')
+        self._emit(WORKER_STOPPED, reason=REASON_STOP)
         return self._exit_code
 
 
@@ -235,9 +248,12 @@ class InProcessWorkerBackend(WorkerBackend):
     """Задача исполняется в текущем процессе; аргументы и результат проходят ту же укладку, что у процесса
     (нативный протокол без канала: кодировать → декодировать) — копии, и несериализуемое ловится сразу."""
 
-    def __init__(self, kernel, *, name, pack_modes):
+    def __init__(self, kernel, *, name, pack_modes, emit):
         self._kernel = kernel
         self._name = name
+        self._emit = emit
+        self._started = False
+        self._side = WorkerSide(call=self._call_body)
         self._quantum = kernel.settings.transport_wait_quantum
         self._to_worker = NativeTransportProtocol(pack_modes=pack_modes, unpack_context=DetachedUnpackContext(),
                                                   kernel=kernel)
@@ -259,8 +275,8 @@ class InProcessWorkerBackend(WorkerBackend):
         finally:
             _release_hold(self._kernel, hold_id)
 
-    async def _invoke(self, module, qualname, args, kwargs):
-        fn = resolve_callable(module, qualname)
+    async def _call_body(self, fn, args, kwargs):
+        """Синхронное тело — в пуле потоков слоя (поток цикла не душится), корутина — `await`."""
         if inspect.iscoroutinefunction(fn):
             return await fn(*args, **kwargs)
         result = await run_blocking(functools.partial(fn, *args, **kwargs), sanity=self._kernel_alive,
@@ -271,16 +287,20 @@ class InProcessWorkerBackend(WorkerBackend):
 
     async def _execute(self, task):
         try:
-            value = await task.do_work(self._invoke)
+            value = await task.do_work(self._side)
         except Exception as error:             # граница задачи — как у исполнителя воркера
             return failure_of(error)
         return TaskResult(value)
 
-    async def call_async(self, task, timeout):
+    async def call_async(self, task, timeout, on_start):
         if self._broken is not None:
             raise self._broken
         if self._stopped:
             raise RemoteWorkerStoppedError(f'воркер «{self._name}» остановлен')
+        if not self._started:
+            self._started = True
+            self._emit(WORKER_STARTED)
+        on_start()
         copy = await self._through(self._to_worker, task)
         if timeout is None:
             reply = await self._execute(copy)
@@ -297,33 +317,47 @@ class InProcessWorkerBackend(WorkerBackend):
         return _interpret(await self._through(self._to_host, reply), self._name)
 
     async def stop_async(self, mode, timeout):
+        if not self._stopped and self._started:
+            self._emit(WORKER_STOPPED, reason=REASON_STOP)
         self._stopped = True
         return None
 
 
-class RemoteWorker:
-    """Воркер: `run_async` — одна задача за раз; `wait_idle_async` — дождаться текущей; `stop_async` — остановить."""
+#: Отпечатки воркеров в процессе родителя: ссылка на удалённый объект привязана к своему воркеру.
+_TOKENS = Atomic(0)
 
-    def __init__(self, kernel, *, mode=MODE_PROCESS, name, pack_modes=None):
+
+class RemoteWorker:
+    """Воркер: одна задача за раз — вызов функции (`run_async`) или работа с удалённым объектом (`create_async`,
+    `call_async`, `get_async`, `set_async`, `release_async`, `next_async`, `clear_objects_async`);
+    `wait_idle_async` — дождаться текущей задачи; `stop_async` — остановить."""
+
+    def __init__(self, kernel, *, mode=MODE_PROCESS, name, pack_modes=None, pool_name=None):
         if kernel is None:
             raise TypeError('RemoteWorker: нужно ядро — процесс запускается актом, чанки восстанавливает ядро')
         if mode not in MODES:
             raise ValueError(f'режим воркера — один из {MODES}, получено {mode!r}')
         if not isinstance(name, str) or not name:
             raise TypeError('имя воркера обязательно — по нему он виден в диагностике')
+        if pool_name is not None and (not isinstance(pool_name, str) or not pool_name):
+            raise TypeError('имя пула воркера — непустая строка или None')
         modes = pack_modes if pack_modes is not None else default_pack_modes()
+        self._kernel = kernel
         self._name = name
         self._mode = mode
+        self._pool_name = pool_name
+        self._token = _TOKENS.increment()
         if mode == MODE_PROCESS:
             self._backend = ProcessWorkerBackend(kernel, owner_context=contextvars.copy_context(), name=name,
-                                                 pack_modes=modes)
+                                                 pack_modes=modes, emit=self._emit)
         else:
-            self._backend = InProcessWorkerBackend(kernel, name=name, pack_modes=modes)
+            self._backend = InProcessWorkerBackend(kernel, name=name, pack_modes=modes, emit=self._emit)
         quantum = kernel.settings.transport_wait_quantum
         self._idle = AsyncManualResetEvent(name=f'workers.{name}.idle', quantum=quantum)
         self._idle.set()
         self._busy = False
         self._stopped = False
+        self._unreleased = set()
 
     @property
     def name(self):
@@ -334,11 +368,24 @@ class RemoteWorker:
         return self._mode
 
     @property
+    def pool_name(self):
+        return self._pool_name
+
+    @property
     def is_busy(self):
         return self._busy
 
-    async def run_async(self, fn, args=(), kwargs=None, *, timeout=None, post=None):
-        """Исполнить `fn(*args, **kwargs)` и вернуть результат; `post(TaskOutcome)` — всегда, ровно один раз."""
+    def unreleased_count(self):
+        """Сколько удалённых объектов создано и не освобождено через `release_async` (учёт у хоста)."""
+        return len(self._unreleased)
+
+    def _emit(self, event, *, status=None, reason=None):
+        emit_worker_event(self._kernel, event, pool=self._pool_name, worker=self._name, status=status, reason=reason)
+
+    # --- задачи ---
+
+    async def _run(self, make_task, timeout, post):
+        """Общий ход любой задачи: проверки, одна за раз, исход и хост-постметод — всегда, ровно один раз."""
         if post is not None and not callable(post):
             raise TypeError('хост-постметод — вызываемый объект от исхода или None')
         if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0):
@@ -350,13 +397,19 @@ class RemoteWorker:
         self._busy = True
         self._idle.clear()
         status, error = OUTCOME_BROKEN, None
+        started = []
+
+        def on_start():
+            started.append(True)
+            self._emit(WORKER_TASK_STARTED)
+
         try:
-            task = CallTask.from_callable(fn, args, kwargs)
-            value = await self._backend.call_async(task, timeout)
+            task = make_task()
+            value = await self._backend.call_async(task, timeout, on_start)
             status = OUTCOME_OK
             return value
-        except (RemoteTaskError, StructureError, TypeError) as caught:
-            status, error = OUTCOME_FAILED, caught      # исключение задачи или укладки: воркер цел
+        except (RemoteTaskError, RemoteObjectError, StructureError, TypeError) as caught:
+            status, error = OUTCOME_FAILED, caught      # исключение задачи, ссылки или укладки: воркер цел
             raise
         except RemoteWorkerDiedError as caught:
             status, error = OUTCOME_DIED, caught
@@ -370,8 +423,77 @@ class RemoteWorker:
         finally:
             self._busy = False
             self._idle.set()
+            if started:
+                self._emit(WORKER_TASK_FINISHED, status=status)
             if post is not None:
                 post(TaskOutcome(status, error))
+
+    def _own(self, ref):
+        if not isinstance(ref, RemoteObjectRef):
+            raise TypeError(f'ссылка на удалённый объект — RemoteObjectRef, получено {type(ref).__name__}')
+        if ref.worker_token != self._token:
+            raise RemoteObjectError(f'ссылка {ref!r} — объект другого воркера, а не «{self._name}»: объекты живут '
+                                    f'только там, где созданы')
+        return ref.object_id
+
+    def _call_task(self, fn, args, kwargs):
+        kwargs = {} if kwargs is None else kwargs
+        task = CallTask.from_callable(fn, args, kwargs)
+        check_references(task.args, task.kwargs, self._token)
+        return task
+
+    async def run_async(self, fn, args=(), kwargs=None, *, timeout=None, post=None):
+        """Исполнить `fn(*args, **kwargs)` и вернуть результат; ссылки на объекты этого воркера на верхнем уровне
+        аргументов становятся в воркере живыми объектами; `post(TaskOutcome)` — всегда, ровно один раз."""
+        return await self._run(lambda: self._call_task(fn, args, kwargs), timeout, post)
+
+    async def create_async(self, fn, args=(), kwargs=None, *, timeout=None, post=None):
+        """Создать удалённый объект: вызвать класс или функцию по пути в воркере; вернуть ссылку на результат."""
+        def make():
+            module, qualname = callable_path(fn)
+            task = CreateObjectTask(module, qualname, args, kwargs)
+            check_references(task.args, task.kwargs, self._token)
+            return task
+
+        object_id = await self._run(make, timeout, post)
+        self._unreleased.add(object_id)
+        return RemoteObjectRef(object_id, self._token, self._name)
+
+    async def call_async(self, ref, name, args=(), kwargs=None, *, timeout=None, post=None):
+        """Вызвать метод удалённого объекта (асинхронный метод воркер дожидается)."""
+        def make():
+            task = CallMethodTask(self._own(ref), name, args, kwargs)
+            check_references(task.args, task.kwargs, self._token)
+            return task
+
+        return await self._run(make, timeout, post)
+
+    async def get_async(self, ref, name, *, timeout=None, post=None):
+        return await self._run(lambda: GetAttributeTask(self._own(ref), name), timeout, post)
+
+    async def set_async(self, ref, name, value, *, timeout=None, post=None):
+        def make():
+            task = SetAttributeTask(self._own(ref), name, value)
+            check_references((), {'value': value}, self._token)
+            return task
+
+        await self._run(make, timeout, post)
+
+    async def release_async(self, ref, *, timeout=None, post=None):
+        object_id = self._own(ref)
+        await self._run(lambda: ReleaseObjectTask(object_id), timeout, post)
+        self._unreleased.discard(object_id)
+
+    async def next_async(self, ref, *, timeout=None, post=None):
+        """Шаг итерации удалённого объекта: `(True, значение)` или `(False, None)` в конце."""
+        has, value = await self._run(lambda: NextTask(self._own(ref)), timeout, post)
+        return bool(has), value
+
+    async def clear_objects_async(self, *, timeout=None, post=None):
+        """Очистить таблицу объектов воркера: `ObjectsCleared(удалено, не_удалось)`; учёт неосвобождённых сброшен."""
+        deleted, failed = await self._run(ClearObjectsTask, timeout, post)
+        self._unreleased.clear()
+        return ObjectsCleared(deleted, failed)
 
     async def wait_idle_async(self, sanity, quantum=None):
         """Дождаться окончания текущей задачи; задачи нет — вернуться сразу."""
@@ -386,4 +508,5 @@ class RemoteWorker:
         return await self._backend.stop_async(mode, timeout)
 
     def debug_snapshot(self):
-        return {'name': self._name, 'mode': self._mode, 'busy': self._busy, 'stopped': self._stopped}
+        return {'name': self._name, 'mode': self._mode, 'pool': self._pool_name, 'busy': self._busy,
+                'stopped': self._stopped, 'unreleased': len(self._unreleased)}

@@ -185,6 +185,8 @@ class PoolTask(ThreadHandle):
         except BaseException as caught:      # см. _runner
             error = caught
         finally:
+            # Тело и аргументы после исполнения не нужны: ручку держит ждущий результата, и они жили бы с ней.
+            self._fn = self._args = self._context = None
             self._finish(result, error)
 
 
@@ -221,6 +223,9 @@ class _ThreadPool:
                 with self._lock.held(_pool_lock_sanity):
                     self._idle -= 1
             task._run()
+            # Отпустить исполненную задачу до ожидания следующей: иначе простаивающий воркер держит её результат
+            # (найдено очисткой таблицы объектов пула воркеров, заход 1.11г).
+            task = None
 
     def debug_snapshot(self):
         return {'workers': self._workers, 'idle': self._idle, 'queued': self._queue.size(),

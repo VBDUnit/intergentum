@@ -25,6 +25,7 @@ from kernel.globals.manager import KernelGlobalVariablesManager
 from kernel import language as language_module
 from kernel.rules.engine import KernelRulesEngine
 from kernel.tools.manager import KernelToolManager
+from kernel.workers import events as _worker_events  # noqa: F401 — объявление событий пула до старта менеджера событий
 from kernel.entities.random import process_random_bytes
 from kernel.lib.repetition import find_repetition
 from kernel.lock import KernelLock

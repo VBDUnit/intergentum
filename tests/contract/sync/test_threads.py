@@ -136,3 +136,21 @@ class RunBlockingTest(SyncAsyncContractCase):
             results = await asyncio.gather(*(run_blocking(len, b'x' * i, sanity=deadline_sanity(), quantum=QUANTUM)
                                              for i in range(16)))
             self.assertEqual(results, list(range(16)))
+
+    async def test_pool_does_not_keep_result_or_arguments_after_the_call(self):
+        """Исполненная задача пула не держит ни результат, ни аргументы: простаивающий поток пула и ручка после
+        выдачи результата не продлевают жизнь объектов (найдено очисткой объектов пула воркеров, заход 1.11г)."""
+        import gc
+        import weakref
+
+        class Box:
+            pass
+
+        argument = Box()
+        watch_argument = weakref.ref(argument)
+        result = await run_blocking(lambda box: Box(), argument, sanity=deadline_sanity(), quantum=QUANTUM)
+        watch_result = weakref.ref(result)
+        del argument, result
+        gc.collect()
+        self.assertIsNone(watch_result(), 'поток пула держит результат последней задачи')
+        self.assertIsNone(watch_argument(), 'задача пула держит аргументы после исполнения')

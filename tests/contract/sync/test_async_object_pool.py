@@ -140,6 +140,24 @@ class AsyncObjectPoolTest(SyncAsyncContractCase):
         factory.destroy_gate.set()
         await _until(lambda: factory.destroyed == [item])
 
+    async def test_release_hands_object_to_waiter_instead_of_destroying(self):
+        """Возвращённый объект, которого уже ждут, не уничтожается ради потолка свободных и не заменяется новым от
+        фабрики: ждущий получает его (найдено пулом воркеров, заход 1.11г: «вернул — уничтожил — ждущий родил новый»)."""
+        factory = _Factory()
+        pool = self._pool(factory, max_total=2, max_idle=0)
+        first = await pool.acquire_async(deadline_sanity(), QUANTUM)
+        second = await pool.acquire_async(deadline_sanity(), QUANTUM)
+        waiters = [asyncio.ensure_future(pool.acquire_async(deadline_sanity(), QUANTUM)) for _ in range(2)]
+        await asyncio.sleep(QUANTUM * 3)
+        pool.release(first)
+        pool.release(second)
+        got = await asyncio.wait_for(asyncio.gather(*waiters), 5)
+        self.assertEqual({id(item) for item in got}, {id(first), id(second)}, 'ждущие получили возвращённые')
+        self.assertEqual(factory.calls, 2, 'фабрика больше не звалась')
+        self.assertEqual(factory.destroyed, [])
+        for item in got:
+            pool.release(item)
+
     async def test_discard_destroys_and_does_not_return(self):
         factory = _Factory()
         pool = self._pool(factory, max_total=1, max_idle=1)

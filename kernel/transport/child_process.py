@@ -40,15 +40,16 @@ class ChildProcess:
             context=contextvars.copy_context(), reason=f'запуске дочернего процесса «{name}»')
 
     @classmethod
-    async def spawn_async(cls, kernel, argv, *, cwd=None, env=None, stderr_tail_bytes=None, name):
-        """Запустить процесс актом `proc.spawn` (блокировки запуска проверяет акт)."""
+    async def spawn_async(cls, kernel, argv, *, cwd=None, env=None, new_group=False, stderr_tail_bytes=None, name):
+        """Запустить процесс актом `proc.spawn` (блокировки запуска проверяет акт); `new_group` — в своей группе
+        процессов: убийство убивает группу целиком."""
         if kernel is None:
             raise TypeError('ChildProcess: нужно ядро — процесс запускается актом')
         if not isinstance(name, str) or not name:
             raise TypeError('имя дочернего процесса обязательно — по нему он виден в диагностике')
         settings = kernel.settings
         spawn = kernel.acts.kernel_get_act_atomic(act_names.PROC_SPAWN_ACT_NAME)
-        handles = spawn.run(tuple(argv), cwd, env).value
+        handles = spawn.run(tuple(argv), cwd, env, new_group).value
         return cls(kernel, handles,
                    stderr_tail_bytes=stderr_tail_bytes if stderr_tail_bytes is not None else settings.transport_stderr_tail_bytes,
                    name=name, quantum=settings.transport_wait_quantum)
@@ -135,9 +136,8 @@ class ChildProcess:
         return code
 
     async def kill_async(self):
-        """`True` — сигнал послан; `False` — процесс уже завершён."""
-        if self._exit_code is not None:
-            return False
+        """`True` — сигнал послан; `False` — процесс уже завершён. Процесс в своей группе добивается группой и после
+        выхода лидера, пока его талон не погашен уборкой."""
         try:
             return bool(self._kill_act.run(self._handles.process).value)
         except TalonError:

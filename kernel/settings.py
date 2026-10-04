@@ -139,8 +139,24 @@ TRANSPORT_SETTING_SPECS = {
     # Ожидание штатного завершения ребёнка при закрытии перед принудительным: 5 с.
     'transport_kill_timeout': (5.0, 'positive_seconds'),
 }
+#: Реакции пула воркеров на объекты, оставшиеся в воркере после аренды (ТЗ 1.11г §1 п.16).
+LEFTOVER_DISCARD = 'discard'
+LEFTOVER_WARN = 'warn'
+LEFTOVER_POLICIES = (LEFTOVER_DISCARD, LEFTOVER_WARN)
+#: Умолчания экземпляров пула воркеров (ТЗ 1.11г §1 п.16–17); экземпляр вправе задать своё в конструкторе.
+WORKERS_SETTING_SPECS = {
+    # Остались объекты, которые владелец аренды не освободил: `discard` — воркер списывается (падение воркера —
+    # штатный исход), `warn` — только предупреждение, объекты удаляются, воркер возвращается в пул.
+    'workers_leftover_objects': (LEFTOVER_DISCARD, LEFTOVER_POLICIES),
+    # Аренда без вызовов дольше этого — принудительный выход (воркер убит и списан); `None` — без предела.
+    'workers_lease_idle_timeout': (None, 'optional_positive_seconds'),
+    # Потолок аренд на один воркер, после него воркер пересоздаётся (против медленных утечек); 0 — без потолка.
+    'workers_max_leases_per_worker': (0, 'non_negative_int'),
+    # Писать оповещения ядра о событиях пулов воркеров (запуск, смерть, задачи, выдача и возврат).
+    'workers_trace_notifications': (False, 'bool'),
+}
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
-                       **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS}
+                       **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 

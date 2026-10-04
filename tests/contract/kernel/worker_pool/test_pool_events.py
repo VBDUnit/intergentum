@@ -77,6 +77,8 @@ class PoolEventsTest(WorkerAsyncCase):
         for expected in ('workers.worker_acquired', 'workers.worker_started', 'workers.worker_task_started',
                          'workers.worker_task_finished', 'workers.worker_released'):
             self.assertIn(expected, codes)
+
+    async def test_no_trace_notifications_without_setting(self):
         quiet = self.make_worker_kernel()
         await within(self.pool(quiet, name='quiet', max_workers=1, max_free=1).run_async(samples.add, (1, 2)))
         self.assertFalse([n for n in quiet.notifications.ring_snapshot() if n.code == 'workers.worker_started'],

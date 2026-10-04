@@ -1,20 +1,38 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Пул воркеров (ТЗ 1.11в §2.6) — объект, не подсистема: потолок всех воркеров, потолок свободных, воркеры наружу не
-отдаются. Выдача и возврат — `AsyncObjectPool` слоя `sync/`: фабрика создаёт незапущенный `RemoteWorker` (процесс
-стартует при первой задаче), деструктор — гибридная остановка. Хост-постметод задачи по исходу возвращает воркер
-(исход «цел») или списывает его (умер, убит, сломан) — по завершении задачи воркер сам возвращается в пул.
+"""Пул воркеров (ТЗ 1.11в §2.6, допил — ТЗ 1.11г §2.2) — объект, не подсистема: потолок всех воркеров, потолок
+свободных, воркеры наружу не отдаются. Выдача и возврат — `AsyncObjectPool` слоя `sync/`: фабрика создаёт незапущенный
+`RemoteWorker` (процесс стартует при первой задаче), деструктор — гибридная остановка. Хост-постметод задачи по исходу
+возвращает воркер (исход «цел») или списывает его (умер, убит, сломан).
+
+Аренда (`lease_async`) — один воркер на время блока: удалённые объекты и задачи над ними. При выходе воркер очищает
+таблицу объектов; остатки, утечка, сбой очистки, потолок аренд решают «вернуть или списать». Простой аренды дольше
+предела — воркер убит и списан. Лимит по ключу — потолок одновременных задач и аренд одного ключа, место берётся до
+выдачи воркера. События воркеров и пула — менеджером событий ядра; оповещения о них — по настройке ядра.
 
 Воркеры рождаются в контексте создателя пула: талоны их процессов принадлежат владельцу пула, задачи дают любые модули.
-Пул гасит его владелец (`close_async`); владельца гасит остановка системы (канон 070 §6).
+Пул гасит его владелец (`close_async`); владельца гасит остановка системы (канон 070 §6). Пул живёт в потоке цикла,
+к которому привязан (`AsyncObjectPool`); учёт ключей и аренд меняется только там, между точками ожидания.
 """
 import contextvars
+import weakref
 
 from kernel import system_acts
-from kernel.workers.errors import RemoteWorkerPoolClosedError
+from kernel.events import FORM_SYNC
+from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
+from kernel.settings import LEFTOVER_DISCARD, LEFTOVER_POLICIES, LEFTOVER_WARN
+from kernel.workers.errors import (RemoteLeaseExpiredError, RemoteWorkerError, RemoteWorkerPoolClosedError,
+                                   RemoteWorkerStoppedError)
+from kernel.workers.events import (REASON_CLEAR_FAILED, REASON_EXPIRED, REASON_LEAKED, REASON_LEFTOVERS,
+                                   REASON_MAX_LEASES, WORKER_ACQUIRED, WORKER_DISCARDED, WORKER_EVENTS,
+                                   WORKER_RELEASED, emit_worker_event, notification_code)
 from kernel.workers.worker import MODE_PROCESS, MODES, STOP_EMERGENCY, STOP_HYBRID, RemoteWorker
+from sync.async_floor import AsyncAutoResetEvent, AsyncLock, AsyncSemaphore
 from sync.async_pool import AsyncObjectPool
 from sync.errors import PoolClosedError, WaitExhaustedError
+from sync.tasks import spawn_task
+
+__all__ = ['RemoteWorkerPool', 'WorkerLease', 'LEFTOVER_DISCARD', 'LEFTOVER_WARN']
 
 
 def _check_count(label, value, minimum):
@@ -23,15 +41,26 @@ def _check_count(label, value, minimum):
     return value
 
 
+class _KeyGate:
+    """Место по ключу: семафор асинхронного этажа и число держателей и ждущих (запись живёт, пока оно не ноль)."""
+
+    __slots__ = ('semaphore', 'users')
+
+    def __init__(self, semaphore):
+        self.semaphore = semaphore
+        self.users = 0
+
+
 class RemoteWorkerPool:
     def __init__(self, kernel, *, max_workers=None, max_free=None, mode=MODE_PROCESS, name, task_timeout=None,
-                 pack_modes=None):
+                 pack_modes=None, max_per_key=0, leftover_policy=None, lease_idle_timeout=None, max_leases=None):
         if kernel is None:
             raise TypeError('RemoteWorkerPool: нужно ядро')
         if mode not in MODES:
             raise ValueError(f'режим воркеров — один из {MODES}, получено {mode!r}')
         if not isinstance(name, str) or not name:
             raise TypeError('имя пула обязательно — по нему он и его воркеры видны в диагностике')
+        settings = kernel.settings
         cpus = kernel.cpu_count
         self._kernel = kernel
         self._name = name
@@ -40,12 +69,29 @@ class RemoteWorkerPool:
         self._pack_modes = pack_modes
         self._max_workers = _check_count('max_workers', max_workers if max_workers is not None else max(2, cpus), 1)
         self._max_free = _check_count('max_free', max_free if max_free is not None else min(3, cpus), 0)
-        self._quantum = kernel.settings.transport_wait_quantum
+        self._max_per_key = _check_count('max_per_key', max_per_key, 0)
+        policy = leftover_policy if leftover_policy is not None else settings.workers_leftover_objects
+        if policy not in LEFTOVER_POLICIES:
+            raise ValueError(f'реакция на остатки объектов — одна из {LEFTOVER_POLICIES}, получено {policy!r}')
+        self._leftover_policy = policy
+        idle = lease_idle_timeout if lease_idle_timeout is not None else settings.workers_lease_idle_timeout
+        if idle is not None and (isinstance(idle, bool) or not isinstance(idle, (int, float)) or idle <= 0):
+            raise ValueError(f'предел простоя аренды — положительные секунды или None, получено {idle!r}')
+        self._lease_idle_timeout = idle
+        self._max_leases = _check_count('max_leases', max_leases if max_leases is not None
+                                        else settings.workers_max_leases_per_worker, 0)
+        self._quantum = settings.transport_wait_quantum
         self._owner_context = contextvars.copy_context()
         self._serial = 0
         self._closed = False
+        self._keys = {}
+        self._lease_counts = weakref.WeakKeyDictionary()
         self._pool = AsyncObjectPool(self._make_worker, destructor=self._destroy_worker, max_total=self._max_workers,
                                      max_idle=self._max_free, name=f'workers.{name}', quantum=self._quantum)
+        self._trace_subscriptions = ()
+        if settings.workers_trace_notifications:
+            self._trace_subscriptions = tuple(kernel.events.kernel_subscribe_atomic(event, self._trace, FORM_SYNC)
+                                              for event in WORKER_EVENTS)
 
     # --- свойства ---
 
@@ -61,18 +107,53 @@ class RemoteWorkerPool:
     def max_free(self):
         return self._max_free
 
+    @property
+    def max_per_key(self):
+        return self._max_per_key
+
+    @property
+    def leftover_policy(self):
+        return self._leftover_policy
+
+    @property
+    def lease_idle_timeout(self):
+        return self._lease_idle_timeout
+
+    @property
+    def max_leases(self):
+        return self._max_leases
+
     def worker_count(self):
         return self._pool.idle_count() + self._pool.issued_count()
 
     def idle_count(self):
         return self._pool.idle_count()
 
+    def key_count(self):
+        """Сколько ключей сейчас учтено (у ключа есть держатели или ждущие)."""
+        return len(self._keys)
+
+    # --- оповещения о событиях (по настройке ядра) ---
+
+    def _trace(self, payload):
+        if payload.pool == self._name:
+            detail = payload.status or payload.reason
+            self._kernel.notifications.kernel_notify_atomic(
+                SEVERITY_INFO, notification_code(payload.event),
+                f'пул «{self._name}», воркер «{payload.worker}»' + (f': {detail}' if detail else ''))
+
+    def _untrace(self):
+        subscriptions, self._trace_subscriptions = self._trace_subscriptions, ()
+        for subscription in subscriptions:
+            self._owner_context.copy().run(self._kernel.events.kernel_unsubscribe_atomic, subscription)
+
     # --- фабрика и деструктор ---
 
     async def _make_worker(self):
         self._serial += 1
         return self._owner_context.copy().run(RemoteWorker, self._kernel, mode=self._mode,
-                                              name=f'{self._name}-{self._serial}', pack_modes=self._pack_modes)
+                                              name=f'{self._name}-{self._serial}', pack_modes=self._pack_modes,
+                                              pool_name=self._name)
 
     @staticmethod
     async def _destroy_worker(worker):
@@ -81,23 +162,133 @@ class RemoteWorkerPool:
     def _open(self):
         return not self._closed and self._kernel.is_alive()
 
-    # --- задачи ---
+    def _emit(self, event, worker, reason=None):
+        emit_worker_event(self._kernel, event, pool=self._name, worker=worker.name, reason=reason)
 
-    async def run_async(self, fn, args=(), kwargs=None, *, timeout=None):
-        """Исполнить задачу свободным воркером (или новым, или дождавшись освободившегося); вернуть результат."""
+    # --- выдача, возврат, списание ---
+
+    async def _acquire(self):
         if self._closed:
             raise RemoteWorkerPoolClosedError(f'пул воркеров «{self._name}» закрыт')
         try:
             worker = await self._pool.acquire_async(self._open, self._quantum)
         except (PoolClosedError, WaitExhaustedError) as error:
             raise RemoteWorkerPoolClosedError(f'пул воркеров «{self._name}» закрыт') from error
-        pool = self._pool
+        self._emit(WORKER_ACQUIRED, worker)
+        return worker
 
-        def post(outcome):
-            (pool.release if outcome.worker_usable else pool.discard)(worker)
+    def _give_back(self, worker):
+        self._emit(WORKER_RELEASED, worker)
+        self._pool.release(worker)
 
-        return await worker.run_async(fn, args, kwargs, timeout=timeout if timeout is not None else self._task_timeout,
-                                      post=post)
+    def _discard(self, worker, reason):
+        self._lease_counts.pop(worker, None)
+        self._emit(WORKER_DISCARDED, worker, reason)
+        self._pool.discard(worker)
+
+    # --- лимит по ключу ---
+
+    async def _enter_key(self, key):
+        if key is None or not self._max_per_key:
+            return None
+        gate = self._keys.get(key)
+        if gate is None:
+            gate = self._keys[key] = _KeyGate(AsyncSemaphore(self._max_per_key, name=f'workers.{self._name}.key',
+                                                             quantum=self._quantum))
+        gate.users += 1
+        try:
+            await gate.semaphore.acquire(self._open, self._quantum)
+        except BaseException as error:
+            self._forget_key(key, gate)
+            if isinstance(error, WaitExhaustedError):
+                raise RemoteWorkerPoolClosedError(f'пул воркеров «{self._name}» закрыт') from error
+            raise
+        return gate
+
+    def _leave_key(self, key, gate):
+        if gate is not None:
+            gate.semaphore.release()
+            self._forget_key(key, gate)
+
+    def _forget_key(self, key, gate):
+        gate.users -= 1
+        if gate.users == 0 and self._keys.get(key) is gate:
+            del self._keys[key]
+
+    # --- задачи ---
+
+    async def run_async(self, fn, args=(), kwargs=None, *, timeout=None, key=None):
+        """Исполнить задачу свободным воркером (или новым, или дождавшись освободившегося); вернуть результат.
+        `key` — ключ лимита одновременных задач (`max_per_key`); место по ключу берётся до выдачи воркера."""
+        gate = await self._enter_key(key)
+        try:
+            worker = await self._acquire()
+
+            def post(outcome):
+                if outcome.worker_usable:
+                    self._give_back(worker)
+                else:
+                    self._discard(worker, outcome.status)
+
+            return await worker.run_async(fn, args, kwargs,
+                                          timeout=timeout if timeout is not None else self._task_timeout, post=post)
+        finally:
+            self._leave_key(key, gate)
+
+    def lease_async(self, key=None):
+        """Аренда воркера: `async with pool.lease_async() as lease:` — объекты и задачи на одном воркере."""
+        return _LeaseScope(self, key)
+
+    async def _open_lease(self, key):
+        gate = await self._enter_key(key)
+        try:
+            worker = await self._acquire()
+        except BaseException:
+            self._leave_key(key, gate)
+            raise
+        self._lease_counts[worker] = self._lease_counts.get(worker, 0) + 1
+        return WorkerLease(self, worker, key, gate)
+
+    async def _close_lease(self, lease):
+        """Выход из аренды: решить «вернуть или списать» по состоянию воркера; отдать место по ключу."""
+        worker = lease.worker
+        try:
+            if lease.expired:
+                self._discard(worker, REASON_EXPIRED)
+                return
+            if lease.broken is not None:
+                self._discard(worker, lease.broken)
+                return
+            leftovers = worker.unreleased_count()
+            if leftovers:
+                self._kernel.notifications.kernel_notify_atomic(
+                    SEVERITY_WARNING, 'workers.lease_leftovers',
+                    f'пул «{self._name}», воркер «{worker.name}»: аренда закрыта с {leftovers} неосвобождёнными '
+                    f'объектами (политика «{self._leftover_policy}»)')
+                try:
+                    report = await worker.clear_objects_async(timeout=self._task_timeout)
+                except RemoteWorkerError:
+                    self._discard(worker, REASON_CLEAR_FAILED)
+                    return
+                if report.failed:
+                    self._discard(worker, REASON_LEAKED)
+                    return
+                if self._leftover_policy == LEFTOVER_DISCARD:
+                    self._discard(worker, REASON_LEFTOVERS)
+                    return
+            if self._max_leases and self._lease_counts.get(worker, 0) >= self._max_leases:
+                self._discard(worker, REASON_MAX_LEASES)
+                return
+            self._give_back(worker)
+        finally:
+            self._leave_key(lease.key, lease.gate)
+
+    async def _expire_lease(self, lease):
+        self._kernel.notifications.kernel_notify_atomic(
+            SEVERITY_WARNING, 'workers.lease_expired',
+            f'пул «{self._name}», воркер «{lease.worker.name}»: аренда простаивала дольше '
+            f'{self._lease_idle_timeout} с — воркер убит и списан')
+        await lease.worker.stop_async(STOP_EMERGENCY)
 
     # --- закрытие ---
 
@@ -112,6 +303,7 @@ class RemoteWorkerPool:
         """Закрыть: новые задачи отвергаются. Штатно — занятые дожидаются (до `timeout` секунд, `None` — пока живо
         ядро), затем все гасятся гибридно; аварийно — занятые убиваются сразу. Повторный вызов — без эффекта."""
         self._closed = True
+        self._untrace()
         if emergency:
             await self._kill_issued()
         if timeout is None:
@@ -127,5 +319,110 @@ class RemoteWorkerPool:
     def debug_snapshot(self):
         snapshot = self._pool.debug_snapshot()
         snapshot.update(name=self._name, mode=self._mode, max_workers=self._max_workers, max_free=self._max_free,
-                        closed=self._closed)
+                        max_per_key=self._max_per_key, keys=len(self._keys), closed=self._closed)
         return snapshot
+
+
+class _LeaseScope:
+    """`async with` аренды: вход — выдать воркер, выход — вернуть или списать."""
+
+    __slots__ = ('_pool', '_key', '_lease')
+
+    def __init__(self, pool, key):
+        self._pool = pool
+        self._key = key
+        self._lease = None
+
+    async def __aenter__(self):
+        self._lease = await self._pool._open_lease(self._key)
+        return self._lease
+
+    async def __aexit__(self, *exc):
+        lease, self._lease = self._lease, None
+        await lease.close_async()
+        return False
+
+
+class WorkerLease:
+    """Аренда одного воркера пула: удалённые объекты и задачи на нём. Вызовы — по одному (замок асинхронного этажа);
+    таймаут на вызов — `task_timeout` пула. Смерть или таймаут ломают аренду; простой дольше предела — истекает."""
+
+    def __init__(self, pool, worker, key, gate):
+        self._pool = pool
+        self.worker = worker
+        self.key = key
+        self.gate = gate
+        self.broken = None
+        self.expired = False
+        self._closed = False
+        self._in_call = False
+        self._lock = AsyncLock(name=f'workers.{worker.name}.lease', quantum=pool._quantum)
+        self._activity = AsyncAutoResetEvent(name=f'workers.{worker.name}.lease_activity', quantum=pool._quantum)
+        self._watchdog = None
+        if pool.lease_idle_timeout is not None:
+            self._watchdog = spawn_task(self._watch, name=f'workers.{worker.name}.lease_watchdog')
+
+    def _alive(self):
+        return not self._closed and self._pool._open()
+
+    def _observe(self, outcome):
+        if not outcome.worker_usable:
+            self.broken = outcome.status
+
+    async def _watch(self):
+        """Сторож простоя: каждый вызов будит; не разбудили за предел и вызова нет — аренда истекла."""
+        while not self._closed and not self.expired:
+            woke = await self._activity.try_wait_for(self._pool.lease_idle_timeout)
+            if woke or self._closed or self._in_call:
+                continue
+            self.expired = True
+            await self._pool._expire_lease(self)
+
+    async def _call(self, method, *args, **kwargs):
+        if self.expired:
+            raise RemoteLeaseExpiredError(f'аренда воркера «{self.worker.name}» истекла по простою')
+        if self._closed:
+            raise RemoteWorkerStoppedError(f'аренда воркера «{self.worker.name}» закрыта')
+        await self._lock.acquire(self._alive, self._pool._quantum)
+        try:
+            if self.expired:
+                raise RemoteLeaseExpiredError(f'аренда воркера «{self.worker.name}» истекла по простою')
+            self._in_call = True
+            try:
+                return await method(*args, timeout=self._pool._task_timeout, post=self._observe, **kwargs)
+            finally:
+                self._in_call = False
+                self._activity.set()
+        finally:
+            self._lock.release()
+
+    async def run_async(self, fn, args=(), kwargs=None):
+        return await self._call(self.worker.run_async, fn, args, kwargs)
+
+    async def create_async(self, fn, args=(), kwargs=None):
+        return await self._call(self.worker.create_async, fn, args, kwargs)
+
+    async def call_async(self, ref, name, args=(), kwargs=None):
+        return await self._call(self.worker.call_async, ref, name, args, kwargs)
+
+    async def get_async(self, ref, name):
+        return await self._call(self.worker.get_async, ref, name)
+
+    async def set_async(self, ref, name, value):
+        return await self._call(self.worker.set_async, ref, name, value)
+
+    async def release_async(self, ref):
+        return await self._call(self.worker.release_async, ref)
+
+    async def next_async(self, ref):
+        return await self._call(self.worker.next_async, ref)
+
+    async def close_async(self):
+        """Закрыть аренду (зовёт выход из `async with`): сторож снят, воркер возвращён или списан."""
+        if self._closed:
+            return
+        self._closed = True
+        self._activity.set()
+        if self._watchdog is not None:
+            self._watchdog.cancel()
+        await self._pool._close_lease(self)

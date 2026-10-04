@@ -67,7 +67,9 @@ class LeaseTest(WorkerAsyncCase):
                                          workers_lease_idle_timeout=12.5)
         pool = self.pool(kernel)
         self.assertEqual((pool.leftover_policy, pool.max_leases, pool.lease_idle_timeout), (LEFTOVER_WARN, 7, 12.5))
-        self.assertEqual(self.pool(self.make_worker_kernel(), name='q').leftover_policy, LEFTOVER_DISCARD)
+
+    async def test_default_policy_discards(self):
+        self.assertEqual(self.pool(self.make_worker_kernel()).leftover_policy, LEFTOVER_DISCARD)
 
     async def test_max_leases_recreates_worker(self):
         kernel = self.make_worker_kernel()

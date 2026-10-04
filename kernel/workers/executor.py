@@ -10,14 +10,16 @@ stdin и этим дескриптором, нативный протокол (�
 стороны без ядра), `Transceiver` и крутит цикл «задача → `do_work` → ответ».
 
 Исключение задачи ловится на границе задачи и уезжает ответом-ошибкой; воркер жив. Задача завершения — ответ `0` и
-выход с кодом 0. Конец потока stdin (родитель закрыл канал или умер) — выход. Импорт по строке живёт в одной
+выход с кодом 0. Таблица удалённых объектов и разрешение ссылок — `WorkerSide` (общая с внутрипроцессным бэкендом). Конец потока stdin (родитель закрыл канал или умер) — выход. Импорт по строке живёт в одной
 функции — `resolve_callable` (узаконенное исключение правила `dynamic_import`): модуль импортируется один раз и
 держится до смерти воркера.
 """
+import gc
 import importlib
 import inspect
 import os
 import traceback
+import weakref
 
 from kernel.serialization.structural import (DetachedUnpackContext, PackModes, RECIPIENT_PROCESS_WITH_KERNEL,
                                              StructureError)
@@ -25,7 +27,8 @@ from kernel.transport.channel import DescriptorChannel
 from kernel.transport.errors import TransportClosedError
 from kernel.transport.native_protocol import NativeTransportProtocol
 from kernel.transport.transceiver import Transceiver
-from kernel.workers.tasks import TaskFailure, TaskResult, WorkerTask
+from kernel.workers.errors import RemoteObjectError
+from kernel.workers.tasks import RemoteObjectRef, TaskFailure, TaskResult, WorkerTask
 
 def resolve_callable(module, qualname):
     """Функция по пути: импорт модуля по имени (один раз — дальше из `sys.modules`) и спуск по полному имени."""
@@ -35,12 +38,100 @@ def resolve_callable(module, qualname):
     return target
 
 
-async def invoke_here(module, qualname, args, kwargs):
-    """Исполнить функцию в текущем потоке: синхронное тело — прямо (задача у воркера одна), корутина — `await`."""
-    result = resolve_callable(module, qualname)(*args, **kwargs)
+async def call_here(fn, args, kwargs):
+    """Позвать тело в текущем потоке: синхронное — прямо (задача у воркера одна), корутина — `await`."""
+    result = fn(*args, **kwargs)
     if inspect.isawaitable(result):
         result = await result
     return result
+
+
+def _step(iterator):
+    """Шаг обычного итератора без выпуска `StopIteration` наружу (в корутине он стал бы `RuntimeError`, PEP 479)."""
+    try:
+        return True, next(iterator)
+    except StopIteration:
+        return False, None
+
+
+class WorkerSide:
+    """Сторона исполнения задач воркера (ТЗ 1.11г §2.2): разрешение пути, вызов тела, таблица удалённых объектов.
+
+    Исполнитель и внутрипроцессный бэкенд различаются только способом звать тело — `call(fn, args, kwargs)`:
+    прямо или в пуле потоков слоя. Таблица и семантика задач — одни. Таблица живёт в одном потоке цикла и меняется
+    только между точками ожидания — гонок нет по построению (задача у воркера одна за раз)."""
+
+    def __init__(self, call=call_here):
+        self._call = call
+        self._objects = {}
+        self._next_id = 0
+
+    def object_count(self):
+        return len(self._objects)
+
+    def _object(self, object_id):
+        try:
+            return self._objects[object_id]
+        except KeyError:
+            raise RemoteObjectError(f'объекта #{object_id} в воркере нет: освобождён или не создавался') from None
+
+    def _resolve(self, args, kwargs):
+        """Ссылки на верхнем уровне аргументов → живые объекты таблицы."""
+        args = tuple(self._object(a.object_id) if isinstance(a, RemoteObjectRef) else a for a in args)
+        kwargs = {k: self._object(v.object_id) if isinstance(v, RemoteObjectRef) else v for k, v in kwargs.items()}
+        return args, kwargs
+
+    async def invoke(self, module, qualname, args, kwargs):
+        args, kwargs = self._resolve(args, kwargs)
+        return await self._call(resolve_callable(module, qualname), args, kwargs)
+
+    async def create(self, module, qualname, args, kwargs):
+        args, kwargs = self._resolve(args, kwargs)
+        made = await self._call(resolve_callable(module, qualname), args, kwargs)
+        object_id = self._next_id
+        self._next_id += 1
+        self._objects[object_id] = made
+        return object_id
+
+    async def call_method(self, object_id, name, args, kwargs):
+        target = self._object(object_id)
+        args, kwargs = self._resolve(args, kwargs)
+        return await self._call(getattr(target, name), args, kwargs)
+
+    async def get_attribute(self, object_id, name):
+        return getattr(self._object(object_id), name)
+
+    async def set_attribute(self, object_id, name, value):
+        setattr(self._object(object_id), name, value)
+
+    async def release(self, object_id):
+        self._object(object_id)
+        del self._objects[object_id]
+
+    async def next(self, object_id):
+        target = self._object(object_id)
+        if hasattr(target, '__anext__'):
+            try:
+                return True, await target.__anext__()
+            except StopAsyncIteration:
+                return False, None
+        return await self._call(_step, (target,), {})
+
+    async def clear(self):
+        """Очистить таблицу: `(удалено, не_удалось)`. Объект со слабой ссылкой удалён, только если после удаления
+        записи и сборки мусора он мёртв; живой — на него держится ссылка где-то ещё (утечка)."""
+        watchers = []
+        plain = 0
+        for target in self._objects.values():
+            try:
+                watchers.append(weakref.ref(target))
+            except TypeError:
+                plain += 1
+        self._objects.clear()
+        target = None
+        gc.collect()
+        failed = sum(1 for watcher in watchers if watcher() is not None)
+        return plain + len(watchers) - failed, failed
 
 
 def failure_of(error):
@@ -60,6 +151,7 @@ class WorkerExecutor:
         self._write_fd = write_fd
         self._name = name
         self._link = None
+        self._side = WorkerSide()
 
     def _parent_alive(self):
         """Родитель жив, пока процесс не переподчинён другому (сирота получает нового родителя)."""
@@ -69,7 +161,7 @@ class WorkerExecutor:
         if not isinstance(task, WorkerTask):
             return TaskFailure('RemoteProtocolError', f'воркер ждёт задачу, получено {type(task).__name__}', ''), False
         try:
-            value = await task.do_work(invoke_here)
+            value = await task.do_work(self._side)
         except Exception as error:             # граница задачи: исключение уезжает ответом, воркер жив
             return failure_of(error), False
         return TaskResult(value), task.ends_executor

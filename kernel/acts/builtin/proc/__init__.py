@@ -10,6 +10,7 @@
 единственное место ядра, где `subprocess` легален. Категории: `process`, `local`, у `spawn`/`kill` — `irreversible`.
 """
 import functools
+import os
 import subprocess
 
 from kernel.acts import names as act_names
@@ -23,6 +24,9 @@ CATEGORIES = ('process', 'local')
 IRREVERSIBLE = ('process', 'local', 'irreversible')
 #: Запас дедлайна блокирующего шага ожидания сверх таймаута вызывающего (вечного ожидания не существует).
 STEP_DEADLINE = 60.0
+#: Номер сигнала «убить» POSIX (стандарт фиксирует 9). Модуль `signal` в ядре не импортируется — инвариант встраивания
+#: (070 §8): ядро сигналами не владеет; послать ребёнку «убить» — то же, что `Popen.kill()`, только группе.
+SIGKILL = 9
 
 
 def _check_argv(argv):
@@ -42,17 +46,22 @@ def _check_env(env):
     return dict(env)
 
 
-def spawn(argv, cwd=None, env=None, *, quarantine):
-    """Запустить процесс; потоки — пайпы без буферизации; четыре талона карантина."""
+def spawn(argv, cwd=None, env=None, new_group=False, *, quarantine):
+    """Запустить процесс; потоки — пайпы без буферизации; четыре талона карантина. `new_group` — процесс в своей
+    группе (сессии): `proc.kill` убивает группу целиком, процессы, запущенные ребёнком, сиротами не остаются."""
     argv = _check_argv(argv)
     if cwd is not None and (not isinstance(cwd, str) or not cwd):
         raise ValueError('proc.spawn: cwd — непустая строка или None')
     env = _check_env(env)
+    if not isinstance(new_group, bool):
+        raise ValueError(f'proc.spawn: new_group — булево, получено {new_group!r}')
     try:
         process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   cwd=cwd, env=env, bufsize=0)
+                                   cwd=cwd, env=env, bufsize=0, start_new_session=new_group)
     except OSError as error:
         raise OSError(f'proc.spawn: не удалось запустить {argv[0]!r}: {error}') from None
+    # Признак своей группы живёт на объекте процесса: по нему `proc.kill` решает, убивать ли группу.
+    process.own_group = new_group and hasattr(os, 'killpg')
     return ProcessHandles(quarantine.issue_talon(process), quarantine.issue_talon(process.stdin),
                           quarantine.issue_talon(process.stdout), quarantine.issue_talon(process.stderr))
 
@@ -81,9 +90,17 @@ async def wait(talon, timeout, *, quarantine):
 
 
 def kill(talon, *, quarantine):
-    """Принудительно завершить: `True` — сигнал послан, `False` — процесс уже завершён."""
+    """Принудительно завершить: `True` — сигнал послан, `False` — процесс уже завершён. Процесс в своей группе —
+    убивается группа целиком (и тогда, когда сам лидер уже вышел, а его дети ещё живы)."""
     process = quarantine.by_talon(talon)
-    if process.poll() is not None:
+    exited = process.poll() is not None
+    if getattr(process, 'own_group', False):
+        try:
+            os.killpg(process.pid, SIGKILL)
+        except ProcessLookupError:
+            pass                               # группы уже нет: все вышли
+        return not exited
+    if exited:
         return False
     process.kill()
     return True
@@ -91,8 +108,8 @@ def kill(talon, *, quarantine):
 
 # --- асинхронные двойники (как у `fs.*`): то же тело в пуле слоя 006 ---
 
-async def spawn_async(argv, cwd=None, env=None, *, quarantine):
-    return await run_blocking(functools.partial(spawn, argv, cwd, env, quarantine=quarantine),
+async def spawn_async(argv, cwd=None, env=None, new_group=False, *, quarantine):
+    return await run_blocking(functools.partial(spawn, argv, cwd, env, new_group, quarantine=quarantine),
                               sanity=deadline_sanity(STEP_DEADLINE))
 
 
@@ -118,7 +135,8 @@ def _acts(kernel=None):
     from kernel.acts.builtin.providers import ActSpec
     T = ActArgument('talon', kind='talon')
     guard = functools.partial(_spawn_guard, kernel)
-    spawn_arguments = (ActArgument('argv', kind='list'), ActArgument('cwd', kind='path'), ActArgument('env', kind='dict'))
+    spawn_arguments = (ActArgument('argv', kind='list'), ActArgument('cwd', kind='path'), ActArgument('env', kind='dict'),
+                       ActArgument('new_group', kind='bool'))
     specs = (
         ActSpec(act_names.PROC_SPAWN_ACT_NAME, spawn, IRREVERSIBLE, spawn_arguments, SYNC,
                 'запустить процесс → талоны процесса и потоков', KIND_WRAPPED, PUBLIC, guard),

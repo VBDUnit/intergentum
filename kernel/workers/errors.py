@@ -55,3 +55,12 @@ class RemoteWorkerPoolClosedError(RemoteWorkerError):
 
 class RemoteProtocolError(RemoteWorkerError):
     """Собеседник прислал не то, что обещает протокол пула (не задачу воркеру, не ответ родителю)."""
+
+
+class RemoteObjectError(RemoteWorkerError):
+    """Ссылка на удалённый объект неверна: чужого воркера, вложенная в аргумент глубже верхнего уровня, неизвестна
+    воркеру (освобождена или не создавалась)."""
+
+
+class RemoteLeaseExpiredError(RemoteWorkerError):
+    """Аренда воркера истекла по простою: воркер убит и списан, вызовов больше нет."""
