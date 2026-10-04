@@ -106,3 +106,35 @@ class AsyncFail(AsyncLink):
 
     async def feed(self, item):
         raise ValueError("сбой звена")
+
+
+class SyncSeek(EffectorSession):
+    """Перемотка: поток `0..count-1`; `setup(start=…)` между шагами — следующий элемент с позиции `start`."""
+
+    def open(self, input=None):
+        self.count, self.position = int(input.text), 0
+
+    def setup(self, parameters):
+        if parameters.get('start') is not None:
+            self.position = parameters['start']
+
+    def next(self):
+        if self.position >= self.count:
+            return END_OF_STREAM
+        self.position += 1
+        return TextChunk(f'кадр {self.position - 1}', type_hint=TEXT)
+
+
+class AsyncSeek(AsyncEffectorSession):
+    async def open(self, input=None):
+        self.count, self.position = int(input.text), 0
+
+    async def setup(self, parameters):
+        if parameters.get('start') is not None:
+            self.position = parameters['start']
+
+    async def next(self):
+        if self.position >= self.count:
+            return END_OF_STREAM
+        self.position += 1
+        return TextChunk(f'кадр {self.position - 1}', type_hint=TEXT)

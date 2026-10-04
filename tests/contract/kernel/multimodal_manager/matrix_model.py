@@ -83,6 +83,10 @@ def chain_output_stream(links):
     return stream
 
 
+class NotSingle(AssertionError):
+    """Одиночная цепочка дала не ровно один результат (например, пустой поток перед звеном «элемент → элемент»)."""
+
+
 def run(links, value):
     """Результат цепочки: список элементов (поток) или один элемент."""
     stream = [value]
@@ -98,5 +102,5 @@ def run(links, value):
     if chain_output_stream(links):
         return stream
     if len(stream) != 1:
-        raise AssertionError(f'модель: одиночная цепочка дала {len(stream)} элементов')
+        raise NotSingle(f'модель: одиночная цепочка дала {len(stream)} элементов')
     return stream[0]
