@@ -186,3 +186,20 @@ class Describe(SingleShotSession):
 class TextLength(SingleShotSession):
     def process(self, input, parameters):
         return {'value': len(input.text)}
+
+
+#: Сколько раз анализатор токенов считал (проверка кеша чанка).
+TOKEN_CALLS = []
+
+
+class RawTokens(SingleShotSession):
+    """Анализатор токенов типа `test/raw`: размер / 10 (грубая формула по заголовку)."""
+
+    def process(self, input, parameters):
+        TOKEN_CALLS.append(input.size)
+        return {'value': input.size // 10}
+
+
+class HasDigit(SingleShotSession):
+    def process(self, input, parameters):
+        return {'value': any(char.isdigit() for char in input.text)}
