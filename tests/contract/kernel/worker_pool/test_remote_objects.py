@@ -5,7 +5,7 @@
 import os
 import tempfile
 
-from kernel.workers import (MODE_IN_PROCESS, MODE_PROCESS, ObjectsCleared, RemoteCallableError, RemoteObjectError,
+from kernel.workers import (MODE_IN_PROCESS, MODE_PROCESS, CallablePath, ObjectsCleared, RemoteCallableError, RemoteObjectError,
                             RemoteObjectRef, RemoteTaskError, RemoteTaskTimeoutError)
 from tests.contract.kernel.worker_pool import objects
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, within
@@ -116,3 +116,30 @@ class InProcessObjectsTest(_ObjectsContract, WorkerAsyncCase):
         _kernel, worker = self.make()
         ref = await within(worker.create_async(objects.Counter))
         self.assertEqual(await within(worker.call_async(ref, 'pid')), os.getpid())
+
+
+class CallablePathTest(WorkerAsyncCase):
+    """ТЗ 1.11г §2.4 (записка §4.2): путь к вызываемому без импорта у хоста — для кода внешней среды, который процесс
+    системы импортировать не может: вместо функции в задаче и создании объекта, и аргументом верхнего уровня."""
+
+    async def test_path_instead_of_function_and_class(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        module = 'tests.contract.kernel.worker_pool.objects'
+        ref = await within(worker.create_async(CallablePath(module, 'Counter'), (7,)))
+        self.assertEqual(await within(worker.call_async(ref, 'add')), 8)
+        self.assertEqual(await within(worker.run_async(CallablePath(module, 'sum_counters'), (ref, ref))), 16)
+
+    async def test_path_as_top_level_argument_becomes_the_callable(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        path = CallablePath('tests.contract.kernel.worker_pool.objects', 'Counter')
+        self.assertEqual(await within(worker.run_async(objects.instantiate_name, (path,))), 'Counter')
+
+    async def test_wrong_path_fails_in_the_worker(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        with self.assertRaises(RemoteTaskError):
+            await within(worker.run_async(CallablePath('tests.contract.kernel.worker_pool.objects', 'Ghost')))
+        with self.assertRaises(TypeError):
+            CallablePath('', 'X')

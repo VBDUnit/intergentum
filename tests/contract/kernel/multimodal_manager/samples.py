@@ -1,0 +1,157 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Образцы сеансов эффекторов для contract-тестов менеджера мультимодальности (ТЗ 1.11г §4). Модуль импортируется
+по имени и в воркере пула; внешний мир здесь трогается напрямую — это код эффекторов."""
+import asyncio
+import os
+import time
+
+from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
+from kernel.multimodal import (END_OF_STREAM, AsyncEffectorSession, AsyncSingleShotSession, EffectorSession,
+                               SingleShotSession)
+
+
+async def _body(chunk):
+    return bytes(await chunk.read_async(0, chunk.size))
+
+
+class FakeDecoder(AsyncSingleShotSession):
+    """«Декодер» `test/packed` → `test/raw`: тело наоборот; в мете pid исполнителя."""
+
+    async def process(self, input, parameters):
+        data = await _body(input)
+        return DetachedBinaryChunk(data[::-1], type_hint='test/raw')
+
+
+class FakeEncoder(AsyncSingleShotSession):
+    async def process(self, input, parameters):
+        data = await _body(input)
+        return DetachedBinaryChunk(data[::-1], type_hint='test/packed')
+
+
+class PidAnalyzer(SingleShotSession):
+    """Анализатор: где исполнялся (pid) и как приехало тело (из памяти или ссылкой на файл)."""
+
+    def process(self, input, parameters):
+        return {'value': os.getpid(), 'by_reference': input.try_read_atomic(0, 0) is None}
+
+
+class SizeAnalyzer(SingleShotSession):
+    def process(self, input, parameters):
+        return {'value': input.size}
+
+
+class Upper(SingleShotSession):
+    """Текстовый обработчик в процессе: верхний регистр; параметр `suffix`."""
+
+    def process(self, input, parameters):
+        return TextChunk(input.text.upper() + parameters['suffix'], type_hint='text/plain')
+
+
+class Failing(SingleShotSession):
+    def process(self, input, parameters):
+        raise ValueError('битый вход')
+
+
+class Crashing(SingleShotSession):
+    def process(self, input, parameters):
+        os._exit(7)
+
+
+class Slow(SingleShotSession):
+    """Окно исполнения `(начало, конец)` по монотонным часам машины."""
+
+    def process(self, input, parameters):
+        start = time.monotonic()
+        time.sleep(parameters['seconds'])
+        return {'value': [start, time.monotonic()]}
+
+
+class Frames(EffectorSession):
+    """Итерирующий: кадры `0..count-1` текстовыми чанками; `setup(start=…)` — перемотка."""
+
+    def open(self, input=None):
+        self.count = int(input.text)
+        self.position = 0
+
+    def setup(self, parameters):
+        self.position = parameters.get('start', self.position)
+
+    def next(self):
+        if self.position >= self.count:
+            return END_OF_STREAM
+        self.position += 1
+        return TextChunk(f'кадр {self.position - 1}', type_hint='text/plain')
+
+
+class EndlessWithWitness(EffectorSession):
+    """Первый элемент сразу, второй — никогда: свидетель — файл (путь — во входе)."""
+
+    def open(self, input=None):
+        self.path = input.text
+        self.given = 0
+
+    def next(self):
+        self.given += 1
+        if self.given == 1:
+            return TextChunk('первый', type_hint='text/plain')
+        time.sleep(3600)
+        return END_OF_STREAM
+
+
+class Concat(EffectorSession):
+    """Поток → элемент: склеить поданные тексты."""
+
+    def open(self, input=None):
+        self.parts = []
+
+    def feed(self, item):
+        self.parts.append(item.text)
+        return []
+
+    def finish(self):
+        return [TextChunk(''.join(self.parts), type_hint='text/plain')]
+
+
+class AsyncCounter(AsyncEffectorSession):
+    async def open(self, input=None):
+        self.left = 2
+
+    async def next(self):
+        await asyncio.sleep(0)
+        if not self.left:
+            return END_OF_STREAM
+        self.left -= 1
+        return TextChunk(str(self.left), type_hint='text/plain')
+
+
+class Mixed(EffectorSession):
+    """Смешанный сеанс (синхронный класс с асинхронным методом) — отказ гейта."""
+
+    async def next(self):
+        return END_OF_STREAM
+
+
+class Liar(SingleShotSession):
+    """Анализатор, врущий схеме: обещал `value: int`, вернул строку."""
+
+    def process(self, input, parameters):
+        return {'value': 'не число'}
+
+
+class Cyclic(SingleShotSession):
+    def process(self, input, parameters):
+        box = {}
+        box['self'] = box
+        return box
+
+
+class Painter(SingleShotSession):
+    """Генератор: структура → текстовый чанк (`width` — float, `title` — строка)."""
+
+    def process(self, input, parameters):
+        return TextChunk(f'{input["title"]}:{input["width"]:.1f}', type_hint='text/plain')
+
+
+class Plain:
+    """Не сеанс."""

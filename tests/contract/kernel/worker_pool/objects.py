@@ -85,3 +85,8 @@ def window(seconds):
     start = time.monotonic()
     time.sleep(seconds)
     return start, time.monotonic()
+
+
+def instantiate_name(factory):
+    """Получить вызываемое аргументом (путь превращён в воркере в сам класс) и вернуть имя типа созданного."""
+    return type(factory()).__name__
