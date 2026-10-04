@@ -88,3 +88,21 @@ class AsyncLink(_Core, AsyncEffectorSession):
 
     async def finish(self):
         return self._finish()
+
+
+class SyncFail(SyncLink):
+    """Звено, падающее на первом элементе (проверка уборки после ошибки посреди цепочки)."""
+
+    def next(self):
+        raise ValueError(f'сбой звена {self.parameters["tag"]}')
+
+    def feed(self, item):
+        raise ValueError(f'сбой звена {self.parameters["tag"]}')
+
+
+class AsyncFail(AsyncLink):
+    async def next(self):
+        raise ValueError(f'сбой звена {self.parameters["tag"]}')
+
+    async def feed(self, item):
+        raise ValueError(f'сбой звена {self.parameters["tag"]}')

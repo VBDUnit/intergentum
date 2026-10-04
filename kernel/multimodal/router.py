@@ -5,8 +5,13 @@
 Строит цепочку, не исполняет её. Граф: узлы — типы контента (и состояния «структура после анализатора»), рёбра —
 маршрутизируемые эффекторы: кодировщики, декодировщики, конвертеры; анализаторы (тип → структура) и генераторы
 (структура → тип) — только при флагах построения и совместимых схемах. Обработчик ребром не бывает (тип в тот же тип).
-Поиск — кратчайший путь (Дейкстра) по `1000 × число_lossy + Σ cost`; при равной стоимости — лексикографически по
-кортежу имён: одинаковый вызов на одинаковом реестре даёт один маршрут независимо от порядка регистрации. Максимум
+Поиск — кратчайший путь (Дейкстра) по ключу `(1000 × число_lossy + Σ cost, число звеньев, кортеж имён)`: при
+равной стоимости — меньше звеньев, затем лексикографически по именам; одинаковый вызов на одинаковом реестре даёт
+один маршрут независимо от порядка регистрации. Защита от циклов — по построению: путь с повтором типа строго хуже
+того же пути без цикла (стоимость не больше, звеньев меньше), поэтому выбран быть не может; один эффектор с
+несколькими парами в маршруте может стоять не раз (a → b, затем b → c). Отсечение — доминированием: тип, уже
+достигнутый не большим числом звеньев с не большим ключом, дальше не разворачивается (любое продолжение лучше через
+прежний путь); поэтому работа — порядка числа рёбер, а не путей, и не растёт квадратично с `max_steps`. Максимум
 звеньев — параметр (1–256). Синхронный поиск идёт только по рёбрам, которые могут синхронно.
 
 Закреплённый маршрут (настройка) используется без поиска; невозможен — ошибка, не тихий пересчёт. Исключённые
@@ -24,6 +29,11 @@ from sync.collections_concurrent import ConcurrentDict
 
 MAX_STEPS_LIMIT = 256
 _STRUCTURE = 'structure'
+
+
+def route_key(chain):
+    """Ключ сравнения маршрутов — один на систему (поиск и автоконверт): стоимость, число звеньев, имена."""
+    return chain.cost, len(chain.names), chain.names
 
 
 def parse_pins(entries):
@@ -133,23 +143,22 @@ class EffectorRouter:
 
     def _search(self, source, target, steps, use_analyzers, use_generators, synchronous, preferred):
         edges = self._edges(use_analyzers, use_generators, synchronous, preferred)
-        heap = [(0, (), source)]
-        settled = set()
+        heap = [(0, 0, (), source)]
+        reached = {}                              # тип → наименьшее число звеньев, с которым он развёрнут
         while heap:
-            cost, names, node = heapq.heappop(heap)
+            cost, hops, names, node = heapq.heappop(heap)
             if node == target and names:
                 return names
-            state = (node, len(names))
-            if state in settled:
-                continue
-            settled.add(state)
-            if len(names) >= steps:
+            known = reached.get(node)
+            if known is not None and known <= hops:
+                continue                          # доминирован: тот же тип раньше — дешевле или равно и короче
+            reached[node] = hops
+            if hops >= steps:
                 continue
             for following, effector in edges.get(node, ()):
-                if effector.name in names:
-                    continue                     # защита от циклов: звено в маршруте один раз
-                step = 1000 * bool(effector.lossy) + effector.cost
-                heapq.heappush(heap, (cost + step, names + (effector.name,), following))
+                if following != node:             # пара «тип → тот же тип» маршруту ничего не даёт
+                    step = 1000 * bool(effector.lossy) + effector.cost
+                    heapq.heappush(heap, (cost + step, hops + 1, names + (effector.name,), following))
         raise EffectorRouteError(f'маршрута {source} → {target} нет (не больше {steps} звеньев'
                                  f'{", синхронно" if synchronous else ""}'
                                  f'{", с анализаторами" if use_analyzers else ""}'

@@ -29,10 +29,12 @@ POOL_ONLY_KINDS = ('encoder', 'decoder')
 class Variant:
     """Вариант звена каталога: паспорт и его модель."""
 
-    def __init__(self, kind, card, asynchronous, pooled, multi):
+    def __init__(self, kind, card, asynchronous, pooled, multi, failing=False):
         self.kind, self.card, self.asynchronous, self.pooled, self.multi = kind, card, asynchronous, pooled, multi
+        self.failing = failing
         role = model.ANALYZER if kind == 'analyzer' else model.GENERATOR if kind == 'generator' else model.CHUNKS
-        code = f'{card}_{"a" if asynchronous else "s"}_{"w" if pooled else "p"}_{"m" if multi else "1"}'
+        code = (f'{card}{"x" if failing else ""}_{"a" if asynchronous else "s"}_{"w" if pooled else "p"}_'
+                f'{"m" if multi else "1"}')
         self.name = f'{kind}_text_{code}'
         self.link = model.Link(role, card, f'{kind[:2].upper()}{code.replace("_", "")}', 2, multi)
 
@@ -42,7 +44,11 @@ class Variant:
 
     def passport(self):
         link = self.link
-        common = dict(name=self.name, session=sessions.AsyncLink if self.asynchronous else sessions.SyncLink,
+        if self.failing:
+            session = sessions.AsyncFail if self.asynchronous else sessions.SyncFail
+        else:
+            session = sessions.AsyncLink if self.asynchronous else sessions.SyncLink
+        common = dict(name=self.name, session=session,
                       parameters=(Field('role', 'str', default=link.role), Field('card', 'str', default=link.card),
                                   Field('tag', 'str', default=link.tag), Field('count', 'int', default=link.count),
                                   Field('multi', 'bool', default=link.multi)),
@@ -70,13 +76,15 @@ def catalog():
         multis = (False,) if kind == 'analyzer' else (False, True)
         for card, asynchronous, pooled, multi in itertools.product(model.CARDS, (False, True), places, multis):
             variants.append(Variant(kind, card, asynchronous, pooled, multi))
+    for card, asynchronous, pooled in itertools.product(model.CARDS, (False, True), (False, True)):
+        variants.append(Variant('processor', card, asynchronous, pooled, False, failing=True))
     return variants
 
 
 def behaviour_classes(variants):
     """Классы поведения для полного перебора: роль × мощность × синхронность × место × набор (вид чанкового звена —
     обработчик: кодеки отличаются лишь обязательным пулом, он покрыт местом)."""
-    return [v for v in variants if v.kind in ('processor', 'analyzer', 'generator')]
+    return [v for v in variants if v.kind in ('processor', 'analyzer', 'generator') and not v.failing]
 
 
 def plain(value):
@@ -177,7 +185,36 @@ def shape(names, value):
     return f'{entry}:' + '>'.join(parts)
 
 
-class ChainMatrixTest(ChainMatrixCase):
+class ResidueCheck:
+    """Инварианты после ошибки посреди цепочки и после досрочной остановки итерации: счётчики работающих эффекторов
+    — ноль (удаление не скажет «занят»), выданных аренд нет, остатков объектов в воркерах и истёкших аренд нет."""
+
+    RESIDUE_CODES = ('workers.lease_leftovers', 'workers.lease_expired')
+
+    def residue(self, kernel, before=None):
+        """Новые нарушения с момента `before` (снимок `residue_state`); без `before` — все."""
+        manager = kernel.multimodal
+        running = {e.name for e in manager.kernel_get_effectors_atomic() if manager._running(e)}
+        snapshot = manager.pool.debug_snapshot()
+        notes = sum(1 for n in kernel.notifications.ring_snapshot() if n.code in self.RESIDUE_CODES)
+        old_running, old_notes = before if before is not None else (set(), 0)
+        problems = []
+        if running - old_running:
+            problems.append(f'остались работающими: {sorted(running - old_running)}')
+        if snapshot['issued'] or snapshot['keys']:
+            problems.append(f'аренды не возвращены: выдано {snapshot["issued"]}, ключей {snapshot["keys"]}')
+        if notes > old_notes:
+            problems.append(f'оповещений об остатках объектов в воркере: {notes - old_notes}')
+        return problems
+
+    def residue_state(self, kernel):
+        manager = kernel.multimodal
+        running = {e.name for e in manager.kernel_get_effectors_atomic() if manager._running(e)}
+        notes = sum(1 for n in kernel.notifications.ring_snapshot() if n.code in self.RESIDUE_CODES)
+        return running, notes
+
+
+class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
     async def test_short_chains_exhaustive(self):
         kernel, variants = self.setup_catalog(multimodal_pool_mode='in_process', multimodal_pool_max_workers=1)
         classes = behaviour_classes(variants)
@@ -212,9 +249,83 @@ class ChainMatrixTest(ChainMatrixCase):
     async def test_random_chains_in_real_processes_two_workers(self):
         await self.real_processes(2, 20)
 
+    async def faults(self, count, **overrides):
+        kernel, variants = self.setup_catalog(**overrides)
+        failing = [v for v in variants if v.failing]
+        chunky = [v for v in variants if v.link.role == model.CHUNKS and not v.failing]
+        rng = random.Random(len(overrides) * 31 + count)
+        problems = []
+        for _ in range(count):
+            chain = [rng.choice(chunky) for _ in range(rng.randint(0, 6))]
+            bad = rng.choice(failing)
+            chain.insert(rng.randint(0, len(chain)), bad)
+            names = tuple(v.name for v in chain)
+            built = kernel.multimodal.kernel_build_chain_atomic(names)
+            sync = all(v.synchronous_in_process for v in chain)
+            for mode in (['sync'] if sync else []) + ['fused', 'unfused']:
+                before = self.residue_state(kernel)
+                try:
+                    if mode == 'sync':
+                        list(built.iterate(as_input('x'))) if built.output_stream else built.run(as_input('x'))
+                    elif built.output_stream:
+                        [item async for item in built.iterate_async(as_input('x'), fuse=mode == 'fused')]
+                    else:
+                        await within(built.run_async(as_input('x'), fuse=mode == 'fused'))
+                    problems.append((mode, names, 'ошибка звена не дошла до вызывающего'))
+                except Exception as error:
+                    text = f'{error} {" ".join(getattr(error, "__notes__", ()))}'
+                    if bad.name not in text and bad.link.tag not in text:
+                        problems.append((mode, names, f'ошибка не называет звено: {type(error).__name__}: {text[:200]}'))
+                for residue in self.residue(kernel, before):
+                    problems.append((mode, names, f'после ошибки: {residue}'))
+        stops = 0
+        for chain in random_chains(variants, rng, count=count, lengths=range(1, 8)):
+            names = tuple(v.name for v in chain)
+            try:
+                built = kernel.multimodal.kernel_build_chain_atomic(names)
+            except EffectorChainError:
+                continue
+            if not built.output_stream:
+                continue
+            value = as_input(inputs_for(chain)[-1])
+            if built.can_run_sync():
+                before = self.residue_state(kernel)
+                iterator = built.iterate(value)
+                next(iterator, None)
+                iterator.close()
+                stops += 1
+                for residue in self.residue(kernel, before):
+                    problems.append(('остановка sync', names, residue))
+            for fuse in (True, False):
+                before = self.residue_state(kernel)
+                iterator = built.iterate_async(value, fuse=fuse)
+                try:
+                    await within(iterator.__anext__())
+                except StopAsyncIteration:
+                    pass
+                await iterator.aclose()
+                stops += 1
+                for residue in self.residue(kernel, before):
+                    problems.append((f'остановка fuse={fuse}', names, residue))
+        self.assertGreater(stops, 0)
+        if problems:
+            groups = {}
+            for mode, names, detail in problems:
+                groups.setdefault(re.sub(r"«[^»]*»|'[^']*'|\d+", '…', detail)[:120], []).append((mode, names, detail))
+            self.fail(f'нарушений: {len(problems)}\n' + '\n'.join(
+                f'  [{len(cases)}] {head}\n      пример: {min(cases, key=lambda c: len(c[1]))}'
+                for head, cases in sorted(groups.items(), key=lambda item: -len(item[1]))))
+
+    async def test_errors_and_early_stop_leave_no_residue(self):
+        await self.faults(150, multimodal_pool_mode='in_process', multimodal_pool_max_workers=1)
+
+    async def test_errors_and_early_stop_leave_no_residue_in_real_processes(self):
+        await self.faults(25, multimodal_pool_max_workers=1)
+
 
 def random_chains(variants, rng, *, count, lengths):
     """Псевдослучайные цепочки: в основном допустимые по позициям, изредка — нарочно недопустимые."""
+    variants = [v for v in variants if not v.failing]
     generators = [v for v in variants if v.link.role == model.GENERATOR]
     others = [v for v in variants if v.link.role != model.GENERATOR]
     for _ in range(count):

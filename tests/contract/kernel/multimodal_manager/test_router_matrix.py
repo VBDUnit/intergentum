@@ -12,7 +12,7 @@ import itertools
 import random
 import time
 
-from kernel.multimodal import Converter, Decoder, EffectorRouteError, Encoder, Field
+from kernel.multimodal import Analyzer, Converter, Decoder, EffectorRouteError, Encoder, Field, Generator, Schema
 from tests.contract.kernel.multimodal_manager import samples
 from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module
 
@@ -42,7 +42,7 @@ def oracle(edges, source, target, steps):
 
 
 class RandomGraph:
-    def __init__(self, rng, types, effectors):
+    def __init__(self, rng, types, effectors, structures=False):
         self.types = [f'test/t{i}' for i in range(types)]
         self.passports, self.edges, self.async_names = [], [], set()
         for index in range(effectors):
@@ -71,6 +71,35 @@ class RandomGraph:
                 self.async_names.add(name)
             self.passports.append(passport)
             self.edges.extend((name, a, b, weight) for a, b in edge_pairs if a != b)
+        self.structure_edges = []
+        if structures:
+            self._structures(rng)
+
+    def _structures(self, rng):
+        """Анализаторы (тип → структура) и генераторы (структура → тип) со схемами двух видов: генератор, которому
+        нужна ширина, годится только анализатору, который её даёт."""
+        schemas = {'wide': Schema((Field('width', 'int'), Field('title', 'str'))), 'narrow': Schema((Field('title', 'str'),))}
+        analyzers = []
+        for index in range(rng.choice((1, 2, 3))):
+            name, schema = f'analyzer_test_s{index}', rng.choice(('wide', 'narrow'))
+            inputs, cost = rng.sample(self.types, rng.choice((1, 2))), rng.choice((0, 1, 5))
+            self.passports.append(Analyzer(name=name, session=samples.Describe, input_types=inputs, routable=True,
+                                           lossy=True, cost=cost, output_schema=schemas[schema]))
+            analyzers.append((name, schema))
+            self.structure_edges.extend(('a', name, t, ('structure', name), 1000 + cost) for t in inputs)
+        for index in range(rng.choice((1, 2, 3))):
+            name, schema = f'generator_test_g{index}', rng.choice(('wide', 'narrow'))
+            outputs, cost = rng.sample(self.types, rng.choice((1, 2))), rng.choice((0, 1, 5))
+            self.passports.append(Generator(name=name, session=samples.Painter, output_types=outputs, routable=True,
+                                            lossy=True, cost=cost, input_schema=schemas[schema]))
+            for analyzer, produced in analyzers:
+                if schema == 'narrow' or produced == 'wide':
+                    self.structure_edges.extend(('g', name, ('structure', analyzer), t, 1000 + cost) for t in outputs)
+
+    def edges_for(self, use_analyzers, use_generators):
+        extra = [(name, a, b, w) for role, name, a, b, w in self.structure_edges
+                 if (role == 'a' and use_analyzers) or (role == 'g' and use_generators)]
+        return self.edges + extra
 
 
 class RouterMatrixTest(MultimodalAsyncCase):
@@ -110,6 +139,28 @@ class RouterMatrixTest(MultimodalAsyncCase):
             self.fail(f'расхождений с перебором: {len(failures)} из {total}\n  пример: {source} → {target}, '
                       f'max_steps={steps}, synchronous={synchronous}\n  маршрутизатор: {got}\n  перебор: {expected}\n'
                       f'  рёбра (имя, из, в, стоимость): {edges}')
+
+    async def test_analyzers_and_generators_equal_exhaustive_search(self):
+        kernel = self.make_kernel()
+        rng = random.Random(9071)
+        failures, total = [], 0
+        for _ in range(100):
+            graph = RandomGraph(rng, rng.choice((3, 4, 5)), rng.choice((2, 4, 6)), structures=True)
+            self.install(kernel, graph)
+            for source, target in itertools.permutations(graph.types, 2):
+                for steps in (2, 3, 4):
+                    for flags in ((False, False), (True, False), (True, True)):
+                        expected = oracle(graph.edges_for(*flags), source, target, steps)
+                        total += 1
+                        try:
+                            got = kernel.multimodal.kernel_find_route_non_atomic(
+                                source, target, max_steps=steps, use_analyzers=flags[0], use_generators=flags[1]).names
+                        except EffectorRouteError:
+                            got = None
+                        if got != expected:
+                            failures.append((source, target, steps, flags, got, expected))
+            self.remove(kernel, graph)
+        self.assertFalse(failures, f'расхождений с перебором: {len(failures)} из {total}; пример: {failures[:1]}')
 
     async def test_thousands_of_routable_effectors_and_deep_steps(self):
         kernel = self.make_kernel()

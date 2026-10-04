@@ -21,6 +21,7 @@ from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ON
                                          KIND_ANALYZER, KIND_GENERATOR, PREFER_IN_PROCESS, PREFER_POOL, PREFERENCES,
                                          ExternalClass)
 from kernel.multimodal.errors import EffectorExecutionError, EffectorRouteError, StructureError
+from kernel.multimodal.router import route_key
 from kernel.multimodal.schema import check_structure
 from kernel.multimodal.session import (drive, invoke_session, session_close, session_feed, session_finish,
                                        session_open, session_setup, session_step)
@@ -116,7 +117,7 @@ class EffectorExecution:
                                                   preferred_execution=preferred)
             except EffectorRouteError:
                 continue
-            if best is None or (route.cost, route.names) < (best.cost, best.names):
+            if best is None or route_key(route) < route_key(best):
                 best = route
         if best is None:
             raise EffectorExecutionError(f'эффектор «{effector.name}»: тип входа «{chunk_type(value)}» не '
