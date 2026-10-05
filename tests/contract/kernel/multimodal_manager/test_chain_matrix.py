@@ -2,10 +2,15 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Комбинаторный стенд цепочек (ТЗ 1.11г §1 п.21–24): цепочки собираются из каталога эффекторов по всем осям —
 вид (кодировщик, декодировщик, конвертер, обработчик, анализатор, генератор), мощность звена (элемент/поток на входе
-и выходе), синхронный или асинхронный сеанс, исполнение в процессе или в пуле, один чанк или набор чанков на выходе,
-длина от одного звена до длинных — и каждая исполняется во всех режимах (синхронно, где можно; асинхронно с
-объединением пуловых звеньев и без). Результат сверяется с эталонной моделью (`matrix_model`). Расхождения не
-обрывают прогон: собираются все и печатаются группами — по ним ищется причина, а не первый симптом.
+и выходе), комплекты тел (только синхронное, только асинхронное, оба), исполнение в процессе или в пуле, один чанк
+или набор чанков на выходе, вид входного чанка (текст, горячий, холодный), длина от одного звена до длинных — и
+каждая исполняется во всех режимах (попытка синхронно, где есть смысл; асинхронно с объединением пуловых звеньев и
+без). Оракул попытки: холодный вход синхронному телу не даётся — «не удалось» целиком; асинхронный запуск такого
+звена без асинхронного тела — ошибка с подсказкой, кроме процесса-воркера, где файл читается синхронно. Ошибка звена
+называет звено; исключение внутри объединённого сегмента — тоже (сегмент запоминает упавшее звено), а смерть воркера
+или таймаут посреди сегмента — только сегмент: знание о звене умерло вместе с воркером. Результат сверяется с
+эталонной моделью (`matrix_model`). Расхождения не обрывают прогон: собираются все и печатаются группами — по ним
+ищется причина, а не первый симптом.
 
 Короткие цепочки (1–2 звена) перебираются полностью по классам поведения; длинные — псевдослучайно с фиксированным
 зерном (детерминированно). Пул — внутрипроцессный (та же укладка через границу, без процессов — для скорости
@@ -14,10 +19,12 @@ import asyncio
 import itertools
 import random
 import re
+from kernel.workers import RemoteTaskTimeoutError, RemoteWorkerDiedError
 
 from kernel.entities.chunks import TextChunk
 from kernel.multimodal import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, Analyzer, Converter, Decoder,
-                               EffectorChainError, EffectorExecutionError, Encoder, Field, Generator, Processor)
+                               EffectorChainError, EffectorExecutionError, Encoder, Field, Generator, Processor,
+                               SyncAttemptRefusedError)
 from tests.contract.kernel.multimodal_manager import matrix_model as model
 from tests.contract.kernel.multimodal_manager import matrix_sessions as sessions
 from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module, within
@@ -31,6 +38,8 @@ LONG = 'вход-' + '0123456789' * 12
 CHUNK_FORMS = ('text', 'hot', 'cold')
 #: Виды отказа падающих звеньев: исключение, смерть процесса воркера, зависание дольше таймаута задачи.
 FAILURES = {'x': ('SyncFail', 'AsyncFail'), 'd': ('SyncDie', 'AsyncDie'), 't': ('SyncHang', 'AsyncHang')}
+#: Комплекты тел: только синхронное, только асинхронное, оба.
+BODIES = ('s', 'a', 'b')
 CHUNK_KINDS = ('processor', 'converter', 'encoder', 'decoder')
 POOL_ONLY_KINDS = ('encoder', 'decoder')
 
@@ -38,30 +47,34 @@ POOL_ONLY_KINDS = ('encoder', 'decoder')
 class Variant:
     """Вариант звена каталога: паспорт и его модель."""
 
-    def __init__(self, kind, card, asynchronous, place, multi, failing=None):
-        """`place`: `'p'` — только в процессе, `'w'` — только в пуле, `'b'` — где скажет вызывающий;
-        `failing`: вид отказа из `FAILURES` или `None`."""
-        self.kind, self.card, self.asynchronous, self.place, self.multi = kind, card, asynchronous, place, multi
+    def __init__(self, kind, card, bodies, place, multi, failing=None):
+        """`bodies`: `'s'` — только синхронное тело, `'a'` — только асинхронное, `'b'` — оба; `place`: `'p'` — только в
+        процессе, `'w'` — только в пуле, `'b'` — где скажет вызывающий; `failing`: вид отказа из `FAILURES` или `None`."""
+        self.kind, self.card, self.bodies, self.place, self.multi = kind, card, bodies, place, multi
         self.failing = failing
         role = model.ANALYZER if kind == 'analyzer' else model.GENERATOR if kind == 'generator' else model.CHUNKS
-        code = (f'{card}{failing or ""}_{"a" if asynchronous else "s"}_{place}_'
-                f'{"m" if multi else "1"}')
+        code = f'{card}{failing or ""}_{bodies}_{place}_{"m" if multi else "1"}'
         self.name = f'{kind}_text_{code}'
         self.link = model.Link(role, card, f'{kind[:2].upper()}{code.replace("_", "")}', 2, multi)
 
     def in_pool(self, preferred=None):
         return self.place == 'w' or (self.place == 'b' and preferred == 'pool')
 
-    def synchronous_in_process(self, preferred=None):
-        return not self.asynchronous and not self.in_pool(preferred)
+    def sync_possible(self, preferred=None):
+        """Есть смысл пытаться синхронно: синхронное тело есть и место — процесс."""
+        return self.bodies != 'a' and not self.in_pool(preferred)
+
+    def sync_body_only(self):
+        return self.bodies == 's'
 
     def passport(self):
         link = self.link
         if self.failing:
-            session = getattr(sessions, FAILURES[self.failing][self.asynchronous])
+            sync_class, async_class = (getattr(sessions, name) for name in FAILURES[self.failing])
         else:
-            session = sessions.AsyncLink if self.asynchronous else sessions.SyncLink
-        common = dict(name=self.name, session=session,
+            sync_class, async_class = sessions.SyncLink, sessions.AsyncLink
+        session = async_class if self.bodies == 'a' else sync_class
+        common = dict(name=self.name, session=session, async_session=async_class if self.bodies == 'b' else None,
                       parameters=(Field('role', 'str', default=link.role), Field('card', 'str', default=link.card),
                                   Field('tag', 'str', default=link.tag), Field('count', 'int', default=link.count),
                                   Field('multi', 'bool', default=link.multi)),
@@ -82,25 +95,26 @@ class Variant:
 
 
 def catalog():
-    """Все варианты: виды × мощности × синхронность × место × набор чанков (у анализатора набора нет)."""
+    """Все варианты: виды × мощности × комплекты тел × место × набор чанков (у анализатора набора нет)."""
     variants = []
     for kind in CHUNK_KINDS + ('analyzer', 'generator'):
         places = ('w',) if kind in POOL_ONLY_KINDS else ('p', 'w', 'b') if kind == 'processor' else ('p', 'w')
         multis = (False,) if kind == 'analyzer' else (False, True)
-        for card, asynchronous, place, multi in itertools.product(model.CARDS, (False, True), places, multis):
-            variants.append(Variant(kind, card, asynchronous, place, multi))
-    for card, asynchronous, place in itertools.product(model.CARDS, (False, True), ('p', 'w')):
-        variants.append(Variant('processor', card, asynchronous, place, False, failing='x'))
-    for mode, card, asynchronous in itertools.product(('d', 't'), model.CARDS, (False, True)):
-        variants.append(Variant('processor', card, asynchronous, 'w', False, failing=mode))   # только в пуле
+        for card, bodies, place, multi in itertools.product(model.CARDS, BODIES, places, multis):
+            variants.append(Variant(kind, card, bodies, place, multi))
+    for card, bodies, place in itertools.product(model.CARDS, ('s', 'a'), ('p', 'w')):
+        variants.append(Variant('processor', card, bodies, place, False, failing='x'))
+    for mode, card, bodies in itertools.product(('d', 't'), model.CARDS, ('s', 'a')):
+        variants.append(Variant('processor', card, bodies, 'w', False, failing=mode))   # только в пуле
     return variants
 
 
 def behaviour_classes(variants):
-    """Классы поведения для полного перебора: роль × мощность × синхронность × место × набор (вид чанкового звена —
-    обработчик: кодеки отличаются лишь обязательным пулом, он покрыт местом)."""
+    """Классы поведения для полного перебора: роль × мощность × комплект тел (одно: синхронное или асинхронное — оба
+    покрыты длинными цепочками) × место × набор (вид чанкового звена — обработчик: кодеки отличаются лишь
+    обязательным пулом, он покрыт местом)."""
     return [v for v in variants if v.kind in ('processor', 'analyzer', 'generator') and not v.failing
-            and v.place != 'b']
+            and v.place != 'b' and v.bodies != 'b']
 
 
 async def plain(value):
@@ -163,6 +177,30 @@ def expected_kind(chain, form):
     return 'text' if form == 'text' else 'binary'
 
 
+def reads_cold_input(chain, form):
+    """Первое звено получает холодный чанк (тело в своп-файле); остальные звенья видят новые горячие чанки."""
+    return form == 'cold' and chain[0].link.role != model.GENERATOR
+
+
+def async_refusal_expected(kernel, chain, form, preferred):
+    """Асинхронный запуск упрётся в отказ синхронного тела: первое звено только с синхронным телом читает холодный
+    вход — в процессе системы (своп) или во внутрипроцессном «воркере» при теле ссылкой на файл; в настоящем
+    процессе-воркере файл читается синхронно, отказа нет."""
+    first = chain[0]
+    if not reads_cold_input(chain, form) or not first.sync_body_only():
+        return False
+    if not first.in_pool(preferred):
+        return True
+    if kernel.settings.multimodal_pool_mode == 'process':
+        return False
+    return kernel.settings.structural_file_ref_threshold <= len(LONG.encode('utf-8'))
+
+
+def is_refusal(error):
+    """Отказ синхронного тела — как исключение попытки или как ошибка асинхронного запуска с подсказкой."""
+    return isinstance(error, SyncAttemptRefusedError) or 'async_session' in str(error)
+
+
 class ChainMatrixCase(MultimodalAsyncCase):
     #: Окружение прогона (режим пула, порог тела файлом); подклассы гоняют те же прогоны в другом окружении.
     OVERRIDES = {'multimodal_pool_mode': 'in_process'}
@@ -206,25 +244,34 @@ class ChainMatrixCase(MultimodalAsyncCase):
         if built.output_stream != stream:
             failures.append(('мощность цепочки', names, value_tag, f'{built.output_stream} != {stream}'))
             return
-        sync = all(v.synchronous_in_process(preferred) for v in chain)
+        sync = all(v.sync_possible(preferred) for v in chain)
         if built.can_run_sync(preferred) != sync:
             failures.append(('can_run_sync', names, value_tag, f'{built.can_run_sync(preferred)} != {sync}'))
         modes = [('async fused', True)]
         if any(a.in_pool(preferred) and b.in_pool(preferred) for a, b in zip(chain, chain[1:])):
             modes.append(('async unfused', False))             # без соседних пуловых звеньев путь тот же
         if sync:
-            modes.insert(0, ('sync', None))
+            modes.insert(0, ('try', None))
+        refusal = async_refusal_expected(kernel, chain, form, preferred)
         for mode, fuse in modes:
             options = dict(preferred_execution=preferred)
             try:
                 if fuse is None:
-                    got = (list(built.iterate(source, parameters, **options)) if stream
-                           else built.run(source, parameters, **options))
+                    ok, got = (built.try_iterate(source, parameters, **options) if stream
+                               else built.try_run(source, parameters, **options))
+                    if ok != (not reads_cold_input(chain, form)):
+                        failures.append(('try: исход попытки', names, value_tag,
+                                         f'удалось={ok}, а холодный вход={reads_cold_input(chain, form)}'))
+                    if not ok:
+                        continue
                 elif stream:
                     got = [item async for item in built.iterate_async(source, parameters, fuse=fuse,
                                                                        **options)]
                 else:
                     got = await within(built.run_async(source, parameters, fuse=fuse, **options))
+                if refusal:
+                    failures.append((f'{mode}: ожидался отказ синхронного тела', names, value_tag, ''))
+                    continue
                 got, kinds = await plain(got)
                 want = expected_kind(chain, form)
                 empty = any(p.get('count') == 0 for p in parameters.values())   # пустому потоку вид неоткуда взять
@@ -233,13 +280,12 @@ class ChainMatrixCase(MultimodalAsyncCase):
             except EffectorExecutionError as error:
                 if expected is model.NotSingle and 'ожидался один результат' in str(error):
                     continue
+                if is_refusal(error):
+                    if not refusal:
+                        failures.append((f'{mode}: отказ синхронного тела, а не ожидался', names, value_tag,
+                                         f'{error}'))
+                    continue
                 failures.append((f'{mode}: исключение', names, value_tag, f'{type(error).__name__}: {error}'))
-                continue
-            except sessions.ColdBodyError as error:
-                failed = re.findall(r'«([^»]*)»', ' '.join(getattr(error, '__notes__', ())))
-                place = failed[0].split('_')[4] if failed else '?'
-                failures.append((f'{mode}: синхронный сеанс без тела в памяти, место звена {place}', names, value_tag,
-                                 f'{failed}'))
                 continue
             except Exception as error:                         # собираем все расхождения, не обрываясь
                 failures.append((f'{mode}: исключение', names, value_tag, f'{type(error).__name__}: {error}'))
@@ -359,13 +405,15 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
             chain.insert(rng.randint(0, len(chain)), bad)
             names = tuple(v.name for v in chain)
             built = kernel.multimodal.kernel_build_chain_atomic(names)
-            sync = all(v.synchronous_in_process() for v in chain)
+            sync = all(v.sync_possible() for v in chain)
             source = await make_input(kernel, LONG, rng.choice(CHUNK_FORMS))
-            for mode in (['sync'] if sync else []) + ['fused', 'unfused']:
+            for mode in (['try'] if sync else []) + ['fused', 'unfused']:
                 before = self.residue_state(kernel)
                 try:
-                    if mode == 'sync':
-                        list(built.iterate(source)) if built.output_stream else built.run(source)
+                    if mode == 'try':
+                        ok, _ = built.try_iterate(source) if built.output_stream else built.try_run(source)
+                        if not ok:
+                            continue                            # честный отказ звена раньше падающего
                     elif built.output_stream:
                         [item async for item in built.iterate_async(source, fuse=mode == 'fused')]
                     else:
@@ -373,10 +421,13 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
                     problems.append((mode, names, 'ошибка звена не дошла до вызывающего'))
                 except Exception as error:
                     text = f'{error} {" ".join(getattr(error, "__notes__", ()))}'
-                    if cold_refusal(error):
+                    if is_refusal(error):
                         pass                                    # честный отказ звена раньше падающего
                     elif f'«{bad.name}»' in text:
                         pass
+                    elif ('сегмент цепочки' in text and f"'{bad.name}'" in text
+                          and isinstance(error.__cause__, (RemoteWorkerDiedError, RemoteTaskTimeoutError))):
+                        pass                                    # воркер мёртв: знание о звене умерло с ним — назван сегмент
                     elif 'сегмент цепочки' in text and f"'{bad.name}'" in text:
                         problems.append((mode, names, f'объединённый сегмент: виновное звено не названо: '
                                                       f'{type(error).__name__}: {text[:200]}'))
@@ -394,19 +445,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
             if not built.output_stream:
                 continue
             value = await make_input(kernel, inputs_for(chain)[-1], rng.choice(CHUNK_FORMS))
-            if built.can_run_sync():
-                before = self.residue_state(kernel)
-                iterator = built.iterate(value)
-                try:
-                    next(iterator, None)
-                except Exception as error:                      # честный отказ — уборка проверяется так же
-                    if not cold_refusal(error):
-                        problems.append(('остановка sync', names, f'{type(error).__name__}: {error}'))
-                iterator.close()
-                stops += 1
-                for residue in self.residue(kernel, before):
-                    problems.append(('остановка sync', names, residue))
-            for fuse in (True, False):
+            for fuse in (True, False):                          # синхронная попытка — целиком: остановки у неё нет
                 before = self.residue_state(kernel)
                 iterator = built.iterate_async(value, fuse=fuse)
                 try:
@@ -414,7 +453,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
                 except StopAsyncIteration:
                     pass
                 except Exception as error:
-                    if not cold_refusal(error):
+                    if not is_refusal(error):
                         problems.append((f'остановка fuse={fuse}', names, f'{type(error).__name__}: {error}'))
                 await iterator.aclose()
                 stops += 1
@@ -474,14 +513,11 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
 
     async def delete_during(self, kernel, chain, target, fuse, finish):
         """Асинхронное удаление звена посреди итерации: не завершается, пока цепочка держит звено; новые запуски
-        уже отвергаются; после конца итерации (или остановки) — завершается, звено снято."""
+        уже отвергаются; после конца итерации (или остановки) — завершается, звено снято. Синхронная попытка —
+        целиком, посреди неё удаление вклиниться не может, поэтому режимы — только асинхронные."""
         built = kernel.multimodal.kernel_build_chain_atomic(tuple(v.name for v in chain))
-        if fuse is None:
-            iterator = built.iterate(as_input('x'))
-            next(iterator)
-        else:
-            iterator = built.iterate_async(as_input('x'), fuse=fuse)
-            await within(iterator.__anext__())
+        iterator = built.iterate_async(as_input('x'), fuse=fuse)
+        await within(iterator.__anext__())
         with as_module('demo'):
             deleting = asyncio.ensure_future(kernel.multimodal.kernel_delete_effector_async(target.name))
         await asyncio.sleep(0.2)
@@ -495,9 +531,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
             problems.append('новый запуск удаляемого звена не отвергнут')
         except (EffectorExecutionError, EffectorChainError):
             pass
-        if fuse is None:
-            list(iterator) if finish else iterator.close()
-        elif finish:
+        if finish:
             [item async for item in iterator]
         else:
             await iterator.aclose()
@@ -519,8 +553,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
         for names in cases:
             chain = [by_name[name] for name in names]
             for target in chain:
-                fuses = (None, True, False) if all(v.synchronous_in_process() for v in chain) else (True, False)
-                for fuse, finish in itertools.product(fuses, (True, False)):
+                for fuse, finish in itertools.product((True, False), (True, False)):
                     try:
                         for problem in await self.delete_during(kernel, chain, target, fuse, finish):
                             problems.append((names, target.name, fuse, finish, problem))
@@ -558,11 +591,6 @@ class ChainMatrixProcessTest(ChainMatrixTest):
 class ChainMatrixFileBodyTest(ChainMatrixTest):
     """Те же прогоны, тела чанков уходят в воркер ссылкой на файл, а не байтами (порог — один байт)."""
     OVERRIDES = {'multimodal_pool_mode': 'in_process', 'structural_file_ref_threshold': 1}
-
-
-def cold_refusal(error):
-    """Отказ синхронного сеанса без тела в памяти — сам по себе или из воркера (текстом причины)."""
-    return isinstance(error, sessions.ColdBodyError) or 'ColdBodyError' in str(error)
 
 
 def random_chains(variants, rng, *, count, lengths):

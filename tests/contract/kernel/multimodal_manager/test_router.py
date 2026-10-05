@@ -141,16 +141,16 @@ class RouterTest(MultimodalAsyncCase):
             with self.assertRaises(EffectorExecutionError):
                 await within(upper.invoke_async(self.text('x', 'test/a')))
             with self.assertRaises(EffectorExecutionError):
-                upper.invoke(self.text('x', 'test/a'))
+                upper.try_invoke(self.text('x', 'test/a'))
             with self.assertRaises(EffectorExecutionError):
-                size.invoke(self.text('xy', 'test/a'))
+                size.try_invoke(self.text('xy', 'test/a'))
             self.assertEqual(calls, [], 'эффектор сам маршрутизатор не зовёт')
         finally:
             router.find = original
         route = self.route(kernel, 'test/a', 'text/plain')
         chain = kernel.multimodal.kernel_build_chain_atomic(route.names + ('processor_text_upper',))
         self.assertEqual((await within(chain.run_async(self.text('x', 'test/a')))).text, 'X>TEXT/PLAIN')
-        self.assertEqual(chain.run(self.text('x', 'test/a')).text, 'X>TEXT/PLAIN')
+        self.assertEqual(chain.try_run(self.text('x', 'test/a'))[1].text, 'X>TEXT/PLAIN')
 
     async def test_pool_edges_in_async_routes(self):
         kernel = self.make_kernel()

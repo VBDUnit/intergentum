@@ -22,7 +22,8 @@ class SessionTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
         upper = self.register(kernel, self.processor())
         self.assertTrue(upper.can_run_sync())
-        result = upper.invoke(self.text('abc'), {'suffix': '!'})
+        ok, result = upper.try_invoke(self.text('abc'), {'suffix': '!'})
+        self.assertTrue(ok)
         self.assertIsInstance(result, TextChunk)
         self.assertEqual(result.text, 'ABC!')
         self.assertEqual((await within(upper.invoke_async(self.text('x')))).text, 'X', 'умолчание параметра')
@@ -31,15 +32,15 @@ class SessionTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
         upper = self.register(kernel, self.processor())
         with self.assertRaises(EffectorExecutionError):
-            upper.invoke(self.text('abc'), {'sufix': '!'})            # опечатка — неизвестный параметр
+            upper.try_invoke(self.text('abc'), {'sufix': '!'})            # опечатка — неизвестный параметр
         with self.assertRaises(EffectorExecutionError):
-            upper.invoke(self.text('abc'), {'suffix': 5})
+            upper.try_invoke(self.text('abc'), {'suffix': 5})
 
     async def test_input_type_is_checked(self):
         kernel = self.make_kernel()
         upper = self.register(kernel, self.processor())
         with self.assertRaises(EffectorExecutionError):
-            upper.invoke(self.text('abc', hint='text/markdown'))
+            upper.try_invoke(self.text('abc', hint='text/markdown'))
 
     async def test_iterating_session_with_setup_as_seek(self):
         kernel = self.make_kernel()
@@ -77,8 +78,8 @@ class SessionTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
         decoder = self.register(kernel, self.decoder())
         self.assertFalse(decoder.can_run_sync())
-        with self.assertRaises(EffectorExecutionError):
-            decoder.invoke(self.text('x', hint='test/packed'))
+        self.assertEqual(decoder.try_invoke(self.text('x', hint='test/packed')), (False, None),
+                         'пуловый: попытка синхронно — честное «не удалось», ничего не запускается')
 
 
 class PoolExecutionTest(MultimodalAsyncCase):
@@ -181,7 +182,7 @@ class PoolExecutionTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
         local = self.register(kernel, Analyzer(name='analyzer_test_raw', session=samples.SizeAnalyzer,
                                                input_types=('test/raw',)))
-        self.assertEqual(local.invoke(self.hot_chunk(kernel, b'12345', type_hint='test/raw')), {'value': 5})
+        self.assertEqual(local.try_invoke(self.hot_chunk(kernel, b'12345', type_hint='test/raw')), (True, {'value': 5}))
         converter = self.register(kernel, Processor(name='processor_test_reverse', session=samples.FakeEncoder,
                                                     types=('test/raw',), execution=EXECUTION_BOTH))
         with self.assertRaises(EffectorExecutionError):

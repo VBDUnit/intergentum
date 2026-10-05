@@ -101,4 +101,5 @@ class ChunkKeeper:
 
     async def read(self):
         data = bytes(await self.chunk.read_async(0, self.chunk.size))
-        return {'size': len(data), 'head': data[:16], 'by_reference': self.chunk.try_read_atomic(0, 0) is None}
+        return {'size': len(data), 'head': data[:16],
+                'by_reference': self.chunk.body_location_atomic().placement != 'in_memory'}

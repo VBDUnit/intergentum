@@ -14,7 +14,7 @@ from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCas
 
 def has_digit_body(argument, ctx, **params):
     analyzer = ctx.multimodal.kernel_find_effectors_atomic('analyzer_text_digit')[0]
-    return analyzer.invoke(argument)['value'] is True
+    return analyzer.try_invoke(argument)[1]['value'] is True
 
 
 class AssertionsUseManagerTest(MultimodalAsyncCase):

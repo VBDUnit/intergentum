@@ -8,7 +8,7 @@ import os
 import time
 
 from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
-from kernel.multimodal import END_OF_STREAM, AsyncEffectorSession, EffectorSession
+from kernel.multimodal import END_OF_STREAM, AsyncEffectorSession, EffectorSession, read_all_or_refuse
 from tests.contract.kernel.multimodal_manager import matrix_model as model
 
 TEXT = 'text/plain'
@@ -16,21 +16,14 @@ TEXT = 'text/plain'
 BINARY = 'test/bin'
 
 
-class ColdBodyError(ValueError):
-    """Синхронный сеанс получил бинарный чанк, тело которого не в памяти: синхронно его не прочитать."""
-
-
 def _is_binary(chunk):
     return not isinstance(chunk, TextChunk)
 
 
 def _read_sync(chunk):
-    if not _is_binary(chunk):
-        return chunk.text
-    data = chunk.try_read_all_atomic()
-    if data is None:
-        raise ColdBodyError('тело бинарного чанка не в памяти: синхронный сеанс читает только то, что в памяти')
-    return bytes(data).decode('utf-8')
+    """Синхронное тело читает попыткой: тела нет в памяти — `SyncAttemptRefusedError` (честное «не удалось»)."""
+    data = read_all_or_refuse(chunk)
+    return data if isinstance(data, str) else bytes(data).decode('utf-8')
 
 
 async def _read_async(chunk):

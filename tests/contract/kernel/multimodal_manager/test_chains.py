@@ -36,7 +36,9 @@ class ChainTest(MultimodalAsyncCase):
         self.upper(kernel)
         chain = self.chain(kernel, 'processor_text_frames', 'processor_text_upper')
         self.assertTrue(chain.output_stream, 'разовое звено над потоком — отображение')
-        self.assertEqual([c.text for c in chain.iterate(self.text('3'))], ['КАДР 0', 'КАДР 1', 'КАДР 2'])
+        ok, items = chain.try_iterate(self.text('3'))
+        self.assertTrue(ok)
+        self.assertEqual([c.text for c in items], ['КАДР 0', 'КАДР 1', 'КАДР 2'])
         self.assertEqual([c.text async for c in chain.iterate_async(self.text('2'), {'processor_text_upper':
                                                                                     {'suffix': '!'}})],
                          ['КАДР 0!', 'КАДР 1!'])
@@ -50,7 +52,7 @@ class ChainTest(MultimodalAsyncCase):
         self.assertFalse(chain.output_stream)
         self.assertEqual((await within(chain.run_async(self.text('3')))).text, 'кадр 0кадр 1кадр 2')
         with self.assertRaises(EffectorChainError):
-            chain.iterate(self.text('3'))                        # одиночный результат не итерируется
+            chain.try_iterate(self.text('3'))                    # одиночный результат не итерируется
 
     async def test_lazy_execution_takes_first_item_of_endless_stream(self):
         kernel = self.make_kernel()
@@ -71,8 +73,7 @@ class ChainTest(MultimodalAsyncCase):
         self.assertTrue(self.chain(kernel, 'processor_text_upper').can_run_sync())
         mixed = self.chain(kernel, 'processor_text_count', 'processor_text_upper')
         self.assertFalse(mixed.can_run_sync())
-        with self.assertRaises(EffectorExecutionError):
-            list(mixed.iterate(self.text('-')))
+        self.assertEqual(mixed.try_iterate(self.text('-')), (False, None), 'попытка синхронно — честное «не удалось»')
         self.assertEqual([c.text async for c in mixed.iterate_async(self.text('-'))], ['1', '0'])
 
     async def test_error_names_the_link(self):
