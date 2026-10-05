@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Менеджер блоков (010 §4–§5, 040 §6.2): одна точка импорта модели, ошибок, блока и менеджера."""
 from kernel.blocks.block import LEVEL_BLOCK, ByteBlock
+from kernel.blocks.hold import BodyHold
 from kernel.blocks.errors import (BlockCategoryError, BlockCorruptedError, BlockError, BlockLinkedFileError,
                                   BlockRangeError, BlockReadError, BlockSourceError, BlockStateError,
                                   BlockSwapFileError, BlockWatchLimitError)
@@ -12,7 +13,7 @@ from kernel.blocks.model import (ALWAYS_COLD, ALWAYS_HOT, CATEGORIES, CHANGING, 
                                  FullBody, Header, SwapState, TemperatureOutcome)
 
 __all__ = [
-    'KernelBlockManager', 'ByteBlock', 'Header', 'FullBody', 'HOT', 'COLD', 'TEMPERATURES',
+    'KernelBlockManager', 'ByteBlock', 'BodyHold', 'Header', 'FullBody', 'HOT', 'COLD', 'TEMPERATURES',
     'ALWAYS_HOT', 'CHANGING', 'ALWAYS_COLD', 'CATEGORIES', 'FILE_SWAP', 'FILE_LINK', 'FILE_READING',
     'FileBacking', 'FileUse', 'TemperatureOutcome', 'SwapState', 'CycleReport', 'BodyLocation',
     'PLACEMENT_IN_MEMORY', 'PLACEMENT_OWN_FILE', 'PLACEMENT_FOREIGN_FILE', 'PLACEMENTS', 'LEVEL_BLOCK', 'normalize_path',

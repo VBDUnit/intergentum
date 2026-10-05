@@ -81,9 +81,14 @@ def default_pack_modes():
                      foreign_file_body=BODY_FILE_REF)
 
 
-def _release_hold(kernel, hold_id):
-    if hold_id is not None:
-        kernel.blocks.kernel_release_swap_files_atomic(hold_id)
+def _settle_holds(holds, keep):
+    """Скоупы тел, открытые укладкой задачи (ссылки на файлы тел): в аренде — копятся до её конца (`keep`), иначе
+    закрываются по исходу задачи — дольше ответа телом в воркере никто не пользуется."""
+    if keep is not None:
+        keep(holds)
+        return
+    for hold in holds:
+        hold.release()
 
 
 def _interpret(reply, name):
@@ -97,8 +102,9 @@ def _interpret(reply, name):
 class WorkerBackend:
     """Абстрактный бэкенд: исполнить задачу, остановиться."""
 
-    async def call_async(self, task, timeout, on_start):
-        """Исполнить задачу; `on_start()` — ровно один раз, когда воркер готов и задача уходит на исполнение."""
+    async def call_async(self, task, timeout, on_start, keep_holds=None):
+        """Исполнить задачу; `on_start()` — ровно один раз, когда воркер готов и задача уходит на исполнение;
+        `keep_holds(скоупы)` — кому отдать скоупы тел задачи (`None` — закрыть по исходу)."""
         raise NotImplementedError
 
     async def stop_async(self, mode, timeout):
@@ -135,8 +141,8 @@ class ProcessWorkerBackend(WorkerBackend):
             handle.cancel()
             raise
 
-    async def call_async(self, task, timeout, on_start):
-        return await self._in_owner(self._call, task, timeout, on_start)
+    async def call_async(self, task, timeout, on_start, keep_holds=None):
+        return await self._in_owner(self._call, task, timeout, on_start, keep_holds)
 
     async def stop_async(self, mode, timeout):
         return await self._in_owner(self._stop, mode, timeout)
@@ -195,7 +201,7 @@ class ProcessWorkerBackend(WorkerBackend):
             raise RemoteTaskTimeoutError(f'задача воркера «{self._name}» не уложилась в {timeout} с: воркер убит, '
                                          f'повтора не будет') from None
 
-    async def _call(self, task, timeout, on_start):
+    async def _call(self, task, timeout, on_start, keep_holds):
         if self._dead is not None:
             raise self._dead
         if self._finished:
@@ -203,15 +209,15 @@ class ProcessWorkerBackend(WorkerBackend):
         await self._ensure_started()
         on_start()
         link = self._link
-        hold_id = None
+        holds = ()
         try:
             try:
-                hold_id = await link.send_object_async(task)
+                holds = await link.send_object_async(task)
                 reply = await self._receive(link, timeout)
             except TransportError as error:
                 await self._died(error)
         finally:
-            _release_hold(self._kernel, hold_id)
+            _settle_holds(holds, keep_holds)
         try:
             return _interpret(reply, self._name)
         except RemoteProtocolError as error:
@@ -266,15 +272,15 @@ class InProcessWorkerBackend(WorkerBackend):
     def _kernel_alive(self):
         return self._kernel.is_alive()
 
-    async def _through(self, protocol, value):
-        data, hold_id = await protocol.encode_object_async(value)
+    async def _through(self, protocol, value, keep_holds=None):
+        data, holds = await protocol.encode_object_async(value)
         try:
             unit = protocol.decoder().feed(data)[0]
             if unit.kind == KIND_ERROR:
                 raise RemoteProtocolError(f'воркер «{self._name}»: единица не восстановилась — {unit.value}')
             return await unit.resolve_async()
         finally:
-            _release_hold(self._kernel, hold_id)
+            _settle_holds(holds, keep_holds)
 
     async def _call_body(self, fn, args, kwargs):
         """Синхронное тело — в пуле потоков слоя (поток цикла не душится), корутина — `await`."""
@@ -293,7 +299,7 @@ class InProcessWorkerBackend(WorkerBackend):
             return failure_of(error)
         return TaskResult(value)
 
-    async def call_async(self, task, timeout, on_start):
+    async def call_async(self, task, timeout, on_start, keep_holds=None):
         if self._broken is not None:
             raise self._broken
         if self._stopped:
@@ -302,7 +308,7 @@ class InProcessWorkerBackend(WorkerBackend):
             self._started = True
             self._emit(WORKER_STARTED)
         on_start()
-        copy = await self._through(self._to_worker, task)
+        copy = await self._through(self._to_worker, task, keep_holds)
         if timeout is None:
             reply = await self._execute(copy)
         else:
@@ -359,6 +365,7 @@ class RemoteWorker:
         self._busy = False
         self._stopped = False
         self._unreleased = set()
+        self._lease_holds = None
 
     @property
     def name(self):
@@ -379,6 +386,17 @@ class RemoteWorker:
     def unreleased_count(self):
         """Сколько удалённых объектов создано и не освобождено через `release_async` (учёт у хоста)."""
         return len(self._unreleased)
+
+    def keep_body_holds(self):
+        """Аренда началась: скоупы тел, открытые укладкой задач (ссылки на файлы тел), копятся до её конца —
+        объект в воркере читает тело и после ответа на задачу, которая его привезла."""
+        self._lease_holds = []
+
+    def release_body_holds(self):
+        """Аренда кончилась: закрыть накопленные скоупы тел."""
+        holds, self._lease_holds = self._lease_holds, None
+        for hold in holds or ():
+            hold.release()
 
     def _emit(self, event, *, status=None, reason=None):
         emit_worker_event(self._kernel, event, pool=self._pool_name, worker=self._name, status=status, reason=reason)
@@ -404,9 +422,10 @@ class RemoteWorker:
             started.append(True)
             self._emit(WORKER_TASK_STARTED)
 
+        keep = self._lease_holds.extend if self._lease_holds is not None else None
         try:
             task = make_task()
-            value = await self._backend.call_async(task, timeout, on_start)
+            value = await self._backend.call_async(task, timeout, on_start, keep)
             status = OUTCOME_OK
             return value
         except (RemoteTaskError, RemoteObjectError, StructureError, TypeError) as caught:

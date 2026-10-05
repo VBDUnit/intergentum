@@ -267,12 +267,14 @@ class RemoteWorkerPool:
             self._leave_key(key, gate)
             raise
         self._lease_counts[worker] = self._lease_counts.get(worker, 0) + 1
+        worker.keep_body_holds()
         return WorkerLease(self, worker, key, gate)
 
     async def _close_lease(self, lease):
         """Выход из аренды: решить «вернуть или списать» по состоянию воркера; отдать место по ключу."""
         worker = lease.worker
         try:
+            worker.release_body_holds()           # телом в воркере после аренды не пользуется никто
             if lease.expired:
                 self._discard(worker, REASON_EXPIRED)
                 return

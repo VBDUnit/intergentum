@@ -23,11 +23,13 @@
 """
 import collections
 import os
+import weakref
 
 from kernel.acts import names as act_names
 from kernel.atomic import atomic_operation, detached_context
 from kernel.blocks import policy
 from kernel.blocks.block import ByteBlock, Slot
+from kernel.blocks.hold import BodyHold
 from kernel.blocks.errors import (BlockCategoryError, BlockCorruptedError, BlockLinkedFileError, BlockRangeError,
                                   BlockReadError, BlockSourceError, BlockStateError, BlockSwapFileError,
                                   BlockWatchLimitError)
@@ -119,9 +121,15 @@ class KernelBlockManager(KernelSubsystem):
         self._watch_skipped = Atomic(0)
         #: Надгробия — голый `deque`: `append` из обратного вызова слабой ссылки не берёт ни одного замка.
         self._tombstones = collections.deque()
-        self._held_tombstones = []                          # надгробия со своп-файлами, отложенные удержанием
-        self._holds = {}                                    # удержания собственных файлов тел (снимки; передача ссылок 1.11а)
+        #: Скоупы тел (концепт 010; `hold.py`): путь файла → число открытых скоупов; id скоупа → путь (`None` —
+        #: тело было в памяти). Пишутся под `KernelLock`; решение «удалить файл или отложить» — там же.
+        self._file_holds = {}
+        self._hold_paths = {}
         self._hold_seq = Atomic(0)
+        #: Скоупы, закрытые сборщиком мусора вместо владельца: обратный вызов — один `deque.append`; разбирает такт.
+        self._leaked_holds = collections.deque()
+        #: Файлы, удаление (своп) или снятие лока (ссылка) которых ждёт закрытия скоупов на путь: путь → запись.
+        self._deferred = {}
         self._keys = Atomic(0)
         self._load = Atomic(0)
         self._cools = Atomic(0)
@@ -176,9 +184,17 @@ class KernelBlockManager(KernelSubsystem):
             timer.stop()
         # Надгробия — синхронными актами; своп-файлы живых блоков остаются (их судьба — у снимков, заход 15);
         # локи живых ссылок снимаются.
-        for slot in tuple(self._drain_tombstones()) + tuple(self._held_tombstones):
-            self._bury(slot, delete_swap=not self._holds)
-        self._held_tombstones = []
+        for slot in self._drain_tombstones():
+            self._slots.try_remove(slot.key)
+            backing = slot.file
+            if backing is not None and not self._held(backing.path):
+                self._unindex_file(backing, slot.key)
+                self._dispose_file(backing, slot.key)
+        for path, (backing, key) in tuple(self._deferred.items()):
+            if not self._held(path):
+                del self._deferred[path]
+                self._unindex_file(backing, key)
+                self._dispose_file(backing, key)
         for slot in self._slots.values_snapshot():
             backing = slot.file
             if backing is not None and backing.talon is not None:
@@ -581,12 +597,17 @@ class KernelBlockManager(KernelSubsystem):
         if type(storage) is not FullBody:
             return TemperatureOutcome(True, False, 'уже холодный')
         backing = block._file
+        stale = None
         try:
             if backing is not None and backing.kind == FILE_SWAP:
                 if self._fingerprint(backing.path) != backing.fingerprint:
+                    # Новый файл, не перезапись на месте: на старый может быть открыт скоуп, а под скоупом
+                    # представление тела не меняется; старый файл уйдёт, когда скоупов на него не останется.
                     self._notify(SEVERITY_WARNING, 'blocks.swap_twin_changed',
-                                 f'своп-двойник блока {block._key} изменён снаружи ({backing.path}): перезаписан из ОЗУ')
-                    backing = await self._write_swap_async(block, storage, backing.path)
+                                 f'своп-двойник блока {block._key} изменён снаружи ({backing.path}): тело записано '
+                                 f'заново из ОЗУ в новый файл')
+                    stale = backing
+                    backing = await self._write_swap_async(block, storage, None)
             else:
                 if self._swap_dir is None:
                     return TemperatureOutcome(False, False, 'своп выключен (block_swap_dir не задан)')
@@ -600,6 +621,10 @@ class KernelBlockManager(KernelSubsystem):
             block._set_file(backing)
             self.kernel_index_block_file_atomic(backing, block._key)
             self._watch_add(backing.path, FILE_SWAP)
+        if stale is not None:
+            retired = self.kernel_retire_file_atomic(stale, block._key)
+            if retired is not None:
+                self._dispose_file(retired, block._key)
         if self.kernel_commit_block_temperature_atomic(block, storage, storage.header, OPERATION_COOL):
             return TemperatureOutcome(True, True, 'охлаждён')
         self._notify(SEVERITY_ERROR, 'blocks.invariant',
@@ -755,9 +780,24 @@ class KernelBlockManager(KernelSubsystem):
         result = self.kernel_try_read_block_atomic(block, offset, size)
         if result is not None:
             return result
-        backing = block._file
-        if backing is None:
-            raise BlockStateError(f'блок {block._key} холодный без файла: читать неоткуда')
+        # Файл держится на время чтения (концепт 010: внутри системы — автоматически): между окнами такт мог бы
+        # нагреть блок и удалить двойник по бюджету.
+        hold_id, backing = self.kernel_pin_block_file_atomic(block)
+        try:
+            if backing is None:
+                raise BlockStateError(f'блок {block._key} холодный без файла: читать неоткуда')
+            return await self._read_from_file_async(block, backing, offset, size)
+        finally:
+            if self._acts is not None:                  # ядро завершилось — учёт скоупов уже никому не нужен
+                self.kernel_release_block_file_atomic(hold_id)
+
+    @atomic_operation('blocks.pin_file')
+    def kernel_pin_block_file_atomic(self, block):
+        """Внутренний скоуп чтения: `(id, запись о файле)` одной операцией — файл, который читается, и файл, который
+        закреплён, не могут разойтись."""
+        return self._pin(block)
+
+    async def _read_from_file_async(self, block, backing, offset, size):
         path = backing.path
         before = self._fingerprint(path)
         if before is None:
@@ -940,36 +980,132 @@ class KernelBlockManager(KernelSubsystem):
     @atomic_operation('blocks.detach_file')
     def kernel_detach_block_file_atomic(self, block):
         """Снять собственный файл с блока (двойник сверх бюджета, своп ошибочного под `raise`): под `KernelLock`
-        проверяется, что удержаний нет, и файл снимается с блока и реестра; вернуть запись о файле для удаления
-        вне замка либо `None` — удержание живо или файла нет. Одна операция с проверкой удержания: «взять
-        удержание → спросить расположение» и «решить снять → удалить» линеаризуются одним замком."""
-        if self._holds:
-            return None
+        проверяется, что на файл нет скоупов, и файл снимается с блока и реестра; вернуть запись о файле для
+        удаления вне замка либо `None` — скоуп открыт или файла нет. Одна операция с проверкой скоупа: «открыть
+        скоуп → спросить расположение» и «решить снять → удалить» линеаризуются одним замком."""
         backing = block._file
-        if backing is None or backing.kind != FILE_SWAP:
+        if backing is None or backing.kind != FILE_SWAP or self._held(backing.path):
             return None
         block._set_file(None)
         self._swaps.try_remove(backing.path)
         return backing
 
-    # --- удержание собственных файлов тел (снимки — заход 15; передача ссылок — структурный слой, заход 1.11а) ---
+    # --- скоупы тел (концепт 010; `hold.py`): закрепление файла тела, пока им пользуются там, где менеджер не видит ---
 
-    @atomic_operation('blocks.hold_swap_files')
-    def kernel_hold_swap_files_atomic(self):
-        """Удержать собственные файлы тел: пока живо хоть одно удержание, менеджер не удаляет ни один своп-файл —
-        ни надгробий, ни двойников сверх бюджета, ни файлов ошибочных под `raise`. Берётся на время, пока
-        ссылка на файл «в полёте» (захват снимка, задание воркеру); вернуть идентификатор удержания."""
+    def _held(self, path):
+        return self._file_holds.get(path, 0) > 0
+
+    def _pin(self, block):
+        """Под `KernelLock`: закрепить за новым скоупом файл блока (у горячего тело в памяти — закреплять нечего);
+        вернуть `(id скоупа, запись о файле или None)`."""
+        backing = None if block.is_hot else block._file
+        path = backing.path if backing is not None else None
         hold_id = self._hold_seq.increment() + 1
-        self._holds[hold_id] = True
-        return hold_id
+        self._hold_paths[hold_id] = path
+        if path is not None:
+            self._file_holds[path] = self._file_holds.get(path, 0) + 1
+        return hold_id, backing
 
-    @atomic_operation('blocks.release_swap_files')
-    def kernel_release_swap_files_atomic(self, hold_id):
-        if hold_id not in self._holds:
-            raise KeyError(f'удержание {hold_id} не существует или уже отпущено')
-        del self._holds[hold_id]
-        if not self._holds and self._timer is not None:
+    def _unpin(self, hold_id):
+        path = self._hold_paths.pop(hold_id)
+        if path is None:
+            return
+        count = self._file_holds[path] - 1
+        if count:
+            self._file_holds[path] = count
+            return
+        del self._file_holds[path]
+        if path in self._deferred and self._timer is not None:
             self._timer.poke()
+
+    @atomic_operation('blocks.hold_file')
+    def kernel_hold_block_file_atomic(self, block):
+        """Открыть скоуп тела (зовёт чанк — `hold_body_atomic`): файл, который есть у блока сейчас, не удаляется и
+        не переписывается, пока скоуп не закрыт; тело в памяти — скоуп без файла (память держит сборщик).
+        Закрывает владелец; закрытый сборщиком мусора — закроет такт с WARNING `blocks.hold_leaked`."""
+        self._check_block(block)
+        hold_id, backing = self._pin(block)
+        hold = BodyHold(self, hold_id, backing.path if backing is not None else None)
+        finalizer = weakref.finalize(hold, self._leaked_holds.append, hold_id)   # обратный вызов — один append
+        finalizer.atexit = False
+        hold._arm(finalizer)
+        return hold
+
+    @atomic_operation('blocks.release_file')
+    def kernel_release_block_file_atomic(self, hold_id):
+        """Закрыть скоуп (зовёт `BodyHold.release`); отложенное удаление файла догонит такт."""
+        if hold_id not in self._hold_paths:
+            raise BlockStateError(f'скоуп тела {hold_id} не существует или уже закрыт')
+        self._unpin(hold_id)
+
+    @atomic_operation('blocks.collect_leaked_holds')
+    def kernel_collect_leaked_holds_atomic(self):
+        """Скоупы, закрытые сборщиком мусора вместо владельца: закрыть и назвать — утечка не молчит."""
+        leaked = []
+        while True:
+            try:
+                hold_id = self._leaked_holds.popleft()
+            except IndexError:
+                break
+            if hold_id in self._hold_paths:
+                leaked.append(self._hold_paths[hold_id])
+                self._unpin(hold_id)
+        for path in leaked:
+            self._notify(SEVERITY_WARNING, 'blocks.hold_leaked',
+                         f'скоуп тела закрыт сборщиком мусора, а не владельцем (файл {path}): утечка скоупа')
+        return len(leaked)
+
+    @atomic_operation('blocks.retire_file')
+    def kernel_retire_file_atomic(self, backing, key, slot=None):
+        """Решить судьбу файла, который блоку больше не нужен (блок умер — `slot`; двойник переписан в новый файл):
+        на путь открыт скоуп — отложить (путь остаётся в реестре: для `fs.*` он всё ещё своп ядра), иначе снять
+        с реестров и вернуть запись для удаления вне замка. Решение и регистрация скоупов — под одним замком."""
+        if slot is not None:
+            self._slots.try_remove(slot.key)
+        if backing is None:
+            return None
+        if self._held(backing.path):
+            self._deferred[backing.path] = (backing, key)
+            return None
+        self._unindex_file(backing, key)
+        return backing
+
+    @atomic_operation('blocks.take_deferred_files')
+    def kernel_take_deferred_files_atomic(self):
+        """Отложенные файлы, на которые скоупов больше нет: снять с реестров и отдать на удаление вне замка."""
+        ready = []
+        for path, (backing, key) in tuple(self._deferred.items()):
+            if self._held(path):
+                continue
+            del self._deferred[path]
+            self._unindex_file(backing, key)
+            ready.append((backing, key))
+        return ready
+
+    def _unindex_file(self, backing, key):
+        """Снять путь с реестров (под `KernelLock`): своп — запись пути; ссылка — ключ блока из списка пути."""
+        if backing.kind == FILE_SWAP:
+            self._swaps.try_remove(backing.path)
+            return
+        self._links.add_or_update(backing.path, (), lambda keys: tuple(k for k in keys if k != key))
+        found, keys = self._links.try_get(backing.path)
+        if found and not keys:
+            self._links.try_remove(backing.path)
+
+    def _dispose_file(self, backing, key):
+        """Вне замка: удалить своп-файл или снять лок файла-ссылки, снять наблюдение — синхронными актами."""
+        if backing.kind == FILE_SWAP:
+            self._watch_remove(backing.path)
+            try:
+                self._act(act_names.BLOCK_DELETE_ACT_NAME).run(backing.path)
+            except OSError as error:
+                self._notify(SEVERITY_WARNING, 'blocks.cleanup_failed',
+                             f'своп-файл {backing.path} блока {key} не удалён: {error}')
+            return
+        if not self._links.contains(backing.path):
+            self._watch_remove(backing.path)
+        if backing.talon is not None:
+            self._act(act_names.BLOCK_UNLINK_ACT_NAME).run(backing.talon)
 
     # --- такт ---
 
@@ -994,6 +1130,7 @@ class KernelBlockManager(KernelSubsystem):
                 raise BlockStateError('менеджер блоков завершён: такт не выполняется')
             self._tick += 1
             tick = self._tick
+            self.kernel_collect_leaked_holds_atomic()
             cleared = await self._clear_tombstones_async()
             self._ram = self._memory()
             self._start_at, self._target, self._hyst = policy.thresholds(self._ram, self._settings)
@@ -1096,43 +1233,17 @@ class KernelBlockManager(KernelSubsystem):
                 return out
 
     async def _clear_tombstones_async(self):
+        """Похоронить умершие блоки: файл без скоупов — убрать; под скоупом — отложить до его закрытия (надгробие
+        остаётся в счётчике); отложенные ранее, чьи скоупы закрылись, — убрать теперь."""
         cleared = 0
         for slot in self._drain_tombstones():
-            if self._holds and slot.file is not None and slot.file.kind == FILE_SWAP:
-                self._held_tombstones.append(slot)
-                continue
-            self._bury(slot, delete_swap=True)
+            backing = self.kernel_retire_file_atomic(slot.file, slot.key, slot)
+            if backing is not None:
+                self._dispose_file(backing, slot.key)
             cleared += 1
-        if not self._holds and self._held_tombstones:
-            held, self._held_tombstones = self._held_tombstones, []
-            for slot in held:
-                self._bury(slot, delete_swap=True)
-                cleared += 1
+        for backing, key in self.kernel_take_deferred_files_atomic():
+            self._dispose_file(backing, key)
         return cleared
-
-    def _bury(self, slot, *, delete_swap):
-        """Снять ключи из реестров, удалить своп-файл, снять лок ссылки — синхронными актами."""
-        self._slots.try_remove(slot.key)
-        backing = slot.file
-        if backing is None:
-            return
-        if backing.kind == FILE_SWAP:
-            self._swaps.try_remove(backing.path)
-            self._watch_remove(backing.path)
-            if delete_swap:
-                try:
-                    self._act(act_names.BLOCK_DELETE_ACT_NAME).run(backing.path)
-                except OSError as error:
-                    self._notify(SEVERITY_WARNING, 'blocks.cleanup_failed',
-                                 f'своп-файл {backing.path} умершего блока {slot.key} не удалён: {error}')
-        else:
-            self._links.add_or_update(backing.path, (), lambda keys: tuple(k for k in keys if k != slot.key))
-            found, keys = self._links.try_get(backing.path)
-            if found and not keys:
-                self._links.try_remove(backing.path)
-                self._watch_remove(backing.path)
-            if backing.talon is not None:
-                self._act(act_names.BLOCK_UNLINK_ACT_NAME).run(backing.talon)
 
     async def _drop_corrupted_swaps_async(self, keys):
         dropped = 0
@@ -1230,7 +1341,7 @@ class KernelBlockManager(KernelSubsystem):
             cools=self._cools.get(), warms=self._warms.get(), flips=self._flips.get(), refusals=self._refusals.get(),
             cold_reads=self._cold_reads.get(), hash_checks=self._hash_checks.get(),
             corrupted=self._corrupted_count.get(), reclassified=self._reclassified.get(),
-            tombstones=len(self._tombstones) + len(self._held_tombstones), held=len(self._holds),
+            tombstones=len(self._tombstones) + len(self._deferred), held=len(self._hold_paths),
             twins_bytes=self._twins_bytes, watched=self._watched.size(), watch_evictions=self._watch_evictions.get(),
             watch_skipped=self._watch_skipped.get())
 

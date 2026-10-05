@@ -32,7 +32,7 @@
   ожидание результата задачи — `TaskHandle.result_async` по Правилу 3.
 - **Асинхронный этаж слоя**: `AsyncWaitablePrimitive._wait_async`, `_AsyncWaiters`, `AsyncManualResetEvent`.
 - **Часы хоста** — `kernel.system_acts.monotonic()` (акт `sys.time.monotonic`) для дедлайна задачи.
-- **Удержание файлов тел** — `kernel.blocks.kernel_release_swap_files_atomic(hold_id)` после исхода задачи.
+- **Скоупы тел** (`PackResult.holds`, заход 1.11г) — закрываются по исходу задачи; в аренде — копятся воркером (`keep_body_holds` / `release_body_holds`) и закрываются при выходе из аренды: объект в воркере читает тело и после ответа на задачу, которая его привезла.
 
 ## 2. Новое и почему готовое не подошло
 - **`AsyncObjectPool`.** `ObjectPool` — поточный этаж: ожидание места из корутины — нарушение этажа, фабрика синхронна

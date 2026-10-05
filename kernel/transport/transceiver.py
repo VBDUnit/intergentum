@@ -176,18 +176,18 @@ class Transceiver:
         self._check_open()
         if not isinstance(message, Message):
             raise TypeError(f'сообщение — Message, получено {type(message).__name__}')
-        data, hold_id = await self._protocol.encode_message_async(message)
+        data, holds = await self._protocol.encode_message_async(message)
         self._report_losses(message)
         await self._write(data)
-        return hold_id
+        return holds
 
     async def send_object_async(self, value):
         self._check_open()
         if not self.capabilities.encode_objects:
             raise TransportCapabilityError(f'приёмопередатчик «{self._name}»: протокол объектов не умеет')
-        data, hold_id = await self._protocol.encode_object_async(value)
+        data, holds = await self._protocol.encode_object_async(value)
         await self._write(data)
-        return hold_id
+        return holds
 
     # --- приём ---
 

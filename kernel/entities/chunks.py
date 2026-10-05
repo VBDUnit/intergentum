@@ -18,6 +18,7 @@
 `ByteBlock`, байтами его не позвать.
 """
 from kernel.blocks.block import ByteBlock
+from kernel.blocks.hold import BodyHold
 from kernel.blocks.model import (COLD, HOT, PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE,
                                  BodyLocation, TemperatureOutcome)
 from kernel.entities.identifiers import ChunkId, custom_tail
@@ -225,6 +226,13 @@ class BinaryChunk(_BodyReading, Chunk):
         """`BodyLocation`: в памяти / в собственном файле системы / в чужом файле; у файла — хранимый отпечаток."""
         return self._blocks.kernel_get_block_body_location_atomic(self._block)
 
+    def hold_body_atomic(self):
+        """Скоуп использования тела (концепт 010; `kernel/blocks/hold.py`): пока открыт, файл, в котором тело лежит
+        сейчас, не удаляется и не переписывается — для тех, кто пользуется телом там, где менеджер этого не видит
+        (путь уехал в другой процесс, тело читается по шагам). Чтение чанка внутри процесса скоупа не требует.
+        Закрыть — `release()` или `with`."""
+        return self._blocks.kernel_hold_block_file_atomic(self._block)
+
     # --- просьбы о температуре (решает менеджер; может отказать) ---
 
     async def request_cool_async(self):
@@ -315,6 +323,10 @@ class DetachedBinaryChunk(_BodyReading, Chunk):
         if isinstance(body, bytes):
             return BodyLocation(PLACEMENT_IN_MEMORY, len(body), None, None, None, None)
         return body.location
+
+    def hold_body_atomic(self):
+        """Та же поверхность, что у чанка ядра; держать файл на стороне без ядра некому — скоуп без действия."""
+        return BodyHold.inert()
 
     async def request_cool_async(self):
         return TemperatureOutcome(False, False, 'чанк стороны без ядра: температурой управлять некому')

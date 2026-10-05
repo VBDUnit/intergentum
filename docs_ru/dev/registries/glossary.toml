@@ -28,6 +28,7 @@ kernel_function = [
     "kernel_check_assertion_tree_async",
     "kernel_check_file_access_atomic",
     "kernel_collect_includes_async",
+    "kernel_collect_leaked_holds_atomic",
     "kernel_collect_messages_ascending_atomic",
     "kernel_commit_block_temperature_atomic",
     "kernel_configure_room_root_atomic",
@@ -139,7 +140,7 @@ kernel_function = [
     "kernel_global_read_batch_atomic",
     "kernel_global_set_atomic",
     "kernel_global_try_get_atomic",
-    "kernel_hold_swap_files_atomic",
+    "kernel_hold_block_file_atomic",
     "kernel_index_block_file_atomic",
     "kernel_insert_chunk_at_atomic",
     "kernel_insert_message_after_atomic",
@@ -152,6 +153,7 @@ kernel_function = [
     "kernel_notify_atomic",
     "kernel_parse_assertion_tree_non_atomic",
     "kernel_pause_world_atomic",
+    "kernel_pin_block_file_atomic",
     "kernel_place_message_atomic",
     "kernel_read_block_async",
     "kernel_reclassify_block_atomic",
@@ -166,7 +168,7 @@ kernel_function = [
     "kernel_register_structure_kind_non_atomic",
     "kernel_register_tool_atomic",
     "kernel_register_tool_room_tool_atomic",
-    "kernel_release_swap_files_atomic",
+    "kernel_release_block_file_atomic",
     "kernel_reload_module_async",
     "kernel_remove_chunk_atomic",
     "kernel_remove_message_atomic",
@@ -180,6 +182,7 @@ kernel_function = [
     "kernel_report_error_atomic",
     "kernel_request_temperature_async",
     "kernel_resume_world_atomic",
+    "kernel_retire_file_atomic",
     "kernel_route_content_non_atomic",
     "kernel_run_swap_cycle_async",
     "kernel_sanitize_path_atomic",
@@ -193,6 +196,7 @@ kernel_function = [
     "kernel_shutdown_async",
     "kernel_spawn_self_process_async",
     "kernel_subscribe_atomic",
+    "kernel_take_deferred_files_atomic",
     "kernel_tool_exists_atomic",
     "kernel_try_create_room_atomic",
     "kernel_try_read_block_atomic",
@@ -1654,7 +1658,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 206
+kernel_function = 210
 kernel_class = 23
 global_variable = 3
 act = 114
@@ -1668,4 +1672,4 @@ meta_key = 70
 setting = 393
 notification = 178
 module = 43
-conflicts = 63
+conflicts = 67

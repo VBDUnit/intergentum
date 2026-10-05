@@ -4,9 +4,10 @@
 (`DetachedUnpackContext`) — заход 1.11а, `design_structural_serialization.md` §3.2, §3.4, §3.6.
 
 Контекст укладки держит режимы, реестр дедупликации «знак тела → номер записи тела», накопленные записи тел и
-удержание файлов тел менеджера блоков. Порядок строг: удержание берётся ДО первого вопроса к чанку о
-расположении тела — иначе файл, на который укладка выдаст ссылку, могут снять между вопросом и записью.
-Удержание отпускает вызывающий, когда другая сторона отчиталась о чтении или умерла.
+скоупы тел (`BodyHold`, концепт 010) — по одному на каждую выданную ссылку на файл. Порядок строг: скоуп
+открывается ДО вопроса к чанку о расположении тела — иначе файл, на который укладка выдаст ссылку, могут снять
+между вопросом и записью. Скоупы закрывает вызывающий, когда другая сторона телом пользоваться перестала
+(конец аренды воркера, конец задачи, конец захвата снимка) или умерла.
 
 Контекст восстановления хранит записи тел, которыми его накормили (ссылка без тела — ошибка), и даёт видам
 фабрики сущностей: с ядром — функции ядра (чанк из байт, чанк-ссылка из чужого файла со сверкой привезённого
@@ -33,8 +34,9 @@ from kernel.serialization.structural.registry import (DanglingBodyError, Foreign
                                                       ForeignOwnFileError, PackNeedsAsyncError, StructureError,
                                                       kind_of)
 
-#: Итог укладки: записи тел (потребитель кладёт их ДО записей, которые на них ссылаются) и удержание или `None`.
-PackResult = collections.namedtuple('PackResult', 'bodies hold_id')
+#: Итог укладки: записи тел и открытые скоупы тел (`BodyHold`) — по одному на каждую выданную ссылку на файл;
+#: закрывает их вызывающий, когда другая сторона телом пользоваться перестала (`finally` на его стороне).
+PackResult = collections.namedtuple('PackResult', 'bodies holds')
 #: План тела одного чанка: `reference` — ссылка на файл либо `None` (тело байтами).
 BodyPlan = collections.namedtuple('BodyPlan', 'reference')
 
@@ -49,7 +51,7 @@ def _expect(value, types, what):
 
 
 class PackContext:
-    """Одна передача: режимы, дедупликация тел, удержание. Методы носят класс операции в имени."""
+    """Одна передача: режимы, дедупликация тел, скоупы тел. Методы носят класс операции в имени."""
 
     def __init__(self, modes, kernel=None):
         if not isinstance(modes, PackModes):
@@ -64,8 +66,8 @@ class PackContext:
             self._threshold = 0
         self._bodies = []
         self._numbers = {}
-        self._hold_id = None
-        self._own_file_refs = 0
+        self._holds = []
+        self._plans = {}
         self._finished = False
         self._walk = None
 
@@ -82,8 +84,8 @@ class PackContext:
         return self._threshold
 
     @property
-    def hold_id(self):
-        return self._hold_id
+    def holds(self):
+        return tuple(self._holds)
 
     # --- укладка ---
 
@@ -136,15 +138,10 @@ class PackContext:
         return self._walk, False
 
     def finish_non_atomic(self):
-        """Закрыть контекст: записи тел и удержание — вызывающему; он отпускает удержание сам. Удержание, под
-        которым ни одной ссылки на собственный файл так и не вышло (все тела оказались в памяти или меньше порога),
-        отпускается здесь: вызывающему нечего охранять."""
+        """Закрыть контекст: записи тел и скоупы тел — вызывающему; скоупы закрывает он сам, когда получатель
+        телом пользоваться перестал. Скоупов ровно столько, сколько ссылок на файлы выдано."""
         self._finished = True
-        hold_id = self._hold_id
-        if hold_id is not None and not self._own_file_refs:
-            self._kernel.blocks.kernel_release_swap_files_atomic(hold_id)
-            self._hold_id = hold_id = None
-        return PackResult(tuple(self._bodies), hold_id)
+        return PackResult(tuple(self._bodies), tuple(self._holds))
 
     def _check_open(self):
         if self._finished:
@@ -152,30 +149,37 @@ class PackContext:
 
     # --- служба для видов ---
 
-    def _ensure_hold(self):
-        """Удержание файлов тел — один раз на контекст, ДО первого вопроса о расположении тела."""
-        if self._hold_id is None and self._kernel is not None and self._modes.own_file_body == BODY_FILE_REF:
-            self._hold_id = self._kernel.blocks.kernel_hold_swap_files_atomic()
-
     def plan_body(self, chunk):
         """Форма тела чанка по режимам: в памяти — байтами; в файле — ссылкой, если режим разрешает и тело не меньше
-        порога, иначе байтами. Удержание берётся до обращения к расположению (порядок — записка §3.4)."""
-        self._ensure_hold()
-        location = chunk.body_location_atomic()
-        if location.placement == PLACEMENT_IN_MEMORY:
-            return BodyPlan(None)
-        if location.placement == PLACEMENT_OWN_FILE:
-            form, kind = self._modes.own_file_body, FILE_OWN
-        elif location.placement == PLACEMENT_FOREIGN_FILE:
-            form, kind = self._modes.foreign_file_body, FILE_FOREIGN
-        else:
-            raise StructureError(f'расположение тела {location.placement!r} неизвестно')
-        if form != BODY_FILE_REF or location.size < self._threshold:
-            return BodyPlan(None)
-        if kind == FILE_OWN:
-            self._own_file_refs += 1
-        size, mtime_ns = location.fingerprint
-        return BodyPlan(FileReference(kind, location.path, size, mtime_ns, location.hashes, location.hash_chunk_size))
+        порога, иначе байтами. Скоуп тела открывается ДО вопроса о расположении (порядок — записка §3.4): иначе
+        между ответом «в файле» и скоупом такт мог бы снять файл с блока. Тело уходит байтами — скоуп закрывается
+        тут же; ссылкой — остаётся открытым до закрытия вызывающим. Одно тело — один скоуп (повтор чанка при
+        дедупликации плана не меняет)."""
+        token = chunk.body_token
+        if self._modes.dedup_bodies and token in self._plans:
+            return self._plans[token]
+        hold = chunk.hold_body_atomic()
+        plan = BodyPlan(None)
+        try:
+            location = chunk.body_location_atomic()
+            if location.placement == PLACEMENT_OWN_FILE:
+                form, kind = self._modes.own_file_body, FILE_OWN
+            elif location.placement == PLACEMENT_FOREIGN_FILE:
+                form, kind = self._modes.foreign_file_body, FILE_FOREIGN
+            elif location.placement != PLACEMENT_IN_MEMORY:
+                raise StructureError(f'расположение тела {location.placement!r} неизвестно')
+            if location.placement != PLACEMENT_IN_MEMORY and form == BODY_FILE_REF and location.size >= self._threshold:
+                size, mtime_ns = location.fingerprint
+                plan = BodyPlan(FileReference(kind, location.path, size, mtime_ns, location.hashes,
+                                              location.hash_chunk_size))
+        finally:
+            if plan.reference is None:
+                hold.release()
+        if plan.reference is not None:
+            self._holds.append(hold)
+        if self._modes.dedup_bodies:
+            self._plans[token] = plan
+        return plan
 
     def body_known(self, token):
         return token in self._numbers

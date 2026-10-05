@@ -3,7 +3,7 @@
 """Нативный протокол (ТЗ 1.11б §2.5): единица — ровно один блок 078, значения верхнего уровня по порядку —
 род единицы (`UNIT_MESSAGE` / `UNIT_OBJECT`), записи тел структурного слоя (раньше ссылок на них), нагрузка
 (запись сообщения либо уложенное значение). Укладка — `PackContext` 11а по режимам создателя протокола; на
-каждую единицу свой контекст (дедупликация тел и память объектов — внутри единицы); удержание файлов —
+каждую единицу свой контекст (дедупликация тел и память объектов — внутри единицы); скоупы тел —
 вызывающему. Восстановление — контекст 11а (с ядром или без), один на протокол.
 
 Декодер режет поток по конверту 078 своими руками (константы `format.py`): стартовая магия → версия → флаги →
@@ -74,7 +74,7 @@ class NativeTransportProtocol(TransportProtocol):
         data = kernel_serialize_non_atomic((unit_kind, *result.bodies, payload), compress=self._compress)
         if len(data) > self._max:
             raise TransportProtocolError(f'единица {len(data)} байт превышает потолок {self._max} — собеседник её не примет')
-        return data, result.hold_id
+        return data, result.holds
 
     def encode_message(self, message):
         if not isinstance(message, Message):
