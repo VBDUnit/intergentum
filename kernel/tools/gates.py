@@ -6,6 +6,7 @@ import inspect
 import types
 
 from kernel.language import check_language_bank
+from kernel.lib.callables import free_variables, is_nested
 from kernel.lib.names import KERNEL_PREFIX, check_identifier
 from kernel.tools.errors import ToolRegistrationError
 from kernel.tools.model import (ARGUMENT_KINDS, MAX_TIMEOUT, RESERVED_ARGUMENT_NAMES, TEXT, RoomAgentRootCreateParameters,
@@ -107,7 +108,7 @@ def check_configure(name, function):
     if inspect.iscoroutinefunction(function):
         raise ToolRegistrationError(f'комнатный тул «{name}»: функция настройки корневой исполняется под замком ядра '
                                     f'синхронно — async def не принимается')
-    if function.__closure__ or '<locals>' in function.__qualname__:
+    if free_variables(function) or is_nested(function):
         raise ToolRegistrationError(f'комнатный тул «{name}»: функция настройки корневой «{function.__qualname__}» — '
                                     f'функция уровня модуля без замыканий (состояние модуля — переменные модуля)')
     return function

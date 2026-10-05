@@ -63,3 +63,7 @@ class SemaphoreOverflowError(SyncError, ValueError):
 class LockLostError(SyncError):
     """Замок отобран у живого держателя: его признали мёртвым по протухшему heartbeat (арх 040 §5.1), пока он
     держал, — всё, что он сделал под замком после этого, могло пересечься со следующим держателем."""
+
+
+class PoolClosedError(SyncError):
+    """Пул объектов закрыт: новые выдачи отвергаются, ожидавшие выдачи будятся этой ошибкой (`AsyncObjectPool`)."""

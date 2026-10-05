@@ -22,9 +22,10 @@ AREA_KERNEL_ACT_BODIES = 'kernel/acts/builtin'   # тела встроенных
 AREA_MODULES = 'modules'            # модули
 AREA_TOOLS = 'tools'                # оснастка РАЗРАБОТКИ системы (не тулы агентов — те в modules/*/tools/)
 AREA_TESTS = 'tests'                # тесты
+AREA_LAUNCH = 'launch'              # точки входа процессов — до-ядерный код (канон 070 §2; вердикт при сдаче 1.11в)
 
 #: Код самой системы: здесь действуют все запреты канона без скидок.
-SYSTEM_AREAS = (AREA_SYNC, AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES)
+SYSTEM_AREAS = (AREA_SYNC, AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_LAUNCH)
 #: Оснастка разработки. Вердикт архитектора (фаза 0, заход 01): `tools/` и `tests/` — не система;
 #: им можно то, что системе нельзя (печать на экран, чтение переменных окружения).
 DEV_AREAS = (AREA_TOOLS, AREA_TESTS)
@@ -106,7 +107,7 @@ def area_of(rel):
     if rel.startswith('kernel/acts/builtin/'):
         return AREA_KERNEL_ACT_BODIES
     top = rel.split('/')[0]
-    return top if top in (AREA_SYNC, AREA_KERNEL, AREA_MODULES, AREA_TOOLS, AREA_TESTS) else None
+    return top if top in (AREA_SYNC, AREA_KERNEL, AREA_MODULES, AREA_TOOLS, AREA_TESTS, AREA_LAUNCH) else None
 
 
 def collect(root=ROOT, scope=None):

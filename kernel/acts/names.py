@@ -30,6 +30,8 @@ LOCALE_ACT_NAME = 'sys.locale'
 CPU_COUNT_ACT_NAME = 'sys.cpu_count'
 #: система, релиз, машина, версия python — регистр путей у менеджера блоков.
 PLATFORM_ACT_NAME = 'sys.platform'
+#: путь интерпретатора текущего процесса — запуск процессов-воркеров тем же интерпретатором (заход 1.11в).
+EXECUTABLE_ACT_NAME = 'sys.executable'
 #: ОЗУ машины — цели менеджера блоков.
 MEMORY_ACT_NAME = 'sys.memory.info'
 

@@ -29,6 +29,7 @@
 | `ManualResetEvent` | `sync/signals.py` | — |
 | `Monitor` | `sync/locks.py` | Реентерабельный замок + `wait(sanity, quantum)` / `pulse()` / `pulse_all()` (C# `Monitor`). |
 | `MutableObject` | `sync/mutable.py` | Мутабельная сущность: счётчик изменений по праву рождения. |
+| `PoolClosedError` | `sync/errors.py` | Пул объектов закрыт: новые выдачи отвергаются, ожидавшие выдачи будятся этой ошибкой (`AsyncObjectPool`). |
 | `RLock` | `sync/locks.py` | Реентерабельный замок: тот же поток входит повторно; отвечает «взят ли мною» (нужно `KernelLock`). |
 | `ReadWriteLock` | `sync/locks.py` | Много читателей / один писатель; предпочтение писателя; без upgrade; реентерабелен по потоку. |
 | `Semaphore` | `sync/locks.py` | Bounded-семафор: `release` сверх начального счётчика — `SemaphoreOverflowError`. |
@@ -69,6 +70,7 @@
 
 | Имя | Файл | Что это |
 |---|---|---|
+| `AsyncObjectPool` | `sync/async_pool.py` | — |
 | `ProcessIdentity` | `sync/world.py` | Личность процесса: pid + жетон старта (0 — ОС жетона не отдаёт, личность держится на одном pid). |
 | `World` | `sync/world.py` | Четыре вызываемых о внешнем мире и чистая логика личности процесса поверх них. |
 | `os_world` | `sync/os_world.py` | Мир текущего процесса на вызовах ОС: `os.getpid`, `time.monotonic`, сведения о процессах платформы. |
@@ -133,6 +135,9 @@
 
 | Имя | Файл | Что это |
 |---|---|---|
+| `free_variables` | `kernel/lib/callables.py` | Имена переменных, которые функция захватила из объемлющей области (замыкание); пусто — не захватывает. |
+| `is_nested` | `kernel/lib/callables.py` | Функция объявлена внутри другой функции: путь к ней снаружи не ведёт. |
+| `is_lambda` | `kernel/lib/callables.py` | Функция — лямбда: имени, по которому её найти, нет. |
 | `check_identifier` | `kernel/lib/names.py` | Проверить идентификатор и вернуть его casefold; нарушение — `error_class` с текстом про `what`. |
 | `Repetition` | `kernel/lib/repetition.py` | Повтор в конце последовательности: блок, длина блока, число повторов подряд, длина покрытого хвоста. |
 | `find_repetition` | `kernel/lib/repetition.py` | Самый длинный периодический суффикс с периодом ≥ `min_period` и ≥ `min_repeats` полных повторов, или `None`. |

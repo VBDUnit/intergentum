@@ -11,13 +11,14 @@ import ast
 import sys
 
 from tools.lint.core import (
-    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_SYNC, ALL_AREAS, SYSTEM_AREAS,
+    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_LAUNCH, AREA_MODULES, AREA_SYNC, ALL_AREAS, SYSTEM_AREAS,
     Rule, Violation, dotted,
 )
 
 #: Области, где код системы живёт по полным правилам: без голых потоков и без двери наружу мимо актов.
-NO_THREADS_AREAS = (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES)
-#: Где запрещён внешний мир напрямую: всё, кроме тел встроенных актов и слоя примитивов.
+NO_THREADS_AREAS = (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_LAUNCH)
+#: Где запрещён внешний мир напрямую: всё, кроме тел встроенных актов, слоя примитивов и точек входа процессов
+#: (`launch/` — до-ядерный код: актов ещё нет, канон 070 §2 шаг 3).
 NO_WORLD_AREAS = (AREA_KERNEL, AREA_MODULES)
 
 #: Поточная тропа подтверждений мирового лока — единственное узаконенное исключение правила о голых
@@ -58,8 +59,11 @@ PRE_ACTS_WORLD_FILES = ('kernel/notifications.py', 'kernel/bootlog.py')
 #: построению (заход 1.11а, `design_structural_serialization.md` §3.7; строка белого списка концепта 041 — правка
 #: архитектора по ТЗ 1.11а §4 п.3). Канал байт на сырых дескрипторах (`DescriptorChannel`, заход 1.11б, ТЗ §2.4 и
 #: §3 п.1: решение архитектора) — тот же случай: существует только у стороны без ядра и сам отказывает, если в
-#: процессе стартовал менеджер актов. Исключение — область «этот файл»; остальные правила на нём действуют.
-KERNELLESS_SIDE_FILES = ('kernel/serialization/structural/detached.py', 'kernel/transport/channel.py')
+#: процессе стартовал менеджер актов. Исполнитель воркера (заход 1.11в, ТЗ §2.4: сырые дескрипторы, живость
+#: родителя) — тот же случай: процесс без ядра сам есть внешняя среда. Исключение — область «этот файл»; остальные
+#: правила на нём действуют.
+KERNELLESS_SIDE_FILES = ('kernel/serialization/structural/detached.py', 'kernel/transport/channel.py',
+                         'kernel/workers/executor.py')
 #: Внешняя среда: файл, сеть, процесс, время, окружение, случайность. Всё это — акты менеджера актов.
 WORLD_PREFIXES = (
     'os.environ', 'os.listdir', 'os.remove', 'os.rename', 'os.mkdir', 'os.makedirs', 'os.stat',
@@ -177,7 +181,10 @@ def _check_outside_world(unit):
 
 #: Динамический импорт обходит любой запрет по имени модуля. Единственное место, где он нужен ядру, — ленивая
 #: выдача собственных имён пакета `kernel.acts` (PEP 562, разрыв цикла импортов); тела актов — своя область.
-DYNAMIC_IMPORT_FILES = ('kernel/acts/__init__.py',)
+#: Второе — ленивый импорт функции задачи в исполнителе воркера по пути (заход 1.11в, ТЗ §2.4): задача едет путём,
+#: модуль импортируется по имени; внутри файла импорт по строке живёт в одной функции `resolve_callable` — это
+#: стережёт AST-тест `tests/contract/kernel/worker_pool/test_layer_purity.py`.
+DYNAMIC_IMPORT_FILES = ('kernel/acts/__init__.py', 'kernel/workers/executor.py')
 DYNAMIC_IMPORT_CALLS = ('importlib.import_module', '__import__', 'importlib.util.module_from_spec',
                         'importlib.util.spec_from_file_location')
 
@@ -209,6 +216,20 @@ def _check_act_body_import(unit):
     for node, name in _imports(unit.tree):
         if name == ACT_BODIES_PACKAGE or name.startswith(ACT_BODIES_PACKAGE + '.'):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_ACT_BODY_IMPORT, f'import {name}'))
+    return out
+
+
+#: Либы ядра — чистые утилиты для кода ядра; модулям их напрямую звать нельзя, дверь — `kernel_*_atomic` (арх 040 §6.3).
+KERNEL_LIB_PACKAGE = 'kernel.lib'
+
+
+def _check_kernel_lib_from_modules(unit):
+    out = []
+    for node, name in _imports(unit.tree):
+        if name == KERNEL_LIB_PACKAGE or name.startswith(KERNEL_LIB_PACKAGE + '.'):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_KERNEL_LIB_FROM_MODULES, f'import {name}'))
+        elif name == 'kernel' and isinstance(node, ast.ImportFrom) and any(a.name == 'lib' for a in node.names):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_KERNEL_LIB_FROM_MODULES, 'from kernel import lib'))
     return out
 
 
@@ -376,6 +397,11 @@ RULE_ACT_BODY_IMPORT = Rule(
     'импорт тел встроенных актов (kernel.acts.builtin) вне kernel/acts/: тело зовётся только конвейером менеджера '
     'актов, имя акта — из kernel/acts/names.py',
     _check_act_body_import)
+RULE_KERNEL_LIB_FROM_MODULES = Rule(
+    'kernel_lib_from_modules', 'architecture_040_kernel §6.3 (либы ядра модулям напрямую звать нельзя)', (AREA_MODULES,),
+    'модуль импортирует либу ядра (kernel.lib) напрямую: чистые утилиты ядра — для кода ядра; модулю — дверь '
+    'kernel_*_atomic поверх либы, нет двери — просить её у ядра',
+    _check_kernel_lib_from_modules)
 RULE_THIRD_PARTY = Rule(
     'third_party_import', SRC_060, ALL_AREAS,
     'сторонний импорт: зависимостей у системы ровно ноль — либа своя или её нет',
@@ -420,6 +446,7 @@ RULE_GLOBALS_SEGMENT = Rule(
     _check_globals_segment)
 
 RULES = [
-    RULE_THREADS, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_THIRD_PARTY, RULE_SERIALIZER,
+    RULE_THREADS, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES, RULE_THIRD_PARTY,
+    RULE_SERIALIZER,
     RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT, RULE_SYNC_WORLD,
 ]
