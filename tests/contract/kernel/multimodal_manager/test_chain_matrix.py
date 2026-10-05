@@ -23,6 +23,14 @@ from tests.contract.kernel.multimodal_manager import matrix_sessions as sessions
 from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module, within
 
 TEXT = ('text/plain',)
+#: Типы входа и выхода чанковых звеньев: текст и бинарный вид стенда.
+TYPES = ('text/plain', sessions.BINARY)
+#: Вход цепочки — длиннее шапки блока (64 байта в ядре тестов), иначе холодному телу нечего уносить в файл.
+LONG = 'вход-' + '0123456789' * 12
+#: Виды входного чанка: текст, бинарный горячий (тело в памяти), бинарный холодный (тело в своп-файле).
+CHUNK_FORMS = ('text', 'hot', 'cold')
+#: Виды отказа падающих звеньев: исключение, смерть процесса воркера, зависание дольше таймаута задачи.
+FAILURES = {'x': ('SyncFail', 'AsyncFail'), 'd': ('SyncDie', 'AsyncDie'), 't': ('SyncHang', 'AsyncHang')}
 CHUNK_KINDS = ('processor', 'converter', 'encoder', 'decoder')
 POOL_ONLY_KINDS = ('encoder', 'decoder')
 
@@ -30,12 +38,13 @@ POOL_ONLY_KINDS = ('encoder', 'decoder')
 class Variant:
     """Вариант звена каталога: паспорт и его модель."""
 
-    def __init__(self, kind, card, asynchronous, place, multi, failing=False):
-        """`place`: `'p'` — только в процессе, `'w'` — только в пуле, `'b'` — где скажет вызывающий."""
+    def __init__(self, kind, card, asynchronous, place, multi, failing=None):
+        """`place`: `'p'` — только в процессе, `'w'` — только в пуле, `'b'` — где скажет вызывающий;
+        `failing`: вид отказа из `FAILURES` или `None`."""
         self.kind, self.card, self.asynchronous, self.place, self.multi = kind, card, asynchronous, place, multi
         self.failing = failing
         role = model.ANALYZER if kind == 'analyzer' else model.GENERATOR if kind == 'generator' else model.CHUNKS
-        code = (f'{card}{"x" if failing else ""}_{"a" if asynchronous else "s"}_{place}_'
+        code = (f'{card}{failing or ""}_{"a" if asynchronous else "s"}_{place}_'
                 f'{"m" if multi else "1"}')
         self.name = f'{kind}_text_{code}'
         self.link = model.Link(role, card, f'{kind[:2].upper()}{code.replace("_", "")}', 2, multi)
@@ -49,7 +58,7 @@ class Variant:
     def passport(self):
         link = self.link
         if self.failing:
-            session = sessions.AsyncFail if self.asynchronous else sessions.SyncFail
+            session = getattr(sessions, FAILURES[self.failing][self.asynchronous])
         else:
             session = sessions.AsyncLink if self.asynchronous else sessions.SyncLink
         common = dict(name=self.name, session=session,
@@ -59,16 +68,16 @@ class Variant:
                       execution={'p': EXECUTION_IN_PROCESS_ONLY, 'w': EXECUTION_POOL_ONLY, 'b': EXECUTION_BOTH}[self.place],
                       input_stream=model.input_stream(link), output_stream=model.output_stream(link))
         if self.kind == 'processor':
-            return Processor(types=TEXT, **common)
+            return Processor(types=TYPES, **common)
         if self.kind == 'converter':
-            return Converter(pairs={TEXT[0]: TEXT[0]}, **common)
+            return Converter(pairs={t: t for t in TYPES}, **common)
         if self.kind == 'encoder':
-            return Encoder(input_types=TEXT, output_types=TEXT, lossless_compression=False, lossy_compression=False,
+            return Encoder(input_types=TYPES, output_types=TYPES, lossless_compression=False, lossy_compression=False,
                            **common)
         if self.kind == 'decoder':
-            return Decoder(input_types=TEXT, output_types=TEXT, **common)
+            return Decoder(input_types=TYPES, output_types=TYPES, **common)
         if self.kind == 'analyzer':
-            return Analyzer(input_types=TEXT, **common)
+            return Analyzer(input_types=TYPES, **common)
         return Generator(output_types=TEXT, **common)
 
 
@@ -81,7 +90,9 @@ def catalog():
         for card, asynchronous, place, multi in itertools.product(model.CARDS, (False, True), places, multis):
             variants.append(Variant(kind, card, asynchronous, place, multi))
     for card, asynchronous, place in itertools.product(model.CARDS, (False, True), ('p', 'w')):
-        variants.append(Variant('processor', card, asynchronous, place, False, failing=True))
+        variants.append(Variant('processor', card, asynchronous, place, False, failing='x'))
+    for mode, card, asynchronous in itertools.product(('d', 't'), model.CARDS, (False, True)):
+        variants.append(Variant('processor', card, asynchronous, 'w', False, failing=mode))   # только в пуле
     return variants
 
 
@@ -93,14 +104,29 @@ def behaviour_classes(variants):
 
 
 def plain(value):
-    if isinstance(value, dict):
-        return value
-    if isinstance(value, list):
-        return [plain(item) for item in value]
-    return value.text
+    """Результат → значение модели и вид: `(значение, множество видов чанков)`."""
+    kinds = set()
+
+    def walk(item):
+        if isinstance(item, dict):
+            return item
+        if isinstance(item, list):
+            return [walk(x) for x in item]
+        if isinstance(item, TextChunk):
+            kinds.add('text')
+            return item.text
+        kinds.add('binary')
+        data = item.try_read_all_atomic()
+        if data is None:
+            kinds.add('cold-result')
+            return '<тело результата не в памяти>'
+        return bytes(data).decode('utf-8')
+
+    return walk(value), kinds
 
 
 def as_input(value):
+    """Вход-текст для синхронных путей теста (без ядра): только текстовые чанки."""
     if isinstance(value, dict):
         return value
     if isinstance(value, list):
@@ -108,23 +134,61 @@ def as_input(value):
     return TextChunk(value, type_hint=TEXT[0])
 
 
+async def make_input(kernel, value, form):
+    """Вход цепочки заданного вида: текст, бинарный горячий или холодный (тело в своп-файле)."""
+    if isinstance(value, dict) or form == 'text':
+        return as_input(value)
+    if isinstance(value, list):
+        return [await make_input(kernel, item, form) for item in value]
+    with as_module('tester'):
+        chunk = kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(value.encode('utf-8'),
+                                                                               type_hint=sessions.BINARY)
+    if form == 'cold':
+        outcome = await chunk.request_cool_async()
+        assert outcome.changed and chunk.temperature == 'cold', outcome
+    return chunk
+
+
 def inputs_for(chain):
     if chain[0].link.role == model.GENERATOR:
         return ({'value': 'seed'},)
-    return ('x', ['x', 'y'])
+    return (LONG, [LONG, LONG[::-1]])
+
+
+def forms_for(value):
+    return ('text',) if isinstance(value, dict) else CHUNK_FORMS
+
+
+def expected_kind(chain, form):
+    """Вид чанков на выходе: генератор отдаёт текст; иначе вид входа сохраняется по всей цепочке."""
+    if any(v.link.role == model.GENERATOR for v in chain):
+        return 'text'
+    return 'text' if form == 'text' else 'binary'
 
 
 class ChainMatrixCase(MultimodalAsyncCase):
+    #: Окружение прогона (режим пула, порог тела файлом); подклассы гоняют те же прогоны в другом окружении.
+    OVERRIDES = {'multimodal_pool_mode': 'in_process'}
+
+    @staticmethod
+    def real_processes_mode(kernel):
+        return kernel.settings.multimodal_pool_mode == 'process'
+
     def setup_catalog(self, **overrides):
-        kernel = self.make_kernel(**overrides)
+        settings = dict(self.OVERRIDES)
+        settings.update(overrides)
+        kernel = self.make_kernel(**settings)
         variants = catalog()
         for variant in variants:
             self.register(kernel, variant.passport())
         return kernel, variants
 
-    async def check(self, kernel, chain, value, failures, *, preferred=None, parameters=None):
-        """`parameters` — параметры звеньев по именам (переопределяют тег и число элементов потока)."""
+    async def check(self, kernel, chain, value, failures, *, preferred=None, parameters=None, form='text'):
+        """`parameters` — параметры звеньев по именам (переопределяют тег и число элементов потока); `form` — вид
+        входного чанка (текст, горячий, холодный)."""
         parameters = parameters or {}
+        source = await make_input(kernel, value, form)
+        value_tag = (form, value)
         names = tuple(v.name for v in chain)
         links = [v.link._replace(**parameters.get(v.name, {})) for v in chain]
         valid = model.valid(links)
@@ -132,10 +196,10 @@ class ChainMatrixCase(MultimodalAsyncCase):
             built = kernel.multimodal.kernel_build_chain_atomic(names)
         except EffectorChainError as error:
             if valid:
-                failures.append(('сборка отвергнута, а допустима', names, value, repr(error)))
+                failures.append(('сборка отвергнута, а допустима', names, value_tag, repr(error)))
             return
         if not valid:
-            failures.append(('сборка принята, а недопустима', names, value, ''))
+            failures.append(('сборка принята, а недопустима', names, value_tag, ''))
             return
         try:
             expected = model.run(links, value)
@@ -143,11 +207,11 @@ class ChainMatrixCase(MultimodalAsyncCase):
             expected = model.NotSingle                          # одиночная цепочка без ровно одного результата
         stream = model.chain_output_stream(links)
         if built.output_stream != stream:
-            failures.append(('мощность цепочки', names, value, f'{built.output_stream} != {stream}'))
+            failures.append(('мощность цепочки', names, value_tag, f'{built.output_stream} != {stream}'))
             return
         sync = all(v.synchronous_in_process(preferred) for v in chain)
         if built.can_run_sync(preferred) != sync:
-            failures.append(('can_run_sync', names, value, f'{built.can_run_sync(preferred)} != {sync}'))
+            failures.append(('can_run_sync', names, value_tag, f'{built.can_run_sync(preferred)} != {sync}'))
         modes = [('async fused', True)]
         if any(a.in_pool(preferred) and b.in_pool(preferred) for a, b in zip(chain, chain[1:])):
             modes.append(('async unfused', False))             # без соседних пуловых звеньев путь тот же
@@ -157,24 +221,30 @@ class ChainMatrixCase(MultimodalAsyncCase):
             options = dict(preferred_execution=preferred)
             try:
                 if fuse is None:
-                    got = (list(built.iterate(as_input(value), parameters, **options)) if stream
-                           else built.run(as_input(value), parameters, **options))
+                    got = (list(built.iterate(source, parameters, **options)) if stream
+                           else built.run(source, parameters, **options))
                 elif stream:
-                    got = [item async for item in built.iterate_async(as_input(value), parameters, fuse=fuse,
+                    got = [item async for item in built.iterate_async(source, parameters, fuse=fuse,
                                                                        **options)]
                 else:
-                    got = await within(built.run_async(as_input(value), parameters, fuse=fuse, **options))
-                got = plain(got)
+                    got = await within(built.run_async(source, parameters, fuse=fuse, **options))
+                got, kinds = plain(got)
+                want = expected_kind(chain, form)
+                chunk_kinds = kinds - {'cold-result'}
+                if chunk_kinds and chunk_kinds != {want}:
+                    failures.append((f'{mode}: вид результата', names, value_tag, f'{sorted(kinds)} != {want}'))
+                if 'cold-result' in kinds:
+                    failures.append((f'{mode}: результат холодный', names, value_tag, 'тело результата не в памяти'))
             except EffectorExecutionError as error:
                 if expected is model.NotSingle and 'ожидался один результат' in str(error):
                     continue
-                failures.append((f'{mode}: исключение', names, value, f'{type(error).__name__}: {error}'))
+                failures.append((f'{mode}: исключение', names, value_tag, f'{type(error).__name__}: {error}'))
                 continue
             except Exception as error:                         # собираем все расхождения, не обрываясь
-                failures.append((f'{mode}: исключение', names, value, f'{type(error).__name__}: {error}'))
+                failures.append((f'{mode}: исключение', names, value_tag, f'{type(error).__name__}: {error}'))
                 continue
             if got != expected:
-                failures.append((f'{mode}: результат', names, value, f'{got!r} != {expected!r}'))
+                failures.append((f'{mode}: результат', names, value_tag, f'{got!r} != {expected!r}'))
 
     def report(self, failures, total):
         if not failures:
@@ -194,13 +264,14 @@ class ChainMatrixCase(MultimodalAsyncCase):
 
 
 def shape(names, value):
-    """Форма цепочки для группировки: роль, мощность, место звеньев и вид входа."""
+    """Форма цепочки для группировки: роль, мощность, место звеньев, вид и форма входа."""
+    form, value = value if isinstance(value, tuple) else ('text', value)
     parts = []
     for name in names:
         kind, _, card, sync, place, multi = name.split('_')
         parts.append(f'{kind[:3]}.{card}.{sync}{place}{multi}')
     entry = 'struct' if isinstance(value, dict) else 'set' if isinstance(value, list) else 'chunk'
-    return f'{entry}:' + '>'.join(parts)
+    return f'{entry}/{form}:' + '>'.join(parts)
 
 
 class ResidueCheck:
@@ -234,31 +305,35 @@ class ResidueCheck:
 
 class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
     async def test_short_chains_exhaustive(self):
-        kernel, variants = self.setup_catalog(multimodal_pool_mode='in_process', multimodal_pool_max_workers=1)
+        kernel, variants = self.setup_catalog(multimodal_pool_max_workers=1)
         classes = behaviour_classes(variants)
         failures, total = [], 0
         for length in (1, 2):
             for chain in itertools.product(classes, repeat=length):
                 for value in inputs_for(chain):
-                    total += 1
-                    await self.check(kernel, chain, value, failures)
+                    for form in forms_for(value):
+                        total += 1
+                        await self.check(kernel, chain, value, failures, form=form)
         self.report(failures, total)
 
     async def test_long_chains_random_all_kinds(self):
-        kernel, variants = self.setup_catalog(multimodal_pool_mode='in_process', multimodal_pool_max_workers=1)
+        kernel, variants = self.setup_catalog(multimodal_pool_max_workers=1)
         failures, total = [], 0
         for chain in random_chains(variants, random.Random(1011), count=200, lengths=range(3, 11)):
             for value in inputs_for(chain):
-                total += 1
-                await self.check(kernel, chain, value, failures)
+                for form in forms_for(value):
+                    total += 1
+                    await self.check(kernel, chain, value, failures, form=form)
         self.report(failures, total)
 
     async def real_processes(self, workers, count):
-        kernel, variants = self.setup_catalog(multimodal_pool_max_workers=workers)
+        kernel, variants = self.setup_catalog(multimodal_pool_max_workers=workers, multimodal_pool_mode='process')
         failures, total = [], 0
         for chain in random_chains(variants, random.Random(workers), count=count, lengths=range(1, 8)):
-            total += 1
-            await self.check(kernel, chain, inputs_for(chain)[-1], failures)
+            value = inputs_for(chain)[-1]
+            for form in forms_for(value):
+                total += 1
+                await self.check(kernel, chain, value, failures, form=form)
         self.report(failures, total)
 
     async def test_random_chains_in_real_processes_one_worker(self):
@@ -268,8 +343,12 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
         await self.real_processes(2, 20)
 
     async def faults(self, count, **overrides):
+        """Отказ звена посреди цепочки: исключение — везде; смерть процесса воркера и зависание дольше таймаута
+        задачи — только в настоящих процессах (во внутрипроцессном режиме они убили бы сам тест)."""
+        overrides.setdefault('multimodal_pool_task_timeout', 2.0)
         kernel, variants = self.setup_catalog(**overrides)
-        failing = [v for v in variants if v.failing]
+        modes = ('x', 'd', 't') if self.real_processes_mode(kernel) else ('x',)
+        failing = [v for v in variants if v.failing in modes]
         chunky = [v for v in variants if v.link.role == model.CHUNKS and not v.failing]
         rng = random.Random(len(overrides) * 31 + count)
         problems = []
@@ -280,15 +359,16 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
             names = tuple(v.name for v in chain)
             built = kernel.multimodal.kernel_build_chain_atomic(names)
             sync = all(v.synchronous_in_process() for v in chain)
+            source = await make_input(kernel, LONG, rng.choice(CHUNK_FORMS))
             for mode in (['sync'] if sync else []) + ['fused', 'unfused']:
                 before = self.residue_state(kernel)
                 try:
                     if mode == 'sync':
-                        list(built.iterate(as_input('x'))) if built.output_stream else built.run(as_input('x'))
+                        list(built.iterate(source)) if built.output_stream else built.run(source)
                     elif built.output_stream:
-                        [item async for item in built.iterate_async(as_input('x'), fuse=mode == 'fused')]
+                        [item async for item in built.iterate_async(source, fuse=mode == 'fused')]
                     else:
-                        await within(built.run_async(as_input('x'), fuse=mode == 'fused'))
+                        await within(built.run_async(source, fuse=mode == 'fused'))
                     problems.append((mode, names, 'ошибка звена не дошла до вызывающего'))
                 except Exception as error:
                     text = f'{error} {" ".join(getattr(error, "__notes__", ()))}'
@@ -305,7 +385,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
                 continue
             if not built.output_stream:
                 continue
-            value = as_input(inputs_for(chain)[-1])
+            value = await make_input(kernel, inputs_for(chain)[-1], rng.choice(CHUNK_FORMS))
             if built.can_run_sync():
                 before = self.residue_state(kernel)
                 iterator = built.iterate(value)
@@ -335,24 +415,25 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
                 for head, cases in sorted(groups.items(), key=lambda item: -len(item[1]))))
 
     async def test_errors_and_early_stop_leave_no_residue(self):
-        await self.faults(150, multimodal_pool_mode='in_process', multimodal_pool_max_workers=1)
+        await self.faults(150, multimodal_pool_max_workers=1)
 
     async def test_errors_and_early_stop_leave_no_residue_in_real_processes(self):
-        await self.faults(25, multimodal_pool_max_workers=1)
+        await self.faults(25, multimodal_pool_max_workers=1, multimodal_pool_mode='process')
 
     async def test_parameters_empty_streams_and_preferred_execution(self):
         """Параметры звеньев (тег, число элементов потока, в том числе пустой поток) и `preferred_execution`
         для звеньев «где скажет вызывающий» — во всех режимах."""
-        kernel, variants = self.setup_catalog(multimodal_pool_mode='in_process', multimodal_pool_max_workers=1)
+        kernel, variants = self.setup_catalog(multimodal_pool_max_workers=1)
         rng = random.Random(2203)
         failures, total = [], 0
         for chain in random_chains(variants, rng, count=150, lengths=range(1, 8)):
             parameters = {v.name: {'tag': f'T{index}', 'count': rng.choice((0, 1, 3))}
                           for index, v in enumerate(chain) if rng.random() < 0.5}
+            value = inputs_for(chain)[-1]
             for preferred in (None, 'in_process', 'pool'):
                 total += 1
-                await self.check(kernel, chain, inputs_for(chain)[-1], failures, preferred=preferred,
-                                 parameters=parameters)
+                await self.check(kernel, chain, value, failures, preferred=preferred, parameters=parameters,
+                                 form=rng.choice(forms_for(value)))
         self.report(failures, total)
 
     async def test_setup_between_steps_everywhere(self):
@@ -440,15 +521,28 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
         chains = [c for c in random_chains(variants, random.Random(workers * 7), count=count, lengths=range(1, 7))
                   if model.valid([v.link for v in c])]
         failures = []
-        await within(asyncio.gather(*(self.check(kernel, chain, inputs_for(chain)[-1], failures) for chain in chains)))
+        await within(asyncio.gather(*(self.check(kernel, chain, inputs_for(chain)[-1], failures,
+                                                 form=forms_for(inputs_for(chain)[-1])[index % 3 if not
+                                                                                        isinstance(inputs_for(chain)[-1], dict) else 0])
+                                      for index, chain in enumerate(chains))))
         self.report(failures, len(chains))
         self.assertFalse(self.residue(kernel))
 
     async def test_parallel_chains_on_one_worker(self):
-        await self.parallel(1, 30, multimodal_pool_mode='in_process')
+        await self.parallel(1, 30)
 
     async def test_parallel_chains_in_real_processes(self):
-        await self.parallel(2, 16)
+        await self.parallel(2, 16, multimodal_pool_mode='process')
+
+
+class ChainMatrixProcessTest(ChainMatrixTest):
+    """Те же прогоны, пул — настоящие процессы (ось «текущий процесс / отдельный процесс»)."""
+    OVERRIDES = {'multimodal_pool_mode': 'process'}
+
+
+class ChainMatrixFileBodyTest(ChainMatrixTest):
+    """Те же прогоны, тела чанков уходят в воркер ссылкой на файл, а не байтами (порог — один байт)."""
+    OVERRIDES = {'multimodal_pool_mode': 'in_process', 'structural_file_ref_threshold': 1}
 
 
 def random_chains(variants, rng, *, count, lengths):
