@@ -90,3 +90,15 @@ def window(seconds):
 def instantiate_name(factory):
     """Получить вызываемое аргументом (путь превращён в воркере в сам класс) и вернуть имя типа созданного."""
     return type(factory()).__name__
+
+
+class ChunkKeeper:
+    """Объект, который получает чанк при создании, а читает его тело позже, отдельным шагом: между созданием и
+    чтением хозяин обязан держать файл тела (скоуп тела живёт, пока живёт аренда)."""
+
+    def __init__(self, chunk):
+        self.chunk = chunk
+
+    async def read(self):
+        data = bytes(await self.chunk.read_async(0, self.chunk.size))
+        return {'size': len(data), 'head': data[:16], 'by_reference': self.chunk.try_read_atomic(0, 0) is None}

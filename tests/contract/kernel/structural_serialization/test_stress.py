@@ -37,7 +37,7 @@ class StressTest(StructuralAsyncContractCase):
             # Из корутины — асинхронным этажом: поточный `join` в потоке лупа — нарушение этажа (арх 006 §3).
             await thread.result_async(deadline_sanity(DEADLINE))
         self.assertEqual(errors, [])
-        self.assertEqual(self.swap_state(kernel).held, THREADS, 'каждый контекст держит своё удержание')
+        self.assertEqual(self.swap_state(kernel).held, THREADS * CHUNKS, 'каждый контекст держит скоуп на каждый файл')
         for path in paths:
             self.assertTrue(os.path.exists(path))
         for records, result in results:
@@ -48,7 +48,8 @@ class StressTest(StructuralAsyncContractCase):
                 unpack.feed_body_non_atomic(body)
             restored = [unpack.unpack_non_atomic(r) for r in records]
             self.assertEqual({c.body_location_atomic().path for c in restored}, set(paths))
-            kernel.blocks.kernel_release_swap_files_atomic(result.hold_id)
-        self.assertEqual(self.swap_state(kernel).held, 0, 'все удержания отпущены')
+            for hold in result.holds:
+                hold.release()
+        self.assertEqual(self.swap_state(kernel).held, 0, 'все скоупы закрыты')
         self.assertEqual(self.swap_state(kernel).cold_reads, reads_before, 'ни одно тело не читалось')
         self.assert_no_warnings(kernel)

@@ -3,8 +3,10 @@
 """ТЗ 1.11г §1 п.16, п.18, §2.2: аренда воркера пула — объекты и задачи на одном воркере, очистка и возврат или
 списание по остаткам, потолок аренд, простой аренды, лимит по ключу."""
 import asyncio
+import os
 
 from kernel.notifications import SEVERITY_WARNING
+from kernel.serialization.structural import BODY_FILE_REF, RECIPIENT_PROCESS_WITHOUT_KERNEL, PackModes
 from kernel.workers import (LEFTOVER_DISCARD, LEFTOVER_WARN, MODE_IN_PROCESS, RemoteLeaseExpiredError)
 from tests.contract.kernel.worker_pool import objects
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, within
@@ -15,6 +17,31 @@ def _warnings(kernel, code):
 
 
 class LeaseTest(WorkerAsyncCase):
+    async def test_file_of_a_chunk_given_to_a_leased_object_lives_until_the_lease_ends(self):
+        """Чанк уехал в арендованный воркер ссылкой на файл тела при создании объекта, а читается следующей задачей.
+        Скоуп тела, открытый укладкой, живёт до конца аренды, а не до ответа на задачу создания: между ними такт
+        свопа мог нагреть блок (файл стал двойником) и удалить двойник по бюджету — объект читал бы пустоту."""
+        kernel = self.make_worker_kernel(block_swap_twin_budget=0)
+        pool = self.pool(kernel, max_workers=1, max_free=1,
+                         pack_modes=PackModes(recipient=RECIPIENT_PROCESS_WITHOUT_KERNEL, own_file_body=BODY_FILE_REF,
+                                              foreign_file_body=BODY_FILE_REF, file_ref_threshold=0))
+        chunk = await self.cold_chunk(kernel, seed=21)
+        path = chunk.body_location_atomic().path
+        async with pool.lease_async() as lease:
+            ref = await within(lease.create_async(objects.ChunkKeeper, (chunk,)))
+            self.assertEqual(self.swap_state(kernel).held, 1, 'скоуп живёт после ответа на задачу создания')
+            self.assertTrue((await chunk.request_warm_async()).changed)
+            await self.cycle(kernel)                                # бюджет двойников — ноль: без скоупа файл бы удалили
+            self.assertTrue(os.path.exists(path), 'файл тела под скоупом аренды живёт')
+            report = await within(lease.call_async(ref, 'read'))
+            self.assertTrue(report['by_reference'])
+            self.assertEqual(report['head'], bytes(await chunk.read_async(0, 16)))
+            await within(lease.release_async(ref))
+        self.assertEqual(self.swap_state(kernel).held, 0, 'конец аренды закрыл скоупы')
+        await self.cycle(kernel)
+        self.assertFalse(os.path.exists(path), 'после аренды двойник сверх бюджета убран')
+        self.assertEqual(_warnings(kernel, 'blocks.hold_leaked'), [])
+
     async def test_objects_and_tasks_share_one_worker(self):
         kernel = self.make_worker_kernel()
         pool = self.pool(kernel, max_workers=2, max_free=2)

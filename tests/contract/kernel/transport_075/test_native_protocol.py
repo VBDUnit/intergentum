@@ -39,8 +39,8 @@ class NativeRoundTripTest(TransportAsyncContractCase):
         with as_module('kernel'):
             message.meta.set(AREA_GLOBAL, 'kernel_flag', True)
         protocol = self.native_protocol(kernel)
-        data, hold = await protocol.encode_message_async(message)
-        self.assertIsNone(hold, 'адресату с ядром тела едут байтами — удерживать нечего')
+        data, holds = await protocol.encode_message_async(message)
+        self.assertEqual(holds, (), 'адресату с ядром тела едут байтами — держать нечего')
         values, _ = kernel_deserialize_non_atomic(data)
         self.assertEqual(values[0], UNIT_MESSAGE)
         self.assertTrue(all(isinstance(v, Record) and v.label == LABEL_BODY for v in values[1:-1]))
@@ -71,8 +71,8 @@ class NativeRoundTripTest(TransportAsyncContractCase):
         ring.append(ring)
         value = {'n': 1, 'pair': (chunk, chunk), 'msg': inner, 'ring': ring, 'set': frozenset({1, 2})}
         protocol = self.native_protocol(kernel)
-        data, hold = protocol.encode_object(value)
-        self.assertIsNone(hold)
+        data, holds = protocol.encode_object(value)
+        self.assertEqual(holds, ())
         self.assertEqual(kernel_deserialize_non_atomic(data)[0][0], UNIT_OBJECT)
         units = self.feed_all(protocol.decoder(), data)
         self.assertEqual(units[0].kind, 'object', 'сообщение внутри объекта — объект, не сообщение')
@@ -98,15 +98,17 @@ class NativeRoundTripTest(TransportAsyncContractCase):
         kernel = self.make_transport_kernel()
         cold = await self.cold_chunk(kernel, seed=5)
         protocol = self.native_protocol(kernel, detached=True, own_file_body=BODY_FILE_REF, file_ref_threshold=0)
-        data, hold = await protocol.encode_object_async({'c': cold})
-        self.assertIsNotNone(hold)
-        kernel.blocks.kernel_release_swap_files_atomic(hold)
+        data, holds = await protocol.encode_object_async({'c': cold})
+        self.assertEqual(len(holds), 1, 'ссылка на собственный файл — под скоупом тела')
+        self.assertEqual(holds[0].path, cold.body_location_atomic().path)
+        for hold in holds:
+            hold.release()
         receiver = self.native_protocol(None, detached=True)
         back = await self.feed_all(receiver.decoder(), data)[0].resolve_async()
         self.assertIsInstance(back['c'], DetachedBinaryChunk)
         self.assertEqual(bytes(await back['c'].read_all_async()), payload(COLD_SIZE, 5))
-        data, hold = protocol.encode_object({'hot': self.hot_chunk(kernel, b'xyz')})
-        self.assertIsNone(hold, 'без ссылок на собственные файлы удержания нет')
+        data, holds = protocol.encode_object({'hot': self.hot_chunk(kernel, b'xyz')})
+        self.assertEqual(holds, (), 'без ссылок на файлы скоупов нет')
 
     async def test_capabilities(self):
         caps = self.native_protocol(self.make_transport_kernel()).capabilities

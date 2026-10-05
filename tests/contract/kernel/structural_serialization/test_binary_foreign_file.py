@@ -15,7 +15,7 @@ from tests.contract.kernel.structural_serialization._support import (LINK_SIZE, 
 
 
 class ForeignFileReferenceTest(StructuralAsyncContractCase):
-    async def test_reference_without_hold_is_restored_by_a_kernel_receiver_as_a_link_chunk(self):
+    async def test_reference_is_restored_by_a_kernel_receiver_as_a_link_chunk(self):
         kernel = self.make_kernel_for_structures()
         path = self.link_file(seed=20)
         chunk = await self.link_chunk(kernel, path, type_hint='video/mp4', extension='mp4')
@@ -25,7 +25,11 @@ class ForeignFileReferenceTest(StructuralAsyncContractCase):
         result = context.finish_non_atomic()
         self.assertEqual(record.label, LABEL_BINARY_CHUNK_FILE)
         self.assertIn(FILE_FOREIGN, record.fields)
-        self.assertIsNone(result.hold_id, 'чужой файл система не удаляет: удержание не нужно')
+        self.assertEqual([h.path for h in result.holds], [path],
+                         'ссылка на чужой файл — тоже под скоупом: пока он открыт, система свой лок файла не снимет')
+        self.assertEqual(self.swap_state(kernel).held, 1)
+        for hold in result.holds:
+            hold.release()
         self.assertEqual(self.swap_state(kernel).held, 0)
         (back,), _ = kernel_deserialize_non_atomic(kernel_serialize_non_atomic((record,)))
         with self.assertRaises(PackNeedsAsyncError):
@@ -75,4 +79,4 @@ class ForeignFileReferenceTest(StructuralAsyncContractCase):
         record = await context.pack_chunk_async(chunk)
         restored = KernelUnpackContext(kernel).unpack_non_atomic(record)
         self.assertEqual(bytes(await restored.read_all_async()), payload(LINK_SIZE, 23))
-        self.assertIsNone(context.finish_non_atomic().hold_id)
+        self.assertEqual(context.finish_non_atomic().holds, (), 'тело ушло байтами — скоупа нет')

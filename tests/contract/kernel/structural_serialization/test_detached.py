@@ -82,7 +82,7 @@ class DetachedReceiverTest(StructuralAsyncContractCase):
                                     foreign_file_body=BODY_FILE_REF, dedup_bodies=False), kernel=kernel)
         records = tuple(context.pack_chunk_non_atomic(chunk) for chunk in (text, hot, cold, link))
         result = context.finish_non_atomic()
-        self.assertIsNotNone(result.hold_id)
+        self.assertEqual(len(result.holds), 2, 'по скоупу на каждую выданную ссылку: своп и чужой файл')
         block = kernel_serialize_non_atomic(records)
         spawn = multiprocessing.get_context('spawn')
         parent_conn, child_conn = spawn.Pipe()
@@ -119,7 +119,8 @@ class DetachedReceiverTest(StructuralAsyncContractCase):
             child.join(CHILD_DEADLINE)
             if child.is_alive():
                 child.kill()
-            kernel.blocks.kernel_release_swap_files_atomic(result.hold_id)
+            for hold in result.holds:
+                hold.release()
         # Родитель взводит флаг сам — обычным чтением через чанк, задевающим файл (реакция `warn`: байты отданы с
         # предупреждением, флаг взведён; при `raise` было бы исключение).
         self.assertFalse(cold.is_corrupted)

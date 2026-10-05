@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ §3 п.10 — финализатор: удалённый блок → надгробие мгновенно (ничего тяжёлого), такт снимает лок и удаляет
-своп-файл; удержание записей свопа для снимков (концепт 010; арх 010 §4; `design_block_manager.md` §3.9)."""
+своп-файл; скоуп тела держит своп-файл умершего блока до закрытия (концепт 010; `design_block_manager.md` §3.9)."""
 import asyncio
 import gc
 import os
 import time
 
-from kernel.blocks import COLD
+from kernel.blocks import COLD, BlockStateError
 from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, THRESHOLD, payload
 
 #: Потолок «ничего тяжёлого»: обратный вызов — один `deque.append`; 50 мс — с запасом на сборку мусора в CI.
@@ -49,22 +49,22 @@ class FinalizerTest(BlocksAsyncContractCase):
         self.assertTrue(os.path.exists(path), 'файл пользователя не удаляется никогда')
         self.assert_no_warnings(kernel)
 
-    async def test_hold_keeps_swap_files_until_release(self):
+    async def test_hold_keeps_the_swap_file_until_release(self):
         kernel = self.make_blocks_kernel()
         block = kernel.blocks.kernel_create_block_from_bytes_atomic(payload(1000))
         await kernel.blocks.kernel_request_temperature_async(block, COLD)
         swap_path = self.swap_path_of(block)
-        hold = kernel.blocks.kernel_hold_swap_files_atomic()
+        hold = kernel.blocks.kernel_hold_block_file_atomic(block)
         del block
         gc.collect()
         await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertTrue(os.path.exists(swap_path), 'удержание для снимка: своп-файл живёт до отпускания')
+        self.assertTrue(os.path.exists(swap_path), 'скоуп тела: своп-файл живёт до закрытия')
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().held, 1)
-        kernel.blocks.kernel_release_swap_files_atomic(hold)
+        hold.release()
         await kernel.blocks.kernel_run_swap_cycle_async()
         self.assertFalse(os.path.exists(swap_path))
-        with self.assertRaises(KeyError):
-            kernel.blocks.kernel_release_swap_files_atomic(hold)
+        with self.assertRaises(BlockStateError):
+            hold.release()
         self.assert_no_warnings(kernel)
 
     async def test_death_during_cooling_is_safe(self):
