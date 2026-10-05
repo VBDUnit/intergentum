@@ -249,9 +249,9 @@ class BinaryChunk(_BodyReading, Chunk):
 class DetachedBinaryChunk(_BodyReading, Chunk):
     """Бинарный чанк СТОРОНЫ БЕЗ ЯДРА (воркер пула; заход 1.11а, `design_structural_serialization.md` §3.7):
     та же поверхность, что у `BinaryChunk`, но менеджера блоков нет. Тело — либо байты в памяти (чанк «горячий»,
-    синхронное чтение отдаёт срез), либо источник в файле (объект с `size`, `location` и `read_async(offset, size,
-    name)`; чанк «холодный»: синхронная попытка — `None`, как у холодного, чтение — асинхронно с проверкой
-    отпечатка). Флага «ошибочный» у него нет: флаг принадлежит менеджеру блоков родителя — сторона без ядра
+    синхронное чтение отдаёт срез), либо источник в файле (объект с `size`, `location`, `try_read_sync(offset, size,
+    name)` и `read_async(offset, size, name)`; чанк «холодный»: синхронная попытка — `None`, как у холодного, но в
+    процессе-воркере пула источник читает файл и синхронно; чтение — асинхронно с проверкой отпечатка). Флага «ошибочный» у него нет: флаг принадлежит менеджеру блоков родителя — сторона без ядра
     возвращает ошибку чтения, а не ставит флаг. Температурой управлять некому — просьбы честно отказывают."""
 
     __slots__ = ('_body', '_caches')
@@ -259,10 +259,10 @@ class DetachedBinaryChunk(_BodyReading, Chunk):
     def __init__(self, body, *, type_hint=None, extension=BINARY_EXTENSION, identifier=None):
         if isinstance(body, (bytearray, memoryview)):
             body = bytes(body)
-        elif not isinstance(body, bytes) and not (hasattr(body, 'size') and hasattr(body, 'location')
+        elif not isinstance(body, bytes) and not (hasattr(body, 'size') and hasattr(body, 'location') and hasattr(body, 'try_read_sync')
                                                   and hasattr(body, 'read_async')):
             raise TypeError('тело чанка стороны без ядра — bytes либо источник тела в файле '
-                            '(size, location, read_async)')
+                            '(size, location, try_read_sync, read_async)')
         object.__setattr__(self, '_body', body)
         object.__setattr__(self, '_caches', None)
         super().__init__(type_hint=type_hint, extension=extension, identifier=identifier)
@@ -304,12 +304,13 @@ class DetachedBinaryChunk(_BodyReading, Chunk):
             raise ValueError(f'диапазон {offset}+{size} вне чанка {self.visible_name} размером {self.size}')
 
     def try_read_atomic(self, offset, size):
-        """Байты из памяти либо `None` — тело в файле, синхронно не читается (как у холодного чанка)."""
+        """Байты из памяти; тело в файле — `None` (как у холодного чанка), а в процессе-воркере пула источник читает
+        файл и синхронно (вердикт 1.11г): там попытка удаётся всегда."""
         self._check_range(offset, size)
         body = self._body
         if isinstance(body, bytes):
             return memoryview(body)[offset:offset + size]
-        return None
+        return body.try_read_sync(offset, size, self.visible_name)
 
     async def read_async(self, offset, size):
         self._check_range(offset, size)

@@ -9,7 +9,10 @@
 список из одного результата). `invoke` = `open`, `setup`, `next`, `close` — одна итерация.
 
 Методы сеанса — все синхронные (наследник `EffectorSession`) или все асинхронные (наследник `AsyncEffectorSession`).
-Тривиальному эффектору хватает разового сеанса: переопределить один метод `process(вход, параметры)`.
+Тривиальному эффектору хватает разового сеанса: переопределить один метод `process(вход, параметры)`. У эффектора
+может быть один комплект тела или оба (паспорт: `session` и `async_session`): синхронная попытка идёт синхронным
+телом, асинхронный запуск — асинхронным, а без него — синхронным. Синхронное тело читает тело чанка только
+попыткой (`read_all_or_refuse`): тела нет в памяти — `SyncAttemptRefusedError`, честное «не удалось».
 
 Функции исполнения ниже зовут и менеджер в процессе системы, и воркер пула (по пути, задачей пула); синхронный
 сеанс у них не ждёт ничего, поэтому менеджер прогоняет их и синхронно (`drive`). Конец потока через границу
@@ -18,8 +21,11 @@
 import collections
 import inspect
 
+from kernel.entities.chunks import TextChunk
+from kernel.multimodal.errors import SyncAttemptRefusedError
+
 __all__ = ('END_OF_STREAM', 'EffectorSession', 'AsyncEffectorSession', 'SingleShotSession', 'AsyncSingleShotSession',
-           'SESSION_METHODS', 'is_async_session', 'invoke_session', 'session_open', 'session_setup', 'session_step',
+           'SESSION_METHODS', 'is_async_session', 'read_all_or_refuse', 'invoke_session', 'session_open', 'session_setup', 'session_step',
            'session_feed', 'session_finish', 'session_close', 'drive', 'ChainSession', 'SEGMENT_ITEM',
            'SEGMENT_NEED_INPUT', 'SEGMENT_END', 'segment_push', 'segment_close_input', 'segment_pull')
 
@@ -119,6 +125,18 @@ class AsyncSingleShotSession(AsyncEffectorSession):
 
 def is_async_session(session_class):
     return isinstance(session_class, type) and issubclass(session_class, AsyncEffectorSession)
+
+
+def read_all_or_refuse(chunk, limit=None):
+    """Тело чанка для синхронного тела эффектора: текст — строка; бинарный — байты, если тело в памяти (в
+    процессе-воркере файл читается синхронно), иначе `SyncAttemptRefusedError` — синхронная попытка не удалась."""
+    if isinstance(chunk, TextChunk):
+        return chunk.text
+    data = chunk.try_read_all_atomic() if limit is None else chunk.try_read_all_atomic(limit)
+    if data is None:
+        raise SyncAttemptRefusedError(f'тело чанка {chunk.visible_name} не в памяти: синхронному телу его не прочитать '
+                                      f'— нужна асинхронная попытка или асинхронное тело эффектора')
+    return data
 
 
 async def _call(method, *args):

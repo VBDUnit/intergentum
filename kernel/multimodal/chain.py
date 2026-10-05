@@ -19,7 +19,7 @@
 import contextlib
 
 from kernel.multimodal.effectors import EXECUTION_POOL_ONLY, KIND_ANALYZER, KIND_GENERATOR
-from kernel.multimodal.errors import EffectorChainError, EffectorExecutionError, cleanup_failed
+from kernel.multimodal.errors import EffectorChainError, EffectorExecutionError, SyncAttemptRefusedError, cleanup_failed
 from kernel.multimodal.session import (SEGMENT_END, SEGMENT_ITEM, ChainSession, segment_close_input, segment_pull,
                                       segment_push, session_close, session_open)
 from kernel.workers.errors import RemoteWorkerError
@@ -64,7 +64,8 @@ def _note(error, effector):
 
 
 class EffectorChain:
-    """Цепочка звеньев-эффекторов: `run`/`iterate` (синхронно), `run_async`/`iterate_async`."""
+    """Цепочка звеньев-эффекторов: `try_run`/`try_iterate` (попытаться синхронно, целиком или ничего),
+    `run_async`/`iterate_async`."""
 
     __slots__ = ('_manager', '_links', '_output_stream', '_cost', '_lossy')
 
@@ -139,22 +140,28 @@ class EffectorChain:
 
     # --- синхронно ---
 
-    def _require_sync(self, preferred):
-        if not self.can_run_sync(preferred):
-            raise EffectorExecutionError(f'цепочка {self.names} синхронно не исполняется: есть асинхронное или пуловое '
-                                         f'звено — только асинхронно')
-
-    def run(self, input=None, parameters=None, *, preferred_execution=None):
+    def try_run(self, input=None, parameters=None, *, preferred_execution=None):
+        """Попытаться выполнить синхронно: `(True, результат)` либо `(False, None)` — есть звено без синхронного тела
+        или пуловое, либо какое-то звено отказало (тело чанка не в памяти). Асинхронно — `run_async`."""
         if self._output_stream:
-            raise EffectorChainError(f'цепочка {self.names} отдаёт поток — iterate')
-        self._require_sync(preferred_execution)
-        return self._only(list(self._iterate_sync(input, parameters or {}, preferred_execution)))
+            raise EffectorChainError(f'цепочка {self.names} отдаёт поток — try_iterate')
+        ok, items = self._try_sync(input, parameters, preferred_execution)
+        return (True, self._only(items)) if ok else (False, None)
 
-    def iterate(self, input=None, parameters=None, *, preferred_execution=None):
+    def try_iterate(self, input=None, parameters=None, *, preferred_execution=None):
+        """Попытаться синхронно получить весь поток списком: отказ любого звена на любом элементе — `(False, None)`,
+        целиком или ничего (попытка не бывает ленивой: половина результатов и «не удалось» — не ответ)."""
         if not self._output_stream:
-            raise EffectorChainError(f'цепочка {self.names} отдаёт один результат — run')
-        self._require_sync(preferred_execution)
-        return self._iterate_sync(input, parameters or {}, preferred_execution)
+            raise EffectorChainError(f'цепочка {self.names} отдаёт один результат — try_run')
+        return self._try_sync(input, parameters, preferred_execution)
+
+    def _try_sync(self, input, parameters, preferred):
+        if not self.can_run_sync(preferred):
+            return False, None
+        try:
+            return True, list(self._iterate_sync(input, parameters or {}, preferred))
+        except SyncAttemptRefusedError:
+            return False, None
 
     def _only(self, items):
         if len(items) != 1:
@@ -207,7 +214,10 @@ class EffectorChain:
                         with execution.session(link, item, parameters, preferred, held=True) as session:
                             yield from session
                     else:
-                        yield execution.invoke(link, item, parameters, preferred, held=True)
+                        ok, result = execution.try_invoke(link, item, parameters, preferred, held=True)
+                        if not ok:
+                            raise SyncAttemptRefusedError(f'звено «{link.name}»: синхронная попытка не удалась')
+                        yield result
         except Exception as error:
             raise _note(error, link)
 
@@ -332,9 +342,12 @@ class EffectorChain:
                         yield execution.finish_result(last, value)
                         state, value = await lease.run_async(segment_pull, (ref,))
             except RemoteWorkerError as error:
-                failure = EffectorExecutionError(f'сегмент цепочки {tuple(link.name for link in links)}: исполнение '
-                                                 f'в пуле не удалось — {error}')
                 failed = await self._failed_link(lease, ref, links)
+                if failed is not None and getattr(error, 'type_name', None) == SyncAttemptRefusedError.__name__:
+                    failure = execution._refused_async(failed, error)
+                else:
+                    failure = EffectorExecutionError(f'сегмент цепочки {tuple(link.name for link in links)}: исполнение '
+                                                     f'в пуле не удалось — {error}')
                 if failed is not None:
                     _note(failure, failed)
                 await self._close_segment(lease, ref, failure)

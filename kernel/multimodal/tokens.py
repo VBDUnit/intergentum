@@ -79,7 +79,10 @@ class TokenCounter:
             analyzer = self._manager._registry.get(f'get_{key[2]}_tokens')
             if analyzer is None:
                 return unknown
-            value = analyzer.invoke(chunk).get('value')
+            ok, structure = analyzer.try_invoke(chunk)   # функции токенов синхронны: отказ попытки — «не посчитано»
+            if not ok:
+                return unknown
+            value = structure.get('value')
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise EffectorExecutionError(f'анализатор токенов «{analyzer.name}» вернул {value!r}: ожидается целое '
                                              f'≥ 0 под ключом value')

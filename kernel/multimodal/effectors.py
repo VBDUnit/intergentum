@@ -73,17 +73,21 @@ class Effector:
 
     KIND = None
 
-    __slots__ = ('_name', '_session', '_input_types', '_output_types', '_parameters', '_execution', '_input_stream',
+    __slots__ = ('_name', '_session', '_async_session', '_input_types', '_output_types', '_parameters', '_execution', '_input_stream',
                  '_output_stream', '_routable', '_lossy', '_cost', '_universal', '_prose', '_manager', '_owner',
                  '_state', '_alive')
 
-    def __init__(self, *, name, session, input_types=(), output_types=(), parameters=(), execution=EXECUTION_IN_PROCESS_ONLY,
-                 input_stream=False, output_stream=False, routable=False, lossy=None, cost=100, universal=False,
-                 prose=None):
+    def __init__(self, *, name, session, async_session=None, input_types=(), output_types=(), parameters=(),
+                 execution=EXECUTION_IN_PROCESS_ONLY, input_stream=False, output_stream=False, routable=False, lossy=None,
+                 cost=100, universal=False, prose=None):
+        """`session` — класс сеанса (синхронный, асинхронный или `ExternalClass`); `async_session` — второй,
+        асинхронный комплект тела у эффектора с синхронным `session` (вердикт 1.11г: синхронная попытка идёт
+        синхронным телом, асинхронный запуск — асинхронным, без него — синхронным)."""
         if self.KIND is None:
             raise TypeError('Effector — абстрактный паспорт: регистрируется конкретный вид (Decoder, Encoder, …)')
         self._name = name.casefold() if isinstance(name, str) else name
         self._session = session
+        self._async_session = async_session
         self._input_types = _hints(input_types)
         self._output_types = _hints(output_types)
         self._parameters = parameters if isinstance(parameters, Schema) else Schema(tuple(parameters or ()))
@@ -113,6 +117,23 @@ class Effector:
     @property
     def session_class(self):
         return self._session
+
+    @property
+    def async_session_class(self):
+        """Второй, асинхронный комплект тела или `None`."""
+        return self._async_session
+
+    @property
+    def sync_session_class(self):
+        """Синхронное тело — им идёт синхронная попытка; `None` у асинхронного и у класса внешней среды."""
+        session = self._session
+        return None if isinstance(session, ExternalClass) or is_async_session(session) else session
+
+    @property
+    def async_body_class(self):
+        """Тело асинхронного запуска: асинхронный комплект, а без него — синхронный (в процессе-воркере он читает
+        файлы сам; в процессе системы на теле не в памяти откажет — ошибка с подсказкой)."""
+        return self._async_session if self._async_session is not None else self._session
 
     @property
     def input_types(self):
@@ -172,7 +193,7 @@ class Effector:
 
     @property
     def asynchronous(self):
-        """Сеанс асинхронный; у класса внешней среды неизвестно процессу системы — `None`."""
+        """Синхронного тела нет: попытка синхронно невозможна; у класса внешней среды — `None` (неизвестно)."""
         return None if self.is_external else is_async_session(self._session)
 
     def __repr__(self):
@@ -186,8 +207,9 @@ class Effector:
         return self._manager.execution
 
     def can_run_sync(self, preferred_execution=None):
-        """Можно ли исполнить синхронно: сеанс синхронный и исполняется в процессе системы."""
-        if not self._alive or self.is_external or self.asynchronous:
+        """Есть ли смысл пытаться синхронно: синхронное тело есть и место исполнения — процесс системы. Сама
+        попытка может не удаться (тело чанка не в памяти) — это ответ `try_invoke`, не этой проверки."""
+        if not self._alive or self.sync_session_class is None:
             return False
         return self._manager.execution.place_of(self, preferred_execution, quiet=True) == EXECUTION_IN_PROCESS_ONLY
 
@@ -195,16 +217,19 @@ class Effector:
         """Асинхронно можно всегда, пока эффектор зарегистрирован."""
         return self._alive
 
-    def invoke(self, input=None, parameters=None, *, preferred_execution=None):
-        """Одна итерация синхронно (только если `can_run_sync`)."""
-        return self._executor().invoke(self, input, parameters, preferred_execution)
+    def try_invoke(self, input=None, parameters=None, *, preferred_execution=None):
+        """Попытаться выполнить одну итерацию синхронно: `(True, результат)` либо `(False, None)` — синхронного тела
+        нет, место — пул, или телу нужно тело чанка, которого нет в памяти (как у попытки чтения чанка). Ошибки
+        входа, параметров и самого тела — исключения, как у асинхронного запуска."""
+        return self._executor().try_invoke(self, input, parameters, preferred_execution)
 
     async def invoke_async(self, input=None, parameters=None, *, preferred_execution=None):
         """Одна итерация асинхронно — в процессе или в пуле по способу исполнения."""
         return await self._executor().invoke_async(self, input, parameters, preferred_execution)
 
     def session(self, input=None, parameters=None, *, preferred_execution=None):
-        """Синхронный сеанс (`with`): итерация, `setup`, `feed`, `finish` (только если `can_run_sync`)."""
+        """Синхронный сеанс (`with`): итерация, `setup`, `feed`, `finish` (только если `can_run_sync`); отказ
+        попытки посреди сеанса — `SyncAttemptRefusedError` вызывающему (целиком или ничего делает цепочка)."""
         return self._executor().session(self, input, parameters, preferred_execution)
 
     def session_async(self, input=None, parameters=None, *, preferred_execution=None):

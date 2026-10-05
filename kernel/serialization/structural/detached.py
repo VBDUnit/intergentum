@@ -18,14 +18,20 @@ from kernel.serialization.structural.registry import DetachedBodyChangedError
 
 
 class FileBody:
-    """Тело чанка в файле по ссылке: размер и расположение известны без ввода-вывода, чтение — асинхронно."""
+    """Тело чанка в файле по ссылке: размер и расположение известны без ввода-вывода; чтение — асинхронно, а при
+    `sync_reads` (процесс-воркер пула, вердикт 1.11г) и синхронной попыткой: мешать здесь некому."""
 
-    __slots__ = ('_reference',)
+    __slots__ = ('_reference', '_sync_reads')
 
-    def __init__(self, reference):
+    def __init__(self, reference, sync_reads=False):
         if not isinstance(reference, FileReference):
             raise TypeError(f'источник тела в файле строится из FileReference, получено {type(reference).__name__}')
         self._reference = reference
+        self._sync_reads = bool(sync_reads)
+
+    @property
+    def sync_reads(self):
+        return self._sync_reads
 
     @property
     def reference(self):
@@ -49,7 +55,14 @@ class FileBody:
             raise DetachedBodyChangedError(f'тело чанка {name} отсутствует: файла {self._reference.path} нет') from None
         return stat.st_size, stat.st_mtime_ns
 
+    def try_read_sync(self, offset, size, name):
+        """Синхронная попытка: в процессе-воркере — байты (то же чтение, что асинхронное), иначе `None`."""
+        return self._read(offset, size, name) if self._sync_reads else None
+
     async def read_async(self, offset, size, name):
+        return self._read(offset, size, name)
+
+    def _read(self, offset, size, name):
         """Диапазон тела: отпечаток до и после, хеши задетых кусочков; любое расхождение — ошибка, не байты.
         Ввод-вывод здесь блокирующий намеренно: на стороне без ядра один исполнитель и нет цикла, который можно
         было бы задушить."""

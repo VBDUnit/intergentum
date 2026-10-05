@@ -59,7 +59,7 @@ def _check_name(name, effector):
     if is_token_analyzer_name(name):
         if effector.KIND != KIND_ANALYZER:
             _refuse(name, f'имя «get_…_tokens» — только у анализатора токенов, а это {effector.KIND}')
-        if effector.is_external or effector.asynchronous or effector.execution == EXECUTION_POOL_ONLY:
+        if effector.sync_session_class is None or effector.execution == EXECUTION_POOL_ONLY:
             _refuse(name, 'анализатор токенов — синхронный и исполняется в процессе: его зовут синхронные функции '
                           'токенов менеджера')
         return
@@ -107,15 +107,29 @@ def _check_execution(name, effector):
 
 
 def _check_session(name, effector):
-    session = effector.session_class
+    """Комплекты тел: `session` — любой (синхронный, асинхронный, класс внешней среды); `async_session` — только
+    асинхронный и только при синхронном `session` (два асинхронных тела — бессмыслица, второе синхронное — тоже)."""
+    _check_session_class(name, effector, effector.session_class, 'сеанс')
+    second = effector.async_session_class
+    if second is None:
+        return
+    if effector.sync_session_class is None:
+        _refuse(name, 'второй комплект тела (async_session) — только у эффектора с синхронным session: асинхронный '
+                      'запуск одним асинхронным телом уже обеспечен')
+    _check_session_class(name, effector, second, 'асинхронный сеанс (async_session)')
+    if not isinstance(second, ExternalClass) and not issubclass(second, AsyncEffectorSession):
+        _refuse(name, 'async_session — асинхронный класс сеанса (наследник AsyncEffectorSession)')
+
+
+def _check_session_class(name, effector, session, what):
     if isinstance(session, ExternalClass):
         if effector.execution != EXECUTION_POOL_ONLY:
             _refuse(name, 'класс внешней среды исполняется только в воркере — execution=pool_only')
         return
     if not isinstance(session, type) or not issubclass(session, SESSION_BASES):
-        _refuse(name, 'сеанс — класс-наследник EffectorSession или AsyncEffectorSession (или ExternalClass)')
+        _refuse(name, f'{what} — класс-наследник EffectorSession или AsyncEffectorSession (или ExternalClass)')
     if issubclass(session, EffectorSession) and issubclass(session, AsyncEffectorSession):
-        _refuse(name, 'сеанс наследует и синхронный, и асинхронный базовый класс')
+        _refuse(name, f'{what} наследует и синхронный, и асинхронный базовый класс')
     asynchronous = issubclass(session, AsyncEffectorSession)
     for method in SESSION_METHODS + ('process',):
         body = getattr(session, method, None)

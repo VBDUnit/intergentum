@@ -309,15 +309,21 @@ class KernelUnpackContext(_UnpackContext):
 
 
 class DetachedUnpackContext(_UnpackContext):
-    """Получатель без ядра (воркер): чанки стороны без ядра; файл по ссылке читается при обращении."""
+    """Получатель без ядра (воркер): чанки стороны без ядра; файл по ссылке читается при обращении.
+    `sync_file_reads=True` — у чанков с телом в файле и синхронная попытка читает файл (процесс-воркер пула: нет ни
+    замка ядра, ни цикла, который чтение задушило бы); по умолчанию попытка на файле отвечает «нет», как в ядре."""
+
+    def __init__(self, sync_file_reads=False):
+        super().__init__()
+        self._sync_file_reads = bool(sync_file_reads)
 
     @staticmethod
     def make_binary_from_bytes(data, hint, extension, identifier):
         return DetachedBinaryChunk(data, type_hint=hint, extension=extension, identifier=identifier)
 
-    @staticmethod
-    def make_binary_from_file(reference, hint, extension, identifier, name):
-        return DetachedBinaryChunk(FileBody(reference), type_hint=hint, extension=extension, identifier=identifier)
+    def make_binary_from_file(self, reference, hint, extension, identifier, name):
+        return DetachedBinaryChunk(FileBody(reference, sync_reads=self._sync_file_reads), type_hint=hint,
+                                   extension=extension, identifier=identifier)
 
     async def make_binary_from_file_async(self, reference, hint, extension, identifier, name):
         return self.make_binary_from_file(reference, hint, extension, identifier, name)

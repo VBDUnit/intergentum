@@ -13,14 +13,15 @@ from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ON
                                          Converter, Decoder, Effector, Encoder, ExternalClass, Generator, Processor)
 from kernel.multimodal.errors import (EffectorChainError, EffectorExecutionError, EffectorInUseError,
                                       EffectorNotRegisteredError, EffectorRegistrationError, EffectorRouteError,
-                                      MultimodalError, StructureError)
+                                      MultimodalError, StructureError, SyncAttemptRefusedError)
 from kernel.multimodal.schema import REQUIRED, Field, Schema, check_structure
 from kernel.multimodal.session import (END_OF_STREAM, AsyncEffectorSession, AsyncSingleShotSession, EffectorSession,
-                                       SingleShotSession)
+                                       SingleShotSession, read_all_or_refuse)
 
 __all__ = [
     'Effector', 'Encoder', 'Decoder', 'Processor', 'Converter', 'Generator', 'Analyzer', 'ExternalClass',
     'EffectorSession', 'AsyncEffectorSession', 'SingleShotSession', 'AsyncSingleShotSession', 'END_OF_STREAM',
+    'read_all_or_refuse', 'SyncAttemptRefusedError',
     'Field', 'Schema', 'REQUIRED', 'check_structure',
     'EXECUTION_IN_PROCESS_ONLY', 'EXECUTION_POOL_ONLY', 'EXECUTION_BOTH', 'EXECUTIONS',
     'PREFER_IN_PROCESS', 'PREFER_POOL', 'PREFERENCES',

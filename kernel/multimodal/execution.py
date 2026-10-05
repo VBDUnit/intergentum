@@ -20,7 +20,8 @@ from kernel.lib.type_hints import OCTET_STREAM, TEXT_PLAIN
 from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY,
                                          KIND_ANALYZER, KIND_GENERATOR, PREFER_IN_PROCESS, PREFER_POOL, PREFERENCES,
                                          ExternalClass)
-from kernel.multimodal.errors import EffectorExecutionError, EffectorRouteError, StructureError, cleanup_failed
+from kernel.multimodal.errors import (EffectorExecutionError, EffectorRouteError, StructureError, SyncAttemptRefusedError,
+                                      cleanup_failed)
 from kernel.multimodal.schema import check_structure
 from kernel.multimodal.session import (drive, invoke_session, session_close, session_feed, session_finish,
                                        session_open, session_setup, session_step)
@@ -141,7 +142,8 @@ class EffectorExecution:
 
     @staticmethod
     def session_path(effector):
-        session = effector.session_class
+        """Путь класса тела для воркера: асинхронный запуск — асинхронный комплект, без него — синхронный."""
+        session = effector.async_body_class
         if isinstance(session, ExternalClass):
             return CallablePath(session.module, session.qualname)
         return CallablePath.of(session)
@@ -151,11 +153,21 @@ class EffectorExecution:
         return frame_scope(ActionFrame(kind=FRAME_EFFECTOR, module=current_module(), entity=effector.name))
 
     def _pool_error(self, effector, error):
+        if getattr(error, 'type_name', None) == SyncAttemptRefusedError.__name__:
+            return self._refused_async(effector, error)
         return EffectorExecutionError(f'эффектор «{effector.name}»: исполнение в пуле не удалось — {error}')
+
+    @staticmethod
+    def _refused_async(effector, error):
+        """Асинхронный запуск, а синхронное тело отказало (тело чанка не в памяти) и асинхронного тела нет: это
+        ошибка автору, не тихий провал."""
+        return EffectorExecutionError(f'эффектор «{effector.name}»: синхронное тело отказало при асинхронном запуске '
+                                      f'({error}); тело чанка читается из файла только асинхронно — добавь эффектору '
+                                      f'асинхронное тело (async_session)')
 
     def _require_sync(self, effector, preferred):
         if not effector.can_run_sync(preferred):
-            raise EffectorExecutionError(f'эффектор «{effector.name}» синхронно не исполняется (асинхронный сеанс или '
+            raise EffectorExecutionError(f'эффектор «{effector.name}» синхронно не исполняется (синхронного тела нет или '
                                          f'исполнение в пуле): только асинхронно')
 
     # --- разовый вызов ---
@@ -170,15 +182,21 @@ class EffectorExecution:
         if not held:
             self._manager._leave(effector)
 
-    def invoke(self, effector, input, parameters, preferred, held=False):
-        self._require_sync(effector, preferred)
+    def try_invoke(self, effector, input, parameters, preferred, held=False):
+        """Попытаться синхронно: `(True, результат)` либо `(False, None)` — без синхронного тела или в пуле попытка
+        ничего не запускает; тело отказало (`SyncAttemptRefusedError`) — тоже «не удалось», сеанс закрыт."""
+        if not effector.can_run_sync(preferred):
+            return False, None
         self.enter(effector, held)
         try:
             with self._frame(effector):
                 value = self.check_input(effector, input)
                 params = self.check_parameters(effector, parameters)
-                has, result = drive(invoke_session(effector.session_class, value, params))
-                return self._single(effector, has, result)
+                try:
+                    has, result = drive(invoke_session(effector.sync_session_class, value, params))
+                except SyncAttemptRefusedError:
+                    return False, None
+                return True, self._single(effector, has, result)
         finally:
             self.leave(effector, held)
 
@@ -201,7 +219,10 @@ class EffectorExecution:
                     except RemoteWorkerError as error:
                         raise self._pool_error(effector, error) from error
                 else:
-                    has, result = await invoke_session(effector.session_class, value, params)
+                    try:
+                        has, result = await invoke_session(effector.async_body_class, value, params)
+                    except SyncAttemptRefusedError as error:
+                        raise self._refused_async(effector, error) from error
                 return self._single(effector, has, result)
         finally:
             self.leave(effector, held)
@@ -252,7 +273,7 @@ class SyncSessionHandle(_HandleBase):
             with execution._frame(effector):
                 value = execution.check_input(effector, self._input)
                 params = execution.check_parameters(effector, self._parameters)
-                self._session = effector.session_class()
+                self._session = effector.sync_session_class()
                 drive(session_open(self._session, value, params))
         except BaseException:
             execution.leave(effector, self._held)
@@ -323,7 +344,10 @@ class AsyncSessionHandle(_HandleBase):
         """Функция исполнения сеанса: в процессе — прямо, в пуле — задачей арендованного воркера."""
         with self._execution._frame(self._effector):
             if not self._in_pool:
-                return await function(self._session, *args)
+                try:
+                    return await function(self._session, *args)
+                except SyncAttemptRefusedError as error:
+                    raise self._execution._refused_async(self._effector, error) from error
             try:
                 return await self._lease.run_async(function, (self._ref, *args))
             except RemoteWorkerError as error:
@@ -347,7 +371,7 @@ class AsyncSessionHandle(_HandleBase):
                     except RemoteWorkerError as error:
                         raise execution._pool_error(effector, error) from error
                 else:
-                    self._session = effector.session_class()
+                    self._session = effector.async_body_class()
             self._opened = True
             await self._run(session_open, value, params)
         except BaseException:

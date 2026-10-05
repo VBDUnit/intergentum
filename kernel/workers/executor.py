@@ -30,6 +30,16 @@ from kernel.transport.transceiver import Transceiver
 from kernel.workers.errors import RemoteObjectError
 from kernel.workers.tasks import CallablePath, RemoteObjectRef, TaskFailure, TaskResult, WorkerTask
 
+#: Этот процесс — процесс-воркер пула (ставит исполнитель первым действием). Процесс системы и внутрипроцессный
+#: режим пула воркером не являются: там правила ядра.
+_WORKER_PROCESS = False
+
+
+def is_worker_process():
+    """Исполняемся ли в процессе-воркере пула (вердикт 1.11г): здесь нет ядра, замка и цикла, который можно
+    задушить, — сторона без ядра читает файл по ссылке синхронно, и синхронная попытка у чанка всегда удаётся."""
+    return _WORKER_PROCESS
+
 def resolve_callable(module, qualname):
     """Функция по пути: импорт модуля по имени (один раз — дальше из `sys.modules`) и спуск по полному имени."""
     target = importlib.import_module(module)
@@ -178,9 +188,13 @@ class WorkerExecutor:
             await self._link.send_object_async(failure_of(error))
 
     async def main_async(self):
-        """Цикл исполнителя; приёмопередатчик строится здесь — его задаче чтения нужен работающий цикл событий."""
+        """Цикл исполнителя; приёмопередатчик строится здесь — его задаче чтения нужен работающий цикл событий.
+        Первым действием процесс отмечает себя воркером: тела по ссылке на файл здесь читаются и синхронно."""
+        global _WORKER_PROCESS
+        _WORKER_PROCESS = True
         channel = DescriptorChannel(read_fd=self._read_fd, write_fd=self._write_fd)
-        protocol = NativeTransportProtocol(pack_modes=result_pack_modes(), unpack_context=DetachedUnpackContext())
+        protocol = NativeTransportProtocol(pack_modes=result_pack_modes(),
+                                           unpack_context=DetachedUnpackContext(sync_file_reads=True))
         self._link = Transceiver(channel, protocol, alive=self._parent_alive, name=self._name)
         try:
             while True:
