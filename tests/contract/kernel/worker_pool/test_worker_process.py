@@ -101,7 +101,7 @@ class ProcessWorkerTest(WorkerAsyncCase):
         self.assertEqual(died.exception.exit_code, 3)
         self.assertEqual(died.exception.last_mark, 'второе с переводом')
         self.assertIn('второе с переводом', str(died.exception))
-        self.assertNotIn('раньше', str(died.exception), 'метка прошлой задачи не всплывает')
+        self.assertNotIn('метка хода: «раньше»', str(died.exception), 'метка прошлой задачи не всплывает (в хвосте stderr она есть)')
         worker2 = self.worker(kernel, name='w2')
         self.assertEqual(await within(worker2.run_async(samples.mark_then_return, (['раньше'], 1))), 1)
         with self.assertRaises(RemoteWorkerDiedError) as died:

@@ -14,10 +14,12 @@ stdin и этим дескриптором, нативный протокол (�
 функции — `resolve_callable` (узаконенное исключение правила `dynamic_import`): модуль импортируется один раз и
 держится до смерти воркера.
 """
+import contextvars
 import gc
 import importlib
 import inspect
 import os
+import sys
 import traceback
 import weakref
 
@@ -39,6 +41,52 @@ def is_worker_process():
     """Исполняемся ли в процессе-воркере пула (вердикт 1.11г): здесь нет ядра, замка и цикла, который можно
     задушить, — сторона без ядра читает файл по ссылке синхронно, и синхронная попытка у чанка всегда удаётся."""
     return _WORKER_PROCESS
+
+
+#: Метки хода (вердикт 1.11г). Код задачи отмечается `mark_progress(text)` — «я здесь». В процессе-воркере метка —
+#: строка в stderr с опознавательным префиксом и порядковым номером задачи: пул читает stderr, помнит последнюю метку
+#: и кладёт её в ошибку смерти или таймаута (знание, которое иначе умирает вместе с воркером). stderr — не канал
+#: протокола (тот — stdin/stdout), а чистый вывод: обычные `print` остаются там же и метками не считаются. Номер
+#: задачи обе стороны считают одинаково (каждая задача пройдена ровно раз), и метка, дочитанная с опозданием уже
+#: после начала следующей задачи, к следующей не пристаёт — по построению, а не по удачным таймингам. Во
+#: внутрипроцессном режиме stderr не слушается: метка кладётся в приёмник, который бэкенд ставит на время задачи
+#: (`contextvars` — едет в корутину и в поток пула слоя); вне пула метка никуда не идёт.
+PROGRESS_MARK_PREFIX = b'@@progress '
+_task_serial = 0
+progress_sink = contextvars.ContextVar('kernel_workers_progress_sink', default=None)
+
+
+class ProgressSink:
+    """Приёмник меток текущей задачи во внутрипроцессном режиме: последняя метка или `None`."""
+    __slots__ = ('mark',)
+
+    def __init__(self):
+        self.mark = None
+
+
+def mark_progress(text):
+    """Отметиться: «я здесь» — одна строка (переводы строк внутри заменяются пробелами). Доехала ли метка до пула,
+    если воркер умер сразу после неё, — не гарантируется: лучшего знания у пула нет."""
+    line = ' '.join(str(text).splitlines())
+    if _WORKER_PROCESS:
+        sys.stderr.write(format_progress_line(_task_serial, line))
+        sys.stderr.flush()
+        return
+    sink = progress_sink.get()
+    if sink is not None:
+        sink.mark = line
+
+
+def format_progress_line(serial, text):
+    return f'{PROGRESS_MARK_PREFIX.decode("ascii")}{serial} {text}\n'
+
+
+def parse_progress_line(line):
+    """Строка stderr (байты, без перевода строки) → `(номер задачи, метка)` или `None`, если это не метка."""
+    if not line.startswith(PROGRESS_MARK_PREFIX):
+        return None
+    serial, _, text = line[len(PROGRESS_MARK_PREFIX):].decode('utf-8', 'replace').partition(' ')
+    return (int(serial), text) if serial.isdigit() else None
 
 def resolve_callable(module, qualname):
     """Функция по пути: импорт модуля по имени (один раз — дальше из `sys.modules`) и спуск по полному имени."""
@@ -190,7 +238,7 @@ class WorkerExecutor:
     async def main_async(self):
         """Цикл исполнителя; приёмопередатчик строится здесь — его задаче чтения нужен работающий цикл событий.
         Первым действием процесс отмечает себя воркером: тела по ссылке на файл здесь читаются и синхронно."""
-        global _WORKER_PROCESS
+        global _WORKER_PROCESS, _task_serial
         _WORKER_PROCESS = True
         channel = DescriptorChannel(read_fd=self._read_fd, write_fd=self._write_fd)
         protocol = NativeTransportProtocol(pack_modes=result_pack_modes(),
@@ -199,6 +247,7 @@ class WorkerExecutor:
         try:
             while True:
                 task = await self._link.pop_object_async()
+                _task_serial += 1              # номер задачи — тот же, что считает пул: каждая задача ровно раз
                 reply, stop = await self._execute(task)
                 await self._reply(reply)
                 if stop:

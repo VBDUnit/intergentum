@@ -8,14 +8,16 @@
 import collections
 import contextvars
 
+from kernel import system_acts
 from kernel.acts import TalonError
 from kernel.acts import names as act_names
 from kernel.transport.act_channel import ActStdioChannel
+from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle
 
 
 class ChildProcess:
-    def __init__(self, kernel, handles, *, stderr_tail_bytes, name, quantum):
+    def __init__(self, kernel, handles, *, stderr_tail_bytes, name, quantum, on_stderr_line=None):
         self._kernel = kernel
         self._handles = handles
         self._name = name
@@ -27,6 +29,8 @@ class ChildProcess:
         self._stderr = collections.deque()
         self._stderr_size = 0
         self._stderr_done = False
+        self._on_stderr_line = on_stderr_line
+        self._stderr_partial = b''
         get = kernel.acts.kernel_get_act_atomic
         self._alive_act = get(act_names.PROC_ALIVE_ACT_NAME)
         self._wait_act = get(act_names.PROC_WAIT_ACT_NAME)
@@ -40,7 +44,8 @@ class ChildProcess:
             context=contextvars.copy_context(), reason=f'запуске дочернего процесса «{name}»')
 
     @classmethod
-    async def spawn_async(cls, kernel, argv, *, cwd=None, env=None, new_group=False, stderr_tail_bytes=None, name):
+    async def spawn_async(cls, kernel, argv, *, cwd=None, env=None, new_group=False, stderr_tail_bytes=None, name,
+                          on_stderr_line=None):
         """Запустить процесс актом `proc.spawn` (блокировки запуска проверяет акт); `new_group` — в своей группе
         процессов: тогда `kill_async(tree=True)` убивает его вместе с потомками."""
         if kernel is None:
@@ -52,6 +57,7 @@ class ChildProcess:
         handles = spawn.run(tuple(argv), cwd, env, new_group).value
         return cls(kernel, handles,
                    stderr_tail_bytes=stderr_tail_bytes if stderr_tail_bytes is not None else settings.transport_stderr_tail_bytes,
+                   on_stderr_line=on_stderr_line,
                    name=name, quantum=settings.transport_wait_quantum)
 
     # --- свойства ---
@@ -72,6 +78,19 @@ class ChildProcess:
     def stderr_tail(self):
         """Снимок хвоста stderr (не больше `stderr_tail_bytes` последних байт)."""
         return b''.join(self._stderr)
+
+    async def wait_stderr_async(self, timeout):
+        """Дождаться, пока stderr дочитан до конца потока (процесс вышел и закрыл его), — чтобы последние строки
+        (метки хода воркера, предсмертный вывод) попали в хвост и к слушателю до того, как об исходе отчитаются.
+        `True` — дочитан; `False` — не дочитан за `timeout` секунд (поток держит кто-то ещё, например внук)."""
+        if self._stderr_done:
+            return True
+        deadline = system_acts.monotonic() + timeout
+        try:
+            await self._stderr_task.result_async(lambda: system_acts.monotonic() < deadline, self._quantum)
+        except WaitExhaustedError:
+            return False
+        return True
 
     # --- канал ---
 
@@ -98,10 +117,22 @@ class ChildProcess:
                         last = self._stderr.pop()
                         self._stderr.append(last[-self._stderr_limit:])
                         self._stderr_size = len(self._stderr[0])
+                    self._feed_lines(piece)
         except TalonError:
             return
         finally:
+            if self._stderr_partial:
+                self._feed_lines(b'\n')           # конец потока: незаконченная строка — тоже строка
             self._stderr_done = True
+
+    def _feed_lines(self, piece):
+        """Слушателю строк — каждую законченную строку без перевода строки; незаконченный хвост ждёт продолжения.
+        Задача чтения одна, поэтому хвост меняется только здесь."""
+        if self._on_stderr_line is None:
+            return
+        *lines, self._stderr_partial = (self._stderr_partial + piece).split(b'\n')
+        for line in lines:
+            self._on_stderr_line(line.rstrip(b'\r'))
 
     # --- жизнь процесса ---
 

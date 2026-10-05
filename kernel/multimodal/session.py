@@ -23,6 +23,7 @@ import inspect
 
 from kernel.entities.chunks import TextChunk
 from kernel.multimodal.errors import SyncAttemptRefusedError
+from kernel.workers.executor import mark_progress
 
 __all__ = ('END_OF_STREAM', 'EffectorSession', 'AsyncEffectorSession', 'SingleShotSession', 'AsyncSingleShotSession',
            'SESSION_METHODS', 'is_async_session', 'read_all_or_refuse', 'invoke_session', 'session_open', 'session_setup', 'session_step',
@@ -218,10 +219,16 @@ class _Source:
 
 
 class _Stage:
-    """Общее у стадий сегмента: имя звена и общий на сегмент учёт упавшего звена (первое — где родилось)."""
+    """Общее у стадий сегмента: имя звена, общий на сегмент учёт упавшего звена (первое — где родилось) и метка хода
+    перед каждым шагом тела звена (`_run`): воркер умер или убит по таймауту посреди шага — пул назовёт звено по
+    последней метке (вердикт 1.11г)."""
 
     def __init__(self, name, failure):
         self.name, self._failure = name, failure
+
+    async def _run(self, method, *args):
+        mark_progress(self.name)
+        return await _call(method, *args)
 
     async def pull(self):
         try:
@@ -245,7 +252,7 @@ class _ItemStage(_Stage):
     async def _pull(self):
         while True:
             if self._session is not None:
-                result = await _call(self._session.next)
+                result = await self._run(self._session.next)
                 if result is not END_OF_STREAM and self._output_stream:
                     return SEGMENT_ITEM, result
                 await self._drop()
@@ -255,13 +262,13 @@ class _ItemStage(_Stage):
             if state != SEGMENT_ITEM:
                 return state, None
             session = self._class()
-            await _call(session.open, item)
+            await self._run(session.open, item)
             self._session = session
-            await _call(session.setup, self._parameters)
+            await self._run(session.setup, self._parameters)
 
     async def _drop(self):
         session, self._session = self._session, None
-        await _call(session.close)
+        await self._run(session.close)
 
     async def close(self):
         if self._session is not None:
@@ -287,22 +294,22 @@ class _StreamStage(_Stage):
                 return SEGMENT_END, None
             if self._session is None:
                 session = self._class()
-                await _call(session.open, None)
+                await self._run(session.open, None)
                 self._session = session
-                await _call(session.setup, self._parameters)
+                await self._run(session.setup, self._parameters)
             state, item = await self._upstream.pull()
             if state == SEGMENT_NEED_INPUT:
                 return state, None
             if state == SEGMENT_ITEM:
-                self._ready.extend(await _call(self._session.feed, item) or ())
+                self._ready.extend(await self._run(self._session.feed, item) or ())
             else:
-                self._ready.extend(await _call(self._session.finish) or ())
+                self._ready.extend(await self._run(self._session.finish) or ())
                 self._finished = True
 
     async def close(self):
         session, self._session = self._session, None
         if session is not None:
-            await _call(session.close)
+            await self._run(session.close)
 
 
 class ChainSession(AsyncEffectorSession):

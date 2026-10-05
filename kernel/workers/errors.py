@@ -27,18 +27,29 @@ class RemoteTaskError(RemoteWorkerError):
         super().__init__(f'задача упала в воркере{where}: {type_name}: {text}\n{traceback_text}')
 
 
-class RemoteWorkerDiedError(RemoteWorkerError):
-    """Воркер умер посреди задачи или до неё: код выхода и хвост stderr."""
+def _mark_text(last_mark):
+    return f'; последняя метка хода: «{last_mark}»' if last_mark is not None else ''
 
-    def __init__(self, text, *, exit_code=None, stderr_tail=b''):
+
+class RemoteWorkerDiedError(RemoteWorkerError):
+    """Воркер умер посреди задачи или до неё: код выхода, последняя метка хода текущей задачи (`mark_progress`,
+    заход 1.11г; `None` — не отмечался или метка не успела доехать) и хвост stderr."""
+
+    def __init__(self, text, *, exit_code=None, stderr_tail=b'', last_mark=None):
         self.exit_code = exit_code
         self.stderr_tail = stderr_tail
+        self.last_mark = last_mark
         tail = stderr_tail.decode('utf-8', 'replace').strip()
-        super().__init__(f'{text}; код выхода {exit_code}' + (f'; stderr: {tail[-2000:]}' if tail else ''))
+        super().__init__(f'{text}; код выхода {exit_code}{_mark_text(last_mark)}'
+                         + (f'; stderr: {tail[-2000:]}' if tail else ''))
 
 
 class RemoteTaskTimeoutError(RemoteWorkerError):
-    """Задача не уложилась в таймаут: воркер убит, повтора нет."""
+    """Задача не уложилась в таймаут: воркер убит, повтора нет; последняя метка хода задачи — как у смерти."""
+
+    def __init__(self, text, *, last_mark=None):
+        self.last_mark = last_mark
+        super().__init__(text + _mark_text(last_mark))
 
 
 class RemoteWorkerBusyError(RemoteWorkerError):

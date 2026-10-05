@@ -27,7 +27,8 @@ from kernel.workers.errors import (RemoteObjectError, RemoteProtocolError, Remot
                                    RemoteWorkerBusyError, RemoteWorkerDiedError, RemoteWorkerStoppedError)
 from kernel.workers.events import (REASON_STOP, REASON_TIMEOUT, WORKER_DIED, WORKER_STARTED, WORKER_STOPPED,
                                    WORKER_TASK_FINISHED, WORKER_TASK_STARTED, emit_worker_event)
-from kernel.workers.executor import WorkerSide, failure_of, result_pack_modes
+from kernel.workers.executor import (ProgressSink, WorkerSide, failure_of, parse_progress_line, progress_sink,
+                                     result_pack_modes)
 from kernel.workers.tasks import (CallMethodTask, CallTask, ClearObjectsTask, CreateObjectTask, ExitTask,
                                   GetAttributeTask, NextTask, ObjectsCleared, ReleaseObjectTask, RemoteObjectRef,
                                   SetAttributeTask, TaskFailure, TaskResult, check_references, path_of)
@@ -126,6 +127,8 @@ class ProcessWorkerBackend(WorkerBackend):
         self._dead = None
         self._finished = False
         self._exit_code = None
+        self._serial = 0                       # номер текущей задачи — тот же, что считает исполнитель воркера
+        self._last_mark = None                 # последняя метка хода текущей задачи (`mark_progress` в воркере)
 
     # --- работа в контексте создателя ---
 
@@ -155,12 +158,24 @@ class ProcessWorkerBackend(WorkerBackend):
         # Своя группа процессов при запуске и убийство деревом (`tree=True`) — механизм слоя актов; пул им лишь
         # пользуется: убийство воркера убивает и процессы, которые запустил код задач.
         self._child = await ChildProcess.spawn_async(self._kernel, (self._kernel.executable, '-m', EXECUTOR_MODULE), cwd=ROOT,
-                                                     new_group=True, name=f'worker.{self._name}')
+                                                     new_group=True, name=f'worker.{self._name}',
+                                                     on_stderr_line=self._on_stderr_line)
         protocol = NativeTransportProtocol(pack_modes=self._pack_modes, unpack_context=KernelUnpackContext(self._kernel),
                                            kernel=self._kernel, max_unit_bytes=self._kernel.settings.transport_max_unit_bytes)
         self._link = Transceiver(self._child.channel(), protocol, alive=self._child.alive_non_atomic,
                                  kernel=self._kernel, quantum=self._quantum, name=f'worker.{self._name}')
         self._emit(WORKER_STARTED)
+
+    def _on_stderr_line(self, line):
+        """Строка stderr воркера (задача чтения транспорта, тот же цикл): метка хода с номером текущей задачи —
+        запомнить; чужого номера (опоздавшая от прошлой задачи) или не метка — мимо."""
+        parsed = parse_progress_line(line)
+        if parsed is not None and parsed[0] == self._serial:
+            self._last_mark = parsed[1]
+
+    async def _drain_stderr(self):
+        """Перед отчётом об исходе — дочитать stderr мёртвого воркера: предсмертная метка иначе могла бы не успеть."""
+        await self._child.wait_stderr_async(self._kernel.settings.transport_kill_timeout)
 
     async def _finish_process(self):
         """Закрыть приёмопередатчик и процесс (идемпотентно); код выхода — запомнить."""
@@ -179,8 +194,9 @@ class ProcessWorkerBackend(WorkerBackend):
         if code is None:
             await child.kill_async(tree=True)
             code = await child.wait_async(timeout)
+        await self._drain_stderr()
         self._dead = RemoteWorkerDiedError(f'воркер «{self._name}» умер ({type(cause).__name__}: {cause})',
-                                           exit_code=code, stderr_tail=child.stderr_tail)
+                                           exit_code=code, stderr_tail=child.stderr_tail, last_mark=self._last_mark)
         await self._finish_process()
         self._emit(WORKER_DIED, status=f'exit {code}')
         raise self._dead from cause
@@ -195,11 +211,12 @@ class ProcessWorkerBackend(WorkerBackend):
         except WaitExhaustedError:
             handle.cancel()
             await self._child.kill_async(tree=True)
+            await self._drain_stderr()
             await self._finish_process()
             self._dead = RemoteWorkerStoppedError(f'воркер «{self._name}» убит по таймауту задачи')
             self._emit(WORKER_STOPPED, reason=REASON_TIMEOUT)
             raise RemoteTaskTimeoutError(f'задача воркера «{self._name}» не уложилась в {timeout} с: воркер убит, '
-                                         f'повтора не будет') from None
+                                         f'повтора не будет', last_mark=self._last_mark) from None
 
     async def _call(self, task, timeout, on_start, keep_holds):
         if self._dead is not None:
@@ -207,6 +224,8 @@ class ProcessWorkerBackend(WorkerBackend):
         if self._finished:
             raise RemoteWorkerStoppedError(f'воркер «{self._name}» остановлен')
         await self._ensure_started()
+        self._serial += 1                      # до отправки: метки этой задачи придут уже с её номером
+        self._last_mark = None
         on_start()
         link = self._link
         holds = ()
@@ -236,6 +255,7 @@ class ProcessWorkerBackend(WorkerBackend):
             if timeout is None:
                 timeout = GRACEFUL_STOP_TIMEOUT if mode == STOP_GRACEFUL else HYBRID_STOP_TIMEOUT
             try:
+                self._serial += 1
                 await self._link.send_object_async(ExitTask())
             except TransportError:
                 pass                               # канал уже закрыт — процесс уходит сам или уже ушёл
@@ -309,18 +329,24 @@ class InProcessWorkerBackend(WorkerBackend):
             self._emit(WORKER_STARTED)
         on_start()
         copy = await self._through(self._to_worker, task, keep_holds)
-        if timeout is None:
-            reply = await self._execute(copy)
-        else:
-            deadline = system_acts.monotonic() + timeout
-            handle = spawn_task(self._execute, copy, name=f'workers.{self._name}.in_process')
-            try:
-                reply = await handle.result_async(lambda: system_acts.monotonic() < deadline, self._quantum)
-            except WaitExhaustedError:
-                self._broken = RemoteWorkerStoppedError(f'воркер «{self._name}»: задача в текущем процессе превысила '
-                                                        f'таймаут и не может быть остановлена — воркер списан')
-                raise RemoteTaskTimeoutError(f'задача воркера «{self._name}» не уложилась в {timeout} с (в текущем '
-                                             f'процессе код не остановить)') from None
+        sink = ProgressSink()                  # метки хода этой задачи; приёмник едет в задачу и в поток контекстом
+        token = progress_sink.set(sink)
+        try:
+            if timeout is None:
+                reply = await self._execute(copy)
+            else:
+                deadline = system_acts.monotonic() + timeout
+                handle = spawn_task(self._execute, copy, name=f'workers.{self._name}.in_process')
+                try:
+                    reply = await handle.result_async(lambda: system_acts.monotonic() < deadline, self._quantum)
+                except WaitExhaustedError:
+                    self._broken = RemoteWorkerStoppedError(f'воркер «{self._name}»: задача в текущем процессе '
+                                                            f'превысила таймаут и не может быть остановлена — воркер '
+                                                            f'списан')
+                    raise RemoteTaskTimeoutError(f'задача воркера «{self._name}» не уложилась в {timeout} с (в текущем '
+                                                 f'процессе код не остановить)', last_mark=sink.mark) from None
+        finally:
+            progress_sink.reset(token)
         return _interpret(await self._through(self._to_host, reply), self._name)
 
     async def stop_async(self, mode, timeout):

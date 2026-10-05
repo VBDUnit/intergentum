@@ -343,6 +343,8 @@ class EffectorChain:
                         state, value = await lease.run_async(segment_pull, (ref,))
             except RemoteWorkerError as error:
                 failed = await self._failed_link(lease, ref, links)
+                if failed is None:
+                    failed = self._marked_link(links, getattr(error, 'last_mark', None))
                 if failed is not None and getattr(error, 'type_name', None) == SyncAttemptRefusedError.__name__:
                     failure = execution._refused_async(failed, error)
                 else:
@@ -372,6 +374,12 @@ class EffectorChain:
                 await lease.release_async(ref)
         except Exception as failure:
             cleanup_failed(error, failure)
+
+    @staticmethod
+    def _marked_link(links, mark):
+        """Звено по последней метке хода воркера (сегмент отмечает звено перед каждым шагом его тела): воркер умер
+        или убит по таймауту — спросить объект сегмента уже нельзя, метка — то знание, что успело доехать."""
+        return next((link for link in links if link.name == mark), None) if mark is not None else None
 
     @staticmethod
     async def _failed_link(lease, ref, links):
