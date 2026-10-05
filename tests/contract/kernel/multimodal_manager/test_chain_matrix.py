@@ -7,19 +7,20 @@
 каждая исполняется во всех режимах (попытка синхронно, где есть смысл; асинхронно с объединением пуловых звеньев и
 без). Оракул попытки: холодный вход синхронному телу не даётся — «не удалось» целиком; асинхронный запуск такого
 звена без асинхронного тела — ошибка с подсказкой, кроме процесса-воркера, где файл читается синхронно. Ошибка звена
-называет звено; исключение внутри объединённого сегмента — тоже (сегмент запоминает упавшее звено), а смерть воркера
-или таймаут посреди сегмента — только сегмент: знание о звене умерло вместе с воркером. Результат сверяется с
+называет звено; исключение внутри объединённого сегмента — тоже (сегмент запоминает упавшее звено), смерть воркера
+или таймаут посреди сегмента — тоже (по последней метке хода, которую сегмент ставит перед каждым шагом звена;
+метка не успела доехать — звено не названо, и это расхождение). Результат сверяется с
 эталонной моделью (`matrix_model`). Расхождения не обрывают прогон: собираются все и печатаются группами — по ним
 ищется причина, а не первый симптом.
 
 Короткие цепочки (1–2 звена) перебираются полностью по классам поведения; длинные — псевдослучайно с фиксированным
 зерном (детерминированно). Пул — внутрипроцессный (та же укладка через границу, без процессов — для скорости
-перебора) с потолком в один воркер; отдельный прогон — настоящие процессы."""
+перебора) с потолком в один воркер; настоящие процессы — короткими прогонами здесь же, а все прогоны целиком в
+настоящих процессах и с телами ссылкой на файл — медленный слой (`tests/soak/kernel/multimodal_manager/`)."""
 import asyncio
 import itertools
 import random
 import re
-from kernel.workers import RemoteTaskTimeoutError, RemoteWorkerDiedError
 
 from kernel.entities.chunks import TextChunk
 from kernel.multimodal import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, Analyzer, Converter, Decoder,
@@ -425,9 +426,6 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
                         pass                                    # честный отказ звена раньше падающего
                     elif f'«{bad.name}»' in text:
                         pass
-                    elif ('сегмент цепочки' in text and f"'{bad.name}'" in text
-                          and isinstance(error.__cause__, (RemoteWorkerDiedError, RemoteTaskTimeoutError))):
-                        pass                                    # воркер мёртв: знание о звене умерло с ним — назван сегмент
                     elif 'сегмент цепочки' in text and f"'{bad.name}'" in text:
                         problems.append((mode, names, f'объединённый сегмент: виновное звено не названо: '
                                                       f'{type(error).__name__}: {text[:200]}'))
@@ -581,16 +579,6 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
 
     async def test_parallel_chains_in_real_processes(self):
         await self.parallel(2, 16, multimodal_pool_mode='process')
-
-
-class ChainMatrixProcessTest(ChainMatrixTest):
-    """Те же прогоны, пул — настоящие процессы (ось «текущий процесс / отдельный процесс»)."""
-    OVERRIDES = {'multimodal_pool_mode': 'process'}
-
-
-class ChainMatrixFileBodyTest(ChainMatrixTest):
-    """Те же прогоны, тела чанков уходят в воркер ссылкой на файл, а не байтами (порог — один байт)."""
-    OVERRIDES = {'multimodal_pool_mode': 'in_process', 'structural_file_ref_threshold': 1}
 
 
 def random_chains(variants, rng, *, count, lengths):

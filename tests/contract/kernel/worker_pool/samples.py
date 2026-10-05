@@ -7,6 +7,8 @@ import os
 import sys
 import time
 
+from kernel.workers import mark_progress
+
 
 def add(a, b):
     return a + b
@@ -129,3 +131,35 @@ async def probe_reads(chunk):
             'placement': chunk.body_location_atomic().placement,
             'sync_read': None if attempt is None else bytes(attempt),
             'async_read': bytes(await chunk.read_async(0, 16))}
+
+
+def mark_then_exit(marks, code):
+    """Отметиться каждой меткой по порядку и умереть кодом `code`: последняя метка должна доехать до пула."""
+    for mark in marks:
+        mark_progress(mark)
+    os._exit(code)
+
+
+def mark_then_hang(marks):
+    for mark in marks:
+        mark_progress(mark)
+    time.sleep(3600)
+
+
+async def mark_then_hang_async(marks):
+    for mark in marks:
+        mark_progress(mark)
+    await asyncio.sleep(3600)
+
+
+def mark_then_return(marks, value):
+    for mark in marks:
+        mark_progress(mark)
+    return value
+
+
+def print_then_exit(code):
+    """Обычный вывод — не метка: пул его в хвосте stderr сохраняет, но меткой не считает."""
+    print('просто строка в stderr')
+    sys.stdout.flush()
+    os._exit(code)

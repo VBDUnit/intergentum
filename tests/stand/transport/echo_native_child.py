@@ -6,7 +6,7 @@
 всё, что пишут «в stdout», в stderr): канал стерилен по построению. Затем `DescriptorChannel` над дескрипторами,
 `NativeTransportProtocol` с контекстом стороны без ядра, `Transceiver` с живостью «всегда жив». Сообщения
 возвращаются как есть; объекты — как есть, кроме команд: `{'cmd': 'print'}` — посторонний `print` (должен уйти в
-stderr), `{'cmd': 'exit', 'code': N}` — выход кодом N, `{'cmd': 'hang'}` — зависнуть, `{'cmd': 'garbage'}` — написать
+stderr), `{'cmd': 'exit', 'code': N, 'last_words': S}` — выход кодом N (перед ним — S в stderr без перевода строки), `{'cmd': 'hang'}` — зависнуть, `{'cmd': 'garbage'}` — написать
 мусор прямо в канал (chaos), `{'cmd': 'die_mid_unit'}` — умереть посреди записи единицы (chaos),
 `{'cmd': 'big', 'size': N}` — вернуть объект с бинарным чанком стороны без ядра размером N (chaos).
 Внешний мир здесь трогается напрямую: процесс без ядра сам есть внешняя среда, актов у него нет.
@@ -48,7 +48,7 @@ async def _serve_objects(link):
             sys.stdout.flush()
             await link.send_object_async({'printed': True})
         elif command == 'exit':
-            sys.stderr.write('выхожу по команде\n')
+            sys.stderr.write('выхожу по команде\n' + value.get('last_words', ''))
             sys.stderr.flush()
             await link.close_async()
             os._exit(int(value['code']))

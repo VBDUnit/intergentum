@@ -88,6 +88,30 @@ class NativeChildTest(TransportAsyncContractCase):
             self.assertFalse(child.alive_non_atomic())
             self.assertIn('выхожу по команде', child.stderr_tail.decode('utf-8'))
 
+    async def test_stderr_lines_reach_the_listener_and_are_drained_before_exit_is_reported(self):
+        """Слушатель строк stderr (заход 1.11г, метки хода): каждая законченная строка — отдельным вызовом, без
+        перевода строки; последняя строка без перевода — тоже, когда поток кончился; `wait_stderr_async` —
+        дождаться, пока stderr дочитан до конца (после выхода процесса), чтобы последние строки не потерялись."""
+        kernel = self.make_transport_kernel()
+        lines = []
+        with as_module('owner'):
+            child = await ChildProcess.spawn_async(kernel, NATIVE_CHILD, cwd=ROOT, env=_env(), name='native-echo',
+                                                   on_stderr_line=lines.append)
+            link = self.transceiver(child.channel(), self.native_protocol(kernel), kernel=kernel,
+                                    alive=child.alive_non_atomic, name='to-native')
+        self.addAsyncCleanup(_close_as_owner, child, link)
+        with as_module('owner'):
+            await link.send_object_async({'cmd': 'print'})
+            self.assertEqual(await _within(link.pop_object_async()), {'printed': True})
+            await link.send_object_async({'cmd': 'exit', 'code': 3, 'last_words': 'без перевода строки'})
+            with self.assertRaises(TransportClosedError):
+                await _within(link.pop_object_async())
+            self.assertEqual(await _within(child.wait_async(CHILD_DEADLINE)), 3)
+            self.assertTrue(await _within(child.wait_stderr_async(CHILD_DEADLINE)), 'stderr дочитан до конца')
+            self.assertEqual(lines, ['посторонний текст из воркера'.encode('utf-8'), 'выхожу по команде'.encode('utf-8'),
+                                     'без перевода строки'.encode('utf-8')])
+            self.assertTrue(await child.wait_stderr_async(CHILD_DEADLINE), 'повторный вызов — сразу True')
+
     async def test_hung_child_is_killed_and_waiters_do_not_hang(self):
         kernel = self.make_transport_kernel()
         child, link = await self._spawn(kernel)

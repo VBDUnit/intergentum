@@ -6,9 +6,10 @@ import os
 
 from kernel.serialization.structural import UnsupportedValueError
 from kernel.workers import (MODE_IN_PROCESS, OUTCOME_FAILED, OUTCOME_OK, STOP_GRACEFUL, RemoteCallableError,
-                            RemoteTaskError, RemoteWorkerStoppedError)
+                            RemoteTaskError, RemoteTaskTimeoutError, RemoteWorkerStoppedError)
 from tests.contract.kernel.worker_pool import samples
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, within
+from tests.contract.sync._support import QUANTUM
 
 
 class InProcessWorkerTest(WorkerAsyncCase):
@@ -49,6 +50,18 @@ class InProcessWorkerTest(WorkerAsyncCase):
             await worker.run_async(lambda: 1)
         with self.assertRaises(UnsupportedValueError):
             await within(worker.run_async(samples.echo, (object(),)))
+
+    async def test_progress_marks_are_kept_in_memory(self):
+        """В текущем процессе stderr не слушается: метка хода запоминается в памяти бэкенда и так же попадает
+        в ошибку таймаута; синхронное тело (пул потоков слоя) и корутина отмечаются одинаково."""
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel, mode=MODE_IN_PROCESS)
+        self.assertEqual(await within(worker.run_async(samples.mark_then_return, (['раньше'], 5))), 5)
+        with self.assertRaises(RemoteTaskTimeoutError) as caught:
+            await within(worker.run_async(samples.mark_then_hang_async, (['шаг 1', 'шаг 2'],), timeout=QUANTUM * 20))
+        self.assertEqual(caught.exception.last_mark, 'шаг 2')
+        self.assertIn('шаг 2', str(caught.exception))
+        self.assertNotIn('раньше', str(caught.exception))
 
     async def test_stop(self):
         kernel = self.make_worker_kernel()

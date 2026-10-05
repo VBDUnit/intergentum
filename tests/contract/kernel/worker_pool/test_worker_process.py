@@ -89,6 +89,34 @@ class ProcessWorkerTest(WorkerAsyncCase):
         with open(witness, encoding='utf-8') as f:
             self.assertEqual(f.read(), 'x', 'задача исполнена ровно один раз')
 
+    async def test_last_progress_mark_rides_in_the_death_error(self):
+        """Метки хода (заход 1.11г): код задачи отмечается `mark_progress`, пул помнит последнюю метку воркера и
+        кладёт её в ошибку смерти; обычный вывод в stderr меткой не считается; между задачами метка сбрасывается;
+        перевод строки внутри метки не ломает строку."""
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        self.assertEqual(await within(worker.run_async(samples.mark_then_return, (['раньше'], 7))), 7)
+        with self.assertRaises(RemoteWorkerDiedError) as died:
+            await within(worker.run_async(samples.mark_then_exit, (['первое', 'второе\nс переводом'], 3)))
+        self.assertEqual(died.exception.exit_code, 3)
+        self.assertEqual(died.exception.last_mark, 'второе с переводом')
+        self.assertIn('второе с переводом', str(died.exception))
+        self.assertNotIn('раньше', str(died.exception), 'метка прошлой задачи не всплывает')
+        worker2 = self.worker(kernel, name='w2')
+        self.assertEqual(await within(worker2.run_async(samples.mark_then_return, (['раньше'], 1))), 1)
+        with self.assertRaises(RemoteWorkerDiedError) as died:
+            await within(worker2.run_async(samples.print_then_exit, (2,)))
+        self.assertIsNone(died.exception.last_mark, 'метка сброшена на старте задачи, print — не метка')
+        self.assertIn('просто строка в stderr', died.exception.stderr_tail.decode('utf-8'))
+
+    async def test_last_progress_mark_rides_in_the_timeout_error(self):
+        kernel = self.make_worker_kernel()
+        worker = self.worker(kernel)
+        with self.assertRaises(RemoteTaskTimeoutError) as caught:
+            await within(worker.run_async(samples.mark_then_hang, (['шаг 1', 'шаг 2'],), timeout=QUANTUM * 50))
+        self.assertEqual(caught.exception.last_mark, 'шаг 2')
+        self.assertIn('шаг 2', str(caught.exception))
+
     async def test_one_task_at_a_time(self):
         kernel = self.make_worker_kernel()
         worker = self.worker(kernel)
