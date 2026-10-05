@@ -103,26 +103,23 @@ def behaviour_classes(variants):
             and v.place != 'b']
 
 
-def plain(value):
-    """Результат → значение модели и вид: `(значение, множество видов чанков)`."""
+async def plain(value):
+    """Результат → значение модели и вид: `(значение, множество видов чанков)`. Тело читается асинхронно: в ядре
+    тестов своп уносит тела с первого байта, и холодный результат — штатное состояние, а не расхождение."""
     kinds = set()
 
-    def walk(item):
+    async def walk(item):
         if isinstance(item, dict):
             return item
         if isinstance(item, list):
-            return [walk(x) for x in item]
+            return [await walk(x) for x in item]
         if isinstance(item, TextChunk):
             kinds.add('text')
             return item.text
         kinds.add('binary')
-        data = item.try_read_all_atomic()
-        if data is None:
-            kinds.add('cold-result')
-            return '<тело результата не в памяти>'
-        return bytes(data).decode('utf-8')
+        return bytes(await item.read_all_async()).decode('utf-8')
 
-    return walk(value), kinds
+    return await walk(value), kinds
 
 
 def as_input(value):
@@ -228,17 +225,21 @@ class ChainMatrixCase(MultimodalAsyncCase):
                                                                        **options)]
                 else:
                     got = await within(built.run_async(source, parameters, fuse=fuse, **options))
-                got, kinds = plain(got)
+                got, kinds = await plain(got)
                 want = expected_kind(chain, form)
-                chunk_kinds = kinds - {'cold-result'}
-                if chunk_kinds and chunk_kinds != {want}:
+                empty = any(p.get('count') == 0 for p in parameters.values())   # пустому потоку вид неоткуда взять
+                if kinds and kinds != {want} and not empty:
                     failures.append((f'{mode}: вид результата', names, value_tag, f'{sorted(kinds)} != {want}'))
-                if 'cold-result' in kinds:
-                    failures.append((f'{mode}: результат холодный', names, value_tag, 'тело результата не в памяти'))
             except EffectorExecutionError as error:
                 if expected is model.NotSingle and 'ожидался один результат' in str(error):
                     continue
                 failures.append((f'{mode}: исключение', names, value_tag, f'{type(error).__name__}: {error}'))
+                continue
+            except sessions.ColdBodyError as error:
+                failed = re.findall(r'«([^»]*)»', ' '.join(getattr(error, '__notes__', ())))
+                place = failed[0].split('_')[4] if failed else '?'
+                failures.append((f'{mode}: синхронный сеанс без тела в памяти, место звена {place}', names, value_tag,
+                                 f'{failed}'))
                 continue
             except Exception as error:                         # собираем все расхождения, не обрываясь
                 failures.append((f'{mode}: исключение', names, value_tag, f'{type(error).__name__}: {error}'))
@@ -389,7 +390,10 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
             if built.can_run_sync():
                 before = self.residue_state(kernel)
                 iterator = built.iterate(value)
-                next(iterator, None)
+                try:
+                    next(iterator, None)
+                except sessions.ColdBodyError:                  # честный отказ — уборка проверяется так же
+                    pass
                 iterator.close()
                 stops += 1
                 for residue in self.residue(kernel, before):
@@ -399,7 +403,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
                 iterator = built.iterate_async(value, fuse=fuse)
                 try:
                     await within(iterator.__anext__())
-                except StopAsyncIteration:
+                except (StopAsyncIteration, sessions.ColdBodyError):
                     pass
                 await iterator.aclose()
                 stops += 1

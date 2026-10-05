@@ -43,7 +43,7 @@ def _kind(value):
     """Вид элемента: бинарный, если бинарный он сам или первый чанк набора."""
     if isinstance(value, list):
         return bool(value) and _is_binary(value[0])
-    return not isinstance(value, dict) and _is_binary(value)
+    return value is not None and not isinstance(value, dict) and _is_binary(value)
 
 
 def _plain_sync(value):
