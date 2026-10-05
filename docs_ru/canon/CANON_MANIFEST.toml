@@ -93,7 +93,7 @@
 "docs_ru/canon/concept/kernel/concept_040_kernel.md" = "3482b250317bf252b089f0be6fe61085"
 "docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "09d00eda2fa69d1471fe6fea493f0ec6"
 "docs_ru/canon/concept/kernel/concept_042_kernel_rules_engine.md" = "33787b3b92b07ef9e0d19e7559897f8a"
-"docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "0276962e9ed42dc1cfb5b42275f1624d"
+"docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "826fb4f0b1c82e0bff551413f88a541d"
 "docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "87064666c77b71cbd86ff9752bfa8e26"
 "docs_ru/canon/concept/kernel/concept_050_events.md" = "baa9e623c804ef4c9c80cf6d0c3e5e26"
 "docs_ru/canon/concept/kernel/concept_060_modules.md" = "70cdae96d3499eb0e508918abe6d6a2c"
@@ -106,7 +106,7 @@
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "0ee1e5911cba2d917ef38dfeda6eb0c1"
 "docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "451ac89ba2df047b07d4a27410519438"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
-"docs_ru/canon/concept/modules/concept_module_audio.md" = "9fc1c5eaa82b786c88d5cd39825f64e2"
+"docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "9b39278d4e2d76e1622948e1ac516eaf"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "258cb008f556058f6f8adb6c52ff1dc5"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "d9eef2cbd076401ac1b53eda13285dbd"
@@ -298,4 +298,9 @@ files = 150
 [[history]]
 date = "2026-10-05"
 verdict = "Актуализация канона по эффекторам"
+files = 150
+
+[[history]]
+date = "2026-10-05"
+verdict = "Уточнение методологии автоматической конвертации бинарных чанков модулями мультимодального контента перед обработкой этих чанков эффекторами"
 files = 150
