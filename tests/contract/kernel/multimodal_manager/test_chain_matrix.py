@@ -392,8 +392,9 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
                 iterator = built.iterate(value)
                 try:
                     next(iterator, None)
-                except sessions.ColdBodyError:                  # честный отказ — уборка проверяется так же
-                    pass
+                except Exception as error:                      # честный отказ — уборка проверяется так же
+                    if not cold_refusal(error):
+                        problems.append(('остановка sync', names, f'{type(error).__name__}: {error}'))
                 iterator.close()
                 stops += 1
                 for residue in self.residue(kernel, before):
@@ -403,8 +404,11 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
                 iterator = built.iterate_async(value, fuse=fuse)
                 try:
                     await within(iterator.__anext__())
-                except (StopAsyncIteration, sessions.ColdBodyError):
+                except StopAsyncIteration:
                     pass
+                except Exception as error:
+                    if not cold_refusal(error):
+                        problems.append((f'остановка fuse={fuse}', names, f'{type(error).__name__}: {error}'))
                 await iterator.aclose()
                 stops += 1
                 for residue in self.residue(kernel, before):
@@ -547,6 +551,11 @@ class ChainMatrixProcessTest(ChainMatrixTest):
 class ChainMatrixFileBodyTest(ChainMatrixTest):
     """Те же прогоны, тела чанков уходят в воркер ссылкой на файл, а не байтами (порог — один байт)."""
     OVERRIDES = {'multimodal_pool_mode': 'in_process', 'structural_file_ref_threshold': 1}
+
+
+def cold_refusal(error):
+    """Отказ синхронного сеанса без тела в памяти — сам по себе или из воркера (текстом причины)."""
+    return isinstance(error, sessions.ColdBodyError) or 'ColdBodyError' in str(error)
 
 
 def random_chains(variants, rng, *, count, lengths):
