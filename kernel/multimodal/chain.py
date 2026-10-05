@@ -19,7 +19,7 @@
 import contextlib
 
 from kernel.multimodal.effectors import EXECUTION_POOL_ONLY, KIND_ANALYZER, KIND_GENERATOR
-from kernel.multimodal.errors import EffectorChainError, EffectorExecutionError
+from kernel.multimodal.errors import EffectorChainError, EffectorExecutionError, cleanup_failed
 from kernel.multimodal.session import (SEGMENT_END, SEGMENT_ITEM, ChainSession, segment_close_input, segment_pull,
                                       segment_push, session_close, session_open)
 from kernel.workers.errors import RemoteWorkerError
@@ -194,7 +194,7 @@ class EffectorChain:
         """Звено закрывает свой источник при любом выходе (остановка, ошибка): иначе звенья выше по цепочке висят
         с открытыми сеансами, пока их не добьёт сборщик мусора (их держит, например, трассировка исключения)."""
         try:
-            with contextlib.closing(upstream):
+            with _Closing(upstream):
                 execution = self._manager.execution
                 if link.input_stream:
                     with execution.session(link, None, parameters, preferred, held=True) as session:
@@ -282,7 +282,7 @@ class EffectorChain:
         """Звено закрывает свой источник при любом выходе — как синхронное (`_link_sync`)."""
         execution = self._manager.execution
         try:
-            async with contextlib.aclosing(upstream):
+            async with _AsyncClosing(upstream):
                 if link.input_stream:
                     async with execution.session_async(link, None, parameters, preferred, lease, held=True) as session:
                         async for item in upstream:
@@ -308,15 +308,13 @@ class EffectorChain:
         понадобится следующий вход; в конце вход закрывается и тянется хвост. Вход сверяется с первым звеном,
         выход — с последним."""
         execution = self._manager.execution
-        stack = contextlib.AsyncExitStack()
-        try:
+        async with _AsyncClosing(upstream):                                 # источник — закрыть при любом выходе
             classes = [execution.session_path(link) for link in links]
             specs = [(link.name, execution.check_parameters(link, parameters.get(link.name)), link.input_stream,
                       link.output_stream) for link in links]
             first, last = links[0], links[-1]
             ref = None
             try:
-                await stack.enter_async_context(contextlib.aclosing(upstream))     # источник — закрыть при любом выходе
                 ref = await lease.create_async(CallablePath.of(ChainSession), (*classes, specs))
                 await lease.run_async(session_open, (ref, None, None))
                 ended = False
@@ -337,18 +335,30 @@ class EffectorChain:
                 failure = EffectorExecutionError(f'сегмент цепочки {tuple(link.name for link in links)}: исполнение '
                                                  f'в пуле не удалось — {error}')
                 failed = await self._failed_link(lease, ref, links)
-                raise (_note(failure, failed) if failed is not None else failure) from error
-            finally:
-                # Аренда — цепочки: объект сегмента освобождается здесь при любом исходе (и при досрочной
-                # остановке итерации), иначе на выходе из аренды он считался бы неосвобождённым.
-                if ref is not None and lease.broken is None and not lease.expired:
-                    try:
-                        await lease.run_async(session_close, (ref,))
-                    finally:
-                        await lease.release_async(ref)
-        finally:
-            await stack.aclose()
+                if failed is not None:
+                    _note(failure, failed)
+                await self._close_segment(lease, ref, failure)
+                raise failure from error
+            except BaseException as error:
+                await self._close_segment(lease, ref, error)
+                raise
+            else:
+                await self._close_segment(lease, ref, None)
 
+    @staticmethod
+    async def _close_segment(lease, ref, error):
+        """Аренда — цепочки: объект сегмента освобождается здесь при любом исходе (и при досрочной остановке
+        итерации), иначе на выходе из аренды он считался бы неосвобождённым. Воркер мёртв или аренда истекла —
+        объекта уже нет. Сбой закрытия не затирает исходную ошибку `error`."""
+        if ref is None or lease.broken is not None or lease.expired:
+            return
+        try:
+            try:
+                await lease.run_async(session_close, (ref,))
+            finally:
+                await lease.release_async(ref)
+        except Exception as failure:
+            cleanup_failed(error, failure)
 
     @staticmethod
     async def _failed_link(lease, ref, links):
@@ -361,6 +371,40 @@ class EffectorChain:
         except RemoteWorkerError:
             return None
         return next((link for link in links if link.name == name), None)
+
+
+class _Closing:
+    """Закрыть источник звена при любом выходе; сбой закрытия не затирает ошибку, с которой звено выходит."""
+
+    def __init__(self, upstream):
+        self._upstream = upstream
+
+    def __enter__(self):
+        return self._upstream
+
+    def __exit__(self, kind, error, trace):
+        try:
+            self._upstream.close()
+        except Exception as failure:
+            cleanup_failed(error, failure)
+        return False
+
+
+class _AsyncClosing:
+    """Асинхронный двойник `_Closing`."""
+
+    def __init__(self, upstream):
+        self._upstream = upstream
+
+    async def __aenter__(self):
+        return self._upstream
+
+    async def __aexit__(self, kind, error, trace):
+        try:
+            await self._upstream.aclose()
+        except Exception as failure:
+            cleanup_failed(error, failure)
+        return False
 
 
 async def _one(item):

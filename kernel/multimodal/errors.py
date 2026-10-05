@@ -37,3 +37,13 @@ class EffectorChainError(MultimodalError):
 
 class EffectorRouteError(MultimodalError, LookupError):
     """Маршрута нет (в пределах шагов, с флагами и синхронностью вызова) или закреплённый маршрут невозможен."""
+
+
+def cleanup_failed(error, failure):
+    """Уборка (закрытие сеанса, источника, объекта в воркере) упала с `failure`, пока летит `error`. Настоящая
+    исходная ошибка не затирается: сбой уборки уходит к ней заметкой (ошибки не молчат), исходная летит дальше.
+    Исходной ошибки нет (`None`) или это закрытие генератора потребителем (`GeneratorExit` — не ошибка) — сбой
+    уборки поднимается сам."""
+    if error is None or isinstance(error, GeneratorExit):
+        raise failure
+    error.add_note(f'при уборке — ещё ошибка: {type(failure).__name__}: {failure}')

@@ -20,7 +20,7 @@ from kernel.lib.type_hints import OCTET_STREAM, TEXT_PLAIN
 from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY,
                                          KIND_ANALYZER, KIND_GENERATOR, PREFER_IN_PROCESS, PREFER_POOL, PREFERENCES,
                                          ExternalClass)
-from kernel.multimodal.errors import EffectorExecutionError, EffectorRouteError, StructureError
+from kernel.multimodal.errors import EffectorExecutionError, EffectorRouteError, StructureError, cleanup_failed
 from kernel.multimodal.schema import check_structure
 from kernel.multimodal.session import (drive, invoke_session, session_close, session_feed, session_finish,
                                        session_open, session_setup, session_step)
@@ -260,8 +260,11 @@ class SyncSessionHandle(_HandleBase):
         self._opened = True
         return self
 
-    def __exit__(self, *exc):
-        self.close()
+    def __exit__(self, kind, error, trace):
+        try:
+            self.close()
+        except Exception as failure:
+            cleanup_failed(error, failure)
         return False
 
     def __iter__(self):
@@ -352,8 +355,11 @@ class AsyncSessionHandle(_HandleBase):
             raise
         return self
 
-    async def __aexit__(self, *exc):
-        await self.close_async()
+    async def __aexit__(self, kind, error, trace):
+        try:
+            await self.close_async()
+        except Exception as failure:
+            cleanup_failed(error, failure)
         return False
 
     def __aiter__(self):
@@ -382,10 +388,15 @@ class AsyncSessionHandle(_HandleBase):
         if self._closed:
             return
         try:
-            if self._opened:
+            if self._opened and not self._worker_gone():
                 await self._run(session_close)
         finally:
             await self._release()
+
+    def _worker_gone(self):
+        """Аренда сломана (воркер умер, убит по таймауту) или истекла: объекта сеанса в воркере уже нет, закрывать
+        нечего — удалённый вызов дал бы новую ошибку поверх настоящей."""
+        return self._in_pool and (self._lease.broken is not None or self._lease.expired)
 
     async def _release(self):
         """Освободить объект, вернуть аренду, отпустить счётчик эффектора — при любом исходе."""
@@ -394,7 +405,7 @@ class AsyncSessionHandle(_HandleBase):
         self._closed = True
         try:
             try:
-                if self._ref is not None and self._lease.broken is None and not self._lease.expired:
+                if self._ref is not None and not self._worker_gone():
                     await self._lease.release_async(self._ref)
             except RemoteWorkerError:
                 pass                           # аренда сломана — выход из неё спишет воркер
