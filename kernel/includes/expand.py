@@ -11,8 +11,8 @@
 Директивы `@путь` — как в Claude Code (обратная совместимость: навык, написанный для него, у нас работает как
 есть): в любом месте строки; путь — до неэкранированного пробельного символа, `\\ ` — пробел в пути; путь в
 кавычках — не директива; внутри ```/~~~-блоков и `кода` — не директивы; `@~/` — домашний каталог. Где эталон
-молчит, правило наше и помечено: `@` — директива только в начале строки или после пробельного символа (иначе
-`user@host` стал бы включением); хвостовые `.,;:!?` отрезаются (путь в конце фразы).
+молчит, правило наше (вердикт архитектора к отчёту 1.12): `@` — директива только в начале строки, после пробела
+или таба (иначе `user@host` стал бы включением); хвостовые `.,;:!?` отрезаются (путь в конце фразы).
 """
 import dataclasses
 import os
@@ -25,6 +25,8 @@ from kernel.lib.paths import sanitize_path
 _PROSE = re.compile(r'^[ \t]*#[ \t]*(?:read before|прочитай сначала)[ \t]+(\S.*?)[ \t]*$', re.IGNORECASE)
 _FENCE = re.compile(r'^[ \t]*(```|~~~)')
 _TRAILING = '.,;:!?'
+#: Что может стоять перед `@` директивы: пробел и таб (вердикт к отчёту 1.12); прочие пробельные — нет.
+_BEFORE_DIRECTIVE = ' \t'
 _BUILDING = 'building'
 _DONE = 'done'
 
@@ -76,7 +78,7 @@ def _inline_pieces(line):
             close = line.find(ticks, i + run)
             i = len(line) if close < 0 else close + run
             continue
-        if char == '@' and (i == 0 or line[i - 1].isspace()) and i + 1 < len(line) \
+        if char == '@' and (i == 0 or line[i - 1] in _BEFORE_DIRECTIVE) and i + 1 < len(line) \
                 and not line[i + 1].isspace() and line[i + 1] not in '"\'':
             end, path = _directive_end(line, i)
             if path:
