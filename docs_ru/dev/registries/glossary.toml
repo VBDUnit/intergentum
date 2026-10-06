@@ -175,7 +175,6 @@ kernel_function = [
     "kernel_reload_module_async",
     "kernel_remove_chunk_atomic",
     "kernel_remove_message_atomic",
-    "kernel_render_template_non_atomic",
     "kernel_render_text_async",
     "kernel_render_text_non_atomic",
     "kernel_replace_feed_range_atomic",
@@ -228,7 +227,6 @@ kernel_class = [
     "KernelErrorManager",
     "KernelEventManager",
     "KernelExternalActsManager",
-    "KernelFileSystemManager",
     "KernelGateError",
     "KernelGlobalVariablesManager",
     "KernelLock",
@@ -1664,8 +1662,8 @@ module = [
 ]
 
 [counts]
-kernel_function = 214
-kernel_class = 23
+kernel_function = 213
+kernel_class = 22
 global_variable = 3
 act = 114
 assertion = 202
@@ -1678,4 +1676,4 @@ meta_key = 70
 setting = 393
 notification = 178
 module = 43
-conflicts = 64
+conflicts = 60
