@@ -10,7 +10,8 @@
 from tests.contract.kernel.rules_engine._support import (P, RulesAsyncContractCase, RulesContractCase, as_module,
                                                          phrase)
 
-__all__ = ('RenderContractCase', 'RenderAsyncContractCase', 'as_module', 'P', 'phrase')
+__all__ = ('RenderContractCase', 'RenderAsyncContractCase', 'as_module', 'P', 'phrase', 'render', 'render_async',
+           'count_act_runs')
 
 
 class _RenderMixin:
@@ -28,3 +29,27 @@ class RenderContractCase(_RenderMixin, RulesContractCase):
 
 class RenderAsyncContractCase(_RenderMixin, RulesAsyncContractCase):
     pass
+
+
+def render(kernel, template, data=None, options=None):
+    """Попытка синхронного рендера через дверь ядра: текст или `None` («не получилось»)."""
+    return kernel.kernel_try_render_text_non_atomic(template, data, options)
+
+
+async def render_async(kernel, template, data=None, options=None):
+    return await kernel.kernel_render_text_async(template, data, options)
+
+
+def count_act_runs(kernel, act_name):
+    """Счётчик исполнений атомарного акта: подписка на «после атомарного акта» от модуля-наблюдателя."""
+    from kernel.acts import ATOMIC_ACT_RUN_AFTER
+    from kernel.events import FORM_SYNC
+    runs = []
+
+    def after(payload):
+        if payload.act == act_name:
+            runs.append(payload.arguments)
+
+    with as_module('watcher'):
+        kernel.events.kernel_subscribe_atomic(ATOMIC_ACT_RUN_AFTER, after, FORM_SYNC)
+    return runs

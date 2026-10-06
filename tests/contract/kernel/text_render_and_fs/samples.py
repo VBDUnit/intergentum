@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тела затенений для тестов захода 1.12: функции уровня модуля без замыканий (гейт тел актов)."""
+from kernel.acts.results import LocalTime
+
+#: Вызовы затенённых тел — общий журнал теста; чистится в `setUp`.
+CALLS = []
+
+
+def fixed_local_time():
+    """Местное время теста: вторник 2026-10-06 14:30:05.25, UTC+3."""
+    CALLS.append('sys.time.local')
+    return LocalTime(2026, 10, 6, 14, 30, 5, 250000, 3 * 3600)
