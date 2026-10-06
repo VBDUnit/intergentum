@@ -23,11 +23,11 @@ class _RenderMixin:
         kernel.acts.kernel_get_act_atomic('global.var.set').run(name, value)
 
 
-class RenderContractCase(_RenderMixin, RulesContractCase):
+class RenderContractCase(_FilesMixin, _RenderMixin, RulesContractCase):
     pass
 
 
-class RenderAsyncContractCase(_RenderMixin, RulesAsyncContractCase):
+class RenderAsyncContractCase(_FilesMixin, _RenderMixin, RulesAsyncContractCase):
     pass
 
 
@@ -40,16 +40,40 @@ async def render_async(kernel, template, data=None, options=None):
     return await kernel.kernel_render_text_async(template, data, options)
 
 
-def count_act_runs(kernel, act_name):
-    """Счётчик исполнений атомарного акта: подписка на «после атомарного акта» от модуля-наблюдателя."""
-    from kernel.acts import ATOMIC_ACT_RUN_AFTER
+def count_act_runs(kernel, act_name, kinds=('atomic',)):
+    """Счётчик исполнений акта: подписка на «после акта» нужных классов (`atomic`, `sync`, `async`) от
+    модуля-наблюдателя; акт и его близнец `_async` считаются вместе. В журнал — аргументы (только атомарные) или
+    `(акт, аргументы, вызывающий)`."""
+    from kernel.acts import ACT_RUN_AFTER, ASYNC_ACT_RUN_AFTER, ATOMIC_ACT_RUN_AFTER
     from kernel.events import FORM_SYNC
+    events = {'atomic': ATOMIC_ACT_RUN_AFTER, 'sync': ACT_RUN_AFTER, 'async': ASYNC_ACT_RUN_AFTER}
     runs = []
 
     def after(payload):
-        if payload.act == act_name:
-            runs.append(payload.arguments)
+        if payload.act == act_name or payload.act.startswith(act_name + '_'):
+            runs.append(payload.arguments if kinds == ('atomic',) else (payload.act, payload.arguments, payload.caller))
 
     with as_module('watcher'):
-        kernel.events.kernel_subscribe_atomic(ATOMIC_ACT_RUN_AFTER, after, FORM_SYNC)
+        for kind in kinds:
+            kernel.events.kernel_subscribe_atomic(events[kind], after, FORM_SYNC)
     return runs
+
+
+class _FilesMixin:
+    """Файлы теста — во временном каталоге, пишутся актом `fs.file.write` (внешний мир и в тестах — актами)."""
+
+    def make_dir(self):
+        import shutil
+        import tempfile
+        path = tempfile.mkdtemp(prefix='fmaos-includes-')
+        self.addCleanup(lambda: shutil.rmtree(path, ignore_errors=True))
+        return path
+
+    @staticmethod
+    def write(kernel, path, text, encoding='utf-8'):
+        import os
+        directory = os.path.dirname(path)
+        if not kernel.acts.kernel_get_act_atomic('fs.file.exists').run(directory).value:
+            kernel.acts.kernel_get_act_atomic('fs.dir.create').run(directory)
+        kernel.acts.kernel_get_act_atomic('fs.file.write').run(path, text.encode(encoding))
+        return path
