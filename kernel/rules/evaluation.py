@@ -153,6 +153,19 @@ def normalize(result, level):
 _FRESH = object()
 
 
+def _render_fetch(level, node, text):
+    """Просьба данных «отрендерь текст параметра»: попытка синхронно (`None` — «не готово») и асинхронный рендер."""
+    env = level.env
+    what = f'рендер параметра {text!r} узла «{node.assertion.name}»'
+    if env.render is None or env.render_async is None:
+        raise AssertionUnavailableError(f'дерево «{level.tree_name}»: {what} — рендерера текста ядра нет')
+
+    def attempt():
+        result = env.render(text)
+        return NOT_READY if result is None else result
+    return Fetch(attempt, lambda: env.render_async(text), what)
+
+
 def _core(root, value, level):
     """Ядро прогона: генератор; наружу отдаёт `AsyncLeaf`/`Fetch`, внутрь получает их ответы."""
     stack = []
@@ -164,7 +177,13 @@ def _core(root, value, level):
             node, item, node_level = pending
             pending = None
             try:
-                started = node.assertion.start(item, node.resolve(node_level), node_level)
+                rendered = None
+                texts = node.render_texts(node_level)
+                if texts:
+                    rendered = {}
+                    for text in texts:
+                        rendered[text] = yield _render_fetch(node_level, node, text)
+                started = node.assertion.start(item, node.resolve(node_level, rendered), node_level)
             except Exception as exc:                     # не перехват: исключение уйдёт родителю / вызывающему
                 error = exc
             else:

@@ -54,7 +54,7 @@ class SerotoninTest(RenderContractCase):
             render(self.kernel, '{{x}}', {'x': 'a' * 20_000_000})
 
     def test_nested_each_bomb_burns_out_quickly_with_a_position(self):
-        template = '{{#each a}}{{#each a}}{{#each a}}x{{/each}}{{/each}}{{/each}}'
+        template = '{{#each a}}{{#each ../a}}{{#each ../../a}}x{{/each}}{{/each}}{{/each}}'
         started = time.monotonic()
         with self.assertRaises(RenderBurnoutError) as caught:
             render(self.kernel, template, {'a': list(range(1000))})

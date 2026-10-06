@@ -31,6 +31,7 @@ from kernel.entities.random import process_random_bytes
 from kernel.lib.encoding import detect_text_encoding
 from kernel.lib.paths import sanitize_path
 from kernel.lib.repetition import find_repetition
+from kernel.render.renderer import TextRenderer
 from kernel.lock import KernelLock
 from kernel.bootlog import BootLogger
 from kernel.notifications import KernelNotifications, SEVERITY_INFO
@@ -103,6 +104,9 @@ class Kernel:
         #: Живые блокировки запуска процессов (арх 040 §3.1): жетоны держателей; читается обёрткой `proc.spawn` без
         #: `KernelLock` (коллекция слоя 006), меняется атомарными функциями ниже; в снимок не едет.
         self._spawn_blocks = ReadWriteSet('kernel.spawn_blocks')
+        #: Рендерер текста ядра (арх 040 §6.4): объект без состояния, реестра и жизненного цикла — не подсистема;
+        #: к подсистемам обращается только при рендере, после сборки.
+        self._text_renderer = TextRenderer(self)
         # Флаг — сам факт «ядро собирается или живёт»: проверять `is_alive()` нельзя, окно между
         # регистрацией и стартом пустило бы второе ядро. CompareExchange 0→1 выигрывает ровно один конструктор.
         if Kernel._alive_flag.compare_exchange(0, 1) != 0:
@@ -383,6 +387,19 @@ class Kernel:
         якорного каталога. Опасный путь — `PathSanitizeError`, не исправление. Внутри ядра зовётся либа
         `kernel.lib.paths` напрямую, эта операция — дверь для модулей."""
         return sanitize_path(path, anchor)
+
+    def kernel_try_render_text_non_atomic(self, template, data=None, options=None):
+        """Шаблонный рендер текста (арх 040 §6.4; ТЗ 1.12 §1 п.3): попытка синхронно — текст или `None`, если
+        ответ `{{#iif}}` упёрся в асинхронное утверждение без решения. Из-под замка — гейт З-10."""
+        return self._text_renderer.try_render(template, data, options)
+
+    async def kernel_render_text_async(self, template, data=None, options=None):
+        """Шаблонный рендер текста асинхронно: асинхронные утверждения `{{#iif}}` проверяются честно."""
+        return await self._text_renderer.render_async(template, data, options)
+
+    def kernel_parse_text_template_non_atomic(self, template, options=None):
+        """Разобрать шаблон один раз (`TextTemplate`) — для многих рендеров (ТЗ 1.12 §2.2 п.10)."""
+        return self._text_renderer.parse(template, options)
 
     def kernel_detect_text_encoding_non_atomic(self, sample):
         """Утилита ядра (арх 040 §6.3): `(имя кодека, уверенность 0–1)` по образцу до 2 КБ; дверь для модулей

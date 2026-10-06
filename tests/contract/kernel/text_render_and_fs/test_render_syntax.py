@@ -52,7 +52,8 @@ class SubstitutionTest(RenderContractCase):
 
     def test_triple_braces_are_literals(self):
         self.assertEqual(self.r('a {{{b}}} c'), 'a {b} c')
-        self.assertEqual(self.r('{{{{x}}}}', {'x': 1}), '{1}')
+        self.assertEqual(self.r('{{{ {{x}} }}}', {'x': 1}), '{ 1 }')
+        self.assertEqual(self.r('{{{{x}}}}', {'x': 1}), '{{x}}')             # строго: {{{ + {x + }}} + }
 
     def test_raw_block(self):
         self.assertEqual(self.r('{{#raw}}{{x}} {a|b} {{#if y}}{{/raw}}!', {'x': 1}), '{{x}} {a|b} {{#if y}}!')
@@ -82,7 +83,9 @@ class SubstitutionTest(RenderContractCase):
         template = '{{#if x}}' * 300 + 'y' + '{{/if}}' * 300
         with self.assertRaises(TemplateSyntaxError):
             self.r(template, {'x': True})
-        self.assertEqual(self.r('{{#if x}}' * 200 + 'y' + '{{/if}}' * 200, {'x': True}), 'y')
+        # 200 уровней разбираются; рендер такой глубины стоит Σ⌈1.11^уровень⌉ ≈ 1.1·10¹⁰ — бюджет нужен больше.
+        deep = dataclasses.replace(DEFAULT, serotonin=10 ** 12)
+        self.assertEqual(self.r('{{#if x}}' * 200 + 'y' + '{{/if}}' * 200, {'x': True}, deep), 'y')
 
     def test_data_must_be_a_dict(self):
         with self.assertRaises(TypeError):

@@ -20,6 +20,7 @@ from kernel.acts import names as act_names
 from kernel.atomic import atomic_operation
 from kernel.events import EventPayload, declare_operation_events
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
+from kernel.render.options import RULES_PARAMETERS
 from kernel.rules import gates, parser as tree_parser
 from kernel.rules.builtin._base import proses
 from kernel.rules.errors import AssertionRegistrationError
@@ -62,7 +63,11 @@ class KernelRulesEngine(KernelSubsystem):
         #: плейсхолдером внутри текста при включённом флаге честно бросает «недоступно».
         self._env = TreeEnvironment(self._read_global, settings.rules_max_reason_bytes,
                                     settings.rules_sync_check_warning, None, self._notify,
-                                    full_render=settings.rules_full_render_parameters, render=None,
+                                    full_render=settings.rules_full_render_parameters,
+                                    render=lambda text: kernel.kernel_try_render_text_non_atomic(
+                                        text, None, RULES_PARAMETERS),
+                                    render_async=lambda text: kernel.kernel_render_text_async(
+                                        text, None, RULES_PARAMETERS),
                                     show_templates=settings.rules_reasons_show_templates,
                                     language=lambda: kernel.language, multimodal=self._multimodal)
         self._global_act = None
@@ -264,16 +269,26 @@ class KernelRulesEngine(KernelSubsystem):
         self._require_tree(tree)
         return tree.has_async_nodes
 
-    def kernel_assertion_tree_replace_async_nodes_non_atomic(self, tree, const_value):
-        """Новое дерево: асинхронные узлы заменены константой (`const.true` / `const.false`); исходное не тронуто."""
+    def kernel_assertion_tree_replace_async_nodes_non_atomic(self, tree, const_or_decision):
+        """Новое дерево: асинхронные узлы заменены константой (`const.true` / `const.false`); исходное не тронуто.
+        Вместо константы — функция «узел → True/False» (решение по каждому узлу, ТЗ 1.12 §1 п.6): зовётся вне замка
+        (функция неатомарная), её исключение пролетает к вызывающему."""
         self._require_tree(tree)
-        if not isinstance(const_value, bool):
-            raise TypeError(f'константа замены — True или False, получено {const_value!r}')
-        constant = AssertionNode(self._true if const_value else self._false, {})
+        constants = {True: AssertionNode(self._true, {}), False: AssertionNode(self._false, {})}
+        if isinstance(const_or_decision, bool):
+            def decide(node):
+                return const_or_decision
+        elif callable(const_or_decision):
+            decide = const_or_decision
+        else:
+            raise TypeError(f'замена — True, False или функция «узел → bool», получено {const_or_decision!r}')
 
         def rebuild(node):
             if node.issue is None and node.assertion.is_async:
-                return constant
+                answer = decide(node)
+                if not isinstance(answer, bool):
+                    raise TypeError(f'решение по узлу «{node.assertion.name}» — True или False, получено {answer!r}')
+                return constants[answer]
             changed = False
             params = {}
             for key, value in node.params.items():

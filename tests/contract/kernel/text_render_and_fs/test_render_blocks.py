@@ -74,5 +74,11 @@ class EachTest(RenderContractCase):
             with self.assertRaises(RenderValueTypeError, msg=repr(value)):
                 self.r('{{#each x}}{{this}}{{/each}}', {'x': value})
 
-    def test_index_outside_each_is_missing(self):
-        self.assertEqual(self.r('{{@index}}{{this}}'), '{{@index}}{{this}}')
+    def test_index_outside_each_is_missing_and_this_is_the_data(self):
+        self.assertEqual(self.r('{{@index}}{{@key}}'), '{{@index}}{{@key}}')
+        self.assertEqual(self.r('{{this.name}}', {'name': 'Ада'}), 'Ада')              # как в Handlebars
+
+    def test_names_inside_each_resolve_on_the_item(self):
+        data = {'title': 'корень', 'items': [{'title': 'элемент'}, {}]}
+        self.assertEqual(self.r('{{#each items}}{{title}}|{{../title}};{{/each}}', data),
+                         'элемент|корень;{{title}}|корень;')

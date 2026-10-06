@@ -382,6 +382,13 @@ class LiveTemplate:
         return any(parts and not self._whole(parts) for parts in items)
 
     @property
+    def embedded_texts(self):
+        """Тексты с плейсхолдером ВНУТРИ — то, что при полном рендере параметров отдаётся рендереру ядра."""
+        if isinstance(self.raw, str):
+            return (self.raw,) if self._parts and not self._whole(self._parts) else ()
+        return tuple(item for item, parts in zip(self.raw, self._parts) if parts and not self._whole(parts))
+
+    @property
     def names(self):
         items = (self._parts,) if isinstance(self.raw, str) else self._parts
         return tuple(part[0] for parts in items if parts for part in parts if isinstance(part, tuple))

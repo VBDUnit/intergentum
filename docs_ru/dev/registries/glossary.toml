@@ -141,6 +141,7 @@ kernel_function = [
     "kernel_global_set_atomic",
     "kernel_global_try_get_atomic",
     "kernel_hold_block_file_atomic",
+    "kernel_hold_swap_files_atomic",
     "kernel_index_block_file_atomic",
     "kernel_insert_chunk_at_atomic",
     "kernel_insert_message_after_atomic",
@@ -152,6 +153,7 @@ kernel_function = [
     "kernel_normalize_type_hint_atomic",
     "kernel_notify_atomic",
     "kernel_parse_assertion_tree_non_atomic",
+    "kernel_parse_text_template_non_atomic",
     "kernel_pause_world_atomic",
     "kernel_pin_block_file_atomic",
     "kernel_place_message_atomic",
@@ -169,10 +171,12 @@ kernel_function = [
     "kernel_register_tool_atomic",
     "kernel_register_tool_room_tool_atomic",
     "kernel_release_block_file_atomic",
+    "kernel_release_swap_files_atomic",
     "kernel_reload_module_async",
     "kernel_remove_chunk_atomic",
     "kernel_remove_message_atomic",
     "kernel_render_template_non_atomic",
+    "kernel_render_text_async",
     "kernel_render_text_non_atomic",
     "kernel_replace_feed_range_atomic",
     "kernel_replace_message_content_atomic",
@@ -183,7 +187,6 @@ kernel_function = [
     "kernel_request_temperature_async",
     "kernel_resume_world_atomic",
     "kernel_retire_file_atomic",
-    "kernel_route_content_non_atomic",
     "kernel_run_swap_cycle_async",
     "kernel_sanitize_path_atomic",
     "kernel_serialize_assertion_tree_non_atomic",
@@ -200,6 +203,7 @@ kernel_function = [
     "kernel_tool_exists_atomic",
     "kernel_try_create_room_atomic",
     "kernel_try_read_block_atomic",
+    "kernel_try_render_text_non_atomic",
     "kernel_unblock_process_spawn_atomic",
     "kernel_unload_module_async",
     "kernel_unshadow_act_atomic",
@@ -875,6 +879,7 @@ event_derived = [
     "after_kernel_delete_activity_atomic",
     "after_kernel_delete_all_assertions_of_atomic",
     "after_kernel_delete_assertion_atomic",
+    "after_kernel_delete_effector_async",
     "after_kernel_delete_effector_atomic",
     "after_kernel_delete_room_long_atomic",
     "after_kernel_delete_tool_async",
@@ -922,6 +927,7 @@ event_derived = [
     "before_kernel_delete_activity_atomic",
     "before_kernel_delete_all_assertions_of_atomic",
     "before_kernel_delete_assertion_atomic",
+    "before_kernel_delete_effector_async",
     "before_kernel_delete_effector_atomic",
     "before_kernel_delete_room_long_atomic",
     "before_kernel_delete_tool_async",
@@ -1658,7 +1664,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 210
+kernel_function = 214
 kernel_class = 23
 global_variable = 3
 act = 114
@@ -1666,10 +1672,10 @@ assertion = 202
 effector = 37
 tool = 223
 event_semantic = 21
-event_derived = 92
+event_derived = 94
 event_module = 5
 meta_key = 70
 setting = 393
 notification = 178
 module = 43
-conflicts = 67
+conflicts = 64

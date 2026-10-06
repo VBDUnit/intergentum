@@ -7,7 +7,7 @@
 переменную — следующая проверка видит новое. Переменной нет — исключение проверки, не ложь. Строка `{{…}}`
 внутри аргумента остаётся как есть.
 """
-from kernel.rules import AssertionCheckError, AssertionUnavailableError
+from kernel.rules import AssertionCheckError
 from tests.contract.kernel.rules_engine._support import RulesContractCase
 
 
@@ -114,5 +114,4 @@ class FullRenderFlagTest(RulesContractCase):
         self.assertFalse(embedded.is_sync_allowed)
         self.assertTrue(whole.is_sync_allowed)
         self.assertIs(whole.check('/srv/x'), True)
-        with self.assertRaises(AssertionUnavailableError):         # рендерера до захода 1.12 нет
-            embedded.check('/srv/data/x')
+        self.assertIs(embedded.check('/srv/data/x'), True)         # с захода 1.12 — рендерер ядра (ТЗ 1.12 §2.5)
