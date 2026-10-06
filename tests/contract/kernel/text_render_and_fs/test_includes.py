@@ -59,6 +59,11 @@ class IncludesTest(RenderAsyncContractCase):
         for text in ('x\u00a0@a.md', 'x\u2003@a.md', 'x\x0b@a.md', 'x\x0c@a.md'):
             self.assertEqual(await self.expand(text), text, repr(text))          # прочие пробельные — нет
 
+    async def test_windows_line_endings(self):
+        self.file('a.md', 'A')
+        text = 'начало\r\n#Read before a.md\r\nи @a.md\r\n```\r\n@a.md\r\n```\r\nконец'
+        self.assertEqual(await self.expand(text), 'начало\r\nA\r\nи A\r\n```\r\n@a.md\r\n```\r\nконец')
+
     async def test_not_directives(self):
         self.file('a.md', 'A')
         for text in ('@"a.md"', "@'a.md'", 'user@a.md', 'почта: user@host', 'один @ знак', '(@a.md)'):
