@@ -15,9 +15,11 @@ from sync.threads import spawn_thread
 from tests.contract.kernel.kernel_lock_and_context._support import KernelContractCase
 from tests.contract.sync._support import QUANTUM, deadline_sanity
 
-#: Уникальность под гонкой в contract-слое: 16 потоков × 2000 id; стадо в 100 потоков × 1000 — в `soak`.
+#: Уникальность под гонкой в contract-слое: 16 потоков × 500 id; стадо в 100 потоков × 1000 — в `soak`. Гонку ловят
+#: одновременные вызовы, а не их число; 2000 на поток шли 18–20 с при пределе ожидания потока 20 с и под нагрузкой
+#: полного прогона срывались (вердикт архитектора к отчёту 1.12); 500 — вчетверо короче, запас вчетверо.
 N_THREADS = 16
-N_PER_THREAD = 2000
+N_PER_THREAD = 500
 #: Каноническая форма (арх 005 «Формат»): префикс_сущ₁_ддччммссмс_3×base32_прил_сущ₂; хвост base32 — согласные и цифры.
 CANONICAL = re.compile(r'^[a-z]+_[a-z]+_\d{10}_[bcdfghjklmnpqrstvwxz0-9]{3}_[a-z]+_[a-z]+$')
 
