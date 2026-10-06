@@ -23,12 +23,6 @@ class _RenderMixin:
         kernel.acts.kernel_get_act_atomic('global.var.set').run(name, value)
 
 
-class RenderContractCase(_FilesMixin, _RenderMixin, RulesContractCase):
-    pass
-
-
-class RenderAsyncContractCase(_FilesMixin, _RenderMixin, RulesAsyncContractCase):
-    pass
 
 
 def render(kernel, template, data=None, options=None):
@@ -77,3 +71,11 @@ class _FilesMixin:
             kernel.acts.kernel_get_act_atomic('fs.dir.create').run(directory)
         kernel.acts.kernel_get_act_atomic('fs.file.write').run(path, text.encode(encoding))
         return path
+
+
+class RenderContractCase(_FilesMixin, _RenderMixin, RulesContractCase):
+    pass
+
+
+class RenderAsyncContractCase(_FilesMixin, _RenderMixin, RulesAsyncContractCase):
+    pass

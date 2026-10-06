@@ -32,6 +32,7 @@ from kernel.lib.encoding import detect_text_encoding
 from kernel.lib.paths import sanitize_path
 from kernel.lib.repetition import find_repetition
 from kernel.render.renderer import TextRenderer
+from kernel.includes.driver import Includes
 from kernel.lock import KernelLock
 from kernel.bootlog import BootLogger
 from kernel.notifications import KernelNotifications, SEVERITY_INFO
@@ -107,6 +108,8 @@ class Kernel:
         #: Рендерер текста ядра (арх 040 §6.4): объект без состояния, реестра и жизненного цикла — не подсистема;
         #: к подсистемам обращается только при рендере, после сборки.
         self._text_renderer = TextRenderer(self)
+        #: Включения файлов (арх 040 §6.3): объект без состояния за тремя дверями `kernel_*_includes_*`.
+        self._includes = Includes(self)
         # Флаг — сам факт «ядро собирается или живёт»: проверять `is_alive()` нельзя, окно между
         # регистрацией и стартом пустило бы второе ядро. CompareExchange 0→1 выигрывает ровно один конструктор.
         if Kernel._alive_flag.compare_exchange(0, 1) != 0:
@@ -400,6 +403,19 @@ class Kernel:
     def kernel_parse_text_template_non_atomic(self, template, options=None):
         """Разобрать шаблон один раз (`TextTemplate`) — для многих рендеров (ТЗ 1.12 §2.2 п.10)."""
         return self._text_renderer.parse(template, options)
+
+    async def kernel_collect_includes_async(self, text=None, *, path=None, base_path=None, options=None):
+        """Включения файлов (арх 040 §6.3): построить граф всех включений текста (с `base_path`) или файла `path` и
+        вернуть кеш `IncludeCache` (путь → текст + отпечаток). Читает актами `fs.file.*` от имени вызывающего."""
+        return await self._includes.collect_async(text, path=path, base_path=base_path, options=options)
+
+    async def kernel_expand_includes_async(self, text, base_path, options=None, cache=None):
+        """Развернуть директивы включений: что есть в кеше — из него, чего нет — актом, с записью в кеш."""
+        return await self._includes.expand_async(text, base_path, options, cache)
+
+    def kernel_expand_includes_non_atomic(self, text, base_path, options, cache):
+        """Развернуть директивы только из кеша; файла нет в кеше — `IncludeNotCachedError` (на диск — никогда)."""
+        return self._includes.expand_sync(text, base_path, options, cache)
 
     def kernel_detect_text_encoding_non_atomic(self, sample):
         """Утилита ядра (арх 040 §6.3): `(имя кодека, уверенность 0–1)` по образцу до 2 КБ; дверь для модулей
