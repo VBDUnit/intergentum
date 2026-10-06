@@ -28,6 +28,8 @@ from kernel.tools.manager import KernelToolManager
 from kernel.multimodal.manager import KernelMultimodalManager
 from kernel.workers import events as _worker_events  # noqa: F401 — объявление событий пула до старта менеджера событий
 from kernel.entities.random import process_random_bytes
+from kernel.lib.encoding import detect_text_encoding
+from kernel.lib.paths import sanitize_path
 from kernel.lib.repetition import find_repetition
 from kernel.lock import KernelLock
 from kernel.bootlog import BootLogger
@@ -374,6 +376,18 @@ class Kernel:
         дверь для модулей. Что считать зацикливанием — решает вызывающий.
         """
         return find_repetition(sequence, min_period=min_period, min_repeats=min_repeats)
+
+    @atomic_operation('kernel.sanitize_path')
+    def kernel_sanitize_path_atomic(self, path, anchor=None):
+        """Утилита ядра (арх 040 §6.3): очищенный путь без обращений к миру; с якорем — гарантированно внутри
+        якорного каталога. Опасный путь — `PathSanitizeError`, не исправление. Внутри ядра зовётся либа
+        `kernel.lib.paths` напрямую, эта операция — дверь для модулей."""
+        return sanitize_path(path, anchor)
+
+    def kernel_detect_text_encoding_non_atomic(self, sample):
+        """Утилита ядра (арх 040 §6.3): `(имя кодека, уверенность 0–1)` по образцу до 2 КБ; дверь для модулей
+        к либе `kernel.lib.encoding`."""
+        return detect_text_encoding(sample)
 
     @atomic_operation('kernel.block_process_spawn')
     def kernel_block_process_spawn_atomic(self):

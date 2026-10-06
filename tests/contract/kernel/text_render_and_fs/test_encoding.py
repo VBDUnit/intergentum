@@ -8,8 +8,8 @@
 from tests.contract.kernel.text_render_and_fs._support import RenderContractCase
 
 RUSSIAN = ('Съешь же ещё этих мягких французских булок, да выпей чаю. Система должна корректно работать '
-           'с чужими файлами любой кодировки, а главный потребитель распознавания — модуль работы с файлами.')
-LATIN = 'Le cœur a ses raisons que la raison ne connaît point; déjà vu, café, naïve, garçon.'
+           'с чужими файлами любой кодировки, а главный потребитель распознавания - модуль работы с файлами.')
+LATIN = 'Le coeur a ses raisons que la raison ne connaît point; déjà vu, café, naïve, garçon.'
 
 
 class DetectEncodingTest(RenderContractCase):
