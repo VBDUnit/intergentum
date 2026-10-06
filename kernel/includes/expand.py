@@ -146,9 +146,13 @@ def _expand(state, text, base_dir, depth, stack):
     out = []
     fence = None
     lines = text.split('\n')
+    carriage = ''
     for index, line in enumerate(lines):
         if index:
-            out.append('\n')
+            out.append(carriage + '\n')
+        # Перевод строки Windows: `\r` — часть разделителя строк, а не текста строки (иначе он попал бы в путь).
+        carriage = '\r' if line.endswith('\r') else ''
+        line = line[:-1] if carriage else line
         opener = _FENCE.match(line)
         if fence is not None:
             out.append(line)
@@ -168,6 +172,7 @@ def _expand(state, text, base_dir, depth, stack):
                 out.append((yield from _include(state, _resolve(state, piece[1], base_dir), depth + 1, stack)))
             else:
                 out.append(piece)
+    out.append(carriage)
     result = ''.join(out)
     if len(result.encode('utf-8')) > state.options.max_total_bytes:
         raise IncludeLimitError(f'результат включений больше max_total_bytes = {state.options.max_total_bytes} байт')
