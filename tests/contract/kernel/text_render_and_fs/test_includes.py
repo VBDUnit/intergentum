@@ -53,6 +53,12 @@ class IncludesTest(RenderAsyncContractCase):
         self.file('my file.md', 'ПРОБЕЛ')
         self.assertEqual(await self.expand('см. @my\\ file.md тут'), 'см. ПРОБЕЛ тут')
 
+    async def test_only_space_or_tab_before_the_directive(self):
+        self.file('a.md', 'A')
+        self.assertEqual(await self.expand('x\t@a.md'), 'x\tA')                  # таб — да (вердикт к отчёту 1.12)
+        for text in ('x\u00a0@a.md', 'x\u2003@a.md', 'x\x0b@a.md', 'x\x0c@a.md'):
+            self.assertEqual(await self.expand(text), text, repr(text))          # прочие пробельные — нет
+
     async def test_not_directives(self):
         self.file('a.md', 'A')
         for text in ('@"a.md"', "@'a.md'", 'user@a.md', 'почта: user@host', 'один @ знак', '(@a.md)'):
