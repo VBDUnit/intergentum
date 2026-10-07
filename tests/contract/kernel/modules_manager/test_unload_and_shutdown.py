@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""ТЗ 1.13 §4 п.8–10: автоснятие по журналу в обратном порядке; события жизненного цикла; `kernel_shutdown_async` —
+выгрузка в обратном порядке, остановка живых тел с причиной `unloaded`, дедлайн, пул, `_shutdown_async`, код выхода."""
+import asyncio
+
+from kernel.entities.activity import ToolLaunchParams
+from kernel.modules import (ALL_MODULES_LOADED, MODULE_LOADED, MODULE_LOADING, MODULE_UNLOADED, MODULE_UNLOADING,
+                            STATE_UNLOADED, SYSTEM_SHUTTING_DOWN)
+from kernel.notifications import SEVERITY_WARNING
+from tests.contract.kernel.modules_manager._support import (ModulesAsyncContractCase, ModulesContractCase, as_module,
+                                                            journal, module_state)
+from tests.contract.kernel.tools_manager._support import TOOL_FINISHED
+from tests.contract.sync._support import DEADLINE
+
+EVENTS = (MODULE_LOADING, MODULE_LOADED, MODULE_UNLOADING, MODULE_UNLOADED, ALL_MODULES_LOADED, SYSTEM_SHUTTING_DOWN)
+
+
+class EventsTest(ModulesContractCase):
+    def _collect(self, kernel):
+        seen = []
+        for event in EVENTS:
+            self.subscribe(kernel, event, lambda payload, event=event: seen.append(
+                (event, getattr(payload, 'module', None) or tuple(payload.modules))))
+        return seen
+
+    def test_load_events_in_order_and_all_loaded_once(self):
+        kernel = self.make_modules_kernel()
+        seen = self._collect(kernel)
+        self.load(kernel, 'events')
+        self.assertEqual(seen, [(MODULE_LOADING, 'ev_first'), (MODULE_LOADED, 'ev_first'),
+                                (MODULE_LOADING, 'ev_second'), (MODULE_LOADED, 'ev_second'),
+                                (ALL_MODULES_LOADED, ('ev_first', 'ev_second'))])
+        self.assertEqual(journal.LOADED, ['ev_first', 'ev_second'])
+
+    def test_all_loaded_fires_with_zero_modules(self):
+        kernel = self.make_modules_kernel()
+        seen = self._collect(kernel)
+        self.load(kernel, 'no_main')
+        self.assertIn((ALL_MODULES_LOADED, ('plain_one',)), seen)
+        kernel2 = None
+        kernel.shutdown()
+        kernel2 = self.make_modules_kernel()
+        seen2 = self._collect(kernel2)
+        self.load(kernel2, 'bad_manifest')
+        self.assertEqual(seen2, [(ALL_MODULES_LOADED, ())])
+
+    def test_handler_sees_the_loaded_modules(self):
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'leaky')
+        self.assertEqual(module_state('leaky').SEEN[-1], ('leaky',))
+
+
+class UnloadTest(ModulesAsyncContractCase):
+    async def test_leftovers_are_removed_in_reverse_journal_order(self):
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'leaky')
+        with as_module('nobody'):
+            self.assertTrue(kernel.tools.kernel_tool_exists_atomic('leaky_noop'))
+            self.assertTrue(kernel.acts.kernel_act_exists_atomic('leaky.probe.read'))
+            self.assertTrue(kernel.rules.kernel_assertion_exists_atomic('leaky.is_ok'))
+            self.assertTrue(kernel.multimodal.kernel_effector_exists_atomic('analyzer_leaky_size'))
+            self.assertTrue(kernel.events.kernel_event_kind_exists_atomic('leaky_thing_happened_atomic'))
+        removed = []
+        self.subscribe(kernel, MODULE_UNLOADED, lambda payload: removed.append(payload.module))
+        code = await asyncio.wait_for(kernel.kernel_shutdown_async(0), DEADLINE)
+        self.assertEqual(code, 0)
+        self.assertEqual(removed, ['leaky'])
+        self.assertEqual(journal.LOADED[-1], 'leaky:unload')
+        auto = [str(n.payload) for n in self.notifications(kernel, 'modules.registration_auto_removed', SEVERITY_WARNING)]
+        self.assertEqual(len(auto), 7, auto)
+        order = ['subscription', 'tool', 'public_function', 'effector', 'assertion', 'act', 'event_kind']
+        for text, kind in zip(auto, order):
+            self.assertIn(kind, text, 'обратный порядок журнала')
+        self.assertEqual(self.notifications(kernel, 'modules.journal_gap'), ())
+
+    async def test_live_tool_is_stopped_with_the_unloaded_note_and_unload_runs_after(self):
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'tooled')
+        room_id, root_id = self.room(kernel)
+        with as_module('tooled'):
+            activity_id = kernel.activities.kernel_create_tool_activity_atomic(root_id, ToolLaunchParams('sleeper', ()))
+        finished = []
+        self.subscribe(kernel, TOOL_FINISHED, lambda payload: finished.append(payload))
+        await asyncio.sleep(0.05)
+        self.assertTrue(kernel.activities.kernel_activity_exists_atomic(activity_id))
+        await asyncio.wait_for(kernel.kernel_shutdown_async(3), DEADLINE)
+        self.assertEqual([p.stop_reason for p in finished if p.activity_id == activity_id], ['unloaded'])
+        self.assertTrue(module_state('tooled').UNLOADED, 'unload позван после остановки тулов')
+        self.assertEqual(kernel.exit_code, 3)
+        self.assertFalse(kernel.is_alive())
+
+    async def test_shutdown_is_first_come_and_others_wait(self):
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'events')
+        seen = []
+        self.subscribe(kernel, SYSTEM_SHUTTING_DOWN, lambda payload: seen.append(payload.exit_code))
+        self.subscribe(kernel, MODULE_UNLOADING, lambda payload: seen.append(payload.module))
+        first = asyncio.ensure_future(kernel.kernel_shutdown_async(5))
+        second = asyncio.ensure_future(kernel.kernel_shutdown_async(9))
+        codes = await asyncio.wait_for(asyncio.gather(first, second), DEADLINE)
+        self.assertEqual(codes, [5, 5])
+        self.assertEqual(seen, [5, 'ev_second', 'ev_first'], 'событие первым, выгрузка — в обратном порядке загрузки')
+        self.assertEqual(journal.LOADED[-2:], ['unload:ev_second', 'unload:ev_first'])
+        self.assertTrue(kernel.shutdown_completed.is_set())
+        for name in ('ev_first', 'ev_second'):
+            self.assertEqual([m.state for m in kernel.modules.kernel_get_modules_atomic() if m.name == name],
+                             [STATE_UNLOADED])
+
+    async def test_pool_and_async_hooks_are_closed_in_reverse_order(self):
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'no_main')
+        closed = []
+        for name in kernel.subsystem_names():
+            subsystem = kernel.subsystem(name)
+            original = subsystem._shutdown_async
+
+            async def hook(name=name, original=original):
+                closed.append(name)
+                await original()
+            subsystem._shutdown_async = hook
+        await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
+        self.assertEqual(closed, list(reversed(kernel.subsystem_names())))
+        self.assertTrue(kernel.multimodal.pool.is_closed)
+
+    async def test_unload_deadline_warns_and_proceeds(self):
+        kernel = self.make_modules_kernel(modules_unload_timeout=0.1)
+        self.load(kernel, 'tooled')
+        room_id, root_id = self.room(kernel)
+        with as_module('tooled'):
+            stubborn = kernel.activities.kernel_create_tool_activity_atomic(root_id, ToolLaunchParams('stubborn', ()))
+        await asyncio.sleep(0.02)
+        self.assertTrue(kernel.activities.kernel_activity_exists_atomic(stubborn))
+        await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
+        self.assertEqual(len(self.notifications(kernel, 'modules.unload_timeout', SEVERITY_WARNING)), 1)
+        self.assertTrue(module_state('tooled').UNLOADED, 'unload позван и после дедлайна')
+        self.assertFalse(kernel.is_alive())
+
+    async def test_sync_shutdown_with_loaded_modules_warns(self):
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'events')
+        kernel.shutdown()
+        self.assertEqual(len(self.notifications(kernel, 'modules.shutdown_without_unload', SEVERITY_WARNING)), 1)

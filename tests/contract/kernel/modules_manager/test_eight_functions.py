@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""ТЗ 1.13 §4 п.4: восемь функций — нет любой или корутина → ошибка до `init`; исключение в `init` по критичности
+(§1 п.14) с откатом частичных регистраций по журналу; `ctx` — один объект; медленный `init` — диагностика."""
+from kernel.modules import STATE_FAILED, ModuleContextDeadError, ModuleLoadError
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
+from tests.contract.kernel.modules_manager._support import ModulesContractCase, as_module, journal, module_state
+
+
+class EightFunctionsTest(ModulesContractCase):
+    def test_missing_or_async_protocol_function_fails_before_init(self):
+        kernel = self.make_modules_kernel()
+        report = self.load(kernel, 'missing_function')
+        self.assertEqual(report.loaded, ())
+        failed = self.failures(kernel)
+        self.assertIn('restore_tool_state', failed['seven_funcs'])
+        self.assertIn('init', failed['async_init'])
+        self.assertEqual(len(self.notifications(kernel, 'modules.candidate_rejected', SEVERITY_ERROR)), 2)
+
+    def test_noncritical_init_failure_rolls_back_registrations(self):
+        kernel = self.make_modules_kernel()
+        report = self.load(kernel, 'init_raises')
+        self.assertEqual(report.loaded, ('slow_init',))
+        self.assertEqual(self.info(kernel, 'partial_then_raise').state, STATE_FAILED)
+        self.assertEqual(journal.LOADED, ['partial_then_raise:registered'], 'регистрация до падения состоялась')
+        with as_module('nobody'):
+            self.assertFalse(kernel.tools.kernel_tool_exists_atomic('partial_noop'), 'частичная регистрация снята')
+        failed = self.notifications(kernel, 'modules.init_failed', SEVERITY_ERROR)
+        self.assertEqual(len(failed), 1)
+        self.assertIn('init упал после регистрации', str(failed[0].payload))
+        self.assertIn('Traceback', str(failed[0].payload), 'трасса — в оповещении')
+        self.assertTrue(self.notifications(kernel, 'modules.registration_auto_removed', SEVERITY_WARNING))
+
+    def test_critical_init_failure_is_fatal(self):
+        kernel = self.make_modules_kernel()
+        with self.assertRaises(ModuleLoadError) as caught:
+            self.load(kernel, 'init_raises', {'partial_then_raise': {'critical': True}})
+        self.assertIn('partial_then_raise', str(caught.exception))
+
+    def test_slow_init_is_reported_when_the_threshold_is_set(self):
+        kernel = self.make_modules_kernel(modules_init_warning=0.01)
+        self.load(kernel, 'init_raises')
+        slow = self.notifications(kernel, 'modules.slow_init', SEVERITY_WARNING)
+        self.assertEqual([n for n in slow if 'slow_init' in str(n.payload)] != [], True, slow)
+
+    def test_slow_init_is_silent_by_default(self):
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'init_raises')
+        self.assertEqual(self.notifications(kernel, 'modules.slow_init'), ())
+
+
+class ContextIdentityTest(ModulesContractCase):
+    def test_same_context_object_in_init_and_after_unload(self):
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'leaky')
+        state = module_state('leaky')
+        ctx = state.CTX
+        self.assertIsNotNone(ctx)
+        self.assertEqual(ctx.module_name, 'leaky')
+        kernel.shutdown()
+        self.assertIs(state.UNLOAD_CTX, ctx, 'unload получает тот же экземпляр')
+        with self.assertRaises(ModuleContextDeadError):
+            ctx.kernel_get_module_names_atomic()
