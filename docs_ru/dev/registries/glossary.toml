@@ -869,6 +869,10 @@ event_semantic = [
     "error_raised_non_atomic",
     "global_var_changed_non_atomic",
     "global_var_read_non_atomic",
+    "module_loaded_atomic",
+    "module_loading_atomic",
+    "module_unloaded_atomic",
+    "module_unloading_atomic",
     "snapshot_before_taken_atomic",
     "snapshot_loaded_atomic",
     "snapshot_taken_non_atomic",
@@ -896,6 +900,7 @@ event_derived = [
     "after_kernel_delete_assertion_atomic",
     "after_kernel_delete_effector_async",
     "after_kernel_delete_effector_atomic",
+    "after_kernel_delete_event_kind_atomic",
     "after_kernel_delete_room_long_atomic",
     "after_kernel_delete_tool_async",
     "after_kernel_delete_tool_atomic",
@@ -904,6 +909,7 @@ event_derived = [
     "after_kernel_insert_message_after_atomic",
     "after_kernel_insert_message_at_atomic",
     "after_kernel_load_module_async",
+    "after_kernel_load_modules_non_atomic",
     "after_kernel_register_act_atomic",
     "after_kernel_register_agent_room_tool_atomic",
     "after_kernel_register_assertion_atomic",
@@ -944,12 +950,14 @@ event_derived = [
     "before_kernel_delete_assertion_atomic",
     "before_kernel_delete_effector_async",
     "before_kernel_delete_effector_atomic",
+    "before_kernel_delete_event_kind_atomic",
     "before_kernel_delete_room_long_atomic",
     "before_kernel_delete_tool_async",
     "before_kernel_delete_tool_atomic",
     "before_kernel_insert_chunk_at_atomic",
     "before_kernel_insert_message_after_atomic",
     "before_kernel_insert_message_at_atomic",
+    "before_kernel_load_modules_non_atomic",
     "before_kernel_register_act_atomic",
     "before_kernel_register_agent_room_tool_atomic",
     "before_kernel_register_assertion_atomic",
@@ -978,7 +986,7 @@ event_module = [
     "after_kernel_global_set_atomic",
     "after_kernel_load_module_async",
     "after_kernel_unload_module_async",
-    "all_modules_loaded_non_atomic",
+    "all_modules_loaded_atomic",
     "snapshot_environment_changed_non_atomic",
 ]
 
@@ -1686,11 +1694,11 @@ act = 114
 assertion = 202
 effector = 37
 tool = 223
-event_semantic = 21
-event_derived = 94
+event_semantic = 25
+event_derived = 98
 event_module = 5
 meta_key = 70
 setting = 393
 notification = 178
 module = 43
-conflicts = 77
+conflicts = 73
