@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Проекция корневой ленты на канал процесса (бутстрап §16 и справочный блок «Проекция»).
+
+Вход — задача-читатель: сообщение собеседника → лента корневой с автором `stdin` (у ребёнка-комнаты — с тем же
+идентификатором, «добавить, если нет»: перекачка родителя дедупится по id). Выход — синхронный обработчик добавления
+в ленту корневой кладёт ССЫЛКУ на сообщение в очередь (атомарно, без кодирования под замком), задача-писатель
+укладывает его протоколом канала. Наружу не идёт: положенное самой проекцией входа (анти-эхо по построению) и любое
+сообщение с автором `stdin`. Владельческие объекты канала — отдельная задача: `finish` — снос корневой.
+Конец входа: метка `bootstrap.keep_alive` у корневой — читатель гаснет, комната живёт; нет метки — снос корневой.
+"""
+from kernel.entities.message import Message, ServiceAuthor
+from kernel.notifications import SEVERITY_WARNING
+from modules.bootstrap import schema, state
+
+#: Метка у корневой активности, по которой конец входа не сносит комнату (бутстрап §15; область — глобальная).
+KEEP_ALIVE = 'bootstrap.keep_alive'
+
+
+def _is_root_feed(activity_id):
+    return activity_id is not None and activity_id in (state.ROOM_ID, state.ROOT_ID)
+
+
+# --- выход ---
+
+def on_root_feed_added(payload):
+    """Синхронный обработчик добавления сообщения: в ленту корневой — в очередь вывода (и всё)."""
+    message = payload.message
+    if message is None or not _is_root_feed(payload.activity_id) or state.PUMPING.get():
+        return None
+    offer(message)
+    return None
+
+
+def on_root_tool_finished(payload):
+    """Финал корневой-тула кладётся без событий «добавлено» (арх 020 §2 шаг 3): его берёт «завершила исполнение» —
+    последнее сообщение ленты корневой; у исхода «void» финального сообщения нет."""
+    from kernel.tools.model import OUTCOME_ERROR, OUTCOME_RESULT
+    if payload.activity_id != state.ROOT_ID or payload.outcome not in (OUTCOME_RESULT, OUTCOME_ERROR):
+        return None
+    ctx = state.CTX
+    length = ctx.kernel_get_feed_length_atomic(state.ROOT_ID)
+    if length:
+        offer(ctx.kernel_get_message_at_atomic(state.ROOT_ID, length - 1))
+    return None
+
+
+def offer(message):
+    if message.author is ServiceAuthor.STDIN:
+        return
+    if state.STARTUP and not state.OFFERED.add(message.id):
+        return                                      # уже отправил досмотр ленты старта (или обработчик — его)
+    limit = state.SETTINGS.stdio.queue_size
+    if state.OUTBOX.size() >= limit:
+        if state.SETTINGS.stdio.overflow_policy == schema.REFUSE_NEW:
+            state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.output_queue_overflow',
+                                           f'очередь вывода ({limit}) полна: новое сообщение не отправлено')
+            return
+        state.OUTBOX.try_dequeue()
+        state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.output_queue_overflow',
+                                       f'очередь вывода ({limit}) полна: старейшее сообщение потеряно')
+    state.OUTBOX.enqueue(message)
+    if state.LOOP is not None:
+        state.OUTBOX_SIGNAL.set_from_thread(state.LOOP)
+
+
+async def flush():
+    """Записать всё накопленное в канал (по сообщению; запись целиком — строкочитатели ждут строку немедленно)."""
+    from kernel.transport import TransportClosedError
+    while True:
+        found, message = state.OUTBOX.try_dequeue()
+        if not found:
+            return
+        try:
+            await state.HANDLE.send_message_async(message)
+        except TransportClosedError:
+            return                                  # собеседник ушёл: писать некуда, конец входа решит судьбу
+
+
+async def writer():
+    """Единственный, кто пишет в канал: по очереди, целиком. При остановке выписывает всё накопленное и выходит —
+    остановка ждёт его (иначе сообщение «в полёте» у писателя потерялось бы при гашении канала)."""
+    from sync.errors import WaitExhaustedError
+    while not state.HANDLE.is_closed:
+        await flush()
+        if state.SHUTTING_DOWN and state.OUTBOX.size() == 0:
+            return
+        try:
+            await state.OUTBOX_SIGNAL.wait(lambda: not state.HANDLE.is_closed and not state.SHUTTING_DOWN
+                                           and state.OUTBOX.size() == 0)
+        except WaitExhaustedError:
+            continue
+
+
+def offer_startup_feed():
+    """Досмотр ленты корневой сразу после создания: сообщения старта (задача агента, хвост argv) легли в ленту до того,
+    как обработчик узнал идентификаторы корневой. Дубли с обработчиком исключает отметка id «кто первым»."""
+    ctx = state.CTX
+    for index in range(ctx.kernel_get_feed_length_atomic(state.ROOT_ID)):
+        offer(ctx.kernel_get_message_at_atomic(state.ROOT_ID, index))
+    state.STARTUP = False
+    state.OFFERED.clear()
+
+
+# --- вход ---
+
+def _as_stdin(message):
+    """Сообщение собеседника — от `stdin`; идентификатор сохраняется (у ребёнка-комнаты по нему дедупится перекачка)."""
+    return Message(tuple(message.chunks_non_atomic()), author=ServiceAuthor.STDIN, identifier=message.id)
+
+
+def add_from_channel(message):
+    token = state.PUMPING.set(True)
+    try:
+        return state.CTX.kernel_add_message_if_absent_atomic(state.ROOT_ID, _as_stdin(message))
+    finally:
+        state.PUMPING.reset(token)
+
+
+def delete_root_room():
+    ctx = state.CTX
+    if state.ROOM_ID is not None and ctx.kernel_activity_exists_atomic(state.ROOM_ID):
+        ctx.kernel_delete_room_long_atomic(state.ROOM_ID)
+
+
+def _keep_alive():
+    from kernel.entities.meta import AREA_GLOBAL
+    ctx = state.CTX
+    if state.ROOT_ID is None or not ctx.kernel_activity_exists_atomic(state.ROOT_ID):
+        return False
+    found, value = ctx.kernel_get_activity_meta_atomic(state.ROOT_ID).try_get(AREA_GLOBAL, KEEP_ALIVE)
+    return found and value is True
+
+
+async def reader():
+    from kernel.transport import TransportClosedError, TransportProtocolError
+    while True:
+        try:
+            message = await state.HANDLE.pop_message_async()
+        except (TransportClosedError, TransportProtocolError):
+            if not _keep_alive():
+                delete_root_room()                  # поведение unix-фильтра; у ребёнка — самоликвидация сироты
+            return
+        if state.ROOT_ID is not None and state.CTX.kernel_activity_exists_atomic(state.ROOT_ID):
+            add_from_channel(message)
+
+
+async def owner_objects():
+    from kernel.channels.kinds import Finish
+    from kernel.transport import TransportClosedError, TransportProtocolError
+    while True:
+        try:
+            item = await state.HANDLE.pop_owner_object_async()
+        except (TransportClosedError, TransportProtocolError):
+            return
+        if isinstance(item, Finish):
+            delete_root_room()
+            return

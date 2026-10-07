@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль старта и завершения работы (архитектура модуля bootstrap §13).
+[module]
+name = "bootstrap"
+# Грузится среди первых (концепт: «грузится одним из первых, действует после всех, умирает последним»).
+priority = 1000
+
+# Корневая комната процесса при --root_room=settings: тул (kind = "tool") или агент (kind = "agent").
+[root]
+kind = "tool"
+name = "launch_gui"
+role = ""
+task = ""
+target_model = ""
+
+[root.args]
+
+# Ожидание объекта launch_params по каналу при --root_room=channel, секунды (1–3600).
+[channel]
+launch_params_timeout_sec = 30
+
+# Очередь вывода проекции: сколько сообщений ждут записи в канал; переполнение — терять старые (drop_old) или
+# отказывать новым (refuse_new).
+[stdio]
+queue_size = 1024
+overflow_policy = "drop_old"
