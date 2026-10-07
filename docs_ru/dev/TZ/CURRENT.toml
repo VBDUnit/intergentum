@@ -6,4 +6,5 @@
 
 [session]
 area = "modules"                                  # модули (ядро и sync/ — read-only)
+base = "04e9379"                                  # часть Б сторожится от последнего коммита части А
 tz = "TZ_phase1_14_process_rooms_and_broadcast"  # часть Б: модуль bootstrap (TZ_phase1_14_process_rooms_and_broadcast.md)

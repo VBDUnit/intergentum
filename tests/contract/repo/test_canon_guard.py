@@ -96,6 +96,20 @@ class SessionGuardTest(FmaosTestCase):
         """Неизвестная область не «разрешает всё» молча — решение принимает вызывающий, не эта функция."""
         self.assertEqual(canon_guard.forbidden_changes('unknown', ['kernel/lock.py']), [])
 
+    def test_part_base_comes_from_the_marker(self):
+        """Заход из частей разных областей на одной ветке (1.14: ядро, затем модуль): часть сторожится от базы,
+        объявленной маркером (`[session].base`); без ключа — база по умолчанию."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, os.path.dirname(canon_guard.CURRENT)))
+            path = os.path.join(root, canon_guard.CURRENT)
+            with open(path, 'w', encoding='utf-8') as stream:
+                stream.write('[session]\narea = "modules"\ntz = "x"\n')
+            self.assertIsNone(canon_guard.marker_base(root))
+            with open(path, 'w', encoding='utf-8') as stream:
+                stream.write('[session]\narea = "modules"\nbase = "abc123"\ntz = "x"\n')
+            self.assertEqual(canon_guard.marker_base(root), 'abc123')
+
 
 if __name__ == '__main__':
     unittest.main()

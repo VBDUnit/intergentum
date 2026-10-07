@@ -126,6 +126,16 @@ def write_manifest(actual, history, root=ROOT):
     return path
 
 
+def marker_base(root=ROOT):
+    """База дифа части захода из маркера (`[session].base`): у захода из нескольких частей разных областей на одной
+    ветке часть Б сторожится от коммита, которым закончилась часть А; нет ключа — `None` (база по умолчанию)."""
+    path = os.path.join(root, CURRENT)
+    if not os.path.exists(path):
+        return None
+    with open(path, 'rb') as f:
+        return tomllib.load(f).get('session', {}).get('base')
+
+
 def current_area(root=ROOT):
     """Область текущего захода из маркера `CURRENT.toml`; нет маркера — область не объявлена."""
     path = os.path.join(root, CURRENT)
@@ -196,8 +206,10 @@ def cmd_seal(verdict, root=ROOT):
     return 0
 
 
-def cmd_guard(base=DEFAULT_BASE, root=ROOT):
+def cmd_guard(base=None, root=ROOT):
     area, tz = current_area(root)
+    if base is None:
+        base = marker_base(root) or DEFAULT_BASE
     if area is None:
         print(f'[ОТКАЗ] нет маркера захода {CURRENT}: область сессии не объявлена, сторожить нечего')
         return 1
@@ -223,7 +235,7 @@ def main(argv=None):
         print(USAGE)
         return 0 if argv else 2
     command = argv.pop(0)
-    verdict, base = None, DEFAULT_BASE
+    verdict, base = None, None
     while argv:
         flag = argv.pop(0)
         if flag == '--verdict' and argv:
