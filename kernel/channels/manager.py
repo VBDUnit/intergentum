@@ -69,6 +69,10 @@ class KernelChannelManager(KernelSubsystem):
     def _start(self):
         kernel = self._kernel
         self._encoder = make_protocol(kernel, PROTOCOL_NATIVE)
+        # Подсистемы, стартовавшие раньше, со своими волнами и объектами каналов: глобальные (зеркало, заявки корню,
+        # начальный слепок контейнеру). До канала вверх: его поток-читатель стартует с конструктором, и ранняя
+        # единица (слепок сразу за заказом комнаты) не должна застать обработчик ещё не зарегистрированным.
+        kernel.globals.attach_channels(self)
         spec = kernel.uplink_spec
         if spec is not None:
             endpoint = spec.endpoint
@@ -78,9 +82,6 @@ class KernelChannelManager(KernelSubsystem):
                 endpoint = ActEndpoint(kernel, read_talon=handles.stdin, write_talon=handles.stdout,
                                        chunk_size=kernel.settings.transport_read_chunk_bytes, name='uplink')
             self._uplink = WorldChannel(self, endpoint, spec.protocol, name='uplink', source=SOURCE_UPLINK)
-        # Подсистемы, стартовавшие раньше, со своими волнами и объектами каналов: глобальные (зеркало, заявки корню,
-        # начальный слепок контейнеру).
-        kernel.globals.attach_channels(self)
         from kernel.modules.model import ALL_MODULES_LOADED
         self._subscription = kernel.events.kernel_subscribe_atomic(ALL_MODULES_LOADED, self._on_all_loaded, FORM_SYNC)
 
