@@ -37,7 +37,8 @@ class EnumerationConstantsTest(FmaosTestCase):
 
     def test_kernel_prefix_has_one_owner(self):
         self.assertEqual(names.KERNEL_PREFIX, 'kernel_')
-        self.assertIs(tools_gates.KERNEL_PREFIX, names.KERNEL_PREFIX)
+        # Гейт тулов с захода 1.13 не сравнивает префикс сам — зовёт общий гейт «не ядро» из либы имён.
+        self.assertIs(tools_gates.check_not_kernel_name, names.check_not_kernel_name)
         self.assertIs(globals_values.KERNEL_PREFIX, names.KERNEL_PREFIX)
 
     def test_kernel_identity_has_one_name(self):
