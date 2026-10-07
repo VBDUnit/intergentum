@@ -67,6 +67,7 @@ REL_BY_RULE = {
     'external_no_kernel': ('modules/demo/external_environment/codec.py', 'modules/demo/external_environment/codec.py'),
     'external_boundary': ('modules/demo/state.py', 'modules/demo/state.py'),
     'external_class_reference': ('modules/demo/state.py', 'modules/demo/state.py'),
+    'context_door_match': ('kernel/modules/context.py', 'kernel/modules/context.py'),
 }
 
 
