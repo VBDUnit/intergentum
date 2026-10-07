@@ -13,9 +13,9 @@ import tempfile
 from kernel.launch_config import LaunchConfiguration
 from kernel.tools.model import OUTCOME_ERROR
 from tests.contract.kernel.process_rooms._support import (DEADLINE, ChannelsAsyncContractCase, as_module, set_dir,
-                                                          text, wait_until)
+                                                          text, wait_until_async)
 
-__all__ = ('ProcessRoomStandCase', 'as_module', 'text', 'wait_until', 'CHILD_DEADLINE', 'OUTCOME_ERROR')
+__all__ = ('ProcessRoomStandCase', 'as_module', 'text', 'wait_until_async', 'CHILD_DEADLINE', 'OUTCOME_ERROR')
 
 #: Потолок ожиданий настоящих процессов: старт системы-ребёнка — сборка ядра и загрузка модулей.
 CHILD_DEADLINE = DEADLINE * 3

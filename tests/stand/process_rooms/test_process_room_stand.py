@@ -5,7 +5,7 @@
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
 from kernel.tools.model import OUTCOME_VOID
 from tests.stand.process_rooms._support import (CHILD_DEADLINE, OUTCOME_ERROR, ProcessRoomStandCase, as_module, text,
-                                                wait_until)
+                                                wait_until_async)
 
 
 class ProcessRoomStandTest(ProcessRoomStandCase):
@@ -35,11 +35,11 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
             room_id = kernel.activities.kernel_create_tool_activity_atomic(
                 host_root, ToolLaunchParams('stand_agent_room', (('isolation', 'process'), ('task', 'сложить'))))
         log = logs[room_id]
-        self.assertTrue(wait_until(lambda: 'задача: сложить' in log, CHILD_DEADLINE),
+        self.assertTrue(await wait_until_async(lambda: 'задача: сложить' in log, CHILD_DEADLINE),
                         'функция настройки исполнилась у ребёнка, её сообщение пришло зеркалом')
         with as_module('neighbour'):
             kernel.activities.kernel_add_message_atomic(room_id, text('привет, ребёнок'))
-        self.assertTrue(wait_until(lambda: 'эхо: привет, ребёнок' in log, CHILD_DEADLINE),
+        self.assertTrue(await wait_until_async(lambda: 'эхо: привет, ребёнок' in log, CHILD_DEADLINE),
                         'сообщение соседа дошло до ребёнка, ответ — обратно')
         feed = [message.chunks_non_atomic()[0].text
                 for message in kernel.activities.kernel_get_feed_messages_non_atomic(room_id)]
@@ -53,11 +53,11 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         kernel = self.make_parent()
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('stand_hang'), 'process')
-        self.assertTrue(wait_until(lambda: kernel.rooms.child_process_of(room_id) is not None, CHILD_DEADLINE))
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.child_process_of(room_id) is not None, CHILD_DEADLINE))
         with as_module('tester'):
             kernel.activities.kernel_delete_room_long_atomic(room_id)
         self.assertFalse(kernel.activities.kernel_activity_exists_atomic(room_id), 'запись снесена сразу')
-        self.assertTrue(wait_until(lambda: kernel.rooms.exit_code_of(room_id) is not None, CHILD_DEADLINE),
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.exit_code_of(room_id) is not None, CHILD_DEADLINE),
                         'ребёнок получил finish и вышел (или добит по дедлайну)')
         self.assertEqual(kernel.rooms.reapers_pending(), 0)
 
@@ -66,7 +66,7 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         outcomes = self.finished(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('stand_hang'), 'process')
-        self.assertTrue(wait_until(lambda: kernel.rooms.child_process_of(room_id) is not None, CHILD_DEADLINE))
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.child_process_of(room_id) is not None, CHILD_DEADLINE))
         await kernel.rooms.child_process_of(room_id).kill_async(tree=True)
         await self.gone(kernel, room_id)
         outcome, error_text = outcomes[room_id]
@@ -78,7 +78,7 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         kernel = self.make_parent()
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_agent_room_atomic(None, AgentActivityParams(), 'process')
-        self.assertTrue(wait_until(lambda: kernel.rooms.child_process_of(room_id) is not None, CHILD_DEADLINE))
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.child_process_of(room_id) is not None, CHILD_DEADLINE))
         kernel.rooms.channel_of(room_id).close_write()                    # как если бы родитель исчез: stdin ребёнка — конец
         await self.gone(kernel, room_id)
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'сирота вышел сам, штатно, не убитым')
@@ -98,7 +98,7 @@ class TreeStandTest(ProcessRoomStandCase):
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('stand_nest'), 'process')
         log = logs[room_id]
-        self.assertTrue(wait_until(lambda: ready, CHILD_DEADLINE * 2), 'волна внука поднялась через ребёнка к корню')
+        self.assertTrue(await wait_until_async(lambda: ready, CHILD_DEADLINE * 2), 'волна внука поднялась через ребёнка к корню')
         with as_module('tester'):
             kernel.channels.kernel_broadcast_atomic('stand.ping', None)
         await self.gone(kernel, room_id)

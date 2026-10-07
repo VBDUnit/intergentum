@@ -19,7 +19,7 @@ class IsolationFlagsTest(ChannelsContractCase):
         root = RoomAgentRootCreateParameters(configure, isolation_argument='isolation', **flags)
         with as_module('rooms_owner'):
             return kernel.tools.kernel_register_agent_room_tool_atomic(
-                name, DESCRIPTION, (A('isolation', optional=True),), root)
+                name, DESCRIPTION, (A('isolation', optional=True),), root, default_timeout=0)
 
     def _call(self, kernel, name, isolation=None):
         room = self.room(kernel)[0]

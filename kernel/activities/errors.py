@@ -26,7 +26,8 @@ class RootActivityError(ActivityError, PermissionError):
 
 
 class IsolationNotSupportedError(ActivityError, NotImplementedError):
-    """Режим изоляции комнаты, которого в этом заходе нет (`process`/`container` — заход 1.14)."""
+    """Режим изоляции комнаты, который среда сейчас не умеет: процесс собран без конфигурации запуска (родить ребёнка
+    нечем), контейнеры выключены или исполнителя контейнеров нет (030 §1, §4.3; ТЗ 1.14 §1 п.10, п.15)."""
 
 
 class FeedRangeError(ActivityError, ValueError):

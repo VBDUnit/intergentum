@@ -41,7 +41,7 @@ class BuffersTest(ChannelsAsyncContractCase):
         channel.endpoint.write_gate = True
         order = []
         for _ in range(4):
-            unit = peer.next_unit()
+            unit = await peer.next_unit_async()
             self.assertIsNotNone(unit)
             order.append('волна' if Peer.is_wave(unit) else unit.value.chunks_non_atomic()[0].text)
         self.assertEqual(order, ['м0', 'волна', 'м1', 'м2'], 'единица в полёте не прерывается, служебная — впереди')

@@ -44,7 +44,7 @@ class CaptureTest(ChannelsAsyncContractCase):
         message = await asyncio.wait_for(handle.pop_message_async(), DEADLINE)
         self.assertEqual(message.chunks_non_atomic()[0].text, 'до захвата')
         await handle.send_message_async(text('ответ'))
-        self.assertIsNotNone(peer.next_unit(Peer.is_message), 'отправка владельца дошла собеседнику')
+        self.assertIsNotNone(await peer.next_unit_async(Peer.is_message), 'отправка владельца дошла собеседнику')
         await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
 
     async def test_unload_releases_the_capture_and_kills_the_door(self):

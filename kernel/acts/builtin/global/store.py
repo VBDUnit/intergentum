@@ -15,12 +15,14 @@ write-замком кластера). Полезная нагрузка блок
 (каталог — «пересчитать») → захват повторяется → следующий писатель пересобирает кластер по ручкам; происшествие —
 в журнал крючков (менеджер превратит его в оповещение).
 """
+import contextlib
 import os
 import sys
 import tempfile
 
 from sync.errors import DeadHolderError
 from sync.locks import Lock
+from sync.base import holders_alive_sanity
 from sync.world import World
 from sync.shared_memory import FileRangeMutex, LockFile, SharedReadWriteLock, SharedRWLockLayout, SharedSegment
 
@@ -103,6 +105,7 @@ class GlobalStore:
         #: одного процесса, толкаясь за служебные замки состояния, дают конвой GIL — 1,4 мс на операцию против
         #: 0,19 мс в одиночку; с воротами — 0,33 мс. Между процессами ворот нет: там синхронизация — замки в памяти.
         self._gate = Lock(f'{name}.gate', level=LEVEL_GATE[kind], floor_check=False)
+        self._gate_holders_alive = holders_alive_sanity(self._gate)
         self.hooks = None
         self._closed = False
 
@@ -182,6 +185,12 @@ class GlobalStore:
     def root_pid(self):
         return I64.unpack_from(self.control.buf, H_ROOT_PID)[0]
 
+    @property
+    def identity(self):
+        """Идентичность хранилища в дереве процессов: имя сегмента + личность корня (pid и жетон старта). У
+        контейнера своё пространство разделяемой памяти — одних имён для различения мало."""
+        return (self.name, self.root_pid(), U64.unpack_from(self.control.buf, H_ROOT_TOKEN)[0])
+
     def sanity(self):
         """Ожидание осмысленно: хранилище открыто, не закрывается, корень жив."""
         if self._closed:
@@ -214,6 +223,21 @@ class GlobalStore:
 
     def _gate_sanity(self):
         return not self._closed
+
+    @contextlib.contextmanager
+    def gate_released(self):
+        """Ребёнок ждёт корня — без ворот процесса: заявка рассылкой берёт замки слоя (ворота в иерархии — лист), а
+        ожидание до периода повтора не должно стопорить остальные операции процесса. Состояние хранилища на этом
+        участке не держится (`_place` перечитывает всё после ожидания); вернув ворота — проверка «открыто»."""
+        if not self._gate.is_held_by_current_thread():
+            yield
+            return
+        self._gate.release()
+        try:
+            yield
+        finally:
+            self._gate.acquire(self._gate_holders_alive)
+            self._check_open()
 
     def close(self):
         """Отключиться; корень — пометить «закрывается», снести куски, управляющий сегмент и файл замков."""

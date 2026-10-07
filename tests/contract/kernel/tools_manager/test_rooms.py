@@ -155,8 +155,10 @@ class RoomCreationTest(ToolsAsyncContractCase):
         self.kernel = self.make_tools_kernel()
         self.acts = self.kernel.activities
         self.tools = self.kernel.tools
+        # Флаги режимов при регистрации (ТЗ 1.14 §1 п.10): разрешены все три — недоступность среды видна отказом.
         self.register_agent_room(self.kernel, 'create_agent_room', configure_agent_room, AGENT_ARGUMENTS,
-                                 isolation_argument='isolation', module='roles')
+                                 root=RoomAgentRootCreateParameters(configure_agent_room, 'isolation', allow_process=True,
+                                                                    allow_container=True), module='roles')
         self.register_tool_room(self.kernel, 'tool_room', TOOL_ARGUMENTS, isolation_argument='isolation')
         self.outer_room, self.outer_root = self.room(self.kernel)
 

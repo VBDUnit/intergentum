@@ -1,0 +1,301 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`KernelChannelManager` — каналы миров и рассылка (ТЗ 1.14 §1 п.1–8; записка `design_process_rooms.md` §2–3; арх
+040 §5а).
+
+Владеет каналом вверх (если точка входа дала его), реестром каналов миров вниз (тела процессных комнат), окном
+дедупа волн и захватом канала вверх модулем. Рассылка: `kernel_broadcast_atomic` ставит волну в служебные очереди
+всех каналов миров и поднимает локальное событие у себя; приём — в потоке читателя: окно дедупа → пересылка во все
+каналы, кроме источника → внутренние обработчики подсистем по типу волны → локальное событие под замком ядра.
+Пересылка и внутренние обработчики замок ядра не берут (записка §2): посредник, чей цикл держит замок в ожидании
+памяти, не задерживает чужие волны. Каналы к воркерам пула — не миры: волны туда не идут.
+"""
+import dataclasses
+
+from kernel.action_context import (FRAME_MODULE_FUNCTION, action_context_snapshot, current_identity, current_module)
+from kernel.atomic import atomic_operation
+from kernel.channels.dedup import WaveDedupWindow
+from kernel.channels.endpoint import ActEndpoint
+from kernel.channels.errors import BroadcastPayloadError, StdioCaptureError
+from kernel.channels.kinds import Wave, WAVE_ID_BYTES
+from kernel.channels.node import MODE_BUFFER, MODE_DISCARD, PROTOCOL_NATIVE, WorldChannel, make_protocol
+from kernel.channels.uplink import StdioHandleContext
+from kernel.acts import names as act_names
+from kernel.entities.random import process_random_bytes
+from kernel.events import FORM_SYNC, EventPayload, declare_event_kind
+from kernel.events.model import SCOPE_UNDER_LOCK
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
+from kernel.serialization.structural import PackNeedsAsyncError, StructureError, UnsupportedValueError
+from kernel.subsystem import KernelSubsystem
+from sync.collections_rw import ReadWriteDict
+
+#: Источник локальной волны в нагрузке события.
+SOURCE_LOCAL = 'local'
+#: Источник волны с канала вверх.
+SOURCE_UPLINK = 'uplink'
+
+BROADCAST_ARRIVED = declare_event_kind('broadcast_arrived_atomic', SCOPE_UNDER_LOCK,
+                                       'волна рассылки прибыла в этот процесс (или отправлена им самим)')
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class BroadcastArrivedPayload(EventPayload):
+    """Нагрузка «волна прибыла»: номер, тип, данные, откуда (`local` / `uplink` / источник канала вниз)."""
+
+    wave_id: bytes = b''
+    kind: str = ''
+    payload: object = None
+    source: str = SOURCE_LOCAL
+
+
+class KernelChannelManager(KernelSubsystem):
+    def __init__(self, kernel):
+        super().__init__(kernel, 'channels')
+        settings = kernel.settings
+        self._dedup = WaveDedupWindow(settings.broadcast_dedup_window_size, settings.broadcast_dedup_window_age)
+        self._max_bytes = settings.broadcast_max_bytes
+        self._channels = ReadWriteDict('channels.worlds')
+        self._wave_handlers = ReadWriteDict('channels.wave_handlers')
+        self._object_handlers = ReadWriteDict('channels.object_handlers')
+        self._uplink = None
+        self._owner = None
+        self._context = None
+        self._sealed = False
+        self._encoder = None
+        self._subscription = None
+
+    # --- жизнь ---
+
+    def _start(self):
+        kernel = self._kernel
+        self._encoder = make_protocol(kernel, PROTOCOL_NATIVE)
+        spec = kernel.uplink_spec
+        if spec is not None:
+            endpoint = spec.endpoint
+            if endpoint is None:
+                handles = kernel.acts.kernel_get_act_atomic(act_names.STDIO_SELF_ACT_NAME).run(
+                    spec.read_fd, spec.write_fd, 2).value
+                endpoint = ActEndpoint(kernel, read_talon=handles.stdin, write_talon=handles.stdout,
+                                       chunk_size=kernel.settings.transport_read_chunk_bytes, name='uplink')
+            self._uplink = WorldChannel(self, endpoint, spec.protocol, name='uplink', source=SOURCE_UPLINK)
+        # Подсистемы, стартовавшие раньше, со своими волнами и объектами каналов: глобальные (зеркало, заявки корню,
+        # начальный слепок контейнеру).
+        kernel.globals.attach_channels(self)
+        from kernel.modules.model import ALL_MODULES_LOADED
+        self._subscription = kernel.events.kernel_subscribe_atomic(ALL_MODULES_LOADED, self._on_all_loaded, FORM_SYNC)
+
+    async def _shutdown_async(self):
+        uplink = self._uplink
+        if uplink is not None and not uplink.is_closed:
+            await uplink.drain_and_close_async(self._kernel.settings.transport_kill_timeout)
+
+    def _shutdown(self):
+        for channel in self._channels.values_snapshot():
+            channel.close()
+        if self._uplink is not None:
+            self._uplink.close()
+
+    @property
+    def kernel(self):
+        return self._kernel
+
+    @property
+    def uplink(self):
+        return self._uplink
+
+    @property
+    def dedup(self):
+        return self._dedup
+
+    def notify_info(self, code, text):
+        self._safe_notify(SEVERITY_INFO, code, text)
+
+    def notify_warning(self, code, text):
+        self._safe_notify(SEVERITY_WARNING, code, text)
+
+    def _safe_notify(self, severity, code, text):
+        if self._kernel.is_alive():
+            self._notify(severity, code, text)
+
+    # --- каналы миров вниз ---
+
+    def attach_world_channel(self, name, endpoint, *, source, protocol=PROTOCOL_NATIVE):
+        """Канал к дочернему миру (тело процессной комнаты): потребитель сообщений — тот, кто его открыл. Внутренняя
+        дверь ядра; модулям не отдаётся."""
+        channel = WorldChannel(self, endpoint, protocol, name=name, source=source)
+        if not self._channels.try_add(name, channel):
+            channel.close()
+            raise ValueError(f'канал мира «{name}» уже открыт')
+        return channel
+
+    def detach_world_channel(self, name):
+        found, channel = self._channels.try_get(name)
+        if found:
+            self._channels.try_remove(name)
+            channel.close()
+        return found
+
+    def _world_channels(self):
+        out = list(self._channels.values_snapshot())
+        if self._uplink is not None:
+            out.append(self._uplink)
+        return out
+
+    # --- рассылка ---
+
+    def register_wave_handler(self, kind, handler):
+        """Внутренний обработчик волны типа `kind` у подсистемы ядра: зовётся в потоке читателя без замка ядра
+        (`handler(wave, source)`); модулям не отдаётся — им событие `broadcast_arrived_atomic`."""
+        self._wave_handlers.set(kind, handler)
+
+    def register_object_handler(self, cls, handler):
+        """Внутренний обработчик ядерного объекта канала (не волны): `handler(value, channel)` в потоке читателя."""
+        self._object_handlers.set(cls, handler)
+
+    def _encode_wave(self, wave):
+        try:
+            data, _holds = self._encoder.encode_object(wave)
+        except PackNeedsAsyncError:
+            raise BroadcastPayloadError('нагрузка волны требует асинхронного чтения тел (холодный чанк): жирное возят '
+                                        'адресно, не рассылкой (040 §5а)') from None
+        except (UnsupportedValueError, StructureError) as error:
+            raise BroadcastPayloadError(f'нагрузка волны не укладывается в 078: {error}') from None
+        if len(data) > self._max_bytes:
+            raise BroadcastPayloadError(f'волна «{wave.kind}»: {len(data)} байт больше потолка {self._max_bytes} '
+                                        f'(настройка broadcast_max_bytes) — жирное возят адресно')
+        return data
+
+    def _send_everywhere(self, data, except_channel=None):
+        for channel in self._world_channels():
+            if channel is except_channel or not channel.carries_objects:
+                continue
+            channel.enqueue_service(data)
+
+    @atomic_operation('channels.broadcast')
+    def kernel_broadcast_atomic(self, kind, payload=None):
+        """Волна «случилось нечто» всему дереву процессов (040 §5а): fire-and-forget, бест-эффорт. Постановка в
+        очереди писателей каналов — микросекунды; запись — потоки каналов вне замка. У себя — локальное событие."""
+        wave = Wave(process_random_bytes(WAVE_ID_BYTES), kind, payload)
+        data = self._encode_wave(wave)
+        self._dedup.remember(wave.wave_id)
+        self._send_everywhere(data)
+        self._emit_arrived(wave, SOURCE_LOCAL)
+        return wave.wave_id
+
+    def send_wave_from_any_thread(self, kind, payload=None):
+        """Волна без замка ядра — для тел актов, ждущих ответа корня в собственном потоке (заявки на память,
+        записка §6): постановка в очереди писателей; локального события нет — отправитель ждёт ответ в сегменте."""
+        wave = Wave(process_random_bytes(WAVE_ID_BYTES), kind, payload)
+        data = self._encode_wave(wave)
+        self._dedup.remember(wave.wave_id)
+        self._send_everywhere(data)
+        return wave.wave_id
+
+    def has_channel_up(self):
+        return self._uplink is not None and self._uplink.carries_objects and not self._uplink.is_closed
+
+    def on_kernel_object(self, channel, value):
+        """Ядерный объект из потока читателя канала `channel` (записка §2): без замка ядра до локального события."""
+        if isinstance(value, Wave):
+            self._on_wave(channel, value)
+            return
+        found, handler = self._object_handlers.try_get(type(value))
+        if found:
+            self._run_handler(handler, value, channel, f'объекта {type(value).__name__}')
+        else:
+            self.notify_warning('channels.unknown_object',
+                                f'канал «{channel.name}»: обработчика объекта {type(value).__name__} нет — выброшен')
+
+    def _on_wave(self, channel, wave):
+        if not self._dedup.remember(wave.wave_id):
+            return
+        try:
+            data = self._encode_wave(wave)
+        except BroadcastPayloadError as error:
+            self.notify_warning('channels.unknown_object', f'канал «{channel.name}»: волну не переслать — {error}')
+            data = None
+        if data is not None:
+            self._send_everywhere(data, except_channel=channel)
+        found, handler = self._wave_handlers.try_get(wave.kind)
+        if found:
+            self._run_handler(handler, wave, channel.source, f'волны «{wave.kind}»')
+        if self._kernel.is_alive():
+            self.kernel_broadcast_received_atomic(wave, channel.source)
+
+    def _run_handler(self, handler, value, where, what):
+        try:
+            handler(value, where)
+        except Exception as error:                       # обработчик подсистемы не должен ронять поток канала
+            self._safe_notify(SEVERITY_ERROR, 'channels.wave_handler_failed',
+                              f'внутренний обработчик {what} упал: {type(error).__name__}: {error}')
+
+    @atomic_operation('channels.broadcast_received')
+    def kernel_broadcast_received_atomic(self, wave, source):
+        """Локальное событие о прибывшей волне (040 строка 177) — внутренний шаг приёма, модулям не отдаётся."""
+        self._emit_arrived(wave, source)
+
+    def _emit_arrived(self, wave, source):
+        self._kernel.events.kernel_emit_lazy_atomic(BROADCAST_ARRIVED, lambda: BroadcastArrivedPayload(
+            wave_id=wave.wave_id, kind=wave.kind, payload=wave.payload, source=source))
+
+    # --- канал вверх: захват ---
+
+    @atomic_operation('channels.has_stdio_handle')
+    def kernel_has_stdio_handle_atomic(self):
+        """Есть ли у процесса канал вверх (нет — ядро встроено или собрано без точки входа)."""
+        return self._uplink is not None
+
+    @atomic_operation('channels.stdio_handle_owner')
+    def kernel_check_stdio_handle_is_captured_atomic(self):
+        """Имя модуля, захватившего канал вверх, или `None` (не захвачен или канала нет)."""
+        return self._owner
+
+    @staticmethod
+    def _in_init_of(module):
+        return any(frame.kind == FRAME_MODULE_FUNCTION and frame.module == module and frame.entity == 'init'
+                   for frame in action_context_snapshot())
+
+    @atomic_operation('channels.capture_stdio_handle')
+    def kernel_try_capture_stdio_handle_atomic(self):
+        """Захват канала вверх модулем (ТЗ 1.14 §1 п.3): только из его `init`; эксклюзивно — занято или канала
+        нет: `None`. Владение — до выгрузки модуля (снимает ядро по журналу регистраций)."""
+        module = current_module()
+        if module is None or current_identity() != module.casefold() or not self._in_init_of(module):
+            raise StdioCaptureError('захват канала процесса — только из init модуля: владение каналом вверх '
+                                    'задаётся при загрузке и держится до выгрузки')
+        if self._uplink is None or self._owner is not None:
+            return None
+        self._owner = current_identity()
+        self._context = StdioHandleContext(self._uplink, self._owner)
+        self._uplink.set_mode(MODE_BUFFER)
+        return self._context
+
+    @atomic_operation('channels.release_stdio_handle_of')
+    def kernel_release_stdio_handle_of_atomic(self, module):
+        """Шов автоснятия при выгрузке модуля: снять захват канала вверх этим модулем; `False` — не его."""
+        if self._owner is None or self._owner != module.casefold():
+            return False
+        self._context._kill()
+        self._context = None
+        self._owner = None
+        if self._sealed and self._uplink is not None:
+            self._uplink.set_mode(MODE_DISCARD)
+        return True
+
+    def _on_all_loaded(self, payload):
+        self._sealed = True
+        uplink = self._uplink
+        if uplink is not None and self._owner is None:
+            uplink.set_mode(MODE_DISCARD)
+            self._notify(SEVERITY_WARNING, 'channels.no_owner',
+                         'канал процесса вверх никто не захватил в init: входящие сообщения отбрасываются (волны ходят); '
+                         'обычно его берёт модуль bootstrap')
+        return None
+
+    def debug_snapshot(self):
+        snapshot = super().debug_snapshot()
+        snapshot.update(owner=self._owner, worlds={name: channel.debug_snapshot()
+                                                   for name, channel in self._channels.snapshot()},
+                        uplink=self._uplink.debug_snapshot() if self._uplink is not None else None,
+                        dedup=self._dedup.size())
+        return snapshot

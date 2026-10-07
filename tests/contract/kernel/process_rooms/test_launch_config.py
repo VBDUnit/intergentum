@@ -39,3 +39,15 @@ class LaunchConfigurationTest(ChannelsContractCase):
 
     def test_config_ceiling_has_physics(self):
         self.assertEqual(LAUNCH_CONFIG_MAX_BYTES, 16 * 1024 * 1024)
+
+    def test_module_reads_the_launch_configuration_through_its_context(self):
+        """Модулю старта нужны источник корневой и стартовое сообщение (бутстрап §4 `init`): дверь чтения
+        конфигурации запуска; без точки входа — `None`."""
+        from kernel.modules.context import ModuleContext
+        self.assertTrue(hasattr(ModuleContext, 'kernel_get_launch_configuration_atomic'))
+        launch = LaunchConfiguration.parse(['--root_room=channel', 'старт'])
+        kernel, _ = self.make_channels_kernel(launch=launch)
+        self.assertIs(kernel.kernel_get_launch_configuration_atomic(), launch)
+        kernel.shutdown()
+        bare, _ = self.make_channels_kernel()
+        self.assertIsNone(bare.kernel_get_launch_configuration_atomic())

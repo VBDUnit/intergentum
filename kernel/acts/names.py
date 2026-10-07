@@ -122,13 +122,20 @@ PROC_KILL_ACT_NAME = 'proc.kill'
 #: Все акты домена `proc` (без двойников `_async`), порядок регистрации.
 PROC_ACT_NAMES = (PROC_SPAWN_ACT_NAME, PROC_ALIVE_ACT_NAME, PROC_WAIT_ACT_NAME, PROC_KILL_ACT_NAME)
 
-# --- домен `stdio`: байтовые потоки процессов — свои и детей (публичные; потоки — талоны карантина) ---
+# --- домен `stdio`: байтовые потоки процессов — свои и детей (потоки — талоны карантина; `stdio.self` — приватный:
+#     собственный канал процесса держит ядро, ТЗ 1.14 §1 п.4) ---
 STDIO_SELF_ACT_NAME = 'stdio.self'
 STDIO_READ_BEGIN_ACT_NAME = 'stdio.read.begin'
 STDIO_READ_NEXT_ACT_NAME = 'stdio.read.next'
 STDIO_READ_FINISH_ACT_NAME = 'stdio.read.finish'
 STDIO_WRITE_ACT_NAME = 'stdio.write'
 STDIO_CLOSE_ACT_NAME = 'stdio.close'
+#: Синхронные двойники актов потоков — для собственных потоков канала мира (ТЗ 1.14 §1 п.7; записка
+#: `design_process_rooms.md` §5): поток читателя и поток писателя живут без цикла событий.
+STDIO_READ_BEGIN_SYNC_ACT_NAME = 'stdio.read.begin_sync'
+STDIO_READ_NEXT_SYNC_ACT_NAME = 'stdio.read.next_sync'
+STDIO_READ_FINISH_SYNC_ACT_NAME = 'stdio.read.finish_sync'
+STDIO_WRITE_SYNC_ACT_NAME = 'stdio.write_sync'
 #: Все акты домена `stdio` (без двойников `_async`), порядок регистрации.
 STDIO_ACT_NAMES = (STDIO_SELF_ACT_NAME, STDIO_READ_BEGIN_ACT_NAME, STDIO_READ_NEXT_ACT_NAME,
                    STDIO_READ_FINISH_ACT_NAME, STDIO_WRITE_ACT_NAME, STDIO_CLOSE_ACT_NAME)

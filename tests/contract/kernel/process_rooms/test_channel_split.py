@@ -93,7 +93,7 @@ class SplitTest(ChannelsAsyncContractCase):
         self.assertEqual(got.id, original.id)
         back = text('обратно')
         await channel.send_message_async(back)
-        unit = peer.next_unit(Peer.is_message)
+        unit = await peer.next_unit_async(Peer.is_message)
         self.assertIsNotNone(unit)
         self.assertEqual(unit.value.id, back.id)
         self.assert_no_warnings(kernel)

@@ -27,13 +27,13 @@ class BroadcastTest(ChannelsAsyncContractCase):
         _b, peer_b = self.world(kernel, 'b')
         with as_module('sender'):
             kernel.channels.kernel_broadcast_atomic('test.ping', {'n': 1})
-        waves = [peer.next_unit(lambda unit: Peer.is_wave(unit, 'test.ping')) for peer in (up, peer_a, peer_b)]
+        waves = [await peer.next_unit_async(lambda unit: Peer.is_wave(unit, 'test.ping')) for peer in (up, peer_a, peer_b)]
         self.assertTrue(all(wave is not None for wave in waves), 'вверх и в каждый канал вниз')
         self.assertEqual(len({wave.value.wave_id for wave in waves}), 1, 'одна волна — один номер')
         self.assertEqual(waves[0].value.payload, {'n': 1})
         self.assertEqual([(item.kind, item.source) for item in seen], [('test.ping', 'local')])
         for peer in (up, peer_a, peer_b):
-            self.assertFalse([unit for unit in peer.units() if Peer.is_wave(unit)], 'ровно одна копия на канал')
+            self.assertFalse([unit for unit in await peer.units_async() if Peer.is_wave(unit)], 'ровно одна копия на канал')
         self.assert_no_warnings(kernel)
 
     async def test_arrival_is_relayed_everywhere_but_back_and_duplicates_are_silent(self):
@@ -43,13 +43,13 @@ class BroadcastTest(ChannelsAsyncContractCase):
         _b, peer_b = self.world(kernel, 'b')
         wave = Wave(os.urandom(16), 'test.from_a', 'данные')
         peer_a.send_object(wave)
-        self.assertIsNotNone(up.next_unit(lambda unit: Peer.is_wave(unit, 'test.from_a')), 'переслана вверх')
-        self.assertIsNotNone(peer_b.next_unit(lambda unit: Peer.is_wave(unit, 'test.from_a')), 'переслана соседу')
-        self.assertFalse([unit for unit in peer_a.units() if Peer.is_wave(unit)], 'источнику волна не возвращается')
+        self.assertIsNotNone(await up.next_unit_async(lambda unit: Peer.is_wave(unit, 'test.from_a')), 'переслана вверх')
+        self.assertIsNotNone(await peer_b.next_unit_async(lambda unit: Peer.is_wave(unit, 'test.from_a')), 'переслана соседу')
+        self.assertFalse([unit for unit in await peer_a.units_async() if Peer.is_wave(unit)], 'источнику волна не возвращается')
         self.assertTrue(wait_until(lambda: len(seen) == 1))
         self.assertEqual(seen[0].source, 'a')
         peer_b.send_object(wave)                                         # та же волна пришла с другой стороны
-        self.assertFalse([unit for unit in up.units() if Peer.is_wave(unit)], 'дубль номера — тишина')
+        self.assertFalse([unit for unit in await up.units_async() if Peer.is_wave(unit)], 'дубль номера — тишина')
         self.assertEqual(len(seen), 1)
 
     async def test_dedup_window_forgets_by_count(self):
@@ -86,8 +86,8 @@ class BroadcastTest(ChannelsAsyncContractCase):
         _a, peer_a = self.world(kernel, 'a')
         with as_module('sender'):
             kernel.channels.kernel_broadcast_atomic('test.down_only', None)
-        self.assertIsNotNone(peer_a.next_unit(lambda unit: Peer.is_wave(unit, 'test.down_only')))
-        self.assertEqual(up.units(), [], 'сверху не наша система — объектов вверх нет')
+        self.assertIsNotNone(await peer_a.next_unit_async(lambda unit: Peer.is_wave(unit, 'test.down_only')))
+        self.assertEqual(await up.units_async(), [], 'сверху не наша система — объектов вверх нет')
 
     async def test_payload_over_the_ceiling_is_refused_before_anything_moves(self):
         kernel, _ = self.make_channels_kernel(broadcast_max_bytes=1024)
@@ -96,7 +96,7 @@ class BroadcastTest(ChannelsAsyncContractCase):
         with as_module('sender'), self.assertRaises(BroadcastPayloadError):
             kernel.channels.kernel_broadcast_atomic('test.fat', 'ж' * 5000)
         self.assertEqual(seen, [])
-        self.assertEqual(peer_a.units(), [])
+        self.assertEqual(await peer_a.units_async(), [])
 
     def test_module_door_exists(self):
         for name in ('kernel_broadcast_atomic', 'kernel_try_capture_stdio_handle_atomic',

@@ -91,8 +91,12 @@ class ChangeEventTest(GlobalsAsyncContractCase):
         with as_module('auditor'):
             quiet.events.kernel_subscribe_atomic('global_var_read_non_atomic', heard.append, FORM_SYNC)
         act(quiet, 'global.var.set', 'r', 1)
+        changed = []
+        with as_module('auditor'):
+            quiet.events.kernel_subscribe_atomic(CHANGED, changed.append, FORM_SYNC)
         act(quiet, 'global.var.get', 'r')
-        self.assertTrue(await self._drain(lambda: self.notifications(quiet, 'globals.mirroring_unavailable')))
+        act(quiet, 'global.var.set', 'r', 2)
+        self.assertTrue(await self._drain(lambda: changed), 'сток прошёл после чтения')
         self.assertEqual(heard, [], 'по умолчанию событий чтения нет')
         quiet.shutdown()
         loud = self.make_globals_kernel(globals_read_events=True)
@@ -123,10 +127,21 @@ class ChangeEventTest(GlobalsAsyncContractCase):
         self.assertTrue(await self._drain(lambda: {'k', 'w'} <= set(seen)))
         self.assertEqual((seen['k'], seen['w']), (KERNEL_IDENTITY, 'writer'))
 
-    async def test_mirroring_is_a_separate_task_and_reports_unavailability_once(self):
+    async def test_mirroring_is_a_separate_task_one_wave_per_change(self):
+        """Зеркалирование — задача стока после акта (каталог событий, строка 12); с захода 1.14 — волна рассылки
+        `global_var_changed` на каждое изменение (ТЗ 1.14 §1 п.16; волны в другие миры — `tests/contract/kernel/
+        process_rooms/test_globals_waves.py`)."""
+        from kernel.channels import BROADCAST_ARRIVED
+        from kernel.globals import MIRROR_WAVE
         kernel = self.make_globals_kernel()
+        waves = []
+        with as_module('observer'):
+            kernel.events.kernel_subscribe_atomic(
+                BROADCAST_ARRIVED, lambda p: waves.append(p.payload['name']) if p.kind == MIRROR_WAVE else None,
+                FORM_SYNC)
         for i in range(10):
             act(kernel, 'global.var.set', f'm{i}', i)
-        self.assertTrue(await self._drain(lambda: self.notifications(kernel, 'globals.mirroring_unavailable')))
+        self.assertEqual(waves, [], 'тело акта волн не рождает — их рождает сток')
+        self.assertTrue(await self._drain(lambda: len(waves) >= 10))
         await asyncio.sleep(0.05)
-        self.assertEqual(len(self.notifications(kernel, 'globals.mirroring_unavailable')), 1)
+        self.assertEqual(waves, [f'm{i}' for i in range(10)])

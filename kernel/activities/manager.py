@@ -26,6 +26,7 @@ RW-структуры лент.
 """
 
 import asyncio
+import dataclasses
 
 from kernel import system_acts
 from kernel.action_context import FRAME_TOOL_BODY, KERNEL_IDENTITY, action_context_snapshot, current_identity
@@ -65,6 +66,7 @@ from sync.collections_rw import ReadWriteDict
 
 #: Производные события операций (арх 050 §2): имя выводится из операции, скоуп — из постфикса.
 ADD = declare_operation_events('kernel_add_message_atomic')
+ADD_IF_ABSENT = declare_operation_events('kernel_add_message_if_absent_atomic')
 ADD_MULTI = declare_operation_events('kernel_add_multi_messages_atomic')
 INSERT_AFTER = declare_operation_events('kernel_insert_message_after_atomic')
 INSERT_AT = declare_operation_events('kernel_insert_message_at_atomic')
@@ -84,6 +86,7 @@ CREATE_AGENT = declare_operation_events('kernel_create_agent_activity_atomic')
 CREATE_TOOL = declare_operation_events('kernel_create_tool_activity_atomic')
 CREATE_TOOL_ROOM = declare_operation_events('kernel_create_tool_room_atomic')
 CREATE_AGENT_ROOM = declare_operation_events('kernel_create_agent_room_atomic')
+CREATE_LAUNCHED_ROOM = declare_operation_events('kernel_create_launched_room_atomic')
 DELETE = declare_operation_events('kernel_delete_activity_atomic')
 DELETE_ROOM = declare_operation_events('kernel_delete_room_long_atomic')
 
@@ -484,7 +487,8 @@ class KernelActivityManager(KernelSubsystem):
                                                               room_id=room_id, params=params))
         return identifier
 
-    def _create_room(self, emitter, root_params, isolation, meta, *, spawner=None, arguments=None, launch_check=None):
+    def _create_room(self, emitter, root_params, isolation, meta, *, spawner=None, arguments=None, launch_check=None,
+                     ids=None):
         """Комната (приложение §4а) — одна атомарная операция: `RoomActivity` под именем породившего комнатного тула
         (`spawner`; от двери — без имени тула), корневая (тул из
         `ToolLaunchParams` либо пустой агент из `AgentActivityParams`) и ОДИН объект ленты (арх 030 §1); у
@@ -496,8 +500,7 @@ class KernelActivityManager(KernelSubsystem):
         if isolation not in ISOLATIONS:
             raise ActivityParamsError(f'режим изоляции — один из {ISOLATIONS}, получено {isolation!r}')
         if isolation != ISOLATION_LOCAL:
-            raise IsolationNotSupportedError(f'комната в режиме «{isolation}» — заход 1.14 (stdio, процессы, '
-                                             f'контейнеры); в этом заходе комнаты только в текущем процессе')
+            return self._create_remote_room(emitter, root_params, isolation, meta, spawner, arguments, launch_check)
         tools = self._tools
         tool_rooted = isinstance(root_params, ToolLaunchParams)
         root_tool = tools.resolve_root_tool(root_params.tool_name) if tool_rooted else None
@@ -505,8 +508,12 @@ class KernelActivityManager(KernelSubsystem):
         caller = _identity()
         emitter_id = emitter.id if emitter is not None else None
         parent_room = None if emitter is None else (emitter.id if isinstance(emitter, RoomActivity) else emitter.room_id)
-        room_id = RoomId.generate()
-        root_id = ToolActivityId.generate() if tool_rooted else AgentActivityId.generate()
+        if ids is not None:
+            room_id, root_id = ids
+            self._check_free_ids(room_id, root_id, tool_rooted)
+        else:
+            room_id = RoomId.generate()
+            root_id = ToolActivityId.generate() if tool_rooted else AgentActivityId.generate()
         feed = Feed(root_id.value)
         created = system_acts.local_datetime()
         stored_arguments = tools.masked_arguments(spawner, tuple(arguments.items())) if spawner is not None else ()
@@ -547,6 +554,92 @@ class KernelActivityManager(KernelSubsystem):
         else:
             tools.on_room_created(room, spawner, caller, launch_check,
                                   arguments if launch_check is not None else None)
+        return room_id
+
+    def _check_free_ids(self, room_id, root_id, tool_rooted):
+        """Идентификаторы, выданные родителем процессной комнаты (ТЗ 1.14 §1 п.11): вида комнаты и корневой, не заняты."""
+        if not isinstance(room_id, RoomId):
+            raise ActivityParamsError(f'идентификатор комнаты — RoomId, получено {type(room_id).__name__}')
+        expected = ToolActivityId if tool_rooted else AgentActivityId
+        if not isinstance(root_id, expected):
+            raise ActivityParamsError(f'идентификатор корневой — {expected.__name__} (вид корня заказа), получено '
+                                      f'{type(root_id).__name__}')
+        for identifier in (room_id, root_id):
+            if self._registry.contains(identifier):
+                raise ActivityParamsError(f'идентификатор {identifier.value} уже занят в этом процессе')
+
+    def _create_remote_room(self, emitter, root_params, isolation, meta, spawner, arguments, launch_check):
+        """Комната в отдельном процессе или контейнере у родителя (030 §4.2; ТЗ 1.14 §1 п.10–14): одна атомарная
+        операция — запись комнаты с собственной лентой-зеркалом (корневая живёт в ребёнке, у родителя её нет),
+        идентификаторы комнаты и корневой выдаёт родитель, пара событий двери — штатная; заказ ребёнку и тело
+        удалённой комнаты — у подсистемы комнат. Функция-проверка вызывающего остаётся у родителя (на записи
+        исполнения), функция настройки корня-агента зовётся ребёнком: код через границу процессов не едет."""
+        rooms = self._kernel.rooms
+        rooms.check_isolation_available(isolation)
+        tools = self._tools
+        tool_rooted = isinstance(root_params, ToolLaunchParams)
+        if tool_rooted:
+            tools.resolve_root_tool(root_params.tool_name)
+        events = CREATE_TOOL_ROOM if tool_rooted else CREATE_AGENT_ROOM
+        caller = _identity()
+        emitter_id = emitter.id if emitter is not None else None
+        parent_room = None if emitter is None else (emitter.id if isinstance(emitter, RoomActivity) else emitter.room_id)
+        room_id = RoomId.generate()
+        root_id = ToolActivityId.generate() if tool_rooted else AgentActivityId.generate()
+        if tool_rooted:
+            launch_check = root_params.launch_check
+            request = dataclasses.replace(root_params, launch_check=None)
+        elif spawner is not None:
+            request = ToolLaunchParams(spawner.name, tuple(arguments.items()))
+        else:
+            request = root_params
+        feed = Feed(root_id.value)
+        created = system_acts.local_datetime()
+        stored_arguments = tools.masked_arguments(spawner, tuple(arguments.items())) if spawner is not None else ()
+        room = ROOM_CLASSES[isolation](self, room_id, emitter_id, parent_room, created, feed,
+                                       self._lineage_for(emitter, parent_room),
+                                       spawner.name if spawner is not None else None,
+                                       spawner.owner if spawner is not None else None, stored_arguments,
+                                       launch_check is not None, root_id)
+        self._emit_before(events, lambda: ActivityPayload(kind=ROOM, emitter_id=emitter_id, room_id=parent_room,
+                                                          params=root_params))
+        feed.subscribe(room, container=True)
+        self._apply_meta_pairs(room.meta, meta)
+        self._register(room)
+        self._emit_after(events, lambda: ActivityPayload(activity_id=room_id, kind=ROOM, emitter_id=emitter_id,
+                                                         room_id=parent_room, params=root_params,
+                                                         root_activity_id=root_id))
+        rooms.plan_remote_room(room, request, tuple(meta))
+        tools.on_room_created(room, spawner, caller, launch_check, body=rooms.remote_room_body_async)
+        return room_id
+
+    @atomic_operation('activities.create_launched_room')
+    def kernel_create_launched_room_atomic(self, launch_params):
+        """Комната, заказанная родителем (ТЗ 1.14 §1 п.11–12; записка §4.4): у ребёнка — локальная, без эмиттера,
+        с идентификаторами от родителя. Заказ — корень-тул, корень-агент или вызов комнатного тула с аргументами
+        (функция настройки корневой исполняется здесь, где живёт корневая; аргумент изоляции у ребёнка не действует —
+        комната своя). Только из кода модуля (обычно — модуля старта), не из тела тула."""
+        from kernel.channels.kinds import LaunchParams
+        if not isinstance(launch_params, LaunchParams):
+            raise ActivityParamsError(f'заказ комнаты — LaunchParams, получено {type(launch_params).__name__}')
+        self._door_emitter(None)
+        request = launch_params.request
+        ids = (launch_params.room_id, launch_params.root_id)
+        meta = check_meta_pairs(launch_params.meta)
+        self._emit_before(CREATE_LAUNCHED_ROOM, lambda: ActivityPayload(kind=ROOM, params=request))
+        if isinstance(request, ToolLaunchParams):
+            tool = self._tools.resolve_for_launch(request.tool_name)
+            if tool.is_room_tool:
+                payload, _isolation, arguments = self._tools.room_call_parameters(tool, request, select_isolation=False)
+                root = payload if payload is not None else AgentActivityParams()
+                room_id = self._create_room(None, root, ISOLATION_LOCAL, meta, spawner=tool, arguments=arguments,
+                                            ids=ids)
+            else:
+                room_id = self._create_room(None, request, ISOLATION_LOCAL, meta, ids=ids)
+        else:
+            room_id = self._create_room(None, request, ISOLATION_LOCAL, meta, ids=ids)
+        self._emit_after(CREATE_LAUNCHED_ROOM, lambda: ActivityPayload(activity_id=room_id, kind=ROOM, params=request,
+                                                                       root_activity_id=launch_params.root_id))
         return room_id
 
     def _door_emitter(self, emitter_activity_id):
@@ -896,6 +989,17 @@ class KernelActivityManager(KernelSubsystem):
     @atomic_operation('activities.add_message')
     def kernel_add_message_atomic(self, activity_id, message):
         return self._add(ADD, activity_id, message, None)
+
+    @atomic_operation('activities.add_message_if_absent')
+    def kernel_add_message_if_absent_atomic(self, activity_id, message):
+        """Добавить сообщение в конец ленты, если сообщения с таким id в ней нет (ТЗ 1.14 §1 п.13): общий кирпич
+        перекачек лент процессных комнат — по обе стороны канала и после восстановления из снимка («сверка по id
+        навсегда», 090 §6). `True` — добавлено (с парой событий этой операции); `False` — уже есть, тишина."""
+        activity = self._activity(activity_id)
+        if activity._feed.index_of(message.id) is not None:
+            return False
+        self._add(ADD_IF_ABSENT, activity_id, message, None)
+        return True
 
     @atomic_operation('activities.insert_message_after')
     def kernel_insert_message_after_atomic(self, activity_id, anchor_message_id, message):

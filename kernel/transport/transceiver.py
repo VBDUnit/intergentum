@@ -16,18 +16,15 @@
 """
 import contextvars
 
-from kernel.entities.chunks import BinaryChunk, DetachedBinaryChunk
 from kernel.entities.message import Message
 from kernel.transport.errors import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR,
                                      TransportCapabilityError, TransportClosedError, TransportProtocolError)
-from kernel.transport.protocol import KIND_ERROR, KIND_MESSAGE, TransportProtocol
+from kernel.transport.protocol import KIND_ERROR, KIND_MESSAGE, TransportProtocol, describe_losses
 from kernel.transport.channel import TransportChannel
 from sync.async_floor import AsyncLock, AsyncQueue
 from sync.base import validate_sanity
 from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle, spawn_task
-
-_BINARY = (BinaryChunk, DetachedBinaryChunk)
 
 
 def _severities():
@@ -151,18 +148,9 @@ class Transceiver:
                                        f'приёмопередатчик «{self._name}» закрыт ({self._close_reason})')
 
     def _report_losses(self, message):
-        if not self.capabilities.lossy:
-            return
-        lost = [chunk.visible_name for chunk in message.chunks_non_atomic() if isinstance(chunk, _BINARY)]
-        has_meta = bool(tuple(message.meta.all_pairs_raw()))
-        if lost or has_meta:
-            what = []
-            if lost:
-                what.append('бинарные чанки заглушками: ' + ', '.join(lost))
-            if has_meta:
-                what.append('мета отброшена')
-            self._notify(False, 'transport.lossy_encoding',
-                         f'приёмопередатчик «{self._name}»: протокол с потерями — ' + '; '.join(what))
+        losses = describe_losses(message, self.capabilities)
+        if losses is not None:
+            self._notify(False, 'transport.lossy_encoding', f'приёмопередатчик «{self._name}»: {losses}')
 
     async def _write(self, data):
         await self._write_lock.acquire(sanity=lambda: not self._closed, quantum=self._quantum)

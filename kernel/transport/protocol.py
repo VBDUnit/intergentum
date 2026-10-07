@@ -109,3 +109,22 @@ class TransportProtocol:
 
     def _refuse_objects(self):
         raise TransportCapabilityError(f'протокол {type(self).__name__} объектов не умеет — только сообщения')
+
+
+def describe_losses(message, capabilities):
+    """Что протокол с потерями уронит из сообщения (075 §3.2): текст для оповещения `transport.lossy_encoding` или
+    `None` — потерь нет. Одна правда для всех, кто отправляет протоколом с потерями (приёмопередатчик, канал мира)."""
+    if not capabilities.lossy:
+        return None
+    from kernel.entities.chunks import BinaryChunk, DetachedBinaryChunk
+    lost = [chunk.visible_name for chunk in message.chunks_non_atomic()
+            if isinstance(chunk, (BinaryChunk, DetachedBinaryChunk))]
+    has_meta = bool(tuple(message.meta.all_pairs_raw()))
+    if not lost and not has_meta:
+        return None
+    what = []
+    if lost:
+        what.append('бинарные чанки заглушками: ' + ', '.join(lost))
+    if has_meta:
+        what.append('мета отброшена')
+    return 'протокол с потерями — ' + '; '.join(what)

@@ -28,6 +28,7 @@ from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase,
 from tests.contract.sync._support import DEADLINE, wait_until
 
 __all__ = ('PROTOCOL_NATIVE', 'PROTOCOL_TEXT', 'Finish', 'LaunchParams', 'Wave', 'DEADLINE', 'wait_until',
+           'wait_until_async',
            'as_module', 'memory_endpoint_pair', 'MemoryEndpoint', 'Peer', 'text', 'ChannelsContractCase',
            'ChannelsAsyncContractCase', 'set_dir', 'module_state', 'SETS_DIR')
 
@@ -35,6 +36,18 @@ __all__ = ('PROTOCOL_NATIVE', 'PROTOCOL_TEXT', 'Finish', 'LaunchParams', 'Wave',
 STEP = 0.01
 #: Наборы модулей-фикстур этого захода.
 SETS_DIR = os.path.join(ROOT, 'tests', '_dummies', 'process_rooms')
+
+
+async def wait_until_async(predicate, seconds=DEADLINE):
+    """`wait_until` для асинхронного теста: шаг — `asyncio.sleep`, цикл событий живёт (сток, таймеры)."""
+    import asyncio
+    import time
+    stop = time.monotonic() + seconds
+    while not predicate():
+        if time.monotonic() >= stop:
+            return False
+        await asyncio.sleep(STEP)
+    return True
 
 
 def set_dir(name):
@@ -80,6 +93,13 @@ class MemoryEndpoint(ChannelEndpoint):
             self._signal.wait(lambda: time.monotonic() < stop and not self._closed and not self._peer_closed, STEP)
         except WaitExhaustedError:
             pass
+        found, data = self._inbox.try_dequeue()
+        if found:
+            return data
+        return None if (self._closed or self._peer_closed) else b''
+
+    def try_read(self):
+        """Без ожидания (поток цикла событий): порция, `b''` — пока нет, `None` — конец."""
         found, data = self._inbox.try_dequeue()
         if found:
             return data
@@ -165,6 +185,40 @@ class Peer:
             if time.monotonic() >= stop:
                 return None
             self._pump(STEP)
+
+    async def units_async(self, seconds=0.3):
+        """`units` для асинхронного теста: поток цикла не блокируется (ждать поточным примитивом в нём нельзя)."""
+        import asyncio
+        import time
+        stop = time.monotonic() + seconds
+        while time.monotonic() < stop:
+            self._pump_nowait()
+            await asyncio.sleep(STEP)
+        self._pump_nowait()
+        out, self._units = self._units, []
+        return out
+
+    async def next_unit_async(self, predicate=lambda unit: True, seconds=DEADLINE):
+        """`next_unit` для асинхронного теста."""
+        import asyncio
+        import time
+        stop = time.monotonic() + seconds
+        while True:
+            self._pump_nowait()
+            for index, unit in enumerate(self._units):
+                if predicate(unit):
+                    del self._units[index]
+                    return unit
+            if time.monotonic() >= stop:
+                return None
+            await asyncio.sleep(STEP)
+
+    def _pump_nowait(self):
+        while True:
+            data = self.endpoint.try_read()
+            if not data:
+                return
+            self._units.extend(self._decoder.feed(data))
 
     @staticmethod
     def is_wave(unit, kind=None):

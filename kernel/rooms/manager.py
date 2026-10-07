@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`KernelRoomManager` — ветка изоляции комнат: процесс и контейнер (030 §4.2–4.3; ТЗ 1.14 §1 п.10–15; записка
+`design_process_rooms.md` §4, §8).
+
+Держит планы заказов (что отправить ребёнку), живые удалённые комнаты (процесс, канал, исход), жнецов сносимых детей
+и одну внутреннюю подписку на события добавления сообщения — перекачку вниз: добавленное в ленту удалённой комнаты
+у родителя (кроме положенного самой перекачкой) уходит ребёнку. Ни реестра активностей, ни тела-ждуна локальной
+комнаты здесь нет: они у менеджеров активностей и тулов."""
+import dataclasses
+
+from kernel.activities.errors import IsolationNotSupportedError
+from kernel.channels.kinds import LaunchParams
+from kernel.entities.activity import ISOLATION_CONTAINER, ISOLATION_PROCESS
+from kernel.events import FORM_SYNC
+from kernel.notifications import SEVERITY_WARNING
+from kernel.rooms.remote import RemoteRoom, remote_room_body_async
+from kernel.subsystem import KernelSubsystem
+from sync.collections_rw import ReadWriteDict
+
+#: Операции, добавляющие сообщение в ленту, — их события «после» перекачка вниз отправляет ребёнку (030 §4.2 шаг 7:
+#: «сообщения, добавляемые в ленту комнаты-у-родителя»). Удаления и замены не зеркалируются (ТЗ 1.14 §1 п.13).
+ADD_EVENTS = ('after_kernel_add_message_atomic', 'after_kernel_insert_message_after_atomic',
+              'after_kernel_insert_message_at_atomic', 'after_kernel_add_tool_call_message_atomic',
+              'after_kernel_replace_or_add_message_atomic', 'after_kernel_add_message_if_absent_atomic')
+#: Сколько исходов вышедших детей помнить для диагностики (код выхода по комнате): последние 256.
+FINISHED_MEMORY = 256
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RemotePlan:
+    isolation: str
+    launch: LaunchParams
+
+
+class KernelRoomManager(KernelSubsystem):
+    def __init__(self, kernel):
+        super().__init__(kernel, 'rooms')
+        self._plans = ReadWriteDict('rooms.plans')
+        self._live = ReadWriteDict('rooms.live')
+        self._reapers = ReadWriteDict('rooms.reapers')
+        self._finished = ReadWriteDict('rooms.finished')
+        self._subscriptions = ()
+
+    @property
+    def kernel(self):
+        return self._kernel
+
+    def _start(self):
+        events = self._kernel.events
+        self._subscriptions = tuple(events.kernel_subscribe_atomic(name, self._on_added, FORM_SYNC)
+                                    for name in ADD_EVENTS)
+
+    async def _shutdown_async(self):
+        for room in self._live.values_snapshot():
+            self.reap(room)
+        # Дедлайн жнеца — два шага по `transport_kill_timeout` (вежливо и после убийства) плюс закрытие: ждать дольше
+        # нечего, жнец сам добивает группу процесса.
+        from kernel import system_acts
+        stop = system_acts.monotonic() + 3 * self._kernel.settings.transport_kill_timeout
+        for handle in self._reapers.values_snapshot():
+            try:
+                await handle.result_async(lambda: system_acts.monotonic() < stop)
+            except Exception as error:                   # жнец не должен сорвать остановку — громко
+                self._notify(SEVERITY_WARNING, 'rooms.reaper_failed', f'жнец процесса комнаты: {error!r}')
+
+    # --- режимы ---
+
+    def check_isolation_available(self, isolation):
+        """Умеет ли среда режим (ТЗ 1.14 §1 п.10): нет — `IsolationNotSupportedError` до любой мутации, без перехода к
+        другому режиму (разрешённый, но недоступный режим — ошибка, а не подмена)."""
+        kernel = self._kernel
+        if isolation == ISOLATION_PROCESS:
+            if kernel.launch_configuration is None:
+                raise IsolationNotSupportedError('комната в режиме «process»: процесс собран без конфигурации запуска '
+                                                 '(ядро встроено или собрано без точки входа) — родить ребёнка нечем')
+            return
+        if isolation == ISOLATION_CONTAINER:
+            if not kernel.settings.container_enabled:
+                raise IsolationNotSupportedError('комната в режиме «container»: контейнерная изоляция выключена '
+                                                 '(настройка container_enabled) до решения докер-обвязки')
+            if kernel.launch_configuration is None:
+                raise IsolationNotSupportedError('комната в режиме «container»: процесс собран без конфигурации '
+                                                 'запуска — нечем собрать argv ребёнка')
+            return
+        raise IsolationNotSupportedError(f'режим изоляции «{isolation}» неизвестен подсистеме комнат')
+
+    # --- план и тело ---
+
+    def plan_remote_room(self, room, request, meta):
+        """Заказ ребёнку — из атомарной операции создания комнаты (только запись плана)."""
+        self._plans.set(room.id, RemotePlan(room.isolation, LaunchParams(room.id, room.root_id, request, meta)))
+
+    async def remote_room_body_async(self, room_id):
+        """Тело записи исполнения удалённой комнаты (менеджер тулов зовёт его как тело комнатного тула)."""
+        return await remote_room_body_async(self, room_id)
+
+    def begin(self, room_id):
+        found, plan = self._plans.try_get(room_id)
+        if not found:
+            raise RuntimeError(f'комната {room_id.value}: плана заказа нет — тело удалённой комнаты без создания')
+        self._plans.try_remove(room_id)
+        room = RemoteRoom(self, room_id, plan)
+        self._live.set(room_id, room)
+        return room
+
+    def finish(self, room):
+        self._live.try_remove(room.room_id)
+        self._remember(room)
+        if room.channel is not None:
+            self._kernel.channels.detach_world_channel(room.channel.name)
+
+    def reap(self, room):
+        """Отделённый жнец: снос снаружи, остановка системы, крах тела — процесс уходит, не оставаясь зомби."""
+        self._live.try_remove(room.room_id)
+        if self._reapers.contains(room.room_id):
+            return
+        from kernel.tasks import spawn_detached_kernel_task
+        loop = self._kernel.event_loop
+        if loop is None:
+            return
+
+        def done(handle):
+            self._reapers.try_remove(room.room_id)
+            self._remember(room)
+            if room.channel is not None:
+                self._kernel.channels.detach_world_channel(room.channel.name)
+        handle = spawn_detached_kernel_task(room.reap_async, name=f'rooms.reaper:{room.room_id.value}', loop=loop,
+                                            on_done=done)
+        self._reapers.set(room.room_id, handle)
+
+    def _remember(self, room):
+        self._finished.set(room.room_id, room.exit_code)
+        while self._finished.size() > FINISHED_MEMORY:
+            oldest = self._finished.keys_snapshot()[0]
+            self._finished.try_remove(oldest)
+
+    # --- перекачка вниз ---
+
+    def _on_added(self, payload):
+        found, room = self._live.try_get(payload.activity_id)
+        if found and payload.message is not None:
+            room.offer_down(payload.message)
+        return None
+
+    # --- диагностика (стенд) ---
+
+    def child_process_of(self, room_id):
+        found, room = self._live.try_get(room_id)
+        return room.child if found else None
+
+    def channel_of(self, room_id):
+        found, room = self._live.try_get(room_id)
+        return room.channel if found else None
+
+    def exit_code_of(self, room_id):
+        """Код выхода процесса комнаты, когда он известен; `None` — ещё жив или неизвестна такая комната."""
+        found, code = self._finished.try_get(room_id)
+        return code if found else None
+
+    def reapers_pending(self):
+        return self._reapers.size()
+
+    def debug_snapshot(self):
+        snapshot = super().debug_snapshot()
+        snapshot.update(live=self._live.size(), reapers=self._reapers.size(), plans=self._plans.size())
+        return snapshot

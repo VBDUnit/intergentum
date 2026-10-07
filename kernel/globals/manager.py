@@ -8,24 +8,30 @@
   подключается по `globals_segment`); у корня — фоновый поток обслуживания пула (не зависит от цикла событий и не
   замирает под мировым локом: ребёнку, ждущему кусок, отвечают всегда);
 - обёртки `kernel_global_*_atomic` — сахар над актами, не вторая дверь;
-- `kernel_set_global_variable_atomic` — запись в обход префиксного запрета (приватный акт);
+- `kernel_set_global_variable_atomic` — запись в обход префиксного запрета (приватный акт); внутренний путь ядра,
+  модулю не отдаётся (ТЗ 1.14 §1 п.17);
 - пауза мира — пара идемпотентных функций над ядерным флагом `kernel_pause`;
 - сток журнала — задача: одно событие `global_var_changed_non_atomic` на запись/удаление (в кадре инициатора, вне
-  замков) и зеркалирование в контейнеры; рассылки ещё нет (заход 1.14) — одно оповещение «недоступно».
+  замков) и зеркалирование волной `global_var_changed` (ТЗ 1.14 §1 п.16);
+- приём волн (`attach_channels` — зовёт менеджер каналов при старте): зеркало чужого хранилища применяется в потоке
+  читателя канала внутренним путём (без замка ядра и цикла событий: мировой лок замораживает цикл, а зеркало обязано
+  доезжать); заявка ребёнка на толстый кусок — во входящие корня; начальный слепок контейнеру — применяется так же.
 
 Обёртки `kernel_global_*_atomic`, как все `_atomic`, берут замок ядра (арх 040 §5.2, правка по вердикту 1.8):
 замок реентерабелен, секция хранилища — микросекунды, код под замком кластера домен `KernelLock` не зовёт.
 """
 from kernel import system_acts
-from kernel.action_context import ActionFrame, FRAME_TASK, frame_scope, module_of_identity
+from kernel.action_context import ActionFrame, FRAME_TASK, frame_scope, acting_as_kernel_scope, module_of_identity
 from kernel.acts import names as act_names
 from kernel.atomic import atomic_operation, silent_acts_scope
 from kernel.acts.errors import ActNotRegisteredError
-from kernel.globals.errors import GlobalVariableError
-from kernel.globals.hooks import GlobalsHooks
+from kernel.globals.errors import GlobalStoreStateError, GlobalVariableError
+from kernel.globals.hooks import SKIP_MIRROR, FatRequest, GlobalsHooks
 from kernel.globals.values import HOOKS_KEY
-from kernel.globals.model import GLOBAL_VAR_CHANGED, GLOBAL_VAR_READ, GlobalVarChangedPayload, GlobalVarReadPayload
-from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
+from kernel.globals.model import (FAT_REQUEST_WAVE, GLOBAL_VAR_CHANGED, GLOBAL_VAR_READ, MIRROR_WAVE,
+                                  GlobalVarChangedPayload, GlobalVarReadPayload, fat_request_payload,
+                                  mirror_wave_payload)
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel import language as language_module
 from kernel.tasks import spawn_detached_kernel_task
@@ -43,6 +49,8 @@ ACT_NAMES = (act_names.GLOBAL_VAR_GET_ACT_NAME, act_names.GLOBAL_VAR_TRY_GET_ACT
              act_names.GLOBAL_VAR_KEYS_ACT_NAME, act_names.GLOBAL_VAR_PAIRS_ACT_NAME, act_names.GLOBAL_VAR_INCREMENT_ACT_NAME, act_names.GLOBAL_VAR_DECREMENT_ACT_NAME, act_names.GLOBAL_VAR_ADD_ACT_NAME,
              act_names.GLOBAL_VAR_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_COMPARE_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_READ_BATCH_ACT_NAME, act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME,
              act_names.GLOBAL_VAR_OPEN_ACT_NAME, act_names.GLOBAL_VAR_MAINTAIN_ACT_NAME, act_names.GLOBAL_VAR_CLOSE_ACT_NAME, act_names.GLOBAL_VAR_STATS_ACT_NAME)
+#: Факты корня хранилища о своей машине: слепок контейнеру их не переносит (у контейнера свои ядра и лимиты).
+PROCESS_FACTS = frozenset((CPU_COUNT_NAME,))
 #: Запасной период стока журнала: сток будится записью; раз в секунду — на случай пропущенной побудки.
 DRAIN_PERIOD = 1.0
 #: Предел ожидания остановки фонового потока корня при завершении: такт — миллисекунды.
@@ -71,12 +79,13 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         }
         self._acts = None
         self._segment = None
-        self._hooks = GlobalsHooks(self._wake_drain, self._want_previous, settings.globals_read_events)
+        self._identity = None
+        self._hooks = GlobalsHooks(self._wake_drain, self._want_previous, settings.globals_read_events,
+                                   settings.globals_request_resend)
         self._timer = None
         self._stop = ManualResetEvent('globals.maintenance.stop')
         self._maintenance = None
         self._orphan_maintenance = None
-        self._mirroring_reported = False
 
     # --- жизнь ---
 
@@ -84,11 +93,19 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         acts = self._kernel.acts
         self._acts = {name: acts.kernel_get_act_atomic(name) for name in ACT_NAMES}
         acts.quarantine_for_kernel().set(HOOKS_KEY, self._hooks)
-        self._segment = self._acts[act_names.GLOBAL_VAR_OPEN_ACT_NAME].run(self._segment_setting, dict(self._options)).value
+        self._segment, self._identity = self._acts[act_names.GLOBAL_VAR_OPEN_ACT_NAME].run(
+            self._segment_setting, dict(self._options)).value
         # Язык системы — переменная ядра `kernel_language` (приложение к ТЗ 1.10 §7): читают все, пишет ядро.
+        # Это факты корня своего хранилища, не изменения дерева: волной не едут (у контейнера — свои, ребёнок-процесс
+        # видит их физикой сегмента).
         if self.is_root:
-            self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(language_module.GLOBAL_VARIABLE, self._kernel.language)
-            self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(CPU_COUNT_NAME, self._kernel.cpu_count)
+            token = SKIP_MIRROR.set(True)
+            try:
+                self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(language_module.GLOBAL_VARIABLE,
+                                                                         self._kernel.language)
+                self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(CPU_COUNT_NAME, self._kernel.cpu_count)
+            finally:
+                SKIP_MIRROR.reset(token)
         self._timer = AsyncPeriodicTimer(DRAIN_PERIOD, self._drain_tick, name='globals.changes',
                                          sanity=self._kernel.is_alive, on_error=self._drain_failed)
         if self.is_root:
@@ -128,6 +145,62 @@ class KernelGlobalVariablesManager(KernelSubsystem):
     def segment_name(self):
         """Имя сегмента глобальных — для конфигурации запуска дочерних процессов (070 §2)."""
         return self._segment
+
+    @property
+    def store_identity(self):
+        """Идентичность хранилища этого мира `(имя сегмента, pid корня, жетон старта корня)` — в волнах зеркала:
+        мир с тем же хранилищем изменение уже видит физикой сегмента и волну не применяет."""
+        return self._identity
+
+    # --- рассылка: приём и отправка (ТЗ 1.14 §1 п.16–18) ---
+
+    def attach_channels(self, channels):
+        """Связи с менеджером каналов — зовёт он сам при старте (каналы стартуют после глобальных)."""
+        channels.register_wave_handler(MIRROR_WAVE, self._on_mirror_wave)
+        channels.register_wave_handler(FAT_REQUEST_WAVE, self._on_fat_request_wave)
+        from kernel.channels.kinds import GlobalsSnapshot
+        channels.register_object_handler(GlobalsSnapshot, self._on_snapshot)
+        self._hooks.set_request_sender(self._send_fat_request)
+
+    def _send_fat_request(self, store, pid, token, need):
+        """Из тела акта ребёнка: заявка волной вверх — без замка ядра (ждущий кусок поток мог его держать)."""
+        channels = self._kernel.channels
+        if not channels.has_channel_up():
+            raise GlobalStoreStateError(f'хранилище «{store[0]}»: заявку корню на толстый кусок доставить некому — '
+                                        f'у процесса нет канала вверх к родителю')
+        channels.send_wave_from_any_thread(FAT_REQUEST_WAVE, fat_request_payload(store, pid, token, need))
+
+    def _on_fat_request_wave(self, wave, source):
+        """Поток читателя: заявка ребёнка — во входящие своего хранилища (чужое — не обслуживается)."""
+        if not self.is_root:
+            return
+        payload = wave.payload
+        self._hooks.offer_fat_request(payload['store'],
+                                      FatRequest(int(payload['pid']), int(payload['token']), int(payload['need'])))
+
+    def _on_mirror_wave(self, wave, source):
+        """Поток читателя: изменение из мира с другим хранилищем — применить внутренним путём; своё — нет."""
+        payload = wave.payload
+        if tuple(payload['store']) == self._identity or self._acts is None:
+            return
+        self._apply_mirrored(payload['name'], payload['value'], payload['deleted'])
+
+    def _on_snapshot(self, snapshot, channel):
+        """Начальный слепок глобальных контейнерному ребёнку (у него своё хранилище) — сразу после заказа комнаты."""
+        for name, value in snapshot.pairs:
+            if name not in PROCESS_FACTS:
+                self._apply_mirrored(name, value, False)
+
+    def _apply_mirrored(self, name, value, deleted):
+        token = SKIP_MIRROR.set(True)
+        try:
+            with acting_as_kernel_scope(), silent_acts_scope():
+                if deleted:
+                    self._act(act_names.GLOBAL_VAR_DELETE_ACT_NAME).run(name)
+                else:
+                    self._act(act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME).run(name, value)
+        finally:
+            SKIP_MIRROR.reset(token)
 
     def _act(self, name):
         acts = self._acts
@@ -184,13 +257,19 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         self._mirror(changes)
 
     def _mirror(self, changes):
-        """Зеркалирование в контейнеры — клиент рассылки `kernel_broadcast_atomic` (арх 040 §5а), заход 1.14.
-        До неё — одно оповещение на процесс: контейнерам изменения не доезжают."""
-        if not self._mirroring_reported:
-            self._mirroring_reported = True
-            self._notify(SEVERITY_INFO, 'globals.mirroring_unavailable',
-                         f'зеркалирование глобальных переменных в контейнеры недоступно: рассылки '
-                         f'kernel_broadcast_atomic ещё нет (заход 1.14); изменений не доставлено: {len(changes)} и далее')
+        """Зеркалирование — клиент рассылки `kernel_broadcast_atomic` (арх 040 §5а; ТЗ 1.14 §1 п.16): волна на
+        изменение; применённое из волны обратно не едет (анти-эхо по построению). Волна, не влезшая в рассылку
+        (значение больше потолка волны), — оповещение, не молчание."""
+        from kernel.channels.errors import BroadcastPayloadError
+        broadcast = self._kernel.channels.kernel_broadcast_atomic
+        for change in changes:
+            if change.mirrored:
+                continue
+            try:
+                broadcast(MIRROR_WAVE, mirror_wave_payload(self._identity, change.name, change.value, change.deleted))
+            except BroadcastPayloadError as error:
+                self._notify(SEVERITY_WARNING, 'globals.mirror_failed',
+                             f'изменение глобальной переменной «{change.name}» не зеркалировано: {error}')
 
     def _drain_failed(self, error):
         self._notify(SEVERITY_ERROR, 'globals.drain_failed', f'сток журнала глобальных переменных упал: {error!r}')
@@ -251,8 +330,8 @@ class KernelGlobalVariablesManager(KernelSubsystem):
 
     @atomic_operation('globals.set_bypass')
     def kernel_set_global_variable_atomic(self, name, value):
-        """Запись в обход префиксного запрета (арх 040 §5.1): канонический пользователь — bootstrap, применяющий
-        зеркальную рамку в контейнере; иное применение — нарушение канона, диагностируемое ревью."""
+        """Запись в обход префиксного запрета (арх 040 §5.1) — внутренний путь ядра: модулю не отдаётся (ТЗ 1.14 §1
+        п.17), зеркало контейнеру применяет само ядро."""
         return self._act(act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME).run(name, value).value
 
     # --- пауза мира (арх 040 §5.1) ---
@@ -260,7 +339,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
     @atomic_operation('globals.pause_world')
     def kernel_pause_world_atomic(self):
         """Глобальная пауза: `kernel_pause` := True (идемпотентно). Дети видят сразу (физика сегмента), контейнеры —
-        зеркалированием (заход 1.14). Семантика паузы — у потребителей."""
+        зеркалированием. Семантика паузы — у потребителей."""
         return self._act(act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME).run(PAUSE_NAME, True).value
 
     @atomic_operation('globals.resume_world')

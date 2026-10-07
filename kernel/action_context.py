@@ -115,3 +115,23 @@ def module_of_identity(identity):
 def current_identity():
     """Идентичность вызывающего для владения: `identity_of` имени модуля с вершины стека."""
     return identity_of(current_module())
+
+
+class _KernelIdentityScope:
+    """`with acting_as_kernel_scope():` — участок ядерного кода, действующего от собственного имени, внутри чужого
+    кадра (тело процессной комнаты под кадром тела комнатного тула): процессы и каналы миров принадлежат ядру,
+    талоны их потоков — идентичности ядра. Стек на участке пуст; на выходе — прежний."""
+
+    __slots__ = ('_token',)
+
+    def __enter__(self):
+        self._token = _stack.set(())
+        return None
+
+    def __exit__(self, *exc):
+        _stack.reset(self._token)
+        return False
+
+
+def acting_as_kernel_scope():
+    return _KernelIdentityScope()

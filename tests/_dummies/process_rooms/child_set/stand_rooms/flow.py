@@ -56,7 +56,7 @@ async def stand_nest():
     """Корень ребёнка, который сам заводит процессную комнату (внук) с корнем `stand_wait_wave` и ждёт её."""
     from kernel.entities.activity import ToolLaunchParams
     ctx = state.CTX
-    me = ctx.kernel_get_current_activity_atomic()
+    me = ctx.kernel_get_current_activity_atomic().id
     room_id = ctx.kernel_create_tool_room_atomic(me, ToolLaunchParams('stand_wait_wave'), 'process')
     await ctx.kernel_wait_activity_gone_async(room_id)
     return 'nest done'
@@ -94,7 +94,8 @@ def register_tools(ctx):
     root = RoomAgentRootCreateParameters(configure_agent, isolation_argument='isolation', allow_local=True,
                                          allow_process=True)
     ctx.kernel_register_agent_room_tool_atomic('stand_agent_room', DESCRIPTION,
-                                               (_argument('isolation', True), _argument('task')), root)
+                                               (_argument('isolation', True), _argument('task')), root,
+                                               default_timeout=0)
 
 
 # --- сторона ребёнка ---
@@ -195,7 +196,12 @@ async def _owner_objects():
 async def on_all_loaded(payload):
     from kernel.events import FORM_SYNC
     ctx = state.CTX
-    launch = await asyncio.wait_for(state.HANDLE.pop_owner_object_async(), LAUNCH_TIMEOUT)
+    from kernel.transport import TransportClosedError, TransportProtocolError
+    try:
+        launch = await asyncio.wait_for(state.HANDLE.pop_owner_object_async(), LAUNCH_TIMEOUT)
+    except (TransportClosedError, TransportProtocolError):   # канал умер до заказа (мусор, обрыв): честно выйти с ошибкой
+        await ctx.kernel_shutdown_async(1)
+        return
     for name in ADD_EVENTS:
         ctx.kernel_subscribe_atomic(name, _on_root_feed_added, FORM_SYNC)
     ctx.kernel_subscribe_atomic('after_kernel_delete_activity_atomic', _on_room_deleted, FORM_SYNC)

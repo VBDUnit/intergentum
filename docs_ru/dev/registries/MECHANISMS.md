@@ -87,6 +87,7 @@
 | `identity_of` | `kernel/action_context.py` | Идентичность владения по имени модуля — единственное место вывода (арх 040 §2.1; арх 060 «Имя модуля»: |
 | `module_of_identity` | `kernel/action_context.py` | Обратно: имя модуля для кадра контекста по идентичности владения; у ядра модуля нет — `None` |
 | `current_identity` | `kernel/action_context.py` | Идентичность вызывающего для владения: `identity_of` имени модуля с вершины стека. |
+| `acting_as_kernel_scope` | `kernel/action_context.py` | — |
 | `AtomicPostfixError` | `kernel/atomic.py` | Имя функции и декоратор расходятся: обещание без исполнения или исполнение без обещания. |
 | `KernelGateError` | `kernel/atomic.py` | Гейт белого списка З-10: запрещённое из-под замка / из синхронного обработчика. |
 | `OperationDeadlineError` | `kernel/atomic.py` | Дедлайн `_long_atomic` истёк в точке проверки `check_deadline()`. |

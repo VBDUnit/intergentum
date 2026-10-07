@@ -34,3 +34,21 @@ class GlobalVarChangedPayload(EventPayload):
     deleted: bool = False
     previous: object = None
     has_previous: bool = False
+
+
+#: Волна зеркалирования глобальных (ТЗ 1.14 §1 п.16; записка `design_process_rooms.md` §6): изменение в хранилище
+#: одного мира — всем остальным; применяют только миры с другим хранилищем (контейнер со своим сегментом).
+MIRROR_WAVE = 'global_var_changed'
+#: Волна заявки корню на толстый кусок (ТЗ 1.14 §2.8): ребёнок хранилища → корень хранилища.
+FAT_REQUEST_WAVE = 'globals.fat_request'
+
+
+def mirror_wave_payload(store, name, value=None, deleted=False):
+    """Нагрузка волны зеркалирования: идентичность хранилища-источника `(имя, pid корня, жетон)`, имя (casefold),
+    значение или признак удаления."""
+    return {'store': tuple(store), 'name': name, 'value': None if deleted else value, 'deleted': bool(deleted)}
+
+
+def fat_request_payload(store, pid, token, need):
+    """Нагрузка волны заявки на толстый кусок: хранилище, личность заявителя (pid + жетон старта), байт нагрузки."""
+    return {'store': tuple(store), 'pid': pid, 'token': token, 'need': need}

@@ -28,6 +28,7 @@ from kernel.lib.toml_update import TomlUpdateError, update_values
 from kernel.lib.validation import ValidationError, validate
 from kernel.modules import discovery, integrity, loader
 from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
+                                    JOURNAL_STDIO_HANDLE,
                                     JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
                                     ModuleContext)
 from kernel.modules.errors import (ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError,
@@ -491,6 +492,8 @@ class KernelModuleManager(KernelSubsystem):
                 return True
             if kind == JOURNAL_EVENT_KIND:
                 return bool(kernel.events.kernel_delete_event_kinds_of_atomic(record.name, (key,)))
+            if kind == JOURNAL_STDIO_HANDLE:
+                return kernel.channels.kernel_release_stdio_handle_of_atomic(record.name)
         except (ToolNotFoundError, EffectorNotRegisteredError, PublicFunctionNotFoundError):
             return False
         except Exception as error:                       # снятие остатка не должно сорвать выгрузку — громко

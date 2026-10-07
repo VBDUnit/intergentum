@@ -259,7 +259,8 @@ def _params(options, prefix):
 
 
 def open_stores(segment, options, *, quarantine):
-    """Корень (`segment=None`): убрать сирот, создать оба хранилища; ребёнок: подключиться по имени. → имя."""
+    """Корень (`segment=None`): убрать сирот, создать оба хранилища; ребёнок: подключиться по имени.
+    → `(имя, идентичность обычного хранилища)` — идентичность едет в волнах зеркалирования (ТЗ 1.14 §1 п.16)."""
     if quarantine.contains(ORDINARY_KEY):
         raise GlobalStoreStateError('хранилище глобальных переменных уже подключено в этом процессе')
     found, hooks = quarantine.try_get(HOOKS_KEY)
@@ -285,11 +286,12 @@ def open_stores(segment, options, *, quarantine):
             raise
     if found:
         ordinary.hooks = kernel.hooks = hooks
+        hooks.adopt_stores((ordinary.identity, kernel.identity))
     quarantine.set(ORDINARY_KEY, ordinary)
     quarantine.set(KERNEL_KEY, kernel)
     if segment is None:
         kernel.write(PAUSE_NAME, _encode(False))           # первый ядерный флаг есть с порога: пауза снята
-    return base
+    return (base, ordinary.identity)
 
 
 def maintain(*, quarantine):

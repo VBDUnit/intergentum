@@ -85,9 +85,13 @@ class RoomRootCreateParameters:
 class RoomToolRootCreateParameters(RoomRootCreateParameters):
     """Корень — тул: корневая строится из нагрузки тула высшего порядка (съеденный распознавателем следующий вызов
     под аргументом `tool`); `wraps_next_call` у такого тула ставит ядро. `isolation_argument` — имя текстового
-    аргумента с режимом изоляции комнаты; нет — локальная."""
+    аргумента с режимом изоляции комнаты. Флаги `allow_*` — в каких режимах комнату можно запускать (ТЗ 1.14 §1
+    п.10): хотя бы один; режим не указан при вызове — первый разрешённый (`local` → `process` → `container`)."""
 
     isolation_argument: str | None = None
+    allow_local: bool = True
+    allow_process: bool = False
+    allow_container: bool = False
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -100,6 +104,9 @@ class RoomAgentRootCreateParameters(RoomRootCreateParameters):
 
     configure: object
     isolation_argument: str | None = None
+    allow_local: bool = True
+    allow_process: bool = False
+    allow_container: bool = False
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -250,3 +257,10 @@ class SimpleToolRegistration:
 
     tool: ToolInfo
     act_name: str | None
+
+
+def allowed_isolations(root):
+    """Разрешённые режимы декларации корня комнатного тула по порядку выбора (ТЗ 1.14 §1 п.10)."""
+    from kernel.entities.activity import ISOLATION_CONTAINER, ISOLATION_LOCAL, ISOLATION_PROCESS
+    return tuple(mode for mode, allowed in ((ISOLATION_LOCAL, root.allow_local), (ISOLATION_PROCESS, root.allow_process),
+                                            (ISOLATION_CONTAINER, root.allow_container)) if allowed)

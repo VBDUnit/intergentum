@@ -8,7 +8,7 @@ import os
 
 from kernel.globals import MIRROR_WAVE, mirror_wave_payload
 from tests.contract.kernel.process_rooms._support import (ChannelsAsyncContractCase, Peer, Wave, as_module,
-                                                          wait_until)
+                                                          wait_until_async)
 
 
 def _foreign_store():
@@ -21,7 +21,7 @@ class MirroringTest(ChannelsAsyncContractCase):
         _child, peer = self.world(kernel)
         with as_module('writer'):
             kernel.globals.kernel_global_set_atomic('mirrored_value', 41)
-        unit = peer.next_unit(lambda unit: Peer.is_wave(unit, MIRROR_WAVE))
+        unit = await peer.next_unit_async(lambda unit: Peer.is_wave(unit, MIRROR_WAVE))
         self.assertIsNotNone(unit, 'изменение уехало волной')
         payload = unit.value.payload
         self.assertEqual(payload['store'], kernel.globals.store_identity)
@@ -33,9 +33,9 @@ class MirroringTest(ChannelsAsyncContractCase):
         _second, second_peer = self.world(kernel, 'second')
         wave = Wave(os.urandom(16), MIRROR_WAVE, mirror_wave_payload(_foreign_store(), 'from_container', 'привет'))
         first_peer.send_object(wave)
-        self.assertTrue(wait_until(lambda: kernel.globals.kernel_global_try_get_atomic('from_container')
+        self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_try_get_atomic('from_container')
                                    == (True, 'привет')), 'чужое хранилище — применено')
-        waves = [unit for unit in second_peer.units(0.5) if Peer.is_wave(unit, MIRROR_WAVE)]
+        waves = [unit for unit in await second_peer.units_async(0.5) if Peer.is_wave(unit, MIRROR_WAVE)]
         self.assertEqual([unit.value.wave_id for unit in waves], [wave.wave_id],
                          'соседу — только пересланная исходная волна, своей новой нет')
 
@@ -43,7 +43,7 @@ class MirroringTest(ChannelsAsyncContractCase):
         kernel, _ = self.make_channels_kernel()
         _child, peer = self.world(kernel)
         peer.send_object(Wave(os.urandom(16), MIRROR_WAVE, mirror_wave_payload(_foreign_store(), 'kernel_pause', True)))
-        self.assertTrue(wait_until(lambda: kernel.globals.kernel_global_try_get_atomic('kernel_pause') == (True, True)),
+        self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_try_get_atomic('kernel_pause') == (True, True)),
                         'пауза доезжает в мир с другим хранилищем зеркалом')
 
     async def test_own_store_wave_is_not_applied(self):
@@ -51,7 +51,7 @@ class MirroringTest(ChannelsAsyncContractCase):
         _child, peer = self.world(kernel)
         own = mirror_wave_payload(kernel.globals.store_identity, 'same_store_value', 'не применять')
         peer.send_object(Wave(os.urandom(16), MIRROR_WAVE, own))
-        self.assertTrue(wait_until(lambda: kernel.channels.dedup.size() >= 1))
+        self.assertTrue(await wait_until_async(lambda: kernel.channels.dedup.size() >= 1))
         self.assertEqual(kernel.globals.kernel_global_try_get_atomic('same_store_value'), (False, None),
                          'физика сегмента уже всё сделала — повторной записи нет')
 
@@ -62,7 +62,7 @@ class MirroringTest(ChannelsAsyncContractCase):
         _child, peer = self.world(kernel)
         peer.send_object(Wave(os.urandom(16), MIRROR_WAVE,
                               mirror_wave_payload(_foreign_store(), 'doomed', deleted=True)))
-        self.assertTrue(wait_until(lambda: kernel.globals.kernel_global_try_get_atomic('doomed') == (False, None)))
+        self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_try_get_atomic('doomed') == (False, None)))
 
 
 class MailboxGoneTest(ChannelsAsyncContractCase):

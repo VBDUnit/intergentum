@@ -72,7 +72,7 @@ class LaunchedRoomTest(ChannelsContractCase):
                                              allow_process=True)
         with as_module('rooms_owner'):
             kernel.tools.kernel_register_agent_room_tool_atomic(
-                'agent_room', DESCRIPTION, (A('isolation', optional=True), A('task')), root)
+                'agent_room', DESCRIPTION, (A('isolation', optional=True), A('task')), root, default_timeout=0)
         launch, room_id = self._launch(kernel, ToolLaunchParams('agent_room', (('isolation', 'process'),
                                                                                 ('task', 'посчитать'))))
         room = kernel.activities.kernel_get_activity_atomic(room_id)
