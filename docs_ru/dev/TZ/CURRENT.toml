@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро и слой примитивов sync/ (модули — чужая область)
-tz = "TZ_phase1_14_process_rooms_and_broadcast"  # часть А: канал процесса, рассылка, процессная комната (TZ_phase1_14_process_rooms_and_broadcast.md)
+area = "modules"                                  # модули (ядро и sync/ — read-only)
+tz = "TZ_phase1_14_process_rooms_and_broadcast"  # часть Б: модуль bootstrap (TZ_phase1_14_process_rooms_and_broadcast.md)
