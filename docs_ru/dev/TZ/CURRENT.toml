@@ -6,4 +6,4 @@
 
 [session]
 area = "kernel"                                   # ядро и слой примитивов sync/ (модули — чужая область)
-tz = "TZ_phase1_13_modules_manager"              # менеджер модулей, ModuleContext, остановка системы (TZ_phase1_13_modules_manager.md)
+tz = "TZ_phase1_14_process_rooms_and_broadcast"  # часть А: канал процесса, рассылка, процессная комната (TZ_phase1_14_process_rooms_and_broadcast.md)
