@@ -53,6 +53,44 @@
 - **Навыки** — `kernel` §3 п.7 и §7 (как сделан контекст, завершение), `modules` §2, §5, §7, §8, §12,
   `events-manager`, `event-handlers` (имена событий, дверь снятия типов).
 
+## Сделано по вердиктам к отчёту (второй круг: «затести качественно»)
+
+- **Вердикт 1 — двери контекста.** Отдельное семейство декораторов `kernel/modules/doors.py`: `@atomic_door`,
+  `@long_atomic_door`, `@non_atomic_door`, `@async_door`. При объявлении — постфикс метода равен классу двери и
+  `async def` только у `_async` (иначе класс контекста не создаётся); при вызове — «жив», кадр `module_function`,
+  класс двери в контексте; цель `self._invoke(...)`/`_invoke_async` обязана быть того же класса (`check_target`),
+  вызов мимо двери — `ContextDoorError`; `check_context_doors(ModuleContext)` при импорте. Линтер:
+  правило `context_door_match` (`tools/lint/rules_context.py`, пара фикстур) — дверь на каждом `kernel_*`-методе
+  класса-контекста, `async def` ↔ `_async`, ожидание только за `_async`, каждое имя `kernel_*` в теле — того же
+  класса, `_invoke_async` только за `_async`. Попутно: `core.own_nodes` не заходил внутрь вложенной функции, стоящей
+  прямо в теле, только во вложенные глубже — поправлено (прогон репозитория не изменился).
+- **Вердикт 3 — счётчик живых вызовов.** `_ModuleRecord.active_calls` (`Atomic`), наружу — `ModuleInfo.active_public_calls`.
+  Вход в вызов (`_enter_call`): разрешение → аргументы → инкремент → перепроверка состояния (увидел `unloading` —
+  откат и `ModuleUnloadingError`); порядок «инкремент, затем проверка» против атомарной пометки `unloading`
+  закрывает окно между «разрешено» и «помечен». Выгрузка после пометки ждёт нуля в пределах `modules_unload_timeout`
+  (`_drain_public_calls`, побудка `AsyncAutoResetEvent` из любого потока через `set_from_thread`), настройка
+  `modules_unload_wait_public_calls` (True) её выключает; живые вызовы на дедлайне — WARNING `modules.unload_busy`.
+- **Зоопарк на живом ядре** (`tests/_dummies/modules_manager/zoo/`, `tests/stand/modules_manager/test_zoo_stand.py`,
+  10 тестов; набор копируется во временную папку на класс, чтобы портить файлы): аккуратный `zoo_acts` (акт
+  `zoo.acts.double`, тень `sys.hostname` с вызовом оригинала, тип события + подписка на него, три публичные функции,
+  глобальная переменная — снимает всё сам: ноль предупреждений), ленивый `zoo_tools` (внешний тул зовёт акты модуля
+  и ядра в комнате — результат в ленте; не внешний тул получает `ActNotAllowedError`; утверждение в дереве
+  синхронно и асинхронно; анализатор `try_invoke`/`invoke_async`; публичные функции; требует `zoo_acts`; в `unload`
+  ничего не снимает — ровно восемь WARNING `modules.registration_auto_removed`, по одной на регистрацию, и ноль
+  `modules.journal_gap`), хрупкий `zoo_fragile` (`init` падает: некритичный — в отчёт и ERROR, критичный —
+  `ModuleLoadError`). Проверено: порядок загрузки по зависимости; критичность видна в справке и в подписках;
+  полулокальная мета владельца читается всеми, чужая запись — `MetaAccessError`, локальная чужому не видна и
+  одноимённая своя не конфликтует; `kernel_*`-глобальные (в любом регистре) модулю не пишутся; вызов публичной
+  функции внутри `module_unloading_atomic` — `ModuleUnloadingError`, `kernel_module_exists_atomic` уже «нет»;
+  после выгрузки акт снят, тень снята (оригинал отвечает сам), тип события и глобальная переменная сняты, реестры
+  тулов/актов/эффекторов/типов пусты; хеш: перечень `tools/module_hash.py` → загрузка; порча `acts/double.py` →
+  `modules.integrity_failed` с именем файла, зависимый `zoo_tools` — `modules.dependency_unmet`; критичный → `ModuleLoadError`;
+  восстановление файла → грузится.
+- **Найдено зоопарком и закрыто:** навык `modules` §5 велит в `unload` «снять типы событий», а двери для этого у
+  модуля не было (только шов `kernel_delete_event_kinds_of_atomic` для ядра) — аккуратный модуль не мог быть аккуратным.
+  Добавлена `kernel_delete_event_kind_atomic(name) → bool` у менеджера событий (только своё; чужое и ядерное —
+  `EventKindError`; подписки на снятый тип — с предупреждением) и дверь контекста с записью в журнал; contract-тест.
+
 ## Не сделано
 
 - Модули-образцы небезопасного модуля — отдельным заходом модулей (решение архитектора).
@@ -71,9 +109,12 @@
 2. **Политика выгрузки при зависших телах.** После дедлайна `modules_unload_timeout` тулы и эффекторы снимаются
    принудительно (`kernel_discard_*`), а дорабатывающие тела финишируют «после удаления». Это цена завершения
    системы; в канон 060 «ждёт завершения» стоит дописать дедлайн и принудительное снятие (ТЗ §1 п.9).
-3. **Чужой долгий вызов публичной функции выгружаемого модуля** не ждётся и не прерывается (записка §3.2): при
-   завершении системы это осознанная цена. Подтвердить или завести счётчик идущих вызовов (камень 3 записки о
-   горячей выгрузке) уже сейчас.
+3. **Чужой долгий вызов публичной функции выгружаемого модуля** — по вердикту заведён счётчик и ожидание
+   (см. «Сделано по вердиктам»); прерывание вызова — возможная настройка позже, как сказано архитектором.
+4. **Дверь снятия своего типа события.** Арх 050 говорит о типах, что «живут вечно вместе с владельцем-ядром», а
+   о типах модулей — что их снимает выгрузка; навык `modules` велит модулю снимать типы в `unload` самому. Двери
+   для этого не было — добавлена `kernel_delete_event_kind_atomic(name)`. Прошу закрепить в арх 050 / 060 (или
+   сказать, что модуль типы не снимает, тогда дверь убрать и поправить навык).
 
 ## Что нашёл в канонах
 
@@ -112,6 +153,11 @@
   `kernel_delete_all_effectors_of_atomic`, `kernel_delete_event_kinds_of_atomic`,
   `kernel_unregister_all_public_functions_of_atomic`; `Kernel.kernel_shutdown_async`, `KernelSubsystem._shutdown_async`;
   `set_module_timeout_overrides` (переименование шва 1.10).
+- Второй круг: `kernel/modules/doors.py` (`atomic_door`, `long_atomic_door`, `non_atomic_door`, `async_door`,
+  `check_target`, `check_context_doors`, `current_door`, `door_class_of`, `ContextDoorError`, `DOOR_*`) — семейство
+  дверей по вердикту, декоратор замка не подходит (двойной захват и двойной кадр); правило линтера `context_door_match`
+  (`tools/lint/rules_context.py`); `ModuleInfo.active_public_calls`, настройка `modules_unload_wait_public_calls`,
+  код `modules.unload_busy`; `kernel_delete_event_kind_atomic` у менеджера событий и у контекста.
 - Настройки `modules_*`; коды оповещений `modules.*` (folder_skipped, candidate_rejected, name_collision,
   unsafe_refused, disabled, integrity_failed, dependency_cycle, dependency_unmet, init_failed, slow_init,
   unload_failed, unload_timeout, registration_auto_removed, journal_gap, auto_remove_failed, veto_ignored,
@@ -136,6 +182,10 @@
   теста, не кода): порядок перечня — по casefold (канон 060); второе ядро в одном тесте; фикстура записи настроек —
   свой модуль и копия на класс (одно имя пакета на процесс); `CONTEXT_SHAPED_DOORS` в тесте полноты.
 - Тест `test_timeouts` менеджера тулов — на новое имя шва.
+- Второй круг: `test_doors.py` (двери: объявление, `async def`, класс цели, мимо двери, вложенные двери, кадр и
+  «жив» — 9), `ActiveCallsTest` в `test_public_functions.py` (счётчик, ожидание и отказ новым, дедлайн, выключенное
+  ожидание — 4), `tests/lint/context_door_match/{bad,good}.py`, `OwnerDeletesKindTest` у событий (1), зоопарк (10).
+  Итого contract менеджера модулей — 92, стенд — 12.
 
 ## Прогон
 

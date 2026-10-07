@@ -44,6 +44,9 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.registry import EntityRegistry
 from kernel.subsystem import KernelSubsystem
 from kernel.tools.errors import ToolInUseError, ToolNotFoundError
+from sync import settings as sync_settings
+from sync.async_floor import AsyncAutoResetEvent
+from sync.atomic import Atomic
 from kernel.multimodal.errors import EffectorInUseError, EffectorNotRegisteredError
 
 #: Копия настроек модуля для контекста — глубокая по словарям и спискам (значения TOML — скаляры).
@@ -59,7 +62,7 @@ class _ModuleRecord:
     """Запись реестра модулей (внутренняя; наружу — `ModuleInfo`)."""
 
     __slots__ = ('name', 'path', 'folder_name', 'manifest', 'entry', 'settings', 'tool_timeouts', 'unsafe', 'state',
-                 'failure', 'context', 'functions', 'meta', 'order')
+                 'failure', 'context', 'functions', 'meta', 'order', 'active_calls')
 
     def __init__(self, candidate, entry):
         self.name = candidate.name
@@ -76,6 +79,8 @@ class _ModuleRecord:
         self.functions = None
         self.meta = Meta(f'module:{candidate.name}')
         self.order = None
+        #: Живые вызовы публичных функций модуля (вердикт к отчёту 1.13, в.3): выгрузка ждёт нуля до дедлайна.
+        self.active_calls = Atomic(0)
 
     @property
     def critical(self):
@@ -89,7 +94,8 @@ class _ModuleRecord:
         manifest = self.manifest
         return ModuleInfo(self.name, self.path, self.critical, self.entry.files is not None, self.unsafe,
                           manifest.priority if manifest is not None else 0.0, self.requires,
-                          manifest.disabled if manifest is not None else False, self.state, self.failure)
+                          manifest.disabled if manifest is not None else False, self.state, self.failure,
+                          self.active_calls.get())
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -122,6 +128,9 @@ class KernelModuleManager(KernelSubsystem):
         self._allow_unsafe = settings.modules_allow_unsafe
         self._unload_timeout = settings.modules_unload_timeout
         self._init_warning = settings.modules_init_warning
+        self._wait_public_calls = settings.modules_unload_wait_public_calls
+        self._quantum = settings.tools_wait_quantum
+        self._calls_changed = AsyncAutoResetEvent(name='modules.calls_changed')
 
     # --- сборка ---
 
@@ -391,6 +400,7 @@ class KernelModuleManager(KernelSubsystem):
         self._mark_unloading_atomic(record)
         with frame_scope(ActionFrame(kind=FRAME_MODULE_FUNCTION, module=name, entity='unload')):
             await self._drain_entities(record)
+            await self._drain_public_calls(record)
             error_text = self._call_protocol(record, 'unload', record.context)
             if error_text is not None:
                 self._notify(SEVERITY_ERROR, 'modules.unload_failed', f'unload модуля «{name}» упал: {error_text}')
@@ -414,6 +424,27 @@ class KernelModuleManager(KernelSubsystem):
             self._notify(SEVERITY_WARNING, 'modules.unload_timeout',
                          f'модуль «{name}»: живые исполнения тулов или эффекторов не завершились за '
                          f'{self._unload_timeout} с — выгрузка продолжается, остатки снимаются принудительно')
+
+    def _quantum_value(self):
+        return self._quantum if self._quantum is not None else sync_settings.current().quantum
+
+    async def _drain_public_calls(self, record):
+        """Живые вызовы публичных функций модуля: новых после `unloading` нет (счётчик берётся с перепроверкой
+        состояния), текущие ждутся до `modules_unload_timeout` при `modules_unload_wait_public_calls`; дедлайн вышел
+        или ожидание выключено при живых вызовах — WARNING `modules.unload_busy`, выгрузка продолжается."""
+        if record.active_calls.get() == 0:
+            return
+        deadline = system_acts.monotonic() + self._unload_timeout
+        while self._wait_public_calls and record.active_calls.get() > 0:
+            if not self._kernel.is_alive() or system_acts.monotonic() >= deadline:
+                break
+            await self._calls_changed.try_wait_for(self._quantum_value())
+        busy = record.active_calls.get()
+        if busy > 0:
+            self._notify(SEVERITY_WARNING, 'modules.unload_busy',
+                         f'модуль «{record.name}»: {busy} живых вызовов публичных функций на момент выгрузки '
+                         f'({"дедлайн " + str(self._unload_timeout) + " с вышел" if self._wait_public_calls else "ожидание выключено настройкой"}) — '
+                         f'выгрузка продолжается, вызовы завершатся на выгруженном модуле')
 
     def _remove_leftovers(self, record):
         """Остатки журнала контекста в обратном порядке регистрации — с предупреждением по каждому."""
@@ -657,13 +688,37 @@ class KernelModuleManager(KernelSubsystem):
     def _frame(entry):
         return frame_scope(ActionFrame(kind=FRAME_PUBLIC_FUNCTION, module=entry.module, entity=entry.name))
 
+    def _enter_call(self, module, function, function_class, args, kwargs):
+        """Вход в вызов публичной функции: разрешение, аргументы, счётчик живых вызовов с перепроверкой состояния.
+
+        Порядок «инкремент, затем перепроверка» закрывает гонку с выгрузкой: пометка `unloading` атомарна, а ожидание
+        нуля счётчика идёт после неё; значит, либо перепроверка видит `loaded` — и выгрузка увидит наш инкремент,
+        либо видит `unloading` — и вызов отказывается, откатив счётчик. Без перепроверки вызов мог бы проскочить между
+        «разрешено» и «помечен» и исполняться на уже выгружаемом модуле."""
+        entry = self._resolve(module, function, function_class)
+        self._check_arguments(args, kwargs)
+        record = self._registry.get(entry.module)
+        record.active_calls.add(1)
+        if record.state != STATE_LOADED:
+            self._leave_call(record)
+            raise ModuleUnloadingError(f'модуль «{record.name}» выгружается: новых вызовов нет')
+        return entry, record
+
+    def _leave_call(self, record):
+        if record.active_calls.add(-1) == 1:            # add возвращает прежнее значение: ушёл последний
+            loop = self._kernel.event_loop               # побудка из любого потока — в поток цикла; цикла нет —
+            if loop is not None:                        # ждать некому, выгрузка проверяет счётчик по кванту
+                self._calls_changed.set_from_thread(loop)
+
     @atomic_operation('modules.call_function')
     def kernel_call_module_function_atomic(self, module, function, *args, **kwargs):
         """Вызов атомарно-быстрой публичной функции под замком; класс обязан совпасть (арх 060)."""
-        entry = self._resolve(module, function, FUNCTION_ATOMIC)
-        self._check_arguments(args, kwargs)
-        with self._frame(entry):
-            result = entry.function(*args, **kwargs)
+        entry, record = self._enter_call(module, function, FUNCTION_ATOMIC, args, kwargs)
+        try:
+            with self._frame(entry):
+                result = entry.function(*args, **kwargs)
+        finally:
+            self._leave_call(record)
         if inspect.isawaitable(result):
             if inspect.iscoroutine(result):
                 result.close()
@@ -673,17 +728,21 @@ class KernelModuleManager(KernelSubsystem):
 
     def kernel_call_module_function_non_atomic(self, module, function, *args, **kwargs):
         """Вызов долгой синхронной публичной функции вне замка."""
-        entry = self._resolve(module, function, FUNCTION_NON_ATOMIC)
-        self._check_arguments(args, kwargs)
-        with self._frame(entry):
-            return entry.function(*args, **kwargs)
+        entry, record = self._enter_call(module, function, FUNCTION_NON_ATOMIC, args, kwargs)
+        try:
+            with self._frame(entry):
+                return entry.function(*args, **kwargs)
+        finally:
+            self._leave_call(record)
 
     async def kernel_call_module_function_async(self, module, function, *args, **kwargs):
         """Вызов асинхронной публичной функции."""
-        entry = self._resolve(module, function, FUNCTION_ASYNC)
-        self._check_arguments(args, kwargs)
-        with self._frame(entry):
-            return await entry.function(*args, **kwargs)
+        entry, record = self._enter_call(module, function, FUNCTION_ASYNC, args, kwargs)
+        try:
+            with self._frame(entry):
+                return await entry.function(*args, **kwargs)
+        finally:
+            self._leave_call(record)
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()

@@ -138,6 +138,8 @@ class ModuleInfo:
     disabled: bool
     state: str
     failure: str | None
+    #: Живые вызовы публичных функций модуля на момент снимка (выгрузка ждёт нуля до дедлайна).
+    active_public_calls: int
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

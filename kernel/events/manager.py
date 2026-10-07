@@ -153,6 +153,20 @@ class KernelEventManager(KernelSubsystem):
             raise EventKindError(f'тип события «{name}» уже зарегистрирован (владелец «{self._state(name).kind.owner}»)')
         return kind
 
+    @atomic_operation('events.delete_kind')
+    def kernel_delete_event_kind_atomic(self, name):
+        """Снять свой тип события (порядок `unload`: модуль снимает типы сам, навык `modules` §5): `True` — был,
+        `False` — уже нет; чужой или ядерный — ошибка; подписки на него снимаются с предупреждением по каждой."""
+        key = name.casefold() if isinstance(name, str) else None
+        state = self._kinds.get(key) if key is not None else None
+        if state is None:
+            return False
+        owner = self._owner()
+        if state.kind.owner != owner:
+            raise EventKindError(f'тип события «{name}» принадлежит «{state.kind.owner}», снимает «{owner}»: '
+                                 f'чужие типы не снимают')
+        return bool(self.kernel_delete_event_kinds_of_atomic(owner, (key,)))
+
     @atomic_operation('events.delete_kinds_of')
     def kernel_delete_event_kinds_of_atomic(self, module, names=None):
         """Снять типы событий владельца (выгрузка модуля, 060: тип живёт, пока жив владелец): все или только

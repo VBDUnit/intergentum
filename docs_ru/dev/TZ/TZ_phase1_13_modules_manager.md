@@ -181,6 +181,14 @@
     автоснятия, `kernel_attach_event_loop_non_atomic`, `kernel_load_modules_non_atomic`, `kernel_configure_room_root_atomic`,
     `kernel_finish_activity_atomic`, `kernel_place_message_atomic`, `kernel_delete_room_contents_long_atomic`,
     `kernel_advance_world_epoch_atomic` и т. п.) — иначе поверхность разъедется с подсистемами молча.
+    *Вердикт ко второму кругу:* у делегатов **своё семейство дверей** (`kernel/modules/doors.py`: `@atomic_door`,
+    `@long_atomic_door`, `@non_atomic_door`, `@async_door`), не декоратор замка: дверь сверяет постфикс и `async def`
+    при объявлении, при вызове проверяет «жив», открывает кадр и держит класс двери; цель `_invoke` обязана быть того
+    же класса (`ContextDoorError`), класс целиком — `check_context_doors`; статически — линтер `context_door_match`.
+17. **Счётчик живых вызовов публичных функций** *(вердикт ко второму кругу)*: `ModuleInfo.active_public_calls`;
+    инкремент перед вызовом с перепроверкой состояния (гонка с пометкой `unloading` закрыта по построению); выгрузка
+    после пометки ждёт нуля в пределах `modules_unload_timeout` (`modules_unload_wait_public_calls`, по умолчанию
+    включено), на дедлайне — WARNING `modules.unload_busy` и продолжение; прерывание вызова — возможная настройка позже.
 17. **Подстановка идентичности** — кадр `ActionFrame(kind=FRAME_MODULE_FUNCTION, module=имя)` на каждом вызове через
     контекст (так тул модуля B, позванный из обработчика A, действует как B). Перед кадром — проверка «жив»:
     погашенный контекст бросает `ModuleContextDeadError` с именем модуля-зомби на любой метод, включая
@@ -261,6 +269,7 @@ WARNING `modules.shutdown_without_unload`, если есть загруженн�
 ### 2.4 Настройки ядра (`kernel/settings.py`, `MODULES_SETTING_SPECS`)
 `modules_allow_unsafe` (`False`), `modules_unload_timeout` (30 с), `modules_hash_chunk_bytes` (4 МиБ),
 `modules_init_warning` (0 — выключено; `init` дольше порога → WARNING `modules.slow_init` — диагностика «тяжёлое в init»).
+`modules_unload_wait_public_calls` (`True` — выгрузка ждёт живых вызовов публичных функций модуля в пределах того же дедлайна).
 
 ### 2.5 Интеграция с подсистемами (правки вне пакета)
 - `Kernel.SUBSYSTEMS` + `('modules', KernelModuleManager)` последним; свойство `Kernel.modules`;

@@ -16,11 +16,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from tools.lint import core, rules_events, rules_external, rules_imports, rules_placement, rules_postfix, rules_reuse
+from tools.lint import (core, rules_context, rules_events, rules_external, rules_imports, rules_placement, rules_postfix,
+                        rules_reuse)
 
 #: Все правила всех линтеров; порядок применения — по `id` (core.check_units).
 ALL_RULES = (rules_postfix.RULES + rules_imports.RULES + rules_placement.RULES + rules_events.RULES + rules_reuse.RULES
-             + rules_external.RULES)
+             + rules_external.RULES + rules_context.RULES)
 
 USAGE = 'использование: python tools/lint/run.py [--scope kernel|modules|sync|tools|tests|all] [--allow-unsafe-modules]'
 

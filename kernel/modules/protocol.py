@@ -3,7 +3,7 @@
 """`ModuleContextProtocol` — интерфейс контекста модуля структурной типизацией (арх 040 §1.2, арх 000 «Дисциплина
 типизации»): модули типизируются против протокола, не против класса ядра. Перечень методов — публичная поверхность
 `ModuleContext` (ТЗ 1.13 §1 п.16); совпадение держит contract-тест (`isinstance(ctx, ModuleContextProtocol)`).
-Заглушки протокола — объявления, не операции: замок берут делегаты контекста через менеджеры, здесь декораторов нет.
+Заглушки протокола — объявления, не операции: двери контекста (`kernel/modules/doors.py`) и замок — у класса ядра.
 """
 from typing import Protocol, runtime_checkable
 
@@ -108,6 +108,8 @@ class ModuleContextProtocol(Protocol):
     def kernel_get_subscriptions_atomic(self, name): ...
 
     def kernel_register_event_kind_atomic(self, name, description, scope): ...
+
+    def kernel_delete_event_kind_atomic(self, name): ...
 
     def kernel_subscribe_atomic(self, name, handler, form, priority=0, emits=()): ...
 

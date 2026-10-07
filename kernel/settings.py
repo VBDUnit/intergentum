@@ -186,6 +186,9 @@ MODULES_SETTING_SPECS = {
     'modules_unload_timeout': (30.0, 'positive_seconds'),
     # Диагностика «тяжёлое в init»: init дольше порога → WARNING `modules.slow_init`; 0 — выключено.
     'modules_init_warning': (0.0, 'non_negative_seconds'),
+    # Ждать ли при выгрузке завершения живых вызовов публичных функций модуля (в пределах того же
+    # `modules_unload_timeout`); выключено — только WARNING `modules.unload_busy` при живых вызовах.
+    'modules_unload_wait_public_calls': (True, 'bool'),
 }
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,

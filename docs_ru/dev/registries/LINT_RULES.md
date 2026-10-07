@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 42. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
+Правил: 43. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
 
 | Правило | Области | Источник канона | Что запрещает |
 |---|---|---|---|
@@ -14,6 +14,7 @@
 | `bare_thread_primitives` | `kernel/`, `kernel/acts/builtin/`, `modules/`, `launch/` | architecture_006_sync_primitives §6а (голые примитивы запрещены — линтер бьёт по импортам) | голый примитив многопоточности: потоки и ожидания — только обёртками слоя 006, иначе поток стартует с пустым контекстом и белый список ядра видит «чистые» флаги |
 | `base64_outside_protocol` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `launch/` | discipline_plate п.5 (сериализация одна, своя, бинарная — 078) | base64 вне границы чужого протокола: внутри системы байты живут байтами, кодировать их в текст незачем; на чужой границе (data-URI, inline-данные MCP и HTTP) он неизбежен — и только там |
 | `constant_sanity` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_006_sync_primitives §2 (вердикт v26.53-gd: always_wait не существует; sanity — минимум) | константный sanity (lambda: True или функция «return True»): это always_wait под другим именем; минимум — holders_alive_sanity(замок) или предикат владельца |
+| `context_door_match` | `kernel/` | architecture_040_kernel §1.2 (двери контекста модуля; вердикт 1.13 в.1) | дверь контекста модуля не по классу: метод kernel_* контекста несёт дверь своего постфикса и зовёт только функции ядра того же класса |
 | `cross_module_import` | `modules/`, `kernel/`, `kernel/acts/builtin/`, `sync/` | architecture_060_modules / discipline_plate п.3 (ядро не зависит от модулей; модуль — через ctx) | прямой импорт чужого модуля: ядро не зависит от модулей никогда, а модуль ходит к соседу только публичной функцией по обязательной процедуре (загружен? есть? сигнатура?) |
 | `dynamic_import` | `kernel/`, `modules/` | concept_041_external_acts / discipline_plate п.6 (внешний мир — только актами) | динамический импорт (importlib, __import__) — обход запретов по имени модуля; импорты системы статические |
 | `dynamic_regex` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `launch/` | discipline_plate п.5 (re — только статичные шаблоны из кода; остальное — TyphonRegex) | регекс по нелитеральному шаблону: шаблон от агента или извне идёт в TyphonRegex, не в re |
