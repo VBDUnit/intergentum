@@ -1,0 +1,209 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тулы стенда и сторона ребёнка процессной комнаты (фикстура теста ядра, ТЗ 1.14 §3 п.4)."""
+import asyncio
+
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from modules.stand_rooms import state
+
+DESCRIPTION = {'ru': 'тул стенда', 'en': 'stand tool'}
+#: Сколько ждать объект `launch_params` от родителя (фикстура; у бутстрапа — его настройка).
+LAUNCH_TIMEOUT = 30.0
+#: Квант ожиданий фикстуры.
+QUANTUM = 0.05
+ADD_EVENTS = ('after_kernel_add_message_atomic', 'after_kernel_insert_message_after_atomic',
+              'after_kernel_insert_message_at_atomic', 'after_kernel_add_tool_call_message_atomic',
+              'after_kernel_replace_or_add_message_atomic')
+
+
+def _argument(name, optional=False):
+    from kernel.tools import ToolArgument
+    return ToolArgument(name, 'text', {'ru': f'аргумент {name}', 'en': f'argument {name}'}, optional=optional)
+
+
+# --- тулы стенда (одни и те же у родителя и у ребёнка) ---
+
+async def stand_answer(text):
+    return f'ответ: {text}'
+
+
+async def stand_hang():
+    """Висит, пока комнату не снесут или процесс не убьют (сценарии сноса и краха)."""
+    while True:
+        await asyncio.sleep(QUANTUM)
+
+
+async def stand_wait_wave():
+    """Сообщает вверх «готов» волной и ждёт волну `stand.ping` (сценарий рассылки по дереву глубины 3)."""
+    from kernel.channels import BROADCAST_ARRIVED
+    from kernel.events import FORM_SYNC
+    got = []
+    ctx = state.CTX
+    subscription = ctx.kernel_subscribe_atomic(
+        BROADCAST_ARRIVED, lambda payload: got.append(payload.kind) if payload.kind == 'stand.ping' else None,
+        FORM_SYNC)
+    try:
+        ctx.kernel_broadcast_atomic('stand.ready', None)
+        while not got:
+            await asyncio.sleep(QUANTUM)
+    finally:
+        ctx.kernel_unsubscribe_atomic(subscription)
+    return 'pong'
+
+
+async def stand_nest():
+    """Корень ребёнка, который сам заводит процессную комнату (внук) с корнем `stand_wait_wave` и ждёт её."""
+    from kernel.entities.activity import ToolLaunchParams
+    ctx = state.CTX
+    me = ctx.kernel_get_current_activity_atomic()
+    room_id = ctx.kernel_create_tool_room_atomic(me, ToolLaunchParams('stand_wait_wave'), 'process')
+    await ctx.kernel_wait_activity_gone_async(room_id)
+    return 'nest done'
+
+
+async def stand_write_fat(name):
+    """Толстая глобальная переменная из ребёнка: заявка корню на свой кластер едет волной вверх."""
+    value = [chr(97 + index) * 30_000 for index in range(7)]
+    state.CTX.kernel_global_set_atomic(name, value)
+    return 'записано'
+
+
+async def stand_fill(prefix, count):
+    """Много переменных из ребёнка: пополнение пула кусков корнем."""
+    for index in range(int(count)):
+        state.CTX.kernel_global_set_atomic(f'{prefix}{index}', chr(97 + index % 26) * 20_000)
+    return 'заполнено'
+
+
+def configure_agent(agent, **arguments):
+    agent.add_message_atomic(Message((TextChunk(f'задача: {arguments["task"]}'),)))
+    return True
+
+
+def register_tools(ctx):
+    from kernel.tools import RoomAgentRootCreateParameters
+    ctx.kernel_register_tool_atomic('stand_answer', stand_answer, DESCRIPTION, (_argument('text'),), default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_hang', stand_hang, DESCRIPTION, (), default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_wait_wave', stand_wait_wave, DESCRIPTION, (), default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_nest', stand_nest, DESCRIPTION, (), default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_write_fat', stand_write_fat, DESCRIPTION, (_argument('name'),),
+                                    default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_fill', stand_fill, DESCRIPTION, (_argument('prefix'), _argument('count')),
+                                    default_timeout=0)
+    root = RoomAgentRootCreateParameters(configure_agent, isolation_argument='isolation', allow_local=True,
+                                         allow_process=True)
+    ctx.kernel_register_agent_room_tool_atomic('stand_agent_room', DESCRIPTION,
+                                               (_argument('isolation', True), _argument('task')), root)
+
+
+# --- сторона ребёнка ---
+
+def _on_root_feed_added(payload):
+    """Выход проекции: добавленное в ленту корневой — в очередь вверх; положенное перекачкой — не возвращать."""
+    if payload.activity_id not in (state.ROOM_ID, state.ROOT_ID) or state.PUMPING.get() or payload.message is None:
+        return None
+    _enqueue(payload.message)
+    return None
+
+
+def _enqueue(message):
+    if message.id not in state.SENT:
+        state.SENT.add(message.id)
+        state.OUTBOX.append(message)
+
+
+def _on_tool_finished(payload):
+    """Финальное сообщение тула кладётся без событий «добавлено» (арх 020 §2 шаг 3): у корневой-тула его берёт
+    событие «завершила исполнение» — последнее сообщение общей ленты."""
+    if payload.activity_id != state.ROOT_ID:
+        return None
+    length = state.CTX.kernel_get_feed_length_atomic(state.ROOM_ID)
+    if length:
+        _enqueue(state.CTX.kernel_get_message_at_atomic(state.ROOM_ID, length - 1))
+    return None
+
+
+def _on_room_deleted(payload):
+    if payload.activity_id == state.ROOM_ID and not state.SHUTTING_DOWN:
+        state.SHUTTING_DOWN = True
+        from sync.tasks import spawn_task
+        spawn_task(_shutdown, name='stand_rooms.shutdown')
+    return None
+
+
+async def _shutdown():
+    await _flush()
+    await state.CTX.kernel_shutdown_async(0)
+
+
+async def _flush():
+    while state.OUTBOX:
+        message = state.OUTBOX.pop(0)
+        await state.HANDLE.send_message_async(message)
+
+
+async def _writer():
+    while not state.SHUTTING_DOWN:
+        await _flush()
+        await asyncio.sleep(QUANTUM)
+
+
+def _add_from_channel(message):
+    token = state.PUMPING.set(True)
+    try:
+        return state.CTX.kernel_add_message_if_absent_atomic(state.ROOM_ID, message)
+    finally:
+        state.PUMPING.reset(token)
+
+
+def _delete_root_room():
+    if state.ROOM_ID is not None and state.CTX.kernel_activity_exists_atomic(state.ROOM_ID):
+        state.CTX.kernel_delete_room_long_atomic(state.ROOM_ID)
+
+
+async def _reader():
+    from kernel.transport import TransportClosedError
+    while True:
+        try:
+            message = await state.HANDLE.pop_message_async()
+        except TransportClosedError:
+            _delete_root_room()                     # конец потока: родитель ушёл — сирота самоликвидируется
+            return
+        _add_from_channel(message)
+        texts = [chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text')]
+        if texts == ['стоп']:
+            _delete_root_room()
+            return
+        if texts and texts[0].startswith('привет'):
+            state.CTX.kernel_add_message_atomic(state.ROOM_ID, Message((TextChunk(f'эхо: {texts[0]}'),)))
+
+
+async def _owner_objects():
+    from kernel.channels.kinds import Finish
+    from kernel.transport import TransportClosedError
+    while True:
+        try:
+            item = await state.HANDLE.pop_owner_object_async()
+        except TransportClosedError:
+            return
+        if isinstance(item, Finish):
+            _delete_root_room()
+            return
+
+
+async def on_all_loaded(payload):
+    from kernel.events import FORM_SYNC
+    ctx = state.CTX
+    launch = await asyncio.wait_for(state.HANDLE.pop_owner_object_async(), LAUNCH_TIMEOUT)
+    for name in ADD_EVENTS:
+        ctx.kernel_subscribe_atomic(name, _on_root_feed_added, FORM_SYNC)
+    ctx.kernel_subscribe_atomic('after_kernel_delete_activity_atomic', _on_room_deleted, FORM_SYNC)
+    ctx.kernel_subscribe_atomic('tool_activity_finished_atomic', _on_tool_finished, FORM_SYNC)
+    state.ROOM_ID, state.ROOT_ID = launch.room_id, launch.root_id
+    ctx.kernel_create_launched_room_atomic(launch)
+    from sync.tasks import spawn_task
+    spawn_task(_writer, name='stand_rooms.writer')
+    spawn_task(_reader, name='stand_rooms.reader')
+    spawn_task(_owner_objects, name='stand_rooms.owner_objects')
+    return None

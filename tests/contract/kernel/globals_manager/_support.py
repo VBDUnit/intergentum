@@ -73,6 +73,15 @@ def _task_create_and_die(kernel, name, value):
     os._exit(0)                                   # смерть без финализации: сегмент не наш — переменная обязана жить
 
 
+def _task_try_set(kernel, name, value):
+    """Записать и вернуть «ok» либо имя класса ошибки (вердикт — у родителя)."""
+    try:
+        act(kernel, 'global.var.set', name, value)
+    except RuntimeError as error:
+        return type(error).__name__
+    return 'ok'
+
+
 def _task_write_versions(kernel, name, size, stop_name, ready):
     """Писатель «старого или нового»: версия v — список из `size` одинаковых чисел v; до флага `stop_name`."""
     version = 0
@@ -172,6 +181,7 @@ CHILD_TASKS = {
     'soak': _task_soak,
     'increment': _task_increment,
     'create_and_die': _task_create_and_die,
+    'try_set': _task_try_set,
     'write_versions': _task_write_versions,
     'churn': _task_churn_until_killed,
     'watch_pause': _task_watch_pause,
