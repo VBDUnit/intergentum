@@ -26,6 +26,7 @@ from kernel import language as language_module
 from kernel.rules.engine import KernelRulesEngine
 from kernel.tools.manager import KernelToolManager
 from kernel.multimodal.manager import KernelMultimodalManager
+from kernel.modules.manager import KernelModuleManager
 from kernel.workers import events as _worker_events  # noqa: F401 — объявление событий пула до старта менеджера событий
 from kernel.entities.random import process_random_bytes
 from kernel.lib.encoding import detect_text_encoding
@@ -39,6 +40,7 @@ from kernel.notifications import KernelNotifications, SEVERITY_INFO
 from kernel.settings import KernelSettings
 from kernel.tasks import schedule_kernel_task
 from sync.atomic import Atomic
+from sync.async_floor import AsyncManualResetEvent
 from sync.base import LEVEL_COLLECTION, LEVEL_KERNEL_LOCK, holders_alive_sanity
 from sync.collections_rw import ReadWriteQueue, ReadWriteSet
 from sync.locks import Lock
@@ -69,11 +71,13 @@ class Kernel:
     #: активностей — после блоков (ленты держат сообщения с чанками, чанки — блоки; вердикт 1.6); менеджер глобальных —
     #: после актов и событий (регистрирует тип события, память трогает только актами; навык `globals-manager` §0);
     #: движок правил — после глобальных (живые параметры `{{global.*}}` читает актом глобальных; записка 1.9 §1);
-    #: менеджер тулов — последним (обвязка стоит на активностях, событиях, актах и языке; приложение к ТЗ 1.10).
+    #: менеджер тулов — после движка (обвязка стоит на активностях, событиях, актах и языке; приложение к ТЗ 1.10);
+    #: менеджер модулей — последним: загрузка модулей дёргает всё остальное (навык `kernel` §3; заход 1.13).
     SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('notifications', KernelNotifications),
                   ('events', KernelEventManager), ('blocks', KernelBlockManager), ('activities', KernelActivityManager),
                   ('globals', KernelGlobalVariablesManager), ('rules', KernelRulesEngine),
-                  ('tools', KernelToolManager), ('multimodal', KernelMultimodalManager))
+                  ('tools', KernelToolManager), ('multimodal', KernelMultimodalManager),
+                  ('modules', KernelModuleManager))
     #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
     _alive_kernel = None
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
@@ -110,6 +114,11 @@ class Kernel:
         self._text_renderer = TextRenderer(self)
         #: Включения файлов (арх 040 §6.3): объект без состояния за тремя дверями `kernel_*_includes_*`.
         self._includes = Includes(self)
+        #: Штатное завершение (070 §6; ТЗ 1.13 §2.3): первый вызывающий побеждает (CompareExchange 0→1), остальные
+        #: ждут события завершения и получают тот же код выхода.
+        self._shutdown_claimed = Atomic(0)
+        self._shutdown_completed = AsyncManualResetEvent(name='kernel.shutdown_completed')
+        self._exit_code = None
         # Флаг — сам факт «ядро собирается или живёт»: проверять `is_alive()` нельзя, окно между
         # регистрацией и стартом пустило бы второе ядро. CompareExchange 0→1 выигрывает ровно один конструктор.
         if Kernel._alive_flag.compare_exchange(0, 1) != 0:
@@ -201,6 +210,10 @@ class Kernel:
     @property
     def multimodal(self):
         return self._subsystem_for('multimodal')
+
+    @property
+    def modules(self):
+        return self._subsystem_for('modules')
 
     def subsystem(self, name):
         return self._subsystem_for(name)
@@ -303,6 +316,44 @@ class Kernel:
             self._phase = 'stopped'
             self._bootlog.close()
             Kernel._release_alive(self)
+
+    # --- штатное завершение (070 §6; ТЗ 1.13 §2.3) ---
+
+    @property
+    def exit_code(self):
+        """Код выхода, заданный `kernel_shutdown_async`; `None` — завершение не начиналось."""
+        return self._exit_code
+
+    @property
+    def shutdown_completed(self):
+        """Событие «штатное завершение закончено» — на нём `main` ждёт выхода из цикла."""
+        return self._shutdown_completed
+
+    def is_shutting_down(self):
+        return self._shutdown_claimed.get() != 0
+
+    async def kernel_shutdown_async(self, exit_code=0):
+        """Штатное завершение системы (070 §6): событие «система завершается» → выгрузка модулей в обратном
+        порядке загрузки → асинхронная финализация подсистем в обратном порядке старта (пулы) → синхронный
+        `shutdown()`. Первый вызывающий делает работу; параллельные ждут и получают тот же код выхода."""
+        if not isinstance(exit_code, int) or isinstance(exit_code, bool):
+            raise TypeError(f'код выхода — целое, получено {exit_code!r}')
+        if self._shutdown_claimed.compare_exchange(0, 1) != 0:
+            await self._shutdown_completed.wait(self.is_shutting_down)
+            return self._exit_code
+        if not self._alive:
+            self._shutdown_completed.set()
+            raise KernelNotAliveError('Kernel уже завершён')
+        self._exit_code = exit_code
+        try:
+            self.modules.announce_shutdown_atomic(exit_code)
+            await self.modules.unload_all_async()
+            for name in reversed(self._started):
+                await self._subsystems[name]._shutdown_async()
+            self.shutdown()
+        finally:
+            self._shutdown_completed.set()
+        return exit_code
 
     @classmethod
     def _release_alive(cls, kernel):

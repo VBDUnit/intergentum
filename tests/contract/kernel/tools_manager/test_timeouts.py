@@ -78,7 +78,7 @@ class TimeoutsTest(ToolsAsyncContractCase):
     async def test_operator_override_applies_to_new_calls_only(self):
         self.register(self.kernel, 'short', self.waiting, default_timeout=0, module='m')
         first = self.launch(self.kernel, self.root, 'short')
-        self.kernel.tools._set_module_timeout_overrides('m', {'short': 1})
+        self.kernel.tools.set_module_timeout_overrides('m', {'short': 1})
         self.assertEqual(self.kernel.tools.kernel_get_tool_info_atomic('short').default_timeout, 0,
                          'объявление автора не меняется — переопределение лежит рядом')
         self.assertEqual(self.kernel.tools.kernel_get_tool_info_atomic('short').effective_timeout, 1)

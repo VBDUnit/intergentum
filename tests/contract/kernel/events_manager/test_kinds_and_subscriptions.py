@@ -166,3 +166,29 @@ class AutoUnsubscribeTest(EventsContractCase):
             self.assertTrue(events.kernel_unsubscribe_atomic(c))
         self.assertEqual(events.kernel_unsubscribe_all_of_atomic('nobody'), 0)
         self.assert_no_warnings(kernel, allowed=('events.subscription_auto_removed',))
+
+
+class OwnerDeletesKindTest(EventsContractCase):
+    def test_owner_deletes_its_kind_and_subscribers_are_warned(self):
+        """`kernel_delete_event_kind_atomic(name)` — своё снимается (подписки — с предупреждением), чужое и ядерное —
+        ошибка, повтор — `False` (порядок `unload` модуля: типы снимает владелец)."""
+        kernel = self.make_events_kernel()
+        events = kernel.events
+        with as_module('metrics'):
+            events.kernel_register_event_kind_atomic('metrics_tick_atomic', 'тик', SCOPE_UNDER_LOCK)
+            events.kernel_subscribe_atomic('metrics_tick_atomic', _sync_handler, FORM_SYNC)
+        with as_module('other'):
+            events.kernel_subscribe_atomic('metrics_tick_atomic', _other_handler, FORM_SYNC)
+            with self.assertRaises(EventKindError):
+                events.kernel_delete_event_kind_atomic('metrics_tick_atomic')
+            with self.assertRaises(EventKindError):
+                events.kernel_delete_event_kind_atomic(UNDER)
+            self.assertFalse(events.kernel_delete_event_kind_atomic('metrics_ghost_atomic'))
+        self.assertTrue(events.kernel_event_kind_exists_atomic('metrics_tick_atomic'))
+        with as_module('metrics'):
+            self.assertTrue(events.kernel_delete_event_kind_atomic('metrics_tick_atomic'))
+            self.assertFalse(events.kernel_delete_event_kind_atomic('metrics_tick_atomic'))
+        self.assertFalse(events.kernel_event_kind_exists_atomic('metrics_tick_atomic'))
+        warned = self.notifications(kernel, code='events.subscription_auto_removed', severity='WARNING')
+        self.assertEqual(len(warned), 2, 'обе подписки на снятый тип сняты с предупреждением')
+        self.assert_no_warnings(kernel, allowed=('events.subscription_auto_removed',))

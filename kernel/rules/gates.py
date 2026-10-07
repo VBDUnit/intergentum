@@ -19,7 +19,7 @@ import inspect
 import types
 
 from kernel.language import check_language_bank
-from kernel.lib.names import check_identifier
+from kernel.lib.names import check_identifier, check_not_kernel_name
 from kernel.rules.errors import AssertionRegistrationError
 from kernel.rules.schema import NODES
 
@@ -106,6 +106,8 @@ def check_name(name):
         raise AssertionRegistrationError(f'имя утверждения {name!r} — «неймспейс.имя» (не меньше двух сегментов)')
     key = '.'.join(check_identifier(segment, AssertionRegistrationError, f'имя утверждения {name!r}: сегмент')
                    for segment in segments)
+    for segment in key.split('.'):
+        check_not_kernel_name(segment, AssertionRegistrationError, f'имя утверждения {name!r}: сегмент')
     last = key.rsplit('.', 1)[1]
     if last.startswith('not_') or '_not_' in last or last.endswith('_not'):
         raise AssertionRegistrationError(f'имя утверждения {name!r} не в позитивной форме: отрицание даёт bool.not '

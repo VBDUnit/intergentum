@@ -6,4 +6,4 @@
 
 [session]
 area = "kernel"                                   # ядро и слой примитивов sync/ (модули — чужая область)
-tz = "TZ_phase1_12_text_render_and_fs"           # рендер текста, включения, файловые утилиты (TZ_phase1_12_text_render_and_fs.md)
+tz = "TZ_phase1_13_modules_manager"              # менеджер модулей, ModuleContext, остановка системы (TZ_phase1_13_modules_manager.md)

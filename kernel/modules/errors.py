@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Ошибки менеджера модулей и контекста модуля (ТЗ 1.13 §2.1) — диагностируемые, различимые (арх 060 «Ошибки»)."""
+
+
+class ModuleError(RuntimeError):
+    """Корень ошибок менеджера модулей."""
+
+
+class ModuleLoadError(ModuleError):
+    """Критический сбой загрузки: система не стартует. `problems` — ВСЕ найденные проблемы, не первая (концепт 060)."""
+
+    def __init__(self, problems):
+        self.problems = tuple(problems)
+        super().__init__('загрузка модулей невозможна: ' + '; '.join(self.problems))
+
+
+class ModulesAlreadyLoadedError(ModuleError):
+    """Дверь загрузки позвана второй раз: смена состава модулей = рестарт (вердикт bs)."""
+
+
+class ModuleNotLoadedError(ModuleError):
+    """Модуль не загружен (не найден, отключён, упал или уже выгружен)."""
+
+
+class ModuleUnloadingError(ModuleError):
+    """Модуль выгружается: двери закрыты, новых вызовов нет (концепт 040 «Модули и регистрация сущностей»)."""
+
+
+class PublicFunctionNotFoundError(ModuleError):
+    """У модуля нет такой публичной функции (или её снимает не владелец)."""
+
+
+class PublicFunctionClassError(ModuleError):
+    """Класс вызова не совпал с задекларированным классом функции (арх 060 «Вызов публичных функций»)."""
+
+
+class PublicFunctionRegistrationError(ModuleError):
+    """Гейт регистрации публичной функции: имя, класс, форма, описание, коллизия."""
+
+
+class ModuleContextDeadError(ModuleError):
+    """Контекст погашен выгрузкой: любой вызов через него — ошибка с именем модуля-зомби (арх 040 §1.3)."""
+
+
+class ModuleContextTransferError(ModuleError):
+    """`ModuleContext` среди аргументов публичной функции: контекст — идентичность, он непередаваем (арх 040 §1.3)."""
+
+
+class ModuleSettingsError(ModuleError):
+    """Настройки модуля: не по схеме, запись секции ядра, таблица по месту."""

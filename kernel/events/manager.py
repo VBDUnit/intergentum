@@ -153,6 +153,36 @@ class KernelEventManager(KernelSubsystem):
             raise EventKindError(f'тип события «{name}» уже зарегистрирован (владелец «{self._state(name).kind.owner}»)')
         return kind
 
+    @atomic_operation('events.delete_kind')
+    def kernel_delete_event_kind_atomic(self, name):
+        """Снять свой тип события (порядок `unload`: модуль снимает типы сам, навык `modules` §5): `True` — был,
+        `False` — уже нет; чужой или ядерный — ошибка; подписки на него снимаются с предупреждением по каждой."""
+        key = name.casefold() if isinstance(name, str) else None
+        state = self._kinds.get(key) if key is not None else None
+        if state is None:
+            return False
+        owner = self._owner()
+        if state.kind.owner != owner:
+            raise EventKindError(f'тип события «{name}» принадлежит «{state.kind.owner}», снимает «{owner}»: '
+                                 f'чужие типы не снимают')
+        return bool(self.kernel_delete_event_kinds_of_atomic(owner, (key,)))
+
+    @atomic_operation('events.delete_kinds_of')
+    def kernel_delete_event_kinds_of_atomic(self, module, names=None):
+        """Снять типы событий владельца (выгрузка модуля, 060: тип живёт, пока жив владелец): все или только
+        `names`; подписки на них снимаются с предупреждением по каждой; вернуть число снятых типов."""
+        identity = identity_of(module)
+        wanted = None if names is None else {name.casefold() for name in names}
+        removed = self._kinds.remove_where(lambda name, state: state.kind.owner == identity
+                                           and (wanted is None or name in wanted))
+        for name, state in removed:
+            for sub in state.subs.snapshot():
+                self._by_id.try_remove(sub.id)
+                self._notify(SEVERITY_WARNING, 'events.subscription_auto_removed',
+                             f'подписка {sub.id} модуля «{sub.owner}» на «{name}» снята: тип события снят вместе с '
+                             f'его владельцем «{module}»')
+        return len(removed)
+
     @atomic_operation('events.kind_exists')
     def kernel_event_kind_exists_atomic(self, name):
         return self._kinds.contains(name)

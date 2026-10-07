@@ -109,3 +109,13 @@ def dumps(table):
     while lines and lines[0] == '':
         lines.pop(0)
     return '\n'.join(lines) + '\n'
+
+
+def format_key(key):
+    """Ключ в записи TOML: голый, если позволяет алфавит, иначе в кавычках (дверь для обновления по месту)."""
+    return _key(key)
+
+
+def format_inline(value):
+    """Значение в строчной записи TOML: скаляр, список, инлайн-таблица (дверь для обновления по месту)."""
+    return _inline(value)

@@ -50,9 +50,13 @@ kernel_function = [
     "kernel_delete_activity_atomic",
     "kernel_delete_all_acts_of_atomic",
     "kernel_delete_all_assertions_of_atomic",
+    "kernel_delete_all_effectors_of_atomic",
+    "kernel_delete_all_tools_of_atomic",
     "kernel_delete_assertion_atomic",
     "kernel_delete_effector_async",
     "kernel_delete_effector_atomic",
+    "kernel_delete_event_kind_atomic",
+    "kernel_delete_event_kinds_of_atomic",
     "kernel_delete_room_contents_long_atomic",
     "kernel_delete_room_long_atomic",
     "kernel_delete_tool_async",
@@ -62,6 +66,8 @@ kernel_function = [
     "kernel_deserialize_value_non_atomic",
     "kernel_detach_block_file_atomic",
     "kernel_detect_text_encoding_non_atomic",
+    "kernel_discard_effector_atomic",
+    "kernel_discard_tool_atomic",
     "kernel_drop_quarantine_atomic",
     "kernel_effector_exists_atomic",
     "kernel_emit_atomic",
@@ -118,8 +124,11 @@ kernel_function = [
     "kernel_get_message_tokens_non_atomic",
     "kernel_get_messages_tokens_non_atomic",
     "kernel_get_module_info_atomic",
+    "kernel_get_module_meta_atomic",
     "kernel_get_module_names_atomic",
     "kernel_get_module_public_functions_atomic",
+    "kernel_get_module_settings_atomic",
+    "kernel_get_modules_atomic",
     "kernel_get_or_register_act_atomic",
     "kernel_get_running_tools_atomic",
     "kernel_get_subscriptions_atomic",
@@ -148,6 +157,7 @@ kernel_function = [
     "kernel_insert_message_at_atomic",
     "kernel_is_file_used_by_block_atomic",
     "kernel_is_snapshot_loading_atomic",
+    "kernel_load_modules_non_atomic",
     "kernel_mark_block_corrupted_atomic",
     "kernel_module_exists_atomic",
     "kernel_normalize_type_hint_atomic",
@@ -166,6 +176,7 @@ kernel_function = [
     "kernel_register_effector_atomic",
     "kernel_register_event_kind_atomic",
     "kernel_register_link_block_atomic",
+    "kernel_register_public_function_atomic",
     "kernel_register_simple_tool_atomic",
     "kernel_register_structure_kind_non_atomic",
     "kernel_register_tool_atomic",
@@ -185,7 +196,9 @@ kernel_function = [
     "kernel_report_error_atomic",
     "kernel_request_temperature_async",
     "kernel_resume_world_atomic",
+    "kernel_retire_effectors_of_async",
     "kernel_retire_file_atomic",
+    "kernel_retire_tools_of_async",
     "kernel_run_swap_cycle_async",
     "kernel_sanitize_path_atomic",
     "kernel_serialize_assertion_tree_non_atomic",
@@ -197,6 +210,7 @@ kernel_function = [
     "kernel_shadow_act_atomic",
     "kernel_shutdown_async",
     "kernel_spawn_self_process_async",
+    "kernel_stop_tool_executions_of_atomic",
     "kernel_subscribe_atomic",
     "kernel_take_deferred_files_atomic",
     "kernel_tool_exists_atomic",
@@ -205,10 +219,13 @@ kernel_function = [
     "kernel_try_render_text_non_atomic",
     "kernel_unblock_process_spawn_atomic",
     "kernel_unload_module_async",
+    "kernel_unregister_all_public_functions_of_atomic",
+    "kernel_unregister_public_function_atomic",
     "kernel_unshadow_act_atomic",
     "kernel_unshadow_all_of_atomic",
     "kernel_unsubscribe_all_of_atomic",
     "kernel_unsubscribe_atomic",
+    "kernel_update_module_settings_async",
     "kernel_update_tool_async",
     "kernel_update_tool_atomic",
     "kernel_wait_activity_gone_async",
@@ -852,6 +869,10 @@ event_semantic = [
     "error_raised_non_atomic",
     "global_var_changed_non_atomic",
     "global_var_read_non_atomic",
+    "module_loaded_atomic",
+    "module_loading_atomic",
+    "module_unloaded_atomic",
+    "module_unloading_atomic",
     "snapshot_before_taken_atomic",
     "snapshot_loaded_atomic",
     "snapshot_taken_non_atomic",
@@ -879,6 +900,7 @@ event_derived = [
     "after_kernel_delete_assertion_atomic",
     "after_kernel_delete_effector_async",
     "after_kernel_delete_effector_atomic",
+    "after_kernel_delete_event_kind_atomic",
     "after_kernel_delete_room_long_atomic",
     "after_kernel_delete_tool_async",
     "after_kernel_delete_tool_atomic",
@@ -887,6 +909,7 @@ event_derived = [
     "after_kernel_insert_message_after_atomic",
     "after_kernel_insert_message_at_atomic",
     "after_kernel_load_module_async",
+    "after_kernel_load_modules_non_atomic",
     "after_kernel_register_act_atomic",
     "after_kernel_register_agent_room_tool_atomic",
     "after_kernel_register_assertion_atomic",
@@ -927,12 +950,14 @@ event_derived = [
     "before_kernel_delete_assertion_atomic",
     "before_kernel_delete_effector_async",
     "before_kernel_delete_effector_atomic",
+    "before_kernel_delete_event_kind_atomic",
     "before_kernel_delete_room_long_atomic",
     "before_kernel_delete_tool_async",
     "before_kernel_delete_tool_atomic",
     "before_kernel_insert_chunk_at_atomic",
     "before_kernel_insert_message_after_atomic",
     "before_kernel_insert_message_at_atomic",
+    "before_kernel_load_modules_non_atomic",
     "before_kernel_register_act_atomic",
     "before_kernel_register_agent_room_tool_atomic",
     "before_kernel_register_assertion_atomic",
@@ -961,7 +986,7 @@ event_module = [
     "after_kernel_global_set_atomic",
     "after_kernel_load_module_async",
     "after_kernel_unload_module_async",
-    "all_modules_loaded_non_atomic",
+    "all_modules_loaded_atomic",
     "snapshot_environment_changed_non_atomic",
 ]
 
@@ -1662,18 +1687,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 213
+kernel_function = 230
 kernel_class = 22
 global_variable = 3
 act = 114
 assertion = 202
 effector = 37
 tool = 223
-event_semantic = 21
-event_derived = 94
+event_semantic = 25
+event_derived = 98
 event_module = 5
 meta_key = 70
 setting = 393
 notification = 178
 module = 43
-conflicts = 60
+conflicts = 73

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[module]
+name = "dep_b"
+priority = 5
+requires_modules = ["dep_a"]

@@ -184,7 +184,7 @@ def _check_outside_world(unit):
 #: Второе — ленивый импорт функции задачи в исполнителе воркера по пути (заход 1.11в, ТЗ §2.4): задача едет путём,
 #: модуль импортируется по имени; внутри файла импорт по строке живёт в одной функции `resolve_callable` — это
 #: стережёт AST-тест `tests/contract/kernel/worker_pool/test_layer_purity.py`.
-DYNAMIC_IMPORT_FILES = ('kernel/acts/__init__.py', 'kernel/workers/executor.py')
+DYNAMIC_IMPORT_FILES = ('kernel/acts/__init__.py', 'kernel/workers/executor.py', 'kernel/modules/loader.py')
 DYNAMIC_IMPORT_CALLS = ('importlib.import_module', '__import__', 'importlib.util.module_from_spec',
                         'importlib.util.spec_from_file_location')
 
@@ -387,7 +387,7 @@ RULE_WORLD = Rule(
     'всё взаимодействие с внешней средой — только актами внешнего взаимодействия: время, случайность, pid, '
     'окружение, файлы, сеть, процессы и потоки процесса — тоже внешняя среда (концепт 041 правило 1; арх 041_builtin '
     'домен sys; плашка п.6); импорт модуля внешнего мира, обращение к os вне чистых функций путей, open/input — отказ',
-    _check_outside_world)
+    _check_outside_world, world=True)
 RULE_DYNAMIC_IMPORT = Rule(
     'dynamic_import', SRC_041, NO_WORLD_AREAS,
     'динамический импорт (importlib, __import__) — обход запретов по имени модуля; импорты системы статические',

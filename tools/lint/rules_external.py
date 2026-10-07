@@ -236,15 +236,15 @@ def _check_class_reference(unit):
 
 RULE_FRAGMENT_SHAPE = Rule(
     'external_fragment_shape', SRC_EXTERNAL, (AREA_MODULES,),
-    'участок внешней среды не по форме', _check_fragment_shape, external=True)
+    'участок внешней среды не по форме', _check_fragment_shape, external=True, world=True)
 RULE_NO_KERNEL = Rule(
     'external_no_kernel', SRC_EXTERNAL, (AREA_EXTERNAL, AREA_MODULES),
-    'код внешней среды поднимает ядро системы', _check_no_kernel, external=True)
+    'код внешней среды поднимает ядро системы', _check_no_kernel, external=True, world=True)
 RULE_BOUNDARY = Rule(
     'external_boundary', SRC_EXTERNAL, (AREA_MODULES,),
-    'код системы лезет в код внешней среды мимо ссылки «класс внешней среды»', _check_boundary, external=True)
+    'код системы лезет в код внешней среды мимо ссылки «класс внешней среды»', _check_boundary, external=True, world=True)
 RULE_CLASS_REFERENCE = Rule(
     'external_class_reference', SRC_EXTERNAL, (AREA_MODULES,),
-    'ссылка «класс внешней среды» не ведёт к классу сеанса внешней среды', _check_class_reference, external=True)
+    'ссылка «класс внешней среды» не ведёт к классу сеанса внешней среды', _check_class_reference, external=True, world=True)
 
 RULES = [RULE_FRAGMENT_SHAPE, RULE_NO_KERNEL, RULE_BOUNDARY, RULE_CLASS_REFERENCE]

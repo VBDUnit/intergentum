@@ -7,7 +7,7 @@ import types
 
 from kernel.language import check_language_bank
 from kernel.lib.callables import free_variables, is_nested
-from kernel.lib.names import KERNEL_PREFIX, check_identifier
+from kernel.lib.names import check_identifier, check_not_kernel_name
 from kernel.tools.errors import ToolRegistrationError
 from kernel.tools.model import (ARGUMENT_KINDS, MAX_TIMEOUT, RESERVED_ARGUMENT_NAMES, TEXT, RoomAgentRootCreateParameters,
                                 RoomToolRootCreateParameters, ToolArgument)
@@ -15,11 +15,10 @@ from kernel.tools.model import (ARGUMENT_KINDS, MAX_TIMEOUT, RESERVED_ARGUMENT_N
 
 
 def check_name(name, what='имя тула'):
-    """snake_case латиницей, не с цифры (общий гейт идентификаторов), без префикса `kernel_` (регистронезависимо);
-    вернуть casefold."""
+    """snake_case латиницей, не с цифры (общий гейт идентификаторов), не выдаёт себя за ядро (гейт «не ядро» —
+    префикс `kernel_` в любом написании и само слово, ТЗ 1.13 §1 п.13); вернуть casefold."""
     key = check_identifier(name, ToolRegistrationError, what)
-    if key.startswith(KERNEL_PREFIX):
-        raise ToolRegistrationError(f'{what} «{name}»: префикс «kernel_» — привилегия функций ядра')
+    check_not_kernel_name(key, ToolRegistrationError, what)
     return key
 
 
