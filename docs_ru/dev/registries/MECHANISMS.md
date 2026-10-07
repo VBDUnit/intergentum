@@ -139,7 +139,12 @@
 | `is_nested` | `kernel/lib/callables.py` | Функция объявлена внутри другой функции: путь к ней снаружи не ведёт. |
 | `is_lambda` | `kernel/lib/callables.py` | Функция — лямбда: имени, по которому её найти, нет. |
 | `detect_text_encoding` | `kernel/lib/encoding.py` | `(имя кодека, уверенность)` по первым `SAMPLE_BYTES` байтам образца. |
+| `IntegrityReport` | `kernel/lib/module_hash.py` | Расхождения перечней: изменённые, пропавшие (в табеле, но нет в папке) и лишние (в папке под правилом, но нет |
+| `select` | `kernel/lib/module_hash.py` | Выбрать из относительных путей `entries` те, что попадают под правило; вернуть кортеж в порядке |
+| `rule_digest` | `kernel/lib/module_hash.py` | Хеш правила включения: канонизированная запись шаблонов модуля. |
+| `compare` | `kernel/lib/module_hash.py` | Сверить перечень табеля `expected` с фактическим `actual` (оба — путь → хеш, включая `RULE_KEY`). |
 | `check_identifier` | `kernel/lib/names.py` | Проверить идентификатор и вернуть его casefold; нарушение — `error_class` с текстом про `what`. |
+| `check_not_kernel_name` | `kernel/lib/names.py` | Гейт «имя не выдаёт себя за ядро» (ТЗ 1.13 §1 п.13): после приведения к нижнему регистру и срезания всех |
 | `PathSanitizeError` | `kernel/lib/paths.py` | Путь опасен или невалиден: отказ с причиной, путь не исправляется. |
 | `sanitize_path` | `kernel/lib/paths.py` | Очищенный путь (строка) или `PathSanitizeError`; с якорем — относительный путь отсчитывается от якоря, |
 | `Repetition` | `kernel/lib/repetition.py` | Повтор в конце последовательности: блок, длина блока, число повторов подряд, длина покрытого хвоста. |
@@ -160,9 +165,15 @@
 | `TokenProfile` | `kernel/lib/tokens.py` | Профиль коэффициентов оценщика по классам символов (токенов на единицу). |
 | `TextTokenEstimator` | `kernel/lib/tokens.py` | Базовый класс оценщика: `estimate(текст) → int`, `upper_bound(текст) → int` (не меньше оценки). |
 | `CharClassTokenEstimator` | `kernel/lib/tokens.py` | Оценщик по классам символов с профилем коэффициентов (умолчание — `O200K`). |
+| `TomlUpdateError` | `kernel/lib/toml_update.py` | Изменение не выразить по месту: таблица или пустое значение, повторная секция, несогласованный результат. |
+| `update_values` | `kernel/lib/toml_update.py` | Применить `changes` — `{(секция, ключ): значение}` — к тексту TOML; вернуть новый текст. |
 | `TomlWriteError` | `kernel/lib/toml_writer.py` | Значение не выражается в TOML (None, байты, чужой тип, нестроковый ключ). |
 | `dumps` | `kernel/lib/toml_writer.py` | Таблица (dict) → текст TOML с завершающим переводом строки. |
+| `format_key` | `kernel/lib/toml_writer.py` | Ключ в записи TOML: голый, если позволяет алфавит, иначе в кавычках (дверь для обновления по месту). |
+| `format_inline` | `kernel/lib/toml_writer.py` | Значение в строчной записи TOML: скаляр, список, инлайн-таблица (дверь для обновления по месту). |
 | `normalize_type_hint` | `kernel/lib/type_hints.py` | Подсказка типа → фрагмент имени: латиница, цифры и `_`, нижний регистр. |
+| `ValidationError` | `kernel/lib/validation.py` | Значение не по схеме: `path` — путь до поля от корня (`where` вызывающего). |
+| `validate` | `kernel/lib/validation.py` | Проверить `value` по dataclass-схеме `schema`; вернуть экземпляр схемы. `where` — корень пути в ошибках. |
 | `values_equal` | `kernel/lib/values.py` | Равны ли два значения; `case_sensitive` касается только строк. |
 | `matches` | `kernel/lib/wildcards.py` | Подходит ли `text` под `pattern` целиком. |
 | `matches_any` | `kernel/lib/wildcards.py` | Подходит ли строка хотя бы под один шаблон кортежа (объединение по «или»). |

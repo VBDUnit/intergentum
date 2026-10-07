@@ -31,8 +31,8 @@ class IntegrityTest(ModulesContractCase):
         entries = ('b.py', 'a.py', '__pycache__/a.cpython-313.pyc', 'x.pyc', 'tests/test_x.py', 'Data/B.txt',
                    'lib/.DS_Store', 'settings.toml', 'bin/x.so')
         chosen = module_hash.select(entries, (), ())
-        self.assertEqual(chosen, ('Data/B.txt', 'a.py', 'b.py', 'bin/x.so'))
-        self.assertEqual(module_hash.select(entries, ('*.pyc',), ('*.so',)), ('Data/B.txt', 'a.py', 'b.py', 'x.pyc'))
+        self.assertEqual(chosen, ('a.py', 'b.py', 'bin/x.so', 'Data/B.txt'), 'порядок — по casefold пути (060)')
+        self.assertEqual(module_hash.select(entries, ('*.pyc',), ('*.so',)), ('a.py', 'b.py', 'Data/B.txt', 'x.pyc'))
         self.assertNotEqual(module_hash.rule_digest((), ()), module_hash.rule_digest(('*.bin',), ()))
 
     def test_matching_listing_loads_and_hashed_is_visible(self):

@@ -11,6 +11,7 @@
 линтере. Исключения бывают только областью (`scope`) и только те, что назвал канон.
 """
 import ast
+import tomllib
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -46,6 +47,43 @@ FRAGMENT_END = '# end-external-environment-fragment'
 #: Папки, которых нет в обходе никогда.
 SKIP_DIRS = {'.git', '__pycache__', 'node_modules', '.venv'}
 
+#: Небезопасные модули (ТЗ 1.13 §1 п.10): папка `unsafe_*` / `*_unsafe` под `modules/`. При разрешённой настройке
+#: `modules_allow_unsafe` (флаг `--allow-unsafe-modules` либо ключ в `global_settings.toml` корня) правила внешней
+#: среды на них молчат — пользователь, которому безопасность актов не нужна, работает с внешней средой напрямую;
+#: остальные правила системы действуют. Без разрешения проверяется всё.
+UNSAFE_PREFIX = 'unsafe_'
+UNSAFE_SUFFIX = '_unsafe'
+GLOBAL_SETTINGS_FILE = 'global_settings.toml'
+UNSAFE_SETTING = 'modules_allow_unsafe'
+_allow_unsafe = [False]
+
+
+def allow_unsafe_modules(flag):
+    """Включить/выключить освобождение небезопасных модулей от правил внешней среды (на прогон)."""
+    _allow_unsafe[0] = bool(flag)
+
+
+def unsafe_modules_allowed():
+    return _allow_unsafe[0]
+
+
+def read_unsafe_setting(root):
+    """Ключ `modules_allow_unsafe` из `global_settings.toml` корня репозитория; файла или ключа нет — False."""
+    path = os.path.join(root, GLOBAL_SETTINGS_FILE)
+    if not os.path.isfile(path):
+        return False
+    with open(path, 'rb') as f:
+        return bool(tomllib.load(f).get(UNSAFE_SETTING, False))
+
+
+def is_unsafe_module_rel(rel):
+    """Файл лежит в папке небезопасного модуля (`modules/unsafe_*/…` или `modules/*_unsafe/…`)."""
+    parts = rel.split('/')
+    if len(parts) < 3 or parts[0] != AREA_MODULES:
+        return False
+    folder = parts[1].casefold()
+    return folder.startswith(UNSAFE_PREFIX) or folder.endswith(UNSAFE_SUFFIX)
+
 
 class Violation:
     """Одно нарушение: где, какое правило, что именно и откуда правило взялось."""
@@ -73,16 +111,20 @@ class Rule:
     `message` — текст диагностики.
     """
 
-    def __init__(self, id, source, scope, message, check, *, external=False):
+    def __init__(self, id, source, scope, message, check, *, external=False, world=False):
         self.id = id
         self.source = source
         self.scope = tuple(scope)
         self.message = message
         self.check = check
+        #: Правило внешней среды: на небезопасном модуле при разрешении молчит (ТЗ 1.13 §1 п.10).
+        self.world = world
         #: Правило о внешней среде: действует и внутри участков внешней среды (правила системы там молчат).
         self.external = external
 
     def applies_to(self, unit):
+        if self.world and getattr(unit, 'unsafe', False):
+            return False
         return unit.area in self.scope
 
 
@@ -97,6 +139,7 @@ class FileUnit:
         self.lines = text.splitlines()
         self.tree = tree
         self.fragments, self.fragment_errors = scan_fragments(self.lines) if area == AREA_MODULES else ((), ())
+        self.unsafe = area == AREA_MODULES and unsafe_modules_allowed() and is_unsafe_module_rel(rel)
 
     @property
     def root(self):

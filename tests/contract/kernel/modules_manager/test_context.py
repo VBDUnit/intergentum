@@ -6,7 +6,7 @@
 import inspect
 
 from kernel.entities.meta import AREA_SEMILOCAL, Meta
-from kernel.modules import (KERNEL_ONLY_DOORS, ModuleContext, ModuleContextDeadError, ModuleContextProtocol,
+from kernel.modules import (CONTEXT_SHAPED_DOORS, KERNEL_ONLY_DOORS, ModuleContext, ModuleContextDeadError, ModuleContextProtocol,
                             ModuleContextTransferError)
 from kernel.notifications import SEVERITY_INFO
 from tests.contract.kernel.modules_manager._support import ModulesContractCase, as_module, module_state
@@ -90,6 +90,8 @@ class ContextTest(ModulesContractCase):
                     continue
                 want = list(inspect.signature(member).parameters)[1:]
                 have = list(inspect.signature(delegate).parameters)[1:]
+                if name in CONTEXT_SHAPED_DOORS:
+                    continue                     # своя форма: имя модуля подставляет контекст
                 if want != have:
                     mismatched.append(f'{name}: {want} ≠ {have}')
         self.assertEqual(missing, [], 'двери без делегата на ModuleContext')

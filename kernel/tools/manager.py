@@ -510,12 +510,84 @@ class KernelToolManager(KernelSubsystem):
         self._state_of(tool.name).enabled = bool(enabled)
         self._registry_event(SET_ENABLED, 1, tool.name, owner, 'включение' if enabled else 'выключение')
 
-    def _set_module_timeout_overrides(self, module, overrides):
-        """Шов для менеджера модулей (1.13): переопределения оператора из `[tool_timeouts]`; только на новые вызовы."""
+    def set_module_timeout_overrides(self, module, overrides):
+        """Служебный шов для менеджера модулей (приложение 1.10 §12): переопределения оператора из `[tool_timeouts]`
+        модуля; действуют только на новые вызовы. Зовётся при загрузке модуля, до его `init`."""
         checked = {}
         for tool_name, seconds in dict(overrides).items():
             checked[gates.check_name(tool_name)] = gates.check_timeout(tool_name, seconds, 'переопределение таймаута')
         self._overrides[identity_of(module)] = checked
+
+    def _tools_of(self, identity):
+        return tuple(tool for tool in self._registry.values() if tool.owner == identity)
+
+    @atomic_operation('tools.stop_executions_of')
+    def kernel_stop_tool_executions_of_atomic(self, module, reason):
+        """Штатно остановить живые исполнения тулов модуля с причиной (выгрузка — `STOP_UNLOADED`); вернуть
+        кортеж id активностей, которым отправлена отмена (зовёт менеджер модулей)."""
+        identity = identity_of(module)
+        stopped = []
+        for execution in self._executions.values_snapshot():
+            if execution.owner == identity and execution.stop_reason is None and not execution.is_waiter:
+                execution.stop_reason = reason
+                self._cancel_task(execution)
+                stopped.append(execution.activity_id)
+        return tuple(stopped)
+
+    @atomic_operation('tools.retire_of')
+    def _retire_tools_of_atomic(self, module, reason):
+        """Закрыть двери тулов модуля (новые вызовы отклонены как у удаляемого), остановить исполнения; вернуть
+        id комнат его комнатных тулов (сносятся вне замка: снос — долгая атомарная)."""
+        identity = identity_of(module)
+        rooms = []
+        for tool in self._tools_of(identity):
+            state = self._state_of(tool.name)
+            if state is not None:
+                state.deleting = True
+            if tool.is_room_tool:
+                rooms.extend(self._live_activity_ids(tool.name))
+        self.kernel_stop_tool_executions_of_atomic(module, reason)
+        return tuple(rooms)
+
+    def _owner_busy(self, identity):
+        return any(self._tool_busy(tool.name) for tool in self._tools_of(identity))
+
+    async def kernel_retire_tools_of_async(self, module, reason):
+        """Выгрузка модуля (ТЗ 1.13 §1 п.9): двери его тулов закрыты, живые исполнения остановлены с причиной,
+        комнаты его комнатных тулов снесены, ожидание нуля живых по Правилу 3. Тулы остаются в реестре — их снимает
+        `unload` модуля или менеджер модулей по журналу. Отмена ожидания — тулы остаются закрытыми (завершение)."""
+        rooms = self._retire_tools_of_atomic(module, reason)
+        for room_id in rooms:
+            if self._activities.kernel_activity_exists_atomic(room_id):
+                self._activities.kernel_delete_room_long_atomic(room_id)
+        identity = identity_of(module)
+        while self._owner_busy(identity):
+            if not self._kernel.is_alive():
+                return
+            await self._changes.try_wait_for(self._quantum_value())
+
+    @atomic_operation('tools.discard')
+    def kernel_discard_tool_atomic(self, name):
+        """Снять тул владельца несмотря на живые исполнения — только при завершении системы, когда ожидание вышло
+        за дедлайн (ТЗ 1.13 §1 п.9); тела, которые ещё дорабатывают, финишируют «после удаления» штатно."""
+        owner = self._identity()
+        tool = self._require(name, owner, for_owner=True)
+        self._registry_event(DELETE, 0, tool.name, owner, 'принудительное снятие')
+        self._remove(tool)
+        self._registry_event(DELETE, 1, tool.name, owner, 'принудительное снятие')
+
+    @atomic_operation('tools.delete_all_of')
+    def kernel_delete_all_tools_of_atomic(self, module):
+        """Страховочная зачистка при выгрузке модуля (зовёт менеджер модулей): снять все тулы владельца, что
+        остались мимо журнала контекста; вернуть кортеж имён."""
+        identity = identity_of(module)
+        removed = []
+        for tool in self._tools_of(identity):
+            self._remove(tool)
+            removed.append(tool.name)
+            self._notify(SEVERITY_WARNING, 'tools.tool_auto_removed',
+                         f'тул «{tool.name}» модуля «{module}» снят при выгрузке: модуль не снял его сам')
+        return tuple(removed)
 
     # --- чтения ---
 

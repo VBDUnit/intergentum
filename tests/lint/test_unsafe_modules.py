@@ -31,16 +31,16 @@ class UnsafeModulesLintTest(FmaosTestCase):
 
     def test_without_the_flag_everything_is_checked(self):
         core.allow_unsafe_modules(False)
-        self.assertIn('outside_world_without_act', self._rules('modules/unsafe_echo/main.py'))
-        self.assertIn('outside_world_without_act', self._rules('modules/plain/main.py'))
+        self.assertIn('outside_world_outside_acts', self._rules('modules/unsafe_echo/main.py'))
+        self.assertIn('outside_world_outside_acts', self._rules('modules/plain/main.py'))
 
     def test_with_the_flag_only_the_world_rules_are_silent(self):
         core.allow_unsafe_modules(True)
         for rel in ('modules/unsafe_echo/main.py', 'modules/echo_unsafe/main.py'):
             rules = self._rules(rel)
-            self.assertNotIn('outside_world_without_act', rules, rel)
+            self.assertNotIn('outside_world_outside_acts', rules, rel)
             self.assertIn('json_outside_protocol', rules, 'остальные правила системы действуют')
-        self.assertIn('outside_world_without_act', self._rules('modules/plain/main.py'), 'сосед проверяется')
+        self.assertIn('outside_world_outside_acts', self._rules('modules/plain/main.py'), 'сосед проверяется')
 
     def test_flag_is_read_from_global_settings(self):
         with open(os.path.join(self.root, 'global_settings.toml'), 'w', encoding='utf-8') as f:

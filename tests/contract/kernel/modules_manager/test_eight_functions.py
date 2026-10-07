@@ -4,7 +4,11 @@
 (§1 п.14) с откатом частичных регистраций по журналу; `ctx` — один объект; медленный `init` — диагностика."""
 from kernel.modules import STATE_FAILED, ModuleContextDeadError, ModuleLoadError
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
-from tests.contract.kernel.modules_manager._support import ModulesContractCase, as_module, journal, module_state
+import asyncio
+
+from tests.contract.kernel.modules_manager._support import (ModulesAsyncContractCase, ModulesContractCase, as_module,
+                                                            journal, module_state)
+from tests.contract.sync._support import DEADLINE
 
 
 class EightFunctionsTest(ModulesContractCase):
@@ -49,15 +53,15 @@ class EightFunctionsTest(ModulesContractCase):
         self.assertEqual(self.notifications(kernel, 'modules.slow_init'), ())
 
 
-class ContextIdentityTest(ModulesContractCase):
-    def test_same_context_object_in_init_and_after_unload(self):
+class ContextIdentityTest(ModulesAsyncContractCase):
+    async def test_same_context_object_in_init_and_after_unload(self):
         kernel = self.make_modules_kernel()
         self.load(kernel, 'leaky')
         state = module_state('leaky')
         ctx = state.CTX
         self.assertIsNotNone(ctx)
         self.assertEqual(ctx.module_name, 'leaky')
-        kernel.shutdown()
+        await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
         self.assertIs(state.UNLOAD_CTX, ctx, 'unload получает тот же экземпляр')
         with self.assertRaises(ModuleContextDeadError):
             ctx.kernel_get_module_names_atomic()

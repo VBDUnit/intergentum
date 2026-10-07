@@ -16,7 +16,7 @@
 import asyncio
 import dataclasses
 
-from kernel.action_context import FRAME_EFFECTOR, action_context_snapshot, current_identity
+from kernel.action_context import FRAME_EFFECTOR, action_context_snapshot, current_identity, identity_of
 from kernel.atomic import atomic_operation
 from kernel.entities.chunks import DetachedBinaryChunk
 from kernel.events import EventPayload, declare_operation_events
@@ -30,6 +30,7 @@ from kernel.multimodal.gates import check_effector
 from kernel.multimodal.router import EffectorRouter
 from kernel.multimodal.stock import stock_effectors
 from kernel.multimodal.tokens import UNCOUNTED, TokenCounter
+from kernel.notifications import SEVERITY_WARNING
 from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
 from kernel.subsystem import KernelSubsystem
 from kernel.workers import RemoteWorkerPool
@@ -80,6 +81,10 @@ class KernelMultimodalManager(KernelSubsystem):
                                       max_per_key=settings.multimodal_pool_max_per_effector)
         for effector in stock_effectors():
             self.kernel_register_effector_atomic(effector)
+
+    async def _shutdown_async(self):
+        """Штатное завершение (070 §6): пул гасит его владелец."""
+        await self.shutdown_pool_async()
 
     async def shutdown_pool_async(self, emergency=False, timeout=None):
         """Погасить пул менеджера (выгрузка менеджера; с 1.13 — из `kernel_shutdown_async`). Повтор — без эффекта."""
@@ -176,8 +181,8 @@ class KernelMultimodalManager(KernelSubsystem):
     def kernel_delete_effector_atomic(self, name):
         """Удалить сейчас — только владелец; эффектор работает (или открыт его сеанс) → `EffectorInUseError`."""
         effector = self._require(name, for_owner=True)
-        if effector._state.get():
-            raise EffectorInUseError(f'эффектор «{effector.name}» работает или удаляется ({self._running(effector)} '
+        if self._running(effector):
+            raise EffectorInUseError(f'эффектор «{effector.name}» работает ({self._running(effector)} '
                                      f'исполнений): удаление с ожиданием — kernel_delete_effector_async')
         self._registry_event(BEFORE_DELETE, effector.name, effector.owner, 'удаление')
         self._remove(effector)
@@ -235,6 +240,53 @@ class KernelMultimodalManager(KernelSubsystem):
             raise
         self._events.kernel_emit_non_atomic(AFTER_DELETE_ASYNC, EffectorRegistryPayload(
             effector=effector.name, owner=owner, operation='асинхронное удаление'))
+
+    @atomic_operation('multimodal.retire_of')
+    def _retire_effectors_of_atomic(self, module):
+        """Поставить флаг «удаляется» всем эффекторам владельца: новые запуски отклонены; вернуть их."""
+        identity = identity_of(module)
+        retired = []
+        for effector in self._registry.values():
+            if effector.owner != identity:
+                continue
+            state = effector._state
+            while True:
+                value = state.get()
+                if value & 1 or state.compare_exchange(value, value | 1) == value:
+                    break
+            retired.append(effector)
+        return tuple(retired)
+
+    async def kernel_retire_effectors_of_async(self, module):
+        """Выгрузка модуля (ТЗ 1.13 §1 п.9): новые запуски эффекторов владельца запрещены, ожидание окончания
+        работающих по Правилу 3. Эффекторы остаются в реестре — их снимает `unload` модуля или менеджер модулей."""
+        retired = self._retire_effectors_of_atomic(module)
+        while any(self._running(effector) for effector in retired):
+            if not self._kernel.is_alive():
+                return
+            await self._changes.try_wait_for(self._quantum())
+
+    @atomic_operation('multimodal.discard_effector')
+    def kernel_discard_effector_atomic(self, name):
+        """Снять эффектор владельца несмотря на работающие — только при завершении системы после дедлайна
+        ожидания (ТЗ 1.13 §1 п.9)."""
+        effector = self._require(name, for_owner=True)
+        self._registry_event(BEFORE_DELETE, effector.name, effector.owner, 'принудительное снятие')
+        self._remove(effector)
+        self._registry_event(AFTER_DELETE, effector.name, effector.owner, 'принудительное снятие', after=True)
+
+    @atomic_operation('multimodal.delete_all_of')
+    def kernel_delete_all_effectors_of_atomic(self, module):
+        """Страховочная зачистка при выгрузке модуля (зовёт менеджер модулей); вернуть кортеж имён снятых."""
+        identity = identity_of(module)
+        removed = []
+        for effector in self._registry.values():
+            if effector.owner == identity:
+                self._remove(effector)
+                removed.append(effector.name)
+                self._notify(SEVERITY_WARNING, 'multimodal.effector_auto_removed',
+                             f'эффектор «{effector.name}» модуля «{module}» снят при выгрузке: модуль не снял его сам')
+        return tuple(removed)
 
     @atomic_operation('multimodal.effector_exists')
     def kernel_effector_exists_atomic(self, name):

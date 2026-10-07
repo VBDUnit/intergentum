@@ -176,9 +176,20 @@ MULTIMODAL_SETTING_SPECS = {
     'multimodal_route_pins': ((), 'str_tuple'),
     'multimodal_route_excluded': ((), 'str_tuple'),
 }
+#: Менеджер модулей (ТЗ 1.13 §2.4).
+MODULES_SETTING_SPECS = {
+    # Небезопасные модули (папка `unsafe_*` / `*_unsafe`): выключено — не грузятся; включено — грузятся как есть,
+    # линтер правила внешней среды на них не проверяет (ТЗ 1.13 §1 п.10 — для тех, кому безопасность актов не нужна).
+    'modules_allow_unsafe': (False, 'bool'),
+    # Общий дедлайн ожидания живых исполнений тулов и эффекторов модуля при выгрузке: 30 с, дальше — предупреждение и
+    # принудительное снятие остатков (ТЗ 1.13 §1 п.9).
+    'modules_unload_timeout': (30.0, 'positive_seconds'),
+    # Диагностика «тяжёлое в init»: init дольше порога → WARNING `modules.slow_init`; 0 — выключено.
+    'modules_init_warning': (0.0, 'non_negative_seconds'),
+}
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,
-                       **MULTIMODAL_SETTING_SPECS}
+                       **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 

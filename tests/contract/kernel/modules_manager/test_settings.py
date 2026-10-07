@@ -41,6 +41,7 @@ class SettingsReadTest(ModulesContractCase):
         bad = [m for m in self.kernel.modules.kernel_get_modules_atomic() if m.name == 'settings_bad']
         self.assertEqual(len(bad), 1, 'модуль с настройками не по схеме грузится: схему применяет он сам в init')
 
+class ToolTimeoutsTest(ModulesContractCase):
     def test_tool_timeouts_reach_the_tool(self):
         kernel = self.make_modules_kernel()
         self.load(kernel, 'tooled')
@@ -51,18 +52,26 @@ class SettingsReadTest(ModulesContractCase):
 
 
 class SettingsWriteTest(ModulesAsyncContractCase):
+    """Запись идёт в копию набора во временной папке — один путь на процесс (пакет `modules.<имя>` один), поэтому
+    копия делается на класс, а не на тест; фикстуры репозитория не трогаются."""
+
+    folder = None
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.folder = tempfile.mkdtemp(prefix='modules-settings-')
+        cls.addClassCleanup(lambda: shutil.rmtree(cls.folder, ignore_errors=True))
+        shutil.copytree(set_dir('settings_write'), cls.folder, dirs_exist_ok=True)
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        folder = tempfile.mkdtemp(prefix='modules-settings-')
-        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
-        shutil.copytree(set_dir('settings'), folder, dirs_exist_ok=True)
-        self.folder = folder
         self.kernel = self.make_modules_kernel()
-        self.kernel.modules.kernel_load_modules_non_atomic(folder, {})
-        self.ctx = module_state('settings_demo').CTX
+        self.kernel.modules.kernel_load_modules_non_atomic(self.folder, {})
+        self.ctx = module_state('settings_writable').CTX
 
     def _text(self):
-        with open(os.path.join(self.folder, 'settings_demo', 'settings.toml'), encoding='utf-8') as f:
+        with open(os.path.join(self.folder, 'settings_writable', 'settings.toml'), encoding='utf-8') as f:
             return f.read()
 
     async def test_update_keeps_comments_and_other_lines(self):
@@ -73,7 +82,7 @@ class SettingsWriteTest(ModulesAsyncContractCase):
         self.assertIn('# потолок', after)
         self.assertIn('# имя', after)
         self.assertIn('# Настройки модуля-фикстуры', after)
-        self.assertEqual(before.count('\n') + 2, after.count('\n'), 'добавились секция и ключ, остальное по строкам')
+        self.assertEqual(before.count('\n') + 3, after.count('\n'), 'добавились пустая строка, секция и ключ')
         parsed = tomllib.loads(after)
         self.assertEqual(parsed['limits'], {'max_items': 5, 'ratio': 0.5, 'label': 'x', 'tags': ['c']})
         self.assertEqual(parsed['extra'], {'new_key': True})

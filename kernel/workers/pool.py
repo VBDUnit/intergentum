@@ -100,6 +100,11 @@ class RemoteWorkerPool:
         return self._name
 
     @property
+    def is_closed(self):
+        """Пул закрыт (`close_async` отработал): выдач больше нет."""
+        return self._closed
+
+    @property
     def max_workers(self):
         return self._max_workers
 

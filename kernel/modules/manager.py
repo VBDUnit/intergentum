@@ -1,0 +1,692 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`KernelModuleManager` — обнаружение и загрузка модулей, контексты, публичные функции, выгрузка при завершении
+(концепт 060; арх 060; арх 070 §2 п.6, §6; ТЗ 1.13 §1–§2; записка `design_modules_manager.md`).
+
+Шасси (навык `kernel` §9): реестр записей модулей (`EntityRegistry`), реестр публичных функций, табель; ни одного
+модуля менеджер не знает по имени. Загрузка — явной дверью `kernel_load_modules_non_atomic` после сборки `Kernel`
+(ТЗ §1 п.8): обнаружение актами → табель и целостность → проходы по зависимостям и приоритету → для каждого модуля
+три такта: атомарно «объявить» (событие под замком), вне замка импорт/контекст/`init` под кадром и перехватом,
+атомарно «зачесть». Выгрузка — только при завершении системы (`unload_all_async` из `kernel_shutdown_async`), в
+обратном порядке загрузки, по ТЗ §1 п.9: двери закрыты → тулы остановлены и дождались → эффекторы дождались →
+`unload(ctx)` → остатки журнала контекста в обратном порядке → страховочная зачистка по владельцу → карантин →
+контекст погашен. Политика ошибок — заглушка до захода 16 (ТЗ §1 п.14).
+"""
+import asyncio
+import dataclasses
+import inspect
+import traceback
+
+from kernel import system_acts
+from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_PUBLIC_FUNCTION, current_identity,
+                                   frame_scope)
+from kernel.acts import names as act_names
+from kernel.atomic import KernelGateError, atomic_operation
+from kernel.entities.meta import Meta
+from kernel.lib.names import check_identifier, check_not_kernel_name
+from kernel.lib.toml_update import TomlUpdateError, update_values
+from kernel.lib.validation import ValidationError, validate
+from kernel.modules import discovery, integrity, loader
+from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
+                                    JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
+                                    ModuleContext)
+from kernel.modules.errors import (ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError,
+                                   ModuleSettingsError, ModuleUnloadingError, ModulesAlreadyLoadedError,
+                                   PublicFunctionClassError, PublicFunctionNotFoundError,
+                                   PublicFunctionRegistrationError)
+from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES,
+                                  FUNCTION_NON_ATOMIC, KERNEL_SECTIONS, MODULE_LOADED, MODULE_LOADING,
+                                  MODULE_UNLOADED, MODULE_UNLOADING, SETTINGS_FILE, STATE_DISABLED, STATE_DISCOVERED,
+                                  STATE_FAILED, STATE_LOADED, STATE_UNLOADED, STATE_UNLOADING, STATES,
+                                  SYSTEM_SHUTTING_DOWN, LoadReport, ModuleEventPayload, ModuleInfo, ModulesPayload,
+                                  ModulesTable, PublicFunctionInfo)
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
+from kernel.registry import EntityRegistry
+from kernel.subsystem import KernelSubsystem
+from kernel.tools.errors import ToolInUseError, ToolNotFoundError
+from kernel.multimodal.errors import EffectorInUseError, EffectorNotRegisteredError
+
+#: Копия настроек модуля для контекста — глубокая по словарям и спискам (значения TOML — скаляры).
+def _copy(value):
+    if isinstance(value, dict):
+        return {key: _copy(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy(item) for item in value]
+    return value
+
+
+class _ModuleRecord:
+    """Запись реестра модулей (внутренняя; наружу — `ModuleInfo`)."""
+
+    __slots__ = ('name', 'path', 'folder_name', 'manifest', 'entry', 'settings', 'tool_timeouts', 'unsafe', 'state',
+                 'failure', 'context', 'functions', 'meta', 'order')
+
+    def __init__(self, candidate, entry):
+        self.name = candidate.name
+        self.path = candidate.path
+        self.folder_name = candidate.folder_name
+        self.manifest = candidate.manifest
+        self.entry = entry
+        self.settings = candidate.settings
+        self.tool_timeouts = candidate.tool_timeouts
+        self.unsafe = candidate.unsafe
+        self.state = STATE_DISCOVERED
+        self.failure = None
+        self.context = None
+        self.functions = None
+        self.meta = Meta(f'module:{candidate.name}')
+        self.order = None
+
+    @property
+    def critical(self):
+        return self.entry.critical
+
+    @property
+    def requires(self):
+        return tuple(dep.casefold() for dep in self.manifest.requires_modules) if self.manifest is not None else ()
+
+    def info(self):
+        manifest = self.manifest
+        return ModuleInfo(self.name, self.path, self.critical, self.entry.files is not None, self.unsafe,
+                          manifest.priority if manifest is not None else 0.0, self.requires,
+                          manifest.disabled if manifest is not None else False, self.state, self.failure)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _PublicFunction:
+    module: str
+    name: str
+    function: object
+    description: str
+    function_class: str
+
+    def info(self):
+        try:
+            signature = str(inspect.signature(self.function))
+        except (TypeError, ValueError):
+            signature = '(…)'
+        return PublicFunctionInfo(self.module, self.name, self.description, self.function_class, signature)
+
+
+class KernelModuleManager(KernelSubsystem):
+    """Подсистема модулей: реестр, загрузка проходами, контексты, публичные функции, выгрузка при завершении."""
+
+    def __init__(self, kernel):
+        super().__init__(kernel, 'modules')
+        settings = kernel.settings
+        self._registry = EntityRegistry('modules.registry')              # имя → `_ModuleRecord`
+        self._functions = EntityRegistry('modules.public_functions')    # (модуль, имя) → `_PublicFunction`
+        self._table = ModulesTable()
+        self._loaded_once = False
+        self._order = []                                                # имена в порядке загрузки
+        self._allow_unsafe = settings.modules_allow_unsafe
+        self._unload_timeout = settings.modules_unload_timeout
+        self._init_warning = settings.modules_init_warning
+
+    # --- сборка ---
+
+    def _start(self):
+        self._kernel.events.set_owner_criticality_resolver(self._is_critical)
+
+    def _shutdown(self):
+        loaded = [record.name for record in self._registry.values() if record.state == STATE_LOADED]
+        if loaded:
+            self._notify(SEVERITY_WARNING, 'modules.shutdown_without_unload',
+                         f'синхронное завершение ядра при загруженных модулях ({", ".join(loaded)}): unload не '
+                         f'вызывался — штатное завершение идёт через kernel_shutdown_async')
+        for record in self._registry.values():
+            if record.context is not None:
+                record.context._kill()
+
+    def _is_critical(self, owner):
+        record = self._registry.get(owner.casefold() if isinstance(owner, str) else owner)
+        return record is not None and record.critical
+
+    def _events(self):
+        return self._kernel.events
+
+    def _emit(self, event, factory):
+        self._events().kernel_emit_lazy_atomic(event, factory).warn_if_vetoed(self._notify, 'modules.veto_ignored')
+
+    # --- загрузка (явная дверь, вне замка; такты — атомарные операции) ---
+
+    def kernel_load_modules_non_atomic(self, directory, table=None):
+        """Загрузить модули папки по табелю (арх 070 §2 п.6): обнаружение → табель и целостность → проходы →
+        «все модули загружены». Критическая проблема — `ModuleLoadError` со всеми найденными проблемами. Зовёт
+        до-ядерный `main` один раз; модулям через контекст не отдаётся."""
+        if self._loaded_once:
+            raise ModulesAlreadyLoadedError('модули уже загружались: смена состава модулей — рестарт системы')
+        self._loaded_once = True
+        try:
+            self._table = ModulesTable.from_raw(table if table is not None else {})
+        except (ValidationError, TypeError) as error:
+            raise ModuleLoadError((f'табель модулей не по форме: {error}',)) from None
+        fatal = []
+        candidates, skipped = discovery.discover(self._kernel.acts, directory)
+        for folder in skipped:
+            self._notify(SEVERITY_INFO, 'modules.folder_skipped', f'папка «{folder}» без main.py — не модуль')
+        discovery.check_infinite_priority(candidates)
+        for candidate in candidates:
+            if candidate.unsafe and candidate.problem is None and not self._allow_unsafe:
+                candidate.problem = ('небезопасный модуль (папка unsafe_* / *_unsafe) при выключенной настройке '
+                                     'modules_allow_unsafe не грузится')
+                self._notify(SEVERITY_ERROR, 'modules.unsafe_refused', f'«{candidate.folder_name}»: {candidate.problem}')
+            elif candidate.problem is not None:
+                self._notify(SEVERITY_ERROR, 'modules.candidate_rejected', f'«{candidate.folder_name}»: {candidate.problem}')
+            if candidate.problem is not None and self._table.entry(candidate.name).critical:
+                fatal.append(f'критический модуль «{candidate.name}» ({candidate.folder_name}): {candidate.problem}')
+        winners, losers, collision_fatal = discovery.resolve_collisions(candidates, self._table)
+        fatal.extend(collision_fatal)
+        for loser, text in losers:
+            loser.problem = text
+        for text in {text for _, text in losers}:
+            self._notify(SEVERITY_ERROR, 'modules.name_collision', text)
+        records = self._register_records_atomic(candidates, winners)
+        for name in self._table.critical_names():
+            record = records.get(name)
+            if record is None:
+                fatal.append(f'критический модуль «{name}» не найден в папке модулей')
+            elif record.state == STATE_DISABLED:
+                fatal.append(f'критический модуль «{name}» отключён настройкой [module].disabled — считается отсутствующим')
+        self._check_integrity(records, fatal)
+        if fatal:
+            raise ModuleLoadError(fatal)
+        report = self._run_passes(records)
+        self._finish_loading_atomic()
+        return report
+
+    @atomic_operation('modules.register_records')
+    def _register_records_atomic(self, candidates, winners):
+        records = {}
+        for candidate in candidates:
+            entry = self._table.entry(candidate.name)
+            record = _ModuleRecord(candidate, entry)
+            if candidate.problem is not None:
+                record.state, record.failure = STATE_FAILED, candidate.problem
+            elif winners.get(candidate.name) is not candidate:
+                record.state, record.failure = STATE_FAILED, 'коллизия имени: остался другой модуль'
+            elif candidate.manifest.disabled:
+                record.state = STATE_DISABLED
+                self._notify(SEVERITY_INFO, 'modules.disabled', f'модуль «{candidate.name}» отключён настройкой')
+            key = candidate.name
+            if record.state == STATE_FAILED and self._registry.contains(key):
+                key = f'{candidate.name}@{candidate.folder_name}'
+                record.name = key
+            self._registry.set(key, record)
+            if record.state != STATE_FAILED or candidate.name not in records:
+                records.setdefault(candidate.name, record)
+        return records
+
+    def _check_integrity(self, records, fatal):
+        for name, record in records.items():
+            if record.state != STATE_DISCOVERED or record.entry.files is None:
+                continue
+            report = integrity.check(self._kernel.acts, record.path, record.manifest.hash_include,
+                                     record.manifest.hash_exclude, record.entry.files)
+            if report.ok:
+                continue
+            text = f'модуль «{name}»: перечень файлов не сошёлся с табелем — {report.describe()}'
+            self._notify(SEVERITY_ERROR, 'modules.integrity_failed', text)
+            self._set_state_atomic(record, STATE_FAILED, text)
+            if record.critical:
+                fatal.append(text)
+
+    def _run_passes(self, records):
+        """Проходы (арх 060 «Порядок загрузки»): грузится первый готовый проход, порядок пересчитывается — упавший
+        модуль делает зависящих от него неготовыми; остаток без готовых — цикл или цепная реакция."""
+        remaining = {name: record for name, record in records.items() if record.state == STATE_DISCOVERED}
+        loaded = []
+        failed = {name: record.failure for name, record in records.items() if record.state == STATE_FAILED}
+        while remaining:
+            requires = {name: record.requires for name, record in remaining.items()}
+            priority = {name: record.manifest.priority for name, record in remaining.items()}
+            passes, stuck = loader.order_passes(tuple(remaining), requires, priority, loaded)
+            if not passes:
+                self._fail_stuck(stuck, remaining, records, loaded, failed)
+                break
+            for name in passes[0]:
+                record = remaining.pop(name)
+                if self._load_one(record):
+                    loaded.append(name)
+                else:
+                    failed[name] = record.failure
+        return LoadReport(tuple(loaded), failed)
+
+    def _fail_dependent(self, record, records, unmet, failed):
+        reasons = []
+        for dep in unmet:
+            dep_record = records.get(dep)
+            if dep_record is None:
+                reasons.append(f'зависимость «{dep}» не найдена')
+            elif dep_record.state == STATE_DISABLED:
+                reasons.append(f'зависимость «{dep}» отключена')
+            else:
+                reasons.append(f'зависимость «{dep}» не загружена: {dep_record.failure}')
+        text = f'модуль «{record.name}» не загружен — ' + '; '.join(reasons)
+        self._notify(SEVERITY_ERROR, 'modules.dependency_unmet', text)
+        self._set_state_atomic(record, STATE_FAILED, text)
+        failed[record.name] = text
+        if record.critical:
+            raise ModuleLoadError((text,))
+
+    def _fail_stuck(self, stuck, remaining, records, loaded, failed):
+        """Застрявшие: сначала волнами отваливаются те, чья зависимость не грузится (нет, отключена, упала) — с
+        корневой причиной по цепочке; что осталось — замкнуто в цикл."""
+        pending = {name: remaining.pop(name) for name in stuck}
+        changed = True
+        while changed:
+            changed = False
+            for name, record in tuple(pending.items()):
+                unmet = [dep for dep in record.requires if dep not in loaded and dep not in pending]
+                if unmet:
+                    del pending[name]
+                    self._fail_dependent(record, records, unmet, failed)
+                    changed = True
+        if pending:
+            names = ', '.join(sorted(pending))
+            text = f'цикл зависимостей: {names} — порядка загрузки не существует'
+            self._notify(SEVERITY_ERROR, 'modules.dependency_cycle', text)
+            for record in pending.values():
+                self._set_state_atomic(record, STATE_FAILED, text)
+                failed[record.name] = text
+            if any(record.critical for record in pending.values()):
+                raise ModuleLoadError((text,))
+
+    def _load_one(self, record):
+        """Три такта загрузки одного модуля; `True` — загружен."""
+        name = record.name
+        self._announce_atomic(record, MODULE_LOADING, STATE_DISCOVERED)
+        try:
+            main = loader.import_main(name, record.path)
+            record.functions = loader.protocol_functions(main, name)
+        except loader.ModuleImportError as error:
+            text = str(error)
+            self._notify(SEVERITY_ERROR, 'modules.candidate_rejected', text)
+            self._set_state_atomic(record, STATE_FAILED, text)
+            if record.critical:
+                raise ModuleLoadError((text,)) from None
+            return False
+        context = ModuleContext(self._kernel, self, name)
+        record.context = context
+        if record.tool_timeouts:
+            self._kernel.tools.set_module_timeout_overrides(name, record.tool_timeouts)
+        started = system_acts.monotonic()
+        error_text = self._call_protocol(record, 'init', context)
+        if error_text is not None:
+            text = f'init модуля «{name}» упал: {error_text}'
+            self._notify(SEVERITY_ERROR, 'modules.init_failed', text)
+            with frame_scope(ActionFrame(kind=FRAME_MODULE_FUNCTION, module=name, entity='rollback')):
+                self._remove_leftovers(record)
+                self._sweep_owner(record)
+            context._kill()
+            self._set_state_atomic(record, STATE_FAILED, text)
+            if record.critical:
+                raise ModuleLoadError((text,))
+            return False
+        elapsed = system_acts.monotonic() - started
+        if self._init_warning and elapsed > self._init_warning:
+            self._notify(SEVERITY_WARNING, 'modules.slow_init',
+                         f'init модуля «{name}» занял {elapsed:.3f} с (порог {self._init_warning} с): тяжёлое — по '
+                         f'событию «все модули загружены», не в init')
+        self._loaded_atomic(record)
+        return True
+
+    def _call_protocol(self, record, function_name, *args):
+        """Вызов одной из восьми функций под кадром и перехватом (080 слой 1); вернуть текст ошибки или `None`."""
+        function = record.functions[function_name]
+        with frame_scope(ActionFrame(kind=FRAME_MODULE_FUNCTION, module=record.name, entity=function_name)):
+            try:
+                function(*args)
+            except Exception as error:
+                return f'{type(error).__name__}: {error}\n{traceback.format_exc()}'
+        return None
+
+    @atomic_operation('modules.announce')
+    def _announce_atomic(self, record, event, state):
+        self._emit(event, lambda: ModuleEventPayload(module=record.name, state=state))
+
+    @atomic_operation('modules.set_state')
+    def _set_state_atomic(self, record, state, failure=None):
+        record.state = state
+        if failure is not None:
+            record.failure = failure
+
+    @atomic_operation('modules.loaded')
+    def _loaded_atomic(self, record):
+        record.state = STATE_LOADED
+        record.order = len(self._order)
+        self._order.append(record.name)
+        self._emit(MODULE_LOADED, lambda: ModuleEventPayload(module=record.name, state=STATE_LOADED))
+
+    @atomic_operation('modules.finish_loading')
+    def _finish_loading_atomic(self):
+        self._emit(ALL_MODULES_LOADED, lambda: ModulesPayload(modules=tuple(self._order)))
+
+    # --- выгрузка при завершении (ТЗ §1 п.9) ---
+
+    @atomic_operation('modules.announce_shutdown')
+    def announce_shutdown_atomic(self, exit_code):
+        """Событие «система завершается» — первый такт `kernel_shutdown_async` (без вето)."""
+        self._emit(SYSTEM_SHUTTING_DOWN, lambda: ModulesPayload(modules=tuple(self._order), exit_code=exit_code))
+
+    async def unload_all_async(self):
+        """Выгрузить все загруженные модули в обратном порядке загрузки (зовёт `kernel_shutdown_async`)."""
+        for name in reversed(tuple(self._order)):
+            record = self._registry.get(name)
+            if record is not None and record.state == STATE_LOADED:
+                await self._unload_one_async(record)
+
+    @atomic_operation('modules.mark_unloading')
+    def _mark_unloading_atomic(self, record):
+        record.state = STATE_UNLOADING
+        self._emit(MODULE_UNLOADING, lambda: ModuleEventPayload(module=record.name, state=STATE_UNLOADING))
+
+    @atomic_operation('modules.mark_unloaded')
+    def _mark_unloaded_atomic(self, record):
+        record.state = STATE_UNLOADED
+        self._emit(MODULE_UNLOADED, lambda: ModuleEventPayload(module=record.name, state=STATE_UNLOADED))
+
+    async def _unload_one_async(self, record):
+        name = record.name
+        self._mark_unloading_atomic(record)
+        with frame_scope(ActionFrame(kind=FRAME_MODULE_FUNCTION, module=name, entity='unload')):
+            await self._drain_entities(record)
+            error_text = self._call_protocol(record, 'unload', record.context)
+            if error_text is not None:
+                self._notify(SEVERITY_ERROR, 'modules.unload_failed', f'unload модуля «{name}» упал: {error_text}')
+            self._remove_leftovers(record)
+            self._sweep_owner(record)
+            self._kernel.acts.kernel_drop_quarantine_atomic(name)
+        record.context._kill()
+        self._mark_unloaded_atomic(record)
+
+    async def _drain_entities(self, record):
+        """Тулы: запрет новых, остановка живых с причиной «выгрузка», ожидание; эффекторы: запрет новых, ожидание.
+        Общий дедлайн `modules_unload_timeout`: вышел — WARNING и дальше."""
+        name = record.name
+        tools = self._kernel.tools
+        started = system_acts.monotonic()
+        try:
+            await asyncio.wait_for(tools.kernel_retire_tools_of_async(name, tools.STOP_UNLOADED), self._unload_timeout)
+            remaining = max(0.0, self._unload_timeout - (system_acts.monotonic() - started))
+            await asyncio.wait_for(self._kernel.multimodal.kernel_retire_effectors_of_async(name), remaining)
+        except asyncio.TimeoutError:
+            self._notify(SEVERITY_WARNING, 'modules.unload_timeout',
+                         f'модуль «{name}»: живые исполнения тулов или эффекторов не завершились за '
+                         f'{self._unload_timeout} с — выгрузка продолжается, остатки снимаются принудительно')
+
+    def _remove_leftovers(self, record):
+        """Остатки журнала контекста в обратном порядке регистрации — с предупреждением по каждому."""
+        kernel = self._kernel
+        for kind, key in reversed(record.context._journal_snapshot()):
+            removed = self._remove_one(kernel, record, kind, key)
+            record.context._journal_drop(kind, key)
+            if removed:
+                self._notify(SEVERITY_WARNING, 'modules.registration_auto_removed',
+                             f'модуль «{record.name}»: регистрация вида {kind} «{key}» снята ядром — модуль не снял '
+                             f'её сам в unload')
+
+    def _remove_one(self, kernel, record, kind, key):
+        """Снять одну запись журнала; `False` — её уже нет (модуль снял сам)."""
+        try:
+            if kind == JOURNAL_SUBSCRIPTION:
+                return kernel.events.kernel_unsubscribe_atomic(key)
+            if kind == JOURNAL_TOOL:
+                try:
+                    kernel.tools.kernel_delete_tool_atomic(key)
+                except ToolInUseError:
+                    kernel.tools.kernel_discard_tool_atomic(key)
+                return True
+            if kind == JOURNAL_PUBLIC_FUNCTION:
+                return self.kernel_unregister_public_function_atomic(key)
+            if kind == JOURNAL_EFFECTOR:
+                try:
+                    kernel.multimodal.kernel_delete_effector_atomic(key)
+                except EffectorInUseError:
+                    kernel.multimodal.kernel_discard_effector_atomic(key)
+                return True
+            if kind == JOURNAL_ASSERTION:
+                if not kernel.rules.kernel_assertion_exists_atomic(key):
+                    return False
+                kernel.rules.kernel_delete_assertion_atomic(key)
+                return True
+            if kind == JOURNAL_ACT:
+                if not kernel.acts.kernel_act_exists_atomic(key):
+                    return False
+                kernel.acts.kernel_delete_act_atomic(key)
+                return True
+            if kind == JOURNAL_SHADOW:
+                kernel.acts.kernel_unshadow_act_atomic(key)
+                return True
+            if kind == JOURNAL_EVENT_KIND:
+                return bool(kernel.events.kernel_delete_event_kinds_of_atomic(record.name, (key,)))
+        except (ToolNotFoundError, EffectorNotRegisteredError, PublicFunctionNotFoundError):
+            return False
+        except Exception as error:                       # снятие остатка не должно сорвать выгрузку — громко
+            self._notify(SEVERITY_ERROR, 'modules.auto_remove_failed',
+                         f'модуль «{record.name}»: не удалось снять {kind} «{key}»: {type(error).__name__}: {error}')
+            return False
+        return False
+
+    def _sweep_owner(self, record):
+        """Страховочная зачистка по владельцу: что осталось мимо журнала — отдельное предупреждение (дырка журнала)."""
+        kernel = self._kernel
+        name = record.name
+        counts = {
+            'subscriptions': kernel.events.kernel_unsubscribe_all_of_atomic(name),
+            'tools': len(kernel.tools.kernel_delete_all_tools_of_atomic(name)),
+            'public_functions': self.kernel_unregister_all_public_functions_of_atomic(name),
+            'effectors': len(kernel.multimodal.kernel_delete_all_effectors_of_atomic(name)),
+            'assertions': kernel.rules.kernel_delete_all_assertions_of_atomic(name),
+            'acts': kernel.acts.kernel_delete_all_acts_of_atomic(name),
+            'shadows': kernel.acts.kernel_unshadow_all_of_atomic(name),
+            'event_kinds': kernel.events.kernel_delete_event_kinds_of_atomic(name),
+        }
+        found = {kind: count for kind, count in counts.items() if count}
+        if found:
+            self._notify(SEVERITY_WARNING, 'modules.journal_gap',
+                         f'модуль «{name}»: регистрации мимо журнала контекста сняты по владельцу: {found}')
+
+    # --- чтения ---
+
+    def _record(self, name):
+        key = name.casefold() if isinstance(name, str) else None
+        record = self._registry.get(key) if key is not None else None
+        if record is None:
+            raise ModuleNotLoadedError(f'модуль «{name}» не найден в папке модулей')
+        return record
+
+    def _loaded_record(self, name):
+        record = self._record(name)
+        if record.state == STATE_UNLOADING:
+            raise ModuleUnloadingError(f'модуль «{name}» выгружается: новых вызовов нет')
+        if record.state != STATE_LOADED:
+            raise ModuleNotLoadedError(f'модуль «{name}» не загружен (состояние {record.state}'
+                                       f'{": " + record.failure if record.failure else ""})')
+        return record
+
+    @atomic_operation('modules.get_names')
+    def kernel_get_module_names_atomic(self):
+        """Имена загруженных модулей в порядке загрузки."""
+        return tuple(name for name in self._order if self._registry.get(name).state == STATE_LOADED)
+
+    @atomic_operation('modules.exists')
+    def kernel_module_exists_atomic(self, name):
+        """Загружен ли модуль; выгружающийся — уже «нет» (концепт 040)."""
+        record = self._registry.get(name.casefold()) if isinstance(name, str) else None
+        return record is not None and record.state == STATE_LOADED
+
+    @atomic_operation('modules.get_info')
+    def kernel_get_module_info_atomic(self, name):
+        return self._record(name).info()
+
+    @atomic_operation('modules.get_modules')
+    def kernel_get_modules_atomic(self, state=None):
+        """Справки обо всех обнаруженных модулях (по имени); `state` — фильтр по состоянию."""
+        if state is not None and state not in STATES:
+            raise ValueError(f'состояние модуля — одно из {STATES}, получено {state!r}')
+        return tuple(record.info() for record in self._registry.values() if state is None or record.state == state)
+
+    @atomic_operation('modules.get_meta')
+    def kernel_get_module_meta_atomic(self, name):
+        """Живая мета модуля (ТЗ §1 п.12): области и владельца клеит ядро, как у любой сущности."""
+        return self._record(name).meta
+
+    # --- настройки модуля (через контекст) ---
+
+    @atomic_operation('modules.get_settings')
+    def kernel_get_module_settings_atomic(self, name, schema=None):
+        record = self._record(name)
+        values = {key: _copy(value) for key, value in record.settings.items() if key not in KERNEL_SECTIONS}
+        if schema is None:
+            return values
+        try:
+            return validate(values, schema, where=SETTINGS_FILE)
+        except ValidationError as error:
+            raise ModuleSettingsError(f'настройки модуля «{name}» не по схеме: {error}') from None
+
+    async def kernel_update_module_settings_async(self, name, changes):
+        """Заменить значения `settings.toml` модуля по месту (ТЗ §1 п.7) актами от имени вызывающего; секции ядра
+        (`[module]`, `[tool_timeouts]`) не пишутся."""
+        record = self._record(name)
+        changes = dict(changes)
+        for section, key in changes:
+            if not isinstance(section, str) or section.casefold() in KERNEL_SECTIONS:
+                raise ModuleSettingsError(f'секция [{section}] принадлежит ядру — через настройки модуля не пишется')
+        acts = self._kernel.acts
+        path = f'{record.path}/{SETTINGS_FILE}'
+        reader = acts.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME + '_async')
+        writer = acts.kernel_get_act_atomic(act_names.FS_FILE_WRITE_ACT_NAME + '_async')
+        if acts.kernel_get_act_atomic(act_names.FS_FILE_EXISTS_ACT_NAME).run(path).value:
+            text = bytes((await reader.run_async(path)).value).decode('utf-8-sig')
+        else:
+            text = ''
+        try:
+            updated = update_values(text, changes)
+        except TomlUpdateError as error:
+            raise ModuleSettingsError(f'настройки модуля «{name}»: {error}') from None
+        await writer.run_async(path, updated.encode('utf-8'), True)
+        self._settings_updated_atomic(record, changes)
+
+    @atomic_operation('modules.settings_updated')
+    def _settings_updated_atomic(self, record, changes):
+        for (section, key), value in changes.items():
+            target = record.settings.setdefault(section, {}) if section else record.settings
+            target[key] = list(value) if isinstance(value, tuple) else value
+
+    # --- публичные функции (арх 060 «Публичные функции модуля») ---
+
+    @atomic_operation('modules.register_public_function')
+    def kernel_register_public_function_atomic(self, name, function, description, function_class):
+        """Зарегистрировать публичную функцию от имени вызывающего модуля; гейты — ТЗ §2.2."""
+        owner = current_identity()
+        record = self._registry.get(owner)
+        if record is None or record.state not in (STATE_DISCOVERED, STATE_LOADED):
+            raise PublicFunctionRegistrationError(f'публичные функции регистрирует загружаемый модуль, а не «{owner}»')
+        key = check_identifier(name, PublicFunctionRegistrationError, 'имя публичной функции')
+        check_not_kernel_name(key, PublicFunctionRegistrationError, 'имя публичной функции')
+        if not callable(function):
+            raise PublicFunctionRegistrationError(f'публичная функция «{name}» — вызываемый объект')
+        if function_class not in FUNCTION_CLASSES:
+            raise PublicFunctionRegistrationError(f'класс функции «{name}» — один из {FUNCTION_CLASSES}, '
+                                                  f'получено {function_class!r}')
+        is_coroutine = inspect.iscoroutinefunction(function)
+        if is_coroutine != (function_class == FUNCTION_ASYNC):
+            raise PublicFunctionRegistrationError(f'функция «{name}»: форма ({"async def" if is_coroutine else "def"}) '
+                                                  f'не совпадает с классом {function_class}')
+        if not isinstance(description, str) or not description.strip():
+            raise PublicFunctionRegistrationError(f'описание функции «{name}» — непустая строка')
+        entry = _PublicFunction(owner, key, function, description, function_class)
+        if not self._functions.try_add((owner, key), entry):
+            raise PublicFunctionRegistrationError(f'публичная функция «{key}» у модуля «{owner}» уже есть')
+        return entry.info()
+
+    @atomic_operation('modules.unregister_public_function')
+    def kernel_unregister_public_function_atomic(self, name):
+        """Снять свою публичную функцию: `True` — была, `False` — уже нет; чужую — ошибка."""
+        owner = current_identity()
+        key = name.casefold() if isinstance(name, str) else None
+        if key is None:
+            raise PublicFunctionNotFoundError('имя публичной функции — строка')
+        if not self._functions.contains((owner, key)):
+            if any(module != owner for module, fname in self._functions.keys() if fname == key):
+                raise PublicFunctionNotFoundError(f'публичная функция «{name}» принадлежит другому модулю: снимает '
+                                                  f'только владелец')
+            return False
+        return self._functions.try_remove((owner, key))[0]
+
+    @atomic_operation('modules.unregister_all_public_functions_of')
+    def kernel_unregister_all_public_functions_of_atomic(self, module):
+        identity = module.casefold()
+        return len(self._functions.remove_where(lambda key, entry: key[0] == identity))
+
+    @atomic_operation('modules.get_public_functions')
+    def kernel_get_module_public_functions_atomic(self, name):
+        record = self._loaded_record(name)
+        return tuple(entry.info() for key, entry in self._functions.items() if key[0] == record.name)
+
+    def _resolve(self, module, function, function_class):
+        record = self._loaded_record(module)
+        key = function.casefold() if isinstance(function, str) else None
+        entry = self._functions.get((record.name, key)) if key is not None else None
+        if entry is None:
+            raise PublicFunctionNotFoundError(f'у модуля «{record.name}» нет публичной функции «{function}»')
+        if entry.function_class != function_class:
+            raise PublicFunctionClassError(f'функция «{record.name}.{entry.name}» задекларирована как '
+                                           f'{entry.function_class}, вызвана как {function_class}')
+        return entry
+
+    @staticmethod
+    def _check_arguments(args, kwargs):
+        stack = list(args) + list(kwargs.values())
+        seen = set()
+        while stack:
+            item = stack.pop()
+            if isinstance(item, ModuleContext):
+                raise ModuleContextTransferError('контекст модуля среди аргументов публичной функции: контекст — '
+                                                 'идентичность, он непередаваем (арх 040 §1.3)')
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            if isinstance(item, dict):
+                stack.extend(item.values())
+            elif isinstance(item, (list, tuple, set, frozenset)):
+                stack.extend(item)
+
+    @staticmethod
+    def _frame(entry):
+        return frame_scope(ActionFrame(kind=FRAME_PUBLIC_FUNCTION, module=entry.module, entity=entry.name))
+
+    @atomic_operation('modules.call_function')
+    def kernel_call_module_function_atomic(self, module, function, *args, **kwargs):
+        """Вызов атомарно-быстрой публичной функции под замком; класс обязан совпасть (арх 060)."""
+        entry = self._resolve(module, function, FUNCTION_ATOMIC)
+        self._check_arguments(args, kwargs)
+        with self._frame(entry):
+            result = entry.function(*args, **kwargs)
+        if inspect.isawaitable(result):
+            if inspect.iscoroutine(result):
+                result.close()
+            raise KernelGateError(f'атомарно-быстрая функция «{entry.module}.{entry.name}» вернула корутину: '
+                                  f'асинхронное из-под замка ядра запрещено (З-10)')
+        return result
+
+    def kernel_call_module_function_non_atomic(self, module, function, *args, **kwargs):
+        """Вызов долгой синхронной публичной функции вне замка."""
+        entry = self._resolve(module, function, FUNCTION_NON_ATOMIC)
+        self._check_arguments(args, kwargs)
+        with self._frame(entry):
+            return entry.function(*args, **kwargs)
+
+    async def kernel_call_module_function_async(self, module, function, *args, **kwargs):
+        """Вызов асинхронной публичной функции."""
+        entry = self._resolve(module, function, FUNCTION_ASYNC)
+        self._check_arguments(args, kwargs)
+        with self._frame(entry):
+            return await entry.function(*args, **kwargs)
+
+    def debug_snapshot(self):
+        snapshot = super().debug_snapshot()
+        snapshot.update({'modules': {record.name: record.state for record in self._registry.values()},
+                         'order': tuple(self._order), 'public_functions': self._functions.size()})
+        return snapshot
