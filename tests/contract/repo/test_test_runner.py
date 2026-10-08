@@ -63,5 +63,37 @@ class HangWatchdogTest(FmaosTestCase):
                 os.environ[runner.TIMEOUT_ENV] = saved
 
 
+
+class ShardTest(FmaosTestCase):
+    """`--shard K/N`: CI делит быстрые слои на N параллельных заданий; шарды не пересекаются и вместе дают весь набор,
+    соседние по имени тесты (части одного тяжёлого стенда) расходятся по разным шардам."""
+
+    def _suite(self, names):
+        suite = unittest.TestSuite()
+        for name in names:
+            case = unittest.FunctionTestCase(lambda: None, description=name)
+            case.id = lambda name=name: name
+            suite.addTest(case)
+        return suite
+
+    def test_shards_partition_the_suite(self):
+        import tests.__main__ as runner
+        names = [f'tests.contract.m{i // 7}.T.test_{i}' for i in range(50)]
+        shards = [[t.id() for t in runner._shard(self._suite(names), k, 3)] for k in (1, 2, 3)]
+        flat = [name for shard in shards for name in shard]
+        self.assertEqual(sorted(flat), sorted(names), 'вместе — весь набор, без повторов')
+        self.assertTrue(all(abs(len(a) - len(b)) <= 1 for a in shards for b in shards), 'поровну по числу')
+        heavy = [f'tests.contract.matrix.T.test_part_{i}' for i in range(3)]
+        spread = [{t.id() for t in runner._shard(self._suite(heavy), k, 3)} for k in (1, 2, 3)]
+        self.assertTrue(all(len(part) == 1 for part in spread), 'соседние части — в разных шардах')
+
+    def test_shard_argument_is_checked(self):
+        import tests.__main__ as runner
+        self.assertEqual(runner._parse_shard('2/3'), (2, 3))
+        for bad in ('0/3', '4/3', '1/0', 'x', '1-3'):
+            with self.assertRaises(ValueError):
+                runner._parse_shard(bad)
+
+
 if __name__ == '__main__':
     unittest.main()

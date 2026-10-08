@@ -202,9 +202,22 @@ def is_refusal(error):
     return isinstance(error, SyncAttemptRefusedError) or 'async_session' in str(error)
 
 
+#: На сколько частей делится полный перебор коротких цепочек (по первому звену): в сумме — тот же перебор, а части
+#: раскладываются по шардам CI (`python -m tests --shard K/N`) и не держат один шард на десять минут.
+EXHAUSTIVE_PARTS = 4
+
+
 class ChainMatrixCase(MultimodalAsyncCase):
     #: Окружение прогона (режим пула, порог тела файлом); подклассы гоняют те же прогоны в другом окружении.
     OVERRIDES = {'multimodal_pool_mode': 'in_process'}
+
+    async def asyncSetUp(self):
+        """Отладочный режим asyncio (`IsolatedAsyncioTestCase` включает его по умолчанию) снимает стек на каждую future
+        и обратный вызов и сверяет исходники на диске: на десятках тысяч цепочек это половина времени прогона (замер:
+        98 с → 44 с на одной выборке). Стенд проверяет смысл цепочек против модели, а не потокобезопасность цикла —
+        её ловит отладочный режим остальных тестов, где он включён."""
+        await super().asyncSetUp()
+        asyncio.get_running_loop().set_debug(False)
 
     @staticmethod
     def real_processes_mode(kernel):
@@ -352,17 +365,38 @@ class ResidueCheck:
 
 
 class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
-    async def test_short_chains_exhaustive(self):
+    async def short_chains_exhaustive(self, part):
+        """Часть `part` из `EXHAUSTIVE_PARTS` полного перебора: цепочки, чей первый класс поведения попадает в часть."""
         kernel, variants = self.setup_catalog(multimodal_pool_max_workers=1)
         classes = behaviour_classes(variants)
         failures, total = [], 0
         for length in (1, 2):
             for chain in itertools.product(classes, repeat=length):
+                if classes.index(chain[0]) % EXHAUSTIVE_PARTS != part:
+                    continue
                 for value in inputs_for(chain):
                     for form in forms_for(value):
                         total += 1
                         await self.check(kernel, chain, value, failures, form=form)
         self.report(failures, total)
+
+    async def test_short_chains_exhaustive_part_0(self):
+        await self.short_chains_exhaustive(0)
+
+    async def test_short_chains_exhaustive_part_1(self):
+        await self.short_chains_exhaustive(1)
+
+    async def test_short_chains_exhaustive_part_2(self):
+        await self.short_chains_exhaustive(2)
+
+    async def test_short_chains_exhaustive_part_3(self):
+        await self.short_chains_exhaustive(3)
+
+    def test_exhaustive_parts_cover_every_short_chain_once(self):
+        classes = behaviour_classes(catalog())
+        parts = [classes.index(chain[0]) % EXHAUSTIVE_PARTS
+                 for length in (1, 2) for chain in itertools.product(classes, repeat=length)]
+        self.assertEqual(set(parts), set(range(EXHAUSTIVE_PARTS)), 'каждая часть непуста, вместе — весь перебор')
 
     async def test_long_chains_random_all_kinds(self):
         kernel, variants = self.setup_catalog(multimodal_pool_max_workers=1)
