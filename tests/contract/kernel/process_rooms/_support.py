@@ -239,13 +239,14 @@ class _ChannelsMixin:
                       block_swap_target_percent=100, block_swap_target_bytes=1 << 40,
                       block_swap_hysteresis_percent=100, block_swap_hysteresis_bytes=1 << 30,
                       block_swap_dir=self._tmp_dir(), tools_timeout_tick=TICK, kernel_language='en')
+        kernel_args = {key: overrides.pop(key) for key in ('boot_reads', 'bootlog_path') if key in overrides}
         values.update(overrides)
         peer = None
         spec = None
         if uplink is not None:
             kernel_side, peer_side = memory_endpoint_pair('uplink')
             spec = UplinkSpec(uplink, endpoint=kernel_side)
-        kernel = Kernel(settings=settings(**values), uplink=spec, launch=launch)
+        kernel = Kernel(settings=settings(**values), uplink=spec, launch=launch, **kernel_args)
         self.addCleanup(lambda: kernel.shutdown() if kernel.is_alive() else None)
         if uplink is not None:
             peer = Peer(kernel, peer_side, uplink)

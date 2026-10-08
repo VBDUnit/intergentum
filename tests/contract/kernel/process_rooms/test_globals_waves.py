@@ -95,3 +95,37 @@ class EarlySnapshotTest(ChannelsAsyncContractCase):
         self.assertTrue(await wait_until_async(
             lambda: kernel.globals.kernel_global_try_get_atomic('early_bird') == (True, 'успел')))
         self.assertFalse(self.notifications(kernel, 'channels.unknown_object'), 'обработчик уже был на месте')
+
+
+class StoreLocalNamesTest(ChannelsAsyncContractCase):
+    """Вердикт архитектора по вопросу 4 отчёта 1.14: значение хранилища (машины) — имя на `local_` (ядерное —
+    `kernel_local_`): у детей-процессов его видно физикой общего сегмента, волной зеркала и слепком контейнеру оно не
+    едет — у контейнера своё. Всё прочее — значение дерева."""
+
+    async def test_local_names_do_not_ride_the_mirror(self):
+        from kernel.globals import is_store_local_name
+        kernel, _ = self.make_channels_kernel()
+        _child, peer = self.world(kernel)
+        with as_module('writer'):
+            kernel.globals.kernel_global_set_atomic('local_cache_dir', '/tmp/x')
+            kernel.globals.kernel_global_set_atomic('LOCAL_Upper', 1)
+            kernel.globals.kernel_global_set_atomic('tree_value', 2)
+        unit = await peer.next_unit_async(lambda unit: Peer.is_wave(unit, MIRROR_WAVE))
+        self.assertEqual(unit.value.payload['name'], 'tree_value', 'первая и единственная волна — значение дерева')
+        rest = [u for u in await peer.units_async(0.3) if Peer.is_wave(u, MIRROR_WAVE)]
+        self.assertEqual(rest, [])
+        self.assertTrue(is_store_local_name('local_x') and is_store_local_name('Kernel_Local_cpu'))
+        self.assertFalse(is_store_local_name('kernel_pause') or is_store_local_name('localize'))
+
+    async def test_cpu_count_is_a_store_local_kernel_fact(self):
+        kernel, _ = self.make_channels_kernel()
+        self.assertEqual(kernel.globals.kernel_global_try_get_atomic('kernel_local_cpu_count'),
+                         (True, kernel.cpu_count))
+        self.assertEqual(kernel.globals.kernel_global_try_get_atomic('kernel_cpu_count'), (False, None))
+
+    async def test_foreign_wave_with_a_local_name_is_not_applied(self):
+        kernel, _ = self.make_channels_kernel()
+        _child, peer = self.world(kernel)
+        peer.send_object(Wave(os.urandom(16), MIRROR_WAVE, mirror_wave_payload(_foreign_store(), 'local_path', '/x')))
+        self.assertTrue(await wait_until_async(lambda: kernel.channels.dedup.size() >= 1))
+        self.assertEqual(kernel.globals.kernel_global_try_get_atomic('local_path'), (False, None))

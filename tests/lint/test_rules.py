@@ -58,6 +58,7 @@ REL_BY_RULE = {
     'entity_method_postfix': ('kernel/entities/message.py', 'kernel/entities/message.py'),
     'globals_segment_outside_acts': ('kernel/globals/manager.py', 'kernel/globals/manager.py'),
     'sync_private_access': ('kernel/demo.py', 'kernel/demo.py'),
+    'launch_reads_through_reader': ('launch/main.py', 'launch/small_file_reader.py'),
     'constant_sanity': ('kernel/demo.py', 'kernel/demo.py'),
     'identity_outside_action_context': ('kernel/demo.py', 'kernel/demo.py'),
     'foreign_private_access': ('kernel/demo.py', 'kernel/demo.py'),
