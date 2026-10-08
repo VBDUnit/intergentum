@@ -95,8 +95,8 @@ class SurfaceTest(GlobalsContractCase):
         kernel = self.make_globals_kernel()
         act(kernel, 'global.var.set', 'a', 1)
         act(kernel, 'global.var.set', 'b', [2])
-        self.assertEqual(sorted(act(kernel, 'global.var.pairs')), [('a', 1), ('b', [2]), ('kernel_local_cpu_count', kernel.cpu_count),
-                                                                    ('kernel_language', kernel.language), ('kernel_pause', False)])
+        self.assertEqual(sorted(act(kernel, 'global.var.pairs')), [('a', 1), ('b', [2]), ('kernel_language', kernel.language),
+                                                                    ('kernel_local_cpu_count', kernel.cpu_count), ('kernel_pause', False)])
         self.assertTrue(act(kernel, 'global.var.delete', 'a'))
         self.assertFalse(act(kernel, 'global.var.delete', 'a'), 'delete → было ли')
         self.assertEqual(act(kernel, 'global.var.keys'), ('b', 'kernel_local_cpu_count', 'kernel_pause', 'kernel_language'))

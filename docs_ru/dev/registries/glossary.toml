@@ -106,6 +106,7 @@ kernel_function = [
     "kernel_get_acts_atomic",
     "kernel_get_assertions_atomic",
     "kernel_get_block_body_location_atomic",
+    "kernel_get_boot_record_atomic",
     "kernel_get_child_activities_atomic",
     "kernel_get_chunk_tokens_non_atomic",
     "kernel_get_chunks_tokens_non_atomic",
@@ -1696,7 +1697,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 237
+kernel_function = 238
 kernel_class = 24
 global_variable = 3
 act = 114
@@ -1710,4 +1711,4 @@ meta_key = 70
 setting = 393
 notification = 178
 module = 43
-conflicts = 80
+conflicts = 81

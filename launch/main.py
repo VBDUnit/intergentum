@@ -7,11 +7,11 @@
 1. канал процесса — первым действием: бинарный режим (Windows), `os.dup(1)` сохраняет пайп к родителю под протокол,
    `os.dup2(2, 1)` отправляет любой посторонний вывод в stderr — канал стерилен по построению;
 2. аргументы → неизменяемая `LaunchConfiguration`;
-3. конфиги (`global_settings.toml`, табель модулей) — `tomllib` мимо актов (актов ещё нет), размер сверяется ДО чтения
-   и читается не больше потолка + 1 байт: файл больше потолка — не конфиг, а ошибка или атака; ошибка здесь — смерть
-   с текстом в stderr (логгера и политики ошибок ещё нет);
+3. конфиги (`global_settings.toml`, табель модулей) — мимо актов (актов ещё нет) и только маленьким читателем
+   (`launch/small_file_reader.py`): размер сверяется ДО чтения, путь и байты — в запись сборки, строка — в stderr;
+   ошибка здесь — смерть с текстом в stderr (логгера и политики ошибок ещё нет);
 4. путь boot-лога — ядру;
-5. `Kernel` с каналом вверх (сохранённый stdout, stdin) и конфигурацией запуска;
+5. `Kernel` с каналом вверх (сохранённый stdout, stdin), конфигурацией запуска и прочитанным мимо актов;
 6. загрузка модулей — один раз;
 7. цикл событий: первой строкой корутины — сигнал «цикл запущен»; дальше — ожидание завершения ядра (его просят модули,
    обычно bootstrap) и код выхода процесса — код завершения ядра.
@@ -27,7 +27,7 @@ STOP_SIGNALS = ('SIGINT', 'SIGTERM')
 
 
 class LaunchFileError(Exception):
-    """Файл конфигурации не прочитан или не по форме — текст для stderr."""
+    """Настройки ядра не по форме — текст для stderr."""
 
 
 def _sterilize_stdout():
@@ -42,34 +42,10 @@ def _sterilize_stdout():
     return saved
 
 
-def _read_config(path, label):
-    """Конфиг мимо актов (070 §2 п.3): размер — до чтения, читается не больше потолка + 1 байт; → словарь TOML."""
-    import tomllib
-    from kernel.launch_config import LAUNCH_CONFIG_MAX_BYTES
-    try:
-        size = os.stat(path).st_size
-    except OSError as error:
-        raise LaunchFileError(f'{label} «{path}»: не прочитать — {error.strerror or error}') from None
-    if size > LAUNCH_CONFIG_MAX_BYTES:
-        raise LaunchFileError(f'{label} «{path}»: {size} байт больше потолка {LAUNCH_CONFIG_MAX_BYTES} — это не '
-                              f'файл конфигурации; запуск остановлен')
-    try:
-        with open(path, 'rb') as stream:
-            data = stream.read(LAUNCH_CONFIG_MAX_BYTES + 1)
-    except OSError as error:
-        raise LaunchFileError(f'{label} «{path}»: не прочитать — {error.strerror or error}') from None
-    if len(data) > LAUNCH_CONFIG_MAX_BYTES:
-        raise LaunchFileError(f'{label} «{path}»: вырос больше потолка {LAUNCH_CONFIG_MAX_BYTES} байт во время '
-                              f'чтения — запуск остановлен')
-    try:
-        return tomllib.loads(data.decode('utf-8'))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
-        raise LaunchFileError(f'{label} «{path}»: не TOML — {error}') from None
-
-
-def _settings(config):
+def _settings(config, reader):
     from kernel.settings import KernelSettings
-    values = _read_config(config.settings_path, os.path.basename(config.settings_path)) if config.settings_path else {}
+    values = (reader.read_toml(config.settings_path, os.path.basename(config.settings_path))
+              if config.settings_path else {})
     # Ребёнок-комната: сегмент глобальных и язык — родителя (030 §4.2 шаг 2), поверх своих настроек.
     if config.globals_segment is not None:
         values['globals_segment'] = config.globals_segment
@@ -121,16 +97,20 @@ def _attach_stop_signals(kernel):
 
 def main(argv=None):
     saved = _sterilize_stdout()
+    from kernel.launch_config import LAUNCH_CONFIG_MAX_BYTES
+    from launch.small_file_reader import SmallFileReader, SmallFileReaderError
+    # Все чтения мимо актов — только им: он же ведёт запись сборки (070 §2 п.3).
+    reader = SmallFileReader(max_bytes=LAUNCH_CONFIG_MAX_BYTES)
     from kernel.channels import UplinkSpec
     from kernel.launch_config import LaunchConfiguration, LaunchConfigurationError
     try:
         config = LaunchConfiguration.parse(sys.argv[1:] if argv is None else argv)
-        settings = _settings(config)
-        table = _read_config(config.modules_table_path, 'табель модулей') if config.modules_table_path else None
-    except (LaunchConfigurationError, LaunchFileError) as error:
+        settings = _settings(config, reader)
+        table = reader.read_toml(config.modules_table_path, 'табель модулей') if config.modules_table_path else None
+    except (LaunchConfigurationError, LaunchFileError, SmallFileReaderError) as error:
         return _die(str(error))
     from kernel.kernel import Kernel
-    kernel = Kernel(settings, bootlog_path=config.bootlog_path,
+    kernel = Kernel(settings, bootlog_path=config.bootlog_path, boot_reads=reader.reads(),
                     uplink=UplinkSpec(config.stdio_protocol, read_fd=0, write_fd=saved), launch=config)
     if config.modules_dir is not None:
         from kernel.modules import ModuleLoadError

@@ -4,5 +4,7 @@
 (их импортируют и тела актов `global.var.*`), `model` — нагрузка события и волны рассылки, `hooks` — журнал
 изменений и заявки корню."""
 from kernel.globals.model import FAT_REQUEST_WAVE, MIRROR_WAVE, fat_request_payload, mirror_wave_payload
+from kernel.globals.values import KERNEL_LOCAL_PREFIX, LOCAL_PREFIX, is_store_local_name
 
-__all__ = ('FAT_REQUEST_WAVE', 'MIRROR_WAVE', 'fat_request_payload', 'mirror_wave_payload')
+__all__ = ('FAT_REQUEST_WAVE', 'MIRROR_WAVE', 'fat_request_payload', 'mirror_wave_payload', 'LOCAL_PREFIX',
+           'KERNEL_LOCAL_PREFIX', 'is_store_local_name')

@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 43. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
+Правил: 44. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
 
 | Правило | Области | Источник канона | Что запрещает |
 |---|---|---|---|
@@ -37,6 +37,7 @@
 | `kernel_function_postfix` | `kernel/`, `kernel/acts/builtin/` | architecture_000_overview §«постфиксная реформа» | функция ядра без классового постфикса: имя обязано нести _atomic / _long_atomic / _non_atomic / _async |
 | `kernel_lib_from_modules` | `modules/` | architecture_040_kernel §6.3 (либы ядра модулям напрямую звать нельзя) | модуль импортирует либу ядра (kernel.lib) напрямую: чистые утилиты ядра — для кода ядра; модулю — дверь kernel_*_atomic поверх либы, нет двери — просить её у ядра |
 | `kernel_prefix_outside_kernel` | `modules/`, `sync/` | architecture_000_overview §«конвенции имён» (п.1, FIX v10.3) | префикс kernel_ вне ядра: по нему отличают функции микроядра от тулов и публичных функций |
+| `launch_reads_through_reader` | `launch/` | architecture_070_lifecycle §2 п.3 (запись сборки: чтения мимо актов — поимённо) | точка входа открывает файл мимо маленького читателя: такого чтения нет в записи сборки; читать только launch/small_file_reader.py (SmallFileReader) |
 | `license_header` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `launch/`, `tools/`, `tests/` | CLAUDE.md «Перед сдачей» + tools/license_header.toml | файл кода без заголовка лицензии; дописать: python tools/add_license_headers.py (линтер не чинит) |
 | `module_protocol_in_main` | `modules/` | навык modules §4 (восемь функций протокола) | функция протокола вне main.py: ядро ищет восемь функций по имени именно там |
 | `module_registration_in_main` | `modules/` | навык modules §3 (раскладка: main.py — только протокол и регистрации) | регистрация вне main.py: init должен читаться как оглавление модуля, а снятие в unload — быть зеркальным; подпапки держат тела и дескрипторы, сбор их списком — импорт, а шаги init (по шагу на вид сущности) живут в том же main.py |

@@ -21,11 +21,11 @@ class SmallFileReaderTest(ChannelsContractCase):
         return path
 
     def test_reads_records_and_reports_each_file(self):
-        path = self._file('global_settings.toml', 'a = 1\nимя = "x"\n'.encode('utf-8'))
+        path = self._file('global_settings.toml', 'a = 1\n"имя" = "x"\n'.encode('utf-8'))
         trace = io.StringIO()
         reader = SmallFileReader(max_bytes=1024, trace=trace)
         self.assertEqual(reader.read_toml(path, 'настройки ядра'), {'a': 1, 'имя': 'x'})
-        self.assertEqual(reader.reads(), (FileRead(path, 'a = 1\nимя = "x"\n'.encode('utf-8')),))
+        self.assertEqual(reader.reads(), (FileRead(path, 'a = 1\n"имя" = "x"\n'.encode('utf-8')),))
         self.assertIn(path, trace.getvalue(), 'строка в stderr на каждое чтение')
 
     def test_file_over_the_ceiling_is_refused_before_reading(self):

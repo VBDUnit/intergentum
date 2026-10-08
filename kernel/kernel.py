@@ -87,7 +87,7 @@ class Kernel:
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
     _alive_flag = Atomic(0)
 
-    def __init__(self, settings=None, bootlog_path=None, subsystems=None, uplink=None, launch=None):
+    def __init__(self, settings=None, bootlog_path=None, subsystems=None, uplink=None, launch=None, boot_reads=()):
         self._settings = settings if settings is not None else KernelSettings()
         if not isinstance(self._settings, KernelSettings):
             raise TypeError('settings — KernelSettings')
@@ -102,6 +102,12 @@ class Kernel:
         #: Конфигурация запуска процесса: по ней тело процессной комнаты собирает argv ребёнка; нет — родить нечем.
         self._launch = launch
         self._bootlog = BootLogger(bootlog_path)
+        #: Запись сборки (070 §2 п.3): прочитанное точкой входа мимо актов; запечатывается на «boot complete».
+        from kernel.boot_record import BootRecord, FileWrite
+        self._boot_reads = tuple(boot_reads)
+        BootRecord(reads=self._boot_reads)                      # форма проверяется сразу, до сборки
+        self._boot_writes = (FileWrite(bootlog_path, 'a'),) if bootlog_path is not None else ()
+        self._boot_record = None
         self._subsystems = {}
         self._order = tuple(name for name, _ in (subsystems if subsystems is not None else self.SUBSYSTEMS))
         self._started = []
@@ -160,6 +166,7 @@ class Kernel:
                 self._bootlog.flush()                      # контрольная точка сборки — вне замка
             self._phase = 'running'
             self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', 'boot complete', source='kernel')
+            self._seal_boot_record()
             self._bootlog.flush()                          # последняя веха сборки лежит в файле, когда сборка вернулась
             if not self._settings.bootlog_whole_run:
                 self._bootlog.close()
@@ -504,6 +511,17 @@ class Kernel:
         """Утилита ядра (арх 040 §6.3): `(имя кодека, уверенность 0–1)` по образцу до 2 КБ; дверь для модулей
         к либе `kernel.lib.encoding`."""
         return detect_text_encoding(sample)
+
+    def _seal_boot_record(self):
+        from kernel.boot_record import BootRecord
+        lines = self._bootlog.stop_remembering() if self._boot_writes else ()
+        self._boot_record = BootRecord(self._boot_reads, self._boot_writes, tuple(lines))
+
+    @atomic_operation('kernel.get_boot_record')
+    def kernel_get_boot_record_atomic(self):
+        """Запечатанная запись сборки (070 §2 п.3–4): файлы, прочитанные точкой входа мимо актов (путь и байты),
+        записанные ядром мимо актов (boot-лог), строки boot-лога до «boot complete». Неизменяема."""
+        return self._boot_record
 
     @atomic_operation('kernel.get_launch_configuration')
     def kernel_get_launch_configuration_atomic(self):

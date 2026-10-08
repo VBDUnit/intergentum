@@ -78,7 +78,7 @@ WORLD_BUILTINS = ('open', 'input', 'eval', 'exec')
 #: границе он неизбежен ровно там же, где `json`, а внутри системы запрещён так же строго).
 FORBIDDEN_SERIALIZERS = ('pickle', 'marshal', 'shelve')
 #: Пакеты самого репозитория: импорт из них не сторонний.
-REPO_PACKAGES = frozenset(('sync', 'kernel', 'modules', 'tools', 'tests'))
+REPO_PACKAGES = frozenset(('sync', 'kernel', 'modules', 'tools', 'tests', 'launch'))
 
 #: ГРАНИЦА ЧУЖОГО ПРОТОКОЛА — единственные места, где легальны `json` и `base64`: их требует не мы, а
 #: чужая сторона. Вердикт архитектора (фаза 0, заход 02): таблица по ПОДПАПКАМ, не по модулям, и каждая
@@ -102,6 +102,7 @@ SRC_060 = 'architecture_060_modules §«зависимости» (сторонн
 SRC_078 = 'discipline_plate п.5 (сериализация одна, своя, бинарная — 078)'
 SRC_PLATE_8 = 'discipline_plate п.8 (оповещения ядра вместо print/логов; логгера в системе нет)'
 SRC_LICENSE = 'CLAUDE.md «Перед сдачей» + tools/license_header.toml'
+SRC_LAUNCH_READS = 'architecture_070_lifecycle §2 п.3 (запись сборки: чтения мимо актов — поимённо)'
 
 
 def _imports(tree):
@@ -445,8 +446,26 @@ RULE_GLOBALS_SEGMENT = Rule(
     'удалять переменные — только актами global.var.* (обёртки kernel_global_* зовут их же)',
     _check_globals_segment)
 
+#: Маленький читатель точки входа — единственный файл `launch/`, где файл открывается мимо актов: он и ведёт запись
+#: сборки (070 §2 п.3; вердикт архитектора по вопросу 6 отчёта 1.14).
+LAUNCH_READER_FILE = 'launch/small_file_reader.py'
+
+
+def _check_launch_reads(unit):
+    if unit.rel == LAUNCH_READER_FILE:
+        return []
+    return [Violation(unit.rel, node.lineno, node.col_offset, RULE_LAUNCH_READS, 'open()')
+            for node in _calls(unit.tree) if isinstance(node.func, ast.Name) and node.func.id == 'open']
+
+
+RULE_LAUNCH_READS = Rule(
+    'launch_reads_through_reader', SRC_LAUNCH_READS, (AREA_LAUNCH,),
+    'точка входа открывает файл мимо маленького читателя: такого чтения нет в записи сборки; читать только '
+    'launch/small_file_reader.py (SmallFileReader)',
+    _check_launch_reads)
+
 RULES = [
-    RULE_THREADS, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES, RULE_THIRD_PARTY,
+    RULE_LAUNCH_READS, RULE_THREADS, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES, RULE_THIRD_PARTY,
     RULE_SERIALIZER,
     RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT, RULE_SYNC_WORLD,
 ]

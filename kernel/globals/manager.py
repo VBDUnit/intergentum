@@ -27,7 +27,7 @@ from kernel.atomic import atomic_operation, silent_acts_scope
 from kernel.acts.errors import ActNotRegisteredError
 from kernel.globals.errors import GlobalStoreStateError, GlobalVariableError
 from kernel.globals.hooks import SKIP_MIRROR, FatRequest, GlobalsHooks
-from kernel.globals.values import HOOKS_KEY
+from kernel.globals.values import HOOKS_KEY, is_store_local_name
 from kernel.globals.model import (FAT_REQUEST_WAVE, GLOBAL_VAR_CHANGED, GLOBAL_VAR_READ, MIRROR_WAVE,
                                   GlobalVarChangedPayload, GlobalVarReadPayload, fat_request_payload,
                                   mirror_wave_payload)
@@ -43,14 +43,13 @@ from sync.timers import AsyncPeriodicTimer
 #: Ключ крючков в карантине ядра (тот же, что у тел актов).
 PAUSE_NAME = 'kernel_pause'
 #: Число логических ядер — намеренный дубль свойства `Kernel.cpu_count` (по образцу `kernel_language`): читают все,
-#: пишет ядро при старте менеджера глобальных в корневом процессе.
-CPU_COUNT_NAME = 'kernel_cpu_count'
+#: пишет ядро при старте менеджера глобальных в корневом процессе. Факт машины, а не дерева: имя хранилища
+#: (`kernel_local_`, вердикт по вопросу 4 отчёта 1.14) — у контейнера своё число ядер.
+CPU_COUNT_NAME = 'kernel_local_cpu_count'
 ACT_NAMES = (act_names.GLOBAL_VAR_GET_ACT_NAME, act_names.GLOBAL_VAR_TRY_GET_ACT_NAME, act_names.GLOBAL_VAR_SET_ACT_NAME, act_names.GLOBAL_VAR_EXISTS_ACT_NAME, act_names.GLOBAL_VAR_DELETE_ACT_NAME,
              act_names.GLOBAL_VAR_KEYS_ACT_NAME, act_names.GLOBAL_VAR_PAIRS_ACT_NAME, act_names.GLOBAL_VAR_INCREMENT_ACT_NAME, act_names.GLOBAL_VAR_DECREMENT_ACT_NAME, act_names.GLOBAL_VAR_ADD_ACT_NAME,
              act_names.GLOBAL_VAR_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_COMPARE_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_READ_BATCH_ACT_NAME, act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME,
              act_names.GLOBAL_VAR_OPEN_ACT_NAME, act_names.GLOBAL_VAR_MAINTAIN_ACT_NAME, act_names.GLOBAL_VAR_CLOSE_ACT_NAME, act_names.GLOBAL_VAR_STATS_ACT_NAME)
-#: Факты корня хранилища о своей машине: слепок контейнеру их не переносит (у контейнера свои ядра и лимиты).
-PROCESS_FACTS = frozenset((CPU_COUNT_NAME,))
 #: Запасной период стока журнала: сток будится записью; раз в секунду — на случай пропущенной побудки.
 DRAIN_PERIOD = 1.0
 #: Предел ожидания остановки фонового потока корня при завершении: такт — миллисекунды.
@@ -96,8 +95,8 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         self._segment, self._identity = self._acts[act_names.GLOBAL_VAR_OPEN_ACT_NAME].run(
             self._segment_setting, dict(self._options)).value
         # Язык системы — переменная ядра `kernel_language` (приложение к ТЗ 1.10 §7): читают все, пишет ядро.
-        # Это факты корня своего хранилища, не изменения дерева: волной не едут (у контейнера — свои, ребёнок-процесс
-        # видит их физикой сегмента).
+        # Записи старта корня хранилища — не изменения дерева: волной не едут. Язык дерево уже знает (дети получают
+        # язык родителя аргументом запуска), число ядер — значение хранилища (`kernel_local_`).
         if self.is_root:
             token = SKIP_MIRROR.set(True)
             try:
@@ -181,14 +180,14 @@ class KernelGlobalVariablesManager(KernelSubsystem):
     def _on_mirror_wave(self, wave, source):
         """Поток читателя: изменение из мира с другим хранилищем — применить внутренним путём; своё — нет."""
         payload = wave.payload
-        if tuple(payload['store']) == self._identity or self._acts is None:
+        if tuple(payload['store']) == self._identity or self._acts is None or is_store_local_name(payload['name']):
             return
         self._apply_mirrored(payload['name'], payload['value'], payload['deleted'])
 
     def _on_snapshot(self, snapshot, channel):
         """Начальный слепок глобальных контейнерному ребёнку (у него своё хранилище) — сразу после заказа комнаты."""
         for name, value in snapshot.pairs:
-            if name not in PROCESS_FACTS:
+            if not is_store_local_name(name):            # значения хранилища родителя контейнеру не принадлежат
                 self._apply_mirrored(name, value, False)
 
     def _apply_mirrored(self, name, value, deleted):
@@ -263,7 +262,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         from kernel.channels.errors import BroadcastPayloadError
         broadcast = self._kernel.channels.kernel_broadcast_atomic
         for change in changes:
-            if change.mirrored:
+            if change.mirrored or is_store_local_name(change.name):
                 continue
             try:
                 broadcast(MIRROR_WAVE, mirror_wave_payload(self._identity, change.name, change.value, change.deleted))

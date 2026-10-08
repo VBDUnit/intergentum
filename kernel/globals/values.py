@@ -56,6 +56,18 @@ def is_kernel_name(folded):
     return folded.startswith(KERNEL_PREFIX)
 
 
+#: Значение хранилища (машины), а не дерева (вердикт архитектора по вопросу 4 отчёта 1.14): детям-процессам видно
+#: физикой общего сегмента, волной зеркала и слепком контейнеру не едет — у контейнера своё хранилище и свои факты.
+LOCAL_PREFIX = 'local_'
+KERNEL_LOCAL_PREFIX = KERNEL_PREFIX + LOCAL_PREFIX
+
+
+def is_store_local_name(name):
+    """Имя значения хранилища: `local_…` или ядерное `kernel_local_…` (регистронезависимо)."""
+    folded = name.casefold()
+    return folded.startswith(LOCAL_PREFIX) or folded.startswith(KERNEL_LOCAL_PREFIX)
+
+
 def _check_scalar(value, where):
     kind = type(value)
     if kind is int:

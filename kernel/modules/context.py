@@ -200,6 +200,10 @@ class ModuleContext:
         return self._invoke(self._kernel.kernel_block_process_spawn_atomic)
 
     @atomic_door
+    def kernel_get_boot_record_atomic(self):
+        return self._invoke(self._kernel.kernel_get_boot_record_atomic)
+
+    @atomic_door
     def kernel_get_launch_configuration_atomic(self):
         return self._invoke(self._kernel.kernel_get_launch_configuration_atomic)
 
