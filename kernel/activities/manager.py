@@ -606,10 +606,10 @@ class KernelActivityManager(KernelSubsystem):
         feed.subscribe(room, container=True)
         self._apply_meta_pairs(room.meta, meta)
         self._register(room)
+        rooms.plan_remote_room(room, request, tuple(meta))       # до события: его обработчики уже пишут в очередь
         self._emit_after(events, lambda: ActivityPayload(activity_id=room_id, kind=ROOM, emitter_id=emitter_id,
                                                          room_id=parent_room, params=root_params,
                                                          root_activity_id=root_id))
-        rooms.plan_remote_room(room, request, tuple(meta))
         tools.on_room_created(room, spawner, caller, launch_check, body=rooms.remote_room_body_async)
         return room_id
 
