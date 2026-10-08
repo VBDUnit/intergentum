@@ -96,20 +96,46 @@ class SessionGuardTest(FmaosTestCase):
         """Неизвестная область не «разрешает всё» молча — решение принимает вызывающий, не эта функция."""
         self.assertEqual(canon_guard.forbidden_changes('unknown', ['kernel/lock.py']), [])
 
-    def test_part_base_comes_from_the_marker(self):
-        """Заход из частей разных областей на одной ветке (1.14: ядро, затем модуль): часть сторожится от базы,
-        объявленной маркером (`[session].base`); без ключа — база по умолчанию."""
-        import tempfile
-        with tempfile.TemporaryDirectory() as root:
-            os.makedirs(os.path.join(root, os.path.dirname(canon_guard.CURRENT)))
-            path = os.path.join(root, canon_guard.CURRENT)
-            with open(path, 'w', encoding='utf-8') as stream:
-                stream.write('[session]\narea = "modules"\ntz = "x"\n')
-            self.assertIsNone(canon_guard.marker_base(root))
-            with open(path, 'w', encoding='utf-8') as stream:
-                stream.write('[session]\narea = "modules"\nbase = "abc123"\ntz = "x"\n')
-            self.assertEqual(canon_guard.marker_base(root), 'abc123')
+    def test_marker_text_gives_area_and_tz(self):
+        """Маркер читается из байтов (git отдаёт его из любого коммита); нет маркера — область не объявлена."""
+        text = b'[session]\narea = "modules"\ntz = "TZ_x"\n'
+        self.assertEqual(canon_guard.marker_from_text(text), ('modules', 'TZ_x'))
+        self.assertEqual(canon_guard.marker_from_text(None), (None, None))
 
+
+class CommitGuardTest(FmaosTestCase):
+    """Сторож по коммитам: каждый коммит ветки проверяется областью маркера, действующего В ЭТОМ коммите.
+
+    Заход из частей разных областей на одной ветке (1.14: ядро → модули → ядро → модули) иначе судился бы
+    одной последней областью по всему дифу ветки — и часть ядра выглядела бы «чужой областью»; а база части
+    в маркере (`[session].base`) перекрывалась явной базой CI. История маркера и есть перечень частей."""
+
+    def _commit(self, sha, area, *paths, tz='TZ_x'):
+        return canon_guard.CommitChange(sha, area, tz, tuple(paths))
+
+    def test_parts_of_different_areas_each_judged_by_their_own_marker(self):
+        commits = (self._commit('a1', 'kernel', 'kernel/channels/node.py', 'tools/lint/rules_imports.py'),
+                   self._commit('b1', 'modules', 'modules/bootstrap/main.py', 'tests/stand/bootstrap/x.py'),
+                   self._commit('a2', 'kernel', 'kernel/kernel.py'),
+                   self._commit('b2', 'modules', 'modules/bootstrap/state.py'))
+        self.assertEqual(canon_guard.commit_violations(commits), [])
+
+    def test_commit_outside_its_area_is_named_with_its_sha(self):
+        commits = (self._commit('a1', 'kernel', 'kernel/kernel.py'),
+                   self._commit('b1', 'modules', 'modules/bootstrap/main.py', 'kernel/kernel.py'))
+        bad = canon_guard.commit_violations(commits)
+        self.assertEqual([(v.sha, v.area, v.path) for v in bad], [('b1', 'modules', 'kernel/kernel.py')])
+
+    def test_commit_without_marker_or_with_unknown_area_is_refused(self):
+        """Нет маркера или область неизвестна — отказ, а не «можно всё»: молчаливого пропуска нет."""
+        bad = canon_guard.commit_violations((self._commit('c1', None, 'kernel/kernel.py'),
+                                             self._commit('c2', 'gui', 'modules/x.py')))
+        self.assertEqual([(v.sha, v.area) for v in bad], [('c1', None), ('c2', 'gui')])
+        self.assertTrue(all(v.path is None for v in bad), 'отказ по коммиту целиком, не по пути')
+
+    def test_toolchain_part_may_touch_the_linters(self):
+        commits = (self._commit('t1', 'tools', 'tools/canon_guard.py', 'tools/lint/run.py'),)
+        self.assertEqual(canon_guard.commit_violations(commits), [])
 
 if __name__ == '__main__':
     unittest.main()
