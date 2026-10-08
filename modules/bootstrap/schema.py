@@ -41,6 +41,28 @@ class BootstrapSettings:
     stdio: StdioSettings = dataclasses.field(default_factory=StdioSettings)
 
 
+class RootStartError(RuntimeError):
+    """Пинок `start_root_room`: корень не по форме, корневую не создать или она уже есть с другим корнем."""
+
+
+def root_from(spec):
+    """Корень пинка (словарь с ключами `[root]`) → `RootSettings` с проверкой; не по форме — `RootStartError`."""
+    if isinstance(spec, RootSettings):
+        root = spec
+    elif isinstance(spec, dict):
+        try:
+            root = RootSettings(**{key: (dict(value) if key == 'args' else value) for key, value in spec.items()})
+        except TypeError as error:
+            raise RootStartError(f'корень пинка не по форме: {error}') from None
+    else:
+        raise RootStartError(f'корень пинка — словарь ключей [root] или None, получено {type(spec).__name__}')
+    if root.kind not in ROOT_KINDS:
+        raise RootStartError(f'корень пинка: kind — одно из {ROOT_KINDS}, получено {root.kind!r}')
+    if root.kind == ROOT_TOOL and not root.name:
+        raise RootStartError('корень пинка: name — имя тула корня при kind = "tool" (пусто)')
+    return root
+
+
 def check(settings):
     """Диапазоны и перечни, которых не выразить аннотацией: ошибка — `ValueError` с путём до поля."""
     if settings.root.kind not in ROOT_KINDS:

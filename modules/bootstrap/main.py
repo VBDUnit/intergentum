@@ -16,10 +16,12 @@ def _settings(ctx):
 
 
 def _public_functions(ctx):
-    from kernel.modules import FUNCTION_ATOMIC
+    from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
     from modules.bootstrap.public import api
-    ctx.kernel_register_public_function_atomic(api.NAME, api.bootstrap_get_root_room, api.DESCRIPTION,
+    ctx.kernel_register_public_function_atomic(api.GET_ROOT_ROOM, api.get_root_room, api.GET_ROOT_ROOM_DESCRIPTION,
                                                FUNCTION_ATOMIC)
+    ctx.kernel_register_public_function_atomic(api.START_ROOT_ROOM, api.start_root_room,
+                                               api.START_ROOT_ROOM_DESCRIPTION, FUNCTION_ASYNC)
 
 
 def _subscriptions(ctx):

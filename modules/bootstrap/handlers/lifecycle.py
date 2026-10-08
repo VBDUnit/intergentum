@@ -51,23 +51,71 @@ async def _shutdown_async(code):
 
 
 async def on_all_loaded(payload):
-    """Асинхронный: мир собран — поднять корневую и включить проекцию."""
+    """Асинхронный: мир собран — поднять корневую и включить проекцию. Ядро встроено («dll»: конфигурации запуска нет)
+    — молчать: корневую поднимет встроившая программа пинком `start_root_room`, если ей нужно."""
     ctx = state.CTX
+    state.LOOP = asyncio.get_running_loop()
+    if state.LAUNCH is None:
+        ctx.kernel_notify_atomic(SEVERITY_INFO, 'bootstrap.embedded',
+                                 'ядро встроено в программу: корневая сама не создаётся — её поднимает программа '
+                                 'публичной функцией start_root_room')
+        return
     if state.HANDLE is None:
         ctx.kernel_notify_atomic(SEVERITY_INFO, 'bootstrap.no_channel',
-                                 'у процесса нет канала вверх (ядро встроено): корневая не создаётся, проекции нет')
+                                 'у процесса нет канала вверх: корневая не создаётся, проекции нет')
         return
-    state.LOOP = asyncio.get_running_loop()
     from kernel.launch_config import ROOT_ROOM_CHANNEL
-    launch = state.LAUNCH
-    if launch is not None and launch.root_room == ROOT_ROOM_CHANNEL:
-        created = await _root_from_channel()
-    else:
-        created = await _root_from_settings()
-    if not created:
+    if state.LAUNCH.root_room == ROOT_ROOM_CHANNEL:
+        if await _root_from_channel():
+            _after_root_created()
         return
-    projection.offer_startup_feed()
-    _start_projection()
+    try:
+        await _start(state.SETTINGS.root, from_settings=True)
+    except schema.RootStartError:
+        return                                      # отказ уже оповещён CRITICAL, остановка поставлена
+
+
+async def start_root_room(root=None):
+    """Пинок встроившей программы: поднять корневую идемпотентно (вердикт по вопросу 1 отчёта 1.14)."""
+    return await _start(schema.root_from(root) if root is not None else None, from_settings=False)
+
+
+async def _start(root, *, from_settings):
+    """Одно право поднять корневую на процесс: первый создаёт, остальные ждут его исхода; другой корень при живой
+    корневой — ошибка. Цикл событий один — между захватом права и записью попытки нет `await`."""
+    from sync.async_floor import AsyncManualResetEvent
+    if state.START_CLAIM.compare_exchange(0, 1) != 0:
+        done = state.START_DONE
+        await done.wait(lambda: not done.try_wait() and state.CTX is not None)
+        if state.START_ERROR is not None:
+            raise schema.RootStartError(f'корневую не удалось создать: {state.START_ERROR}')
+        if root is not None and state.START_ROOT is not None and root != state.START_ROOT:
+            raise schema.RootStartError(f'корневая уже есть ({state.ROOM_ID.value}), поднята с другим корнем: '
+                                        f'{state.START_ROOT}')
+        return state.ROOM_ID
+    done = state.START_DONE = AsyncManualResetEvent('bootstrap.start_done')
+    state.START_ERROR = None
+    state.START_ROOT = root if root is not None else state.SETTINGS.root
+    try:
+        await _root_from(state.START_ROOT)
+    except Exception as error:                      # отказ создания любой природы — честно вызывающему
+        state.START_ERROR = f'{type(error).__name__}: {error}'
+        state.ROOM_ID = state.ROOT_ID = state.START_ROOT = None
+        state.START_CLAIM.set(0)                    # право свободно: следующий пинок может попробовать снова
+        done.set()
+        if from_settings:
+            _root_failed(error)                     # процесс без корневой — CRITICAL и аварийный выход
+        raise schema.RootStartError(f'корневую не удалось создать: {state.START_ERROR}') from error
+    _after_root_created()
+    done.set()
+    return state.ROOM_ID
+
+
+def _after_root_created():
+    """Корневая есть: досмотр ленты старта и проекция (если у процесса есть канал)."""
+    if state.HANDLE is not None:
+        projection.offer_startup_feed()
+        _start_projection()
 
 
 async def _root_from_channel():
@@ -92,6 +140,8 @@ async def _root_from_channel():
     if isinstance(item, Finish):
         _shutdown(0)                                # снесли раньше, чем заказали: штатно, корневой не было
         return False
+    if state.START_CLAIM.compare_exchange(0, 1) != 0:
+        return False                                # корневая уже поднята (быть не может: пинка у ребёнка нет)
     try:
         state.ROOM_ID, state.ROOT_ID = item.room_id, item.root_id
         ctx.kernel_create_launched_room_atomic(item)
@@ -101,34 +151,31 @@ async def _root_from_channel():
     return True
 
 
-async def _root_from_settings():
+async def _root_from(root):
+    """Корневая по описанию корня `RootSettings` (настройки `[root]` или пинок); отказ — исключение вызывающему."""
     from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
     from kernel.entities.chunks import TextChunk
     from kernel.entities.message import Message, ServiceAuthor
     ctx = state.CTX
-    root = state.SETTINGS.root
     start = state.LAUNCH.start_message if state.LAUNCH is not None else ''
     start_messages = (Message((TextChunk(start),), author=ServiceAuthor.STDIN),) if start else ()
-    try:
-        if root.kind == schema.ROOT_TOOL:
-            params = ToolLaunchParams(root.name, tuple(root.args.items()), start_messages=start_messages)
-            state.ROOM_ID = ctx.kernel_create_tool_room_atomic(None, params, 'local')
-        else:
-            task = (Message((TextChunk(root.task),)),) if root.task else ()
-            # CANON-QUESTION: ключ меты селектора модели агента (`[root].target_model`) каноном модуля инференса не
-            # назван — значение пока не применяется (оповещение ниже), вопрос в отчёте захода 1.14.
-            params = AgentActivityParams((), start_messages=task + start_messages)
-            state.ROOM_ID = ctx.kernel_create_agent_room_atomic(None, params, 'local')
-        state.ROOT_ID = ctx.kernel_get_activity_atomic(state.ROOM_ID).root_id
-    except Exception as error:                     # отказ создания любой природы — CRITICAL и аварийный выход
-        _root_failed(error)
-        return False
+    if root.kind == schema.ROOT_TOOL:
+        params = ToolLaunchParams(root.name, tuple(root.args.items()), start_messages=start_messages)
+        state.ROOM_ID = ctx.kernel_create_tool_room_atomic(None, params, 'local')
+    else:
+        task = (Message((TextChunk(root.task),)),) if root.task else ()
+        # CANON-QUESTION: селектор модели корневого агента (`[root].target_model`) не применяется — доделать вместе с
+        # модулем инференса (у него не модели, а провайдеры: модель + подключение; настройки агента, возможно,
+        # переедут из меты в служебное сообщение ленты агента). Вердикт архитектора по вопросу 3 отчёта 1.14.
+        params = AgentActivityParams((), start_messages=task + start_messages)
+        state.ROOM_ID = ctx.kernel_create_agent_room_atomic(None, params, 'local')
+    state.ROOT_ID = ctx.kernel_get_activity_atomic(state.ROOM_ID).root_id
     if root.kind == schema.ROOT_AGENT and root.target_model:
         ctx.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.target_model_ignored',
-                                 'селектор модели корневого агента ([root].target_model) пока не применяется')
+                                 'селектор корневого агента ([root].target_model) пока не применяется — будет доделан '
+                                 'вместе с модулем инференса (провайдеры)')
     if root.kind == schema.ROOT_AGENT and root.role:
         await _apply_role(root.role)
-    return True
 
 
 def _root_failed(error):

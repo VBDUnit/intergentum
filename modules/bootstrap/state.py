@@ -27,6 +27,12 @@ OFFERED = None
 PUMPING = contextvars.ContextVar('bootstrap_pumping', default=False)
 #: Завершение уже начато (повторы — без эффекта).
 SHUTTING_DOWN = False
+#: Право поднять корневую (одно на процесс): 0 — свободно, 1 — взято (идёт создание или корневая есть). Корень,
+#: с которым она поднята (`None` — по заказу родителя), и ожидание исхода для одновременных пинков.
+START_CLAIM = None
+START_ROOT = None
+START_DONE = None
+START_ERROR = None
 #: Задача-писатель (ручка): остановка ждёт, пока она выпишет очередь.
 WRITER = None
 #: Задача остановки (ручка): переживает выгрузку модуля — выгрузка и есть её шаг.
@@ -36,13 +42,16 @@ TASKS = []
 
 
 def reset():
-    global CTX, HANDLE, SETTINGS, LAUNCH, ROOM_ID, ROOT_ID, LOOP, OUTBOX, OUTBOX_SIGNAL, SHUTTING_DOWN, TASKS, STARTUP, OFFERED, WRITER, STOPPER
+    global CTX, HANDLE, SETTINGS, LAUNCH, ROOM_ID, ROOT_ID, LOOP, OUTBOX, OUTBOX_SIGNAL, SHUTTING_DOWN, TASKS
+    global STARTUP, OFFERED, WRITER, STOPPER, START_CLAIM, START_ROOT, START_DONE, START_ERROR
     from sync.async_floor import AsyncAutoResetEvent
+    from sync.atomic import Atomic
     from sync.collections_rw import ReadWriteSet
-    CTX = HANDLE = SETTINGS = LAUNCH = ROOM_ID = ROOT_ID = LOOP = WRITER = STOPPER = None
+    CTX = HANDLE = SETTINGS = LAUNCH = ROOM_ID = ROOT_ID = LOOP = WRITER = STOPPER = START_ROOT = START_DONE = START_ERROR = None
     OUTBOX = ConcurrentQueue('bootstrap.outbox')
     OUTBOX_SIGNAL = AsyncAutoResetEvent('bootstrap.outbox')
     SHUTTING_DOWN = False
     TASKS = []
     STARTUP = True
     OFFERED = ReadWriteSet('bootstrap.offered_at_startup')
+    START_CLAIM = Atomic(0)
