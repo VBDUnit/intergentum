@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро: процессная комната досылает ребёнку ленту с момента создания
-tz = "TZ_phase1_14_process_rooms_and_broadcast"  # довесок по вердикту: сообщения до старта тела комнаты не теряются (TZ_phase1_14_process_rooms_and_broadcast.md)
+area = "tools"                                    # оснастка: раннер тестов — сторож зависания, ускорение прогона
+tz = "TZ_phase1_14_process_rooms_and_broadcast"  # просьба архитектора после 1.14: тесты быстрее, зависание видно вовремя (TZ_phase1_14_process_rooms_and_broadcast.md)
