@@ -12,7 +12,7 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "9fb988743915849802608ce42757b9ba"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "2ea726203bff5ebcf36f7029f1da86cb"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "0c01a861d54f65fd66aa5bd57b64d6ab"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "eae3d24eedd6af13ca86ee0d3db64438"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "e4427b6c4e12d42dce8aaf6d05e0e746"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "4c2de68a44bad3cf60399eabb596a923"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "28242b811ebcbcddd2b47676b46d8d66"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -22,7 +22,7 @@
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "abb4bfb79df2232369bb33ea93179c2e"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "cbcca0d06cd2aa68a721a0ecd355b29e"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "56bc6370774ca02f532cad8ae06496cc"
-"docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "8ea66e785b30f91d40554884c466e236"
+"docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "a85bda21b57e28f932a150bffb9ed4ce"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "2dd10008ce24e952349193fb5792c500"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "f45340f0899819c3e3ad50faaa3f91cd"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9ab274045c9e7d953ff48982b0ae94f8"
@@ -44,7 +44,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "4e978f423c3e205555aab83b706e8d88"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "ac7c77e45c008207101bfa1f74f62055"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "d0b88ef1d8f5b1d4d0ea66d156449445"
-"docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "34cb4ac703f8f6afda8f7976f9f4d715"
+"docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "f94d73f41679af21a2b298dfa3aa4b5f"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "7e666c20fd04d846e4e8898636c2cea6"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "0710dd8422e7e72a47a95435d60abb9c"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "a75c07177f56256bb5b8d541450728a2"
@@ -324,4 +324,9 @@ files = 151
 [[history]]
 date = "2026-10-07"
 verdict = "Актуализация по устройству менеджера модулей и инфраструктуре взаимодействия модулей с ядром и между собой"
+files = 151
+
+[[history]]
+date = "2026-10-08"
+verdict = "Уточнения по механикам stdio и режимам первичной загрузки ядра"
 files = 151
