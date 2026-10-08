@@ -5,6 +5,6 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро и слой примитивов sync/ (модули — чужая область)
-base = "f2dcb3c"                                  # довесок А2 сторожится от конца части Б
-tz = "TZ_phase1_14_process_rooms_and_broadcast"  # довесок А2 по вопросам архитектора: запись сборки, глобальные «local_», затем бутстрап (TZ_phase1_14_process_rooms_and_broadcast.md)
+area = "modules"                                  # модули (ядро и sync/ — read-only)
+base = "da69e64"                                  # довесок Б2 сторожится от конца довеска А2
+tz = "TZ_phase1_14_process_rooms_and_broadcast"  # довесок Б2 по вопросам архитектора: бутстрап — встроенное ядро, пинок, переименование (TZ_phase1_14_process_rooms_and_broadcast.md)
