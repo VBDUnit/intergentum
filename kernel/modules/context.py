@@ -31,8 +31,10 @@ JOURNAL_EFFECTOR = 'effectors'
 JOURNAL_PUBLIC_FUNCTION = 'public_functions'
 JOURNAL_TOOL = 'tools'
 JOURNAL_SUBSCRIPTION = 'subscriptions'
+#: Захват канала процесса вверх (ТЗ 1.14 §1 п.3): владение — от init модуля до выгрузки, снимает ядро.
+JOURNAL_STDIO_HANDLE = 'stdio_handle'
 JOURNAL_KINDS = (JOURNAL_EVENT_KIND, JOURNAL_ACT, JOURNAL_SHADOW, JOURNAL_ASSERTION, JOURNAL_EFFECTOR,
-                 JOURNAL_PUBLIC_FUNCTION, JOURNAL_TOOL, JOURNAL_SUBSCRIPTION)
+                 JOURNAL_PUBLIC_FUNCTION, JOURNAL_TOOL, JOURNAL_SUBSCRIPTION, JOURNAL_STDIO_HANDLE)
 
 #: Двери ядра, которых у контекста нет по построению: сигнал цикла от `main`, дверь загрузки, швы автоснятия и
 #: внутренние операции менеджеров (ТЗ §1 п.16). Менеджер блоков — скрытая подсистема: наружу только двери без блока.
@@ -53,6 +55,10 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_read_block_async', 'kernel_reclassify_block_atomic', 'kernel_register_cold_block_atomic',
     'kernel_register_link_block_atomic', 'kernel_release_block_file_atomic', 'kernel_request_temperature_async',
     'kernel_retire_file_atomic', 'kernel_take_deferred_files_atomic', 'kernel_try_read_block_atomic',
+    'kernel_broadcast_received_atomic', 'kernel_release_stdio_handle_of_atomic',
+    # Запись в обход префиксного запрета — внутренний путь ядра (зеркалирование, пауза мира); модулю не отдаётся
+    # (ТЗ 1.14 §1 п.17: канонический пользователь «bootstrap в контейнере» снят — зеркалит ядро).
+    'kernel_set_global_variable_atomic',
 ))
 #: Двери, у которых форма на контексте своя: имя модуля подставляет контекст, источник оповещения — идентичность.
 CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_settings_atomic',
@@ -192,6 +198,14 @@ class ModuleContext:
     @atomic_door
     def kernel_block_process_spawn_atomic(self):
         return self._invoke(self._kernel.kernel_block_process_spawn_atomic)
+
+    @atomic_door
+    def kernel_get_boot_record_atomic(self):
+        return self._invoke(self._kernel.kernel_get_boot_record_atomic)
+
+    @atomic_door
+    def kernel_get_launch_configuration_atomic(self):
+        return self._invoke(self._kernel.kernel_get_launch_configuration_atomic)
 
     @async_door
     async def kernel_collect_includes_async(self, text=None, *, path=None, base_path=None, options=None):
@@ -382,6 +396,10 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_add_message_atomic, activity_id, message)
 
     @atomic_door
+    def kernel_add_message_if_absent_atomic(self, activity_id, message):
+        return self._invoke(self._kernel.activities.kernel_add_message_if_absent_atomic, activity_id, message)
+
+    @atomic_door
     def kernel_add_multi_messages_atomic(self, pairs):
         return self._invoke(self._kernel.activities.kernel_add_multi_messages_atomic, pairs)
 
@@ -420,6 +438,10 @@ class ModuleContext:
     @async_door
     async def kernel_create_binary_chunk_from_file_async(self, path, *, type_hint=None, extension='bin', want_cold=False, identifier=None):
         return await self._invoke_async(self._kernel.activities.kernel_create_binary_chunk_from_file_async, path, type_hint=type_hint, extension=extension, want_cold=want_cold, identifier=identifier)
+
+    @atomic_door
+    def kernel_create_launched_room_atomic(self, launch_params):
+        return self._invoke(self._kernel.activities.kernel_create_launched_room_atomic, launch_params)
 
     @atomic_door
     def kernel_create_tool_activity_atomic(self, emitter_activity_id, params):
@@ -628,9 +650,26 @@ class ModuleContext:
     def kernel_resume_world_atomic(self):
         return self._invoke(self._kernel.globals.kernel_resume_world_atomic)
 
+    # --- channels (заход 1.14) ---
+
     @atomic_door
-    def kernel_set_global_variable_atomic(self, name, value):
-        return self._invoke(self._kernel.globals.kernel_set_global_variable_atomic, name, value)
+    def kernel_broadcast_atomic(self, kind, payload=None):
+        return self._invoke(self._kernel.channels.kernel_broadcast_atomic, kind, payload)
+
+    @atomic_door
+    def kernel_has_stdio_handle_atomic(self):
+        return self._invoke(self._kernel.channels.kernel_has_stdio_handle_atomic)
+
+    @atomic_door
+    def kernel_check_stdio_handle_is_captured_atomic(self):
+        return self._invoke(self._kernel.channels.kernel_check_stdio_handle_is_captured_atomic)
+
+    @atomic_door
+    def kernel_try_capture_stdio_handle_atomic(self):
+        result = self._invoke(self._kernel.channels.kernel_try_capture_stdio_handle_atomic)
+        if result is not None:
+            self._journal_add(JOURNAL_STDIO_HANDLE, 'uplink')
+        return result
 
 
     # --- rules ---

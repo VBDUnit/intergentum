@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро и слой примитивов sync/ (модули — чужая область)
-tz = "TZ_phase1_13_modules_manager"              # менеджер модулей, ModuleContext, остановка системы (TZ_phase1_13_modules_manager.md)
+area = "tools"                                    # оснастка: сторож канона по коммитам (CI 1.14)
+tz = "TZ_phase1_14_process_rooms_and_broadcast"  # довесок: сторож судит каждый коммит маркером этого коммита (TZ_phase1_14_process_rooms_and_broadcast.md)

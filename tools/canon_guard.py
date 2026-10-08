@@ -15,6 +15,10 @@
 2. **Ядро read-only для заходов модулей.** Сессия объявляет свою область в `docs_ru/dev/TZ/CURRENT.toml`
    (`area = "kernel" | "modules" | "tools"`), а `guard` смотрит фактический диф. Область — по маркеру
    захода, а не по имени ветки или автору коммита: ветки и авторы врут, маркер ставится по ТЗ.
+   Судится КАЖДЫЙ коммит ветки (от базы до HEAD, без слияний) — областью маркера, действующего в этом
+   коммите: заход из частей разных областей на одной ветке (ядро, затем модули) — это смена маркера между
+   частями, и история маркера сама перечисляет части; одна область на весь диф ветки сочла бы часть ядра
+   «чужой областью».
 
 Запуск: `python tools/canon_guard.py check|seal|guard [--verdict "<id>"] [--base <ref>]`.
 """
@@ -23,6 +27,7 @@ import os
 import subprocess
 import sys
 import tomllib
+from collections import namedtuple
 from datetime import date
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -126,15 +131,27 @@ def write_manifest(actual, history, root=ROOT):
     return path
 
 
+#: Коммит ветки, как его видит сторож: область и ТЗ — из маркера В ЭТОМ коммите, пути — изменённые им.
+CommitChange = namedtuple('CommitChange', 'sha area tz paths')
+#: Нарушение: путь чужой области, либо `path=None` — коммит без маркера или с неизвестной областью.
+Violation = namedtuple('Violation', 'sha area tz path')
+
+
+def marker_from_text(data):
+    """Область и ТЗ из байтов маркера (с диска или из коммита); `None` — маркера нет, область не объявлена."""
+    if data is None:
+        return None, None
+    session = tomllib.loads(data.decode('utf-8')).get('session', {})
+    return session.get('area'), session.get('tz')
+
+
 def current_area(root=ROOT):
     """Область текущего захода из маркера `CURRENT.toml`; нет маркера — область не объявлена."""
     path = os.path.join(root, CURRENT)
     if not os.path.exists(path):
         return None, None
     with open(path, 'rb') as f:
-        data = tomllib.load(f)
-    session = data.get('session', {})
-    return session.get('area'), session.get('tz')
+        return marker_from_text(f.read())
 
 
 def forbidden_changes(area, paths):
@@ -152,16 +169,43 @@ def forbidden_changes(area, paths):
     return out
 
 
-def changed_paths(base=DEFAULT_BASE, root=ROOT):
-    """Пути, изменённые заходом относительно базы. `None` — базу определить не удалось (честно, не ноль)."""
+def commit_violations(commits):
+    """Нарушения по коммитам: каждый судится своей областью. Чистая функция — её и тестируем."""
+    out = []
+    for commit in commits:
+        if commit.area not in FORBIDDEN_BY_AREA:
+            out.append(Violation(commit.sha, commit.area, commit.tz, None))
+            continue
+        out.extend(Violation(commit.sha, commit.area, commit.tz, path)
+                   for path in forbidden_changes(commit.area, commit.paths))
+    return out
+
+
+def _git(root, *args):
+    """Вывод git байтами; `None` — команда не удалась (нет ревизии, нет git)."""
     try:
-        result = subprocess.run(['git', 'diff', '--name-only', f'{base}...HEAD'],
-                                cwd=root, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(['git', *args], cwd=root, capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
-    if result.returncode != 0:
+    return result.stdout if result.returncode == 0 else None
+
+
+def branch_commits(base=DEFAULT_BASE, root=ROOT):
+    """Коммиты ветки от базы до HEAD (старые первыми, без слияний) с маркером каждого и его путями.
+    `None` — базу определить не удалось (честно, не ноль)."""
+    listing = _git(root, 'rev-list', '--reverse', '--no-merges', f'{base}..HEAD')
+    if listing is None:
         return None
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    marker = CURRENT.replace(os.sep, '/')
+    commits = []
+    for sha in listing.decode('ascii').split():
+        paths = _git(root, 'diff-tree', '--no-commit-id', '--name-only', '-r', sha)
+        if paths is None:
+            return None
+        area, tz = marker_from_text(_git(root, 'show', f'{sha}:{marker}'))
+        commits.append(CommitChange(sha, area, tz, tuple(line for line in paths.decode('utf-8').splitlines()
+                                                         if line.strip())))
+    return commits
 
 
 def cmd_check(root=ROOT):
@@ -196,24 +240,36 @@ def cmd_seal(verdict, root=ROOT):
     return 0
 
 
-def cmd_guard(base=DEFAULT_BASE, root=ROOT):
+def cmd_guard(base=None, root=ROOT):
     area, tz = current_area(root)
+    base = base or DEFAULT_BASE
     if area is None:
         print(f'[ОТКАЗ] нет маркера захода {CURRENT}: область сессии не объявлена, сторожить нечего')
         return 1
     if area not in FORBIDDEN_BY_AREA:
         print(f'[ОТКАЗ] неизвестная область захода «{area}»; допустимые: {", ".join(FORBIDDEN_BY_AREA)}')
         return 1
-    paths = changed_paths(base, root)
-    if paths is None:
+    commits = branch_commits(base, root)
+    if commits is None:
         print(f'сторож: базу «{base}» сравнить не удалось (нет ветки или git недоступен) — диф не проверен')
         return 0
-    bad = forbidden_changes(area, paths)
-    for path in bad:
-        print(f'[ОТКАЗ] заход области «{area}» ({tz}) меняет чужую область: {path}')
+    bad = commit_violations(commits)
+    for v in bad:
+        if v.path is None:
+            print(f'[ОТКАЗ] коммит {v.sha[:7]}: область «{v.area}» в маркере не объявлена или неизвестна; '
+                  f'допустимые: {", ".join(FORBIDDEN_BY_AREA)}')
+        else:
+            print(f'[ОТКАЗ] коммит {v.sha[:7]}: заход области «{v.area}» ({v.tz}) меняет чужую область: {v.path}')
     if bad:
         return 1
-    print(f'сторож: заход области «{area}» ({tz}); изменённых путей {len(paths)}, чужих областей не тронуто')
+    parts = []
+    for commit in commits:
+        if not parts or parts[-1][0] != commit.area:
+            parts.append([commit.area, 0])
+        parts[-1][1] += 1
+    sequence = ' → '.join(f'{name} ({count})' for name, count in parts) or 'коммитов нет'
+    print(f'сторож: коммитов от «{base}» — {len(commits)}, части по маркеру: {sequence}; '
+          f'чужих областей не тронуто; текущий заход — «{area}» ({tz})')
     return 0
 
 
@@ -223,7 +279,7 @@ def main(argv=None):
         print(USAGE)
         return 0 if argv else 2
     command = argv.pop(0)
-    verdict, base = None, DEFAULT_BASE
+    verdict, base = None, None
     while argv:
         flag = argv.pop(0)
         if flag == '--verdict' and argv:

@@ -22,6 +22,8 @@ from kernel.blocks.manager import KernelBlockManager
 from kernel.action_context import action_context_snapshot
 from kernel.events import KernelEventManager
 from kernel.globals.manager import KernelGlobalVariablesManager
+from kernel.channels.manager import KernelChannelManager
+from kernel.rooms.manager import KernelRoomManager
 from kernel import language as language_module
 from kernel.rules.engine import KernelRulesEngine
 from kernel.tools.manager import KernelToolManager
@@ -73,21 +75,39 @@ class Kernel:
     #: движок правил — после глобальных (живые параметры `{{global.*}}` читает актом глобальных; записка 1.9 §1);
     #: менеджер тулов — после движка (обвязка стоит на активностях, событиях, актах и языке; приложение к ТЗ 1.10);
     #: менеджер модулей — последним: загрузка модулей дёргает всё остальное (навык `kernel` §3; заход 1.13).
+    #: Каналы миров — после глобальных (зеркалирование и заявки корню — их клиенты внутренними обработчиками волн) и до
+    #: движка правил; процессные комнаты — после тулов (тело комнаты — исполнение тула-комнаты; заход 1.14).
     SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('notifications', KernelNotifications),
                   ('events', KernelEventManager), ('blocks', KernelBlockManager), ('activities', KernelActivityManager),
-                  ('globals', KernelGlobalVariablesManager), ('rules', KernelRulesEngine),
-                  ('tools', KernelToolManager), ('multimodal', KernelMultimodalManager),
-                  ('modules', KernelModuleManager))
+                  ('globals', KernelGlobalVariablesManager), ('channels', KernelChannelManager),
+                  ('rooms', KernelRoomManager), ('rules', KernelRulesEngine), ('tools', KernelToolManager),
+                  ('multimodal', KernelMultimodalManager), ('modules', KernelModuleManager))
     #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
     _alive_kernel = None
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
     _alive_flag = Atomic(0)
 
-    def __init__(self, settings=None, bootlog_path=None, subsystems=None):
+    def __init__(self, settings=None, bootlog_path=None, subsystems=None, uplink=None, launch=None, boot_reads=()):
         self._settings = settings if settings is not None else KernelSettings()
         if not isinstance(self._settings, KernelSettings):
             raise TypeError('settings — KernelSettings')
+        from kernel.channels.uplink import UplinkSpec
+        from kernel.launch_config import LaunchConfiguration
+        if uplink is not None and not isinstance(uplink, UplinkSpec):
+            raise TypeError(f'uplink — UplinkSpec (канал процесса вверх от точки входа), получено {type(uplink).__name__}')
+        if launch is not None and not isinstance(launch, LaunchConfiguration):
+            raise TypeError(f'launch — LaunchConfiguration, получено {type(launch).__name__}')
+        #: Канал процесса вверх (070 §2 п.1; ТЗ 1.14 §1 п.1): дескрипторы дала точка входа; нет — встраивание.
+        self._uplink_spec = uplink
+        #: Конфигурация запуска процесса: по ней тело процессной комнаты собирает argv ребёнка; нет — родить нечем.
+        self._launch = launch
         self._bootlog = BootLogger(bootlog_path)
+        #: Запись сборки (070 §2 п.3): прочитанное точкой входа мимо актов; запечатывается на «boot complete».
+        from kernel.boot_record import BootRecord, FileWrite
+        self._boot_reads = tuple(boot_reads)
+        BootRecord(reads=self._boot_reads)                      # форма проверяется сразу, до сборки
+        self._boot_writes = (FileWrite(bootlog_path, 'a'),) if bootlog_path is not None else ()
+        self._boot_record = None
         self._subsystems = {}
         self._order = tuple(name for name, _ in (subsystems if subsystems is not None else self.SUBSYSTEMS))
         self._started = []
@@ -146,6 +166,7 @@ class Kernel:
                 self._bootlog.flush()                      # контрольная точка сборки — вне замка
             self._phase = 'running'
             self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', 'boot complete', source='kernel')
+            self._seal_boot_record()
             self._bootlog.flush()                          # последняя веха сборки лежит в файле, когда сборка вернулась
             if not self._settings.bootlog_whole_run:
                 self._bootlog.close()
@@ -198,6 +219,24 @@ class Kernel:
     @property
     def globals(self):
         return self._subsystem_for('globals')
+
+    @property
+    def channels(self):
+        return self._subsystem_for('channels')
+
+    @property
+    def rooms(self):
+        return self._subsystem_for('rooms')
+
+    @property
+    def uplink_spec(self):
+        """Что точка входа дала ядру для канала процесса вверх, или `None`."""
+        return self._uplink_spec
+
+    @property
+    def launch_configuration(self):
+        """Конфигурация запуска процесса (`LaunchConfiguration`) или `None` — ядро собрано без точки входа."""
+        return self._launch
 
     @property
     def rules(self):
@@ -472,6 +511,24 @@ class Kernel:
         """Утилита ядра (арх 040 §6.3): `(имя кодека, уверенность 0–1)` по образцу до 2 КБ; дверь для модулей
         к либе `kernel.lib.encoding`."""
         return detect_text_encoding(sample)
+
+    def _seal_boot_record(self):
+        from kernel.boot_record import BootRecord
+        lines = self._bootlog.stop_remembering() if self._boot_writes else ()
+        self._boot_record = BootRecord(self._boot_reads, self._boot_writes, tuple(lines))
+
+    @atomic_operation('kernel.get_boot_record')
+    def kernel_get_boot_record_atomic(self):
+        """Запечатанная запись сборки (070 §2 п.3–4): файлы, прочитанные точкой входа мимо актов (путь и байты),
+        записанные ядром мимо актов (boot-лог), строки boot-лога до «boot complete». Неизменяема."""
+        return self._boot_record
+
+    @atomic_operation('kernel.get_launch_configuration')
+    def kernel_get_launch_configuration_atomic(self):
+        """Конфигурация запуска процесса (070 §2 п.2; ТЗ 1.14 §1 п.9) — неизменяемый `LaunchConfiguration` или `None`
+        (ядро встроено, точки входа не было). Читает модуль старта: источник корневой (`root_room`), протокол канала
+        вверх, стартовое сообщение."""
+        return self._launch
 
     @atomic_operation('kernel.block_process_spawn')
     def kernel_block_process_spawn_atomic(self):

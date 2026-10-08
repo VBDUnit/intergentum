@@ -25,7 +25,7 @@ from tests.base import ROOT, FmaosTestCase
 from tools.lint.core import FIXTURES_PREFIX
 
 #: Области кода репозитория (`CLAUDE.md`, «Где что лежит»).
-CODE_AREAS = ('sync', 'kernel', 'modules', 'tools', 'tests')
+CODE_AREAS = ('sync', 'kernel', 'modules', 'tools', 'tests', 'launch')
 #: Пакеты самого репозитория: импорт из них — не сторонний.
 REPO_PACKAGES = frozenset(CODE_AREAS)
 #: Файлы менеджеров пакетов и лок-файлы: их существование означало бы, что зависимости появились.

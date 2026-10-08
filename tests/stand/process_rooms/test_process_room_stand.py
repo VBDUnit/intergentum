@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""ТЗ 1.14 §4 п.8 (030 §4.2; записка §4): процессная комната на настоящих процессах — корень-тул и корень-агент,
+идентификаторы от родителя, перекачка в обе стороны без эха, три пути завершения и сирота."""
+from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
+from kernel.tools.model import OUTCOME_VOID
+from tests.stand.process_rooms._support import (CHILD_DEADLINE, OUTCOME_ERROR, ProcessRoomStandCase, as_module, text,
+                                                wait_until_async)
+
+
+class ProcessRoomStandTest(ProcessRoomStandCase):
+    async def test_tool_root_answers_and_the_room_ends_like_any_tool(self):
+        kernel = self.make_parent()
+        outcomes = self.finished(kernel)
+        logs = self.mirror_log(kernel)
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_tool_room_atomic(
+                None, ToolLaunchParams('stand_answer', (('text', 'вопрос'),)), 'process')
+        log = logs[room_id]
+        room = kernel.activities.kernel_get_activity_atomic(room_id)
+        self.assertEqual(room.isolation, 'process')
+        self.assertFalse(kernel.activities.kernel_activity_exists_atomic(room.root_id),
+                         'корневая живёт в ребёнке, у родителя её нет')
+        await self.gone(kernel, room_id)
+        self.assertIn('ответ: вопрос', log, 'ответ корневой ребёнка — в ленте-зеркале')
+        self.assertEqual(outcomes[room_id][0], OUTCOME_VOID, 'комната вернула void — штатная смерть')
+        self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
+        self.assert_no_warnings(kernel)
+
+    async def test_agent_room_tool_configures_in_the_child_and_mirrors_both_ways_without_echo(self):
+        kernel = self.make_parent()
+        host_room, host_root = self.room(kernel)
+        logs = self.mirror_log(kernel)
+        with as_module('caller'):
+            room_id = kernel.activities.kernel_create_tool_activity_atomic(
+                host_root, ToolLaunchParams('stand_agent_room', (('isolation', 'process'), ('task', 'сложить'))))
+        log = logs[room_id]
+        self.assertTrue(await wait_until_async(lambda: 'задача: сложить' in log, CHILD_DEADLINE),
+                        'функция настройки исполнилась у ребёнка, её сообщение пришло зеркалом')
+        with as_module('neighbour'):
+            kernel.activities.kernel_add_message_atomic(room_id, text('привет, ребёнок'))
+        self.assertTrue(await wait_until_async(lambda: 'эхо: привет, ребёнок' in log, CHILD_DEADLINE),
+                        'сообщение соседа дошло до ребёнка, ответ — обратно')
+        feed = [message.chunks_non_atomic()[0].text
+                for message in kernel.activities.kernel_get_feed_messages_non_atomic(room_id)]
+        self.assertEqual(feed.count('привет, ребёнок'), 1, 'своё сообщение не вернулось эхом')
+        with as_module('neighbour'):
+            kernel.activities.kernel_add_message_atomic(room_id, text('стоп'))
+        await self.gone(kernel, room_id)
+        self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
+
+    async def test_delete_from_outside_removes_the_record_now_and_the_child_follows(self):
+        kernel = self.make_parent()
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('stand_hang'), 'process')
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.child_process_of(room_id) is not None, CHILD_DEADLINE))
+        with as_module('tester'):
+            kernel.activities.kernel_delete_room_long_atomic(room_id)
+        self.assertFalse(kernel.activities.kernel_activity_exists_atomic(room_id), 'запись снесена сразу')
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.exit_code_of(room_id) is not None, CHILD_DEADLINE),
+                        'ребёнок получил finish и вышел (или добит по дедлайну)')
+        self.assertEqual(kernel.rooms.reapers_pending(), 0)
+
+    async def test_crash_of_the_child_is_an_error_with_its_last_words(self):
+        kernel = self.make_parent()
+        outcomes = self.finished(kernel)
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('stand_hang'), 'process')
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.child_process_of(room_id) is not None, CHILD_DEADLINE))
+        await kernel.rooms.child_process_of(room_id).kill_async(tree=True)
+        await self.gone(kernel, room_id)
+        outcome, error_text = outcomes[room_id]
+        self.assertEqual(outcome, OUTCOME_ERROR)
+        self.assertIn('код выхода', error_text)
+        self.assertTrue(self.notifications(kernel, 'tools.body_error'))
+
+    async def test_orphan_child_destroys_itself_on_end_of_input(self):
+        kernel = self.make_parent()
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_agent_room_atomic(None, AgentActivityParams(), 'process')
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.child_process_of(room_id) is not None, CHILD_DEADLINE))
+        kernel.rooms.channel_of(room_id).close_write()                    # как если бы родитель исчез: stdin ребёнка — конец
+        await self.gone(kernel, room_id)
+        self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'сирота вышел сам, штатно, не убитым')
+
+
+class TreeStandTest(ProcessRoomStandCase):
+    async def test_waves_cross_two_process_hops_both_ways(self):
+        from kernel.channels import BROADCAST_ARRIVED
+        from kernel.events import FORM_SYNC
+        kernel = self.make_parent()
+        ready = []
+        with as_module('observer'):
+            kernel.events.kernel_subscribe_atomic(
+                BROADCAST_ARRIVED, lambda payload: ready.append(payload.kind) if payload.kind == 'stand.ready' else None,
+                FORM_SYNC)
+        logs = self.mirror_log(kernel)
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('stand_nest'), 'process')
+        log = logs[room_id]
+        self.assertTrue(await wait_until_async(lambda: ready, CHILD_DEADLINE * 2), 'волна внука поднялась через ребёнка к корню')
+        with as_module('tester'):
+            kernel.channels.kernel_broadcast_atomic('stand.ping', None)
+        await self.gone(kernel, room_id)
+        self.assertIn('nest done', log, 'волна корня спустилась к внуку, его комната закрылась, ребёнок ответил')
+
+
+class GlobalsStandTest(ProcessRoomStandCase):
+    async def test_fat_variable_from_a_room_child_is_served_by_the_root_over_the_wave(self):
+        kernel = self.make_parent()
+        logs = self.mirror_log(kernel)
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_tool_room_atomic(
+                None, ToolLaunchParams('stand_write_fat', (('name', 'child_fat'),)), 'process')
+        log = logs[room_id]
+        await self.gone(kernel, room_id)
+        self.assertIn('записано', log)
+        found, value = kernel.globals.kernel_global_try_get_atomic('child_fat')
+        self.assertTrue(found, 'переменная ребёнка видна корню физикой сегмента')
+        self.assertEqual(len(value), 7)
+
+    async def test_many_variables_from_a_room_child_refill_the_pool(self):
+        kernel = self.make_parent()
+        logs = self.mirror_log(kernel)
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_tool_room_atomic(
+                None, ToolLaunchParams('stand_fill', (('prefix', 'fill_'), ('count', '12'))), 'process')
+        log = logs[room_id]
+        await self.gone(kernel, room_id)
+        self.assertIn('заполнено', log)
+        self.assertEqual(kernel.globals.kernel_global_try_get_atomic('fill_11')[0], True)

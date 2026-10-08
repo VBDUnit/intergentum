@@ -129,9 +129,15 @@ def check_room_root(name, root, arguments, expected):
         if by_name[isolation.casefold()].kind != TEXT:
             raise ToolRegistrationError(f'комнатный тул «{name}»: аргумент изоляции «{isolation}» должен быть текстовым')
         isolation = by_name[isolation.casefold()].name
+    flags = tuple(getattr(root, flag) for flag in ('allow_local', 'allow_process', 'allow_container'))
+    if not all(isinstance(flag, bool) for flag in flags):
+        raise ToolRegistrationError(f'комнатный тул «{name}»: флаги режимов изоляции allow_* — булевы')
+    if not any(flags):
+        raise ToolRegistrationError(f'комнатный тул «{name}»: ни один режим изоляции не разрешён (allow_local, '
+                                    f'allow_process, allow_container — все ложь) — запускать такую комнату негде')
     if expected is RoomToolRootCreateParameters:
-        return RoomToolRootCreateParameters(isolation)
-    return RoomAgentRootCreateParameters(check_configure(name, root.configure), isolation)
+        return RoomToolRootCreateParameters(isolation, *flags)
+    return RoomAgentRootCreateParameters(check_configure(name, root.configure), isolation, *flags)
 
 
 def check_categories(name, categories):

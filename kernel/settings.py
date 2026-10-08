@@ -190,9 +190,41 @@ MODULES_SETTING_SPECS = {
     # `modules_unload_timeout`); выключено — только WARNING `modules.unload_busy` при живых вызовах.
     'modules_unload_wait_public_calls': (True, 'bool'),
 }
+#: Каналы миров, рассылка и процессные комнаты (ТЗ 1.14 §2.6; записка `design_process_rooms.md`).
+CHANNELS_SETTING_SPECS = {
+    # Окно дедупа волн по числу: 4096 номеров — на порядки больше волн, одновременно гуляющих по дереву (волна
+    # проходит его за миллисекунды), и 64 КиБ памяти номеров.
+    'broadcast_dedup_window_size': (4096, 'positive_int'),
+    # Окно по возрасту: 60 с — волна, не дошедшая за минуту, уже не дойдёт (каналы — пайпы одной машины).
+    'broadcast_dedup_window_age': (60.0, 'positive_seconds'),
+    # Потолок уложенной волны: 64 КиБ — волна идёт в каждый процесс дерева и кодируется под замком ядра; жирное
+    # возят адресно (040 §5а).
+    'broadcast_max_bytes': (64 * KIB, 'positive_int'),
+    # Буфер входящих сообщений потребителя канала: 4096 — живая переписка комнаты за минуты; выше — потребитель не
+    # читает, копить дальше — утечка памяти (переполнение — сброс новых с оповещением, чтение не встаёт).
+    'channel_owner_buffer_messages': (4096, 'positive_int'),
+    # Очередь записи сообщений канала: 4096 — то же число по другую сторону трубы; полна — ошибка отправителю.
+    'channel_write_queue_messages': (4096, 'positive_int'),
+    # Повтор заявки на толстый кусок волной, пока корень не ответил: 1 с (рассылка бест-эффорт; корень повтор от того
+    # же заявителя не дублирует).
+    'globals_request_resend': (1.0, 'positive_seconds'),
+    # Контейнерная изоляция комнат (030 §4.3): для пользователей выключена до решения докер-обвязки (ТЗ 1.14 §1 п.15);
+    # стенд включает её у себя для пробной ветки.
+    'container_enabled': (False, 'bool'),
+    # Исполнитель контейнеров и стоковый образ без поставки своего: Python той же ветки, что у системы.
+    'container_runtime': ('docker', 'str'),
+    'container_image': ('python:3.13-slim', 'str'),
+    # Лимиты контейнера: процессоры — 0 (без ограничения, как у самого докера); память — 4 ГиБ (агентная система с
+    # контентом в ОЗУ, но не вся машина); процессов — 1024 (страховка от форк-бомбы недоверенного кода); разделяемая
+    # память контейнера — 256 МиБ (свой сегмент глобальных: докер по умолчанию даёт 64 МиБ /dev/shm).
+    'container_cpus': (0.0, 'non_negative_number'),
+    'container_memory': ('4g', 'str'),
+    'container_pids_limit': (1024, 'positive_int'),
+    'container_shm_size': ('256m', 'str'),
+}
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,
-                       **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS}
+                       **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS, **CHANNELS_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 
@@ -205,6 +237,14 @@ def _check_block_value(name, value, rule):
         if not isinstance(value, bool):
             raise ValueError(f'{name} — булево, получено {value!r}')
         return value
+    if rule == 'str':
+        if not isinstance(value, str) or not value:
+            raise ValueError(f'{name} — непустая строка, получено {value!r}')
+        return value
+    if rule == 'non_negative_number':
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            raise ValueError(f'{name} — число ≥ 0, получено {value!r}')
+        return float(value)
     if rule == 'optional_str':
         if value is not None and (not isinstance(value, str) or not value):
             raise ValueError(f'{name} — непустая строка или None, получено {value!r}')

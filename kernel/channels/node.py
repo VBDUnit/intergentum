@@ -1,0 +1,338 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Узел канала мира — `WorldChannel` (записка `design_process_rooms.md` §1; ТЗ 1.14 §1 п.1, 5–7).
+
+Один класс на оба конца любого канала между мирами: канал вверх (собственные stdin/stdout процесса) и канал вниз
+(пайпы дочернего мира). Два собственных потока и ни одной задачи цикла: читатель (порции → декодер протокола →
+разбор единицы) и писатель (готовые байты → конечная точка); канал живёт, когда цикл событий заморожен.
+
+Разбор единицы — единственное место, где решается «чьё это», и решается по признакам, которые подделать нельзя:
+род единицы протокола (сообщение никогда не становится объектом) и закрытый перечень видов объектов
+(`kernel/channels/kinds.py`). Ядерные объекты уходят ядру прямо в потоке читателя; владельческие — в очередь
+владельца; сообщения — в очередь потребителя; незнакомое — оповещение и сброс. Отправить объект через сторону
+потребителя нельзя: у неё есть только `send_message_async`; служебные объекты кладёт ядро (`enqueue_service`).
+"""
+from kernel import system_acts
+from kernel.channels.errors import ChannelOverflowError
+from kernel.channels.kinds import KERNEL_KINDS, OWNER_KINDS
+from kernel.entities.message import Message
+from kernel.serialization.structural import KernelUnpackContext, PackModes, RECIPIENT_PROCESS_WITH_KERNEL
+from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR, KIND_ERROR,
+                              KIND_MESSAGE, NativeTransportProtocol, TextTransportProtocol, TransportClosedError,
+                              TransportProtocolError)
+from kernel.transport.protocol import describe_losses
+from sync.async_floor import AsyncAutoResetEvent
+from sync.atomic import Atomic
+from sync.collections_concurrent import ConcurrentQueue
+from sync.errors import WaitExhaustedError
+from sync.signals import AutoResetEvent
+from sync.threads import spawn_thread
+
+PROTOCOL_NATIVE = 'native'
+PROTOCOL_TEXT = 'text'
+PROTOCOLS = (PROTOCOL_NATIVE, PROTOCOL_TEXT)
+#: Режимы потребителя сообщений: копить (до захвата и у тел комнат), отдавать владельцу, отбрасывать (никто не взял).
+MODE_BUFFER = 'buffer'
+MODE_DISCARD = 'discard'
+
+
+def make_protocol(kernel, kind):
+    """Протокол канала мира: нативный — тела байтами (адресат с ядром переживает отправителя, ссылки на собственные
+    файлы ему запрещены слоем 11а); текстовый — для человека и чужих программ, без объектов."""
+    if kind == PROTOCOL_NATIVE:
+        return NativeTransportProtocol(pack_modes=PackModes(recipient=RECIPIENT_PROCESS_WITH_KERNEL),
+                                       unpack_context=KernelUnpackContext(kernel), kernel=kernel,
+                                       max_unit_bytes=kernel.settings.transport_max_unit_bytes)
+    if kind == PROTOCOL_TEXT:
+        return TextTransportProtocol(unpack_context=KernelUnpackContext(kernel))
+    raise ValueError(f'протокол канала — один из {PROTOCOLS}, получено {kind!r}')
+
+
+class WorldChannel:
+    def __init__(self, manager, endpoint, protocol_kind, *, name, source):
+        kernel = manager.kernel
+        settings = kernel.settings
+        self._manager = manager
+        self._kernel = kernel
+        self.endpoint = endpoint
+        self.name = name
+        self.source = source
+        self.protocol_kind = protocol_kind
+        self.protocol = make_protocol(kernel, protocol_kind)
+        self._quantum = settings.transport_wait_quantum
+        self._owner_limit = settings.channel_owner_buffer_messages
+        self._write_limit = settings.channel_write_queue_messages
+        self._messages = ConcurrentQueue(f'channels.{name}.messages')
+        self._owner_objects = ConcurrentQueue(f'channels.{name}.owner_objects')
+        self._message_signal = AsyncAutoResetEvent(f'channels.{name}.message_signal', quantum=self._quantum)
+        self._owner_signal = AsyncAutoResetEvent(f'channels.{name}.owner_signal', quantum=self._quantum)
+        self._service = ConcurrentQueue(f'channels.{name}.service')
+        self._outgoing = ConcurrentQueue(f'channels.{name}.outgoing')
+        self._work = AutoResetEvent(f'channels.{name}.work', quantum=self._quantum)
+        self._in_flight = Atomic(0)
+        #: Писатель вышел (дописал при остановке, закрыт или собеседник ушёл): побудка ждущего дописывания.
+        self._writer_exited = Atomic(0)
+        self._writer_done = AsyncAutoResetEvent(f'channels.{name}.writer_done', quantum=self._quantum)
+        self._closed = Atomic(0)
+        self._draining = Atomic(0)
+        self._close_reason = None
+        self._error = None
+        self._mode = MODE_BUFFER
+        self._overflowing = False
+        self._dropped_without_owner = 0
+        self._reader = spawn_thread(self._read_loop, sanity=self._wanted, name=f'channels.{name}.reader')
+        self._writer = spawn_thread(self._write_loop, sanity=self._wanted, name=f'channels.{name}.writer')
+
+    # --- состояние ---
+
+    def _wanted(self):
+        return self._closed.get() == 0 and self._kernel.is_alive()
+
+    @property
+    def is_closed(self):
+        return self._closed.get() != 0
+
+    @property
+    def close_reason(self):
+        return self._close_reason
+
+    def messages_pending(self):
+        return self._messages.size()
+
+    def owner_objects_pending(self):
+        return self._owner_objects.size()
+
+    def writes_in_flight(self):
+        return self._in_flight.get()
+
+    def writes_pending(self):
+        return self._service.size() + self._outgoing.size()
+
+    @property
+    def carries_objects(self):
+        return self.protocol.capabilities.encode_objects
+
+    # --- режим потребителя ---
+
+    def set_mode(self, mode):
+        """`buffer` — копить для потребителя; `discard` — никто не взял: накопленное сбросить, новое отбрасывать."""
+        self._mode = mode
+        if mode == MODE_DISCARD:
+            dropped = len(self._messages.drain())
+            if dropped:
+                self._dropped_without_owner += dropped
+
+    @property
+    def dropped_without_owner(self):
+        return self._dropped_without_owner
+
+    # --- чтение (поток) ---
+
+    def _signal(self, event):
+        loop = self._kernel.event_loop
+        if loop is not None:
+            event.set_from_thread(loop)
+
+    def _read_loop(self):
+        decoder = self.protocol.decoder()
+        while self._wanted():
+            data = self.endpoint.read_step(self._quantum)
+            if data is None:
+                try:
+                    self._dispatch(decoder.finish())
+                except TransportProtocolError as error:
+                    self._fail(error)
+                    return
+                self._manager.notify_info('channels.closed_by_peer', f'канал «{self.name}»: собеседник закрыл поток')
+                self._close(CLOSE_EOF)
+                return
+            if not data:
+                continue
+            try:
+                units = decoder.feed(data)
+            except TransportProtocolError as error:
+                self._fail(error)
+                return
+            self._dispatch(units)
+
+    def _fail(self, error):
+        self._error = error
+        self._manager.notify_warning('channels.protocol_error',
+                                     f'канал «{self.name}»: {error}; хвост {error.tail[:32].hex(" ")}')
+        self._close(CLOSE_PROTOCOL_ERROR)
+
+    def _dispatch(self, units):
+        for unit in units:
+            if unit.kind == KIND_ERROR:
+                self._manager.notify_warning('channels.unknown_object',
+                                             f'канал «{self.name}»: единица выброшена — {unit.value}')
+                continue
+            if unit.is_pending:
+                # Тело в чужом файле: канал миров укладывает тела байтами, ссылка — нарушение режима собеседником.
+                self._manager.notify_warning('channels.unknown_object',
+                                             f'канал «{self.name}»: единица с телом по ссылке на файл выброшена — '
+                                             f'канал миров возит тела байтами')
+                continue
+            if unit.kind == KIND_MESSAGE:
+                self._accept_message(unit.value)
+            elif isinstance(unit.value, KERNEL_KINDS):
+                self._manager.on_kernel_object(self, unit.value)
+            elif isinstance(unit.value, OWNER_KINDS):
+                self._owner_objects.enqueue(unit.value)
+                self._signal(self._owner_signal)
+            else:
+                self._manager.notify_warning('channels.unknown_object',
+                                             f'канал «{self.name}»: объект {type(unit.value).__name__} не из перечня '
+                                             f'видов канала — выброшен')
+
+    def _accept_message(self, message):
+        if self._mode == MODE_DISCARD:
+            self._dropped_without_owner += 1
+            return
+        if self._messages.size() >= self._owner_limit:
+            if not self._overflowing:
+                self._overflowing = True
+                self._manager.notify_warning(
+                    'channels.owner_buffer_overflow',
+                    f'канал «{self.name}»: потребитель не забирает сообщения — буфер {self._owner_limit} полон, новые '
+                    f'сбрасываются до освобождения места (настройка channel_owner_buffer_messages)')
+            return
+        self._overflowing = False
+        self._messages.enqueue(message)
+        self._signal(self._message_signal)
+
+    # --- приём (цикл) ---
+
+    def _closed_error(self):
+        if self._error is not None:
+            return self._error
+        return TransportClosedError(self._close_reason or CLOSE_CLOSED,
+                                    f'канал «{self.name}» закрыт ({self._close_reason})')
+
+    async def _pop(self, queue, signal):
+        while True:
+            found, item = queue.try_dequeue()
+            if found:
+                return item
+            if self.is_closed:
+                raise self._closed_error()
+            try:
+                await signal.wait(lambda: self._wanted() and queue.size() == 0, self._quantum)
+            except WaitExhaustedError:
+                continue
+
+    async def pop_message_async(self):
+        """Следующее сообщение собеседника; принятое до конца потока отдаётся, затем — `TransportClosedError`."""
+        return await self._pop(self._messages, self._message_signal)
+
+    async def pop_owner_object_async(self):
+        """Следующий владельческий объект (`LaunchParams`, `Finish`)."""
+        return await self._pop(self._owner_objects, self._owner_signal)
+
+    # --- отправка ---
+
+    async def send_message_async(self, message):
+        """Уложить сообщение протоколом канала и поставить в очередь писателя; очередь полна — ошибка отправителю."""
+        if not isinstance(message, Message):
+            raise TypeError(f'сообщение — Message, получено {type(message).__name__}')
+        if self.is_closed:
+            raise self._closed_error()
+        if self._outgoing.size() >= self._write_limit:
+            self._manager.notify_warning('channels.write_queue_overflow',
+                                         f'канал «{self.name}»: очередь записи {self._write_limit} сообщений полна — '
+                                         f'собеседник не успевает читать')
+            raise ChannelOverflowError(f'канал «{self.name}»: очередь записи полна ({self._write_limit} сообщений)')
+        data, _holds = await self.protocol.encode_message_async(message)
+        losses = describe_losses(message, self.protocol.capabilities)
+        if losses is not None:
+            self._manager.notify_info('transport.lossy_encoding', f'канал «{self.name}»: {losses}')
+        self._outgoing.enqueue(data)
+        self._work.set()
+
+    def enqueue_service(self, data):
+        """Служебная единица ядра (готовые байты): впереди сообщений; потеря недопустима — потолка нет."""
+        if self.is_closed:
+            return False
+        self._service.enqueue(data)
+        self._work.set()
+        return True
+
+    def _next_unit(self):
+        found, data = self._service.try_dequeue()
+        if not found:
+            found, data = self._outgoing.try_dequeue()
+        return found, data
+
+    def _write_loop(self):
+        try:
+            self._write_units()
+        finally:
+            self._writer_exited.set(1)
+            self._signal(self._writer_done)
+
+    def _write_units(self):
+        while True:
+            found, data = self._next_unit()
+            if not found:
+                if self.is_closed or not self._kernel.is_alive():
+                    return
+                if self._draining.get():
+                    self._close(CLOSE_CLOSED)
+                    return
+                try:
+                    self._work.wait(lambda: self._wanted() and not self._draining.get(), self._quantum)
+                except WaitExhaustedError:
+                    pass
+                continue
+            self._in_flight.set(1)
+            try:
+                self.endpoint.write_all(data)
+            except (BrokenPipeError, OSError) as error:
+                self._manager.notify_info('channels.closed_by_peer', f'канал «{self.name}»: запись не прошла — {error}')
+                self._close(CLOSE_PEER_DEAD)
+                return
+            finally:
+                self._in_flight.set(0)
+
+    # --- закрытие ---
+
+    def _close(self, reason):
+        if self._closed.compare_exchange(0, 1) != 0:
+            return
+        self._close_reason = reason
+        self.endpoint.close()
+        self._work.set()
+        self._signal(self._message_signal)
+        self._signal(self._owner_signal)
+
+    def close(self, reason=CLOSE_CLOSED):
+        """Закрыть немедленно (идемпотентно): неотправленное теряется, ожидающие просыпаются ошибкой."""
+        self._close(reason)
+
+    def close_write(self):
+        """Закрыть сторону записи: собеседнику — конец потока (сирота у ребёнка), чтение продолжается."""
+        self.endpoint.close_write()
+
+    async def drain_and_close_async(self, timeout):
+        """Дописать очередь не дольше `timeout` секунд и закрыть (остановка системы: последнее сообщение корневой
+        комнаты ребёнка обязано дойти до родителя). Вернуть, успел ли писатель всё дописать."""
+        self._draining.set(1)
+        self._work.set()
+        stop = system_acts.monotonic() + timeout
+        try:
+            await self._writer_done.wait(lambda: system_acts.monotonic() < stop and self._writer_exited.get() == 0,
+                                         self._quantum)
+        except WaitExhaustedError:
+            pass
+        done = self._writer_exited.get() != 0 and self.writes_pending() == 0
+        self._close(CLOSE_CLOSED)
+        return done
+
+    def threads(self):
+        return self._reader, self._writer
+
+    def debug_snapshot(self):
+        return {'name': self.name, 'source': self.source, 'protocol': self.protocol_kind, 'closed': self.is_closed,
+                'reason': self._close_reason, 'mode': self._mode, 'messages': self._messages.size(),
+                'owner_objects': self._owner_objects.size(), 'service': self._service.size(),
+                'outgoing': self._outgoing.size(), 'in_flight': self._in_flight.get()}

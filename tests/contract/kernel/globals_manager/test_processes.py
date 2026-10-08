@@ -14,11 +14,17 @@ from tests.contract.kernel.globals_manager._support import CLUSTER, Child, Globa
 class OwnershipTest(GlobalsContractCase):
     def test_variable_created_by_a_child_survives_its_death(self):
         kernel = self.make_globals_kernel()
-        big = [chr(97 + i) * 30_000 for i in range(7)]                   # толстая (~210 КиБ): ребёнок просит корень о своём кластере
         Child(self, kernel.globals.segment_name, 'create_and_die', 'orphan', 'value').start().join()
-        Child(self, kernel.globals.segment_name, 'create_and_die', 'orphan_fat', big).start().join()
         self.assertEqual(act(kernel, 'global.var.get', 'orphan'), 'value')
-        self.assertEqual(act(kernel, 'global.var.get', 'orphan_fat'), big)
+
+    def test_child_without_a_channel_up_gets_an_honest_refusal_for_a_fat_piece(self):
+        """Заявка на толстый кусок едет корню рассылкой (ТЗ 1.14 §1 п.18): ребёнку, подключённому к сегменту по имени
+        без канала к родителю, доставить её некому — честный отказ, не вечное ожидание. Толстая переменная ребёнка
+        процессной комнаты — стенд `tests/stand/process_rooms/`."""
+        kernel = self.make_globals_kernel()
+        big = [chr(97 + i) * 30_000 for i in range(7)]                   # толстая (~210 КиБ): нужен свой кластер
+        verdict = Child(self, kernel.globals.segment_name, 'try_set', 'orphan_fat', big).start().result()
+        self.assertEqual(verdict, 'GlobalStoreStateError')
 
     def test_prefix_rule_holds_in_a_child_kernel(self):
         kernel = self.make_globals_kernel()

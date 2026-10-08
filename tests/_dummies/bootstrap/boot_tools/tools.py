@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тулы-корни стенда бутстрапа: ответ, эхо входа (проекция и фильтр эха), эхо с меткой `bootstrap.keep_alive`."""
+import asyncio
+
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message, ServiceAuthor
+from modules.boot_tools import state
+
+DESCRIPTION = {'ru': 'тул стенда бутстрапа', 'en': 'bootstrap stand tool'}
+#: Квант опроса ленты (фикстура).
+QUANTUM = 0.02
+#: Ключ меты, по которому бутстрап решает судьбу корневой на конце входа (бутстрап §15; область — глобальная).
+KEEP_ALIVE = 'bootstrap.keep_alive'
+
+
+def _argument(name):
+    from kernel.tools import ToolArgument
+    return ToolArgument(name, 'text', {'ru': f'аргумент {name}', 'en': f'argument {name}'})
+
+
+async def boot_answer(text):
+    return f'ответ: {text}'
+
+
+def _text(message):
+    return ''.join(chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text'))
+
+
+async def _echo_loop():
+    """Эхо каждого сообщения от `stdin` в ленте своей активности; «стоп» — конец исполнения."""
+    ctx = state.CTX
+    me = ctx.kernel_get_current_activity_atomic().id
+    seen = 0
+    while True:
+        length = ctx.kernel_get_feed_length_atomic(me)
+        while seen < length:
+            message = ctx.kernel_get_message_at_atomic(me, seen)
+            seen += 1
+            if message.author is not ServiceAuthor.STDIN:
+                continue
+            text = _text(message)
+            if text == 'стоп':
+                return 'пока'
+            ctx.kernel_add_message_atomic(me, Message((TextChunk(f'эхо: {text}'),)))
+        await asyncio.sleep(QUANTUM)
+
+
+async def boot_echo():
+    return await _echo_loop()
+
+
+async def boot_keeper():
+    """Корень, которому есть зачем жить после конца входа: метка `bootstrap.keep_alive` на своей активности."""
+    from kernel.entities.meta import AREA_GLOBAL
+    state.CTX.kernel_get_current_activity_atomic().meta.set(AREA_GLOBAL, KEEP_ALIVE, True)
+    return await _echo_loop()
+
+
+def register_tools(ctx):
+    ctx.kernel_register_tool_atomic('boot_answer', boot_answer, DESCRIPTION, (_argument('text'),), default_timeout=0)
+    ctx.kernel_register_tool_atomic('boot_echo', boot_echo, DESCRIPTION, (), default_timeout=0)
+    ctx.kernel_register_tool_atomic('boot_keeper', boot_keeper, DESCRIPTION, (), default_timeout=0)
+
+
+async def boot_write_global(name, value):
+    """Глобальная переменная из ребёнка (у контейнера — своё хранилище: родителю она доезжает волной зеркала)."""
+    state.CTX.kernel_global_set_atomic(name, value)
+    return 'записано'
+
+
+async def boot_wait_global(name):
+    """Дождаться глобальной (слепок при старте или волна зеркала от родителя) — ответ со значением."""
+    ctx = state.CTX
+    while True:
+        found, value = ctx.kernel_global_try_get_atomic(name)
+        if found:
+            return f'глобальная: {value}'
+        await asyncio.sleep(QUANTUM)
+
+
+def register_global_tools(ctx):
+    ctx.kernel_register_tool_atomic('boot_write_global', boot_write_global, DESCRIPTION,
+                                    (_argument('name'), _argument('value')), default_timeout=0)
+    ctx.kernel_register_tool_atomic('boot_wait_global', boot_wait_global, DESCRIPTION, (_argument('name'),),
+                                    default_timeout=0)

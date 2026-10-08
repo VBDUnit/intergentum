@@ -52,7 +52,7 @@ from kernel.tools.model import (ABSENT, ADDITIONAL_TOOLS_DESCRIPTION, ADDITIONAL
                                 STOP_TIMEOUT, STOP_UNLOADED, TEXT, TOOL_BODY_FINISHED_AFTER_DELETE, TOOL_FINISHED,
                                 GroupInfo, RoomAgentRootCreateParameters, RoomToolChanges, RoomToolInfo,
                                 RoomToolRootCreateParameters, RunningTool, SimpleToolRegistration, Tool, ToolChanges,
-                                ToolFinishedPayload, ToolInfo)
+                                ToolFinishedPayload, ToolInfo, allowed_isolations)
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
 from sync.tasks import TaskHandle
@@ -761,19 +761,24 @@ class KernelToolManager(KernelSubsystem):
             out.append((name, placeholder if name.casefold() in secret and isinstance(value, str) else value))
         return tuple(out)
 
-    def room_call_parameters(self, tool, params):
+    def room_call_parameters(self, tool, params, select_isolation=True):
         """Вызов комнатного тула (§4а): аргументы по схеме → `(корень, изоляция, аргументы)`. Корень — нагрузка под
         `tool` (с функцией-проверкой вызывающего, если была) у корня-тула, `None` у корня-агента; изоляция — из
-        объявленного аргумента (нет — локальная); аргументы — настоящие значения по именам регистрации (для
-        функции настройки корневой)."""
+        объявленного аргумента, обязана быть среди разрешённых регистрацией; не указана — первая разрешённая (ТЗ 1.14
+        §1 п.10); аргументы — настоящие значения по именам регистрации (для функции настройки корневой).
+        `select_isolation=False` — заказ, пришедший ребёнку: комната у него своя, локальная, режим не выбирается."""
         given = self.check_call_arguments(tool, params.arguments)
         root = tool.room_root
-        isolation = ISOLATIONS[0]
-        if root.isolation_argument is not None and root.isolation_argument in given:
+        allowed = allowed_isolations(root)
+        isolation = ISOLATIONS[0] if not select_isolation else allowed[0]
+        if select_isolation and root.isolation_argument is not None and root.isolation_argument in given:
             isolation = given[root.isolation_argument]
             if isolation not in ISOLATIONS:
                 raise ToolArgumentsError(f'комнатный тул «{tool.name}»: режим изоляции — один из {ISOLATIONS}, '
                                          f'получено {isolation!r}')
+            if isolation not in allowed:
+                raise ToolArgumentsError(f'комнатный тул «{tool.name}»: режим изоляции «{isolation}» не разрешён '
+                                         f'регистрацией (разрешены: {", ".join(allowed)})')
         payload = None
         if isinstance(root, RoomToolRootCreateParameters):
             payload = given[PAYLOAD_ARGUMENT]
@@ -788,13 +793,13 @@ class KernelToolManager(KernelSubsystem):
                               tool.body, real, tool.external, self._effective_timeout(tool))
         self._register_execution(execution)
 
-    def on_room_created(self, room, spawner, caller, launch_check=None, deferred_arguments=None):
+    def on_room_created(self, room, spawner, caller, launch_check=None, deferred_arguments=None, body=None):
         """Тело-ждун комнаты — единственное тело, принадлежащее ядру (арх 030 §1): исполняется под именем, владельцем
         и таймаутом породившего комнатного тула (`spawner`); у комнаты от программной двери тула нет — имени и
         владельца нет, таймаут вечный. Функция-проверка корня-агента — здесь; настройка корневой при ней отложена до
         её успеха (§4а)."""
         execution = Execution(room.id, spawner, room.tool_name, room.tool_owner, room.room_id, caller, launch_check,
-                              self._room_waiter_async, {'room_id': room.id}, False,
+                              body if body is not None else self._room_waiter_async, {'room_id': room.id}, False,
                               self._effective_timeout(spawner) if spawner is not None else 0, is_waiter=True)
         if deferred_arguments is not None:
             execution.deferred_configure = (spawner, deferred_arguments)

@@ -17,7 +17,7 @@ import time
 
 from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import check_bytes, deadline_sanity
-from kernel.acts.model import ASYNC, KIND_BARE, PUBLIC, SYNC, ActArgument
+from kernel.acts.model import ASYNC, KIND_BARE, PRIVATE, PUBLIC, SYNC, ActArgument
 from kernel.acts.results import StdioHandles
 from sync.threads import run_blocking
 
@@ -59,18 +59,34 @@ def _check_timeout(timeout, what):
     return float(timeout)
 
 
-def self_handles(*, quarantine):
-    """Талоны собственных потоков процесса — дескрипторы 0, 1, 2 такими, какие они в момент вызова."""
-    return StdioHandles(quarantine.issue_talon(io.FileIO(0, 'rb', closefd=False)),
-                        quarantine.issue_talon(io.FileIO(1, 'wb', closefd=False)),
-                        quarantine.issue_talon(io.FileIO(2, 'wb', closefd=False)))
+def _check_fd(fd, what):
+    if not isinstance(fd, int) or isinstance(fd, bool) or fd < 0:
+        raise ValueError(f'stdio.self: {what} — номер дескриптора ≥ 0, получено {fd!r}')
+    return fd
+
+
+def self_handles(stdin_fd=0, stdout_fd=1, stderr_fd=2, *, quarantine):
+    """Талоны собственных потоков процесса по явным дескрипторам. Канал процесса вверх идёт по сохранённой копии
+    stdout (точка входа перенаправляет 1 в stderr первым действием, 070 §2 п.1), поэтому дескрипторы — аргументами,
+    а не «0, 1, 2 как есть». Приватный акт: собственный канал процесса держит ядро (ТЗ 1.14 §1 п.4)."""
+    return StdioHandles(quarantine.issue_talon(io.FileIO(_check_fd(stdin_fd, 'stdin_fd'), 'rb', closefd=False)),
+                        quarantine.issue_talon(io.FileIO(_check_fd(stdout_fd, 'stdout_fd'), 'wb', closefd=False)),
+                        quarantine.issue_talon(io.FileIO(_check_fd(stderr_fd, 'stderr_fd'), 'wb', closefd=False)))
+
+
+def _begin(stream_talon, chunk_size, quarantine, what):
+    if not isinstance(chunk_size, int) or isinstance(chunk_size, bool) or chunk_size < 1:
+        raise ValueError(f'{what}: chunk_size — целое ≥ 1, получено {chunk_size!r}')
+    stream = quarantine.by_talon(stream_talon)
+    return quarantine.issue_talon((stream, chunk_size))
 
 
 async def read_begin(stream_talon, chunk_size, *, quarantine):
-    if not isinstance(chunk_size, int) or isinstance(chunk_size, bool) or chunk_size < 1:
-        raise ValueError(f'stdio.read.begin: chunk_size — целое ≥ 1, получено {chunk_size!r}')
-    stream = quarantine.by_talon(stream_talon)
-    return quarantine.issue_talon((stream, chunk_size))
+    return _begin(stream_talon, chunk_size, quarantine, 'stdio.read.begin')
+
+
+def read_begin_sync(stream_talon, chunk_size, *, quarantine):
+    return _begin(stream_talon, chunk_size, quarantine, 'stdio.read.begin_sync')
 
 
 def _read_step(stream, size, timeout):
@@ -93,7 +109,19 @@ async def read_next(reader_talon, timeout, *, quarantine):
     return await run_blocking(_read_step, stream, size, timeout, sanity=deadline_sanity(timeout + STEP_DEADLINE))
 
 
+def read_next_sync(reader_talon, timeout, *, quarantine):
+    """Синхронный двойник `next` для потока читателя канала: блокирует свой поток не дольше `timeout` секунд."""
+    timeout = _check_timeout(timeout, 'stdio.read.next_sync')
+    stream, size = quarantine.by_talon(reader_talon)
+    return _read_step(stream, size, timeout)
+
+
 async def read_finish(reader_talon, *, quarantine):
+    quarantine.revoke_talon(reader_talon)
+    return None
+
+
+def read_finish_sync(reader_talon, *, quarantine):
     quarantine.revoke_talon(reader_talon)
     return None
 
@@ -118,6 +146,15 @@ async def write(stream_talon, data, *, quarantine):
         raise BrokenPipeError('stdio.write: собеседник закрыл поток') from None
 
 
+def write_sync(stream_talon, data, *, quarantine):
+    """Синхронный двойник записи для потока писателя канала: байты целиком."""
+    stream = quarantine.by_talon(stream_talon)
+    try:
+        return _write_all(stream, check_bytes(data))
+    except BrokenPipeError:
+        raise BrokenPipeError('stdio.write_sync: собеседник закрыл поток') from None
+
+
 def close(stream_talon, *, quarantine):
     """Закрыть поток и погасить талон (stdin ребёнка — конец потока собеседнику)."""
     stream = quarantine.revoke_talon(stream_talon)
@@ -130,8 +167,9 @@ def close(stream_talon, *, quarantine):
 
 # --- асинхронные двойники синхронных актов ---
 
-async def self_handles_async(*, quarantine):
-    return await run_blocking(functools.partial(self_handles, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
+async def self_handles_async(stdin_fd=0, stdout_fd=1, stderr_fd=2, *, quarantine):
+    return await run_blocking(functools.partial(self_handles, stdin_fd, stdout_fd, stderr_fd, quarantine=quarantine),
+                              sanity=deadline_sanity(STEP_DEADLINE))
 
 
 async def close_async(stream_talon, *, quarantine):
@@ -142,10 +180,13 @@ def _acts(kernel=None):
     from kernel.acts.builtin.providers import ActSpec
     T = ActArgument('talon', kind='talon')
 
-    def spec(name, body, description, arguments=(), sync=SYNC):
-        return ActSpec(name, body, CATEGORIES, arguments, sync, description, KIND_BARE, PUBLIC)
+    FDS = tuple(ActArgument(name, kind='int') for name in ('stdin_fd', 'stdout_fd', 'stderr_fd'))
+
+    def spec(name, body, description, arguments=(), sync=SYNC, visibility=PUBLIC):
+        return ActSpec(name, body, CATEGORIES, arguments, sync, description, KIND_BARE, visibility)
     specs = (
-        spec(act_names.STDIO_SELF_ACT_NAME, self_handles, 'талоны собственных stdin/stdout/stderr'),
+        spec(act_names.STDIO_SELF_ACT_NAME, self_handles, 'талоны собственных stdin/stdout/stderr по дескрипторам',
+             FDS, visibility=PRIVATE),
         spec(act_names.STDIO_READ_BEGIN_ACT_NAME, read_begin, 'начать чтение потока порциями → талон читателя',
              (T, ActArgument('chunk_size', kind='int')), ASYNC),
         spec(act_names.STDIO_READ_NEXT_ACT_NAME, read_next, 'порция: байты, b\'\' (нет данных) или None (конец)',
@@ -153,10 +194,19 @@ def _acts(kernel=None):
         spec(act_names.STDIO_READ_FINISH_ACT_NAME, read_finish, 'завершить чтение', (T,), ASYNC),
         spec(act_names.STDIO_WRITE_ACT_NAME, write, 'записать байты целиком', (T, ActArgument('data', kind='bytes')), ASYNC),
         spec(act_names.STDIO_CLOSE_ACT_NAME, close, 'закрыть поток и погасить талон', (T,)),
+        spec(act_names.STDIO_READ_BEGIN_SYNC_ACT_NAME, read_begin_sync, 'начать чтение порциями (синхронно)',
+             (T, ActArgument('chunk_size', kind='int'))),
+        spec(act_names.STDIO_READ_NEXT_SYNC_ACT_NAME, read_next_sync, 'порция синхронно: байты, b\'\' или None',
+             (T, ActArgument('timeout', kind='number'))),
+        spec(act_names.STDIO_READ_FINISH_SYNC_ACT_NAME, read_finish_sync, 'завершить чтение (синхронно)', (T,)),
+        spec(act_names.STDIO_WRITE_SYNC_ACT_NAME, write_sync, 'записать байты целиком (синхронно)',
+             (T, ActArgument('data', kind='bytes'))),
     )
+    # Асинхронные двойники — у синхронных актов с телом-двойником в модуле (у синхронных двойников потоков их нет:
+    # асинхронная форма уже есть — сам исходный акт).
     twins = tuple(ActSpec(f'{s.name}_async', globals()[f'{s.body.__name__}_async'], s.categories, s.arguments, ASYNC,
-                          f'{s.description} (асинхронно)', s.kind, PUBLIC)
-                  for s in specs if s.sync == SYNC)
+                          f'{s.description} (асинхронно)', s.kind, s.visibility)
+                  for s in specs if s.sync == SYNC and f'{s.body.__name__}_async' in globals())
     return specs + twins
 
 

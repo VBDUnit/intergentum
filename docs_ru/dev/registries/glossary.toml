@@ -6,6 +6,7 @@ kernel_function = [
     "kernel_act_exists_atomic",
     "kernel_activity_exists_atomic",
     "kernel_add_message_atomic",
+    "kernel_add_message_if_absent_atomic",
     "kernel_add_multi_messages_atomic",
     "kernel_add_tool_call_message_atomic",
     "kernel_adopt_block_atomic",
@@ -27,6 +28,7 @@ kernel_function = [
     "kernel_check_activities_exist_long_atomic",
     "kernel_check_assertion_tree_async",
     "kernel_check_file_access_atomic",
+    "kernel_check_stdio_handle_is_captured_atomic",
     "kernel_collect_includes_async",
     "kernel_collect_leaked_holds_atomic",
     "kernel_collect_messages_ascending_atomic",
@@ -39,6 +41,7 @@ kernel_function = [
     "kernel_create_block_from_bytes_atomic",
     "kernel_create_block_from_file_async",
     "kernel_create_capture_context_atomic",
+    "kernel_create_launched_room_atomic",
     "kernel_create_room_async",
     "kernel_create_room_atomic",
     "kernel_create_room_from_snapshot_long_atomic",
@@ -103,6 +106,7 @@ kernel_function = [
     "kernel_get_acts_atomic",
     "kernel_get_assertions_atomic",
     "kernel_get_block_body_location_atomic",
+    "kernel_get_boot_record_atomic",
     "kernel_get_child_activities_atomic",
     "kernel_get_chunk_tokens_non_atomic",
     "kernel_get_chunks_tokens_non_atomic",
@@ -119,6 +123,7 @@ kernel_function = [
     "kernel_get_feed_snapshot_non_atomic",
     "kernel_get_generation_atomic",
     "kernel_get_group_info_atomic",
+    "kernel_get_launch_configuration_atomic",
     "kernel_get_message_at_atomic",
     "kernel_get_message_atomic",
     "kernel_get_message_tokens_non_atomic",
@@ -149,6 +154,7 @@ kernel_function = [
     "kernel_global_read_batch_atomic",
     "kernel_global_set_atomic",
     "kernel_global_try_get_atomic",
+    "kernel_has_stdio_handle_atomic",
     "kernel_hold_block_file_atomic",
     "kernel_hold_swap_files_atomic",
     "kernel_index_block_file_atomic",
@@ -182,6 +188,7 @@ kernel_function = [
     "kernel_register_tool_atomic",
     "kernel_register_tool_room_tool_atomic",
     "kernel_release_block_file_atomic",
+    "kernel_release_stdio_handle_of_atomic",
     "kernel_release_swap_files_atomic",
     "kernel_reload_module_async",
     "kernel_remove_chunk_atomic",
@@ -214,6 +221,7 @@ kernel_function = [
     "kernel_subscribe_atomic",
     "kernel_take_deferred_files_atomic",
     "kernel_tool_exists_atomic",
+    "kernel_try_capture_stdio_handle_atomic",
     "kernel_try_create_room_atomic",
     "kernel_try_read_block_atomic",
     "kernel_try_render_text_non_atomic",
@@ -241,6 +249,7 @@ kernel_class = [
     "KernelAlreadyAliveError",
     "KernelBlockManager",
     "KernelBuildPhaseError",
+    "KernelChannelManager",
     "KernelErrorManager",
     "KernelEventManager",
     "KernelExternalActsManager",
@@ -251,6 +260,7 @@ kernel_class = [
     "KernelMultimodalManager",
     "KernelNotAliveError",
     "KernelNotifications",
+    "KernelRoomManager",
     "KernelRulesEngine",
     "KernelSettings",
     "KernelSnapshotManager",
@@ -260,8 +270,8 @@ kernel_class = [
 ]
 
 global_variable = [
-    "kernel_cpu_count",
     "kernel_language",
+    "kernel_local_cpu_count",
     "kernel_pause",
 ]
 
@@ -1466,9 +1476,13 @@ notification = [
     "archives.unsafe_member_rejected",
     "autocompress.compress_failed",
     "autocompress.no_compress_module",
+    "bootstrap.embedded",
     "bootstrap.launch_params_timeout",
+    "bootstrap.no_channel",
     "bootstrap.output_queue_overflow",
+    "bootstrap.role_unavailable",
     "bootstrap.root_create_failed",
+    "bootstrap.target_model_ignored",
     "budget.config_invalid",
     "budget.dead_article",
     "budget.provider_mapping_dead",
@@ -1687,8 +1701,8 @@ module = [
 ]
 
 [counts]
-kernel_function = 230
-kernel_class = 22
+kernel_function = 238
+kernel_class = 24
 global_variable = 3
 act = 114
 assertion = 202
@@ -1699,6 +1713,6 @@ event_derived = 98
 event_module = 5
 meta_key = 70
 setting = 393
-notification = 178
+notification = 182
 module = 43
-conflicts = 73
+conflicts = 79

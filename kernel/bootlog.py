@@ -21,6 +21,7 @@ from sync.atomic import Atomic
 from sync.base import SpinWait, holders_alive_sanity
 from sync.errors import WaitExhaustedError
 from sync.locks import Lock
+from sync.collections_concurrent import ConcurrentQueue
 from sync.queues import BlockingQueue
 from sync.threads import spawn_thread
 
@@ -44,7 +45,8 @@ def _deadline_sanity(seconds):
 class BootLogger:
     """Boot-лог по пути файла: прямая запись до актов, запись актом после; подмена лямбды записи — атомарна."""
 
-    __slots__ = ('_path', '_lock', '_sanity', '_sink', '_handle', '_append', '_queue', '_writer', '_stopping', '_busy', '_closed')
+    __slots__ = ('_path', '_lock', '_sanity', '_sink', '_handle', '_append', '_queue', '_writer', '_stopping', '_busy', '_closed',
+                 '_remembered', '_remembering')
 
     def __init__(self, path):
         if path is not None and (not isinstance(path, str) or not path):
@@ -62,11 +64,19 @@ class BootLogger:
         self._busy = Atomic(0)                 # строк, принятых и ещё не уложенных в файл
         self._closed = path is None
         self._sink = self._write_direct
+        #: Строки до «boot complete» запоминаются в ОЗУ — они входят в запись сборки (070 §2 п.4).
+        self._remembered = ConcurrentQueue('bootlog.remembered')
+        self._remembering = True
 
     @property
     def path(self):
         """Путь файла, пока лог открыт; `None` — лога нет или он закрыт."""
         return None if self._closed else self._path
+
+    def stop_remembering(self):
+        """Веха «boot complete» записана: дальше строки в запись сборки не идут; → запомненные строки кортежем."""
+        self._remembering = False
+        return self._remembered.drain()
 
     # --- запись (единственная дверь для всех строк boot-лога) ---
 
@@ -74,6 +84,8 @@ class BootLogger:
         if self._closed:
             return
         line = f'{system_acts.wall_clock_text_or_dash()} | {source} | {severity} | {code} | {text}\n'
+        if self._remembering:
+            self._remembered.enqueue(line.rstrip('\n'))
         with self._lock.held(self._sanity):
             self._sink(line)
 

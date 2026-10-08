@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""ТЗ 1.14 §4 п.14 (бутстрап §4, §13–§16; концепт «Связь с внешним миром», «Конец входа», «Завершение»): захват
+канала в `init`; корень из настроек (тул / агент) и из `launch_params`; проекция с фильтром эха; конец входа без
+`keep_alive` — снос корневой и выход; с `keep_alive` — комната живёт; `finish` — снос; смерть корневой — остановка
+с кодом 0; неудача создания корневой — CRITICAL и ненулевой код; таймаут ожидания `launch_params` — ERROR и ненулевой
+код. Настоящие процессы `python -m launch.main`."""
+import asyncio
+
+from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
+from kernel.tools.model import OUTCOME_VOID
+from tests.stand.bootstrap._support import CHILD_DEADLINE, BootstrapStandCase
+from tests.stand.process_rooms._support import as_module, text, wait_until_async
+
+
+def _root_tool(name, **args):
+    values = {'kind': 'tool', 'name': name}
+    if args:
+        values['args'] = args
+    return {'root': values}
+
+
+class SettingsRootTest(BootstrapStandCase):
+    async def test_tool_root_from_settings_answers_on_stdout_and_exits_zero(self):
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(**_root_tool('boot_answer', text='привет'))
+        child = await self.spawn(kernel, modules, settings)
+        received = []
+        await self.lines_until(child, lambda lines: False, received)          # до конца потока
+        code, stderr = await self.finish(child)
+        self.assertEqual(code, 0, stderr)
+        self.assertIn('ответ: привет', received, 'ответ корневой — на stdout строкой текстового протокола')
+
+    async def test_projection_carries_input_and_filters_its_echo(self):
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(**_root_tool('boot_echo'))
+        child = await self.spawn(kernel, modules, settings, 'первое')
+        received = []
+        await self.lines_until(child, lambda lines: 'эхо: первое' in lines, received)
+        await self.say(child, 'второе')
+        await self.lines_until(child, lambda lines: 'эхо: второе' in lines, received)
+        await self.say(child, 'стоп')
+        await self.lines_until(child, lambda lines: False, received)
+        code, stderr = await self.finish(child)
+        self.assertEqual(code, 0, stderr)
+        self.assertIn('пока', received, 'финал корневой-тула — последняя строка')
+        self.assertNotIn('второе', received, 'вход от stdin обратно не проецируется')
+        self.assertNotIn('первое', received, 'стартовое сообщение (хвост argv) — тоже от stdin')
+
+    async def test_end_of_input_without_keep_alive_removes_the_root_and_exits_zero(self):
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(**_root_tool('boot_echo'))
+        child = await self.spawn(kernel, modules, settings)
+        received = []
+        await self.say(child, 'есть кто')
+        await self.lines_until(child, lambda lines: 'эхо: есть кто' in lines, received)
+        await child.channel().close_write_async()
+        code, stderr = await self.finish(child)
+        self.assertEqual(code, 0, stderr)
+
+    async def test_keep_alive_root_outlives_the_end_of_input(self):
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(**_root_tool('boot_keeper'))
+        child = await self.spawn(kernel, modules, settings)
+        received = []
+        await self.say(child, 'держись')
+        await self.lines_until(child, lambda lines: 'эхо: держись' in lines, received)  # метка уже стоит
+        await child.channel().close_write_async()
+        self.assertIsNone(await child.wait_async(1.0), 'вход иссяк, но корневой есть зачем жить')
+        await child.kill_async(tree=True)
+
+    async def test_agent_root_from_settings_gets_its_task_and_ends_with_the_input(self):
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(root={'kind': 'agent', 'task': 'сложить два и два'})
+        child = await self.spawn(kernel, modules, settings)
+        received = []
+        await self.lines_until(child, lambda lines: 'сложить два и два' in lines, received)
+        await child.channel().close_write_async()
+        code, stderr = await self.finish(child)
+        self.assertEqual(code, 0, stderr)
+        self.assertNotIn('bootstrap.root_create_failed', stderr, 'без модуля ролей — голый агент, не отказ')
+
+    async def test_root_that_cannot_be_created_is_critical_and_a_nonzero_exit(self):
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(**_root_tool('no_such_tool'))
+        child = await self.spawn(kernel, modules, settings)
+        code, stderr = await self.finish(child)
+        self.assertNotEqual(code, 0)
+        self.assertIn('bootstrap.root_create_failed', stderr)
+
+
+class ChannelRootTest(BootstrapStandCase):
+    async def test_launch_params_timeout_is_an_error_and_a_nonzero_exit(self):
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(channel={'launch_params_timeout_sec': 1})
+        child = await self.spawn(kernel, modules, settings, '--stdio_protocol=native', '--root_room=channel')
+        code, stderr = await self.finish(child)
+        self.assertNotEqual(code, 0)
+        self.assertIn('bootstrap.launch_params_timeout', stderr)
+
+    async def test_process_room_on_the_real_bootstrap_answers_and_ends_like_any_tool(self):
+        kernel = self.parent_kernel()
+        outcomes = self.finished(kernel)
+        logs = self.mirror_log(kernel)
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_tool_room_atomic(
+                None, ToolLaunchParams('boot_answer', (('text', 'вопрос'),)), 'process')
+        log = logs[room_id]
+        await self.gone(kernel, room_id)
+        self.assertIn('ответ: вопрос', log)
+        self.assertEqual(outcomes[room_id][0], OUTCOME_VOID)
+        self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
+
+    async def test_neighbour_message_reaches_the_child_as_stdin_and_does_not_come_back(self):
+        kernel = self.parent_kernel()
+        logs = self.mirror_log(kernel)
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'process')
+        log = logs[room_id]
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.channel_of(room_id) is not None, CHILD_DEADLINE))
+        with as_module('neighbour'):
+            kernel.activities.kernel_add_message_atomic(room_id, text('привет, ребёнок'))
+        self.assertTrue(await wait_until_async(lambda: 'эхо: привет, ребёнок' in log, CHILD_DEADLINE),
+                        'у ребёнка сообщение соседа — от stdin: корень-эхо его увидел')
+        feed = [message.chunks_non_atomic()[0].text
+                for message in kernel.activities.kernel_get_feed_messages_non_atomic(room_id)]
+        self.assertEqual(feed.count('привет, ребёнок'), 1, 'своё сообщение не вернулось эхом')
+        with as_module('neighbour'):
+            kernel.activities.kernel_add_message_atomic(room_id, text('стоп'))
+        await self.gone(kernel, room_id)
+        self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
+
+    async def test_delete_from_outside_sends_finish_and_the_child_exits(self):
+        kernel = self.parent_kernel()
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'process')
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.channel_of(room_id) is not None, CHILD_DEADLINE))
+        await asyncio.sleep(0.5)                                         # ребёнок успел поднять корневую
+        with as_module('tester'):
+            kernel.activities.kernel_delete_room_long_atomic(room_id)
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.exit_code_of(room_id) is not None, CHILD_DEADLINE))
+        self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'finish — штатный выход, не убийство по дедлайну')
+
+    async def test_orphan_on_the_real_bootstrap_destroys_itself(self):
+        kernel = self.parent_kernel()
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_agent_room_atomic(None, AgentActivityParams(), 'process')
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.channel_of(room_id) is not None, CHILD_DEADLINE))
+        await asyncio.sleep(0.5)
+        kernel.rooms.channel_of(room_id).close_write()
+        await self.gone(kernel, room_id)
+        self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'сирота вышел сам, штатно')

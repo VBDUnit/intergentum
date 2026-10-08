@@ -202,9 +202,9 @@ class StdioActsTest(TransportAsyncContractCase):
     async def test_self_handles(self):
         kernel = self.make_transport_kernel()
         get = kernel.acts.kernel_get_act_atomic
-        with as_module('owner'):
-            own = get(act_names.STDIO_SELF_ACT_NAME).run().value
-            again = get(act_names.STDIO_SELF_ACT_NAME).run().value
+        # Приватный акт ядра (ТЗ 1.14 §1 п.4): собственный канал процесса держит ядро — зовёт его ядро.
+        own = get(act_names.STDIO_SELF_ACT_NAME).run(0, 1, 2).value
+        again = get(act_names.STDIO_SELF_ACT_NAME).run(0, 1, 2).value
         self.assertEqual(len(set(own) | set(again)), 6, 'каждый вызов — новые талоны')
         self.assertEqual(own._fields, ('stdin', 'stdout', 'stderr'))
 
