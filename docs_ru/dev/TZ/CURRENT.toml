@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "tools"                                    # оснастка: сторож канона по коммитам (CI 1.14)
-tz = "TZ_phase1_14_process_rooms_and_broadcast"  # довесок: сторож судит каждый коммит маркером этого коммита (TZ_phase1_14_process_rooms_and_broadcast.md)
+area = "kernel"                                   # ядро: процессная комната досылает ребёнку ленту с момента создания
+tz = "TZ_phase1_14_process_rooms_and_broadcast"  # довесок по вердикту: сообщения до старта тела комнаты не теряются (TZ_phase1_14_process_rooms_and_broadcast.md)
