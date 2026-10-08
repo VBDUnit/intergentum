@@ -25,6 +25,27 @@ BOOTSTRAP_DIR = os.path.join(ROOT, 'modules', 'bootstrap')
 TOOLS_DIR = os.path.join(ROOT, 'tests', '_dummies', 'bootstrap', 'boot_tools')
 
 
+def _remove_dead_sets():
+    """Убрать каталоги наборов процессов тестов, которых уже нет; живых чужих (параллельный прогон на другой версии
+    Python) не трогать — общий каталог, стёртый целиком, выбивал набор из-под соседнего прогона."""
+    if not os.path.isdir(PARENT_SETS):
+        return
+    for name in os.listdir(PARENT_SETS):
+        if name.isdigit() and int(name) != os.getpid() and _process_alive(int(name)):
+            continue
+        shutil.rmtree(os.path.join(PARENT_SETS, name), ignore_errors=True)
+
+
+def _process_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def _toml_value(value):
     if isinstance(value, bool):
         return 'true' if value else 'false'
@@ -77,9 +98,11 @@ class BootstrapStandCase(ProcessRoomStandCase):
     def parent_set(self):
         if not _PARENT_SET:
             import atexit
-            shutil.rmtree(PARENT_SETS, ignore_errors=True)            # остатки прошлых прогонов
-            atexit.register(shutil.rmtree, PARENT_SETS, True)         # набор живёт до конца процесса тестов
-            _PARENT_SET.append(self.module_set(base=PARENT_SETS, swap_dir=PARENT_SWAP, keep=True))
+            _remove_dead_sets()                                       # остатки прошлых прогонов
+            own = os.path.join(PARENT_SETS, str(os.getpid()))         # свой каталог: прогоны идут параллельно
+            os.makedirs(own, exist_ok=True)
+            atexit.register(shutil.rmtree, own, True)                 # набор живёт до конца процесса тестов
+            _PARENT_SET.append(self.module_set(base=own, swap_dir=PARENT_SWAP, keep=True))
         return _PARENT_SET[0]
 
     def parent_kernel(self, **overrides):
