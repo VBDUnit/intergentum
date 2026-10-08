@@ -76,9 +76,17 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
 
     async def test_orphan_child_destroys_itself_on_end_of_input(self):
         kernel = self.make_parent()
+        logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_agent_room_atomic(None, AgentActivityParams(), 'process')
+        # Сирота — тот, кто уже жил: ребёнок получил заказ и поднял комнату (эхо возможно только после этого).
+        # Процесс ребёнка появляется раньше, чем заказ записан в пайп; обрыв в этом окне — другой сценарий
+        # («канал умер до заказа» — честный выход с ошибкой), и на медленной сборке тест в него попадал.
+        # Сообщение — после появления процесса: перекачка вниз идёт только у комнаты, чьё тело уже работает.
         self.assertTrue(await wait_until_async(lambda: kernel.rooms.child_process_of(room_id) is not None, CHILD_DEADLINE))
+        with as_module('tester'):
+            kernel.activities.kernel_add_message_atomic(room_id, text('привет, сирота'))
+        self.assertTrue(await wait_until_async(lambda: 'эхо: привет, сирота' in logs[room_id], CHILD_DEADLINE))
         kernel.rooms.channel_of(room_id).close_write()                    # как если бы родитель исчез: stdin ребёнка — конец
         await self.gone(kernel, room_id)
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'сирота вышел сам, штатно, не убитым')
