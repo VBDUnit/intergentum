@@ -16,9 +16,9 @@
 | События модулей | 5 |
 | Ключи меты | 70 |
 | Настройки | 393 |
-| Оповещения | 178 |
+| Оповещения | 182 |
 | Модули | 43 |
-| **Конфликты** | **81** |
+| **Конфликты** | **79** |
 
 ### Пропущено по правилам
 
@@ -138,7 +138,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_get_acts_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:363, kernel/modules/context.py:279, kernel/modules/protocol.py:88 |  |
 | `kernel_get_assertions_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | kernel/modules/context.py:700, kernel/modules/protocol.py:278, kernel/rules/engine.py:243 |  |
 | `kernel_get_block_body_location_atomic` | — | kernel/blocks/manager.py:965 |  |
-| `kernel_get_boot_record_atomic` | — | kernel/kernel.py:521, kernel/modules/context.py:203, kernel/modules/protocol.py:55 |  |
+| `kernel_get_boot_record_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:521, kernel/modules/context.py:203, kernel/modules/protocol.py:55 |  |
 | `kernel_get_child_activities_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_autocompress.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_budget_control.md, docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | kernel/activities/manager.py:322, kernel/modules/context.py:511, kernel/modules/protocol.py:186 |  |
 | `kernel_get_chunk_tokens_non_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:836, kernel/modules/protocol.py:334, kernel/multimodal/manager.py:338 |  |
 | `kernel_get_chunks_tokens_non_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:840, kernel/modules/protocol.py:336, kernel/multimodal/manager.py:342 |  |
@@ -155,7 +155,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_get_feed_snapshot_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_compress.md, docs_ru/canon/architecture/modules/architecture_module_inference.md | kernel/activities/manager.py:873, kernel/modules/context.py:531, kernel/modules/protocol.py:196 |  |
 | `kernel_get_generation_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_autocompress.md | kernel/activities/manager.py:362, kernel/modules/context.py:535, kernel/modules/protocol.py:198 |  |
 | `kernel_get_group_info_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/modules/context.py:749, kernel/modules/protocol.py:298, kernel/tools/manager.py:647 |  |
-| `kernel_get_launch_configuration_atomic` | — | kernel/kernel.py:527, kernel/modules/context.py:207, kernel/modules/protocol.py:56 |  |
+| `kernel_get_launch_configuration_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:527, kernel/modules/context.py:207, kernel/modules/protocol.py:56 |  |
 | `kernel_get_message_at_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:848, kernel/modules/context.py:539, kernel/modules/protocol.py:200 |  |
 | `kernel_get_message_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:844, kernel/modules/context.py:543, kernel/modules/protocol.py:202 |  |
 | `kernel_get_message_tokens_non_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:848, kernel/modules/protocol.py:340, kernel/multimodal/manager.py:346 |  |
@@ -310,8 +310,8 @@ _объявлены в `040` §5.1; классового постфикса у �
 
 | Имя | Док | Код | Примечание |
 |---|---|---|---|
-| `kernel_cpu_count` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_language` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
+| `kernel_local_cpu_count` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_pause` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_archives.md, docs_ru/canon/architecture/modules/architecture_module_clipboard.md, docs_ru/canon/architecture/modules/architecture_module_compress.md, docs_ru/canon/architecture/modules/architecture_module_documents.md, docs_ru/canon/architecture/modules/architecture_module_download.md, docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_local_engines.md, docs_ru/canon/architecture/modules/architecture_module_loop_guard.md, docs_ru/canon/architecture/modules/architecture_module_process_manager.md, docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/architecture/modules/architecture_module_recorder.md, docs_ru/canon/architecture/modules/architecture_module_resource_locks.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_shell_commands.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md, docs_ru/canon/architecture/modules/architecture_module_typhon_light.md, docs_ru/canon/concept/kernel/concept_040_kernel.md | — |  |
 
 ## Акты внешнего взаимодействия
@@ -1556,9 +1556,13 @@ _коды из §14а арх-доков модулей_
 | `archives.unsafe_member_rejected` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `autocompress.compress_failed` | docs_ru/canon/architecture/modules/architecture_module_autocompress.md | — |  |
 | `autocompress.no_compress_module` | docs_ru/canon/architecture/modules/architecture_module_autocompress.md | — |  |
+| `bootstrap.embedded` | docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — |  |
 | `bootstrap.launch_params_timeout` | docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — |  |
+| `bootstrap.no_channel` | docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — |  |
 | `bootstrap.output_queue_overflow` | docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — |  |
+| `bootstrap.role_unavailable` | docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — |  |
 | `bootstrap.root_create_failed` | docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — |  |
+| `bootstrap.target_model_ignored` | docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — |  |
 | `budget.config_invalid` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — |  |
 | `budget.dead_article` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — |  |
 | `budget.provider_mapping_dead` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — |  |
@@ -1817,8 +1821,6 @@ _канонические имена по именам арх-доков_
 - `kernel_finish_activity_atomic` — есть в коде (kernel/activities/manager.py:717), нет в доках
 - `kernel_get_activities_of_tool_atomic` — есть в коде (kernel/activities/manager.py:329, kernel/modules/context.py:495, kernel/modules/protocol.py:178), нет в доках
 - `kernel_get_block_body_location_atomic` — есть в коде (kernel/blocks/manager.py:965), нет в доках
-- `kernel_get_boot_record_atomic` — есть в коде (kernel/kernel.py:521, kernel/modules/context.py:203, kernel/modules/protocol.py:55), нет в доках
-- `kernel_get_launch_configuration_atomic` — есть в коде (kernel/kernel.py:527, kernel/modules/context.py:207, kernel/modules/protocol.py:56), нет в доках
 - `kernel_get_module_settings_atomic` — есть в коде (kernel/modules/context.py:131, kernel/modules/manager.py:572, kernel/modules/protocol.py:26), нет в доках
 - `kernel_get_subscriptions_atomic` — есть в коде (kernel/events/manager.py:305, kernel/modules/context.py:337, kernel/modules/protocol.py:110), нет в доках
 - `kernel_get_swap_state_atomic` — есть в коде (kernel/blocks/manager.py:1323, kernel/modules/context.py:376, kernel/modules/protocol.py:124), нет в доках

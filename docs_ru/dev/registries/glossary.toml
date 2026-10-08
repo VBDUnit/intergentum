@@ -270,8 +270,8 @@ kernel_class = [
 ]
 
 global_variable = [
-    "kernel_cpu_count",
     "kernel_language",
+    "kernel_local_cpu_count",
     "kernel_pause",
 ]
 
@@ -1476,9 +1476,13 @@ notification = [
     "archives.unsafe_member_rejected",
     "autocompress.compress_failed",
     "autocompress.no_compress_module",
+    "bootstrap.embedded",
     "bootstrap.launch_params_timeout",
+    "bootstrap.no_channel",
     "bootstrap.output_queue_overflow",
+    "bootstrap.role_unavailable",
     "bootstrap.root_create_failed",
+    "bootstrap.target_model_ignored",
     "budget.config_invalid",
     "budget.dead_article",
     "budget.provider_mapping_dead",
@@ -1709,6 +1713,6 @@ event_derived = 98
 event_module = 5
 meta_key = 70
 setting = 393
-notification = 178
+notification = 182
 module = 43
-conflicts = 81
+conflicts = 79
