@@ -105,6 +105,24 @@ class FreezeHolderTest(WorldLockContractCase):
         source.send_object(wave(WAVE_THAW, token=token))
         self.assertIsNotNone(self.wave_from(source, WAVE_THAWED))
 
+    def test_a_room_started_during_the_freeze_is_born_after_thaw_and_is_not_in_the_census(self):
+        """ТЗ §1 п.24: пока замок у держателя, процессную комнату не создать — создание ждёт «отомри» и в доложенное
+        число миров не попадает."""
+        kernel, _room, _peers, source, token, payload = self._frozen_kernel(children=1)
+        self.assertEqual(payload['children'], 1)
+
+        def create():                                   # создание любой комнаты — атомарная операция под замком
+            with as_module('tester'):
+                return kernel.activities.kernel_create_agent_room_atomic(None, AgentActivityParams())
+        creation = spawn_thread(create, sanity=deadline_sanity(), name='late_room')
+        self.assertFalse(wait_until(lambda: creation.is_done(), 0.3), 'создание комнаты ждёт: мир стоит')
+        self.assertEqual(kernel.lock.current_operation()[0], HOLD)
+        source.send_object(wave(WAVE_THAW, token=token))
+        self.assertIsNotNone(self.wave_from(source, WAVE_THAWED))
+        self.assertTrue(wait_until(lambda: creation.is_done()), 'после «отомри» комната создана')
+        self.assertIsNotNone(creation.result(deadline_sanity()))
+        self.assertEqual(len(kernel.channels.world_channels()), 2, 'каналов миров столько же, сколько доложено + источник')
+
     def test_reader_thread_relays_ordinary_waves_while_the_world_is_frozen(self):
         """Читатель канала замок ядра не берёт (записка §1.2): волна, пришедшая в замерший мир, пересылается сразу."""
         kernel, _room, peers, source, token, _ = self._frozen_kernel(children=1)

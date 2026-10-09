@@ -7,10 +7,15 @@ import os
 import signal
 import unittest
 
+from kernel import system_acts
 from kernel.entities.activity import ToolLaunchParams
 from kernel.world_lock import WorldLockAbortedError
 from tests.stand.process_rooms._support import (CHILD_DEADLINE, ProcessRoomStandCase, as_module, text,
                                                 wait_until_async)
+
+
+def kernel_monotonic():
+    return system_acts.monotonic()
 
 
 class WorldLockStandTest(ProcessRoomStandCase):
@@ -81,8 +86,13 @@ class WorldLockStandTest(ProcessRoomStandCase):
             with as_module('tester'):
                 return kernel.world_lock.kernel_check_activities_exist_long_atomic((grand_root,), grant_token=token)
         handle = spawn_thread(carrier, sanity=deadline_sanity(CHILD_DEADLINE), name='carrier')
+        started = kernel_monotonic()
         self.assertEqual(await handle.result_async(deadline_sanity(CHILD_DEADLINE)), {grand_root: True},
                          'внук замер, ответил и был учтён через доклад ребёнка')
+        stood = kernel_monotonic() - started
+        # Время стояния каждого мира не больше всей исполнительной фазы; операция — микросекунды, волны — миллисекунды:
+        # фаза обязана уложиться в один дедлайн подтверждений (ТЗ §3 1.15а п.4).
+        self.assertLess(stood, kernel.settings.world_lock_ack_deadline, f'миры стояли {stood:.3f} с')
         with as_module('tester'):
             await kernel.world_lock.kernel_world_lock_release_async(token)
         with as_module('tester'):
