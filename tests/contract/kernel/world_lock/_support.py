@@ -43,12 +43,19 @@ class _WorldLockMixin:
     def payload_of(unit):
         return unit.value.payload
 
-    def wave_from(self, peer, kind, seconds=DEADLINE):
-        """Следующая волна типа `kind` у собеседника (синхронное чтение конечной точки) или `None`."""
-        return peer.next_unit(lambda unit: Peer.is_wave(unit, kind), seconds)
+    @staticmethod
+    def _matches(kind, token):
+        def predicate(unit):
+            return Peer.is_wave(unit, kind) and (token is None or unit.value.payload.get('token') == token)
+        return predicate
 
-    async def wave_from_async(self, peer, kind, seconds=DEADLINE):
-        return await peer.next_unit_async(lambda unit: Peer.is_wave(unit, kind), seconds)
+    def wave_from(self, peer, kind, seconds=DEADLINE, token=None):
+        """Следующая волна типа `kind` (и токена `token`, если задан) у собеседника — синхронное чтение конечной
+        точки — или `None`. Волны лока видят все миры: грант чужому просителю тоже прилетает, его отфильтровывает токен."""
+        return peer.next_unit(self._matches(kind, token), seconds)
+
+    async def wave_from_async(self, peer, kind, seconds=DEADLINE, token=None):
+        return await peer.next_unit_async(self._matches(kind, token), seconds)
 
 
 class WorldLockContractCase(_WorldLockMixin, ChannelsContractCase):

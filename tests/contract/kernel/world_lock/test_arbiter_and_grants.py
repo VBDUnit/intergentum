@@ -8,7 +8,7 @@ from kernel.world_lock import Arbiter, GrantToken, WorldLockNestedError, WorldLo
 from tests.contract.kernel.world_lock._support import (LOCK_SETTINGS, WAVE_FREEZE, WAVE_FROZEN, WAVE_GRANT,
                                                        WAVE_RELEASE, WAVE_REQUEST, WAVE_THAW, WAVE_THAWED,
                                                        WorldLockAsyncContractCase, WorldLockContractCase, as_module,
-                                                       token_bytes, wait_until, wave)
+                                                       token_bytes, wait_until, wait_until_async, wave)
 
 
 class ArbiterLogicTest(WorldLockContractCase):
@@ -54,14 +54,16 @@ class ArbiterLogicTest(WorldLockContractCase):
         with self.assertRaises(WorldLockTokenError):
             arbiter.release(a, now=1.7)                                 # запоздалое освобождение протухшего
 
-    def test_queued_request_also_expires_if_its_deadline_passed_waiting(self):
-        """Проситель, чей собственный дедлайн операции истёк в очереди, грант не получает: он уже не ждёт."""
+    def test_waiting_in_the_queue_has_no_deadline_of_its_own(self):
+        """Дедлайн токена — длительность операции ПОСЛЕ гранта; ожидание в очереди им не ограничено: проситель ждёт
+        живым сколько нужно (арх 040 §5б), а отсчёт протухания начинается с выдачи."""
         arbiter = Arbiter()
-        a, b, c = token_bytes(), token_bytes(), token_bytes()
+        a, b = token_bytes(), token_bytes()
         arbiter.request(a, 10.0, 'a', now=0.0)
         arbiter.request(b, 0.5, 'b', now=0.0)
-        arbiter.request(c, 10.0, 'c', now=0.0)
-        self.assertEqual(arbiter.release(a, now=5.0), c, 'b протух в очереди — грант c')
+        self.assertEqual(arbiter.release(a, now=5.0), b, 'b ждал дольше своего дедлайна и всё равно получил грант')
+        self.assertEqual(arbiter.expire(now=5.4, margin=0.5), (None, None), 'отсчёт — от выдачи, не от запроса')
+        self.assertEqual(arbiter.expire(now=6.1, margin=0.5), (b, None))
 
 
 class RootDoorsTest(WorldLockAsyncContractCase):
@@ -90,16 +92,15 @@ class RootDoorsTest(WorldLockAsyncContractCase):
         _b, peer_b = self.world(kernel, 'b')
         ta, tb = token_bytes(), token_bytes()
         peer_a.send_object(wave(WAVE_REQUEST, token=ta, deadline=1.0, world=['a']))
-        grant = await self.wave_from_async(peer_a, WAVE_GRANT)
+        grant = await self.wave_from_async(peer_a, WAVE_GRANT, token=ta)
         self.assertIsNotNone(grant, 'свободно — грант волной просителю')
-        self.assertEqual(grant.value.payload['token'], ta)
         peer_b.send_object(wave(WAVE_REQUEST, token=tb, deadline=1.0, world=['b']))
-        self.assertIsNone(await self.wave_from_async(peer_b, WAVE_GRANT, 0.3), 'занято — b в очереди')
+        self.assertIsNone(await self.wave_from_async(peer_b, WAVE_GRANT, 0.3, token=tb), 'занято — b в очереди')
         peer_a.send_object(wave(WAVE_RELEASE, token=ta))
-        grant = await self.wave_from_async(peer_b, WAVE_GRANT)
-        self.assertEqual(grant.value.payload['token'], tb, 'освобождение a — грант b')
+        grant = await self.wave_from_async(peer_b, WAVE_GRANT, token=tb)
+        self.assertIsNotNone(grant, 'освобождение a — грант b')
         peer_b.send_object(wave(WAVE_RELEASE, token=tb))
-        self.assertTrue(wait_until(lambda: kernel.world_lock.debug_snapshot()['holder'] is None))
+        self.assertTrue(await wait_until_async(lambda: kernel.world_lock.debug_snapshot()['holder'] is None))
         self.assert_no_warnings(kernel)
 
     async def test_grant_expires_with_a_warning_and_goes_to_the_next_in_queue(self):
@@ -108,14 +109,13 @@ class RootDoorsTest(WorldLockAsyncContractCase):
         _b, peer_b = self.world(kernel, 'b')
         ta, tb = token_bytes(), token_bytes()
         peer_a.send_object(wave(WAVE_REQUEST, token=ta, deadline=0.2, world=['a']))
-        self.assertIsNotNone(await self.wave_from_async(peer_a, WAVE_GRANT))
+        self.assertIsNotNone(await self.wave_from_async(peer_a, WAVE_GRANT, token=ta))
         peer_b.send_object(wave(WAVE_REQUEST, token=tb, deadline=1.0, world=['b']))
-        grant = await self.wave_from_async(peer_b, WAVE_GRANT)        # a не освобождает: протухает по 0.2 + 0.1
+        grant = await self.wave_from_async(peer_b, WAVE_GRANT, token=tb)   # a не освобождает: протухает по 0.2 + 0.1
         self.assertIsNotNone(grant, 'протухший грант уходит следующему')
-        self.assertEqual(grant.value.payload['token'], tb)
         self.assertEqual(len(self.notifications(kernel, 'world_lock.grant_expired', 'WARNING')), 1)
         peer_a.send_object(wave(WAVE_RELEASE, token=ta))               # запоздалое освобождение протухшего
-        self.assertTrue(wait_until(lambda: self.notifications(kernel, 'world_lock.stale_release', 'WARNING')))
+        self.assertTrue(await wait_until_async(lambda: self.notifications(kernel, 'world_lock.stale_release', 'WARNING')))
         self.assertEqual(kernel.world_lock.debug_snapshot()['holder'], tb, 'держатель не сменился')
 
     async def test_child_awaits_the_grant_alive_and_serves_a_foreign_freeze_meanwhile(self):
@@ -129,13 +129,22 @@ class RootDoorsTest(WorldLockAsyncContractCase):
         mine = request.value.payload['token']
         self.assertEqual(request.value.payload['deadline'], 1.0)
         other = token_bytes()
-        up.send_object(wave(WAVE_FREEZE, token=other, self_release=LOCK_SETTINGS['world_lock_self_release']))
-        frozen = await self.wave_from_async(up, WAVE_FROZEN)
-        self.assertIsNotNone(frozen, 'чужое «замри» исполнено, пока ждём свой грант')
-        self.assertEqual(frozen.value.payload['token'], other)
+        # Чужое «замри» и «отомри» приходят из другого процесса — здесь их шлёт отдельный поток: цикл этого мира
+        # на время заморозки стоит (его задачи встают на замке), и слать «отомри» из него было бы подменой.
+        from sync.threads import spawn_thread
+        from tests.contract.sync._support import deadline_sanity
+
+        def foreign_freeze():
+            up.send_object(wave(WAVE_FREEZE, token=other, self_release=LOCK_SETTINGS['world_lock_self_release']))
+            frozen = self.wave_from(up, WAVE_FROZEN, token=other)
+            up.send_object(wave(WAVE_THAW, token=other))
+            thawed = self.wave_from(up, WAVE_THAWED, token=other)
+            return frozen is not None, thawed is not None
+        handle = spawn_thread(foreign_freeze, sanity=deadline_sanity(), name='foreign')
+        frozen_seen, thawed_seen = await handle.result_async(deadline_sanity())
+        self.assertTrue(frozen_seen, 'чужое «замри» исполнено, пока ждём свой грант')
+        self.assertTrue(thawed_seen)
         self.assertFalse(waiting.done(), 'своё ожидание живо')
-        up.send_object(wave(WAVE_THAW, token=other))
-        self.assertIsNotNone(await self.wave_from_async(up, WAVE_THAWED))
         up.send_object(wave(WAVE_GRANT, token=mine))
         token = await asyncio.wait_for(waiting, 5.0)
         self.assertEqual(token.value, mine)

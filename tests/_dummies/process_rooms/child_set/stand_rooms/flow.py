@@ -139,7 +139,7 @@ def register_tools(ctx):
     ctx.kernel_register_tool_atomic('stand_hold_lock', stand_hold_lock, DESCRIPTION, (_argument('seconds'),),
                                     default_timeout=0)
     ctx.kernel_register_tool_atomic('stand_hang_named', stand_hang_named, DESCRIPTION, (_argument('name'),),
-                                    default_timeout=0)
+                                    external=True, default_timeout=0)   # `sys.pid` — акт: нужен флаг (арх 044 §3)
     ctx.kernel_register_tool_atomic('stand_nest_named', stand_nest_named, DESCRIPTION, (), default_timeout=0)
     root = RoomAgentRootCreateParameters(configure_agent, isolation_argument='isolation', allow_local=True,
                                          allow_process=True)

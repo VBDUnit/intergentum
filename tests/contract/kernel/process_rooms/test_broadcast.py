@@ -9,7 +9,7 @@ from kernel.channels import BROADCAST_ARRIVED, BroadcastPayloadError
 from kernel.events import FORM_SYNC
 from kernel.modules.context import ModuleContext
 from tests.contract.kernel.process_rooms._support import (PROTOCOL_NATIVE, PROTOCOL_TEXT, ChannelsAsyncContractCase,
-                                                          Peer, Wave, as_module, wait_until)
+                                                          Peer, Wave, as_module, wait_until, wait_until_async)
 
 
 class BroadcastTest(ChannelsAsyncContractCase):
@@ -46,7 +46,7 @@ class BroadcastTest(ChannelsAsyncContractCase):
         self.assertIsNotNone(await up.next_unit_async(lambda unit: Peer.is_wave(unit, 'test.from_a')), 'переслана вверх')
         self.assertIsNotNone(await peer_b.next_unit_async(lambda unit: Peer.is_wave(unit, 'test.from_a')), 'переслана соседу')
         self.assertFalse([unit for unit in await peer_a.units_async() if Peer.is_wave(unit)], 'источнику волна не возвращается')
-        self.assertTrue(wait_until(lambda: len(seen) == 1))
+        self.assertTrue(await wait_until_async(lambda: len(seen) == 1))
         self.assertEqual(seen[0].source, 'a')
         peer_b.send_object(wave)                                         # та же волна пришла с другой стороны
         self.assertFalse([unit for unit in await up.units_async() if Peer.is_wave(unit)], 'дубль номера — тишина')
@@ -59,10 +59,10 @@ class BroadcastTest(ChannelsAsyncContractCase):
         waves = [Wave(os.urandom(16), f'test.w{index}', None) for index in range(4)]
         for wave in waves:
             peer_a.send_object(wave)
-        self.assertTrue(wait_until(lambda: len(seen) == 4))
+        self.assertTrue(await wait_until_async(lambda: len(seen) == 4))
         self.assertFalse(kernel.channels.dedup.contains(waves[0].wave_id), 'старейший вытеснен по числу')
         peer_a.send_object(waves[0])
-        self.assertTrue(wait_until(lambda: len(seen) == 5), 'забытый номер — снова новая волна')
+        self.assertTrue(await wait_until_async(lambda: len(seen) == 5), 'забытый номер — снова новая волна')
 
     async def test_dedup_window_forgets_by_age(self):
         kernel, _ = self.make_channels_kernel(broadcast_dedup_window_age=0.05)
@@ -70,7 +70,7 @@ class BroadcastTest(ChannelsAsyncContractCase):
         _a, peer_a = self.world(kernel, 'a')
         wave = Wave(os.urandom(16), 'test.aged', None)
         peer_a.send_object(wave)
-        self.assertTrue(wait_until(lambda: len(seen) == 1))
+        self.assertTrue(await wait_until_async(lambda: len(seen) == 1))
         self.assertTrue(wait_until(lambda: not kernel.channels.dedup.contains(wave.wave_id)),
                         'номер старше возраста окна забывается')
 
