@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "tools"                                    # оснастка: раннер тестов — сторож зависания, ускорение прогона
-tz = "TZ_phase1_14_process_rooms_and_broadcast"  # просьба архитектора после 1.14: тесты быстрее, зависание видно вовремя (TZ_phase1_14_process_rooms_and_broadcast.md)
+area = "kernel"                                   # ядро: мировой лок, снимки и захват
+tz = "TZ_phase1_15_snapshots_and_world_lock"     # заход 1.15, подэтапы а/б/в/д (TZ_phase1_15_snapshots_and_world_lock.md)
