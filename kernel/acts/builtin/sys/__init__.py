@@ -200,7 +200,7 @@ def _acts(kernel=None):
         _spec(act_names.PROCESS_START_TOKEN_ACT_NAME, process_start_token, 'жетон старта процесса или None',
               (ActArgument('pid', kind='int'),)),
         _spec(act_names.PROCESS_LIST_ACT_NAME, process_list, 'процессы машины: pid, имя, старт; родитель и путь — по запросу',
-              (ActArgument('fields', kind='tuple', optional=True),)),
+              (ActArgument('fields', kind='tuple', description='кортеж имён полей сверх обязательных; пустой — только pid, имя, старт'),)),
         _spec(act_names.HOSTNAME_ACT_NAME, hostname, 'имя хоста'),
         _spec(act_names.ENV_GET_ACT_NAME, env_get, 'переменная окружения или None', (ActArgument('name', kind='str'),)),
         _spec(act_names.LOCALE_ACT_NAME, locale_text, 'текст локали ОС или None'),
