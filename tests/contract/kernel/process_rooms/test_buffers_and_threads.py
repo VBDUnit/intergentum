@@ -9,7 +9,7 @@ import os
 from kernel.channels import BROADCAST_ARRIVED, ChannelOverflowError
 from kernel.events import FORM_SYNC
 from tests.contract.kernel.process_rooms._support import (DEADLINE, ChannelsAsyncContractCase, Peer, Wave, as_module,
-                                                          text, wait_until)
+                                                          text, wait_until, wait_until_async)
 
 
 class BuffersTest(ChannelsAsyncContractCase):
@@ -23,7 +23,7 @@ class BuffersTest(ChannelsAsyncContractCase):
         for index in range(10):
             peer.send_message(text(f'№{index}'))
         peer.send_object(Wave(os.urandom(16), 'test.after_overflow', None))
-        self.assertTrue(wait_until(lambda: len(seen) == 1), 'волна после переполнения дошла — чтение не встало')
+        self.assertTrue(await wait_until_async(lambda: len(seen) == 1), 'волна после переполнения дошла — чтение не встало')
         self.assertEqual(len(self.notifications(kernel, 'channels.owner_buffer_overflow')), 1,
                          'одно оповещение на серию переполнения')
         got = [(await channel.pop_message_async()).chunks_non_atomic()[0].text for _ in range(5)]

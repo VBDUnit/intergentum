@@ -5,6 +5,7 @@ import asyncio
 
 from sync.async_floor import (AsyncAutoResetEvent, AsyncLock, AsyncManualResetEvent, AsyncMonitor, AsyncQueue,
                               AsyncReadWriteLock, AsyncRLock, AsyncSemaphore)
+from sync.base import _AsyncWaiters
 from sync.errors import DeadlockCycleError, LockUpgradeError, SemaphoreOverflowError, WaitExhaustedError
 from tests.contract.sync._support import QUANTUM, SyncAsyncContractCase, SyncContractCase, deadline_sanity
 
@@ -93,6 +94,39 @@ class AsyncSignalsTest(SyncAsyncContractCase):
         semaphore = AsyncSemaphore(1, name='s')
         with self.assertRaises(SemaphoreOverflowError):
             semaphore.release()
+
+
+class LatePulseTest(SyncAsyncContractCase):
+    """ТЗ 1.15 §3 п.14 (отчёт 1.15а, вопрос 5): сигнал между квантами не теряется.
+
+    Ждун ждёт квантами: на квант — обещание в очереди ждущих с таймером. Зазор: таймер истёк (обещание исполнено
+    «нет»), а задача ещё не возобновилась и не положила новое. Сигнал в этот зазор обязан дойти: ждун просыпается с
+    «да». Порядок в тесте детерминирован порядком таймеров цикла: таймер кванта ждуна поставлен раньше таймера
+    сигнала, оба истекают в одном проходе цикла, ждун возобновляется только проходом позже."""
+
+    async def test_pulse_after_the_quantum_expired_but_before_the_waiter_resumed_is_not_lost(self):
+        waiters = _AsyncWaiters()
+        loop = asyncio.get_running_loop()
+        task = asyncio.ensure_future(waiters.wait(0.0))             # квант нулевой: таймер истекает следующим проходом
+        await asyncio.sleep(0)                                      # ждун положил обещание и поставил таймер
+        self.assertEqual(len(waiters), 1)
+        loop.call_later(0.0, waiters.notify_all)                    # таймер сигнала — после таймера кванта
+        self.assertTrue(await task, 'сигнал в зазор между квантами засчитан')
+
+    async def test_pulse_wakes_exactly_one_even_when_the_first_waiter_is_in_the_gap(self):
+        waiters = _AsyncWaiters()
+        loop = asyncio.get_running_loop()
+        first = asyncio.ensure_future(waiters.wait(0.0))        # оба ждуна стартуют одним проходом, в этом порядке:
+        second = asyncio.ensure_future(waiters.wait(1.0))       # первый — в очереди первым, его таймер — раньше
+        await asyncio.sleep(0)
+        self.assertEqual(len(waiters), 2)
+        woken = []
+        loop.call_later(0.0, lambda: woken.append(waiters.notify(1)))
+        self.assertTrue(await first, 'первый в очереди — в зазоре, сигнал его')
+        self.assertEqual(woken, [1])
+        self.assertFalse(second.done(), 'второй не разбужен: `pulse` — ровно одному')
+        waiters.notify_all()
+        self.assertTrue(await second)
 
 
 class AsyncMonitorTest(SyncAsyncContractCase):

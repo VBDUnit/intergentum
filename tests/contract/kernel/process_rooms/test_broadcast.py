@@ -9,7 +9,8 @@ from kernel.channels import BROADCAST_ARRIVED, BroadcastPayloadError
 from kernel.events import FORM_SYNC
 from kernel.modules.context import ModuleContext
 from tests.contract.kernel.process_rooms._support import (PROTOCOL_NATIVE, PROTOCOL_TEXT, ChannelsAsyncContractCase,
-                                                          Peer, Wave, as_module, wait_until)
+                                                          ChannelsContractCase, Peer, Wave, as_module, wait_until,
+                                                          wait_until_async)
 
 
 class BroadcastTest(ChannelsAsyncContractCase):
@@ -46,7 +47,7 @@ class BroadcastTest(ChannelsAsyncContractCase):
         self.assertIsNotNone(await up.next_unit_async(lambda unit: Peer.is_wave(unit, 'test.from_a')), 'переслана вверх')
         self.assertIsNotNone(await peer_b.next_unit_async(lambda unit: Peer.is_wave(unit, 'test.from_a')), 'переслана соседу')
         self.assertFalse([unit for unit in await peer_a.units_async() if Peer.is_wave(unit)], 'источнику волна не возвращается')
-        self.assertTrue(wait_until(lambda: len(seen) == 1))
+        self.assertTrue(await wait_until_async(lambda: len(seen) == 1))
         self.assertEqual(seen[0].source, 'a')
         peer_b.send_object(wave)                                         # та же волна пришла с другой стороны
         self.assertFalse([unit for unit in await up.units_async() if Peer.is_wave(unit)], 'дубль номера — тишина')
@@ -59,10 +60,10 @@ class BroadcastTest(ChannelsAsyncContractCase):
         waves = [Wave(os.urandom(16), f'test.w{index}', None) for index in range(4)]
         for wave in waves:
             peer_a.send_object(wave)
-        self.assertTrue(wait_until(lambda: len(seen) == 4))
+        self.assertTrue(await wait_until_async(lambda: len(seen) == 4))
         self.assertFalse(kernel.channels.dedup.contains(waves[0].wave_id), 'старейший вытеснен по числу')
         peer_a.send_object(waves[0])
-        self.assertTrue(wait_until(lambda: len(seen) == 5), 'забытый номер — снова новая волна')
+        self.assertTrue(await wait_until_async(lambda: len(seen) == 5), 'забытый номер — снова новая волна')
 
     async def test_dedup_window_forgets_by_age(self):
         kernel, _ = self.make_channels_kernel(broadcast_dedup_window_age=0.05)
@@ -70,7 +71,7 @@ class BroadcastTest(ChannelsAsyncContractCase):
         _a, peer_a = self.world(kernel, 'a')
         wave = Wave(os.urandom(16), 'test.aged', None)
         peer_a.send_object(wave)
-        self.assertTrue(wait_until(lambda: len(seen) == 1))
+        self.assertTrue(await wait_until_async(lambda: len(seen) == 1))
         self.assertTrue(wait_until(lambda: not kernel.channels.dedup.contains(wave.wave_id)),
                         'номер старше возраста окна забывается')
 
@@ -105,3 +106,49 @@ class BroadcastTest(ChannelsAsyncContractCase):
             self.assertTrue(hasattr(ModuleContext, name), name)
         self.assertFalse(hasattr(ModuleContext, 'kernel_set_global_variable_atomic'),
                          'запись в обход префикса модулям не отдаётся (ТЗ 1.14 §1 п.17)')
+
+
+class ReaderThreadNeverTakesTheKernelLockTest(ChannelsContractCase):
+    """Синхронно (цикла нет): задачи цикла, которым нужен замок, здесь не мешают наблюдать за читателем, а замок
+    держит чужой поток, как держатель «замри»."""
+
+    def test_handler_failure_while_the_world_is_frozen_does_not_block_the_reader(self):
+        """ТЗ 1.15 §1 п.29: оповещение из потока читателя (обработчик волны упал) ставится задачей цикла, а не зовётся
+        из потока: пока `KernelLock` держит чужой поток, следующая волна пересылается сразу; оповещение приходит, когда
+        цикл заработал и замок свободен."""
+        import asyncio
+        from sync.threads import spawn_thread
+        from sync.signals import ManualResetEvent
+        from tests.contract.sync._support import deadline_sanity
+        kernel, _ = self.make_channels_kernel()
+        _a, peer_a = self.world(kernel, 'a')
+        _s, source = self.world(kernel, 'source')
+
+        def boom(wave, where):
+            raise RuntimeError('обработчик упал нарочно')
+        kernel.channels.register_wave_handler('test.boom', boom)
+        release = ManualResetEvent('test.release')
+        taken = ManualResetEvent('test.taken')
+
+        def hold():
+            with kernel.lock.held('test.foreign_hold', kernel.lock.default_sanity, None):
+                taken.set()
+                release.try_wait_for(5.0)
+        holder = spawn_thread(hold, sanity=deadline_sanity(), name='foreign_holder')
+        self.assertTrue(taken.try_wait_for(2.0))
+        deferred_before = kernel.deferred_tasks_count()
+        source.send_object(Wave(os.urandom(16), 'test.boom', {'k': 1}))
+        source.send_object(Wave(os.urandom(16), 'test.after', {'k': 2}))
+        relayed = peer_a.next_unit(lambda unit: Peer.is_wave(unit, 'test.after'), 1.0)
+        self.assertIsNotNone(relayed, 'читатель не встал на замке: следующая волна переслана, пока мир стоит')
+        self.assertEqual(kernel.lock.current_operation()[0], 'test.foreign_hold', 'и замок всё ещё у чужого потока')
+        self.assertFalse(self.notifications(kernel, 'channels.wave_handler_failed', 'ERROR'),
+                         'оповещение под замком — значит, его ещё нет')
+        self.assertGreater(kernel.deferred_tasks_count(), deferred_before, 'оповещение ждёт цикла задачей')
+        release.set()
+        holder.result(deadline_sanity())
+
+        async def with_loop():
+            kernel.kernel_attach_event_loop_non_atomic()
+            return await wait_until_async(lambda: self.notifications(kernel, 'channels.wave_handler_failed', 'ERROR'))
+        self.assertTrue(asyncio.run(with_loop()), 'после отпуска замка и старта цикла — пришло')

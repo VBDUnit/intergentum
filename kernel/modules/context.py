@@ -656,6 +656,21 @@ class ModuleContext:
     def kernel_broadcast_atomic(self, kind, payload=None):
         return self._invoke(self._kernel.channels.kernel_broadcast_atomic, kind, payload)
 
+    # --- мировой лок (040 §5б) ---
+
+    @async_door
+    async def kernel_world_lock_acquire_async(self, queue_timeout, deadline=None):
+        return await self._invoke_async(self._kernel.world_lock.kernel_world_lock_acquire_async, queue_timeout,
+                                        deadline)
+
+    @async_door
+    async def kernel_world_lock_release_async(self, token):
+        return await self._invoke_async(self._kernel.world_lock.kernel_world_lock_release_async, token)
+
+    @long_atomic_door
+    def kernel_check_activities_exist_long_atomic(self, activity_ids, grant_token=None):
+        return self._invoke(self._kernel.world_lock.kernel_check_activities_exist_long_atomic, activity_ids, grant_token)
+
     @atomic_door
     def kernel_has_stdio_handle_atomic(self):
         return self._invoke(self._kernel.channels.kernel_has_stdio_handle_atomic)

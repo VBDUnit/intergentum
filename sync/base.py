@@ -368,12 +368,19 @@ def task_label():
 
 
 class _AsyncWaiters:
-    """Очередь ожидающих задач одного примитива: `wait(timeout) → bool` (True — разбудили), `notify`."""
+    """Очередь ожидающих задач одного примитива: `wait(timeout) → bool` (True — разбудили), `notify`.
 
-    __slots__ = ('_futures',)
+    Сигнал — по фронту, ожидание — квантами, и между квантами есть зазор: таймер кванта истёк (обещание исполнено
+    «нет»), а задача ещё не возобновилась и не положила новое обещание. Сигнал в этот зазор не теряется: `notify`
+    видит истёкшее обещание, ещё стоящее в очереди, ставит на него пометку «сигнал был» и считает ждуна разбуженным;
+    проснувшись, ждун возвращает «да» по пометке (ТЗ 1.15 §3 п.14, отчёт 1.15а вопрос 5). Порядок — FIFO.
+    """
+
+    __slots__ = ('_futures', '_late')
 
     def __init__(self):
         self._futures = collections.deque()
+        self._late = set()                      # истёкшие обещания, получившие сигнал в зазор
 
     def __len__(self):
         return len(self._futures)
@@ -384,13 +391,17 @@ class _AsyncWaiters:
         self._futures.append(future)
         handle = loop.call_later(timeout, _timeout_future, future)
         try:
-            return await future
+            woken = await future
         finally:
             handle.cancel()
             try:
                 self._futures.remove(future)
             except ValueError:
                 pass
+            if future in self._late:
+                self._late.discard(future)
+                woken = True
+        return woken
 
     def notify(self, count=1):
         woken = 0
@@ -399,6 +410,9 @@ class _AsyncWaiters:
                 break
             if not future.done():
                 future.set_result(True)
+                woken += 1
+            elif future.result() is False and future not in self._late:
+                self._late.add(future)          # ждун в зазоре между квантами: сигнал — ему, по пометке
                 woken += 1
         return woken
 
