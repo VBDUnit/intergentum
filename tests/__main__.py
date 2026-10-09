@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Раннер тестов системы: `python -m tests [--slow] [-v]` (`reglament_dev_00_general` §13.7).
+"""Раннер тестов системы: `python -m tests [--slow] [-v] [--shard K/N]` (`reglament_dev_00_general` §13.7).
 
 Порядок прогона — три ступени, каждая следующая начинается только если предыдущая зелёная:
 
@@ -13,6 +13,19 @@
 3. **Слои тестов** (§13.4). По умолчанию — быстрые: contract, unit, integration, stand, lint, golden.
    Медленные (e2e, soak, chaos) — только по флагу `--slow` или `FMAOS_TESTS_SLOW=1`.
 
+**Сторож зависания.** Каждый тест идёт под сторожем: не уложился в потолок (`FMAOS_TEST_TIMEOUT`, по умолчанию
+`DEFAULT_TEST_TIMEOUT` секунд) — в stderr печатаются имя теста, стеки всех потоков и стек каждой асинхронной
+задачи цикла теста (у зависшего асинхронного теста главный поток стоит в `select`, и место зависания видно только
+по задачам), и процесс завершается с ошибкой. Зависание видно через минуты и со стеком, а не через часы по таймауту
+CI. Сторож — поток раннера (оснастка разработки, не система); на случай, если он сам не проснётся (GIL в C-коде),
+страхует `faulthandler.dump_traceback_later` через `HANG_BACKSTOP` секунд после потолка. Имя идущего теста —
+ещё и в `tests/_out/current_test.txt`. В конце прогона — самые медленные тесты.
+
+**Шарды.** `--shard K/N` — прогнать K-ю из N долей быстрых слоёв: тесты по порядку имени раскладываются по кругу,
+доли не пересекаются и вместе дают весь набор; соседние по имени тесты (части одного тяжёлого стенда) расходятся по
+разным долям. CI гоняет каждую версию Python N параллельными заданиями. Нулевой слой (реестры, заголовки, канон,
+сторож) идёт в каждой доле — он короткий, а доля без него проверяла бы не ту систему.
+
 Инструментарий — только stdlib: `unittest` + `asyncio`; сторонних раннеров, плагинов и `conftest.py`
 в системе не существует (доктрина stdlib распространяется на dev-контур). Пропусков «как flaky» нет:
 нестабильный тест — найденная гонка, то есть баг (§13.6).
@@ -20,9 +33,13 @@
 Скрипты нулевого слоя вызываются как функции (`importlib` + `main()`), а не подпроцессом: запуск
 подпроцесса — внешний мир, и в коде системы он живёт только в телах актов.
 """
+import asyncio
+import faulthandler
 import importlib.util
 import os
 import sys
+import threading
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -42,7 +59,23 @@ SLOW_ENV = 'FMAOS_TESTS_SLOW'
 #: Свободно-поточная сборка — не требование версии, а вторая сборка в CI (`sync-primitives` §10).
 MIN_PYTHON = (3, 11)
 
-USAGE = 'использование: python -m tests [--slow] [-v|--verbose] [-h|--help]'
+#: Потолок одного теста, секунды. Физика: самый долгий законный тест — стенд с настоящими процессами, его
+#: внутренний дедлайн ожидания ребёнка (`CHILD_DEADLINE`) — 60 с; потолок вдвое выше, с запасом на медленную
+#: свободно-поточную сборку CI. Тест дольше — зависание, а не «медленный тест».
+DEFAULT_TEST_TIMEOUT = 120
+TIMEOUT_ENV = 'FMAOS_TEST_TIMEOUT'
+#: Страховка поверх сторожа, секунды после потолка: `faulthandler` печатает стеки и завершает процесс сам.
+HANG_BACKSTOP = 30
+#: Код выхода процесса тестов при зависании (не 1 — чтобы отличать от обычного красного прогона).
+HANG_EXIT_CODE = 3
+#: Файл с именем идущего теста; `FMAOS_CURRENT_TEST` — свой путь (параллельные прогоны на одной машине и тест
+#: сторожа не делят один файл).
+CURRENT_TEST_ENV = 'FMAOS_CURRENT_TEST'
+CURRENT_TEST = os.environ.get(CURRENT_TEST_ENV) or os.path.join(TESTS_DIR, '_out', 'current_test.txt')
+#: Сколько самых медленных тестов показать в конце прогона.
+SLOWEST_SHOWN = 10
+
+USAGE = 'использование: python -m tests [--slow] [-v|--verbose] [--shard K/N] [-h|--help]'
 
 
 def _load_tool(name):
@@ -122,12 +155,154 @@ def _discover(layers):
     return suite
 
 
+def _flatten(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from _flatten(item)
+        else:
+            yield item
+
+
+def _parse_shard(text):
+    """`K/N` → `(K, N)`, 1 ≤ K ≤ N; иное — `ValueError` с причиной."""
+    parts = text.split('/')
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        raise ValueError(f'--shard {text!r}: ожидается K/N, например 2/3')
+    index, count = int(parts[0]), int(parts[1])
+    if count < 1 or not 1 <= index <= count:
+        raise ValueError(f'--shard {text!r}: нужно 1 ≤ K ≤ N')
+    return index, count
+
+
+def _shard(suite, index, count):
+    """K-я из N долей набора: тесты по порядку имени — по кругу."""
+    tests = sorted(_flatten(suite), key=lambda test: test.id())
+    return unittest.TestSuite(tests[index - 1::count])
+
+
+class _HangWatchdog:
+    """Поток-сторож: один на прогон; тест сообщает о начале и конце, просрочка — диагностика и выход."""
+
+    def __init__(self, stream=None):
+        self._stream = stream or sys.stderr
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._current = None                          # (тест, срок по monotonic, потолок)
+        self._thread = threading.Thread(target=self._watch, name='tests.hang_watchdog', daemon=True)
+        self._thread.start()
+
+    def arm(self, test, timeout):
+        with self._lock:
+            self._current = (test, time.monotonic() + timeout, timeout)
+        faulthandler.dump_traceback_later(timeout + HANG_BACKSTOP, exit=True)
+        self._wake.set()
+
+    def disarm(self):
+        with self._lock:
+            self._current = None
+        faulthandler.cancel_dump_traceback_later()
+
+    def _watch(self):
+        while True:
+            with self._lock:
+                current = self._current
+            if current is None:
+                self._wake.wait()
+                self._wake.clear()
+                continue
+            test, deadline, timeout = current
+            left = deadline - time.monotonic()
+            if left > 0:
+                self._wake.wait(left)
+                self._wake.clear()
+                continue
+            with self._lock:
+                if self._current is not current:      # тест успел закончиться
+                    continue
+            self._report(test, timeout)
+            os._exit(HANG_EXIT_CODE)
+
+    def _report(self, test, timeout):
+        out = self._stream
+        out.write(f'\n[ЗАВИСАНИЕ] тест {test.id()} не уложился в {timeout:g} с — стеки потоков и задач, выход\n')
+        out.flush()
+        faulthandler.dump_traceback(file=out, all_threads=True)
+        loop = _test_loop(test)
+        if loop is not None:
+            out.write('--- асинхронные задачи цикла теста ---\n')
+            for task in list(asyncio.all_tasks(loop)):
+                out.write(f'{task!r}\n')
+                task.print_stack(file=out)
+        out.flush()
+
+
+def _test_loop(test):
+    """Цикл событий асинхронного теста (`IsolatedAsyncioTestCase` держит его в своём раннере), иначе `None`."""
+    runner = getattr(test, '_asyncioRunner', None)
+    if runner is None:
+        return None
+    try:
+        return runner.get_loop()
+    except RuntimeError:                              # раннер ещё не поднят или уже закрыт
+        return None
+
+
+class _WatchedResult(unittest.TextTestResult):
+    """Результат прогона со сторожем зависания и замером времени каждого теста."""
+    timeout = DEFAULT_TEST_TIMEOUT
+    watchdog = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.durations = []
+        self._started = None
+        if _WatchedResult.watchdog is None:
+            _WatchedResult.watchdog = _HangWatchdog()
+
+    def startTest(self, test):
+        with open(CURRENT_TEST, 'w', encoding='utf-8') as stream:
+            stream.write(f'{test.id()}\n')
+        self.watchdog.arm(test, self.timeout)
+        self._started = time.monotonic()
+        super().startTest(test)
+
+    def stopTest(self, test):
+        self.watchdog.disarm()
+        self.durations.append((time.monotonic() - self._started, test.id()))
+        super().stopTest(test)
+
+
+def _timeout():
+    raw = os.environ.get(TIMEOUT_ENV)
+    if raw is None:
+        return DEFAULT_TEST_TIMEOUT
+    value = float(raw)
+    if value <= 0:
+        raise ValueError(f'{TIMEOUT_ENV}={raw!r}: потолок теста — положительное число секунд')
+    return value
+
+
+def _print_slowest(result):
+    print(f'=== самые медленные тесты (потолок одного — {result.timeout:g} с) ===', flush=True)
+    for seconds, test_id in sorted(result.durations, reverse=True)[:SLOWEST_SHOWN]:
+        print(f'{seconds:8.2f} с  {test_id}', flush=True)
+
+
 def main(argv=None):
     """Точка входа раннера; код возврата ненулевой при любом провале любой ступени."""
     argv = list(sys.argv[1:] if argv is None else argv)
     if '-h' in argv or '--help' in argv:
         print(USAGE, flush=True)
         return 0
+    shard = None
+    if '--shard' in argv:
+        at = argv.index('--shard')
+        if at + 1 >= len(argv):
+            print('--shard без значения', flush=True)
+            print(USAGE, flush=True)
+            return 2
+        shard = _parse_shard(argv[at + 1])
+        del argv[at:at + 2]
     slow = '--slow' in argv
     verbose = '-v' in argv or '--verbose' in argv
     unknown = [a for a in argv if a not in ('--slow', '-v', '--verbose')]
@@ -149,8 +324,14 @@ def main(argv=None):
     layers = FAST_LAYERS + (SLOW_LAYERS if slow else ())
     print('=== слои:', ' '.join(layers), '===', flush=True)
     suite = _discover(layers)
-    runner = unittest.TextTestRunner(verbosity=2 if verbose else 1)
+    if shard is not None:
+        suite = _shard(suite, *shard)
+        print(f'=== доля {shard[0]}/{shard[1]}: тестов {suite.countTestCases()} ===', flush=True)
+    os.makedirs(os.path.dirname(CURRENT_TEST), exist_ok=True)
+    _WatchedResult.timeout = _timeout()
+    runner = unittest.TextTestRunner(verbosity=2 if verbose else 1, resultclass=_WatchedResult)
     result = runner.run(suite)
+    _print_slowest(result)
     return 0 if result.wasSuccessful() else 1
 
 

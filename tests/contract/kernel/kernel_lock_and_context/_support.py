@@ -11,7 +11,11 @@ from tests.contract.sync._support import QUANTUM, SyncAsyncContractCase, SyncCon
 
 
 def settings(**overrides):
-    values = dict(lock_quantum=QUANTUM, long_hold_threshold=0.05)
+    """Настройки ядра теста. Порог долгого удержания замка — умолчание канона (`KernelSettings`, 0,15 с): удержание
+    меряется по монотонным часам и включает время, когда поток снят с процессора; прежние 0,05 с на загруженной
+    машине (два полных прогона рядом) давали законное предупреждение в тестах, которые проверяют не тайминги замка
+    и требуют «ни одного предупреждения» (вытеснение 60–85 мс). Тесты самого замка задают свой порог явно."""
+    values = dict(lock_quantum=QUANTUM)
     values.update(overrides)
     return KernelSettings(**values)
 

@@ -92,6 +92,35 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'сирота вышел сам, штатно, не убитым')
 
 
+    async def test_messages_added_before_the_body_starts_reach_the_child_in_order(self):
+        """Вердикт к 1.14: сообщение, добавленное в процессную комнату сразу после создания (и даже обработчиком
+        события «комната создана»), — до того, как заработало её тело, — доходит до ребёнка после заказа, в порядке
+        ленты; молча не теряется."""
+        kernel = self.make_parent()
+        logs = self.mirror_log(kernel)
+        early = []
+
+        def on_created(payload):
+            if payload.kind == 'room' and payload.activity_id not in early:
+                early.append(payload.activity_id)
+                kernel.activities.kernel_add_message_atomic(payload.activity_id, text('привет из события'))
+            return None
+        from kernel.events import FORM_SYNC
+        with as_module('watcher'):
+            kernel.events.kernel_subscribe_atomic('after_kernel_create_agent_room_atomic', on_created, FORM_SYNC)
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_agent_room_atomic(None, AgentActivityParams(), 'process')
+            kernel.activities.kernel_add_message_atomic(room_id, text('привет сразу'))
+        self.assertTrue(await wait_until_async(lambda: 'эхо: привет сразу' in logs[room_id], CHILD_DEADLINE),
+                        'сообщение до старта тела дошло до ребёнка')
+        self.assertIn('эхо: привет из события', logs[room_id], 'и добавленное обработчиком события создания')
+        echoes = [line for line in logs[room_id] if line.startswith('эхо: ')]
+        self.assertEqual(echoes[:2], ['эхо: привет из события', 'эхо: привет сразу'], 'в порядке ленты')
+        with as_module('tester'):
+            kernel.activities.kernel_add_message_atomic(room_id, text('стоп'))
+        await self.gone(kernel, room_id)
+        self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
+
 class TreeStandTest(ProcessRoomStandCase):
     async def test_waves_cross_two_process_hops_both_ways(self):
         from kernel.channels import BROADCAST_ARRIVED

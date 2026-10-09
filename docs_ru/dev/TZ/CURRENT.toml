@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "tools"                                    # оснастка: сторож канона по коммитам (CI 1.14)
-tz = "TZ_phase1_14_process_rooms_and_broadcast"  # довесок: сторож судит каждый коммит маркером этого коммита (TZ_phase1_14_process_rooms_and_broadcast.md)
+area = "tools"                                    # оснастка: раннер тестов — сторож зависания, ускорение прогона
+tz = "TZ_phase1_14_process_rooms_and_broadcast"  # просьба архитектора после 1.14: тесты быстрее, зависание видно вовремя (TZ_phase1_14_process_rooms_and_broadcast.md)

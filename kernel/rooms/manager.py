@@ -88,20 +88,22 @@ class KernelRoomManager(KernelSubsystem):
     # --- план и тело ---
 
     def plan_remote_room(self, room, request, meta):
-        """Заказ ребёнку — из атомарной операции создания комнаты (только запись плана)."""
-        self._plans.set(room.id, RemotePlan(room.isolation, LaunchParams(room.id, room.root_id, request, meta)))
+        """Заказ ребёнку — из атомарной операции создания комнаты, сразу после регистрации и до события «комната
+        создана»: план и очередь вниз заводятся здесь, поэтому всё, что добавят в ленту комнаты до старта её тела (в том
+        числе обработчики этого события), встаёт в очередь и уходит ребёнку после заказа, в порядке ленты."""
+        plan = RemotePlan(room.isolation, LaunchParams(room.id, room.root_id, request, meta))
+        self._plans.set(room.id, RemoteRoom(self, room.id, plan))
 
     async def remote_room_body_async(self, room_id):
         """Тело записи исполнения удалённой комнаты (менеджер тулов зовёт его как тело комнатного тула)."""
         return await remote_room_body_async(self, room_id)
 
     def begin(self, room_id):
-        found, plan = self._plans.try_get(room_id)
+        found, room = self._plans.try_get(room_id)
         if not found:
             raise RuntimeError(f'комната {room_id.value}: плана заказа нет — тело удалённой комнаты без создания')
+        self._live.set(room_id, room)                # сначала в живые, потом из плана: перекачка находит её всегда
         self._plans.try_remove(room_id)
-        room = RemoteRoom(self, room_id, plan)
-        self._live.set(room_id, room)
         return room
 
     def finish(self, room):
@@ -139,6 +141,8 @@ class KernelRoomManager(KernelSubsystem):
 
     def _on_added(self, payload):
         found, room = self._live.try_get(payload.activity_id)
+        if not found:
+            found, room = self._plans.try_get(payload.activity_id)     # тело ещё не стартовало — очередь уже есть
         if found and payload.message is not None:
             room.offer_down(payload.message)
         return None
