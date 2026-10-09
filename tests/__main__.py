@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Раннер тестов системы: `python -m tests [--slow] [-v]` (`reglament_dev_00_general` §13.7).
+"""Раннер тестов системы: `python -m tests [--slow] [-v] [--shard K/N]` (`reglament_dev_00_general` §13.7).
 
 Порядок прогона — три ступени, каждая следующая начинается только если предыдущая зелёная:
 
@@ -20,6 +20,11 @@
 CI. Сторож — поток раннера (оснастка разработки, не система); на случай, если он сам не проснётся (GIL в C-коде),
 страхует `faulthandler.dump_traceback_later` через `HANG_BACKSTOP` секунд после потолка. Имя идущего теста —
 ещё и в `tests/_out/current_test.txt`. В конце прогона — самые медленные тесты.
+
+**Шарды.** `--shard K/N` — прогнать K-ю из N долей быстрых слоёв: тесты по порядку имени раскладываются по кругу,
+доли не пересекаются и вместе дают весь набор; соседние по имени тесты (части одного тяжёлого стенда) расходятся по
+разным долям. CI гоняет каждую версию Python N параллельными заданиями. Нулевой слой (реестры, заголовки, канон,
+сторож) идёт в каждой доле — он короткий, а доля без него проверяла бы не ту систему.
 
 Инструментарий — только stdlib: `unittest` + `asyncio`; сторонних раннеров, плагинов и `conftest.py`
 в системе не существует (доктрина stdlib распространяется на dev-контур). Пропусков «как flaky» нет:
@@ -68,7 +73,7 @@ CURRENT_TEST = os.path.join(TESTS_DIR, '_out', 'current_test.txt')
 #: Сколько самых медленных тестов показать в конце прогона.
 SLOWEST_SHOWN = 10
 
-USAGE = 'использование: python -m tests [--slow] [-v|--verbose] [-h|--help]'
+USAGE = 'использование: python -m tests [--slow] [-v|--verbose] [--shard K/N] [-h|--help]'
 
 
 def _load_tool(name):
@@ -146,6 +151,31 @@ def _discover(layers):
             print(error, flush=True)
         raise ImportError('discovery не смог импортировать тесты — см. ошибки выше')
     return suite
+
+
+def _flatten(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from _flatten(item)
+        else:
+            yield item
+
+
+def _parse_shard(text):
+    """`K/N` → `(K, N)`, 1 ≤ K ≤ N; иное — `ValueError` с причиной."""
+    parts = text.split('/')
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        raise ValueError(f'--shard {text!r}: ожидается K/N, например 2/3')
+    index, count = int(parts[0]), int(parts[1])
+    if count < 1 or not 1 <= index <= count:
+        raise ValueError(f'--shard {text!r}: нужно 1 ≤ K ≤ N')
+    return index, count
+
+
+def _shard(suite, index, count):
+    """K-я из N долей набора: тесты по порядку имени — по кругу."""
+    tests = sorted(_flatten(suite), key=lambda test: test.id())
+    return unittest.TestSuite(tests[index - 1::count])
 
 
 class _HangWatchdog:
@@ -262,6 +292,15 @@ def main(argv=None):
     if '-h' in argv or '--help' in argv:
         print(USAGE, flush=True)
         return 0
+    shard = None
+    if '--shard' in argv:
+        at = argv.index('--shard')
+        if at + 1 >= len(argv):
+            print('--shard без значения', flush=True)
+            print(USAGE, flush=True)
+            return 2
+        shard = _parse_shard(argv[at + 1])
+        del argv[at:at + 2]
     slow = '--slow' in argv
     verbose = '-v' in argv or '--verbose' in argv
     unknown = [a for a in argv if a not in ('--slow', '-v', '--verbose')]
@@ -283,6 +322,9 @@ def main(argv=None):
     layers = FAST_LAYERS + (SLOW_LAYERS if slow else ())
     print('=== слои:', ' '.join(layers), '===', flush=True)
     suite = _discover(layers)
+    if shard is not None:
+        suite = _shard(suite, *shard)
+        print(f'=== доля {shard[0]}/{shard[1]}: тестов {suite.countTestCases()} ===', flush=True)
     os.makedirs(os.path.dirname(CURRENT_TEST), exist_ok=True)
     _WatchedResult.timeout = _timeout()
     runner = unittest.TextTestRunner(verbosity=2 if verbose else 1, resultclass=_WatchedResult)
