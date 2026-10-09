@@ -65,7 +65,7 @@ def spawn(argv, cwd=None, env=None, new_group=False, *, quarantine):
     # Признак своей группы живёт на объекте процесса: по нему `proc.kill(tree=True)` знает, что убивать есть что.
     process.own_group = new_group and hasattr(os, 'killpg')
     return ProcessHandles(quarantine.issue_talon(process), quarantine.issue_talon(process.stdin),
-                          quarantine.issue_talon(process.stdout), quarantine.issue_talon(process.stderr))
+                          quarantine.issue_talon(process.stdout), quarantine.issue_talon(process.stderr), process.pid)
 
 
 def alive(talon, *, quarantine):

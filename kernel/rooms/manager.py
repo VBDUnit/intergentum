@@ -149,6 +149,16 @@ class KernelRoomManager(KernelSubsystem):
 
     # --- диагностика (стенд) ---
 
+    def child_pids(self):
+        """Живые дочерние миры: `((id комнаты, pid процесса), …)` — перечень процессов режима «дочерние миры»
+        (ТЗ 1.15 §1 п.10); комната без процесса ещё (план) или уже (финал) — не в перечне."""
+        out = []
+        for room_id, room in self._live.snapshot():
+            child = room.child
+            if child is not None and child.pid is not None and not child.is_closed:
+                out.append((room_id, child.pid))
+        return tuple(out)
+
     def child_process_of(self, room_id):
         found, room = self._live.try_get(room_id)
         return room.child if found else None

@@ -15,7 +15,7 @@ import time
 
 from kernel.acts import names as act_names
 from kernel.acts.model import ActArgument, KIND_ATOMIC, PUBLIC, SYNC
-from kernel.acts.results import LocalTime, MemoryInfo, PlatformInfo
+from kernel.acts.results import LocalTime, MemoryInfo, PlatformInfo, ProcessInfo
 from sync.processes import process_inspector
 
 CATEGORIES = ('system', 'local')
@@ -62,6 +62,21 @@ def process_start_token(pid):
     if not isinstance(pid, int) or isinstance(pid, bool):
         raise ValueError(f'sys.process.start_token: pid — целое, получено {pid!r}')
     return process_inspector().start_token(pid) if pid > 0 else None
+
+
+#: Необязательные поля перечня процессов (ТЗ 1.15 §2.6); pid, имя и жетон старта — всегда.
+PROCESS_LIST_FIELDS = ('parent', 'path')
+
+
+def process_list(fields=()):
+    """Процессы машины: записи `ProcessInfo`; недоступное на платформе — `None`, не ошибка."""
+    if isinstance(fields, str) or not isinstance(fields, (tuple, list)):
+        raise ValueError(f'sys.process.list: поля — кортеж имён из {PROCESS_LIST_FIELDS}, получено {fields!r}')
+    unknown = [name for name in fields if name not in PROCESS_LIST_FIELDS]
+    if unknown:
+        raise ValueError(f'sys.process.list: полей {unknown} не существует; допустимые: {PROCESS_LIST_FIELDS}')
+    wanted = frozenset(fields)
+    return tuple(ProcessInfo(*item) for item in process_inspector().list_processes('parent' in wanted, 'path' in wanted))
 
 
 def hostname():
@@ -184,6 +199,8 @@ def _acts(kernel=None):
               (ActArgument('pid', kind='int'),)),
         _spec(act_names.PROCESS_START_TOKEN_ACT_NAME, process_start_token, 'жетон старта процесса или None',
               (ActArgument('pid', kind='int'),)),
+        _spec(act_names.PROCESS_LIST_ACT_NAME, process_list, 'процессы машины: pid, имя, старт; родитель и путь — по запросу',
+              (ActArgument('fields', kind='tuple', optional=True),)),
         _spec(act_names.HOSTNAME_ACT_NAME, hostname, 'имя хоста'),
         _spec(act_names.ENV_GET_ACT_NAME, env_get, 'переменная окружения или None', (ActArgument('name', kind='str'),)),
         _spec(act_names.LOCALE_ACT_NAME, locale_text, 'текст локали ОС или None'),
