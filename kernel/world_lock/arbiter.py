@@ -50,6 +50,19 @@ class Arbiter:
         self._holder = None
         return self._next(now)
 
+    def withdraw(self, token, now):
+        """Отзыв запроса просителем, не дождавшимся гранта (ТЗ §1 п.30): ждущий — убран из очереди (`None`); токен,
+        уже ставший держателем, — отпущен, как при `release`: вернуть следующего, кому выдан грант; незнакомый токен —
+        `None` (грант мог протухнуть раньше — отзывать нечего)."""
+        if self._holder == token:
+            self._holder = None
+            return self._next(now)
+        for item in self._queue:
+            if item.token == token:
+                self._queue.remove(item)
+                break
+        return None
+
     def expire(self, now, margin):
         """Такт протухания: держатель не освободил к «дедлайн + запас» → `(протухший, следующий)`; иначе
         `(None, None)`. Ожидание в очереди своего дедлайна не имеет: дедлайн токена — длительность операции после

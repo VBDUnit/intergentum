@@ -10,6 +10,7 @@
 Пересылка и внутренние обработчики замок ядра не берут (записка §2): посредник, чей цикл держит замок в ожидании
 памяти, не задерживает чужие волны. Каналы к воркерам пула — не миры: волны туда не идут.
 """
+import asyncio
 import dataclasses
 
 from kernel.action_context import (FRAME_MODULE_FUNCTION, action_context_snapshot, current_identity, current_module)
@@ -117,6 +118,18 @@ class KernelChannelManager(KernelSubsystem):
         self._safe_notify(SEVERITY_WARNING, code, text)
 
     def _safe_notify(self, severity, code, text):
+        """Оповещение менеджера каналов из любого потока. Из потоков читателей и писателей каналов — задачей цикла
+        (ТЗ 1.15 §1 п.29): оповещение — атомарная операция под `KernelLock`, а поток читателя замок не берёт никогда,
+        иначе ошибка в канале во время «замри» вешала бы его до самоотпуска вместе с «отомри»."""
+        if not self._kernel.is_alive():
+            return
+        if asyncio._get_running_loop() is not None:
+            self._notify(severity, code, text)
+            return
+        schedule_or_defer_kernel_task(self._kernel, TaskHandle(f'channels.notify:{code}'), self._notify_async,
+                                      (severity, code, text), context=detached_context(), reason='оповещении канала')
+
+    async def _notify_async(self, severity, code, text):
         if self._kernel.is_alive():
             self._notify(severity, code, text)
 

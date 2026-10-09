@@ -659,8 +659,9 @@ class ModuleContext:
     # --- мировой лок (040 §5б) ---
 
     @async_door
-    async def kernel_world_lock_acquire_async(self, deadline=None):
-        return await self._invoke_async(self._kernel.world_lock.kernel_world_lock_acquire_async, deadline)
+    async def kernel_world_lock_acquire_async(self, queue_timeout, deadline=None):
+        return await self._invoke_async(self._kernel.world_lock.kernel_world_lock_acquire_async, queue_timeout,
+                                        deadline)
 
     @async_door
     async def kernel_world_lock_release_async(self, token):

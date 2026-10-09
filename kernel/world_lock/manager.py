@@ -21,9 +21,10 @@ from kernel.world_lock.arbiter import Arbiter
 from kernel.world_lock.model import (KEY_ARGUMENTS, KEY_DEADLINE, KEY_OPERATION, KEY_SELF_RELEASE, KEY_TOKEN,
                                      KEY_WORLD, TOKEN_BYTES, WAVE_DO, WAVE_DONE, WAVE_EXPIRED, WAVE_FREEZE,
                                      WAVE_FROZEN, WAVE_GRANT, WAVE_RELEASE, WAVE_REQUEST, WAVE_THAW, WAVE_THAWED,
-                                     GrantToken, WorldLockAbortedError, WorldLockError, WorldLockNestedError,
-                                     WorldLockTokenError)
+                                     WAVE_WITHDRAW, GrantToken, WorldLockAbortedError, WorldLockError,
+                                     WorldLockNestedError, WorldLockTimeoutError, WorldLockTokenError)
 from sync.async_floor import AsyncManualResetEvent
+from sync.base import resolve_quantum
 from sync.collections_rw import ReadWriteDict
 from sync.tasks import TaskHandle
 from sync.threads import spawn_thread
@@ -34,6 +35,11 @@ from sync.timers import AsyncPeriodicTimer
 CARRIER_DEADLINE_CEILING = 3600.0
 #: Операция «есть ли активности» по текстам идентификаторов — первый носитель мирового лока (040 §5б).
 OPERATION_EXISTS_MANY = 'activities.exists_many'
+
+
+def _check_seconds(name, value, what):
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+        raise ValueError(f'{what} ({name}) — положительные секунды, получено {value!r}')
 
 
 class KernelWorldLockManager(KernelSubsystem):
@@ -60,6 +66,7 @@ class KernelWorldLockManager(KernelSubsystem):
         channels.register_wave_handler(WAVE_REQUEST, self._on_request)
         channels.register_wave_handler(WAVE_GRANT, self._on_grant)
         channels.register_wave_handler(WAVE_RELEASE, self._on_release)
+        channels.register_wave_handler(WAVE_WITHDRAW, self._on_withdraw)
         channels.register_wave_handler(WAVE_FREEZE, self._on_freeze, relay=False)
         channels.register_wave_handler(WAVE_DO, self._on_do)
         channels.register_wave_handler(WAVE_THAW, self._on_thaw)
@@ -118,6 +125,10 @@ class KernelWorldLockManager(KernelSubsystem):
     def _arbiter_release_atomic(self, token_value):
         return self._arbiter.release(token_value, system_acts.monotonic())
 
+    @atomic_operation('world_lock.arbiter_withdraw')
+    def _arbiter_withdraw_atomic(self, token_value):
+        return self._arbiter.withdraw(token_value, system_acts.monotonic())
+
     @atomic_operation('world_lock.arbiter_expire')
     def _arbiter_expire_atomic(self):
         return self._arbiter.expire(system_acts.monotonic(), self._margin)
@@ -153,13 +164,15 @@ class KernelWorldLockManager(KernelSubsystem):
 
     # --- двери: подготовительная фаза ---
 
-    async def kernel_world_lock_acquire_async(self, deadline=None):
+    async def kernel_world_lock_acquire_async(self, queue_timeout, deadline=None):
         """Захват мирового лока (арх 040 §5б): грант у арбитра корня — сразу или по очереди; ожидание — живым.
+        `queue_timeout` — сколько секунд ждать гранта в очереди (обязателен, ТЗ §1 п.30: сколько готов стоять
+        вызывающий, ядро не знает); не дождался — запрос отозван у арбитра, `WorldLockTimeoutError`.
         `deadline` — длительность операции под локом в секундах (умолчание — настройка `world_lock_grant_deadline`)."""
+        _check_seconds('queue_timeout', queue_timeout, 'таймаут ожидания гранта в очереди')
         if deadline is None:
             deadline = self._grant_deadline
-        if not isinstance(deadline, (int, float)) or isinstance(deadline, bool) or deadline <= 0:
-            raise ValueError(f'дедлайн операции под мировым локом — положительные секунды, получено {deadline!r}')
+        _check_seconds('deadline', deadline, 'дедлайн операции под мировым локом')
         if self._grant is not None:
             raise WorldLockNestedError('вложенный захват мирового лока: этот мир уже держит грант '
                                        '(арх 040 §5б: вложенные захваты запрещены)')
@@ -174,11 +187,36 @@ class KernelWorldLockManager(KernelSubsystem):
                                               KEY_WORLD: self.world_identity_value()})
                 granted = False
             if not granted:
-                await event.wait(self._kernel.is_alive, None)
+                granted = await self._await_grant(event, float(queue_timeout))
         finally:
             self._pending.try_remove(token.value)
+        if not granted:
+            self._withdraw(token.value)
+            raise WorldLockTimeoutError(f'мировой лок: грант не получен за {queue_timeout} с ожидания в очереди '
+                                        f'арбитра — запрос отозван (ТЗ 1.15 §1 п.30)')
         self._grant = token
         return token
+
+    async def _await_grant(self, event, seconds):
+        """Ждать побудки гранта не дольше `seconds`, квантами с проверкой «ядро живо» (Правило 3): `True` — грант."""
+        deadline = system_acts.monotonic() + seconds
+        quantum = resolve_quantum(None)
+        while True:
+            remaining = deadline - system_acts.monotonic()
+            if remaining <= 0:
+                return event.try_wait()
+            if await event.try_wait_for(min(remaining, quantum)):
+                return True
+            if not self._kernel.is_alive():
+                return event.try_wait()
+
+    def _withdraw(self, token_value):
+        """Отзыв запроса, не дождавшегося гранта: корень — у своего арбитра (успевший стать держателем токен — отдан
+        следующему), ребёнок — волной `withdraw` вверх; грант, долетевший после, игнорируется (запроса в ожидающих нет)."""
+        if self._arbiter is not None:
+            self._deliver_grant(self._arbiter_withdraw_atomic(token_value))
+        else:
+            self.send_wave(WAVE_WITHDRAW, {KEY_TOKEN: token_value})
 
     async def kernel_world_lock_release_async(self, token):
         """Освобождение мирового лока держателем; чужой или уже отданный токен — `WorldLockTokenError`."""
@@ -314,6 +352,14 @@ class KernelWorldLockManager(KernelSubsystem):
                       f'освобождение мирового лока чужим или протухшим токеном {payload[KEY_TOKEN].hex()} — отказано')
             return
         self._deliver_grant(following)
+
+    def _on_withdraw(self, wave, source):
+        if self._arbiter is None:
+            return
+        self._later(self._handle_withdraw_async, wave.payload, reason='отзыве запроса мирового лока')
+
+    async def _handle_withdraw_async(self, payload):
+        self._deliver_grant(self._arbiter_withdraw_atomic(payload[KEY_TOKEN]))
 
     def _on_freeze(self, wave, source):
         holder = self._holder

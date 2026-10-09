@@ -22,8 +22,9 @@ WAVE_DONE = 'world_lock.done'            # мир → инициатор: token,
 WAVE_THAW = 'world_lock.thaw'            # инициатор → каждый мир: token («отомри»)
 WAVE_THAWED = 'world_lock.thawed'        # мир → инициатор: token, world («разлочился»)
 WAVE_EXPIRED = 'world_lock.expired'      # мир, отпустивший сам: token, world («отмер по таймауту»)
+WAVE_WITHDRAW = 'world_lock.withdraw'    # проситель → арбитр: token (не дождался гранта — отзыв запроса, ТЗ §1 п.30)
 WAVE_KINDS = (WAVE_REQUEST, WAVE_GRANT, WAVE_RELEASE, WAVE_FREEZE, WAVE_FROZEN, WAVE_DO, WAVE_DONE, WAVE_THAW,
-              WAVE_THAWED, WAVE_EXPIRED)
+              WAVE_THAWED, WAVE_EXPIRED, WAVE_WITHDRAW)
 
 KEY_TOKEN = 'token'
 KEY_DEADLINE = 'deadline'
@@ -49,6 +50,10 @@ class WorldLockNestedError(WorldLockError):
 
 class WorldLockTokenError(WorldLockError):
     """Токен не выдан этому миру, протух или уже отдан: освобождение или операция с чужим токеном."""
+
+
+class WorldLockTimeoutError(WorldLockError):
+    """Проситель не дождался гранта за свой таймаут очереди (ТЗ 1.15 §1 п.30); запрос у арбитра отозван."""
 
 
 class WorldLockAbortedError(WorldLockError):
