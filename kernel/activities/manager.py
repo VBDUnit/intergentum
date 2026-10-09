@@ -291,6 +291,12 @@ class KernelActivityManager(KernelSubsystem):
             return False
         return self._registry.contains(activity_id)
 
+    def exists_by_text(self, texts):
+        """Есть ли активности с такими текстами идентификаторов — операция «делай X» мирового лока по всем мирам
+        (040 §5б): тексты, потому что идентификаторы ездят между мирами строками. Зовётся под `KernelLock`."""
+        known = {identifier.value for identifier, _ in self._registry.snapshot()}
+        return {text: text in known for text in texts}
+
     @atomic_operation('activities.find_activity')
     def kernel_find_activity_atomic(self, activity_id):
         """Живая активность по id или `None` — одна проверка вместо «спросить, потом взять» (стиль «не нашёл»:

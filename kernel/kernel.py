@@ -24,6 +24,7 @@ from kernel.events import KernelEventManager
 from kernel.globals.manager import KernelGlobalVariablesManager
 from kernel.channels.manager import KernelChannelManager
 from kernel.rooms.manager import KernelRoomManager
+from kernel.world_lock.manager import KernelWorldLockManager
 from kernel import language as language_module
 from kernel.rules.engine import KernelRulesEngine
 from kernel.tools.manager import KernelToolManager
@@ -80,7 +81,8 @@ class Kernel:
     SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('notifications', KernelNotifications),
                   ('events', KernelEventManager), ('blocks', KernelBlockManager), ('activities', KernelActivityManager),
                   ('globals', KernelGlobalVariablesManager), ('channels', KernelChannelManager),
-                  ('rooms', KernelRoomManager), ('rules', KernelRulesEngine), ('tools', KernelToolManager),
+                  ('rooms', KernelRoomManager), ('world_lock', KernelWorldLockManager), ('rules', KernelRulesEngine),
+                  ('tools', KernelToolManager),
                   ('multimodal', KernelMultimodalManager), ('modules', KernelModuleManager))
     #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
     _alive_kernel = None
@@ -227,6 +229,10 @@ class Kernel:
     @property
     def rooms(self):
         return self._subsystem_for('rooms')
+
+    @property
+    def world_lock(self):
+        return self._subsystem_for('world_lock')
 
     @property
     def uplink_spec(self):

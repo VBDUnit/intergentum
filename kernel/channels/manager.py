@@ -13,7 +13,7 @@
 import dataclasses
 
 from kernel.action_context import (FRAME_MODULE_FUNCTION, action_context_snapshot, current_identity, current_module)
-from kernel.atomic import atomic_operation
+from kernel.atomic import atomic_operation, detached_context
 from kernel.channels.dedup import WaveDedupWindow
 from kernel.channels.endpoint import ActEndpoint
 from kernel.channels.errors import BroadcastPayloadError, StdioCaptureError
@@ -27,7 +27,9 @@ from kernel.events.model import SCOPE_UNDER_LOCK
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.serialization.structural import PackNeedsAsyncError, StructureError, UnsupportedValueError
 from kernel.subsystem import KernelSubsystem
+from kernel.tasks import schedule_or_defer_kernel_task
 from sync.collections_rw import ReadWriteDict
+from sync.tasks import TaskHandle
 
 #: Источник локальной волны в нагрузке события.
 SOURCE_LOCAL = 'local'
@@ -142,12 +144,38 @@ class KernelChannelManager(KernelSubsystem):
             out.append(self._uplink)
         return out
 
+    def world_channels(self, except_channel=None):
+        """Снимок каналов миров, несущих объекты (вниз и вверх), кроме `except_channel` (по имени или объекту) — для
+        мирового лока: держатель пересылает «замри» ровно этому перечню и докладывает его длину (записка 1.15 §1.1)."""
+        out = []
+        for channel in self._world_channels():
+            if not channel.carries_objects or channel.is_closed:
+                continue
+            if channel is except_channel or channel.name == except_channel or channel.source == except_channel:
+                continue
+            out.append(channel)
+        return tuple(out)
+
     # --- рассылка ---
 
-    def register_wave_handler(self, kind, handler):
+    def register_wave_handler(self, kind, handler, *, relay=True):
         """Внутренний обработчик волны типа `kind` у подсистемы ядра: зовётся в потоке читателя без замка ядра
-        (`handler(wave, source)`); модулям не отдаётся — им событие `broadcast_arrived_atomic`."""
-        self._wave_handlers.set(kind, handler)
+        (`handler(wave, source)`); модулям не отдаётся — им событие `broadcast_arrived_atomic`. `relay=False` —
+        пересылку волны дальше делает сам обработчик (мировой лок: «замри» пересылает держатель замка под замком)."""
+        self._wave_handlers.set(kind, (handler, bool(relay)))
+
+    def make_wave(self, kind, payload=None):
+        """Новая волна от этого мира, уже отмеченная в окне дедупа (эхо не вернётся); отправка — `relay_wave_to`."""
+        wave = Wave(process_random_bytes(WAVE_ID_BYTES), kind, payload)
+        self._dedup.remember(wave.wave_id)
+        return wave
+
+    def relay_wave_to(self, wave, channels):
+        """Положить готовую волну (тот же номер) в служебные очереди перечисленных каналов — из любого потока."""
+        data = self._encode_wave(wave)
+        for channel in channels:
+            if channel.carries_objects:
+                channel.enqueue_service(data)
 
     def register_object_handler(self, cls, handler):
         """Внутренний обработчик ядерного объекта канала (не волны): `handler(value, channel)` в потоке читателя."""
@@ -215,13 +243,22 @@ class KernelChannelManager(KernelSubsystem):
         except BroadcastPayloadError as error:
             self.notify_warning('channels.unknown_object', f'канал «{channel.name}»: волну не переслать — {error}')
             data = None
-        if data is not None:
+        found, entry = self._wave_handlers.try_get(wave.kind)
+        handler, relay = entry if found else (None, True)
+        if data is not None and relay:
             self._send_everywhere(data, except_channel=channel)
-        found, handler = self._wave_handlers.try_get(wave.kind)
-        if found:
+        if handler is not None:
             self._run_handler(handler, wave, channel.source, f'волны «{wave.kind}»')
+        # Локальное событие — задачей цикла, не из потока читателя: эмит берёт `KernelLock`, а при замершем мире
+        # (мировой лок) замок у держателя — читатель, вставший на нём, не прочитал бы «отомри» (записка 1.15 §1.2).
         if self._kernel.is_alive():
-            self.kernel_broadcast_received_atomic(wave, channel.source)
+            schedule_or_defer_kernel_task(self._kernel, TaskHandle(f'channels.arrived:{wave.kind}'),
+                                          self._arrived_async, (wave, channel.source), context=detached_context(),
+                                          reason='приёме волны')
+
+    async def _arrived_async(self, wave, source):
+        if self._kernel.is_alive():
+            self.kernel_broadcast_received_atomic(wave, source)
 
     def _run_handler(self, handler, value, where, what):
         try:

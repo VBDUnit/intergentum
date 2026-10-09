@@ -222,9 +222,27 @@ CHANNELS_SETTING_SPECS = {
     'container_pids_limit': (1024, 'positive_int'),
     'container_shm_size': ('256m', 'str'),
 }
+WORLD_LOCK_SETTING_SPECS = {
+    # Реестр таймаутов мирового лока — в одном месте (навык `kernel-lock` §9; ТЗ 1.15 §2.2). Длительности, не
+    # абсолюты: монотонные часы разных миров несравнимы.
+    # Дедлайн операции под локом по умолчанию: 5 с — порядок «дело в замершем мире» (снимок матрёшки, перекличка);
+    # дольше мир стоять не должен, кому надо дольше — задаёт явно при захвате.
+    'world_lock_grant_deadline': (5.0, 'positive_seconds'),
+    # Запас арбитра сверх дедлайна до протухания гранта: 1 с — доставка «освободи» по дереву с запасом на
+    # загруженную машину; меньше — протухание ловило бы честные освобождения в пути.
+    'world_lock_expiry_margin': (1.0, 'positive_seconds'),
+    # Ожидание подтверждений «залочился»/«разлочился»: 2 с — волна проходит дерево за миллисекунды, запас —
+    # на процесс, которому только что дали замок, и на контейнер.
+    'world_lock_ack_deadline': (2.0, 'positive_seconds'),
+    # Самоотпуск мира без «отомри»: обязан пережить дедлайн операции и оба ожидания, иначе дети отмирают посреди
+    # дела (инвариант проверяется ниже): 9 с > 5 + 2 + 1.
+    'world_lock_self_release': (9.0, 'positive_seconds'),
+}
+
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,
-                       **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS, **CHANNELS_SETTING_SPECS}
+                       **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS, **CHANNELS_SETTING_SPECS,
+                       **WORLD_LOCK_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 
@@ -298,6 +316,14 @@ def validate_block_settings(given):
             raise ValueError(f'{prefix}cluster_bytes меньше 16 КиБ: разметка кластера съест его целиком')
     if out['block_header_size'] > out['block_always_cold_threshold']:
         raise ValueError('block_header_size больше block_always_cold_threshold: меняющих температуру блоков не будет')
+    floor = out['world_lock_grant_deadline'] + out['world_lock_ack_deadline'] + out['world_lock_expiry_margin']
+    if out['world_lock_self_release'] <= floor:
+        raise ValueError(
+            f'world_lock_self_release ({out["world_lock_self_release"]}) обязан быть больше суммы '
+            f'world_lock_grant_deadline + world_lock_ack_deadline + world_lock_expiry_margin '
+            f'({out["world_lock_grant_deadline"]} + {out["world_lock_ack_deadline"]} + '
+            f'{out["world_lock_expiry_margin"]} = {floor}): иначе миры отпускают замок раньше, чем инициатор поймёт, '
+            f'что подтверждений не будет (навык kernel-lock §9)')
     if out['block_swap_hysteresis_bytes'] >= out['block_swap_target_bytes']:
         raise ValueError('block_swap_hysteresis_bytes не меньше block_swap_target_bytes: мёртвая зона шире цели')
     if out['block_max_read_bytes'] < out['block_always_cold_threshold']:

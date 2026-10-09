@@ -267,6 +267,7 @@ kernel_class = [
     "KernelSubsystem",
     "KernelToolManager",
     "KernelUnpackContext",
+    "KernelWorldLockManager",
 ]
 
 global_variable = [
@@ -1702,7 +1703,7 @@ module = [
 
 [counts]
 kernel_function = 238
-kernel_class = 24
+kernel_class = 25
 global_variable = 3
 act = 114
 assertion = 202
