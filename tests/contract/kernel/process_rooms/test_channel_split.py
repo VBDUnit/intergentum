@@ -8,7 +8,8 @@ from kernel.channels import BROADCAST_ARRIVED, StdioHandleContext
 from kernel.events import FORM_SYNC
 from kernel.serialization.record import Record
 from tests.contract.kernel.process_rooms._support import (DEADLINE, PROTOCOL_TEXT, ChannelsAsyncContractCase, Finish,
-                                                          LaunchParams, Peer, Wave, as_module, text, wait_until)
+                                                          LaunchParams, Peer, Wave, as_module, text,
+                                                          wait_until_async)
 from kernel.entities.activity import AgentActivityParams
 from kernel.entities.identifiers import AgentActivityId, RoomId
 
@@ -50,10 +51,11 @@ class SplitTest(ChannelsAsyncContractCase):
         self.assertIsInstance(owner_first, LaunchParams)
         self.assertEqual(owner_first.room_id, launch.room_id)
         self.assertIsInstance(owner_second, Finish)
-        self.assertTrue(wait_until(lambda: len(seen) == 1), 'волна ушла ядру и подняла локальное событие')
+        self.assertTrue(await wait_until_async(lambda: len(seen) == 1), 'волна ушла ядру и подняла локальное событие')
         self.assertEqual(seen[0].wave_id, wave.wave_id)
         self.assertEqual(seen[0].payload, {'n': 1})
-        self.assertTrue(wait_until(lambda: len(self.notifications(kernel, 'channels.unknown_object')) == 2),
+        # Оповещения из потока читателя приходят задачами цикла (ТЗ 1.15 §1 п.29) — ждать их надо, отдавая цикл.
+        self.assertTrue(await wait_until_async(lambda: len(self.notifications(kernel, 'channels.unknown_object')) == 2),
                         'чужой объект и незнакомая метка — оповещение и сброс, каждое')
         self.assertEqual(channel.messages_pending(), 0, 'волна не попала к потребителю сообщений')
         self.assertEqual(channel.owner_objects_pending(), 0, 'волна не попала к владельцу')
@@ -109,7 +111,8 @@ class ChaosTest(ChannelsAsyncContractCase):
             await asyncio.wait_for(channel.pop_message_async(), DEADLINE)
         self.assertTrue(channel.is_closed)
         self.assertEqual(channel.close_reason, 'protocol_error')
-        self.assertTrue(self.notifications(kernel, 'channels.protocol_error'))
+        self.assertTrue(await wait_until_async(lambda: self.notifications(kernel, 'channels.protocol_error')),
+                        'оповещение читателя — задачей цикла (ТЗ 1.15 §1 п.29)')
 
     async def test_end_of_stream_is_a_closed_channel_after_the_last_units(self):
         from kernel.transport import TransportClosedError
