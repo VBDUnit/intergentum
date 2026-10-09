@@ -76,6 +76,51 @@ async def stand_fill(prefix, count):
     return 'заполнено'
 
 
+async def stand_hold_lock(seconds):
+    """Взять мировой лок (грант у арбитра корня по волне), подержать, отпустить; вехи — в ленту (стенд 1.15а)."""
+    ctx = state.CTX
+    me = ctx.kernel_get_current_activity_atomic()
+    token = await ctx.kernel_world_lock_acquire_async()
+    me.add_message_atomic(Message((TextChunk('granted'),)))
+    await asyncio.sleep(float(seconds))
+    await ctx.kernel_world_lock_release_async(token)
+    return 'released'
+
+
+async def stand_hang_named(name):
+    """Назвать свою корневую и свой pid глобальными переменными `name` / `name_pid`, затем висеть до сноса."""
+    from kernel.acts import names as act_names
+    ctx = state.CTX
+    me = ctx.kernel_get_current_activity_atomic()
+    ctx.kernel_global_set_atomic(name, me.id.value)
+    ctx.kernel_global_set_atomic(name + '_pid', ctx.kernel_get_act_atomic(act_names.PID_ACT_NAME).run().value)
+    while True:
+        await asyncio.sleep(QUANTUM)
+
+
+async def stand_nest_named():
+    """Корень ребёнка, заводящий процессную комнату-внука с корнем `stand_hang_named('grand_root_id')` и ждущий
+    волну `stand.ping`, чтобы снести её (стенд мирового лока на дереве из трёх миров)."""
+    from kernel.channels import BROADCAST_ARRIVED
+    from kernel.entities.activity import ToolLaunchParams
+    from kernel.events import FORM_SYNC
+    ctx = state.CTX
+    me = ctx.kernel_get_current_activity_atomic().id
+    room_id = ctx.kernel_create_tool_room_atomic(me, ToolLaunchParams('stand_hang_named', (('name', 'grand_root_id'),)),
+                                                 'process')
+    got = []
+    subscription = ctx.kernel_subscribe_atomic(
+        BROADCAST_ARRIVED, lambda payload: got.append(payload.kind) if payload.kind == 'stand.ping' else None, FORM_SYNC)
+    try:
+        while not got:
+            await asyncio.sleep(QUANTUM)
+    finally:
+        ctx.kernel_unsubscribe_atomic(subscription)
+    ctx.kernel_delete_room_long_atomic(room_id)
+    await ctx.kernel_wait_activity_gone_async(room_id)
+    return 'nest done'
+
+
 def configure_agent(agent, **arguments):
     agent.add_message_atomic(Message((TextChunk(f'задача: {arguments["task"]}'),)))
     return True
@@ -91,6 +136,11 @@ def register_tools(ctx):
                                     default_timeout=0)
     ctx.kernel_register_tool_atomic('stand_fill', stand_fill, DESCRIPTION, (_argument('prefix'), _argument('count')),
                                     default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_hold_lock', stand_hold_lock, DESCRIPTION, (_argument('seconds'),),
+                                    default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_hang_named', stand_hang_named, DESCRIPTION, (_argument('name'),),
+                                    default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_nest_named', stand_nest_named, DESCRIPTION, (), default_timeout=0)
     root = RoomAgentRootCreateParameters(configure_agent, isolation_argument='isolation', allow_local=True,
                                          allow_process=True)
     ctx.kernel_register_agent_room_tool_atomic('stand_agent_room', DESCRIPTION,
