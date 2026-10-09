@@ -49,7 +49,7 @@ class StorageTest(_StructuralMixin, SnapshotsAsyncContractCase):
         read, found = await self._read(kernel, path, bodies)
         self.assertIsInstance(read, SnapshotFrameI)
         self.assertEqual((read.kind, read.number, read.base), (FRAME_I, 1, None))
-        self.assertEqual(read.header.kernel_hash, kernel.kernel_hash)
+        self.assertEqual(read.header.kernel_hash, kernel.code_hash)
         self.assertEqual(found, {})
         self.assertEqual(len([r for r in read.records if r.label == frame_records.LABEL_ACTIVITY]), 2)
         empty = context.capture_frame()

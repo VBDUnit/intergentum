@@ -4,7 +4,7 @@
 
 | Вид | Имён |
 |---|---|
-| Функции ядра | 245 |
+| Функции ядра | 243 |
 | Классы ядра | 26 |
 | Глобальные переменные ядерного сегмента | 3 |
 | Акты внешнего взаимодействия | 114 |
@@ -18,7 +18,7 @@
 | Настройки | 393 |
 | Оповещения | 182 |
 | Модули | 43 |
-| **Конфликты** | **86** |
+| **Конфликты** | **84** |
 
 ### Пропущено по правилам
 
@@ -109,7 +109,6 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_emit_lazy_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:320, kernel/modules/context.py:348, kernel/modules/protocol.py:110 |  |
 | `kernel_emit_lazy_non_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:332, kernel/modules/context.py:352, kernel/modules/protocol.py:112 |  |
 | `kernel_emit_non_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:326, kernel/modules/context.py:356, kernel/modules/protocol.py:114 |  |
-| `kernel_environment` | — | kernel/kernel.py:347 |  |
 | `kernel_event_kind_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:187, kernel/modules/context.py:360, kernel/modules/protocol.py:116 |  |
 | `kernel_expand_includes_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:562, kernel/modules/context.py:250, kernel/modules/protocol.py:72 |  |
 | `kernel_expand_includes_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_roles.md | kernel/kernel.py:566, kernel/modules/context.py:254, kernel/modules/protocol.py:74 |  |
@@ -189,7 +188,6 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_global_set_atomic` | — | kernel/globals/manager.py:299, kernel/modules/context.py:669, kernel/modules/protocol.py:258 |  |
 | `kernel_global_try_get_atomic` | — | kernel/globals/manager.py:295, kernel/modules/context.py:673, kernel/modules/protocol.py:260 |  |
 | `kernel_has_stdio_handle_atomic` | — | kernel/channels/manager.py:295, kernel/modules/context.py:706, kernel/modules/protocol.py:271 |  |
-| `kernel_hash` | — | kernel/kernel.py:339 |  |
 | `kernel_hold_block_file_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:1022 |  |
 | `kernel_hold_swap_files_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | — |  |
 | `kernel_index_block_file_atomic` | — | kernel/blocks/manager.py:485 |  |
@@ -1824,7 +1822,6 @@ _канонические имена по именам арх-доков_
 - `kernel_discard_effector_atomic` — есть в коде (kernel/multimodal/manager.py:270), нет в доках
 - `kernel_discard_tool_atomic` — есть в коде (kernel/tools/manager.py:570), нет в доках
 - `kernel_drop_quarantine_atomic` — есть в коде (kernel/acts/manager.py:426), нет в доках
-- `kernel_environment` — есть в коде (kernel/kernel.py:347), нет в доках
 - `kernel_find_activity_atomic` — есть в коде (kernel/activities/manager.py:314, kernel/modules/context.py:498, kernel/modules/protocol.py:174), нет в доках
 - `kernel_find_current_tool_atomic` — есть в коде (kernel/modules/context.py:779, kernel/modules/protocol.py:303, kernel/tools/manager.py:658), нет в доках
 - `kernel_find_structure_kind_non_atomic` — есть в коде (kernel/serialization/structural/registry.py:127), нет в доках
@@ -1848,7 +1845,6 @@ _канонические имена по именам арх-доков_
 - `kernel_global_set_atomic` — есть в коде (kernel/globals/manager.py:299, kernel/modules/context.py:669, kernel/modules/protocol.py:258), нет в доках
 - `kernel_global_try_get_atomic` — есть в коде (kernel/globals/manager.py:295, kernel/modules/context.py:673, kernel/modules/protocol.py:260), нет в доках
 - `kernel_has_stdio_handle_atomic` — есть в коде (kernel/channels/manager.py:295, kernel/modules/context.py:706, kernel/modules/protocol.py:271), нет в доках
-- `kernel_hash` — есть в коде (kernel/kernel.py:339), нет в доках
 - `kernel_index_block_file_atomic` — есть в коде (kernel/blocks/manager.py:485), нет в доках
 - `kernel_mark_block_corrupted_atomic` — есть в коде (kernel/blocks/manager.py:721), нет в доках
 - `kernel_pin_block_file_atomic` — есть в коде (kernel/blocks/manager.py:795), нет в доках

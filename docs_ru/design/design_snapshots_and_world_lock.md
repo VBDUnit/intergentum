@@ -240,7 +240,7 @@ world_lock/` на `MemoryEndpoint`/`Peer`: арбитр, токены, инва�
   корень системы): хеш описывает код, который процесс исполняет, а код импортируется в процесс один раз —
   второе ядро в том же процессе (только тесты) исполняет те же байты, пересчитывать нечего. Цена первого расчёта —
   около 230 файлов, 2,5 МБ, десятки миллисекунд через акты; в тестах с тысячей ядер без кеша это были бы минуты.
-- Свойства `Kernel.kernel_hash`, `Kernel.kernel_environment` (кортеж `(система, релиз, машина, версия python)`,
+- Свойства `Kernel.code_hash`, `Kernel.environment` (кортеж `(система, релиз, машина, версия python)`,
   обычный кортеж — именованный кортеж акта в 078 не укладывается). Глобальные переменные пишет менеджер глобальных
   при старте корня хранилища (как язык и число ядер): `kernel_hash` — факт дерева (одна копия кода на машину и в
   контейнере тот же примонтированный корень); `kernel_local_environment` — факт машины, поэтому с префиксом
@@ -507,7 +507,7 @@ None, отпечаток | None, хеши | None, размер куска | None
 | Новое | Проверено | Почему не покрывает |
 |---|---|---|
 | `kernel/integrity.py: IntegrityChecker` | `kernel/modules/integrity.py` | привязан именем к модулям; переезд, не дубль |
-| `Kernel.kernel_hash`, `kernel_environment`, `kernel_table`, `KernelIntegrityError`, настройка `kernel_integrity_check` | `cpu_count`/`language`/`executable` | тот же образец, новые факты |
+| `Kernel.code_hash`, `Kernel.environment`, `kernel_table`, `KernelIntegrityError`, настройка `kernel_integrity_check` | `cpu_count`/`language`/`executable` | тот же образец, новые факты |
 | `ChangeJournal`, `SnapshotHooks` | `GlobalsHooks` (очередь + будильник) | нужны курсоры многих читателей, обрезка, потолок; будильник не нужен |
 | репортёр меты `set_change_reporter` | `set_leak_reporter`, `MutableObject.notify_change` | тик несёт только факт изменения, без ключа и значений |
 | `CaptureSettings`, `CaptureContext`, `Frame`, `DeferredBody`, `CapturedMessage` | `MessageSnapshot`, `FeedSnapshot`, `PackContext` | своя семантика (контракт п.5), сырая мета, отложенные тела |

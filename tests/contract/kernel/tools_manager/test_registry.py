@@ -20,10 +20,11 @@ class RegistrationGatesTest(ToolsContractCase):
         self.kernel = self.make_tools_kernel()
 
     def test_manager_starts_right_before_multimodal_and_reachable_as_kernel_tools(self):
-        # Тулы были последней подсистемой до захода 1.11г; мультимодальность встаёт после них (ТЗ 1.11г §2.5), а
-        # менеджер модулей — последним (заход 1.13: загрузка модулей дёргает всё остальное).
+        # Тулы были последней подсистемой до захода 1.11г; мультимодальность встаёт после них (ТЗ 1.11г §2.5), снимки —
+        # после мультимодальности (заход 1.15б, навык `kernel` §3), а менеджер модулей — последним (заход 1.13: загрузка
+        # модулей дёргает всё остальное).
         self.assertIsInstance(self.kernel.tools, KernelToolManager)
-        self.assertEqual(self.kernel.debug_snapshot()['started'][-3:], ('tools', 'multimodal', 'modules'))
+        self.assertEqual(self.kernel.debug_snapshot()['started'][-4:], ('tools', 'multimodal', 'snapshots', 'modules'))
 
     def test_sync_body_is_refused(self):
         with self.assertRaises(ToolRegistrationError) as caught:

@@ -53,8 +53,8 @@ class FrameKindsTest(SnapshotsContractCase):
         frame = context.capture_frame()
         header = self.header(frame)
         self.assertEqual(header.kind, FRAME_I)
-        self.assertEqual(header.kernel_hash, kernel.kernel_hash)
-        self.assertEqual(header.environment, kernel.kernel_environment)
+        self.assertEqual(header.kernel_hash, kernel.code_hash)
+        self.assertEqual(header.environment, kernel.environment)
         self.assertEqual(header.epoch, kernel.activities.world_epoch)
         self.assertEqual(header.world, tuple(kernel.globals.store_identity))
         self.assertEqual(header.context_id, context.id)
@@ -62,7 +62,7 @@ class FrameKindsTest(SnapshotsContractCase):
         self.assertIsNotNone(header.time)
         # То же — из байтов, стороной без ядра: заголовок — первая запись блока.
         unpacked = self.unpack(frame.bytes)
-        self.assertEqual(frame_records.parse_header(unpacked[0]).kernel_hash, kernel.kernel_hash)
+        self.assertEqual(frame_records.parse_header(unpacked[0]).kernel_hash, kernel.code_hash)
 
 
 class PostulateTest(SnapshotsContractCase):

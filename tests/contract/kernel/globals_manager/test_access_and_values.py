@@ -14,8 +14,8 @@ KERNEL_KEYS = ('kernel_local_cpu_count', 'kernel_hash', 'kernel_local_environmen
 
 
 def kernel_pairs(kernel):
-    return [('kernel_local_cpu_count', kernel.cpu_count), ('kernel_hash', kernel.kernel_hash),
-            ('kernel_local_environment', kernel.kernel_environment), ('kernel_pause', False),
+    return [('kernel_local_cpu_count', kernel.cpu_count), ('kernel_hash', kernel.code_hash),
+            ('kernel_local_environment', kernel.environment), ('kernel_pause', False),
             ('kernel_language', kernel.language)]
 
 

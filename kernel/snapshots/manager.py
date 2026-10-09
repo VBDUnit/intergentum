@@ -166,7 +166,7 @@ class KernelSnapshotManager(KernelSubsystem):
         settings = context.settings
         return fr.header(kind=kind, number=number, base=base, time=time, pid=system_acts.pid(),
                          world=tuple(kernel.globals.store_identity), epoch=kernel.activities.world_epoch,
-                         kernel_hash=kernel.kernel_hash, environment=kernel.kernel_environment,
+                         kernel_hash=kernel.code_hash, environment=kernel.environment,
                          module_hashes=tuple(sorted(kernel.modules.kernel_get_module_hashes_atomic().items())),
                          context_id=context.id,
                          selection=None if settings.rooms is None else tuple(room.value for room in settings.rooms),

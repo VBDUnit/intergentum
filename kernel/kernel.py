@@ -336,7 +336,7 @@ class Kernel:
             raise KernelIntegrityError(f'код ядра не сошёлся с таблицей хешей: {report.describe()}')
 
     @property
-    def kernel_hash(self):
+    def code_hash(self):
         """Хеш кода ядра (md5 перечня `kernel/` и `sync/`), только чтение: определён шагом сборки после старта менеджера
         актов; дубль — глобальная `kernel_hash`; снимок берёт отсюда, ни одного акта на кадр."""
         if self._kernel_hash is None:
@@ -344,7 +344,7 @@ class Kernel:
         return self._kernel_hash
 
     @property
-    def kernel_environment(self):
+    def environment(self):
         """Среда процесса `(система, релиз, машина, версия python)` из акта `sys.platform`, только чтение; дубль —
         глобальная `kernel_local_environment`."""
         if self._kernel_environment is None:

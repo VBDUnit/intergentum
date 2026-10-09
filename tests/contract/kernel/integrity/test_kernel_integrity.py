@@ -46,9 +46,9 @@ class IntegrityCheckerTest(ModulesContractCase):
         self.assertNotIn('kernel/lib/__pycache__', ' '.join(listing))
         self.assertTrue(all(not key.startswith('tests') for key in listing))
         self.assertEqual(listing, table_tool.compute(ROOT), 'две дороги — один перечень')
-        self.assertEqual(digest(listing), kernel.kernel_hash)
-        self.assertEqual(len(kernel.kernel_hash), 32)
-        self.assertNotEqual(digest(dict(listing, extra='0' * 32)), kernel.kernel_hash)
+        self.assertEqual(digest(listing), kernel.code_hash)
+        self.assertEqual(len(kernel.code_hash), 32)
+        self.assertNotEqual(digest(dict(listing, extra='0' * 32)), kernel.code_hash)
 
     def test_table_in_the_repository_matches_the_code(self):
         with open(TABLE, 'rb') as f:
@@ -60,11 +60,11 @@ class IntegrityCheckerTest(ModulesContractCase):
     def test_environment_comes_from_the_platform_act(self):
         kernel = self.make_modules_kernel()
         info = kernel.acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value
-        self.assertEqual(kernel.kernel_environment, tuple(info))
-        self.assertIs(type(kernel.kernel_environment), tuple)
-        self.assertEqual(len(kernel.kernel_environment), 4)
-        self.assertEqual(kernel.globals.kernel_global_get_atomic('kernel_hash'), kernel.kernel_hash)
-        self.assertEqual(kernel.globals.kernel_global_get_atomic('kernel_local_environment'), kernel.kernel_environment)
+        self.assertEqual(kernel.environment, tuple(info))
+        self.assertIs(type(kernel.environment), tuple)
+        self.assertEqual(len(kernel.environment), 4)
+        self.assertEqual(kernel.globals.kernel_global_get_atomic('kernel_hash'), kernel.code_hash)
+        self.assertEqual(kernel.globals.kernel_global_get_atomic('kernel_local_environment'), kernel.environment)
 
     def test_module_hashes_for_the_frame_header(self):
         kernel = self.make_modules_kernel()
@@ -96,13 +96,13 @@ class KernelTableCheckTest(ModulesContractCase):
     def test_missing_table_and_disabled_check_are_info_only(self):
         kernel = self._kernel(None)
         self.assertEqual(len(self.notifications(kernel, 'kernel.integrity_unchecked', SEVERITY_INFO)), 1)
-        self.assertEqual(len(kernel.kernel_hash), 32, 'хеш считается всё равно')
+        self.assertEqual(len(kernel.code_hash), 32, 'хеш считается всё равно')
         kernel.shutdown()
         broken = dict(table_tool.compute(ROOT))
         broken['kernel/kernel.py'] = '0' * 32
         kernel = self._kernel({'files': broken}, kernel_integrity_check=False)
         self.assertEqual(len(self.notifications(kernel, 'kernel.integrity_disabled', SEVERITY_INFO)), 1)
-        self.assertEqual(len(kernel.kernel_hash), 32)
+        self.assertEqual(len(kernel.code_hash), 32)
         self.assert_no_warnings(kernel, allowed=('blocks.swap_disabled',))
 
     def test_table_shape_is_checked(self):
