@@ -10,18 +10,22 @@
 import os
 
 from kernel.world_lock import (WAVE_DO, WAVE_DONE, WAVE_EXPIRED, WAVE_FREEZE, WAVE_FROZEN, WAVE_GRANT, WAVE_RELEASE,
-                               WAVE_REQUEST, WAVE_THAW, WAVE_THAWED)
+                               WAVE_REQUEST, WAVE_THAW, WAVE_THAWED, WAVE_WITHDRAW)
 from tests.contract.kernel.process_rooms._support import (DEADLINE, ChannelsAsyncContractCase, ChannelsContractCase,
                                                           Peer, Wave, as_module, wait_until, wait_until_async)
 
 __all__ = ('LOCK_SETTINGS', 'WorldLockContractCase', 'WorldLockAsyncContractCase', 'Peer', 'Wave', 'DEADLINE',
            'as_module', 'wait_until', 'wait_until_async', 'wave', 'token_bytes', 'WAVE_REQUEST', 'WAVE_GRANT',
            'WAVE_RELEASE', 'WAVE_FREEZE', 'WAVE_FROZEN', 'WAVE_DO', 'WAVE_DONE', 'WAVE_THAW', 'WAVE_THAWED',
-           'WAVE_EXPIRED')
+           'WAVE_EXPIRED', 'WAVE_WITHDRAW', 'QUEUE_TIMEOUT')
 
 #: Реестр таймаутов лока для тестов: протухание и самоотпуск — за доли секунды; инвариант: 1.0 > 0.2 + 0.3 + 0.1.
 LOCK_SETTINGS = dict(world_lock_grant_deadline=0.2, world_lock_expiry_margin=0.1, world_lock_ack_deadline=0.3,
                      world_lock_self_release=1.0)
+
+
+#: Ожидание гранта в очереди в тестах, где очередь не испытывается (§1 п.30: параметр обязателен).
+QUEUE_TIMEOUT = 5.0
 
 
 def token_bytes():

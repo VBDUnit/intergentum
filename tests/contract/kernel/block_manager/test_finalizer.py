@@ -10,8 +10,14 @@ import time
 from kernel.blocks import COLD, BlockStateError
 from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, THRESHOLD, payload
 
-#: Потолок «ничего тяжёлого»: обратный вызов — один `deque.append`; 50 мс — с запасом на сборку мусора в CI.
+#: Потолок «ничего тяжёлого» сверх эталонной сборки: обратный вызов — один `deque.append`; 50 мс — с запасом на CI.
 LIGHT = 0.05
+
+
+def _collect_seconds():
+    started = time.perf_counter()
+    gc.collect()
+    return time.perf_counter() - started
 
 
 class FinalizerTest(BlocksAsyncContractCase):
@@ -21,11 +27,12 @@ class FinalizerTest(BlocksAsyncContractCase):
         await kernel.blocks.kernel_request_temperature_async(block, COLD)
         swap_path = self.swap_path_of(block)
         key = block.key
-        started = time.perf_counter()
+        # Меряется цена обратного вызова, а не вся сборка мусора процесса: та зависит от размера кучи (после полутора
+        # тысяч тестов в одном процессе — десятки миллисекунд). Эталон — та же сборка без смерти блока, лучшая из трёх.
+        baseline = min(_collect_seconds() for _ in range(3))
         del block
-        gc.collect()
-        elapsed = time.perf_counter() - started
-        self.assertLess(elapsed, LIGHT)
+        elapsed = _collect_seconds()
+        self.assertLess(elapsed - baseline, LIGHT, f'сборка с финализатором {elapsed:.4f} с, эталон {baseline:.4f} с')
         state = kernel.blocks.kernel_get_swap_state_atomic()
         self.assertEqual(state.tombstones, 1)
         self.assertTrue(os.path.exists(swap_path), 'финализатор не трогает диск — это делает такт')

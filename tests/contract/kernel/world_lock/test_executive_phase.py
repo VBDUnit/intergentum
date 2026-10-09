@@ -7,7 +7,7 @@ from kernel.entities.activity import AgentActivityParams
 from kernel.world_lock import (WAVE_DO, WAVE_DONE, WAVE_FREEZE, WAVE_FROZEN, WAVE_THAW, WAVE_THAWED,
                                WorldLockAbortedError)
 from sync.threads import spawn_thread
-from tests.contract.kernel.world_lock._support import (LOCK_SETTINGS, WorldLockContractCase, as_module, token_bytes,
+from tests.contract.kernel.world_lock._support import (LOCK_SETTINGS, QUEUE_TIMEOUT, WorldLockContractCase, as_module, token_bytes,
                                                        wait_until, wave)
 from tests.contract.sync._support import deadline_sanity
 
@@ -31,7 +31,7 @@ class ExecutivePhaseTest(WorldLockContractCase):
     def _grant(self, kernel):
         import asyncio
         with as_module('tester'):
-            return asyncio.run(kernel.world_lock.kernel_world_lock_acquire_async())
+            return asyncio.run(kernel.world_lock.kernel_world_lock_acquire_async(QUEUE_TIMEOUT))
 
     def test_without_a_token_the_check_is_local_under_the_process_lock(self):
         kernel, room_id = self._kernel_with_room()

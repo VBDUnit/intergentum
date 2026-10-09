@@ -50,7 +50,7 @@ class WorldLockStandTest(ProcessRoomStandCase):
             local = kernel.world_lock.kernel_check_activities_exist_long_atomic((child_root,))
         self.assertEqual(local, {child_root: False}, 'локально корневой ребёнка нет')
         with as_module('tester'):
-            token = await kernel.world_lock.kernel_world_lock_acquire_async()
+            token = await kernel.world_lock.kernel_world_lock_acquire_async(CHILD_DEADLINE)
         # Исполнительная фаза блокирует поток вызывающего намеренно (мир стоит), поэтому носитель — в потоке слоя,
         # а цикл теста живёт и обслуживает каналы детей.
         from sync.threads import spawn_thread
@@ -78,7 +78,7 @@ class WorldLockStandTest(ProcessRoomStandCase):
                                                CHILD_DEADLINE * 2), 'внук поднялся')
         grand_root = kernel.globals.kernel_global_try_get_atomic('grand_root_id')[1]
         with as_module('tester'):
-            token = await kernel.world_lock.kernel_world_lock_acquire_async()
+            token = await kernel.world_lock.kernel_world_lock_acquire_async(CHILD_DEADLINE)
         from sync.threads import spawn_thread
         from tests.contract.sync._support import deadline_sanity
 
@@ -109,7 +109,7 @@ class WorldLockStandTest(ProcessRoomStandCase):
         os.kill(pid_b, signal.SIGSTOP)
         self.addCleanup(lambda: os.kill(pid_b, signal.SIGCONT) if _alive(pid_b) else None)
         with as_module('tester'):
-            token = await kernel.world_lock.kernel_world_lock_acquire_async()
+            token = await kernel.world_lock.kernel_world_lock_acquire_async(CHILD_DEADLINE)
         from sync.threads import spawn_thread
         from tests.contract.sync._support import deadline_sanity
 

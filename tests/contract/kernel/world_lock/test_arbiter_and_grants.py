@@ -4,11 +4,13 @@
 протухание по «дедлайн + запас» / вложенный захват — отказ / чужое освобождение — отказ; проситель ждёт грант живым."""
 import asyncio
 
-from kernel.world_lock import Arbiter, GrantToken, WorldLockNestedError, WorldLockTokenError
-from tests.contract.kernel.world_lock._support import (LOCK_SETTINGS, WAVE_FREEZE, WAVE_FROZEN, WAVE_GRANT,
-                                                       WAVE_RELEASE, WAVE_REQUEST, WAVE_THAW, WAVE_THAWED,
-                                                       WorldLockAsyncContractCase, WorldLockContractCase, as_module,
-                                                       token_bytes, wait_until, wait_until_async, wave)
+from kernel.world_lock import (Arbiter, GrantToken, WorldLockNestedError, WorldLockTimeoutError,
+                               WorldLockTokenError)
+from tests.contract.kernel.world_lock._support import (LOCK_SETTINGS, QUEUE_TIMEOUT, WAVE_FREEZE, WAVE_FROZEN,
+                                                       WAVE_GRANT, WAVE_RELEASE, WAVE_REQUEST, WAVE_THAW, WAVE_THAWED,
+                                                       WAVE_WITHDRAW, WorldLockAsyncContractCase,
+                                                       WorldLockContractCase, as_module, token_bytes, wait_until,
+                                                       wait_until_async, wave)
 
 
 class ArbiterLogicTest(WorldLockContractCase):
@@ -65,19 +67,34 @@ class ArbiterLogicTest(WorldLockContractCase):
         self.assertEqual(arbiter.expire(now=5.4, margin=0.5), (None, None), 'отсчёт — от выдачи, не от запроса')
         self.assertEqual(arbiter.expire(now=6.1, margin=0.5), (b, None))
 
+    def test_withdraw_removes_a_waiter_and_releases_a_holder(self):
+        """Отзыв запроса (§1 п.30): ждущий — просто убран; токен, уже ставший держателем, — отдан следующему, как при
+        освобождении; незнакомый токен — тишина (`None`)."""
+        arbiter = Arbiter()
+        a, b, c = token_bytes(), token_bytes(), token_bytes()
+        arbiter.request(a, 1.0, 'a', now=0.0)
+        arbiter.request(b, 1.0, 'b', now=0.0)
+        arbiter.request(c, 1.0, 'c', now=0.0)
+        self.assertIsNone(arbiter.withdraw(b, now=0.1), 'ждущий убран, грант никому не переходит')
+        self.assertEqual(arbiter.queue, (c,))
+        self.assertEqual(arbiter.withdraw(a, now=0.2), c, 'отзыв держателя — освобождение: грант следующему')
+        self.assertEqual(arbiter.holder, c)
+        self.assertIsNone(arbiter.withdraw(token_bytes(), now=0.3), 'чужой токен — ничего')
+        self.assertEqual(arbiter.holder, c)
+
 
 class RootDoorsTest(WorldLockAsyncContractCase):
     async def test_root_acquires_itself_without_waves_and_nested_is_refused(self):
         kernel, _ = self.make_lock_kernel()
         self.assertTrue(kernel.world_lock.is_arbiter, 'без канала вверх процесс — корень и арбитр')
         with as_module('tester'):
-            token = await kernel.world_lock.kernel_world_lock_acquire_async()
+            token = await kernel.world_lock.kernel_world_lock_acquire_async(QUEUE_TIMEOUT)
         self.assertIsInstance(token, GrantToken)
         self.assertEqual(len(token.value), 16)
         self.assertEqual(token.deadline, LOCK_SETTINGS['world_lock_grant_deadline'], 'дедлайн по умолчанию — из настроек')
         with self.assertRaises(WorldLockNestedError):
             with as_module('tester'):
-                await kernel.world_lock.kernel_world_lock_acquire_async()
+                await kernel.world_lock.kernel_world_lock_acquire_async(QUEUE_TIMEOUT)
         with self.assertRaises(WorldLockTokenError):
             with as_module('tester'):
                 await kernel.world_lock.kernel_world_lock_release_async(GrantToken(token_bytes(), 1.0))
@@ -118,12 +135,81 @@ class RootDoorsTest(WorldLockAsyncContractCase):
         self.assertTrue(await wait_until_async(lambda: self.notifications(kernel, 'world_lock.stale_release', 'WARNING')))
         self.assertEqual(kernel.world_lock.debug_snapshot()['holder'], tb, 'держатель не сменился')
 
+    async def test_queue_timeout_is_mandatory_and_positive(self):
+        kernel, _ = self.make_lock_kernel()
+        with self.assertRaises(TypeError):
+            with as_module('tester'):
+                await kernel.world_lock.kernel_world_lock_acquire_async()
+        for bad in (0, -1.0, True, 'soon'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                with as_module('tester'):
+                    await kernel.world_lock.kernel_world_lock_acquire_async(bad)
+
+    async def test_root_waiter_that_times_out_in_the_queue_is_withdrawn(self):
+        """§1 п.30: занято → второй проситель (чужой мир волной) получил бы грант по освобождению; свой проситель с
+        таймаутом очереди уходит с `WorldLockTimeoutError`, из очереди убран, освобождение держателя ему гранта не даёт."""
+        kernel, _ = self.make_lock_kernel()
+        _a, peer_a = self.world(kernel, 'a')
+        ta = token_bytes()
+        peer_a.send_object(wave(WAVE_REQUEST, token=ta, deadline=5.0, world=['a']))
+        self.assertIsNotNone(await self.wave_from_async(peer_a, WAVE_GRANT, token=ta), 'мир a держит')
+        with self.assertRaises(WorldLockTimeoutError):
+            with as_module('tester'):
+                await kernel.world_lock.kernel_world_lock_acquire_async(0.2)
+        self.assertEqual(kernel.world_lock.debug_snapshot()['queue'], 0, 'из очереди арбитра убран')
+        peer_a.send_object(wave(WAVE_RELEASE, token=ta))
+        self.assertTrue(await wait_until_async(lambda: kernel.world_lock.debug_snapshot()['holder'] is None),
+                        'освобождение — никому: ушедший проситель грант не получает')
+        with as_module('tester'):
+            token = await kernel.world_lock.kernel_world_lock_acquire_async(QUEUE_TIMEOUT)
+            await kernel.world_lock.kernel_world_lock_release_async(token)
+        self.assertFalse(self.notifications(kernel, 'world_lock.grant_expired', 'WARNING'))
+
+    async def test_withdraw_wave_removes_a_waiter_or_releases_the_holder(self):
+        """Отзыв чужого мира волной: ждущий убран; держатель — освобождён, грант следующему."""
+        kernel, _ = self.make_lock_kernel()
+        _a, peer_a = self.world(kernel, 'a')
+        _b, peer_b = self.world(kernel, 'b')
+        ta, tb = token_bytes(), token_bytes()
+        peer_a.send_object(wave(WAVE_REQUEST, token=ta, deadline=5.0, world=['a']))
+        self.assertIsNotNone(await self.wave_from_async(peer_a, WAVE_GRANT, token=ta))
+        peer_b.send_object(wave(WAVE_REQUEST, token=tb, deadline=5.0, world=['b']))
+        self.assertTrue(await wait_until_async(lambda: kernel.world_lock.debug_snapshot()['queue'] == 1))
+        peer_b.send_object(wave(WAVE_WITHDRAW, token=tb))
+        self.assertTrue(await wait_until_async(lambda: kernel.world_lock.debug_snapshot()['queue'] == 0), 'b убран')
+        peer_b.send_object(wave(WAVE_REQUEST, token=tb, deadline=5.0, world=['b']))
+        self.assertTrue(await wait_until_async(lambda: kernel.world_lock.debug_snapshot()['queue'] == 1))
+        peer_a.send_object(wave(WAVE_WITHDRAW, token=ta))                # отзыв держателя = освобождение
+        self.assertIsNotNone(await self.wave_from_async(peer_b, WAVE_GRANT, token=tb), 'грант ушёл b')
+        peer_b.send_object(wave(WAVE_RELEASE, token=tb))
+        self.assertTrue(await wait_until_async(lambda: kernel.world_lock.debug_snapshot()['holder'] is None))
+        self.assert_no_warnings(kernel)
+
+    async def test_child_that_times_out_sends_withdraw_up_and_ignores_a_late_grant(self):
+        """Ребёнок: запрос вверх волной; грант не пришёл за таймаут → `withdraw` вверх, `WorldLockTimeoutError`;
+        грант, долетевший после отзыва, игнорируется — мир гранта не держит."""
+        kernel, up = self.make_lock_kernel(uplink='native')
+        with self.assertRaises(WorldLockTimeoutError):
+            with as_module('tester'):
+                await kernel.world_lock.kernel_world_lock_acquire_async(0.2)
+        request = await self.wave_from_async(up, WAVE_REQUEST)
+        mine = request.value.payload['token']
+        withdraw = await self.wave_from_async(up, WAVE_WITHDRAW, token=mine)
+        self.assertIsNotNone(withdraw, 'отзыв ушёл вверх с тем же токеном')
+        up.send_object(wave(WAVE_GRANT, token=mine))                    # запоздалый грант
+        await asyncio.sleep(0.1)
+        self.assertIsNone(kernel.world_lock.debug_snapshot()['grant'], 'запоздалый грант не принят')
+        with self.assertRaises(WorldLockTokenError):
+            with as_module('tester'):
+                await kernel.world_lock.kernel_world_lock_release_async(GrantToken(mine, 1.0))
+        self.assert_no_warnings(kernel)
+
     async def test_child_awaits_the_grant_alive_and_serves_a_foreign_freeze_meanwhile(self):
         """Проситель ждёт грант обычным `await`: пока корень молчит, чужое «замри» исполняется штатно (п.11)."""
         kernel, up = self.make_lock_kernel(uplink='native')
         self.assertFalse(kernel.world_lock.is_arbiter, 'с каналом вверх арбитра у процесса нет')
         with as_module('tester'):
-            waiting = asyncio.ensure_future(kernel.world_lock.kernel_world_lock_acquire_async(deadline=1.0))
+            waiting = asyncio.ensure_future(kernel.world_lock.kernel_world_lock_acquire_async(QUEUE_TIMEOUT, deadline=1.0))
         request = await self.wave_from_async(up, WAVE_REQUEST)
         self.assertIsNotNone(request, 'запрос ушёл вверх волной')
         mine = request.value.payload['token']

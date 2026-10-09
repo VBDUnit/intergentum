@@ -80,7 +80,7 @@ async def stand_hold_lock(seconds):
     """Взять мировой лок (грант у арбитра корня по волне), подержать, отпустить; вехи — в ленту (стенд 1.15а)."""
     ctx = state.CTX
     me = ctx.kernel_get_current_activity_atomic()
-    token = await ctx.kernel_world_lock_acquire_async()
+    token = await ctx.kernel_world_lock_acquire_async(LAUNCH_TIMEOUT)
     me.add_message_atomic(Message((TextChunk('granted'),)))
     await asyncio.sleep(float(seconds))
     await ctx.kernel_world_lock_release_async(token)
