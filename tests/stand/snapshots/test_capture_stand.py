@@ -74,7 +74,8 @@ class CaptureStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
         first = with_bodies.capture_frame()
         full_seconds = time.monotonic() - started
         self.assertEqual(first.kind, FRAME_I)
-        without.capture_frame()
+        first.release()
+        without.capture_frame().release()                   # у контекста без тел все тела отложены — скоупы закрыть
         state = module_state('snap_counter')
         stop = asyncio.Event()
         counter = [0]
