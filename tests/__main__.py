@@ -68,8 +68,10 @@ TIMEOUT_ENV = 'FMAOS_TEST_TIMEOUT'
 HANG_BACKSTOP = 30
 #: Код выхода процесса тестов при зависании (не 1 — чтобы отличать от обычного красного прогона).
 HANG_EXIT_CODE = 3
-#: Файл с именем идущего теста.
-CURRENT_TEST = os.path.join(TESTS_DIR, '_out', 'current_test.txt')
+#: Файл с именем идущего теста; `FMAOS_CURRENT_TEST` — свой путь (параллельные прогоны на одной машине и тест
+#: сторожа не делят один файл).
+CURRENT_TEST_ENV = 'FMAOS_CURRENT_TEST'
+CURRENT_TEST = os.environ.get(CURRENT_TEST_ENV) or os.path.join(TESTS_DIR, '_out', 'current_test.txt')
 #: Сколько самых медленных тестов показать в конце прогона.
 SLOWEST_SHOWN = 10
 

@@ -7,8 +7,10 @@
 выход с кодом 3; имя теста — ещё и в `tests/_out/current_test.txt`. Проверка — подпроцессом: сторож завершает
 процесс, в котором стоит."""
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 import unittest
@@ -33,9 +35,13 @@ HANGING = textwrap.dedent('''
 
 class HangWatchdogTest(FmaosTestCase):
     def test_hanging_test_is_stopped_with_all_stacks_and_its_name(self):
+        folder = tempfile.mkdtemp(prefix='runner-watchdog-')
+        self.addCleanup(shutil.rmtree, folder, True)
+        current = os.path.join(folder, 'current_test.txt')               # свой файл: соседний прогон его не тронет
+        environment = dict(os.environ, FMAOS_CURRENT_TEST=current)
         started = time.monotonic()
         done = subprocess.run([sys.executable, '-c', HANGING.format(root=ROOT)], capture_output=True, text=True,
-                              timeout=60, cwd=ROOT)
+                              timeout=60, cwd=ROOT, env=environment)
         self.assertLess(time.monotonic() - started, 30, 'зависание остановлено за секунды, не за минуты')
         self.assertNotEqual(done.returncode, 0)
         self.assertNotIn('сторож не сработал', done.stdout)
@@ -44,7 +50,7 @@ class HangWatchdogTest(FmaosTestCase):
         self.assertIn('Thread 0x', done.stderr, 'стеки всех потоков')
         self.assertIn('test_waits_forever', done.stderr.split('асинхронные задачи')[-1],
                       'стек асинхронной задачи показывает, где тест ждёт')
-        with open(os.path.join(ROOT, 'tests', '_out', 'current_test.txt'), encoding='utf-8') as stream:
+        with open(current, encoding='utf-8') as stream:
             self.assertIn('test_waits_forever', stream.read())
 
     def test_timeout_comes_from_the_environment_and_must_be_positive(self):
