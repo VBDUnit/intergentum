@@ -116,9 +116,8 @@ class LatePulseTest(SyncAsyncContractCase):
     async def test_pulse_wakes_exactly_one_even_when_the_first_waiter_is_in_the_gap(self):
         waiters = _AsyncWaiters()
         loop = asyncio.get_running_loop()
-        first = asyncio.ensure_future(waiters.wait(0.0))
-        await asyncio.sleep(0)
-        second = asyncio.ensure_future(waiters.wait(1.0))
+        first = asyncio.ensure_future(waiters.wait(0.0))        # оба ждуна стартуют одним проходом, в этом порядке:
+        second = asyncio.ensure_future(waiters.wait(1.0))       # первый — в очереди первым, его таймер — раньше
         await asyncio.sleep(0)
         self.assertEqual(len(waiters), 2)
         woken = []
