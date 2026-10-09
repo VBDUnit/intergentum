@@ -41,6 +41,7 @@
 | `world_lock.request` | проситель | арбитр (корень) | `token`, `deadline` (длительность операции), `world` |
 | `world_lock.grant` | арбитр | проситель (по своему токену) | `token` |
 | `world_lock.release` | держатель гранта | арбитр | `token` |
+| `world_lock.withdraw` | проситель, не дождавшийся гранта | арбитр | `token` (ждущий — убран; держатель — освобождён, ТЗ §1 п.30) |
 | `world_lock.freeze` | инициатор | каждый мир (поток-держатель) | `token`, `self_release` (длительность) |
 | `world_lock.frozen` | каждый мир | инициатор | `token`, `world`, `children` (число дочерних миров) |
 | `world_lock.do` | инициатор | каждый мир (поток-держатель) | `token`, `operation`, `arguments` |
@@ -85,7 +86,11 @@ None` (чужой или протухший токен — `WorldLockTokenError`
 протух → WARNING `world_lock.grant_expired`, грант следующему; запоздалое освобождение протухшего — WARNING
 `world_lock.stale_release`.
 
-Выдача гранта — волна `grant`; проситель ждёт её в `await` на `AsyncManualResetEvent` своего запроса, луп живой.
+Выдача гранта — волна `grant`; проситель ждёт её на `AsyncManualResetEvent` своего запроса квантами с проверкой
+«ядро живо», не дольше **обязательного** `queue_timeout` (ТЗ §1 п.30), луп живой. Не дождался → отзыв запроса:
+`Arbiter.withdraw(token, now)` — ждущий убран из очереди (`None`), токен-держатель отпущен как при `release`
+(вернуть следующего), незнакомый — `None`; у корня — `_arbiter_withdraw_atomic`, у ребёнка — волна `withdraw` вверх;
+затем `WorldLockTimeoutError`. Грант, долетевший после отзыва, игнорируется: запроса в `_pending` уже нет.
 Корень сам себе — вызов `_arbiter_request_atomic` без волн, ответ сразу или ожидание на том же событии.
 
 ### 1.4 Токен
