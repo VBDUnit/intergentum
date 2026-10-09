@@ -107,11 +107,14 @@ def main(argv=None):
         config = LaunchConfiguration.parse(sys.argv[1:] if argv is None else argv)
         settings = _settings(config, reader)
         table = reader.read_toml(config.modules_table_path, 'табель модулей') if config.modules_table_path else None
+        kernel_table = (reader.read_toml(config.kernel_table_path, 'таблица хешей ядра')
+                        if config.kernel_table_path else None)
     except (LaunchConfigurationError, LaunchFileError, SmallFileReaderError) as error:
         return _die(str(error))
     from kernel.kernel import Kernel
     kernel = Kernel(settings, bootlog_path=config.bootlog_path, boot_reads=reader.reads(),
-                    uplink=UplinkSpec(config.stdio_protocol, read_fd=0, write_fd=saved), launch=config)
+                    uplink=UplinkSpec(config.stdio_protocol, read_fd=0, write_fd=saved), launch=config,
+                    kernel_table=kernel_table)
     if config.modules_dir is not None:
         from kernel.modules import ModuleLoadError
         try:

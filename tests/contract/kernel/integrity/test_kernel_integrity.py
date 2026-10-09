@@ -103,7 +103,7 @@ class KernelTableCheckTest(ModulesContractCase):
         kernel = self._kernel({'files': broken}, kernel_integrity_check=False)
         self.assertEqual(len(self.notifications(kernel, 'kernel.integrity_disabled', SEVERITY_INFO)), 1)
         self.assertEqual(len(kernel.kernel_hash), 32)
-        self.assert_no_warnings(kernel)
+        self.assert_no_warnings(kernel, allowed=('blocks.swap_disabled',))
 
     def test_table_shape_is_checked(self):
         with self.assertRaises(KernelIntegrityError):

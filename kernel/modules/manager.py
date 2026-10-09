@@ -26,7 +26,8 @@ from kernel.entities.meta import Meta
 from kernel.lib.names import check_identifier, check_not_kernel_name
 from kernel.lib.toml_update import TomlUpdateError, update_values
 from kernel.lib.validation import ValidationError, validate
-from kernel.modules import discovery, integrity, loader
+from kernel.integrity import IntegrityChecker, digest
+from kernel.modules import discovery, loader
 from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
                                     JOURNAL_STDIO_HANDLE,
                                     JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
@@ -228,11 +229,12 @@ class KernelModuleManager(KernelSubsystem):
         return records
 
     def _check_integrity(self, records, fatal):
+        checker = IntegrityChecker(self._kernel.acts)
         for name, record in records.items():
             if record.state != STATE_DISCOVERED or record.entry.files is None:
                 continue
-            report = integrity.check(self._kernel.acts, record.path, record.manifest.hash_include,
-                                     record.manifest.hash_exclude, record.entry.files)
+            report = checker.check(record.path, record.manifest.hash_include, record.manifest.hash_exclude,
+                                   record.entry.files)
             if report.ok:
                 continue
             text = f'модуль «{name}»: перечень файлов не сошёлся с табелем — {report.describe()}'
@@ -560,6 +562,17 @@ class KernelModuleManager(KernelSubsystem):
         if state is not None and state not in STATES:
             raise ValueError(f'состояние модуля — одно из {STATES}, получено {state!r}')
         return tuple(record.info() for record in self._registry.values() if state is None or record.state == state)
+
+    @atomic_operation('modules.get_hashes')
+    def kernel_get_module_hashes_atomic(self):
+        """Хеши загруженных модулей для заголовка кадра снимка (ТЗ 1.15 §1 п.31): имя → дайджест перечня табеля
+        (`kernel.integrity.digest`), у модуля без защиты хешем — `None`."""
+        out = {}
+        for name in self._order:
+            record = self._registry.get(name)
+            if record is not None and record.state == STATE_LOADED:
+                out[name] = digest(record.entry.files) if record.entry.files is not None else None
+        return out
 
     @atomic_operation('modules.get_meta')
     def kernel_get_module_meta_atomic(self, name):

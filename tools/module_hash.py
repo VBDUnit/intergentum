@@ -22,7 +22,7 @@ from kernel.lib import module_hash  # noqa: E402 — после настройк
 USAGE = 'использование: python tools/module_hash.py <папка модуля> [--toml]'
 
 
-def _rule(folder):
+def rule_of(folder):
     """Шаблоны `hash_include` / `hash_exclude` из `settings.toml` модуля (их нет — пустые)."""
     path = os.path.join(folder, module_hash.SETTINGS_FILE)
     if not os.path.isfile(path):
@@ -57,7 +57,7 @@ def compute(folder):
     folder = os.path.abspath(folder)
     if not os.path.isdir(folder):
         raise FileNotFoundError(f'папка модуля не найдена: {folder}')
-    include, exclude = _rule(folder)
+    include, exclude = rule_of(folder)
     listing = {module_hash.RULE_KEY: module_hash.rule_digest(include, exclude)}
     for rel in module_hash.select(_entries(folder), include, exclude):
         listing[rel] = _digest(os.path.join(folder, rel))

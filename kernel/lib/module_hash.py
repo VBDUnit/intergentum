@@ -17,7 +17,7 @@ import hashlib
 
 from kernel.lib import wildcards
 
-__all__ = ('ALGORITHM', 'RULE_KEY', 'DEFAULT_INCLUDE', 'ALWAYS_EXCLUDE_DIRS', 'ALWAYS_EXCLUDE_FILES',
+__all__ = ('ALGORITHM', 'RULE_KEY', 'normalize', 'DEFAULT_INCLUDE', 'ALWAYS_EXCLUDE_DIRS', 'ALWAYS_EXCLUDE_FILES',
            'SETTINGS_FILE', 'IntegrityReport', 'select', 'rule_digest', 'compare')
 
 ALGORITHM = 'md5'
@@ -54,8 +54,12 @@ class IntegrityReport:
         return '; '.join(parts) if parts else 'расхождений нет'
 
 
-def _normalize(path):
+def normalize(path):
+    """Нормализованный путь перечня: разделитель `/`, без учёта регистра (порядок и сравнение — по нему)."""
     return path.replace('\\', '/').casefold()
+
+
+_normalize = normalize
 
 
 def _in_excluded_dir(parts):
