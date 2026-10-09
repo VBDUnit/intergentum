@@ -77,6 +77,7 @@ kernel_function = [
     "kernel_emit_lazy_atomic",
     "kernel_emit_lazy_non_atomic",
     "kernel_emit_non_atomic",
+    "kernel_environment",
     "kernel_event_kind_exists_atomic",
     "kernel_expand_includes_async",
     "kernel_expand_includes_non_atomic",
@@ -128,6 +129,7 @@ kernel_function = [
     "kernel_get_message_atomic",
     "kernel_get_message_tokens_non_atomic",
     "kernel_get_messages_tokens_non_atomic",
+    "kernel_get_module_hashes_atomic",
     "kernel_get_module_info_atomic",
     "kernel_get_module_meta_atomic",
     "kernel_get_module_names_atomic",
@@ -155,6 +157,7 @@ kernel_function = [
     "kernel_global_set_atomic",
     "kernel_global_try_get_atomic",
     "kernel_has_stdio_handle_atomic",
+    "kernel_hash",
     "kernel_hold_block_file_atomic",
     "kernel_hold_swap_files_atomic",
     "kernel_index_block_file_atomic",
@@ -163,6 +166,7 @@ kernel_function = [
     "kernel_insert_message_at_atomic",
     "kernel_is_file_used_by_block_atomic",
     "kernel_is_snapshot_loading_atomic",
+    "kernel_listing",
     "kernel_load_modules_non_atomic",
     "kernel_mark_block_corrupted_atomic",
     "kernel_module_exists_atomic",
@@ -174,6 +178,7 @@ kernel_function = [
     "kernel_pin_block_file_atomic",
     "kernel_place_message_atomic",
     "kernel_read_block_async",
+    "kernel_read_snapshot_async",
     "kernel_reclassify_block_atomic",
     "kernel_register_act_atomic",
     "kernel_register_agent_room_tool_atomic",
@@ -187,7 +192,9 @@ kernel_function = [
     "kernel_register_structure_kind_non_atomic",
     "kernel_register_tool_atomic",
     "kernel_register_tool_room_tool_atomic",
+    "kernel_release_all_capture_contexts_of_atomic",
     "kernel_release_block_file_atomic",
+    "kernel_release_capture_context_atomic",
     "kernel_release_stdio_handle_of_atomic",
     "kernel_release_swap_files_atomic",
     "kernel_reload_module_async",
@@ -217,6 +224,7 @@ kernel_function = [
     "kernel_shadow_act_atomic",
     "kernel_shutdown_async",
     "kernel_spawn_self_process_async",
+    "kernel_state",
     "kernel_stop_tool_executions_of_atomic",
     "kernel_subscribe_atomic",
     "kernel_take_deferred_files_atomic",
@@ -240,6 +248,7 @@ kernel_function = [
     "kernel_wait_world_resumed_async",
     "kernel_world_lock_acquire_async",
     "kernel_world_lock_release_async",
+    "kernel_write_snapshot_async",
 ]
 
 kernel_class = [
@@ -255,6 +264,7 @@ kernel_class = [
     "KernelExternalActsManager",
     "KernelGateError",
     "KernelGlobalVariablesManager",
+    "KernelIntegrityError",
     "KernelLock",
     "KernelModuleManager",
     "KernelMultimodalManager",
@@ -1702,8 +1712,8 @@ module = [
 ]
 
 [counts]
-kernel_function = 238
-kernel_class = 25
+kernel_function = 247
+kernel_class = 26
 global_variable = 3
 act = 114
 assertion = 202
@@ -1716,4 +1726,4 @@ meta_key = 70
 setting = 393
 notification = 182
 module = 43
-conflicts = 79
+conflicts = 88

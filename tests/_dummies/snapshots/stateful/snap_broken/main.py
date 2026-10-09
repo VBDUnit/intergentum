@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Падающий модуль: обе функции состояния бросают — записи модуля в кадре нет, кадр отдаётся."""
+"""Падающий модуль: обе функции состояния бросают — записи модуля в кадре нет, кадр отдаётся. Стенд
+производительности выключает падение (`BROKEN = False`): ему нужен чистый замер, а не шум оповещений."""
+
+BROKEN = True
 
 
 def init(ctx):
@@ -12,11 +15,15 @@ def unload(ctx):
 
 
 def get_i_state(ctx, tool_activities):
-    raise RuntimeError('snap_broken: состояние недоступно')
+    if BROKEN:
+        raise RuntimeError('snap_broken: состояние недоступно')
+    return None
 
 
 def get_p_state(ctx, tool_activities, prev_i, prev_p_list):
-    raise RuntimeError('snap_broken: диф недоступен')
+    if BROKEN:
+        raise RuntimeError('snap_broken: диф недоступен')
+    return None
 
 
 def restore_state(ctx, i_state, p_state_list, load_params):

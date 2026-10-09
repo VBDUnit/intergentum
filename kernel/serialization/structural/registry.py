@@ -46,6 +46,10 @@ class ForeignFileChangedError(StructureError):
     """Чужой файл изменился между укладкой и приёмом: передача не удалась, байты не выдаются."""
 
 
+class DetachedBodyAbsentError(StructureError):
+    """Чтение тела, которого в передаче нет: отложено снимком (запись тела формы `deferred`, 1.15б)."""
+
+
 class DetachedBodyChangedError(StructureError):
     """Сторона без ядра: файл тела изменился до или во время чтения."""
 

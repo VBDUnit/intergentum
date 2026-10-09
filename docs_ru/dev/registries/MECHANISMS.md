@@ -141,6 +141,7 @@
 | `is_lambda` | `kernel/lib/callables.py` | Функция — лямбда: имени, по которому её найти, нет. |
 | `detect_text_encoding` | `kernel/lib/encoding.py` | `(имя кодека, уверенность)` по первым `SAMPLE_BYTES` байтам образца. |
 | `IntegrityReport` | `kernel/lib/module_hash.py` | Расхождения перечней: изменённые, пропавшие (в табеле, но нет в папке) и лишние (в папке под правилом, но нет |
+| `normalize` | `kernel/lib/module_hash.py` | Нормализованный путь перечня: разделитель `/`, без учёта регистра (порядок и сравнение — по нему). |
 | `select` | `kernel/lib/module_hash.py` | Выбрать из относительных путей `entries` те, что попадают под правило; вернуть кортеж в порядке |
 | `rule_digest` | `kernel/lib/module_hash.py` | Хеш правила включения: канонизированная запись шаблонов модуля. |
 | `compare` | `kernel/lib/module_hash.py` | Сверить перечень табеля `expected` с фактическим `actual` (оба — путь → хеш, включая `RULE_KEY`). |

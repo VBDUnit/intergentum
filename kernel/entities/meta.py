@@ -53,6 +53,14 @@ AREA_LOCAL = 'local'
 AREA_SEMILOCAL = 'semilocal'
 AREAS = (AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL)
 
+#: Виды носителей меты — для записей изменений меты в кадре снимка (1.15б): у активности, сообщения и чанка носитель
+#: — контейнер меты (`container()`), у модуля контейнера нет — носитель задаётся при рождении (`carrier=`).
+CARRIER_ACTIVITY = 'activity'
+CARRIER_MESSAGE = 'message'
+CARRIER_CHUNK = 'chunk'
+CARRIER_MODULE = 'module'
+CARRIERS = (CARRIER_ACTIVITY, CARRIER_MESSAGE, CARRIER_CHUNK, CARRIER_MODULE)
+
 #: Владелец, когда в контексте действия нет модуля: само ядро (его ключи — служебные, как `simple_category`).
 #: Алфавит имён ключей (арх 011 §2): латиница, цифры и `_.,;-+!^%&()[]{}#`; `/` и `*` — служебные, вне алфавита.
 KEY_ALPHABET = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.,;-+!^%&()[]{}#')
@@ -218,12 +226,19 @@ def _record_alive(record, epoch):
 class Meta(MutableObjectWithSubscribers):
     """Дополнительная информация сущности; поведение одинаково у сообщения, чанка, активности, тула, модуля."""
 
-    __slots__ = ('_store', '_host')
+    __slots__ = ('_store', '_host', '_carrier')
 
-    def __init__(self, name=None):
+    def __init__(self, name=None, *, carrier=None):
         MutableObjectWithSubscribers.__init__(self)
         self._store = ConcurrentDict(name if name is not None else f'meta@{id(self):x}', level=LEVEL_META)
         self._host = None
+        #: Носитель меты без контейнерного ребра (модуль: `('module', имя)`) — для репортёра изменений (1.15б); у
+        #: активности, сообщения, чанка носитель — контейнер (`container()`), здесь `None`.
+        self._carrier = carrier
+
+    @property
+    def carrier(self):
+        return self._carrier
 
     # --- привязка к сущности в ленте (ставит менеджер активностей) ---
 
@@ -303,7 +318,10 @@ class Meta(MutableObjectWithSubscribers):
         return False, None
 
     def all_pairs_raw(self):
-        """Все пары без фильтра — для снимков, снимаемых ядром (постулат снимков), не для модулей."""
+        """Все пары без фильтра — для снимков, снимаемых ядром (постулат снимков), не для модулей. Пустая мета —
+        без замка (подсказка словаря): у чанков и большинства сообщений меты нет, а снимок мира снимает их тысячами."""
+        if self._store.is_empty_hint():
+            return ()
         return tuple((visible_key(slot, record), record.value) for slot, record in self._store.snapshot())
 
     def restore_pairs_raw(self, entries):
@@ -325,8 +343,13 @@ class Meta(MutableObjectWithSubscribers):
             return
         by_slot = dict(items)
 
+        reporter = _change_reporter
+
         def decide(slot, found, record):
-            return True, by_slot[slot]
+            new = by_slot[slot]
+            if reporter is not None:
+                reporter(self, slot[0], slot[2], new.owner, found, record.value if found else None, True, new.value)
+            return True, new
         self._store.update_or_remove_many(tuple(by_slot), decide)
         self._tick()
 
@@ -476,11 +499,20 @@ class Meta(MutableObjectWithSubscribers):
                               if slot not in incoming and _writable(slot, record, owner)
                               and (area is None or slot[0] == area))
 
+            reporter = _change_reporter
+
             def decide(slot, found, record):
                 if slot in incoming:
                     _check_owner(slot, found, record, owner)
+                    if reporter is not None:
+                        reporter(self, slot[0], slot[2], _record_owner(slot, owner), found,
+                                 record.value if found else None, True, incoming[slot])
                     return True, MetaRecord(_record_owner(slot, owner), incoming[slot])
-                return (False, None) if found and _writable(slot, record, owner) else (found, record)
+                if found and _writable(slot, record, owner):
+                    if reporter is not None:
+                        reporter(self, slot[0], slot[2], record.owner, True, record.value, False, None)
+                    return False, None
+                return found, record
             self._store.update_or_remove_many(removable + tuple(incoming), decide)
             self._tick()
             return None
@@ -490,10 +522,15 @@ class Meta(MutableObjectWithSubscribers):
         """Одна операция по ключу под одним захватом: сверка владельца записи, затем `fn(найдено, прежнее значение)
         → (оставить, новое значение)`. Вернуть `(найдено, прежнее значение)`."""
         slot = storage_key(area, name, owner)
+        reporter = _change_reporter
 
         def step(found, record):
             _check_owner(slot, found, record, owner)
-            keep, value = fn(found, record.value if found else None)
+            old = record.value if found else None
+            keep, value = fn(found, old)
+            if reporter is not None and (keep or found):
+                reporter(self, area, name, _record_owner(slot, owner) if keep else record.owner, found, old, keep,
+                         value if keep else None)
             return keep, (MetaRecord(_record_owner(slot, owner), value) if keep else None)
         found, record = self._store.update_or_remove(slot, step)
         return found, (record.value if found else None)
@@ -501,10 +538,15 @@ class Meta(MutableObjectWithSubscribers):
     def _mutate_many(self, items, owner):
         """`items` — `((MetaKey, fn), …)`: та же сверка владельца у каждого ключа, всё под одним захватом, всё или ничего."""
         by_slot = {storage_key(key.area, key.name, key.owner): fn for key, fn in items}
+        reporter = _change_reporter
 
         def decide(slot, found, record):
             _check_owner(slot, found, record, owner)
-            keep, value = by_slot[slot](found, record.value if found else None)
+            old = record.value if found else None
+            keep, value = by_slot[slot](found, old)
+            if reporter is not None and (keep or found):
+                reporter(self, slot[0], slot[2], _record_owner(slot, owner) if keep else record.owner, found, old, keep,
+                         value if keep else None)
             return keep, (MetaRecord(_record_owner(slot, owner), value) if keep else None)
         return self._store.update_or_remove_many(tuple(by_slot), decide)
 
@@ -646,9 +688,21 @@ class _KeyScope:
 
 
 _leak_reporter = None
+#: Репортёр изменений меты (заход 1.15б; ставит подсистема снимков): `reporter(meta, area, name, owner, found, old,
+#: keep, new)` зовётся под замком ключа — изменение и его запись в журнал неразделимы, порядок записей равен порядку
+#: изменений. `owner` — владелец записи (новой при записи, прежней при удалении; у глобальных `None`), `found`/`old` —
+#: было ли и прежнее, `keep`/`new` — осталось ли и новое (`keep=False` — удаление). Репортёр обязан быть мгновенным и
+#: не брать замков (очередь без замка).
+_change_reporter = None
 
 
 def set_leak_reporter(reporter):
     """Куда финализатор брошенного скоупа шлёт предупреждение (ставит менеджер активностей: `_notify`)."""
     global _leak_reporter
     _leak_reporter = reporter
+
+
+def set_change_reporter(reporter):
+    """Репортёр изменений меты для журнала снимков (один на процесс); `None` — снять."""
+    global _change_reporter
+    _change_reporter = reporter

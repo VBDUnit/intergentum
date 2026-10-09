@@ -131,6 +131,13 @@ class KernelActivityManager(KernelSubsystem):
         #: событие). Запись заводит первый ждун, снимает смерть активности; ждун, ушедший раньше смерти, запись
         #: не трогает — её заберёт смерть, а до неё она стоит ровно столько же, сколько сама активность.
         self._death_waiters = ConcurrentDict('activities.death_waiters')
+        #: Крючок журнала снимков (1.15б): ставит подсистема снимков при старте (`attach_snapshot_hooks`); до неё и
+        #: после останова — `None`, менеджер ничего не пишет.
+        self._snapshot_hooks = None
+
+    def attach_snapshot_hooks(self, hooks):
+        """Подсистема снимков подключает (объект) или отключает (`None`) крючок журнала изменений."""
+        self._snapshot_hooks = hooks
 
     def _announce_death(self, activity_id):
         """Снятие с реестра состоялось: будим ждунов этой активности (из любого потока — в поток их цикла)."""
@@ -262,12 +269,18 @@ class KernelActivityManager(KernelSubsystem):
         feed._insert(index, message)
         message._bind(_MessageBinding(self, activity.id, message.id))
         self._mutations.increment()
+        hooks = self._snapshot_hooks
+        if hooks is not None:
+            hooks.note_message_placed(activity.id, activity.room_id, message, index)
 
     def _take_out(self, activity, message_id):
         message = activity._feed._remove(message_id)
         if message is not None:
             message._unbind()
             message._mark_deleted()
+            hooks = self._snapshot_hooks
+            if hooks is not None:
+                hooks.note_message_removed(activity.id, activity.room_id, message_id)
         return message
 
     # --- создание чанков (бинарный чанк рождается только здесь: блок — internal) ---
@@ -384,6 +397,9 @@ class KernelActivityManager(KernelSubsystem):
         if activity.emitter_id is not None:
             self._children.add_or_update(activity.emitter_id, (activity.id,), lambda ids: ids + (activity.id,))
         self._created.increment()
+        hooks = self._snapshot_hooks
+        if hooks is not None:
+            hooks.note_activity_created(activity)
 
     def _unregister(self, activity):
         self._registry.try_remove(activity.id)
@@ -700,6 +716,9 @@ class KernelActivityManager(KernelSubsystem):
         result.warn_if_vetoed(self._notify, 'activities.veto_ignored',
                               f'удаление активности {activity.id.value} — несущая механика пересылки, отменять поздно')
         self._unregister(activity)
+        hooks = self._snapshot_hooks
+        if hooks is not None:
+            hooks.note_activity_removed(activity.id, activity.kind, activity.room_id)
         self._announce_death(activity.id)
         activity._feed.unsubscribe(activity)
         if isinstance(activity, ToolActivity) and self._kernel.is_started('tools'):
@@ -1045,17 +1064,22 @@ class KernelActivityManager(KernelSubsystem):
         self._mutations.increment()
         self._emit_after(REMOVE, lambda: MessagePayload(activity_id=activity_id, message_id=message_id, message=message))
 
-    def _change(self, pair, activity, message, description, apply, *, data=True, meta=False):
+    def _change(self, pair, activity, message, description, apply, *, data=True, meta=False, append=False):
         """Изменение сообщения: события «перед/после» с флагами, между ними — `apply()` (внутренний код ядра).
         `description` — текст либо вызываемое: вычисляется только при сборке нагрузки (есть подписчики), чтобы
-        описание не рождало побочных эффектов вроде ленивого идентификатора чанка (второе ревью, R-09)."""
+        описание не рождало побочных эффектов вроде ленивого идентификатора чанка (второе ревью, R-09).
+        `append` — изменение есть добавка чанка в конец: журнал снимков запоминает число чанков до неё (1.15б)."""
         def payload():
             change = description() if callable(description) else description
             return MessageChangePayload(activity_id=activity.id, message_id=message.id, message=message,
                                         data_changed=data, meta_changed=meta, change=change)
         self._emit_before(pair, payload)
+        hooks = self._snapshot_hooks
+        before = message.chunk_count_non_atomic() if hooks is not None and append else None
         result = apply()
         self._mutations.increment()
+        if hooks is not None:
+            hooks.note_message_changed(activity.id, activity.room_id, message, before, meta)
         self._emit_after(pair, payload)
         return result
 
@@ -1081,7 +1105,7 @@ class KernelActivityManager(KernelSubsystem):
 
         def apply():
             message._append_chunk(self._unique_chunk(activity._feed, chunk))
-        self._change(APPEND_CHUNK, activity, message, lambda: f'append chunk {chunk.visible_name}', apply)
+        self._change(APPEND_CHUNK, activity, message, lambda: f'append chunk {chunk.visible_name}', apply, append=True)
 
     @atomic_operation('activities.insert_chunk_at')
     def kernel_insert_chunk_at_atomic(self, activity_id, message_id, index, chunk):

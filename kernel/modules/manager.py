@@ -22,13 +22,13 @@ from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_PUB
                                    frame_scope)
 from kernel.acts import names as act_names
 from kernel.atomic import KernelGateError, atomic_operation
-from kernel.entities.meta import Meta
+from kernel.entities.meta import CARRIER_MODULE, Meta
 from kernel.lib.names import check_identifier, check_not_kernel_name
 from kernel.lib.toml_update import TomlUpdateError, update_values
 from kernel.lib.validation import ValidationError, validate
 from kernel.integrity import IntegrityChecker, digest
 from kernel.modules import discovery, loader
-from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
+from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPTURE_CONTEXT, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
                                     JOURNAL_STDIO_HANDLE,
                                     JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
                                     ModuleContext)
@@ -39,7 +39,7 @@ from kernel.modules.errors import (ModuleContextTransferError, ModuleLoadError, 
 from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES,
                                   FUNCTION_NON_ATOMIC, KERNEL_SECTIONS, MODULE_LOADED, MODULE_LOADING,
                                   MODULE_UNLOADED, MODULE_UNLOADING, SETTINGS_FILE, STATE_DISABLED, STATE_DISCOVERED,
-                                  STATE_FAILED, STATE_LOADED, STATE_UNLOADED, STATE_UNLOADING, STATES,
+                                  STATE_FAILED, STATE_LOADED, STATE_MISSING, STATE_UNLOADED, STATE_UNLOADING, STATES,
                                   SYSTEM_SHUTTING_DOWN, LoadReport, ModuleEventPayload, ModuleInfo, ModulesPayload,
                                   ModulesTable, PublicFunctionInfo)
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
@@ -79,7 +79,7 @@ class _ModuleRecord:
         self.failure = None
         self.context = None
         self.functions = None
-        self.meta = Meta(f'module:{candidate.name}')
+        self.meta = Meta(f'module:{candidate.name}', carrier=(CARRIER_MODULE, candidate.name))
         self.order = None
         #: Живые вызовы публичных функций модуля (вердикт к отчёту 1.13, в.3): выгрузка ждёт нуля до дедлайна.
         self.active_calls = Atomic(0)
@@ -343,6 +343,35 @@ class KernelModuleManager(KernelSubsystem):
         self._loaded_atomic(record)
         return True
 
+    def call_state(self, module, function_name, *args):
+        """Опрос одной функции состояния модуля для кадра снимка (1.15б, записка §5.5): `(результат | STATE_MISSING,
+        секунды, текст ошибки | None)`; функция зовётся под кадром `module_function` с контекстом модуля первым
+        аргументом, время — монотонным атомарным актом (под замком ядра можно). Модуль не загружен — `None`."""
+        record = self._registry.get(module.casefold() if isinstance(module, str) else None)
+        if record is None or record.state != STATE_LOADED or record.functions is None:
+            return None
+        function = record.functions[function_name]
+        started = system_acts.monotonic()
+        with frame_scope(ActionFrame(kind=FRAME_MODULE_FUNCTION, module=record.name, entity=function_name)):
+            try:
+                result = function(record.context, *args)
+            except Exception as error:
+                return STATE_MISSING, system_acts.monotonic() - started, f'{type(error).__name__}: {error}'
+        return result, system_acts.monotonic() - started, None
+
+    def collect_states(self, function_name, arguments_of):
+        """Опрос функции состояния у всех загруженных модулей в порядке загрузки: `((имя, результат | STATE_MISSING,
+        секунды, текст ошибки | None), …)`; `arguments_of(имя)` — аргументы после контекста."""
+        out = []
+        for name in self._order:
+            record = self._registry.get(name)
+            if record is None or record.state != STATE_LOADED:
+                continue
+            outcome = self.call_state(record.name, function_name, *arguments_of(record.name))
+            if outcome is not None:
+                out.append((record.name,) + outcome)
+        return tuple(out)
+
     def _call_protocol(self, record, function_name, *args):
         """Вызов одной из восьми функций под кадром и перехватом (080 слой 1); вернуть текст ошибки или `None`."""
         function = record.functions[function_name]
@@ -496,6 +525,8 @@ class KernelModuleManager(KernelSubsystem):
                 return bool(kernel.events.kernel_delete_event_kinds_of_atomic(record.name, (key,)))
             if kind == JOURNAL_STDIO_HANDLE:
                 return kernel.channels.kernel_release_stdio_handle_of_atomic(record.name)
+            if kind == JOURNAL_CAPTURE_CONTEXT:
+                return kernel.snapshots.kernel_release_capture_context_atomic(key)
         except (ToolNotFoundError, EffectorNotRegisteredError, PublicFunctionNotFoundError):
             return False
         except Exception as error:                       # снятие остатка не должно сорвать выгрузку — громко
@@ -517,6 +548,7 @@ class KernelModuleManager(KernelSubsystem):
             'acts': kernel.acts.kernel_delete_all_acts_of_atomic(name),
             'shadows': kernel.acts.kernel_unshadow_all_of_atomic(name),
             'event_kinds': kernel.events.kernel_delete_event_kinds_of_atomic(name),
+            'capture_contexts': kernel.snapshots.kernel_release_all_capture_contexts_of_atomic(name),
         }
         found = {kind: count for kind, count in counts.items() if count}
         if found:

@@ -9,7 +9,7 @@ import os
 import tomllib
 
 from kernel.acts import names as act_names
-from kernel.integrity import KERNEL_FOLDERS, IntegrityChecker, KernelIntegrityError, digest, kernel_listing
+from kernel.integrity import KERNEL_FOLDERS, IntegrityChecker, KernelIntegrityError, digest, listing_of_kernel
 from kernel.kernel import Kernel
 from kernel.launch_config import LaunchConfiguration
 from kernel.lib import module_hash
@@ -38,7 +38,7 @@ class IntegrityCheckerTest(ModulesContractCase):
 
     def test_kernel_listing_covers_kernel_and_sync_and_matches_the_tool(self):
         kernel = self.make_modules_kernel()
-        listing = kernel_listing(IntegrityChecker(kernel.acts), ROOT)
+        listing = listing_of_kernel(IntegrityChecker(kernel.acts), ROOT)
         self.assertEqual(KERNEL_FOLDERS, ('kernel', 'sync'))
         self.assertIn('kernel/kernel.py', listing)
         self.assertIn('sync/base.py', listing)

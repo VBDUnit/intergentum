@@ -22,7 +22,8 @@ class ModuleStateTest(SnapshotsAsyncContractCase):
     async def test_i_state_is_taken_under_the_lock_and_p_state_is_pure(self):
         kernel, room_id, root_id = await self._world()
         state = module_state('snap_counter')
-        context = self.context(kernel)
+        # Оповещения выключены: падение и медлительность соседних модулей — тоже события интервала, и с ними P не пуст.
+        context = self.context(kernel, notifications=False)
         frame = context.capture_frame()
         self.assertEqual(len(state.I_CALLS), 1)
         under_lock, operation, tool_ids = state.I_CALLS[0]
@@ -37,13 +38,13 @@ class ModuleStateTest(SnapshotsAsyncContractCase):
         self.assertEqual(self._states(delta)['snap_counter'], ('p', {'count': 5}))
         self.assertTrue(context.try_capture_p_frame().is_degenerate, 'ничего не изменилось → None → записи нет')
         self.assertEqual(state.P_CALLS[-1][1], ({'count': 5},), 'prev_p_list растёт только отданными записями')
-        self.assert_no_warnings(kernel, allowed=())
+        self.assert_no_warnings(kernel, allowed=('snapshots.slow_module_state', 'snapshots.module_state_failed'))
 
     async def test_recorder_is_per_context(self):
         kernel, room_id, root_id = await self._world()
         state = module_state('snap_counter')
-        first = self.context(kernel)
-        second = self.context(kernel)
+        first = self.context(kernel, notifications=False)
+        second = self.context(kernel, notifications=False)
         first.capture_frame()
         state.COUNT = 1
         second.capture_frame()
@@ -66,7 +67,7 @@ class ModuleStateTest(SnapshotsAsyncContractCase):
         self.assertTrue(failed and all('snap_broken' in str(n.payload) for n in failed))
         module_state('snap_counter').COUNT = 1
         delta = context.try_capture_p_frame()
-        self.assertEqual(set(self._states(delta)), {'snap_counter', 'snap_slow'})
+        self.assertEqual(set(self._states(delta)), {'snap_counter'}, 'медленный отдал None, упавший — без записи')
         self.assertGreaterEqual(len(self.notifications(kernel, 'snapshots.slow_module_state', SEVERITY_WARNING)), 2)
 
     async def test_invalid_state_value_is_an_error_not_a_frame_failure(self):

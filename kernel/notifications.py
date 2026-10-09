@@ -58,6 +58,11 @@ class KernelNotifications(KernelSubsystem):
     def __init__(self, kernel):
         super().__init__(kernel, 'notifications')
         self._ring = collections.deque(maxlen=kernel.settings.notification_ring)
+        #: Крючок журнала снимков (1.15б): каждое оповещение — событие интервала кадра, кольцо его не ограничивает.
+        self._snapshot_hooks = None
+
+    def attach_snapshot_hooks(self, hooks):
+        self._snapshot_hooks = hooks
 
     @atomic_operation('kernel.notify')
     def kernel_notify_atomic(self, severity, code, payload=None, *, source=None):
@@ -72,6 +77,9 @@ class KernelNotifications(KernelSubsystem):
         entry = Notification(system_acts.local_datetime_or_none(), severity, code, payload, source,
                              action_context_snapshot())
         self._ring.append(entry)
+        hooks = self._snapshot_hooks
+        if hooks is not None:
+            hooks.note_notification(entry)
         self._kernel.bootlog_writer.write(source, severity, code, str(payload))
         if SEVERITIES.index(severity) >= SEVERITIES.index(STDERR_FROM):
             sys.stderr.write(f'[{severity}] {source} {code}: {payload}\n')

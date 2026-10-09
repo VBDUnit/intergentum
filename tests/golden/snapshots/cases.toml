@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Golden-кадры снимков — ДАННЫЕ канона (сгенерировано tools/golden_snapshots.py; правка — вердиктом).
+# name — имя случая (builders.build(name)), kind — вид кадра; байты — в case_<name>.bin.
+
+[[case]]
+name = "empty_world_i"
+kind = "I"
+
+[[case]]
+name = "world_with_module_i"
+kind = "I"
+
+[[case]]
+name = "p_with_every_record"
+kind = "P"
+
+[[case]]
+name = "degenerate_p"
+kind = "P"
+
+[[case]]
+name = "frame_with_deferred_bodies"
+kind = "I"

@@ -55,6 +55,12 @@ class ConcurrentDict(MutableObject):
     def __len__(self):
         return self.size()
 
+    def is_empty_hint(self):
+        """Подсказка «пусто» без замка: чтение длины словаря атомарно в любой сборке интерпретатора, а ответ значит
+        ровно «в этот миг пусто» — как снимок, снятый под замком в тот же миг. Для горячих путей, где пустая
+        коллекция — норма (мета чанка), и захват замка ради пустого кортежа — главная цена."""
+        return not self._items
+
     def snapshot(self):
         with self._held():
             return tuple(self._items.items())

@@ -13,8 +13,8 @@ import os
 
 from kernel.blocks.model import PLACEMENT_FOREIGN_FILE, PLACEMENT_OWN_FILE, BodyLocation
 from kernel.blocks.policy import chunk_span, crc_of
-from kernel.serialization.structural.kinds import FILE_OWN, FileReference
-from kernel.serialization.structural.registry import DetachedBodyChangedError
+from kernel.serialization.structural.kinds import FILE_OWN, DeferredPayload, FileReference
+from kernel.serialization.structural.registry import DetachedBodyAbsentError, DetachedBodyChangedError
 
 
 class FileBody:
@@ -92,3 +92,38 @@ class FileBody:
                                            f'{reference.path} {after} вместо {before}')
         skip = offset - start
         return memoryview(data)[skip:skip + size]
+
+
+class AbsentBody:
+    """Тело, которого в передаче нет (запись тела формы `deferred`, заход 1.15б): размер и расположение — из нагрузки,
+    любое чтение — `DetachedBodyAbsentError` со знаком тела и причиной. Сторона без ядра читает кадр снимка как
+    данные; байты отложенного тела лежат у владельца кадра (файлом по знаку, у живого чанка) — не здесь."""
+
+    __slots__ = ('_payload',)
+
+    def __init__(self, payload):
+        if not isinstance(payload, DeferredPayload):
+            raise TypeError(f'отсутствующее тело строится из DeferredPayload, получено {type(payload).__name__}')
+        self._payload = payload
+
+    @property
+    def payload(self):
+        return self._payload
+
+    @property
+    def size(self):
+        return self._payload.size
+
+    @property
+    def location(self):
+        payload = self._payload
+        return BodyLocation(payload.placement, payload.size, payload.path, payload.fingerprint, payload.hashes,
+                            payload.hash_chunk_size)
+
+    def try_read_sync(self, offset, size, name):
+        return None
+
+    async def read_async(self, offset, size, name):
+        payload = self._payload
+        raise DetachedBodyAbsentError(f'тело чанка {name} в передаче отсутствует: отложено снимком (знак {payload.token}, '
+                                      f'{payload.size} байт, причина «{payload.reason}») — байты у владельца кадра')

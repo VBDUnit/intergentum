@@ -153,6 +153,10 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         """Имя сегмента глобальных — для конфигурации запуска дочерних процессов (070 §2)."""
         return self._segment
 
+    def attach_snapshot_hooks(self, hooks):
+        """Подсистема снимков подключает крючок журнала к крючкам тел актов (отключает — `None`)."""
+        self._hooks.snapshot_hooks = hooks
+
     @property
     def store_identity(self):
         """Идентичность хранилища этого мира `(имя сегмента, pid корня, жетон старта корня)` — в волнах зеркала:

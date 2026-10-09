@@ -64,7 +64,7 @@ def _room(context):
 
 
 def empty_world_i():
-    return (_header(FRAME_I, 1, None), fr.kernel_state(()))
+    return (_header(FRAME_I, 1, None), fr.state_of_kernel(()))
 
 
 def world_with_module_i():
@@ -77,7 +77,7 @@ def world_with_module_i():
                fr.global_var('kernel_pause', False),
                fr.module_state('mod_a', 'i', {'count': 5, 'names': ('a', 'b')}),
                fr.tool_state(TOOL_ID, 'mod_a', 'i', {'step': 1}),
-               fr.kernel_state(((TOOL_ID, 3),)),
+               fr.state_of_kernel(((TOOL_ID, 3),)),
                fr.notification(WHEN, 'INFO', 'mod_a.hello', 'mod_a', 'текст', ('module_function:mod_a',)),
                fr.process(PROCESSES_ALL, 1992, 'python', 905, 1, '/usr/bin/python'),
                fr.fact('cpu_count', WHEN, 8))

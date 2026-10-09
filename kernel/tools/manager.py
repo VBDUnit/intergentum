@@ -1087,8 +1087,9 @@ class KernelToolManager(KernelSubsystem):
 
     # --- снимки (интерфейс; заход 1.15) ---
 
-    def _get_i_state(self):
-        """I-состояние менеджера: счётчики таймаутов по активностям (арх 044 §7б)."""
+    def timeout_counters(self):
+        """Состояние ядра в кадре снимка (арх 044 §7б; 1.15б): счётчики таймаутов по исполняемым тулам —
+        `((id активности, тактов), …)`; внутренний шов для подсистемы снимков, под замком ядра."""
         return tuple((execution.activity_id, execution.elapsed_ticks) for execution in self._executions.values_snapshot()
                      if execution.timeout)
 

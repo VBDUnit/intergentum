@@ -29,6 +29,7 @@ from kernel import language as language_module
 from kernel.rules.engine import KernelRulesEngine
 from kernel.tools.manager import KernelToolManager
 from kernel.multimodal.manager import KernelMultimodalManager
+from kernel.snapshots.manager import KernelSnapshotManager
 from kernel.modules.manager import KernelModuleManager
 from kernel.workers import events as _worker_events  # noqa: F401 — объявление событий пула до старта менеджера событий
 from kernel.entities.random import process_random_bytes
@@ -37,7 +38,7 @@ from kernel.lib.paths import sanitize_path
 from kernel.lib.repetition import find_repetition
 from kernel.render.renderer import TextRenderer
 from kernel.includes.driver import Includes
-from kernel.integrity import IntegrityChecker, KernelIntegrityError, check_table_shape, kernel_listing, digest
+from kernel.integrity import IntegrityChecker, KernelIntegrityError, check_table_shape, listing_of_kernel, digest
 from kernel.lib import module_hash
 from kernel.lock import KernelLock
 from kernel.bootlog import BootLogger
@@ -85,7 +86,8 @@ class Kernel:
                   ('globals', KernelGlobalVariablesManager), ('channels', KernelChannelManager),
                   ('rooms', KernelRoomManager), ('world_lock', KernelWorldLockManager), ('rules', KernelRulesEngine),
                   ('tools', KernelToolManager),
-                  ('multimodal', KernelMultimodalManager), ('modules', KernelModuleManager))
+                  ('multimodal', KernelMultimodalManager), ('snapshots', KernelSnapshotManager),
+                  ('modules', KernelModuleManager))
     #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
     _alive_kernel = None
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
@@ -266,6 +268,10 @@ class Kernel:
         return self._subsystem_for('multimodal')
 
     @property
+    def snapshots(self):
+        return self._subsystem_for('snapshots')
+
+    @property
     def modules(self):
         return self._subsystem_for('modules')
 
@@ -314,7 +320,7 @@ class Kernel:
         from kernel.rooms.launch import system_root
         with silent_acts_scope():
             self._kernel_environment = tuple(self.acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value)
-            listing = kernel_listing(IntegrityChecker(self.acts), system_root())
+            listing = listing_of_kernel(IntegrityChecker(self.acts), system_root())
         self._kernel_hash = digest(listing)
         if not self._settings.kernel_integrity_check:
             self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.integrity_disabled',

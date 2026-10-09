@@ -9,7 +9,7 @@
 `kernel/lib/module_hash.py`, общая с dev-инструментами `tools/module_hash.py` и `tools/kernel_table.py`.
 
 Хеш ядра — `digest(перечень)`: md5 канонического текста «путь=хеш» по строкам в порядке путей. Перечень ядра считается
-**один раз на процесс** (`kernel_listing`): хеш описывает код, который процесс исполняет, а код импортируется в
+**один раз на процесс** (`listing_of_kernel`): хеш описывает код, который процесс исполняет, а код импортируется в
 процесс один раз — второе ядро в том же процессе (только тесты) исполняет те же байты.
 """
 import hashlib
@@ -75,7 +75,7 @@ def digest(listing):
     return hashlib.new(module_hash.ALGORITHM, text.encode('utf-8')).hexdigest()
 
 
-def kernel_listing(checker, root):
+def listing_of_kernel(checker, root):
     """Перечень кода ядра: папки `KERNEL_FOLDERS` корня системы, пути с префиксом папки; один раз на процесс."""
     cached = _kernel_cache.get()
     if cached is not None and cached[0] == root:
@@ -101,4 +101,4 @@ def check_table_shape(table):
 
 
 __all__ = ['IntegrityChecker', 'KernelIntegrityError', 'KERNEL_FOLDERS', 'TABLE_FILES_KEY', 'digest',
-           'kernel_listing', 'check_table_shape']
+           'listing_of_kernel', 'check_table_shape']

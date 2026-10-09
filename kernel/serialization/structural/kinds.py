@@ -36,9 +36,18 @@ FILE_KINDS = (FILE_OWN, FILE_FOREIGN)
 
 #: Тело байтами: после базового слоя — `bytes`; внутри процесса (без базового слоя) — представление памяти чанка.
 BYTES_LIKE = (bytes, memoryview)
-#: Форма тела в записи тела.
+#: Форма тела в записи тела: байтами / ссылкой на файл / отложено (заход 1.15б: тело в кадр снимка не вложено —
+#: по политике контекста захвата, уже отдано ему прежде либо холодное при синхронной укладке; запись несёт знак
+#: тела, размер, расположение и температуру, чтобы владелец кадра забрал тело через чанк).
 BODY_PAYLOAD_BYTES = 'bytes'
 BODY_PAYLOAD_FILE = 'file'
+BODY_PAYLOAD_DEFERRED = 'deferred'
+BODY_PAYLOAD_KINDS = (BODY_PAYLOAD_BYTES, BODY_PAYLOAD_FILE, BODY_PAYLOAD_DEFERRED)
+#: Нагрузка отложенного тела: знак тела (текст), размер, расположение (`kernel.blocks.model.PLACEMENT_*`), путь файла
+#: или `None`, отпечаток файла `(размер, mtime_ns)` или `None`, таблица хешей или `None`, размер куска таблицы или
+#: `None`, температура (`hot`/`cold`), причина отложенности (решает укладчик снимка).
+DeferredPayload = collections.namedtuple('DeferredPayload', 'token size placement path fingerprint hashes hash_chunk_size '
+                                                            'temperature reason')
 
 #: Ссылка на файл тела: вид файла, путь, хранимый отпечаток (размер и время изменения в наносекундах), таблица
 #: crc32 кусков или `None`, размер куска таблицы или `None`.
@@ -80,7 +89,7 @@ def _id_text(entity, context):
     только актом ядра): запись едет без него, получатель родит свой (найдено пулом воркеров, заход 1.11г)."""
     if not context.modes.keep_ids:
         return None
-    if context.kernel is None and not getattr(entity, 'identifier_generated', True):
+    if (context.kernel is None or not context.modes.generate_ids) and not getattr(entity, 'identifier_generated', True):
         return None
     return str(entity.id)
 
@@ -93,6 +102,11 @@ def pack_meta(meta, context):
     pairs = meta.all_pairs_raw() if context.modes.meta_areas == META_ALL else meta.pairs()
     entries = tuple((key.area, key.name, key.owner, value) for key, value in pairs)
     return Record(LABEL_META, (VERSION, entries))
+
+
+def pack_meta_pairs(pairs):
+    """Запись меты из снятых пар `(область, имя, владелец, значение)` — для укладки снимков вне замка (1.15б)."""
+    return Record(LABEL_META, (VERSION, tuple(tuple(entry) for entry in pairs)))
 
 
 def unpack_meta(record, context):
@@ -117,11 +131,12 @@ def unpack_meta(record, context):
 
 # --- текстовый чанк (0x0041) ------------------------------------------------------------------------------------
 
-def pack_text_chunk(chunk, context):
+def pack_text_chunk(chunk, context, meta_record=None):
+    """`meta_record` — мета, снятая раньше (снимок под замком, 1.15б); без него — живая мета чанка."""
     if not isinstance(chunk, TextChunk):
         raise TypeError(f'текстовый чанк — TextChunk, получено {type(chunk).__name__}')
     return Record(LABEL_TEXT_CHUNK, (VERSION, _id_text(chunk, context), chunk.type_hint, chunk.extension, chunk.text,
-                                     pack_meta(chunk.meta, context)))
+                                     meta_record if meta_record is not None else pack_meta(chunk.meta, context)))
 
 
 def unpack_text_chunk(record, context):
@@ -162,11 +177,18 @@ def _reference_from(fields, what):
     return FileReference(kind, path, size, mtime_ns, hashes, hash_chunk)
 
 
-def _binary_record(chunk, context, plan, data):
-    """Запись бинарного чанка по плану тела: при дедупликации тело уходит записью тела, чанк — ссылкой на неё."""
+def _binary_record(chunk, context, plan, data, meta_record=None):
+    """Запись бинарного чанка по плану тела: при дедупликации тело уходит записью тела, чанк — ссылкой на неё;
+    отложенное тело (план снимка) существует только записью тела — без дедупликации его не выразить."""
     head = (VERSION, _id_text(chunk, context), chunk.type_hint, chunk.extension, chunk.size)
-    meta_record = pack_meta(chunk.meta, context)
-    if plan.reference is None:
+    if meta_record is None:
+        meta_record = pack_meta(chunk.meta, context)
+    if plan.deferred is not None:
+        if not context.modes.dedup_bodies:
+            raise StructureError(f'чанк {chunk.visible_name}: отложенное тело выражается только записью тела — нужен режим '
+                                 f'дедупликации тел')
+        payload_kind, payload = BODY_PAYLOAD_DEFERRED, tuple(plan.deferred)
+    elif plan.reference is None:
         payload_kind, payload = BODY_PAYLOAD_BYTES, data
     else:
         payload_kind, payload = BODY_PAYLOAD_FILE, _file_tuple(plan.reference)
@@ -178,13 +200,13 @@ def _binary_record(chunk, context, plan, data):
     return Record(LABEL_BINARY_CHUNK_FILE, head + payload + (meta_record,))
 
 
-def pack_binary_chunk(chunk, context):
+def pack_binary_chunk(chunk, context, meta_record=None):
     """Синхронно: тело в памяти — байтами, тело в файле — ссылкой; тело из файла байтами — нужен `pack_async`."""
     if not _is_binary(chunk):
         raise TypeError(f'бинарный чанк — BinaryChunk или DetachedBinaryChunk, получено {type(chunk).__name__}')
     plan = context.plan_body(chunk)
     data = None
-    if plan.reference is None:
+    if plan.reference is None and plan.deferred is None:
         if context.modes.dedup_bodies and context.body_known(chunk.body_token):
             data = b''                                 # тело уже уехало записью: читать повторно незачем
         else:
@@ -192,20 +214,20 @@ def pack_binary_chunk(chunk, context):
             if data is None:
                 raise PackNeedsAsyncError(f'тело чанка {chunk.visible_name} не в памяти: укладка байтами — '
                                           f'асинхронно (pack_chunk_async)')
-    return _binary_record(chunk, context, plan, data)
+    return _binary_record(chunk, context, plan, data, meta_record)
 
 
-async def pack_binary_chunk_async(chunk, context):
+async def pack_binary_chunk_async(chunk, context, meta_record=None):
     if not _is_binary(chunk):
         raise TypeError(f'бинарный чанк — BinaryChunk или DetachedBinaryChunk, получено {type(chunk).__name__}')
     plan = context.plan_body(chunk)
     data = None
-    if plan.reference is None:
+    if plan.reference is None and plan.deferred is None:
         if context.modes.dedup_bodies and context.body_known(chunk.body_token):
             data = b''
         else:
             data = await chunk.read_all_async(limit=chunk.size)     # как отдал чанк: байты файла или вид памяти
-    return _binary_record(chunk, context, plan, data)
+    return _binary_record(chunk, context, plan, data, meta_record)
 
 
 def _binary_name(identifier, extension):
@@ -253,25 +275,47 @@ async def unpack_binary_file_async(record, context):
     return _finish_binary(chunk, meta_record, context)
 
 
+def _deferred_from(fields, what):
+    if not isinstance(fields, tuple) or len(fields) != len(DeferredPayload._fields):
+        raise StructureError(f'{what}: отложенное тело — кортеж из {len(DeferredPayload._fields)} полей')
+    payload = DeferredPayload(*fields)
+    _check_str(payload.token, f'{what}: знак тела')
+    if type(payload.size) is not int or payload.size < 0:
+        raise StructureError(f'{what}: размер отложенного тела — целое ≥ 0')
+    _check_str(payload.placement, f'{what}: расположение тела')
+    _check_str(payload.path, f'{what}: путь тела', True)
+    if payload.fingerprint is not None and (not isinstance(payload.fingerprint, tuple) or len(payload.fingerprint) != 2):
+        raise StructureError(f'{what}: отпечаток файла — пара (размер, mtime_ns) или None')
+    _check_str(payload.temperature, f'{what}: температура тела')
+    _check_str(payload.reason, f'{what}: причина отложенности')
+    return payload
+
+
 def _body_ref_parts(record, context):
     _version, identifier, hint, extension, size, number, meta_record = _fields(record, 7, 'бинарного чанка по ссылке на тело')
     name = _binary_name(identifier, extension)
     payload_kind, payload = context.body(number, name)
+    reference = deferred = None
     if payload_kind == BODY_PAYLOAD_BYTES:
         if not isinstance(payload, BYTES_LIKE) or len(payload) != size:
             raise StructureError(f'чанк {name}: тело записи №{number} не совпадает с размером {size}')
-        reference = None
+    elif payload_kind == BODY_PAYLOAD_DEFERRED:
+        deferred = _deferred_from(payload, f'чанк {name}')
+        if deferred.size != size:
+            raise StructureError(f'чанк {name}: размер отложенного тела {deferred.size} не совпадает с размером {size}')
     else:
         reference = _reference_from(payload, f'чанк {name}')
         if reference.size != size:
             raise StructureError(f'чанк {name}: размер файла {reference.size} не совпадает с размером тела {size}')
     return (identifier, _check_str(hint, 'подсказка типа', True), _check_str(extension, 'расширение'), payload, reference,
-            meta_record, name)
+            deferred, meta_record, name)
 
 
 def unpack_binary_body_ref(record, context):
-    identifier, hint, extension, payload, reference, meta_record, name = _body_ref_parts(record, context)
-    if reference is None:
+    identifier, hint, extension, payload, reference, deferred, meta_record, name = _body_ref_parts(record, context)
+    if deferred is not None:
+        chunk = context.make_binary_deferred(deferred, hint, extension, _identifier(ChunkId, identifier), name)
+    elif reference is None:
         chunk = context.make_binary_from_bytes(payload, hint, extension, _identifier(ChunkId, identifier))
     else:
         chunk = context.make_binary_from_file(reference, hint, extension, _identifier(ChunkId, identifier), name)
@@ -279,8 +323,10 @@ def unpack_binary_body_ref(record, context):
 
 
 async def unpack_binary_body_ref_async(record, context):
-    identifier, hint, extension, payload, reference, meta_record, name = _body_ref_parts(record, context)
-    if reference is None:
+    identifier, hint, extension, payload, reference, deferred, meta_record, name = _body_ref_parts(record, context)
+    if deferred is not None:
+        chunk = context.make_binary_deferred(deferred, hint, extension, _identifier(ChunkId, identifier), name)
+    elif reference is None:
         chunk = context.make_binary_from_bytes(payload, hint, extension, _identifier(ChunkId, identifier))
     else:
         chunk = await context.make_binary_from_file_async(reference, hint, extension, _identifier(ChunkId, identifier), name)
@@ -295,12 +341,14 @@ def pack_body(payload, context):
 
 def unpack_body(record, context):
     _version, number, payload_kind, payload = _fields(record, 4, 'тела')
-    if type(number) is not int or payload_kind not in (BODY_PAYLOAD_BYTES, BODY_PAYLOAD_FILE):
-        raise StructureError('запись тела: номер — целое, форма — байты или файл')
+    if type(number) is not int or payload_kind not in BODY_PAYLOAD_KINDS:
+        raise StructureError('запись тела: номер — целое, форма — байты, файл или отложено')
     if payload_kind == BODY_PAYLOAD_BYTES and not isinstance(payload, BYTES_LIKE):
         raise StructureError(f'запись тела №{number}: байты ожидались, получено {type(payload).__name__}')
     if payload_kind == BODY_PAYLOAD_FILE:
         _reference_from(payload, f'запись тела №{number}')
+    if payload_kind == BODY_PAYLOAD_DEFERRED:
+        _deferred_from(payload, f'запись тела №{number}')
     return number, payload_kind, payload
 
 
@@ -375,6 +423,47 @@ async def pack_message_async(message, context):
     return Record(LABEL_MESSAGE, head + (tuple(chunks),))
 
 
+def _captured_head(captured, context):
+    author_kind, author_value = _author_fields(captured.author)
+    identifier = str(captured.identifier) if captured.identifier is not None and context.modes.keep_ids else None
+    return (VERSION, identifier, author_kind, author_value, captured.time, captured.change_counter,
+            pack_meta_pairs(captured.meta_pairs))
+
+
+def pack_chunk_with_meta(chunk, meta_pairs, context):
+    """Чанк с метой, снятой раньше (пары `(область, имя, владелец, значение)`): сам чанк неизменяем."""
+    meta_record = pack_meta_pairs(meta_pairs)
+    if isinstance(chunk, TextChunk):
+        return pack_text_chunk(chunk, context, meta_record)
+    if _is_binary(chunk):
+        return pack_binary_chunk(chunk, context, meta_record)
+    raise TypeError(f'чанк — TextChunk, BinaryChunk или DetachedBinaryChunk, получено {type(chunk).__name__}')
+
+
+async def pack_chunk_with_meta_async(chunk, meta_pairs, context):
+    meta_record = pack_meta_pairs(meta_pairs)
+    if isinstance(chunk, TextChunk):
+        return pack_text_chunk(chunk, context, meta_record)
+    if _is_binary(chunk):
+        return await pack_binary_chunk_async(chunk, context, meta_record)
+    raise TypeError(f'чанк — TextChunk, BinaryChunk или DetachedBinaryChunk, получено {type(chunk).__name__}')
+
+
+def pack_message_captured(captured, context):
+    """Запись сообщения по снимку (1.15б, записка §5.1): объект с полями `identifier`, `author`, `time`,
+    `change_counter`, `meta_pairs` и `chunks` — кортеж пар `(чанк, пары меты чанка)`, снятыми под замком ядра;
+    укладка идёт вне замка, живая мета к тому времени могла измениться."""
+    chunks = tuple(pack_chunk_with_meta(chunk, pairs, context) for chunk, pairs in captured.chunks)
+    return Record(LABEL_MESSAGE, _captured_head(captured, context) + (chunks,))
+
+
+async def pack_message_captured_async(captured, context):
+    chunks = []
+    for chunk, pairs in captured.chunks:
+        chunks.append(await pack_chunk_with_meta_async(chunk, pairs, context))
+    return Record(LABEL_MESSAGE, _captured_head(captured, context) + (tuple(chunks),))
+
+
 def _message_parts(record):
     _version, identifier, author_kind, author_value, time, _generation, meta_record, chunks = _fields(record, 8, 'сообщения')
     if not isinstance(chunks, tuple) or not all(isinstance(item, Record) for item in chunks):
@@ -422,4 +511,6 @@ del _kind
 
 __all__ = ['LABEL_META', 'LABEL_BINARY_CHUNK_BODY_REF', 'LABEL_TEXT_CHUNK', 'LABEL_BINARY_CHUNK_INLINE',
            'LABEL_BINARY_CHUNK_FILE', 'LABEL_BODY', 'LABEL_MESSAGE', 'LABEL_SHARED_OBJECT', 'LABEL_OBJECT_LINK', 'FILE_OWN', 'FILE_FOREIGN', 'FileReference',
-           'BODY_PAYLOAD_BYTES', 'BODY_PAYLOAD_FILE', 'Chunk']
+           'BODY_PAYLOAD_BYTES', 'BODY_PAYLOAD_FILE', 'BODY_PAYLOAD_DEFERRED', 'BODY_PAYLOAD_KINDS', 'DeferredPayload',
+           'Chunk', 'pack_meta_pairs', 'pack_chunk_with_meta', 'pack_chunk_with_meta_async', 'pack_message_captured',
+           'pack_message_captured_async']

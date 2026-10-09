@@ -33,8 +33,11 @@ JOURNAL_TOOL = 'tools'
 JOURNAL_SUBSCRIPTION = 'subscriptions'
 #: Захват канала процесса вверх (ТЗ 1.14 §1 п.3): владение — от init модуля до выгрузки, снимает ядро.
 JOURNAL_STDIO_HANDLE = 'stdio_handle'
+#: Контексты захвата снимков (ТЗ 1.15 §1 п.5): ключ — сам контекст; не освобождённый модулем снимает ядро.
+JOURNAL_CAPTURE_CONTEXT = 'capture_contexts'
 JOURNAL_KINDS = (JOURNAL_EVENT_KIND, JOURNAL_ACT, JOURNAL_SHADOW, JOURNAL_ASSERTION, JOURNAL_EFFECTOR,
-                 JOURNAL_PUBLIC_FUNCTION, JOURNAL_TOOL, JOURNAL_SUBSCRIPTION, JOURNAL_STDIO_HANDLE)
+                 JOURNAL_PUBLIC_FUNCTION, JOURNAL_TOOL, JOURNAL_SUBSCRIPTION, JOURNAL_STDIO_HANDLE,
+                 JOURNAL_CAPTURE_CONTEXT)
 
 #: Двери ядра, которых у контекста нет по построению: сигнал цикла от `main`, дверь загрузки, швы автоснятия и
 #: внутренние операции менеджеров (ТЗ §1 п.16). Менеджер блоков — скрытая подсистема: наружу только двери без блока.
@@ -56,6 +59,7 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_register_link_block_atomic', 'kernel_release_block_file_atomic', 'kernel_request_temperature_async',
     'kernel_retire_file_atomic', 'kernel_take_deferred_files_atomic', 'kernel_try_read_block_atomic',
     'kernel_broadcast_received_atomic', 'kernel_release_stdio_handle_of_atomic',
+    'kernel_release_all_capture_contexts_of_atomic',
     # Запись в обход префиксного запрета — внутренний путь ядра (зеркалирование, пауза мира); модулю не отдаётся
     # (ТЗ 1.14 §1 п.17: канонический пользователь «bootstrap в контейнере» снят — зеркалит ядро).
     'kernel_set_global_variable_atomic',
@@ -150,7 +154,34 @@ class ModuleContext:
         self._journal_drop(JOURNAL_PUBLIC_FUNCTION, name.casefold() if isinstance(name, str) else name)
         return result
 
+    # --- snapshots (1.15б) ---
+
+    @atomic_door
+    def kernel_create_capture_context_atomic(self, settings):
+        """Контекст захвата снимков от имени модуля; в журнал регистраций — сам контекст."""
+        context = self._invoke(self._kernel.snapshots.kernel_create_capture_context_atomic, settings)
+        self._journal_add(JOURNAL_CAPTURE_CONTEXT, context)
+        return context
+
+    @atomic_door
+    def kernel_release_capture_context_atomic(self, context):
+        result = self._invoke(self._kernel.snapshots.kernel_release_capture_context_atomic, context)
+        self._journal_drop(JOURNAL_CAPTURE_CONTEXT, context)
+        return result
+
+    @async_door
+    async def kernel_write_snapshot_async(self, frame, frame_path, bodies_dir):
+        return await self._invoke_async(self._kernel.snapshots.kernel_write_snapshot_async, frame, frame_path, bodies_dir)
+
+    @async_door
+    async def kernel_read_snapshot_async(self, frame_path, bodies_dir):
+        return await self._invoke_async(self._kernel.snapshots.kernel_read_snapshot_async, frame_path, bodies_dir)
+
     # --- modules ---
+
+    @atomic_door
+    def kernel_get_module_hashes_atomic(self):
+        return self._invoke(self._manager.kernel_get_module_hashes_atomic)
 
     @atomic_door
     def kernel_get_module_names_atomic(self):

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Медленный модуль: функции состояния держат замок дольше порога (время — атомарным актом монотонных часов)."""
 
-#: Сколько секунд держать замок — заведомо больше порога теста (0,02 с).
+#: Сколько секунд держать замок — заведомо больше порога теста (0,02 с); стенд производительности ставит 0.
 HOLD = 0.06
 
 
@@ -28,7 +28,7 @@ def get_i_state(ctx, tool_activities):
 
 def get_p_state(ctx, tool_activities, prev_i, prev_p_list):
     _busy(ctx)
-    return {'slow': True}
+    return None                      # медленно, но честно: дифа нет
 
 
 def restore_state(ctx, i_state, p_state_list, load_params):
