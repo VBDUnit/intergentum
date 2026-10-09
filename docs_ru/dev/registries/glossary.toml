@@ -166,7 +166,6 @@ kernel_function = [
     "kernel_insert_message_at_atomic",
     "kernel_is_file_used_by_block_atomic",
     "kernel_is_snapshot_loading_atomic",
-    "kernel_listing",
     "kernel_load_modules_non_atomic",
     "kernel_mark_block_corrupted_atomic",
     "kernel_module_exists_atomic",
@@ -224,7 +223,6 @@ kernel_function = [
     "kernel_shadow_act_atomic",
     "kernel_shutdown_async",
     "kernel_spawn_self_process_async",
-    "kernel_state",
     "kernel_stop_tool_executions_of_atomic",
     "kernel_subscribe_atomic",
     "kernel_take_deferred_files_atomic",
@@ -1712,7 +1710,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 247
+kernel_function = 245
 kernel_class = 26
 global_variable = 3
 act = 114
@@ -1726,4 +1724,4 @@ meta_key = 70
 setting = 393
 notification = 182
 module = 43
-conflicts = 88
+conflicts = 86
