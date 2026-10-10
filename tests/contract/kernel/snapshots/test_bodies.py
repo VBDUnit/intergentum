@@ -32,6 +32,10 @@ class _BodiesMixin(_StructuralMixin):
 
     @staticmethod
     def body_form(record):
+        return record.fields[3]
+
+    @staticmethod
+    def body_token(record):
         return record.fields[2]
 
     def _chunks_of(self, values):
@@ -62,7 +66,7 @@ class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
         bodies = self.bodies(frame)
         self.assertEqual(len(bodies), 1, 'одно тело на блок')
         self.assertEqual(self.body_form(bodies[0]), BODY_PAYLOAD_BYTES)
-        self.assertEqual(bytes(bodies[0].fields[3]), BODY)
+        self.assertEqual(bytes(bodies[0].fields[4]), BODY)
         unpacked = self.unpack(frame.bytes)
         chunks = [c for c in self._chunks_of(unpacked)]
         self.assertEqual(len(chunks), 2)
@@ -79,7 +83,7 @@ class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
         bodies = self.bodies(frame)
         self.assertEqual(len(bodies), 1)
         self.assertEqual(self.body_form(bodies[0]), BODY_PAYLOAD_DEFERRED)
-        token, size, placement, path, fingerprint, hashes, chunk_size, temperature, reason, head = bodies[0].fields[3]
+        token, size, placement, path, fingerprint, hashes, chunk_size, temperature, reason, head = bodies[0].fields[4]
         self.assertIsNone(head, "шапка — только по опции bodies_head")
         self.assertEqual((size, reason), (len(BODY), DEFERRED_POLICY))
         self.assertEqual(placement, 'in_memory')
@@ -99,7 +103,7 @@ class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
         self.post(kernel, root_id, small, big)
         context = self.context(kernel, bodies=BODIES_LIMIT, bodies_limit=1000)
         frame = context.capture_frame()
-        forms = sorted((self.body_form(r), r.fields[3][1] if self.body_form(r) == BODY_PAYLOAD_DEFERRED else len(r.fields[3]))
+        forms = sorted((self.body_form(r), r.fields[4][1] if self.body_form(r) == BODY_PAYLOAD_DEFERRED else len(r.fields[4]))
                        for r in self.bodies(frame))
         self.assertEqual(forms, [(BODY_PAYLOAD_BYTES, 100), (BODY_PAYLOAD_DEFERRED, 3000)])
         frame.release()
@@ -116,7 +120,11 @@ class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
         delta = context.try_capture_p_frame()
         bodies = self.bodies(delta)
         self.assertEqual(len(bodies), 1)
-        self.assertEqual((self.body_form(bodies[0]), bodies[0].fields[3][8]), (BODY_PAYLOAD_DEFERRED, DEFERRED_KNOWN))
+        self.assertEqual((self.body_form(bodies[0]), bodies[0].fields[4][8]), (BODY_PAYLOAD_DEFERRED, DEFERRED_KNOWN))
+        token = self.body_token(self.bodies(first)[0])
+        self.assertIsInstance(token, str)
+        self.assertEqual((self.body_token(bodies[0]), bodies[0].fields[4][0]), (token, token),
+                         'знак тела в записи байтов и в отложенной записи один — получатель разрешает known из кеша')
         tail, full = context.capture_i_frame()
         self.assertEqual(self.body_form(self.bodies(full)[0]), BODY_PAYLOAD_BYTES, 'I самодостаточен: тело снова байтами')
         delta.release()
@@ -146,14 +154,14 @@ class ColdBodyTest(_BodiesMixin, SnapshotsAsyncContractCase):
         frame = context.capture_frame()
         forms = {self.body_form(r): r for r in self.bodies(frame)}
         self.assertEqual(set(forms), {BODY_PAYLOAD_BYTES, BODY_PAYLOAD_DEFERRED})
-        self.assertEqual(forms[BODY_PAYLOAD_DEFERRED].fields[3][2], 'own_file')
-        self.assertEqual(forms[BODY_PAYLOAD_DEFERRED].fields[3][7], 'cold')
+        self.assertEqual(forms[BODY_PAYLOAD_DEFERRED].fields[4][2], 'own_file')
+        self.assertEqual(forms[BODY_PAYLOAD_DEFERRED].fields[4][7], 'cold')
         frame.release()
         sync_context = self.context(kernel, bodies=BODIES_EMBED)
         frame = sync_context.capture_frame()
         deferred = [r for r in self.bodies(frame) if self.body_form(r) == BODY_PAYLOAD_DEFERRED]
         self.assertEqual(len(deferred), 1)
-        self.assertEqual(deferred[0].fields[3][8], DEFERRED_COLD, 'синхронная укладка холодное не поднимает')
+        self.assertEqual(deferred[0].fields[4][8], DEFERRED_COLD, 'синхронная укладка холодное не поднимает')
         frame.release()
         self.assertEqual(self.swap_state(kernel).warms, 0)
 
@@ -168,7 +176,7 @@ class ColdBodyTest(_BodiesMixin, SnapshotsAsyncContractCase):
         self.assertEqual(frame.kind, FRAME_I)
         bodies = self.bodies(frame)
         self.assertEqual(self.body_form(bodies[0]), BODY_PAYLOAD_BYTES)
-        self.assertEqual(bytes(bodies[0].fields[3]), expected)
+        self.assertEqual(bytes(bodies[0].fields[4]), expected)
         self.assertEqual(frame.bodies, ())
         self.assertEqual(self.swap_state(kernel).warms, 0, 'тело прочитано окнами, нагрева не было')
         self.assertEqual(cold.temperature, 'cold')

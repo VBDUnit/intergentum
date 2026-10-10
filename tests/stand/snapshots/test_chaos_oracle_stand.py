@@ -170,6 +170,12 @@ class Replica(Shadow):
             elif label == fr.LABEL_MESSAGE_APPENDED:
                 entry = self.message(record.fields[1], record.fields[2])
                 entry[1].extend(_record_sig(c) for c in fr.appended_chunks(record))
+            elif label == fr.LABEL_MESSAGE_TEXT_EXTENDED:
+                _v, activity_id, message_id, position, _chunk_id, addition, _meta_delta, after = record.fields
+                entry = self.message(activity_id, message_id)
+                kind, text = entry[1][position]
+                entry[1][position] = (kind, text + addition)
+                entry[1].extend(_record_sig(c) for c in after)
             elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
                 carrier_kind, carrier_id, area, name, owner = record.fields[1:6]
                 key = (area, name, owner)

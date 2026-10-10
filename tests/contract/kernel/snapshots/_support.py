@@ -94,8 +94,8 @@ def states_view(frame, label):
 
 def body_bytes(values):
     """Байты вложенных тел из значений кадра (сторона без ядра), по порядку записей."""
-    return tuple(bytes(value.fields[3]) for value in values
-                 if isinstance(value, Record) and value.label == LABEL_BODY and value.fields[2] == 'bytes')
+    return tuple(bytes(value.fields[4]) for value in values
+                 if isinstance(value, Record) and value.label == LABEL_BODY and value.fields[3] == 'bytes')
 
 
 class _SnapshotsMixin:

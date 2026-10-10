@@ -106,6 +106,8 @@ def p_with_every_record():
                fr.message_removed(ROOT_ID, MESSAGE_ID_2),
                fr.message_changed(ROOT_ID, changed),
                fr.message_appended(ROOT_ID, MESSAGE_ID, appended),
+               fr.message_text_extended(ROOT_ID, MESSAGE_ID_2, 0, CHUNK_ID, ' дописано', None,
+                                        (context.pack_chunk_non_atomic(TextChunk('после', type_hint='text/x-code')),)),
                fr.meta_set('activity', ROOT_ID, AREA_SEMILOCAL, 'flag', 'mod_a', 2),
                fr.meta_deleted('message', MESSAGE_ID, AREA_SEMILOCAL, 'gone', 'mod_a'),
                fr.global_set('snap_a', 3),

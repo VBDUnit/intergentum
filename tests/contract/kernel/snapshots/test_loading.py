@@ -141,6 +141,26 @@ class RoundTripTest(_LoadingMixin, SnapshotsAsyncContractCase):
             await self.load_world(kernel, base, tails[:k])
             self.assertEqual(world_view(self.snapshot_i(kernel)), views[k], f'I + первые {k} из 3')
 
+    async def test_tail_with_text_extension_replays_to_the_same_world(self):
+        """ТЗ §2.5а (1.15г): хвост с записью «чанк дописан текстом» накатывается в тот же мир — id чанков те же."""
+        kernel = self.make_snapshot_kernel()
+        room_id, root_id = self.room(kernel)
+        message_id = self.add(kernel, root_id, 'старт')
+        context = self.context(kernel, notifications=False)
+        base = context.capture_frame()
+        with as_module('tester'):
+            kernel.activities.kernel_append_chunk_atomic(root_id, message_id, TextChunk(' +1'), concatenate=True)
+            kernel.activities.kernel_append_chunk_atomic(root_id, message_id, TextChunk(' +2'), concatenate=True)
+            kernel.activities.kernel_append_chunk_atomic(root_id, message_id, TextChunk('код', type_hint='text/x-code'))
+        tail = context.try_capture_p_frame()
+        self.release(kernel, context)
+        self.assertEqual(len(self.records(tail, frame_records.LABEL_MESSAGE_TEXT_EXTENDED)), 1)
+        expected = world_view(self.snapshot_i(kernel))
+        await self.load_world(kernel, base, (tail,))
+        self.assertEqual(world_view(self.snapshot_i(kernel)), expected)
+        message = kernel.activities.kernel_get_message_atomic(root_id, message_id)
+        self.assertEqual([chunk.text for chunk in message.chunks_non_atomic()], ['старт +1 +2', 'код'])
+
     async def test_tail_chain_is_checked(self):
         kernel = self.make_snapshot_kernel()
         room_id, root_id = self.room(kernel)
