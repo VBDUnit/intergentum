@@ -51,7 +51,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "f8474c85c2a444d0df7f9b5961972561"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "8a3895a4e04ad67cb595c5e3d5008403"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "669a2365a59950f4c45f110d9ed18230"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "548bca315aab779853d4e332e9d26515"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "2f46ee5ee1eb2dfd5cd28bae122edf50"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "6dbb7968289921afe62dcd26fb2b0f37"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "e2074c860224038dd6ba1b39778caf6f"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "23d649e651b8e31231a0d423a491caf2"
@@ -344,4 +344,9 @@ files = 152
 [[history]]
 date = "2026-10-10"
 verdict = "Уточнения канона по терминологии тел внутри бинарных чанков"
+files = 151
+
+[[history]]
+date = "2026-10-10"
+verdict = "Уточнение канона по модулю файлов - добавлены умные инструменты редактирования текста"
 files = 151
