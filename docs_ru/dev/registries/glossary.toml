@@ -33,6 +33,7 @@ kernel_function = [
     "kernel_collect_leaked_holds_atomic",
     "kernel_collect_messages_ascending_atomic",
     "kernel_commit_block_temperature_atomic",
+    "kernel_concatenate_text_chunks_atomic",
     "kernel_configure_room_root_atomic",
     "kernel_create_agent_activity_atomic",
     "kernel_create_agent_room_atomic",
@@ -1708,7 +1709,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 243
+kernel_function = 244
 kernel_class = 26
 global_variable = 3
 act = 114
@@ -1722,4 +1723,4 @@ meta_key = 70
 setting = 393
 notification = 182
 module = 43
-conflicts = 84
+conflicts = 85
