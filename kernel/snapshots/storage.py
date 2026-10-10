@@ -77,8 +77,8 @@ def deferred_bodies(records):
     """Нагрузки отложенных тел из записей кадра."""
     out = []
     for record in records:
-        if isinstance(record, Record) and record.label == LABEL_BODY and record.fields[2] == BODY_PAYLOAD_DEFERRED:
-            out.append(DeferredPayload(*record.fields[3]))
+        if isinstance(record, Record) and record.label == LABEL_BODY and record.fields[3] == BODY_PAYLOAD_DEFERRED:
+            out.append(DeferredPayload(*record.fields[4]))
     return tuple(out)
 
 

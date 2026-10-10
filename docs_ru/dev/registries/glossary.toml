@@ -186,6 +186,7 @@ kernel_function = [
     "kernel_pour_message_content_atomic",
     "kernel_pour_meta_atomic",
     "kernel_pour_room_atomic",
+    "kernel_pour_text_extension_atomic",
     "kernel_read_block_async",
     "kernel_read_snapshot_async",
     "kernel_reclassify_block_atomic",
@@ -1739,7 +1740,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 256
+kernel_function = 257
 kernel_class = 26
 global_variable = 5
 act = 114
@@ -1753,4 +1754,4 @@ meta_key = 70
 setting = 400
 notification = 182
 module = 43
-conflicts = 94
+conflicts = 95

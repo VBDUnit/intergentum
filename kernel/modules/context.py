@@ -62,7 +62,8 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_release_all_capture_contexts_of_atomic',
     # Внутренние операции вливания снимка (1.15в; записка §8.7): зовёт только фаза вливания под замком.
     'kernel_pour_room_atomic', 'kernel_pour_activity_atomic', 'kernel_pour_message_atomic',
-    'kernel_pour_message_content_atomic', 'kernel_pour_meta_atomic', 'kernel_clear_world_atomic',
+    'kernel_pour_message_content_atomic', 'kernel_pour_meta_atomic', 'kernel_pour_text_extension_atomic',
+    'kernel_clear_world_atomic',
     'kernel_mark_chunk_corrupted_atomic', 'kernel_restore_execution_atomic', 'kernel_get_all_activities_atomic',
     'kernel_find_message_anywhere_atomic', 'kernel_find_chunk_anywhere_atomic',
     # Запись в обход префиксного запрета — внутренний путь ядра (зеркалирование, пауза мира); модулю не отдаётся

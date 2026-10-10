@@ -191,7 +191,8 @@ class PackContext:
         if number is None:
             number = len(self._bodies) + 1
             self._numbers[token] = number
-            self._bodies.append(Record(LABEL_BODY, (kinds.VERSION, number, payload_kind, payload)))
+            self._bodies.append(Record(LABEL_BODY, (kinds.BODY_VERSION, number, kinds.body_token_text(token), payload_kind,
+                                                    payload)))
         return number
 
 
@@ -200,14 +201,21 @@ class _UnpackContext:
 
     def __init__(self):
         self._bodies = {}
+        self._tokens = {}
         self._walk = None
 
     def feed_body_non_atomic(self, record):
         """Зарегистрировать запись тела; записи тел обязаны приходить раньше ссылок на них."""
         if not isinstance(record, Record) or record.label != LABEL_BODY:
             raise StructureError('кормить контекст восстановления можно только записями тел')
-        number, payload_kind, payload = kind_of(record).unpack(record, self)
+        number, token, payload_kind, payload = kind_of(record).unpack(record, self)
         self._bodies[number] = (payload_kind, payload)
+        self._tokens[number] = token
+
+    def body_token(self, number):
+        """Знак тела записи №`number` (версия 2) либо `None` (запись версии 1 или записи не было) — получателю для
+        кеша тел между кадрами (1.15г)."""
+        return self._tokens.get(number)
 
     def body(self, number, chunk_name):
         found = self._bodies.get(number)

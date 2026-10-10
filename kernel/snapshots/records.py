@@ -57,6 +57,7 @@ LABEL_GLOBAL_SET = 0x0219
 LABEL_GLOBAL_DELETED = 0x021A
 LABEL_PROCESS_APPEARED = 0x021B
 LABEL_PROCESS_DISAPPEARED = 0x021C
+LABEL_MESSAGE_TEXT_EXTENDED = 0x021D
 
 #: Таблица записей кадра: (имя, метка, где встречается, поля после версии). Из неё собирается реестр.
 RECORDS = (
@@ -87,6 +88,9 @@ RECORDS = (
     ('MESSAGE_REMOVED', LABEL_MESSAGE_REMOVED, 'P', 'id активности, id сообщения'),
     ('MESSAGE_CHANGED', LABEL_MESSAGE_CHANGED, 'P', 'id активности, запись сообщения (конечный вид)'),
     ('MESSAGE_APPENDED', LABEL_MESSAGE_APPENDED, 'P', 'id активности, id сообщения, кортеж записей добавленных чанков'),
+    ('MESSAGE_TEXT_EXTENDED', LABEL_MESSAGE_TEXT_EXTENDED, 'P',
+     'id активности, id сообщения, позиция чанка, id нового чанка (None — ленивый), добавка (текст), дельта меты '
+     '(зарезервировано, None), кортеж записей чанков, добавленных после позиции (1.15г: стрим со склейкой — только хвост)'),
     ('META_SET', LABEL_META_SET, 'P', 'вид носителя (activity/message/chunk/module), id носителя, область, имя, владелец, значение'),
     ('META_DELETED', LABEL_META_DELETED, 'P', 'вид носителя, id носителя, область, имя, владелец'),
     ('GLOBAL_SET', LABEL_GLOBAL_SET, 'P', 'имя, значение'),
@@ -225,6 +229,14 @@ def message_appended(activity_id, message_id, chunks):
     return Record(LABEL_MESSAGE_APPENDED, (VERSION, activity_id, message_id, tuple(chunks)))
 
 
+def message_text_extended(activity_id, message_id, position, chunk_id, addition, meta_delta, chunks):
+    """Сообщение изменилось только в хвосте: текстовый чанк на `position` заменён чанком «прежний текст + `addition`»
+    с идентификатором `chunk_id` (мета, подсказка и расширение — прежние; `meta_delta` зарезервирована — `None`),
+    после него добавлены `chunks`."""
+    return Record(LABEL_MESSAGE_TEXT_EXTENDED, (VERSION, activity_id, message_id, int(position), chunk_id, str(addition),
+                                                meta_delta, tuple(chunks)))
+
+
 def meta_set(carrier_kind, carrier_id, area, name, owner, value):
     return Record(LABEL_META_SET, (VERSION, carrier_kind, carrier_id, area, name, owner, value))
 
@@ -261,16 +273,16 @@ def defer_body(body_record, *, token, placement, path, fingerprint, hashes, hash
     """Запись тела (0x0044) того же номера в форме `deferred` — тело в кадр не вложено, чанк ссылается как обычно."""
     if not isinstance(body_record, Record) or body_record.label != LABEL_BODY:
         raise ValueError('откладывается запись тела (0x0044)')
-    number = body_record.fields[1]
-    if body_record.fields[2] == BODY_PAYLOAD_BYTES:
-        size = len(body_record.fields[3])
-    elif body_record.fields[2] == BODY_PAYLOAD_FILE:
-        size = body_record.fields[3][2]
+    number, _token, form, body_payload = body_record.fields[1:]
+    if form == BODY_PAYLOAD_BYTES:
+        size = len(body_payload)
+    elif form == BODY_PAYLOAD_FILE:
+        size = body_payload[2]
     else:
-        size = body_record.fields[3][1]
+        size = body_payload[1]
     payload = deferred_payload(token, size, placement, path, fingerprint, hashes, hash_chunk_size, temperature, reason,
                                head)
-    return Record(LABEL_BODY, (_kinds.VERSION, number, BODY_PAYLOAD_DEFERRED, tuple(payload)))
+    return Record(LABEL_BODY, (_kinds.BODY_VERSION, number, str(token), BODY_PAYLOAD_DEFERRED, tuple(payload)))
 
 
 # --- аксессоры ------------------------------------------------------------------------------------------------------
@@ -351,6 +363,12 @@ def appended_chunks(record):
     return record.fields[3]
 
 
+def extended_chunks(record):
+    """Чанки, добавленные после дописанного (запись «чанк дописан текстом»)."""
+    _expect(record, LABEL_MESSAGE_TEXT_EXTENDED, 'дописывания текста')
+    return record.fields[7]
+
+
 def _expect(record, label, what):
     if not isinstance(record, Record) or record.label != label:
         raise ValueError(f'ожидается запись {what} (0x{label:04X}), получено {record!r:.60}')
@@ -359,16 +377,17 @@ def _expect(record, label, what):
 __all__ = ['VERSION', 'FORMAT_VERSION', 'RECORDS', 'FRAME_LABELS', 'FrameHeader', 'labels', 'header', 'parse_header',
            'feed', 'activity', 'lineage_card', 'meta_record', 'global_var', 'module_state', 'tool_state', 'state_of_kernel',
            'notification', 'process', 'fact', 'child_frame', 'activity_created', 'activity_removed', 'message_added',
-           'message_inserted', 'message_removed', 'message_changed', 'message_appended', 'meta_set', 'meta_deleted',
+           'message_inserted', 'message_removed', 'message_changed', 'message_appended', 'message_text_extended', 'meta_set',
+           'meta_deleted',
            'global_set', 'global_deleted', 'process_appeared', 'process_disappeared', 'deferred_payload', 'defer_body',
            'activity_feed', 'activity_meta', 'feed_messages', 'message_chunks', 'message_meta', 'meta_pairs',
-           'message_text', 'message_of', 'activity_of', 'appended_chunks',
+           'message_text', 'message_of', 'activity_of', 'appended_chunks', 'extended_chunks',
            'LABEL_FEED', 'LABEL_ACTIVITY', 'LABEL_LINEAGE_CARD', 'LABEL_GLOBAL_VAR', 'LABEL_MODULE_STATE',
            'LABEL_FRAME_HEADER', 'LABEL_TOOL_STATE', 'LABEL_NOTIFICATION', 'LABEL_PROCESS', 'LABEL_FACT',
            'LABEL_KERNEL_STATE', 'LABEL_CHILD_FRAME', 'LABEL_ACTIVITY_CREATED', 'LABEL_ACTIVITY_REMOVED',
            'LABEL_MESSAGE_ADDED', 'LABEL_MESSAGE_INSERTED', 'LABEL_MESSAGE_REMOVED', 'LABEL_MESSAGE_CHANGED',
            'LABEL_MESSAGE_APPENDED', 'LABEL_META_SET', 'LABEL_META_DELETED', 'LABEL_GLOBAL_SET', 'LABEL_GLOBAL_DELETED',
-           'LABEL_PROCESS_APPEARED', 'LABEL_PROCESS_DISAPPEARED', 'LABEL_TEXT_CHUNK', 'LABEL_MESSAGE', 'LABEL_META',
+           'LABEL_PROCESS_APPEARED', 'LABEL_PROCESS_DISAPPEARED', 'LABEL_MESSAGE_TEXT_EXTENDED', 'LABEL_TEXT_CHUNK', 'LABEL_MESSAGE', 'LABEL_META',
            'LABEL_BODY', 'LABEL_BINARY_CHUNK_INLINE', 'LABEL_BINARY_CHUNK_BODY_REF', 'LABEL_BINARY_CHUNK_FILE',
            'BODY_PAYLOAD_BYTES', 'BODY_PAYLOAD_FILE', 'BODY_PAYLOAD_DEFERRED', 'DEFERRED_POLICY', 'DEFERRED_KNOWN',
            'DEFERRED_COLD', 'DeferredPayload']

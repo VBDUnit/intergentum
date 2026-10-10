@@ -17,11 +17,12 @@ import collections
 
 from kernel.blocks.model import PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE
 from kernel.entities.activity import RoomActivity, ToolActivity
+from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import CARRIER_ACTIVITY, CARRIER_MESSAGE
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.serialization import IncompatibleValueError, kernel_serialize_value_non_atomic
 from kernel.serialization.structural.context import BodyPlan, PackContext
-from kernel.serialization.structural.kinds import (FILE_FOREIGN, FileReference, pack_chunk_with_meta,
+from kernel.serialization.structural.kinds import (FILE_FOREIGN, FileReference, entity_id_text, pack_chunk_with_meta,
                                                    pack_chunk_with_meta_async, pack_message_captured,
                                                    pack_message_captured_async, pack_meta_pairs)
 from kernel.serialization.structural.modes import BODY_BYTES, BODY_FILE_REF, META_ALL, RECIPIENT_DURABLE_STORAGE, PackModes
@@ -359,7 +360,7 @@ class StateCollector:
 # --- схлопывание P (записка §5.4) ----------------------------------------------------------------------------------------
 
 class _MessageState:
-    __slots__ = ('first_seq', 'born', 'position', 'message', 'removed_seq', 'append_from', 'changed_other')
+    __slots__ = ('first_seq', 'born', 'position', 'message', 'removed_seq', 'append_from', 'extend', 'changed_other')
 
     def __init__(self, first_seq):
         self.first_seq = first_seq
@@ -368,7 +369,35 @@ class _MessageState:
         self.message = None
         self.removed_seq = None
         self.append_from = None
+        self.extend = None          # (позиция дописанного текстового чанка, длина его текста на начало окна) — 1.15г
         self.changed_other = False
+
+    def note_change(self, append_from, meta_changed, extended):
+        """Запись «сообщение изменилось» в окне (записка §8а.2): добавка чанков с позиции, дописывание хвоста чанка,
+        иное — конечный вид. Дописанный чанк, сам добавленный в окне, — часть добавок."""
+        if meta_changed or (append_from is None and extended is None):
+            self.changed_other = True
+            return
+        if extended is not None:
+            position, length = extended
+            if self.append_from is not None and position >= self.append_from:
+                return
+            if self.extend is None and (self.append_from is None or self.append_from == position + 1):
+                self.extend = (position, length)
+            elif self.extend is None or self.extend[0] != position:
+                self.changed_other = True
+            return
+        if self.extend is not None and append_from < self.extend[0] + 1:
+            self.changed_other = True
+        elif self.append_from is None or append_from < self.append_from:
+            self.append_from = append_from
+
+
+def _extension_holds(state):
+    """Дописанный чанк на выдаче всё ещё текстовый и не короче прежней длины (иначе — конечный вид целиком)."""
+    position, length = state.extend
+    chunks = state.message.chunks_non_atomic()
+    return position < len(chunks) and isinstance(chunks[position], TextChunk) and len(chunks[position].text) >= length
 
 
 def coalesce(entries, selection, settings):
@@ -411,7 +440,7 @@ def coalesce(entries, selection, settings):
                 state = messages[key] = _MessageState(entry.seq)
             state.removed_seq = entry.seq
         elif kind == ENTRY_MESSAGE_CHANGED:
-            activity_id, room_id, message, append_from, meta_changed = data
+            activity_id, room_id, message, append_from, meta_changed, extended = data
             if activity_id in born_activities or not selection.contains(activity_id, room_id):
                 continue
             key = (activity_id, message.id)
@@ -419,10 +448,7 @@ def coalesce(entries, selection, settings):
             if state is None:
                 state = messages[key] = _MessageState(entry.seq)
             state.message = message
-            if append_from is None or meta_changed:
-                state.changed_other = True
-            elif state.append_from is None or append_from < state.append_from:
-                state.append_from = append_from
+            state.note_change(append_from, meta_changed, extended)
         elif kind == ENTRY_META:
             carrier_kind, carrier_id, area, name, owner, found, old, keep, new = data
             key = (carrier_kind, carrier_id, area, name, owner)
@@ -459,7 +485,13 @@ def coalesce(entries, selection, settings):
                 out.append((state.removed_seq, Planned(None, fr.message_removed(activity_id.value, message_id.value))))
         elif state.removed_seq is not None:
             out.append((state.removed_seq, Planned(None, fr.message_removed(activity_id.value, message_id.value))))
-        elif state.append_from is not None and not state.changed_other:
+        elif state.extend is not None and not state.changed_other and _extension_holds(state):
+            position, length = state.extend
+            chunk = state.message.chunks_non_atomic()[position]
+            out.append((state.first_seq, Planned(fr.LABEL_MESSAGE_TEXT_EXTENDED, (
+                activity_id.value, message_id.value, position, chunk, chunk.text[length:],
+                capture_chunks(state.message, position + 1)))))
+        elif state.append_from is not None and not state.changed_other and state.extend is None:
             chunks = capture_chunks(state.message, state.append_from)
             out.append((state.first_seq, Planned(fr.LABEL_MESSAGE_APPENDED, (activity_id.value, message_id.value, chunks))))
         else:
@@ -534,6 +566,9 @@ def build_planned(planned, pack):
     if kind == fr.LABEL_MESSAGE_APPENDED:
         return fr.message_appended(payload[0], payload[1],
                                    tuple(pack_chunk_with_meta(chunk, pairs, pack) for chunk, pairs in payload[2]))
+    if kind == fr.LABEL_MESSAGE_TEXT_EXTENDED:
+        return fr.message_text_extended(*payload[:3], entity_id_text(payload[3], pack), payload[4], None,
+                                        tuple(pack_chunk_with_meta(chunk, pairs, pack) for chunk, pairs in payload[5]))
     raise ValueError(f'элемент плана кадра вида 0x{kind:04X} не укладывается')
 
 
@@ -556,6 +591,11 @@ async def build_planned_async(planned, pack):
         for chunk, pairs in payload[2]:
             chunks.append(await pack_chunk_with_meta_async(chunk, pairs, pack))
         return fr.message_appended(payload[0], payload[1], tuple(chunks))
+    if kind == fr.LABEL_MESSAGE_TEXT_EXTENDED:
+        chunks = []
+        for chunk, pairs in payload[5]:
+            chunks.append(await pack_chunk_with_meta_async(chunk, pairs, pack))
+        return fr.message_text_extended(*payload[:3], entity_id_text(payload[3], pack), payload[4], None, tuple(chunks))
     raise ValueError(f'элемент плана кадра вида 0x{kind:04X} не укладывается')
 
 

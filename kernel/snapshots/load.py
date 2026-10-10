@@ -357,6 +357,10 @@ class SnapshotLoader:
                     if self._tail_applies(fields[0]):
                         for chunk in fields[2]:
                             activities.kernel_append_chunk_atomic(fields[0], fields[1], chunk)
+                elif label == fr.LABEL_MESSAGE_TEXT_EXTENDED:
+                    if self._tail_applies(fields[0]):
+                        activities.kernel_pour_text_extension_atomic(fields[0], fields[1], fields[2], fields[3], fields[4],
+                                                                     fields[6])
                 elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
                     self._replay_meta(label == fr.LABEL_META_DELETED, *fields)
                 elif label == fr.LABEL_GLOBAL_SET:

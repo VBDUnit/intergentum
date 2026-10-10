@@ -34,6 +34,10 @@ READ_ALL_LIMIT = 256 * 1024 * 1024
 #: Расширения по умолчанию (арх 010 §6).
 TEXT_EXTENSION = 'txt'
 BINARY_EXTENSION = 'bin'
+#: Виды опознавательного знака тела (`body_token[0]`): блок ядра — знак долговечен (ключ блока одинаков между
+#: кадрами); отвязанное тело без ядра — знак живёт только в этом процессе и в записи кадра не едет (1.15г).
+BODY_TOKEN_BLOCK = 'body'
+BODY_TOKEN_DETACHED = 'detached'
 
 
 class ChunkFrozenError(AttributeError):
@@ -247,7 +251,7 @@ class BinaryChunk(_BodyReading, Chunk):
     @property
     def body_token(self):
         """Опознавательный знак тела: одинаков у чанков, разделяющих одно тело (дедупликация при укладке)."""
-        return ('body', self._block.key)
+        return (BODY_TOKEN_BLOCK, self._block.key)
 
     # --- четыре метода чтения (арх 010 §5); имена — с классом операции, как у функций ядра (вердикт 1.7) ---
 
@@ -324,7 +328,7 @@ class DetachedBinaryChunk(_BodyReading, Chunk):
 
     @property
     def body_token(self):
-        return ('detached', id(self._body))
+        return (BODY_TOKEN_DETACHED, id(self._body))
 
     @property
     def caches(self):

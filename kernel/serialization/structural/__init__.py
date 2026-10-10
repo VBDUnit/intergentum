@@ -18,8 +18,9 @@ from kernel.serialization.structural.detached import AbsentBody, FileBody
 from kernel.serialization.structural.kinds import (FILE_FOREIGN, FILE_KINDS, FILE_OWN, LABEL_BINARY_CHUNK_BODY_REF,
                                                    LABEL_BINARY_CHUNK_FILE, LABEL_BINARY_CHUNK_INLINE, LABEL_BODY,
                                                    LABEL_MESSAGE, LABEL_META, LABEL_OBJECT_LINK, LABEL_SHARED_OBJECT,
-                                                   LABEL_TEXT_CHUNK, BODY_PAYLOAD_DEFERRED, DeferredPayload,
-                                                   FileReference)
+                                                   LABEL_TEXT_CHUNK, BODY_PAYLOAD_BYTES, BODY_PAYLOAD_DEFERRED,
+                                                   BODY_PAYLOAD_FILE, BODY_PAYLOAD_KINDS, BODY_VERSION, DeferredPayload,
+                                                   FileReference, body_token_text)
 from kernel.serialization.structural.modes import (BODY_BYTES, BODY_FILE_REF, BODY_FORMS, META_ALL, META_AREAS_MODES,
                                                    META_VISIBLE, RECIPIENT_DURABLE_STORAGE,
                                                    RECIPIENT_PROCESS_WITH_KERNEL, RECIPIENT_PROCESS_WITHOUT_KERNEL,
@@ -40,7 +41,8 @@ __all__ = [
     'BODY_BYTES', 'BODY_FILE_REF', 'BODY_FORMS', 'META_ALL', 'META_VISIBLE', 'META_AREAS_MODES',
     'FILE_OWN', 'FILE_FOREIGN', 'FILE_KINDS',
     'LABEL_META', 'LABEL_TEXT_CHUNK', 'LABEL_BINARY_CHUNK_INLINE', 'LABEL_BINARY_CHUNK_BODY_REF',
-    'LABEL_BINARY_CHUNK_FILE', 'LABEL_BODY', 'LABEL_MESSAGE', 'LABEL_SHARED_OBJECT', 'LABEL_OBJECT_LINK',
+    'LABEL_BINARY_CHUNK_FILE', 'LABEL_BODY', 'BODY_VERSION', 'body_token_text', 'LABEL_MESSAGE', 'LABEL_SHARED_OBJECT',
+    'LABEL_OBJECT_LINK', 'BODY_PAYLOAD_BYTES', 'BODY_PAYLOAD_FILE', 'BODY_PAYLOAD_KINDS',
     'StructureKind', 'kernel_register_structure_kind_non_atomic', 'kernel_find_structure_kind_non_atomic',
     'StructureError', 'StructureRegistryError', 'UnknownStructureError', 'StructureVersionError', 'DanglingBodyError',
     'DetachedBodyAbsentError', 'BODY_PAYLOAD_DEFERRED', 'DeferredPayload',

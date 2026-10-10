@@ -11,7 +11,7 @@
 import collections
 
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
-from kernel.entities.chunks import BinaryChunk, Chunk, DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import BODY_TOKEN_DETACHED, BinaryChunk, Chunk, DetachedBinaryChunk, TextChunk
 from kernel.entities.identifiers import KINDS, ChunkId, IdentifierError, MessageId
 from kernel.entities.message import Message, ServiceAuthor
 from kernel.entities.meta import AREAS, Meta, MetaError
@@ -62,6 +62,9 @@ AUTHOR_ACTIVITY = 'activity'
 AUTHOR_SERVICE = 'service'
 
 VERSION = 1
+#: Раскладка записи тела (0x0044): версия 2 — со знаком тела во всех формах (1.15г; ТЗ 1.15 §2.5а), версия 1 —
+#: без знака; читатель принимает обе.
+BODY_VERSION = 2
 
 
 def _fields(record, count, what):
@@ -88,7 +91,7 @@ def _identifier(kind, text):
         raise StructureError(f'идентификатор в записи негоден: {error}') from None
 
 
-def _id_text(entity, context):
+def entity_id_text(entity, context):
     """Идентификатор в записи. Ленивый идентификатор, которого ещё нет, сторона без ядра не рождает (случайность —
     только актом ядра): запись едет без него, получатель родит свой (найдено пулом воркеров, заход 1.11г)."""
     if not context.modes.keep_ids:
@@ -139,7 +142,7 @@ def pack_text_chunk(chunk, context, meta_record=None):
     """`meta_record` — мета, снятая раньше (снимок под замком, 1.15б); без него — живая мета чанка."""
     if not isinstance(chunk, TextChunk):
         raise TypeError(f'текстовый чанк — TextChunk, получено {type(chunk).__name__}')
-    return Record(LABEL_TEXT_CHUNK, (VERSION, _id_text(chunk, context), chunk.type_hint, chunk.extension, chunk.text,
+    return Record(LABEL_TEXT_CHUNK, (VERSION, entity_id_text(chunk, context), chunk.type_hint, chunk.extension, chunk.text,
                                      meta_record if meta_record is not None else pack_meta(chunk.meta, context)))
 
 
@@ -184,7 +187,7 @@ def _reference_from(fields, what):
 def _binary_record(chunk, context, plan, data, meta_record=None):
     """Запись бинарного чанка по плану тела: при дедупликации тело уходит записью тела, чанк — ссылкой на неё;
     отложенное тело (план снимка) существует только записью тела — без дедупликации его не выразить."""
-    head = (VERSION, _id_text(chunk, context), chunk.type_hint, chunk.extension, chunk.size)
+    head = (VERSION, entity_id_text(chunk, context), chunk.type_hint, chunk.extension, chunk.size)
     if meta_record is None:
         meta_record = pack_meta(chunk.meta, context)
     if plan.deferred is not None:
@@ -345,8 +348,26 @@ def pack_body(payload, context):
     raise StructureError('запись тела рождает контекст укладки при дедупликации, напрямую она не укладывается')
 
 
+def body_token_text(token):
+    """Знак тела в записи — текст ключа тела (второй элемент `chunk.body_token`), как у отложенной формы; у
+    отвязанного тела без ядра знак — адрес объекта в процессе, получателю он бесполезен и в запись не едет (`None`)."""
+    if isinstance(token, tuple) and len(token) == 2:
+        return None if token[0] == BODY_TOKEN_DETACHED else str(token[1])
+    return str(token)
+
+
 def unpack_body(record, context):
-    _version, number, payload_kind, payload = _fields(record, 4, 'тела')
+    """`(номер, знак | None, форма, нагрузка)`: версия 2 — `(2, номер, знак, форма, нагрузка)`, версия 1 — без знака."""
+    fields = record.fields
+    if fields and fields[0] == BODY_VERSION and len(fields) == 5:
+        _version, number, token, payload_kind, payload = fields
+        token = None if token is None else _check_str(token, 'запись тела: знак')
+    elif fields and fields[0] == VERSION and len(fields) == 4:
+        _version, number, payload_kind, payload = fields
+        token = None
+    else:
+        raise StructureError(f'запись тела: ожидается 5 полей версии {BODY_VERSION} или 4 поля версии {VERSION}, '
+                             f'получено {len(fields)} полей версии {fields[0] if fields else None!r}')
     if type(number) is not int or payload_kind not in BODY_PAYLOAD_KINDS:
         raise StructureError('запись тела: номер — целое, форма — байты, файл или отложено')
     if payload_kind == BODY_PAYLOAD_BYTES and not isinstance(payload, BYTES_LIKE):
@@ -355,7 +376,7 @@ def unpack_body(record, context):
         _reference_from(payload, f'запись тела №{number}')
     if payload_kind == BODY_PAYLOAD_DEFERRED:
         _deferred_from(payload, f'запись тела №{number}')
-    return number, payload_kind, payload
+    return number, token, payload_kind, payload
 
 
 # --- сообщение (0x0100) -------------------------------------------------------------------------------------------
@@ -406,7 +427,7 @@ def _message_head(message, context):
     if not isinstance(message, Message):
         raise TypeError(f'сообщение — Message, получено {type(message).__name__}')
     author_kind, author_value = _author_fields(message.author)
-    return (VERSION, _id_text(message, context), author_kind, author_value, message.time, message.change_counter,
+    return (VERSION, entity_id_text(message, context), author_kind, author_value, message.time, message.change_counter,
             pack_meta(message.meta, context))
 
 
@@ -564,7 +585,7 @@ KINDS_OF_THIS_LAYER = (
                   unpack_binary_file_async),
     StructureKind(LABEL_BINARY_CHUNK_BODY_REF, VERSION, pack_binary_chunk, unpack_binary_body_ref, pack_binary_chunk_async,
                   unpack_binary_body_ref_async),
-    StructureKind(LABEL_BODY, VERSION, pack_body, unpack_body),
+    StructureKind(LABEL_BODY, BODY_VERSION, pack_body, unpack_body, older_versions=(VERSION,)),
     StructureKind(LABEL_MESSAGE, VERSION, pack_message, unpack_message, pack_message_async, unpack_message_async,
                   entity_types=(Message,), children=_message_children),
     StructureKind(LABEL_TOOL_LAUNCH_PARAMS, VERSION, pack_tool_launch_params, unpack_tool_launch_params,
@@ -580,7 +601,7 @@ for _kind in KINDS_OF_THIS_LAYER:
     kernel_register_structure_kind_non_atomic(_kind)
 del _kind
 
-__all__ = ['LABEL_META', 'LABEL_TOOL_LAUNCH_PARAMS', 'LABEL_AGENT_ACTIVITY_PARAMS', 'LABEL_BINARY_CHUNK_BODY_REF', 'LABEL_TEXT_CHUNK', 'LABEL_BINARY_CHUNK_INLINE',
+__all__ = ['LABEL_META', 'BODY_VERSION', 'body_token_text', 'entity_id_text', 'LABEL_TOOL_LAUNCH_PARAMS', 'LABEL_AGENT_ACTIVITY_PARAMS', 'LABEL_BINARY_CHUNK_BODY_REF', 'LABEL_TEXT_CHUNK', 'LABEL_BINARY_CHUNK_INLINE',
            'LABEL_BINARY_CHUNK_FILE', 'LABEL_BODY', 'LABEL_MESSAGE', 'LABEL_SHARED_OBJECT', 'LABEL_OBJECT_LINK', 'FILE_OWN', 'FILE_FOREIGN', 'FileReference',
            'BODY_PAYLOAD_BYTES', 'BODY_PAYLOAD_FILE', 'BODY_PAYLOAD_DEFERRED', 'BODY_PAYLOAD_KINDS', 'DeferredPayload',
            'Chunk', 'pack_meta_pairs', 'pack_chunk_with_meta', 'pack_chunk_with_meta_async', 'pack_message_captured',

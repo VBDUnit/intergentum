@@ -40,7 +40,7 @@ from kernel.snapshots.settings import LoadParams
 
 #: Метки хвоста, адресующие активность первым полем после версии (id → проверка ссылок и переименование).
 _TAIL_BY_ACTIVITY = frozenset((fr.LABEL_MESSAGE_ADDED, fr.LABEL_MESSAGE_INSERTED, fr.LABEL_MESSAGE_REMOVED,
-                               fr.LABEL_MESSAGE_CHANGED, fr.LABEL_MESSAGE_APPENDED))
+                               fr.LABEL_MESSAGE_CHANGED, fr.LABEL_MESSAGE_APPENDED, fr.LABEL_MESSAGE_TEXT_EXTENDED))
 #: Записи кадра, которые не состояние мира: в материализацию не входят (оповещения, процессы, факты).
 _SKIPPED_LABELS = frozenset((fr.LABEL_NOTIFICATION, fr.LABEL_PROCESS, fr.LABEL_FACT, fr.LABEL_PROCESS_APPEARED,
                              fr.LABEL_PROCESS_DISAPPEARED))
@@ -423,6 +423,10 @@ def _tail_entry(record):
             rest = (_identifier(rest[0], what),)
         elif label == fr.LABEL_MESSAGE_APPENDED:
             rest = (_identifier(rest[0], what), tuple(rest[1]))
+        elif label == fr.LABEL_MESSAGE_TEXT_EXTENDED:
+            message_id, position, chunk_id, addition, meta_delta, after = rest
+            rest = (_identifier(message_id, what), position, _identifier(chunk_id, what), addition, meta_delta,
+                    tuple(after))
         return TailEntry(label, head + rest)
     if label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
         carrier_kind, carrier_id = fields[0], fields[1]

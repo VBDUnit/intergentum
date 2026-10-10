@@ -68,8 +68,11 @@ class SnapshotHooks:
     def note_message_removed(self, activity_id, room_id, message_id):
         self._journal.append(ENTRY_MESSAGE_REMOVED, (activity_id, room_id, message_id), ENTRY_WEIGHT)
 
-    def note_message_changed(self, activity_id, room_id, message, append_from, meta_changed):
-        self._journal.append(ENTRY_MESSAGE_CHANGED, (activity_id, room_id, message, append_from, bool(meta_changed)),
+    def note_message_changed(self, activity_id, room_id, message, append_from, meta_changed, extended=None):
+        """`append_from` — добавка чанков с позиции; `extended` — `(позиция, прежняя длина текста)` дописанного
+        текстового чанка (склейка при стриминге, 1.15г); иное — изменение конечного вида."""
+        self._journal.append(ENTRY_MESSAGE_CHANGED,
+                             (activity_id, room_id, message, append_from, bool(meta_changed), extended),
                              message_weight(message))
 
     # --- мета (под замком ключа меты; репортёр) ---

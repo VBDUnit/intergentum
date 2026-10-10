@@ -200,7 +200,7 @@ class BodyHeadTest(_BodiesMixin, SnapshotsAsyncContractCase):
         warms = kernel.blocks.kernel_get_swap_state_atomic().warms
         context = self.context(kernel, bodies=BODIES_SKIP, bodies_head=True)
         frame = context.capture_frame()
-        heads = {record.fields[3][1]: record.fields[3][9] for record in self.bodies(frame)}
+        heads = {record.fields[4][1]: record.fields[4][9] for record in self.bodies(frame)}
         self.assertEqual(heads, {len(BODY): BODY[:HEADER], len(small_data): small_data, COLD_SIZE: cold_data[:HEADER]},
                          'шапка — первые байты тела в размер шапки блока; тело меньше шапки — целиком')
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().warms, warms, 'шапка холодного читается без нагрева')
@@ -213,7 +213,7 @@ class BodyHeadTest(_BodiesMixin, SnapshotsAsyncContractCase):
         frame.release()
         plain = self.context(kernel, bodies=BODIES_SKIP)
         bare = plain.capture_frame()
-        self.assertEqual({record.fields[3][9] for record in self.bodies(bare)}, {None}, 'по умолчанию шапки нет')
+        self.assertEqual({record.fields[4][9] for record in self.bodies(bare)}, {None}, 'по умолчанию шапки нет')
         bare.release()
         with self.assertRaises(CaptureSettingsError):
             CaptureSettings(bodies_head='yes')

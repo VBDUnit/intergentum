@@ -142,13 +142,15 @@ class CoalescingTest(SnapshotsContractCase):
 
     def test_streaming_concatenation_is_one_text_extended_record(self):
         """ТЗ §2.5а (1.15г): порции стрима, влитые в последний текстовый чанк, едут одной записью «чанк дописан
-        текстом» — добавка, позиция, id нового чанка; ни сообщения целиком, ни добавок."""
+        текстом» — добавка, позиция, id нового чанка (если он уже рождён: ленивый id снимок не рождает, как у любого
+        чанка кадра); ни сообщения целиком, ни добавок."""
         kernel, room_id, root_id, context = self._world()
         message_id = self.add(kernel, root_id, 'старт')
         context.capture_frame()
         with as_module('tester'):
             kernel.activities.kernel_append_chunk_atomic(root_id, message_id, TextChunk(' +1'), concatenate=True)
             kernel.activities.kernel_append_chunk_atomic(root_id, message_id, TextChunk(' +2'), concatenate=True)
+        kernel.activities.kernel_get_message_atomic(root_id, message_id).chunks_non_atomic()[0].id     # id рождён до снятия
         frame = context.try_capture_p_frame()
         self.assertEqual(self.records(frame, frame_records.LABEL_MESSAGE_APPENDED), ())
         self.assertEqual(self.records(frame, frame_records.LABEL_MESSAGE_CHANGED), ())

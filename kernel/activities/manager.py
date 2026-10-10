@@ -862,6 +862,33 @@ class KernelActivityManager(KernelSubsystem):
             self._restore_meta_view(existing.meta, message.meta)
         self._change(REPLACE_CONTENT, activity, existing, 'restore content from snapshot', apply, data=True, meta=True)
 
+    @atomic_operation('activities.pour_text_extension')
+    def kernel_pour_text_extension_atomic(self, activity_id, message_id, position, chunk_id, text, chunks_after):
+        """Накат записи «чанк дописан текстом» (1.15г): текстовый чанк на `position` заменяется чанком «прежний +
+        `text`» с идентификатором из записи (подсказка, расширение, мета — прежние), после него добавляются
+        `chunks_after`; пара событий «добавлен чанк», журнал снимков видит дописывание — повторное снятие даёт ту же
+        запись. Только ядру."""
+        activity = self._activity(activity_id)
+        message = self._message(activity, message_id)
+        chunks = message.chunks_non_atomic()
+        if not isinstance(position, int) or isinstance(position, bool) or not 0 <= position < len(chunks):
+            raise FeedRangeError(f'позиция чанка {position!r} вне сообщения {message_id.value}')
+        old = chunks[position]
+        if not isinstance(old, TextChunk):
+            raise ChunkNotFoundError(f'чанк {position} сообщения {message_id.value} не текстовый — дописывать нечего')
+        merged = TextChunk(old.text + text, type_hint=old.type_hint, extension=old.extension, identifier=chunk_id)
+        pairs = old.meta.all_pairs_raw()
+        if pairs:
+            merged.meta.restore_pairs_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
+
+        def apply():
+            message._replace_chunk_at(position, self._unique_chunk(activity._feed, merged))
+            for chunk in chunks_after:
+                message._append_chunk(self._unique_chunk(activity._feed, chunk))
+            message.notify_change()
+        self._change(APPEND_CHUNK, activity, message, 'extend text from snapshot', apply,
+                     extend=(position, len(old.text)))
+
     @atomic_operation('activities.pour_meta')
     def kernel_pour_meta_atomic(self, activity_id, message_id, area, name, owner, value=None, *, delete=False):
         """Переход меты носителя из хвоста P (`META_SET` / `META_DELETED`): активности (`message_id is None`) либо
@@ -1290,11 +1317,13 @@ class KernelActivityManager(KernelSubsystem):
         self._mutations.increment()
         self._emit_after(REMOVE, lambda: MessagePayload(activity_id=activity_id, message_id=message_id, message=message))
 
-    def _change(self, pair, activity, message, description, apply, *, data=True, meta=False, append=False):
+    def _change(self, pair, activity, message, description, apply, *, data=True, meta=False, append=False,
+                extend=None):
         """Изменение сообщения: события «перед/после» с флагами, между ними — `apply()` (внутренний код ядра).
         `description` — текст либо вызываемое: вычисляется только при сборке нагрузки (есть подписчики), чтобы
         описание не рождало побочных эффектов вроде ленивого идентификатора чанка (второе ревью, R-09).
-        `append` — изменение есть добавка чанка в конец: журнал снимков запоминает число чанков до неё (1.15б)."""
+        `append` — изменение есть добавка чанка в конец: журнал снимков запоминает число чанков до неё (1.15б);
+        `extend` — `(позиция, прежняя длина текста)`: дописан хвост текстового чанка (склейка; 1.15г)."""
         def payload():
             change = description() if callable(description) else description
             return MessageChangePayload(activity_id=activity.id, message_id=message.id, message=message,
@@ -1305,7 +1334,7 @@ class KernelActivityManager(KernelSubsystem):
         result = apply()
         self._mutations.increment()
         if hooks is not None:
-            hooks.note_message_changed(*self._feed_address(activity), message, before, meta)
+            hooks.note_message_changed(*self._feed_address(activity), message, before, meta, extend)
         self._emit_after(pair, payload)
         return result
 
@@ -1337,7 +1366,8 @@ class KernelActivityManager(KernelSubsystem):
             def apply():
                 message._replace_chunk_at(len(chunks) - 1, self._unique_chunk(activity._feed, merged[0]))
                 message.notify_change()
-            self._change(APPEND_CHUNK, activity, message, lambda: f'append chunk {chunk.visible_name} (concatenated)', apply)
+            self._change(APPEND_CHUNK, activity, message, lambda: f'append chunk {chunk.visible_name} (concatenated)', apply,
+                         extend=(len(chunks) - 1, len(chunks[-1].text)))
             return
 
         def apply():
