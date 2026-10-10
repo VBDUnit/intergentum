@@ -55,15 +55,17 @@
 `module_unloaded_atomic`,
 `all_modules_loaded_atomic`,
 `system_shutting_down_atomic`,
-`snapshot_taken_non_atomic`,
+`capture_context_creating_atomic`,
+`frame_collected_atomic`,
+`frame_captured_atomic`,
+`frame_released_non_atomic`,
 `snapshot_loaded_atomic`,
 `broadcast_arrived_atomic`,
 `error_raised_atomic` и `error_raised_non_atomic`,
 `tool_activity_finished_atomic`,
 `tool_body_finished_after_delete_atomic`,
 `global_var_changed_non_atomic`,
-`global_var_read_non_atomic`,
-`snapshot_before_taken_atomic`
+`global_var_read_non_atomic`
 ) —
 с постфиксом скоупа руками; каталог — `docs_ru/dev/events_catalog_scopes.md`. Типы модулей —
 с обязательным постфиксом. **Принуждение**: постфикс типа совпадает с классом функции эмита —
