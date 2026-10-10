@@ -316,7 +316,8 @@ P-пачки для таких изменений — момент приход�
 
 `kernel/snapshots/settings.py: CaptureSettings` (frozen dataclass; проверка в `__post_init__`): стартовые — `rooms`
 (`None` — мир; иначе кортеж `RoomId`), `through` (1.15д), `module_state` (bool), `bodies` (`embed` / `skip` / `limit`
-/ `hot_only`) + `bodies_limit`, `notifications` (bool), `processes` (`none` / `child_worlds` / `child_processes` /
+/ `hot_only`) + `bodies_limit`, `bodies_head` (отложенное тело везёт шапку — первые байты в размер шапки блока, читаются
+синхронно у любой температуры без нагрева; вердикт архитектора к отчёту 1.15б; по умолчанию выключено — шапка дубль начала тела), `notifications` (bool), `processes` (`none` / `child_worlds` / `child_processes` /
 `all`), `facts` (кортеж имён: `memory`, `cpu_count`); меняемые — `i_frame_interval` (`None` | целое ≥ 1),
 `facts_period` (секунды | `None` — настройка ядра). `update_settings(**changes)` принимает только меняемые.
 
@@ -479,7 +480,7 @@ bodies_dir) → (SnapshotFrame, bodies)`: байты файла → `kernel_dese
 | 0x021B `PROCESS_APPEARED` / 0x021C `PROCESS_DISAPPEARED` | P | режим, pid, имя, жетон старта, родитель, путь, время |
 
 Запись тела `BODY` (0x0044) в форме `deferred`: `(версия, номер, 'deferred', (знак, размер, расположение, путь |
-None, отпечаток | None, хеши | None, размер куска | None, температура, причина))`; чанк ссылается на неё как обычно
+None, отпечаток | None, хеши | None, размер куска | None, температура, причина, шапка | None))`; чанк ссылается на неё как обычно
 (`BINARY_CHUNK_BODY_REF`). Golden: `tests/golden/snapshots/` — случаи строятся без ядра из записей с фиксированными
 значениями (`builders.py`: пустой мир I, мир с модулем I, P с каждым видом записи, вырожденный P, кадр с отложенными
 телами); генератор `tools/golden_snapshots.py`; реестр `docs_ru/dev/registries/SNAPSHOT_RECORDS.md` собирается

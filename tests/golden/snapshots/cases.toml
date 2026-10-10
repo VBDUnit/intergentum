@@ -22,3 +22,7 @@ kind = "P"
 [[case]]
 name = "frame_with_deferred_bodies"
 kind = "I"
+
+[[case]]
+name = "frame_with_body_heads"
+kind = "I"

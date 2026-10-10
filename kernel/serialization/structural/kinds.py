@@ -45,9 +45,10 @@ BODY_PAYLOAD_DEFERRED = 'deferred'
 BODY_PAYLOAD_KINDS = (BODY_PAYLOAD_BYTES, BODY_PAYLOAD_FILE, BODY_PAYLOAD_DEFERRED)
 #: Нагрузка отложенного тела: знак тела (текст), размер, расположение (`kernel.blocks.model.PLACEMENT_*`), путь файла
 #: или `None`, отпечаток файла `(размер, mtime_ns)` или `None`, таблица хешей или `None`, размер куска таблицы или
-#: `None`, температура (`hot`/`cold`), причина отложенности (решает укладчик снимка).
+#: `None`, температура (`hot`/`cold`), причина отложенности (решает укладчик снимка), шапка — первые байты тела в размер
+#: шапки блока (`bytes`; вердикт к отчёту 1.15б: контекст без тел узнаёт тип по сигнатуре) или `None`.
 DeferredPayload = collections.namedtuple('DeferredPayload', 'token size placement path fingerprint hashes hash_chunk_size '
-                                                            'temperature reason')
+                                                            'temperature reason head')
 
 #: Ссылка на файл тела: вид файла, путь, хранимый отпечаток (размер и время изменения в наносекундах), таблица
 #: crc32 кусков или `None`, размер куска таблицы или `None`.
@@ -288,6 +289,8 @@ def _deferred_from(fields, what):
         raise StructureError(f'{what}: отпечаток файла — пара (размер, mtime_ns) или None')
     _check_str(payload.temperature, f'{what}: температура тела')
     _check_str(payload.reason, f'{what}: причина отложенности')
+    if payload.head is not None and (not isinstance(payload.head, BYTES_LIKE) or len(payload.head) > payload.size):
+        raise StructureError(f'{what}: шапка отложенного тела — байты не длиннее тела или None')
     return payload
 
 

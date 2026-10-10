@@ -118,6 +118,17 @@ def degenerate_p():
     return ()
 
 
+def frame_with_body_heads():
+    """Отложенное тело с шапкой (`bodies_head`): первые 64 байта тела едут в записи тела, сам байт тела — нет."""
+    context = PackContext(_modes())
+    known = DetachedBinaryChunk(BODY, type_hint='image/png', extension='png', identifier=ChunkId(CHUNK_ID_2))
+    message = _message(context, MESSAGE_ID, known)
+    bodies = context.finish_non_atomic().bodies
+    deferred = fr.defer_body(bodies[0], token='0905', placement='in_memory', path=None, fingerprint=None, hashes=None,
+                             hash_chunk_size=None, temperature='hot', reason=fr.DEFERRED_POLICY, head=BODY[:64])
+    return (_header(FRAME_I, 1, None, bodies=BODIES_SKIP), deferred, _root(context, (message,)))
+
+
 def frame_with_deferred_bodies():
     context = PackContext(_modes())
     known = DetachedBinaryChunk(BODY, type_hint='image/png', extension='png', identifier=ChunkId(CHUNK_ID_2))
@@ -135,6 +146,7 @@ CASES = {
     'p_with_every_record': (p_with_every_record, FRAME_P),
     'degenerate_p': (degenerate_p, FRAME_P),
     'frame_with_deferred_bodies': (frame_with_deferred_bodies, FRAME_I),
+    'frame_with_body_heads': (frame_with_body_heads, FRAME_I),
 }
 
 

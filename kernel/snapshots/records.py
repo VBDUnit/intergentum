@@ -244,11 +244,13 @@ def process_disappeared(mode, pid, name, start, parent, path, time):
 
 # --- отложенные тела ----------------------------------------------------------------------------------------------
 
-def deferred_payload(token, size, placement, path, fingerprint, hashes, hash_chunk_size, temperature, reason):
-    return DeferredPayload(str(token), size, placement, path, fingerprint, hashes, hash_chunk_size, temperature, reason)
+def deferred_payload(token, size, placement, path, fingerprint, hashes, hash_chunk_size, temperature, reason, head=None):
+    return DeferredPayload(str(token), size, placement, path, fingerprint, hashes, hash_chunk_size, temperature, reason,
+                           None if head is None else bytes(head))
 
 
-def defer_body(body_record, *, token, placement, path, fingerprint, hashes, hash_chunk_size, temperature, reason):
+def defer_body(body_record, *, token, placement, path, fingerprint, hashes, hash_chunk_size, temperature, reason,
+               head=None):
     """Запись тела (0x0044) того же номера в форме `deferred` — тело в кадр не вложено, чанк ссылается как обычно."""
     if not isinstance(body_record, Record) or body_record.label != LABEL_BODY:
         raise ValueError('откладывается запись тела (0x0044)')
@@ -259,7 +261,8 @@ def defer_body(body_record, *, token, placement, path, fingerprint, hashes, hash
         size = body_record.fields[3][2]
     else:
         size = body_record.fields[3][1]
-    payload = deferred_payload(token, size, placement, path, fingerprint, hashes, hash_chunk_size, temperature, reason)
+    payload = deferred_payload(token, size, placement, path, fingerprint, hashes, hash_chunk_size, temperature, reason,
+                               head)
     return Record(LABEL_BODY, (_kinds.VERSION, number, BODY_PAYLOAD_DEFERRED, tuple(payload)))
 
 

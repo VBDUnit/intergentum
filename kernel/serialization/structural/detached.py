@@ -121,9 +121,16 @@ class AbsentBody:
                             payload.hash_chunk_size)
 
     def try_read_sync(self, offset, size, name):
+        """Диапазон внутри привезённой шапки — байты; иначе «не в ОЗУ» (`None`), как у холодного тела за шапкой."""
+        head = self._payload.head
+        if head is not None and 0 <= offset and offset + size <= len(head):
+            return head[offset:offset + size]
         return None
 
     async def read_async(self, offset, size, name):
+        found = self.try_read_sync(offset, size, name)
+        if found is not None:
+            return found
         payload = self._payload
         raise DetachedBodyAbsentError(f'тело чанка {name} в передаче отсутствует: отложено снимком (знак {payload.token}, '
                                       f'{payload.size} байт, причина «{payload.reason}») — байты у владельца кадра')

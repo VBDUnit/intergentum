@@ -23,7 +23,8 @@ class CaptureSettings:
     `rooms` — выборка: `None` — весь мир процесса, иначе кортеж `RoomId` (комнаты с содержимым и вложенными);
     `through` — сквозной контекст по дереву миров (1.15д; здесь только форма);
     `module_state` — звать функции состояния модулей и тулов;
-    `bodies` — политика тел бинарных чанков (`BODIES_*`), `bodies_limit` — потолок байт для `limit`;
+    `bodies` — политика тел бинарных чанков (`BODIES_*`), `bodies_limit` — потолок байт для `limit`; `bodies_head` —
+    отложенное тело везёт шапку (первые байты в размер шапки блока: тип по сигнатуре без тела; шапка всегда в ОЗУ);
     `notifications` — возить оповещения интервала;
     `processes` — режим перечня процессов (`PROCESSES_*`); `facts` — имена внешних фактов (`FACT_*`);
     `i_frame_interval` — каждый N-й кадр `capture_frame()` — I (`None` — только по надобности);
@@ -35,6 +36,7 @@ class CaptureSettings:
     module_state: bool = True
     bodies: str = BODIES_EMBED
     bodies_limit: int | None = None
+    bodies_head: bool = False
     notifications: bool = True
     processes: str = PROCESSES_NONE
     facts: tuple = ()
@@ -48,7 +50,7 @@ class CaptureSettings:
             for room in self.rooms:
                 if not isinstance(room, RoomId):
                     raise CaptureSettingsError(f'rooms: ожидается RoomId, получено {room!r}')
-        for name in ('through', 'module_state', 'notifications'):
+        for name in ('through', 'module_state', 'notifications', 'bodies_head'):
             if not isinstance(getattr(self, name), bool):
                 raise CaptureSettingsError(f'{name} — булево, получено {getattr(self, name)!r}')
         if self.bodies not in BODIES_POLICIES:

@@ -202,7 +202,9 @@ class CaptureContext:
     # --- вне замка: укладка, событие «кадр снят», байты, кадр, «кадр отдан» ---
 
     def _pack(self, async_mode):
-        return SnapshotPackContext(self._manager.kernel, make_policy(self._settings, self._known), async_mode)
+        kernel = self._manager.kernel
+        head = kernel.settings.block_header_size if self._settings.bodies_head else None
+        return SnapshotPackContext(kernel, make_policy(self._settings, self._known), async_mode, head)
 
     def _finish(self, captured):
         started = system_acts.monotonic()

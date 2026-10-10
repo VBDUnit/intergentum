@@ -125,12 +125,13 @@ class SnapshotPackContext(PackContext):
     причиной `cold`, при асинхронной — читается окнами (`pack_*_async`), не поднимаясь в ОЗУ целиком блоком.
     """
 
-    def __init__(self, kernel, policy, async_mode):
+    def __init__(self, kernel, policy, async_mode, head_size=None):
         modes = PackModes(recipient=RECIPIENT_DURABLE_STORAGE, own_file_body=BODY_BYTES, foreign_file_body=BODY_FILE_REF,
                           dedup_bodies=True, meta_areas=META_ALL, keep_ids=True, file_ref_threshold=0, generate_ids=False)
         super().__init__(modes, kernel)
         self._policy = policy
         self._async_mode = async_mode
+        self._head_size = head_size             # байт шапки у отложенного тела; None — шапку не возить
         self._deferred = []
         self._embedded = set()
 
@@ -173,7 +174,7 @@ class SnapshotPackContext(PackContext):
                 text = body_token_text(chunk)
                 payload = fr.deferred_payload(text, location.size, location.placement, location.path,
                                               location.fingerprint, location.hashes, location.hash_chunk_size,
-                                              chunk.temperature, reason)
+                                              chunk.temperature, reason, self._head_of(chunk, location.size))
                 plan = BodyPlan(None, payload)
                 keep_hold = True
                 self._deferred.append(DeferredBody(text, location.size, reason, chunk, location))
@@ -186,6 +187,15 @@ class SnapshotPackContext(PackContext):
             self._holds.append(hold)
         self._plans[token] = plan
         return plan
+
+
+    def _head_of(self, chunk, size):
+        """Шапка тела (`bodies_head`): первые байты в размер шапки блока — у блока любой температуры они в ОЗУ, чтение
+        синхронное и без нагрева; `None` — опция выключена либо байтов в ОЗУ не оказалось (шапка блока меньше заказанной)."""
+        if self._head_size is None:
+            return None
+        view = chunk.try_read_atomic(0, min(size, self._head_size))
+        return None if view is None else bytes(view)
 
 
 def make_policy(settings, known):

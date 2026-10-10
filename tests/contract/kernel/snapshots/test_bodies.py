@@ -50,6 +50,25 @@ class _BodiesMixin(_StructuralMixin):
                 stack.extend(item.chunks_non_atomic())
         return out
 
+class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
+    def test_embed_puts_one_body_per_block_even_for_two_chunks(self):
+        kernel = self.make_snapshot_kernel()
+        room_id, root_id = self.room(kernel)
+        chunk = self.hot(kernel)
+        twin = BinaryChunk(chunk._block, kernel.blocks, extension='bin')          # второй чанк того же тела
+        self.post(kernel, root_id, chunk, twin)
+        context = self.context(kernel, bodies=BODIES_EMBED)
+        frame = context.capture_frame()
+        bodies = self.bodies(frame)
+        self.assertEqual(len(bodies), 1, 'одно тело на блок')
+        self.assertEqual(self.body_form(bodies[0]), BODY_PAYLOAD_BYTES)
+        self.assertEqual(bytes(bodies[0].fields[3]), BODY)
+        unpacked = self.unpack(frame.bytes)
+        chunks = [c for c in self._chunks_of(unpacked)]
+        self.assertEqual(len(chunks), 2)
+        self.assertEqual({bytes(c.try_read_all_atomic()) for c in chunks}, {BODY}, 'оба чанка читаются с одного тела')
+        self.assertEqual(frame.bodies, (), 'отложенных тел нет')
+
     def test_skip_gives_a_description_and_the_body_is_read_through_the_chunk(self):
         kernel = self.make_snapshot_kernel()
         room_id, root_id = self.room(kernel)
@@ -60,7 +79,8 @@ class _BodiesMixin(_StructuralMixin):
         bodies = self.bodies(frame)
         self.assertEqual(len(bodies), 1)
         self.assertEqual(self.body_form(bodies[0]), BODY_PAYLOAD_DEFERRED)
-        token, size, placement, path, fingerprint, hashes, chunk_size, temperature, reason = bodies[0].fields[3]
+        token, size, placement, path, fingerprint, hashes, chunk_size, temperature, reason, head = bodies[0].fields[3]
+        self.assertIsNone(head, "шапка — только по опции bodies_head")
         self.assertEqual((size, reason), (len(BODY), DEFERRED_POLICY))
         self.assertEqual(placement, 'in_memory')
         self.assertEqual(len(frame.bodies), 1)
@@ -111,25 +131,6 @@ class _BodiesMixin(_StructuralMixin):
         frame.release()
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().held, 0)
         frame.release()
-
-class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
-    def test_embed_puts_one_body_per_block_even_for_two_chunks(self):
-        kernel = self.make_snapshot_kernel()
-        room_id, root_id = self.room(kernel)
-        chunk = self.hot(kernel)
-        twin = BinaryChunk(chunk._block, kernel.blocks, extension='bin')          # второй чанк того же тела
-        self.post(kernel, root_id, chunk, twin)
-        context = self.context(kernel, bodies=BODIES_EMBED)
-        frame = context.capture_frame()
-        bodies = self.bodies(frame)
-        self.assertEqual(len(bodies), 1, 'одно тело на блок')
-        self.assertEqual(self.body_form(bodies[0]), BODY_PAYLOAD_BYTES)
-        self.assertEqual(bytes(bodies[0].fields[3]), BODY)
-        unpacked = self.unpack(frame.bytes)
-        chunks = [c for c in self._chunks_of(unpacked)]
-        self.assertEqual(len(chunks), 2)
-        self.assertEqual({bytes(c.try_read_all_atomic()) for c in chunks}, {BODY}, 'оба чанка читаются с одного тела')
-        self.assertEqual(frame.bodies, (), 'отложенных тел нет')
 
 
 
