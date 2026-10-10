@@ -25,7 +25,7 @@ __all__ = ('SnapshotsContractCase', 'SnapshotsAsyncContractCase', 'as_module', '
            'WARNING_THRESHOLD')
 
 SETS_DIR = os.path.join(ROOT, 'tests', '_dummies', 'snapshots')
-#: Порог замера функций состояния в тестах: медленная фикстура держит 60 мс, обычная — микросекунды.
+#: Порог замера функций состояния в тестах: медленная фикстура держит 30 мс, обычная — микросекунды.
 WARNING_THRESHOLD = 0.02
 
 

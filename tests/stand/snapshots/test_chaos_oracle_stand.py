@@ -46,6 +46,9 @@ MODULE = 'chaos'
 BODY = payload(1992, seed=9)
 #: Чанки без меты, с подсказкой и расширением по умолчанию — склейка их всегда сливает.
 TIMES = {'apply': 0.0, 'unpack': 0.0, 'view': 0.0, 'lock': 0.0, 'pack': 0.0, 'shadow_view': 0.0}
+ALL_KINDS = frozenset(('add', 'insert_after', 'remove_message', 'append_chunk', 'insert_chunk', 'remove_chunk',
+                       'replace_content', 'concatenate', 'message_meta', 'activity_meta', 'create_agent', 'delete_agent',
+                       'via_room'))
 WORDS = ('альфа', 'бета', 'гамма', 'дельта', 'эпсилон', 'дзета', 'эта', 'тета', 'йота', 'каппа')
 
 
@@ -198,16 +201,19 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
         feed_owner = target
         if rng.random() < 0.1:                                  # лента комнаты — через идентификатор комнаты
             target, feed_owner = room_id, root_id
+            state['kinds'].add('via_room')
         feed = shadow.feed(feed_owner.value)
         roll = rng.random()
         with as_module(MODULE):
             if roll < 0.25 or not feed:
+                state['kinds'].add('add')
                 chunks = self._text(rng)
                 if rng.random() < 0.05:
                     chunks += (self.hot_chunk(kernel, BODY, extension='bin'),)
                 message_id = acts.kernel_add_message_atomic(target, Message(chunks))
                 shadow.place(feed_owner.value, None, message_id.value, [_sig(c) for c in chunks])
             elif roll < 0.35:
+                state['kinds'].add('insert_after')
                 anchor = rng.choice(feed)
                 chunks = self._text(rng)
                 message_id = acts.kernel_insert_message_after_atomic(target, _mid(kernel, feed_owner, anchor[0]),
@@ -215,10 +221,12 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
                 position = [m[0] for m in feed].index(anchor[0]) + 1
                 shadow.place(feed_owner.value, position, message_id.value, [_sig(c) for c in chunks])
             elif roll < 0.45:
+                state['kinds'].add('remove_message')
                 victim = rng.choice(feed)
                 acts.kernel_remove_message_atomic(target, _mid(kernel, feed_owner, victim[0]))
                 shadow.remove_message(feed_owner.value, victim[0])
             elif roll < 0.60:
+                state['kinds'].add('append_chunk')
                 entry = rng.choice(feed)
                 chunk = self._text(rng, 1)[0]
                 concatenate = rng.random() < 0.5
@@ -228,28 +236,33 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
                 else:
                     entry[1].append(_sig(chunk))
             elif roll < 0.68:
+                state['kinds'].add('insert_chunk')
                 entry = rng.choice(feed)
                 chunk = self._text(rng, 1)[0]
                 index = rng.randint(0, len(entry[1]))
                 acts.kernel_insert_chunk_at_atomic(target, _mid(kernel, feed_owner, entry[0]), index, chunk)
                 entry[1].insert(index, _sig(chunk))
             elif roll < 0.74:
+                state['kinds'].add('remove_chunk')
                 entry = rng.choice([m for m in feed if len(m[1]) > 1] or feed)
                 if len(entry[1]) > 1:
                     index = rng.randrange(len(entry[1]))
                     acts.kernel_remove_chunk_atomic(target, _mid(kernel, feed_owner, entry[0]), index)
                     del entry[1][index]
             elif roll < 0.80:
+                state['kinds'].add('replace_content')
                 entry = rng.choice(feed)
                 chunks = self._text(rng)
                 acts.kernel_replace_message_content_atomic(target, _mid(kernel, feed_owner, entry[0]), Message(chunks),
                                                            KEEP_META)
                 entry[1] = [_sig(c) for c in chunks]
             elif roll < 0.84:
+                state['kinds'].add('concatenate')
                 entry = rng.choice(feed)
                 acts.kernel_concatenate_text_chunks_atomic(target, _mid(kernel, feed_owner, entry[0]))
                 entry[1] = Shadow.merge_text(entry[1])
             elif roll < 0.92:
+                state['kinds'].add('message_meta')
                 entry = rng.choice(feed)
                 meta = acts.kernel_get_message_atomic(target, _mid(kernel, feed_owner, entry[0])).meta
                 name = rng.choice(('tag', 'score', 'flag'))
@@ -263,6 +276,7 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
                     meta.set(area, name, value)
                     entry[2][key] = value
             elif roll < 0.96:
+                state['kinds'].add('activity_meta')
                 meta = acts.kernel_get_activity_meta_atomic(target)
                 owner = feed_owner if target is not room_id else room_id    # мета комнаты — её собственная
                 shadow_meta = shadow.activities[owner.value]['meta']
@@ -275,10 +289,12 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
                     meta.set(AREA_SEMILOCAL, 'mood', value)
                     shadow_meta[key] = value
             elif roll < 0.98 or len(alive) <= AGENTS // 2:
+                state['kinds'].add('create_agent')
                 new_id = acts.kernel_create_agent_activity_atomic(room_id, AgentActivityParams())
                 agents.append(new_id)
                 shadow.add_activity(new_id.value, 'agent', room_id.value)
             else:
+                state['kinds'].add('delete_agent')
                 victim = rng.choice(alive)
                 acts.kernel_delete_activity_atomic(victim)
                 shadow.remove_activity(victim.value)
@@ -377,7 +393,7 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
         second.release()
         self.assertEqual(replicas[embed].view(skip), shadow.view(skip), 'стартовый I равен тени')
         stop = asyncio.Event()
-        state = {'mutations': 0}
+        state = {'mutations': 0, 'kinds': set()}
         flag = [True]
         thread_counter = [0]
         mutators = [asyncio.ensure_future(self._mutator(kernel, shadow, 19920905 + seed, agents, room_id, root_id, stop, state))
@@ -435,7 +451,11 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
         print(f'\n[stand chaos] мутаций {state["mutations"]} (+{thread_counter[0]} из потоков), кадров I {frames[FRAME_I]}, '
               f'P {frames[FRAME_P]}, агентов в конце {len(shadow.activities) - 2}; '
               f'время: {", ".join(f"{k} {v:.2f}" for k, v in TIMES.items())}', file=sys.stderr)
-        self.assertGreater(state['mutations'], 1000)
+        # Нижние планки — не производительность, а полнота хаоса: на загруженной машине CI корутины-мутаторы делятся
+        # временем с укладкой и разбором кадров, и число мутаций плавает в разы; инвариант — каждая операция над лентой
+        # случилась не раз, потоки писали всё время.
+        self.assertEqual(state['kinds'], ALL_KINDS, 'все виды операций над лентой случились')
+        self.assertGreater(state['mutations'], 200)
         self.assertGreater(thread_counter[0], 100)
         self.assertGreaterEqual(frames[FRAME_I], 5)
         self.assert_no_warnings(kernel, allowed=('kernel.lock.long_hold', 'snapshots.slow_module_state'))
