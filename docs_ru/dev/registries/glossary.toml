@@ -78,6 +78,7 @@ kernel_function = [
     "kernel_emit_lazy_atomic",
     "kernel_emit_lazy_non_atomic",
     "kernel_emit_non_atomic",
+    "kernel_environment",
     "kernel_event_kind_exists_atomic",
     "kernel_expand_includes_async",
     "kernel_expand_includes_non_atomic",
@@ -157,6 +158,7 @@ kernel_function = [
     "kernel_global_set_atomic",
     "kernel_global_try_get_atomic",
     "kernel_has_stdio_handle_atomic",
+    "kernel_hash",
     "kernel_hold_block_file_atomic",
     "kernel_hold_swap_files_atomic",
     "kernel_index_block_file_atomic",
@@ -1709,7 +1711,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 244
+kernel_function = 246
 kernel_class = 26
 global_variable = 3
 act = 114
@@ -1723,4 +1725,4 @@ meta_key = 70
 setting = 393
 notification = 182
 module = 43
-conflicts = 85
+conflicts = 87
