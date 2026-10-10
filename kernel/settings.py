@@ -238,11 +238,26 @@ WORLD_LOCK_SETTING_SPECS = {
     # дела (инвариант проверяется ниже): 9 с > 5 + 2 + 1.
     'world_lock_self_release': (9.0, 'positive_seconds'),
 }
+#: Снимки и целостность ядра (ТЗ 1.15 §1 п.31, §2.9; записка `design_snapshots_and_world_lock.md` §4–§5).
+SNAPSHOT_SETTING_SPECS = {
+    # Сверять код ядра (`kernel/`, `sync/`) с таблицей `kernel_table.toml` при сборке: расхождение — отказ сборки.
+    # Выключена — таблица не сверяется, хеш ядра считается всё равно (он идёт в заголовок кадра снимка).
+    'kernel_integrity_check': (True, 'bool'),
+    # Порог замера функций состояния модулей под замком (`get_i_state`/`get_p_state`, пер-туловая пара): 20 мс —
+    # на два порядка больше честной функции (ссылки и лёгкие структуры) и меньше заметной глазу остановки мира;
+    # 0 — замер без предупреждений.
+    'snapshot_module_state_warning': (0.02, 'non_negative_seconds'),
+    # Потолок журнала изменений (оценка в байтах): 64 МиБ — часы истории лент при обычной болтовне агентов;
+    # переполнение — обрезка с головы, отстающий контекст теряет базу и отдаёт I.
+    'snapshot_journal_max_bytes': (64 * MIB, 'positive_int'),
+    # Период сбора внешних фактов (память, процессы) по умолчанию: 5 с — медленнее кадров, быстрее человека.
+    'snapshot_facts_period': (5.0, 'positive_seconds'),
+}
 
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,
                        **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS, **CHANNELS_SETTING_SPECS,
-                       **WORLD_LOCK_SETTING_SPECS}
+                       **WORLD_LOCK_SETTING_SPECS, **SNAPSHOT_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 

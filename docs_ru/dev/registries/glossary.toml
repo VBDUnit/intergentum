@@ -33,6 +33,7 @@ kernel_function = [
     "kernel_collect_leaked_holds_atomic",
     "kernel_collect_messages_ascending_atomic",
     "kernel_commit_block_temperature_atomic",
+    "kernel_concatenate_text_chunks_atomic",
     "kernel_configure_room_root_atomic",
     "kernel_create_agent_activity_atomic",
     "kernel_create_agent_room_atomic",
@@ -128,6 +129,7 @@ kernel_function = [
     "kernel_get_message_atomic",
     "kernel_get_message_tokens_non_atomic",
     "kernel_get_messages_tokens_non_atomic",
+    "kernel_get_module_hashes_atomic",
     "kernel_get_module_info_atomic",
     "kernel_get_module_meta_atomic",
     "kernel_get_module_names_atomic",
@@ -174,6 +176,7 @@ kernel_function = [
     "kernel_pin_block_file_atomic",
     "kernel_place_message_atomic",
     "kernel_read_block_async",
+    "kernel_read_snapshot_async",
     "kernel_reclassify_block_atomic",
     "kernel_register_act_atomic",
     "kernel_register_agent_room_tool_atomic",
@@ -187,7 +190,9 @@ kernel_function = [
     "kernel_register_structure_kind_non_atomic",
     "kernel_register_tool_atomic",
     "kernel_register_tool_room_tool_atomic",
+    "kernel_release_all_capture_contexts_of_atomic",
     "kernel_release_block_file_atomic",
+    "kernel_release_capture_context_atomic",
     "kernel_release_stdio_handle_of_atomic",
     "kernel_release_swap_files_atomic",
     "kernel_reload_module_async",
@@ -240,6 +245,7 @@ kernel_function = [
     "kernel_wait_world_resumed_async",
     "kernel_world_lock_acquire_async",
     "kernel_world_lock_release_async",
+    "kernel_write_snapshot_async",
 ]
 
 kernel_class = [
@@ -255,6 +261,7 @@ kernel_class = [
     "KernelExternalActsManager",
     "KernelGateError",
     "KernelGlobalVariablesManager",
+    "KernelIntegrityError",
     "KernelLock",
     "KernelModuleManager",
     "KernelMultimodalManager",
@@ -1702,8 +1709,8 @@ module = [
 ]
 
 [counts]
-kernel_function = 238
-kernel_class = 25
+kernel_function = 244
+kernel_class = 26
 global_variable = 3
 act = 114
 assertion = 202
@@ -1716,4 +1723,4 @@ meta_key = 70
 setting = 393
 notification = 182
 module = 43
-conflicts = 79
+conflicts = 85

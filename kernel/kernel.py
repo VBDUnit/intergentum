@@ -29,6 +29,7 @@ from kernel import language as language_module
 from kernel.rules.engine import KernelRulesEngine
 from kernel.tools.manager import KernelToolManager
 from kernel.multimodal.manager import KernelMultimodalManager
+from kernel.snapshots.manager import KernelSnapshotManager
 from kernel.modules.manager import KernelModuleManager
 from kernel.workers import events as _worker_events  # noqa: F401 — объявление событий пула до старта менеджера событий
 from kernel.entities.random import process_random_bytes
@@ -37,6 +38,8 @@ from kernel.lib.paths import sanitize_path
 from kernel.lib.repetition import find_repetition
 from kernel.render.renderer import TextRenderer
 from kernel.includes.driver import Includes
+from kernel.integrity import IntegrityChecker, KernelIntegrityError, check_table_shape, listing_of_kernel, digest
+from kernel.lib import module_hash
 from kernel.lock import KernelLock
 from kernel.bootlog import BootLogger
 from kernel.notifications import KernelNotifications, SEVERITY_INFO
@@ -83,13 +86,15 @@ class Kernel:
                   ('globals', KernelGlobalVariablesManager), ('channels', KernelChannelManager),
                   ('rooms', KernelRoomManager), ('world_lock', KernelWorldLockManager), ('rules', KernelRulesEngine),
                   ('tools', KernelToolManager),
-                  ('multimodal', KernelMultimodalManager), ('modules', KernelModuleManager))
+                  ('multimodal', KernelMultimodalManager), ('snapshots', KernelSnapshotManager),
+                  ('modules', KernelModuleManager))
     #: Статическое состояние класса: какое ядро собирается или живёт в процессе (один `Kernel` на процесс).
     _alive_kernel = None
     #: Сторож «второго ядра нет» — Interlocked-операция (арх 040 §1.1): 0 — процесс без ядра, 1 — ядро занято.
     _alive_flag = Atomic(0)
 
-    def __init__(self, settings=None, bootlog_path=None, subsystems=None, uplink=None, launch=None, boot_reads=()):
+    def __init__(self, settings=None, bootlog_path=None, subsystems=None, uplink=None, launch=None, boot_reads=(),
+                 kernel_table=None):
         self._settings = settings if settings is not None else KernelSettings()
         if not isinstance(self._settings, KernelSettings):
             raise TypeError('settings — KernelSettings')
@@ -103,6 +108,9 @@ class Kernel:
         self._uplink_spec = uplink
         #: Конфигурация запуска процесса: по ней тело процессной комнаты собирает argv ребёнка; нет — родить нечем.
         self._launch = launch
+        #: Таблица хешей ядра (`kernel_table.toml` после `tomllib`) — дал до-ядерный `main`, как табель модулей;
+        #: `None` — сверки нет. Форма проверяется сразу, до сборки.
+        self._kernel_table = check_table_shape(kernel_table) if kernel_table is not None else None
         self._bootlog = BootLogger(bootlog_path)
         #: Запись сборки (070 §2 п.3): прочитанное точкой входа мимо актов; запечатывается на «boot complete».
         from kernel.boot_record import BootRecord, FileWrite
@@ -128,6 +136,8 @@ class Kernel:
         self._language = None
         self._cpu_count = None
         self._executable = None
+        self._kernel_hash = None
+        self._kernel_environment = None
         #: Живые блокировки запуска процессов (арх 040 §3.1): жетоны держателей; читается обёрткой `proc.spawn` без
         #: `KernelLock` (коллекция слоя 006), меняется атомарными функциями ниже; в снимок не едет.
         self._spawn_blocks = ReadWriteSet('kernel.spawn_blocks')
@@ -163,6 +173,7 @@ class Kernel:
                     self._resolve_language()
                     self._resolve_cpu_count()
                     self._resolve_executable()
+                    self._resolve_integrity()
                     self._bootlog.rebind_to_acts(self.acts.kernel_get_act_atomic(act_names.FS_FILE_APPEND_ACT_NAME))
                 self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', f'_start {name}', source='kernel')
                 self._bootlog.flush()                      # контрольная точка сборки — вне замка
@@ -257,6 +268,10 @@ class Kernel:
         return self._subsystem_for('multimodal')
 
     @property
+    def snapshots(self):
+        return self._subsystem_for('snapshots')
+
+    @property
     def modules(self):
         return self._subsystem_for('modules')
 
@@ -296,6 +311,45 @@ class Kernel:
         from kernel.atomic import silent_acts_scope
         with silent_acts_scope():
             self._executable = self.acts.kernel_get_act_atomic(act_names.EXECUTABLE_ACT_NAME).run().value
+
+    def _resolve_integrity(self):
+        """Шаг сборки (ТЗ 1.15 §1 п.31): среда — кортеж из атомарного акта `sys.platform`; хеш ядра — дайджест перечня
+        `kernel/` и `sync/` корня системы (один раз на процесс, `kernel.integrity`); при включённой настройке и данной
+        таблице перечень сверяется с ней — расхождение есть отказ сборки (код ядра целиком критичен)."""
+        from kernel.atomic import silent_acts_scope
+        from kernel.rooms.launch import system_root
+        with silent_acts_scope():
+            self._kernel_environment = tuple(self.acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value)
+            listing = listing_of_kernel(IntegrityChecker(self.acts), system_root())
+        self._kernel_hash = digest(listing)
+        if not self._settings.kernel_integrity_check:
+            self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.integrity_disabled',
+                                                    'сверка кода ядра с таблицей выключена настройкой kernel_integrity_check',
+                                                    source='kernel')
+            return
+        if self._kernel_table is None:
+            self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.integrity_unchecked',
+                                                    'таблица хешей ядра не дана: код ядра не сверялся', source='kernel')
+            return
+        report = module_hash.compare(self._kernel_table, listing)
+        if not report.ok:
+            raise KernelIntegrityError(f'код ядра не сошёлся с таблицей хешей: {report.describe()}')
+
+    @property
+    def code_hash(self):
+        """Хеш кода ядра (md5 перечня `kernel/` и `sync/`), только чтение: определён шагом сборки после старта менеджера
+        актов; дубль — глобальная `kernel_hash`; снимок берёт отсюда, ни одного акта на кадр."""
+        if self._kernel_hash is None:
+            raise KernelBuildPhaseError('хеш ядра ещё не определён: шаг сборки идёт после старта менеджера актов')
+        return self._kernel_hash
+
+    @property
+    def environment(self):
+        """Среда процесса `(система, релиз, машина, версия python)` из акта `sys.platform`, только чтение; дубль —
+        глобальная `kernel_local_environment`."""
+        if self._kernel_environment is None:
+            raise KernelBuildPhaseError('среда ещё не определена: шаг сборки идёт после старта менеджера актов')
+        return self._kernel_environment
 
     @property
     def executable(self):

@@ -17,5 +17,6 @@
 | `rules_engine/` | эталонные деревья утверждений (`<имя>.toml`) и ожидания (`<имя>.expect.toml`): каноническая сериализация, прозы, исходы проверок | `tests/contract/` движка правил |
 | `text_render/` | эталонные шаблоны рендера (`<имя>.tmpl`) и ожидания (`<имя>.expect.toml`): данные, опции, тексты (ТЗ 1.12) | `tests/contract/kernel/text_render_and_fs/` |
 | `tool_call_format/` | колеи формата вызова тула | `tests/e2e/`, стенд распознавателя |
+| `snapshots/` | golden-кадры снимков (`cases.toml` — имя и вид кадра, `case_<имя>.bin` — байты; строители `builders.py` без ядра; генератор `tools/golden_snapshots.py`, ТЗ 1.15 §2.8) | `tests/contract/kernel/snapshots/test_golden.py` |
 
 Пока пусто: наполняется по мере появления компонентов (фазы 1–2 генерального плана).

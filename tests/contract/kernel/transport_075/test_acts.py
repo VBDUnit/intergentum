@@ -68,10 +68,12 @@ class ProcActsTest(TransportAsyncContractCase):
         get = kernel.acts.kernel_get_act_atomic
         with as_module('owner'):
             handles = get(act_names.PROC_SPAWN_ACT_NAME).run(_exit_with(0), None, None).value
-        for talon in handles:
+        talons = (handles.process, handles.stdin, handles.stdout, handles.stderr)
+        for talon in talons:
             self.assertIsInstance(talon, str)
             self.assertEqual(len(talon), 32, 'талон — 128 бит в hex, не pid и не fd')
-        self.assertEqual(len(set(handles)), 4)
+        self.assertEqual(len(set(talons)), 4)
+        self.assertIsInstance(handles.pid, int, 'pid процесса — открытое число рядом с талонами (перечень дочерних миров, 1.15б)')
         with as_module('stranger'):
             with self.assertRaises(TalonError):
                 get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process)

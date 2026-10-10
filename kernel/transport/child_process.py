@@ -63,6 +63,11 @@ class ChildProcess:
     # --- свойства ---
 
     @property
+    def pid(self):
+        """pid дочернего процесса — из талонов запуска (перечень дочерних миров в кадрах снимков, 1.15б)."""
+        return self._handles.pid
+
+    @property
     def name(self):
         return self._name
 

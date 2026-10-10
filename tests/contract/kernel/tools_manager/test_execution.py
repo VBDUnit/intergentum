@@ -322,4 +322,4 @@ class PerToolTripleTest(ToolsAsyncContractCase):
         with self.assertRaises(NotImplementedError) as caught:
             kernel.tools._restore_tool_state(root, None)
         self.assertIn('1.15', str(caught.exception))
-        self.assertEqual(kernel.tools._get_i_state(), ())
+        self.assertEqual(kernel.tools.timeout_counters(), ())

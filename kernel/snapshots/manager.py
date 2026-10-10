@@ -1,0 +1,353 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`KernelSnapshotManager` — снятие снимков в одном процессе (концепт 090; арх 078 §3; ТЗ 1.15 §1 п.1–15, §2.3–§2.9;
+записка `design_snapshots_and_world_lock.md` §5–§7).
+
+Подсистема владеет журналом изменений с курсорами, крючком менеджеров, реестром контекстов захвата, сборщиком
+фактов и двумя операциями снятия: `_capture_p_atomic` (чтение журнала от курсора, схлопывание, опрос состояний) и
+`_capture_i_long_atomic` (обход мира с проверкой дедлайна между активностями). Записи кадра строятся под замком —
+событие «кадр снят» видит их до укладки; байты — вне замка, в контексте.
+
+Двери для модулей — `kernel_create_capture_context_atomic` / `kernel_release_capture_context_atomic`
+(контекст — журнал регистраций `ModuleContext`, при выгрузке снимается ядром), хранение кадра —
+`kernel_write_snapshot_async` / `kernel_read_snapshot_async`; `kernel_release_all_capture_contexts_of_atomic` —
+страховочный шов выгрузки, только ядру.
+"""
+from kernel import system_acts
+from kernel.action_context import current_identity
+from kernel.atomic import atomic_operation, check_deadline, long_atomic_operation
+from kernel.entities.activity import RoomActivity, ToolActivity
+from kernel.entities.meta import set_change_reporter
+from kernel.notifications import SEVERITY_WARNING
+from kernel.subsystem import KernelSubsystem
+from kernel.serialization.record import Record
+from kernel.snapshots import records as fr
+from kernel.snapshots.capture import (Planned, Selection, StateCollector, capture_activity, coalesce,
+                                      notification_record)
+from kernel.snapshots.context import CaptureContext, Captured
+from kernel.snapshots.facts import FactsCollector
+from kernel.snapshots.hooks import SnapshotHooks
+from kernel.snapshots.journal import ENTRY_NOTIFICATION, ChangeJournal
+from kernel.snapshots.model import (CAPTURE_CONTEXT_CREATING, FRAME_CAPTURED, FRAME_COLLECTED, FRAME_I, FRAME_P, FRAME_RELEASED,
+                                    PROCESSES_NONE, CaptureContextPayload, CaptureVetoedError, FrameCollectedPayload, FramePayload,
+                                    FrameReleasedPayload, FrameSubstitutionError)
+from kernel.snapshots.settings import CaptureSettings
+from kernel.snapshots.storage import SnapshotReader, SnapshotWriter
+from sync.atomic import Atomic
+from sync.collections_rw import ReadWriteDict
+
+#: Потолок операции обхода мира (`_long_atomic`): физика — I на сотнях активностей с тысячами сообщений — секунды;
+#: минута — страховка от бесконечности, не ожидание.
+I_FRAME_DEADLINE = 60.0
+#: Префикс идентификатора контекста захвата.
+CONTEXT_ID_PREFIX = 'capture_'
+
+
+class KernelSnapshotManager(KernelSubsystem):
+    def __init__(self, kernel):
+        super().__init__(kernel, 'snapshots')
+        settings = kernel.settings
+        self._journal = ChangeJournal(settings.snapshot_journal_max_bytes, self._overflowed)
+        self._hooks = SnapshotHooks(self._journal)
+        self._contexts = ReadWriteDict('snapshots.contexts')
+        self._ids = Atomic(0)
+        self._facts = None
+        self._states = None
+        self._warning = settings.snapshot_module_state_warning
+        self._default_facts_period = settings.snapshot_facts_period
+        self._frames = Atomic(0)
+
+    # --- жизнь ---
+
+    def _start(self):
+        kernel = self._kernel
+        self._states = StateCollector(kernel, self._notify, self._warning)
+        self._facts = FactsCollector(kernel, self._hooks, self._default_facts_period, self._notify)
+        kernel.activities.attach_snapshot_hooks(self._hooks)
+        kernel.notifications.attach_snapshot_hooks(self._hooks)
+        kernel.globals.attach_snapshot_hooks(self._hooks)
+        set_change_reporter(self._hooks.report_meta)
+
+    def _shutdown(self):
+        kernel = self._kernel
+        set_change_reporter(None)
+        kernel.globals.attach_snapshot_hooks(None)
+        kernel.notifications.attach_snapshot_hooks(None)
+        kernel.activities.attach_snapshot_hooks(None)
+        if self._facts is not None:
+            self._facts.stop()
+        for context in self._contexts.values_snapshot():
+            context._kill()
+        self._journal.activate(False)
+        self._journal.clear()
+
+    @property
+    def kernel(self):
+        """Ядро — укладчику контекста (`SnapshotPackContext` строится вне замка над ядром)."""
+        return self._kernel
+
+    def _on_event_loop_attached(self, loop):
+        return self._facts.on_event_loop_attached(loop) if self._facts is not None else 0
+
+    def _overflowed(self):
+        self._notify(SEVERITY_WARNING, 'snapshots.journal_overflow',
+                     f'журнал изменений переполнен (потолок {self._journal.state().weight} байт и выше): хвост '
+                     f'обрезан, отстающие контексты теряют базу и отдадут I')
+
+    # --- контексты ---
+
+    @atomic_operation('snapshots.create_context')
+    def kernel_create_capture_context_atomic(self, settings):
+        """Контекст захвата от имени вызывающего (владелец — идентичность); событие «создаётся контекст захвата»
+        с вето — `CaptureVetoedError`, контекст не создан."""
+        if not isinstance(settings, CaptureSettings):
+            raise TypeError(f'настройки контекста захвата — CaptureSettings, получено {type(settings).__name__}')
+        owner = current_identity()
+        result = self._kernel.events.kernel_emit_atomic(CAPTURE_CONTEXT_CREATING,
+                                                        CaptureContextPayload(owner=owner, settings=settings))
+        result.raise_if_vetoed(CaptureVetoedError, f'создание контекста захвата владельцем «{owner}»')
+        context = CaptureContext(self, f'{CONTEXT_ID_PREFIX}{self._ids.increment() + 1}', owner, settings)
+        self._contexts.set(context.id, context)
+        self._contexts_changed()
+        return context
+
+    @atomic_operation('snapshots.release_context')
+    def kernel_release_capture_context_atomic(self, context):
+        """Освободить контекст; `True` — был жив, `False` — уже освобождён."""
+        if not isinstance(context, CaptureContext):
+            raise TypeError(f'контекст захвата — CaptureContext, получено {type(context).__name__}')
+        found, _ = self._contexts.try_remove(context.id)
+        if not found:
+            return False
+        context._kill()
+        self._contexts_changed()
+        return True
+
+    @atomic_operation('snapshots.release_all_of')
+    def kernel_release_all_capture_contexts_of_atomic(self, owner):
+        """Страховочный шов выгрузки: снять все контексты владельца; вернуть число снятых."""
+        count = 0
+        for context in self._contexts.values_snapshot():
+            if context.owner == owner and self.kernel_release_capture_context_atomic(context):
+                count += 1
+        return count
+
+    @atomic_operation('snapshots.settings_changed')
+    def _settings_changed_atomic(self, context):
+        self._contexts_changed()
+
+    def settings_changed(self, context):
+        """Контекст сменил меняемые настройки: пересчитать сборщик фактов."""
+        self._settings_changed_atomic(context)
+
+    def _contexts_changed(self):
+        contexts = self._contexts.values_snapshot()
+        if not contexts:
+            self._journal.activate(False)
+            self._journal.clear()
+        else:
+            self._journal.activate(True)
+            self._journal.trim(min(context._cursor for context in contexts))
+        self._facts.reconfigure([context.settings for context in contexts])
+
+    def contexts_count(self):
+        return self._contexts.size()
+
+    def journal_state(self):
+        return self._journal.state()
+
+    def facts_state(self):
+        return self._facts.state()
+
+    # --- снятие: атомарная фаза (под замком) ---
+
+    def _header(self, context, kind, number, base, time):
+        kernel = self._kernel
+        settings = context.settings
+        return fr.header(kind=kind, number=number, base=base, time=time, pid=system_acts.pid(),
+                         world=tuple(kernel.globals.store_identity), epoch=kernel.activities.world_epoch,
+                         kernel_hash=kernel.code_hash, environment=kernel.environment,
+                         module_hashes=tuple(sorted(kernel.modules.kernel_get_module_hashes_atomic().items())),
+                         context_id=context.id,
+                         selection=None if settings.rooms is None else tuple(room.value for room in settings.rooms),
+                         bodies_policy=settings.bodies, processes=settings.processes)
+
+    def _selection(self, context):
+        return Selection(context.settings.rooms, self._kernel.activities._registry)
+
+    def _tool_activities(self, selection):
+        out = []
+        for activity in self._kernel.activities._registry.values_snapshot():
+            if (isinstance(activity, ToolActivity) and not isinstance(activity, RoomActivity)
+                    and selection.contains(activity.id, activity.room_id)):
+                out.append(activity)
+        return tuple(out)
+
+    def _state_records(self, context, kind, selection):
+        if not context.settings.module_state:
+            return []
+        tools = self._tool_activities(selection)
+        by_module = {}
+        for activity in tools:
+            by_module.setdefault(activity.tool_owner, []).append(activity)
+        cache = {}
+
+        def tools_of(name):
+            found = cache.get(name)
+            if found is None:
+                found = cache[name] = tuple(by_module.get(name, ()))
+            return found
+        records = self._states.module_records(kind, context._recorder, tools_of)
+        records += self._states.tool_records(kind, context._recorder, tools)
+        return records
+
+    def _fact_records(self, context, kind):
+        facts = self._facts.facts()
+        settings = context.settings
+        if facts is None:
+            return []
+        out = []
+        if settings.facts and (kind == FRAME_I or context._facts_time is None or facts.time > context._facts_time):
+            values = {'memory': facts.memory, 'cpu_count': facts.cpu_count}
+            for name in settings.facts:
+                out.append(fr.fact(name, facts.time, values[name]))
+            context._facts_time = facts.time
+        if kind == FRAME_I and settings.processes != PROCESSES_NONE:
+            for info in facts.processes.get(settings.processes, {}).values():
+                out.append(fr.process(settings.processes, info.pid, info.name, info.start, info.parent, info.path))
+        return out
+
+    @staticmethod
+    def _ready(records):
+        return [Planned(None, record) for record in records]
+
+    def _trim(self):
+        contexts = self._contexts.values_snapshot()
+        if contexts:
+            self._journal.trim(min(context._cursor for context in contexts))
+
+    def _build_p(self, context, entries, started):
+        settings = context.settings
+        selection = self._selection(context)
+        plan = list(coalesce(entries, selection, settings))
+        plan += self._ready(self._state_records(context, FRAME_P, selection))
+        plan += self._ready(self._fact_records(context, FRAME_P))
+        number = context._number + 1
+        base = context._number
+        time = system_acts.local_datetime()
+        header = self._header(context, FRAME_P, number, base, time) if plan else None
+        context._number = number
+        context._since_i += 1
+        self._frames.increment()
+        plan = tuple(plan)
+        self._kernel.events.kernel_emit_atomic(FRAME_COLLECTED, FrameCollectedPayload(
+            context_id=context.id, owner=context.owner, kind=FRAME_P, number=number, base=base, plan=plan))
+        return Captured(FRAME_P, number, base, time, header, plan, system_acts.monotonic() - started)
+
+    @atomic_operation('snapshots.capture_p')
+    def _capture_p_atomic(self, context):
+        """Атомарная фаза P: журнал от курсора → схлопывание → опрос состояний → факты; базы нет — `None`."""
+        started = system_acts.monotonic()
+        journal = self._journal
+        journal.drain()
+        if not context._has_base or journal.lost(context._cursor):
+            context._has_base = False
+            return None
+        entries = journal.read_from(context._cursor)
+        try:
+            return self._build_p(context, entries, started)
+        finally:
+            context._cursor = journal.head
+            self._trim()
+
+    @long_atomic_operation('snapshots.capture_i', I_FRAME_DEADLINE)
+    def _capture_i_long_atomic(self, context, want_tail):
+        """Атомарная фаза I: хвостовой P по журналу (по просьбе), затем обход мира с проверкой дедлайна."""
+        started = system_acts.monotonic()
+        journal = self._journal
+        kernel = self._kernel
+        journal.drain()
+        tail = None
+        entries = journal.read_from(context._cursor) if not journal.lost(context._cursor) else ()
+        try:
+            if want_tail and entries and context._has_base:
+                tail = self._build_p(context, entries, started)
+                entries = ()
+                started = system_acts.monotonic()
+            settings = context.settings
+            context._known.clear()
+            context._recorder.reset()
+            selection = self._selection(context)
+            plan = []
+            for activity in kernel.activities._registry.values_snapshot():
+                if selection.contains(activity.id, activity.room_id):
+                    plan.append(Planned(fr.LABEL_ACTIVITY, capture_activity(activity)))
+                    check_deadline()
+            plan += self._ready(fr.global_var(name, value) for name, value in kernel.globals.kernel_global_get_pairs_atomic())
+            plan += self._ready(self._state_records(context, FRAME_I, selection))
+            plan.append(Planned(None, fr.state_of_kernel(kernel.tools.timeout_counters())))
+            if settings.notifications:
+                plan += self._ready(notification_record(entry.data) for entry in entries
+                                    if entry.kind == ENTRY_NOTIFICATION)
+            plan += self._ready(self._fact_records(context, FRAME_I))
+            number = context._number + 1
+            time = system_acts.local_datetime()
+            header = self._header(context, FRAME_I, number, None, time)
+            context._number = number
+            context._has_base = True
+            context._since_i = 0
+            context._last_i = number
+            self._frames.increment()
+            plan = tuple(plan)
+            self._kernel.events.kernel_emit_atomic(FRAME_COLLECTED, FrameCollectedPayload(
+                context_id=context.id, owner=context.owner, kind=FRAME_I, number=number, base=None, plan=plan))
+            return tail, Captured(FRAME_I, number, None, time, header, plan, system_acts.monotonic() - started)
+        finally:
+            context._cursor = journal.head
+            self._trim()
+
+    # --- событие «кадр снят» (под замком, после укладки) ---
+
+    @atomic_operation('snapshots.frame_captured')
+    def _frame_captured_atomic(self, context, kind, number, records):
+        """Эмит «кадр снят» с готовыми записями; подмена не по форме — `FrameSubstitutionError`, база потеряна."""
+        payload = FramePayload(context_id=context.id, owner=context.owner, kind=kind, number=number, records=records)
+        result = self._kernel.events.kernel_emit_atomic(FRAME_CAPTURED, payload)
+        if result.payload is None or not result.substitutions:
+            return records
+        substituted = result.payload.records
+        culprit = result.payload.substituted_by[-1] if result.payload.substituted_by else '?'
+        if not isinstance(substituted, tuple) or not all(isinstance(r, Record) and r.label in fr.FRAME_LABELS
+                                                         for r in substituted):
+            context._has_base = False
+            raise FrameSubstitutionError(f'обработчик «{culprit}» подменил записи кадра {kind} №{number} не по форме: '
+                                         f'ожидается кортеж записей кадра зарегистрированных меток')
+        return substituted
+
+    def check_state_value(self, record):
+        return self._states.check_value(record)
+
+    # --- вне замка ---
+
+    def frame_released(self, context, frame):
+        self._kernel.events.kernel_emit_non_atomic(FRAME_RELEASED, FrameReleasedPayload(
+            context_id=context.id, owner=context.owner, kind=frame.kind, number=frame.number, size=len(frame.bytes)))
+
+    # --- хранение ---
+
+    async def kernel_write_snapshot_async(self, frame, frame_path, bodies_dir):
+        """Кадр в файл, отложенные тела — файлами по знакам в каталоге тел (тела раньше кадра); вернуть пути тел."""
+        return await SnapshotWriter(self._kernel).write_async(frame, frame_path, bodies_dir)
+
+    async def kernel_read_snapshot_async(self, frame_path, bodies_dir):
+        """`(SnapshotFrameI | SnapshotFrameP, {знак тела: путь файла})`."""
+        return await SnapshotReader(self._kernel).read_async(frame_path, bodies_dir)
+
+    def debug_snapshot(self):
+        snapshot = super().debug_snapshot()
+        snapshot.update(contexts=self._contexts.size(), journal=self._journal.state()._asdict(), frames=self._frames.get(),
+                        facts=repr(self._facts.state()) if self._facts is not None else None)
+        return snapshot
+
+
+__all__ = ['KernelSnapshotManager', 'I_FRAME_DEADLINE']

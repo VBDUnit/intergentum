@@ -9,6 +9,15 @@ import decimal
 from kernel.globals.errors import GlobalVariableAccessError, GlobalVariableNotFoundError, GlobalVariableValueError
 from tests.contract.kernel.globals_manager._support import GlobalsContractCase, act, as_module
 
+#: Ядерные переменные, записанные с порога, в порядке записи (число ядер, хеш ядра, среда, пауза, язык; 1.8 и 1.15).
+KERNEL_KEYS = ('kernel_local_cpu_count', 'kernel_hash', 'kernel_local_environment', 'kernel_pause', 'kernel_language')
+
+
+def kernel_pairs(kernel):
+    return [('kernel_local_cpu_count', kernel.cpu_count), ('kernel_hash', kernel.code_hash),
+            ('kernel_local_environment', kernel.environment), ('kernel_pause', False),
+            ('kernel_language', kernel.language)]
+
 
 class KernelPrefixTest(GlobalsContractCase):
     def test_module_cannot_write_kernel_names_in_any_case_but_can_read(self):
@@ -40,11 +49,13 @@ class KernelPrefixTest(GlobalsContractCase):
         kernel = self.make_globals_kernel()
         act(kernel, 'global.var.set', 'kernel_flag', True)
         act(kernel, 'global.var.set', 'plain', 1)
-        self.assertEqual(self.snapshot(kernel, 'kernel')['variables'], 4,
-                         'kernel_flag, kernel_pause, kernel_language и kernel_local_cpu_count (два последних есть с порога)')
+        self.assertEqual(self.snapshot(kernel, 'kernel')['variables'], 6,
+                         'kernel_flag, kernel_pause, kernel_language, kernel_local_cpu_count, kernel_hash и '
+                         'kernel_local_environment (последние четыре есть с порога)')
         self.assertEqual(self.snapshot(kernel, 'ordinary')['variables'], 1)
         self.assertNotEqual(self.snapshot(kernel, 'kernel')['segment'], self.snapshot(kernel, 'ordinary')['segment'])
-        self.assertEqual(set(act(kernel, 'global.var.keys')), {'kernel_flag', 'kernel_pause', 'kernel_language', 'kernel_local_cpu_count', 'plain'})
+        self.assertEqual(set(act(kernel, 'global.var.keys')), {'kernel_flag', 'kernel_pause', 'kernel_language', 'kernel_local_cpu_count', 'kernel_hash',
+                          'kernel_local_environment', 'plain'})
 
 
 class ValueRulesTest(GlobalsContractCase):
@@ -80,7 +91,7 @@ class SurfaceTest(GlobalsContractCase):
         kernel = self.make_globals_kernel()
         act(kernel, 'global.var.set', 'Straße', 1)
         self.assertEqual(act(kernel, 'global.var.get', 'STRASSE'), 1)
-        self.assertEqual(act(kernel, 'global.var.keys'), ('strasse', 'kernel_local_cpu_count', 'kernel_pause', 'kernel_language'),
+        self.assertEqual(act(kernel, 'global.var.keys'), ('strasse',) + KERNEL_KEYS,
                          'обычные, затем ядерные')
         with self.assertRaises(GlobalVariableNotFoundError):
             act(kernel, 'global.var.get', 'nope')
@@ -95,11 +106,10 @@ class SurfaceTest(GlobalsContractCase):
         kernel = self.make_globals_kernel()
         act(kernel, 'global.var.set', 'a', 1)
         act(kernel, 'global.var.set', 'b', [2])
-        self.assertEqual(sorted(act(kernel, 'global.var.pairs')), [('a', 1), ('b', [2]), ('kernel_language', kernel.language),
-                                                                    ('kernel_local_cpu_count', kernel.cpu_count), ('kernel_pause', False)])
+        self.assertEqual(sorted(act(kernel, 'global.var.pairs')), sorted([('a', 1), ('b', [2])] + kernel_pairs(kernel)))
         self.assertTrue(act(kernel, 'global.var.delete', 'a'))
         self.assertFalse(act(kernel, 'global.var.delete', 'a'), 'delete → было ли')
-        self.assertEqual(act(kernel, 'global.var.keys'), ('b', 'kernel_local_cpu_count', 'kernel_pause', 'kernel_language'))
+        self.assertEqual(act(kernel, 'global.var.keys'), ('b',) + KERNEL_KEYS)
         self.assertEqual(act(kernel, 'global.var.read_batch', ('b', 'a')), ((True, [2]), (False, None)))
 
     def test_interlocked_semantics_are_the_meta_ones(self):
@@ -133,9 +143,8 @@ class SurfaceTest(GlobalsContractCase):
         self.assertEqual(manager.kernel_global_add_atomic('w', 5), 1)
         self.assertEqual(manager.kernel_global_exchange_atomic('w', 0), 6)
         self.assertEqual(manager.kernel_global_compare_exchange_atomic('w', 0, 9), 0)
-        self.assertEqual(manager.kernel_global_get_keys_atomic(), ('w', 'kernel_local_cpu_count', 'kernel_pause', 'kernel_language'))
-        self.assertEqual(manager.kernel_global_get_pairs_atomic(), (('w', 9), ('kernel_local_cpu_count', kernel.cpu_count), ('kernel_pause', False),
-                                                                 ('kernel_language', kernel.language)))
+        self.assertEqual(manager.kernel_global_get_keys_atomic(), ('w',) + KERNEL_KEYS)
+        self.assertEqual(manager.kernel_global_get_pairs_atomic(), (('w', 9),) + tuple(kernel_pairs(kernel)))
         self.assertEqual(manager.kernel_global_read_batch_atomic(('w',)), ((True, 9),))
         self.assertTrue(manager.kernel_global_delete_atomic('w'))
         self.assertIsInstance(manager.segment_name, str)

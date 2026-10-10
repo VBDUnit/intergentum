@@ -1,0 +1,264 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Контекст захвата и кадр (ТЗ 1.15 §1 п.5–7; записка §5.3).
+
+`CaptureContext` — исполнитель с закрытым контрактом: владелец, настройки, курсор журнала, база, память опроса
+состояний, знаки уже отданных тел. Атомарную фазу снятия исполняет менеджер (`_capture_p_atomic` /
+`_capture_i_long_atomic` — операции под `KernelLock`), контекст превращает её итог в байты вне замка: дочитывает
+отложенные на потом тела (асинхронно), сериализует записи, рождает `Frame`, эмитит «кадр отдан».
+
+`Frame` держит скоупы отложенных тел (файл не исчезнет, пока владелец читает тело через чанк); закрывает их
+`release()`; забытый кадр закрывает их финализатор с WARNING `snapshots.frame_leaked`.
+"""
+import collections
+import weakref
+
+from kernel import system_acts
+from kernel.notifications import SEVERITY_WARNING
+from kernel.serialization import kernel_serialize_non_atomic
+from kernel.serialization.format import EMPTY_MAGIC
+from kernel.snapshots import records as fr
+from kernel.snapshots.capture import SnapshotPackContext, StateRecorder, build_planned, build_planned_async, make_policy
+from kernel.snapshots.model import FRAME_I, FRAME_P, CaptureContextDeadError
+from kernel.snapshots.settings import check_mutable
+
+#: Итог атомарной фазы снятия: вид, номер, база, время, заголовок (`None` — план пуст, кадр вырожденный), план
+#: укладки (кортеж `Planned`), секунды под замком.
+Captured = collections.namedtuple('Captured', 'kind number base time header plan lock_seconds')
+
+
+class Frame:
+    """Кадр, отданный владельцу контекста: байты одного блока 078 (вырожденный P — `EMPTY_MAGIC`), записи до укладки,
+    отложенные тела со скоупами, счётчики диагностики."""
+
+    __slots__ = ('kind', 'number', 'base', 'time', 'bytes', 'records', 'bodies', 'lock_seconds', 'pack_seconds',
+                 '_holds', '_finalizer', '__weakref__')
+
+    def __init__(self, kind, number, base, time, data, records, bodies, holds, lock_seconds, pack_seconds, notify):
+        self.kind = kind
+        self.number = number
+        self.base = base
+        self.time = time
+        self.bytes = data
+        self.records = records
+        self.bodies = bodies
+        self.lock_seconds = lock_seconds
+        self.pack_seconds = pack_seconds
+        self._holds = list(holds)
+        self._finalizer = None
+        if self._holds:
+            self._finalizer = weakref.finalize(self, _release_leaked, list(self._holds), notify, kind, number)
+            self._finalizer.atexit = False
+
+    @property
+    def is_degenerate(self):
+        return self.bytes == EMPTY_MAGIC
+
+    @property
+    def is_released(self):
+        return not self._holds
+
+    def release(self):
+        """Закрыть скоупы отложенных тел; повторный вызов — тишина."""
+        holds, self._holds = self._holds, []
+        if self._finalizer is not None:
+            self._finalizer.detach()
+            self._finalizer = None
+        for hold in holds:
+            hold.release()
+
+    def __repr__(self):
+        return f'Frame({self.kind}, number={self.number}, base={self.base}, bytes={len(self.bytes)}, bodies={len(self.bodies)})'
+
+
+def _release_leaked(holds, notify, kind, number):
+    for hold in holds:
+        if hold.active:
+            hold.release()
+    notify(SEVERITY_WARNING, 'snapshots.frame_leaked',
+           f'кадр {kind} №{number} с {len(holds)} отложенными телами брошен без release(): скоупы тел закрыл сборщик')
+
+
+class CaptureContext:
+    """Контекст захвата: `capture_frame()`, `capture_i_frame()`, `try_capture_p_frame()` и асинхронные двойники."""
+
+    __slots__ = ('_manager', '_id', '_owner', '_settings', '_alive', '_number', '_cursor', '_has_base', '_last_i',
+                 '_since_i', '_recorder', '_known', '_facts_time', '__weakref__')
+
+    def __init__(self, manager, context_id, owner, settings):
+        self._manager = manager
+        self._id = context_id
+        self._owner = owner
+        self._settings = settings
+        self._alive = True
+        self._number = 0
+        self._cursor = 0
+        self._has_base = False
+        self._last_i = None
+        self._since_i = 0
+        self._recorder = StateRecorder()
+        self._known = set()
+        self._facts_time = None
+
+    # --- поверхность ---
+
+    @property
+    def id(self):
+        return self._id
+
+    @property
+    def owner(self):
+        return self._owner
+
+    @property
+    def settings(self):
+        return self._settings
+
+    @property
+    def is_alive(self):
+        return self._alive
+
+    @property
+    def number(self):
+        """Номер последнего выданного кадра (0 — ни одного)."""
+        return self._number
+
+    def update_settings(self, **changes):
+        """Сменить меняемые настройки (`MUTABLE_SETTINGS`); стартовые — `CaptureSettingsError`."""
+        self._check_alive()
+        settings = self._settings.with_changes(**changes)         # чужое имя — отказ до проверки значений
+        for name, value in changes.items():
+            check_mutable(name, value)
+        self._settings = settings
+        self._manager.settings_changed(self)
+
+    def release(self):
+        """Освободить контекст: журнал его больше не держит; повторно — тишина."""
+        if self._alive:
+            self._manager.kernel_release_capture_context_atomic(self)
+
+    def capture_frame(self):
+        """I или P по состоянию: базы нет (первый кадр, потеря) → I; задан интервал и пора → I; иначе P."""
+        self._check_alive()
+        captured = self._manager._capture_p_atomic(self) if self._decide() == FRAME_P else None
+        if captured is None:                      # базы нет (или потеряна между решением и замком) — I
+            captured = self._manager._capture_i_long_atomic(self, False)[1]
+        return self._finish(captured)
+
+    def capture_i_frame(self):
+        """Пара `(хвостовой P | None, I)` в одной атомарной фазе: накопленное — в хвост, затем обход мира."""
+        self._check_alive()
+        tail, main = self._manager._capture_i_long_atomic(self, True)
+        return (self._finish(tail) if tail is not None else None), self._finish(main)
+
+    def try_capture_p_frame(self):
+        """P-кадр или `None`: базы нет (до первого I, после потери) — P дать нельзя."""
+        self._check_alive()
+        if not self._has_base:
+            return None
+        captured = self._manager._capture_p_atomic(self)
+        return self._finish(captured) if captured is not None else None
+
+    async def capture_frame_async(self):
+        self._check_alive()
+        captured = self._manager._capture_p_atomic(self) if self._decide() == FRAME_P else None
+        if captured is None:
+            captured = self._manager._capture_i_long_atomic(self, False)[1]
+        return await self._finish_async(captured)
+
+    async def capture_i_frame_async(self):
+        self._check_alive()
+        tail, main = self._manager._capture_i_long_atomic(self, True)
+        tail_frame = await self._finish_async(tail) if tail is not None else None
+        return tail_frame, await self._finish_async(main)
+
+    async def try_capture_p_frame_async(self):
+        self._check_alive()
+        if not self._has_base:
+            return None
+        captured = self._manager._capture_p_atomic(self)
+        return await self._finish_async(captured) if captured is not None else None
+
+    def __repr__(self):
+        return f'CaptureContext({self._id}, owner={self._owner!r}, alive={self._alive}, number={self._number})'
+
+    # --- внутреннее (менеджер; под замком) ---
+
+    def _check_alive(self):
+        if not self._alive:
+            raise CaptureContextDeadError(f'контекст захвата {self._id} (владелец «{self._owner}») освобождён: снимать им нельзя')
+
+    def _decide(self):
+        if not self._has_base:
+            return FRAME_I
+        interval = self._settings.i_frame_interval
+        if interval is not None and self._since_i + 1 >= interval:
+            return FRAME_I
+        return FRAME_P
+
+    def _kill(self):
+        self._alive = False
+
+    # --- вне замка: укладка, событие «кадр снят», байты, кадр, «кадр отдан» ---
+
+    def _pack(self, async_mode):
+        kernel = self._manager.kernel
+        head = kernel.settings.block_header_size if self._settings.bodies_head else None
+        return SnapshotPackContext(kernel, make_policy(self._settings, self._known), async_mode, head)
+
+    def _finish(self, captured):
+        started = system_acts.monotonic()
+        if captured.header is None:
+            return self._assemble(captured, (), (), (), started)
+        pack = self._pack(False)
+        try:
+            records = [build_planned(planned, pack) for planned in captured.plan]
+        except BaseException:
+            self._abort(pack)
+            raise
+        return self._seal(captured, pack, records, started)
+
+    async def _finish_async(self, captured):
+        started = system_acts.monotonic()
+        if captured.header is None:
+            return self._assemble(captured, (), (), (), started)
+        pack = self._pack(True)
+        try:
+            records = []
+            for planned in captured.plan:
+                records.append(await build_planned_async(planned, pack))
+        except BaseException:
+            self._abort(pack)
+            raise
+        return self._seal(captured, pack, records, started)
+
+    def _abort(self, pack):
+        """Укладка упала: скоупы закрыть, базу потерять — следующий кадр этого контекста честный I."""
+        self._has_base = False
+        for hold in pack.finish_non_atomic().holds:
+            hold.release()
+
+    def _seal(self, captured, pack, records, started):
+        manager = self._manager
+        records = [record for record in records
+                   if record.label not in (fr.LABEL_MODULE_STATE, fr.LABEL_TOOL_STATE) or manager.check_state_value(record)]
+        result = pack.finish_non_atomic()
+        full = (captured.header,) + result.bodies + tuple(records)
+        try:
+            full = manager._frame_captured_atomic(self, captured.kind, captured.number, full)
+        except BaseException:
+            for hold in result.holds:
+                hold.release()
+            raise
+        self._known.update(pack.embedded_tokens)
+        return self._assemble(captured, full, pack.deferred, result.holds, started)
+
+    def _assemble(self, captured, records, deferred, holds, started):
+        data = kernel_serialize_non_atomic(records) if records else EMPTY_MAGIC
+        frame = Frame(captured.kind, captured.number, captured.base, captured.time, data, records, deferred, holds,
+                      captured.lock_seconds, system_acts.monotonic() - started, self._manager._notify)
+        self._manager.frame_released(self, frame)
+        return frame
+
+
+__all__ = ['CaptureContext', 'Frame', 'Captured']

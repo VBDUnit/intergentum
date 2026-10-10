@@ -26,7 +26,7 @@ from kernel.entities.message import Message
 from kernel.entities.meta import Meta
 from kernel.serialization.record import Record
 from kernel.serialization.structural import kinds, values
-from kernel.serialization.structural.detached import FileBody
+from kernel.serialization.structural.detached import AbsentBody, FileBody
 from kernel.serialization.structural.kinds import (BODY_PAYLOAD_BYTES, FILE_FOREIGN, FILE_OWN, LABEL_BODY,
                                                    FileReference)
 from kernel.serialization.structural.modes import BODY_FILE_REF, PackModes
@@ -37,8 +37,9 @@ from kernel.serialization.structural.registry import (DanglingBodyError, Foreign
 #: Итог укладки: записи тел и открытые скоупы тел (`BodyHold`) — по одному на каждую выданную ссылку на файл;
 #: закрывает их вызывающий, когда другая сторона телом пользоваться перестала (`finally` на его стороне).
 PackResult = collections.namedtuple('PackResult', 'bodies holds')
-#: План тела одного чанка: `reference` — ссылка на файл либо `None` (тело байтами).
-BodyPlan = collections.namedtuple('BodyPlan', 'reference')
+#: План тела одного чанка: `reference` — ссылка на файл либо `None` (тело байтами); `deferred` — нагрузка отложенного
+#: тела (`DeferredPayload`, заход 1.15б: решает укладчик снимка, наследник контекста) либо `None`.
+BodyPlan = collections.namedtuple('BodyPlan', 'reference deferred', defaults=(None,))
 
 _CHUNKS = (TextChunk, BinaryChunk, DetachedBinaryChunk)
 
@@ -264,6 +265,12 @@ class _UnpackContext:
     def make_message(chunks, author, identifier, time):
         return Message(chunks, author=author, identifier=identifier, time=time)
 
+    def make_binary_deferred(self, deferred, hint, extension, identifier, name):
+        """Чанк по отложенному телу (запись тела формы `deferred`, заход 1.15б): по умолчанию — отказ: у получателя
+        тела нет и взять его неоткуда (материализация снимка с коллекцией тел — 1.15в)."""
+        raise StructureError(f'чанк {name}: тело отложено снимком (знак {deferred.token}, {deferred.size} байт) — '
+                             f'получатель {type(self).__name__} отложенных тел не принимает')
+
 
 class KernelUnpackContext(_UnpackContext):
     """Получатель с ядром: чанки рождаются функциями ядра; чужой файл — чанк-ссылка со сверкой привезённого
@@ -327,6 +334,12 @@ class DetachedUnpackContext(_UnpackContext):
 
     async def make_binary_from_file_async(self, reference, hint, extension, identifier, name):
         return self.make_binary_from_file(reference, hint, extension, identifier, name)
+
+    @staticmethod
+    def make_binary_deferred(deferred, hint, extension, identifier, name):
+        """Сторона без ядра знает про отложенное тело всё, кроме байтов: чанк с телом-заглушкой `AbsentBody` —
+        размер и расположение отвечают, чтение — диагностируемая ошибка."""
+        return DetachedBinaryChunk(AbsentBody(deferred), type_hint=hint, extension=extension, identifier=identifier)
 
 
 __all__ = ['PackContext', 'PackResult', 'KernelUnpackContext', 'DetachedUnpackContext', 'BinaryChunk',

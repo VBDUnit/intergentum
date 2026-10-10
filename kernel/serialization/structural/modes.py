@@ -38,6 +38,9 @@ class PackModes:
     meta_areas: str = META_ALL
     keep_ids: bool = True
     file_ref_threshold: int | None = None
+    #: Рождать ли ленивый идентификатор сущности при укладке (сторона с ядром): снимок (1.15б) идентификаторов не
+    #: рождает — укладка не меняет мир, получатель родит свой при загрузке.
+    generate_ids: bool = True
 
     def __post_init__(self):
         if self.recipient not in RECIPIENTS:
@@ -47,7 +50,7 @@ class PackModes:
                 raise PackModesError(f'{name} — одна из форм {BODY_FORMS}, получено {getattr(self, name)!r}')
         if self.meta_areas not in META_AREAS_MODES:
             raise PackModesError(f'meta_areas — одно из {META_AREAS_MODES}, получено {self.meta_areas!r}')
-        for name in ('dedup_bodies', 'keep_ids'):
+        for name in ('dedup_bodies', 'keep_ids', 'generate_ids'):
             if not isinstance(getattr(self, name), bool):
                 raise PackModesError(f'{name} — булево, получено {getattr(self, name)!r}')
         threshold = self.file_ref_threshold

@@ -46,6 +46,12 @@ PAUSE_NAME = 'kernel_pause'
 #: пишет ядро при старте менеджера глобальных в корневом процессе. Факт машины, а не дерева: имя хранилища
 #: (`kernel_local_`, вердикт по вопросу 4 отчёта 1.14) — у контейнера своё число ядер.
 CPU_COUNT_NAME = 'kernel_local_cpu_count'
+#: Хеш кода ядра — дубль свойства `Kernel.code_hash` (ТЗ 1.15 §1 п.31): факт дерева (одна копия кода на машину, в
+#: контейнере — тот же примонтированный корень), поэтому без `kernel_local_`.
+KERNEL_HASH_NAME = 'kernel_hash'
+#: Среда процесса — кортеж `(система, релиз, машина, версия python)`, дубль `Kernel.environment`: факт машины
+#: (у контейнера своя среда и своё хранилище), поэтому `kernel_local_` (вердикт 1.14 по вопросу 4).
+ENVIRONMENT_NAME = 'kernel_local_environment'
 ACT_NAMES = (act_names.GLOBAL_VAR_GET_ACT_NAME, act_names.GLOBAL_VAR_TRY_GET_ACT_NAME, act_names.GLOBAL_VAR_SET_ACT_NAME, act_names.GLOBAL_VAR_EXISTS_ACT_NAME, act_names.GLOBAL_VAR_DELETE_ACT_NAME,
              act_names.GLOBAL_VAR_KEYS_ACT_NAME, act_names.GLOBAL_VAR_PAIRS_ACT_NAME, act_names.GLOBAL_VAR_INCREMENT_ACT_NAME, act_names.GLOBAL_VAR_DECREMENT_ACT_NAME, act_names.GLOBAL_VAR_ADD_ACT_NAME,
              act_names.GLOBAL_VAR_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_COMPARE_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_READ_BATCH_ACT_NAME, act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME,
@@ -103,6 +109,8 @@ class KernelGlobalVariablesManager(KernelSubsystem):
                 self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(language_module.GLOBAL_VARIABLE,
                                                                          self._kernel.language)
                 self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(CPU_COUNT_NAME, self._kernel.cpu_count)
+                self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(KERNEL_HASH_NAME, self._kernel.code_hash)
+                self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(ENVIRONMENT_NAME, self._kernel.environment)
             finally:
                 SKIP_MIRROR.reset(token)
         self._timer = AsyncPeriodicTimer(DRAIN_PERIOD, self._drain_tick, name='globals.changes',
@@ -144,6 +152,10 @@ class KernelGlobalVariablesManager(KernelSubsystem):
     def segment_name(self):
         """Имя сегмента глобальных — для конфигурации запуска дочерних процессов (070 §2)."""
         return self._segment
+
+    def attach_snapshot_hooks(self, hooks):
+        """Подсистема снимков подключает крючок журнала к крючкам тел актов (отключает — `None`)."""
+        self._hooks.snapshot_hooks = hooks
 
     @property
     def store_identity(self):

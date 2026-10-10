@@ -20,6 +20,18 @@ STATE_UNLOADING = 'unloading'
 STATE_UNLOADED = 'unloaded'
 STATES = (STATE_DISCOVERED, STATE_DISABLED, STATE_FAILED, STATE_LOADED, STATE_UNLOADING, STATE_UNLOADED)
 
+
+class _Missing:
+    """Знак «функция состояния упала — результата нет» (1.15б): отличим от честного `None` («не менялось»)."""
+
+    __slots__ = ()
+
+    def __repr__(self):
+        return 'STATE_MISSING'
+
+
+STATE_MISSING = _Missing()
+
 #: Классы публичных функций — самодекларация автора (арх 060 «Публичные функции»).
 FUNCTION_ATOMIC = 'atomic'
 FUNCTION_NON_ATOMIC = 'non_atomic'

@@ -54,7 +54,7 @@ class GlobalsHooks:
     """Журнал изменений и происшествий + будильник стока; `want_previous` — нужна ли старая величина в событии."""
 
     __slots__ = ('_changes', '_reads', '_incidents', '_wake', 'want_previous', 'want_reads', 'resend_interval',
-                 '_sender', '_fat')
+                 '_sender', '_fat', 'snapshot_hooks')
 
     def __init__(self, wake, want_previous=False, want_reads=False, resend_interval=1.0):
         self._changes = ConcurrentQueue('globals.changes')
@@ -66,6 +66,9 @@ class GlobalsHooks:
         #: Период повтора заявки ребёнком, пока корень не ответил (рассылка — бест-эффорт).
         self.resend_interval = resend_interval
         self._sender = None
+        #: Крючок журнала снимков (1.15б): изменение глобальной уходит в журнал прямо из тела акта — не через сток
+        #: (сток — задача цикла, а кадр могут снять и без цикла); ставит подсистема снимков.
+        self.snapshot_hooks = None
         #: Идентичность своего хранилища → входящие заявки корню. Словарь заменяется целиком (одна запись ссылки) при
         #: подключении хранилищ и дальше только читается: фон корня берёт входящие под воротами хранилища, а они в
         #: иерархии замков листья — замок коллекции под ними нельзя; очереди — неблокирующие.
@@ -81,6 +84,9 @@ class GlobalsHooks:
     def note_change(self, name, value, deleted, initiator, previous=None, has_previous=False):
         self._changes.enqueue(GlobalChange(name, value, deleted, initiator, previous, has_previous,
                                            SKIP_MIRROR.get()))
+        hooks = self.snapshot_hooks
+        if hooks is not None:
+            hooks.note_global_change(name, value, deleted, has_previous, previous)
         self._wake()
 
     def note_incident(self, code, text):

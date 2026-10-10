@@ -11,7 +11,12 @@
 `LinuxProcessInspector` (`/proc/<pid>/stat`), `MacProcessInspector` (`sysctl KERN_PROC_PID`); отдельно
 `WindowsProcessInspector` (`OpenProcess` + `GetProcessTimes`). Фабрика `process_inspector()` смотрит на ОС и отдаёт
 один экземпляр на процесс; пользователю всё равно, какая ОС. Расширять — методами базы с реализацией в наследниках
-(так сюда лягут, например, путь исполняемого файла, родитель, ресурсы процесса).
+(так сюда лягут, например, ресурсы процесса).
+
+Третий вопрос (заход 1.15б, факты снимка «процессы машины»): `list_processes(want_parent, want_path)` — перечень
+процессов машины кортежами `(pid, имя, жетон старта, pid родителя | None, путь исполняемого файла | None)`; родитель
+и путь собираются только по запросу (на Linux это лишние чтения `/proc` на каждый процесс). Недоступное на платформе
+— `None`, не ошибка; «просто POSIX» перечня не имеет и отдаёт пустой кортеж.
 
 Платформенные ветки и `ctypes` — норма слоя (арх 006). Прямые вызовы ОС здесь легальны: этот модуль вместе с
 `sync/os_world.py` — белый список мира слоя (линтер `sync_world_outside_provider`); остальной слой спрашивает
@@ -36,6 +41,11 @@ class ProcessInspector:
     def start_token(self, pid):
         """Жетон старта процесса `pid` (целое, единицы ОС) или `None`: процесса нет или ОС жетона не отдаёт."""
         raise NotImplementedError
+
+    def list_processes(self, want_parent=False, want_path=False):
+        """Процессы машины: кортеж записей `(pid, name, start, parent, path)`; `parent`/`path` — только по запросу,
+        иначе `None`. База перечня не знает — пустой кортеж (не ошибка: платформа без перечня — не сбой)."""
+        return ()
 
     def __repr__(self):
         return f'{type(self).__name__}(platform={self.platform!r})'
@@ -95,6 +105,49 @@ class LinuxProcessInspector(PosixProcessInspector):
         except ValueError:
             return None
 
+    @staticmethod
+    def _stat_record(pid):
+        """`(name, start, parent)` из `/proc/<pid>/stat` одним чтением либо `None`, если процесс исчез."""
+        try:
+            with open(f'/proc/{pid}/stat', 'rb') as handle:
+                stat = handle.read()
+        except OSError:
+            return None
+        head, _, tail = stat.rpartition(b')')
+        name = head.split(b'(', 1)[-1].decode('utf-8', 'replace')
+        fields = tail.split()
+        if not fields or fields[0] == b'Z':
+            return None
+        try:
+            parent = int(fields[1])                              # поле 4 `ppid` — индекс 1 после состояния
+            start = int(fields[19]) if len(fields) > 19 else None
+        except ValueError:
+            return None
+        return name, start, parent
+
+    def list_processes(self, want_parent=False, want_path=False):
+        out = []
+        try:
+            entries = os.listdir('/proc')
+        except OSError:
+            return ()
+        for entry in entries:
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            record = self._stat_record(pid)
+            if record is None:
+                continue
+            name, start, parent = record
+            path = None
+            if want_path:
+                try:
+                    path = os.readlink(f'/proc/{pid}/exe')
+                except OSError:
+                    path = None                                  # чужой процесс или ядро-поток: пути не видно
+            out.append((pid, name, start, parent if want_parent else None, path))
+        return tuple(out)
+
 
 class MacProcessInspector(PosixProcessInspector):
     """macOS: `sysctl(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid)` → `kinfo_proc`; момент старта — `timeval` в начале
@@ -131,6 +184,37 @@ class MacProcessInspector(PosixProcessInspector):
             return seconds * 1_000_000 + microseconds
         except (OSError, AttributeError, struct.error):
             return None
+
+    #: Смещения в `kinfo_proc` (64-битная macOS): `p_pid` внутри `extern_proc`, `p_comm` (MAXCOMLEN+1 = 17 байт),
+    #: `e_ppid` внутри `eproc` (после `extern_proc` в 296 байт: `e_paddr`, `e_sess`, `e_pcred` (72), `e_ucred` (104),
+    #: `e_vm` (64), затем `e_ppid`). Не проверено в CI: при любой неожиданности — пустой перечень.
+    _P_PID_OFFSET = 40
+    _P_COMM_OFFSET = 243
+    _E_PPID_OFFSET = 296 + 8 + 8 + 72 + 104 + 64
+
+    def list_processes(self, want_parent=False, want_path=False):
+        try:
+            import ctypes
+            libc = self._sysctl()
+            mib = (ctypes.c_int * 3)(1, 14, 0)                   # CTL_KERN, KERN_PROC, KERN_PROC_ALL
+            size = ctypes.c_size_t(0)
+            if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or size.value == 0:
+                return ()
+            buffer = ctypes.create_string_buffer(size.value + self._KINFO_PROC_SIZE * 16)
+            size = ctypes.c_size_t(len(buffer))
+            if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
+                return ()
+            raw = buffer.raw[:size.value]
+            out = []
+            for offset in range(0, len(raw) - self._KINFO_PROC_SIZE + 1, self._KINFO_PROC_SIZE):
+                seconds, microseconds = struct.unpack_from('qi', raw, offset)
+                pid = struct.unpack_from('i', raw, offset + self._P_PID_OFFSET)[0]
+                comm = raw[offset + self._P_COMM_OFFSET:offset + self._P_COMM_OFFSET + 17].split(b'\0', 1)[0]
+                parent = struct.unpack_from('i', raw, offset + self._E_PPID_OFFSET)[0] if want_parent else None
+                out.append((pid, comm.decode('utf-8', 'replace'), seconds * 1_000_000 + microseconds, parent, None))
+            return tuple(out)
+        except (OSError, AttributeError, struct.error):
+            return ()
 
 
 class WindowsProcessInspector(ProcessInspector):
@@ -176,6 +260,57 @@ class WindowsProcessInspector(ProcessInspector):
                                             ctypes.byref(kernel), ctypes.byref(user)):
                 return None
             return creation.value
+        finally:
+            kernel32.CloseHandle(handle)
+
+    _TH32CS_SNAPPROCESS = 0x00000002
+    _INVALID_HANDLE_VALUE = -1
+    _MAX_PATH = 260
+
+    def list_processes(self, want_parent=False, want_path=False):
+        """Toolhelp32: снимок процессов → `PROCESSENTRY32W`; старт — `GetProcessTimes` по каждому pid, путь —
+        `QueryFullProcessImageNameW` (чужие процессы без доступа — `None`)."""
+        import ctypes
+        from ctypes import wintypes
+
+        class ProcessEntry(ctypes.Structure):
+            _fields_ = [('dwSize', wintypes.DWORD), ('cntUsage', wintypes.DWORD), ('th32ProcessID', wintypes.DWORD),
+                        ('th32DefaultHeapID', ctypes.POINTER(ctypes.c_ulong)), ('th32ModuleID', wintypes.DWORD),
+                        ('cntThreads', wintypes.DWORD), ('th32ParentProcessID', wintypes.DWORD),
+                        ('pcPriClassBase', ctypes.c_long), ('dwFlags', wintypes.DWORD),
+                        ('szExeFile', ctypes.c_wchar * self._MAX_PATH)]
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        snapshot = kernel32.CreateToolhelp32Snapshot(self._TH32CS_SNAPPROCESS, 0)
+        if not snapshot or snapshot == self._INVALID_HANDLE_VALUE:
+            return ()
+        out = []
+        try:
+            entry = ProcessEntry()
+            entry.dwSize = ctypes.sizeof(ProcessEntry)
+            more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+            while more:
+                pid = int(entry.th32ProcessID)
+                parent = int(entry.th32ParentProcessID) if want_parent else None
+                path = self._image_path(kernel32, pid) if want_path else None
+                out.append((pid, entry.szExeFile, self.start_token(pid), parent, path))
+                more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+        finally:
+            kernel32.CloseHandle(snapshot)
+        return tuple(out)
+
+    def _image_path(self, kernel32, pid):
+        import ctypes
+        handle = kernel32.OpenProcess(self._QUERY_LIMITED, False, int(pid))
+        if not handle:
+            return None
+        try:
+            size = ctypes.c_ulong(0x8000)
+            buffer = ctypes.create_unicode_buffer(size.value)
+            if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+                return None
+            return buffer.value
         finally:
             kernel32.CloseHandle(handle)
 

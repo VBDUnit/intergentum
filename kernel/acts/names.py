@@ -20,6 +20,8 @@ PID_ACT_NAME = 'sys.pid'
 PROCESS_ALIVE_ACT_NAME = 'sys.process.alive'
 #: Жетон старта процесса (целое в единицах ОС) или None — отличает переиспользованный pid от прежнего процесса.
 PROCESS_START_TOKEN_ACT_NAME = 'sys.process.start_token'
+#: Перечень процессов машины (ТЗ 1.15 §2.6): pid и имя всегда; `parent`, `path` — по запросу полями.
+PROCESS_LIST_ACT_NAME = 'sys.process.list'
 #: имя хоста.
 HOSTNAME_ACT_NAME = 'sys.hostname'
 #: переменная окружения.
