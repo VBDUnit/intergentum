@@ -28,8 +28,8 @@ from kernel.snapshots.context import CaptureContext, Captured
 from kernel.snapshots.facts import FactsCollector
 from kernel.snapshots.hooks import SnapshotHooks
 from kernel.snapshots.journal import ENTRY_NOTIFICATION, ChangeJournal
-from kernel.snapshots.model import (CAPTURE_CONTEXT_CREATING, FRAME_CAPTURED, FRAME_I, FRAME_P, FRAME_RELEASED,
-                                    PROCESSES_NONE, CaptureContextPayload, CaptureVetoedError, FramePayload,
+from kernel.snapshots.model import (CAPTURE_CONTEXT_CREATING, FRAME_CAPTURED, FRAME_COLLECTED, FRAME_I, FRAME_P, FRAME_RELEASED,
+                                    PROCESSES_NONE, CaptureContextPayload, CaptureVetoedError, FrameCollectedPayload, FramePayload,
                                     FrameReleasedPayload, FrameSubstitutionError)
 from kernel.snapshots.settings import CaptureSettings
 from kernel.snapshots.storage import SnapshotReader, SnapshotWriter
@@ -239,7 +239,10 @@ class KernelSnapshotManager(KernelSubsystem):
         context._number = number
         context._since_i += 1
         self._frames.increment()
-        return Captured(FRAME_P, number, base, time, header, tuple(plan), system_acts.monotonic() - started)
+        plan = tuple(plan)
+        self._kernel.events.kernel_emit_atomic(FRAME_COLLECTED, FrameCollectedPayload(
+            context_id=context.id, owner=context.owner, kind=FRAME_P, number=number, base=base, plan=plan))
+        return Captured(FRAME_P, number, base, time, header, plan, system_acts.monotonic() - started)
 
     @atomic_operation('snapshots.capture_p')
     def _capture_p_atomic(self, context):
@@ -295,7 +298,10 @@ class KernelSnapshotManager(KernelSubsystem):
             context._since_i = 0
             context._last_i = number
             self._frames.increment()
-            return tail, Captured(FRAME_I, number, None, time, header, tuple(plan), system_acts.monotonic() - started)
+            plan = tuple(plan)
+            self._kernel.events.kernel_emit_atomic(FRAME_COLLECTED, FrameCollectedPayload(
+                context_id=context.id, owner=context.owner, kind=FRAME_I, number=number, base=None, plan=plan))
+            return tail, Captured(FRAME_I, number, None, time, header, plan, system_acts.monotonic() - started)
         finally:
             context._cursor = journal.head
             self._trim()

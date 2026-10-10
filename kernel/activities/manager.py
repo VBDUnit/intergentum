@@ -42,7 +42,7 @@ from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_op
 from kernel.entities import epoch as world_epoch
 from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, TOOL, AgentActivity, AgentActivityParams, RoomActivity, ToolActivity,
                                       ToolLaunchParams, check_arguments, check_meta_pairs)
-from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk
+from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk, concatenate_text_chunks
 from kernel.entities.feed import Feed, FeedSnapshot
 from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
                                          ToolActivityId, custom_tail, new_identifier_with_custom_tail)
@@ -82,6 +82,7 @@ REMOVE_CHUNK = declare_operation_events('kernel_remove_chunk_atomic')
 ATTACH_CHUNK = declare_operation_events('kernel_attach_chunk_by_id_atomic')
 TOOL_CALL = declare_operation_events('kernel_add_tool_call_message_atomic')
 CHANGE_META = declare_operation_events('kernel_change_message_meta_atomic')
+CONCATENATE = declare_operation_events('kernel_concatenate_text_chunks_atomic')
 CREATE_AGENT = declare_operation_events('kernel_create_agent_activity_atomic')
 CREATE_TOOL = declare_operation_events('kernel_create_tool_activity_atomic')
 CREATE_TOOL_ROOM = declare_operation_events('kernel_create_tool_room_atomic')
@@ -271,7 +272,7 @@ class KernelActivityManager(KernelSubsystem):
         self._mutations.increment()
         hooks = self._snapshot_hooks
         if hooks is not None:
-            hooks.note_message_placed(activity.id, activity.room_id, message, index)
+            hooks.note_message_placed(*self._feed_address(activity), message, index)
 
     def _take_out(self, activity, message_id):
         message = activity._feed._remove(message_id)
@@ -280,8 +281,17 @@ class KernelActivityManager(KernelSubsystem):
             message._mark_deleted()
             hooks = self._snapshot_hooks
             if hooks is not None:
-                hooks.note_message_removed(activity.id, activity.room_id, message_id)
+                hooks.note_message_removed(*self._feed_address(activity), message_id)
         return message
+
+    @staticmethod
+    def _feed_address(activity):
+        """Адрес ленты для журнала снимков: `(id владельца ленты, id комнаты)`. Лента комнаты — лента корневой
+        (концепт 030), в кадре она едет один раз, у корневой, — и записи об изменениях адресуют корневую, с какой бы
+        стороны к общей ленте ни обратились (событие ядра при этом несёт id, к которому обратились)."""
+        if isinstance(activity, RoomActivity):
+            return activity.root_id, activity.id
+        return activity.id, activity.room_id
 
     # --- создание чанков (бинарный чанк рождается только здесь: блок — internal) ---
 
@@ -1079,7 +1089,7 @@ class KernelActivityManager(KernelSubsystem):
         result = apply()
         self._mutations.increment()
         if hooks is not None:
-            hooks.note_message_changed(activity.id, activity.room_id, message, before, meta)
+            hooks.note_message_changed(*self._feed_address(activity), message, before, meta)
         self._emit_after(pair, payload)
         return result
 
@@ -1097,15 +1107,43 @@ class KernelActivityManager(KernelSubsystem):
                             data=False, meta=True)
 
     @atomic_operation('activities.append_chunk')
-    def kernel_append_chunk_atomic(self, activity_id, message_id, chunk):
+    def kernel_append_chunk_atomic(self, activity_id, message_id, chunk, *, concatenate=False):
+        """Добавить чанк в конец сообщения. `concatenate=True` (по умолчанию выключено; вердикт к отчёту 1.15б,
+        вопрос 3): текстовый чанк, продолжающий последний текстовый (`concatenate_text_chunks`), вливается в него —
+        последний чанк заменяется склейкой; для журнала снимков это изменение конечного вида, не добавка."""
         activity = self._activity(activity_id)
         message = self._message(activity, message_id)
         if not isinstance(chunk, Chunk):
             raise TypeError(f'чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
+        chunks = message.chunks_non_atomic() if concatenate else ()
+        merged = concatenate_text_chunks(chunks[-1:] + (chunk,)) if chunks else ()
+        if len(merged) == 1:
+            def apply():
+                message._replace_chunk_at(len(chunks) - 1, self._unique_chunk(activity._feed, merged[0]))
+                message.notify_change()
+            self._change(APPEND_CHUNK, activity, message, lambda: f'append chunk {chunk.visible_name} (concatenated)', apply)
+            return
 
         def apply():
             message._append_chunk(self._unique_chunk(activity._feed, chunk))
         self._change(APPEND_CHUNK, activity, message, lambda: f'append chunk {chunk.visible_name}', apply, append=True)
+
+    @atomic_operation('activities.concatenate_text_chunks')
+    def kernel_concatenate_text_chunks_atomic(self, activity_id, message_id):
+        """Склеить соседние текстовые чанки сообщения в ленте (`concatenate_text_chunks`); вернуть число ушедших
+        чанков; склеивать нечего — ноль без события и без мутации."""
+        activity = self._activity(activity_id)
+        message = self._message(activity, message_id)
+        chunks = message.chunks_non_atomic()
+        merged = concatenate_text_chunks(chunks)
+        gone = len(chunks) - len(merged)
+        if gone == 0:
+            return 0
+
+        def apply():
+            message._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk) for chunk in merged))
+            return gone
+        return self._change(CONCATENATE, activity, message, f'concatenate text chunks (-{gone})', apply)
 
     @atomic_operation('activities.insert_chunk_at')
     def kernel_insert_chunk_at_atomic(self, activity_id, message_id, index, chunk):

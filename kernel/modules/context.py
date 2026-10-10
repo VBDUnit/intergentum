@@ -439,8 +439,13 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_add_tool_call_message_atomic, activity_id, tool_name, arguments, meta)
 
     @atomic_door
-    def kernel_append_chunk_atomic(self, activity_id, message_id, chunk):
-        return self._invoke(self._kernel.activities.kernel_append_chunk_atomic, activity_id, message_id, chunk)
+    def kernel_append_chunk_atomic(self, activity_id, message_id, chunk, *, concatenate=False):
+        return self._invoke(self._kernel.activities.kernel_append_chunk_atomic, activity_id, message_id, chunk,
+                            concatenate=concatenate)
+
+    @atomic_door
+    def kernel_concatenate_text_chunks_atomic(self, activity_id, message_id):
+        return self._invoke(self._kernel.activities.kernel_concatenate_text_chunks_atomic, activity_id, message_id)
 
     @atomic_door
     def kernel_attach_chunk_by_id_atomic(self, activity_id, message_id, chunk_id, position=None):

@@ -123,9 +123,15 @@ class Message(MutableObjectWithSubscribers):
             raise MessageNotInFeedError(f'сообщение {self._id.value} не лежит в ленте: мутации — только через ленту')
         return binding
 
-    def append_chunk_atomic(self, chunk):
+    def append_chunk_atomic(self, chunk, *, concatenate=False):
+        """Добавить чанк в конец; `concatenate=True` — текстовый чанк вливается в последний текстовый (вердикт 1.15б)."""
         binding = self._bound()
-        return binding.manager.kernel_append_chunk_atomic(binding.activity_id, self._id, chunk)
+        return binding.manager.kernel_append_chunk_atomic(binding.activity_id, self._id, chunk, concatenate=concatenate)
+
+    def concatenate_text_chunks_atomic(self):
+        """Склеить соседние текстовые чанки сообщения (`concatenate_text_chunks`); вернуть число ушедших чанков."""
+        binding = self._bound()
+        return binding.manager.kernel_concatenate_text_chunks_atomic(binding.activity_id, self._id)
 
     def insert_chunk_at_atomic(self, index, chunk):
         binding = self._bound()

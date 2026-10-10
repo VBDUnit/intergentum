@@ -4,6 +4,7 @@
 к одному сообщению — одна запись, мета «a→b→a» — записи нет, рождение и смерть активности между кадрами — обе
 записи есть; глобальные — переход «начало→конец»."""
 from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
 from tests.contract.kernel.snapshots._support import SnapshotsContractCase, as_module, frame_records
 
@@ -138,3 +139,42 @@ class CoalescingTest(SnapshotsContractCase):
         self.assertEqual(sets, {'snap_a': 3, 'snap_new': 'x'})
         self.assertEqual([r.fields[1] for r in self.records(frame, frame_records.LABEL_GLOBAL_DELETED)], ['snap_gone'])
         self.assert_no_warnings(kernel)
+
+    def test_append_with_concatenation_is_a_changed_record_not_an_appended_one(self):
+        kernel, room_id, root_id, context = self._world()
+        message_id = self.add(kernel, root_id, 'старт')
+        context.capture_frame()
+        with as_module('tester'):
+            kernel.activities.kernel_append_chunk_atomic(root_id, message_id, TextChunk(' +1'), concatenate=True)
+            kernel.activities.kernel_append_chunk_atomic(root_id, message_id, TextChunk(' +2'), concatenate=True)
+        frame = context.try_capture_p_frame()
+        self.assertEqual(self.records(frame, frame_records.LABEL_MESSAGE_APPENDED), (),
+                         'склейка заменяет последний чанк — это не добавка в конец')
+        changed = self.records(frame, frame_records.LABEL_MESSAGE_CHANGED)
+        self.assertEqual(len(changed), 1)
+        message = frame_records.message_of(changed[0])
+        self.assertEqual(len(frame_records.message_chunks(message)), 1)
+        self.assertEqual(frame_records.message_text(message), 'старт +1 +2')
+
+    def test_feed_of_a_room_is_addressed_to_the_root_activity(self):
+        """Лента комнаты — лента корневой (концепт 030): в кадре она едет у корневой, и записи P о сообщениях, добавленных
+        через идентификатор комнаты, адресуют корневую — иначе одно сообщение жило бы в кадре под двумя адресами."""
+        kernel, room_id, root_id, context = self._world()
+        context.capture_frame()
+        first = self.add(kernel, room_id, 'через комнату')
+        with as_module('tester'):
+            kernel.activities.kernel_append_chunk_atomic(room_id, first, TextChunk(' +'))
+            second = kernel.activities.kernel_add_message_atomic(root_id, Message((TextChunk('через корневую'),)))
+            kernel.activities.kernel_append_chunk_atomic(room_id, second, TextChunk(' +'))
+            kernel.activities.kernel_remove_message_atomic(room_id, second)
+        frame = context.try_capture_p_frame()
+        added = self.records(frame, frame_records.LABEL_MESSAGE_ADDED)
+        self.assertEqual([record.fields[1] for record in added], [root_id.value, root_id.value])
+        self.assertEqual([frame_records.message_text(frame_records.message_of(r)) for r in added],
+                         ['через комнату +', 'через корневую +'])
+        removed = self.records(frame, frame_records.LABEL_MESSAGE_REMOVED)
+        self.assertEqual([(r.fields[1], r.fields[2]) for r in removed], [(root_id.value, second.value)])
+        whole = context.capture_i_frame()[1]
+        self.assertIsNone(frame_records.activity_feed(self.activity_record(whole, room_id)))
+        self.assertEqual(self.feed_texts(self.activity_record(whole, root_id)), ['через комнату +'])
+

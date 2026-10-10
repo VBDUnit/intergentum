@@ -6,8 +6,8 @@
 from kernel.atomic import in_atomic_operation
 from kernel.events import FORM_ASYNC_TASK, FORM_SYNC, HandlerResult
 from kernel.serialization.record import Record
-from kernel.snapshots import (CAPTURE_CONTEXT_CREATING, FRAME_CAPTURED, FRAME_RELEASED, CaptureVetoedError,
-                              FrameSubstitutionError)
+from kernel.snapshots import (CAPTURE_CONTEXT_CREATING, FRAME_CAPTURED, FRAME_COLLECTED, FRAME_RELEASED,
+                              CaptureVetoedError, FrameSubstitutionError)
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase, SnapshotsContractCase, as_module, frame_records
 
 
@@ -51,6 +51,34 @@ class CaptureEventsTest(SnapshotsContractCase):
         unpacked = self.unpacked(frame, frame_records.LABEL_MESSAGE_ADDED)
         self.assertEqual(len(unpacked), 1)
         self.assertNotIn(b'\xd1\x81\xd0\xb5\xd0\xba\xd1\x80\xd0\xb5\xd1\x82', frame.bytes, '«секрет» в байтах не едет')
+
+    def test_collected_event_comes_under_the_lock_with_the_plan_before_the_frame_is_packed(self):
+        """Вердикт к отчёту 1.15б (вопрос 1): «снимки собраны» — под замком, когда лёгкие снимки уже сняты, а записи
+        ещё не уложены; «кадр снят» — позже, с готовыми записями. У `capture_i_frame` с хвостом — два события."""
+        kernel = self.make_snapshot_kernel()
+        room_id, root_id = self.room(kernel)
+        context = self.context(kernel)
+        context.capture_frame()
+        self.add(kernel, root_id, 'раз')
+        order = []
+
+        def collected(payload):
+            order.append(('collected', payload.kind, payload.number, payload.base, in_atomic_operation(),
+                          payload.context_id, payload.owner, len(payload.plan)))
+        self.subscribe(kernel, FRAME_COLLECTED, collected, module='watcher')
+        self.subscribe(kernel, FRAME_CAPTURED, lambda p: order.append(('captured', p.kind, p.number)), module='watcher')
+        frame = context.try_capture_p_frame()
+        self.assertEqual(order[0][:5], ('collected', 'P', frame.number, frame.base, True))
+        self.assertEqual(order[0][5:7], (context.id, 'tester'))
+        self.assertGreaterEqual(order[0][7], 1, 'план непустой: добавленное сообщение')
+        self.assertEqual(order[1], ('captured', 'P', frame.number))
+        order.clear()
+        self.add(kernel, root_id, 'два')
+        tail, whole = context.capture_i_frame()
+        self.assertEqual([item[:3] for item in order],
+                         [('collected', 'P', tail.number), ('collected', 'I', whole.number),
+                          ('captured', 'P', tail.number), ('captured', 'I', whole.number)])
+        self.assertTrue(all(item[4] for item in order if item[0] == 'collected'), 'оба — под замком')
 
     def test_foreign_substitution_is_refused_with_the_owner_named(self):
         kernel = self.make_snapshot_kernel()

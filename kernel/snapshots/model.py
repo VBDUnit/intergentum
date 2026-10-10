@@ -48,6 +48,9 @@ DEFERRED_REASONS = (DEFERRED_POLICY, DEFERRED_KNOWN, DEFERRED_COLD)
 CAPTURE_CONTEXT_CREATING = declare_event_kind(
     'capture_context_creating_atomic', SCOPE_UNDER_LOCK,
     'создаётся контекст захвата снимков: владелец и настройки; вето — контекст не создан')
+FRAME_COLLECTED = declare_event_kind(
+    'frame_collected_atomic', SCOPE_UNDER_LOCK,
+    'снимки мира для кадра собраны (конец атомарной фазы, укладка впереди): контекст, вид, номер, база, план кадра')
 FRAME_CAPTURED = declare_event_kind(
     'frame_captured_atomic', SCOPE_UNDER_LOCK,
     'кадр снят (атомарная фаза, до укладки в байты): записи кадра подменяемы — цензура и дополнение')
@@ -62,6 +65,19 @@ class CaptureContextPayload(EventPayload):
 
     owner: str = ''
     settings: object = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class FrameCollectedPayload(EventPayload):
+    """Нагрузка «снимки собраны»: контекст, владелец, вид, номер, база (`None` у I) и план кадра — кортеж `Planned`
+    (лёгкие снимки под замком: пары меты, неизменяемые чанки, готовые записи); только чтение, подмены нет."""
+
+    context_id: str = ''
+    owner: str = ''
+    kind: str = ''
+    number: int = 0
+    base: int | None = None
+    plan: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
@@ -111,6 +127,6 @@ class FrameSubstitutionError(SnapshotError, TypeError):
 __all__ = ['FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', 'BODIES_LIMIT', 'BODIES_HOT_ONLY',
            'BODIES_POLICIES', 'PROCESSES_NONE', 'PROCESSES_CHILD_WORLDS', 'PROCESSES_CHILD_PROCESSES', 'PROCESSES_ALL',
            'PROCESSES_MODES', 'FACT_MEMORY', 'FACT_CPU_COUNT', 'FACT_NAMES', 'DEFERRED_POLICY', 'DEFERRED_KNOWN',
-           'DEFERRED_COLD', 'DEFERRED_REASONS', 'CAPTURE_CONTEXT_CREATING', 'FRAME_CAPTURED', 'FRAME_RELEASED',
-           'CaptureContextPayload', 'FramePayload', 'FrameReleasedPayload', 'SnapshotError', 'CaptureSettingsError',
+           'DEFERRED_COLD', 'DEFERRED_REASONS', 'CAPTURE_CONTEXT_CREATING', 'FRAME_COLLECTED', 'FRAME_CAPTURED',
+           'FRAME_RELEASED', 'CaptureContextPayload', 'FrameCollectedPayload', 'FramePayload', 'FrameReleasedPayload', 'SnapshotError', 'CaptureSettingsError',
            'CaptureContextDeadError', 'CaptureVetoedError', 'FrameSubstitutionError']

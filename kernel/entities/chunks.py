@@ -142,6 +142,44 @@ class TextChunk(Chunk):
         return caches
 
 
+def _joins_run(first, chunk):
+    """Текстовый чанк продолжает ряд склейки: та же подсказка типа и расширение, собственной меты нет (мета — данные,
+    молча терять нельзя: чанк с метой начинает новый ряд и отдаёт мету только как первый)."""
+    return (isinstance(chunk, TextChunk) and chunk.type_hint == first.type_hint
+            and chunk.extension == first.extension and not chunk.meta.all_pairs_raw())
+
+
+def concatenate_text_chunks(chunks):
+    """Склеить соседние текстовые чанки (вердикт к отчёту 1.15б, вопрос 3): каждый ряд соседних текстовых чанков —
+    один новый `TextChunk` с подсказкой, расширением и метой первого чанка ряда; бинарные, одиночные и чанки, не
+    продолжающие ряд (`_joins_run`), едут как есть, тем же объектом. Чистая функция: без замка, без событий — обёртка
+    для сообщения в ленте — `kernel_concatenate_text_chunks_atomic` менеджера активностей."""
+    out, run = [], []
+
+    def flush():
+        if len(run) == 1:
+            out.append(run[0])
+        elif run:
+            first = run[0]
+            merged = TextChunk(''.join(chunk.text for chunk in run), type_hint=first.type_hint, extension=first.extension)
+            pairs = first.meta.all_pairs_raw()
+            if pairs:
+                merged.meta.restore_pairs_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
+            out.append(merged)
+        run.clear()
+    for chunk in chunks:
+        if isinstance(chunk, TextChunk) and (not run or _joins_run(run[0], chunk)):
+            run.append(chunk)
+            continue
+        flush()
+        if isinstance(chunk, TextChunk):
+            run.append(chunk)
+        else:
+            out.append(chunk)
+    flush()
+    return tuple(out)
+
+
 class _BodyReading:
     """Общая часть чтения тела у бинарных чанков обоих видов: оба «весь» зовут «диапазон» с `0, размер`
     (арх 010 §5), предел — проверкой до чтения. Наследник даёт `size`, `try_read_atomic`, `read_async`."""

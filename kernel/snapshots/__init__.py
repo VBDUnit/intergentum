@@ -11,10 +11,10 @@ from kernel.snapshots.manager import KernelSnapshotManager
 from kernel.snapshots.model import (BODIES_EMBED, BODIES_HOT_ONLY, BODIES_LIMIT, BODIES_POLICIES, BODIES_SKIP,
                                     CAPTURE_CONTEXT_CREATING, DEFERRED_COLD, DEFERRED_KNOWN, DEFERRED_POLICY,
                                     DEFERRED_REASONS, FACT_CPU_COUNT, FACT_MEMORY, FACT_NAMES, FRAME_CAPTURED, FRAME_I,
-                                    FRAME_KINDS, FRAME_P, FRAME_RELEASED, PROCESSES_ALL, PROCESSES_CHILD_PROCESSES,
+                                    FRAME_COLLECTED, FRAME_KINDS, FRAME_P, FRAME_RELEASED, PROCESSES_ALL, PROCESSES_CHILD_PROCESSES,
                                     PROCESSES_CHILD_WORLDS, PROCESSES_MODES, PROCESSES_NONE, CaptureContextDeadError,
                                     CaptureContextPayload, CaptureSettingsError, CaptureVetoedError, FramePayload,
-                                    FrameReleasedPayload, FrameSubstitutionError, SnapshotError)
+                                    FrameCollectedPayload, FrameReleasedPayload, FrameSubstitutionError, SnapshotError)
 from kernel.snapshots.settings import MUTABLE_SETTINGS, CaptureSettings
 from kernel.snapshots.storage import (SnapshotFrame, SnapshotFrameI, SnapshotFrameP, SnapshotReader, SnapshotStorageError,
                                       SnapshotWriter)
@@ -25,6 +25,6 @@ __all__ = ['KernelSnapshotManager', 'CaptureContext', 'CaptureSettings', 'MUTABL
            'FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', 'BODIES_LIMIT', 'BODIES_HOT_ONLY',
            'BODIES_POLICIES', 'PROCESSES_NONE', 'PROCESSES_CHILD_WORLDS', 'PROCESSES_CHILD_PROCESSES', 'PROCESSES_ALL',
            'PROCESSES_MODES', 'FACT_MEMORY', 'FACT_CPU_COUNT', 'FACT_NAMES', 'DEFERRED_POLICY', 'DEFERRED_KNOWN',
-           'DEFERRED_COLD', 'DEFERRED_REASONS', 'CAPTURE_CONTEXT_CREATING', 'FRAME_CAPTURED', 'FRAME_RELEASED',
-           'CaptureContextPayload', 'FramePayload', 'FrameReleasedPayload', 'SnapshotError', 'CaptureSettingsError',
+           'DEFERRED_COLD', 'DEFERRED_REASONS', 'CAPTURE_CONTEXT_CREATING', 'FRAME_COLLECTED', 'FRAME_CAPTURED',
+           'FRAME_RELEASED', 'CaptureContextPayload', 'FrameCollectedPayload', 'FramePayload', 'FrameReleasedPayload', 'SnapshotError', 'CaptureSettingsError',
            'CaptureContextDeadError', 'CaptureVetoedError', 'FrameSubstitutionError']
