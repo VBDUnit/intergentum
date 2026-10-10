@@ -101,18 +101,11 @@ def _unpack_wave(record, context):
     return Wave(wave_id, kind, context.unpack_value_non_atomic(payload))
 
 
-def _request_tuple(request):
-    if isinstance(request, ToolLaunchParams):
-        return (REQUEST_TOOL, request.tool_name, request.arguments, request.meta, request.start_messages)
-    return (REQUEST_AGENT, None, (), request.meta, request.start_messages)
-
-
-def _request_from(kind, tool_name, arguments, meta, start_messages):
-    if kind == REQUEST_TOOL:
-        return ToolLaunchParams(tool_name, tuple(arguments), tuple(meta), start_messages=tuple(start_messages))
-    if kind == REQUEST_AGENT:
-        return AgentActivityParams(tuple(meta), start_messages=tuple(start_messages))
-    raise StructureError(f'заказ комнаты: вид {kind!r} неизвестен')
+def _request_from(request):
+    # Заказ едет видами структурного слоя (0x0107 / 0x0108, заход 1.15в): здесь — только проверка класса.
+    if not isinstance(request, (ToolLaunchParams, AgentActivityParams)):
+        raise StructureError(f'заказ комнаты: ожидались параметры запуска, получено {type(request).__name__}')
+    return request
 
 
 def _launch_record(launch, packed):
@@ -121,17 +114,17 @@ def _launch_record(launch, packed):
 
 
 def _pack_launch(launch, context):
-    return _launch_record(launch, context.pack_value_non_atomic((_request_tuple(launch.request), launch.meta)))
+    return _launch_record(launch, context.pack_value_non_atomic((launch.request, launch.meta)))
 
 
 async def _pack_launch_async(launch, context):
-    return _launch_record(launch, await context.pack_value_async((_request_tuple(launch.request), launch.meta)))
+    return _launch_record(launch, await context.pack_value_async((launch.request, launch.meta)))
 
 
 def _launch_from(room, root_kind, root, request, meta):
     # Вид корневой — отдельным полем: у вызова комнатного тула с корнем-агентом заказ — параметры тула, а корень — агент.
     root_type = ToolActivityId if root_kind == REQUEST_TOOL else AgentActivityId
-    return LaunchParams(RoomId(room), root_type(root), _request_from(*request), tuple(meta))
+    return LaunchParams(RoomId(room), root_type(root), _request_from(request), tuple(meta))
 
 
 def _unpack_launch(record, context):

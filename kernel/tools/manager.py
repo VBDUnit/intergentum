@@ -26,15 +26,16 @@
 """
 import asyncio
 import dataclasses
+import inspect
 
 from kernel import system_acts
-from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_TOOL_BODY, action_context_snapshot,
-                                   current_identity, frame_scope, identity_of)
+from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_TOOL_BODY, acting_as_kernel_scope,
+                                   action_context_snapshot, current_identity, frame_scope, identity_of)
 from kernel.acts.errors import ActRegistrationError
 from kernel.acts.model import ASYNC, PRIVATE, ActArgument
 from kernel.acts.scope import allowed_acts_scope, unrestricted_acts_scope
 from kernel.atomic import atomic_operation, detached_context
-from kernel.entities.activity import ISOLATIONS, PAYLOAD_ARGUMENT, ToolLaunchParams
+from kernel.entities.activity import ISOLATIONS, PAYLOAD_ARGUMENT, RoomActivity, ToolActivity, ToolLaunchParams
 from kernel.entities.chunks import Chunk, TextChunk
 from kernel.entities.message import Message
 from kernel.entities.random import process_random_bytes
@@ -44,8 +45,8 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
 from kernel.tools import gates, texts
-from kernel.tools.errors import (NotInToolBodyError, ToolArgumentsError, ToolDeletingError, ToolDisabledError,
-                                 ToolInUseError, ToolNotFoundError, ToolRegistrationError)
+from kernel.tools.errors import (NotInToolBodyError, RestoredBodyError, ToolArgumentsError, ToolDeletingError,
+                                 ToolDisabledError, ToolInUseError, ToolNotFoundError, ToolRegistrationError)
 from kernel.tools.model import (ABSENT, ADDITIONAL_TOOLS_DESCRIPTION, ADDITIONAL_TOOLS_GROUP, CHUNKS, OUTCOME_ERROR,
                                 OUTCOME_RESULT, OUTCOME_STOPPED, OUTCOME_VOID, STAGE_CHECKING, STAGE_FINISHING,
                                 STAGE_RUNNING, STAGE_WAITING_LOOP, STOP_CANCELLED, STOP_DELETED, STOP_SHUTDOWN,
@@ -850,7 +851,7 @@ class KernelToolManager(KernelSubsystem):
     def _task_done(self, execution, handle):
         """Задача-обвязка завершилась, а запись исполнения жива: отмена прилетела до первой строки обвязки (снос
         активности сразу после постановки) или обвязка упала сама — финал доводится отсюда, а падение — громко."""
-        if not self._kernel.is_alive() or not self._executions.contains(execution.activity_id):
+        if not self._kernel.is_alive() or not self._owns_record(execution):
             return
         error = handle.error
         if error is not None and not isinstance(error, asyncio.CancelledError):
@@ -863,6 +864,12 @@ class KernelToolManager(KernelSubsystem):
         self._finish_atomic(execution, OUTCOME_STOPPED,
                             self._stop_note(execution, execution.stop_reason, self._language()),
                             None if error is None else f'{type(error).__name__}: {error}')
+
+    def _owns_record(self, execution):
+        """Запись реестра под этим идентификатором — именно это исполнение: умирающее исполнение, чью запись сменило
+        воскрешённое из снимка (1.15в), финала не делает — активность под тем же идентификатором уже другая."""
+        found, current = self._executions.try_get(execution.activity_id)
+        return found and current is execution
 
     def on_activity_deleted(self, activity):
         """Активность снята с реестра (любой дорогой): работающее тело останавливается, ожидающие будятся."""
@@ -942,6 +949,12 @@ class KernelToolManager(KernelSubsystem):
                         result = await execution.body(**execution.real_arguments)
                     except asyncio.CancelledError:
                         raise
+                    except RestoredBodyError as error:
+                        # Тело ядра при воскрешении из снимка (владелец не найден, проверка не возвращена): штатный
+                        # финал с исходом «ошибка» и замечанием, без оповещения о падении тела модуля.
+                        outcome = OUTCOME_ERROR
+                        error_text = str(error)
+                        message = self._message(error_text, execution)
                     except Exception as error:
                         outcome = OUTCOME_ERROR
                         error_text = f'{type(error).__name__}: {error}'
@@ -1017,7 +1030,7 @@ class KernelToolManager(KernelSubsystem):
         """Финал одной атомарной операцией (арх 020 §2 шаги 3–6): активность жива — финальное сообщение, событие
         «завершила исполнение», удаление внутренней дверью; активности нет — событие «тело завершилось после
         удаления» и оповещение (не для ждуна). Запись исполнения снимается, ожидающие будятся."""
-        if not self._kernel.is_alive() or not self._executions.contains(execution.activity_id):
+        if not self._kernel.is_alive() or not self._owns_record(execution):
             return
         activity_id = execution.activity_id
         activity = self._activities.kernel_find_activity_atomic(activity_id)
@@ -1093,9 +1106,37 @@ class KernelToolManager(KernelSubsystem):
         return tuple((execution.activity_id, execution.elapsed_ticks) for execution in self._executions.values_snapshot()
                      if execution.timeout)
 
-    def _restore_tool_state(self, activity_id, state):
-        raise NotImplementedError('восстановление инструментальной активности из снимка — заход 1.15 (пер-туловая '
-                                  'тройка модуля, событие возврата функции-проверки, новый ждун комнаты)')
+    @atomic_operation('tools.restore_execution')
+    def kernel_restore_execution_atomic(self, activity, body, launch_check, elapsed_ticks):
+        """Воскрешение исполнения влитой из снимка инструментальной активности (1.15в; записка §8.4; арх 090 §3) —
+        только ядру (`KERNEL_ONLY_DOORS`): запись исполнения под именем и владельцем из записи активности (тул может
+        быть не зарегистрирован — тогда без тула, без флага внешнего взаимодействия и с вечным таймаутом), тело —
+        готовая функция-корутина без аргументов (у комнаты — `None`: ждун ядра), функция-проверка — возвращённая
+        событием, счётчик таймаута — из состояния ядра в кадре. Задача-обвязка ставится из отсоединённого контекста
+        без кадра вливания — внутри тела `kernel_is_snapshot_loading_atomic()` ложь."""
+        if not isinstance(activity, ToolActivity):
+            raise TypeError(f'воскрешается инструментальная активность, получено {type(activity).__name__}')
+        found, current = self._executions.try_get(activity.id)
+        if found and current.stop_reason is None:
+            raise ToolRegistrationError(f'у активности {activity.id.value} уже есть живая запись исполнения')
+        # Умирающая запись прежней активности с тем же идентификатором (предочистка при замещении: тело отменено,
+        # финал обвязки ещё впереди) сменяется новой; её финал увидит чужую запись и ничего не сделает.
+        found = self._lookup(activity.tool_name) if activity.tool_name is not None else None
+        tool = found[0] if found is not None else None
+        caller = activity.tool_owner if activity.tool_owner is not None else self._identity()
+        with acting_as_kernel_scope():
+            if isinstance(activity, RoomActivity):
+                self.on_room_created(activity, tool, caller, launch_check)
+            else:
+                if not inspect.iscoroutinefunction(body):
+                    raise TypeError('тело воскрешённой активности — функция-корутина без аргументов')
+                execution = Execution(activity.id, tool, activity.tool_name, activity.tool_owner, activity.room_id,
+                                      caller, launch_check, body, {}, tool.external if tool is not None else False,
+                                      self._effective_timeout(tool) if tool is not None else 0)
+                self._register_execution(execution)
+        found, execution = self._executions.try_get(activity.id)
+        execution.elapsed_ticks = int(elapsed_ticks)
+        return None
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()

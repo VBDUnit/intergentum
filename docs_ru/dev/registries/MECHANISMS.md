@@ -102,6 +102,7 @@
 | `assert_allowed_here` | `kernel/atomic.py` | Гейт З-10: под `in_atomic_operation`/`in_sync_handler` категория `kind` запрещена — диагностируемая ошибка. |
 | `sync_handler_scope` | `kernel/atomic.py` | — |
 | `check_deadline` | `kernel/atomic.py` | Точка проверки дедлайна внутри тела `_long_atomic`: истёк — `OperationDeadlineError`. |
+| `tighten_deadline` | `kernel/atomic.py` | Подтянуть дедлайн текущей долгой операции до `seconds` от этого момента, если он дальше (дедлайн параметром |
 | `detached_context` | `kernel/atomic.py` | Копия текущего контекста без флагов замка и обработчика — для задач, которые ставятся из-под замка. |
 | `atomic_operation` | `kernel/atomic.py` | `@atomic_operation("имя")` для `*_atomic`: захват замка, флаг, имя, кадр; тело — микросекунды. |
 | `long_atomic_operation` | `kernel/atomic.py` | `@long_atomic_operation("имя", deadline)` для `*_long_atomic`: то же плюс дедлайн и `check_deadline()`. |

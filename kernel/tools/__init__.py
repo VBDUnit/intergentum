@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Менеджер тулов (концепт 044; арх 044; арх 020 §2–§4; приложение к ТЗ 1.10) — публичные имена пакета."""
-from kernel.tools.errors import (NotInToolBodyError, ToolArgumentsError, ToolDeletingError, ToolDisabledError,
-                                 ToolError, ToolInUseError, ToolNotFoundError, ToolRegistrationError)
+from kernel.tools.errors import (NotInToolBodyError, RestoredBodyError, ToolArgumentsError, ToolDeletingError,
+                                 ToolDisabledError, ToolError, ToolInUseError, ToolNotFoundError,
+                                 ToolRegistrationError)
 from kernel.tools.manager import KernelToolManager
 from kernel.tools.model import (ADDITIONAL_TOOLS_GROUP, CHUNKS, OUTCOME_ERROR, OUTCOME_RESULT, OUTCOME_STOPPED,
                                 OUTCOME_VOID, STOP_CANCELLED, STOP_DELETED, STOP_SHUTDOWN, STOP_TIMEOUT,
@@ -20,5 +21,5 @@ __all__ = (
     'TOOL_FINISHED', 'TOOL_BODY_FINISHED_AFTER_DELETE', 'OUTCOME_RESULT', 'OUTCOME_VOID', 'OUTCOME_ERROR',
     'OUTCOME_STOPPED', 'STOP_DELETED', 'STOP_CANCELLED', 'STOP_TIMEOUT', 'STOP_UNLOADED', 'STOP_SHUTDOWN',
     'SECRET_PLACEHOLDER', 'ToolError', 'ToolRegistrationError', 'ToolNotFoundError', 'ToolDeletingError',
-    'ToolDisabledError', 'ToolInUseError', 'ToolArgumentsError', 'NotInToolBodyError',
+    'ToolDisabledError', 'ToolInUseError', 'ToolArgumentsError', 'NotInToolBodyError', 'RestoredBodyError',
 )

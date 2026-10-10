@@ -278,7 +278,9 @@ class StateCollector:
         self._notify = notify
         self._warning = warning_seconds
 
-    def _outcome(self, what, name, seconds, error):
+    def report(self, what, name, seconds, error):
+        """Итог вызова функции состояния (снятие и восстановление): падение — ERROR `snapshots.module_state_failed`,
+        медленно — WARNING `snapshots.slow_module_state`; вернуть, удалось ли."""
         if error is not None:
             self._notify(SEVERITY_ERROR, 'snapshots.module_state_failed', f'{what} «{name}»: функция состояния упала: {error}')
             return False
@@ -298,7 +300,7 @@ class StateCollector:
                 'get_p_state', lambda name: (lambda: tools_of(name), recorder.module_i.get(name),
                                              tuple(recorder.module_p.get(name, ()))))
         for name, result, seconds, error in outcomes:
-            if not self._outcome('модуль', name, seconds, error):
+            if not self.report('модуль', name, seconds, error):
                 continue
             if kind == FRAME_P and result is None:
                 continue
@@ -327,7 +329,7 @@ class StateCollector:
                                  f'тул-активность {key.value}: модуль-владелец «{owner}» не загружен — состояния тула нет')
                 continue
             result, seconds, error = outcome
-            if not self._outcome(f'тул {activity.tool_name} модуля', owner, seconds, error):
+            if not self.report(f'тул {activity.tool_name} модуля', owner, seconds, error):
                 continue
             if kind == FRAME_P and result is None:
                 continue

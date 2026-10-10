@@ -47,7 +47,7 @@ from kernel.entities.feed import Feed, FeedSnapshot
 from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
                                          ToolActivityId, custom_tail, new_identifier_with_custom_tail)
 from kernel.entities.message import ChunkStub, Message, MessageSnapshot
-from kernel.entities.meta import (AREA_GLOBAL, OP_REPLACE_OWN, OP_SET, Meta, MetaMutation,
+from kernel.entities.meta import (AREA_GLOBAL, OP_REPLACE_OWN, OP_SET, OP_TRY_DELETE, Meta, MetaMutation,
                                   set_leak_reporter)
 from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, MessagePredicate, SearchOptions,
                                          check_predicate)
@@ -168,6 +168,11 @@ class KernelActivityManager(KernelSubsystem):
     # --- эпоха мира (потребитель — скоупы меты; двигает загрузка снимка, 1.15) ---
 
     @property
+    def mutation_count(self):
+        """Число мутаций лент и сообщений с рождения менеджера — тестам «мир не тронут» (1.15в) и отладочной панели."""
+        return self._mutations.get()
+
+    @property
     def world_epoch(self):
         return self._epoch
 
@@ -262,11 +267,12 @@ class KernelActivityManager(KernelSubsystem):
             if unique is not chunk:
                 message._replace_chunk_at(index, unique)
 
-    def _place(self, activity, message, index):
-        """Уложить сообщение в ленту: хвосты, метка времени и автор, привязка меты, вставка."""
+    def _place(self, activity, message, index, *, keep_time=False):
+        """Уложить сообщение в ленту: хвосты, метка времени и автор, привязка меты, вставка. `keep_time` (только
+        вливание снимка, 1.15в — вердикт В-4): время сообщения из записи сохраняется, укладка его не перештамповывает."""
         feed = activity._feed
         self._ensure_unique_tails(feed, message)
-        message._stamp(self._default_author(), self._now())
+        message._stamp(self._default_author(), message.time if keep_time and message.time is not None else self._now())
         feed._insert(index, message)
         message._bind(_MessageBinding(self, activity.id, message.id))
         self._mutations.increment()
@@ -305,6 +311,15 @@ class KernelActivityManager(KernelSubsystem):
                                                          identifier=None):
         block = await self._blocks.kernel_create_block_from_file_async(path, want_cold=want_cold)
         return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
+
+    @atomic_operation('activities.mark_chunk_corrupted')
+    def kernel_mark_chunk_corrupted_atomic(self, chunk, reason):
+        """Пометить тело бинарного чанка ошибочным (снять нельзя — функции нет): блок — internal, наружу только
+        чанк; потребитель — материализация снимка с политикой `snapshot_missing_body = corrupted` (1.15в). Только
+        ядру (`KERNEL_ONLY_DOORS`)."""
+        if not isinstance(chunk, BinaryChunk):
+            raise TypeError(f'ошибочным помечается бинарный чанк ядра, получено {type(chunk).__name__}')
+        return self._blocks.kernel_mark_block_corrupted_atomic(chunk._block, reason)
 
     # --- активности: чтение ---
 
@@ -546,24 +561,17 @@ class KernelActivityManager(KernelSubsystem):
         else:
             room_id = RoomId.generate()
             root_id = ToolActivityId.generate() if tool_rooted else AgentActivityId.generate()
-        feed = Feed(root_id.value)
         created = system_acts.local_datetime()
         stored_arguments = tools.masked_arguments(spawner, tuple(arguments.items())) if spawner is not None else ()
         checked = launch_check is not None or (tool_rooted and root_params.launch_check is not None)
-        room = ROOM_CLASSES[isolation](self, room_id, emitter_id, parent_room, created, feed,
-                                       self._lineage_for(emitter, parent_room),
-                                       spawner.name if spawner is not None else None,
-                                       spawner.owner if spawner is not None else None, stored_arguments, checked,
-                                       root_id)
-        if tool_rooted:
-            root = self._new_tool_activity(root_id, room_id, room_id, created, feed, (), root_params, root_tool)
-        else:
-            root = AgentActivity(self, root_id, room_id, room_id, created, feed, ())
+        room, root = self._room_pair(
+            isolation, room_id, root_id, emitter_id, parent_room, created, self._lineage_for(emitter, parent_room),
+            spawner.name if spawner is not None else None, spawner.owner if spawner is not None else None,
+            stored_arguments, checked,
+            (lambda feed: self._new_tool_activity(root_id, room_id, room_id, created, feed, (), root_params, root_tool))
+            if tool_rooted else (lambda feed: AgentActivity(self, root_id, room_id, room_id, created, feed, ())))
         self._emit_before(events, lambda: ActivityPayload(kind=ROOM, emitter_id=emitter_id, room_id=parent_room,
                                                           params=root_params))
-        # Контейнерное ребро ленты — корневая (владелец); комната — пассажир того же объекта.
-        feed.subscribe(root, container=True)
-        feed.subscribe(room, container=False)
         self._apply_meta_pairs(room.meta, meta)
         self._apply_meta_pairs(root.meta, root_params.meta)
         self._register(room)
@@ -587,6 +595,19 @@ class KernelActivityManager(KernelSubsystem):
             tools.on_room_created(room, spawner, caller, launch_check,
                                   arguments if launch_check is not None else None)
         return room_id
+
+    def _room_pair(self, isolation, room_id, root_id, emitter_id, parent_room, created, lineage, tool_name, tool_owner,
+                   arguments, checked, make_root):
+        """Пара «комната + корневая» на одном объекте ленты (арх 030 §1) — кирпич создания и вливания из снимка:
+        комната нужного режима изоляции, корневая от `make_root(лента)`, контейнерное ребро ленты — корневая,
+        комната — пассажир того же объекта. Вернуть `(комната, корневая)`."""
+        feed = Feed(root_id.value)
+        room = ROOM_CLASSES[isolation](self, room_id, emitter_id, parent_room, created, feed, lineage, tool_name,
+                                       tool_owner, arguments, checked, root_id)
+        root = make_root(feed)
+        feed.subscribe(root, container=True)
+        feed.subscribe(room, container=False)
+        return room, root
 
     def _check_free_ids(self, room_id, root_id, tool_rooted):
         """Идентификаторы, выданные родителем процессной комнаты (ТЗ 1.14 §1 п.11): вида комнаты и корневой, не заняты."""
@@ -711,6 +732,201 @@ class KernelActivityManager(KernelSubsystem):
         if not found:
             return None, None
         return self._tools.configure_room_root(room, root, spawner, arguments)
+
+    # --- вливание из снимка (1.15в; записка §8.3 шаг 4, §8.7) — только ядру (`KERNEL_ONLY_DOORS`) ---
+
+    @staticmethod
+    def _restored_params(prepared):
+        """Параметры создания для нагрузки событий влитой активности — из записи снимка (аргументы — как в записи,
+        секретные уже заглушкой; функции-проверки нет: её вернёт событие воскрешения)."""
+        if prepared.kind == TOOL:
+            return ToolLaunchParams(prepared.tool_name, prepared.arguments)
+        return AgentActivityParams()
+
+    def _pour_messages(self, activity, messages):
+        """Лента влитой активности — укладкой с сохранением времени записи; событий по сообщениям нет (они едут
+        внутри записи активности, как в P-кадре — вердикт В-5)."""
+        for message in messages or ():
+            self._check_message(message)
+            self._place(activity, message, None, keep_time=True)
+
+    @atomic_operation('activities.pour_room')
+    def kernel_pour_room_atomic(self, room, root, *, emitter_id=None):
+        """Влить пару «комната + корневая» из снимка: идентификаторы, время создания, родословная, поля тула, мета с
+        владельцами из записи и лента корневой — из подготовленных записей (`PreparedActivity` материализации);
+        события — штатная пара создания комнаты с `restored=True`; исполнений не рождает (воскрешение — отдельный
+        шаг). `emitter_id` — перепривязка комнаты из снимка под живого эмиттера (родительская комната и родословная
+        строятся заново от него, карточки снимка отбрасываются); без него — из записи. Удалённые режимы изоляции —
+        1.15д. Вернуть id комнаты."""
+        if room.isolation != ISOLATION_LOCAL:
+            raise IsolationNotSupportedError(f'комната {room.identifier.value} из снимка — режим изоляции '
+                                             f'«{room.isolation}»: вливание удалённых комнат — заход 1.15д')
+        tool_rooted = root.kind == TOOL
+        self._check_free_ids(room.identifier, root.identifier, tool_rooted)
+        if root.room_id != room.identifier or root.emitter_id != room.identifier:
+            raise ActivityParamsError(f'{root.identifier.value} — не корневая комнаты {room.identifier.value}')
+        if emitter_id is None:
+            emitter_id, parent_room_id, lineage = room.emitter_id, room.room_id, room.lineage
+        else:
+            emitter = self._activity(emitter_id)
+            parent_room_id = emitter.id if isinstance(emitter, RoomActivity) else emitter.room_id
+            lineage = self._lineage_for(emitter, parent_room_id)
+        events = CREATE_TOOL_ROOM if tool_rooted else CREATE_AGENT_ROOM
+        params = self._restored_params(root)
+        self._emit_before(events, lambda: ActivityPayload(kind=ROOM, emitter_id=emitter_id, room_id=parent_room_id,
+                                                          params=params, restored=True))
+
+        def make_root(feed):
+            if tool_rooted:
+                return ToolActivity(self, root.identifier, room.identifier, room.identifier, root.created, feed,
+                                    root.lineage, root.tool_name, root.tool_owner, root.arguments, root.launch_checked)
+            return AgentActivity(self, root.identifier, room.identifier, room.identifier, root.created, feed, root.lineage)
+        live_room, live_root = self._room_pair(room.isolation, room.identifier, root.identifier, emitter_id,
+                                               parent_room_id, room.created, lineage, room.tool_name, room.tool_owner,
+                                               room.arguments, room.launch_checked, make_root)
+        live_room.meta.restore_pairs_raw(room.meta_pairs)
+        live_root.meta.restore_pairs_raw(root.meta_pairs)
+        self._register(live_room)
+        self._register(live_root)
+        self._pour_messages(live_root, root.messages)
+        self._emit_after(events, lambda: ActivityPayload(activity_id=room.identifier, kind=ROOM, emitter_id=emitter_id,
+                                                         room_id=parent_room_id, params=params,
+                                                         root_activity_id=root.identifier, restored=True))
+        return room.identifier
+
+    @atomic_operation('activities.pour_activity')
+    def kernel_pour_activity_atomic(self, prepared):
+        """Влить агентную или инструментальную активность из снимка (не комнату и не корневую — они парой): поля из
+        подготовленной записи, мета с владельцами, лента с временем записи; комната обязана быть живой; тул может быть
+        не зарегистрирован (владелец отсутствует — активность всё равно существует); события — штатная пара
+        создания с `restored=True`; исполнения не рождает. Вернуть id."""
+        if prepared.kind == ROOM:
+            raise ActivityParamsError(f'{prepared.identifier.value} — комната: вливается парой с корневой')
+        if self._registry.contains(prepared.identifier):
+            raise ActivityParamsError(f'идентификатор {prepared.identifier.value} уже занят в этом процессе')
+        room = self._activity(prepared.room_id)
+        if not isinstance(room, RoomActivity):
+            raise ActivityParamsError(f'{prepared.room_id.value} — не комната: активность из снимка вливается в комнату')
+        if prepared.emitter_id == room.id:
+            raise ActivityParamsError(f'{prepared.identifier.value} — корневая комнаты {room.id.value}: вливается парой')
+        tool = prepared.kind == TOOL
+        events = CREATE_TOOL if tool else CREATE_AGENT
+        params = self._restored_params(prepared)
+        self._emit_before(events, lambda: ActivityPayload(kind=prepared.kind, emitter_id=prepared.emitter_id,
+                                                          room_id=room.id, params=params, restored=True))
+        feed = Feed(prepared.identifier.value)
+        if tool:
+            activity = ToolActivity(self, prepared.identifier, prepared.emitter_id, room.id, prepared.created, feed,
+                                    prepared.lineage, prepared.tool_name, prepared.tool_owner, prepared.arguments,
+                                    prepared.launch_checked)
+        else:
+            activity = AgentActivity(self, prepared.identifier, prepared.emitter_id, room.id, prepared.created, feed,
+                                     prepared.lineage)
+        feed.subscribe(activity, container=True)
+        activity.meta.restore_pairs_raw(prepared.meta_pairs)
+        self._register(activity)
+        self._pour_messages(activity, prepared.messages)
+        self._emit_after(events, lambda: ActivityPayload(activity_id=prepared.identifier, kind=prepared.kind,
+                                                         emitter_id=prepared.emitter_id, room_id=room.id, params=params,
+                                                         restored=True))
+        return prepared.identifier
+
+    @atomic_operation('activities.pour_message')
+    def kernel_pour_message_atomic(self, activity_id, message, index=None):
+        """Сообщение хвоста P в ленту с временем из записи: в конец — пара событий «добавлено», по позиции — пара
+        «вставлено по индексу» (накат хвоста — штатными операциями, арх 090 §6). Вернуть id сообщения."""
+        return self._add(ADD if index is None else INSERT_AT, activity_id, message, index, keep_time=True)
+
+    @staticmethod
+    def _restore_meta_view(target, source):
+        """Мета носителя в конечном виде записи: лишние записи снимаются владельцами из записи, остальные —
+        кладутся как в записи (`restore_pairs_raw`)."""
+        pairs = tuple((key.area, key.name, key.owner, value) for key, value in source.all_pairs_raw())
+        wanted = {(area, name, owner) for area, name, owner, _ in pairs}
+        for key, _ in target.all_pairs_raw():
+            if (key.area, key.name, key.owner) not in wanted:
+                target.apply_raw(MetaMutation(OP_TRY_DELETE, key.area, key.name, key.owner))
+        if pairs:
+            target.restore_pairs_raw(pairs)
+
+    @atomic_operation('activities.pour_message_content')
+    def kernel_pour_message_content_atomic(self, activity_id, message):
+        """Сообщение ленты в конечном виде записи хвоста (`MESSAGE_CHANGED`): чанки и мета заменяются целиком, id и
+        автор сохраняются; пара событий «замена содержимого» с флагами данных и меты."""
+        activity = self._activity(activity_id)
+        existing = self._message(activity, message.id)
+
+        def apply():
+            existing._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk)
+                                           for chunk in message.chunks_non_atomic()))
+            self._restore_meta_view(existing.meta, message.meta)
+        self._change(REPLACE_CONTENT, activity, existing, 'restore content from snapshot', apply, data=True, meta=True)
+
+    @atomic_operation('activities.pour_meta')
+    def kernel_pour_meta_atomic(self, activity_id, message_id, area, name, owner, value=None, *, delete=False):
+        """Переход меты носителя из хвоста P (`META_SET` / `META_DELETED`): активности (`message_id is None`) либо
+        сообщения её ленты; запись кладётся с владельцем из записи, снятие — тем же владельцем, отсутствие
+        снимаемого — тишина. У сообщения — пара событий изменения с `meta_changed=True`."""
+        activity = self._activity(activity_id)
+        meta = activity.meta if message_id is None else self._message(activity, message_id).meta
+
+        def apply():
+            if delete:
+                meta.apply_raw(MetaMutation(OP_TRY_DELETE, area, name, owner))
+            else:
+                meta.restore_pairs_raw(((area, name, owner, value),))
+        if message_id is None:
+            apply()
+            return None
+        message = self._message(activity, message_id)
+        self._change(CHANGE_META, activity, message, f'{"delete" if delete else "set"} {area}:{name} (snapshot)', apply,
+                     data=False, meta=True)
+        return None
+
+    @atomic_operation('activities.get_all')
+    def kernel_get_all_activities_atomic(self):
+        """Кортеж всех живых активностей на момент (снимок реестра) — вливанию снимка для осей слияния и предочистки;
+        только ядру (`KERNEL_ONLY_DOORS`): модулю мир целиком не отдаётся."""
+        return self._registry.values_snapshot()
+
+    @atomic_operation('activities.find_message_anywhere')
+    def kernel_find_message_anywhere_atomic(self, message_id):
+        """`(id активности, сообщение)` по идентификатору сообщения во всех лентах мира либо `None` — обход реестра
+        (переход меты сообщения из хвоста P адресует носитель без ленты); только ядру."""
+        for activity in self._registry.values_snapshot():
+            if isinstance(activity, RoomActivity):
+                continue
+            found, message = activity._feed.try_get(message_id)
+            if found:
+                return activity.id, message
+        return None
+
+    @atomic_operation('activities.find_chunk_anywhere')
+    def kernel_find_chunk_anywhere_atomic(self, chunk_id):
+        """`(id активности, сообщение, чанк)` по идентификатору чанка во всех лентах мира либо `None`; только ядру."""
+        for activity in self._registry.values_snapshot():
+            if isinstance(activity, RoomActivity):
+                continue
+            for message in activity._feed.messages():
+                for chunk in message.chunks_non_atomic():
+                    if chunk.identifier_generated and chunk.id == chunk_id:
+                        return activity.id, message, chunk
+        return None
+
+    @atomic_operation('activities.clear_world')
+    def kernel_clear_world_atomic(self):
+        """Предочистка при замещении мира снимком (арх 090 §6 шаг 3): снос всех активностей верхнего уровня (комнаты —
+        поддеревом, без дедлайна: вызывается из долгой операции вливания) с штатными событиями удаления. Вернуть
+        число снесённых активностей."""
+        before = self._deleted.get()
+        for activity in self._registry.values_snapshot():
+            if activity.room_id is not None or not self._registry.contains(activity.id):
+                continue
+            if isinstance(activity, RoomActivity):
+                self._delete_room_tree(activity, include_room=True, deadline=False)
+            else:
+                self._delete_one(activity)
+        return self._deleted.get() - before
 
     # --- активности: удаление ---
 
@@ -1001,7 +1217,7 @@ class KernelActivityManager(KernelSubsystem):
 
     # --- ленты: мутации ---
 
-    def _add(self, pair, activity_id, message, index, anchor=None):
+    def _add(self, pair, activity_id, message, index, anchor=None, *, keep_time=False):
         activity = self._activity(activity_id)
         self._check_message(message)
         if anchor is not None:
@@ -1016,7 +1232,7 @@ class KernelActivityManager(KernelSubsystem):
         position = index if index is not None else activity._feed.length()
         self._emit_before(pair, lambda: MessagePayload(activity_id=activity_id, message_id=message.id, message=message,
                                                        position=position))
-        self._place(activity, message, index)
+        self._place(activity, message, index, keep_time=keep_time)
         self._emit_after(pair, lambda: MessagePayload(activity_id=activity_id, message_id=message.id, message=message,
                                                       position=position))
         return message.id

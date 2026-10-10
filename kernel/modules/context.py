@@ -60,6 +60,11 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_retire_file_atomic', 'kernel_take_deferred_files_atomic', 'kernel_try_read_block_atomic',
     'kernel_broadcast_received_atomic', 'kernel_release_stdio_handle_of_atomic',
     'kernel_release_all_capture_contexts_of_atomic',
+    # Внутренние операции вливания снимка (1.15в; записка §8.7): зовёт только фаза вливания под замком.
+    'kernel_pour_room_atomic', 'kernel_pour_activity_atomic', 'kernel_pour_message_atomic',
+    'kernel_pour_message_content_atomic', 'kernel_pour_meta_atomic', 'kernel_clear_world_atomic',
+    'kernel_mark_chunk_corrupted_atomic', 'kernel_restore_execution_atomic', 'kernel_get_all_activities_atomic',
+    'kernel_find_message_anywhere_atomic', 'kernel_find_chunk_anywhere_atomic',
     # Запись в обход префиксного запрета — внутренний путь ядра (зеркалирование, пауза мира); модулю не отдаётся
     # (ТЗ 1.14 §1 п.17: канонический пользователь «bootstrap в контейнере» снят — зеркалит ядро).
     'kernel_set_global_variable_atomic',
@@ -176,6 +181,25 @@ class ModuleContext:
     @async_door
     async def kernel_read_snapshot_async(self, frame_path, bodies_dir):
         return await self._invoke_async(self._kernel.snapshots.kernel_read_snapshot_async, frame_path, bodies_dir)
+
+    @async_door
+    async def kernel_materialize_snapshot_async(self, i_frame, p_frames=(), bodies=None, params=None):
+        return await self._invoke_async(self._kernel.snapshots.kernel_materialize_snapshot_async, i_frame, p_frames,
+                                        bodies, params)
+
+    @long_atomic_door
+    def kernel_set_snapshot_long_atomic(self, materialized, params=None):
+        return self._invoke(self._kernel.snapshots.kernel_set_snapshot_long_atomic, materialized, params)
+
+    @long_atomic_door
+    def kernel_create_room_from_snapshot_long_atomic(self, materialized, params, emitter_activity_id,
+                                                     isolation='local'):
+        return self._invoke(self._kernel.snapshots.kernel_create_room_from_snapshot_long_atomic, materialized, params,
+                            emitter_activity_id, isolation)
+
+    @atomic_door
+    def kernel_is_snapshot_loading_atomic(self):
+        return self._invoke(self._kernel.snapshots.kernel_is_snapshot_loading_atomic)
 
     # --- modules ---
 

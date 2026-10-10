@@ -185,6 +185,18 @@ def check_deadline():
             f'дедлайн операции «{_operation_name.get()}» истёк ({deadline!r} по монотонным часам)')
 
 
+def tighten_deadline(seconds):
+    """Подтянуть дедлайн текущей долгой операции до `seconds` от этого момента, если он дальше (дедлайн параметром
+    операции — загрузка снимка, ТЗ 1.15 §2.5): ослабить нельзя, потолок декоратора остаётся страховкой. Вне долгой
+    операции — `RuntimeError`: подтягивать нечего."""
+    if not isinstance(seconds, (int, float)) or seconds <= 0:
+        raise ValueError(f'дедлайн — положительные секунды, получено {seconds!r}')
+    current = _deadline.get()
+    if current is None:
+        raise RuntimeError('tighten_deadline вне долгой атомарной операции: дедлайна нет')
+    _deadline.set(min(current, system_acts.monotonic() + seconds))
+
+
 def detached_context():
     """Копия текущего контекста без флагов замка и обработчика — для задач, которые ставятся из-под замка.
 

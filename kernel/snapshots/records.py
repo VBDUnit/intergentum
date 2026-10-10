@@ -169,7 +169,14 @@ def tool_state(activity_id, owner, kind, value):
 
 
 def state_of_kernel(timeout_counters):
-    return Record(LABEL_KERNEL_STATE, (VERSION, tuple(tuple(item) for item in timeout_counters)))
+    """Состояние ядра: счётчики таймаутов `((id активности, тактов), …)` — идентификатор текстом (как во всех
+    записях кадра: объекты идентификаторов в 078 не укладываются)."""
+    return Record(LABEL_KERNEL_STATE, (VERSION, tuple((_text(activity_id), int(ticks))
+                                                      for activity_id, ticks in timeout_counters)))
+
+
+def _text(identifier):
+    return identifier if isinstance(identifier, str) else identifier.value
 
 
 def notification(time, severity, code, source, payload, context):
@@ -350,7 +357,7 @@ def _expect(record, label, what):
 
 
 __all__ = ['VERSION', 'FORMAT_VERSION', 'RECORDS', 'FRAME_LABELS', 'FrameHeader', 'labels', 'header', 'parse_header',
-           'feed', 'activity', 'lineage_card', 'meta_record', 'global_var', 'module_state', 'tool_state', 'kernel_state',
+           'feed', 'activity', 'lineage_card', 'meta_record', 'global_var', 'module_state', 'tool_state', 'state_of_kernel',
            'notification', 'process', 'fact', 'child_frame', 'activity_created', 'activity_removed', 'message_added',
            'message_inserted', 'message_removed', 'message_changed', 'message_appended', 'meta_set', 'meta_deleted',
            'global_set', 'global_deleted', 'process_appeared', 'process_disappeared', 'deferred_payload', 'defer_body',

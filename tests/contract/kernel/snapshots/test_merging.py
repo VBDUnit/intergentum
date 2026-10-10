@@ -9,7 +9,8 @@ from kernel.notifications import SEVERITY_WARNING
 from kernel.serialization import kernel_serialize_non_atomic
 from kernel.serialization.structural import PackContext
 from kernel.snapshots import LOAD_ADD, LoadParams, MergeRules, SnapshotRoomSelectionError
-from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase, as_module, frame_records, world_view
+from tests.contract.kernel.snapshots._support import (SnapshotsAsyncContractCase, as_activity, as_module, frame_records,
+                                                       world_view)
 from kernel.entities.chunks import TextChunk
 from tests.golden.snapshots import builders
 
@@ -76,9 +77,11 @@ class MergeRulesTest(_MergeMixin, SnapshotsAsyncContractCase):
         room_id, root_id = self.room(kernel)
         context = self.context(kernel, notifications=False)
         base = context.capture_frame()
-        self.add(kernel, root_id, 'из хвоста')
+        from_tail = self.add(kernel, root_id, 'из хвоста')
         tail = context.try_capture_p_frame()
         self.release(kernel, context)
+        with as_module('tester'):
+            kernel.activities.kernel_remove_message_atomic(root_id, from_tail)   # живой мир разошёлся с хвостом
         self.add(kernel, root_id, 'живое')
         await self.load_world(kernel, base, (tail,), params=LoadParams(mode=LOAD_ADD, merge=MergeRules(
             added='add', removed='keep', changed='old')))
@@ -138,7 +141,8 @@ class RoomFromSnapshotTest(_MergeMixin, SnapshotsAsyncContractCase):
     async def test_subtree_lands_under_new_emitter(self):
         kernel = self.make_snapshot_kernel()
         room_id, root_id = self.room(kernel)
-        agent_id = self.agent(kernel, room_id)
+        with as_activity('tester', root_id, room_id):
+            agent_id = self.agent(kernel, room_id)                 # эмиттер — корневая: родословная не пуста
         self.add(kernel, root_id, 'внутри')
         self.add(kernel, agent_id, 'агент внутри')
         frame = self.snapshot_i(kernel, rooms=(room_id,))
@@ -155,8 +159,11 @@ class RoomFromSnapshotTest(_MergeMixin, SnapshotsAsyncContractCase):
         self.assertEqual(self.texts_of(kernel, root_id), ['внутри'])
         self.assertEqual(self.texts_of(kernel, agent_id), ['агент внутри'])
         agent_info = kernel.activities.kernel_get_activity_info_atomic(agent_id)
-        self.assertEqual(tuple(card.activity_id for card in agent_info.lineage)[-1], root_id)
-        self.assertIn(host_root, tuple(card.activity_id for card in agent_info.lineage), 'родословная — от нового эмиттера')
+        self.assertEqual(tuple(card.activity_id for card in agent_info.lineage), (root_id,),
+                         'родословная внутри комнаты — как была (арх 020 §6.1: комната внутрь не входит)')
+        room_info = kernel.activities.kernel_get_activity_info_atomic(new_room)
+        self.assertEqual(tuple(card.activity_id for card in room_info.lineage), (host_root,),
+                         'родословная комнаты — заново от нового эмиттера, карточки снимка отброшены')
         self.assertEqual(world_view(self.snapshot_i(kernel))[host_root.value], host_before, 'мир хозяина не тронут')
         running = {str(record.activity_id) for record in kernel.tools.kernel_get_running_tools_atomic()}
         self.assertIn(room_id.value, running, 'ждун комнаты переподвешен')

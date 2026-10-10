@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Настройки контекста захвата (ТЗ 1.15 §1 п.5; записка §5.3): стартовые — что и как снимать, меняемые — ритм.
+"""Настройки контекста захвата (ТЗ 1.15 §1 п.5; записка §5.3) и параметры загрузки (ТЗ §2.5; записка §8.5).
 
 Стартовые настройки заданы при создании контекста и неизменны (выборка, тела, состояние модулей, оповещения,
 процессы, факты); меняемые (`MUTABLE_SETTINGS`) правятся `CaptureContext.update_settings`. Проверка формы — при
@@ -9,8 +9,12 @@
 import dataclasses
 
 from kernel.entities.identifiers import RoomId
-from kernel.snapshots.model import (BODIES_LIMIT, BODIES_POLICIES, BODIES_EMBED, FACT_NAMES, PROCESSES_MODES,
-                                    PROCESSES_NONE, CaptureSettingsError)
+from kernel.snapshots.model import (BODIES_LIMIT, BODIES_POLICIES, BODIES_EMBED, FACT_NAMES, LOAD_MODES, LOAD_REPLACE,
+                                    MERGE_ADDED, MERGE_CHANGED, MERGE_REMOVED, MODULE_STATE_LOAD, MODULE_STATE_MODES,
+                                    PROCESSES_MODES, PROCESSES_NONE, CaptureSettingsError, LoadParamsError)
+
+#: Потолок операции вливания по умолчанию: как у обхода мира при снятии — секунды на деле, минута как страховка.
+LOAD_DEADLINE = 60.0
 
 #: Настройки, которые можно менять у живого контекста (`update_settings`); остальные — стартовые.
 MUTABLE_SETTINGS = frozenset(('i_frame_interval', 'facts_period'))
@@ -92,3 +96,62 @@ def check_mutable(name, value):
 
 
 __all__ = ['CaptureSettings', 'MUTABLE_SETTINGS', 'check_mutable']
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class MergeRules:
+    """Правила слияния для непустого мира (арх 090 §6; записка §8.3): «добавленные» (есть только в снимке) —
+    `add` | `skip`; «удалённые» (есть только в живом мире внутри охвата снимка) — `delete` | `keep`; «изменённые»
+    (та же активность — идентификатор, вид и время создания совпали) — `new` (версия снимка) | `old` (живая).
+    Умолчания — самые бережные к живому миру: добавить новое, живое не трогать."""
+
+    added: str = 'add'
+    removed: str = 'keep'
+    changed: str = 'old'
+
+    def __post_init__(self):
+        for name, allowed in (('added', MERGE_ADDED), ('removed', MERGE_REMOVED), ('changed', MERGE_CHANGED)):
+            value = getattr(self, name)
+            if value not in allowed:
+                raise LoadParamsError(f'правило слияния {name} — одно из {allowed}, получено {value!r}')
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class LoadParams:
+    """Параметры загрузки (ТЗ 1.15 §2.5; записка §8.5): режим (`replace` | `add`), правила слияния (обязательны при
+    добавлении в непустой мир), множество имён глобальных «не трогать» поверх префикса `kernel_` (он не вливается
+    всегда — вердикт В-7), режим состояния модулей, порог и коэффициент джиттера воскрешения (`None` — настройки
+    ядра), дедлайн операции вливания, склейка текстовых чанков всех сообщений снимка (обещание 1.15б)."""
+
+    mode: str = LOAD_REPLACE
+    merge: MergeRules | None = None
+    untouched_globals: frozenset = frozenset()
+    module_state: str = MODULE_STATE_LOAD
+    jitter_threshold: int | None = None
+    jitter_factor: float | None = None
+    deadline: float = LOAD_DEADLINE
+    concatenate_text: bool = False
+
+    def __post_init__(self):
+        if self.mode not in LOAD_MODES:
+            raise LoadParamsError(f'режим загрузки — одно из {LOAD_MODES}, получено {self.mode!r}')
+        if self.merge is not None and not isinstance(self.merge, MergeRules):
+            raise LoadParamsError(f'правила слияния — MergeRules или None, получено {type(self.merge).__name__}')
+        if not isinstance(self.untouched_globals, frozenset) or not all(
+                isinstance(name, str) and name for name in self.untouched_globals):
+            raise LoadParamsError('множество «не трогать» — frozenset непустых имён глобальных переменных')
+        if self.module_state not in MODULE_STATE_MODES:
+            raise LoadParamsError(f'режим состояния модулей — одно из {MODULE_STATE_MODES}, получено {self.module_state!r}')
+        if self.jitter_threshold is not None and (type(self.jitter_threshold) is not int or self.jitter_threshold < 0):
+            raise LoadParamsError(f'порог джиттера — целое ≥ 0 или None, получено {self.jitter_threshold!r}')
+        if self.jitter_factor is not None and (not isinstance(self.jitter_factor, (int, float))
+                                               or isinstance(self.jitter_factor, bool) or self.jitter_factor < 0):
+            raise LoadParamsError(f'коэффициент джиттера — секунды ≥ 0 или None, получено {self.jitter_factor!r}')
+        if not isinstance(self.deadline, (int, float)) or isinstance(self.deadline, bool) or self.deadline <= 0:
+            raise LoadParamsError(f'дедлайн — положительные секунды, получено {self.deadline!r}')
+        if not isinstance(self.concatenate_text, bool):
+            raise LoadParamsError('склейка текстовых чанков — bool')
+        object.__setattr__(self, 'untouched_globals', frozenset(name.casefold() for name in self.untouched_globals))
+
+
+__all__ = ['CaptureSettings', 'MUTABLE_SETTINGS', 'LoadParams', 'MergeRules', 'LOAD_DEADLINE']

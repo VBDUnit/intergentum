@@ -27,8 +27,11 @@ FRAME_PUBLIC_FUNCTION = 'public_function'
 FRAME_EFFECTOR = 'effector'
 FRAME_ATOMIC_OPERATION = 'atomic_operation'
 FRAME_TASK = 'task'
+#: Вливание снимка (1.15в; арх 090 §6): кадр открыт на всю фазу 2 — по нему `kernel_is_snapshot_loading_atomic()`
+#: отвечает истину синхронным подписчикам и задачам, поставленным из них; воскрешённые тела стартуют без него.
+FRAME_SNAPSHOT_LOAD = 'snapshot_load'
 FRAME_KINDS = frozenset((FRAME_MODULE_FUNCTION, FRAME_TOOL_BODY, FRAME_HANDLER, FRAME_ACT, FRAME_PUBLIC_FUNCTION,
-                         FRAME_EFFECTOR, FRAME_ATOMIC_OPERATION, FRAME_TASK))
+                         FRAME_EFFECTOR, FRAME_ATOMIC_OPERATION, FRAME_TASK, FRAME_SNAPSHOT_LOAD))
 
 _stack = contextvars.ContextVar('fmaos_action_context', default=())
 

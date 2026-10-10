@@ -252,6 +252,14 @@ SNAPSHOT_SETTING_SPECS = {
     'snapshot_journal_max_bytes': (64 * MIB, 'positive_int'),
     # Период сбора внешних фактов (память, процессы) по умолчанию: 5 с — медленнее кадров, быстрее человека.
     'snapshot_facts_period': (5.0, 'positive_seconds'),
+    # Тела нет ни в кадре, ни в коллекции тел при загрузке (ТЗ 1.15 §1 п.3): `refuse` — отказ фазы 1 с перечнем
+    # знаков, мир не тронут; `corrupted` — блок не больше шапки с текстом о проблеме, помеченный ошибочным.
+    'snapshot_missing_body': ('refuse', ('refuse', 'corrupted')),
+    # Воскрешение тел при загрузке (арх 060): с этого индекса тела стартуют с задержкой — сто тел разом ещё не шторм.
+    'snapshot_restore_jitter_threshold': (100, 'non_negative_int'),
+    # Секунд разброса на единицу индекса сверх порога: тысяча тел разъезжается не более чем на девять секунд,
+    # сотня — на секунду; случайная доля множителя — против ступенек-волн.
+    'snapshot_restore_jitter_factor': (0.00905, 'non_negative_seconds'),
 }
 
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,

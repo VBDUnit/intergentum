@@ -69,6 +69,8 @@ def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
     from modules.snap_restore.tools import bodies
     state.TOOL_RESTORE_CALLS.append((tool_activity.id, tool_activity.tool_name, i_state, tuple(p_states),
                                      in_atomic_operation(), ctx.kernel_is_snapshot_loading_atomic()))
+    if state.BODY_OVERRIDE is not None:
+        return state.BODY_OVERRIDE
     if tool_activity.tool_name == 'snap_secret':
         return bodies.abort
     if tool_activity.tool_name == 'snap_checked':
@@ -100,6 +102,10 @@ def on_loaded(payload):
 
 
 def on_created(payload):
+    """Корневая рождается в событии своей комнаты (поле `root_activity_id`), отдельного события у неё нет."""
     from modules.snap_restore import state
-    state.CREATED.append((payload.activity_id, payload.restored, state.CTX.kernel_is_snapshot_loading_atomic()))
+    loading = state.CTX.kernel_is_snapshot_loading_atomic()
+    state.CREATED.append((payload.activity_id, payload.restored, loading))
+    if payload.root_activity_id is not None:
+        state.CREATED.append((payload.root_activity_id, payload.restored, loading))
     return None

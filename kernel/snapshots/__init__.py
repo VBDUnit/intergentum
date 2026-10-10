@@ -1,21 +1,33 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Снимки и захват (концепт 090; арх 078 §3; заход 1.15б): подсистема `KernelSnapshotManager`, контекст захвата с
-настройками, кадры I/P, записи кадра, журнал изменений, факты, хранение одного кадра."""
+"""Снимки, захват и загрузка (концепт 090; арх 078 §3; заходы 1.15б–в): подсистема `KernelSnapshotManager`, контекст
+захвата с настройками, кадры I/P, записи кадра, журнал изменений, факты, хранение одного кадра, материализация и
+вливание снимка с параметрами загрузки."""
 from kernel.snapshots import records
 from kernel.snapshots.capture import DeferredBody
 from kernel.snapshots.context import CaptureContext, Frame
 from kernel.snapshots.facts import Facts, FactsState
 from kernel.snapshots.journal import JournalState
 from kernel.snapshots.manager import KernelSnapshotManager
+from kernel.snapshots.load import LoadOutcome
+from kernel.snapshots.materialize import MaterializedWorld
 from kernel.snapshots.model import (BODIES_EMBED, BODIES_HOT_ONLY, BODIES_LIMIT, BODIES_POLICIES, BODIES_SKIP,
                                     CAPTURE_CONTEXT_CREATING, DEFERRED_COLD, DEFERRED_KNOWN, DEFERRED_POLICY,
                                     DEFERRED_REASONS, FACT_CPU_COUNT, FACT_MEMORY, FACT_NAMES, FRAME_CAPTURED, FRAME_I,
-                                    FRAME_COLLECTED, FRAME_KINDS, FRAME_P, FRAME_RELEASED, PROCESSES_ALL, PROCESSES_CHILD_PROCESSES,
-                                    PROCESSES_CHILD_WORLDS, PROCESSES_MODES, PROCESSES_NONE, CaptureContextDeadError,
+                                    FRAME_COLLECTED, FRAME_KINDS, FRAME_P, FRAME_RELEASED, LOAD_ADD, LOAD_MODES,
+                                    LOAD_REPLACE, MERGE_ADDED, MERGE_CHANGED, MERGE_REMOVED, MISSING_BODY_CORRUPTED,
+                                    MISSING_BODY_POLICIES, MISSING_BODY_REFUSE, MODULE_STATE_LOAD, MODULE_STATE_MODES,
+                                    MODULE_STATE_SKIP, PROCESSES_ALL, PROCESSES_CHILD_PROCESSES,
+                                    PROCESSES_CHILD_WORLDS, PROCESSES_MODES, PROCESSES_NONE, SNAPSHOT_LOADED,
+                                    SNAPSHOT_LOADING, TOOL_ACTIVITY_RESTORING, CaptureContextDeadError,
                                     CaptureContextPayload, CaptureSettingsError, CaptureVetoedError, FramePayload,
-                                    FrameCollectedPayload, FrameReleasedPayload, FrameSubstitutionError, SnapshotError)
-from kernel.snapshots.settings import MUTABLE_SETTINGS, CaptureSettings
+                                    FrameCollectedPayload, FrameReleasedPayload, FrameSubstitutionError,
+                                    LoadParamsError, MaterializedConsumedError, SnapshotBodiesMissingError,
+                                    SnapshotChainError, SnapshotCollisionError, SnapshotError, SnapshotLoadError,
+                                    SnapshotLoadedPayload, SnapshotLoadingPayload, SnapshotMergeRulesError,
+                                    SnapshotReferenceError, SnapshotRoomSelectionError, SnapshotUnsupportedError,
+                                    SnapshotVersionError, ToolRestoringPayload)
+from kernel.snapshots.settings import LOAD_DEADLINE, MUTABLE_SETTINGS, CaptureSettings, LoadParams, MergeRules
 from kernel.snapshots.storage import (SnapshotFrame, SnapshotFrameI, SnapshotFrameP, SnapshotReader, SnapshotStorageError,
                                       SnapshotWriter)
 
@@ -26,5 +38,14 @@ __all__ = ['KernelSnapshotManager', 'CaptureContext', 'CaptureSettings', 'MUTABL
            'BODIES_POLICIES', 'PROCESSES_NONE', 'PROCESSES_CHILD_WORLDS', 'PROCESSES_CHILD_PROCESSES', 'PROCESSES_ALL',
            'PROCESSES_MODES', 'FACT_MEMORY', 'FACT_CPU_COUNT', 'FACT_NAMES', 'DEFERRED_POLICY', 'DEFERRED_KNOWN',
            'DEFERRED_COLD', 'DEFERRED_REASONS', 'CAPTURE_CONTEXT_CREATING', 'FRAME_COLLECTED', 'FRAME_CAPTURED',
-           'FRAME_RELEASED', 'CaptureContextPayload', 'FrameCollectedPayload', 'FramePayload', 'FrameReleasedPayload', 'SnapshotError', 'CaptureSettingsError',
-           'CaptureContextDeadError', 'CaptureVetoedError', 'FrameSubstitutionError']
+           'FRAME_RELEASED', 'CaptureContextPayload', 'FrameCollectedPayload', 'FramePayload', 'FrameReleasedPayload',
+           'SnapshotError', 'CaptureSettingsError', 'CaptureContextDeadError', 'CaptureVetoedError',
+           'FrameSubstitutionError',
+           'LoadParams', 'MergeRules', 'LOAD_DEADLINE', 'LoadOutcome', 'MaterializedWorld', 'LOAD_REPLACE', 'LOAD_ADD',
+           'LOAD_MODES', 'MERGE_ADDED', 'MERGE_REMOVED', 'MERGE_CHANGED', 'MODULE_STATE_LOAD', 'MODULE_STATE_SKIP',
+           'MODULE_STATE_MODES', 'MISSING_BODY_REFUSE', 'MISSING_BODY_CORRUPTED', 'MISSING_BODY_POLICIES',
+           'SNAPSHOT_LOADING', 'SNAPSHOT_LOADED', 'TOOL_ACTIVITY_RESTORING', 'SnapshotLoadingPayload',
+           'SnapshotLoadedPayload', 'ToolRestoringPayload', 'SnapshotLoadError', 'LoadParamsError',
+           'SnapshotVersionError', 'SnapshotChainError', 'SnapshotReferenceError', 'SnapshotUnsupportedError',
+           'SnapshotBodiesMissingError', 'SnapshotCollisionError', 'SnapshotMergeRulesError',
+           'SnapshotRoomSelectionError', 'MaterializedConsumedError']

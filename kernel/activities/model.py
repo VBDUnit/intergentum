@@ -64,7 +64,8 @@ class MessageChangePayload(EventPayload):
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class ActivityPayload(EventPayload):
-    """Нагрузка «перед/после созданием активности»: параметры создания и (после) идентификатор."""
+    """Нагрузка «перед/после созданием активности»: параметры создания и (после) идентификатор; `restored` —
+    активность влита из снимка (вливание I-кадра или накат хвоста P; вердикт В-5 к 1.15в), не создана заново."""
 
     activity_id: Identifier | None = None
     kind: str = ''
@@ -72,6 +73,7 @@ class ActivityPayload(EventPayload):
     room_id: Identifier | None = None
     params: object = None                   # ToolLaunchParams | AgentActivityParams | параметры корневой комнаты
     root_activity_id: Identifier | None = None
+    restored: bool = False
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)

@@ -1,0 +1,491 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Вливание снимка — фаза 2 загрузки (концепт 090 «Загрузка снимка»; арх 090 §3, §6; арх 060 «восстановление»;
+ТЗ 1.15 §1 п.16–20, §2.5; записка `design_snapshots_and_world_lock.md` §8.3–§8.4). Под замком ядра, в долгой
+операции менеджера снимков с кадром контекста `snapshot_load` на всю операцию.
+
+Шаги по порядку (арх 090 §6): проверки до первой записи → событие «загрузка началась» → предочистка (замещение) →
+вливание структур внутренними операциями менеджера активностей с штатными событиями создания (`restored=True`) →
+глобальные (кроме префикса `kernel_` и множества «не трогать» — вердикт В-7) → `restore_state` модулей по режиму →
+накат хвоста P штатными операциями с событиями → воскрешение тел (пер-туловая тройка модуля, спец-корутина ядра
+для тула без владельца, функция-проверка через подмену события, джиттер) → эпоха и сброс баз контекстов (замещение)
+→ событие «загрузка кончилась». Комната из снимка — тот же вливатель с перепривязкой единственной корневой комнаты
+кадра под нового эмиттера, без предочистки, глобальных, состояний модулей, эпохи.
+
+Перебор состояний — записка §8.9: всё, что может отказать, проверяется до первой записи; воскрешённые тела
+стартуют задачами из отсоединённого контекста без кадра вливания — первая строка исполнится после снятия замка.
+"""
+import dataclasses
+import inspect
+
+from kernel.atomic import check_deadline
+from kernel.entities.activity import ISOLATION_LOCAL, ROOM, RoomActivity, ToolActivity
+from kernel.entities.identifiers import RoomId
+from kernel.entities.meta import CARRIER_ACTIVITY, CARRIER_CHUNK, CARRIER_MESSAGE, CARRIER_MODULE, MetaMutation, OP_TRY_DELETE
+from kernel.entities.random import process_random_bytes
+from kernel.lib.names import KERNEL_PREFIX
+from kernel.modules.model import STATE_MISSING
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
+from kernel.snapshots import records as fr
+from kernel.snapshots.capture import Selection
+from kernel.snapshots.model import (LOAD_ADD, LOAD_REPLACE, MODULE_STATE_LOAD, SNAPSHOT_LOADED, SNAPSHOT_LOADING,
+                                    TOOL_ACTIVITY_RESTORING, LoadParamsError, MaterializedConsumedError,
+                                    SnapshotCollisionError, SnapshotLoadedPayload, SnapshotLoadingPayload,
+                                    SnapshotMergeRulesError, SnapshotRoomSelectionError, ToolRestoringPayload)
+from kernel.snapshots.materialize import MaterializedWorld
+from kernel.snapshots.settings import LoadParams
+from kernel.tools import texts
+from kernel.tools.errors import RestoredBodyError
+from sync.async_floor import AsyncManualResetEvent
+
+#: Оси классификации активности снимка относительно живого мира (арх 090 §6; вердикт В-1).
+CLASS_ADDED = 'added'
+CLASS_CHANGED = 'changed'
+#: Разброс джиттера: случайная доля `[0, 1)` из четырёх байт генератора ядра — против ступенек-волн (арх 060).
+_RANDOM_BYTES = 4
+_RANDOM_SPAN = float(1 << (8 * _RANDOM_BYTES))
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class LoadOutcome:
+    """Итог вливания: режим, эпоха мира после загрузки, число влитых активностей и воскрешённых тел, карта
+    переименования `{старый текст: новый идентификатор}`, пропущенные глобальные `((имя, в снимке, живое), …)`;
+    у комнаты из снимка — её идентификатор."""
+
+    mode: str
+    epoch: str
+    activities: int
+    bodies: int
+    renames: dict
+    skipped_globals: tuple
+    room_id: object = None
+
+
+class _Lookup:
+    """Реестр для `Selection` (записка §5.3) поверх двери менеджера активностей: `try_get(id) → (найдено, запись)`."""
+
+    __slots__ = ('_activities',)
+
+    def __init__(self, activities):
+        self._activities = activities
+
+    def try_get(self, identifier):
+        found = self._activities.kernel_find_activity_atomic(identifier)
+        return found is not None, found
+
+
+def _aborting_body(text):
+    """Спец-корутина ядра: замечание в ленту и штатный финал исходом «ошибка» через `RestoredBodyError`."""
+    async def body():
+        raise RestoredBodyError(text)
+    return body
+
+
+def _jittered_body(body, delay):
+    async def jittered():
+        await AsyncManualResetEvent(name='snapshots.restore_jitter').try_wait_for(delay)
+        return await body()
+    return jittered
+
+
+class SnapshotLoader:
+    """Одно вливание: состояние шагов, доступ к подсистемам через ядро, оповещения менеджера снимков."""
+
+    def __init__(self, manager, materialized, params):
+        if not isinstance(materialized, MaterializedWorld):
+            raise TypeError(f'вливается MaterializedWorld, получено {type(materialized).__name__}')
+        if params is None:
+            params = materialized.params
+        if not isinstance(params, LoadParams):
+            raise TypeError(f'параметры загрузки — LoadParams, получено {type(params).__name__}')
+        if params.mode != materialized.params.mode:
+            raise LoadParamsError(f'режим вливания «{params.mode}» не совпадает с режимом материализации '
+                                  f'«{materialized.params.mode}»: карта переименования строилась под него')
+        self.params = params
+        self._manager = manager
+        self._kernel = manager.kernel
+        self._notify = manager.notify
+        self._world = materialized
+        self._params = params
+        self._activities = self._kernel.activities
+        self._events = self._kernel.events
+        self._classes = {}
+        self._poured = []
+        self._poured_set = set()
+        self._skipped_globals = []
+        self._bodies = 0
+
+    # --- вход -----------------------------------------------------------------------------------------------------
+
+    def run_world(self):
+        """Замещение или добавление (записка §8.3)."""
+        world, params = self._world, self._params
+        self._check_common()
+        replace = params.mode == LOAD_REPLACE
+        if not replace:
+            if self._activities.kernel_get_all_activities_atomic():
+                if params.merge is None:
+                    raise SnapshotMergeRulesError('добавление в непустой мир без правил слияния: задай '
+                                                  'LoadParams(merge=MergeRules(...))')
+                self._notify(SEVERITY_WARNING, 'snapshots.combinatorial_load',
+                             f'комбинаторная загрузка: снимок мира {world.header.world} (эпоха {world.header.epoch}) '
+                             f'добавляется в непустой мир по правилам {params.merge}')
+            self._classify(world.activities, allow_identity=True)
+        else:
+            self._classify(world.activities, allow_identity=False, free_after_clear=True)
+        self._emit_loading()
+        if replace:
+            self._activities.kernel_clear_world_atomic()
+        else:
+            self._delete_removed()
+        check_deadline()
+        self._pour_structures(world.activities)
+        check_deadline()
+        self._pour_globals(world.globals)
+        self._restore_module_states()
+        check_deadline()
+        self._replay_tail()
+        check_deadline()
+        self._resurrect()
+        if replace:
+            epoch = self._activities.kernel_advance_world_epoch_atomic()
+            self._manager.reset_capture_bases()
+        else:
+            epoch = self._activities.world_epoch
+        return self._finish(epoch, None)
+
+    def run_room(self, emitter_activity_id, isolation):
+        """Комната из снимка в этом процессе (записка §8.3, вердикт В-2)."""
+        world = self._world
+        if isolation != ISOLATION_LOCAL:
+            from kernel.activities.errors import IsolationNotSupportedError
+            raise IsolationNotSupportedError(f'комната из снимка в режиме «{isolation}» — заход 1.15д')
+        self._check_common()
+        top = [activity for activity in world.activities if activity.room_id is None]
+        if len(top) != 1 or top[0].kind != ROOM:
+            kinds = ', '.join(f'{activity.kind} {activity.identifier.value}' for activity in top) or 'ничего'
+            raise SnapshotRoomSelectionError(f'комната из снимка: в кадре должна быть ровно одна корневая комната, '
+                                             f'на верхнем уровне — {kinds}')
+        emitter = self._activities.kernel_get_activity_atomic(emitter_activity_id)
+        self._classify(world.activities, allow_identity=False)
+        self._emit_loading()
+        rebinding = {top[0].identifier: emitter.id}
+        self._pour_structures(world.activities, rebinding)
+        check_deadline()
+        self._replay_tail()
+        check_deadline()
+        self._resurrect()
+        return self._finish(self._activities.world_epoch, top[0].identifier)
+
+    # --- проверки до первой записи ---------------------------------------------------------------------------------
+
+    def _check_common(self):
+        if self._world.consumed:
+            raise MaterializedConsumedError('этот материализованный мир уже влит: его живые сообщения и мета второй '
+                                            'раз не укладываются — материализуй кадры заново')
+
+    def _classify(self, activities, *, allow_identity, free_after_clear=False):
+        """Каждая активность снимка — «добавленная» (в мире нет) либо «изменённая» (тождественная живая: вид и время
+        создания совпали); занятый идентификатор без тождества — коллизия, не разрешённая картой переименования,
+        отказ с перечнем. При замещении занятость не помеха: предочистка освободит все."""
+        collisions = []
+        for activity in activities:
+            live = self._activities.kernel_find_activity_atomic(activity.identifier)
+            if live is None or free_after_clear:
+                self._classes[activity.identifier] = CLASS_ADDED
+                continue
+            if allow_identity and live.kind == activity.kind and live.created == activity.created:
+                self._classes[activity.identifier] = CLASS_CHANGED
+                continue
+            collisions.append(activity.identifier.value)
+        for frame in self._world.tail:
+            for entry in frame:
+                if entry.label == fr.LABEL_ACTIVITY_CREATED:
+                    created = entry.fields[0]
+                    live = self._activities.kernel_find_activity_atomic(created.identifier)
+                    if live is not None and not free_after_clear and not (
+                            allow_identity and live.kind == created.kind and live.created == created.created):
+                        collisions.append(created.identifier.value)
+        if collisions:
+            raise SnapshotCollisionError(f'идентификаторы снимка заняты в мире другими активностями, а карты '
+                                         f'переименования для них нет (коллизия между фазами): {", ".join(collisions)} '
+                                         f'— материализуй заново')
+
+    def _emit_loading(self):
+        world = self._world
+        self._events.kernel_emit_atomic(SNAPSHOT_LOADING, SnapshotLoadingPayload(
+            mode=self._params.mode, world=tuple(world.header.world), snapshot_epoch=world.header.epoch,
+            activities=len(world.activities), tail_frames=world.tail_frames))
+
+    # --- структуры -------------------------------------------------------------------------------------------------
+
+    def _delete_removed(self):
+        """Ось «удалённые» (добавление): живые активности внутри охвата снимка, которых в снимке нет."""
+        merge = self._params.merge
+        if merge is None or merge.removed != 'delete':
+            return
+        snapshot_ids = {activity.identifier for activity in self._world.activities}
+        selection = self._world.header.selection
+        rooms = None if selection is None else tuple(RoomId(text) for text in selection)
+        scope = Selection(rooms, _Lookup(self._activities))
+        for activity in self._activities.kernel_get_all_activities_atomic():
+            if activity.id in snapshot_ids or not scope.contains(activity.id, activity.room_id):
+                continue
+            if self._activities.kernel_activity_exists_atomic(activity.id):
+                self._activities.kernel_finish_activity_atomic(activity.id)
+
+    def _pour_structures(self, activities, rebinding=None):
+        """Вливание в порядке кадра (родители раньше детей): комната — парой с корневой, остальные — поодиночке;
+        правила слияния по осям «изменённые» и «добавленные», пропуск — вместе с потомками."""
+        by_id = {activity.identifier: activity for activity in activities}
+        merge = self._params.merge
+        done, skipped = set(), set()
+        for activity in activities:
+            if activity.identifier in done or activity.identifier in skipped:
+                continue
+            if activity.room_id in skipped or activity.emitter_id in skipped:
+                skipped.add(activity.identifier)
+                continue
+            kind_class = self._classes.get(activity.identifier, CLASS_ADDED)
+            if kind_class == CLASS_CHANGED:
+                if merge is None or merge.changed == 'old':
+                    done.add(activity.identifier)
+                    if activity.kind == ROOM:
+                        done.add(activity.root_id)
+                    continue
+                self._activities.kernel_finish_activity_atomic(activity.identifier)
+            elif merge is not None and merge.added == 'skip':
+                skipped.add(activity.identifier)
+                if activity.kind == ROOM:
+                    skipped.add(activity.root_id)
+                continue
+            if activity.kind == ROOM:
+                root = by_id[activity.root_id]
+                self._activities.kernel_pour_room_atomic(activity, root,
+                                                         emitter_id=(rebinding or {}).get(activity.identifier))
+                done.update((activity.identifier, root.identifier))
+                self._note_poured(activity.identifier)
+                self._note_poured(root.identifier)
+            elif activity.emitter_id == activity.room_id and activity.room_id in by_id:
+                room = by_id[activity.room_id]
+                if room.identifier in done or room.identifier in skipped:
+                    continue
+                self._activities.kernel_pour_room_atomic(room, activity)
+                done.update((room.identifier, activity.identifier))
+                self._note_poured(room.identifier)
+                self._note_poured(activity.identifier)
+            else:
+                self._activities.kernel_pour_activity_atomic(activity)
+                done.add(activity.identifier)
+                self._note_poured(activity.identifier)
+
+    def _note_poured(self, identifier):
+        self._poured.append(identifier)
+        self._poured_set.add(identifier)
+
+    # --- глобальные ------------------------------------------------------------------------------------------------
+
+    def _global_skipped(self, name):
+        return name.casefold().startswith(KERNEL_PREFIX) or name.casefold() in self._params.untouched_globals
+
+    def _pour_global(self, name, value, *, delete=False):
+        globals_ = self._kernel.globals
+        if self._global_skipped(name):
+            found, live = globals_.kernel_global_try_get_atomic(name)
+            if (not found and not delete) or (found and (delete or live != value)):
+                self._skipped_globals.append((name, None if delete else value, live if found else None))
+            return
+        if delete:
+            if globals_.kernel_global_exists_atomic(name):
+                globals_.kernel_global_delete_atomic(name)
+            return
+        globals_.kernel_set_global_variable_atomic(name, value)
+
+    def _pour_globals(self, pairs):
+        for name, value in pairs:
+            self._pour_global(name, value)
+
+    # --- состояния модулей ------------------------------------------------------------------------------------------
+
+    def _restore_module_states(self):
+        if self._params.module_state != MODULE_STATE_LOAD:
+            return
+        modules = self._kernel.modules
+        for name in modules.kernel_get_module_names_atomic():
+            i_state, p_states = self._world.module_states.get(name, (None, ()))
+            outcome = modules.call_state(name, 'restore_state', i_state, tuple(p_states), self._params)
+            if outcome is not None:
+                self._manager.report_state_call('модуль', name, outcome[1], outcome[2])
+
+    # --- хвост -----------------------------------------------------------------------------------------------------
+
+    def _tail_applies(self, activity_id):
+        """Запись о живой тождественной активности при добавлении — по оси «изменённые» (`old` — пропуск)."""
+        if activity_id in self._poured_set:
+            return True
+        merge = self._params.merge
+        if merge is not None and merge.changed == 'old' and self._activities.kernel_activity_exists_atomic(activity_id):
+            return False
+        return True
+
+    def _replay_tail(self):
+        activities = self._activities
+        for frame in self._world.tail:
+            for entry in frame:
+                label, fields = entry.label, entry.fields
+                if label == fr.LABEL_ACTIVITY_CREATED:
+                    created = fields[0]
+                    self._classify((created,), allow_identity=self._params.mode == LOAD_ADD,
+                                   free_after_clear=self._params.mode == LOAD_REPLACE)
+                    self._pour_structures((created,) if created.kind != ROOM else self._with_root(created))
+                elif label == fr.LABEL_ACTIVITY_REMOVED:
+                    if self._tail_applies(fields[0]):
+                        activities.kernel_finish_activity_atomic(fields[0])
+                elif label == fr.LABEL_MESSAGE_ADDED:
+                    if self._tail_applies(fields[0]):
+                        activities.kernel_pour_message_atomic(fields[0], fields[1])
+                elif label == fr.LABEL_MESSAGE_INSERTED:
+                    if self._tail_applies(fields[0]):
+                        activities.kernel_pour_message_atomic(fields[0], fields[2], fields[1])
+                elif label == fr.LABEL_MESSAGE_REMOVED:
+                    if self._tail_applies(fields[0]):
+                        activities.kernel_remove_message_atomic(fields[0], fields[1])
+                elif label == fr.LABEL_MESSAGE_CHANGED:
+                    if self._tail_applies(fields[0]):
+                        activities.kernel_pour_message_content_atomic(fields[0], fields[1])
+                elif label == fr.LABEL_MESSAGE_APPENDED:
+                    if self._tail_applies(fields[0]):
+                        for chunk in fields[2]:
+                            activities.kernel_append_chunk_atomic(fields[0], fields[1], chunk)
+                elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
+                    self._replay_meta(label == fr.LABEL_META_DELETED, *fields)
+                elif label == fr.LABEL_GLOBAL_SET:
+                    self._pour_global(fields[0], fields[1])
+                elif label == fr.LABEL_GLOBAL_DELETED:
+                    self._pour_global(fields[0], None, delete=True)
+            check_deadline()
+
+    def _with_root(self, room):
+        """Комната из хвоста: её корневая рождена той же записью-окном; хвост несёт обе записи — пара собирается при
+        встрече корневой (`_pour_structures` ждёт комнату и корневую в одном списке)."""
+        root = None
+        for frame in self._world.tail:
+            for entry in frame:
+                if entry.label == fr.LABEL_ACTIVITY_CREATED and entry.fields[0].identifier == room.root_id:
+                    root = entry.fields[0]
+        if root is None:
+            raise SnapshotCollisionError(f'комната {room.identifier.value} хвоста без корневой {room.root_id}')
+        return (room, root)
+
+    def _replay_meta(self, delete, carrier_kind, carrier, area, name, owner, *rest):
+        value = rest[0] if rest else None
+        activities = self._activities
+        if carrier_kind == CARRIER_ACTIVITY:
+            if self._tail_applies(carrier) and activities.kernel_activity_exists_atomic(carrier):
+                activities.kernel_pour_meta_atomic(carrier, None, area, name, owner, value, delete=delete)
+        elif carrier_kind == CARRIER_MESSAGE:
+            found = activities.kernel_find_message_anywhere_atomic(carrier)
+            if found is not None and self._tail_applies(found[0]):
+                activities.kernel_pour_meta_atomic(found[0], carrier, area, name, owner, value, delete=delete)
+        elif carrier_kind == CARRIER_CHUNK:
+            found = activities.kernel_find_chunk_anywhere_atomic(carrier)
+            if found is not None and self._tail_applies(found[0]):
+                meta = found[2].meta
+                if delete:
+                    meta.apply_raw(MetaMutation(OP_TRY_DELETE, area, name, owner))
+                else:
+                    meta.restore_pairs_raw(((area, name, owner, value),))
+        elif carrier_kind == CARRIER_MODULE:
+            modules = self._kernel.modules
+            if modules.kernel_module_exists_atomic(carrier):
+                meta = modules.kernel_get_module_meta_atomic(carrier)
+                if delete:
+                    meta.apply_raw(MetaMutation(OP_TRY_DELETE, area, name, owner))
+                else:
+                    meta.restore_pairs_raw(((area, name, owner, value),))
+
+    # --- воскрешение тел (записка §8.4) ------------------------------------------------------------------------------
+
+    def _launch_check_for(self, activity):
+        """Запуск шёл с функцией-проверкой → синхронное событие с подменой `launch_check`; никто не вернул — `None`
+        и предупреждение (тело — обрыв)."""
+        if not activity.launch_checked:
+            return None, True
+        result = self._events.kernel_emit_atomic(TOOL_ACTIVITY_RESTORING, ToolRestoringPayload(
+            activity_id=activity.id, tool_name=activity.tool_name or '', owner=activity.tool_owner,
+            arguments=tuple(activity.arguments)))
+        check = result.payload.launch_check if result.payload is not None else None
+        if check is not None and inspect.iscoroutinefunction(check):
+            return check, True
+        self._notify(SEVERITY_WARNING, 'snapshots.restore_check_missing',
+                     f'активность {activity.id.value} тула «{activity.tool_name}» запускалась с функцией-проверкой; '
+                     f'после загрузки снимка её никто не вернул — исполнение обрывается')
+        return None, False
+
+    def _body_for(self, activity, index):
+        """Тело воскрешения: пер-туловая тройка владельца либо спец-корутина ядра."""
+        language = self._kernel.language
+        name = activity.tool_name
+        owner = activity.tool_owner
+        check, allowed = self._launch_check_for(activity)
+        if not allowed:
+            return _aborting_body(texts.pick(texts.RESTORE_CHECK_MISSING, language).format(name=name)), None
+        modules = self._kernel.modules
+        _owner, i_state, p_states = self._world.tool_states.get(activity.id.value, (owner, None, ()))
+        outcome = modules.call_state(owner, 'restore_tool_state', activity, i_state, tuple(p_states), self._params) \
+            if owner is not None else None
+        if outcome is None:
+            self._notify(SEVERITY_WARNING, 'snapshots.restore_owner_missing',
+                         f'тул «{name}» (активность {activity.id.value}) принадлежал модулю «{owner}»; модуль '
+                         f'«{owner}» не загружен — исполнение завершается с ошибкой')
+            return _aborting_body(texts.pick(texts.RESTORE_OWNER_MISSING, language).format(name=name, owner=owner)), check
+        body, seconds, error = outcome
+        self._manager.report_state_call('тул', f'{owner}:{name}', seconds, error)
+        if body is STATE_MISSING or not inspect.iscoroutinefunction(body):
+            detail = error if error is not None else f'вернул {type(body).__name__}, нужна функция-корутина без аргументов'
+            self._notify(SEVERITY_ERROR, 'snapshots.restore_body_invalid',
+                         f'модуль «{owner}» не дал тела для восстановления тула «{name}» (активность '
+                         f'{activity.id.value}): {detail}')
+            return _aborting_body(texts.pick(texts.RESTORE_BODY_INVALID, language).format(
+                name=name, owner=owner, error=detail)), check
+        return body, check
+
+    def _resurrect(self):
+        params = self._params
+        settings = self._kernel.settings
+        threshold = params.jitter_threshold if params.jitter_threshold is not None else settings.snapshot_restore_jitter_threshold
+        factor = params.jitter_factor if params.jitter_factor is not None else settings.snapshot_restore_jitter_factor
+        tools = self._kernel.tools
+        index = 0
+        for identifier in self._poured:
+            activity = self._activities.kernel_find_activity_atomic(identifier)
+            if not isinstance(activity, ToolActivity):
+                continue
+            ticks = self._world.timeout_ticks.get(activity.id.value, 0)
+            if isinstance(activity, RoomActivity):
+                check, _allowed = self._launch_check_for(activity)
+                tools.kernel_restore_execution_atomic(activity, None, check, ticks)
+                continue
+            body, check = self._body_for(activity, index)
+            if index >= threshold and factor > 0:
+                share = int.from_bytes(process_random_bytes(_RANDOM_BYTES), 'big') / _RANDOM_SPAN
+                body = _jittered_body(body, share * factor * index)
+            tools.kernel_restore_execution_atomic(activity, body, check, ticks)
+            self._bodies += 1
+            index += 1
+
+    # --- финал ---------------------------------------------------------------------------------------------------------
+
+    def _finish(self, epoch, room_id):
+        world = self._world
+        world.consume()
+        skipped = tuple(self._skipped_globals)
+        self._events.kernel_emit_atomic(SNAPSHOT_LOADED, SnapshotLoadedPayload(
+            mode=self._params.mode, epoch=epoch, world=tuple(self._kernel.globals.store_identity),
+            snapshot_world=tuple(world.header.world), snapshot_epoch=world.header.epoch,
+            activities=len(self._poured), bodies=self._bodies, renames=dict(world.renames), skipped_globals=skipped))
+        return LoadOutcome(self._params.mode, epoch, len(self._poured), self._bodies, dict(world.renames), skipped,
+                           room_id)
+
+
+__all__ = ['SnapshotLoader', 'LoadOutcome', 'CLASS_ADDED', 'CLASS_CHANGED']

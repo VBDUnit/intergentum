@@ -243,6 +243,8 @@ class PhaseOneTest(_LoadingMixin, SnapshotsAsyncContractCase):
             await self.materialize(kernel, self._crafted(room, root))
 
     async def test_collision_between_phases_refuses_phase_two(self):
+        """Между фазами идентификаторы снимка заняли чужие активности (тот же id, другое время создания — не
+        тождество по вердикту В-1), а карты переименования нет: отказ до первой записи."""
         kernel = self.make_snapshot_kernel()
         room_id, root_id = self.room(kernel)
         frame = self.snapshot_i(kernel)
@@ -251,7 +253,11 @@ class PhaseOneTest(_LoadingMixin, SnapshotsAsyncContractCase):
         params = LoadParams(mode=LOAD_ADD, merge=MergeRules())
         materialized = await self.materialize(kernel, frame, params=params)
         self.assertEqual(materialized.renames, {}, 'идентификаторы свободны — карта пуста')
-        await self.load_world(kernel, frame)                 # замещение возвращает те же идентификаторы в мир
+        root = frame_records.activity(root_id.value, 'agent', room_id.value, room_id.value, None, None, (), False,
+                                      builders.WHEN, (), True, builders._meta(), frame_records.feed(0, ()), None, None)
+        room = frame_records.activity(room_id.value, 'room', None, None, None, None, (), False, builders.WHEN, (),
+                                      False, builders._meta(), None, root_id.value, 'local')
+        await self.load_world(kernel, self._crafted(room, root))   # те же идентификаторы, чужое время создания
         before = world_view(self.snapshot_i(kernel))
         with self.assertRaises(SnapshotCollisionError) as caught:
             self.set_snapshot(kernel, materialized, params)

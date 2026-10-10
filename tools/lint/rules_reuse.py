@@ -178,7 +178,7 @@ ENUMERATION_OWNERS = {
     'TRACE': _NOTIFICATIONS, 'DEBUG': _NOTIFICATIONS, 'INFO': _NOTIFICATIONS, 'WARNING': _NOTIFICATIONS,
     'ERROR': _NOTIFICATIONS, 'CRITICAL': _NOTIFICATIONS,
     'module_function': _CONTEXT, 'tool_body': _CONTEXT, 'handler': _CONTEXT, 'public_function': _CONTEXT,
-    'effector': _CONTEXT, 'atomic_operation': _CONTEXT, 'task': _CONTEXT,
+    'effector': _CONTEXT, 'atomic_operation': _CONTEXT, 'task': _CONTEXT, 'snapshot_load': _CONTEXT,
     'act': _CONTEXT + _ATOMIC,                      # вид кадра и вид гейта — два перечисления с общим словом
     'atomic_act': _ATOMIC, 'iterative_search': _ATOMIC, 'long_atomic': _ATOMIC, 'task_wait': _ATOMIC,
     'kernel_': ('kernel/lib/names.py',),

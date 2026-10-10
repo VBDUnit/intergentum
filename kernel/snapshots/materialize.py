@@ -1,0 +1,517 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Материализация снимка — фаза 1 загрузки (концепт 090 «Загрузка снимка»; арх 090 §6; ТЗ 1.15 §2.5; записка
+`design_snapshots_and_world_lock.md` §8.2). Вне замка, асинхронно, мир не трогает: отказ оставляет его байт-в-байт.
+
+Вход — байты I-кадра и хвоста P (объекты с полем `bytes` либо сами байты), коллекция тел «знак → байты | путь» и
+параметры загрузки. Шаги: разворот каждого кадра (078; заголовок, версия), проверка цепочки, записи тел — контексту
+восстановления, остальные записи — структурным слоем в живые сущности (сообщения, чанки, мета), карта переименования
+при добавлении (коллизии по вердикту В-1), проверка внутренних ссылок, склейка текстовых чанков по просьбе. Результат
+— `MaterializedWorld`: подготовленные записи активностей с живыми объектами, глобальные, состояния модулей и тулов,
+счётчики таймаутов, хвост; вливается ровно один раз (`kernel_set_snapshot_long_atomic`).
+
+Отложенные тела (`deferred`) разрешаются расширением контекста восстановления `SnapshotUnpackContext`: байты из
+коллекции → блок из байт, путь → блок из файла (ссылка / копия / своп — решение менеджера блоков по его порогам),
+знака нет → по настройке `snapshot_missing_body`: `refuse` — знаки копятся, в конце — `SnapshotBodiesMissingError`
+с перечнем; `corrupted` — файл из записи есть → блок из него, иначе блок не больше шапки с текстом о проблеме,
+помеченный ошибочным (вердикт В-3).
+"""
+import dataclasses
+
+from kernel.acts import names as act_names
+from kernel.blocks.model import COLD
+from kernel.entities.activity import AGENT, ISOLATION_LOCAL, ROOM, TOOL, AgentCard, ToolCard
+from kernel.entities.chunks import concatenate_text_chunks
+from kernel.entities.identifiers import KINDS, Identifier, IdentifierError
+from kernel.entities.meta import CARRIER_ACTIVITY, Meta
+from kernel.notifications import SEVERITY_WARNING
+from kernel.serialization import kernel_deserialize_non_atomic
+from kernel.serialization.format import EMPTY_MAGIC
+from kernel.serialization.record import Record
+from kernel.serialization.structural.context import KernelUnpackContext
+from kernel.serialization.structural.registry import PackNeedsAsyncError
+from kernel.serialization.structural.kinds import AUTHOR_ACTIVITY, LABEL_BODY, LABEL_MESSAGE
+from kernel.snapshots import records as fr
+from kernel.snapshots.capture import STATE_I, STATE_P
+from kernel.snapshots.model import (FRAME_I, FRAME_P, LOAD_ADD, MISSING_BODY_CORRUPTED, MISSING_BODY_REFUSE,
+                                    SnapshotBodiesMissingError, SnapshotChainError, SnapshotLoadError,
+                                    SnapshotReferenceError, SnapshotUnsupportedError, SnapshotVersionError)
+from kernel.snapshots.settings import LoadParams
+
+#: Метки хвоста, адресующие активность первым полем после версии (id → проверка ссылок и переименование).
+_TAIL_BY_ACTIVITY = frozenset((fr.LABEL_MESSAGE_ADDED, fr.LABEL_MESSAGE_INSERTED, fr.LABEL_MESSAGE_REMOVED,
+                               fr.LABEL_MESSAGE_CHANGED, fr.LABEL_MESSAGE_APPENDED))
+#: Записи кадра, которые не состояние мира: в материализацию не входят (оповещения, процессы, факты).
+_SKIPPED_LABELS = frozenset((fr.LABEL_NOTIFICATION, fr.LABEL_PROCESS, fr.LABEL_FACT, fr.LABEL_PROCESS_APPEARED,
+                             fr.LABEL_PROCESS_DISAPPEARED))
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class PreparedActivity:
+    """Запись активности снимка, готовая к вливанию: идентификаторы объектами, карточки родословной объектами,
+    пары меты с владельцами, кортеж живых сообщений ленты (`None` у комнаты: лента комнаты — у корневой)."""
+
+    identifier: Identifier
+    kind: str
+    emitter_id: Identifier | None
+    room_id: Identifier | None
+    tool_name: str | None
+    tool_owner: str | None
+    arguments: tuple
+    launch_checked: bool
+    created: object
+    lineage: tuple
+    is_root: bool
+    meta_pairs: tuple
+    messages: tuple | None
+    root_id: Identifier | None
+    isolation: str | None
+
+
+#: Запись хвоста P после материализации: метка и поля (у `ACTIVITY_CREATED` единственное поле — `PreparedActivity`).
+TailEntry = dataclasses.make_dataclass('TailEntry', (('label', int), ('fields', tuple)), frozen=True, slots=True)
+
+
+class MaterializedWorld:
+    """Итог фазы 1 (неизменяемый снаружи; `consumed` взводит фаза 2 — живые сообщения и мета второй раз не лягут)."""
+
+    __slots__ = ('header', 'params', 'activities', 'globals', 'module_states', 'tool_states', 'timeout_ticks',
+                 'tail', 'renames', 'bodies', 'missing_bodies', '_consumed')
+
+    def __init__(self, header, params, activities, globals_, module_states, tool_states, timeout_ticks, tail, renames,
+                 bodies, missing_bodies):
+        self.header = header
+        self.params = params
+        self.activities = tuple(activities)
+        self.globals = tuple(globals_)
+        self.module_states = dict(module_states)
+        self.tool_states = dict(tool_states)
+        self.timeout_ticks = dict(timeout_ticks)
+        self.tail = tuple(tail)
+        self.renames = dict(renames)
+        self.bodies = int(bodies)
+        self.missing_bodies = tuple(missing_bodies)
+        self._consumed = False
+
+    @property
+    def consumed(self):
+        return self._consumed
+
+    def consume(self):
+        """Отметить вливание; повторное — ложь (вызывающий отказывает `MaterializedConsumedError`)."""
+        if self._consumed:
+            return False
+        self._consumed = True
+        return True
+
+    @property
+    def tail_frames(self):
+        return len(self.tail)
+
+    def __repr__(self):
+        return (f'MaterializedWorld(activities={len(self.activities)}, tail_frames={len(self.tail)}, '
+                f'renames={len(self.renames)}, consumed={self._consumed})')
+
+
+# --- контекст восстановления с коллекцией тел ------------------------------------------------------------------------
+
+class SnapshotUnpackContext(KernelUnpackContext):
+    """Получатель с ядром плюс коллекция тел и политика недостающих (записка §8.2 шаг 3)."""
+
+    def __init__(self, kernel, bodies, policy, missing, notify):
+        super().__init__(kernel)
+        self._collection = bodies if bodies is not None else {}
+        self._policy = policy
+        self._missing = missing
+        self._notify = notify
+        self._header_size = kernel.settings.block_header_size
+        self._exists = kernel.acts.kernel_get_act_atomic(act_names.FS_FILE_EXISTS_ACT_NAME + '_async')
+        self.created = 0
+
+    def _from_bytes(self, data, deferred, hint, extension, identifier):
+        self.created += 1
+        return self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+            bytes(data), type_hint=hint, extension=extension, want_cold=deferred.temperature == COLD,
+            identifier=identifier)
+
+    async def _from_file(self, path, deferred, hint, extension, identifier):
+        self.created += 1
+        return await self._kernel.activities.kernel_create_binary_chunk_from_file_async(
+            path, type_hint=hint, extension=extension, want_cold=deferred.temperature == COLD, identifier=identifier)
+
+    def _absent(self, deferred, hint, extension, identifier):
+        """Тела нет нигде: знак — в перечень; чанк с телом не больше шапки блока — текст о проблеме (знак, исходный
+        размер, расположение, путь, причина), блок помечен ошибочным (вердикт В-3)."""
+        self._missing.append(deferred.token)
+        reason = (f'тело {deferred.token} из {deferred.size} байт отсутствовало при загрузке снимка: расположение '
+                 f'{deferred.placement}, путь {deferred.path}, причина отложенности {deferred.reason}')
+        data = reason.encode('utf-8')[:self._header_size]
+        chunk = self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+            data, type_hint=hint, extension=extension, identifier=identifier)
+        self._kernel.activities.kernel_mark_chunk_corrupted_atomic(chunk, reason)
+        return chunk
+
+    def make_binary_deferred(self, deferred, hint, extension, identifier, name):
+        source = self._collection.get(deferred.token)
+        if isinstance(source, (bytes, bytearray, memoryview)):
+            return self._from_bytes(source, deferred, hint, extension, identifier)
+        if isinstance(source, str):
+            raise PackNeedsAsyncError(f'чанк {name}: тело {deferred.token} лежит файлом — материализация асинхронна')
+        if source is not None:
+            raise TypeError(f'коллекция тел: у знака {deferred.token} ожидаются байты или путь, '
+                            f'получено {type(source).__name__}')
+        if self._policy == MISSING_BODY_CORRUPTED and deferred.path:
+            raise PackNeedsAsyncError(f'чанк {name}: проверка файла {deferred.path} из записи — асинхронна')
+        return self._absent(deferred, hint, extension, identifier)
+
+    async def make_binary_deferred_async(self, deferred, hint, extension, identifier, name):
+        source = self._collection.get(deferred.token)
+        if isinstance(source, str):
+            return await self._from_file(source, deferred, hint, extension, identifier)
+        if source is None and self._policy == MISSING_BODY_CORRUPTED and deferred.path:
+            if (await self._exists.run_async(deferred.path)).value:
+                # Отпечаток не сошёлся — менеджер блоков пометит блок ошибочным сам (канон 010).
+                return await self._from_file(deferred.path, deferred, hint, extension, identifier)
+            return self._absent(deferred, hint, extension, identifier)
+        return self.make_binary_deferred(deferred, hint, extension, identifier, name)
+
+
+# --- разбор кадров -------------------------------------------------------------------------------------------------
+
+def _frame_bytes(frame, what):
+    data = getattr(frame, 'bytes', frame)
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise TypeError(f'{what}: кадр — объект с полем bytes либо байты, получено {type(frame).__name__}')
+    return bytes(data)
+
+
+def _parse_frame(data, what):
+    """Байты → `(заголовок | None, значения после заголовка)`; вырожденный P — `(None, ())`."""
+    if data == EMPTY_MAGIC:
+        return None, ()
+    values, offset = kernel_deserialize_non_atomic(data)
+    if offset != len(data):
+        raise SnapshotLoadError(f'{what}: за блоком кадра {len(data) - offset} лишних байт')
+    if not values:
+        raise SnapshotLoadError(f'{what}: в кадре нет записей')
+    try:
+        header = fr.parse_header(values[0])
+    except ValueError as error:
+        raise SnapshotVersionError(f'{what}: {error}') from None
+    for value in values[1:]:
+        if isinstance(value, Record) and value.label in fr.FRAME_LABELS and value.label != LABEL_BODY:
+            if not value.fields or value.fields[0] != fr.VERSION:
+                raise SnapshotVersionError(f'{what}: запись 0x{value.label:04X} версии '
+                                           f'{value.fields[0] if value.fields else None!r} (знаю {fr.VERSION})')
+    return header, tuple(values[1:])
+
+
+def _check_chain(parsed):
+    """Первый — I; у каждого P база равна номеру предыдущего кадра; вырожденный P номер не несёт — считается
+    следующим по порядку."""
+    header, _ = parsed[0]
+    if header is None or header.kind != FRAME_I:
+        raise SnapshotChainError('цепочка кадров начинается с I-кадра, получен '
+                                 + ('вырожденный P' if header is None else f'кадр {header.kind}'))
+    expected = header.number
+    for index, (tail_header, _) in enumerate(parsed[1:], 1):
+        if tail_header is None:
+            expected += 1
+            continue
+        if tail_header.kind != FRAME_P:
+            raise SnapshotChainError(f'кадр №{index} хвоста — {tail_header.kind}, ожидается P')
+        if tail_header.base != expected:
+            raise SnapshotChainError(f'кадр P №{tail_header.number} (№{index} хвоста) продолжает кадр '
+                                     f'{tail_header.base}, а предыдущий — {expected}')
+        expected = tail_header.number
+
+
+def _identifier(text, what):
+    """Идентификатор из текста записи — вид по префиксу (как у авторов сообщений в структурном слое)."""
+    if text is None:
+        return None
+    kind = KINDS.get(text.split('_', 1)[0]) if isinstance(text, str) else None
+    if kind is None:
+        raise SnapshotReferenceError(f'{what}: идентификатор {text!r} неизвестного вида')
+    try:
+        return kind(text)
+    except IdentifierError as error:
+        raise SnapshotReferenceError(f'{what}: идентификатор {text!r} негоден: {error}') from None
+
+
+# --- карта переименования (вердикт В-1; записка §8.2 шаг 7) ------------------------------------------------------------
+
+def _activity_records(parsed):
+    """Записи активностей всех кадров: `(id, вид, время создания)` из I и из `ACTIVITY_CREATED` хвоста."""
+    out = []
+    for header, values in parsed:
+        for value in values:
+            if not isinstance(value, Record):
+                continue
+            record = value
+            if record.label == fr.LABEL_ACTIVITY_CREATED:
+                record = fr.activity_of(record)
+            if isinstance(record, Record) and record.label == fr.LABEL_ACTIVITY:
+                out.append((record.fields[1], record.fields[2], record.fields[9]))
+    return out
+
+
+def _rename_map(kernel, notify, parsed):
+    """Занятые в живом мире идентификаторы, не тождественные (вид и время создания разошлись), → новые того же вида."""
+    renames = {}
+    for text, kind, created in _activity_records(parsed):
+        if text in renames:
+            continue
+        identifier = _identifier(text, 'запись активности')
+        live = kernel.activities.kernel_find_activity_atomic(identifier)
+        if live is None or (live.kind == kind and live.created == created):
+            continue
+        fresh = type(identifier).generate()
+        renames[text] = fresh
+        notify(SEVERITY_WARNING, 'snapshots.id_renamed',
+               f'идентификатор {text} из снимка занят в мире другой активностью ({live.kind}, создана '
+               f'{live.created}) — в мир входит как {fresh.value}')
+    return renames
+
+
+def _renamed(value, mapping):
+    """Согласованная замена идентификаторов активностей по всем полям формата (значения меты не трогаются)."""
+    if not mapping:
+        return value
+    if isinstance(value, tuple):
+        return tuple(_renamed(item, mapping) for item in value)
+    if not isinstance(value, Record):
+        return value
+    label, fields = value.label, list(value.fields)
+
+    def swap(index):
+        fields[index] = mapping.get(fields[index], fields[index])
+    if label == fr.LABEL_ACTIVITY:
+        swap(1)
+        swap(3)
+        swap(4)
+        swap(14)
+        fields[10] = _renamed(fields[10], mapping)
+        fields[13] = _renamed(fields[13], mapping)
+    elif label == fr.LABEL_LINEAGE_CARD:
+        swap(2)
+        swap(3)
+    elif label == fr.LABEL_FEED:
+        fields[2] = _renamed(fields[2], mapping)
+    elif label == LABEL_MESSAGE:
+        if fields[2] == AUTHOR_ACTIVITY:
+            swap(3)
+    elif label == fr.LABEL_ACTIVITY_CREATED:
+        fields[1] = _renamed(fields[1], mapping)
+    elif label == fr.LABEL_ACTIVITY_REMOVED:
+        swap(1)
+        swap(3)
+    elif label in _TAIL_BY_ACTIVITY:
+        swap(1)
+        fields[2:] = [_renamed(item, mapping) for item in fields[2:]]
+    elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
+        if fields[1] == CARRIER_ACTIVITY:
+            swap(2)
+    elif label == fr.LABEL_TOOL_STATE:
+        swap(1)
+    elif label == fr.LABEL_KERNEL_STATE:
+        fields[1] = tuple((mapping.get(text, text), ticks) for text, ticks in fields[1])
+    else:
+        return value
+    return Record(label, tuple(fields))
+
+
+# --- подготовка записей ---------------------------------------------------------------------------------------------
+
+def _card(record):
+    if not isinstance(record, Record) or record.label != fr.LABEL_LINEAGE_CARD:
+        raise SnapshotReferenceError(f'карточка родословной — запись 0x{fr.LABEL_LINEAGE_CARD:04X}, получено {record!r:.60}')
+    _version, kind, activity_id, room_id, tool_name = record.fields
+    what = 'карточка родословной'
+    if kind == AGENT:
+        return AgentCard(_identifier(activity_id, what), _identifier(room_id, what))
+    return ToolCard(_identifier(activity_id, what), _identifier(room_id, what), tool_name, kind == ROOM)
+
+
+def _meta_pairs(meta):
+    if isinstance(meta, Meta):
+        return tuple((key.area, key.name, key.owner, value) for key, value in meta.all_pairs_raw())
+    return tuple(tuple(entry) for entry in fr.meta_pairs(meta))
+
+
+def _prepare(record):
+    """Распакованная запись активности → `PreparedActivity`."""
+    if not isinstance(record, Record) or record.label != fr.LABEL_ACTIVITY or len(record.fields) != 16:
+        raise SnapshotReferenceError(f'запись активности не по форме: {record!r:.80}')
+    (_version, identifier, kind, emitter, room, tool_name, tool_owner, arguments, launch_checked, created, lineage,
+     is_root, meta, feed, root_id, isolation) = record.fields
+    what = f'активность {identifier}'
+    if kind not in (AGENT, TOOL, ROOM):
+        raise SnapshotReferenceError(f'{what}: вид {kind!r} не существует')
+    messages = None
+    if feed is not None:
+        messages = tuple(fr.feed_messages(feed))
+    return PreparedActivity(_identifier(identifier, what), kind, _identifier(emitter, what), _identifier(room, what),
+                            tool_name, tool_owner, tuple(arguments), bool(launch_checked), created,
+                            tuple(_card(card) for card in lineage), bool(is_root), _meta_pairs(meta), messages,
+                            _identifier(root_id, what), isolation)
+
+
+def _check_references(activities, tail):
+    """Комната у не-комнаты — в кадре; у комнаты корневая — в кадре и корневая именно этой комнаты; эмиттер и
+    родительская комната комнаты вне кадра — верхний уровень (снимок выборки); адреса хвоста — активности кадра
+    или рождённые ранее в хвосте. Удалённые комнаты — 1.15д."""
+    known = {activity.identifier: activity for activity in activities}
+    broken = []
+    prepared = []
+    for activity in activities:
+        if activity.kind == ROOM:
+            if activity.isolation != ISOLATION_LOCAL:
+                raise SnapshotUnsupportedError(f'комната {activity.identifier.value} из снимка — режим изоляции '
+                                               f'«{activity.isolation}»: загрузка удалённых комнат — заход 1.15д')
+            root = known.get(activity.root_id)
+            if root is None or root.room_id != activity.identifier or root.emitter_id != activity.identifier:
+                broken.append(f'комната {activity.identifier.value}: корневой {activity.root_id} в кадре нет')
+            if activity.room_id is not None and activity.room_id not in known:
+                activity = dataclasses.replace(activity, emitter_id=None, room_id=None)
+        elif activity.room_id is None or activity.room_id not in known or known[activity.room_id].kind != ROOM:
+            broken.append(f'активность {activity.identifier.value}: комнаты {activity.room_id} в кадре нет')
+        prepared.append(activity)
+    for index, frame in enumerate(tail, 1):
+        for entry in frame:
+            if entry.label == fr.LABEL_ACTIVITY_CREATED:
+                created = entry.fields[0]
+                known[created.identifier] = created
+                if created.kind != ROOM and created.room_id not in known:
+                    broken.append(f'хвост №{index}: у рождённой {created.identifier.value} комнаты '
+                                  f'{created.room_id} нет')
+                continue
+            target = None
+            if entry.label in _TAIL_BY_ACTIVITY or entry.label == fr.LABEL_ACTIVITY_REMOVED:
+                target = entry.fields[0]
+            elif entry.label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED) and entry.fields[0] == CARRIER_ACTIVITY:
+                target = entry.fields[1]
+            if target is not None and target not in known:
+                broken.append(f'хвост №{index}: запись 0x{entry.label:04X} адресует активность {target}, которой нет')
+    if broken:
+        raise SnapshotReferenceError('внутренние ссылки снимка порваны: ' + '; '.join(broken))
+    return tuple(prepared)
+
+
+def _concatenate(messages):
+    for message in messages or ():
+        chunks = message.chunks_non_atomic()
+        merged = concatenate_text_chunks(chunks)
+        if len(merged) != len(chunks):
+            message._replace_chunks(merged)
+
+
+def _tail_entry(record):
+    """Распакованная P-запись → `TailEntry`: `ACTIVITY_CREATED` несёт `PreparedActivity`, идентификаторы в адресах
+    — объектами."""
+    label = record.label
+    fields = record.fields[1:]
+    what = f'запись хвоста 0x{label:04X}'
+    if label == fr.LABEL_ACTIVITY_CREATED:
+        return TailEntry(label, (_prepare(fields[0]),))
+    if label == fr.LABEL_ACTIVITY_REMOVED:
+        return TailEntry(label, (_identifier(fields[0], what), fields[1], _identifier(fields[2], what)))
+    if label in _TAIL_BY_ACTIVITY:
+        head = (_identifier(fields[0], what),)
+        rest = tuple(fields[1:])
+        if label == fr.LABEL_MESSAGE_REMOVED:
+            rest = (_identifier(rest[0], what),)
+        elif label == fr.LABEL_MESSAGE_APPENDED:
+            rest = (_identifier(rest[0], what), tuple(rest[1]))
+        return TailEntry(label, head + rest)
+    if label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
+        carrier_kind, carrier_id = fields[0], fields[1]
+        carrier = _identifier(carrier_id, what) if carrier_kind != 'module' else carrier_id
+        return TailEntry(label, (carrier_kind, carrier) + tuple(fields[2:]))
+    return TailEntry(label, tuple(fields))
+
+
+# --- вход -------------------------------------------------------------------------------------------------------------
+
+async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, params=None):
+    """Фаза 1 целиком (записка §8.2) — тело `kernel_materialize_snapshot_async`."""
+    params = params if params is not None else LoadParams()
+    if not isinstance(params, LoadParams):
+        raise TypeError(f'параметры загрузки — LoadParams, получено {type(params).__name__}')
+    if bodies is not None and not isinstance(bodies, dict):
+        raise TypeError(f'коллекция тел — словарь «знак → байты | путь», получено {type(bodies).__name__}')
+    frames = [_frame_bytes(i_frame, 'I-кадр')] + [_frame_bytes(frame, f'кадр P №{index}')
+                                                  for index, frame in enumerate(p_frames, 1)]
+    parsed = [_parse_frame(data, 'I-кадр' if index == 0 else f'кадр P №{index}') for index, data in enumerate(frames)]
+    _check_chain(parsed)
+    for header, values in parsed:
+        if any(isinstance(value, Record) and value.label == fr.LABEL_CHILD_FRAME for value in values):
+            raise SnapshotUnsupportedError('кадр несёт вложенные кадры дочерних миров: матрёшка — заход 1.15д')
+    renames = _rename_map(kernel, notify, parsed) if params.mode == LOAD_ADD else {}
+    mapping = {old: fresh.value for old, fresh in renames.items()}
+    policy = kernel.settings.snapshot_missing_body
+    missing = []
+    activities, globals_, module_states, tool_states, timeout_ticks, tail = [], [], {}, {}, {}, []
+    created_bodies = 0
+    for index, (header, values) in enumerate(parsed):
+        context = SnapshotUnpackContext(kernel, bodies, policy, missing, notify)
+        entries = []
+        for value in _renamed(values, mapping):
+            if isinstance(value, Record) and value.label == LABEL_BODY:
+                context.feed_body_non_atomic(value)
+                continue
+            if isinstance(value, Record) and value.label in _SKIPPED_LABELS:
+                continue
+            record = await context.unpack_value_async(value)
+            if not isinstance(record, Record):
+                continue
+            label = record.label
+            if label == fr.LABEL_MODULE_STATE:
+                _version, name, kind, state = record.fields
+                slot = module_states.setdefault(name, [None, []])
+                if kind == STATE_I:
+                    slot[0] = state
+                elif kind == STATE_P:
+                    slot[1].append(state)
+            elif label == fr.LABEL_TOOL_STATE:
+                _version, activity_id, kind, state, owner = record.fields
+                slot = tool_states.setdefault(activity_id, [owner, None, []])
+                if kind == STATE_I:
+                    slot[1] = state
+                elif kind == STATE_P:
+                    slot[2].append(state)
+            elif index == 0:
+                if label == fr.LABEL_ACTIVITY:
+                    activities.append(_prepare(record))
+                elif label == fr.LABEL_GLOBAL_VAR:
+                    globals_.append((record.fields[1], record.fields[2]))
+                elif label == fr.LABEL_KERNEL_STATE:
+                    timeout_ticks.update(record.fields[1])
+            else:
+                entries.append(_tail_entry(record))
+        created_bodies += context.created
+        if index > 0:
+            tail.append(tuple(entries))
+    if missing and policy == MISSING_BODY_REFUSE:
+        raise SnapshotBodiesMissingError(f'тел нет ни в кадре, ни в коллекции: {", ".join(sorted(set(missing)))} '
+                                         f'(настройка snapshot_missing_body = {MISSING_BODY_REFUSE})')
+    activities = _check_references(activities, tail)
+    if params.concatenate_text:
+        for activity in activities:
+            _concatenate(activity.messages)
+        for frame in tail:
+            for entry in frame:
+                if entry.label == fr.LABEL_ACTIVITY_CREATED:
+                    _concatenate(entry.fields[0].messages)
+                elif entry.label in (fr.LABEL_MESSAGE_ADDED, fr.LABEL_MESSAGE_CHANGED):
+                    _concatenate((entry.fields[1],))
+                elif entry.label == fr.LABEL_MESSAGE_INSERTED:
+                    _concatenate((entry.fields[2],))
+    return MaterializedWorld(parsed[0][0], params, activities, globals_,
+                             {name: (i_state, tuple(p_states)) for name, (i_state, p_states) in module_states.items()},
+                             {text: (owner, i_state, tuple(p_states))
+                              for text, (owner, i_state, p_states) in tool_states.items()},
+                             timeout_ticks, tail, renames, created_bodies, missing)
+
+
+__all__ = ['MaterializedWorld', 'PreparedActivity', 'TailEntry', 'SnapshotUnpackContext', 'materialize_async']

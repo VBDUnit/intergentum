@@ -116,13 +116,8 @@ class ResurrectionTest(_ResurrectionMixin, SnapshotsAsyncContractCase):
         await self.wait_for(lambda: len(state.BODY_RUNS) >= 1)
         frame = self.snapshot_i(kernel)
         finished = self.collect(kernel, TOOL_FINISHED)
-        import modules.snap_restore.main as main
-        original = main.restore_tool_state
-        main.restore_tool_state = lambda ctx, activity, i, p, params: 'not a coroutine function'
-        try:
-            await self.load_world(kernel, frame)
-        finally:
-            main.restore_tool_state = original
+        state.BODY_OVERRIDE = 'not a coroutine function'
+        await self.load_world(kernel, frame)
         await self.wait_gone(kernel, hold)
         self.assertEqual([payload.outcome for payload in finished if payload.activity_id == hold], [OUTCOME_ERROR])
         self.assertTrue(self.notifications(kernel, 'snapshots.restore_body_invalid', SEVERITY_ERROR))

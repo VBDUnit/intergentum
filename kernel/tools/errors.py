@@ -39,3 +39,9 @@ class ToolArgumentsError(ToolError, ValueError):
 
 class NotInToolBodyError(ToolError, RuntimeError):
     """`kernel_get_current_activity_atomic()` вне тела тула: в контексте действия нет кадра «тело тула»."""
+
+
+class RestoredBodyError(ToolError, RuntimeError):
+    """Тело, которое ядро подставило при воскрешении из снимка (1.15в; записка §8.4), штатно завершает активность
+    исходом «ошибка»: текст — замечание в ленту и `error_text` события «завершила исполнение»; обвязка не считает
+    это падением тела модуля (оповещения `tools.body_error` нет)."""

@@ -10,6 +10,7 @@
 """
 import collections
 
+from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
 from kernel.entities.chunks import BinaryChunk, Chunk, DetachedBinaryChunk, TextChunk
 from kernel.entities.identifiers import KINDS, ChunkId, IdentifierError, MessageId
 from kernel.entities.message import Message, ServiceAuthor
@@ -28,6 +29,8 @@ LABEL_BINARY_CHUNK_INLINE = 0x0042
 LABEL_BINARY_CHUNK_FILE = 0x0043
 LABEL_BODY = 0x0044
 LABEL_MESSAGE = 0x0100
+LABEL_TOOL_LAUNCH_PARAMS = 0x0107
+LABEL_AGENT_ACTIVITY_PARAMS = 0x0108
 
 #: Вид файла в ссылке: собственный файл системы / чужой файл.
 FILE_OWN = 'own'
@@ -328,7 +331,7 @@ def unpack_binary_body_ref(record, context):
 async def unpack_binary_body_ref_async(record, context):
     identifier, hint, extension, payload, reference, deferred, meta_record, name = _body_ref_parts(record, context)
     if deferred is not None:
-        chunk = context.make_binary_deferred(deferred, hint, extension, _identifier(ChunkId, identifier), name)
+        chunk = await context.make_binary_deferred_async(deferred, hint, extension, _identifier(ChunkId, identifier), name)
     elif reference is None:
         chunk = context.make_binary_from_bytes(payload, hint, extension, _identifier(ChunkId, identifier))
     else:
@@ -492,6 +495,66 @@ async def unpack_message_async(record, context):
     return message
 
 
+# --- параметры запуска (0x0107 / 0x0108): аргументы комнаты с корнем-тулом в кадре снимка, заказ комнаты по каналу --
+
+def _launch_params_parts(params):
+    if params.launch_check is not None:
+        raise StructureError(f'параметры запуска тула «{params.tool_name}» с функцией-проверкой в байты не укладываются: '
+                             f'функция — не данные (приложение к ТЗ 1.10 §3: при восстановлении её возвращает событие)')
+    return params.tool_name, params.arguments, params.meta, params.start_messages
+
+
+def pack_tool_launch_params(params, context):
+    name, arguments, meta, start_messages = _launch_params_parts(params)
+    return Record(LABEL_TOOL_LAUNCH_PARAMS, (VERSION, name, context.pack_value_non_atomic(arguments), meta,
+                                             context.pack_value_non_atomic(start_messages)))
+
+
+async def pack_tool_launch_params_async(params, context):
+    name, arguments, meta, start_messages = _launch_params_parts(params)
+    return Record(LABEL_TOOL_LAUNCH_PARAMS, (VERSION, name, await context.pack_value_async(arguments), meta,
+                                             await context.pack_value_async(start_messages)))
+
+
+def unpack_tool_launch_params(record, context):
+    _version, name, arguments, meta, start_messages = _fields(record, 5, 'параметров запуска тула')
+    return ToolLaunchParams(name, tuple(context.unpack_value_non_atomic(arguments)), tuple(meta),
+                            start_messages=tuple(context.unpack_value_non_atomic(start_messages)))
+
+
+async def unpack_tool_launch_params_async(record, context):
+    _version, name, arguments, meta, start_messages = _fields(record, 5, 'параметров запуска тула')
+    return ToolLaunchParams(name, tuple(await context.unpack_value_async(arguments)), tuple(meta),
+                            start_messages=tuple(await context.unpack_value_async(start_messages)))
+
+
+def pack_agent_params(params, context):
+    return Record(LABEL_AGENT_ACTIVITY_PARAMS, (VERSION, params.meta, context.pack_value_non_atomic(params.start_messages)))
+
+
+async def pack_agent_params_async(params, context):
+    return Record(LABEL_AGENT_ACTIVITY_PARAMS, (VERSION, params.meta,
+                                                await context.pack_value_async(params.start_messages)))
+
+
+def unpack_agent_params(record, context):
+    _version, meta, start_messages = _fields(record, 3, 'параметров агентной активности')
+    return AgentActivityParams(tuple(meta), start_messages=tuple(context.unpack_value_non_atomic(start_messages)))
+
+
+async def unpack_agent_params_async(record, context):
+    _version, meta, start_messages = _fields(record, 3, 'параметров агентной активности')
+    return AgentActivityParams(tuple(meta), start_messages=tuple(await context.unpack_value_async(start_messages)))
+
+
+def _launch_children(params):
+    return (params.arguments, params.start_messages)
+
+
+def _agent_children(params):
+    return (params.start_messages,)
+
+
 KINDS_OF_THIS_LAYER = (
     StructureKind(LABEL_META, VERSION, pack_meta, unpack_meta, entity_types=(Meta,)),
     StructureKind(LABEL_TEXT_CHUNK, VERSION, pack_text_chunk, unpack_text_chunk, entity_types=(TextChunk,)),
@@ -504,6 +567,11 @@ KINDS_OF_THIS_LAYER = (
     StructureKind(LABEL_BODY, VERSION, pack_body, unpack_body),
     StructureKind(LABEL_MESSAGE, VERSION, pack_message, unpack_message, pack_message_async, unpack_message_async,
                   entity_types=(Message,), children=_message_children),
+    StructureKind(LABEL_TOOL_LAUNCH_PARAMS, VERSION, pack_tool_launch_params, unpack_tool_launch_params,
+                  pack_tool_launch_params_async, unpack_tool_launch_params_async, entity_types=(ToolLaunchParams,),
+                  children=_launch_children),
+    StructureKind(LABEL_AGENT_ACTIVITY_PARAMS, VERSION, pack_agent_params, unpack_agent_params, pack_agent_params_async,
+                  unpack_agent_params_async, entity_types=(AgentActivityParams,), children=_agent_children),
     StructureKind(LABEL_SHARED_OBJECT, VERSION, refuse_service_pack, refuse_service_unpack),
     StructureKind(LABEL_OBJECT_LINK, VERSION, refuse_service_pack, refuse_service_unpack),
 )
@@ -512,7 +580,7 @@ for _kind in KINDS_OF_THIS_LAYER:
     kernel_register_structure_kind_non_atomic(_kind)
 del _kind
 
-__all__ = ['LABEL_META', 'LABEL_BINARY_CHUNK_BODY_REF', 'LABEL_TEXT_CHUNK', 'LABEL_BINARY_CHUNK_INLINE',
+__all__ = ['LABEL_META', 'LABEL_TOOL_LAUNCH_PARAMS', 'LABEL_AGENT_ACTIVITY_PARAMS', 'LABEL_BINARY_CHUNK_BODY_REF', 'LABEL_TEXT_CHUNK', 'LABEL_BINARY_CHUNK_INLINE',
            'LABEL_BINARY_CHUNK_FILE', 'LABEL_BODY', 'LABEL_MESSAGE', 'LABEL_SHARED_OBJECT', 'LABEL_OBJECT_LINK', 'FILE_OWN', 'FILE_FOREIGN', 'FileReference',
            'BODY_PAYLOAD_BYTES', 'BODY_PAYLOAD_FILE', 'BODY_PAYLOAD_DEFERRED', 'BODY_PAYLOAD_KINDS', 'DeferredPayload',
            'Chunk', 'pack_meta_pairs', 'pack_chunk_with_meta', 'pack_chunk_with_meta_async', 'pack_message_captured',

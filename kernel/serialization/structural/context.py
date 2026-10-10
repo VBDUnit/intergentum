@@ -271,6 +271,11 @@ class _UnpackContext:
         raise StructureError(f'чанк {name}: тело отложено снимком (знак {deferred.token}, {deferred.size} байт) — '
                              f'получатель {type(self).__name__} отложенных тел не принимает')
 
+    async def make_binary_deferred_async(self, deferred, hint, extension, identifier, name):
+        """Асинхронный двойник (1.15в): получатель, у которого тело лежит файлом, читает его здесь; по умолчанию —
+        синхронная ветка."""
+        return self.make_binary_deferred(deferred, hint, extension, identifier, name)
+
 
 class KernelUnpackContext(_UnpackContext):
     """Получатель с ядром: чанки рождаются функциями ядра; чужой файл — чанк-ссылка со сверкой привезённого

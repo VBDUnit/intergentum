@@ -7,6 +7,7 @@ import asyncio
 
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.serialization.format import EMPTY_MAGIC
+from kernel.serialization.structural.kinds import LABEL_TOOL_LAUNCH_PARAMS
 from kernel.snapshots import FRAME_I, FRAME_P
 from tests.contract.kernel.snapshots._support import (SnapshotsAsyncContractCase, SnapshotsContractCase, as_module,
                                                        frame_records)
@@ -148,7 +149,8 @@ class CaptureRegressionsTest(SnapshotsAsyncContractCase):
         frame = context.capture_frame()
         record = self.activity_record(frame, tool_room)
         arguments = dict(record.fields[7])
-        self.assertEqual(arguments['tool'], ToolLaunchParams('inner', (('x', '1'),)))
+        self.assertEqual((arguments['tool'].label, arguments['tool'].fields[1]), (LABEL_TOOL_LAUNCH_PARAMS, 'inner'),
+                         'в записях кадра параметры запуска — структура 0x0107')
         unpacked = {r.fields[1]: r for r in self.unpacked(frame, frame_records.LABEL_ACTIVITY)}[tool_room.value]
         self.assertEqual(dict(unpacked.fields[7])['tool'], ToolLaunchParams('inner', (('x', '1'),)),
                          'сторона без ядра получает те же параметры запуска')

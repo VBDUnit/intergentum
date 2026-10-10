@@ -11,12 +11,15 @@
 Двери для модулей — `kernel_create_capture_context_atomic` / `kernel_release_capture_context_atomic`
 (контекст — журнал регистраций `ModuleContext`, при выгрузке снимается ядром), хранение кадра —
 `kernel_write_snapshot_async` / `kernel_read_snapshot_async`; `kernel_release_all_capture_contexts_of_atomic` —
-страховочный шов выгрузки, только ядру.
+страховочный шов выгрузки, только ядру. Загрузка (1.15в; записка §8): фаза 1 — `kernel_materialize_snapshot_async`
+(вне замка; `materialize.py`), фаза 2 — `kernel_set_snapshot_long_atomic` и `kernel_create_room_from_snapshot_long_atomic`
+(под замком, кадр контекста `snapshot_load` на всю операцию; `load.py`), флаг — `kernel_is_snapshot_loading_atomic`.
 """
 from kernel import system_acts
-from kernel.action_context import current_identity
-from kernel.atomic import atomic_operation, check_deadline, long_atomic_operation
-from kernel.entities.activity import RoomActivity, ToolActivity
+from kernel.action_context import (FRAME_SNAPSHOT_LOAD, ActionFrame, action_context_snapshot, current_identity,
+                                   frame_scope)
+from kernel.atomic import atomic_operation, check_deadline, long_atomic_operation, tighten_deadline
+from kernel.entities.activity import ISOLATION_LOCAL, RoomActivity, ToolActivity
 from kernel.entities.meta import set_change_reporter
 from kernel.notifications import SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
@@ -28,6 +31,8 @@ from kernel.snapshots.context import CaptureContext, Captured
 from kernel.snapshots.facts import FactsCollector
 from kernel.snapshots.hooks import SnapshotHooks
 from kernel.snapshots.journal import ENTRY_NOTIFICATION, ChangeJournal
+from kernel.snapshots.load import SnapshotLoader
+from kernel.snapshots.materialize import materialize_async
 from kernel.snapshots.model import (CAPTURE_CONTEXT_CREATING, FRAME_CAPTURED, FRAME_COLLECTED, FRAME_I, FRAME_P, FRAME_RELEASED,
                                     PROCESSES_NONE, CaptureContextPayload, CaptureVetoedError, FrameCollectedPayload, FramePayload,
                                     FrameReleasedPayload, FrameSubstitutionError)
@@ -39,6 +44,9 @@ from sync.collections_rw import ReadWriteDict
 #: Потолок операции обхода мира (`_long_atomic`): физика — I на сотнях активностей с тысячами сообщений — секунды;
 #: минута — страховка от бесконечности, не ожидание.
 I_FRAME_DEADLINE = 60.0
+#: Потолок операции вливания (`_long_atomic`): параметр загрузки подтягивает дедлайн вниз (`tighten_deadline`), вверх
+#: — никогда; десять минут — страховка от бесконечности при вливании мира на тысячи активностей, не ожидание.
+SET_SNAPSHOT_DEADLINE = 600.0
 #: Префикс идентификатора контекста захвата.
 CONTEXT_ID_PREFIX = 'capture_'
 
@@ -83,8 +91,24 @@ class KernelSnapshotManager(KernelSubsystem):
 
     @property
     def kernel(self):
-        """Ядро — укладчику контекста (`SnapshotPackContext` строится вне замка над ядром)."""
+        """Ядро — укладчику контекста (`SnapshotPackContext` строится вне замка над ядром) и вливателю."""
         return self._kernel
+
+    def notify(self, severity, code, payload=None):
+        """Оповещение от имени подсистемы — вливателю и материализации (источник — `snapshots`)."""
+        return self._notify(severity, code, payload)
+
+    def report_state_call(self, what, name, seconds, error):
+        """Итог вызова функции состояния модуля при загрузке — тот же отчёт, что у снятия (`StateCollector`)."""
+        return self._states.report(what, name, seconds, error)
+
+    def reset_capture_bases(self):
+        """Замещение мира: у всех живых контексов захвата база сброшена — следующий кадр каждого честный I нового
+        мира (память опроса модулей и множество отданных тел очищены)."""
+        for context in self._contexts.values_snapshot():
+            context._has_base = False
+            context._known.clear()
+            context._recorder.reset()
 
     def _on_event_loop_attached(self, loop):
         return self._facts.on_event_loop_attached(loop) if self._facts is not None else 0
@@ -333,6 +357,38 @@ class KernelSnapshotManager(KernelSubsystem):
         self._kernel.events.kernel_emit_non_atomic(FRAME_RELEASED, FrameReleasedPayload(
             context_id=context.id, owner=context.owner, kind=frame.kind, number=frame.number, size=len(frame.bytes)))
 
+    # --- загрузка (1.15в; записка §8) ---
+
+    async def kernel_materialize_snapshot_async(self, i_frame, p_frames=(), bodies=None, params=None):
+        """Фаза 1: кадры (объекты с байтами либо байты) и коллекция тел «знак → байты | путь» → `MaterializedWorld`;
+        мир не тронут, отказ — `SnapshotLoadError` и наследники."""
+        return await materialize_async(self._kernel, self._notify, i_frame, p_frames, bodies, params)
+
+    @long_atomic_operation('snapshots.set_snapshot', SET_SNAPSHOT_DEADLINE)
+    def kernel_set_snapshot_long_atomic(self, materialized, params=None):
+        """Фаза 2: вливание материализованного мира замещением либо добавлением (`params` — те же, что у
+        материализации, по умолчанию её); дедлайн — из параметров. Вернуть `LoadOutcome`."""
+        loader = SnapshotLoader(self, materialized, params)
+        tighten_deadline(loader.params.deadline)
+        with frame_scope(ActionFrame(kind=FRAME_SNAPSHOT_LOAD)):
+            return loader.run_world()
+
+    @long_atomic_operation('snapshots.create_room_from_snapshot', SET_SNAPSHOT_DEADLINE)
+    def kernel_create_room_from_snapshot_long_atomic(self, materialized, params, emitter_activity_id,
+                                                     isolation=ISOLATION_LOCAL):
+        """Комната из снимка в этом процессе под живым эмиттером (кадр — ровно одна корневая комната); режимы
+        процесса и контейнера — 1.15д. Вернуть id комнаты."""
+        loader = SnapshotLoader(self, materialized, params)
+        tighten_deadline(loader.params.deadline)
+        with frame_scope(ActionFrame(kind=FRAME_SNAPSHOT_LOAD)):
+            return loader.run_room(emitter_activity_id, isolation).room_id
+
+    @atomic_operation('snapshots.is_loading')
+    def kernel_is_snapshot_loading_atomic(self):
+        """Идёт ли вливание снимка в этом контексте действия: истина у синхронных подписчиков событий вливания и
+        задач, поставленных из них; у воскрешённых тел — ложь."""
+        return any(frame.kind == FRAME_SNAPSHOT_LOAD for frame in action_context_snapshot())
+
     # --- хранение ---
 
     async def kernel_write_snapshot_async(self, frame, frame_path, bodies_dir):
@@ -350,4 +406,4 @@ class KernelSnapshotManager(KernelSubsystem):
         return snapshot
 
 
-__all__ = ['KernelSnapshotManager', 'I_FRAME_DEADLINE']
+__all__ = ['KernelSnapshotManager', 'I_FRAME_DEADLINE', 'SET_SNAPSHOT_DEADLINE']

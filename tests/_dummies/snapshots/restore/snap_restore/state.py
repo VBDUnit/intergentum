@@ -23,12 +23,15 @@ LOADED = []
 CREATED = []
 #: Что отдавать как состояние тула в I (`None` — состояния нет).
 TOOL_I_VALUE = {'step': 1}
+#: Подмена ответа `restore_tool_state` (не `None` — отдать это вместо тела; тесты негодного тела).
+BODY_OVERRIDE = None
 
 
 def reset():
-    global COUNT, GIVE_CHECK, TOOL_I_VALUE
+    global COUNT, GIVE_CHECK, TOOL_I_VALUE, BODY_OVERRIDE
     COUNT = 0
     GIVE_CHECK = True
     TOOL_I_VALUE = {'step': 1}
+    BODY_OVERRIDE = None
     for log in (LOG, RESTORE_CALLS, TOOL_RESTORE_CALLS, BODY_RUNS, CHECK_CALLS, LOADING, LOADED, CREATED):
         log.clear()

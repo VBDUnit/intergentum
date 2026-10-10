@@ -36,6 +36,19 @@ ROOM_ROOT_DELETED = {'ru': 'комнатный тул `{name}` удалил ко
                      'en': 'room tool `{name}` deleted the root activity while configuring it: the room is finishing'}
 #: Как замечания называют комнату, которую породил не тул, а функция ядра создания комнат (имени тула у неё нет).
 NAMELESS_ROOM = {'ru': 'комната без тула', 'en': 'tool-less room'}
+#: Восстановление из снимка (1.15в; арх 060, 090 §3): тул без владельца — спец-корутина ядра; запуск с
+#: функцией-проверкой, которую никто не вернул, — обрыв.
+RESTORE_OWNER_MISSING = {
+    'ru': 'исполнение тула `{name}` не восстановлено: тул принадлежал модулю `{owner}`, модуль `{owner}` не найден',
+    'en': 'tool `{name}` execution not restored: the tool belonged to module `{owner}`, module `{owner}` not found'}
+RESTORE_BODY_INVALID = {
+    'ru': 'исполнение тула `{name}` не восстановлено: модуль `{owner}` не вернул тело для продолжения ({error})',
+    'en': 'tool `{name}` execution not restored: module `{owner}` returned no body to continue with ({error})'}
+RESTORE_CHECK_MISSING = {
+    'ru': 'исполнение тула `{name}` прервано восстановлением: запуск шёл с предварительной проверкой, и после '
+          'загрузки снимка её никто не вернул — продолжение небезопасно',
+    'en': 'tool `{name}` execution interrupted by restore: the launch had a pre-launch check and nobody returned it '
+          'after the snapshot load — continuing is unsafe'}
 #: Банк замечаний о таймауте (арх 044 §7б: «рандомизированный стандартный банк»); вариант — по идентификатору.
 TIMEOUT = {
     'ru': ('работа тула `{name}` прервана по таймауту: истёк потолок жизни {seconds} с',
