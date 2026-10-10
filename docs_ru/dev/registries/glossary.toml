@@ -916,8 +916,10 @@ event_semantic = [
     "module_unloaded_atomic",
     "module_unloading_atomic",
     "snapshot_loaded_atomic",
+    "snapshot_loading_atomic",
     "system_shutting_down_atomic",
     "tool_activity_finished_atomic",
+    "tool_activity_restoring_atomic",
     "tool_body_finished_after_delete_atomic",
 ]
 
@@ -925,6 +927,7 @@ event_derived = [
     "after_kernel_add_message_atomic",
     "after_kernel_add_multi_messages_atomic",
     "after_kernel_add_tool_call_message_atomic",
+    "after_kernel_clear_world_atomic",
     "after_kernel_concatenate_text_chunks_atomic",
     "after_kernel_create_agent_activity_atomic",
     "after_kernel_create_agent_room_atomic",
@@ -976,6 +979,7 @@ event_derived = [
     "before_kernel_add_message_atomic",
     "before_kernel_add_multi_messages_atomic",
     "before_kernel_add_tool_call_message_atomic",
+    "before_kernel_clear_world_atomic",
     "before_kernel_concatenate_text_chunks_atomic",
     "before_kernel_create_agent_activity_atomic",
     "before_kernel_create_agent_room_atomic",
@@ -1747,11 +1751,11 @@ act = 114
 assertion = 202
 effector = 37
 tool = 228
-event_semantic = 27
-event_derived = 100
+event_semantic = 29
+event_derived = 102
 event_module = 5
 meta_key = 70
 setting = 400
 notification = 182
 module = 43
-conflicts = 95
+conflicts = 83
