@@ -437,13 +437,11 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
             for task in mutators:
                 task.cancel()
             results = await asyncio.gather(*mutators, return_exceptions=True)
-            for handle in threads:
-                handle.join(deadline_sanity())
-        for result in results:
+            thread_results = await asyncio.gather(*(handle.result_async(deadline_sanity()) for handle in threads),
+                                                  return_exceptions=True)     # из корутины — только асинхронный этаж
+        for result in (*results, *thread_results):
             if isinstance(result, Exception) and not isinstance(result, asyncio.CancelledError):
                 raise result
-        for handle in threads:
-            handle.result(deadline_sanity())
         final = embed.capture_i_frame()[1]
         frames[FRAME_I] += 1
         replicas[embed].load_i(final)
