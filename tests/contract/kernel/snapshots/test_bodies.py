@@ -6,12 +6,14 @@
 раз не едет; скоупы отложенных тел закрывает `release()`."""
 from kernel.entities.chunks import BinaryChunk
 from kernel.entities.message import Message
-from kernel.serialization.structural import LABEL_BODY
+from kernel.serialization.structural import LABEL_BODY, DetachedBodyAbsentError
+from kernel.snapshots.settings import CaptureSettings, CaptureSettingsError
 from kernel.snapshots import BODIES_EMBED, BODIES_HOT_ONLY, BODIES_LIMIT, BODIES_SKIP, FRAME_I
 from kernel.snapshots.records import BODY_PAYLOAD_BYTES, BODY_PAYLOAD_DEFERRED, DEFERRED_COLD, DEFERRED_KNOWN, DEFERRED_POLICY
 from tests.contract.kernel.block_manager._support import payload
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase, SnapshotsContractCase, as_module
-from tests.contract.kernel.structural_serialization._support import _StructuralMixin
+from tests.contract.kernel.data_units._support import HEADER
+from tests.contract.kernel.structural_serialization._support import COLD_SIZE, _StructuralMixin
 
 #: Тело больше шапки блока (64 байта в тестах), меньше порога вечной холодности.
 BODY = payload(3000, seed=5)
@@ -31,26 +33,6 @@ class _BodiesMixin(_StructuralMixin):
     @staticmethod
     def body_form(record):
         return record.fields[2]
-
-
-class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
-    def test_embed_puts_one_body_per_block_even_for_two_chunks(self):
-        kernel = self.make_snapshot_kernel()
-        room_id, root_id = self.room(kernel)
-        chunk = self.hot(kernel)
-        twin = BinaryChunk(chunk._block, kernel.blocks, extension='bin')          # второй чанк того же тела
-        self.post(kernel, root_id, chunk, twin)
-        context = self.context(kernel, bodies=BODIES_EMBED)
-        frame = context.capture_frame()
-        bodies = self.bodies(frame)
-        self.assertEqual(len(bodies), 1, 'одно тело на блок')
-        self.assertEqual(self.body_form(bodies[0]), BODY_PAYLOAD_BYTES)
-        self.assertEqual(bytes(bodies[0].fields[3]), BODY)
-        unpacked = self.unpack(frame.bytes)
-        chunks = [c for c in self._chunks_of(unpacked)]
-        self.assertEqual(len(chunks), 2)
-        self.assertEqual({bytes(c.try_read_all_atomic()) for c in chunks}, {BODY}, 'оба чанка читаются с одного тела')
-        self.assertEqual(frame.bodies, (), 'отложенных тел нет')
 
     def _chunks_of(self, values):
         from kernel.entities.chunks import DetachedBinaryChunk
@@ -130,6 +112,27 @@ class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().held, 0)
         frame.release()
 
+class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
+    def test_embed_puts_one_body_per_block_even_for_two_chunks(self):
+        kernel = self.make_snapshot_kernel()
+        room_id, root_id = self.room(kernel)
+        chunk = self.hot(kernel)
+        twin = BinaryChunk(chunk._block, kernel.blocks, extension='bin')          # второй чанк того же тела
+        self.post(kernel, root_id, chunk, twin)
+        context = self.context(kernel, bodies=BODIES_EMBED)
+        frame = context.capture_frame()
+        bodies = self.bodies(frame)
+        self.assertEqual(len(bodies), 1, 'одно тело на блок')
+        self.assertEqual(self.body_form(bodies[0]), BODY_PAYLOAD_BYTES)
+        self.assertEqual(bytes(bodies[0].fields[3]), BODY)
+        unpacked = self.unpack(frame.bytes)
+        chunks = [c for c in self._chunks_of(unpacked)]
+        self.assertEqual(len(chunks), 2)
+        self.assertEqual({bytes(c.try_read_all_atomic()) for c in chunks}, {BODY}, 'оба чанка читаются с одного тела')
+        self.assertEqual(frame.bodies, (), 'отложенных тел нет')
+
+
+
 
 class ColdBodyTest(_BodiesMixin, SnapshotsAsyncContractCase):
     async def test_hot_only_skips_cold_bodies_and_sync_embed_cannot_lift_them(self):
@@ -169,4 +172,40 @@ class ColdBodyTest(_BodiesMixin, SnapshotsAsyncContractCase):
         self.assertEqual(self.swap_state(kernel).warms, 0, 'тело прочитано окнами, нагрева не было')
         self.assertEqual(cold.temperature, 'cold')
         self.assertTrue((await context.try_capture_p_frame_async()).is_degenerate)
+        self.assert_no_warnings(kernel)
+
+
+class BodyHeadTest(_BodiesMixin, SnapshotsAsyncContractCase):
+    """Шапка тела в кадре (вердикт архитектора к отчёту 1.15б): по опции `bodies_head` отложенное тело везёт первые байты
+    в размер шапки блока — она всегда в ОЗУ у любой температуры, читается синхронно, нагрева не требует; контекст без тел
+    (GUI, просмотрщик) узнаёт тип файла по сигнатуре. По умолчанию выключено: шапка — дубль начала тела."""
+
+    async def test_head_rides_with_deferred_bodies_only_when_asked(self):
+        kernel = self.make_snapshot_kernel()
+        room_id, root_id = self.room(kernel)
+        small_data = payload(40, seed=7)
+        big, small = self.hot(kernel), self.hot(kernel, small_data)
+        cold = await self.cold_chunk(kernel, seed=3, extension='bin')
+        cold_data = payload(COLD_SIZE, 3)
+        self.post(kernel, root_id, big, small, cold)
+        warms = kernel.blocks.kernel_get_swap_state_atomic().warms
+        context = self.context(kernel, bodies=BODIES_SKIP, bodies_head=True)
+        frame = context.capture_frame()
+        heads = {record.fields[3][1]: record.fields[3][9] for record in self.bodies(frame)}
+        self.assertEqual(heads, {len(BODY): BODY[:HEADER], len(small_data): small_data, COLD_SIZE: cold_data[:HEADER]},
+                         'шапка — первые байты тела в размер шапки блока; тело меньше шапки — целиком')
+        self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().warms, warms, 'шапка холодного читается без нагрева')
+        chunks = {c.size: c for c in self._chunks_of(self.unpack(frame.bytes))}
+        self.assertEqual(bytes(chunks[len(BODY)].try_read_atomic(0, 16)), BODY[:16], 'сторона без ядра читает шапку')
+        self.assertIsNone(chunks[len(BODY)].try_read_atomic(HEADER - 8, 16), 'за шапкой байтов нет — «не в ОЗУ»')
+        with self.assertRaises(DetachedBodyAbsentError):
+            await chunks[len(BODY)].read_async(HEADER - 8, 16)
+        self.assertEqual(bytes(chunks[len(small_data)].try_read_all_atomic()), small_data, 'тело в шапке — читается целиком')
+        frame.release()
+        plain = self.context(kernel, bodies=BODIES_SKIP)
+        bare = plain.capture_frame()
+        self.assertEqual({record.fields[3][9] for record in self.bodies(bare)}, {None}, 'по умолчанию шапки нет')
+        bare.release()
+        with self.assertRaises(CaptureSettingsError):
+            CaptureSettings(bodies_head='yes')
         self.assert_no_warnings(kernel)
