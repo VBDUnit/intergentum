@@ -45,8 +45,9 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
 from kernel.tools import gates, texts
-from kernel.tools.errors import (NotInToolBodyError, RestoredBodyError, ToolArgumentsError, ToolDeletingError,
-                                 ToolDisabledError, ToolInUseError, ToolNotFoundError, ToolRegistrationError)
+from kernel.tools.errors import (ExecutionAliveError, NotInToolBodyError, RestoredBodyError, ToolArgumentsError,
+                                 ToolDeletingError, ToolDisabledError, ToolInUseError, ToolNotFoundError,
+                                 ToolRegistrationError)
 from kernel.tools.model import (ABSENT, ADDITIONAL_TOOLS_DESCRIPTION, ADDITIONAL_TOOLS_GROUP, CHUNKS, OUTCOME_ERROR,
                                 OUTCOME_RESULT, OUTCOME_STOPPED, OUTCOME_VOID, STAGE_CHECKING, STAGE_FINISHING,
                                 STAGE_RUNNING, STAGE_WAITING_LOOP, STOP_CANCELLED, STOP_DELETED, STOP_SHUTDOWN,
@@ -1118,7 +1119,7 @@ class KernelToolManager(KernelSubsystem):
             raise TypeError(f'воскрешается инструментальная активность, получено {type(activity).__name__}')
         found, current = self._executions.try_get(activity.id)
         if found and current.stop_reason is None:
-            raise ToolRegistrationError(f'у активности {activity.id.value} уже есть живая запись исполнения')
+            raise ExecutionAliveError(f'у активности {activity.id.value} уже есть живая запись исполнения: воскрешать нечего')
         # Умирающая запись прежней активности с тем же идентификатором (предочистка при замещении: тело отменено,
         # финал обвязки ещё впереди) сменяется новой; её финал увидит чужую запись и ничего не сделает.
         found = self._lookup(activity.tool_name) if activity.tool_name is not None else None

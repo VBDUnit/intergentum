@@ -58,9 +58,16 @@ def _root(context, messages):
 
 
 def _room(context):
-    feed = fr.feed(0, ())
+    """Комната с корневой: ленты у неё нет (лента комнаты — лента корневой, едет у корневой; записка §8.8 п.4)."""
     return fr.activity(ROOM_ID, 'room', None, None, 'golden_room', 'mod_a', (('x', 'строка'),), False, WHEN, (), False,
-                       _meta(), feed, ROOT_ID, 'local')
+                       _meta(), None, ROOT_ID, 'local')
+
+
+def _tool(context):
+    """Инструментальная активность, порождённая корневой: карточка родословной — только внутри записи активности."""
+    card = fr.lineage_card('agent', ROOT_ID, ROOM_ID, None)
+    return fr.activity(TOOL_ID, 'tool', ROOT_ID, ROOM_ID, 'golden_tool', 'mod_a', (('x', 'строка'),), False, WHEN,
+                       (card,), False, _meta(), fr.feed(1, ()), None, None)
 
 
 def empty_world_i():
@@ -72,8 +79,7 @@ def world_with_module_i():
     text = TextChunk('привет, мир', type_hint='text/plain', identifier=ChunkId(CHUNK_ID))
     message = _message(context, MESSAGE_ID, text)
     records = (_header(FRAME_I, 1, None, module_hashes=(('mod_a', KERNEL_HASH),)), _room(context),
-               _root(context, (message,)),
-               fr.lineage_card('room', ROOM_ID, None, 'golden_room'),
+               _root(context, (message,)), _tool(context),
                fr.global_var('kernel_pause', False),
                fr.module_state('mod_a', 'i', {'count': 5, 'names': ('a', 'b')}),
                fr.tool_state(TOOL_ID, 'mod_a', 'i', {'step': 1}),
