@@ -3,10 +3,14 @@
 """ТЗ 1.15 §3 1.15б п.1–2: постулат снимков (кадр несёт снимки сообщений и мет, не ссылки), первый `capture_frame()` —
 I, дальше без изменений — вырожденный P в 4 байта, `try_capture_p_frame()` до первого I — `None`,
 `capture_i_frame()` — пара (хвостовой P с накопленным | None, I); заголовок кадра — хеш ядра, среда, эпоха, мир."""
+import asyncio
+
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.serialization.format import EMPTY_MAGIC
 from kernel.snapshots import FRAME_I, FRAME_P
-from tests.contract.kernel.snapshots._support import SnapshotsContractCase, as_module, frame_records
+from tests.contract.kernel.snapshots._support import (SnapshotsAsyncContractCase, SnapshotsContractCase, as_module,
+                                                       frame_records)
+from tests.contract.kernel.tools_manager._support import A
 
 
 class FrameKindsTest(SnapshotsContractCase):
@@ -106,3 +110,45 @@ class PostulateTest(SnapshotsContractCase):
         added = self.records(frame, frame_records.LABEL_MESSAGE_ADDED)[0]
         pairs = frame_records.meta_pairs(frame_records.message_meta(frame_records.message_of(added)))
         self.assertFalse(any(name == 'late' for _, name, _, _ in pairs), 'в P — снимок сообщения на момент выдачи')
+
+
+class CaptureRegressionsTest(SnapshotsAsyncContractCase):
+    """Дефекты 1.15б, найденные при открытии 1.15в (записка §8.8): состояние ядра и аргументы комнаты с корнем-тулом."""
+
+    async def test_kernel_state_carries_identifier_texts(self):
+        kernel = self.make_snapshot_kernel()
+        room_id, root_id = self.room(kernel)
+
+        async def hold(**kwargs):
+            while True:
+                await asyncio.sleep(0.02)
+        self.register(kernel, 'timed', hold, default_timeout=60)
+        held = self.launch(kernel, root_id, 'timed')
+        await self.wait_for(lambda: len(kernel.tools.kernel_get_running_tools_atomic()) >= 2)
+        context = self.context(kernel, notifications=False)
+        frame = context.capture_frame()
+        state = self.records(frame, frame_records.LABEL_KERNEL_STATE)
+        self.assertEqual(len(state), 1)
+        counters = dict(state[0].fields[1])
+        self.assertIn(held.value, counters, 'идентификатор — текстом, как у всех записей кадра')
+        self.assertIsInstance(counters[held.value], int)
+        self.assertEqual(self.unpacked(frame, frame_records.LABEL_KERNEL_STATE)[0].fields[1], state[0].fields[1])
+
+    async def test_tool_rooted_room_arguments_travel(self):
+        from kernel.entities.activity import ToolLaunchParams
+        kernel = self.make_snapshot_kernel()
+        room_id, root_id = self.room(kernel)
+
+        async def inner(x):
+            return None
+        self.register(kernel, 'inner', inner, (A('x'),))
+        self.register_tool_room(kernel, 'tool_room', ())
+        tool_room = self.launch(kernel, root_id, 'tool_room', (('tool', ToolLaunchParams('inner', (('x', '1'),))),))
+        context = self.context(kernel, notifications=False)
+        frame = context.capture_frame()
+        record = self.activity_record(frame, tool_room)
+        arguments = dict(record.fields[7])
+        self.assertEqual(arguments['tool'], ToolLaunchParams('inner', (('x', '1'),)))
+        unpacked = {r.fields[1]: r for r in self.unpacked(frame, frame_records.LABEL_ACTIVITY)}[tool_room.value]
+        self.assertEqual(dict(unpacked.fields[7])['tool'], ToolLaunchParams('inner', (('x', '1'),)),
+                         'сторона без ядра получает те же параметры запуска')

@@ -1,0 +1,214 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Воскрешение тел и состояние модулей при загрузке (ТЗ 1.15 §3 «1.15в» п.6–7, 11; записка §8.4; арх 060, 090 §3):
+тело у каждой инструментальной активности, спец-корутина для тула без владельца, функция-проверка через подмену
+события, обрыв по секретному аргументу, ждун комнаты, джиттер, `restore_state` под замком по режиму, флаг загрузки,
+счётчики таймаутов."""
+import asyncio
+
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
+from kernel.snapshots import LoadParams, TOOL_ACTIVITY_RESTORING
+from kernel.tools import OUTCOME_ERROR, SECRET_PLACEHOLDER
+from tests.contract.kernel.snapshots._support import (DEADLINE, SnapshotsAsyncContractCase, as_module, module_state,
+                                                       world_view)
+from tests.contract.kernel.tools_manager._support import TOOL_FINISHED
+
+SET = 'restore'
+RESTORE_SILENCE = ('snapshots.combinatorial_load',)
+
+
+async def allow():
+    return True
+
+
+class _ResurrectionMixin:
+    async def running(self, kernel):
+        return {record.activity_id: record for record in kernel.tools.kernel_get_running_tools_atomic()}
+
+    async def world_with_tools(self, kernel):
+        """Комната; в ней тулы `snap_hold`, `snap_secret` (секрет), `snap_checked` (с функцией-проверкой)."""
+        room_id, root_id = self.room(kernel)
+        hold = self.launch(kernel, root_id, 'snap_hold')
+        secret = self.launch(kernel, root_id, 'snap_secret', (('user', 'bob'), ('password', 'hunter2')))
+        checked = self.launch(kernel, root_id, 'snap_checked', launch_check=allow)
+        await self.wait_for(lambda: len(module_state('snap_restore').BODY_RUNS) >= 3)
+        return room_id, root_id, hold, secret, checked
+
+
+class ResurrectionTest(_ResurrectionMixin, SnapshotsAsyncContractCase):
+    async def test_every_tool_activity_gets_a_body(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        room_id, root_id, hold, secret, checked = await self.world_with_tools(kernel)
+        frame = self.snapshot_i(kernel)
+        record = kernel.activities.kernel_get_activity_info_atomic(secret)
+        self.assertEqual(dict(record.arguments)['password'], SECRET_PLACEHOLDER['en'], 'секрет в записи — заглушка')
+        finished = self.collect(kernel, TOOL_FINISHED)
+        state.BODY_RUNS.clear()
+        outcome = await self.load_world(kernel, frame)
+        self.assertEqual(outcome.bodies, 3, 'три тела воскрешены, ждун комнаты — отдельно')
+        await self.wait_for(lambda: len(state.BODY_RUNS) >= 3)
+        kinds = {run[1]: run[2] for run in state.BODY_RUNS}
+        self.assertEqual(kinds, {'snap_hold': 'continue', 'snap_secret': 'abort', 'snap_checked': 'restart'})
+        self.assertEqual({run[3] for run in state.BODY_RUNS}, {False}, 'в воскрешённых телах флаг загрузки ложь')
+        self.assertEqual({run[5] for run in state.BODY_RUNS}, {'snap_restore'}, 'идентичность тела — владелец')
+        calls = {call[1]: call for call in state.TOOL_RESTORE_CALLS}
+        self.assertEqual(set(calls), {'snap_hold', 'snap_secret', 'snap_checked'})
+        self.assertEqual(calls['snap_hold'][2], {'step': 1}, 'состояние тула из кадра')
+        self.assertTrue(all(call[4] and call[5] for call in calls.values()), 'под замком, во время загрузки')
+        self.assertEqual(state.CHECK_CALLS, [True], 'функция-проверка возвращена подменой и позвана до тела')
+        await self.wait_gone(kernel, secret)
+        self.assertFalse(kernel.activities.kernel_activity_exists_atomic(secret), 'обрыв завершил активность')
+        self.assertEqual([payload.outcome for payload in finished if payload.activity_id == secret], ['result'])
+        running = await self.running(kernel)
+        self.assertEqual({running[hold].tool_name, running[checked].tool_name}, {'snap_hold', 'snap_checked'})
+        self.assertIn(room_id, running, 'ждун комнаты переподвешен')
+        self.assert_no_warnings(kernel, allowed=RESTORE_SILENCE)
+
+    async def test_tool_without_owner_gets_the_kernel_coroutine(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        room_id, root_id = self.room(kernel)
+        hold = self.launch(kernel, root_id, 'snap_hold')
+        await self.wait_for(lambda: len(module_state('snap_restore').BODY_RUNS) >= 1)
+        frame = self.snapshot_i(kernel)
+        await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
+
+        orphaned = self.make_snapshot_kernel()
+        finished = self.collect(orphaned, TOOL_FINISHED)
+        await self.load_world(orphaned, frame)
+        await self.wait_gone(orphaned, hold)
+        done = [payload for payload in finished if payload.activity_id == hold]
+        self.assertEqual([payload.outcome for payload in done], [OUTCOME_ERROR])
+        self.assertIn('snap_restore', done[0].error_text, 'ошибка называет модуль-владельца')
+        self.assertIn('snap_hold', done[0].error_text)
+        self.assertTrue(self.notifications(orphaned, 'snapshots.restore_owner_missing', SEVERITY_WARNING))
+        self.assertTrue(orphaned.activities.kernel_activity_exists_atomic(root_id), 'корневая живёт дальше')
+
+    async def test_check_not_returned_aborts_the_activity(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        room_id, root_id = self.room(kernel)
+        checked = self.launch(kernel, root_id, 'snap_checked', launch_check=allow)
+        await self.wait_for(lambda: len(state.BODY_RUNS) >= 1)
+        frame = self.snapshot_i(kernel)
+        state.GIVE_CHECK = False
+        seen = self.collect(kernel, TOOL_ACTIVITY_RESTORING)
+        finished = self.collect(kernel, TOOL_FINISHED)
+        state.BODY_RUNS.clear()
+        await self.load_world(kernel, frame)
+        self.assertEqual([(p.activity_id, p.tool_name, p.owner, p.launch_check) for p in seen],
+                         [(checked, 'snap_checked', 'snap_restore', None)])
+        await self.wait_gone(kernel, checked)
+        done = [payload for payload in finished if payload.activity_id == checked]
+        self.assertEqual([payload.outcome for payload in done], [OUTCOME_ERROR])
+        self.assertEqual(state.BODY_RUNS, [], 'тело модуля не вызывалось')
+        self.assertTrue(self.notifications(kernel, 'snapshots.restore_check_missing', SEVERITY_WARNING))
+
+    async def test_invalid_body_from_module_is_an_error_not_a_crash(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        room_id, root_id = self.room(kernel)
+        hold = self.launch(kernel, root_id, 'snap_hold')
+        await self.wait_for(lambda: len(state.BODY_RUNS) >= 1)
+        frame = self.snapshot_i(kernel)
+        finished = self.collect(kernel, TOOL_FINISHED)
+        import modules.snap_restore.main as main
+        original = main.restore_tool_state
+        main.restore_tool_state = lambda ctx, activity, i, p, params: 'not a coroutine function'
+        try:
+            await self.load_world(kernel, frame)
+        finally:
+            main.restore_tool_state = original
+        await self.wait_gone(kernel, hold)
+        self.assertEqual([payload.outcome for payload in finished if payload.activity_id == hold], [OUTCOME_ERROR])
+        self.assertTrue(self.notifications(kernel, 'snapshots.restore_body_invalid', SEVERITY_ERROR))
+
+    async def test_jitter_spreads_starts_without_holding_the_lock(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        room_id, root_id = self.room(kernel)
+        total = 150
+        for _ in range(total):
+            self.launch(kernel, root_id, 'snap_hold')
+        await self.wait_for(lambda: len(state.BODY_RUNS) >= total)
+        frame = self.snapshot_i(kernel)
+        state.BODY_RUNS.clear()
+        params = LoadParams(jitter_threshold=100, jitter_factor=0.02)
+        materialized = await self.materialize(kernel, frame, params=params)
+        started = kernel.acts.kernel_get_act_atomic('sys.time.monotonic').run().value
+        self.set_snapshot(kernel, materialized, params)
+        held = kernel.acts.kernel_get_act_atomic('sys.time.monotonic').run().value - started
+        self.assertLess(held, 1.0, 'атомарная операция тела не ждёт')
+        await self.wait_for(lambda: len(state.BODY_RUNS) >= total, seconds=DEADLINE)
+        starts = sorted(run[4] for run in state.BODY_RUNS)
+        self.assertGreater(starts[-1] - starts[0], 0.05, 'тела свыше порога стартуют вразброс')
+        self.assertLess(starts[99] - starts[0], starts[-1] - starts[0], 'первые сто — без задержки')
+        self.assertEqual(len(await self.running(kernel)), total + 1)
+
+    async def test_restore_state_under_lock_by_mode(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        state.COUNT = 7
+        frame = self.snapshot_i(kernel)
+        state.COUNT = 0
+        params = LoadParams(module_state='skip')
+        await self.load_world(kernel, frame, params=params)
+        self.assertEqual(state.RESTORE_CALLS, [], 'режим «не грузить» — функция не зовётся')
+        self.assertEqual(state.COUNT, 0)
+        await self.load_world(kernel, frame)
+        self.assertEqual(len(state.RESTORE_CALLS), 1)
+        i_state, p_list, received, under_lock, loading = state.RESTORE_CALLS[0]
+        self.assertEqual((i_state['count'], p_list, under_lock, loading), (7, (), True, True))
+        self.assertIsInstance(received, LoadParams)
+        self.assertEqual(state.COUNT, 7)
+
+    async def test_restore_state_receives_the_tail(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        context = self.context(kernel, notifications=False)
+        state.COUNT = 1
+        base = context.capture_frame()
+        state.COUNT = 3
+        first = context.try_capture_p_frame()
+        state.COUNT = 4
+        second = context.try_capture_p_frame()
+        self.release(kernel, context)
+        state.COUNT = 0
+        await self.load_world(kernel, base, (first, second))
+        self.assertEqual(state.RESTORE_CALLS[-1][1], ({'delta': 2}, {'delta': 1}))
+        self.assertEqual(state.COUNT, 4)
+
+    async def test_timeout_counters_are_restored(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        room_id, root_id = self.room(kernel)
+        timed = self.launch(kernel, root_id, 'snap_timed')
+        await self.wait_for(lambda: dict(kernel.tools.timeout_counters()).get(timed, 0) >= 2)
+        kernel.globals.kernel_pause_world_atomic()
+        try:
+            ticks = dict(kernel.tools.timeout_counters())[timed]
+            frame = self.snapshot_i(kernel)
+            await self.load_world(kernel, frame)
+            self.assertEqual(dict(kernel.tools.timeout_counters())[timed], ticks, 'отсчёт продолжается с места')
+        finally:
+            kernel.globals.kernel_resume_world_atomic()
+
+    async def test_room_waiter_finishes_room_after_restore(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        room_id, root_id = self.room(kernel)
+        inner_room, inner_root = self.room(kernel, emitter=root_id)
+        frame = self.snapshot_i(kernel)
+        await self.load_world(kernel, frame)
+        self.assertEqual(world_view(self.snapshot_i(kernel)).keys(), world_view(frame).keys())
+        with as_module('tester'):
+            kernel.activities.kernel_finish_activity_atomic(inner_root)
+        await self.wait_gone(kernel, inner_room)
+        self.assertTrue(kernel.activities.kernel_activity_exists_atomic(root_id))

@@ -315,11 +315,13 @@ class PrintCallTest(ToolsAsyncContractCase):
 
 
 class PerToolTripleTest(ToolsAsyncContractCase):
-    async def test_tool_state_triple_is_an_interface_until_snapshots(self):
+    async def test_timeout_counters_name_executions_with_timeout(self):
         kernel = self.make_tools_kernel()
         self.register(kernel, 'x')
+        self.register(kernel, 'timed', default_timeout=60)
         room_id, root = self.room(kernel)
-        with self.assertRaises(NotImplementedError) as caught:
-            kernel.tools._restore_tool_state(root, None)
-        self.assertIn('1.15', str(caught.exception))
         self.assertEqual(kernel.tools.timeout_counters(), ())
+        held = self.launch(kernel, root, 'timed')
+        await self.wait_for(lambda: len(kernel.tools.kernel_get_running_tools_atomic()) >= 2)
+        counters = dict(kernel.tools.timeout_counters())
+        self.assertEqual(set(counters), {held}, 'счётчики — только у исполнений с ненулевым таймаутом')

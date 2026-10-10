@@ -14,15 +14,15 @@ import sys
 from kernel.serialization import kernel_deserialize_non_atomic
 from kernel.serialization.record import Record
 from kernel.serialization.structural import LABEL_BODY, DetachedUnpackContext
-from kernel.snapshots import CaptureSettings, FRAME_I, FRAME_P, records as frame_records
+from kernel.snapshots import CaptureSettings, FRAME_I, FRAME_P, LoadParams, MergeRules, records as frame_records
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import (ToolsAsyncContractCase, ToolsContractCase, as_activity,
                                                           as_module)
 from tests.contract.sync._support import DEADLINE
 
 __all__ = ('SnapshotsContractCase', 'SnapshotsAsyncContractCase', 'as_module', 'as_activity', 'DEADLINE', 'set_dir',
-           'module_state', 'FRAME_I', 'FRAME_P', 'CaptureSettings', 'frame_records', 'Record', 'SETS_DIR',
-           'WARNING_THRESHOLD')
+           'module_state', 'FRAME_I', 'FRAME_P', 'CaptureSettings', 'LoadParams', 'MergeRules', 'frame_records',
+           'Record', 'SETS_DIR', 'WARNING_THRESHOLD', 'world_view', 'globals_view', 'states_view', 'body_bytes')
 
 SETS_DIR = os.path.join(ROOT, 'tests', '_dummies', 'snapshots')
 #: Порог замера функций состояния в тестах: медленная фикстура держит 30 мс, обычная — микросекунды.
@@ -39,6 +39,63 @@ def set_dir(name):
 def module_state(name):
     """Модуль `state` фикстуры (`modules.<имя>.state`), уже импортированный её `init`."""
     return sys.modules[f'modules.{name}.state']
+
+
+# --- вид мира по записям кадра: сравнение «до/после» загрузки без ссылок на живые объекты -------------------------
+
+def _chunk_sig(record):
+    """Подпись чанка из записи: текстовый — (id, текст, подсказка, расширение, мета); бинарный — (id, размер, …)."""
+    label = record.label
+    if label == frame_records.LABEL_TEXT_CHUNK:
+        payload = ('t', record.fields[4])
+    elif label in (frame_records.LABEL_BINARY_CHUNK_BODY_REF, frame_records.LABEL_BINARY_CHUNK_INLINE,
+                   frame_records.LABEL_BINARY_CHUNK_FILE):
+        payload = ('b', record.fields[4])
+    else:
+        raise AssertionError(f'чанк в записи сообщения — текстовый или бинарный, получено 0x{label:04X}')
+    return (record.fields[1], payload, record.fields[2], record.fields[3],
+            tuple(sorted(frame_records.meta_pairs(record.fields[-1]))))
+
+
+def _message_sig(record):
+    _v, identifier, author_kind, author, time, _generation, meta, chunks = record.fields
+    return (identifier, author_kind, author, time, tuple(sorted(frame_records.meta_pairs(meta))),
+            tuple(_chunk_sig(chunk) for chunk in chunks))
+
+
+def world_view(frame):
+    """Вид мира из записей активностей I-кадра: `{id: (вид, эмиттер, комната, имя тула, владелец, аргументы,
+    проверка, время создания, родословная, корневая ли, мета, лента | None, id корневой, изоляция)}`. Поколения
+    (ленты и сообщений) в вид не входят — канон 090 §1.1: счётчики не восстанавливаются."""
+    out = {}
+    for record in frame.records:
+        if record.label != frame_records.LABEL_ACTIVITY:
+            continue
+        (_v, identifier, kind, emitter, room, tool_name, tool_owner, arguments, launch_checked, created, lineage,
+         is_root, meta, feed, root_id, isolation) = record.fields
+        feed_view = None
+        if feed is not None:
+            feed_view = tuple(_message_sig(message) for message in frame_records.feed_messages(feed))
+        out[identifier] = (kind, emitter, room, tool_name, tool_owner, arguments, launch_checked, created,
+                           tuple(card.fields[1:] for card in lineage), is_root,
+                           tuple(sorted(frame_records.meta_pairs(meta))), feed_view, root_id, isolation)
+    return out
+
+
+def globals_view(frame):
+    return {record.fields[1]: record.fields[2] for record in frame.records
+            if record.label == frame_records.LABEL_GLOBAL_VAR}
+
+
+def states_view(frame, label):
+    """Состояния модулей или тулов из кадра: `{имя | id: (вид, значение)}`."""
+    return {record.fields[1]: (record.fields[2], record.fields[3]) for record in frame.records if record.label == label}
+
+
+def body_bytes(values):
+    """Байты вложенных тел из значений кадра (сторона без ядра), по порядку записей."""
+    return tuple(bytes(value.fields[3]) for value in values
+                 if isinstance(value, Record) and value.label == LABEL_BODY and value.fields[2] == 'bytes')
 
 
 class _SnapshotsMixin:
@@ -99,6 +156,31 @@ class _SnapshotsMixin:
             if record.label == frame_records.LABEL_ACTIVITY and record.fields[1] == activity_id.value:
                 return record
         return None
+
+    # --- загрузка (1.15в) ---
+
+    @staticmethod
+    async def materialize(kernel, i_frame, p_frames=(), bodies=None, params=None, module='tester'):
+        with as_module(module):
+            return await kernel.snapshots.kernel_materialize_snapshot_async(i_frame, p_frames, bodies, params)
+
+    @staticmethod
+    def set_snapshot(kernel, materialized, params=None, module='tester'):
+        with as_module(module):
+            return kernel.snapshots.kernel_set_snapshot_long_atomic(materialized, params)
+
+    async def load_world(self, kernel, i_frame, p_frames=(), bodies=None, params=None, module='tester'):
+        """Две фазы подряд от имени модуля; возвращает итог вливания."""
+        materialized = await self.materialize(kernel, i_frame, p_frames, bodies, params, module)
+        return self.set_snapshot(kernel, materialized, params, module)
+
+    def snapshot_i(self, kernel, **settings):
+        """Свежий контекст → один I-кадр (контекст тут же освобождён): вид мира для сравнения."""
+        context = self.context(kernel, **settings)
+        try:
+            return context.capture_frame()
+        finally:
+            self.release(kernel, context)
 
     @staticmethod
     def feed_texts(activity_record):
