@@ -654,6 +654,8 @@ tool = [
     "append_binary_file",
     "append_markdown_section",
     "append_to_file",
+    "apply_diff",
+    "apply_patch",
     "archive_extract",
     "archive_list",
     "archive_tree",
@@ -667,6 +669,7 @@ tool = [
     "check_model_updates",
     "check_port",
     "convert_document",
+    "copy_file",
     "create_agent",
     "create_agent_extended",
     "create_agent_graph",
@@ -681,12 +684,14 @@ tool = [
     "create_shading_global_disk",
     "create_shading_virtual_disk",
     "create_virtual_disk",
+    "delete_file",
     "delete_global_disk",
     "delete_model",
     "delete_virtual_disk",
     "describe_db_table",
     "describe_package",
     "describe_table",
+    "diff_files",
     "directory_tree",
     "display",
     "download",
@@ -752,6 +757,7 @@ tool = [
     "image_to_ascii",
     "image_watermark",
     "insert_into_document",
+    "insert_into_file",
     "insert_svg",
     "interroom_edit_message",
     "interroom_find_activities",
@@ -854,7 +860,6 @@ tool = [
     "send_email",
     "send_message",
     "set_affinity",
-    "set_current_directory",
     "set_priority",
     "set_role",
     "tar",
@@ -1176,6 +1181,9 @@ setting = [
     "formats.native_types",
     "formats.table",
     "forward_group.heading_format",
+    "fuzzy.margin",
+    "fuzzy.suggest_count",
+    "fuzzy.threshold",
     "gc.suspects_threshold",
     "gc.tick_min",
     "generation.cancel_powerless_policy",
@@ -1432,15 +1440,19 @@ setting = [
     "tools.default_maxsplit",
     "tools.default_sub_count",
     "tools.deny_read_during_recording",
+    "tools.edit_snippet_lines",
     "tools.get_markdown_toc_level",
     "tools.list_filter",
     "tools.max_patterns",
+    "tools.patch_fuzz",
+    "tools.read_line_numbers",
     "tools.read_max_len",
     "tools.rename.<сервер>.<mcp_имя>",
     "tools.required.<сервер>.<тул>",
     "tools.required_default",
     "tools.restore.<сервер>.<тул>",
     "tools.search_content_ext",
+    "tools.search_content_max_results",
     "tools.search_content_max_size",
     "tools.search_max_depth",
     "tools.search_max_results",
@@ -1721,12 +1733,12 @@ global_variable = 3
 act = 114
 assertion = 202
 effector = 37
-tool = 223
+tool = 228
 event_semantic = 27
 event_derived = 100
 event_module = 5
 meta_key = 70
-setting = 393
+setting = 400
 notification = 182
 module = 43
 conflicts = 84
