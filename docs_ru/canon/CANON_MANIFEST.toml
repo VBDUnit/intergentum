@@ -12,7 +12,7 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "9fb988743915849802608ce42757b9ba"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "2ea726203bff5ebcf36f7029f1da86cb"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "0c01a861d54f65fd66aa5bd57b64d6ab"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "e4427b6c4e12d42dce8aaf6d05e0e746"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "90e12136e042adfeed3810b3f5a96acb"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "4c2de68a44bad3cf60399eabb596a923"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "28242b811ebcbcddd2b47676b46d8d66"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -27,7 +27,7 @@
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "f45340f0899819c3e3ad50faaa3f91cd"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9ab274045c9e7d953ff48982b0ae94f8"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
-"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "11a031a7a6195eb37297479c6f608142"
+"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "42262f1cb138897a413250eeacbb5046"
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "a73c582450e2d29d60dc49f9525a3740"
 "docs_ru/canon/architecture/modules/appendix_budget_guard_research_tokens.md" = "9e6401ff13c9613262dd040ffd9c2aa5"
 "docs_ru/canon/architecture/modules/appendix_draft_agent_model_selection_methodology.md" = "0b3a82e78ed7e7cc85dfd5fdd0c4b91c"
@@ -330,3 +330,8 @@ files = 151
 date = "2026-10-08"
 verdict = "Уточнения по механикам stdio и режимам первичной загрузки ядра"
 files = 151
+
+[[history]]
+date = "2026-10-10"
+verdict = "Уточнена механика рассылок и глобального лока для снапшотов"
+files = 152
