@@ -11,5 +11,5 @@ def kernel_add_message_atomic(ctx):
 
 
 def subscribe_non_atomic(ctx, handler):
-    ctx.kernel_subscribe_atomic('snapshot_taken_non_atomic', handler)
+    ctx.kernel_subscribe_atomic('frame_released_non_atomic', handler)
     return None

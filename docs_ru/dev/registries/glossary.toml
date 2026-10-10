@@ -161,7 +161,6 @@ kernel_function = [
     "kernel_global_set_atomic",
     "kernel_global_try_get_atomic",
     "kernel_has_stdio_handle_atomic",
-    "kernel_hash",
     "kernel_hold_block_file_atomic",
     "kernel_hold_swap_files_atomic",
     "kernel_index_block_file_atomic",
@@ -171,7 +170,6 @@ kernel_function = [
     "kernel_is_file_used_by_block_atomic",
     "kernel_is_snapshot_loading_atomic",
     "kernel_load_modules_non_atomic",
-    "kernel_local_environment",
     "kernel_mark_block_corrupted_atomic",
     "kernel_mark_chunk_corrupted_atomic",
     "kernel_materialize_snapshot_async",
@@ -292,8 +290,10 @@ kernel_class = [
 ]
 
 global_variable = [
+    "kernel_hash",
     "kernel_language",
     "kernel_local_cpu_count",
+    "kernel_local_environment",
     "kernel_pause",
 ]
 
@@ -1739,9 +1739,9 @@ module = [
 ]
 
 [counts]
-kernel_function = 258
+kernel_function = 256
 kernel_class = 26
-global_variable = 3
+global_variable = 5
 act = 114
 assertion = 202
 effector = 37
@@ -1753,4 +1753,4 @@ meta_key = 70
 setting = 400
 notification = 182
 module = 43
-conflicts = 96
+conflicts = 94

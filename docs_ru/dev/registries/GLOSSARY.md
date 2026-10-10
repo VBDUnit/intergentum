@@ -4,9 +4,9 @@
 
 | Вид | Имён |
 |---|---|
-| Функции ядра | 258 |
+| Функции ядра | 256 |
 | Классы ядра | 26 |
-| Глобальные переменные ядерного сегмента | 3 |
+| Глобальные переменные ядерного сегмента | 5 |
 | Акты внешнего взаимодействия | 114 |
 | Утверждения | 202 |
 | Эффекторы | 37 |
@@ -18,7 +18,7 @@
 | Настройки | 400 |
 | Оповещения | 182 |
 | Модули | 43 |
-| **Конфликты** | **96** |
+| **Конфликты** | **94** |
 
 ### Пропущено по правилам
 
@@ -193,7 +193,6 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_global_set_atomic` | — | kernel/globals/manager.py:299, kernel/modules/context.py:698, kernel/modules/protocol.py:269 |  |
 | `kernel_global_try_get_atomic` | — | kernel/globals/manager.py:295, kernel/modules/context.py:702, kernel/modules/protocol.py:271 |  |
 | `kernel_has_stdio_handle_atomic` | — | kernel/channels/manager.py:295, kernel/modules/context.py:735, kernel/modules/protocol.py:282 |  |
-| `kernel_hash` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | — | без классового постфикса |
 | `kernel_hold_block_file_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:1022 |  |
 | `kernel_hold_swap_files_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | — |  |
 | `kernel_index_block_file_atomic` | — | kernel/blocks/manager.py:485 |  |
@@ -203,7 +202,6 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_is_file_used_by_block_atomic` | — | kernel/blocks/manager.py:899, kernel/modules/context.py:435, kernel/modules/protocol.py:145 |  |
 | `kernel_is_snapshot_loading_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_idle_guard.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/modules/context.py:201, kernel/modules/protocol.py:49, kernel/snapshots/manager.py:387 |  |
 | `kernel_load_modules_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/manager.py:164 |  |
-| `kernel_local_environment` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | — | без классового постфикса |
 | `kernel_mark_block_corrupted_atomic` | — | kernel/blocks/manager.py:721 |  |
 | `kernel_mark_chunk_corrupted_atomic` | — | kernel/activities/manager.py:316 |  |
 | `kernel_materialize_snapshot_async` | — | kernel/modules/context.py:186, kernel/modules/protocol.py:42, kernel/snapshots/manager.py:362 |  |
@@ -332,8 +330,10 @@ _объявлены в `040` §5.1; классового постфикса у �
 
 | Имя | Док | Код | Примечание |
 |---|---|---|---|
+| `kernel_hash` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | — |  |
 | `kernel_language` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_local_cpu_count` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
+| `kernel_local_environment` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | — |  |
 | `kernel_pause` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_archives.md, docs_ru/canon/architecture/modules/architecture_module_clipboard.md, docs_ru/canon/architecture/modules/architecture_module_compress.md, docs_ru/canon/architecture/modules/architecture_module_documents.md, docs_ru/canon/architecture/modules/architecture_module_download.md, docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_local_engines.md, docs_ru/canon/architecture/modules/architecture_module_loop_guard.md, docs_ru/canon/architecture/modules/architecture_module_process_manager.md, docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/architecture/modules/architecture_module_recorder.md, docs_ru/canon/architecture/modules/architecture_module_resource_locks.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_shell_commands.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md, docs_ru/canon/architecture/modules/architecture_module_typhon_light.md, docs_ru/canon/concept/kernel/concept_040_kernel.md | — |  |
 
 ## Акты внешнего взаимодействия
@@ -1880,10 +1880,8 @@ _канонические имена по именам арх-доков_
 - `kernel_global_set_atomic` — есть в коде (kernel/globals/manager.py:299, kernel/modules/context.py:698, kernel/modules/protocol.py:269), нет в доках
 - `kernel_global_try_get_atomic` — есть в коде (kernel/globals/manager.py:295, kernel/modules/context.py:702, kernel/modules/protocol.py:271), нет в доках
 - `kernel_has_stdio_handle_atomic` — есть в коде (kernel/channels/manager.py:295, kernel/modules/context.py:735, kernel/modules/protocol.py:282), нет в доках
-- `kernel_hash` — функция ядра без классового постфикса (`000`: таких не существует)
 - `kernel_index_block_file_atomic` — есть в коде (kernel/blocks/manager.py:485), нет в доках
 - `kernel_is_file_used_by_block_atomic` — есть в коде (kernel/blocks/manager.py:899, kernel/modules/context.py:435, kernel/modules/protocol.py:145), нет в доках
-- `kernel_local_environment` — функция ядра без классового постфикса (`000`: таких не существует)
 - `kernel_mark_block_corrupted_atomic` — есть в коде (kernel/blocks/manager.py:721), нет в доках
 - `kernel_mark_chunk_corrupted_atomic` — есть в коде (kernel/activities/manager.py:316), нет в доках
 - `kernel_materialize_snapshot_async` — есть в коде (kernel/modules/context.py:186, kernel/modules/protocol.py:42, kernel/snapshots/manager.py:362), нет в доках

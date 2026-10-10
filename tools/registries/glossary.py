@@ -190,18 +190,34 @@ def _canon_docs(root):
         yield catalog
 
 
+#: Где ядро публикует переменные ядерного сегмента в коде: константы-имена менеджера глобальных (`PAUSE_NAME`,
+#: `KERNEL_HASH_NAME`, `ENVIRONMENT_NAME`, …) — второй источник имён переменных рядом с `040` §5: канон вправе
+#: упоминать переменную в любом разделе (`kernel_hash` — в 090), и это не делает её функцией.
+KERNEL_SEGMENT_CODE = ('kernel/globals/manager.py', 'kernel/language.py')
+
+
 def _kernel_segment_variables(root):
-    """Имена переменных ядерного сегмента из `040` §5 (до следующего раздела `## `): у переменных постфиксов не бывает."""
+    """Имена переменных ядерного сегмента: из `040` §5 (до следующего раздела `## `) и из строковых констант имён в
+    коде менеджера глобальных; у переменных постфиксов не бывает."""
+    out = set()
     path = os.path.join(root, KERNEL_DOCS, 'architecture_040_kernel.md')
-    if not os.path.exists(path):
-        return frozenset()
-    text = _read(path)
-    start = text.find(KERNEL_SEGMENT_SECTION)
-    if start < 0:
-        return frozenset()
-    end = text.find('\n## ', start + len(KERNEL_SEGMENT_SECTION))
-    chunk = text[start:end if end > 0 else len(text)]
-    return frozenset(t for t in _tokens(chunk) if t.startswith('kernel_') and _postfix(t) is None)
+    if os.path.exists(path):
+        text = _read(path)
+        start = text.find(KERNEL_SEGMENT_SECTION)
+        if start >= 0:
+            end = text.find('\n## ', start + len(KERNEL_SEGMENT_SECTION))
+            chunk = text[start:end if end > 0 else len(text)]
+            out.update(t for t in _tokens(chunk) if t.startswith('kernel_') and _postfix(t) is None)
+    for rel in KERNEL_SEGMENT_CODE:
+        path = os.path.join(root, rel)
+        if not os.path.exists(path):
+            continue
+        for node in ast.walk(ast.parse(_read(path))):
+            if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str) and node.value.value.startswith('kernel_')
+                    and _postfix(node.value.value) is None):
+                out.add(node.value.value)
+    return frozenset(out)
 
 
 def _sentence_of(text, position):

@@ -23,9 +23,10 @@ class EnumerationConstantsTest(FmaosTestCase):
     def test_frame_kinds(self):
         constants = (action_context.FRAME_MODULE_FUNCTION, action_context.FRAME_TOOL_BODY, action_context.FRAME_HANDLER,
                      action_context.FRAME_ACT, action_context.FRAME_PUBLIC_FUNCTION, action_context.FRAME_EFFECTOR,
-                     action_context.FRAME_ATOMIC_OPERATION, action_context.FRAME_TASK)
+                     action_context.FRAME_ATOMIC_OPERATION, action_context.FRAME_TASK,
+                     action_context.FRAME_SNAPSHOT_LOAD)
         self.assertEqual(constants, ('module_function', 'tool_body', 'handler', 'act', 'public_function', 'effector',
-                                     'atomic_operation', 'task'))
+                                     'atomic_operation', 'task', 'snapshot_load'))
         self.assertEqual(action_context.FRAME_KINDS, frozenset(constants))
 
     def test_gate_kinds(self):
