@@ -78,7 +78,6 @@ kernel_function = [
     "kernel_emit_lazy_atomic",
     "kernel_emit_lazy_non_atomic",
     "kernel_emit_non_atomic",
-    "kernel_environment",
     "kernel_event_kind_exists_atomic",
     "kernel_expand_includes_async",
     "kernel_expand_includes_non_atomic",
@@ -168,6 +167,7 @@ kernel_function = [
     "kernel_is_file_used_by_block_atomic",
     "kernel_is_snapshot_loading_atomic",
     "kernel_load_modules_non_atomic",
+    "kernel_local_environment",
     "kernel_mark_block_corrupted_atomic",
     "kernel_module_exists_atomic",
     "kernel_normalize_type_hint_atomic",
@@ -885,17 +885,19 @@ event_semantic = [
     "atomic_act_run_after_atomic",
     "atomic_act_run_before_atomic",
     "broadcast_arrived_atomic",
+    "capture_context_creating_atomic",
     "error_raised_atomic",
     "error_raised_non_atomic",
+    "frame_captured_atomic",
+    "frame_collected_atomic",
+    "frame_released_non_atomic",
     "global_var_changed_non_atomic",
     "global_var_read_non_atomic",
     "module_loaded_atomic",
     "module_loading_atomic",
     "module_unloaded_atomic",
     "module_unloading_atomic",
-    "snapshot_before_taken_atomic",
     "snapshot_loaded_atomic",
-    "snapshot_taken_non_atomic",
     "system_shutting_down_atomic",
     "tool_activity_finished_atomic",
     "tool_body_finished_after_delete_atomic",
@@ -905,6 +907,7 @@ event_derived = [
     "after_kernel_add_message_atomic",
     "after_kernel_add_multi_messages_atomic",
     "after_kernel_add_tool_call_message_atomic",
+    "after_kernel_concatenate_text_chunks_atomic",
     "after_kernel_create_agent_activity_atomic",
     "after_kernel_create_agent_room_atomic",
     "after_kernel_create_capture_context_atomic",
@@ -955,6 +958,7 @@ event_derived = [
     "before_kernel_add_message_atomic",
     "before_kernel_add_multi_messages_atomic",
     "before_kernel_add_tool_call_message_atomic",
+    "before_kernel_concatenate_text_chunks_atomic",
     "before_kernel_create_agent_activity_atomic",
     "before_kernel_create_agent_room_atomic",
     "before_kernel_create_capture_context_atomic",
@@ -1718,11 +1722,11 @@ act = 114
 assertion = 202
 effector = 37
 tool = 223
-event_semantic = 25
-event_derived = 98
+event_semantic = 27
+event_derived = 100
 event_module = 5
 meta_key = 70
 setting = 393
 notification = 182
 module = 43
-conflicts = 87
+conflicts = 84
