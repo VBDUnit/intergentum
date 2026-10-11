@@ -25,7 +25,7 @@ from kernel.notifications import SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.serialization.record import Record
 from kernel.snapshots import records as fr
-from kernel.snapshots.capture import (Planned, Selection, StateCollector, capture_activity, coalesce,
+from kernel.snapshots.capture import (Planned, Selection, StateCollector, capture_activity, coalesce, feed_is_nested,
                                       notification_record)
 from kernel.snapshots.context import CaptureContext, Captured
 from kernel.snapshots.facts import FactsCollector
@@ -305,7 +305,7 @@ class KernelSnapshotManager(KernelSubsystem):
             plan = []
             for activity in kernel.activities._registry.values_snapshot():
                 if selection.contains(activity.id, activity.room_id):
-                    plan.append(Planned(fr.LABEL_ACTIVITY, capture_activity(activity)))
+                    plan.append(Planned(fr.LABEL_ACTIVITY, capture_activity(activity, feed_is_nested(settings, activity))))
                     check_deadline()
             plan += self._ready(fr.global_var(name, value) for name, value in kernel.globals.kernel_global_get_pairs_atomic())
             plan += self._ready(self._state_records(context, FRAME_I, selection))

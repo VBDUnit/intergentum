@@ -135,21 +135,30 @@ class KernelChannelManager(KernelSubsystem):
 
     # --- каналы миров вниз ---
 
-    def attach_world_channel(self, name, endpoint, *, source, protocol=PROTOCOL_NATIVE):
-        """Канал к дочернему миру (тело процессной комнаты): потребитель сообщений — тот, кто его открыл. Внутренняя
-        дверь ядра; модулям не отдаётся."""
-        channel = WorldChannel(self, endpoint, protocol, name=name, source=source)
-        if not self._channels.try_add(name, channel):
-            channel.close()
+    @atomic_operation('channels.attach_world')
+    def kernel_attach_world_channel_atomic(self, name, endpoint, *, source, protocol=PROTOCOL_NATIVE):
+        """Канал к дочернему миру (тело процессной комнаты) — присоединение к коллекции каналов миров под `KernelLock`
+        (ТЗ 1.15 §1 п.28: пока замок у держателя «замри», перепись миров не меняется). Потребитель сообщений — тот,
+        кто открыл канал. Оболочка комнаты `source` переходит в «тело подключено» (менеджер комнат). Внутренняя дверь
+        ядра; модулям не отдаётся. Занятое имя — `ValueError`, конечная точка закрыта."""
+        if self._channels.contains(name):
+            endpoint.close()
             raise ValueError(f'канал мира «{name}» уже открыт')
+        channel = WorldChannel(self, endpoint, protocol, name=name, source=source)
+        self._channels.set(name, channel)
+        self._kernel.rooms.world_channel_attached(channel)
         return channel
 
-    def detach_world_channel(self, name):
+    @atomic_operation('channels.detach_world')
+    def kernel_detach_world_channel_atomic(self, name):
+        """Исключить канал мира из коллекции под `KernelLock`; вернуть канал (закрывает его вызывающий, вне замка)
+        либо `None` — такого канала нет."""
         found, channel = self._channels.try_get(name)
-        if found:
-            self._channels.try_remove(name)
-            channel.close()
-        return found
+        if not found:
+            return None
+        self._channels.try_remove(name)
+        self._kernel.rooms.world_channel_detached(channel)
+        return channel
 
     def _world_channels(self):
         out = list(self._channels.values_snapshot())

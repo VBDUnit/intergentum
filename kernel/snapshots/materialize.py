@@ -66,6 +66,7 @@ class PreparedActivity:
     messages: tuple | None
     root_id: Identifier | None
     isolation: str | None
+    shell_state: str | None = None
 
 
 #: Запись хвоста P после материализации: метка и поля (у `ACTIVITY_CREATED` единственное поле — `PreparedActivity`).
@@ -341,10 +342,10 @@ def _meta_pairs(meta):
 
 def _prepare(record):
     """Распакованная запись активности → `PreparedActivity`."""
-    if not isinstance(record, Record) or record.label != fr.LABEL_ACTIVITY or len(record.fields) != 16:
+    if not isinstance(record, Record) or record.label != fr.LABEL_ACTIVITY or len(record.fields) != fr.ACTIVITY_FIELDS:
         raise SnapshotReferenceError(f'запись активности не по форме: {record!r:.80}')
     (_version, identifier, kind, emitter, room, tool_name, tool_owner, arguments, launch_checked, created, lineage,
-     is_root, meta, feed, root_id, isolation) = record.fields
+     is_root, meta, feed, root_id, isolation, shell_state) = record.fields
     what = f'активность {identifier}'
     if kind not in (AGENT, TOOL, ROOM):
         raise SnapshotReferenceError(f'{what}: вид {kind!r} не существует')
@@ -354,7 +355,7 @@ def _prepare(record):
     return PreparedActivity(_identifier(identifier, what), kind, _identifier(emitter, what), _identifier(room, what),
                             tool_name, tool_owner, tuple(arguments), bool(launch_checked), created,
                             tuple(_card(card) for card in lineage), bool(is_root), _meta_pairs(meta), messages,
-                            _identifier(root_id, what), isolation)
+                            _identifier(root_id, what), isolation, shell_state)
 
 
 def _check_references(activities, tail):

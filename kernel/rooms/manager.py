@@ -10,8 +10,11 @@
 import dataclasses
 
 from kernel.activities.errors import IsolationNotSupportedError
+from kernel.atomic import atomic_operation
 from kernel.channels.kinds import LaunchParams
-from kernel.entities.activity import ISOLATION_CONTAINER, ISOLATION_PROCESS
+from kernel.entities.activity import (ISOLATION_CONTAINER, ISOLATION_PROCESS, SHELL_ATTACHED, SHELL_CONNECTING,
+                                      RemoteRoomActivity)
+from kernel.entities.identifiers import IdentifierError, RoomId
 from kernel.events import FORM_SYNC
 from kernel.notifications import SEVERITY_WARNING
 from kernel.rooms.remote import RemoteRoom, remote_room_body_async
@@ -104,13 +107,56 @@ class KernelRoomManager(KernelSubsystem):
             raise RuntimeError(f'комната {room_id.value}: плана заказа нет — тело удалённой комнаты без создания')
         self._live.set(room_id, room)                # сначала в живые, потом из плана: перекачка находит её всегда
         self._plans.try_remove(room_id)
+        self._mark_connecting_atomic(room_id)
         return room
+
+    # --- состояния оболочки (ТЗ 1.15 §1 п.28): переходы — атомарные операции под KernelLock ---
+
+    def _shell(self, room_id):
+        activities = self._kernel.activities
+        if not activities.kernel_activity_exists_atomic(room_id):
+            return None
+        room = activities.kernel_get_activity_atomic(room_id)
+        return room if isinstance(room, RemoteRoomActivity) else None
+
+    @atomic_operation('rooms.connecting')
+    def _mark_connecting_atomic(self, room_id):
+        """Тело стартовало: процесс запускается, канала ещё нет — оболочка «соединяется с телом»."""
+        shell = self._shell(room_id)
+        if shell is not None:
+            shell._set_shell_state(SHELL_CONNECTING)
+
+    def world_channel_attached(self, channel):
+        """Шов менеджера каналов (под его атомарной операцией): канал мира присоединён — оболочка комнаты `source`
+        «тело подключено»; каналы с иным источником (тесты, встраивание) оболочки не имеют."""
+        shell = self._shell_of_source(channel.source)
+        if shell is not None:
+            shell._set_shell_state(SHELL_ATTACHED)
+
+    def world_channel_detached(self, channel):
+        """Шов менеджера каналов: канал исключён из коллекции — оболочка, если ещё жива, снова «соединяется»
+        (тело ещё не вышло; снос комнаты снимает запись сам)."""
+        shell = self._shell_of_source(channel.source)
+        if shell is not None:
+            shell._set_shell_state(SHELL_CONNECTING)
+
+    def _shell_of_source(self, source):
+        try:
+            room_id = RoomId(source)
+        except IdentifierError:                      # источник канала — не идентификатор комнаты (канал теста)
+            return None
+        return self._shell(room_id)
+
+    def _detach(self, room):
+        if room.channel is not None:
+            channel = self._kernel.channels.kernel_detach_world_channel_atomic(room.channel.name)
+            if channel is not None:
+                channel.close()
 
     def finish(self, room):
         self._live.try_remove(room.room_id)
         self._remember(room)
-        if room.channel is not None:
-            self._kernel.channels.detach_world_channel(room.channel.name)
+        self._detach(room)
 
     def reap(self, room):
         """Отделённый жнец: снос снаружи, остановка системы, крах тела — процесс уходит, не оставаясь зомби."""
@@ -125,8 +171,7 @@ class KernelRoomManager(KernelSubsystem):
         def done(handle):
             self._reapers.try_remove(room.room_id)
             self._remember(room)
-            if room.channel is not None:
-                self._kernel.channels.detach_world_channel(room.channel.name)
+            self._detach(room)
         handle = spawn_detached_kernel_task(room.reap_async, name=f'rooms.reaper:{room.room_id.value}', loop=loop,
                                             on_done=done)
         self._reapers.set(room.room_id, handle)

@@ -95,7 +95,7 @@ class RemoteRoom:
         handles = self.child._handles
         endpoint = ActEndpoint(kernel, read_talon=handles.stdout, write_talon=handles.stdin,
                                chunk_size=kernel.settings.transport_read_chunk_bytes, owns_talons=False, name=name)
-        self.channel = kernel.channels.attach_world_channel(name, endpoint, source=self.room_id.value)
+        self.channel = kernel.channels.kernel_attach_world_channel_atomic(name, endpoint, source=self.room_id.value)
         data, _holds = await self.channel.protocol.encode_object_async(self.plan.launch)
         self.channel.enqueue_service(data)
         if in_container:

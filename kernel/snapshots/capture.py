@@ -46,7 +46,7 @@ CapturedMessage = collections.namedtuple('CapturedMessage', 'identifier author t
 CapturedFeed = collections.namedtuple('CapturedFeed', 'generation messages')
 CapturedActivity = collections.namedtuple(
     'CapturedActivity', 'identifier kind emitter room tool_name tool_owner arguments launch_checked created lineage '
-                        'is_root meta_pairs feed root_id isolation')
+                        'is_root meta_pairs feed root_id isolation shell_state')
 
 #: Элемент плана кадра: что уложить (`kind` — метка записи либо `None` для готовой записи) и аргументы.
 Planned = collections.namedtuple('Planned', 'kind payload')
@@ -79,28 +79,35 @@ def _id_text(identifier):
     return identifier.value if identifier is not None else None
 
 
-def capture_activity(activity):
-    """Снимок активности: неизменяемые поля, пары меты, лента снимками сообщений (у комнаты с корневой — `None`:
-    лента комнаты есть лента корневой, концепт 030 — в кадре она едет один раз, у корневой)."""
+def capture_activity(activity, nested_feed=False):
+    """Снимок активности: неизменяемые поля, пары меты, лента снимками сообщений. Лента в снимке — ровно одна копия
+    (ТЗ 1.15 §1 п.33): у локальной комнаты с корневой — `None` (лента комнаты есть лента корневой, едет у неё); у
+    процессной комнаты — `None`, если её лента едет вложенным кадром ребёнка (`nested_feed`: сквозной контекст,
+    комната в выборке), иначе лента-зеркало родителя."""
     lineage = tuple((card.kind, card.activity_id.value, _id_text(card.room_id), getattr(card, 'tool_name', None))
                     for card in activity.lineage)
     tool_name = tool_owner = None
     arguments = ()
     launch_checked = False
-    root_id = isolation = None
+    root_id = isolation = shell_state = None
     if isinstance(activity, ToolActivity):
         tool_name, tool_owner = activity.tool_name, activity.tool_owner
         arguments = tuple(activity.arguments)
         launch_checked = activity.launch_checked
     if isinstance(activity, RoomActivity):
-        root_id, isolation = _id_text(activity.root_id), activity.isolation
+        root_id, isolation, shell_state = _id_text(activity.root_id), activity.isolation, activity.shell_state
     feed = None
-    if root_id is None:
+    if root_id is None or (shell_state is not None and not nested_feed):
         live = activity._feed
         feed = CapturedFeed(live.change_counter, tuple(capture_message(message) for message in live.messages()))
     return CapturedActivity(activity.id.value, activity.kind, _id_text(activity.emitter_id), _id_text(activity.room_id),
                             tool_name, tool_owner, arguments, launch_checked, activity.created, lineage, activity.is_root,
-                            meta_pairs(activity.meta), feed, root_id, isolation)
+                            meta_pairs(activity.meta), feed, root_id, isolation, shell_state)
+
+
+def feed_is_nested(settings, activity):
+    """Лента процессной комнаты едет вложенным кадром ребёнка: контекст сквозной (выборку проверил вызывающий)."""
+    return bool(settings.through) and isinstance(activity, RoomActivity) and activity.shell_state is not None
 
 
 def notification_record(entry):
@@ -415,7 +422,8 @@ def coalesce(entries, selection, settings):
             if not selection.contains(activity.id, activity.room_id):
                 continue
             born_activities.add(activity.id)
-            out.append((entry.seq, Planned(fr.LABEL_ACTIVITY_CREATED, capture_activity(activity))))
+            out.append((entry.seq, Planned(fr.LABEL_ACTIVITY_CREATED,
+                                           capture_activity(activity, feed_is_nested(settings, activity)))))
         elif kind == ENTRY_ACTIVITY_REMOVED:
             activity_id, activity_kind, room_id = data
             if not selection.contains(activity_id, room_id):
@@ -528,7 +536,7 @@ def _activity_record(captured, pack, feed_record):
     return fr.activity(captured.identifier, captured.kind, captured.emitter, captured.room, captured.tool_name,
                        captured.tool_owner, arguments, captured.launch_checked, captured.created, lineage,
                        captured.is_root, pack_meta_pairs(captured.meta_pairs), feed_record, captured.root_id,
-                       captured.isolation)
+                       captured.isolation, captured.shell_state)
 
 
 def build_activity(captured, pack):
@@ -600,6 +608,7 @@ async def build_planned_async(planned, pack):
 
 
 __all__ = ['SnapshotPackContext', 'DeferredBody', 'CapturedMessage', 'CapturedFeed', 'CapturedActivity', 'Planned',
+           'feed_is_nested',
            'Selection', 'StateRecorder', 'StateCollector', 'meta_pairs', 'capture_message', 'capture_chunks', 'capture_activity',
            'notification_record', 'coalesce', 'make_policy', 'body_token_text', 'build_planned', 'build_planned_async',
            'STATE_I', 'STATE_P']

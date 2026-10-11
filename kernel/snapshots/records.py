@@ -64,8 +64,10 @@ RECORDS = (
     ('FEED', LABEL_FEED, 'I', 'поколение ленты, кортеж записей сообщений (0x0100)'),
     ('ACTIVITY', LABEL_ACTIVITY, 'I, внутри ACTIVITY_CREATED',
      'id, вид (agent/tool/room), id эмиттера, id комнаты, имя тула, модуль-владелец, аргументы, признак проверки при '
-     'запуске, время создания, родословная (кортеж 0x0103), корневая ли, мета (0x0030), лента (0x0101; у комнаты с '
-     'корневой — None: лента комнаты есть лента корневой), id корневой комнаты, режим изоляции (последние два — у '
+     'запуске, время создания, родословная (кортеж 0x0103), корневая ли, мета (0x0030), лента (0x0101; None у '
+     'локальной комнаты — её лента едет у корневой — и у процессной комнаты, чья лента едет вложенным кадром '
+     'сквозного контекста; иначе у процессной комнаты — лента-зеркало: копия ленты в снимке одна), id корневой '
+     'комнаты, режим изоляции, состояние оболочки процессной комнаты (ordered/connecting/attached; последние три — у '
      'комнат, иначе None)'),
     ('LINEAGE_CARD', LABEL_LINEAGE_CARD, 'внутри ACTIVITY', 'вид (agent/tool/room), id активности, id комнаты, имя тула'),
     ('GLOBAL_VAR', LABEL_GLOBAL_VAR, 'I', 'имя, значение'),
@@ -80,7 +82,8 @@ RECORDS = (
     ('PROCESS', LABEL_PROCESS, 'I', 'режим перечня, pid, имя, жетон старта, родитель, путь'),
     ('FACT', LABEL_FACT, 'I, P', 'имя факта, время сбора, значение'),
     ('KERNEL_STATE', LABEL_KERNEL_STATE, 'I', 'счётчики таймаутов тулов ((id активности, тактов), …)'),
-    ('CHILD_FRAME', LABEL_CHILD_FRAME, 'I, P (1.15д)', 'идентичность мира ребёнка, номер, байты кадра'),
+    ('CHILD_FRAME', LABEL_CHILD_FRAME, 'I, P', 'id комнаты у родителя (оболочка процессной комнаты), вид кадра ребёнка (I/P), номер, база, '
+     'байты кадра ребёнка целиком (его заголовок несёт идентичность его мира)'),
     ('ACTIVITY_CREATED', LABEL_ACTIVITY_CREATED, 'P', 'запись ACTIVITY (лента и мета — на момент выдачи)'),
     ('ACTIVITY_REMOVED', LABEL_ACTIVITY_REMOVED, 'P', 'id, вид, id комнаты'),
     ('MESSAGE_ADDED', LABEL_MESSAGE_ADDED, 'P', 'id активности, запись сообщения (0x0100)'),
@@ -144,10 +147,14 @@ def feed(generation, messages):
 
 
 def activity(identifier, kind, emitter, room, tool_name, tool_owner, arguments, launch_checked, created, lineage,
-             is_root, meta, feed_record, root_id, isolation):
+             is_root, meta, feed_record, root_id, isolation, shell_state=None):
     return Record(LABEL_ACTIVITY, (VERSION, identifier, kind, emitter, room, tool_name, tool_owner, tuple(arguments),
                                    bool(launch_checked), created, tuple(lineage), bool(is_root), meta, feed_record,
-                                   root_id, isolation))
+                                   root_id, isolation, shell_state))
+
+
+#: Число полей записи активности (с версией): проверка формы у читателей.
+ACTIVITY_FIELDS = 17
 
 
 def lineage_card(kind, activity_id, room_id, tool_name):
@@ -195,8 +202,22 @@ def fact(name, time, value):
     return Record(LABEL_FACT, (VERSION, name, time, value))
 
 
-def child_frame(world, number, data):
-    return Record(LABEL_CHILD_FRAME, (VERSION, tuple(world), number, data))
+def child_frame(room, kind, number, base, data):
+    """Вложенный кадр дочернего мира: id комнаты у родителя (связь «оболочка ↔ линия ребёнка»), вид, номер и база
+    кадра ребёнка, байты кадра целиком (идентичность мира — в его заголовке)."""
+    if kind not in FRAME_KINDS:
+        raise ValueError(f'вид вложенного кадра — одно из {FRAME_KINDS}, получено {kind!r}')
+    return Record(LABEL_CHILD_FRAME, (VERSION, _text(room), kind, number, base, bytes(data)))
+
+
+def child_frame_room(record):
+    _expect(record, LABEL_CHILD_FRAME, 'вложенного кадра')
+    return record.fields[1]
+
+
+def child_frame_bytes(record):
+    _expect(record, LABEL_CHILD_FRAME, 'вложенного кадра')
+    return record.fields[5]
 
 
 # --- записи P ----------------------------------------------------------------------------------------------------
@@ -306,6 +327,12 @@ def activity_feed(record):
     return record.fields[13]
 
 
+def activity_shell_state(record):
+    """Состояние оболочки процессной комнаты (`SHELL_*`) либо `None` у локальной комнаты и не-комнат."""
+    _expect(record, LABEL_ACTIVITY, 'активности')
+    return record.fields[16]
+
+
 def activity_meta(record):
     _expect(record, LABEL_ACTIVITY, 'активности')
     return record.fields[12]
@@ -376,7 +403,8 @@ def _expect(record, label, what):
 
 __all__ = ['VERSION', 'FORMAT_VERSION', 'RECORDS', 'FRAME_LABELS', 'FrameHeader', 'labels', 'header', 'parse_header',
            'feed', 'activity', 'lineage_card', 'meta_record', 'global_var', 'module_state', 'tool_state', 'state_of_kernel',
-           'notification', 'process', 'fact', 'child_frame', 'activity_created', 'activity_removed', 'message_added',
+           'notification', 'process', 'fact', 'child_frame', 'child_frame_room', 'child_frame_bytes', 'activity_shell_state',
+           'ACTIVITY_FIELDS', 'activity_created', 'activity_removed', 'message_added',
            'message_inserted', 'message_removed', 'message_changed', 'message_appended', 'message_text_extended', 'meta_set',
            'meta_deleted',
            'global_set', 'global_deleted', 'process_appeared', 'process_disappeared', 'deferred_payload', 'defer_body',

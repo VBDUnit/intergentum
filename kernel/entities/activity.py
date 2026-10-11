@@ -215,6 +215,16 @@ class ToolActivityInfo(ActivityInfo):
 class RoomInfo(ToolActivityInfo):
     root_activity_id: Identifier | None = None
     isolation: str = ISOLATION_LOCAL
+    shell_state: str | None = None          # у удалённой комнаты — `SHELL_*`; у локальной — `None`
+
+
+#: Состояния оболочки процессной комнаты у родителя (ТЗ 1.15 §1 п.28): «заказана» (оболочка есть, тела нет) →
+#: «соединяется с телом» (процесс запускается, канала ещё нет) → «тело подключено» (канал мира присоединён).
+#: Переходы — только атомарные операции под `KernelLock` родителя.
+SHELL_ORDERED = 'ordered'
+SHELL_CONNECTING = 'connecting'
+SHELL_ATTACHED = 'attached'
+SHELL_STATES = (SHELL_ORDERED, SHELL_CONNECTING, SHELL_ATTACHED)
 
 
 # --- записи реестра ---
@@ -494,7 +504,12 @@ class RoomActivity(ToolActivity):
 
     def _info(self):
         return RoomInfo(*self._info_fields(), self._tool_name, self._tool_owner, self._arguments, self._launch_checked,
-                        self._root_id, type(self).ISOLATION)
+                        self._root_id, type(self).ISOLATION, self.shell_state)
+
+    @property
+    def shell_state(self):
+        """Состояние оболочки процессной комнаты (`SHELL_*`); у локальной комнаты оболочки нет — `None`."""
+        return None
 
     def root_activity_atomic(self):
         """Живая корневая активность комнаты."""
@@ -517,9 +532,23 @@ class LocalRoomActivity(RoomActivity):
 
 class RemoteRoomActivity(RoomActivity):
     """Абстрактная оболочка над дочерним процессом — такой же системой; её лента у родителя — зеркало ленты корневой
-    ребёнка через stdio (арх 030 §4.2); транспорт — заход 1.14."""
+    ребёнка через stdio (арх 030 §4.2); транспорт — заход 1.14. Состояние оболочки (ТЗ 1.15 §1 п.28) меняют только
+    атомарные операции менеджеров комнат и каналов (`_set_shell_state`)."""
 
-    __slots__ = ()
+    __slots__ = ('_shell_state',)
+
+    def __init__(self, *args):
+        RoomActivity.__init__(self, *args)
+        self._shell_state = SHELL_ORDERED
+
+    @property
+    def shell_state(self):
+        return self._shell_state
+
+    def _set_shell_state(self, state):
+        if state not in SHELL_STATES:
+            raise ValueError(f'состояние оболочки — одно из {SHELL_STATES}, получено {state!r}')
+        self._shell_state = state
 
 
 class RemoteProcessRoomActivity(RemoteRoomActivity):
