@@ -147,6 +147,7 @@ class KernelChannelManager(KernelSubsystem):
         channel = WorldChannel(self, endpoint, protocol, name=name, source=source)
         self._channels.set(name, channel)
         self._kernel.rooms.world_channel_attached(channel)
+        self._kernel.snapshots.child_world_attached(channel)
         return channel
 
     @atomic_operation('channels.detach_world')
@@ -198,6 +199,15 @@ class KernelChannelManager(KernelSubsystem):
         for channel in channels:
             if channel.carries_objects:
                 channel.enqueue_service(data)
+
+    def send_object_to(self, value, channels):
+        """Адресный ядерный объект (команда каскада, кадр ребёнка, …) готовыми байтами в служебные очереди
+        перечисленных каналов — из любого потока; вернуть длину единицы в байтах."""
+        data, _holds = self._encoder.encode_object(value)
+        for channel in channels:
+            if channel.carries_objects:
+                channel.enqueue_service(data)
+        return len(data)
 
     def register_object_handler(self, cls, handler):
         """Внутренний обработчик ядерного объекта канала (не волны): `handler(value, channel)` в потоке читателя."""

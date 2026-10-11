@@ -25,12 +25,13 @@ from kernel.notifications import SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.serialization.record import Record
 from kernel.snapshots import records as fr
-from kernel.snapshots.capture import (Planned, Selection, StateCollector, capture_activity, coalesce, feed_is_nested,
-                                      notification_record)
+from kernel.snapshots.capture import (Planned, Selection, StateCollector, capture_activity, child_frame_record, coalesce,
+                                      feed_is_nested, notification_record)
+from kernel.snapshots.cascade import CaptureCascade, MirrorContexts
 from kernel.snapshots.context import CaptureContext, Captured
 from kernel.snapshots.facts import FactsCollector
 from kernel.snapshots.hooks import SnapshotHooks
-from kernel.snapshots.journal import ENTRY_NOTIFICATION, ChangeJournal
+from kernel.snapshots.journal import ENTRY_CHILD_FRAME, ENTRY_NOTIFICATION, ChangeJournal
 from kernel.snapshots.load import SnapshotLoader
 from kernel.snapshots.materialize import materialize_async
 from kernel.snapshots.model import (CAPTURE_CONTEXT_CREATING, FRAME_CAPTURED, FRAME_COLLECTED, FRAME_I, FRAME_P, FRAME_RELEASED,
@@ -38,6 +39,7 @@ from kernel.snapshots.model import (CAPTURE_CONTEXT_CREATING, FRAME_CAPTURED, FR
                                     FrameReleasedPayload, FrameSubstitutionError)
 from kernel.snapshots.settings import CaptureSettings
 from kernel.snapshots.storage import SnapshotReader, SnapshotWriter
+from kernel.snapshots.transport import CaptureCommand, ChildFrame
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
 
@@ -64,6 +66,8 @@ class KernelSnapshotManager(KernelSubsystem):
         self._warning = settings.snapshot_module_state_warning
         self._default_facts_period = settings.snapshot_facts_period
         self._frames = Atomic(0)
+        self._cascade = CaptureCascade(self)
+        self._mirrors = MirrorContexts(self)
 
     # --- жизнь ---
 
@@ -75,6 +79,8 @@ class KernelSnapshotManager(KernelSubsystem):
         kernel.notifications.attach_snapshot_hooks(self._hooks)
         kernel.globals.attach_snapshot_hooks(self._hooks)
         set_change_reporter(self._hooks.report_meta)
+        kernel.channels.register_object_handler(CaptureCommand, self._on_capture_command)
+        kernel.channels.register_object_handler(ChildFrame, self._on_child_frame)
 
     def _shutdown(self):
         kernel = self._kernel
@@ -93,6 +99,54 @@ class KernelSnapshotManager(KernelSubsystem):
     def kernel(self):
         """Ядро — укладчику контекста (`SnapshotPackContext` строится вне замка над ядром) и вливателю."""
         return self._kernel
+
+    @property
+    def hooks(self):
+        return self._hooks
+
+    @property
+    def cascade(self):
+        """Сторона родителя каскада сквозных контекстов (записка §9.2)."""
+        return self._cascade
+
+    def live_contexts(self):
+        return self._contexts.values_snapshot()
+
+    def mirror_context(self, context_id):
+        """Зеркальный контекст по id контекста родителя либо `None` (сторона ребёнка)."""
+        return self._mirrors.get(context_id)
+
+    def child_world_attached(self, channel):
+        """Шов менеджера каналов (под его атомарной операцией): новому дочернему миру — «создать» от каждого
+        сквозного контекста, в чью выборку он входит."""
+        self._cascade.on_child_world_attached(channel)
+
+    # --- объекты каскада из потоков читателей каналов (без замка) ---
+
+    def _on_capture_command(self, command, channel):
+        if channel is not self._kernel.channels.uplink:
+            self._misrouted(f'команда каскада «{command.action}» пришла по каналу вниз «{channel.name}»')
+            return
+        self._mirrors.on_command(command, channel)
+
+    def _on_child_frame(self, frame, channel):
+        if channel is self._kernel.channels.uplink:
+            self._misrouted(f'кадр ребёнка №{frame.number} пришёл по каналу вверх')
+            return
+        self._cascade.on_child_frame(frame, channel)
+
+    def _misrouted(self, text):
+        from kernel.tasks import schedule_or_defer_kernel_task
+        from kernel.atomic import detached_context
+        from sync.tasks import TaskHandle
+        if self._kernel.is_alive():
+            schedule_or_defer_kernel_task(self._kernel, TaskHandle('snapshots.misrouted'), self._notify_async,
+                                          (SEVERITY_WARNING, 'snapshots.cascade_misrouted', text + ' — отвергнуто'),
+                                          context=detached_context(), reason='рассинхроне каскада снимков')
+
+    async def _notify_async(self, severity, code, text):
+        if self._kernel.is_alive():
+            self._notify(severity, code, text)
 
     def notify(self, severity, code, payload=None):
         """Оповещение от имени подсистемы — вливателю и материализации (источник — `snapshots`)."""
@@ -133,6 +187,7 @@ class KernelSnapshotManager(KernelSubsystem):
         context = CaptureContext(self, f'{CONTEXT_ID_PREFIX}{self._ids.increment() + 1}', owner, settings)
         self._contexts.set(context.id, context)
         self._contexts_changed()
+        self._cascade.on_context_created(context)
         return context
 
     @atomic_operation('snapshots.release_context')
@@ -145,6 +200,7 @@ class KernelSnapshotManager(KernelSubsystem):
             return False
         context._kill()
         self._contexts_changed()
+        self._cascade.on_context_released(context)
         return True
 
     @atomic_operation('snapshots.release_all_of')
@@ -160,9 +216,10 @@ class KernelSnapshotManager(KernelSubsystem):
     def _settings_changed_atomic(self, context):
         self._contexts_changed()
 
-    def settings_changed(self, context):
-        """Контекст сменил меняемые настройки: пересчитать сборщик фактов."""
+    def settings_changed(self, context, changes):
+        """Контекст сменил меняемые настройки: пересчитать сборщик фактов, зеркалам детей — «обновить»."""
         self._settings_changed_atomic(context)
+        self._cascade.on_settings_changed(context, changes)
 
     def _contexts_changed(self):
         contexts = self._contexts.values_snapshot()
@@ -194,7 +251,7 @@ class KernelSnapshotManager(KernelSubsystem):
                          module_hashes=tuple(sorted(kernel.modules.kernel_get_module_hashes_atomic().items())),
                          context_id=context.id,
                          selection=None if settings.rooms is None else tuple(room.value for room in settings.rooms),
-                         bodies_policy=settings.bodies, processes=settings.processes)
+                         bodies_policy=settings.bodies, processes=settings.processes, coherence=context._coherence)
 
     def _selection(self, context):
         return Selection(context.settings.rooms, self._kernel.activities._registry)
@@ -253,7 +310,7 @@ class KernelSnapshotManager(KernelSubsystem):
     def _build_p(self, context, entries, started):
         settings = context.settings
         selection = self._selection(context)
-        plan = list(coalesce(entries, selection, settings))
+        plan = list(coalesce(entries, selection, settings, context.id))
         plan += self._ready(self._state_records(context, FRAME_P, selection))
         plan += self._ready(self._fact_records(context, FRAME_P))
         number = context._number + 1
@@ -313,6 +370,8 @@ class KernelSnapshotManager(KernelSubsystem):
             if settings.notifications:
                 plan += self._ready(notification_record(entry.data) for entry in entries
                                     if entry.kind == ENTRY_NOTIFICATION)
+            nested = (child_frame_record(entry.data, context.id) for entry in entries if entry.kind == ENTRY_CHILD_FRAME)
+            plan += self._ready(record for record in nested if record is not None)
             plan += self._ready(self._fact_records(context, FRAME_I))
             number = context._number + 1
             time = system_acts.local_datetime()

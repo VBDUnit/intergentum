@@ -56,6 +56,19 @@ class AsyncRule3Test(SyncAsyncContractCase):
 
 
 class AsyncSignalsTest(SyncAsyncContractCase):
+    async def test_notify_skips_a_cancelled_waiter_that_has_not_left_the_queue_yet(self):
+        """Ждун отменён (задача гаснет при остановке), но из очереди ещё не вычеркнут — `notify` его пропускает, а не
+        падает на чтении отменённого обещания (найдено остановкой ядра из cleanup теста, 1.15д)."""
+        waiters = _AsyncWaiters()
+        task = asyncio.ensure_future(waiters.wait(1.0))
+        await asyncio.sleep(0)
+        self.assertEqual(len(waiters), 1)
+        task.cancel()
+        self.assertEqual(waiters.notify(1), 0, 'сигнал отменённому не достаётся')
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(len(waiters), 0)
+
     async def _waiters(self, wait):
         passed = []
         tasks = []

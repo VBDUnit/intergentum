@@ -1,0 +1,219 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Каскад сквозных контекстов — матрёшка (ТЗ 1.15 §1 п.21–22, §2.7; записка `design_snapshots_and_world_lock.md` §9.2).
+
+Две стороны одного механизма, обе — внутри менеджера снимков:
+
+- **`CaptureCascade`** — сторона родителя: сквозной контекст (`through=True`) командует зеркальным контекстам в
+  дочерних мирах объектами `capture_command` (создать / снять с запросом / обновить / освободить) по каналам вниз,
+  принимает кадры детей объектами `child_frame` **в потоке читателя** и кладёт их в журнал записью «вложенный кадр»
+  (без замка — `journal.append` потокобезопасен); следующий кадр контекста, который заказал, несёт их записями
+  `CHILD_FRAME`. Запрос каскадирует без изменений (п.21): «какой хочешь» — зеркало решает само, «полный» — по явной
+  просьбе и по интервалу головного. Родитель детей не ждёт (п.22).
+- **`MirrorContexts`** — сторона ребёнка: команды с канала вверх → задача цикла с отсоединённым контекстом (поток
+  читателя замок не берёт) → обычный `CaptureContext` от имени ядра; кадры — вверх объектами; переполнение очереди
+  записи вверх или кадр больше единицы транспорта — кадр уронен с предупреждением, зеркало теряет базу (следующий
+  его кадр — I по его же контракту).
+
+Команда снизу или кадр сверху — рассинхрон топологии: предупреждение `snapshots.cascade_misrouted`, ничего не делается.
+"""
+import dataclasses
+
+from kernel.atomic import detached_context
+from kernel.entities.activity import RemoteRoomActivity
+from kernel.entities.identifiers import IdentifierError, RoomId
+from kernel.notifications import SEVERITY_WARNING
+from kernel.snapshots.capture import Selection
+from kernel.snapshots.model import (ACTION_CAPTURE, ACTION_CREATE, ACTION_RELEASE, ACTION_UPDATE, REQUEST_FULL,
+                                    CaptureVetoedError)
+from kernel.snapshots.transport import CaptureCommand, ChildFrame
+from kernel.tasks import schedule_or_defer_kernel_task
+from sync.collections_rw import ReadWriteDict
+from sync.tasks import TaskHandle
+
+
+def mirror_settings(settings):
+    """Настройки зеркала из настроек головного (записка §9.2): выборка — весь мир ребёнка, «насквозь» — внукам,
+    собственного интервала I нет (п.21: периодичность — у головного), остальное — как у головного."""
+    return dataclasses.replace(settings, rooms=None, through=True, i_frame_interval=None)
+
+
+class CaptureCascade:
+    """Сторона родителя: команды вниз, кадры детей — в журнал."""
+
+    __slots__ = ('_manager',)
+
+    def __init__(self, manager):
+        self._manager = manager
+
+    # --- адресаты ---
+
+    def _targets(self, context):
+        """Каналы дочерних миров из выборки контекста: весь мир — все каналы вниз с объектами; перечень комнат —
+        каналы, чей источник — процессная комната из выборки (по цепочке комнат)."""
+        channels = self._manager.kernel.channels
+        uplink = channels.uplink
+        out = []
+        settings = context.settings
+        selection = None
+        if settings.rooms is not None:
+            selection = Selection(settings.rooms, self._manager.kernel.activities._registry)
+        for channel in channels.world_channels():
+            if channel is uplink:
+                continue
+            if selection is None or self._in_selection(selection, channel.source):
+                out.append(channel)
+        return out
+
+    def _in_selection(self, selection, source):
+        try:
+            room_id = RoomId(source)
+        except IdentifierError:
+            return False
+        activities = self._manager.kernel.activities
+        if not activities.kernel_activity_exists_atomic(room_id):
+            return False
+        room = activities.kernel_get_activity_atomic(room_id)
+        return isinstance(room, RemoteRoomActivity) and selection.contains(room.id, room.room_id)
+
+    def _send(self, context, command, channels=None):
+        targets = self._targets(context) if channels is None else list(channels)
+        if targets:
+            self._manager.kernel.channels.send_object_to(command, targets)
+
+    # --- события контекстов (вызывает менеджер) ---
+
+    def on_context_created(self, context):
+        if context.settings.through:
+            self._send(context, CaptureCommand(context.id, ACTION_CREATE, settings=mirror_settings(context.settings)))
+
+    def on_capture(self, context, request):
+        """После атомарной фазы снятия: детям тот же запрос (`REQUEST_*`)."""
+        if context.settings.through:
+            self._send(context, CaptureCommand(context.id, ACTION_CAPTURE, request=request))
+
+    def on_settings_changed(self, context, changes):
+        if context.settings.through and changes:
+            self._send(context, CaptureCommand(context.id, ACTION_UPDATE, changes=dict(changes)))
+
+    def on_context_released(self, context):
+        if context.settings.through:
+            self._send(context, CaptureCommand(context.id, ACTION_RELEASE))
+
+    def on_child_world_attached(self, channel):
+        """Новый канал дочернего мира: каждому живому сквозному контексту, в чью выборку он входит, — «создать»
+        (ядро помнит сквозные контексты, ТЗ §2.7)."""
+        for context in self._manager.live_contexts():
+            if context.settings.through and channel in self._targets(context):
+                self._send(context, CaptureCommand(context.id, ACTION_CREATE, settings=mirror_settings(context.settings)),
+                           channels=(channel,))
+
+    # --- кадры детей (поток читателя) ---
+
+    def on_child_frame(self, frame, channel):
+        self._manager.hooks.note_child_frame(frame.context_id, channel.source, frame.kind, frame.number, frame.base,
+                                             frame.data, frame.token)
+
+
+class MirrorContexts:
+    """Сторона ребёнка: зеркальные контексты по командам родителя."""
+
+    __slots__ = ('_manager', '_mirrors', '_dropping')
+
+    def __init__(self, manager):
+        self._manager = manager
+        self._mirrors = ReadWriteDict('snapshots.mirrors')
+        self._dropping = False
+
+    def get(self, context_id):
+        found, context = self._mirrors.try_get(context_id)
+        return context if found else None
+
+    def count(self):
+        return self._mirrors.size()
+
+    # --- команды (поток читателя → задача цикла) ---
+
+    def on_command(self, command, channel):
+        kernel = self._manager.kernel
+        if not kernel.is_alive():
+            return
+        schedule_or_defer_kernel_task(kernel, TaskHandle(f'snapshots.cascade:{command.action}'), self._handle_async,
+                                      (command,), context=detached_context(), reason='команде каскада снимков')
+
+    async def _handle_async(self, command):
+        manager = self._manager
+        if not manager.kernel.is_alive():
+            return
+        context_id, action = command.context_id, command.action
+        if action == ACTION_CREATE:
+            if self.get(context_id) is not None:
+                return                                              # повтор «создать» — идемпотентно
+            try:
+                context = manager.kernel_create_capture_context_atomic(command.settings)
+            except CaptureVetoedError as error:
+                manager.notify(SEVERITY_WARNING, 'snapshots.mirror_vetoed',
+                               f'зеркальный контекст {context_id} не создан: {error}')
+                return
+            self._mirrors.set(context_id, context)
+            return
+        context = self.get(context_id)
+        if context is None or not context.is_alive:
+            return                                                  # команда незнакомому зеркалу — тишина
+        if action == ACTION_CAPTURE:
+            context._coherence = command.coherence
+            try:
+                if command.request == REQUEST_FULL:
+                    tail, main = await context.capture_i_frame_async()
+                    frames = (tail, main) if tail is not None else (main,)
+                else:
+                    frames = (await context.capture_frame_async(),)
+            finally:
+                context._coherence = None
+            for frame in frames:
+                self._send_up(context_id, context, frame)
+        elif action == ACTION_UPDATE:
+            context.update_settings(**command.changes)
+        elif action == ACTION_RELEASE:
+            self._mirrors.try_remove(context_id)
+            context.release()
+
+    # --- кадры вверх ---
+
+    def _send_up(self, context_id, context, frame, token=None):
+        """Кадр зеркала — объектом вверх; потолок очереди записи или единицы транспорта → кадр уронен (ТЗ §2.7)."""
+        manager = self._manager
+        kernel = manager.kernel
+        try:
+            uplink = kernel.channels.uplink
+            if uplink is None or uplink.is_closed:
+                return
+            settings = kernel.settings
+            reason = None
+            if uplink.writes_pending() >= settings.snapshot_child_frame_queue:
+                reason = (f'очередь записи канала вверх полна ({settings.snapshot_child_frame_queue} единиц, настройка '
+                          f'snapshot_child_frame_queue): родитель не успевает читать')
+            elif len(frame.bytes) > settings.transport_max_unit_bytes:
+                reason = (f'кадр {len(frame.bytes)} байт больше единицы транспорта ({settings.transport_max_unit_bytes}, '
+                          f'настройка transport_max_unit_bytes)')
+            if reason is not None:
+                context._has_base = False                           # ребёнок помнит: следующий его кадр — I
+                if not self._dropping:
+                    self._dropping = True
+                    manager.notify(SEVERITY_WARNING, 'snapshots.child_frame_dropped',
+                                   f'кадр {frame.kind} №{frame.number} зеркала {context_id} уронен: {reason}; '
+                                   f'следующий кадр зеркала — I')
+                return
+            self._dropping = False
+            kernel.channels.send_object_to(ChildFrame(context_id, frame.kind, frame.number, frame.base, frame.bytes,
+                                                      token), (uplink,))
+        finally:
+            frame.release()                                         # скоупы тел наверху бессмысленны (ТЗ п.34)
+
+    def release_all(self):
+        for context_id, context in self._mirrors.snapshot():
+            self._mirrors.try_remove(context_id)
+            context.release()
+
+
+__all__ = ['CaptureCascade', 'MirrorContexts', 'mirror_settings']

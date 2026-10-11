@@ -37,6 +37,19 @@ FACT_MEMORY = 'memory'
 FACT_CPU_COUNT = 'cpu_count'
 FACT_NAMES = (FACT_MEMORY, FACT_CPU_COUNT)
 
+#: Каскад сквозных контекстов (ТЗ 1.15 §1 п.21, §2.7; записка §9.2): действия команды родителя зеркалу и запрос кадра.
+ACTION_CREATE = 'create'
+ACTION_CAPTURE = 'capture'
+ACTION_UPDATE = 'update'
+ACTION_RELEASE = 'release'
+ACTIONS = (ACTION_CREATE, ACTION_CAPTURE, ACTION_UPDATE, ACTION_RELEASE)
+#: Запрос кадра: «какой хочешь» (контекст решает сам) / «полный».
+REQUEST_ANY = 'any'
+REQUEST_FULL = 'full'
+REQUESTS = (REQUEST_ANY, REQUEST_FULL)
+#: Подсказка когерентности команде «полный» неответившему миру после freeze (записка §9.5): кадр «после таймаута».
+COHERENCE_AFTER_TIMEOUT = 'after_timeout'
+
 #: Причина, по которой тело не вложено в кадр (записка §5.4): политика контекста / уже отдано этому контексту с
 #: последнего I / холодное при синхронной укладке.
 DEFERRED_POLICY = 'policy'
@@ -244,7 +257,8 @@ class MaterializedConsumedError(SnapshotLoadError):
     """Материализованный мир уже влит: его живые объекты второй раз не уложить."""
 
 
-__all__ = ['FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', 'BODIES_LIMIT', 'BODIES_HOT_ONLY',
+__all__ = ['ACTION_CREATE', 'ACTION_CAPTURE', 'ACTION_UPDATE', 'ACTION_RELEASE', 'ACTIONS', 'REQUEST_ANY',
+           'REQUEST_FULL', 'REQUESTS', 'COHERENCE_AFTER_TIMEOUT', 'FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', 'BODIES_LIMIT', 'BODIES_HOT_ONLY',
            'BODIES_POLICIES', 'PROCESSES_NONE', 'PROCESSES_CHILD_WORLDS', 'PROCESSES_CHILD_PROCESSES', 'PROCESSES_ALL',
            'PROCESSES_MODES', 'FACT_MEMORY', 'FACT_CPU_COUNT', 'FACT_NAMES', 'DEFERRED_POLICY', 'DEFERRED_KNOWN',
            'DEFERRED_COLD', 'DEFERRED_REASONS', 'CAPTURE_CONTEXT_CREATING', 'FRAME_COLLECTED', 'FRAME_CAPTURED',

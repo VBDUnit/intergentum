@@ -27,7 +27,7 @@ from kernel.serialization.structural.kinds import (FILE_FOREIGN, FileReference, 
                                                    pack_message_captured_async, pack_meta_pairs)
 from kernel.serialization.structural.modes import BODY_BYTES, BODY_FILE_REF, META_ALL, RECIPIENT_DURABLE_STORAGE, PackModes
 from kernel.snapshots import records as fr
-from kernel.snapshots.journal import (ENTRY_ACTIVITY_CREATED, ENTRY_ACTIVITY_REMOVED, ENTRY_GLOBAL, ENTRY_META,
+from kernel.snapshots.journal import (ENTRY_ACTIVITY_CREATED, ENTRY_ACTIVITY_REMOVED, ENTRY_CHILD_FRAME, ENTRY_GLOBAL, ENTRY_META,
                                       ENTRY_MESSAGE_ADDED, ENTRY_MESSAGE_CHANGED, ENTRY_MESSAGE_INSERTED,
                                       ENTRY_MESSAGE_REMOVED, ENTRY_NOTIFICATION, ENTRY_PROCESS_APPEARED,
                                       ENTRY_PROCESS_DISAPPEARED)
@@ -108,6 +108,15 @@ def capture_activity(activity, nested_feed=False):
 def feed_is_nested(settings, activity):
     """Лента процессной комнаты едет вложенным кадром ребёнка: контекст сквозной (выборку проверил вызывающий)."""
     return bool(settings.through) and isinstance(activity, RoomActivity) and activity.shell_state is not None
+
+
+def child_frame_record(data, context_id):
+    """Запись «вложенный кадр» из записи журнала — только для контекста, который его заказал (записка §9.2);
+    кадры освобождённого или чужого контекста отбрасываются."""
+    owner, room, kind, number, base, frame_bytes, _token = data
+    if owner != context_id:
+        return None
+    return fr.child_frame(room, kind, number, base, frame_bytes)
 
 
 def notification_record(entry):
@@ -407,7 +416,7 @@ def _extension_holds(state):
     return position < len(chunks) and isinstance(chunks[position], TextChunk) and len(chunks[position].text) >= length
 
 
-def coalesce(entries, selection, settings):
+def coalesce(entries, selection, settings, context_id=None):
     """Записи журнала окна → план P-кадра по канону 090 §1.3 (кортеж `Planned`), в порядке номера первой записи-
     источника; сообщения и активности — снимками под замком, записи из них строит укладка."""
     out = []                    # (seq, Planned)
@@ -475,6 +484,10 @@ def coalesce(entries, selection, settings):
         elif kind == ENTRY_NOTIFICATION:
             if settings.notifications:
                 out.append((entry.seq, Planned(None, notification_record(data))))
+        elif kind == ENTRY_CHILD_FRAME:
+            record = child_frame_record(data, context_id)
+            if record is not None:
+                out.append((entry.seq, Planned(None, record)))
         elif kind in (ENTRY_PROCESS_APPEARED, ENTRY_PROCESS_DISAPPEARED):
             mode, info, time = data
             if mode == settings.processes and mode != PROCESSES_NONE:
@@ -608,7 +621,7 @@ async def build_planned_async(planned, pack):
 
 
 __all__ = ['SnapshotPackContext', 'DeferredBody', 'CapturedMessage', 'CapturedFeed', 'CapturedActivity', 'Planned',
-           'feed_is_nested',
+           'feed_is_nested', 'child_frame_record',
            'Selection', 'StateRecorder', 'StateCollector', 'meta_pairs', 'capture_message', 'capture_chunks', 'capture_activity',
            'notification_record', 'coalesce', 'make_policy', 'body_token_text', 'build_planned', 'build_planned_async',
            'STATE_I', 'STATE_P']
