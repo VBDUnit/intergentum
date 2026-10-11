@@ -10,7 +10,7 @@
 Конец входа: метка `bootstrap.keep_alive` у корневой — читатель гаснет, комната живёт; нет метки — снос корневой.
 """
 from kernel.entities.message import Message, ServiceAuthor
-from kernel.notifications import SEVERITY_WARNING
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from modules.bootstrap import schema, state
 
 #: Метка у корневой активности, по которой конец входа не сносит комнату (бутстрап §15; область — глобальная).
@@ -146,7 +146,7 @@ async def reader():
 
 
 async def owner_objects():
-    from kernel.channels.kinds import Finish
+    from kernel.channels.kinds import ApplySnapshot, Finish
     from kernel.transport import TransportClosedError, TransportProtocolError
     while True:
         try:
@@ -156,3 +156,27 @@ async def owner_objects():
         if isinstance(item, Finish):
             delete_root_room()
             return
+        if isinstance(item, ApplySnapshot):
+            await apply_snapshot(item)
+
+
+async def apply_snapshot(snapshot):
+    """Горячая загрузка от родителя (1.15д; записка снимков §9.4): мир замещается снимком, корневая — корневая комната
+    восстановленного мира; прежняя корневая снесена предочисткой — процесс при этом не останавливается. Отказ —
+    ERROR `bootstrap.apply_snapshot_failed`, мир живёт как жил (фаза 1 ничего не трогает). Лента новой корневой —
+    вверх целиком: у родителя зеркало дедупит по идентификаторам."""
+    from kernel.snapshots import SnapshotLoadError
+    from modules.bootstrap.handlers import lifecycle
+    ctx = state.CTX
+    state.REPLACING_ROOT = True
+    try:
+        await lifecycle.load_world_from_parent(snapshot, None)
+    except (SnapshotLoadError, schema.RootStartError) as error:
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'bootstrap.apply_snapshot_failed',
+                                 f'снимок от родителя не применён: {type(error).__name__}: {error}')
+        return
+    finally:
+        state.REPLACING_ROOT = False
+    if state.ROOT_ID is not None and ctx.kernel_activity_exists_atomic(state.ROOT_ID):
+        for index in range(ctx.kernel_get_feed_length_atomic(state.ROOT_ID)):
+            offer(ctx.kernel_get_message_at_atomic(state.ROOT_ID, index))
