@@ -11,8 +11,8 @@
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "fe8f07f2430afd0a35ad8920b10617bd"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "9fb988743915849802608ce42757b9ba"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "2ea726203bff5ebcf36f7029f1da86cb"
-"docs_ru/canon/architecture/kernel/architecture_030_room.md" = "e9ade7bb70c0d04c8f92d0d4f1c0f38a"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "dbe8bf2eba9e50a7ffaf5a10b89721f9"
+"docs_ru/canon/architecture/kernel/architecture_030_room.md" = "1fc15f56ceb837b28cb5c90dae79297b"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "06714fc5621081ba41ab1de6fbf988da"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "4c2de68a44bad3cf60399eabb596a923"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "28242b811ebcbcddd2b47676b46d8d66"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -24,10 +24,10 @@
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "40a13984cad73abb3a6eee89f5d069b6"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "a85bda21b57e28f932a150bffb9ed4ce"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "2dd10008ce24e952349193fb5792c500"
-"docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "429caa8a617262a3ddf0215d765bfad9"
+"docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "efa9e5d4d27222c27a89d9245d23f18f"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9ab274045c9e7d953ff48982b0ae94f8"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
-"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "f85f8cdccc1fc1beba5e6f8872b10e24"
+"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "e2305d83e4904705288695f8199fb914"
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "a73c582450e2d29d60dc49f9525a3740"
 "docs_ru/canon/architecture/modules/appendix_budget_guard_research_tokens.md" = "9e6401ff13c9613262dd040ffd9c2aa5"
 "docs_ru/canon/architecture/modules/appendix_draft_agent_model_selection_methodology.md" = "0b3a82e78ed7e7cc85dfd5fdd0c4b91c"
@@ -44,7 +44,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "4e978f423c3e205555aab83b706e8d88"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "ac7c77e45c008207101bfa1f74f62055"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "d0b88ef1d8f5b1d4d0ea66d156449445"
-"docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "f94d73f41679af21a2b298dfa3aa4b5f"
+"docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "9662d75d38cfb81f9583cb66aa828190"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "7e666c20fd04d846e4e8898636c2cea6"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "0710dd8422e7e72a47a95435d60abb9c"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "a75c07177f56256bb5b8d541450728a2"
@@ -354,4 +354,9 @@ files = 151
 [[history]]
 date = "2026-10-11"
 verdict = "Дополнения по формату P кадров снапшотов и механике снапшотов"
+files = 151
+
+[[history]]
+date = "2026-10-11"
+verdict = "Уточнения по механике снапшотов в многопроцессных системах"
 files = 151
