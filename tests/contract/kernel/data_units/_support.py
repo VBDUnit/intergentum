@@ -68,15 +68,16 @@ class _UnitsMixin:
         self.addCleanup(lambda: shutil.rmtree(path, ignore_errors=True))
         return path
 
-    def make_units_kernel(self, attach=True, **overrides):
-        """Ядро на тест; `attach=False` — без сигнала «цикл запущен» даже под работающим циклом (тесты автоприцепа)."""
+    def make_units_kernel(self, attach=True, launch=None, **overrides):
+        """Ядро на тест; `attach=False` — без сигнала «цикл запущен» даже под работающим циклом (тесты автоприцепа);
+        `launch` — конфигурация запуска (процессные комнаты требуют её)."""
         values = dict(block_header_size=HEADER, block_always_cold_threshold=THRESHOLD, block_chunk_size=1024,
                       block_swap_period=PERIOD, block_swap_start_percent=100, block_swap_start_bytes=1,
                       block_swap_target_percent=100, block_swap_target_bytes=1 << 40,
                       block_swap_hysteresis_percent=100, block_swap_hysteresis_bytes=1 << 30,
                       block_swap_dir=self._tmp_dir())
         values.update(overrides)
-        kernel = Kernel(settings=settings(**values))
+        kernel = Kernel(settings=settings(**values), launch=launch)
         self.addCleanup(lambda: kernel.shutdown() if kernel.is_alive() else None)
         if attach and asyncio._get_running_loop() is not None:
             kernel.kernel_attach_event_loop_non_atomic()

@@ -258,7 +258,7 @@ class _ChannelsMixin:
     def world(self, kernel, name='child'):
         """Канал мира вниз над парой в памяти: `(канал ядра, собеседник-ребёнок)`."""
         kernel_side, peer_side = memory_endpoint_pair(name)
-        channel = kernel.channels.attach_world_channel(name, kernel_side, source=name)
+        channel = kernel.channels.kernel_attach_world_channel_atomic(name, kernel_side, source=name)
         peer = Peer(kernel, peer_side)
         self.addCleanup(peer.close)
         return channel, peer
