@@ -49,6 +49,18 @@ RESTORE_CHECK_MISSING = {
           'загрузки снимка её никто не вернул — продолжение небезопасно',
     'en': 'tool `{name}` execution interrupted by restore: the launch had a pre-launch check and nobody returned it '
           'after the snapshot load — continuing is unsafe'}
+#: Оболочка удалённой комнаты без ребёнка (1.15д; ТЗ 1.15 §1 п.35–36): параметры корня жили в ребёнке и линии его
+#: кадров в снимке нет; контейнерные комнаты не поднимаются по настройке.
+RESTORE_CHILD_LINE_MISSING = {
+    'ru': 'комнату `{room}` загрузить не удалось, потому что в снимке нет линии кадров её дочернего мира, а '
+          'параметры корня жили в нём: заказать ребёнка нечем',
+    'en': 'room `{room}` could not be loaded because the snapshot carries no frame line of its child world and the '
+          'root parameters lived there: nothing to order the child with'}
+RESTORE_CONTAINER_STUBBED = {
+    'ru': 'комнату `{room}` загрузить не удалось, потому что контейнерные комнаты не поднимаются (настройка '
+          'snapshot_container_bodies = {policy})',
+    'en': 'room `{room}` could not be loaded because container rooms are not started (setting '
+          'snapshot_container_bodies = {policy})'}
 #: Банк замечаний о таймауте (арх 044 §7б: «рандомизированный стандартный банк»); вариант — по идентификатору.
 TIMEOUT = {
     'ru': ('работа тула `{name}` прервана по таймауту: истёк потолок жизни {seconds} с',

@@ -19,27 +19,33 @@ from kernel import system_acts
 from kernel.action_context import (FRAME_SNAPSHOT_LOAD, ActionFrame, action_context_snapshot, current_identity,
                                    frame_scope)
 from kernel.atomic import atomic_operation, check_deadline, long_atomic_operation, tighten_deadline
-from kernel.entities.activity import ISOLATION_LOCAL, RoomActivity, ToolActivity
+from kernel.entities.activity import (ISOLATION_CONTAINER, ISOLATION_LOCAL, SHELL_ATTACHED, RemoteRoomActivity, RoomActivity,
+                                      ToolActivity)
 from kernel.entities.meta import set_change_reporter
 from kernel.notifications import SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.serialization.record import Record
 from kernel.snapshots import records as fr
-from kernel.snapshots.capture import (Planned, Selection, StateCollector, capture_activity, coalesce,
-                                      notification_record)
+from kernel.snapshots.capture import (Planned, Selection, StateCollector, capture_activity, child_frame_record, coalesce,
+                                      feed_is_nested, notification_record)
+from kernel.snapshots.cascade import CaptureCascade, MirrorContexts
 from kernel.snapshots.context import CaptureContext, Captured
 from kernel.snapshots.facts import FactsCollector
 from kernel.snapshots.hooks import SnapshotHooks
-from kernel.snapshots.journal import ENTRY_NOTIFICATION, ChangeJournal
+from kernel.snapshots.journal import ENTRY_CHILD_FRAME, ENTRY_NOTIFICATION, ChangeJournal
 from kernel.snapshots.load import SnapshotLoader
-from kernel.snapshots.materialize import materialize_async
-from kernel.snapshots.model import (CAPTURE_CONTEXT_CREATING, FRAME_CAPTURED, FRAME_COLLECTED, FRAME_I, FRAME_P, FRAME_RELEASED,
-                                    PROCESSES_NONE, CaptureContextPayload, CaptureVetoedError, FrameCollectedPayload, FramePayload,
-                                    FrameReleasedPayload, FrameSubstitutionError)
-from kernel.snapshots.settings import CaptureSettings
+from kernel.snapshots.materialize import MaterializedWorld, materialize_async
+from kernel.snapshots.model import (ACTION_CAPTURE, CAPTURE_CONTEXT_CREATING, COHERENCE_AFTER_TIMEOUT, COHERENCE_FROZEN,
+                                    FRAME_CAPTURED, FRAME_COLLECTED, FRAME_I, FRAME_P, FRAME_RELEASED, OPERATION_CAPTURE_I,
+                                    PROCESSES_NONE, REQUEST_FULL, CaptureContextPayload, CaptureVetoedError,
+                                    FrameCollectedPayload, FramePayload, FrameReleasedPayload, FrameSubstitutionError)
+from kernel.snapshots.settings import CaptureSettings, LoadParams
 from kernel.snapshots.storage import SnapshotReader, SnapshotWriter
+from kernel.snapshots.transport import ApplySnapshot, CaptureCommand, ChildFrame
+from kernel.world_lock.manager import CARRIER_DEADLINE_CEILING
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
+from sync.signals import ManualResetEvent
 
 #: Потолок операции обхода мира (`_long_atomic`): физика — I на сотнях активностей с тысячами сообщений — секунды;
 #: минута — страховка от бесконечности, не ожидание.
@@ -49,6 +55,11 @@ I_FRAME_DEADLINE = 60.0
 SET_SNAPSHOT_DEADLINE = 600.0
 #: Префикс идентификатора контекста захвата.
 CONTEXT_ID_PREFIX = 'capture_'
+#: Доля остатка дедлайна операции лока, отдаваемая детям на ожидание кадров их детей (записка §9.5): половина — на
+#: кадры детей, половина — на свой I и ответ «сделано»; каждый уровень вниз делит свою долю так же.
+CHILD_WAIT_SHARE = 0.5
+#: Шаг ожидания кадров детей потоком-держателем между проверками: кадр будит раньше, шаг — страховка часов.
+FROZEN_WAIT_STEP = 0.05
 
 
 class KernelSnapshotManager(KernelSubsystem):
@@ -64,6 +75,12 @@ class KernelSnapshotManager(KernelSubsystem):
         self._warning = settings.snapshot_module_state_warning
         self._default_facts_period = settings.snapshot_facts_period
         self._frames = Atomic(0)
+        self._cascade = CaptureCascade(self)
+        self._mirrors = MirrorContexts(self)
+        #: Кадры детей с пометкой замера (записка §9.5): токен → источники каналов, чьи кадры уже пришли; кладёт
+        #: поток читателя, ждёт поток-держатель на поточном событии.
+        self._frozen_arrivals = ReadWriteDict('snapshots.frozen_arrivals')
+        self._frozen_signal = ManualResetEvent('snapshots.frozen_signal', quantum=FROZEN_WAIT_STEP)
 
     # --- жизнь ---
 
@@ -75,6 +92,9 @@ class KernelSnapshotManager(KernelSubsystem):
         kernel.notifications.attach_snapshot_hooks(self._hooks)
         kernel.globals.attach_snapshot_hooks(self._hooks)
         set_change_reporter(self._hooks.report_meta)
+        kernel.channels.register_object_handler(CaptureCommand, self._on_capture_command)
+        kernel.channels.register_object_handler(ChildFrame, self._on_child_frame)
+        kernel.world_lock.register_operation(OPERATION_CAPTURE_I, self._mirrors.capture_frozen)
 
     def _shutdown(self):
         kernel = self._kernel
@@ -93,6 +113,85 @@ class KernelSnapshotManager(KernelSubsystem):
     def kernel(self):
         """Ядро — укладчику контекста (`SnapshotPackContext` строится вне замка над ядром) и вливателю."""
         return self._kernel
+
+    @property
+    def hooks(self):
+        return self._hooks
+
+    @property
+    def cascade(self):
+        """Сторона родителя каскада сквозных контекстов (записка §9.2)."""
+        return self._cascade
+
+    def live_contexts(self):
+        return self._contexts.values_snapshot()
+
+    def mirror_context(self, context_id):
+        """Зеркальный контекст по id контекста родителя либо `None` (сторона ребёнка)."""
+        return self._mirrors.get(context_id)
+
+    def create_mirror_context(self, context_id, settings):
+        """Зеркальный контекст, как его создаёт команда «создать» родителя (идемпотентно; вето — `None` с
+        предупреждением) — шов для стендов и тестов стороны ребёнка без цикла событий."""
+        return self._mirrors.create(context_id, settings)
+
+    def child_world_attached(self, channel):
+        """Шов менеджера каналов (под его атомарной операцией): новому дочернему миру — «создать» от каждого
+        сквозного контекста, в чью выборку он входит."""
+        self._cascade.on_child_world_attached(channel)
+
+    # --- кадры замера (записка §9.5): поток читателя кладёт, поток-держатель ждёт ---
+
+    def note_frozen_frame(self, token, source):
+        """Из потока читателя: пришёл кадр ребёнка с пометкой замера `token` по каналу с источником `source`."""
+        self._frozen_arrivals.add_or_update(token, frozenset((source,)), lambda sources: sources | {source})
+        self._frozen_signal.set()
+
+    def wait_frozen_frames(self, token, expected, seconds):
+        """Поточное ожидание держателя: кадры замера `token` от каждого источника из `expected`, не дольше `seconds`
+        (ТЗ 1.15 §1 п.37, вариант (а)); вернуть источники, чьи кадры пришли. Запись о токене после — забывается."""
+        expected = frozenset(expected)
+        deadline = system_acts.monotonic() + max(0.0, float(seconds))
+        try:
+            while True:
+                self._frozen_signal.clear()
+                found, arrived = self._frozen_arrivals.try_get(token)
+                arrived = arrived if found else frozenset()
+                if expected <= arrived:
+                    return arrived & expected
+                remaining = deadline - system_acts.monotonic()
+                if remaining <= 0:
+                    return arrived & expected
+                self._frozen_signal.try_wait_for(min(remaining, FROZEN_WAIT_STEP))
+        finally:
+            self._frozen_arrivals.try_remove(token)
+
+    # --- объекты каскада из потоков читателей каналов (без замка) ---
+
+    def _on_capture_command(self, command, channel):
+        if channel is not self._kernel.channels.uplink:
+            self._misrouted(f'команда каскада «{command.action}» пришла по каналу вниз «{channel.name}»')
+            return
+        self._mirrors.on_command(command, channel)
+
+    def _on_child_frame(self, frame, channel):
+        if channel is self._kernel.channels.uplink:
+            self._misrouted(f'кадр ребёнка №{frame.number} пришёл по каналу вверх')
+            return
+        self._cascade.on_child_frame(frame, channel)
+
+    def _misrouted(self, text):
+        from kernel.tasks import schedule_or_defer_kernel_task
+        from kernel.atomic import detached_context
+        from sync.tasks import TaskHandle
+        if self._kernel.is_alive():
+            schedule_or_defer_kernel_task(self._kernel, TaskHandle('snapshots.misrouted'), self._notify_async,
+                                          (SEVERITY_WARNING, 'snapshots.cascade_misrouted', text + ' — отвергнуто'),
+                                          context=detached_context(), reason='рассинхроне каскада снимков')
+
+    async def _notify_async(self, severity, code, text):
+        if self._kernel.is_alive():
+            self._notify(severity, code, text)
 
     def notify(self, severity, code, payload=None):
         """Оповещение от имени подсистемы — вливателю и материализации (источник — `snapshots`)."""
@@ -126,13 +225,25 @@ class KernelSnapshotManager(KernelSubsystem):
         с вето — `CaptureVetoedError`, контекст не создан."""
         if not isinstance(settings, CaptureSettings):
             raise TypeError(f'настройки контекста захвата — CaptureSettings, получено {type(settings).__name__}')
+        return self._new_context(settings, None)
+
+    @atomic_operation('snapshots.create_mirror')
+    def _create_mirror_context_atomic(self, settings, cascade_id):
+        """Зеркальный контекст по команде родителя (записка §9.2): владелец — ядро, идентификатор каскада — головного
+        контекста (один на всё дерево: внуки адресуются им же). Только ядру."""
+        if not isinstance(settings, CaptureSettings):
+            raise TypeError(f'настройки зеркала — CaptureSettings, получено {type(settings).__name__}')
+        return self._new_context(settings, cascade_id)
+
+    def _new_context(self, settings, cascade_id):
         owner = current_identity()
         result = self._kernel.events.kernel_emit_atomic(CAPTURE_CONTEXT_CREATING,
                                                         CaptureContextPayload(owner=owner, settings=settings))
         result.raise_if_vetoed(CaptureVetoedError, f'создание контекста захвата владельцем «{owner}»')
-        context = CaptureContext(self, f'{CONTEXT_ID_PREFIX}{self._ids.increment() + 1}', owner, settings)
+        context = CaptureContext(self, f'{CONTEXT_ID_PREFIX}{self._ids.increment() + 1}', owner, settings, cascade_id)
         self._contexts.set(context.id, context)
         self._contexts_changed()
+        self._cascade.on_context_created(context)
         return context
 
     @atomic_operation('snapshots.release_context')
@@ -145,6 +256,7 @@ class KernelSnapshotManager(KernelSubsystem):
             return False
         context._kill()
         self._contexts_changed()
+        self._cascade.on_context_released(context)
         return True
 
     @atomic_operation('snapshots.release_all_of')
@@ -160,9 +272,10 @@ class KernelSnapshotManager(KernelSubsystem):
     def _settings_changed_atomic(self, context):
         self._contexts_changed()
 
-    def settings_changed(self, context):
-        """Контекст сменил меняемые настройки: пересчитать сборщик фактов."""
+    def settings_changed(self, context, changes):
+        """Контекст сменил меняемые настройки: пересчитать сборщик фактов, зеркалам детей — «обновить»."""
         self._settings_changed_atomic(context)
+        self._cascade.on_settings_changed(context, changes)
 
     def _contexts_changed(self):
         contexts = self._contexts.values_snapshot()
@@ -194,7 +307,7 @@ class KernelSnapshotManager(KernelSubsystem):
                          module_hashes=tuple(sorted(kernel.modules.kernel_get_module_hashes_atomic().items())),
                          context_id=context.id,
                          selection=None if settings.rooms is None else tuple(room.value for room in settings.rooms),
-                         bodies_policy=settings.bodies, processes=settings.processes)
+                         bodies_policy=settings.bodies, processes=settings.processes, coherence=context._coherence)
 
     def _selection(self, context):
         return Selection(context.settings.rooms, self._kernel.activities._registry)
@@ -253,7 +366,7 @@ class KernelSnapshotManager(KernelSubsystem):
     def _build_p(self, context, entries, started):
         settings = context.settings
         selection = self._selection(context)
-        plan = list(coalesce(entries, selection, settings))
+        plan = list(coalesce(entries, selection, settings, context.cascade_id))
         plan += self._ready(self._state_records(context, FRAME_P, selection))
         plan += self._ready(self._fact_records(context, FRAME_P))
         number = context._number + 1
@@ -285,19 +398,68 @@ class KernelSnapshotManager(KernelSubsystem):
             self._trim()
 
     @long_atomic_operation('snapshots.capture_i', I_FRAME_DEADLINE)
-    def _capture_i_long_atomic(self, context, want_tail):
-        """Атомарная фаза I: хвостовой P по журналу (по просьбе), затем обход мира с проверкой дедлайна."""
+    def _capture_i_long_atomic(self, context, want_tail, token=None):
+        """Атомарная фаза I: хвостовой P по журналу (по просьбе), затем обход мира с проверкой дедлайна. `token` —
+        пометка замера: кадры детей этого замера ложатся в I, а не в хвост (записка §9.5: I каждого уровня содержит I
+        детей)."""
+        return self._capture_i_under_lock(context, want_tail, token)
+
+    @long_atomic_operation('snapshots.capture_i_frozen', CARRIER_DEADLINE_CEILING)
+    def _capture_i_frozen_long_atomic(self, context, token):
+        """Носитель операции лока «сними I зеркала контекста X» (ТЗ 1.15 §1 п.24, п.37; записка §9.5): четыре такта
+        по дереву под своим замком, своё I — после сбора «сделано» и до «отомри» (кадры детей уже в журнале, дети ещё
+        стоят); неполный первый такт снимок не отменяет — пометка когерентности несёт перечень миров без кадра,
+        неответившим после «отомри» уходит «полный» с пометкой «после таймаута». Вернуть `(хвост | None, I)`."""
+        kernel = self._kernel
+        channels = kernel.channels
+        targets = self._cascade.targets_of(context)
+        arguments = {'context_id': context.cascade_id, 'wait': token.deadline * CHILD_WAIT_SHARE}
+
+        def local(done, missing):
+            names = list(missing)
+            for _world, (result, _error) in done.items():
+                if isinstance(result, dict):
+                    for name in result.get('missing') or ():
+                        if name not in names:
+                            names.append(name)
+            context._coherence = (COHERENCE_FROZEN, not names, tuple(names))
+            try:
+                return self._capture_i_under_lock(context, True, token.value)
+            finally:
+                context._coherence = None
+        outcome = kernel.world_lock._run_locked(token, OPERATION_CAPTURE_I, arguments, local=local,
+                                                abort_on_incomplete=False)
+        tail, main = outcome.local_result
+        _kind, strict, names = main.header.fields[-1]
+        if not strict:
+            self._notify(SEVERITY_WARNING, 'snapshots.freeze_incomplete',
+                         f'снимок под мировым локом (контекст {context.id}, кадр I №{main.number}): без кадра к '
+                         f'дедлайну остались миры {list(names)} — когерентность не гарантирована')
+            late = [channel for channel in targets if channel.source in names]
+            if late:
+                channels.send_object_to(CaptureCommand(context.cascade_id, ACTION_CAPTURE, request=REQUEST_FULL,
+                                                       coherence=COHERENCE_AFTER_TIMEOUT), late)
+        return tail, main
+
+    def _capture_i_under_lock(self, context, want_tail, token):
+        """Тело фазы I под уже взятым замком (дверь выше — и носитель замера, который держит замок своей операцией)."""
         started = system_acts.monotonic()
         journal = self._journal
         kernel = self._kernel
         journal.drain()
         tail = None
         entries = journal.read_from(context._cursor) if not journal.lost(context._cursor) else ()
+        frozen = ()
+        if token is not None:
+            frozen = tuple(entry for entry in entries
+                           if entry.kind == ENTRY_CHILD_FRAME and entry.data[6] == token)
+            entries = tuple(entry for entry in entries if entry not in frozen)
         try:
             if want_tail and entries and context._has_base:
                 tail = self._build_p(context, entries, started)
                 entries = ()
                 started = system_acts.monotonic()
+            entries = tuple(entries) + frozen
             settings = context.settings
             context._known.clear()
             context._recorder.reset()
@@ -305,7 +467,7 @@ class KernelSnapshotManager(KernelSubsystem):
             plan = []
             for activity in kernel.activities._registry.values_snapshot():
                 if selection.contains(activity.id, activity.room_id):
-                    plan.append(Planned(fr.LABEL_ACTIVITY, capture_activity(activity)))
+                    plan.append(Planned(fr.LABEL_ACTIVITY, capture_activity(activity, feed_is_nested(settings, activity))))
                     check_deadline()
             plan += self._ready(fr.global_var(name, value) for name, value in kernel.globals.kernel_global_get_pairs_atomic())
             plan += self._ready(self._state_records(context, FRAME_I, selection))
@@ -313,6 +475,9 @@ class KernelSnapshotManager(KernelSubsystem):
             if settings.notifications:
                 plan += self._ready(notification_record(entry.data) for entry in entries
                                     if entry.kind == ENTRY_NOTIFICATION)
+            nested = (child_frame_record(entry.data, context.cascade_id) for entry in entries
+                      if entry.kind == ENTRY_CHILD_FRAME)
+            plan += self._ready(record for record in nested if record is not None)
             plan += self._ready(self._fact_records(context, FRAME_I))
             number = context._number + 1
             time = system_acts.local_datetime()
@@ -376,12 +541,42 @@ class KernelSnapshotManager(KernelSubsystem):
     @long_atomic_operation('snapshots.create_room_from_snapshot', SET_SNAPSHOT_DEADLINE)
     def kernel_create_room_from_snapshot_long_atomic(self, materialized, params, emitter_activity_id,
                                                      isolation=ISOLATION_LOCAL):
-        """Комната из снимка в этом процессе под живым эмиттером (кадр — ровно одна корневая комната); режимы
-        процесса и контейнера — 1.15д. Вернуть id комнаты."""
+        """Комната из снимка под живым эмиттером (кадр — ровно одна корневая комната): `local` — весь кадр в этом
+        процессе; `process` / `container` — оболочка с id из снимка и заказ ребёнку со всем снимком (1.15д; записка
+        §9.4). Вернуть id комнаты."""
         loader = SnapshotLoader(self, materialized, params)
         tighten_deadline(loader.params.deadline)
         with frame_scope(ActionFrame(kind=FRAME_SNAPSHOT_LOAD)):
             return loader.run_room(emitter_activity_id, isolation).room_id
+
+    async def kernel_apply_snapshot_to_room_async(self, room_id, materialized, params=None):
+        """Горячая загрузка живому ребёнку (ТЗ 1.15 §2.7; записка §9.4): комната обязана быть удалённой и с
+        подключённым телом (иначе `ActivityParamsError`), объект `apply_snapshot` с байтами кадров и коллекцией тел
+        материализации — в канал комнаты (контейнеру тела — по настройке `snapshot_container_bodies`); возврат после
+        постановки, мир родителя не тронут; исход у ребёнка родитель видит по ленте-зеркалу и оповещениям ребёнка."""
+        from kernel.activities.errors import ActivityParamsError
+        from kernel.snapshots.delivery import prepare_bodies_for_container_async
+        if not isinstance(materialized, MaterializedWorld):
+            raise TypeError(f'ребёнку отправляется MaterializedWorld, получено {type(materialized).__name__}')
+        if params is None:
+            params = materialized.params
+        if not isinstance(params, LoadParams):
+            raise TypeError(f'параметры загрузки — LoadParams, получено {type(params).__name__}')
+        kernel = self._kernel
+        room = kernel.activities.kernel_find_activity_atomic(room_id)
+        if not isinstance(room, RemoteRoomActivity):
+            raise ActivityParamsError(f'горячая загрузка снимка: {getattr(room_id, "value", room_id)} — не удалённая '
+                                      f'комната (процесс или контейнер)')
+        channel = kernel.channels.world_channel_of_source(room.id.value)
+        if room.shell_state != SHELL_ATTACHED or channel is None:
+            raise ActivityParamsError(f'горячая загрузка снимка: тело комнаты {room.id.value} не подключено '
+                                      f'(состояние оболочки «{room.shell_state}») — снимок некому доставить')
+        snapshot = ApplySnapshot(materialized.frames[0], materialized.frames[1:], materialized.bodies_collection, params)
+        if room.isolation == ISOLATION_CONTAINER:
+            snapshot = await prepare_bodies_for_container_async(kernel, snapshot)
+        data, _holds = await channel.protocol.encode_object_async(snapshot)
+        channel.enqueue_service(data)
+        return None
 
     @atomic_operation('snapshots.is_loading')
     def kernel_is_snapshot_loading_atomic(self):

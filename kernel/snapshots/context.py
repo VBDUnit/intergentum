@@ -19,7 +19,7 @@ from kernel.serialization import kernel_serialize_non_atomic
 from kernel.serialization.format import EMPTY_MAGIC
 from kernel.snapshots import records as fr
 from kernel.snapshots.capture import SnapshotPackContext, StateRecorder, build_planned, build_planned_async, make_policy
-from kernel.snapshots.model import FRAME_I, FRAME_P, CaptureContextDeadError
+from kernel.snapshots.model import FRAME_I, FRAME_P, REQUEST_ANY, REQUEST_FULL, CaptureContextDeadError
 from kernel.snapshots.settings import check_mutable
 
 #: Итог атомарной фазы снятия: вид, номер, база, время, заголовок (`None` — план пуст, кадр вырожденный), план
@@ -83,11 +83,14 @@ class CaptureContext:
     """Контекст захвата: `capture_frame()`, `capture_i_frame()`, `try_capture_p_frame()` и асинхронные двойники."""
 
     __slots__ = ('_manager', '_id', '_owner', '_settings', '_alive', '_number', '_cursor', '_has_base', '_last_i',
-                 '_since_i', '_recorder', '_known', '_facts_time', '__weakref__')
+                 '_since_i', '_recorder', '_known', '_facts_time', '_coherence', '_cascade_id', '__weakref__')
 
-    def __init__(self, manager, context_id, owner, settings):
+    def __init__(self, manager, context_id, owner, settings, cascade_id=None):
         self._manager = manager
         self._id = context_id
+        #: Идентификатор каскада (записка §9.2, §9.5): у головного — свой id, у зеркала — id головного контекста,
+        #: один на всё дерево: по нему адресуются команды детям, кадры детей и операция лока «сними I».
+        self._cascade_id = cascade_id if cascade_id is not None else context_id
         self._owner = owner
         self._settings = settings
         self._alive = True
@@ -99,12 +102,18 @@ class CaptureContext:
         self._recorder = StateRecorder()
         self._known = set()
         self._facts_time = None
+        #: Пометка когерентности следующего кадра (`None` — рутина; freeze и «после таймаута» — записка §9.5).
+        self._coherence = None
 
     # --- поверхность ---
 
     @property
     def id(self):
         return self._id
+
+    @property
+    def cascade_id(self):
+        return self._cascade_id
 
     @property
     def owner(self):
@@ -130,7 +139,7 @@ class CaptureContext:
         for name, value in changes.items():
             check_mutable(name, value)
         self._settings = settings
-        self._manager.settings_changed(self)
+        self._manager.settings_changed(self, changes)
 
     def release(self):
         """Освободить контекст: журнал его больше не держит; повторно — тишина."""
@@ -138,46 +147,75 @@ class CaptureContext:
             self._manager.kernel_release_capture_context_atomic(self)
 
     def capture_frame(self):
-        """I или P по состоянию: базы нет (первый кадр, потеря) → I; задан интервал и пора → I; иначе P."""
+        """I или P по состоянию: базы нет (первый кадр, потеря) → I; задан интервал и пора → I; иначе P.
+        Детям сквозного контекста — тот же запрос, что получил сам: «какой хочешь», а по интервалу головного —
+        «полный» (ТЗ 1.15 §1 п.21)."""
         self._check_alive()
-        captured = self._manager._capture_p_atomic(self) if self._decide() == FRAME_P else None
-        if captured is None:                      # базы нет (или потеряна между решением и замком) — I
-            captured = self._manager._capture_i_long_atomic(self, False)[1]
-        return self._finish(captured)
+        return self._finish(self._capture_any())
 
-    def capture_i_frame(self):
-        """Пара `(хвостовой P | None, I)` в одной атомарной фазе: накопленное — в хвост, затем обход мира."""
+    def capture_i_frame(self, grant_token=None):
+        """Пара `(хвостовой P | None, I)` в одной атомарной фазе: накопленное — в хвост, затем обход мира. С
+        `grant_token` (грант мирового лока, ТЗ 1.15 §1 п.24) — строго одновременный снимок всего дерева: дети
+        замирают, их I ложатся в этот кадр, пометка когерентности — в заголовке (записка §9.5); только у сквозного
+        контекста; поток вызывающего стоит на всю исполнительную фазу."""
         self._check_alive()
-        tail, main = self._manager._capture_i_long_atomic(self, True)
+        tail, main = self._capture_full() if grant_token is None else self._capture_frozen(grant_token)
         return (self._finish(tail) if tail is not None else None), self._finish(main)
 
     def try_capture_p_frame(self):
         """P-кадр или `None`: базы нет (до первого I, после потери) — P дать нельзя."""
         self._check_alive()
-        if not self._has_base:
-            return None
-        captured = self._manager._capture_p_atomic(self)
+        captured = self._capture_p()
         return self._finish(captured) if captured is not None else None
 
     async def capture_frame_async(self):
         self._check_alive()
-        captured = self._manager._capture_p_atomic(self) if self._decide() == FRAME_P else None
-        if captured is None:
-            captured = self._manager._capture_i_long_atomic(self, False)[1]
-        return await self._finish_async(captured)
+        return await self._finish_async(self._capture_any())
 
-    async def capture_i_frame_async(self):
+    async def capture_i_frame_async(self, grant_token=None):
         self._check_alive()
-        tail, main = self._manager._capture_i_long_atomic(self, True)
+        tail, main = self._capture_full() if grant_token is None else self._capture_frozen(grant_token)
         tail_frame = await self._finish_async(tail) if tail is not None else None
         return tail_frame, await self._finish_async(main)
 
     async def try_capture_p_frame_async(self):
         self._check_alive()
+        captured = self._capture_p()
+        return await self._finish_async(captured) if captured is not None else None
+
+    # --- атомарная фаза и команда детям (одна и та же для синхронной и асинхронной укладки) ---
+
+    def _capture_any(self):
+        decision, by_interval = self._decide()
+        captured = self._manager._capture_p_atomic(self) if decision == FRAME_P else None
+        if captured is None:                      # базы нет (или потеряна между решением и замком) — I
+            captured = self._manager._capture_i_long_atomic(self, False)[1]
+        self._manager.cascade.on_capture(self, REQUEST_FULL if by_interval else REQUEST_ANY)
+        return captured
+
+    def _capture_full(self):
+        tail, main = self._manager._capture_i_long_atomic(self, True)
+        self._manager.cascade.on_capture(self, REQUEST_FULL)
+        return tail, main
+
+    def _capture_frozen(self, grant_token):
+        """Замер под грантом: детям команда «снять» не шлётся — их кадры снимают держатели операцией лока;
+        неответившим «полный» с пометкой «после таймаута» шлёт менеджер по итогу фазы."""
+        from kernel.world_lock import GrantToken                 # лок импортирует каналы, каналы — настройки снимков
+        if not self._settings.through:
+            raise ValueError('снимок под мировым локом — только у сквозного контекста (through=True): без детей '
+                             'это обычный capture_i_frame()')
+        if not isinstance(grant_token, GrantToken):
+            raise ValueError(f'grant_token — GrantToken мирового лока, получено {type(grant_token).__name__}')
+        return self._manager._capture_i_frozen_long_atomic(self, grant_token)
+
+    def _capture_p(self):
         if not self._has_base:
             return None
         captured = self._manager._capture_p_atomic(self)
-        return await self._finish_async(captured) if captured is not None else None
+        if captured is not None:
+            self._manager.cascade.on_capture(self, REQUEST_ANY)
+        return captured
 
     def __repr__(self):
         return f'CaptureContext({self._id}, owner={self._owner!r}, alive={self._alive}, number={self._number})'
@@ -189,12 +227,14 @@ class CaptureContext:
             raise CaptureContextDeadError(f'контекст захвата {self._id} (владелец «{self._owner}») освобождён: снимать им нельзя')
 
     def _decide(self):
+        """`(вид кадра, по интервалу ли)`: I без базы — внутреннее дело контекста (детям не транслируется),
+        I по интервалу — настройка головного (детям уходит «полный»)."""
         if not self._has_base:
-            return FRAME_I
+            return FRAME_I, False
         interval = self._settings.i_frame_interval
         if interval is not None and self._since_i + 1 >= interval:
-            return FRAME_I
-        return FRAME_P
+            return FRAME_I, True
+        return FRAME_P, False
 
     def _kill(self):
         self._alive = False

@@ -60,6 +60,8 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_retire_file_atomic', 'kernel_take_deferred_files_atomic', 'kernel_try_read_block_atomic',
     'kernel_broadcast_received_atomic', 'kernel_release_stdio_handle_of_atomic',
     'kernel_release_all_capture_contexts_of_atomic',
+    # Коллекция каналов миров (ТЗ 1.15 §1 п.28): присоединяет и исключает только тело процессной комнаты (ядро).
+    'kernel_attach_world_channel_atomic', 'kernel_detach_world_channel_atomic',
     # Внутренние операции вливания снимка (1.15в; записка §8.7): зовёт только фаза вливания под замком.
     'kernel_pour_room_atomic', 'kernel_pour_activity_atomic', 'kernel_pour_message_atomic',
     'kernel_pour_message_content_atomic', 'kernel_pour_meta_atomic', 'kernel_pour_text_extension_atomic',
@@ -197,6 +199,11 @@ class ModuleContext:
                                                      isolation='local'):
         return self._invoke(self._kernel.snapshots.kernel_create_room_from_snapshot_long_atomic, materialized, params,
                             emitter_activity_id, isolation)
+
+    @async_door
+    async def kernel_apply_snapshot_to_room_async(self, room_id, materialized, params=None):
+        return await self._invoke_async(self._kernel.snapshots.kernel_apply_snapshot_to_room_async, room_id,
+                                        materialized, params)
 
     @atomic_door
     def kernel_is_snapshot_loading_atomic(self):

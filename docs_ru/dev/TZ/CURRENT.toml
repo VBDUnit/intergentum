@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро: мировой лок, снимки и захват
+area = "kernel"                                   # ядро: мировой лок, снимки и захват (1.15д Г — freeze)
 tz = "TZ_phase1_15_snapshots_and_world_lock"     # заход 1.15, подэтапы а/б/в/д (TZ_phase1_15_snapshots_and_world_lock.md)

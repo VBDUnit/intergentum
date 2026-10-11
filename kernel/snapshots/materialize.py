@@ -12,15 +12,20 @@
 
 Отложенные тела (`deferred`) разрешаются расширением контекста восстановления `SnapshotUnpackContext`: байты из
 коллекции → блок из байт, путь → блок из файла (ссылка / копия / своп — решение менеджера блоков по его порогам),
-знака нет → по настройке `snapshot_missing_body`: `refuse` — знаки копятся, в конце — `SnapshotBodiesMissingError`
-с перечнем; `corrupted` — файл из записи есть → блок из него, иначе блок не больше шапки с текстом о проблеме,
-помеченный ошибочным (вердикт В-3).
+знака нет → по параметру `LoadParams.missing_body`, а без него — по настройке `snapshot_missing_body`: `refuse` —
+знаки копятся, в конце — `SnapshotBodiesMissingError` с перечнем; `corrupted` — файл из записи есть → блок из него,
+иначе блок не больше шапки с текстом о проблеме, помеченный ошибочным (вердикт В-3).
+
+Матрёшка (1.15д; ТЗ §1 п.33, п.35; записка §9.4): оболочки удалённых комнат (процесс, контейнер) подготавливаются
+без корневой — она живёт в ребёнке; записи «вложенный кадр» собираются в **линии детей** по id комнаты — последний
+I ребёнка в диапазоне «I родителя + хвост» и P после него (`child_lines`); исходные байты кадров и коллекция тел
+запоминаются (`frames`, `bodies_collection`) — ими родитель заказывает ребёнка.
 """
 import dataclasses
 
 from kernel.acts import names as act_names
 from kernel.blocks.model import COLD
-from kernel.entities.activity import AGENT, ISOLATION_LOCAL, ROOM, TOOL, AgentCard, ToolCard
+from kernel.entities.activity import AGENT, ISOLATION_LOCAL, ROOM, ROOM_CLASSES, TOOL, AgentCard, ToolCard
 from kernel.entities.chunks import concatenate_text_chunks
 from kernel.entities.identifiers import KINDS, Identifier, IdentifierError
 from kernel.entities.meta import CARRIER_ACTIVITY, Meta
@@ -35,7 +40,7 @@ from kernel.snapshots import records as fr
 from kernel.snapshots.capture import STATE_I, STATE_P
 from kernel.snapshots.model import (FRAME_I, FRAME_P, LOAD_ADD, MISSING_BODY_CORRUPTED, MISSING_BODY_REFUSE,
                                     SnapshotBodiesMissingError, SnapshotChainError, SnapshotLoadError,
-                                    SnapshotReferenceError, SnapshotUnsupportedError, SnapshotVersionError)
+                                    SnapshotReferenceError, SnapshotVersionError)
 from kernel.snapshots.settings import LoadParams
 
 #: Метки хвоста, адресующие активность первым полем после версии (id → проверка ссылок и переименование).
@@ -66,6 +71,7 @@ class PreparedActivity:
     messages: tuple | None
     root_id: Identifier | None
     isolation: str | None
+    shell_state: str | None = None
 
 
 #: Запись хвоста P после материализации: метка и поля (у `ACTIVITY_CREATED` единственное поле — `PreparedActivity`).
@@ -76,12 +82,17 @@ class MaterializedWorld:
     """Итог фазы 1 (неизменяемый снаружи; `consumed` взводит фаза 2 — живые сообщения и мета второй раз не лягут)."""
 
     __slots__ = ('header', 'params', 'activities', 'globals', 'module_states', 'tool_states', 'timeout_ticks',
-                 'tail', 'renames', 'bodies', 'missing_bodies', '_consumed')
+                 'tail', 'renames', 'bodies', 'missing_bodies', 'frames', 'bodies_collection', 'child_lines', '_consumed')
 
     def __init__(self, header, params, activities, globals_, module_states, tool_states, timeout_ticks, tail, renames,
-                 bodies, missing_bodies):
+                 bodies, missing_bodies, frames=(), bodies_collection=None, child_lines=None):
         self.header = header
         self.params = params
+        #: Исходные байты кадров (I, затем хвост P) и коллекция тел как даны: ими заказывается ребёнок (записка §9.4).
+        self.frames = tuple(frames)
+        self.bodies_collection = None if bodies_collection is None else dict(bodies_collection)
+        #: Линии детей: `{id комнаты (текст): (байты последнего I ребёнка, (байты P после него, …))}`.
+        self.child_lines = dict(child_lines or {})
         self.activities = tuple(activities)
         self.globals = tuple(globals_)
         self.module_states = dict(module_states)
@@ -316,6 +327,8 @@ def _renamed(value, mapping):
         swap(1)
     elif label == fr.LABEL_KERNEL_STATE:
         fields[1] = tuple((mapping.get(text, text), ticks) for text, ticks in fields[1])
+    elif label == fr.LABEL_CHILD_FRAME:
+        swap(1)
     else:
         return value
     return Record(label, tuple(fields))
@@ -341,10 +354,10 @@ def _meta_pairs(meta):
 
 def _prepare(record):
     """Распакованная запись активности → `PreparedActivity`."""
-    if not isinstance(record, Record) or record.label != fr.LABEL_ACTIVITY or len(record.fields) != 16:
+    if not isinstance(record, Record) or record.label != fr.LABEL_ACTIVITY or len(record.fields) != fr.ACTIVITY_FIELDS:
         raise SnapshotReferenceError(f'запись активности не по форме: {record!r:.80}')
     (_version, identifier, kind, emitter, room, tool_name, tool_owner, arguments, launch_checked, created, lineage,
-     is_root, meta, feed, root_id, isolation) = record.fields
+     is_root, meta, feed, root_id, isolation, shell_state) = record.fields
     what = f'активность {identifier}'
     if kind not in (AGENT, TOOL, ROOM):
         raise SnapshotReferenceError(f'{what}: вид {kind!r} не существует')
@@ -354,24 +367,31 @@ def _prepare(record):
     return PreparedActivity(_identifier(identifier, what), kind, _identifier(emitter, what), _identifier(room, what),
                             tool_name, tool_owner, tuple(arguments), bool(launch_checked), created,
                             tuple(_card(card) for card in lineage), bool(is_root), _meta_pairs(meta), messages,
-                            _identifier(root_id, what), isolation)
+                            _identifier(root_id, what), isolation, shell_state)
 
 
 def _check_references(activities, tail):
-    """Комната у не-комнаты — в кадре; у комнаты корневая — в кадре и корневая именно этой комнаты; эмиттер и
-    родительская комната комнаты вне кадра — верхний уровень (снимок выборки); адреса хвоста — активности кадра
-    или рождённые ранее в хвосте. Удалённые комнаты — 1.15д."""
+    """Комната у не-комнаты — в кадре; у локальной комнаты корневая — в кадре и корневая именно этой комнаты; у
+    удалённой (процесс, контейнер) корневой в кадре нет — она живёт в ребёнке (ТЗ 1.15 §1 п.33), есть только её id;
+    эмиттер и родительская комната комнаты вне кадра — верхний уровень (снимок выборки); адреса хвоста — активности
+    кадра или рождённые ранее в хвосте."""
     known = {activity.identifier: activity for activity in activities}
     broken = []
     prepared = []
     for activity in activities:
         if activity.kind == ROOM:
-            if activity.isolation != ISOLATION_LOCAL:
-                raise SnapshotUnsupportedError(f'комната {activity.identifier.value} из снимка — режим изоляции '
-                                               f'«{activity.isolation}»: загрузка удалённых комнат — заход 1.15д')
+            if activity.isolation not in ROOM_CLASSES:
+                raise SnapshotReferenceError(f'комната {activity.identifier.value} из снимка — режим изоляции '
+                                             f'«{activity.isolation}» неизвестен')
             root = known.get(activity.root_id)
-            if root is None or root.room_id != activity.identifier or root.emitter_id != activity.identifier:
-                broken.append(f'комната {activity.identifier.value}: корневой {activity.root_id} в кадре нет')
+            if activity.isolation == ISOLATION_LOCAL:
+                if root is None or root.room_id != activity.identifier or root.emitter_id != activity.identifier:
+                    broken.append(f'комната {activity.identifier.value}: корневой {activity.root_id} в кадре нет')
+            elif activity.root_id is None:
+                broken.append(f'оболочка {activity.identifier.value}: идентификатора корневой нет')
+            elif root is not None:
+                broken.append(f'оболочка {activity.identifier.value}: корневая {activity.root_id} в кадре родителя, '
+                              f'а живёт она в ребёнке')
             if activity.room_id is not None and activity.room_id not in known:
                 activity = dataclasses.replace(activity, emitter_id=None, room_id=None)
         elif activity.room_id is None or activity.room_id not in known or known[activity.room_id].kind != ROOM:
@@ -435,6 +455,24 @@ def _tail_entry(record):
     return TailEntry(label, tuple(fields))
 
 
+# --- линии детей (ТЗ 1.15 §1 п.35; записка §9.4) ----------------------------------------------------------------------
+
+def _child_lines(frames):
+    """Записи «вложенный кадр» всех кадров по порядку → `{id комнаты: (байты последнего I ребёнка, (байты P после
+    него, …))}`; комната, у которой в диапазоне нет ни одного I, линии не имеет (её P без базы бесполезны)."""
+    lines = {}
+    for values in frames:
+        for value in values:
+            if not isinstance(value, Record) or value.label != fr.LABEL_CHILD_FRAME:
+                continue
+            room, kind, data = fr.child_frame_room(value), value.fields[2], fr.child_frame_bytes(value)
+            if kind == FRAME_I:
+                lines[room] = [data, []]
+            elif room in lines:
+                lines[room][1].append(data)
+    return {room: (i_frame, tuple(p_frames)) for room, (i_frame, p_frames) in lines.items()}
+
+
 # --- вход -------------------------------------------------------------------------------------------------------------
 
 async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, params=None):
@@ -448,12 +486,10 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
                                                   for index, frame in enumerate(p_frames, 1)]
     parsed = [_parse_frame(data, 'I-кадр' if index == 0 else f'кадр P №{index}') for index, data in enumerate(frames)]
     _check_chain(parsed)
-    for header, values in parsed:
-        if any(isinstance(value, Record) and value.label == fr.LABEL_CHILD_FRAME for value in values):
-            raise SnapshotUnsupportedError('кадр несёт вложенные кадры дочерних миров: матрёшка — заход 1.15д')
     renames = _rename_map(kernel, notify, parsed) if params.mode == LOAD_ADD else {}
     mapping = {old: fresh.value for old, fresh in renames.items()}
-    policy = kernel.settings.snapshot_missing_body
+    child_lines = _child_lines(_renamed(tuple(values for _header, values in parsed), mapping))
+    policy = params.missing_body if params.missing_body is not None else kernel.settings.snapshot_missing_body
     missing = []
     activities, globals_, module_states, tool_states, timeout_ticks, tail = [], [], {}, {}, {}, []
     created_bodies = 0
@@ -464,7 +500,7 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
             if isinstance(value, Record) and value.label == LABEL_BODY:
                 context.feed_body_non_atomic(value)
                 continue
-            if isinstance(value, Record) and value.label in _SKIPPED_LABELS:
+            if isinstance(value, Record) and (value.label in _SKIPPED_LABELS or value.label == fr.LABEL_CHILD_FRAME):
                 continue
             record = await context.unpack_value_async(value)
             if not isinstance(record, Record):
@@ -515,7 +551,7 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
                              {name: (i_state, tuple(p_states)) for name, (i_state, p_states) in module_states.items()},
                              {text: (owner, i_state, tuple(p_states))
                               for text, (owner, i_state, p_states) in tool_states.items()},
-                             timeout_ticks, tail, renames, created_bodies, missing)
+                             timeout_ticks, tail, renames, created_bodies, missing, frames, bodies, child_lines)
 
 
 __all__ = ['MaterializedWorld', 'PreparedActivity', 'TailEntry', 'SnapshotUnpackContext', 'materialize_async']

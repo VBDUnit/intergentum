@@ -65,20 +65,21 @@ def _message_sig(record):
 
 def world_view(frame):
     """Вид мира из записей активностей I-кадра: `{id: (вид, эмиттер, комната, имя тула, владелец, аргументы,
-    проверка, время создания, родословная, корневая ли, мета, лента | None, id корневой, изоляция)}`. Поколения
+    проверка, время создания, родословная, корневая ли, мета, лента | None, id корневой, изоляция, состояние
+    оболочки)}`. Поколения
     (ленты и сообщений) в вид не входят — канон 090 §1.1: счётчики не восстанавливаются."""
     out = {}
     for record in frame.records:
         if record.label != frame_records.LABEL_ACTIVITY:
             continue
         (_v, identifier, kind, emitter, room, tool_name, tool_owner, arguments, launch_checked, created, lineage,
-         is_root, meta, feed, root_id, isolation) = record.fields
+         is_root, meta, feed, root_id, isolation, shell_state) = record.fields
         feed_view = None
         if feed is not None:
             feed_view = tuple(_message_sig(message) for message in frame_records.feed_messages(feed))
         out[identifier] = (kind, emitter, room, tool_name, tool_owner, arguments, launch_checked, created,
                            tuple(card.fields[1:] for card in lineage), is_root,
-                           tuple(sorted(frame_records.meta_pairs(meta))), feed_view, root_id, isolation)
+                           tuple(sorted(frame_records.meta_pairs(meta))), feed_view, root_id, isolation, shell_state)
     return out
 
 

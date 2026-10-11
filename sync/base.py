@@ -411,6 +411,8 @@ class _AsyncWaiters:
             if not future.done():
                 future.set_result(True)
                 woken += 1
+            elif future.cancelled():
+                continue                        # ждун отменён (задача гаснет), ещё не вычеркнулся: сигнал не ему
             elif future.result() is False and future not in self._late:
                 self._late.add(future)          # ждун в зазоре между квантами: сигнал — ему, по пометке
                 woken += 1

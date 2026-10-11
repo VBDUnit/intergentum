@@ -1112,9 +1112,10 @@ class KernelToolManager(KernelSubsystem):
         """Воскрешение исполнения влитой из снимка инструментальной активности (1.15в; записка §8.4; арх 090 §3) —
         только ядру (`KERNEL_ONLY_DOORS`): запись исполнения под именем и владельцем из записи активности (тул может
         быть не зарегистрирован — тогда без тула, без флага внешнего взаимодействия и с вечным таймаутом), тело —
-        готовая функция-корутина без аргументов (у комнаты — `None`: ждун ядра), функция-проверка — возвращённая
-        событием, счётчик таймаута — из состояния ядра в кадре. Задача-обвязка ставится из отсоединённого контекста
-        без кадра вливания — внутри тела `kernel_is_snapshot_loading_atomic()` ложь."""
+        готовая функция-корутина без аргументов (у комнаты — `None`: ждун ядра; у удалённой оболочки — тело удалённой
+        комнаты подсистемы комнат либо обрыв, 1.15д, с именованным аргументом `room_id`), функция-проверка —
+        возвращённая событием, счётчик таймаута — из состояния ядра в кадре. Задача-обвязка ставится из
+        отсоединённого контекста без кадра вливания — внутри тела `kernel_is_snapshot_loading_atomic()` ложь."""
         if not isinstance(activity, ToolActivity):
             raise TypeError(f'воскрешается инструментальная активность, получено {type(activity).__name__}')
         found, current = self._executions.try_get(activity.id)
@@ -1127,7 +1128,9 @@ class KernelToolManager(KernelSubsystem):
         caller = activity.tool_owner if activity.tool_owner is not None else self._identity()
         with acting_as_kernel_scope():
             if isinstance(activity, RoomActivity):
-                self.on_room_created(activity, tool, caller, launch_check)
+                if body is not None and not inspect.iscoroutinefunction(body):
+                    raise TypeError('тело воскрешённой удалённой комнаты — функция-корутина с аргументом room_id')
+                self.on_room_created(activity, tool, caller, launch_check, body=body)
             else:
                 if not inspect.iscoroutinefunction(body):
                     raise TypeError('тело воскрешённой активности — функция-корутина без аргументов')

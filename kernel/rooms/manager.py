@@ -10,8 +10,11 @@
 import dataclasses
 
 from kernel.activities.errors import IsolationNotSupportedError
+from kernel.atomic import atomic_operation
 from kernel.channels.kinds import LaunchParams
-from kernel.entities.activity import ISOLATION_CONTAINER, ISOLATION_PROCESS
+from kernel.entities.activity import (ISOLATION_CONTAINER, ISOLATION_PROCESS, SHELL_ATTACHED, SHELL_CONNECTING,
+                                      RemoteRoomActivity)
+from kernel.entities.identifiers import IdentifierError, RoomId
 from kernel.events import FORM_SYNC
 from kernel.notifications import SEVERITY_WARNING
 from kernel.rooms.remote import RemoteRoom, remote_room_body_async
@@ -87,16 +90,32 @@ class KernelRoomManager(KernelSubsystem):
 
     # --- план и тело ---
 
-    def plan_remote_room(self, room, request, meta):
+    def plan_remote_room(self, room, request, meta, snapshot=None):
         """Заказ ребёнку — из атомарной операции создания комнаты, сразу после регистрации и до события «комната
         создана»: план и очередь вниз заводятся здесь, поэтому всё, что добавят в ленту комнаты до старта её тела (в том
-        числе обработчики этого события), встаёт в очередь и уходит ребёнку после заказа, в порядке ленты."""
-        plan = RemotePlan(room.isolation, LaunchParams(room.id, room.root_id, request, meta))
+        числе обработчики этого события), встаёт в очередь и уходит ребёнку после заказа, в порядке ленты. `snapshot`
+        — снимок при старте (`ApplySnapshot`): комната из снимка в процессе и воскрешение оболочки из линии ребёнка
+        (ТЗ 1.15 §1 п.35, записка §9.4); с ним `request` вправе быть пустым."""
+        plan = RemotePlan(room.isolation, LaunchParams(room.id, room.root_id, request, meta, snapshot))
         self._plans.set(room.id, RemoteRoom(self, room.id, plan))
+
+    def planned_launch(self, room_id):
+        """Заказ ребёнку комнаты — ещё в плане или уже у живой удалённой комнаты; `None` — комнаты у подсистемы нет
+        (оболочка с телом-обрывом, локальная комната, вышедший ребёнок)."""
+        found, room = self._plans.try_get(room_id)
+        if not found:
+            found, room = self._live.try_get(room_id)
+        return room.plan.launch if found else None
 
     async def remote_room_body_async(self, room_id):
         """Тело записи исполнения удалённой комнаты (менеджер тулов зовёт его как тело комнатного тула)."""
         return await remote_room_body_async(self, room_id)
+
+    def on_room_deleted(self, room):
+        """Шов менеджера активностей (под его операцией удаления): оболочка снята с реестра — план заказа, чьё тело так
+        и не стартовало (снос или замещение мира до первой строки тела), забывается; живую комнату добивает жнец
+        через запись исполнения."""
+        self._plans.try_remove(room.id)
 
     def begin(self, room_id):
         found, room = self._plans.try_get(room_id)
@@ -104,13 +123,56 @@ class KernelRoomManager(KernelSubsystem):
             raise RuntimeError(f'комната {room_id.value}: плана заказа нет — тело удалённой комнаты без создания')
         self._live.set(room_id, room)                # сначала в живые, потом из плана: перекачка находит её всегда
         self._plans.try_remove(room_id)
+        self._mark_connecting_atomic(room_id)
         return room
+
+    # --- состояния оболочки (ТЗ 1.15 §1 п.28): переходы — атомарные операции под KernelLock ---
+
+    def _shell(self, room_id):
+        activities = self._kernel.activities
+        if not activities.kernel_activity_exists_atomic(room_id):
+            return None
+        room = activities.kernel_get_activity_atomic(room_id)
+        return room if isinstance(room, RemoteRoomActivity) else None
+
+    @atomic_operation('rooms.connecting')
+    def _mark_connecting_atomic(self, room_id):
+        """Тело стартовало: процесс запускается, канала ещё нет — оболочка «соединяется с телом»."""
+        shell = self._shell(room_id)
+        if shell is not None:
+            shell._set_shell_state(SHELL_CONNECTING)
+
+    def world_channel_attached(self, channel):
+        """Шов менеджера каналов (под его атомарной операцией): канал мира присоединён — оболочка комнаты `source`
+        «тело подключено»; каналы с иным источником (тесты, встраивание) оболочки не имеют."""
+        shell = self._shell_of_source(channel.source)
+        if shell is not None:
+            shell._set_shell_state(SHELL_ATTACHED)
+
+    def world_channel_detached(self, channel):
+        """Шов менеджера каналов: канал исключён из коллекции — оболочка, если ещё жива, снова «соединяется»
+        (тело ещё не вышло; снос комнаты снимает запись сам)."""
+        shell = self._shell_of_source(channel.source)
+        if shell is not None:
+            shell._set_shell_state(SHELL_CONNECTING)
+
+    def _shell_of_source(self, source):
+        try:
+            room_id = RoomId(source)
+        except IdentifierError:                      # источник канала — не идентификатор комнаты (канал теста)
+            return None
+        return self._shell(room_id)
+
+    def _detach(self, room):
+        if room.channel is not None:
+            channel = self._kernel.channels.kernel_detach_world_channel_atomic(room.channel.name)
+            if channel is not None:
+                channel.close()
 
     def finish(self, room):
         self._live.try_remove(room.room_id)
         self._remember(room)
-        if room.channel is not None:
-            self._kernel.channels.detach_world_channel(room.channel.name)
+        self._detach(room)
 
     def reap(self, room):
         """Отделённый жнец: снос снаружи, остановка системы, крах тела — процесс уходит, не оставаясь зомби."""
@@ -125,8 +187,7 @@ class KernelRoomManager(KernelSubsystem):
         def done(handle):
             self._reapers.try_remove(room.room_id)
             self._remember(room)
-            if room.channel is not None:
-                self._kernel.channels.detach_world_channel(room.channel.name)
+            self._detach(room)
         handle = spawn_detached_kernel_task(room.reap_async, name=f'rooms.reaper:{room.room_id.value}', loop=loop,
                                             on_done=done)
         self._reapers.set(room.room_id, handle)

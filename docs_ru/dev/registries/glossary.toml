@@ -12,11 +12,13 @@ kernel_function = [
     "kernel_adopt_block_atomic",
     "kernel_advance_world_epoch_atomic",
     "kernel_append_chunk_atomic",
+    "kernel_apply_snapshot_to_room_async",
     "kernel_assertion_exists_atomic",
     "kernel_assertion_tree_has_async_nodes_atomic",
     "kernel_assertion_tree_replace_async_nodes_non_atomic",
     "kernel_attach_chunk_by_id_atomic",
     "kernel_attach_event_loop_non_atomic",
+    "kernel_attach_world_channel_atomic",
     "kernel_block_process_spawn_atomic",
     "kernel_broadcast_atomic",
     "kernel_broadcast_received_atomic",
@@ -70,6 +72,7 @@ kernel_function = [
     "kernel_deserialize_stream_non_atomic",
     "kernel_deserialize_value_non_atomic",
     "kernel_detach_block_file_atomic",
+    "kernel_detach_world_channel_atomic",
     "kernel_detect_text_encoding_non_atomic",
     "kernel_discard_effector_atomic",
     "kernel_discard_tool_atomic",
@@ -1744,7 +1747,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 257
+kernel_function = 260
 kernel_class = 26
 global_variable = 5
 act = 114
@@ -1758,4 +1761,4 @@ meta_key = 70
 setting = 400
 notification = 182
 module = 43
-conflicts = 83
+conflicts = 86

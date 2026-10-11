@@ -27,6 +27,9 @@ OFFERED = None
 PUMPING = contextvars.ContextVar('bootstrap_pumping', default=False)
 #: Завершение уже начато (повторы — без эффекта).
 SHUTTING_DOWN = False
+#: Идёт замена корневой снимком от родителя (горячая загрузка, 1.15д): смерть прежней корневой при предочистке
+#: замещения — не повод останавливать процесс.
+REPLACING_ROOT = False
 #: Право поднять корневую (одно на процесс): 0 — свободно, 1 — взято (идёт создание или корневая есть). Корень,
 #: с которым она поднята (`None` — по заказу родителя), и ожидание исхода для одновременных пинков.
 START_CLAIM = None
@@ -42,7 +45,7 @@ TASKS = []
 
 
 def reset():
-    global CTX, HANDLE, SETTINGS, LAUNCH, ROOM_ID, ROOT_ID, LOOP, OUTBOX, OUTBOX_SIGNAL, SHUTTING_DOWN, TASKS
+    global CTX, HANDLE, SETTINGS, LAUNCH, ROOM_ID, ROOT_ID, LOOP, OUTBOX, OUTBOX_SIGNAL, SHUTTING_DOWN, TASKS, REPLACING_ROOT
     global STARTUP, OFFERED, WRITER, STOPPER, START_CLAIM, START_ROOT, START_DONE, START_ERROR
     from sync.async_floor import AsyncAutoResetEvent
     from sync.atomic import Atomic
@@ -51,6 +54,7 @@ def reset():
     OUTBOX = ConcurrentQueue('bootstrap.outbox')
     OUTBOX_SIGNAL = AsyncAutoResetEvent('bootstrap.outbox')
     SHUTTING_DOWN = False
+    REPLACING_ROOT = False
     TASKS = []
     STARTUP = True
     OFFERED = ReadWriteSet('bootstrap.offered_at_startup')

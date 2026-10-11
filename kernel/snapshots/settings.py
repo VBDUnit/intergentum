@@ -11,7 +11,8 @@ import dataclasses
 from kernel.entities.identifiers import RoomId
 from kernel.snapshots.model import (BODIES_LIMIT, BODIES_POLICIES, BODIES_EMBED, FACT_NAMES, LOAD_MODES, LOAD_REPLACE,
                                     MERGE_ADDED, MERGE_CHANGED, MERGE_REMOVED, MODULE_STATE_LOAD, MODULE_STATE_MODES,
-                                    PROCESSES_MODES, PROCESSES_NONE, CaptureSettingsError, LoadParamsError)
+                                    MISSING_BODY_POLICIES, PROCESSES_MODES, PROCESSES_NONE, CaptureSettingsError,
+                                    LoadParamsError)
 
 #: Потолок операции вливания по умолчанию: как у обхода мира при снятии — секунды на деле, минута как страховка.
 LOAD_DEADLINE = 60.0
@@ -121,7 +122,9 @@ class LoadParams:
     """Параметры загрузки (ТЗ 1.15 §2.5; записка §8.5): режим (`replace` | `add`), правила слияния (обязательны при
     добавлении в непустой мир), множество имён глобальных «не трогать» поверх префикса `kernel_` (он не вливается
     всегда — вердикт В-7), режим состояния модулей, порог и коэффициент джиттера воскрешения (`None` — настройки
-    ядра), дедлайн операции вливания, склейка текстовых чанков всех сообщений снимка (обещание 1.15б)."""
+    ядра), дедлайн операции вливания, склейка текстовых чанков всех сообщений снимка (обещание 1.15б), реакция на
+    тело, которого нет ни в кадре, ни в коллекции (`None` — настройка ядра `snapshot_missing_body`; родитель задаёт
+    её контейнерному ребёнку, когда сам выбросил тело по подварианту «ошибочный чанк» — ТЗ 1.15 §1 п.36)."""
 
     mode: str = LOAD_REPLACE
     merge: MergeRules | None = None
@@ -131,6 +134,7 @@ class LoadParams:
     jitter_factor: float | None = None
     deadline: float = LOAD_DEADLINE
     concatenate_text: bool = False
+    missing_body: str | None = None
 
     def __post_init__(self):
         if self.mode not in LOAD_MODES:
@@ -151,6 +155,9 @@ class LoadParams:
             raise LoadParamsError(f'дедлайн — положительные секунды, получено {self.deadline!r}')
         if not isinstance(self.concatenate_text, bool):
             raise LoadParamsError('склейка текстовых чанков — bool')
+        if self.missing_body is not None and self.missing_body not in MISSING_BODY_POLICIES:
+            raise LoadParamsError(f'реакция на недостающее тело — одно из {MISSING_BODY_POLICIES} или None, '
+                                  f'получено {self.missing_body!r}')
         object.__setattr__(self, 'untouched_globals', frozenset(name.casefold() for name in self.untouched_globals))
 
 

@@ -4,8 +4,10 @@
 
 «Все модули загружены» → корневая: `--root_room=settings` — по `[root]` (тул или голый агент с задачей; роль —
 публичной функцией модуля ролей, если он есть), стартовое сообщение — хвост argv от `stdin`; `--root_room=channel` —
-по объекту `launch_params` из канала (таймаут — `[channel].launch_params_timeout_sec`). Неудача — оповещение и
-аварийное завершение с ненулевым кодом. Смерть корневой комнаты — штатное завершение процесса с кодом 0.
+по объекту `launch_params` из канала (таймаут — `[channel].launch_params_timeout_sec`); заказ со снимком (1.15д;
+записка снимков §9.4) — мир поднимается из снимка загрузкой, корневая — комната без эмиттера с идентификатором заказа.
+Неудача — оповещение и аварийное завершение с ненулевым кодом. Смерть корневой комнаты — штатное завершение процесса
+с кодом 0 — кроме замены корневой горячей загрузкой снимка (`apply_snapshot` от родителя, `handlers/projection.py`).
 """
 import asyncio
 
@@ -22,8 +24,9 @@ ROLES_SET = 'roles_set'
 
 
 def on_room_deleted(payload):
-    """Синхронный: удалена корневая комната — штатное завершение (повторы — без эффекта); обработчик мгновенен."""
-    if payload.activity_id == state.ROOM_ID and state.ROOM_ID is not None:
+    """Синхронный: удалена корневая комната — штатное завершение (повторы — без эффекта); обработчик мгновенен.
+    Во время замены корневой снимком (предочистка замещения сносит прежнюю) — не повод."""
+    if payload.activity_id == state.ROOM_ID and state.ROOM_ID is not None and not state.REPLACING_ROOT:
         _shutdown(0)
     return None
 
@@ -144,11 +147,37 @@ async def _root_from_channel():
         return False                                # корневая уже поднята (быть не может: пинка у ребёнка нет)
     try:
         state.ROOM_ID, state.ROOT_ID = item.room_id, item.root_id
-        ctx.kernel_create_launched_room_atomic(item)
+        if item.snapshot is not None:
+            await load_world_from_parent(item.snapshot, item.room_id)
+        else:
+            ctx.kernel_create_launched_room_atomic(item)
     except Exception as error:                     # отказ создания любой природы — CRITICAL и аварийный выход
         _root_failed(error)
         return False
     return True
+
+
+async def load_world_from_parent(snapshot, room_id):
+    """Мир из снимка родителя (`ApplySnapshot`; записка снимков §9.4): фаза 1 вне замка, фаза 2 под замком; корневая —
+    комната без эмиттера, её идентификатор обязан совпасть с заказом (`room_id`; при горячей загрузке — с корневой
+    комнатой восстановленного мира, `None`). Отказ любой природы — исключение вызывающему, мир не тронут (фаза 1) либо
+    остановлен на первой ошибке фазы 2 — как у любой загрузки снимка."""
+    from kernel.entities.activity import ROOM
+    ctx = state.CTX
+    materialized = await ctx.kernel_materialize_snapshot_async(snapshot.i_frame, snapshot.p_frames, snapshot.bodies,
+                                                              snapshot.params)
+    roots = [activity for activity in materialized.activities if activity.room_id is None and activity.emitter_id is None]
+    if len(roots) != 1 or roots[0].kind != ROOM:
+        kinds = ', '.join(f'{activity.kind} {activity.identifier.value}' for activity in roots) or 'ничего'
+        raise schema.RootStartError(f'в снимке от родителя должна быть ровно одна комната без эмиттера (корневая '
+                                    f'процесса), на верхнем уровне — {kinds}')
+    root_room = roots[0]
+    if room_id is not None and root_room.identifier != room_id:
+        raise schema.RootStartError(f'корневая комната снимка {root_room.identifier.value} не совпадает с заказом '
+                                    f'родителя {room_id.value}')
+    ctx.kernel_set_snapshot_long_atomic(materialized)
+    state.ROOM_ID = root_room.identifier
+    state.ROOT_ID = root_room.root_id
 
 
 async def _root_from(root):

@@ -37,6 +37,27 @@ FACT_MEMORY = 'memory'
 FACT_CPU_COUNT = 'cpu_count'
 FACT_NAMES = (FACT_MEMORY, FACT_CPU_COUNT)
 
+#: Каскад сквозных контекстов (ТЗ 1.15 §1 п.21, §2.7; записка §9.2): действия команды родителя зеркалу и запрос кадра.
+ACTION_CREATE = 'create'
+ACTION_CAPTURE = 'capture'
+ACTION_UPDATE = 'update'
+ACTION_RELEASE = 'release'
+ACTIONS = (ACTION_CREATE, ACTION_CAPTURE, ACTION_UPDATE, ACTION_RELEASE)
+#: Запрос кадра: «какой хочешь» (контекст решает сам) / «полный».
+REQUEST_ANY = 'any'
+REQUEST_FULL = 'full'
+REQUESTS = (REQUEST_ANY, REQUEST_FULL)
+#: Пометка когерентности в заголовке кадра (записка §9.5; ТЗ §1 п.24, п.37): `None` — рутинный кадр;
+#: `(frozen, строго ли, перечень миров без кадра)` — кадр замера под мировым локом (`strict=False`, если хоть один
+#: прямой или дальний ребёнок не доставил кадр к дедлайну); `(after_timeout, False, ())` — I неответившего мира,
+#: снятый рутинно после «отомри» по команде «полный» с этой подсказкой (канон 090 §5).
+COHERENCE_FROZEN = 'frozen'
+COHERENCE_AFTER_TIMEOUT = 'after_timeout'
+#: Операция мирового лока «сними I зеркала контекста X» (реестр операций лока открыт подсистемам ядра): исполняет
+#: поток-держатель каждого мира под своим замком, аргументы — `{context_id, wait}` (сколько секунд ждать кадров
+#: прямых детей).
+OPERATION_CAPTURE_I = 'snapshots.capture_i'
+
 #: Причина, по которой тело не вложено в кадр (записка §5.4): политика контекста / уже отдано этому контексту с
 #: последнего I / холодное при синхронной укладке.
 DEFERRED_POLICY = 'policy'
@@ -63,6 +84,20 @@ MODULE_STATE_MODES = (MODULE_STATE_LOAD, MODULE_STATE_SKIP)
 MISSING_BODY_REFUSE = 'refuse'
 MISSING_BODY_CORRUPTED = 'corrupted'
 MISSING_BODY_POLICIES = (MISSING_BODY_REFUSE, MISSING_BODY_CORRUPTED)
+#: Доставка тел контейнерному ребёнку (ТЗ §1 п.36; записка §9.4): `refuse` — среди адресатов контейнер, операция не
+#: начинается; `inline` — байты по каналу в пределах «чанк ≤ X, всего ≤ Y»; `mount` — каталог тел хоста примонтирован
+#: в контейнер, пути переписываются; `stub` — контейнерные комнаты не поднимаются (оболочка с телом-обрывом).
+CONTAINER_BODIES_REFUSE = 'refuse'
+CONTAINER_BODIES_INLINE = 'inline'
+CONTAINER_BODIES_MOUNT = 'mount'
+CONTAINER_BODIES_STUB = 'stub'
+CONTAINER_BODIES_POLICIES = (CONTAINER_BODIES_REFUSE, CONTAINER_BODIES_INLINE, CONTAINER_BODIES_MOUNT,
+                             CONTAINER_BODIES_STUB)
+#: Переполнение пределов (`inline`) или путь вне общего каталога (`mount`): отказ операции / тело выброшено с
+#: предупреждением — у ребёнка чанк ошибочный (`missing_body = corrupted` в параметрах загрузки), остальное едет.
+CONTAINER_OVERFLOW_REFUSE = 'refuse'
+CONTAINER_OVERFLOW_CORRUPT = 'corrupt'
+CONTAINER_OVERFLOW_POLICIES = (CONTAINER_OVERFLOW_REFUSE, CONTAINER_OVERFLOW_CORRUPT)
 
 #: Смысловые события подсистемы (записка §5.6, §8.6; каталог событий, строки 28–30).
 CAPTURE_CONTEXT_CREATING = declare_event_kind(
@@ -244,7 +279,13 @@ class MaterializedConsumedError(SnapshotLoadError):
     """Материализованный мир уже влит: его живые объекты второй раз не уложить."""
 
 
-__all__ = ['FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', 'BODIES_LIMIT', 'BODIES_HOT_ONLY',
+class SnapshotContainerBodiesError(SnapshotLoadError):
+    """Тела контейнерному ребёнку доставить нельзя по настройке `snapshot_container_bodies` (ТЗ §1 п.36): политика
+    `refuse`, предел `inline` или чужой путь `mount` при подварианте «отказ», режим `mount` без каталога."""
+
+
+__all__ = ['ACTION_CREATE', 'ACTION_CAPTURE', 'ACTION_UPDATE', 'ACTION_RELEASE', 'ACTIONS', 'REQUEST_ANY',
+           'REQUEST_FULL', 'REQUESTS', 'COHERENCE_AFTER_TIMEOUT', 'COHERENCE_FROZEN', 'OPERATION_CAPTURE_I', 'FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', 'BODIES_LIMIT', 'BODIES_HOT_ONLY',
            'BODIES_POLICIES', 'PROCESSES_NONE', 'PROCESSES_CHILD_WORLDS', 'PROCESSES_CHILD_PROCESSES', 'PROCESSES_ALL',
            'PROCESSES_MODES', 'FACT_MEMORY', 'FACT_CPU_COUNT', 'FACT_NAMES', 'DEFERRED_POLICY', 'DEFERRED_KNOWN',
            'DEFERRED_COLD', 'DEFERRED_REASONS', 'CAPTURE_CONTEXT_CREATING', 'FRAME_COLLECTED', 'FRAME_CAPTURED',
@@ -253,7 +294,10 @@ __all__ = ['FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', '
            'FrameSubstitutionError',
            'LOAD_REPLACE', 'LOAD_ADD', 'LOAD_MODES', 'MERGE_ADDED', 'MERGE_REMOVED', 'MERGE_CHANGED',
            'MODULE_STATE_LOAD', 'MODULE_STATE_SKIP', 'MODULE_STATE_MODES', 'MISSING_BODY_REFUSE',
-           'MISSING_BODY_CORRUPTED', 'MISSING_BODY_POLICIES', 'SNAPSHOT_LOADING', 'SNAPSHOT_LOADED',
+           'MISSING_BODY_CORRUPTED', 'MISSING_BODY_POLICIES', 'CONTAINER_BODIES_REFUSE', 'CONTAINER_BODIES_INLINE',
+           'CONTAINER_BODIES_MOUNT', 'CONTAINER_BODIES_STUB', 'CONTAINER_BODIES_POLICIES', 'CONTAINER_OVERFLOW_REFUSE',
+           'CONTAINER_OVERFLOW_CORRUPT', 'CONTAINER_OVERFLOW_POLICIES', 'SnapshotContainerBodiesError',
+           'SNAPSHOT_LOADING', 'SNAPSHOT_LOADED',
            'TOOL_ACTIVITY_RESTORING', 'SnapshotLoadingPayload', 'SnapshotLoadedPayload', 'ToolRestoringPayload',
            'SnapshotLoadError', 'LoadParamsError', 'SnapshotVersionError', 'SnapshotChainError',
            'SnapshotReferenceError', 'SnapshotUnsupportedError', 'SnapshotBodiesMissingError',

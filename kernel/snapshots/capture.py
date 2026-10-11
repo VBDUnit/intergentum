@@ -27,7 +27,7 @@ from kernel.serialization.structural.kinds import (FILE_FOREIGN, FileReference, 
                                                    pack_message_captured_async, pack_meta_pairs)
 from kernel.serialization.structural.modes import BODY_BYTES, BODY_FILE_REF, META_ALL, RECIPIENT_DURABLE_STORAGE, PackModes
 from kernel.snapshots import records as fr
-from kernel.snapshots.journal import (ENTRY_ACTIVITY_CREATED, ENTRY_ACTIVITY_REMOVED, ENTRY_GLOBAL, ENTRY_META,
+from kernel.snapshots.journal import (ENTRY_ACTIVITY_CREATED, ENTRY_ACTIVITY_REMOVED, ENTRY_CHILD_FRAME, ENTRY_GLOBAL, ENTRY_META,
                                       ENTRY_MESSAGE_ADDED, ENTRY_MESSAGE_CHANGED, ENTRY_MESSAGE_INSERTED,
                                       ENTRY_MESSAGE_REMOVED, ENTRY_NOTIFICATION, ENTRY_PROCESS_APPEARED,
                                       ENTRY_PROCESS_DISAPPEARED)
@@ -46,7 +46,7 @@ CapturedMessage = collections.namedtuple('CapturedMessage', 'identifier author t
 CapturedFeed = collections.namedtuple('CapturedFeed', 'generation messages')
 CapturedActivity = collections.namedtuple(
     'CapturedActivity', 'identifier kind emitter room tool_name tool_owner arguments launch_checked created lineage '
-                        'is_root meta_pairs feed root_id isolation')
+                        'is_root meta_pairs feed root_id isolation shell_state')
 
 #: Элемент плана кадра: что уложить (`kind` — метка записи либо `None` для готовой записи) и аргументы.
 Planned = collections.namedtuple('Planned', 'kind payload')
@@ -79,28 +79,44 @@ def _id_text(identifier):
     return identifier.value if identifier is not None else None
 
 
-def capture_activity(activity):
-    """Снимок активности: неизменяемые поля, пары меты, лента снимками сообщений (у комнаты с корневой — `None`:
-    лента комнаты есть лента корневой, концепт 030 — в кадре она едет один раз, у корневой)."""
+def capture_activity(activity, nested_feed=False):
+    """Снимок активности: неизменяемые поля, пары меты, лента снимками сообщений. Лента в снимке — ровно одна копия
+    (ТЗ 1.15 §1 п.33): у локальной комнаты с корневой — `None` (лента комнаты есть лента корневой, едет у неё); у
+    процессной комнаты — `None`, если её лента едет вложенным кадром ребёнка (`nested_feed`: сквозной контекст,
+    комната в выборке), иначе лента-зеркало родителя."""
     lineage = tuple((card.kind, card.activity_id.value, _id_text(card.room_id), getattr(card, 'tool_name', None))
                     for card in activity.lineage)
     tool_name = tool_owner = None
     arguments = ()
     launch_checked = False
-    root_id = isolation = None
+    root_id = isolation = shell_state = None
     if isinstance(activity, ToolActivity):
         tool_name, tool_owner = activity.tool_name, activity.tool_owner
         arguments = tuple(activity.arguments)
         launch_checked = activity.launch_checked
     if isinstance(activity, RoomActivity):
-        root_id, isolation = _id_text(activity.root_id), activity.isolation
+        root_id, isolation, shell_state = _id_text(activity.root_id), activity.isolation, activity.shell_state
     feed = None
-    if root_id is None:
+    if root_id is None or (shell_state is not None and not nested_feed):
         live = activity._feed
         feed = CapturedFeed(live.change_counter, tuple(capture_message(message) for message in live.messages()))
     return CapturedActivity(activity.id.value, activity.kind, _id_text(activity.emitter_id), _id_text(activity.room_id),
                             tool_name, tool_owner, arguments, launch_checked, activity.created, lineage, activity.is_root,
-                            meta_pairs(activity.meta), feed, root_id, isolation)
+                            meta_pairs(activity.meta), feed, root_id, isolation, shell_state)
+
+
+def feed_is_nested(settings, activity):
+    """Лента процессной комнаты едет вложенным кадром ребёнка: контекст сквозной (выборку проверил вызывающий)."""
+    return bool(settings.through) and isinstance(activity, RoomActivity) and activity.shell_state is not None
+
+
+def child_frame_record(data, context_id):
+    """Запись «вложенный кадр» из записи журнала — только для контекста, который его заказал (записка §9.2);
+    кадры освобождённого или чужого контекста отбрасываются."""
+    owner, room, kind, number, base, frame_bytes, _token = data
+    if owner != context_id:
+        return None
+    return fr.child_frame(room, kind, number, base, frame_bytes)
 
 
 def notification_record(entry):
@@ -400,7 +416,7 @@ def _extension_holds(state):
     return position < len(chunks) and isinstance(chunks[position], TextChunk) and len(chunks[position].text) >= length
 
 
-def coalesce(entries, selection, settings):
+def coalesce(entries, selection, settings, context_id=None):
     """Записи журнала окна → план P-кадра по канону 090 §1.3 (кортеж `Planned`), в порядке номера первой записи-
     источника; сообщения и активности — снимками под замком, записи из них строит укладка."""
     out = []                    # (seq, Planned)
@@ -415,7 +431,8 @@ def coalesce(entries, selection, settings):
             if not selection.contains(activity.id, activity.room_id):
                 continue
             born_activities.add(activity.id)
-            out.append((entry.seq, Planned(fr.LABEL_ACTIVITY_CREATED, capture_activity(activity))))
+            out.append((entry.seq, Planned(fr.LABEL_ACTIVITY_CREATED,
+                                           capture_activity(activity, feed_is_nested(settings, activity)))))
         elif kind == ENTRY_ACTIVITY_REMOVED:
             activity_id, activity_kind, room_id = data
             if not selection.contains(activity_id, room_id):
@@ -467,6 +484,10 @@ def coalesce(entries, selection, settings):
         elif kind == ENTRY_NOTIFICATION:
             if settings.notifications:
                 out.append((entry.seq, Planned(None, notification_record(data))))
+        elif kind == ENTRY_CHILD_FRAME:
+            record = child_frame_record(data, context_id)
+            if record is not None:
+                out.append((entry.seq, Planned(None, record)))
         elif kind in (ENTRY_PROCESS_APPEARED, ENTRY_PROCESS_DISAPPEARED):
             mode, info, time = data
             if mode == settings.processes and mode != PROCESSES_NONE:
@@ -528,7 +549,7 @@ def _activity_record(captured, pack, feed_record):
     return fr.activity(captured.identifier, captured.kind, captured.emitter, captured.room, captured.tool_name,
                        captured.tool_owner, arguments, captured.launch_checked, captured.created, lineage,
                        captured.is_root, pack_meta_pairs(captured.meta_pairs), feed_record, captured.root_id,
-                       captured.isolation)
+                       captured.isolation, captured.shell_state)
 
 
 def build_activity(captured, pack):
@@ -600,6 +621,7 @@ async def build_planned_async(planned, pack):
 
 
 __all__ = ['SnapshotPackContext', 'DeferredBody', 'CapturedMessage', 'CapturedFeed', 'CapturedActivity', 'Planned',
+           'feed_is_nested', 'child_frame_record',
            'Selection', 'StateRecorder', 'StateCollector', 'meta_pairs', 'capture_message', 'capture_chunks', 'capture_activity',
            'notification_record', 'coalesce', 'make_policy', 'body_token_text', 'build_planned', 'build_planned_async',
            'STATE_I', 'STATE_P']

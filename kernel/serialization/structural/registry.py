@@ -86,7 +86,6 @@ class StructureKind:
     unpack_async: object = None
     entity_types: tuple = ()
     children: object = None
-    older_versions: tuple = ()      # прежние версии раскладки, которые восстановитель ещё принимает (1.15г)
 
     def __post_init__(self):
         if type(self.label) is not int or self.label < 0:
@@ -104,9 +103,6 @@ class StructureKind:
             raise StructureRegistryError(f'entity_types вида 0x{self.label:04x} — кортеж классов')
         if self.children is not None and not callable(self.children):
             raise StructureRegistryError(f'children вида 0x{self.label:04x} — вызываемый объект или None')
-        if (type(self.older_versions) is not tuple
-                or not all(type(item) is int and 1 <= item < self.version for item in self.older_versions)):
-            raise StructureRegistryError(f'older_versions вида 0x{self.label:04x} — кортеж целых от 1 до версии')
 
 
 _KINDS = ReadWriteDict('serialization.structural.kinds')
@@ -148,11 +144,10 @@ def kind_of(record):
     kind = kernel_find_structure_kind_non_atomic(record.label)
     if kind is None:
         raise UnknownStructureError(record.label)
-    if not record.fields or (record.fields[0] != kind.version and record.fields[0] not in kind.older_versions):
+    if not record.fields or record.fields[0] != kind.version:
         got = record.fields[0] if record.fields else None
         raise StructureVersionError(f'запись вида 0x{record.label:04x}: версия раскладки {got!r}, '
-                                    f'зарегистрирована {kind.version}'
-                                    + (f' (принимаются и {kind.older_versions})' if kind.older_versions else ''))
+                                    f'зарегистрирована {kind.version} (прежние раскладки не читаются)')
     return kind
 
 

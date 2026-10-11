@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.15 §2.5а (1.15г): запись тела (0x0044) версии 2 несёт знак тела во всех формах — получатель без ядра кеширует
-тела по знаку; читатель принимает и запись версии 1 без знака; контекст восстановления отдаёт знак по номеру."""
+тела по знаку; прежняя раскладка без знака не читается (ТЗ 1.15 §1 п.32: совместимости форматов нет); контекст
+восстановления отдаёт знак по номеру."""
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
 from kernel.serialization.record import Record
 from kernel.serialization.structural import (BODY_PAYLOAD_BYTES, LABEL_BINARY_CHUNK_BODY_REF, LABEL_BODY,
@@ -32,15 +33,16 @@ class BodyRecordTest(StructuralAsyncContractCase):
         restored = receiver.unpack_non_atomic(back_reference)
         self.assertEqual(bytes(restored.try_read_all_atomic()), payload(300, 5))
 
-    def test_version_one_body_record_without_token_is_still_read(self):
+    def test_version_one_body_record_is_refused_and_no_kind_accepts_older_versions(self):
+        import dataclasses
+        from kernel.serialization.structural import StructureKind, StructureVersionError
         kernel = self.make_kernel_for_structures()
         chunk = self.hot_chunk(kernel, payload(64, 6))
         context = PackContext(modes(dedup_bodies=True), kernel=kernel)
-        reference = context.pack_chunk_non_atomic(chunk)
+        context.pack_chunk_non_atomic(chunk)
         body = context.finish_non_atomic().bodies[0]
         old = Record(LABEL_BODY, (VERSION, body.fields[1], body.fields[3], body.fields[4]))
-        receiver = DetachedUnpackContext()
-        receiver.feed_body_non_atomic(old)
-        self.assertIsNone(receiver.body_token(1), 'у записи версии 1 знака нет')
-        restored = receiver.unpack_non_atomic(reference)
-        self.assertEqual(bytes(restored.try_read_all_atomic()), payload(64, 6))
+        with self.assertRaises(StructureVersionError):
+            DetachedUnpackContext().feed_body_non_atomic(old)
+        self.assertNotIn('older_versions', {field.name for field in dataclasses.fields(StructureKind)},
+                         'у вида одна текущая версия раскладки — приёма прежних нет')

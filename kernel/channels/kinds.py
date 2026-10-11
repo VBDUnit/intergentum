@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Объекты транспорта каналов миров — виды структурного слоя, зона меток 0x0400 (записка `design_process_rooms.md`
-§9; ТЗ 1.14 §1 п.5).
+§9; ТЗ 1.14 §1 п.5; матрёшка — ТЗ 1.15 §2.7, записка §9.2, §9.4).
 
 Закрытый перечень, на котором стоит разделение потоков канала по построению:
-- **ядерные** (`KERNEL_KINDS`) — волна `Wave` (позже — лок и снимки): их разбирает ядро, к владельцу канала не попадают;
-- **владельческие** (`OWNER_KINDS`) — заказ комнаты `LaunchParams` и просьба завершиться `Finish`: их смысл — у
-  того, кто захватил канал (бутстрап), ядро их только доставляет;
+- **ядерные** (`KERNEL_KINDS`) — волна `Wave`, команда каскада `CaptureCommand` и кадр ребёнка `ChildFrame`: их
+  разбирает ядро, к владельцу канала не попадают;
+- **владельческие** (`OWNER_KINDS`) — заказ комнаты `LaunchParams`, просьба завершиться `Finish` и горячая загрузка
+  снимка `ApplySnapshot`: их смысл — у того, кто захватил канал (бутстрап), ядро их только доставляет;
 - `GlobalsSnapshot` — начальный слепок глобальных контейнерному ребёнку: ядерный.
 Всё, что не из перечня, — «незнакомый объект»: оповещение и сброс, лазейки «по умолчанию к владельцу» нет.
+Раскладка каждого вида — одна текущая версия (ТЗ 1.15 §1 п.32: совместимости форматов нет).
 """
 import dataclasses
 
@@ -17,12 +19,21 @@ from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, Too
 from kernel.serialization.record import Record
 from kernel.serialization.structural import (StructureError, StructureKind,
                                              kernel_register_structure_kind_non_atomic)
+from kernel.snapshots.settings import CaptureSettings, LoadParams, MergeRules
+from kernel.snapshots.transport import (ACTION_CAPTURE, ACTION_CREATE, ACTION_RELEASE, ACTION_UPDATE, ACTIONS,
+                                        COHERENCE_AFTER_TIMEOUT, FREEZE_TOKEN_BYTES, REQUEST_ANY, REQUEST_FULL, REQUESTS,
+                                        ApplySnapshot, CaptureCommand, ChildFrame)
 
 LABEL_WAVE = 0x0400
 LABEL_LAUNCH_PARAMS = 0x0401
 LABEL_FINISH = 0x0402
 LABEL_GLOBALS_SNAPSHOT = 0x0403
+LABEL_CAPTURE_COMMAND = 0x0404
+LABEL_CHILD_FRAME_OBJECT = 0x0405
+LABEL_APPLY_SNAPSHOT = 0x0407
 VERSION = 1
+#: Объекты каскада (`ApplySnapshot`, `CaptureCommand`, `ChildFrame`) и их словарь (`ACTION_*`, `REQUEST_*`) живут в
+#: `kernel/snapshots/transport.py` (их смысл — у подсистемы снимков); здесь — раскладка в записи и регистрация видов.
 #: Длина номера волны: 16 случайных байт — вероятность совпадения двух волн дерева пренебрежима (2⁻¹²⁸).
 WAVE_ID_BYTES = 16
 #: Виды заказа корневой у ребёнка: корень-тул (или комнатный тул) — параметры запуска тула; корень-агент.
@@ -48,19 +59,27 @@ class Wave:
 @dataclasses.dataclass(frozen=True, slots=True)
 class LaunchParams:
     """Заказ комнаты ребёнку (030 §4.2 шаг 3): идентификаторы комнаты и корневой от родителя; что заказано —
-    `ToolLaunchParams` (корень-тул или вызов комнатного тула с аргументами) или `AgentActivityParams`; мета комнаты."""
+    `ToolLaunchParams` (корень-тул или вызов комнатного тула с аргументами) или `AgentActivityParams`; мета комнаты;
+    снимок при старте (`ApplySnapshot`; 090 §6, 1.15д) — ребёнок поднимает мир из него, корневая — из снимка. Со
+    снимком заказ вправе быть пустым (`None`): параметры корня жили в ребёнке и едут в его же кадрах (ТЗ п.35)."""
 
     room_id: RoomId
     root_id: Identifier
     request: object
     meta: tuple = ()
+    snapshot: ApplySnapshot | None = None
 
     def __post_init__(self):
         if not isinstance(self.room_id, RoomId):
             raise TypeError(f'room_id — RoomId, получено {type(self.room_id).__name__}')
         if not isinstance(self.root_id, (ToolActivityId, AgentActivityId)):
             raise TypeError(f'root_id — идентификатор активности, получено {type(self.root_id).__name__}')
-        if not isinstance(self.request, (ToolLaunchParams, AgentActivityParams)):
+        if self.snapshot is not None and not isinstance(self.snapshot, ApplySnapshot):
+            raise TypeError(f'снимок при старте — ApplySnapshot или None, получено {type(self.snapshot).__name__}')
+        if self.request is None:
+            if self.snapshot is None:
+                raise TypeError('заказ без параметров корня — только со снимком при старте')
+        elif not isinstance(self.request, (ToolLaunchParams, AgentActivityParams)):
             raise TypeError(f'заказ — ToolLaunchParams или AgentActivityParams, получено {type(self.request).__name__}')
         if isinstance(self.request, ToolLaunchParams) and self.request.launch_check is not None:
             raise ValueError('функция-проверка через границу процесса не едет: она исполняется у родителя')
@@ -80,8 +99,8 @@ class GlobalsSnapshot:
     pairs: tuple = ()
 
 
-KERNEL_KINDS = (Wave, GlobalsSnapshot)
-OWNER_KINDS = (LaunchParams, Finish)
+KERNEL_KINDS = (Wave, GlobalsSnapshot, CaptureCommand, ChildFrame)
+OWNER_KINDS = (LaunchParams, Finish, ApplySnapshot)
 
 
 def _fields(record, count, what):
@@ -102,39 +121,133 @@ def _unpack_wave(record, context):
 
 
 def _request_from(request):
-    # Заказ едет видами структурного слоя (0x0107 / 0x0108, заход 1.15в): здесь — только проверка класса.
-    if not isinstance(request, (ToolLaunchParams, AgentActivityParams)):
+    # Заказ едет видами структурного слоя (0x0107 / 0x0108, заход 1.15в): здесь — только проверка класса; пустой —
+    # допустим со снимком (проверяет `LaunchParams`).
+    if request is not None and not isinstance(request, (ToolLaunchParams, AgentActivityParams)):
         raise StructureError(f'заказ комнаты: ожидались параметры запуска, получено {type(request).__name__}')
     return request
 
 
-def _launch_record(launch, packed):
+def _launch_record(launch, packed, snapshot):
     root_kind = REQUEST_TOOL if isinstance(launch.root_id, ToolActivityId) else REQUEST_AGENT
-    return Record(LABEL_LAUNCH_PARAMS, (VERSION, launch.room_id.value, root_kind, launch.root_id.value, packed))
+    return Record(LABEL_LAUNCH_PARAMS, (VERSION, launch.room_id.value, root_kind, launch.root_id.value, packed, snapshot))
 
 
 def _pack_launch(launch, context):
-    return _launch_record(launch, context.pack_value_non_atomic((launch.request, launch.meta)))
+    snapshot = None if launch.snapshot is None else _pack_apply(launch.snapshot, context)
+    return _launch_record(launch, context.pack_value_non_atomic((launch.request, launch.meta)), snapshot)
 
 
 async def _pack_launch_async(launch, context):
-    return _launch_record(launch, await context.pack_value_async((launch.request, launch.meta)))
+    snapshot = None if launch.snapshot is None else _pack_apply(launch.snapshot, context)
+    return _launch_record(launch, await context.pack_value_async((launch.request, launch.meta)), snapshot)
 
 
-def _launch_from(room, root_kind, root, request, meta):
+def _launch_from(room, root_kind, root, snapshot, request, meta):
     # Вид корневой — отдельным полем: у вызова комнатного тула с корнем-агентом заказ — параметры тула, а корень — агент.
     root_type = ToolActivityId if root_kind == REQUEST_TOOL else AgentActivityId
-    return LaunchParams(RoomId(room), root_type(root), _request_from(request), tuple(meta))
+    try:
+        return LaunchParams(RoomId(room), root_type(root), _request_from(request), tuple(meta),
+                            None if snapshot is None else _unpack_apply(snapshot, None))
+    except TypeError as error:
+        raise StructureError(f'заказ комнаты не по форме: {error}') from None
 
 
 def _unpack_launch(record, context):
-    _version, room, root_kind, root, packed = _fields(record, 5, 'заказа комнаты')
-    return _launch_from(room, root_kind, root, *context.unpack_value_non_atomic(packed))
+    _version, room, root_kind, root, packed, snapshot = _fields(record, 6, 'заказа комнаты')
+    return _launch_from(room, root_kind, root, snapshot, *context.unpack_value_non_atomic(packed))
 
 
 async def _unpack_launch_async(record, context):
-    _version, room, root_kind, root, packed = _fields(record, 5, 'заказа комнаты')
-    return _launch_from(room, root_kind, root, *(await context.unpack_value_async(packed)))
+    _version, room, root_kind, root, packed, snapshot = _fields(record, 6, 'заказа комнаты')
+    return _launch_from(room, root_kind, root, snapshot, *(await context.unpack_value_async(packed)))
+
+
+# --- снимок ребёнку (0x0407), команда каскада (0x0404), кадр ребёнка (0x0405): значения 078 без вложенных сущностей ---
+
+def _settings_fields(settings):
+    out = {field.name: getattr(settings, field.name) for field in dataclasses.fields(settings)}
+    if out['rooms'] is not None:
+        out['rooms'] = tuple(room.value for room in out['rooms'])
+    return out
+
+
+def _settings_from(fields):
+    if not isinstance(fields, dict):
+        raise StructureError('настройки контекста захвата — словарь полей')
+    values = dict(fields)
+    if values.get('rooms') is not None:
+        values['rooms'] = tuple(RoomId(room) for room in values['rooms'])
+    try:
+        return CaptureSettings(**values)
+    except (TypeError, ValueError) as error:
+        raise StructureError(f'настройки контекста захвата не по форме: {error}') from None
+
+
+def _params_fields(params):
+    out = {field.name: getattr(params, field.name) for field in dataclasses.fields(params)}
+    out['untouched_globals'] = tuple(sorted(out['untouched_globals']))
+    if out['merge'] is not None:
+        out['merge'] = {field.name: getattr(params.merge, field.name) for field in dataclasses.fields(params.merge)}
+    return out
+
+
+def _params_from(fields):
+    if not isinstance(fields, dict):
+        raise StructureError('параметры загрузки — словарь полей')
+    values = dict(fields)
+    values['untouched_globals'] = frozenset(values.get('untouched_globals') or ())
+    try:
+        if values.get('merge') is not None:
+            values['merge'] = MergeRules(**values['merge'])
+        return LoadParams(**values)
+    except (TypeError, ValueError) as error:
+        raise StructureError(f'параметры загрузки не по форме: {error}') from None
+
+
+def _pack_apply(snapshot, context):
+    bodies = None if snapshot.bodies is None else dict(snapshot.bodies)
+    return Record(LABEL_APPLY_SNAPSHOT, (VERSION, snapshot.i_frame, tuple(snapshot.p_frames), bodies,
+                                         _params_fields(snapshot.params)))
+
+
+def _unpack_apply(record, context):
+    _version, i_frame, p_frames, bodies, params = _fields(record, 5, 'снимка ребёнку')
+    try:
+        return ApplySnapshot(bytes(i_frame), tuple(bytes(frame) for frame in p_frames),
+                             None if bodies is None else {token: (bytes(value) if not isinstance(value, str) else value)
+                                                          for token, value in dict(bodies).items()},
+                             _params_from(params))
+    except TypeError as error:
+        raise StructureError(f'снимок ребёнку не по форме: {error}') from None
+
+
+def _pack_command(command, context):
+    settings = None if command.settings is None else _settings_fields(command.settings)
+    return Record(LABEL_CAPTURE_COMMAND, (VERSION, command.context_id, command.action, settings, command.request,
+                                          command.changes, command.coherence))
+
+
+def _unpack_command(record, context):
+    _version, context_id, action, settings, request, changes, coherence = _fields(record, 7, 'команды каскада')
+    try:
+        return CaptureCommand(context_id, action, None if settings is None else _settings_from(settings), request,
+                              None if changes is None else dict(changes), coherence)
+    except (TypeError, ValueError) as error:
+        raise StructureError(f'команда каскада не по форме: {error}') from None
+
+
+def _pack_child_frame(frame, context):
+    return Record(LABEL_CHILD_FRAME_OBJECT, (VERSION, frame.context_id, frame.kind, frame.number, frame.base, frame.data,
+                                             frame.token))
+
+
+def _unpack_child_frame(record, context):
+    _version, context_id, kind, number, base, data, token = _fields(record, 7, 'кадра ребёнка')
+    try:
+        return ChildFrame(context_id, kind, number, base, bytes(data), None if token is None else bytes(token))
+    except (TypeError, ValueError) as error:
+        raise StructureError(f'кадр ребёнка не по форме: {error}') from None
 
 
 def _pack_finish(finish, context):
@@ -163,6 +276,9 @@ KINDS = (
     StructureKind(LABEL_FINISH, VERSION, _pack_finish, _unpack_finish, entity_types=(Finish,)),
     StructureKind(LABEL_GLOBALS_SNAPSHOT, VERSION, _pack_snapshot, _unpack_snapshot, entity_types=(GlobalsSnapshot,),
                   children=lambda snapshot: (snapshot.pairs,)),
+    StructureKind(LABEL_APPLY_SNAPSHOT, VERSION, _pack_apply, _unpack_apply, entity_types=(ApplySnapshot,)),
+    StructureKind(LABEL_CAPTURE_COMMAND, VERSION, _pack_command, _unpack_command, entity_types=(CaptureCommand,)),
+    StructureKind(LABEL_CHILD_FRAME_OBJECT, VERSION, _pack_child_frame, _unpack_child_frame, entity_types=(ChildFrame,)),
 )
 
 for _kind in KINDS:

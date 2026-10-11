@@ -357,17 +357,12 @@ def body_token_text(token):
 
 
 def unpack_body(record, context):
-    """`(номер, знак | None, форма, нагрузка)`: версия 2 — `(2, номер, знак, форма, нагрузка)`, версия 1 — без знака."""
+    """`(номер, знак | None, форма, нагрузка)` из записи `(2, номер, знак, форма, нагрузка)`."""
     fields = record.fields
-    if fields and fields[0] == BODY_VERSION and len(fields) == 5:
-        _version, number, token, payload_kind, payload = fields
-        token = None if token is None else _check_str(token, 'запись тела: знак')
-    elif fields and fields[0] == VERSION and len(fields) == 4:
-        _version, number, payload_kind, payload = fields
-        token = None
-    else:
-        raise StructureError(f'запись тела: ожидается 5 полей версии {BODY_VERSION} или 4 поля версии {VERSION}, '
-                             f'получено {len(fields)} полей версии {fields[0] if fields else None!r}')
+    if len(fields) != 5:
+        raise StructureError(f'запись тела: ожидается 5 полей версии {BODY_VERSION}, получено {len(fields)}')
+    _version, number, token, payload_kind, payload = fields
+    token = None if token is None else _check_str(token, 'запись тела: знак')
     if type(number) is not int or payload_kind not in BODY_PAYLOAD_KINDS:
         raise StructureError('запись тела: номер — целое, форма — байты, файл или отложено')
     if payload_kind == BODY_PAYLOAD_BYTES and not isinstance(payload, BYTES_LIKE):
@@ -585,7 +580,7 @@ KINDS_OF_THIS_LAYER = (
                   unpack_binary_file_async),
     StructureKind(LABEL_BINARY_CHUNK_BODY_REF, VERSION, pack_binary_chunk, unpack_binary_body_ref, pack_binary_chunk_async,
                   unpack_binary_body_ref_async),
-    StructureKind(LABEL_BODY, BODY_VERSION, pack_body, unpack_body, older_versions=(VERSION,)),
+    StructureKind(LABEL_BODY, BODY_VERSION, pack_body, unpack_body),
     StructureKind(LABEL_MESSAGE, VERSION, pack_message, unpack_message, pack_message_async, unpack_message_async,
                   entity_types=(Message,), children=_message_children),
     StructureKind(LABEL_TOOL_LAUNCH_PARAMS, VERSION, pack_tool_launch_params, unpack_tool_launch_params,

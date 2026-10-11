@@ -27,11 +27,12 @@ def _text(message):
     return ''.join(chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text'))
 
 
-async def _echo_loop():
-    """Эхо каждого сообщения от `stdin` в ленте своей активности; «стоп» — конец исполнения."""
+async def _echo_loop(skip_existing=False):
+    """Эхо каждого сообщения от `stdin` в ленте своей активности; «стоп» — конец исполнения. `skip_existing` —
+    продолжение после загрузки снимка: что лежало в ленте до него, уже отвечено."""
     ctx = state.CTX
     me = ctx.kernel_get_current_activity_atomic().id
-    seen = 0
+    seen = ctx.kernel_get_feed_length_atomic(me) if skip_existing else 0
     while True:
         length = ctx.kernel_get_feed_length_atomic(me)
         while seen < length:
@@ -55,6 +56,18 @@ async def boot_keeper():
     from kernel.entities.meta import AREA_GLOBAL
     state.CTX.kernel_get_current_activity_atomic().meta.set(AREA_GLOBAL, KEEP_ALIVE, True)
     return await _echo_loop()
+
+
+async def _resumed_echo():
+    return await _echo_loop(skip_existing=True)
+
+
+def restore_body(tool_name):
+    """Тело продолжения после загрузки снимка по имени тула (`None` — продолжения нет): эхо слушает ленту с места
+    восстановления."""
+    if tool_name in ('boot_echo', 'boot_keeper'):
+        return _resumed_echo
+    return None
 
 
 def register_tools(ctx):

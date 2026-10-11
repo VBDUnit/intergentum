@@ -117,7 +117,8 @@ def p_with_every_record():
                fr.notification(LATER, 'WARNING', 'mod_a.slow', 'mod_a', 'медленно', ()),
                fr.process_appeared(PROCESSES_ALL, 2026, 'child', 906, 1992, None, LATER),
                fr.process_disappeared(PROCESSES_ALL, 2025, 'gone', 904, 1992, None, LATER),
-               fr.fact('memory', LATER, (1024, 512)))
+               fr.fact('memory', LATER, (1024, 512)),
+               fr.child_frame(ROOM_ID, FRAME_I, 5, None, b'\x19\x92\x09\x05'))
     bodies = context.finish_non_atomic().bodies
     return records[:1] + bodies + records[1:]
 

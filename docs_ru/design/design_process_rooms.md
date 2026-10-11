@@ -229,6 +229,9 @@ launch=…)` → `kernel_load_modules_non_atomic` → цикл `asyncio.run` →
 ## 9. Метки видов структурного слоя — зона 0x0400
 
 `0x0400` `broadcast`, `0x0401` `launch_params`, `0x0402` `finish`, `0x0403` `globals_snapshot`.
+Добавлено заходом 1.15д (записка `design_snapshots_and_world_lock.md` §9.2, §9.4): `0x0404` `capture_command`, `0x0405`
+`child_frame`, `0x0407` `apply_snapshot`; `0x0406` — за слоем запросов (1.15е); у `launch_params` — шестое поле `snapshot`.
+Поля всех восьми меток — приложение `docs_ru/dev/TZ/reports/phase1_15e_canon_edits.md` п.8.2.
 
 ## 10. Порядок замков
 
