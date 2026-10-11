@@ -9,7 +9,7 @@ import asyncio
 from kernel.channels.kinds import (ACTION_CAPTURE, ACTION_CREATE, ACTION_RELEASE, ACTION_UPDATE, REQUEST_ANY, REQUEST_FULL,
                                    CaptureCommand)
 from kernel.events import FORM_SYNC, HandlerResult
-from kernel.notifications import SEVERITY_WARNING
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.snapshots import CAPTURE_CONTEXT_CREATING, FRAME_I, FRAME_P, CaptureSettings
 from tests.contract.kernel.snapshots._cascade import CascadeAsyncContractCase, is_child_frame
 from tests.contract.kernel.snapshots._support import as_module, frame_records
@@ -123,6 +123,19 @@ class MirrorContextsTest(CascadeAsyncContractCase):
         self.assertTrue(await wait_until_async(
             lambda: bool(self.notifications(kernel, 'snapshots.mirror_vetoed', SEVERITY_WARNING))))
         self.assertEqual(kernel.snapshots.contexts_count(), 0)
+
+    async def test_a_failing_command_is_an_error_notification_not_silence(self):
+        kernel, parent, room_id, root_id = await self._child()
+        parent.send_object(CaptureCommand(CONTEXT, ACTION_CREATE, settings=_settings()))
+        self.assertTrue(await wait_until_async(lambda: kernel.snapshots.contexts_count() == 1))
+        parent.send_object(CaptureCommand(CONTEXT, ACTION_UPDATE, changes={'no_such_setting_0905': 1}))
+        self.assertTrue(await wait_until_async(
+            lambda: bool(self.notifications(kernel, 'snapshots.mirror_failed', SEVERITY_ERROR))),
+            'упавшая команда каскада обязана родить ERROR, а не умереть молча в задаче цикла')
+        errors = self.notifications(kernel, 'snapshots.mirror_failed', SEVERITY_ERROR)
+        self.assertIn(ACTION_UPDATE, str(errors[0].payload))
+        self.assertIn(CONTEXT, str(errors[0].payload))
+        self.assertEqual(kernel.snapshots.contexts_count(), 1, 'зеркало живёт дальше')
 
     async def test_commands_on_a_channel_down_and_frames_on_the_channel_up_are_misrouted(self):
         kernel, parent, room_id, root_id = await self._child()

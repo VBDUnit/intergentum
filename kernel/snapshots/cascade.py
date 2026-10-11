@@ -18,13 +18,14 @@
   его кадр — I по его же контракту).
 
 Команда снизу или кадр сверху — рассинхрон топологии: предупреждение `snapshots.cascade_misrouted`, ничего не делается.
+Упавшая команда у ребёнка — ERROR `snapshots.mirror_failed` (задача цикла без него умерла бы молча), зеркало живёт.
 """
 import dataclasses
 
 from kernel.atomic import detached_context
 from kernel.entities.activity import RemoteRoomActivity
 from kernel.entities.identifiers import IdentifierError, RoomId
-from kernel.notifications import SEVERITY_WARNING
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.snapshots.capture import Selection
 from kernel.snapshots.model import (ACTION_CAPTURE, ACTION_CREATE, ACTION_RELEASE, ACTION_UPDATE, COHERENCE_AFTER_TIMEOUT,
                                     COHERENCE_FROZEN, OPERATION_CAPTURE_I, REQUEST_FULL, CaptureVetoedError)
@@ -170,6 +171,16 @@ class MirrorContexts:
         manager = self._manager
         if not manager.kernel.is_alive():
             return
+        try:
+            await self._execute_async(command)
+        except Exception as error:                                  # граница задачи ядра: молчать нельзя (080)
+            if manager.kernel.is_alive():
+                manager.notify(SEVERITY_ERROR, 'snapshots.mirror_failed',
+                               f'команда каскада «{command.action}» контексту {command.context_id} упала: '
+                               f'{type(error).__name__}: {error}')
+
+    async def _execute_async(self, command):
+        manager = self._manager
         context_id, action = command.context_id, command.action
         if action == ACTION_CREATE:
             self.create(context_id, command.settings)
