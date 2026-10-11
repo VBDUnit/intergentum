@@ -14,6 +14,7 @@
 """
 from kernel import system_acts
 from kernel.channels.errors import ChannelOverflowError
+from kernel.atomic import detached_context
 from kernel.channels.kinds import KERNEL_KINDS, OWNER_KINDS
 from kernel.entities.message import Message
 from kernel.serialization.structural import KernelUnpackContext, PackModes, RECIPIENT_PROCESS_WITH_KERNEL
@@ -34,6 +35,8 @@ PROTOCOLS = (PROTOCOL_NATIVE, PROTOCOL_TEXT)
 #: Режимы потребителя сообщений: копить (до захвата и у тел комнат), отдавать владельцу, отбрасывать (никто не взял).
 MODE_BUFFER = 'buffer'
 MODE_DISCARD = 'discard'
+#: Причина закрытия: поток канала (читатель или писатель) упал не по протоколу — канал закрыт, чтобы не висеть молча.
+CLOSE_THREAD_FAILED = 'thread_failed'
 
 
 def make_protocol(kernel, kind):
@@ -80,8 +83,11 @@ class WorldChannel:
         self._mode = MODE_BUFFER
         self._overflowing = False
         self._dropped_without_owner = 0
-        self._reader = spawn_thread(self._read_loop, sanity=self._wanted, name=f'channels.{name}.reader')
-        self._writer = spawn_thread(self._write_loop, sanity=self._wanted, name=f'channels.{name}.writer')
+        # Канал рождается под замком ядра (присоединение — атомарная операция, ТЗ 1.15 §1 п.28): потоки получают
+        # контекст без флагов замка — их акты чтения и записи иначе встретили бы гейт З-10 и умерли молча.
+        context = detached_context()
+        self._reader = context.run(spawn_thread, self._read_loop, sanity=self._wanted, name=f'channels.{name}.reader')
+        self._writer = context.run(spawn_thread, self._write_loop, sanity=self._wanted, name=f'channels.{name}.writer')
 
     # --- состояние ---
 
@@ -134,6 +140,27 @@ class WorldChannel:
             event.set_from_thread(loop)
 
     def _read_loop(self):
+        try:
+            self._read_units()
+        except Exception as error:                   # поток умер не по протоколу: канал закрыт громко, не навсегда открыт
+            self._thread_failed('читатель', error)
+
+    def _write_loop(self):
+        try:
+            self._write_units()
+        except Exception as error:
+            self._thread_failed('писатель', error)
+        finally:
+            self._writer_exited.set(1)
+            self._signal(self._writer_done)
+
+    def _thread_failed(self, who, error):
+        self._error = error
+        self._manager.notify_warning('channels.thread_failed',
+                                     f'канал «{self.name}»: {who} упал — {type(error).__name__}: {error}; канал закрыт')
+        self._close(CLOSE_THREAD_FAILED)
+
+    def _read_units(self):
         decoder = self.protocol.decoder()
         while self._wanted():
             data = self.endpoint.read_step(self._quantum)
@@ -262,13 +289,6 @@ class WorldChannel:
         if not found:
             found, data = self._outgoing.try_dequeue()
         return found, data
-
-    def _write_loop(self):
-        try:
-            self._write_units()
-        finally:
-            self._writer_exited.set(1)
-            self._signal(self._writer_done)
 
     def _write_units(self):
         while True:

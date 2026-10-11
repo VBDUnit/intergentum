@@ -13,6 +13,7 @@
 """
 import asyncio
 import contextvars
+import dataclasses
 
 from kernel import system_acts
 from kernel.action_context import acting_as_kernel_scope
@@ -96,7 +97,13 @@ class RemoteRoom:
         endpoint = ActEndpoint(kernel, read_talon=handles.stdout, write_talon=handles.stdin,
                                chunk_size=kernel.settings.transport_read_chunk_bytes, owns_talons=False, name=name)
         self.channel = kernel.channels.kernel_attach_world_channel_atomic(name, endpoint, source=self.room_id.value)
-        data, _holds = await self.channel.protocol.encode_object_async(self.plan.launch)
+        launch = self.plan.launch
+        if in_container and launch.snapshot is not None:
+            # Тела снимка контейнеру — по настройке (ТЗ 1.15 §1 п.36); отказ — крах тела до заказа, ребёнок без
+            # корневой выйдет сам по таймауту заказа.
+            from kernel.snapshots.delivery import prepare_bodies_for_container_async
+            launch = dataclasses.replace(launch, snapshot=await prepare_bodies_for_container_async(kernel, launch.snapshot))
+        data, _holds = await self.channel.protocol.encode_object_async(launch)
         self.channel.enqueue_service(data)
         if in_container:
             pairs = kernel.globals.kernel_global_get_pairs_atomic()

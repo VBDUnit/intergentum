@@ -167,6 +167,13 @@ class KernelChannelManager(KernelSubsystem):
             out.append(self._uplink)
         return out
 
+    def world_channel_of_source(self, source):
+        """Открытый канал вниз по источнику (id комнаты у тела процессной комнаты) или `None`."""
+        for channel in self._channels.values_snapshot():
+            if channel.source == source and not channel.is_closed:
+                return channel
+        return None
+
     def world_channels(self, except_channel=None):
         """Снимок каналов миров, несущих объекты (вниз и вверх), кроме `except_channel` (по имени или объекту) — для
         мирового лока: держатель пересылает «замри» ровно этому перечню и докладывает его длину (записка 1.15 §1.1)."""

@@ -76,6 +76,20 @@ MODULE_STATE_MODES = (MODULE_STATE_LOAD, MODULE_STATE_SKIP)
 MISSING_BODY_REFUSE = 'refuse'
 MISSING_BODY_CORRUPTED = 'corrupted'
 MISSING_BODY_POLICIES = (MISSING_BODY_REFUSE, MISSING_BODY_CORRUPTED)
+#: Доставка тел контейнерному ребёнку (ТЗ §1 п.36; записка §9.4): `refuse` — среди адресатов контейнер, операция не
+#: начинается; `inline` — байты по каналу в пределах «чанк ≤ X, всего ≤ Y»; `mount` — каталог тел хоста примонтирован
+#: в контейнер, пути переписываются; `stub` — контейнерные комнаты не поднимаются (оболочка с телом-обрывом).
+CONTAINER_BODIES_REFUSE = 'refuse'
+CONTAINER_BODIES_INLINE = 'inline'
+CONTAINER_BODIES_MOUNT = 'mount'
+CONTAINER_BODIES_STUB = 'stub'
+CONTAINER_BODIES_POLICIES = (CONTAINER_BODIES_REFUSE, CONTAINER_BODIES_INLINE, CONTAINER_BODIES_MOUNT,
+                             CONTAINER_BODIES_STUB)
+#: Переполнение пределов (`inline`) или путь вне общего каталога (`mount`): отказ операции / тело выброшено с
+#: предупреждением — у ребёнка чанк ошибочный (`missing_body = corrupted` в параметрах загрузки), остальное едет.
+CONTAINER_OVERFLOW_REFUSE = 'refuse'
+CONTAINER_OVERFLOW_CORRUPT = 'corrupt'
+CONTAINER_OVERFLOW_POLICIES = (CONTAINER_OVERFLOW_REFUSE, CONTAINER_OVERFLOW_CORRUPT)
 
 #: Смысловые события подсистемы (записка §5.6, §8.6; каталог событий, строки 28–30).
 CAPTURE_CONTEXT_CREATING = declare_event_kind(
@@ -257,6 +271,11 @@ class MaterializedConsumedError(SnapshotLoadError):
     """Материализованный мир уже влит: его живые объекты второй раз не уложить."""
 
 
+class SnapshotContainerBodiesError(SnapshotLoadError):
+    """Тела контейнерному ребёнку доставить нельзя по настройке `snapshot_container_bodies` (ТЗ §1 п.36): политика
+    `refuse`, предел `inline` или чужой путь `mount` при подварианте «отказ», режим `mount` без каталога."""
+
+
 __all__ = ['ACTION_CREATE', 'ACTION_CAPTURE', 'ACTION_UPDATE', 'ACTION_RELEASE', 'ACTIONS', 'REQUEST_ANY',
            'REQUEST_FULL', 'REQUESTS', 'COHERENCE_AFTER_TIMEOUT', 'FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', 'BODIES_LIMIT', 'BODIES_HOT_ONLY',
            'BODIES_POLICIES', 'PROCESSES_NONE', 'PROCESSES_CHILD_WORLDS', 'PROCESSES_CHILD_PROCESSES', 'PROCESSES_ALL',
@@ -267,7 +286,10 @@ __all__ = ['ACTION_CREATE', 'ACTION_CAPTURE', 'ACTION_UPDATE', 'ACTION_RELEASE',
            'FrameSubstitutionError',
            'LOAD_REPLACE', 'LOAD_ADD', 'LOAD_MODES', 'MERGE_ADDED', 'MERGE_REMOVED', 'MERGE_CHANGED',
            'MODULE_STATE_LOAD', 'MODULE_STATE_SKIP', 'MODULE_STATE_MODES', 'MISSING_BODY_REFUSE',
-           'MISSING_BODY_CORRUPTED', 'MISSING_BODY_POLICIES', 'SNAPSHOT_LOADING', 'SNAPSHOT_LOADED',
+           'MISSING_BODY_CORRUPTED', 'MISSING_BODY_POLICIES', 'CONTAINER_BODIES_REFUSE', 'CONTAINER_BODIES_INLINE',
+           'CONTAINER_BODIES_MOUNT', 'CONTAINER_BODIES_STUB', 'CONTAINER_BODIES_POLICIES', 'CONTAINER_OVERFLOW_REFUSE',
+           'CONTAINER_OVERFLOW_CORRUPT', 'CONTAINER_OVERFLOW_POLICIES', 'SnapshotContainerBodiesError',
+           'SNAPSHOT_LOADING', 'SNAPSHOT_LOADED',
            'TOOL_ACTIVITY_RESTORING', 'SnapshotLoadingPayload', 'SnapshotLoadedPayload', 'ToolRestoringPayload',
            'SnapshotLoadError', 'LoadParamsError', 'SnapshotVersionError', 'SnapshotChainError',
            'SnapshotReferenceError', 'SnapshotUnsupportedError', 'SnapshotBodiesMissingError',

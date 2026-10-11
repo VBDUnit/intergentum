@@ -12,7 +12,10 @@ from kernel.snapshots.manager import KernelSnapshotManager
 from kernel.snapshots.load import LoadOutcome
 from kernel.snapshots.materialize import MaterializedWorld
 from kernel.snapshots.model import (BODIES_EMBED, BODIES_HOT_ONLY, BODIES_LIMIT, BODIES_POLICIES, BODIES_SKIP,
-                                    CAPTURE_CONTEXT_CREATING, DEFERRED_COLD, DEFERRED_KNOWN, DEFERRED_POLICY,
+                                    CAPTURE_CONTEXT_CREATING, CONTAINER_BODIES_INLINE, CONTAINER_BODIES_MOUNT,
+                                    CONTAINER_BODIES_POLICIES, CONTAINER_BODIES_REFUSE, CONTAINER_BODIES_STUB,
+                                    CONTAINER_OVERFLOW_CORRUPT, CONTAINER_OVERFLOW_POLICIES, CONTAINER_OVERFLOW_REFUSE,
+                                    DEFERRED_COLD, DEFERRED_KNOWN, DEFERRED_POLICY,
                                     DEFERRED_REASONS, FACT_CPU_COUNT, FACT_MEMORY, FACT_NAMES, FRAME_CAPTURED, FRAME_I,
                                     FRAME_COLLECTED, FRAME_KINDS, FRAME_P, FRAME_RELEASED, LOAD_ADD, LOAD_MODES,
                                     LOAD_REPLACE, MERGE_ADDED, MERGE_CHANGED, MERGE_REMOVED, MISSING_BODY_CORRUPTED,
@@ -23,7 +26,8 @@ from kernel.snapshots.model import (BODIES_EMBED, BODIES_HOT_ONLY, BODIES_LIMIT,
                                     CaptureContextPayload, CaptureSettingsError, CaptureVetoedError, FramePayload,
                                     FrameCollectedPayload, FrameReleasedPayload, FrameSubstitutionError,
                                     LoadParamsError, MaterializedConsumedError, SnapshotBodiesMissingError,
-                                    SnapshotChainError, SnapshotCollisionError, SnapshotError, SnapshotLoadError,
+                                    SnapshotChainError, SnapshotCollisionError, SnapshotContainerBodiesError,
+                                    SnapshotError, SnapshotLoadError,
                                     SnapshotLoadedPayload, SnapshotLoadingPayload, SnapshotMergeRulesError,
                                     SnapshotReferenceError, SnapshotRoomSelectionError, SnapshotUnsupportedError,
                                     SnapshotVersionError, ToolRestoringPayload)
@@ -48,4 +52,7 @@ __all__ = ['KernelSnapshotManager', 'CaptureContext', 'CaptureSettings', 'MUTABL
            'SnapshotLoadedPayload', 'ToolRestoringPayload', 'SnapshotLoadError', 'LoadParamsError',
            'SnapshotVersionError', 'SnapshotChainError', 'SnapshotReferenceError', 'SnapshotUnsupportedError',
            'SnapshotBodiesMissingError', 'SnapshotCollisionError', 'SnapshotMergeRulesError',
-           'SnapshotRoomSelectionError', 'MaterializedConsumedError']
+           'SnapshotRoomSelectionError', 'MaterializedConsumedError', 'SnapshotContainerBodiesError',
+           'CONTAINER_BODIES_REFUSE', 'CONTAINER_BODIES_INLINE', 'CONTAINER_BODIES_MOUNT', 'CONTAINER_BODIES_STUB',
+           'CONTAINER_BODIES_POLICIES', 'CONTAINER_OVERFLOW_REFUSE', 'CONTAINER_OVERFLOW_CORRUPT',
+           'CONTAINER_OVERFLOW_POLICIES']

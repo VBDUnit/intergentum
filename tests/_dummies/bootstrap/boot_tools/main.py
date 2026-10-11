@@ -36,4 +36,7 @@ def get_tool_p_state(ctx, tool_activity, prev_i, prev_p_list):
 
 
 def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
-    return None
+    """Воскрешение корней стенда после загрузки снимка (1.15д): эхо продолжает слушать ленту с начала — новых сообщений
+    от `stdin` после снимка оно ещё не видело; остальным телам продолжения нет."""
+    from modules.boot_tools import tools
+    return tools.restore_body(tool_activity.tool_name)

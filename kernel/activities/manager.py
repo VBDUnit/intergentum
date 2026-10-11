@@ -40,7 +40,7 @@ from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MER
 from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
                            long_atomic_operation)
 from kernel.entities import epoch as world_epoch
-from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, TOOL, AgentActivity, AgentActivityParams, RoomActivity, ToolActivity,
+from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, TOOL, AgentActivity, AgentActivityParams, RemoteRoomActivity, RoomActivity, ToolActivity,
                                       ToolLaunchParams, check_arguments, check_meta_pairs)
 from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk, concatenate_text_chunks
 from kernel.entities.feed import Feed, FeedSnapshot
@@ -736,9 +736,10 @@ class KernelActivityManager(KernelSubsystem):
     # --- вливание из снимка (1.15в; записка §8.3 шаг 4, §8.7) — только ядру (`KERNEL_ONLY_DOORS`) ---
 
     @staticmethod
-    def _restored_params(prepared):
+    def restored_params(prepared):
         """Параметры создания для нагрузки событий влитой активности — из записи снимка (аргументы — как в записи,
-        секретные уже заглушкой; функции-проверки нет: её вернёт событие воскрешения)."""
+        секретные уже заглушкой; функции-проверки нет: её вернёт событие воскрешения); тот же вид заказа едет ребёнку
+        у комнаты из снимка в режиме процесса (вливатель, 1.15д)."""
         if prepared.kind == TOOL:
             return ToolLaunchParams(prepared.tool_name, prepared.arguments)
         return AgentActivityParams()
@@ -751,19 +752,25 @@ class KernelActivityManager(KernelSubsystem):
             self._place(activity, message, None, keep_time=True)
 
     @atomic_operation('activities.pour_room')
-    def kernel_pour_room_atomic(self, room, root, *, emitter_id=None):
-        """Влить пару «комната + корневая» из снимка: идентификаторы, время создания, родословная, поля тула, мета с
-        владельцами из записи и лента корневой — из подготовленных записей (`PreparedActivity` материализации);
-        события — штатная пара создания комнаты с `restored=True`; исполнений не рождает (воскрешение — отдельный
-        шаг). `emitter_id` — перепривязка комнаты из снимка под живого эмиттера (родительская комната и родословная
-        строятся заново от него, карточки снимка отбрасываются); без него — из записи. Удалённые режимы изоляции —
-        1.15д. Вернуть id комнаты."""
-        if room.isolation != ISOLATION_LOCAL:
-            raise IsolationNotSupportedError(f'комната {room.identifier.value} из снимка — режим изоляции '
-                                             f'«{room.isolation}»: вливание удалённых комнат — заход 1.15д')
-        tool_rooted = root.kind == TOOL
-        self._check_free_ids(room.identifier, root.identifier, tool_rooted)
-        if root.room_id != room.identifier or root.emitter_id != room.identifier:
+    def kernel_pour_room_atomic(self, room, root, *, emitter_id=None, launch=None):
+        """Влить комнату из снимка: локальную — парой «комната + корневая» (идентификаторы, время создания,
+        родословная, поля тула, мета с владельцами из записи и лента корневой — из подготовленных записей
+        `PreparedActivity` материализации); удалённую (процесс, контейнер; ТЗ 1.15 §1 п.33, п.35) — одной оболочкой
+        «заказана» с лентой-зеркалом (из записи корневой, если она в кадре — комната из снимка в процессе, иначе из
+        записи самой оболочки) и заказом ребёнку `launch` (`LaunchParams` со снимком или без; `None` — ребёнка не
+        будет, тело оболочки — обрыв), корневая у родителя не рождается. События — штатная пара создания комнаты с
+        `restored=True`; исполнений не рождает (воскрешение — отдельный шаг). `emitter_id` — перепривязка комнаты из
+        снимка под живого эмиттера (родительская комната и родословная строятся заново от него, карточки снимка
+        отбрасываются); без него — из записи. Вернуть id комнаты."""
+        remote = room.isolation != ISOLATION_LOCAL
+        root_id = root.identifier if root is not None else room.root_id
+        tool_rooted = root.kind == TOOL if root is not None else isinstance(root_id, ToolActivityId)
+        if root is None and not remote:
+            raise ActivityParamsError(f'локальная комната {room.identifier.value} из снимка вливается парой с корневой')
+        if launch is not None and not remote:
+            raise ActivityParamsError(f'заказ ребёнку — только у удалённой комнаты, {room.identifier.value} локальная')
+        self._check_free_ids(room.identifier, root_id, tool_rooted)
+        if root is not None and (root.room_id != room.identifier or root.emitter_id != room.identifier):
             raise ActivityParamsError(f'{root.identifier.value} — не корневая комнаты {room.identifier.value}')
         if emitter_id is None:
             emitter_id, parent_room_id, lineage = room.emitter_id, room.room_id, room.lineage
@@ -772,26 +779,39 @@ class KernelActivityManager(KernelSubsystem):
             parent_room_id = emitter.id if isinstance(emitter, RoomActivity) else emitter.room_id
             lineage = self._lineage_for(emitter, parent_room_id)
         events = CREATE_TOOL_ROOM if tool_rooted else CREATE_AGENT_ROOM
-        params = self._restored_params(root)
+        params = self.restored_params(root) if root is not None else (
+            ToolLaunchParams(room.tool_name, room.arguments) if room.tool_name is not None else AgentActivityParams())
         self._emit_before(events, lambda: ActivityPayload(kind=ROOM, emitter_id=emitter_id, room_id=parent_room_id,
                                                           params=params, restored=True))
-
-        def make_root(feed):
-            if tool_rooted:
-                return ToolActivity(self, root.identifier, room.identifier, room.identifier, root.created, feed,
-                                    root.lineage, root.tool_name, root.tool_owner, root.arguments, root.launch_checked)
-            return AgentActivity(self, root.identifier, room.identifier, room.identifier, root.created, feed, root.lineage)
-        live_room, live_root = self._room_pair(room.isolation, room.identifier, root.identifier, emitter_id,
-                                               parent_room_id, room.created, lineage, room.tool_name, room.tool_owner,
-                                               room.arguments, room.launch_checked, make_root)
-        live_room.meta.restore_pairs_raw(room.meta_pairs)
-        live_root.meta.restore_pairs_raw(root.meta_pairs)
-        self._register(live_room)
-        self._register(live_root)
-        self._pour_messages(live_root, root.messages)
+        if remote:
+            feed = Feed(root_id.value)
+            live_room = ROOM_CLASSES[room.isolation](self, room.identifier, emitter_id, parent_room_id, room.created, feed,
+                                                     lineage, room.tool_name, room.tool_owner, room.arguments,
+                                                     room.launch_checked, root_id)
+            feed.subscribe(live_room, container=True)
+            live_room.meta.restore_pairs_raw(room.meta_pairs)
+            self._register(live_room)
+            self._pour_messages(live_room, root.messages if root is not None else room.messages)
+            if launch is not None:
+                self._kernel.rooms.plan_remote_room(live_room, launch.request, launch.meta, launch.snapshot)
+        else:
+            def make_root(feed):
+                if tool_rooted:
+                    return ToolActivity(self, root.identifier, room.identifier, room.identifier, root.created, feed,
+                                        root.lineage, root.tool_name, root.tool_owner, root.arguments, root.launch_checked)
+                return AgentActivity(self, root.identifier, room.identifier, room.identifier, root.created, feed,
+                                     root.lineage)
+            live_room, live_root = self._room_pair(room.isolation, room.identifier, root.identifier, emitter_id,
+                                                   parent_room_id, room.created, lineage, room.tool_name, room.tool_owner,
+                                                   room.arguments, room.launch_checked, make_root)
+            live_room.meta.restore_pairs_raw(room.meta_pairs)
+            live_root.meta.restore_pairs_raw(root.meta_pairs)
+            self._register(live_room)
+            self._register(live_root)
+            self._pour_messages(live_root, root.messages)
         self._emit_after(events, lambda: ActivityPayload(activity_id=room.identifier, kind=ROOM, emitter_id=emitter_id,
                                                          room_id=parent_room_id, params=params,
-                                                         root_activity_id=root.identifier, restored=True))
+                                                         root_activity_id=root_id, restored=True))
         return room.identifier
 
     @atomic_operation('activities.pour_activity')
@@ -811,7 +831,7 @@ class KernelActivityManager(KernelSubsystem):
             raise ActivityParamsError(f'{prepared.identifier.value} — корневая комнаты {room.id.value}: вливается парой')
         tool = prepared.kind == TOOL
         events = CREATE_TOOL if tool else CREATE_AGENT
-        params = self._restored_params(prepared)
+        params = self.restored_params(prepared)
         self._emit_before(events, lambda: ActivityPayload(kind=prepared.kind, emitter_id=prepared.emitter_id,
                                                           room_id=room.id, params=params, restored=True))
         feed = Feed(prepared.identifier.value)
@@ -976,6 +996,8 @@ class KernelActivityManager(KernelSubsystem):
         activity._feed.unsubscribe(activity)
         if isinstance(activity, ToolActivity) and self._kernel.is_started('tools'):
             self._kernel.tools.on_activity_deleted(activity)
+        if isinstance(activity, RemoteRoomActivity) and self._kernel.is_started('rooms'):
+            self._kernel.rooms.on_room_deleted(activity)
         self._events.kernel_emit_lazy_atomic(DELETE[1], lambda: ActivityDeletePayload(
             activity_id=activity.id, kind=activity.kind, emitter_id=activity.emitter_id, room_id=activity.room_id,
             last_message=last_message, is_root=activity.is_root))

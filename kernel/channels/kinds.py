@@ -60,7 +60,8 @@ class Wave:
 class LaunchParams:
     """Заказ комнаты ребёнку (030 §4.2 шаг 3): идентификаторы комнаты и корневой от родителя; что заказано —
     `ToolLaunchParams` (корень-тул или вызов комнатного тула с аргументами) или `AgentActivityParams`; мета комнаты;
-    снимок при старте (`ApplySnapshot`; 090 §6, 1.15д) — ребёнок поднимает мир из него, корневая — из снимка."""
+    снимок при старте (`ApplySnapshot`; 090 §6, 1.15д) — ребёнок поднимает мир из него, корневая — из снимка. Со
+    снимком заказ вправе быть пустым (`None`): параметры корня жили в ребёнке и едут в его же кадрах (ТЗ п.35)."""
 
     room_id: RoomId
     root_id: Identifier
@@ -73,12 +74,15 @@ class LaunchParams:
             raise TypeError(f'room_id — RoomId, получено {type(self.room_id).__name__}')
         if not isinstance(self.root_id, (ToolActivityId, AgentActivityId)):
             raise TypeError(f'root_id — идентификатор активности, получено {type(self.root_id).__name__}')
-        if not isinstance(self.request, (ToolLaunchParams, AgentActivityParams)):
+        if self.snapshot is not None and not isinstance(self.snapshot, ApplySnapshot):
+            raise TypeError(f'снимок при старте — ApplySnapshot или None, получено {type(self.snapshot).__name__}')
+        if self.request is None:
+            if self.snapshot is None:
+                raise TypeError('заказ без параметров корня — только со снимком при старте')
+        elif not isinstance(self.request, (ToolLaunchParams, AgentActivityParams)):
             raise TypeError(f'заказ — ToolLaunchParams или AgentActivityParams, получено {type(self.request).__name__}')
         if isinstance(self.request, ToolLaunchParams) and self.request.launch_check is not None:
             raise ValueError('функция-проверка через границу процесса не едет: она исполняется у родителя')
-        if self.snapshot is not None and not isinstance(self.snapshot, ApplySnapshot):
-            raise TypeError(f'снимок при старте — ApplySnapshot или None, получено {type(self.snapshot).__name__}')
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -117,8 +121,9 @@ def _unpack_wave(record, context):
 
 
 def _request_from(request):
-    # Заказ едет видами структурного слоя (0x0107 / 0x0108, заход 1.15в): здесь — только проверка класса.
-    if not isinstance(request, (ToolLaunchParams, AgentActivityParams)):
+    # Заказ едет видами структурного слоя (0x0107 / 0x0108, заход 1.15в): здесь — только проверка класса; пустой —
+    # допустим со снимком (проверяет `LaunchParams`).
+    if request is not None and not isinstance(request, (ToolLaunchParams, AgentActivityParams)):
         raise StructureError(f'заказ комнаты: ожидались параметры запуска, получено {type(request).__name__}')
     return request
 
@@ -141,8 +146,11 @@ async def _pack_launch_async(launch, context):
 def _launch_from(room, root_kind, root, snapshot, request, meta):
     # Вид корневой — отдельным полем: у вызова комнатного тула с корнем-агентом заказ — параметры тула, а корень — агент.
     root_type = ToolActivityId if root_kind == REQUEST_TOOL else AgentActivityId
-    return LaunchParams(RoomId(room), root_type(root), _request_from(request), tuple(meta),
-                        None if snapshot is None else _unpack_apply(snapshot, None))
+    try:
+        return LaunchParams(RoomId(room), root_type(root), _request_from(request), tuple(meta),
+                            None if snapshot is None else _unpack_apply(snapshot, None))
+    except TypeError as error:
+        raise StructureError(f'заказ комнаты не по форме: {error}') from None
 
 
 def _unpack_launch(record, context):

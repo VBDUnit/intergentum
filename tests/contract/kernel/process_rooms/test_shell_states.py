@@ -8,6 +8,7 @@ from kernel.entities.activity import SHELL_ATTACHED, SHELL_CONNECTING, SHELL_ORD
 from kernel.launch_config import LaunchConfiguration
 from tests.contract.kernel.process_rooms._support import ChannelsContractCase, as_module, memory_endpoint_pair
 from tests.contract.kernel.tools_manager._support import A
+from tests.contract.kernel.process_rooms._support import wait_until
 
 
 class ShellStatesTest(ChannelsContractCase):
@@ -39,6 +40,37 @@ class ShellStatesTest(ChannelsContractCase):
         self.assertNotIn(channel, kernel.channels.world_channels())
         channel.close()
         self.assertIsNone(kernel.channels.kernel_detach_world_channel_atomic(name), 'повторно — нечего')
+
+    def test_threads_of_a_channel_attached_under_the_lock_are_not_under_the_lock(self):
+        """Канал рождается в атомарной операции, а его потоки живут актами чтения и записи: контекст замка им не
+        достаётся — иначе гейт З-10 убил бы их молча (стенд 1.15д: заказ ребёнку не уходил)."""
+        from kernel.atomic import GATE_ACT, assert_allowed_here
+        from kernel.entities.message import Message
+        from kernel.entities.chunks import TextChunk
+        from tests.contract.kernel.process_rooms._support import MemoryEndpoint, Peer
+
+        class Gated(MemoryEndpoint):
+            def read_step(self, timeout):
+                assert_allowed_here(GATE_ACT)
+                return super().read_step(timeout)
+
+            def write_all(self, data):
+                assert_allowed_here(GATE_ACT)
+                return super().write_all(data)
+        kernel, _ = self.make_channels_kernel()
+        kernel_side, peer_side = Gated('gated-kernel'), MemoryEndpoint('gated-peer')
+        kernel_side._peer, peer_side._peer = peer_side, kernel_side
+        self.addCleanup(peer_side.close)
+        channel = kernel.channels.kernel_attach_world_channel_atomic('gated', kernel_side, source='gated')
+        peer = Peer(kernel, peer_side)
+        self.addCleanup(peer.close)
+        data, _hold = channel.protocol.encode_message(Message((TextChunk('вниз'),)))
+        channel.enqueue_service(data)
+        self.assertIsNotNone(peer.next_unit(Peer.is_message), 'писатель канала жив и пишет актом')
+        peer.send_message(Message((TextChunk('вверх'),)))
+        self.assertTrue(wait_until(lambda: channel.messages_pending() == 1), 'читатель канала жив и читает актом')
+        self.assertFalse(channel.is_closed)
+        self.assert_no_warnings(kernel)
 
     def test_attach_and_detach_are_atomic_operations_and_the_only_doors(self):
         from kernel.channels.manager import KernelChannelManager

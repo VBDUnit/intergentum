@@ -53,6 +53,10 @@ def container_command(kernel, arguments):
                '--shm-size', settings.container_shm_size,
                '-v', f'{root}:{CONTAINER_ROOT}:ro', '-w', CONTAINER_ROOT,
                '-e', 'PYTHONDONTWRITEBYTECODE=1']
+    from kernel.snapshots.delivery import CONTAINER_BODIES_ROOT, container_bodies_dir
+    bodies_dir = container_bodies_dir(kernel)
+    if bodies_dir is not None:                   # тела снимков хоста — только на чтение (ТЗ 1.15 §1 п.36, `mount`)
+        command += ['-v', f'{bodies_dir}:{CONTAINER_BODIES_ROOT}:ro']
     if settings.container_cpus:
         command += ['--cpus', str(settings.container_cpus)]
     command += [settings.container_image, 'python', '-m', ENTRY_MODULE, *arguments]

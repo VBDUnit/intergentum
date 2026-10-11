@@ -90,16 +90,32 @@ class KernelRoomManager(KernelSubsystem):
 
     # --- план и тело ---
 
-    def plan_remote_room(self, room, request, meta):
+    def plan_remote_room(self, room, request, meta, snapshot=None):
         """Заказ ребёнку — из атомарной операции создания комнаты, сразу после регистрации и до события «комната
         создана»: план и очередь вниз заводятся здесь, поэтому всё, что добавят в ленту комнаты до старта её тела (в том
-        числе обработчики этого события), встаёт в очередь и уходит ребёнку после заказа, в порядке ленты."""
-        plan = RemotePlan(room.isolation, LaunchParams(room.id, room.root_id, request, meta))
+        числе обработчики этого события), встаёт в очередь и уходит ребёнку после заказа, в порядке ленты. `snapshot`
+        — снимок при старте (`ApplySnapshot`): комната из снимка в процессе и воскрешение оболочки из линии ребёнка
+        (ТЗ 1.15 §1 п.35, записка §9.4); с ним `request` вправе быть пустым."""
+        plan = RemotePlan(room.isolation, LaunchParams(room.id, room.root_id, request, meta, snapshot))
         self._plans.set(room.id, RemoteRoom(self, room.id, plan))
+
+    def planned_launch(self, room_id):
+        """Заказ ребёнку комнаты — ещё в плане или уже у живой удалённой комнаты; `None` — комнаты у подсистемы нет
+        (оболочка с телом-обрывом, локальная комната, вышедший ребёнок)."""
+        found, room = self._plans.try_get(room_id)
+        if not found:
+            found, room = self._live.try_get(room_id)
+        return room.plan.launch if found else None
 
     async def remote_room_body_async(self, room_id):
         """Тело записи исполнения удалённой комнаты (менеджер тулов зовёт его как тело комнатного тула)."""
         return await remote_room_body_async(self, room_id)
+
+    def on_room_deleted(self, room):
+        """Шов менеджера активностей (под его операцией удаления): оболочка снята с реестра — план заказа, чьё тело так
+        и не стартовало (снос или замещение мира до первой строки тела), забывается; живую комнату добивает жнец
+        через запись исполнения."""
+        self._plans.try_remove(room.id)
 
     def begin(self, room_id):
         found, room = self._plans.try_get(room_id)

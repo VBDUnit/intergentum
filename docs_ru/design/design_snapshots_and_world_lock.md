@@ -1080,6 +1080,34 @@ snapshot=ApplySnapshot(линия, тел нет, params=замещение))`, 
 тело-обрыв с текстом (`_aborting_body`, как у тула без владельца). Тела вложенных кадров — только вложенные
 (отложенные в линии ребёнка родитель прочитать не может до 1.15е).
 
+**Что уточнилось в коде части В (1.15д)**:
+
+- Заказ со снимком вправе не нести параметров корня (`LaunchParams.request = None` — только при `snapshot`): у
+  оболочки от программной двери с линией ребёнка параметры корня жили в ребёнке и едут в его же кадрах.
+- Параметры загрузки получили поле `missing_body` (`None` — настройка ядра `snapshot_missing_body`): так родитель
+  велит контейнерному ребёнку сделать выброшенное тело ошибочным чанком (подвариант `corrupt`), не трогая его
+  настроек; поле едет в словаре параметров объекта `apply_snapshot`.
+- Все удалённые оболочки кадра проверяются **до первой записи** (`_check_remote`): среда умеет режим (контейнер при
+  `stub` — не проверяется, его не поднимают), контейнер при `refuse` — `SnapshotContainerBodiesError`, мир не
+  тронут. Заказ оболочке собирается перед вливанием и уезжает в `kernel_pour_room_atomic(room, None, launch=…)`
+  (план заказа заводится там же, где и при живом создании — до события «комната создана»); воскрешение даёт
+  оболочке тело удалённой комнаты, если план есть, иначе обрыв с текстом причины.
+- Снос оболочки, чьё тело так и не стартовало (замещение мира, снос снаружи), забывает её план заказа — шов
+  `KernelRoomManager.on_room_deleted` из операции удаления менеджера активностей (иначе план жил бы вечно и новая
+  загрузка с тем же id комнаты видела бы чужой заказ).
+- `kernel_apply_snapshot_to_room_async` ищет канал ребёнка у менеджера каналов по источнику
+  (`world_channel_of_source(id комнаты)`), не у подсистемы комнат: подключённость — свойство канала, и так работает
+  и contract-тест с каналом в памяти без тела комнаты.
+- **Найденная стендом ошибка части А**: канал мира рождался в атомарной операции присоединения, а `spawn_thread`
+  копирует контекст — потоки читателя и писателя уносили флаг «под замком» и умирали на первом же акте чтения/записи
+  молча (гейт З-10): заказ ребёнку не уходил, ребёнок ждал его до таймаута. Contract-тесты на каналах в памяти этого
+  не видели (там акты не нужны). Правка: потоки канала стартуют из `detached_context()`; смерть потока канала не по
+  протоколу — WARNING `channels.thread_failed` и закрытие канала (`CLOSE_THREAD_FAILED`), а не вечно открытый
+  канал; тест — `test_shell_states` с конечной точкой, чьи чтение и запись проходят гейт акта.
+- Фикстура стенда `boot_tools` воскрешает корни-эхо (`restore_tool_state` → эхо с места восстановления), иначе
+  восстановленный мир ребёнка мёртв; стенд `tests/stand/snapshots/test_nesting_stand.py` — три сценария на
+  настоящих процессах: комната из снимка в процессе, мир с удалённой комнатой из линии ребёнка, горячая загрузка.
+
 ### 9.5 Freeze — строго одновременный снимок (ТЗ §1 п.24)
 
 `capture_i_frame(grant_token=…)` / `capture_i_frame_async(grant_token=…)` у сквозного контекста → носитель
@@ -1120,12 +1148,16 @@ snapshot=ApplySnapshot(линия, тел нет, params=замещение))`, 
 - Настройки: `snapshot_child_frame_queue` (умолчание 16 — кадров в полёте на канал: при живом родителе очередь
   записи пуста, 16 — страховка от замершего читателя, не буфер); `snapshot_container_bodies` (`refuse` | `inline` |
   `mount` | `stub`, умолчание `mount`), `snapshot_container_bodies_overflow` (`refuse` | `corrupt`),
-  `snapshot_container_inline_chunk_bytes`, `snapshot_container_inline_total_bytes`, `container_bodies_dir`
-  (каталог хоста; пусто — режим `mount` отказывает с текстом).
+  `snapshot_container_inline_chunk_bytes` (16 МиБ), `snapshot_container_inline_total_bytes` (192 МиБ),
+  `container_bodies_dir` (каталог хоста, абсолютный; пусто — режим `mount` отказывает с текстом; монтируется в
+  контейнер только на чтение по пути `CONTAINER_BODIES_ROOT`, `kernel/snapshots/delivery.py`).
 - Новых событий нет: создание зеркала рождает штатное `capture_context_creating_atomic` (владелец — ядро), кадры —
   штатные `frame_*`. Оповещения: `snapshots.child_frame_dropped` (WARNING), `snapshots.mirror_vetoed` (WARNING),
-  `snapshots.mirror_failed` (ERROR — команда упала), `snapshots.child_line_missing` (WARNING), `snapshots.freeze_incomplete`
-  (WARNING — перечень миров без кадра); у бутстрапа — `bootstrap.apply_snapshot_failed` (ERROR).
+  `snapshots.mirror_failed` (ERROR — команда упала), `snapshots.child_line_missing` (WARNING),
+  `snapshots.container_stubbed` (WARNING), `snapshots.container_body_dropped` (WARNING — тело контейнерному ребёнку
+  выброшено по подварианту `corrupt`), `snapshots.cascade_misrouted` (WARNING), `snapshots.freeze_incomplete`
+  (WARNING — перечень миров без кадра); у каналов — `channels.thread_failed` (WARNING); у бутстрапа —
+  `bootstrap.apply_snapshot_failed` (ERROR).
 - Двери `ModuleContext`: `kernel_apply_snapshot_to_room_async` (новая); `capture_i_frame(grant_token=None)` — метод
   контекста, не дверь. `KERNEL_ONLY_DOORS`: `kernel_attach_world_channel_atomic`, `kernel_detach_world_channel_atomic`,
   `_mark_connecting_atomic`, операции каскада.

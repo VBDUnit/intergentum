@@ -14,12 +14,22 @@
 
 Перебор состояний — записка §8.9: всё, что может отказать, проверяется до первой записи; воскрешённые тела
 стартуют задачами из отсоединённого контекста без кадра вливания — первая строка исполнится после снятия замка.
+
+Матрёшка (1.15д; ТЗ §1 п.33, п.35–36; записка §9.4): оболочка удалённой комнаты (процесс, контейнер) вливается
+«заказанной» с лентой-зеркалом из записи, корневая у родителя не рождается; заказ ребёнку собирается здесь — есть
+линия вложенных кадров → снимок при старте (`ApplySnapshot`, тел нет: вложены), нет линии → комната от комнатного
+тула стартует свежим миром по записи с WARNING `snapshots.child_line_missing`, комната от программной двери — тело-
+обрыв с текстом; контейнерная комната при политике `refuse` — отказ до первой записи, при `stub` — оболочка с
+телом-обрывом и WARNING `snapshots.container_stubbed`. Комната из снимка в режиме процесса/контейнера — оболочка с
+id из снимка под живым эмиттером и заказ со всем снимком (байты кадров и коллекция тел материализации).
 """
 import dataclasses
 import inspect
 
+from kernel.activities.errors import IsolationNotSupportedError
 from kernel.atomic import check_deadline
-from kernel.entities.activity import ISOLATION_LOCAL, ROOM, RoomActivity, ToolActivity
+from kernel.entities.activity import (ISOLATION_CONTAINER, ISOLATION_LOCAL, ROOM, AgentActivityParams, RemoteRoomActivity,
+                                      RoomActivity, ToolActivity, ToolLaunchParams)
 from kernel.entities.identifiers import RoomId
 from kernel.entities.meta import CARRIER_ACTIVITY, CARRIER_CHUNK, CARRIER_MESSAGE, CARRIER_MODULE, MetaMutation, OP_TRY_DELETE
 from kernel.entities.random import process_random_bytes
@@ -28,12 +38,14 @@ from kernel.modules.model import STATE_MISSING
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.snapshots import records as fr
 from kernel.snapshots.capture import Selection
-from kernel.snapshots.model import (LOAD_ADD, LOAD_REPLACE, MODULE_STATE_LOAD, SNAPSHOT_LOADED, SNAPSHOT_LOADING,
-                                    TOOL_ACTIVITY_RESTORING, LoadParamsError, MaterializedConsumedError,
-                                    SnapshotCollisionError, SnapshotLoadedPayload, SnapshotLoadingPayload,
+from kernel.snapshots.model import (CONTAINER_BODIES_REFUSE, CONTAINER_BODIES_STUB, LOAD_ADD, LOAD_REPLACE,
+                                    MODULE_STATE_LOAD, SNAPSHOT_LOADED, SNAPSHOT_LOADING, TOOL_ACTIVITY_RESTORING,
+                                    LoadParamsError, MaterializedConsumedError, SnapshotCollisionError,
+                                    SnapshotContainerBodiesError, SnapshotLoadedPayload, SnapshotLoadingPayload,
                                     SnapshotMergeRulesError, SnapshotRoomSelectionError, ToolRestoringPayload)
 from kernel.snapshots.materialize import MaterializedWorld
 from kernel.snapshots.settings import LoadParams
+from kernel.snapshots.transport import ApplySnapshot
 from kernel.tools import texts
 from kernel.tools.errors import RestoredBodyError
 from sync.async_floor import AsyncManualResetEvent
@@ -75,8 +87,9 @@ class _Lookup:
 
 
 def _aborting_body(text):
-    """Спец-корутина ядра: замечание в ленту и штатный финал исходом «ошибка» через `RestoredBodyError`."""
-    async def body():
+    """Спец-корутина ядра: замечание в ленту и штатный финал исходом «ошибка» через `RestoredBodyError`; именованные
+    аргументы записи исполнения (`room_id` у оболочки комнаты) ей не нужны."""
+    async def body(**_arguments):
         raise RestoredBodyError(text)
     return body
 
@@ -121,6 +134,7 @@ class SnapshotLoader:
         """Замещение или добавление (записка §8.3)."""
         world, params = self._world, self._params
         self._check_common()
+        self._check_remote(world.activities, world.tail)
         replace = params.mode == LOAD_REPLACE
         if not replace:
             if self._activities.kernel_get_all_activities_atomic():
@@ -155,27 +169,48 @@ class SnapshotLoader:
         return self._finish(epoch, None)
 
     def run_room(self, emitter_activity_id, isolation):
-        """Комната из снимка в этом процессе (записка §8.3, вердикт В-2)."""
+        """Комната из снимка под живым эмиттером (записка §8.3, вердикт В-2; §9.4): локальная — весь кадр в этом
+        процессе; процесс или контейнер — у родителя одна оболочка с id из снимка и лентой-зеркалом корневой, весь
+        снимок (те самые байты, что проверила фаза 1, и коллекция тел) едет ребёнку заказом."""
         world = self._world
-        if isolation != ISOLATION_LOCAL:
-            from kernel.activities.errors import IsolationNotSupportedError
-            raise IsolationNotSupportedError(f'комната из снимка в режиме «{isolation}» — заход 1.15д')
         self._check_common()
         top = [activity for activity in world.activities if activity.room_id is None]
         if len(top) != 1 or top[0].kind != ROOM:
             kinds = ', '.join(f'{activity.kind} {activity.identifier.value}' for activity in top) or 'ничего'
             raise SnapshotRoomSelectionError(f'комната из снимка: в кадре должна быть ровно одна корневая комната, '
                                              f'на верхнем уровне — {kinds}')
+        room = top[0]
+        if room.isolation != ISOLATION_LOCAL:
+            raise SnapshotRoomSelectionError(f'комната из снимка: корневая комната кадра {room.identifier.value} — '
+                                             f'оболочка режима «{room.isolation}», её мир в кадре не лежит')
         emitter = self._activities.kernel_get_activity_atomic(emitter_activity_id)
-        self._classify(world.activities, allow_identity=False)
+        if isolation == ISOLATION_LOCAL:
+            self._classify(world.activities, allow_identity=False)
+            self._emit_loading()
+            self._pour_structures(world.activities, {room.identifier: emitter.id})
+            check_deadline()
+            self._replay_tail()
+            check_deadline()
+            self._resurrect()
+            return self._finish(self._activities.world_epoch, room.identifier)
+        from kernel.channels.kinds import LaunchParams            # виды канала импортируют настройки снимков: цикл
+        shell = dataclasses.replace(room, isolation=isolation)
+        root = next(activity for activity in world.activities if activity.identifier == room.root_id)
+        self._check_remote((shell,), ())
+        self._classify((shell,), allow_identity=False)
         self._emit_loading()
-        rebinding = {top[0].identifier: emitter.id}
-        self._pour_structures(world.activities, rebinding)
-        check_deadline()
-        self._replay_tail()
+        launch = LaunchParams(shell.identifier, root.identifier, self._activities.restored_params(root), (),
+                              ApplySnapshot(world.frames[0], world.frames[1:], world.bodies_collection,
+                                            self._child_params()))
+        self._activities.kernel_pour_room_atomic(shell, root, emitter_id=emitter.id, launch=launch)
+        self._note_poured(shell.identifier)
         check_deadline()
         self._resurrect()
-        return self._finish(self._activities.world_epoch, top[0].identifier)
+        return self._finish(self._activities.world_epoch, shell.identifier)
+
+    def _child_params(self):
+        """Параметры загрузки ребёнку: его мир пуст — замещение без правил слияния, остальное — как у родителя."""
+        return dataclasses.replace(self._params, mode=LOAD_REPLACE, merge=None)
 
     # --- проверки до первой записи ---------------------------------------------------------------------------------
 
@@ -183,6 +218,33 @@ class SnapshotLoader:
         if self._world.consumed:
             raise MaterializedConsumedError('этот материализованный мир уже влит: его живые сообщения и мета второй '
                                             'раз не укладываются — материализуй кадры заново')
+
+    @staticmethod
+    def _remote_rooms(activities, tail):
+        for activity in activities:
+            if activity.kind == ROOM and activity.isolation != ISOLATION_LOCAL:
+                yield activity
+        for frame in tail:
+            for entry in frame:
+                if entry.label == fr.LABEL_ACTIVITY_CREATED:
+                    created = entry.fields[0]
+                    if created.kind == ROOM and created.isolation != ISOLATION_LOCAL:
+                        yield created
+
+    def _check_remote(self, activities, tail):
+        """Удалённые оболочки кадра — до первой записи (ТЗ 1.15 §1 п.35–36): среда умеет режим (кроме контейнеров при
+        `stub` — их не поднимают), контейнер при политике `refuse` — отказ операции целиком."""
+        rooms = self._kernel.rooms
+        policy = self._kernel.settings.snapshot_container_bodies
+        for room in self._remote_rooms(activities, tail):
+            if room.isolation == ISOLATION_CONTAINER:
+                if policy == CONTAINER_BODIES_REFUSE:
+                    raise SnapshotContainerBodiesError(
+                        f'в снимке контейнерная комната {room.identifier.value}, а настройка snapshot_container_bodies = '
+                        f'{CONTAINER_BODIES_REFUSE}: загрузка не начинается, мир не тронут')
+                if policy == CONTAINER_BODIES_STUB:
+                    continue
+            rooms.check_isolation_available(room.isolation)
 
     def _classify(self, activities, *, allow_identity, free_after_clear=False):
         """Каждая активность снимка — «добавленная» (в мире нет) либо «изменённая» (тождественная живая: вид и время
@@ -259,7 +321,12 @@ class SnapshotLoader:
                 if activity.kind == ROOM:
                     skipped.add(activity.root_id)
                 continue
-            if activity.kind == ROOM:
+            if activity.kind == ROOM and activity.isolation != ISOLATION_LOCAL:
+                self._activities.kernel_pour_room_atomic(activity, None, emitter_id=(rebinding or {}).get(activity.identifier),
+                                                         launch=self._launch_for(activity))
+                done.add(activity.identifier)
+                self._note_poured(activity.identifier)
+            elif activity.kind == ROOM:
                 root = by_id[activity.root_id]
                 self._activities.kernel_pour_room_atomic(activity, root,
                                                          emitter_id=(rebinding or {}).get(activity.identifier))
@@ -282,6 +349,45 @@ class SnapshotLoader:
     def _note_poured(self, identifier):
         self._poured.append(identifier)
         self._poured_set.add(identifier)
+
+    def _launch_for(self, shell):
+        """Заказ ребёнку оболочки из снимка (ТЗ 1.15 §1 п.35–36; записка §9.4): линия вложенных кадров → снимок при
+        старте (тела — только вложенные), без линии — свежий мир по записи у комнаты от комнатного тула (WARNING),
+        `None` у комнаты от программной двери (тело-обрыв) и у контейнерной комнаты при `stub` (WARNING)."""
+        from kernel.channels.kinds import LaunchParams            # виды канала импортируют настройки снимков: цикл
+        room = shell.identifier.value
+        if shell.isolation == ISOLATION_CONTAINER and self._kernel.settings.snapshot_container_bodies == CONTAINER_BODIES_STUB:
+            self._notify(SEVERITY_WARNING, 'snapshots.container_stubbed',
+                         f'контейнерная комната {room} из снимка не поднимается (настройка snapshot_container_bodies = '
+                         f'{CONTAINER_BODIES_STUB}): оболочка влита с телом-обрывом')
+            return None
+        request = ToolLaunchParams(shell.tool_name, shell.arguments) if shell.tool_name is not None else None
+        line = self._world.child_lines.get(room)
+        if line is not None:
+            i_frame, p_frames = line
+            return LaunchParams(shell.identifier, shell.root_id, request, (),
+                                ApplySnapshot(i_frame, p_frames, None, self._child_params()))
+        if request is None:
+            self._notify(SEVERITY_WARNING, 'snapshots.child_line_missing',
+                         f'у оболочки {room} из снимка нет линии кадров дочернего мира, а параметры корня жили в '
+                         f'ребёнке (комната от программной двери): оболочка влита с телом-обрывом')
+            return None
+        self._notify(SEVERITY_WARNING, 'snapshots.child_line_missing',
+                     f'у оболочки {room} из снимка нет линии кадров дочернего мира: ребёнок стартует свежим миром по '
+                     f'записи — комнатный тул «{shell.tool_name}» с аргументами из снимка')
+        return LaunchParams(shell.identifier, shell.root_id, request, ())
+
+    def _shell_body(self, shell):
+        """Тело оболочки удалённой комнаты: тело удалённой комнаты подсистемы комнат при заказе, иначе обрыв с текстом
+        причины (линии нет / контейнеры не поднимаются)."""
+        rooms = self._kernel.rooms
+        if rooms.planned_launch(shell.id) is not None:
+            return rooms.remote_room_body_async
+        language = self._kernel.language
+        if shell.isolation == ISOLATION_CONTAINER and self._kernel.settings.snapshot_container_bodies == CONTAINER_BODIES_STUB:
+            return _aborting_body(texts.pick(texts.RESTORE_CONTAINER_STUBBED, language).format(
+                room=shell.id.value, policy=CONTAINER_BODIES_STUB))
+        return _aborting_body(texts.pick(texts.RESTORE_CHILD_LINE_MISSING, language).format(room=shell.id.value))
 
     # --- глобальные ------------------------------------------------------------------------------------------------
 
@@ -468,7 +574,8 @@ class SnapshotLoader:
             ticks = self._world.timeout_ticks.get(activity.id.value, 0)
             if isinstance(activity, RoomActivity):
                 check, _allowed = self._launch_check_for(activity)
-                tools.kernel_restore_execution_atomic(activity, None, check, ticks)
+                body = self._shell_body(activity) if isinstance(activity, RemoteRoomActivity) else None
+                tools.kernel_restore_execution_atomic(activity, body, check, ticks)
                 continue
             body, check = self._body_for(activity, index)
             if index >= threshold and factor > 0:

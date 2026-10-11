@@ -252,14 +252,16 @@ class PhaseOneTest(_LoadingMixin, SnapshotsAsyncContractCase):
         self.assertIn(builders.ROOM_ID, str(caught.exception))
         self.assertEqual(world_view(self.snapshot_i(kernel)), before)
 
-    async def test_remote_room_in_frame_is_unsupported(self):
+    async def test_remote_shell_with_its_root_in_the_parent_frame_is_a_broken_reference(self):
+        """1.15д: оболочка процессной комнаты в кадре родителя едет без корневой — та живёт в ребёнке (ТЗ §1 п.33);
+        корневая рядом с оболочкой — порванная ссылка, не «неподдерживаемое»."""
         kernel = self.make_snapshot_kernel()
         root = frame_records.activity(builders.ROOT_ID, 'agent', builders.ROOM_ID, builders.ROOM_ID, None, None, (),
                                       False, builders.WHEN, (), True, builders._meta(), frame_records.feed(0, ()),
                                       None, None)
         room = frame_records.activity(builders.ROOM_ID, 'room', None, None, None, None, (), False, builders.WHEN, (),
                                       False, builders._meta(), None, builders.ROOT_ID, 'process')
-        with self.assertRaises(SnapshotUnsupportedError):
+        with self.assertRaises(SnapshotReferenceError):
             await self.materialize(kernel, self._crafted(room, root))
 
     async def test_collision_between_phases_refuses_phase_two(self):

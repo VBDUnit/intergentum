@@ -19,7 +19,8 @@ from kernel import system_acts
 from kernel.action_context import (FRAME_SNAPSHOT_LOAD, ActionFrame, action_context_snapshot, current_identity,
                                    frame_scope)
 from kernel.atomic import atomic_operation, check_deadline, long_atomic_operation, tighten_deadline
-from kernel.entities.activity import ISOLATION_LOCAL, RoomActivity, ToolActivity
+from kernel.entities.activity import (ISOLATION_CONTAINER, ISOLATION_LOCAL, SHELL_ATTACHED, RemoteRoomActivity, RoomActivity,
+                                      ToolActivity)
 from kernel.entities.meta import set_change_reporter
 from kernel.notifications import SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
@@ -33,13 +34,13 @@ from kernel.snapshots.facts import FactsCollector
 from kernel.snapshots.hooks import SnapshotHooks
 from kernel.snapshots.journal import ENTRY_CHILD_FRAME, ENTRY_NOTIFICATION, ChangeJournal
 from kernel.snapshots.load import SnapshotLoader
-from kernel.snapshots.materialize import materialize_async
+from kernel.snapshots.materialize import MaterializedWorld, materialize_async
 from kernel.snapshots.model import (CAPTURE_CONTEXT_CREATING, FRAME_CAPTURED, FRAME_COLLECTED, FRAME_I, FRAME_P, FRAME_RELEASED,
                                     PROCESSES_NONE, CaptureContextPayload, CaptureVetoedError, FrameCollectedPayload, FramePayload,
                                     FrameReleasedPayload, FrameSubstitutionError)
-from kernel.snapshots.settings import CaptureSettings
+from kernel.snapshots.settings import CaptureSettings, LoadParams
 from kernel.snapshots.storage import SnapshotReader, SnapshotWriter
-from kernel.snapshots.transport import CaptureCommand, ChildFrame
+from kernel.snapshots.transport import ApplySnapshot, CaptureCommand, ChildFrame
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
 
@@ -435,12 +436,42 @@ class KernelSnapshotManager(KernelSubsystem):
     @long_atomic_operation('snapshots.create_room_from_snapshot', SET_SNAPSHOT_DEADLINE)
     def kernel_create_room_from_snapshot_long_atomic(self, materialized, params, emitter_activity_id,
                                                      isolation=ISOLATION_LOCAL):
-        """Комната из снимка в этом процессе под живым эмиттером (кадр — ровно одна корневая комната); режимы
-        процесса и контейнера — 1.15д. Вернуть id комнаты."""
+        """Комната из снимка под живым эмиттером (кадр — ровно одна корневая комната): `local` — весь кадр в этом
+        процессе; `process` / `container` — оболочка с id из снимка и заказ ребёнку со всем снимком (1.15д; записка
+        §9.4). Вернуть id комнаты."""
         loader = SnapshotLoader(self, materialized, params)
         tighten_deadline(loader.params.deadline)
         with frame_scope(ActionFrame(kind=FRAME_SNAPSHOT_LOAD)):
             return loader.run_room(emitter_activity_id, isolation).room_id
+
+    async def kernel_apply_snapshot_to_room_async(self, room_id, materialized, params=None):
+        """Горячая загрузка живому ребёнку (ТЗ 1.15 §2.7; записка §9.4): комната обязана быть удалённой и с
+        подключённым телом (иначе `ActivityParamsError`), объект `apply_snapshot` с байтами кадров и коллекцией тел
+        материализации — в канал комнаты (контейнеру тела — по настройке `snapshot_container_bodies`); возврат после
+        постановки, мир родителя не тронут; исход у ребёнка родитель видит по ленте-зеркалу и оповещениям ребёнка."""
+        from kernel.activities.errors import ActivityParamsError
+        from kernel.snapshots.delivery import prepare_bodies_for_container_async
+        if not isinstance(materialized, MaterializedWorld):
+            raise TypeError(f'ребёнку отправляется MaterializedWorld, получено {type(materialized).__name__}')
+        if params is None:
+            params = materialized.params
+        if not isinstance(params, LoadParams):
+            raise TypeError(f'параметры загрузки — LoadParams, получено {type(params).__name__}')
+        kernel = self._kernel
+        room = kernel.activities.kernel_find_activity_atomic(room_id)
+        if not isinstance(room, RemoteRoomActivity):
+            raise ActivityParamsError(f'горячая загрузка снимка: {getattr(room_id, "value", room_id)} — не удалённая '
+                                      f'комната (процесс или контейнер)')
+        channel = kernel.channels.world_channel_of_source(room.id.value)
+        if room.shell_state != SHELL_ATTACHED or channel is None:
+            raise ActivityParamsError(f'горячая загрузка снимка: тело комнаты {room.id.value} не подключено '
+                                      f'(состояние оболочки «{room.shell_state}») — снимок некому доставить')
+        snapshot = ApplySnapshot(materialized.frames[0], materialized.frames[1:], materialized.bodies_collection, params)
+        if room.isolation == ISOLATION_CONTAINER:
+            snapshot = await prepare_bodies_for_container_async(kernel, snapshot)
+        data, _holds = await channel.protocol.encode_object_async(snapshot)
+        channel.enqueue_service(data)
+        return None
 
     @atomic_operation('snapshots.is_loading')
     def kernel_is_snapshot_loading_atomic(self):
