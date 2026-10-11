@@ -93,6 +93,11 @@ class FreezeHolder:
                                      f'(самоотпуск по длительности, арх 040 §5б)')
                         break
                     self._signal.try_wait_for(min(remaining, WAIT_STEP))
+        except Exception as error:                          # держатель упал не в операции: громко, замок отпущен выше
+            outcome = WAVE_EXPIRED
+            manager.note(SEVERITY_WARNING, 'world_lock.holder_failed',
+                         f'поток-держатель мирового лока упал: {type(error).__name__}: {error}; замок отпущен, '
+                         f'инициатору доложено как самоотпуск')
         finally:
             self._finished = True
             manager.holder_finished(self)
@@ -103,7 +108,8 @@ class FreezeHolder:
         manager = self._manager
         answer = {KEY_TOKEN: self._token, KEY_WORLD: manager.world_identity_value()}
         try:
-            answer[KEY_RESULT] = manager.execute_operation(payload[KEY_OPERATION], payload.get(KEY_ARGUMENTS))
+            answer[KEY_RESULT] = manager.execute_operation(payload[KEY_OPERATION], payload.get(KEY_ARGUMENTS),
+                                                           token=self._token)
         except Exception as error:                          # ответ инициатору: ошибка мира — данные, не падение потока
             answer[KEY_ERROR] = f'{type(error).__name__}: {error}'
         manager.send_wave(WAVE_DONE, answer)
@@ -112,8 +118,8 @@ class FreezeHolder:
 class AckCollector:
     """Ящик ответов миров для инициатора (§1.6 записки): кладут потоки читателей, разбирает инициатор."""
 
-    __slots__ = ('token', 'pending', 'frozen', 'done', 'thawed', 'expired', 'per_channel', 'notes', '_inbox',
-                 '_signal')
+    __slots__ = ('token', 'pending', 'frozen', 'done', 'thawed', 'expired', 'per_channel', 'sources', 'notes',
+                 '_inbox', '_signal')
 
     def __init__(self, token, targets):
         self.token = token
@@ -122,7 +128,10 @@ class AckCollector:
         self.done = {}                                  # идентичность → результат | ошибка
         self.thawed = 0
         self.expired = []
-        self.per_channel = {channel.name: 0 for channel in targets}
+        #: Доклады по каналам — по источнику канала (id комнаты у тела процессной комнаты): так же их называет
+        #: перечень неответивших и пометка когерентности снимка.
+        self.per_channel = {channel.source: 0 for channel in targets}
+        self.sources = {}                               # идентичность замершего мира → источник канала, откуда доклад
         self.notes = []
         self._inbox = ConcurrentQueue('world_lock.collector.inbox')
         self._signal = ManualResetEvent('world_lock.collector.signal', quantum=WAIT_STEP)
@@ -138,6 +147,7 @@ class AckCollector:
             if kind == WAVE_FROZEN:
                 self.pending += int(payload.get(KEY_CHILDREN, 0)) - 1
                 self.frozen.append(world)
+                self.sources.setdefault(world, source)
                 if source in self.per_channel:
                     self.per_channel[source] += 1
             elif kind == WAVE_DONE:
@@ -161,5 +171,16 @@ class AckCollector:
             self._signal.try_wait_for(min(remaining, WAIT_STEP))
 
     def silent_channels(self):
-        """Каналы, с которых не пришло ни одного «залочился», — для перечня неответивших."""
-        return tuple(name for name, count in self.per_channel.items() if count == 0)
+        """Источники каналов, с которых не пришло ни одного «залочился», — для перечня неответивших."""
+        return tuple(source for source, count in self.per_channel.items() if count == 0)
+
+    def missing_worlds(self):
+        """Миры без «сделано» к дедлайну (ТЗ 1.15 §1 п.37): молчавшие каналы — источником, замершие, но не
+        ответившие — текстом идентичности мира; без повторов, по порядку."""
+        out = list(self.silent_channels())
+        for world in self.frozen:
+            if world not in self.done:
+                text = '/'.join(str(part) for part in world)
+                if text not in out:
+                    out.append(text)
+        return tuple(out)

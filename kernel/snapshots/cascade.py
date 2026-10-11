@@ -11,7 +11,9 @@
   `CHILD_FRAME`. Запрос каскадирует без изменений (п.21): «какой хочешь» — зеркало решает само, «полный» — по явной
   просьбе и по интервалу головного. Родитель детей не ждёт (п.22).
 - **`MirrorContexts`** — сторона ребёнка: команды с канала вверх → задача цикла с отсоединённым контекстом (поток
-  читателя замок не берёт) → обычный `CaptureContext` от имени ядра; кадры — вверх объектами; переполнение очереди
+  читателя замок не берёт) → обычный `CaptureContext` от имени ядра с идентификатором каскада головного контекста
+  (один на всё дерево: внуки адресуются им же, операция лока «сними I» находит зеркало по нему на любой глубине);
+  кадры — вверх объектами; переполнение очереди
   записи вверх или кадр больше единицы транспорта — кадр уронен с предупреждением, зеркало теряет базу (следующий
   его кадр — I по его же контракту).
 
@@ -24,9 +26,10 @@ from kernel.entities.activity import RemoteRoomActivity
 from kernel.entities.identifiers import IdentifierError, RoomId
 from kernel.notifications import SEVERITY_WARNING
 from kernel.snapshots.capture import Selection
-from kernel.snapshots.model import (ACTION_CAPTURE, ACTION_CREATE, ACTION_RELEASE, ACTION_UPDATE, REQUEST_FULL,
-                                    CaptureVetoedError)
+from kernel.snapshots.model import (ACTION_CAPTURE, ACTION_CREATE, ACTION_RELEASE, ACTION_UPDATE, COHERENCE_AFTER_TIMEOUT,
+                                    COHERENCE_FROZEN, OPERATION_CAPTURE_I, REQUEST_FULL, CaptureVetoedError)
 from kernel.snapshots.transport import CaptureCommand, ChildFrame
+from kernel.world_lock.model import WorldLockError
 from kernel.tasks import schedule_or_defer_kernel_task
 from sync.collections_rw import ReadWriteDict
 from sync.tasks import TaskHandle
@@ -76,6 +79,10 @@ class CaptureCascade:
         room = activities.kernel_get_activity_atomic(room_id)
         return isinstance(room, RemoteRoomActivity) and selection.contains(room.id, room.room_id)
 
+    def targets_of(self, context):
+        """Каналы дочерних миров из выборки контекста — носителю замера (записка §9.5)."""
+        return tuple(self._targets(context))
+
     def _send(self, context, command, channels=None):
         targets = self._targets(context) if channels is None else list(channels)
         if targets:
@@ -85,27 +92,27 @@ class CaptureCascade:
 
     def on_context_created(self, context):
         if context.settings.through:
-            self._send(context, CaptureCommand(context.id, ACTION_CREATE, settings=mirror_settings(context.settings)))
+            self._send(context, CaptureCommand(context.cascade_id, ACTION_CREATE, settings=mirror_settings(context.settings)))
 
     def on_capture(self, context, request):
         """После атомарной фазы снятия: детям тот же запрос (`REQUEST_*`)."""
         if context.settings.through:
-            self._send(context, CaptureCommand(context.id, ACTION_CAPTURE, request=request))
+            self._send(context, CaptureCommand(context.cascade_id, ACTION_CAPTURE, request=request))
 
     def on_settings_changed(self, context, changes):
         if context.settings.through and changes:
-            self._send(context, CaptureCommand(context.id, ACTION_UPDATE, changes=dict(changes)))
+            self._send(context, CaptureCommand(context.cascade_id, ACTION_UPDATE, changes=dict(changes)))
 
     def on_context_released(self, context):
         if context.settings.through:
-            self._send(context, CaptureCommand(context.id, ACTION_RELEASE))
+            self._send(context, CaptureCommand(context.cascade_id, ACTION_RELEASE))
 
     def on_child_world_attached(self, channel):
         """Новый канал дочернего мира: каждому живому сквозному контексту, в чью выборку он входит, — «создать»
         (ядро помнит сквозные контексты, ТЗ §2.7)."""
         for context in self._manager.live_contexts():
             if context.settings.through and channel in self._targets(context):
-                self._send(context, CaptureCommand(context.id, ACTION_CREATE, settings=mirror_settings(context.settings)),
+                self._send(context, CaptureCommand(context.cascade_id, ACTION_CREATE, settings=mirror_settings(context.settings)),
                            channels=(channel,))
 
     # --- кадры детей (поток читателя) ---
@@ -113,6 +120,8 @@ class CaptureCascade:
     def on_child_frame(self, frame, channel):
         self._manager.hooks.note_child_frame(frame.context_id, channel.source, frame.kind, frame.number, frame.base,
                                              frame.data, frame.token)
+        if frame.token is not None:                      # кадр замера: держатель этого мира ждёт его (записка §9.5)
+            self._manager.note_frozen_frame(frame.token, channel.source)
 
 
 class MirrorContexts:
@@ -128,6 +137,22 @@ class MirrorContexts:
     def get(self, context_id):
         found, context = self._mirrors.try_get(context_id)
         return context if found else None
+
+    def create(self, context_id, settings):
+        """Зеркальный контекст по команде «создать» (идемпотентно: повтор — то же зеркало); вето на создание —
+        предупреждение и `None`. Владелец — ядро (операция зовётся от его имени)."""
+        context = self.get(context_id)
+        if context is not None:
+            return context
+        manager = self._manager
+        try:
+            context = manager._create_mirror_context_atomic(settings, context_id)
+        except CaptureVetoedError as error:
+            manager.notify(SEVERITY_WARNING, 'snapshots.mirror_vetoed',
+                           f'зеркальный контекст {context_id} не создан: {error}')
+            return None
+        self._mirrors.set(context_id, context)
+        return context
 
     def count(self):
         return self._mirrors.size()
@@ -147,21 +172,14 @@ class MirrorContexts:
             return
         context_id, action = command.context_id, command.action
         if action == ACTION_CREATE:
-            if self.get(context_id) is not None:
-                return                                              # повтор «создать» — идемпотентно
-            try:
-                context = manager.kernel_create_capture_context_atomic(command.settings)
-            except CaptureVetoedError as error:
-                manager.notify(SEVERITY_WARNING, 'snapshots.mirror_vetoed',
-                               f'зеркальный контекст {context_id} не создан: {error}')
-                return
-            self._mirrors.set(context_id, context)
+            self.create(context_id, command.settings)
             return
         context = self.get(context_id)
         if context is None or not context.is_alive:
             return                                                  # команда незнакомому зеркалу — тишина
         if action == ACTION_CAPTURE:
-            context._coherence = command.coherence
+            context._coherence = ((COHERENCE_AFTER_TIMEOUT, False, ()) if command.coherence == COHERENCE_AFTER_TIMEOUT
+                                  else None)
             try:
                 if command.request == REQUEST_FULL:
                     tail, main = await context.capture_i_frame_async()
@@ -214,6 +232,33 @@ class MirrorContexts:
         for context_id, context in self._mirrors.snapshot():
             self._mirrors.try_remove(context_id)
             context.release()
+
+    # --- операция лока «сними I зеркала» (поток-держатель, под его замком; записка §9.5) ---
+
+    def capture_frozen(self, arguments, token):
+        """Операция `OPERATION_CAPTURE_I` в этом мире: дождаться кадров замера от прямых детей (не дольше `wait`),
+        снять I зеркала с пометкой когерентности, уложить синхронно и отправить вверх с пометкой токена; вернуть
+        `{number, missing}` для «сделано». Зеркала нет — ошибка (мир попадёт в перечень «без кадра» у инициатора)."""
+        if not isinstance(arguments, dict):
+            raise WorldLockError(f'операция «{OPERATION_CAPTURE_I}»: аргументы — словарь, получено {type(arguments).__name__}')
+        context_id = arguments.get('context_id')
+        context = self.get(context_id)
+        if context is None or not context.is_alive:
+            raise WorldLockError(f'операция «{OPERATION_CAPTURE_I}»: зеркала контекста {context_id} в этом мире нет')
+        manager = self._manager
+        channels = manager.kernel.channels
+        expected = {channel.source for channel in channels.world_channels(except_channel=channels.uplink)}
+        arrived = manager.wait_frozen_frames(token, expected, arguments.get('wait') or 0.0) if token is not None else set()
+        missing = tuple(sorted(expected - arrived))
+        context._coherence = (COHERENCE_FROZEN, not missing, missing)
+        try:
+            tail, main = manager._capture_i_long_atomic(context, True, token)
+            for captured in (tail, main):
+                if captured is not None:
+                    self._send_up(context_id, context, context._finish(captured), token)
+        finally:
+            context._coherence = None
+        return {'number': main.number, 'missing': list(missing)}
 
 
 __all__ = ['CaptureCascade', 'MirrorContexts', 'mirror_settings']

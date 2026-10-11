@@ -9,6 +9,8 @@
 (запрос, грант, освобождение) обрабатываются задачами цикла — у арбитра они меняют его состояние под `KernelLock`;
 волны исполнительной фазы — в потоке читателя канала, мимо цикла (поточная тропа `ack_thread.py`).
 """
+import collections
+
 from kernel import system_acts
 from kernel.atomic import atomic_operation, detached_context, long_atomic_operation
 from kernel.entities.identifiers import Identifier
@@ -35,6 +37,10 @@ from sync.timers import AsyncPeriodicTimer
 CARRIER_DEADLINE_CEILING = 3600.0
 #: Операция «есть ли активности» по текстам идентификаторов — первый носитель мирового лока (040 §5б).
 OPERATION_EXISTS_MANY = 'activities.exists_many'
+#: Итог исполнительной фазы: `done` — `{идентичность мира: (результат, ошибка)}` без своего мира, `missing` —
+#: перечень миров без «сделано» (источники молчавших каналов и идентичности замерших, но не ответивших),
+#: `local_result` — итог локальной части инициатора (`None`, если её не было).
+LockedOutcome = collections.namedtuple('LockedOutcome', 'done missing local_result')
 
 
 def _check_seconds(name, value, what):
@@ -251,36 +257,53 @@ class KernelWorldLockManager(KernelSubsystem):
                 raise TypeError(f'идентификатор активности — Identifier или его текст, получено {text!r}')
         found = self._exists_many(texts)
         if grant_token is not None:
-            for world, (result, error) in self._run_locked(grant_token, OPERATION_EXISTS_MANY, list(texts)).items():
+            outcome = self._run_locked(grant_token, OPERATION_EXISTS_MANY, list(texts))
+            for world, (result, error) in outcome.done.items():
                 if error is not None:
                     raise WorldLockError(f'мир {world}: проверка существования активностей упала: {error}')
                 for text, flag in dict(result).items():
                     found[text] = found.get(text, False) or bool(flag)
         return {item: found[text] for item, text in zip(ids, texts)}
 
-    def _exists_many(self, texts):
+    def _exists_many(self, texts, token=None):
         return self._kernel.activities.exists_by_text(tuple(texts))
 
-    def execute_operation(self, name, arguments):
-        """Операция «делай X» по имени из закрытого реестра (записка §1.7); чужое имя — отказ с оповещением."""
+    def register_operation(self, name, operation):
+        """Операция «делай X» другой подсистемы ядра (записка §9.5: снимок под freeze) — `operation(arguments, token)`
+        исполняется потоком-держателем под его замком; реестр закрыт для модулей, имя занято — ошибка."""
+        if not isinstance(name, str) or not name:
+            raise ValueError('имя операции мирового лока — непустая строка')
+        if not callable(operation):
+            raise TypeError(f'операция «{name}» мирового лока — вызываемое (аргументы, токен)')
+        if name in self._operations:
+            raise ValueError(f'операция «{name}» мирового лока уже зарегистрирована')
+        self._operations[name] = operation
+
+    def execute_operation(self, name, arguments, token=None):
+        """Операция «делай X» по имени из закрытого реестра (записка §1.7); чужое имя — отказ с оповещением.
+        `token` — байты токена замера (у держателя), по нему операция снимка помечает кадры."""
         operation = self._operations.get(name)
         if operation is None:
             self.note(SEVERITY_WARNING, 'world_lock.unknown_operation',
                       f'операция «{name}» мирового лока неизвестна этому миру: версии миров разошлись')
             raise WorldLockError(f'операция «{name}» неизвестна этому миру')
-        return operation(arguments)
+        return operation(arguments, token)
 
     # --- исполнительная фаза инициатора (под своим KernelLock, из тела носителя класса _long_atomic) ---
 
-    def _run_locked(self, token, operation, arguments):
-        """Четыре такта по дереву; вернуть `{идентичность мира: (результат, ошибка)}` без своего мира."""
+    def _run_locked(self, token, operation, arguments, *, local=None, abort_on_incomplete=True):
+        """Четыре такта по дереву; вернуть `LockedOutcome`: ответы миров без своего, перечень миров без «сделано» и
+        итог локальной части. `local(done, missing)` — вызываемое инициатора, исполняется **после** сбора «сделано»
+        и **до** «отомри» (снимок: кадры детей уже в журнале, дети ещё стоят). `abort_on_incomplete` — свойство
+        операции (ТЗ 1.15 §1 п.37): неполный первый такт отменяет её (`WorldLockAbortedError`, «отомри»
+        подтвердившим) либо нет — «делай X» уходит замершим, неответившие — в перечень, «отомри» — всем."""
         self._check_own_token(token)
         if self._collector is not None:
             raise WorldLockError('исполнительная фаза мирового лока уже идёт в этом мире')
         channels = self._kernel.channels
         targets = channels.world_channels()
         if not targets:
-            return {}
+            return LockedOutcome({}, (), local({}, ()) if local is not None else None)
         started = system_acts.monotonic()
         collector = AckCollector(token.value, targets)
         self._collector = collector
@@ -289,24 +312,28 @@ class KernelWorldLockManager(KernelSubsystem):
             channels.relay_wave_to(freeze, targets)
             if not collector.wait_for(lambda state: state.pending <= 0, self._ack_deadline):
                 silent = collector.silent_channels()
-                self.send_wave(WAVE_THAW, {KEY_TOKEN: token.value})
-                text = (f'мировой лок: за {self._ack_deadline} с не подтвердили «замри» {collector.pending} '
-                        f'мир(ов); каналы без доклада: {list(silent)}; операция «{operation}» отменена, '
-                        f'подтвердившим послано «отомри»')
-                self.note(SEVERITY_WARNING, 'world_lock.aborted', text)
-                raise WorldLockAbortedError(text, missing=silent)
-            self.send_wave(WAVE_DO, {KEY_TOKEN: token.value, KEY_OPERATION: operation, KEY_ARGUMENTS: arguments})
-            remaining = started + token.deadline - system_acts.monotonic()
+                if abort_on_incomplete:
+                    self.send_wave(WAVE_THAW, {KEY_TOKEN: token.value})
+                    text = (f'мировой лок: за {self._ack_deadline} с не подтвердили «замри» {collector.pending} '
+                            f'мир(ов); каналы без доклада: {list(silent)}; операция «{operation}» отменена, '
+                            f'подтвердившим послано «отомри»')
+                    self.note(SEVERITY_WARNING, 'world_lock.aborted', text)
+                    raise WorldLockAbortedError(text, missing=silent)
             expected = len(collector.frozen)
-            if not collector.wait_for(lambda state: len(state.done) >= expected, remaining):
-                self.note(SEVERITY_WARNING, 'world_lock.results_incomplete',
-                          f'мировой лок: к дедлайну операции ответили {len(collector.done)} из {expected} миров')
+            if expected:
+                self.send_wave(WAVE_DO, {KEY_TOKEN: token.value, KEY_OPERATION: operation, KEY_ARGUMENTS: arguments})
+                remaining = started + token.deadline - system_acts.monotonic()
+                if not collector.wait_for(lambda state: len(state.done) >= expected, remaining):
+                    self.note(SEVERITY_WARNING, 'world_lock.results_incomplete',
+                              f'мировой лок: к дедлайну операции ответили {len(collector.done)} из {expected} миров')
+            missing = collector.missing_worlds()
+            local_result = local(dict(collector.done), missing) if local is not None else None
             self.send_wave(WAVE_THAW, {KEY_TOKEN: token.value})
-            if not collector.wait_for(lambda state: state.thawed >= expected, self._ack_deadline):
+            if expected and not collector.wait_for(lambda state: state.thawed >= expected, self._ack_deadline):
                 self.note(SEVERITY_WARNING, 'world_lock.thaw_incomplete',
                           f'мировой лок: «разлочился» прислали {collector.thawed} из {expected} миров '
                           f'(остальные отпустят замок сами по длительности)')
-            return dict(collector.done)
+            return LockedOutcome(dict(collector.done), missing, local_result)
         finally:
             self._collector = None
 

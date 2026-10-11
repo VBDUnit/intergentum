@@ -83,11 +83,14 @@ class CaptureContext:
     """Контекст захвата: `capture_frame()`, `capture_i_frame()`, `try_capture_p_frame()` и асинхронные двойники."""
 
     __slots__ = ('_manager', '_id', '_owner', '_settings', '_alive', '_number', '_cursor', '_has_base', '_last_i',
-                 '_since_i', '_recorder', '_known', '_facts_time', '_coherence', '__weakref__')
+                 '_since_i', '_recorder', '_known', '_facts_time', '_coherence', '_cascade_id', '__weakref__')
 
-    def __init__(self, manager, context_id, owner, settings):
+    def __init__(self, manager, context_id, owner, settings, cascade_id=None):
         self._manager = manager
         self._id = context_id
+        #: Идентификатор каскада (записка §9.2, §9.5): у головного — свой id, у зеркала — id головного контекста,
+        #: один на всё дерево: по нему адресуются команды детям, кадры детей и операция лока «сними I».
+        self._cascade_id = cascade_id if cascade_id is not None else context_id
         self._owner = owner
         self._settings = settings
         self._alive = True
@@ -107,6 +110,10 @@ class CaptureContext:
     @property
     def id(self):
         return self._id
+
+    @property
+    def cascade_id(self):
+        return self._cascade_id
 
     @property
     def owner(self):
@@ -146,10 +153,13 @@ class CaptureContext:
         self._check_alive()
         return self._finish(self._capture_any())
 
-    def capture_i_frame(self):
-        """Пара `(хвостовой P | None, I)` в одной атомарной фазе: накопленное — в хвост, затем обход мира."""
+    def capture_i_frame(self, grant_token=None):
+        """Пара `(хвостовой P | None, I)` в одной атомарной фазе: накопленное — в хвост, затем обход мира. С
+        `grant_token` (грант мирового лока, ТЗ 1.15 §1 п.24) — строго одновременный снимок всего дерева: дети
+        замирают, их I ложатся в этот кадр, пометка когерентности — в заголовке (записка §9.5); только у сквозного
+        контекста; поток вызывающего стоит на всю исполнительную фазу."""
         self._check_alive()
-        tail, main = self._capture_full()
+        tail, main = self._capture_full() if grant_token is None else self._capture_frozen(grant_token)
         return (self._finish(tail) if tail is not None else None), self._finish(main)
 
     def try_capture_p_frame(self):
@@ -162,9 +172,9 @@ class CaptureContext:
         self._check_alive()
         return await self._finish_async(self._capture_any())
 
-    async def capture_i_frame_async(self):
+    async def capture_i_frame_async(self, grant_token=None):
         self._check_alive()
-        tail, main = self._capture_full()
+        tail, main = self._capture_full() if grant_token is None else self._capture_frozen(grant_token)
         tail_frame = await self._finish_async(tail) if tail is not None else None
         return tail_frame, await self._finish_async(main)
 
@@ -187,6 +197,17 @@ class CaptureContext:
         tail, main = self._manager._capture_i_long_atomic(self, True)
         self._manager.cascade.on_capture(self, REQUEST_FULL)
         return tail, main
+
+    def _capture_frozen(self, grant_token):
+        """Замер под грантом: детям команда «снять» не шлётся — их кадры снимают держатели операцией лока;
+        неответившим «полный» с пометкой «после таймаута» шлёт менеджер по итогу фазы."""
+        from kernel.world_lock import GrantToken                 # лок импортирует каналы, каналы — настройки снимков
+        if not self._settings.through:
+            raise ValueError('снимок под мировым локом — только у сквозного контекста (through=True): без детей '
+                             'это обычный capture_i_frame()')
+        if not isinstance(grant_token, GrantToken):
+            raise ValueError(f'grant_token — GrantToken мирового лока, получено {type(grant_token).__name__}')
+        return self._manager._capture_i_frozen_long_atomic(self, grant_token)
 
     def _capture_p(self):
         if not self._has_base:

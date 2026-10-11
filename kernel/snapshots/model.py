@@ -47,8 +47,16 @@ ACTIONS = (ACTION_CREATE, ACTION_CAPTURE, ACTION_UPDATE, ACTION_RELEASE)
 REQUEST_ANY = 'any'
 REQUEST_FULL = 'full'
 REQUESTS = (REQUEST_ANY, REQUEST_FULL)
-#: Подсказка когерентности команде «полный» неответившему миру после freeze (записка §9.5): кадр «после таймаута».
+#: Пометка когерентности в заголовке кадра (записка §9.5; ТЗ §1 п.24, п.37): `None` — рутинный кадр;
+#: `(frozen, строго ли, перечень миров без кадра)` — кадр замера под мировым локом (`strict=False`, если хоть один
+#: прямой или дальний ребёнок не доставил кадр к дедлайну); `(after_timeout, False, ())` — I неответившего мира,
+#: снятый рутинно после «отомри» по команде «полный» с этой подсказкой (канон 090 §5).
+COHERENCE_FROZEN = 'frozen'
 COHERENCE_AFTER_TIMEOUT = 'after_timeout'
+#: Операция мирового лока «сними I зеркала контекста X» (реестр операций лока открыт подсистемам ядра): исполняет
+#: поток-держатель каждого мира под своим замком, аргументы — `{context_id, wait}` (сколько секунд ждать кадров
+#: прямых детей).
+OPERATION_CAPTURE_I = 'snapshots.capture_i'
 
 #: Причина, по которой тело не вложено в кадр (записка §5.4): политика контекста / уже отдано этому контексту с
 #: последнего I / холодное при синхронной укладке.
@@ -277,7 +285,7 @@ class SnapshotContainerBodiesError(SnapshotLoadError):
 
 
 __all__ = ['ACTION_CREATE', 'ACTION_CAPTURE', 'ACTION_UPDATE', 'ACTION_RELEASE', 'ACTIONS', 'REQUEST_ANY',
-           'REQUEST_FULL', 'REQUESTS', 'COHERENCE_AFTER_TIMEOUT', 'FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', 'BODIES_LIMIT', 'BODIES_HOT_ONLY',
+           'REQUEST_FULL', 'REQUESTS', 'COHERENCE_AFTER_TIMEOUT', 'COHERENCE_FROZEN', 'OPERATION_CAPTURE_I', 'FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', 'BODIES_LIMIT', 'BODIES_HOT_ONLY',
            'BODIES_POLICIES', 'PROCESSES_NONE', 'PROCESSES_CHILD_WORLDS', 'PROCESSES_CHILD_PROCESSES', 'PROCESSES_ALL',
            'PROCESSES_MODES', 'FACT_MEMORY', 'FACT_CPU_COUNT', 'FACT_NAMES', 'DEFERRED_POLICY', 'DEFERRED_KNOWN',
            'DEFERRED_COLD', 'DEFERRED_REASONS', 'CAPTURE_CONTEXT_CREATING', 'FRAME_COLLECTED', 'FRAME_CAPTURED',
