@@ -9,6 +9,12 @@
 каналы, кроме источника → внутренние обработчики подсистем по типу волны → локальное событие под замком ядра.
 Пересылка и внутренние обработчики замок ядра не берут (записка §2): посредник, чей цикл держит замок в ожидании
 памяти, не задерживает чужие волны. Каналы к воркерам пула — не миры: волны туда не идут.
+
+Слой запросов (ТЗ 1.15е; арх 040 §5а правится после кода): `kernel_request_async` / `request_from_thread` — запрос с
+ответами охватом «всё дерево» (перепись по `forwarded`) или адресно одному миру по таблице поддерева (`SubtreeTable`,
+доклады `SubtreeReport` при присоединении в обе стороны); ящики запросов — на `Mailbox` слоя `sync/`; обработчики
+видов запросов — `register_request_handler` (обычные — задачей цикла, поточные — в потоке читателя с отложенным
+ответчиком); идентичность мира — здесь (`world_identity`), лок и кадры берут её отсюда.
 """
 import asyncio
 import dataclasses
@@ -17,10 +23,15 @@ from kernel.action_context import (FRAME_MODULE_FUNCTION, action_context_snapsho
 from kernel.atomic import atomic_operation, detached_context
 from kernel.channels.dedup import WaveDedupWindow
 from kernel.channels.endpoint import ActEndpoint
-from kernel.channels.errors import BroadcastPayloadError, StdioCaptureError
-from kernel.channels.kinds import Wave, WAVE_ID_BYTES
+from kernel.channels.errors import (BroadcastPayloadError, NoRouteError, RequestBoxLimitError, RequestError,
+                                    StdioCaptureError)
+from kernel.channels.kinds import (REPORT_ATTACHED, REPORT_DETACHED, REQUEST_ID_BYTES, SCOPE_TREE, SCOPE_WORLD, SCOPES,
+                                   SubtreeReport, Wave, WAVE_ID_BYTES, WorldReply, WorldRequest, check_world_identity)
 from kernel.channels.node import MODE_BUFFER, MODE_DISCARD, PROTOCOL_NATIVE, WorldChannel, make_protocol
+from kernel.channels.requests import EMPTY_OUTCOME, RequestBox, RequestDispatcher
+from kernel.channels.routing import ROUTE_SELF, ROUTE_UP, SubtreeTable
 from kernel.channels.uplink import StdioHandleContext
+from kernel import system_acts
 from kernel.acts import names as act_names
 from kernel.entities.random import process_random_bytes
 from kernel.events import FORM_SYNC, EventPayload, declare_event_kind
@@ -29,6 +40,7 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.serialization.structural import PackNeedsAsyncError, StructureError, UnsupportedValueError
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_kernel_task
+from sync.base import resolve_quantum
 from sync.collections_rw import ReadWriteDict
 from sync.tasks import TaskHandle
 
@@ -66,12 +78,26 @@ class KernelChannelManager(KernelSubsystem):
         self._sealed = False
         self._encoder = None
         self._subscription = None
+        # Слой запросов (ТЗ 1.15е): идентичность мира (считается при старте — pid и хранилище уже известны), таблица
+        # поддерева, диспетчер и ящики живых запросов.
+        self._identity = None
+        self._table = SubtreeTable()
+        self._requests = RequestDispatcher(self)
+        self._boxes = ReadWriteDict('channels.request_boxes')
+        self._box_limit = settings.request_box_limit
+        self._request_deadline = settings.request_deadline
+        self._quantum = resolve_quantum(None)
 
     # --- жизнь ---
 
     def _start(self):
         kernel = self._kernel
         self._encoder = make_protocol(kernel, PROTOCOL_NATIVE)
+        self._identity = tuple(kernel.globals.store_identity) + (system_acts.pid(),)
+        # Объекты слоя запросов — до канала вверх: его читатель стартует с конструктором.
+        self.register_object_handler(WorldRequest, self._on_request)
+        self.register_object_handler(WorldReply, self._on_reply)
+        self.register_object_handler(SubtreeReport, self._on_report)
         # Подсистемы, стартовавшие раньше, со своими волнами и объектами каналов: глобальные (зеркало, заявки корню,
         # начальный слепок контейнеру). До канала вверх: его поток-читатель стартует с конструктором, и ранняя
         # единица (слепок сразу за заказом комнаты) не должна застать обработчик ещё не зарегистрированным.
@@ -85,6 +111,8 @@ class KernelChannelManager(KernelSubsystem):
                 endpoint = ActEndpoint(kernel, read_talon=handles.stdin, write_talon=handles.stdout,
                                        chunk_size=kernel.settings.transport_read_chunk_bytes, name='uplink')
             self._uplink = WorldChannel(self, endpoint, spec.protocol, name='uplink', source=SOURCE_UPLINK)
+            # Доклад о своём поддереве вверх (ТЗ 1.15е §2.5): на старте поддерево — я один; внуки доложатся сами.
+            self.send_object_to(SubtreeReport(self._identity, (self._identity,), REPORT_ATTACHED, None), (self._uplink,))
         from kernel.modules.model import ALL_MODULES_LOADED
         self._subscription = kernel.events.kernel_subscribe_atomic(ALL_MODULES_LOADED, self._on_all_loaded, FORM_SYNC)
 
@@ -136,18 +164,23 @@ class KernelChannelManager(KernelSubsystem):
     # --- каналы миров вниз ---
 
     @atomic_operation('channels.attach_world')
-    def kernel_attach_world_channel_atomic(self, name, endpoint, *, source, protocol=PROTOCOL_NATIVE):
+    def kernel_attach_world_channel_atomic(self, name, endpoint, *, source, protocol=PROTOCOL_NATIVE, same_machine=True):
         """Канал к дочернему миру (тело процессной комнаты) — присоединение к коллекции каналов миров под `KernelLock`
         (ТЗ 1.15 §1 п.28: пока замок у держателя «замри», перепись миров не меняется). Потребитель сообщений — тот,
-        кто открыл канал. Оболочка комнаты `source` переходит в «тело подключено» (менеджер комнат). Внутренняя дверь
-        ядра; модулям не отдаётся. Занятое имя — `ValueError`, конечная точка закрыта."""
+        кто открыл канал. Оболочка комнаты `source` переходит в «тело подключено» (менеджер комнат). `same_machine` —
+        ребёнок — процесс на этой машине (из плана заказа; контейнер — ложь): по нему тела едут ссылкой или байтами
+        (ТЗ 1.15е §2.9); ребёнку это сообщает доклад родителя. Внутренняя дверь ядра; модулям не отдаётся. Занятое
+        имя — `ValueError`, конечная точка закрыта."""
         if self._channels.contains(name):
             endpoint.close()
             raise ValueError(f'канал мира «{name}» уже открыт')
         channel = WorldChannel(self, endpoint, protocol, name=name, source=source)
+        channel.same_machine = bool(same_machine)
         self._channels.set(name, channel)
         self._kernel.rooms.world_channel_attached(channel)
         self._kernel.snapshots.child_world_attached(channel)
+        self.send_object_to(SubtreeReport(self._identity, (self._identity,), REPORT_ATTACHED, bool(same_machine)),
+                            (channel,))
         return channel
 
     @atomic_operation('channels.detach_world')
@@ -159,7 +192,19 @@ class KernelChannelManager(KernelSubsystem):
             return None
         self._channels.try_remove(name)
         self._kernel.rooms.world_channel_detached(channel)
+        self._drop_channel_routes(channel)
         return channel
+
+    def channel_closed(self, channel):
+        """Шов узла канала (из любого потока): канал закрыт — его поддерево выбывает из таблицы с докладом вверх."""
+        if channel is not self._uplink and self._kernel.is_alive():
+            self._drop_channel_routes(channel)
+
+    def _drop_channel_routes(self, channel):
+        worlds = self._table.remove_channel(channel)
+        uplink = self._uplink
+        if worlds and uplink is not None and not uplink.is_closed:
+            self.send_object_to(SubtreeReport(self._identity, worlds, REPORT_DETACHED, None), (uplink,))
 
     def _world_channels(self):
         out = list(self._channels.values_snapshot())
@@ -315,6 +360,145 @@ class KernelChannelManager(KernelSubsystem):
         self._kernel.events.kernel_emit_lazy_atomic(BROADCAST_ARRIVED, lambda: BroadcastArrivedPayload(
             wave_id=wave.wave_id, kind=wave.kind, payload=wave.payload, source=source))
 
+    # --- слой запросов: идентичность, маршрут, доклады (ТЗ 1.15е §2.5) ---
+
+    @property
+    def world_identity(self):
+        """Идентичность мира: идентичность хранилища глобальных (сегмент, pid корня, жетон старта корня) и свой pid —
+        адрес мира для лока, заголовка кадра и запросов (вердикт §8 В1)."""
+        return self._identity
+
+    def world_identity_value(self):
+        return list(self._identity)
+
+    @property
+    def root_identity(self):
+        """Идентичность корня дерева вычислима у всех: хранилище плюс pid корня (он — второй элемент хранилища)."""
+        return self._identity[:-1] + (self._identity[1],)
+
+    def route(self, world):
+        """Куда слать адресное миру `world`: `ROUTE_SELF`, канал вниз, `ROUTE_UP` либо `None` (корень и не знаю)."""
+        return self._table.route(check_world_identity(world, 'адресат'), self._identity, self._uplink)
+
+    def subtree(self):
+        """Все миры моего поддерева, включая меня (по докладам снизу)."""
+        return frozenset(self._table.worlds()) | {self._identity}
+
+    def _on_report(self, report, channel):
+        if channel is self._uplink:
+            channel.peer_identity = report.world
+            channel.same_machine = bool(report.same_machine)
+            return
+        if channel.peer_identity is None:
+            channel.peer_identity = report.world
+        if report.event == REPORT_ATTACHED:
+            self._table.add(channel, report.worlds)
+        else:
+            self._table.remove_worlds(report.worlds)
+        uplink = self._uplink
+        if uplink is not None and not uplink.is_closed:
+            self.send_object_to(report, (uplink,))
+
+    # --- слой запросов: запросы и ответы (ТЗ 1.15е §2.4, §2.6) ---
+
+    def register_request_handler(self, kind, handler, *, threaded=False):
+        """Внутренний обработчик вида запроса у подсистемы ядра: обычный — `async handler(request, source) → result`
+        задачей цикла (ответ шлёт диспетчер); поточный — `handler(request, source, responder)` в потоке читателя,
+        сам пересылает и отвечает через ответчик, когда готов. Модулям не отдаётся (вердикт §8 В6)."""
+        self._requests.register(kind, handler, threaded=threaded)
+
+    def _on_request(self, request, channel):
+        self._requests.on_request(request, channel)
+
+    def _on_reply(self, reply, channel):
+        self._requests.deliver_reply(reply, channel)
+
+    def offer_reply(self, reply, source):
+        """Ответ на свой запрос — в его ящик; `False` — ящика нет (снят по дедлайну)."""
+        found, box = self._boxes.try_get(reply.request_id)
+        if found:
+            box.offer(reply, source)
+        return found
+
+    def _prepare_request(self, kind, payload, scope, target, deadline, reply):
+        if not isinstance(kind, str) or not kind:
+            raise ValueError('вид запроса — непустая строка')
+        if scope not in SCOPES:
+            raise ValueError(f'охват запроса — один из {SCOPES}, получено {scope!r}')
+        if scope == SCOPE_WORLD and target is None:
+            raise ValueError(f'запрос охватом «{SCOPE_WORLD}» требует адресата')
+        if deadline is None:
+            deadline = self._request_deadline
+        request = WorldRequest(process_random_bytes(REQUEST_ID_BYTES), self._identity, scope, target, kind, payload,
+                               deadline, bool(reply))
+        if scope == SCOPE_TREE:
+            return request, self.world_channels(), False
+        route = self.route(request.target)
+        if route is ROUTE_SELF:
+            return request, (), True
+        if route is ROUTE_UP:
+            return request, (self._uplink,), False
+        if route is None:
+            raise NoRouteError(f'мир {request.target} этому миру неизвестен: ещё не доложился или уже отвалился '
+                               f'(повтор запроса — дело клиента)')
+        return request, (route,), False
+
+    def _open_box(self, request, targets, local):
+        if not request.reply or (not targets and not local):
+            return None
+        if self._boxes.size() >= self._box_limit:
+            raise RequestBoxLimitError(f'потолок живых ящиков запросов {self._box_limit} (настройка request_box_limit) '
+                                       f'достигнут: клиент плодит запросы без ответа')
+        sources = tuple(channel.source for channel in targets) if not local else (None,)
+        box = RequestBox(request, sources, self._kernel.event_loop, self._quantum)
+        self._boxes.set(request.request_id, box)
+        return box
+
+    def _send_request(self, request, targets, local):
+        try:
+            if targets:
+                self.send_object_to(request, targets)
+        except (PackNeedsAsyncError, UnsupportedValueError, StructureError) as error:
+            raise RequestError(f'нагрузка запроса «{request.kind}» не укладывается в 078: {error}') from None
+        if local:
+            self._requests.on_request(request, None)
+
+    def _close_box(self, box):
+        self._boxes.try_remove(box.request.request_id)
+        return box.outcome()
+
+    async def kernel_request_async(self, kind, payload=None, *, scope, target=None, deadline=None, reply=True):
+        """Запрос с ответами (ТЗ 1.15е §2.2): охват `tree` — во все стороны, перепись по `forwarded`; `world` — адресно
+        по таблице (`NoRouteError` сразу, если маршрута нет). Ждать — до переписи или дедлайна (длительность в
+        секундах; умолчание — настройка `request_deadline`). `reply=False` — отправить и вернуться. Вернуть
+        `RequestOutcome(replies, missing, pending)`."""
+        request, targets, local = self._prepare_request(kind, payload, scope, target, deadline, reply)
+        box = self._open_box(request, targets, local)
+        if box is None:
+            self._send_request(request, targets, local)
+            return EMPTY_OUTCOME
+        try:
+            self._send_request(request, targets, local)
+            await box.wait_async(self._kernel.is_alive)
+        finally:
+            outcome = self._close_box(box)
+        return outcome
+
+    def request_from_thread(self, kind, payload=None, *, scope, target=None, deadline=None, reply=True):
+        """Поточная тропа того же запроса — для носителей под замком (мировой лок: луп стоит намеренно) и тел актов
+        в своих потоках; из потока цикла — нарушение этажей."""
+        request, targets, local = self._prepare_request(kind, payload, scope, target, deadline, reply)
+        box = self._open_box(request, targets, local)
+        if box is None:
+            self._send_request(request, targets, local)
+            return EMPTY_OUTCOME
+        try:
+            self._send_request(request, targets, local)
+            box.wait_from_thread(self._kernel.is_alive)
+        finally:
+            outcome = self._close_box(box)
+        return outcome
+
     # --- канал вверх: захват ---
 
     @atomic_operation('channels.has_stdio_handle')
@@ -374,5 +558,6 @@ class KernelChannelManager(KernelSubsystem):
         snapshot.update(owner=self._owner, worlds={name: channel.debug_snapshot()
                                                    for name, channel in self._channels.snapshot()},
                         uplink=self._uplink.debug_snapshot() if self._uplink is not None else None,
-                        dedup=self._dedup.size())
+                        dedup=self._dedup.size(), subtree=self._table.debug_snapshot(),
+                        request_boxes=self._boxes.size(), requests=self._requests.debug_snapshot())
         return snapshot

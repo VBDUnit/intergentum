@@ -21,3 +21,27 @@ class ChannelOverflowError(ChannelError, RuntimeError):
 
 class BroadcastPayloadError(ChannelError, ValueError):
     """Нагрузка волны не годится: не укладывается в 078 без асинхронного чтения тел или больше потолка."""
+
+
+class RequestError(ChannelError, RuntimeError):
+    """Ошибка слоя запросов (ТЗ 1.15е): наследники — диагностируемые частные случаи."""
+
+
+class NoRouteError(RequestError):
+    """Маршрута к миру нет: корень его не знает (мир ещё не доложился или уже отвалился) — клиент вправе повторить."""
+
+
+class RequestBoxLimitError(RequestError):
+    """Потолок живых ящиков запросов у этого мира (настройка `request_box_limit`): клиент плодит запросы без ответа."""
+
+
+class RequestDeadlineError(RequestError):
+    """Обработчик запроса не уложился в дедлайн запроса (у получателя — потолок работы обработчика)."""
+
+
+class UnknownRequestError(RequestError):
+    """Вид запроса неизвестен этому миру: версии миров разошлись."""
+
+
+class ReplyError(RequestError):
+    """Ошибка мира в ответе: текст класса и причины, как его прислал отвечающий (в `RequestOutcome.replies`)."""

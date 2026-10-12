@@ -4,11 +4,11 @@
 неответивший мир — отмена с «отомри» и `world_lock.aborted`; подтверждение чужой волны не засчитано; первый носитель
 `kernel_check_activities_exist_long_atomic` — локально без токена, по дереву с токеном."""
 from kernel.entities.activity import AgentActivityParams
-from kernel.world_lock import (WAVE_DO, WAVE_DONE, WAVE_FREEZE, WAVE_FROZEN, WAVE_THAW, WAVE_THAWED,
-                               WorldLockAbortedError)
+from kernel.world_lock import WorldLockAbortedError
 from sync.threads import spawn_thread
-from tests.contract.kernel.world_lock._support import (LOCK_SETTINGS, QUEUE_TIMEOUT, WorldLockContractCase, as_module, token_bytes,
-                                                       wait_until, wave)
+from tests.contract.kernel.world_lock._support import (LOCK_SETTINGS, QUEUE_TIMEOUT, WAVE_DO, WAVE_DONE, WAVE_FREEZE,
+                                                       WAVE_FROZEN, WAVE_THAW, WAVE_THAWED, WorldLockContractCase,
+                                                       as_module, is_lock_request, token_bytes, wait_until, wave)
 from tests.contract.sync._support import deadline_sanity
 
 
@@ -39,7 +39,7 @@ class ExecutivePhaseTest(WorldLockContractCase):
         with as_module('tester'):
             result = kernel.world_lock.kernel_check_activities_exist_long_atomic((room_id, 'act_none_0001'))
         self.assertEqual(result, {room_id: True, 'act_none_0001': False})
-        self.assertFalse([u for u in peer_a.units(0.2)], 'без токена волн нет')
+        self.assertFalse([u for u in peer_a.units(0.2) if is_lock_request(u)], 'без токена запросов лока нет')
 
     def test_four_tacts_across_two_children_and_results_are_merged(self):
         kernel, room_id = self._kernel_with_room()
@@ -132,5 +132,5 @@ class ExecutivePhaseTest(WorldLockContractCase):
             with as_module('tester'):
                 kernel.world_lock.kernel_check_activities_exist_long_atomic((room_id,),
                                                                            grant_token=GrantToken(token_bytes(), 1.0))
-        self.assertFalse([u for u in peer_a.units(0.2)], 'ни одной волны')
+        self.assertFalse([u for u in peer_a.units(0.2) if is_lock_request(u)], 'ни одного запроса лока')
         self.assertTrue(wait_until(lambda: kernel.lock.current_operation() is None))

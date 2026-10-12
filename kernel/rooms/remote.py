@@ -96,7 +96,8 @@ class RemoteRoom:
         handles = self.child._handles
         endpoint = ActEndpoint(kernel, read_talon=handles.stdout, write_talon=handles.stdin,
                                chunk_size=kernel.settings.transport_read_chunk_bytes, owns_talons=False, name=name)
-        self.channel = kernel.channels.kernel_attach_world_channel_atomic(name, endpoint, source=self.room_id.value)
+        self.channel = kernel.channels.kernel_attach_world_channel_atomic(name, endpoint, source=self.room_id.value,
+                                                                        same_machine=not in_container)
         launch = self.plan.launch
         if in_container and launch.snapshot is not None:
             # Тела снимка контейнеру — по настройке (ТЗ 1.15 §1 п.36); отказ — крах тела до заказа, ребёнок без

@@ -229,7 +229,6 @@ class RequestSettingsTest(RequestsContractCase):
         self.assertEqual(values['request_body_window_bytes'], 16 * 1024 * 1024)
         self.assertEqual(values['channel_body_file_ref_threshold'], 2 * values['transport_read_chunk_bytes'])
         self.assertEqual(values['channel_body_hold_deadline'], 19.92)
-        self.assertNotIn('globals_request_resend', values)
 
     def test_deadline_must_outlive_self_release(self):
         with self.assertRaises(ValueError) as caught:

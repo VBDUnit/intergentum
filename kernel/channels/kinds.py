@@ -8,7 +8,9 @@
   разбирает ядро, к владельцу канала не попадают;
 - **владельческие** (`OWNER_KINDS`) — заказ комнаты `LaunchParams`, просьба завершиться `Finish` и горячая загрузка
   снимка `ApplySnapshot`: их смысл — у того, кто захватил канал (бутстрап), ядро их только доставляет;
-- `GlobalsSnapshot` — начальный слепок глобальных контейнерному ребёнку: ядерный.
+- `GlobalsSnapshot` — начальный слепок глобальных контейнерному ребёнку: ядерный;
+- **слой запросов** (ТЗ 1.15е §2.2): запрос `WorldRequest`, ответ `WorldReply`, доклад о поддереве `SubtreeReport` —
+  адресные ядерные объекты (путь однозначен: дедуп волн им не нужен).
 Всё, что не из перечня, — «незнакомый объект»: оповещение и сброс, лазейки «по умолчанию к владельцу» нет.
 Раскладка каждого вида — одна текущая версия (ТЗ 1.15 §1 п.32: совместимости форматов нет).
 """
@@ -30,7 +32,10 @@ LABEL_FINISH = 0x0402
 LABEL_GLOBALS_SNAPSHOT = 0x0403
 LABEL_CAPTURE_COMMAND = 0x0404
 LABEL_CHILD_FRAME_OBJECT = 0x0405
+LABEL_WORLD_REQUEST = 0x0406
 LABEL_APPLY_SNAPSHOT = 0x0407
+LABEL_WORLD_REPLY = 0x0408
+LABEL_SUBTREE_REPORT = 0x0409
 VERSION = 1
 #: Объекты каскада (`ApplySnapshot`, `CaptureCommand`, `ChildFrame`) и их словарь (`ACTION_*`, `REQUEST_*`) живут в
 #: `kernel/snapshots/transport.py` (их смысл — у подсистемы снимков); здесь — раскладка в записи и регистрация видов.
@@ -39,6 +44,27 @@ WAVE_ID_BYTES = 16
 #: Виды заказа корневой у ребёнка: корень-тул (или комнатный тул) — параметры запуска тула; корень-агент.
 REQUEST_TOOL = 'tool'
 REQUEST_AGENT = 'agent'
+#: Номер запроса: 16 случайных байт инициатора, как номер волны и жетон лока.
+REQUEST_ID_BYTES = 16
+#: Охваты запроса: всё дерево (во все стороны, кроме источника; перепись по `forwarded`) либо адресно один мир.
+SCOPE_TREE = 'tree'
+SCOPE_WORLD = 'world'
+SCOPES = (SCOPE_TREE, SCOPE_WORLD)
+#: События доклада о поддереве.
+REPORT_ATTACHED = 'attached'
+REPORT_DETACHED = 'detached'
+REPORT_EVENTS = (REPORT_ATTACHED, REPORT_DETACHED)
+
+
+def check_world_identity(value, what):
+    """Идентичность мира — кортеж скаляров (сегмент, pid корня, жетон старта корня, pid); из 078 приезжает списком —
+    нормализуется в кортеж (ключ таблицы маршрутов и словаря ответов)."""
+    if not isinstance(value, (tuple, list)) or not value:
+        raise ValueError(f'{what} — непустой кортеж идентичности мира, получено {value!r:.60}')
+    for part in value:
+        if isinstance(part, bool) or not isinstance(part, (str, int)):
+            raise ValueError(f'{what} — кортеж строк и целых, получено {value!r:.60}')
+    return tuple(value)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -99,7 +125,88 @@ class GlobalsSnapshot:
     pairs: tuple = ()
 
 
-KERNEL_KINDS = (Wave, GlobalsSnapshot, CaptureCommand, ChildFrame)
+@dataclasses.dataclass(frozen=True, slots=True)
+class WorldRequest:
+    """Запрос с ответом (ТЗ 1.15е §2.2): номер, инициатор (идентичность мира), охват, адресат (при `world`), вид,
+    нагрузка (значение 078), дедлайн — длительность в секундах (у получателя — потолок работы обработчика), ждут ли
+    ответа (`reply=False` — получатель не отвечает, ящика у инициатора нет)."""
+
+    request_id: bytes
+    initiator: tuple
+    scope: str
+    target: tuple | None
+    kind: str
+    payload: object = None
+    deadline: float = 0.0
+    reply: bool = True
+
+    def __post_init__(self):
+        if type(self.request_id) is not bytes or len(self.request_id) != REQUEST_ID_BYTES:
+            raise ValueError(f'номер запроса — {REQUEST_ID_BYTES} байт, получено {self.request_id!r:.40}')
+        object.__setattr__(self, 'initiator', check_world_identity(self.initiator, 'инициатор запроса'))
+        if self.scope not in SCOPES:
+            raise ValueError(f'охват запроса — один из {SCOPES}, получено {self.scope!r}')
+        if self.scope == SCOPE_WORLD:
+            object.__setattr__(self, 'target', check_world_identity(self.target, 'адресат запроса'))
+        elif self.target is not None:
+            raise ValueError(f'адресат — только у охвата «{SCOPE_WORLD}», не у «{self.scope}»')
+        if not isinstance(self.kind, str) or not self.kind:
+            raise ValueError(f'вид запроса — непустая строка, получено {self.kind!r}')
+        if isinstance(self.deadline, bool) or not isinstance(self.deadline, (int, float)) or self.deadline < 0:
+            raise ValueError(f'дедлайн запроса — неотрицательные секунды, получено {self.deadline!r}')
+        object.__setattr__(self, 'deadline', float(self.deadline))
+        if not isinstance(self.reply, bool):
+            raise TypeError(f'reply — булево, получено {type(self.reply).__name__}')
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class WorldReply:
+    """Ответ мира `world` инициатору `initiator` на запрос `request_id`: `forwarded` — скольким каналам узел переслал
+    запрос (доклад для переписи), ровно одно из `result` / `error` (текст класса и причины)."""
+
+    request_id: bytes
+    initiator: tuple
+    world: tuple
+    forwarded: int = 0
+    result: object = None
+    error: str | None = None
+
+    def __post_init__(self):
+        if type(self.request_id) is not bytes or len(self.request_id) != REQUEST_ID_BYTES:
+            raise ValueError(f'номер запроса — {REQUEST_ID_BYTES} байт, получено {self.request_id!r:.40}')
+        object.__setattr__(self, 'initiator', check_world_identity(self.initiator, 'инициатор запроса'))
+        object.__setattr__(self, 'world', check_world_identity(self.world, 'отвечающий мир'))
+        if isinstance(self.forwarded, bool) or not isinstance(self.forwarded, int) or self.forwarded < 0:
+            raise ValueError(f'forwarded — неотрицательное целое, получено {self.forwarded!r}')
+        if self.error is not None:
+            if not isinstance(self.error, str) or not self.error:
+                raise ValueError(f'ошибка ответа — непустой текст, получено {self.error!r}')
+            if self.result is not None:
+                raise ValueError('ответ несёт либо результат, либо ошибку, не оба')
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class SubtreeReport:
+    """Доклад о поддереве (ТЗ 1.15е §2.5): кто докладывает, миры его поддерева (включая его самого; у доклада родителя
+    ребёнку — только он сам), событие, сосед на этой машине (`None` — докладчик не знает)."""
+
+    world: tuple
+    worlds: tuple
+    event: str
+    same_machine: bool | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, 'world', check_world_identity(self.world, 'докладчик'))
+        if not isinstance(self.worlds, (tuple, list)) or not self.worlds:
+            raise ValueError('перечень миров поддерева — непустой кортеж идентичностей')
+        object.__setattr__(self, 'worlds', tuple(check_world_identity(item, 'мир поддерева') for item in self.worlds))
+        if self.event not in REPORT_EVENTS:
+            raise ValueError(f'событие доклада — одно из {REPORT_EVENTS}, получено {self.event!r}')
+        if self.same_machine is not None and not isinstance(self.same_machine, bool):
+            raise TypeError(f'same_machine — булево или None, получено {type(self.same_machine).__name__}')
+
+
+KERNEL_KINDS = (Wave, GlobalsSnapshot, CaptureCommand, ChildFrame, WorldRequest, WorldReply, SubtreeReport)
 OWNER_KINDS = (LaunchParams, Finish, ApplySnapshot)
 
 
@@ -250,6 +357,48 @@ def _unpack_child_frame(record, context):
         raise StructureError(f'кадр ребёнка не по форме: {error}') from None
 
 
+# --- слой запросов (0x0406, 0x0408, 0x0409) ---
+
+def _pack_request(request, context):
+    return Record(LABEL_WORLD_REQUEST, (VERSION, request.request_id, request.initiator, request.scope, request.target,
+                                        request.kind, context.pack_value_non_atomic(request.payload), request.deadline,
+                                        request.reply))
+
+
+def _unpack_request(record, context):
+    _version, request_id, initiator, scope, target, kind, payload, deadline, reply = _fields(record, 9, 'запроса')
+    try:
+        return WorldRequest(bytes(request_id), initiator, scope, None if target is None else tuple(target), kind,
+                            context.unpack_value_non_atomic(payload), deadline, reply)
+    except (TypeError, ValueError) as error:
+        raise StructureError(f'запрос не по форме: {error}') from None
+
+
+def _pack_reply(reply, context):
+    return Record(LABEL_WORLD_REPLY, (VERSION, reply.request_id, reply.initiator, reply.world, reply.forwarded,
+                                      context.pack_value_non_atomic(reply.result), reply.error))
+
+
+def _unpack_reply(record, context):
+    _version, request_id, initiator, world, forwarded, result, error = _fields(record, 7, 'ответа')
+    try:
+        return WorldReply(bytes(request_id), initiator, world, forwarded, context.unpack_value_non_atomic(result), error)
+    except (TypeError, ValueError) as error:
+        raise StructureError(f'ответ не по форме: {error}') from None
+
+
+def _pack_report(report, context):
+    return Record(LABEL_SUBTREE_REPORT, (VERSION, report.world, report.worlds, report.event, report.same_machine))
+
+
+def _unpack_report(record, context):
+    _version, world, worlds, event, same_machine = _fields(record, 5, 'доклада о поддереве')
+    try:
+        return SubtreeReport(world, tuple(worlds), event, same_machine)
+    except (TypeError, ValueError) as error:
+        raise StructureError(f'доклад о поддереве не по форме: {error}') from None
+
+
 def _pack_finish(finish, context):
     return Record(LABEL_FINISH, (VERSION, finish.reason))
 
@@ -279,6 +428,11 @@ KINDS = (
     StructureKind(LABEL_APPLY_SNAPSHOT, VERSION, _pack_apply, _unpack_apply, entity_types=(ApplySnapshot,)),
     StructureKind(LABEL_CAPTURE_COMMAND, VERSION, _pack_command, _unpack_command, entity_types=(CaptureCommand,)),
     StructureKind(LABEL_CHILD_FRAME_OBJECT, VERSION, _pack_child_frame, _unpack_child_frame, entity_types=(ChildFrame,)),
+    StructureKind(LABEL_WORLD_REQUEST, VERSION, _pack_request, _unpack_request, entity_types=(WorldRequest,),
+                  children=lambda request: (request.payload,)),
+    StructureKind(LABEL_WORLD_REPLY, VERSION, _pack_reply, _unpack_reply, entity_types=(WorldReply,),
+                  children=lambda reply: (reply.result,)),
+    StructureKind(LABEL_SUBTREE_REPORT, VERSION, _pack_report, _unpack_report, entity_types=(SubtreeReport,)),
 )
 
 for _kind in KINDS:

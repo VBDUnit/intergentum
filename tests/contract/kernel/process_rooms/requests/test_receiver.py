@@ -170,6 +170,8 @@ class WorldScopeReceiverTest(RequestsAsyncContractCase):
     async def test_world_request_from_below_to_unknown_goes_up(self):
         kernel, up = self.make_requests_kernel(uplink=PROTOCOL_NATIVE)
         _a, peer_a = self.world(kernel, 'a')
+        peer_a.send_object(report(A))
+        self.assertTrue(await wait_until_async(lambda: kernel.channels.route(A) is _a), 'ребёнок доложился')
         req = request('test.read', scope=SCOPE_WORLD, target=identity(999), initiator=A)
         peer_a.send_object(req)
         self.assertIsNotNone(await up.next_unit_async(lambda u: is_request(u, 'test.read')), 'не моё и не в поддереве — вверх')

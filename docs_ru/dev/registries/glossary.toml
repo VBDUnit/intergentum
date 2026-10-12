@@ -224,6 +224,7 @@ kernel_function = [
     "kernel_replace_or_add_message_atomic",
     "kernel_replace_settings_atomic",
     "kernel_report_error_atomic",
+    "kernel_request_async",
     "kernel_request_temperature_async",
     "kernel_restore_execution_atomic",
     "kernel_resume_world_atomic",
@@ -1754,7 +1755,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 263
+kernel_function = 264
 kernel_class = 28
 global_variable = 5
 act = 114
@@ -1768,4 +1769,4 @@ meta_key = 70
 setting = 400
 notification = 182
 module = 43
-conflicts = 84
+conflicts = 85

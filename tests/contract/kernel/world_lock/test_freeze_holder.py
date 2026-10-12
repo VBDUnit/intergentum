@@ -6,10 +6,10 @@
 import os
 
 from kernel.entities.activity import AgentActivityParams
-from kernel.world_lock import WAVE_DO, WAVE_DONE, WAVE_EXPIRED, WAVE_FREEZE, WAVE_FROZEN, WAVE_THAW, WAVE_THAWED
 from sync.threads import spawn_thread
-from tests.contract.kernel.world_lock._support import (Peer, Wave, WorldLockContractCase, as_module, token_bytes,
-                                                       wait_until, wave)
+from tests.contract.kernel.world_lock._support import (WAVE_DO, WAVE_DONE, WAVE_EXPIRED, WAVE_FREEZE, WAVE_FROZEN,
+                                                       WAVE_THAW, WAVE_THAWED, Peer, Wave, WorldLockContractCase,
+                                                       as_module, is_lock_request, token_bytes, wait_until, wave)
 from tests.contract.sync._support import deadline_sanity
 
 HOLD = 'world_lock.freeze'
@@ -47,7 +47,7 @@ class FreezeHolderTest(WorldLockContractCase):
             relayed = self.wave_from(peer, WAVE_FREEZE)
             self.assertIsNotNone(relayed, '«замри» переслал держатель каждому дочернему миру')
             self.assertEqual(relayed.value.payload['token'], token)
-        self.assertFalse([u for u in source.units(0.2) if Peer.is_wave(u, WAVE_FREEZE)], 'источнику не возвращается')
+        self.assertFalse([u for u in source.units(0.2) if is_lock_request(u, WAVE_FREEZE)], 'источнику не возвращается')
         name, _held = kernel.lock.current_operation()
         self.assertEqual(name, HOLD, 'замок держит операция держателя')
         probe = self._atomic_from_thread(kernel)
@@ -96,8 +96,9 @@ class FreezeHolderTest(WorldLockContractCase):
         other = token_bytes()
         source.send_object(wave(WAVE_THAW, token=other))
         source.send_object(wave(WAVE_DO, token=other, operation='activities.exists_many', arguments=[]))
-        self.assertFalse([u for u in source.units(0.3) if Peer.is_wave(u, WAVE_DONE) or Peer.is_wave(u, WAVE_THAWED)],
-                         'чужой токен — тишина, замок на месте')
+        for kind in (WAVE_THAWED, WAVE_DONE):               # 1.15е §2.7: незамерший этим токеном мир отвечает сразу ошибкой
+            answer = self.wave_from(source, kind, token=other)
+            self.assertIn('NotFrozenError', answer.value.payload['error'], 'чужой токен — честный отказ, замок на месте')
         self.assertEqual(kernel.lock.current_operation()[0], HOLD)
         source.send_object(wave(WAVE_FREEZE, token=other, self_release=1.0))
         self.assertIsNone(self.wave_from(source, WAVE_FROZEN, 0.3), 'второго «залочился» нет')

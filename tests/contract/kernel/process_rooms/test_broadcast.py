@@ -97,7 +97,7 @@ class BroadcastTest(ChannelsAsyncContractCase):
         with as_module('sender'), self.assertRaises(BroadcastPayloadError):
             kernel.channels.kernel_broadcast_atomic('test.fat', 'ж' * 5000)
         self.assertEqual(seen, [])
-        self.assertEqual(await peer_a.units_async(), [])
+        self.assertEqual([unit for unit in await peer_a.units_async() if Peer.is_wave(unit)], [])
 
     def test_module_door_exists(self):
         for name in ('kernel_broadcast_atomic', 'kernel_try_capture_stdio_handle_atomic',

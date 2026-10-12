@@ -62,6 +62,10 @@ class WorldChannel:
         self.source = source
         self.protocol_kind = protocol_kind
         self.protocol = make_protocol(kernel, protocol_kind)
+        #: Слой запросов (ТЗ 1.15е §2.5): идентичность соседа по докладу о поддереве; сосед — процесс на этой машине
+        #: (у канала вниз — из плана заказа при присоединении, у канала вверх — из доклада родителя; до него — байты).
+        self.peer_identity = None
+        self.same_machine = False
         self._quantum = settings.transport_wait_quantum
         self._owner_limit = settings.channel_owner_buffer_messages
         self._write_limit = settings.channel_write_queue_messages
@@ -324,6 +328,7 @@ class WorldChannel:
         self._work.set()
         self._signal(self._message_signal)
         self._signal(self._owner_signal)
+        self._manager.channel_closed(self)
 
     def close(self, reason=CLOSE_CLOSED):
         """Закрыть немедленно (идемпотентно): неотправленное теряется, ожидающие просыпаются ошибкой."""

@@ -107,11 +107,11 @@ class KernelWorldLockManager(KernelSubsystem):
 
     @property
     def world_identity(self):
-        """Идентичность мира: идентичность хранилища глобальных (сегмент, pid корня, жетон старта корня) и свой pid."""
-        return tuple(self._kernel.globals.store_identity) + (system_acts.pid(),)
+        """Идентичность мира — одно место правды у менеджера каналов (1.15е §2.5): адрес лока, кадра и запросов."""
+        return self._kernel.channels.world_identity
 
     def world_identity_value(self):
-        return list(self.world_identity)
+        return self._kernel.channels.world_identity_value()
 
     def note(self, severity, code, text):
         """Оповещение из потока-держателя (замок у него — вход реентерабельный) или из цикла."""

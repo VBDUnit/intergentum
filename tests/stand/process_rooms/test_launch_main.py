@@ -4,8 +4,10 @@
 stderr без чтения файла целиком; посторонний вывод модуля уходит в stderr, канал stdout стерилен; штатный выход — 0."""
 import os
 
+from kernel.channels.kinds import SubtreeReport
+from kernel.channels.node import make_protocol
 from kernel.launch_config import LAUNCH_CONFIG_MAX_BYTES
-from kernel.transport import ChildProcess
+from kernel.transport import KIND_OBJECT, ChildProcess
 from tests.base import ROOT
 from tests.contract.kernel.process_rooms._support import set_dir
 from tests.stand.process_rooms._support import CHILD_DEADLINE, ProcessRoomStandCase
@@ -45,4 +47,8 @@ class LaunchMainTest(ProcessRoomStandCase):
                                                  '--stdio_protocol=native')
         self.assertEqual(code, 0, stderr)
         self.assertIn('посторонний вывод модуля', stderr)
-        self.assertEqual(received, b'', 'в канал протокола не попало ни байта постороннего вывода')
+        # В канале — только единицы протокола: доклад о поддереве при старте (1.15е §2.5), ни байта постороннего.
+        decoder = make_protocol(kernel, 'native').decoder()
+        units = decoder.feed(received) + decoder.finish()
+        self.assertEqual([unit.kind for unit in units], [KIND_OBJECT], 'в канал протокола не попало ни байта постороннего вывода')
+        self.assertIsInstance(units[0].value, SubtreeReport)

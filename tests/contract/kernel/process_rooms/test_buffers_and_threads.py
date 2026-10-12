@@ -33,6 +33,7 @@ class BuffersTest(ChannelsAsyncContractCase):
     async def test_kernel_service_object_overtakes_queued_messages(self):
         kernel, _ = self.make_channels_kernel()
         channel, peer = self.world(kernel)
+        await peer.next_unit_async(lambda unit: not Peer.is_message(unit))   # доклад о поддереве при присоединении
         channel.endpoint.write_gate = False                       # писатель застрял на первой единице
         for index in range(3):
             await channel.send_message_async(text(f'м{index}'))
@@ -49,6 +50,7 @@ class BuffersTest(ChannelsAsyncContractCase):
     async def test_write_queue_overflow_is_an_error_to_the_sender(self):
         kernel, _ = self.make_channels_kernel(channel_write_queue_messages=2)
         channel, peer = self.world(kernel)
+        await peer.next_unit_async(lambda unit: not Peer.is_message(unit))   # доклад о поддереве при присоединении
         channel.endpoint.write_gate = False
         await channel.send_message_async(text('в полёте'))
         self.assertTrue(wait_until(lambda: channel.writes_in_flight() == 1))
@@ -69,7 +71,7 @@ class ReaderThreadTest(ChannelsAsyncContractCase):
         first_peer.send_object(wave)
         # Поток цикла занят синхронно (как при мировом локе): если бы читатель или пересылка жили в цикле, ничего бы
         # не произошло, пока цикл не освободится.
-        relayed = wait_until(lambda: second.endpoint.written.size() >= 1, DEADLINE)
+        relayed = wait_until(lambda: second.endpoint.written.size() >= 2, DEADLINE)   # доклад при присоединении + волна
         seen = kernel.channels.dedup.contains(wave.wave_id)
         self.assertTrue(relayed, 'пересылка шла, пока цикл стоял')
         self.assertTrue(seen, 'окно дедупа пополнено потоком читателя')

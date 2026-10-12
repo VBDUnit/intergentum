@@ -287,10 +287,30 @@ SNAPSHOT_SETTING_SPECS = {
     'snapshot_restore_jitter_factor': (0.00905, 'non_negative_seconds'),
 }
 
+#: Слой запросов (ТЗ 1.15е §2.12).
+REQUEST_SETTING_SPECS = {
+    # Умолчание ожидания ответов: замерший мир отвечает на чужие запросы только после «отомри», а стоит он до
+    # самоотпуска (`world_lock_self_release`) — умолчание обязано пережить самоотпуск с запасом на доставку
+    # (инвариант ниже).
+    'request_deadline': (19.92, 'positive_seconds'),
+    # Потолок живых ящиков у одного мира: тысячи одновременных чтений окон при материализации большого снимка
+    # легальны; десятки тысяч — утечка клиента (отказ — у инициатора, не у дерева).
+    'request_box_limit': (1992, 'positive_int'),
+    # Потолок окна чтения тела чанка у другого мира: тот же предел, что у вложенного тела контейнеру — одна единица
+    # транспорта разумного размера.
+    'request_body_window_bytes': (16 * MIB, 'positive_int'),
+    # С какого размера тело между процессами одной машины едет ссылкой на файл под удержанием: два чтения канала —
+    # меньше дешевле скопировать через пайп, чем держать своп-файл до подтверждения.
+    'channel_body_file_ref_threshold': (2 * MIB, 'positive_int'),
+    # Сколько отправитель держит свой файл до подтверждения «усыновил»: отдельная от ожидания ответа настройка —
+    # это удержание своп-файла.
+    'channel_body_hold_deadline': (19.92, 'positive_seconds'),
+}
+
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,
                        **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS, **CHANNELS_SETTING_SPECS,
-                       **WORLD_LOCK_SETTING_SPECS, **SNAPSHOT_SETTING_SPECS}
+                       **WORLD_LOCK_SETTING_SPECS, **SNAPSHOT_SETTING_SPECS, **REQUEST_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 #: Класс изменяемости настройки, если он не `restart` (умолчание: чтение один раз при старте — норма всех настроек).
@@ -389,6 +409,13 @@ def validate_block_settings(given):
             f'({out["world_lock_grant_deadline"]} + {out["world_lock_ack_deadline"]} + '
             f'{out["world_lock_expiry_margin"]} = {floor}): иначе миры отпускают замок раньше, чем инициатор поймёт, '
             f'что подтверждений не будет (навык kernel-lock §9)')
+    request_floor = out['world_lock_self_release'] + out['world_lock_ack_deadline']
+    if out['request_deadline'] <= request_floor:
+        raise ValueError(
+            f'request_deadline ({out["request_deadline"]}) обязан быть больше суммы world_lock_self_release + '
+            f'world_lock_ack_deadline ({out["world_lock_self_release"]} + {out["world_lock_ack_deadline"]} = '
+            f'{request_floor}): замерший мир отвечает на чужие запросы только после «отомри», а стоит он до '
+            f'самоотпуска (ТЗ 1.15е §2.12)')
     if out['block_swap_hysteresis_bytes'] >= out['block_swap_target_bytes']:
         raise ValueError('block_swap_hysteresis_bytes не меньше block_swap_target_bytes: мёртвая зона шире цели')
     if out['block_max_read_bytes'] < out['block_always_cold_threshold']:

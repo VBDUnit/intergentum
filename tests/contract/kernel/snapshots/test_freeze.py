@@ -12,11 +12,13 @@ from kernel.channels.kinds import ACTION_CAPTURE, CaptureCommand, ChildFrame
 from kernel.notifications import SEVERITY_WARNING
 from kernel.snapshots import COHERENCE_AFTER_TIMEOUT, COHERENCE_FROZEN, FRAME_I, FRAME_P, OPERATION_CAPTURE_I
 from kernel.snapshots import records as fr
-from kernel.world_lock import WAVE_DO, WAVE_DONE, WAVE_FREEZE, WAVE_FROZEN, WAVE_THAW, WAVE_THAWED, WorldLockError
+from kernel.world_lock import WorldLockError
 from sync.threads import spawn_thread
 from tests.contract.kernel.snapshots._cascade import CascadeAsyncContractCase, CascadeContractCase, is_child_frame, is_command
 from tests.contract.kernel.snapshots._support import as_module
-from tests.contract.kernel.world_lock._support import LOCK_SETTINGS, QUEUE_TIMEOUT, _WorldLockMixin, token_bytes, wave
+from tests.contract.kernel.world_lock._support import (LOCK_SETTINGS, QUEUE_TIMEOUT, WAVE_DO, WAVE_DONE, WAVE_FREEZE,
+                                                       WAVE_FROZEN, WAVE_THAW, WAVE_THAWED, _WorldLockMixin, register_kernel,
+                                                       token_bytes, wave)
 from tests.contract.kernel.process_rooms._support import PROTOCOL_NATIVE, wait_until, wait_until_async
 from tests.contract.sync._support import deadline_sanity
 
@@ -33,7 +35,9 @@ class _FreezeMixin(_WorldLockMixin):
     def freeze_kernel(self, uplink=None, **overrides):
         values = dict(FREEZE_SETTINGS)
         values.update(overrides)
-        return self.make_cascade_kernel(uplink=uplink, **values)
+        kernel, peer = self.make_cascade_kernel(uplink=uplink, **values)
+        register_kernel(kernel)
+        return kernel, peer
 
     @staticmethod
     def grant(kernel):
