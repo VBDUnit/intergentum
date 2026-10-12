@@ -7,12 +7,12 @@
 "docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "267a2b72e216dc3b21c6c0ea007e5165"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "25ec4eb33711d735e295274ae33959af"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "30321f5380d02070e94cb745f6e82ac9"
-"docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "16e218e9ff63ae11c2cd9932af743091"
-"docs_ru/canon/architecture/kernel/architecture_010_message.md" = "fe8f07f2430afd0a35ad8920b10617bd"
+"docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "07f71c4ca13e64cb090a596d8b1ed432"
+"docs_ru/canon/architecture/kernel/architecture_010_message.md" = "2b929711799ef3b4ef568d4e866e1f8c"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "9fb988743915849802608ce42757b9ba"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "2ea726203bff5ebcf36f7029f1da86cb"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "1fc15f56ceb837b28cb5c90dae79297b"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "aef9411f0fa5e0d4c623eff9e0a6a428"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "8ad22cf901bf063a4d4b5405c5cf6e70"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "4c2de68a44bad3cf60399eabb596a923"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "28242b811ebcbcddd2b47676b46d8d66"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -24,10 +24,10 @@
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "d7d58cf8e1a7850fc660d79518cb42b1"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "b42e77d2c83d5b644d48dd7a31357ac5"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "2dd10008ce24e952349193fb5792c500"
-"docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "efa9e5d4d27222c27a89d9245d23f18f"
+"docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "e02da53f8e1c6ba882dbc42614dad213"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "697b18d8c9c982488516dbf9aaca07b4"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
-"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "1b263c91f7d0f7c4aba4cba4a977da93"
+"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "17d9e9e333cf93c3880530447e565fb7"
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "a73c582450e2d29d60dc49f9525a3740"
 "docs_ru/canon/architecture/modules/appendix_budget_guard_research_tokens.md" = "9e6401ff13c9613262dd040ffd9c2aa5"
 "docs_ru/canon/architecture/modules/appendix_draft_agent_model_selection_methodology.md" = "0b3a82e78ed7e7cc85dfd5fdd0c4b91c"
@@ -44,7 +44,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "4e978f423c3e205555aab83b706e8d88"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "ac7c77e45c008207101bfa1f74f62055"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "d0b88ef1d8f5b1d4d0ea66d156449445"
-"docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "9662d75d38cfb81f9583cb66aa828190"
+"docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "ffa496d7aed4e5d4251b496073507c4c"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "7e666c20fd04d846e4e8898636c2cea6"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "0710dd8422e7e72a47a95435d60abb9c"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "a75c07177f56256bb5b8d541450728a2"
@@ -369,4 +369,9 @@ files = 151
 [[history]]
 date = "2026-10-12"
 verdict = "В концепцию модуля стандартных тулов добавлен тул cancel_wait для отмены ожидания - шлёт сообщения в ленту инструментальных активностей wait_activity, wait_tool, wait_agent об отмене ожидания"
+files = 151
+
+[[history]]
+date = "2026-10-12"
+verdict = "+ описание механики слоя запросов поверх рассылок"
 files = 151
