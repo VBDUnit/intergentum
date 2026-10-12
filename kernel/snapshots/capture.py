@@ -307,14 +307,15 @@ class StateCollector:
                          f'{self._warning * 1000:.1f} мс)')
         return True
 
-    def module_records(self, kind, recorder, tools_of):
-        """Записи состояний модулей: `tools_of(имя)` — кортеж тул-активностей выборки этого модуля (лениво)."""
+    def module_records(self, kind, recorder, tools_of, capture):
+        """Записи состояний модулей: `tools_of(имя)` — кортеж тул-активностей выборки этого модуля (лениво); `capture` —
+        описание захвата (`CaptureInfo`), второй аргумент каждой функции состояния после контекста модуля."""
         out = []
         if kind == FRAME_I:
-            outcomes = self._modules.collect_states('get_i_state', lambda name: (lambda: tools_of(name),))
+            outcomes = self._modules.collect_states('get_i_state', lambda name: (capture, lambda: tools_of(name)))
         else:
             outcomes = self._modules.collect_states(
-                'get_p_state', lambda name: (lambda: tools_of(name), recorder.module_i.get(name),
+                'get_p_state', lambda name: (capture, lambda: tools_of(name), recorder.module_i.get(name),
                                              tuple(recorder.module_p.get(name, ()))))
         for name, result, seconds, error in outcomes:
             if not self.report('модуль', name, seconds, error):
@@ -329,16 +330,16 @@ class StateCollector:
                 recorder.module_p.setdefault(name, []).append(result)
         return out
 
-    def tool_records(self, kind, recorder, tool_activities):
+    def tool_records(self, kind, recorder, tool_activities, capture):
         out = []
         for activity in tool_activities:
             owner = activity.tool_owner
             key = activity.id
             if kind == FRAME_I:
-                outcome = self._modules.call_state(owner, 'get_tool_i_state', activity)
+                outcome = self._modules.call_state(owner, 'get_tool_i_state', capture, activity)
             else:
-                outcome = self._modules.call_state(owner, 'get_tool_p_state', activity, recorder.tool_i.get(key),
-                                                   tuple(recorder.tool_p.get(key, ())))
+                outcome = self._modules.call_state(owner, 'get_tool_p_state', capture, activity,
+                                                   recorder.tool_i.get(key), tuple(recorder.tool_p.get(key, ())))
             if outcome is None:
                 if key not in recorder.absent_warned:
                     recorder.absent_warned.add(key)

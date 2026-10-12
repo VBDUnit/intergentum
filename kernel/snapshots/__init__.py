@@ -11,7 +11,7 @@ from kernel.snapshots.journal import JournalState
 from kernel.snapshots.manager import KernelSnapshotManager
 from kernel.snapshots.load import LoadOutcome
 from kernel.snapshots.materialize import MaterializedWorld
-from kernel.snapshots.model import (BODIES_EMBED, BODIES_HOT_ONLY, BODIES_LIMIT, BODIES_POLICIES, BODIES_SKIP,
+from kernel.snapshots.model import (CaptureInfo, BODIES_EMBED, BODIES_HOT_ONLY, BODIES_LIMIT, BODIES_POLICIES, BODIES_SKIP,
                                     CAPTURE_CONTEXT_CREATING, COHERENCE_AFTER_TIMEOUT, COHERENCE_FROZEN,
                                     CONTAINER_BODIES_INLINE, CONTAINER_BODIES_MOUNT,
                                     CONTAINER_BODIES_POLICIES, CONTAINER_BODIES_REFUSE, CONTAINER_BODIES_STUB,
@@ -36,7 +36,7 @@ from kernel.snapshots.settings import LOAD_DEADLINE, MUTABLE_SETTINGS, CaptureSe
 from kernel.snapshots.storage import (SnapshotFrame, SnapshotFrameI, SnapshotFrameP, SnapshotReader, SnapshotStorageError,
                                       SnapshotWriter)
 
-__all__ = ['KernelSnapshotManager', 'CaptureContext', 'CaptureSettings', 'MUTABLE_SETTINGS', 'Frame', 'DeferredBody',
+__all__ = ['CaptureInfo', 'KernelSnapshotManager', 'CaptureContext', 'CaptureSettings', 'MUTABLE_SETTINGS', 'Frame', 'DeferredBody',
            'Facts', 'FactsState', 'JournalState', 'records', 'SnapshotFrame', 'SnapshotFrameI', 'SnapshotFrameP',
            'SnapshotReader', 'SnapshotWriter', 'SnapshotStorageError',
            'FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', 'BODIES_LIMIT', 'BODIES_HOT_ONLY',

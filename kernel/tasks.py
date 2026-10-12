@@ -12,13 +12,17 @@
 само и шумит одним оповещением `kernel.loop_auto_attached`; цикла нет — задача ложится в очередь отложенных
 `Kernel` (`Kernel.try_defer_task`: проверка и постановка неделимы против сигнала), которую сигнал стравливает первой,
 до обхода подсистем. Менеджеры своих очередей и страховок не держат; дверь говорит с `Kernel` только публично.
+
+Упавшая задача не молчит (ТЗ 1.15е-0 §1; плашка п.8): ручке без своего доклада (`handles_failure`) дверь ставит
+обработчик падения по умолчанию — ERROR `kernel.task_failed` с именем задачи и ошибкой; отмена — штатный финал;
+после остановки ядра оповещений нет (кольцо мёртво).
 """
 import asyncio
 import contextvars
 
 from kernel.action_context import ActionFrame, FRAME_TASK, frame_scope
 from kernel.atomic import detached_context
-from kernel.notifications import SEVERITY_WARNING
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from sync.tasks import TaskHandle, schedule_task
 
 
@@ -34,23 +38,42 @@ def schedule_kernel_task(handle, fn, args, loop, context):
     return schedule_task(handle, _framed, (handle.name, fn, args), loop, context)
 
 
-def spawn_kernel_task(fn, *args, name, loop, on_done=None, context=None):
-    """Создать ручку и поставить задачу ядра; контекст — снимок текущего, если не передан."""
+def report_task_failure(kernel, handle):
+    """Поставить ручке доклад о падении по умолчанию: ERROR `kernel.task_failed` (имя задачи, класс и текст ошибки).
+    Ручка, чей `on_done` докладывает сам (`handles_failure=True`), остаётся без него — иначе доклад был бы двойным."""
+    def on_failed(failed):
+        if not kernel.is_alive():
+            return
+        error = failed.error
+        kernel.notifications.kernel_notify_atomic(
+            SEVERITY_ERROR, 'kernel.task_failed',
+            f'задача ядра «{failed.name}» упала: {type(error).__name__}: {error}', source='kernel')
+    return handle.set_failure_handler(on_failed)
+
+
+def spawn_kernel_task(fn, *args, name, loop, on_done=None, context=None, kernel=None):
+    """Создать ручку и поставить задачу ядра; контекст — снимок текущего, если не передан; `kernel` — поставить доклад
+    о падении по умолчанию (без ядра докладывать некому — вызывающий отвечает сам)."""
     handle = TaskHandle(name, on_done)
+    if kernel is not None:
+        report_task_failure(kernel, handle)
     schedule_kernel_task(handle, fn, args, loop, context if context is not None else contextvars.copy_context())
     return handle
 
 
-def spawn_detached_kernel_task(fn, *args, name, loop, on_done=None):
+def spawn_detached_kernel_task(fn, *args, name, loop, on_done=None, kernel=None):
     """Задача ядра с отсоединённым контекстом (`detached_context`): для постановки из-под замка и из таймеров
     подсистем — кадры постановщика едут в задачу, флаги замка и обработчика нет."""
-    return spawn_kernel_task(fn, *args, name=name, loop=loop, on_done=on_done, context=detached_context())
+    return spawn_kernel_task(fn, *args, name=name, loop=loop, on_done=on_done, context=detached_context(),
+                             kernel=kernel)
 
 
 def schedule_or_defer_kernel_task(kernel, handle, fn, args, *, context, reason):
     """Поставить `fn(*args)` задачей ядра сейчас, если цикл известен; иначе — прицепиться к работающему циклу
     (страховка встраивания, 070 §2 шаг 7 — с оповещением `kernel.loop_auto_attached`, `reason` — при чём это
-    случилось, в предложном падеже) либо отложить до сигнала «цикл запущен». Возвращает ту же ручку."""
+    случилось, в предложном падеже) либо отложить до сигнала «цикл запущен». Возвращает ту же ручку. Ручке без своего
+    доклада о падении ставится доклад ядра по умолчанию."""
+    report_task_failure(kernel, handle)
     loop = kernel.event_loop
     if loop is None and asyncio._get_running_loop() is not None:
         kernel.kernel_attach_event_loop_non_atomic()

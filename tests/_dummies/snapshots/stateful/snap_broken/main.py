@@ -14,13 +14,13 @@ def unload(ctx):
     return None
 
 
-def get_i_state(ctx, tool_activities):
+def get_i_state(ctx, capture, tool_activities):
     if BROKEN:
         raise RuntimeError('snap_broken: состояние недоступно')
     return None
 
 
-def get_p_state(ctx, tool_activities, prev_i, prev_p_list):
+def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
     if BROKEN:
         raise RuntimeError('snap_broken: диф недоступен')
     return None
@@ -30,11 +30,11 @@ def restore_state(ctx, i_state, p_state_list, load_params):
     return None
 
 
-def get_tool_i_state(ctx, tool_activity):
+def get_tool_i_state(ctx, capture, tool_activity):
     return None
 
 
-def get_tool_p_state(ctx, tool_activity, prev_i, prev_p_list):
+def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
     return None
 
 

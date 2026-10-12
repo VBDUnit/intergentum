@@ -12,7 +12,7 @@ from kernel.events import FORM_SYNC, HandlerResult
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.snapshots import CAPTURE_CONTEXT_CREATING, FRAME_I, FRAME_P, CaptureSettings
 from tests.contract.kernel.snapshots._cascade import CascadeAsyncContractCase, is_child_frame
-from tests.contract.kernel.snapshots._support import as_module, frame_records
+from tests.contract.kernel.snapshots._support import as_module, frame_records, module_state
 from tests.contract.kernel.process_rooms._support import PROTOCOL_NATIVE, wait_until_async
 
 CONTEXT = 'capture_1992'
@@ -136,6 +136,19 @@ class MirrorContextsTest(CascadeAsyncContractCase):
         self.assertIn(ACTION_UPDATE, str(errors[0].payload))
         self.assertIn(CONTEXT, str(errors[0].payload))
         self.assertEqual(kernel.snapshots.contexts_count(), 1, 'зеркало живёт дальше')
+
+    async def test_mirror_capture_info_carries_the_cascade_id_and_the_kernel_as_owner(self):
+        kernel, parent, room_id, root_id = await self._child()
+        self.load(kernel, 'stateful')
+        state = module_state('snap_counter')
+        parent.send_object(CaptureCommand(CONTEXT, ACTION_CREATE, settings=_settings(module_state=True)))
+        parent.send_object(CaptureCommand(CONTEXT, ACTION_CAPTURE, request=REQUEST_FULL))
+        await self._frame(parent, FRAME_I)
+        info = state.I_CALLS[-1][3]
+        self.assertEqual(info.cascade_id, CONTEXT, 'у зеркала id каскада — id головного контекста')
+        self.assertNotEqual(info.context_id, CONTEXT, 'а свой id — свой')
+        self.assertEqual(info.owner, 'kernel')
+        self.assertTrue(info.through)
 
     async def test_commands_on_a_channel_down_and_frames_on_the_channel_up_are_misrouted(self):
         kernel, parent, room_id, root_id = await self._child()

@@ -198,3 +198,84 @@ class SignalRaceTest(UnitsContractCase):
         asyncio.run(main())
         self.assertEqual(kernel.deferred_tasks_count(), 0, 'после сигнала в очереди отложенных пусто')
         self.assertEqual(ran.get(), total, 'каждая поставленная задача исполнена')
+
+
+class FailureReportTest(UnitsAsyncContractCase):
+    """ТЗ 1.15е-0 §1: упавшая фоновая задача ядра без своего обработчика не молчит — ERROR `kernel.task_failed`
+    из единственной двери постановки; отмена — штатный финал; место со своим докладом (`handles_failure`) не
+    дублируется; `on_done`, который ошибку не разбирает, доклада не отменяет."""
+
+    CODE = 'kernel.task_failed'
+
+    def _errors(self, kernel):
+        return self.notifications(kernel, code=self.CODE, severity='ERROR')
+
+    async def _boom(self):
+        raise RuntimeError('задача упала нарочно 0905')
+
+    async def test_a_failing_task_without_a_handler_is_reported_once_with_its_name(self):
+        kernel = self.make_units_kernel()
+        handle = schedule_or_defer_kernel_task(kernel, TaskHandle('probe.boom'), self._boom, (),
+                                               context=detached_context(), reason='тесте доклада')
+        with self.assertRaises(RuntimeError):
+            await handle.result_async(deadline_sanity(), QUANTUM)
+        errors = self._errors(kernel)
+        self.assertEqual(len(errors), 1)
+        text = str(errors[0].payload)
+        self.assertIn('probe.boom', text)
+        self.assertIn('RuntimeError', text)
+        self.assertIn('0905', text)
+        self.assertEqual(errors[0].source, 'kernel')
+
+    async def test_on_done_that_ignores_the_error_does_not_silence_the_report(self):
+        kernel = self.make_units_kernel()
+        seen = []
+        handle = TaskHandle('probe.ignoring', on_done=lambda h: seen.append(h.name))
+        schedule_or_defer_kernel_task(kernel, handle, self._boom, (), context=detached_context(), reason='тесте')
+        with self.assertRaises(RuntimeError):
+            await handle.result_async(deadline_sanity(), QUANTUM)
+        self.assertEqual(seen, ['probe.ignoring'], 'свой on_done отработал')
+        self.assertEqual(len(self._errors(kernel)), 1, 'а доклад ядра всё равно есть')
+
+    async def test_a_handle_that_handles_failure_itself_is_not_reported_twice(self):
+        kernel = self.make_units_kernel()
+        own = []
+        handle = TaskHandle('probe.handled', on_done=lambda h: own.append(h.error), handles_failure=True)
+        self.assertTrue(handle.handles_failure)
+        schedule_or_defer_kernel_task(kernel, handle, self._boom, (), context=detached_context(), reason='тесте')
+        with self.assertRaises(RuntimeError):
+            await handle.result_async(deadline_sanity(), QUANTUM)
+        self.assertIsInstance(own[0], RuntimeError)
+        self.assertEqual(self._errors(kernel), ())
+
+    async def test_cancellation_is_a_normal_finish_not_a_failure(self):
+        kernel = self.make_units_kernel()
+        started = asyncio.Event()
+
+        async def forever():
+            started.set()
+            await asyncio.sleep(3600)
+
+        handle = schedule_or_defer_kernel_task(kernel, TaskHandle('probe.forever'), forever, (),
+                                               context=detached_context(), reason='тесте отмены')
+        await started.wait()
+        self.assertTrue(handle.cancel())
+        with self.assertRaises(asyncio.CancelledError):
+            await handle.result_async(deadline_sanity(), QUANTUM)
+        self.assertEqual(self._errors(kernel), ())
+
+    async def test_detached_spawn_with_the_kernel_reports_the_same_way(self):
+        kernel = self.make_units_kernel()
+        handle = spawn_detached_kernel_task(self._boom, name='probe.detached', loop=asyncio.get_running_loop(),
+                                            kernel=kernel)
+        with self.assertRaises(RuntimeError):
+            await handle.result_async(deadline_sanity(), QUANTUM)
+        self.assertEqual(len(self._errors(kernel)), 1)
+        self.assertIn('probe.detached', str(self._errors(kernel)[0].payload))
+
+    async def test_success_and_a_task_after_shutdown_are_silent(self):
+        kernel = self.make_units_kernel()
+        handle = schedule_or_defer_kernel_task(kernel, TaskHandle('probe.ok'), noop_body, (),
+                                               context=detached_context(), reason='тесте')
+        await handle.result_async(deadline_sanity(), QUANTUM)
+        self.assertEqual(self._errors(kernel), ())

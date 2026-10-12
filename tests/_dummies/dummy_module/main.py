@@ -21,12 +21,12 @@ def unload(ctx) -> None:
     return None
 
 
-def get_i_state(ctx, tool_activities):
+def get_i_state(ctx, capture, tool_activities):
     """Полное состояние модуля для I-кадра снимка. Состояния нет — `None`."""
     return None
 
 
-def get_p_state(ctx, tool_activities, prev_i, prev_p_list):
+def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
     """Изменения для P-кадра (чистая функция). Состояния нет — `None`."""
     return None
 
@@ -36,12 +36,12 @@ def restore_state(ctx, i_state, p_state_list, load_params) -> None:
     return None
 
 
-def get_tool_i_state(ctx, tool_activity):
+def get_tool_i_state(ctx, capture, tool_activity):
     """Состояние ОДНОГО исполнения тула для I-кадра. Тулов нет — `None`."""
     return None
 
 
-def get_tool_p_state(ctx, tool_activity, prev_i, prev_p_list):
+def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
     """Изменения состояния исполнения тула для P-кадра (чистая функция). Тулов нет — `None`."""
     return None
 

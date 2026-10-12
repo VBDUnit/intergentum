@@ -843,7 +843,7 @@ class KernelToolManager(KernelSubsystem):
         execution.started = system_acts.local_datetime()
         self._executions.set(execution.activity_id, execution)
         execution.handle = TaskHandle(f'tools.body:{execution.tool_name}',
-                                      lambda handle: self._task_done(execution, handle))
+                                      lambda handle: self._task_done(execution, handle), handles_failure=True)
         # Цикла ещё нет — дверь ядра копит до сигнала; работает без сигнала — прицепляет и шумит (070 §2 шаг 7).
         schedule_or_defer_kernel_task(self._kernel, execution.handle, self._run_async, (execution,),
                                       context=detached_context(),

@@ -112,7 +112,8 @@
 | Имя | Файл | Что это |
 |---|---|---|
 | `schedule_kernel_task` | `kernel/tasks.py` | Поставить `fn(*args)` задачей ядра в `loop` с контекстом `context`; внутри задачи — кадр «задача». |
-| `spawn_kernel_task` | `kernel/tasks.py` | Создать ручку и поставить задачу ядра; контекст — снимок текущего, если не передан. |
+| `report_task_failure` | `kernel/tasks.py` | Поставить ручке доклад о падении по умолчанию: ERROR `kernel.task_failed` (имя задачи, класс и текст ошибки). |
+| `spawn_kernel_task` | `kernel/tasks.py` | Создать ручку и поставить задачу ядра; контекст — снимок текущего, если не передан; `kernel` — поставить доклад |
 | `spawn_detached_kernel_task` | `kernel/tasks.py` | Задача ядра с отсоединённым контекстом (`detached_context`): для постановки из-под замка и из таймеров |
 | `schedule_or_defer_kernel_task` | `kernel/tasks.py` | Поставить `fn(*args)` задачей ядра сейчас, если цикл известен; иначе — прицепиться к работающему циклу |
 

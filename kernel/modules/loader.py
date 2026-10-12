@@ -17,7 +17,7 @@ import inspect
 import os
 import sys
 
-from kernel.modules.model import MAIN_FILE, PACKAGE_ROOT, PROTOCOL_FUNCTIONS
+from kernel.modules.model import MAIN_FILE, PACKAGE_ROOT, PROTOCOL_ARITY, PROTOCOL_FUNCTIONS
 
 
 class ModuleImportError(RuntimeError):
@@ -84,23 +84,42 @@ def import_main(name, folder):
         raise ModuleImportError(f'{MAIN_FILE} модуля «{name}» не исполнился: {type(error).__name__}: {error}') from error
 
 
+def _accepts(function, count):
+    """Принимает ли функция ровно `count` позиционных аргументов (сигнатура с `*args` — принимает любые)."""
+    try:
+        parameters = inspect.signature(function).parameters.values()
+    except (TypeError, ValueError):
+        return True                                             # сигнатуру не прочитать (встроенная) — не наша забота
+    positional = 0
+    for parameter in parameters:
+        if parameter.kind is inspect.Parameter.VAR_POSITIONAL:
+            return True
+        if parameter.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
+            positional += 1
+    return positional == count
+
+
 def protocol_functions(main, name):
     """Восемь функций протокола из `main` по имени; нет любой, не функция или корутина — ошибка."""
     functions = {}
-    missing, wrong = [], []
+    missing, wrong, arity = [], [], []
     for function_name in PROTOCOL_FUNCTIONS:
         function = getattr(main, function_name, None)
         if function is None or not callable(function):
             missing.append(function_name)
         elif inspect.iscoroutinefunction(function):
             wrong.append(function_name)
+        elif not _accepts(function, PROTOCOL_ARITY[function_name]):
+            arity.append(f'{function_name} (ожидается {PROTOCOL_ARITY[function_name]} аргументов)')
         else:
             functions[function_name] = function
-    if missing or wrong:
+    if missing or wrong or arity:
         parts = []
         if missing:
             parts.append('нет функций: ' + ', '.join(missing))
         if wrong:
             parts.append('async def вместо def: ' + ', '.join(wrong))
+        if arity:
+            parts.append('арность не по протоколу: ' + ', '.join(arity))
         raise ModuleImportError(f'модуль «{name}»: протокол восьми функций нарушен — ' + '; '.join(parts))
     return functions

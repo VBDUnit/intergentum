@@ -449,7 +449,7 @@ class KernelEventManager(KernelSubsystem):
                 self._echoes.increment()
                 continue
             handle = TaskHandle(f'{sub.owner}:{getattr(sub.handler, "__name__", "?")}@{name}',
-                                on_done=self._make_done_callback(sub, name))
+                                on_done=self._make_done_callback(sub, name), handles_failure=True)
             # Цикла ещё нет — дверь ядра копит до сигнала «цикл запущен»; есть — ставит; работает без сигнала — прицепляет.
             schedule_or_defer_kernel_task(self._kernel, handle, self._run_handler, (sub, payload, name),
                                           context=context, reason=f'эмите «{name}»')

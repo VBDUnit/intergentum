@@ -65,6 +65,25 @@ DEFERRED_KNOWN = 'known'
 DEFERRED_COLD = 'cold'
 DEFERRED_REASONS = (DEFERRED_POLICY, DEFERRED_KNOWN, DEFERRED_COLD)
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class CaptureInfo:
+    """Описание захвата для функций состояния модулей (ТЗ 1.15е-0 §2): в каком контексте, чей он, какой кадр и с какими
+    настройками снимается. Снимок полей на момент атомарной фазы — ни контекста, ни живых объектов внутри: модуль
+    решает по нему, что отдавать (трансляционному контексту GUI — мало и часто, трассировке — полно), а не кому-то
+    звонит. `selection` — тексты id комнат выборки либо `None` (весь мир процесса); `cascade_id` — id головного контекста
+    дерева миров (у зеркала в дочернем мире — не свой id)."""
+
+    context_id: str
+    owner: str
+    kind: str
+    number: int
+    base: int | None
+    through: bool
+    selection: tuple | None
+    bodies: str
+    cascade_id: str
+
+
 #: Режимы загрузки (концепт 090 «Загрузка снимка»): замещение — предочистка живого мира и вливание; добавление —
 #: вливание без предочистки по правилам слияния.
 LOAD_REPLACE = 'replace'
@@ -288,7 +307,7 @@ __all__ = ['ACTION_CREATE', 'ACTION_CAPTURE', 'ACTION_UPDATE', 'ACTION_RELEASE',
            'REQUEST_FULL', 'REQUESTS', 'COHERENCE_AFTER_TIMEOUT', 'COHERENCE_FROZEN', 'OPERATION_CAPTURE_I', 'FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', 'BODIES_LIMIT', 'BODIES_HOT_ONLY',
            'BODIES_POLICIES', 'PROCESSES_NONE', 'PROCESSES_CHILD_WORLDS', 'PROCESSES_CHILD_PROCESSES', 'PROCESSES_ALL',
            'PROCESSES_MODES', 'FACT_MEMORY', 'FACT_CPU_COUNT', 'FACT_NAMES', 'DEFERRED_POLICY', 'DEFERRED_KNOWN',
-           'DEFERRED_COLD', 'DEFERRED_REASONS', 'CAPTURE_CONTEXT_CREATING', 'FRAME_COLLECTED', 'FRAME_CAPTURED',
+           'DEFERRED_COLD', 'DEFERRED_REASONS', 'CaptureInfo', 'CAPTURE_CONTEXT_CREATING', 'FRAME_COLLECTED', 'FRAME_CAPTURED',
            'FRAME_RELEASED', 'CaptureContextPayload', 'FrameCollectedPayload', 'FramePayload', 'FrameReleasedPayload',
            'SnapshotError', 'CaptureSettingsError', 'CaptureContextDeadError', 'CaptureVetoedError',
            'FrameSubstitutionError',
