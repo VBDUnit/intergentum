@@ -21,6 +21,7 @@ from kernel.atomic import atomic_operation
 from kernel.blocks.manager import KernelBlockManager
 from kernel.action_context import action_context_snapshot
 from kernel.events import KernelEventManager
+from kernel.config import KernelConfig
 from kernel.globals.manager import KernelGlobalVariablesManager
 from kernel.channels.manager import KernelChannelManager
 from kernel.rooms.manager import KernelRoomManager
@@ -81,8 +82,10 @@ class Kernel:
     #: менеджер модулей — последним: загрузка модулей дёргает всё остальное (навык `kernel` §3; заход 1.13).
     #: Каналы миров — после глобальных (зеркалирование и заявки корню — их клиенты внутренними обработчиками волн) и до
     #: движка правил; процессные комнаты — после тулов (тело комнаты — исполнение тула-комнаты; заход 1.14).
+    #: Изменение настроек извне (`config`) — после событий: ему нужны акты записи файла и событие с вето (ТЗ 1.15е-0 §3).
     SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('notifications', KernelNotifications),
-                  ('events', KernelEventManager), ('blocks', KernelBlockManager), ('activities', KernelActivityManager),
+                  ('events', KernelEventManager), ('config', KernelConfig), ('blocks', KernelBlockManager),
+                  ('activities', KernelActivityManager),
                   ('globals', KernelGlobalVariablesManager), ('channels', KernelChannelManager),
                   ('rooms', KernelRoomManager), ('world_lock', KernelWorldLockManager), ('rules', KernelRulesEngine),
                   ('tools', KernelToolManager),
@@ -218,6 +221,10 @@ class Kernel:
         return self._subsystem_for('events')
 
     @property
+    def config(self):
+        return self._subsystem_for('config')
+
+    @property
     def acts(self):
         return self._subsystem_for('acts')
 
@@ -284,6 +291,14 @@ class Kernel:
     @property
     def settings(self):
         return self._settings
+
+    @atomic_operation('kernel.replace_settings')
+    def kernel_replace_settings_atomic(self, settings):
+        """Подмена живого объекта настроек `live`-изменением (ТЗ 1.15е-0 §3; зовёт `KernelConfig`, модулю не отдаётся):
+        объект неизменяем, меняется ссылка — читатели видят либо прежний, либо новый целиком."""
+        if not isinstance(settings, KernelSettings):
+            raise TypeError('settings — KernelSettings')
+        self._settings = settings
 
     def _resolve_language(self):
         """Шаг сборки: язык системы по настройке `kernel_language`, при `auto` — язык ОС атомарным актом `sys.locale`

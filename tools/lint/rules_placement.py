@@ -27,6 +27,13 @@ SRC_MODULES_4 = 'навык modules §4 (восемь функций прото�
 SRC_041_CLOSURE = 'architecture_041_external_acts §2 (тело акта: __closure__ пуст, co_freevars пуст)'
 SRC_060 = 'architecture_060_modules / discipline_plate п.3 (ядро не зависит от модулей; модуль — через ctx)'
 SRC_MODULES_1 = 'навык modules п.1 (модуль — питоновский модуль, классов-обёрток нет)'
+SRC_CONFIG = 'ТЗ 1.15е-0 §3 / architecture_040_kernel §5.4 (настройки ядра извне: одна ручка kernel_config_async)'
+
+#: Ручки изменения настроек ядра: префикс имени и файлы, где им место (подсистема, контекст модуля, его протокол).
+CONFIG_PREFIX = 'kernel_config_'
+CONFIG_FILES = ('kernel/config.py', 'kernel/modules/context.py', 'kernel/modules/protocol.py')
+#: Единственная не-`_async` ручка семейства: чтение ожидающего перезапуска — под замком, без записи.
+CONFIG_ATOMIC_EXCEPTIONS = frozenset(('kernel_config_pending_atomic',))
 
 
 def _register_calls(tree):
@@ -35,6 +42,22 @@ def _register_calls(tree):
             full = dotted(node.func) or ''
             if full.split('.')[-1].startswith(REGISTER_PREFIX):
                 yield node, full
+
+
+def _check_config_doors(unit):
+    """`kernel_config_*` объявляется только в файлах семейства и только классом `_async` (запись файла — акт);
+    исключение по имени — `kernel_config_pending_atomic`."""
+    out = []
+    for node in ast.walk(unit.tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith(CONFIG_PREFIX):
+            continue
+        if unit.rel not in CONFIG_FILES:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_CONFIG_DOORS,
+                                 f'{node.name}: ручки настроек ядра живут в {", ".join(CONFIG_FILES)}'))
+        if not node.name.endswith('_async') and node.name not in CONFIG_ATOMIC_EXCEPTIONS:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_CONFIG_DOORS,
+                                 f'{node.name}: изменение настроек пишет файл актом — класс только _async'))
+    return out
 
 
 def _check_protocol_in_main(unit):
@@ -118,7 +141,13 @@ RULE_CROSS_IMPORT = Rule(
     'прямой импорт чужого модуля: ядро не зависит от модулей никогда, а модуль ходит к соседу только '
     'публичной функцией по обязательной процедуре (загружен? есть? сигнатура?)',
     _check_cross_module_import)
+RULE_CONFIG_DOORS = Rule(
+    'kernel_config_door', SRC_CONFIG, (AREA_KERNEL,),
+    'ручка настроек ядра не на месте или не того класса: семейство kernel_config_* объявляется в подсистеме '
+    'KernelConfig, на контексте модуля и в его протоколе, классом _async (исключение — kernel_config_pending_atomic)',
+    _check_config_doors)
 
 RULES = [
     RULE_PROTOCOL_IN_MAIN, RULE_REGISTER_IN_MAIN, RULE_ANON_BODY, RULE_MODULE_CLASS, RULE_CROSS_IMPORT,
+    RULE_CONFIG_DOORS,
 ]
