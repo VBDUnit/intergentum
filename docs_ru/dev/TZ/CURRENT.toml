@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро: допилы 1.15е-0 — task_failed, CaptureInfo, kernel_config
-tz = "TZ_phase1_15e0_kernel_polish"              # подэтап 1.15е-0 (TZ_phase1_15e0_kernel_polish.md)
+area = "kernel"                                   # ядро: 1.15е — слой запросов, примитив Mailbox, лок на запросах
+tz = "TZ_phase1_15e_requests_layer"              # подэтап 1.15е (TZ_phase1_15e_requests_layer.md)

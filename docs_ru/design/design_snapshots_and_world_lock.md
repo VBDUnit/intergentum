@@ -1229,3 +1229,28 @@ snapshot=ApplySnapshot(линия, тел нет, params=замещение))`, 
 форматов не держится (п.32). В3 (воскрешение детей из линий) — в объёме (п.35). В4 (тела контейнеру) — настройка с
 четырьмя режимами, bind mount вместо сети (п.36). В5 (неполный freeze) — переключатель у операции (п.37). В6 (ждать
 внуков) — (а) (п.37).
+
+## 10. Слой запросов (1.15е; ТЗ `TZ_phase1_15e_requests_layer.md`, вердикты §8)
+
+> Раздел пишется по частям захода (ТЗ §9). Первоисточник устройства — ТЗ §2; здесь — что уточнилось в коде.
+
+### 10.1 Ревизия на дубли — что переиспользуется
+
+`AckCollector` (перепись, `missing_worlds`, `wait_for`) → ящик запросов; `_pending` просителей гранта → тот же ящик;
+`FreezeHolder` остаётся, его очередь команд — `Mailbox`; `note_frozen_frame` / `wait_frozen_frames` — `Mailbox`;
+`register_wave_handler` / `register_object_handler` / `send_object_to` / `world_channels(except_channel=)` — транспорт
+запросов, ответов и докладов; `schedule_or_defer_kernel_task` с `detached_context` — обработчики-задачи;
+`RootRequestTransport` (глобальные) — шов, в который встаёт транспорт на запросах вместо волны; `DecodedUnit.resolve_async`
+и скоупы `encode_message_async` — тело файлом по ссылке; `kernel_create_block_from_file_async(want_cold=True)` — копия у
+получателя; `FrameHeader.world` — адрес владельца тела; `ProcessInfo` / `FactsCollector` — перечень процессов сети.
+
+### 10.2 Часть А — примитив `Mailbox` (`sync/mailbox.py`)
+
+Почтовый ящик с двумя тропами побудки: `post(item)` из любого потока (и из потока цикла), `wait(predicate, sanity,
+deadline)` из потока ОС, `wait_async(predicate, sanity, deadline)` из цикла; предикат получает ящик (`size()`,
+`drain()`); дедлайн — длительность в секундах, истёк — `False`; `sanity` «нет» — `WaitExhaustedError` (обе тропы);
+квант — Правило 3. Внутри — `ConcurrentQueue`, `ManualResetEvent`, `AsyncManualResetEvent` (`set_from_thread(loop)`;
+цикл — при создании `loop=` или `attach_loop(loop)` позже; без цикла — только поточная побудка). Поточный `wait` из
+потока цикла — `FloorViolationError` в отладочных режимах (как у `WaitablePrimitive`). Это композиция примитивов, не
+новый `WaitablePrimitive`: цикл Правила 3 слоя здесь не копируется — ожидание идёт ступенями `try_wait_for(квант)` с
+проверкой `sanity` между ними, как у `AsyncPeriodicTimer`. Состояние счёта (перепись, ожидаемое) — у владельца.
