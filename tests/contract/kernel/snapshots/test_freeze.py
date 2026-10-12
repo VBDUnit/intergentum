@@ -148,7 +148,8 @@ class FreezeInitiatorTest(_FreezeMixin, CascadeContractCase):
         peer.send_object(wave(WAVE_FROZEN, token=token.value, world=['a', 'grand'], children=0))
         self.assertIsNotNone(self.wave_from(peer, WAVE_DO))
         peer.send_object(ChildFrame(context.id, FRAME_I, 1, None, CHILD_I, token.value))
-        peer.send_object(wave(WAVE_DONE, token=token.value, world=['a'], result={'number': 1, 'missing': ['grand_room']}))
+        peer.send_object(wave(WAVE_DONE, token=token.value, world=['a'], children=1,                 # перепись: a переслал внуку
+                              result={'number': 1, 'missing': ['grand_room']}))
         peer.send_object(wave(WAVE_DONE, token=token.value, world=['a', 'grand'],
                               error='WorldLockError: зеркала capture_0905 нет'))
         self.wave_from(peer, WAVE_THAW)
