@@ -33,9 +33,14 @@ class FreezeStandTest(_SnapshotsMixin, ProcessRoomStandCase):
                                                CHILD_DEADLINE), 'ребёнок поднялся')
         return room_id, kernel.globals.kernel_global_try_get_atomic(name + '_pid')[1]
 
+    #: Длительность операции под грантом — её знает вызывающий (040 §5б): с остановленным ребёнком операция по
+    #: построению ждёт его дважды по `world_lock_ack_deadline` (2 + 2 с) плюс снятие кадров; умолчание (5 с, протухание
+    #: через 6 с) под нагрузкой полного прогона не выдерживало. Меньше самоотпуска детей (9 с).
+    OPERATION_DEADLINE = 8.0
+
     async def _frozen_i(self, kernel, context):
         with as_module('tester'):
-            token = await kernel.world_lock.kernel_world_lock_acquire_async(CHILD_DEADLINE)
+            token = await kernel.world_lock.kernel_world_lock_acquire_async(CHILD_DEADLINE, self.OPERATION_DEADLINE)
 
         def carrier():
             with as_module('tester'):
