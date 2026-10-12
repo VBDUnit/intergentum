@@ -12,13 +12,13 @@
 | Эффекторы | 37 |
 | Тулы | 228 |
 | События смысловые | 31 |
-| События производные | 102 |
+| События производные | 106 |
 | События модулей | 5 |
 | Ключи меты | 70 |
 | Настройки | 400 |
 | Оповещения | 182 |
 | Модули | 43 |
-| **Конфликты** | **89** |
+| **Конфликты** | **86** |
 
 ### Пропущено по правилам
 
@@ -76,11 +76,11 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_create_agent_room_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:734, kernel/modules/context.py:514, kernel/modules/protocol.py:175 |  |
 | `kernel_create_binary_chunk_from_bytes_atomic` | — | kernel/activities/manager.py:305, kernel/modules/context.py:518, kernel/modules/protocol.py:177 |  |
 | `kernel_create_binary_chunk_from_file_async` | — | kernel/activities/manager.py:310, kernel/modules/context.py:522, kernel/modules/protocol.py:179 |  |
-| `kernel_create_binary_chunk_from_held_file_async` | — | kernel/activities/manager.py:315 |  |
+| `kernel_create_binary_chunk_from_held_file_async` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/activities/manager.py:315 |  |
 | `kernel_create_binary_chunk_from_remote_async` | — | kernel/activities/manager.py:325 |  |
 | `kernel_create_block_from_bytes_atomic` | — | kernel/blocks/manager.py:279 |  |
 | `kernel_create_block_from_file_async` | — | kernel/blocks/manager.py:343 |  |
-| `kernel_create_block_from_remote_async` | — | kernel/blocks/manager.py:451 |  |
+| `kernel_create_block_from_remote_async` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:451 |  |
 | `kernel_create_capture_context_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_recorder.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:173, kernel/modules/protocol.py:34, kernel/snapshots/manager.py:250 |  |
 | `kernel_create_launched_room_atomic` | — | kernel/activities/manager.py:688, kernel/modules/context.py:526, kernel/modules/protocol.py:294 |  |
 | `kernel_create_room_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md | — |  |
@@ -260,7 +260,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_replace_or_add_message_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_forwarding.md, docs_ru/canon/architecture/modules/architecture_module_mail.md, docs_ru/canon/architecture/modules/architecture_module_messengers.md | kernel/activities/manager.py:1581, kernel/modules/context.py:666, kernel/modules/protocol.py:249 |  |
 | `kernel_replace_settings_atomic` | — | kernel/kernel.py:296 |  |
 | `kernel_report_error_atomic` | docs_ru/canon/architecture/kernel/architecture_080_errors.md | — |  |
-| `kernel_request_async` | — | kernel/channels/manager.py:526 |  |
+| `kernel_request_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/channels/manager.py:526 |  |
 | `kernel_request_temperature_async` | — | kernel/blocks/manager.py:572 |  |
 | `kernel_restore_execution_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/tools/manager.py:1111 |  |
 | `kernel_resume_world_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_recorder.md | kernel/globals/manager.py:378, kernel/modules/context.py:733, kernel/modules/protocol.py:281 |  |
@@ -1010,6 +1010,8 @@ _выводятся из мутирующих операций ядра_
 | `after_kernel_concatenate_text_chunks_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
 | `after_kernel_create_agent_activity_atomic` | — | — | выведено из kernel_create_agent_activity_atomic |
 | `after_kernel_create_agent_room_atomic` | — | — | выведено из kernel_create_agent_room_atomic |
+| `after_kernel_create_binary_chunk_from_held_file_async` | — | — | выведено из kernel_create_binary_chunk_from_held_file_async |
+| `after_kernel_create_block_from_remote_async` | — | — | выведено из kernel_create_block_from_remote_async |
 | `after_kernel_create_capture_context_atomic` | — | — | выведено из kernel_create_capture_context_atomic |
 | `after_kernel_create_room_async` | — | — | выведено из kernel_create_room_async |
 | `after_kernel_create_room_atomic` | — | — | выведено из kernel_create_room_atomic |
@@ -1062,6 +1064,8 @@ _выводятся из мутирующих операций ядра_
 | `before_kernel_concatenate_text_chunks_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
 | `before_kernel_create_agent_activity_atomic` | — | — | выведено из kernel_create_agent_activity_atomic |
 | `before_kernel_create_agent_room_atomic` | — | — | выведено из kernel_create_agent_room_atomic |
+| `before_kernel_create_binary_chunk_from_held_file_async` | — | — | выведено из kernel_create_binary_chunk_from_held_file_async |
+| `before_kernel_create_block_from_remote_async` | — | — | выведено из kernel_create_block_from_remote_async |
 | `before_kernel_create_capture_context_atomic` | — | — | выведено из kernel_create_capture_context_atomic |
 | `before_kernel_create_room_async` | — | — | выведено из kernel_create_room_async |
 | `before_kernel_create_room_atomic` | — | — | выведено из kernel_create_room_atomic |
@@ -1858,11 +1862,9 @@ _канонические имена по именам арх-доков_
 - `kernel_configure_room_root_atomic` — есть в коде (kernel/activities/manager.py:742), нет в доках
 - `kernel_create_binary_chunk_from_bytes_atomic` — есть в коде (kernel/activities/manager.py:305, kernel/modules/context.py:518, kernel/modules/protocol.py:177), нет в доках
 - `kernel_create_binary_chunk_from_file_async` — есть в коде (kernel/activities/manager.py:310, kernel/modules/context.py:522, kernel/modules/protocol.py:179), нет в доках
-- `kernel_create_binary_chunk_from_held_file_async` — есть в коде (kernel/activities/manager.py:315), нет в доках
 - `kernel_create_binary_chunk_from_remote_async` — есть в коде (kernel/activities/manager.py:325), нет в доках
 - `kernel_create_block_from_bytes_atomic` — есть в коде (kernel/blocks/manager.py:279), нет в доках
 - `kernel_create_block_from_file_async` — есть в коде (kernel/blocks/manager.py:343), нет в доках
-- `kernel_create_block_from_remote_async` — есть в коде (kernel/blocks/manager.py:451), нет в доках
 - `kernel_create_launched_room_atomic` — есть в коде (kernel/activities/manager.py:688, kernel/modules/context.py:526, kernel/modules/protocol.py:294), нет в доках
 - `kernel_decide_temperature_atomic` — есть в коде (kernel/blocks/manager.py:586), нет в доках
 - `kernel_delete_all_acts_of_atomic` — есть в коде (kernel/acts/manager.py:328), нет в доках
@@ -1915,7 +1917,6 @@ _канонические имена по именам арх-доков_
 - `kernel_release_all_capture_contexts_of_atomic` — есть в коде (kernel/snapshots/manager.py:290), нет в доках
 - `kernel_release_stdio_handle_of_atomic` — есть в коде (kernel/channels/manager.py:594), нет в доках
 - `kernel_replace_settings_atomic` — есть в коде (kernel/kernel.py:296), нет в доках
-- `kernel_request_async` — есть в коде (kernel/channels/manager.py:526), нет в доках
 - `kernel_request_temperature_async` — есть в коде (kernel/blocks/manager.py:572), нет в доках
 - `kernel_retire_effectors_of_async` — есть в коде (kernel/multimodal/manager.py:260), нет в доках
 - `kernel_retire_file_atomic` — есть в коде (kernel/blocks/manager.py:1206), нет в доках

@@ -946,6 +946,8 @@ event_derived = [
     "after_kernel_concatenate_text_chunks_atomic",
     "after_kernel_create_agent_activity_atomic",
     "after_kernel_create_agent_room_atomic",
+    "after_kernel_create_binary_chunk_from_held_file_async",
+    "after_kernel_create_block_from_remote_async",
     "after_kernel_create_capture_context_atomic",
     "after_kernel_create_room_async",
     "after_kernel_create_room_atomic",
@@ -998,6 +1000,8 @@ event_derived = [
     "before_kernel_concatenate_text_chunks_atomic",
     "before_kernel_create_agent_activity_atomic",
     "before_kernel_create_agent_room_atomic",
+    "before_kernel_create_binary_chunk_from_held_file_async",
+    "before_kernel_create_block_from_remote_async",
     "before_kernel_create_capture_context_atomic",
     "before_kernel_create_room_async",
     "before_kernel_create_room_atomic",
@@ -1767,10 +1771,10 @@ assertion = 202
 effector = 37
 tool = 228
 event_semantic = 31
-event_derived = 102
+event_derived = 106
 event_module = 5
 meta_key = 70
 setting = 400
 notification = 182
 module = 43
-conflicts = 89
+conflicts = 86
