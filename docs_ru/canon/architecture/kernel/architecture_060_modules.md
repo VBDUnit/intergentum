@@ -85,6 +85,8 @@ entry-point'ы эффекторов для воркеров пула, `backend.p
 `REGLAMENT_dev`) отвергает его до загрузки, а в рантайме сторонний импорт падает как обычный `ImportError` ошибкой загрузки модуля (некритический → не загружаем + оповещение; критический → аварийная 
 остановка по политике `080`).
 
+Пользователи всей системы при её развёртывании на своей инфраструктуре в рамках своих потребностей могут писать любые модули с любым содержимым и использовать любые пакеты и любые либы и вообще делать всё что угодно. Но то что входит в комплектацию системы и поставляется с ней - только наши либы и stdlib.
+
 ## Зависимости между модулями
 
 Это внутренний механизм системы: один модуль может заявить что ему нужны другие модули. Тогда менеджер модулей микроядра при загрузке во-первых, переставит порядок модулей, чтобы сначала загрузились 
@@ -134,13 +136,15 @@ entry-point'ы эффекторов для воркеров пула, `backend.p
 ```python
 def init(ctx: ModuleContext) -> None
 def unload(ctx: ModuleContext) -> None
-def get_i_state(ctx, tool_activities_list_lambda) -> ModuleState | None
-def get_p_state(ctx, tool_activities_list_lambda, prev_i_state, prev_p_state_list) -> ModuleState | None
+def get_i_state(ctx, capture, tool_activities_list_lambda) -> ModuleState | None
+def get_p_state(ctx, capture, tool_activities_list_lambda, prev_i_state, prev_p_state_list) -> ModuleState | None
 def restore_state(ctx, i_state, p_state_list, load_params) -> None
-def get_tool_i_state(ctx, tool_activity) -> ToolState | None
-def get_tool_p_state(ctx, tool_activity, prev_i_state, prev_p_state_list) -> ToolState | None
+def get_tool_i_state(ctx, capture, tool_activity) -> ToolState | None
+def get_tool_p_state(ctx, capture, tool_activity, prev_i_state, prev_p_state_list) -> ToolState | None
 def restore_tool_state(ctx, tool_activity, tool_i_state, tool_p_states, load_params) -> async_def
 ```
+
+`capture` — описание захвата (`CaptureInfo`, неизменяемое): идентификатор контекста захвата, владелец (имя модуля, снимающего мир, либо `kernel` у зеркального контекста матрёшки), вид кадра (`i`/`p`), номер кадра в контексте, номер опорного I у P-кадра, сквозной ли контекст (`through`), выборка, политика тел, идентификатор каскада. Модуль по нему понимает, зачем и для кого его снимают, и решает, что отдавать. Число позиционных аргументов каждой функции ядро проверяет при загрузке: модуль прежней формы не грузится с причиной «арность не по протоколу».
 
 - `init` — при загрузке, после создания контекста: регистрирует тулы, подписывается на события, готовится.
 - `unload` — при штатном завершении или выгрузке: освобождает ресурсы. Типы событий, заведённые модулем, он снимает сам в `unload` (`kernel_delete_event_kind_atomic(имя)`; только свои); подписчики на 
@@ -154,8 +158,8 @@ def restore_tool_state(ctx, tool_activity, tool_i_state, tool_p_states, load_par
 «get_p_state: None, кухни нет»).
 
 **Пер-туловая тройка [🔧 v26.52]** — ядро освобождает модуль от рутины поиска своих инструментальных активностей: ядро САМО находит каждую инструментальную активность (кроме комнат: их тело ядерное, 
-тройка модуля для них не зовётся, ждуна переподвешивает ядро), по имени тула определяет модуль-владельца (через регистрацию тулов) и зовёт: `get_tool_i_state(ctx, activity)` — состояние ЭТОГО 
-исполнения для I-кадра (в атомарной I-фазе, быстро; None = «состояния нет»); `get_tool_p_state(ctx, activity, prev...)` — диф пер-исполнения (чистая, как get_p_state; None = «не менялось»); 
+тройка модуля для них не зовётся, ждуна переподвешивает ядро), по имени тула определяет модуль-владельца (через регистрацию тулов) и зовёт: `get_tool_i_state(ctx, capture, activity)` — состояние ЭТОГО
+исполнения для I-кадра (в атомарной I-фазе, быстро; None = «состояния нет»); `get_tool_p_state(ctx, capture, activity, prev...)` — диф пер-исполнения (чистая, как get_p_state; None = «не менялось»);
 `restore_tool_state(ctx, activity_с_загруженной_лентой, i_state, p_states, load_params) → async def` — модуль ОБЯЗАН вернуть тело-функцию для этой активности, отказаться нельзя. Тело — функция-корутина без аргументов; иное — ERROR `snapshots.restore_body_invalid` и тело обрыва от ядра. `restore_state(ctx, i_state, p_state_list, load_params)`: `i_state` — `None`, если записи модуля в I-кадре нет; `p_state_list` — кортеж. Функция-проверка запуска при воскрешении — подпиской на `tool_activity_restoring_atomic` (нагрузка с подменяемой `launch_check`); не отдал — обрыв с WARNING `snapshots.restore_check_missing`. (инвариант:
 инструментальная активность не существует без выполняющегося тела — мир с «голой» активностью нелегален даже мгновение). Три канонических паттерна возврата, решение ОСМЫСЛЕННО пер-тул (дефолтов НЕТ — 
 «не продумал» это баг модуля, ревью ловит по арх-доку): **рестарт** (тело исполняет работу заново с нуля — честный путь идемпотентных; аргументы берутся из записи активности; тулу с секретными 
