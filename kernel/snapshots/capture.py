@@ -15,7 +15,7 @@
 """
 import collections
 
-from kernel.blocks.model import PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE
+from kernel.blocks.model import PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE, PLACEMENT_REMOTE
 from kernel.entities.activity import RoomActivity, ToolActivity
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import CARRIER_ACTIVITY, CARRIER_MESSAGE
@@ -179,7 +179,9 @@ class SnapshotPackContext(PackContext):
                     plan = BodyPlan(FileReference(FILE_FOREIGN, location.path, size, mtime_ns, location.hashes,
                                                   location.hash_chunk_size))
                     keep_hold = True
-                elif location.placement == PLACEMENT_OWN_FILE:
+                elif location.placement in (PLACEMENT_OWN_FILE, PLACEMENT_REMOTE):
+                    # Тело у другого мира (1.15е §2.8) укладывается как из собственного файла: асинхронно — окнами
+                    # через чтение чанка (окна едут от владельца), синхронно — отложенным телом.
                     if self._async_mode:
                         plan = BodyPlan(None)            # асинхронная укладка читает тело окнами
                         keep_hold = True                 # файл не исчезнет, пока читаем; закроется с кадром

@@ -312,6 +312,24 @@ class KernelActivityManager(KernelSubsystem):
         block = await self._blocks.kernel_create_block_from_file_async(path, want_cold=want_cold)
         return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
 
+    async def kernel_create_binary_chunk_from_held_file_async(self, path, fingerprint, *, type_hint=None, extension='bin',
+                                                              identifier=None):
+        """Бинарный чанк из собственного файла ДРУГОГО ядра под его удержанием (тело по ссылке между процессами одной
+        машины, 1.15е §2.9): всегда копия в свой своп, холодная (больше порога — вечно холодная, не ссылка: своп
+        чужого ядра источником не берётся, концепт 010); `fingerprint=(размер, mtime_ns)` из записи отправителя —
+        файл другой → `BlockSourceError`. Только ядру (`KERNEL_ONLY_DOORS`): получатель канала миров."""
+        block = await self._blocks.kernel_create_block_from_file_async(path, want_cold=True, link=False,
+                                                                       fingerprint=fingerprint)
+        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
+
+    async def kernel_create_binary_chunk_from_remote_async(self, size, head, fetch, *, name, type_hint=None,
+                                                           extension='bin', identifier=None):
+        """Бинарный чанк с телом у другого мира (ТЗ 1.15е §2.8): блок с удалённой подложкой — тело читается окнами
+        через `fetch(offset, size)`, которое даёт вызывающий (материализация снимка). Только ядру (`KERNEL_ONLY_DOORS`):
+        модуль источника окон не держит."""
+        block = await self._blocks.kernel_create_block_from_remote_async(size, head, fetch, name=name)
+        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
+
     @atomic_operation('activities.mark_chunk_corrupted')
     def kernel_mark_chunk_corrupted_atomic(self, chunk, reason):
         """Пометить тело бинарного чанка ошибочным (снять нельзя — функции нет): блок — internal, наружу только

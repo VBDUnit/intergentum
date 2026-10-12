@@ -298,6 +298,15 @@ class MaterializedConsumedError(SnapshotLoadError):
     """Материализованный мир уже влит: его живые объекты второй раз не уложить."""
 
 
+class ChunkNotFoundError(SnapshotError, LookupError):
+    """Запрос окна тела (ТЗ 1.15е §2.8): чанка с таким идентификатором в этом мире нет — мир пожил, сообщение
+    удалено; читатель делает своё тело ошибочным."""
+
+
+class WindowTooLargeError(SnapshotError, ValueError):
+    """Запрос окна тела больше настройки `request_body_window_bytes` отвечающего мира."""
+
+
 class SnapshotContainerBodiesError(SnapshotLoadError):
     """Тела контейнерному ребёнку доставить нельзя по настройке `snapshot_container_bodies` (ТЗ §1 п.36): политика
     `refuse`, предел `inline` или чужой путь `mount` при подварианте «отказ», режим `mount` без каталога."""
@@ -316,6 +325,7 @@ __all__ = ['ACTION_CREATE', 'ACTION_CAPTURE', 'ACTION_UPDATE', 'ACTION_RELEASE',
            'MISSING_BODY_CORRUPTED', 'MISSING_BODY_POLICIES', 'CONTAINER_BODIES_REFUSE', 'CONTAINER_BODIES_INLINE',
            'CONTAINER_BODIES_MOUNT', 'CONTAINER_BODIES_STUB', 'CONTAINER_BODIES_POLICIES', 'CONTAINER_OVERFLOW_REFUSE',
            'CONTAINER_OVERFLOW_CORRUPT', 'CONTAINER_OVERFLOW_POLICIES', 'SnapshotContainerBodiesError',
+           'ChunkNotFoundError', 'WindowTooLargeError',
            'SNAPSHOT_LOADING', 'SNAPSHOT_LOADED',
            'TOOL_ACTIVITY_RESTORING', 'SnapshotLoadingPayload', 'SnapshotLoadedPayload', 'ToolRestoringPayload',
            'SnapshotLoadError', 'LoadParamsError', 'SnapshotVersionError', 'SnapshotChainError',

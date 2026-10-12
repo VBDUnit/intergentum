@@ -17,6 +17,7 @@
 ответчиком); идентичность мира — здесь (`world_identity`), лок и кадры берут её отсюда.
 """
 import asyncio
+import collections
 import dataclasses
 
 from kernel.action_context import (FRAME_MODULE_FUNCTION, action_context_snapshot, current_identity, current_module)
@@ -27,7 +28,8 @@ from kernel.channels.errors import (BroadcastPayloadError, NoRouteError, Request
                                     StdioCaptureError)
 from kernel.channels.kinds import (REPORT_ATTACHED, REPORT_DETACHED, REQUEST_ID_BYTES, SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, SCOPES,
                                    SubtreeReport, Wave, WAVE_ID_BYTES, WorldReply, WorldRequest, check_world_identity)
-from kernel.channels.node import MODE_BUFFER, MODE_DISCARD, PROTOCOL_NATIVE, WorldChannel, make_protocol
+from kernel.channels.node import (BODIES_ADOPTED_REQUEST, KEY_MESSAGE, MODE_BUFFER, MODE_DISCARD, PROTOCOL_NATIVE,
+                                  WorldChannel, make_protocol)
 from kernel.channels.requests import EMPTY_OUTCOME, RequestBox, RequestDispatcher
 from kernel.channels.routing import ROUTE_SELF, ROUTE_UP, SubtreeTable
 from kernel.channels.uplink import StdioHandleContext
@@ -39,8 +41,10 @@ from kernel.events.model import SCOPE_UNDER_LOCK
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.serialization.structural import PackNeedsAsyncError, StructureError, UnsupportedValueError
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import schedule_or_defer_kernel_task
+from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
+from sync.async_floor import AsyncManualResetEvent
 from sync.base import resolve_quantum
+from sync.collections_concurrent import ConcurrentDict
 from sync.collections_rw import ReadWriteDict
 from sync.tasks import TaskHandle
 
@@ -61,6 +65,11 @@ class BroadcastArrivedPayload(EventPayload):
     kind: str = ''
     payload: object = None
     source: str = SOURCE_LOCAL
+
+
+#: Удержание тел одного сообщения, уехавшего ссылками: скоупы менеджера блоков, канал (для диагностики), событие
+#: «усыновлено» — будит задачу дедлайна раньше срока.
+_BodyHoldEntry = collections.namedtuple('_BodyHoldEntry', 'message_id holds channel adopted')
 
 
 class KernelChannelManager(KernelSubsystem):
@@ -84,6 +93,9 @@ class KernelChannelManager(KernelSubsystem):
         self._table = SubtreeTable()
         self._requests = RequestDispatcher(self)
         self._boxes = ReadWriteDict('channels.request_boxes')
+        #: Скоупы тел отправленных ссылками сообщений (ТЗ 1.15е §2.9): id сообщения → `_BodyHoldEntry`; снимает
+        #: подтверждение получателя либо дедлайн `channel_body_hold_deadline`.
+        self._body_holds = ConcurrentDict('channels.body_holds')
         self._box_limit = settings.request_box_limit
         self._request_deadline = settings.request_deadline
         self._quantum = resolve_quantum(None)
@@ -98,6 +110,7 @@ class KernelChannelManager(KernelSubsystem):
         self.register_object_handler(WorldRequest, self._on_request)
         self.register_object_handler(WorldReply, self._on_reply)
         self.register_object_handler(SubtreeReport, self._on_report)
+        self.register_request_handler(BODIES_ADOPTED_REQUEST, self._on_bodies_adopted)
         # Подсистемы, стартовавшие раньше, со своими волнами и объектами каналов: глобальные (зеркало, заявки корню,
         # начальный слепок контейнеру). До канала вверх: его поток-читатель стартует с конструктором, и ранняя
         # единица (слепок сразу за заказом комнаты) не должна застать обработчик ещё не зарегистрированным.
@@ -126,6 +139,48 @@ class KernelChannelManager(KernelSubsystem):
             channel.close()
         if self._uplink is not None:
             self._uplink.close()
+        for message_id, _entry in self._body_holds.snapshot():
+            self.release_body_holds(message_id)
+
+    # --- скоупы тел, уехавших ссылками (ТЗ 1.15е §2.9) ---
+
+    def hold_bodies(self, message_id, holds, channel):
+        """Запомнить скоупы тел сообщения, уложенного ссылками на файлы (из `send_message_async` канала, в цикле):
+        отпустит подтверждение получателя (`bodies.adopted`) либо дедлайн — задача цикла с WARNING."""
+        kernel = self._kernel
+        entry = _BodyHoldEntry(message_id, tuple(holds), channel.name,
+                               AsyncManualResetEvent(f'channels.body_hold:{message_id}'))
+        self._body_holds.set(message_id, entry)
+        spawn_detached_kernel_task(self._expire_body_holds_async, entry, name=f'channels.body_hold:{message_id}',
+                                   loop=kernel.event_loop, kernel=kernel)
+
+    def release_body_holds(self, message_id):
+        """Отпустить скоупы тел сообщения; `False` — их нет (уже отпущены или не было)."""
+        found, entry = self._body_holds.try_remove(message_id)
+        if not found:
+            return False
+        for hold in entry.holds:
+            hold.release()
+        entry.adopted.set()
+        return True
+
+    async def _expire_body_holds_async(self, entry):
+        deadline = self._kernel.settings.channel_body_hold_deadline
+        if await entry.adopted.try_wait_for(deadline):
+            return
+        if self.release_body_holds(entry.message_id):
+            self.notify_warning('channels.body_hold_expired',
+                                f'канал «{entry.channel}»: получатель не подтвердил усыновление тел сообщения '
+                                f'{entry.message_id} за {deadline} с — скоупы отпущены; файл мог смениться раньше копии, '
+                                f'получатель увидит отпечаток и сделает чанк ошибочным')
+
+    async def _on_bodies_adopted(self, request, _source):
+        """Обработчик запроса «тела усыновлены»: отпустить скоупы, ответить, были ли они."""
+        payload = request.payload
+        if not isinstance(payload, dict) or not isinstance(payload.get(KEY_MESSAGE), str):
+            raise TypeError(f'запрос «{BODIES_ADOPTED_REQUEST}»: нагрузка — словарь с текстовым id сообщения, '
+                            f'получено {payload!r}')
+        return self.release_body_holds(payload[KEY_MESSAGE])
 
     @property
     def kernel(self):
@@ -197,7 +252,7 @@ class KernelChannelManager(KernelSubsystem):
 
     def channel_closed(self, channel):
         """Шов узла канала (из любого потока): канал закрыт — его поддерево выбывает из таблицы с докладом вверх."""
-        if channel is not self._uplink and self._kernel.is_alive():
+        if channel.source != SOURCE_UPLINK and self._kernel.is_alive():
             self._drop_channel_routes(channel)
 
     def _drop_channel_routes(self, channel):
@@ -380,7 +435,9 @@ class KernelChannelManager(KernelSubsystem):
         return frozenset(self._table.worlds()) | {self._identity}
 
     def _on_report(self, report, channel):
-        if channel is self._uplink:
+        # Канал вверх — по источнику, не по тождеству с `_uplink`: поток-читатель стартует в конструкторе канала, а
+        # доклад родителя может лежать в трубе ещё до рождения ядра — он разбирается раньше присвоения поля.
+        if channel.source == SOURCE_UPLINK:
             channel.peer_identity = report.world
             channel.same_machine = bool(report.same_machine)
             return
@@ -483,9 +540,12 @@ class KernelChannelManager(KernelSubsystem):
             outcome = self._close_box(box)
         return outcome
 
-    def request_from_thread(self, kind, payload=None, *, scope, target=None, deadline=None, reply=True):
+    def request_from_thread(self, kind, payload=None, *, scope, target=None, deadline=None, reply=True,
+                            floor_check=True):
         """Поточная тропа того же запроса — для носителей под замком (мировой лок: луп стоит намеренно) и тел актов
-        в своих потоках; из потока цикла — нарушение этажей."""
+        в своих потоках; из потока цикла — нарушение этажей, кроме `floor_check=False`: синхронный акт, который по
+        канону ждёт другой процесс в том потоке, где его позвали (заявка глобальных корню), — ответ приносит поток
+        читателя канала, не этот цикл."""
         request, targets, local = self._prepare_request(kind, payload, scope, target, deadline, reply)
         box = self._open_box(request, targets, local)
         if box is None:
@@ -493,7 +553,7 @@ class KernelChannelManager(KernelSubsystem):
             return EMPTY_OUTCOME
         try:
             self._send_request(request, targets, local)
-            box.wait_from_thread(self._kernel.is_alive)
+            box.wait_from_thread(self._kernel.is_alive, floor_check=floor_check)
         finally:
             outcome = self._close_box(box)
         return outcome
@@ -558,5 +618,6 @@ class KernelChannelManager(KernelSubsystem):
                                                    for name, channel in self._channels.snapshot()},
                         uplink=self._uplink.debug_snapshot() if self._uplink is not None else None,
                         dedup=self._dedup.size(), subtree=self._table.debug_snapshot(),
-                        request_boxes=self._boxes.size(), requests=self._requests.debug_snapshot())
+                        request_boxes=self._boxes.size(), requests=self._requests.debug_snapshot(),
+                        body_holds=self._body_holds.size())
         return snapshot

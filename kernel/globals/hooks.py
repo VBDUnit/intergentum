@@ -43,28 +43,28 @@ class GlobalChange:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class FatRequest:
-    """Заявка корню на толстый кусок: кто просит (pid + жетон старта) и сколько байт нагрузки."""
+    """Заявка корню на толстый кусок: кто просит (pid + жетон старта), сколько байт нагрузки и ответчик запроса
+    (`None` — заявка самого корня: он ждёт ответ на доске сам)."""
 
     pid: int
     token: int
     size: int
+    responder: object = None
 
 
 class GlobalsHooks:
     """Журнал изменений и происшествий + будильник стока; `want_previous` — нужна ли старая величина в событии."""
 
-    __slots__ = ('_changes', '_reads', '_incidents', '_wake', 'want_previous', 'want_reads', 'resend_interval',
-                 '_sender', '_fat', 'snapshot_hooks')
+    __slots__ = ('_changes', '_reads', '_incidents', '_wake', 'want_previous', 'want_reads', '_sender', '_fat',
+                 'snapshot_hooks')
 
-    def __init__(self, wake, want_previous=False, want_reads=False, resend_interval=1.0):
+    def __init__(self, wake, want_previous=False, want_reads=False):
         self._changes = ConcurrentQueue('globals.changes')
         self._reads = ConcurrentQueue('globals.reads')
         self._incidents = ConcurrentQueue('globals.incidents')
         self._wake = wake
         self.want_previous = want_previous
         self.want_reads = want_reads
-        #: Период повтора заявки ребёнком, пока корень не ответил (рассылка — бест-эффорт).
-        self.resend_interval = resend_interval
         self._sender = None
         #: Крючок журнала снимков (1.15б): изменение глобальной уходит в журнал прямо из тела акта — не через сток
         #: (сток — задача цикла, а кадр могут снять и без цикла); ставит подсистема снимков.
@@ -115,22 +115,25 @@ class GlobalsHooks:
         return tuple(identity) in self._fat
 
     def set_request_sender(self, sender):
-        """Отправитель заявок волной вверх: `sender(store, pid, token, need)` — ставит менеджер глобальных, когда
-        стартовали каналы. Без него ребёнку заявку доставить некому."""
+        """Отправитель заявок запросом корню (ТЗ 1.15е §2.11): `sender(store, pid, token, need) → bool` — ответил ли
+        корень к дедлайну; ставит менеджер глобальных, когда стартовали каналы (они стартуют позже него). Без него
+        ребёнку заявку доставить некому."""
         self._sender = sender
 
     def send_fat_request(self, store, pid, token, need):
-        """Ребёнок: заявка корню на толстый кусок — волной из тела акта, без замка ядра и без цикла событий."""
+        """Ребёнок: заявка корню на толстый кусок — запросом из тела акта поточной тропой ящика (без замка ядра и
+        без цикла событий); вернуть, ответил ли корень к дедлайну (ответ — на доске в сегменте)."""
         sender = self._sender
         if sender is None:
             from kernel.globals.errors import GlobalStoreStateError
             raise GlobalStoreStateError(f'хранилище «{store[0]}»: заявку корню на толстый кусок доставить некому — '
                                         f'у процесса нет канала к родителю (ядро подключено к сегменту по имени без '
                                         f'точки входа)')
-        sender(store, pid, token, need)
+        return sender(store, pid, token, need)
 
     def offer_fat_request(self, store, request):
-        """Корень: заявка во входящие своего хранилища; чужому хранилищу — `False` (не обслуживается)."""
+        """Корень: заявка (с ответчиком или без) во входящие своего хранилища; чужому хранилищу — `False` (не
+        обслуживается). Фон корня, не нашедший места на доске, кладёт заявку сюда же — до следующего прохода."""
         inbox = self._fat.get(tuple(store))
         if inbox is None:
             return False

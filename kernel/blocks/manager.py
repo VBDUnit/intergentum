@@ -34,9 +34,9 @@ from kernel.blocks.errors import (BlockCategoryError, BlockCorruptedError, Block
                                   BlockReadError, BlockSourceError, BlockStateError, BlockSwapFileError,
                                   BlockWatchLimitError)
 from kernel.blocks.model import (ALWAYS_COLD, ALWAYS_HOT, CHANGING, COLD, FILE_LINK, FILE_READING, FILE_SWAP,
-                                 PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE, BodyLocation,
-                                 HOT, OPERATION_COOL, OPERATION_WARM, TEMPERATURES, CycleReport,
-                                 FileBacking, FileUse, FullBody, Header, SwapState, TemperatureOutcome)
+                                 PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE, PLACEMENT_REMOTE,
+                                 BodyLocation, HOT, OPERATION_COOL, OPERATION_WARM, TEMPERATURES, CycleReport,
+                                 FileBacking, FileUse, FullBody, Header, RemoteSource, SwapState, TemperatureOutcome)
 from kernel.entities.random import process_random_bytes
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
@@ -313,10 +313,10 @@ class KernelBlockManager(KernelSubsystem):
             self._launch(block, OPERATION_COOL)
         return block
 
-    def _register(self, category, size, header_len, storage, backing, mutable):
+    def _register(self, category, size, header_len, storage, backing, mutable, remote=None):
         """Родить блок и его слот; слот регистрируется последним шагом (исключение раньше — надгробия не будет)."""
         key = self._keys.increment() + 1
-        block = ByteBlock(key, size, header_len, category, storage, file=backing, mutable=mutable)
+        block = ByteBlock(key, size, header_len, category, storage, file=backing, mutable=mutable, remote=remote)
         slot = Slot(block, self._tick, self._on_block_dead)
         block._slot = slot
         self._slots.set(key, slot)
@@ -340,18 +340,28 @@ class KernelBlockManager(KernelSubsystem):
         slot.dead = True
         self._tombstones.append(slot)
 
-    async def kernel_create_block_from_file_async(self, path, *, want_cold=False):
-        """Создать блок из содержимого файла: больше порога → блок-ссылка без копирования; иначе копия
-        (горячая, либо холодная в своп по просьбе). Своп-файл ядра источником быть не может."""
+    async def kernel_create_block_from_file_async(self, path, *, want_cold=False, link=True, fingerprint=None):
+        """Создать блок из содержимого файла: больше порога → блок-ссылка без копирования (`link=False` — копия в
+        своп вечно холодным: файл чужого ядра под его удержанием ссылкой не берётся, 1.15е §2.9); иначе копия
+        (горячая, либо холодная в своп по просьбе). `fingerprint` — ожидаемые `(размер, mtime_ns)` из записи
+        отправителя: файл другой — `BlockSourceError` до чтения. Своп-файл ядра источником быть не может."""
         path = self._normalize_path(path)
         if self._is_swap_path(path):
             raise BlockSourceError(f'{path}: своп-файл ядра источником блока быть не может (концепт 010)')
-        fingerprint = self._fingerprint(path)
-        if fingerprint is None:
+        actual = self._fingerprint(path)
+        if actual is None:
             raise FileNotFoundError(f'файл не найден: {path}')
+        if fingerprint is not None and tuple(fingerprint) != actual:
+            raise BlockSourceError(f'{path}: файл не тот, что в записи тела ({self._describe_mismatch(tuple(fingerprint), actual)})')
+        fingerprint = actual
         size = fingerprint[0]
         if size > self._threshold:
-            return await self._create_link_async(path, fingerprint)
+            if link:
+                return await self._create_link_async(path, fingerprint)
+            if self._swap_dir is None:
+                raise BlockSourceError(f'{path}: файл из {size} байт больше порога {self._threshold}, ссылка запрещена, '
+                                       f'а своп выключен (block_swap_dir не задан) — копировать некуда')
+            return await self._create_cold_copy_async(path, fingerprint, ALWAYS_COLD)
         if want_cold and self._swap_dir is not None and size > self._header_size:
             return await self._create_cold_copy_async(path, fingerprint)
         self._reading.add_or_update(path, 1, lambda count: count + 1)
@@ -373,9 +383,10 @@ class KernelBlockManager(KernelSubsystem):
         """Внутренняя регистрация блока из уже прочитанного массива (файл ≤ порога)."""
         return self._create_from_ram(data, False)
 
-    async def _create_cold_copy_async(self, path, fingerprint):
-        """Блок с переменной температурой, рождённый холодным: тело течёт файл → своп окнами, в ОЗУ — шапка и
-        окно (восстановление снимка: тысяча холодных блоков не поднимается в ОЗУ, чтобы тут же остыть)."""
+    async def _create_cold_copy_async(self, path, fingerprint, category=CHANGING):
+        """Блок, рождённый холодным (меняющий температуру либо вечно холодный — копия файла больше порога, когда
+        ссылка запрещена): тело течёт файл → своп окнами, в ОЗУ — шапка и окно (восстановление снимка: тысяча холодных
+        блоков не поднимается в ОЗУ, чтобы тут же остыть)."""
         size = fingerprint[0]
         header_len = min(size, self._header_size)
         hashing = self._settings.block_hash_check and size <= self._settings.block_hash_max_size
@@ -433,9 +444,41 @@ class KernelBlockManager(KernelSubsystem):
         finally:
             self._reading_done(path)
         backing = FileBacking(FILE_SWAP, swap_path, swap_fingerprint, tuple(table) if hashing else None, None)
-        block = self.kernel_register_cold_block_atomic(size, b''.join(header_parts), backing)
+        block = self.kernel_register_cold_block_atomic(size, b''.join(header_parts), backing, category)
         self._watch_add(swap_path, FILE_SWAP)
         return block
+
+    async def kernel_create_block_from_remote_async(self, size, head, fetch, *, name):
+        """Блок с удалённой подложкой (ТЗ 1.15е §2.8): тело живёт у другого мира и читается окнами через вызываемое
+        `fetch(offset, size) → awaitable bytes`, которое даёт вызывающий (менеджер о мирах и каналах не знает).
+        `head` — первые байты тела из записи (шапка) либо `None` — тогда шапка берётся у источника сразу. Категория —
+        по размеру, как у блока из байт; рождается холодным: в ОЗУ только шапка. Тело не больше шапки — обычный
+        вечно горячий блок, источник больше не нужен. Нагрев — копия тела окнами в свой своп (`_warm_async`)."""
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            raise BlockSourceError(f'размер удалённого тела «{name}» — целое ≥ 0, получено {size!r}')
+        if not callable(fetch):
+            raise BlockSourceError(f'удалённое тело «{name}»: источник окон — вызываемое, получено {type(fetch).__name__}')
+        header_len = min(size, self._header_size)
+        if head is not None and not isinstance(head, (bytes, bytearray, memoryview)):
+            raise BlockSourceError(f'удалённое тело «{name}»: шапка — байты или None, получено {type(head).__name__}')
+        if head is None or len(head) < header_len:
+            # Шапка чужого мира может быть короче нашей (другая настройка размера шапки) — доспросить начало тела.
+            head = await fetch(0, header_len)
+            if not isinstance(head, (bytes, bytearray, memoryview)) or len(head) != header_len:
+                got = len(head) if isinstance(head, (bytes, bytearray, memoryview)) else type(head).__name__
+                raise BlockSourceError(f'удалённое тело «{name}»: окно шапки 0+{header_len} дало {got} вместо '
+                                       f'{header_len} байт — источник не совпадает с записью тела')
+        head = bytes(memoryview(head)[:header_len])
+        return self.kernel_register_remote_block_atomic(size, head, RemoteSource(name, fetch))
+
+    @atomic_operation('blocks.register_remote')
+    def kernel_register_remote_block_atomic(self, size, head, source):
+        """Внутренняя регистрация блока с удалённой подложкой (шапка уже в руках). Не больше шапки — вечно горячий
+        без подложки; иначе холодный с подложкой вместо файла, категория по порогу вечной холодности."""
+        if size <= self._header_size:
+            return self._register(ALWAYS_HOT, size, len(head), Header(head), None, False)
+        category = CHANGING if size <= self._threshold else ALWAYS_COLD
+        return self._register(category, size, len(head), Header(head), None, category == CHANGING, remote=source)
 
     def _new_swap_path(self, label):
         return os.path.join(self._swap_dir,
@@ -492,9 +535,12 @@ class KernelBlockManager(KernelSubsystem):
         return self._register(ALWAYS_COLD, size, len(header), Header(header), backing, False)
 
     @atomic_operation('blocks.register_cold')
-    def kernel_register_cold_block_atomic(self, size, header, backing):
-        """Внутренняя регистрация блока с переменной температурой, рождённого холодным (тело уже в свопе)."""
-        return self._register(CHANGING, size, len(header), Header(header), backing, True)
+    def kernel_register_cold_block_atomic(self, size, header, backing, category=CHANGING):
+        """Внутренняя регистрация блока, рождённого холодным (тело уже в свопе): меняющий температуру либо вечно
+        холодный (копия файла больше порога вместо ссылки) — хранилище у второго не меняется никогда."""
+        if category not in (CHANGING, ALWAYS_COLD):
+            raise BlockCategoryError(f'холодным рождается меняющий температуру или вечно холодный блок, не {category!r}')
+        return self._register(category, size, len(header), Header(header), backing, category == CHANGING)
 
     # --- операции смены температуры ---
 
@@ -567,7 +613,11 @@ class KernelBlockManager(KernelSubsystem):
         if block._corrupted and self._reaction == 'raise':
             return _REFUSE, f'блок {block._key} ошибочный ({block._corruption_reason}): при реакции raise не греется'
         if block._file is None:
-            return _REFUSE, f'блок {block._key}: холодный без файла (своп выброшен) — греть нечем'
+            if block._remote is None:
+                return _REFUSE, f'блок {block._key}: холодный без файла (своп выброшен) — греть нечем'
+            if self._swap_dir is None:
+                return _REFUSE, (f'блок {block._key}: тело у другого мира, а своп выключен (block_swap_dir не задан) — '
+                                 f'копировать некуда')
         return _OPERATION, self._launch(block, OPERATION_WARM)
 
     @atomic_operation('blocks.commit_temperature')
@@ -670,6 +720,16 @@ class KernelBlockManager(KernelSubsystem):
                     return TemperatureOutcome(False, False, f'файл блока {block._key} вырос до {actual[0]} байт (порог '
                                                             f'{self._threshold}): блок переклассифицирован в вечно холодный')
         backing = block._file
+        if backing is None and block._remote is not None:
+            try:
+                backing = await self._copy_remote_to_swap_async(block, block._remote)
+            except BlockReadError as error:
+                return TemperatureOutcome(True, False, f'тело у другого мира не скопировано: {error}')
+            except OSError as error:
+                self._notify(SEVERITY_ERROR, 'blocks.swap_failed',
+                             f'копия удалённого тела блока {block._key} в своп не удалась: {type(error).__name__}: {error}')
+                self._defer_slot(block)
+                return TemperatureOutcome(True, False, f'запись свопа не удалась: {error}')
         if backing is None:
             return TemperatureOutcome(False, False, f'блок {block._key}: холодный без файла — греть нечем')
         header = block._storage.get()
@@ -780,6 +840,11 @@ class KernelBlockManager(KernelSubsystem):
         result = self.kernel_try_read_block_atomic(block, offset, size)
         if result is not None:
             return result
+        remote = block._remote
+        if remote is not None:
+            # Гонка с нагревом безобидна: подложка снимается одной записью вместе с установкой файла, и читатель видит
+            # либо её, либо файл; взятая до снятия ссылка годна — владелец отвечает, пока жив, копия у нас ей не мешает.
+            return await self._read_remote_async(block, remote, offset, size)
         # Файл держится на время чтения (концепт 010: внутри системы — автоматически): между окнами такт мог бы
         # нагреть блок и удалить двойник по бюджету.
         hold_id, backing = self.kernel_pin_block_file_atomic(block)
@@ -845,6 +910,85 @@ class KernelBlockManager(KernelSubsystem):
         data = pieces[0] if len(pieces) == 1 else b''.join(pieces)
         skip = offset - start
         return memoryview(data)[skip:skip + size]
+
+    def _remote_window(self):
+        """Окно чтения у другого мира: не больше настройки `request_body_window_bytes` (ТЗ 1.15е §2.12)."""
+        return self._settings.request_body_window_bytes
+
+    async def _fetch_window_async(self, block, remote, offset, size):
+        """Одно окно у источника: ровно `size` байт, иначе блок ошибочный (вместо отпечатка файла — размер из записи:
+        расхождение размера в ответе — порча, ТЗ 1.15е §2.8). Падение источника (владелец ушёл, маршрута нет,
+        ошибка в ответе) — та же порча с текстом причины: тело недостижимо, и это свойство блока, не вызова."""
+        try:
+            piece = await remote.fetch(offset, size)
+        except Exception as error:          # источник чужой: любая его ошибка — «тела у владельца больше нет»
+            self.kernel_mark_block_corrupted_atomic(block, f'тело у другого мира «{remote.name}» недоступно: '
+                                                           f'{type(error).__name__}: {error}')
+            self.kernel_account_cold_read_atomic(block)
+            raise BlockReadError(f'блок {block._key}: окно {offset}+{size} тела «{remote.name}» у другого мира не '
+                                 f'прочитано: {type(error).__name__}: {error}') from error
+        if not isinstance(piece, (bytes, bytearray, memoryview)) or len(piece) != size:
+            got = len(piece) if isinstance(piece, (bytes, bytearray, memoryview)) else type(piece).__name__
+            self.kernel_mark_block_corrupted_atomic(block, f'окно {offset}+{size} тела «{remote.name}» у другого мира '
+                                                           f'дало {got} вместо {size} байт')
+            self.kernel_account_cold_read_atomic(block)
+            raise BlockReadError(f'блок {block._key}: окно {offset}+{size} тела «{remote.name}» дало {got} '
+                                 f'вместо {size} байт — размер не сошёлся с записью тела')
+        return piece
+
+    async def _read_remote_async(self, block, remote, offset, size):
+        """Диапазон тела у другого мира окнами не больше настройки; результат — readonly `memoryview` над байтами."""
+        window = self._remote_window()
+        pieces = []
+        for start in range(offset, offset + size, window):
+            pieces.append(await self._fetch_window_async(block, remote, start, min(window, offset + size - start)))
+        self.kernel_account_cold_read_atomic(block)
+        data = pieces[0] if len(pieces) == 1 else b''.join(bytes(piece) for piece in pieces)
+        return memoryview(data).toreadonly() if isinstance(data, (bytearray, memoryview)) else memoryview(data)
+
+    async def _copy_remote_to_swap_async(self, block, remote):
+        """Нагрев блока с удалённой подложкой, шаг первый: тело окнами у источника → своп-файл (как рождение холодной
+        копии из файла), запись о файле — на блок, подложка снята; дальше — обычный нагрев из свопа. Таблица хешей —
+        если кусок таблицы умещается в окно (кусок режется только по границам окон)."""
+        size = block._size
+        window = self._remote_window()
+        step = self._chunk if self._chunk <= window else window
+        hashing = (self._settings.block_hash_check and size <= self._settings.block_hash_max_size
+                   and step == self._chunk)
+        swap_path = self._new_swap_path(f'remote-{block._key}')
+        table = []
+        written = False
+        try:
+            write_talon = (await self._act(act_names.BLOCK_WRITE_BEGIN_ACT_NAME).run_async(swap_path + TMP_SUFFIX)).value
+            finished = False
+            try:
+                for start in range(0, size, step):
+                    piece = await self._fetch_window_async(block, remote, start, min(step, size - start))
+                    if hashing:
+                        table.append(policy.crc_of(piece))
+                    await self._act(act_names.BLOCK_WRITE_NEXT_ACT_NAME).run_async(write_talon, bytes(piece))
+                finished = True
+                await self._act(act_names.BLOCK_WRITE_FINISH_ACT_NAME).run_async(write_talon, swap_path)
+                written = True
+            finally:
+                cancel = None if finished else self._cleanup_act(act_names.BLOCK_WRITE_FINISH_ACT_NAME)
+                if cancel is not None:
+                    await cancel.run_async(write_talon, None)
+            fingerprint = self._fingerprint(swap_path)
+            if fingerprint is None:
+                raise BlockReadError(f'{swap_path}: своп-файл исчез сразу после записи')
+        except BaseException:
+            if written:
+                try:
+                    self._act(act_names.BLOCK_DELETE_ACT_NAME).run(swap_path)
+                except OSError:
+                    pass                    # источник уже сообщил об ошибке; осиротевший своп подберёт уборка старта
+            raise
+        backing = FileBacking(FILE_SWAP, swap_path, fingerprint, tuple(table) if hashing else None, None)
+        block._set_file(backing, drop_remote=True)
+        self.kernel_index_block_file_atomic(backing, block._key)
+        self._watch_add(swap_path, FILE_SWAP)
+        return backing
 
     @atomic_operation('blocks.account_cold_read')
     def kernel_account_cold_read_atomic(self, block):
@@ -965,13 +1109,16 @@ class KernelBlockManager(KernelSubsystem):
     def kernel_get_block_body_location_atomic(self, block):
         """Где лежит тело — в чанковых словах (`BodyLocation`): горячий → в памяти (ссылка на двойник не выдаётся:
         истина в ОЗУ, файл перепишется при охлаждении); холодный со своп-файлом → собственный файл системы;
-        блок-ссылка → чужой файл; холодный без файла (своп выброшен) — читать неоткуда, ошибка состояния."""
+        блок-ссылка → чужой файл; тело у другого мира (ТЗ 1.15е §2.8) → `remote` без пути; холодный без файла
+        (своп выброшен) — читать неоткуда, ошибка состояния."""
         self._check_block(block)
         size = block._size
         if type(block._storage.get()) is FullBody:
             return BodyLocation(PLACEMENT_IN_MEMORY, size, None, None, None, None)
         backing = block._file
         if backing is None:
+            if block._remote is not None:
+                return BodyLocation(PLACEMENT_REMOTE, size, None, None, None, None)
             raise BlockStateError(f'блок {block._key} холодный без файла: тела нет ни в памяти, ни в файле')
         placement = PLACEMENT_OWN_FILE if backing.kind == FILE_SWAP else PLACEMENT_FOREIGN_FILE
         hash_chunk = self._chunk if backing.hashes is not None else None

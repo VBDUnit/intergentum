@@ -25,11 +25,13 @@ from kernel.action_context import ActionFrame, FRAME_TASK, frame_scope, acting_a
 from kernel.acts import names as act_names
 from kernel.atomic import atomic_operation, silent_acts_scope
 from kernel.acts.errors import ActNotRegisteredError
+from kernel.channels.scopes import SCOPE_WORLD
 from kernel.globals.errors import GlobalStoreStateError, GlobalVariableError
 from kernel.globals.hooks import SKIP_MIRROR, FatRequest, GlobalsHooks
 from kernel.globals.values import HOOKS_KEY, is_store_local_name
-from kernel.globals.model import (FAT_REQUEST_WAVE, GLOBAL_VAR_CHANGED, GLOBAL_VAR_READ, MIRROR_WAVE,
-                                  GlobalVarChangedPayload, GlobalVarReadPayload, fat_request_payload,
+from kernel.globals.model import (FAT_REQUEST, GLOBAL_VAR_CHANGED, GLOBAL_VAR_READ, KEY_NEED, KEY_PID, KEY_STORE,
+                                  KEY_TOKEN, MIRROR_WAVE, GlobalVarChangedPayload, GlobalVarReadPayload,
+                                  store_root_identity,
                                   mirror_wave_payload)
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
@@ -85,8 +87,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         self._acts = None
         self._segment = None
         self._identity = None
-        self._hooks = GlobalsHooks(self._wake_drain, self._want_previous, settings.globals_read_events,
-                                   settings.globals_request_resend)
+        self._hooks = GlobalsHooks(self._wake_drain, self._want_previous, settings.globals_read_events)
         self._timer = None
         self._stop = ManualResetEvent('globals.maintenance.stop')
         self._maintenance = None
@@ -168,26 +169,46 @@ class KernelGlobalVariablesManager(KernelSubsystem):
     def attach_channels(self, channels):
         """Связи с менеджером каналов — зовёт он сам при старте (каналы стартуют после глобальных)."""
         channels.register_wave_handler(MIRROR_WAVE, self._on_mirror_wave)
-        channels.register_wave_handler(FAT_REQUEST_WAVE, self._on_fat_request_wave)
+        channels.register_request_handler(FAT_REQUEST, self._on_fat_request, threaded=True)
         from kernel.channels.kinds import GlobalsSnapshot
         channels.register_object_handler(GlobalsSnapshot, self._on_snapshot)
         self._hooks.set_request_sender(self._send_fat_request)
 
     def _send_fat_request(self, store, pid, token, need):
-        """Из тела акта ребёнка: заявка волной вверх — без замка ядра (ждущий кусок поток мог его держать)."""
+        """Из тела акта ребёнка: заявка запросом адресно корню хранилища поточной тропой ящика — без замка ядра
+        (ждущий кусок поток мог его держать) и без цикла. Вернуть, ответил ли корень к дедлайну; маршрута нет —
+        `GlobalStoreStateError` («корень недоступен»); ошибка в ответе корня — тоже."""
+        from kernel.channels.errors import NoRouteError, ReplyError
         channels = self._kernel.channels
-        if not channels.has_channel_up():
+        root = store_root_identity(store)
+        payload = {KEY_STORE: tuple(store), KEY_PID: pid, KEY_TOKEN: token, KEY_NEED: need}
+        try:
+            # Акт `global.var.set` синхронный по канону (атомарный акт): кусок он ждал и раньше в том потоке, где его
+            # позвали, — в том числе в потоке цикла, стоящем на время ожидания; ответ приносит читатель канала, не
+            # этот цикл, самодедлока нет — сторож этажей выключен осознанно.
+            outcome = channels.request_from_thread(FAT_REQUEST, payload, scope=SCOPE_WORLD, target=root,
+                                                   floor_check=False)
+        except NoRouteError as error:
             raise GlobalStoreStateError(f'хранилище «{store[0]}»: заявку корню на толстый кусок доставить некому — '
-                                        f'у процесса нет канала вверх к родителю')
-        channels.send_wave_from_any_thread(FAT_REQUEST_WAVE, fat_request_payload(store, pid, token, need))
+                                        f'корень недоступен ({error})') from error
+        answer = outcome.replies.get(root)
+        if isinstance(answer, ReplyError):
+            raise GlobalStoreStateError(f'хранилище «{store[0]}»: корень отверг заявку на толстый кусок — {answer}')
+        return root in outcome.replies
 
-    def _on_fat_request_wave(self, wave, source):
-        """Поток читателя: заявка ребёнка — во входящие своего хранилища (чужое — не обслуживается)."""
-        if not self.is_root:
-            return
-        payload = wave.payload
-        self._hooks.offer_fat_request(payload['store'],
-                                      FatRequest(int(payload['pid']), int(payload['token']), int(payload['need'])))
+    def _on_fat_request(self, request, _source, responder):
+        """Поточный обработчик (поток читателя канала): заявка ребёнка с отложенным ответчиком — во входящие своего
+        хранилища; фон корня ответит статусом, обслужив её. Не корень или чужое хранилище — ошибка в ответе."""
+        payload = request.payload
+        if not isinstance(payload, dict):
+            raise TypeError(f'запрос «{FAT_REQUEST}»: нагрузка — словарь, получено {type(payload).__name__}')
+        store = tuple(payload[KEY_STORE])
+        fat = FatRequest(int(payload[KEY_PID]), int(payload[KEY_TOKEN]), int(payload[KEY_NEED]), responder)
+        if not self.is_root or not self._hooks.offer_fat_request(store, fat):
+            from kernel.channels.errors import error_text
+            responder.reply(error=error_text(GlobalStoreStateError(
+                f'хранилище «{store[0]}»: этот мир (pid {system_acts.pid()}) его корнем не является — заявка на '
+                f'толстый кусок не обслуживается')))
 
     def _on_mirror_wave(self, wave, source):
         """Поток читателя: изменение из мира с другим хранилищем — применить внутренним путём; своё — нет."""

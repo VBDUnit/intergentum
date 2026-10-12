@@ -137,8 +137,11 @@ class Peer:
         self.endpoint = endpoint
         self.protocol_kind = protocol
         if protocol == PROTOCOL_NATIVE:
+            # Собеседник изображает соседний мир на этой машине: тело по ссылке на файл — достраиваемая единица
+            # (1.15е §2.9), а не ошибка декодера.
             self.protocol = NativeTransportProtocol(pack_modes=PackModes(recipient=RECIPIENT_PROCESS_WITH_KERNEL),
-                                                    unpack_context=KernelUnpackContext(kernel), kernel=kernel)
+                                                    unpack_context=KernelUnpackContext(kernel, adopt_own_files=True),
+                                                    kernel=kernel)
         else:
             self.protocol = TextTransportProtocol(unpack_context=KernelUnpackContext(kernel))
         self._decoder = self.protocol.decoder()
@@ -230,9 +233,10 @@ class Peer:
 
 
 class _ChannelsMixin:
-    def make_channels_kernel(self, uplink=None, launch=None, attach=True, **overrides):
+    def make_channels_kernel(self, uplink=None, launch=None, attach=True, uplink_endpoint=None, **overrides):
         """Ядро на тест; `uplink` — протокол канала вверх (`native`/`text`) или `None`. Вернуть `(ядро, собеседник)`
-        (собеседник — `None` без канала вверх)."""
+        (собеседник — `None` без канала вверх). `uplink_endpoint` — готовая конечная точка канала вверх (вторая
+        сторона — у другого ядра того же процесса или у теста): собеседника тогда нет."""
         import asyncio
         values = dict(block_header_size=HEADER, block_always_cold_threshold=THRESHOLD, block_chunk_size=1024,
                       block_swap_period=PERIOD, block_swap_start_percent=100, block_swap_start_bytes=1,
@@ -243,12 +247,14 @@ class _ChannelsMixin:
         values.update(overrides)
         peer = None
         spec = None
-        if uplink is not None:
+        if uplink_endpoint is not None:
+            spec = UplinkSpec(uplink or PROTOCOL_NATIVE, endpoint=uplink_endpoint)
+        elif uplink is not None:
             kernel_side, peer_side = memory_endpoint_pair('uplink')
             spec = UplinkSpec(uplink, endpoint=kernel_side)
         kernel = Kernel(settings=settings(**values), uplink=spec, launch=launch, **kernel_args)
         self.addCleanup(lambda: kernel.shutdown() if kernel.is_alive() else None)
-        if uplink is not None:
+        if uplink is not None and uplink_endpoint is None:
             peer = Peer(kernel, peer_side, uplink)
             self.addCleanup(peer.close)
         if attach and asyncio._get_running_loop() is not None:

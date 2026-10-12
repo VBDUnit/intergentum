@@ -11,22 +11,35 @@
 (`kernel/channels/kinds.py`). Ядерные объекты уходят ядру прямо в потоке читателя; владельческие — в очередь
 владельца; сообщения — в очередь потребителя; незнакомое — оповещение и сброс. Отправить объект через сторону
 потребителя нельзя: у неё есть только `send_message_async`; служебные объекты кладёт ядро (`enqueue_service`).
+
+Тела между процессами одной машины (ТЗ 1.15е §2.9; вердикт В3): соседу на той же машине тело из собственного файла
+не меньше порога уезжает ссылкой на файл, скоупы тел отправитель держит у менеджера каналов до запроса «тело
+усыновлено» (`bodies.adopted`) или дедлайна. Единица со ссылкой на файл у получателя — «достраиваемая»: её, и всё
+сообщения и владельческие объекты за ней, разбирает задача цикла в порядке прихода (цепочка `_chain`: пока она не
+пуста, поток читателя кладёт туда и байтовые единицы — иначе сообщение байтами обогнало бы достраиваемое); ядерные
+объекты (запросы, ответы, доклады) цепочку минуют — у отправителя они и так идут впереди сообщений.
 """
 from kernel import system_acts
-from kernel.channels.errors import ChannelOverflowError
+from kernel.blocks.errors import BlockError
+from kernel.channels.errors import ChannelOverflowError, NoRouteError
 from kernel.atomic import detached_context
 from kernel.channels.kinds import KERNEL_KINDS, OWNER_KINDS
+from kernel.channels.scopes import SCOPE_WORLD
 from kernel.entities.message import Message
-from kernel.serialization.structural import KernelUnpackContext, PackModes, RECIPIENT_PROCESS_WITH_KERNEL
+from kernel.serialization.structural import (BODY_FILE_REF, KernelUnpackContext, PackModes,
+                                             RECIPIENT_PROCESS_WITH_KERNEL, StructureError)
+from kernel.tasks import schedule_or_defer_kernel_task
 from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR, KIND_ERROR,
-                              KIND_MESSAGE, NativeTransportProtocol, TextTransportProtocol, TransportClosedError,
+                              KIND_MESSAGE, KIND_OBJECT, NativeTransportProtocol, TextTransportProtocol, TransportClosedError,
                               TransportProtocolError)
 from kernel.transport.protocol import describe_losses
 from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentQueue
 from sync.errors import WaitExhaustedError
+from sync.locks import Lock
 from sync.signals import AutoResetEvent
+from sync.tasks import TaskHandle
 from sync.threads import spawn_thread
 
 PROTOCOL_NATIVE = 'native'
@@ -37,14 +50,20 @@ MODE_BUFFER = 'buffer'
 MODE_DISCARD = 'discard'
 #: Причина закрытия: поток канала (читатель или писатель) упал не по протоколу — канал закрыт, чтобы не висеть молча.
 CLOSE_THREAD_FAILED = 'thread_failed'
+#: Запрос получателя отправителю «тела сообщения усыновлены» (ТЗ 1.15е §2.9): охват `world`, адресат — сосед по
+#: каналу-источнику, `payload = {message: id сообщения}`; обработчик у отправителя отпускает скоупы, `result` — были ли.
+BODIES_ADOPTED_REQUEST = 'bodies.adopted'
+KEY_MESSAGE = 'message'
 
 
-def make_protocol(kernel, kind):
-    """Протокол канала мира: нативный — тела байтами (адресат с ядром переживает отправителя, ссылки на собственные
-    файлы ему запрещены слоем 11а); текстовый — для человека и чужих программ, без объектов."""
+def make_protocol(kernel, kind, *, adopt_failed=None):
+    """Протокол канала мира: нативный — тела байтами, а соседу на той же машине — ссылкой под удержанием (1.15е
+    §2.9), получатель усыновляет такие тела копией (`adopt_failed(причина)` — куда доложить о неудаче; `None` —
+    усыновления нет: кодировщик менеджера); текстовый — для человека и чужих программ, без объектов."""
     if kind == PROTOCOL_NATIVE:
+        context = KernelUnpackContext(kernel, adopt_own_files=adopt_failed is not None, adopt_failed=adopt_failed)
         return NativeTransportProtocol(pack_modes=PackModes(recipient=RECIPIENT_PROCESS_WITH_KERNEL),
-                                       unpack_context=KernelUnpackContext(kernel), kernel=kernel,
+                                       unpack_context=context, kernel=kernel,
                                        max_unit_bytes=kernel.settings.transport_max_unit_bytes)
     if kind == PROTOCOL_TEXT:
         return TextTransportProtocol(unpack_context=KernelUnpackContext(kernel))
@@ -61,7 +80,16 @@ class WorldChannel:
         self.name = name
         self.source = source
         self.protocol_kind = protocol_kind
-        self.protocol = make_protocol(kernel, protocol_kind)
+        self.protocol = make_protocol(kernel, protocol_kind, adopt_failed=self._adopt_failed)
+        #: Режимы укладки соседу на той же машине (1.15е §2.9): тело из собственного файла не меньше порога — ссылкой.
+        self._file_ref_modes = PackModes(recipient=RECIPIENT_PROCESS_WITH_KERNEL, own_file_body=BODY_FILE_REF,
+                                         file_ref_threshold=settings.channel_body_file_ref_threshold,
+                                         hold_until_adopted=True)
+        #: Цепочка достраиваемых единиц и всего, что пришло за ними; `_chain_active` — задача цикла её разбирает.
+        #: Замок — микросекунды из потока читателя и из цикла (решение «в цепочку или напрямую» неделимо с её опустошением).
+        self._chain = ConcurrentQueue(f'channels.{name}.chain')
+        self._chain_lock = Lock(f'channels.{name}.chain', floor_check=False)
+        self._chain_active = False
         #: Слой запросов (ТЗ 1.15е §2.5): идентичность соседа по докладу о поддереве; сосед — процесс на этой машине
         #: (у канала вниз — из плана заказа при присоединении, у канала вверх — из доклада родителя; до него — байты).
         self.peer_identity = None
@@ -198,23 +226,77 @@ class WorldChannel:
                 self._manager.notify_warning('channels.unknown_object',
                                              f'канал «{self.name}»: единица выброшена — {unit.value}')
                 continue
-            if unit.is_pending:
-                # Тело в чужом файле: канал миров укладывает тела байтами, ссылка — нарушение режима собеседником.
-                self._manager.notify_warning('channels.unknown_object',
-                                             f'канал «{self.name}»: единица с телом по ссылке на файл выброшена — '
-                                             f'канал миров возит тела байтами')
+            if not unit.is_pending and unit.kind == KIND_OBJECT and isinstance(unit.value, KERNEL_KINDS):
+                self._deliver(unit)                     # ядерные объекты цепочку минуют (см. шапку модуля)
                 continue
-            if unit.kind == KIND_MESSAGE:
-                self._accept_message(unit.value)
-            elif isinstance(unit.value, KERNEL_KINDS):
-                self._manager.on_kernel_object(self, unit.value)
-            elif isinstance(unit.value, OWNER_KINDS):
-                self._owner_objects.enqueue(unit.value)
-                self._signal(self._owner_signal)
+            start = False
+            with self._chain_lock.held(self._kernel.is_alive):
+                queued = self._chain_active or unit.is_pending
+                if queued:
+                    self._chain.enqueue(unit)
+                    if not self._chain_active:
+                        self._chain_active = True
+                        start = True
+            if start:
+                schedule_or_defer_kernel_task(self._kernel, TaskHandle(f'channels.{self.name}.resolve'),
+                                              self._resolve_chain_async, (), context=detached_context(),
+                                              reason='достраивании единицы канала')
+            elif not queued:
+                self._deliver(unit)
+
+    def _deliver(self, unit):
+        if unit.kind == KIND_MESSAGE:
+            self._accept_message(unit.value)
+        elif isinstance(unit.value, KERNEL_KINDS):
+            self._manager.on_kernel_object(self, unit.value)
+        elif isinstance(unit.value, OWNER_KINDS):
+            self._owner_objects.enqueue(unit.value)
+            self._signal(self._owner_signal)
+        else:
+            self._manager.notify_warning('channels.unknown_object',
+                                         f'канал «{self.name}»: объект {type(unit.value).__name__} не из перечня '
+                                         f'видов канала — выброшен')
+
+    async def _resolve_chain_async(self):
+        """Задача цикла: достроить единицы со ссылками на файлы (копия тела в свой своп) и отдать всё из цепочки в
+        порядке прихода; усыновлённое сообщение — доложить отправителю запросом `bodies.adopted`."""
+        while True:
+            with self._chain_lock.held(self._kernel.is_alive):
+                found, unit = self._chain.try_dequeue()
+                if not found:
+                    self._chain_active = False
+                    return
+            if unit.is_pending:
+                try:
+                    await unit.resolve_async()
+                except (StructureError, BlockError, OSError) as error:
+                    self._manager.notify_warning('channels.body_adopt_failed',
+                                                 f'канал «{self.name}»: единица с телом по ссылке на файл не достроена '
+                                                 f'и выброшена — {type(error).__name__}: {error}')
+                    continue
+                self._deliver(unit)
+                if unit.kind == KIND_MESSAGE:
+                    await self._report_adopted_async(unit.value)
             else:
-                self._manager.notify_warning('channels.unknown_object',
-                                             f'канал «{self.name}»: объект {type(unit.value).__name__} не из перечня '
-                                             f'видов канала — выброшен')
+                self._deliver(unit)
+
+    def _adopt_failed(self, reason):
+        self._manager.notify_warning('channels.body_adopt_failed', f'канал «{self.name}»: {reason}')
+
+    async def _report_adopted_async(self, message):
+        target = self.peer_identity
+        if target is None:
+            self._manager.notify_warning('channels.body_adopt_failed',
+                                         f'канал «{self.name}»: сосед не доложился — усыновление тел сообщения '
+                                         f'{message.id.value} подтвердить некому, его скоупы отпустит дедлайн')
+            return
+        try:
+            await self._manager.kernel_request_async(BODIES_ADOPTED_REQUEST, {KEY_MESSAGE: message.id.value},
+                                                     scope=SCOPE_WORLD, target=target, reply=False)
+        except NoRouteError as error:
+            self._manager.notify_warning('channels.body_adopt_failed',
+                                         f'канал «{self.name}»: усыновление тел сообщения {message.id.value} не '
+                                         f'подтверждено — {error}')
 
     def _accept_message(self, message):
         if self._mode == MODE_DISCARD:
@@ -273,10 +355,14 @@ class WorldChannel:
                                          f'канал «{self.name}»: очередь записи {self._write_limit} сообщений полна — '
                                          f'собеседник не успевает читать')
             raise ChannelOverflowError(f'канал «{self.name}»: очередь записи полна ({self._write_limit} сообщений)')
-        data, _holds = await self.protocol.encode_message_async(message)
+        modes = self._file_ref_modes if self.same_machine and self.protocol_kind == PROTOCOL_NATIVE else None
+        data, holds = await self.protocol.encode_message_async(message, modes)
         losses = describe_losses(message, self.protocol.capabilities)
         if losses is not None:
             self._manager.notify_info('transport.lossy_encoding', f'канал «{self.name}»: {losses}')
+        if holds:
+            # До постановки в очередь: подтверждение получателя не должно застать скоупы незарегистрированными.
+            self._manager.hold_bodies(message.id.value, holds, self)
         self._outgoing.enqueue(data)
         self._work.set()
 
@@ -360,4 +446,6 @@ class WorldChannel:
         return {'name': self.name, 'source': self.source, 'protocol': self.protocol_kind, 'closed': self.is_closed,
                 'reason': self._close_reason, 'mode': self._mode, 'messages': self._messages.size(),
                 'owner_objects': self._owner_objects.size(), 'service': self._service.size(),
-                'outgoing': self._outgoing.size(), 'in_flight': self._in_flight.get()}
+                'outgoing': self._outgoing.size(), 'in_flight': self._in_flight.get(),
+                'chain': self._chain.size(), 'chain_active': self._chain_active,
+                'peer_identity': self.peer_identity, 'same_machine': self.same_machine}

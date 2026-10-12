@@ -16,6 +16,7 @@
 """
 import dataclasses
 
+from kernel.channels.scopes import SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, SCOPES
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
 from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, ToolActivityId
 from kernel.serialization.record import Record
@@ -46,13 +47,7 @@ REQUEST_TOOL = 'tool'
 REQUEST_AGENT = 'agent'
 #: Номер запроса: 16 случайных байт инициатора, как номер волны и жетон лока.
 REQUEST_ID_BYTES = 16
-#: Охваты запроса: всё дерево (во все стороны, кроме источника; перепись по `forwarded`), адресно один мир по
-#: таблице, корень дерева («вверх, пока есть канал вверх»: идентичность корня у контейнерного ребёнка со своим
-#: хранилищем невычислима — у него свой «корень» хранилища).
-SCOPE_TREE = 'tree'
-SCOPE_WORLD = 'world'
-SCOPE_ROOT = 'root'
-SCOPES = (SCOPE_TREE, SCOPE_WORLD, SCOPE_ROOT)
+#: Охваты запроса (`SCOPE_*`) — в `scopes.py`: подсистема снимков берёт их оттуда, через этот модуль — кольцо импортов.
 #: События доклада о поддереве.
 REPORT_ATTACHED = 'attached'
 REPORT_DETACHED = 'detached'

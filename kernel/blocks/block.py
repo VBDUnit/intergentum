@@ -5,7 +5,8 @@
 Один класс на три категории; температура — тип хранилища (`Header` / `FullBody`), у меняющих температуру
 хранилище лежит в `Atomic` и меняется только `CompareExchange` менеджера, у остальных — `FixedStorage`.
 Байты неизменяемы; мутабельны температура, статистика чтений, флаг «ошибочный», категория (одна смена —
-переклассификация ошибочного в вечно холодный) и запись о файле. Ленивые кеши свойств содержимого (заход 7) —
+переклассификация ошибочного в вечно холодный), запись о файле и удалённая подложка (ТЗ 1.15е §2.8: тело у другого
+мира; снимается один раз — когда тело скопировано в свой своп при нагреве). Ленивые кеши свойств содержимого (заход 7) —
 здесь же, вне снимков.
 
 Многопоточность: путь чтения замков блока не берёт (вердикт 2): читает ссылки, которые пишутся целиком под
@@ -29,9 +30,9 @@ class ByteBlock:
     """Блок байт: наружу — свойства; всё, что меняет состояние, делает только менеджер блоков."""
 
     __slots__ = ('_key', '_size', '_header_len', '_category', '_storage', '_reads', '_corrupted',
-                 '_corruption_reason', '_file', '_op', '_lock', '_slot', '_caches', '__weakref__')
+                 '_corruption_reason', '_file', '_remote', '_op', '_lock', '_slot', '_caches', '__weakref__')
 
-    def __init__(self, key, size, header_len, category, storage, file=None, mutable=None):
+    def __init__(self, key, size, header_len, category, storage, file=None, mutable=None, remote=None):
         if category not in CATEGORIES:
             raise ValueError(f'категория блока — одна из {CATEGORIES}, получено {category!r}')
         self._key = key
@@ -48,6 +49,7 @@ class ByteBlock:
         self._corrupted = False
         self._corruption_reason = None
         self._file = file
+        self._remote = remote
         self._op = Atomic(None)
         self._lock = None
         self._slot = None
@@ -84,6 +86,11 @@ class ByteBlock:
         return self._corruption_reason
 
     @property
+    def is_remote(self):
+        """Тело у другого мира: читается окнами через удалённую подложку, пока не скопировано в свой своп."""
+        return self._remote is not None
+
+    @property
     def can_cool(self):
         return self._category != ALWAYS_HOT
 
@@ -117,9 +124,13 @@ class ByteBlock:
             self._corruption_reason = reason
             return True
 
-    def _set_file(self, backing):
+    def _set_file(self, backing, *, drop_remote=False):
+        """Запись о файле; `drop_remote` — тело скопировано в свой своп, удалённая подложка больше не нужна (одной
+        записью под замком блока: читатель видит либо подложку, либо файл — не «ничего»)."""
         with self._write_lock():
             self._file = backing
+            if drop_remote:
+                self._remote = None
             slot = self._slot
             if slot is not None:
                 slot.file = backing
@@ -148,6 +159,7 @@ class ByteBlock:
             'corrupted': self._corrupted, 'reason': self._corruption_reason,
             'operation': op.kind if op is not None else None,
             'reads': self._reads.get() if self._reads is not None else None,
+            'remote': self._remote.name if self._remote is not None else None,
             'hashes': len(backing.hashes) if backing is not None and backing.hashes is not None else None,
             'file': ({'kind': backing.kind, 'path': backing.path, 'fingerprint': backing.fingerprint,
                       'hashes': len(backing.hashes) if backing.hashes is not None else None,

@@ -70,10 +70,31 @@ def restore_body(tool_name):
     return None
 
 
+def cold_body_bytes(size):
+    """Детерминированное тело заданной длины (стенд 1.15е сверяет его на стороне родителя)."""
+    return bytes(((index * 19) + 92) % 256 for index in range(int(size)))
+
+
+async def boot_cold_body(size):
+    """Корень с холодным бинарным телом в ленте (стенд 1.15е §2.8–2.9): тело уезжает родителю зеркалом (между
+    процессами одной машины — файлом по ссылке под удержанием), остаётся у ребёнка холодным (в кадре ребёнка — отложенное
+    тело, родитель читает его окнами по запросам); дальше — эхо, «стоп» — конец."""
+    ctx = state.CTX
+    me = ctx.kernel_get_current_activity_atomic().id
+    chunk = ctx.kernel_create_binary_chunk_from_bytes_atomic(cold_body_bytes(size), extension='bin', want_cold=True)
+    while chunk.temperature != 'cold':
+        await asyncio.sleep(QUANTUM)
+    ctx.kernel_add_message_atomic(me, Message((chunk,)))
+    ctx.kernel_add_message_atomic(me, Message((TextChunk('тело положено'),)))
+    return await _echo_loop()
+
+
 def register_tools(ctx):
     ctx.kernel_register_tool_atomic('boot_answer', boot_answer, DESCRIPTION, (_argument('text'),), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_echo', boot_echo, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_keeper', boot_keeper, DESCRIPTION, (), default_timeout=0)
+    ctx.kernel_register_tool_atomic('boot_cold_body', boot_cold_body, DESCRIPTION, (_argument('size'),),
+                                    default_timeout=0)
 
 
 async def boot_write_global(name, value):

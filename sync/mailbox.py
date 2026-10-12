@@ -76,11 +76,13 @@ class Mailbox:
         validate_sanity(sanity)
         return _check_deadline(deadline)
 
-    def wait(self, predicate, sanity, deadline):
+    def wait(self, predicate, sanity, deadline, *, floor_check=True):
         """Из потока ОС: ждать, пока `predicate(ящик)` ложен, не дольше `deadline` секунд. `True` — дождались,
-        `False` — дедлайн; `sanity` «нет» — `WaitExhaustedError`. Из потока цикла — нарушение этажей."""
+        `False` — дедлайн; `sanity` «нет» — `WaitExhaustedError`. Из потока цикла — нарушение этажей; `floor_check=
+        False` — вызывающий отвечает за то, что стоящий цикл — замысел (синхронный акт, ждущий другой процесс), а
+        побудка придёт не из этого цикла."""
         seconds = self._check(predicate, sanity, deadline)
-        if current().debug != DEBUG_OFF and in_loop_thread():
+        if floor_check and current().debug != DEBUG_OFF and in_loop_thread():
             raise FloorViolationError(f'ожидание почтового ящика «{self._name}» из потока event loop: блокирующее '
                                       f'ожидание в потоке лупа — фриз всей системы; из корутины — wait_async '
                                       f'(арх 006 §3)')

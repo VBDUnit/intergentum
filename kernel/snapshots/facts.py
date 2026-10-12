@@ -24,7 +24,7 @@ from kernel import system_acts
 from kernel.acts import names as act_names
 from kernel.acts.results import ProcessInfo
 from kernel.channels.errors import ReplyError
-from kernel.channels.kinds import SCOPE_TREE
+from kernel.channels.scopes import SCOPE_TREE
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.snapshots.model import (FACT_CPU_COUNT, FACT_MEMORY, PROCESSES_ALL, PROCESSES_CHILD_PROCESSES,
                                     PROCESSES_CHILD_WORLDS, PROCESSES_NONE)

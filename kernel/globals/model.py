@@ -39,8 +39,19 @@ class GlobalVarChangedPayload(EventPayload):
 #: Волна зеркалирования глобальных (ТЗ 1.14 §1 п.16; записка `design_process_rooms.md` §6): изменение в хранилище
 #: одного мира — всем остальным; применяют только миры с другим хранилищем (контейнер со своим сегментом).
 MIRROR_WAVE = 'global_var_changed'
-#: Волна заявки корню на толстый кусок (ТЗ 1.14 §2.8): ребёнок хранилища → корень хранилища.
-FAT_REQUEST_WAVE = 'globals.fat_request'
+#: Запрос корню хранилища на толстый кусок (ТЗ 1.15е §2.11; раньше — волна): адресно миру-корню хранилища
+#: (его идентичность вычислима из идентичности хранилища: pid корня — её часть), поточный обработчик у корня с
+#: отложенным ответчиком, ответ — статус слота доски после обслуживания; сама доска — в сегменте, как и была.
+FAT_REQUEST = 'globals.fat'
+KEY_STORE = 'store'
+KEY_PID = 'pid'
+KEY_TOKEN = 'token'
+KEY_NEED = 'need'
+#: Ответ корня на заявку: кусок готов / отказ / заявка не обслужена этим проходом (повтор уже в работе, заявитель
+#: мёртв) — заявитель в любом случае смотрит доску.
+FAT_ANSWER_READY = 'ready'
+FAT_ANSWER_REFUSED = 'refused'
+FAT_ANSWER_PENDING = 'pending'
 
 
 def mirror_wave_payload(store, name, value=None, deleted=False):
@@ -49,6 +60,8 @@ def mirror_wave_payload(store, name, value=None, deleted=False):
     return {'store': tuple(store), 'name': name, 'value': None if deleted else value, 'deleted': bool(deleted)}
 
 
-def fat_request_payload(store, pid, token, need):
-    """Нагрузка волны заявки на толстый кусок: хранилище, личность заявителя (pid + жетон старта), байт нагрузки."""
-    return {'store': tuple(store), 'pid': pid, 'token': token, 'need': need}
+def store_root_identity(store):
+    """Идентичность мира-корня хранилища `(имя, pid корня, жетон)` — та же тройка плюс pid корня (идентичность мира
+    — идентичность его хранилища плюс собственный pid, `KernelChannelManager.world_identity`)."""
+    store = tuple(store)
+    return store + (store[1],)

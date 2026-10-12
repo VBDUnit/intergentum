@@ -20,7 +20,8 @@
 import collections
 
 from kernel.action_context import current_identity
-from kernel.blocks.model import PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE
+from kernel.blocks.errors import BlockSourceError
+from kernel.blocks.model import PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE, PLACEMENT_REMOTE
 from kernel.entities.chunks import BinaryChunk, DetachedBinaryChunk, TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import Meta
@@ -167,6 +168,8 @@ class PackContext:
                 form, kind = self._modes.own_file_body, FILE_OWN
             elif location.placement == PLACEMENT_FOREIGN_FILE:
                 form, kind = self._modes.foreign_file_body, FILE_FOREIGN
+            elif location.placement == PLACEMENT_REMOTE:
+                form = kind = None                      # тело у другого мира: ссылки на файл нет — только байтами
             elif location.placement != PLACEMENT_IN_MEMORY:
                 raise StructureError(f'расположение тела {location.placement!r} неизвестно')
             if location.placement != PLACEMENT_IN_MEMORY and form == BODY_FILE_REF and location.size >= self._threshold:
@@ -287,13 +290,19 @@ class _UnpackContext:
 
 class KernelUnpackContext(_UnpackContext):
     """Получатель с ядром: чанки рождаются функциями ядра; чужой файл — чанк-ссылка со сверкой привезённого
-    отпечатка; собственный файл другого ядра — отказ до любого обращения к файлу."""
+    отпечатка; собственный файл другого ядра — отказ до любого обращения к файлу, кроме получателя, который
+    усыновляет тела (`adopt_own_files`; канал миров на одной машине, 1.15е §2.9): файл под удержанием отправителя
+    копируется в свой своп холодным блоком, отпечаток сверяется менеджером блоков; файл изменился или исчез — чанк
+    с телом не больше шапки и текстом причины, помеченный ошибочным (`adopt_failed(причина)` — вызывающему), а не
+    потерянное сообщение."""
 
-    def __init__(self, kernel):
+    def __init__(self, kernel, *, adopt_own_files=False, adopt_failed=None):
         super().__init__()
         if kernel is None:
             raise TypeError('получателю с ядром нужно ядро')
         self._kernel = kernel
+        self._adopt_own = bool(adopt_own_files)
+        self._adopt_failed = adopt_failed
 
     @property
     def kernel(self):
@@ -304,10 +313,37 @@ class KernelUnpackContext(_UnpackContext):
             data, type_hint=hint, extension=extension, identifier=identifier)
 
     def make_binary_from_file(self, reference, hint, extension, identifier, name):
-        self._refuse_own(reference, name)
-        raise PackNeedsAsyncError(f'чанк {name}: тело в чужом файле — восстановление асинхронно (unpack_async)')
+        if not (reference.kind == FILE_OWN and self._adopt_own):
+            self._refuse_own(reference, name)
+        raise PackNeedsAsyncError(f'чанк {name}: тело в файле — восстановление асинхронно (unpack_async)')
+
+    def make_corrupted_stub(self, reason, hint, extension, identifier):
+        """Чанк вместо недоступного тела: тело не больше шапки блока — текст о проблеме, блок помечен ошибочным
+        (вердикт В-3 1.15в; получатель видит `is_corrupted` и причину, сообщение не теряется)."""
+        activities = self._kernel.activities
+        data = reason.encode('utf-8')[:self._kernel.settings.block_header_size]
+        chunk = activities.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=hint, extension=extension,
+                                                                         identifier=identifier)
+        activities.kernel_mark_chunk_corrupted_atomic(chunk, reason)
+        return chunk
+
+    async def _adopt_own_file_async(self, reference, hint, extension, identifier, name):
+        """Собственный файл другого ядра под его удержанием → копия в свой своп (ссылкой — никогда); отпечаток из
+        записи сверяет менеджер блоков до и после копии."""
+        try:
+            return await self._kernel.activities.kernel_create_binary_chunk_from_held_file_async(
+                reference.path, (reference.size, reference.mtime_ns), type_hint=hint, extension=extension,
+                identifier=identifier)
+        except (BlockSourceError, FileNotFoundError) as error:
+            reason = (f'чанк {name}: тело из файла {reference.path} другого ядра не усыновлено — '
+                      f'{type(error).__name__}: {error}')
+            if self._adopt_failed is not None:
+                self._adopt_failed(reason)
+            return self.make_corrupted_stub(reason, hint, extension, identifier)
 
     async def make_binary_from_file_async(self, reference, hint, extension, identifier, name):
+        if reference.kind == FILE_OWN and self._adopt_own:
+            return await self._adopt_own_file_async(reference, hint, extension, identifier, name)
         self._refuse_own(reference, name)
         chunk = await self._kernel.activities.kernel_create_binary_chunk_from_file_async(
             reference.path, type_hint=hint, extension=extension, identifier=identifier)

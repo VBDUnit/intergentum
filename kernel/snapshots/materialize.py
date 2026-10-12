@@ -12,7 +12,9 @@
 
 Отложенные тела (`deferred`) разрешаются расширением контекста восстановления `SnapshotUnpackContext`: байты из
 коллекции → блок из байт, путь → блок из файла (ссылка / копия / своп — решение менеджера блоков по его порогам),
-знака нет → по параметру `LoadParams.missing_body`, а без него — по настройке `snapshot_missing_body`: `refuse` —
+знака нет, а кадр снят другим миром, до которого есть маршрут (ТЗ 1.15е §2.8; снятие п.34) → чанк с телом у
+того мира: блок с удалённой подложкой, окна — запросами `chunks.read_window` владельцу (`CHUNK_WINDOW_REQUEST`);
+иначе → по параметру `LoadParams.missing_body`, а без него — по настройке `snapshot_missing_body`: `refuse` —
 знаки копятся, в конце — `SnapshotBodiesMissingError` с перечнем; `corrupted` — файл из записи есть → блок из него,
 иначе блок не больше шапки с текстом о проблеме, помеченный ошибочным (вердикт В-3).
 
@@ -25,6 +27,8 @@ import dataclasses
 
 from kernel.acts import names as act_names
 from kernel.blocks.model import COLD
+from kernel.channels.errors import ReplyError, RequestDeadlineError
+from kernel.channels.scopes import SCOPE_WORLD
 from kernel.entities.activity import AGENT, ISOLATION_LOCAL, ROOM, ROOM_CLASSES, TOOL, AgentCard, ToolCard
 from kernel.entities.chunks import concatenate_text_chunks
 from kernel.entities.identifiers import KINDS, Identifier, IdentifierError
@@ -42,6 +46,13 @@ from kernel.snapshots.model import (FRAME_I, FRAME_P, LOAD_ADD, MISSING_BODY_COR
                                     SnapshotBodiesMissingError, SnapshotChainError, SnapshotLoadError,
                                     SnapshotReferenceError, SnapshotVersionError)
 from kernel.snapshots.settings import LoadParams
+
+#: Вид запроса окна тела чанка у мира-владельца (ТЗ 1.15е §2.8): `payload = {chunk, offset, size}`, охват `world`,
+#: ответ — байты окна; обработчик — у подсистемы снимков владельца (`KernelSnapshotManager`).
+CHUNK_WINDOW_REQUEST = 'chunks.read_window'
+KEY_CHUNK = 'chunk'
+KEY_OFFSET = 'offset'
+KEY_SIZE = 'size'
 
 #: Метки хвоста, адресующие активность первым полем после версии (id → проверка ссылок и переименование).
 _TAIL_BY_ACTIVITY = frozenset((fr.LABEL_MESSAGE_ADDED, fr.LABEL_MESSAGE_INSERTED, fr.LABEL_MESSAGE_REMOVED,
@@ -127,15 +138,17 @@ class MaterializedWorld:
 # --- контекст восстановления с коллекцией тел ------------------------------------------------------------------------
 
 class SnapshotUnpackContext(KernelUnpackContext):
-    """Получатель с ядром плюс коллекция тел и политика недостающих (записка §8.2 шаг 3)."""
+    """Получатель с ядром плюс коллекция тел, политика недостающих (записка §8.2 шаг 3) и мир-владелец кадра
+    (`owner` — идентичность мира из заголовка кадра, `None` — кадр свой): тело, которого нет в коллекции, при живом
+    маршруте к владельцу читается у него окнами (ТЗ 1.15е §2.8)."""
 
-    def __init__(self, kernel, bodies, policy, missing, notify):
+    def __init__(self, kernel, bodies, policy, missing, notify, owner=None):
         super().__init__(kernel)
         self._collection = bodies if bodies is not None else {}
         self._policy = policy
         self._missing = missing
         self._notify = notify
-        self._header_size = kernel.settings.block_header_size
+        self._owner = owner
         self._exists = kernel.acts.kernel_get_act_atomic(act_names.FS_FILE_EXISTS_ACT_NAME + '_async')
         self.created = 0
 
@@ -156,11 +169,34 @@ class SnapshotUnpackContext(KernelUnpackContext):
         self._missing.append(deferred.token)
         reason = (f'тело {deferred.token} из {deferred.size} байт отсутствовало при загрузке снимка: расположение '
                  f'{deferred.placement}, путь {deferred.path}, причина отложенности {deferred.reason}')
-        data = reason.encode('utf-8')[:self._header_size]
-        chunk = self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-            data, type_hint=hint, extension=extension, identifier=identifier)
-        self._kernel.activities.kernel_mark_chunk_corrupted_atomic(chunk, reason)
-        return chunk
+        return self.make_corrupted_stub(reason, hint, extension, identifier)
+
+    def _owner_reachable(self, identifier):
+        """Кадр чужого мира, чанк с идентификатором, маршрут к владельцу есть — тело можно читать у него."""
+        return (self._owner is not None and identifier is not None
+                and self._kernel.channels.route(self._owner) is not None)
+
+    async def _from_remote(self, deferred, hint, extension, identifier, name):
+        """Чанк с телом у мира-владельца: окна — запросами `chunks.read_window` адресно владельцу; владелец молчит,
+        маршрута нет или в ответе ошибка — исключение в источнике, менеджер блоков делает блок ошибочным."""
+        kernel = self._kernel
+        owner = self._owner
+        chunk_text = identifier.value
+
+        async def fetch(offset, size):
+            outcome = await kernel.channels.kernel_request_async(
+                CHUNK_WINDOW_REQUEST, {KEY_CHUNK: chunk_text, KEY_OFFSET: offset, KEY_SIZE: size},
+                scope=SCOPE_WORLD, target=owner)
+            if owner not in outcome.replies:
+                raise RequestDeadlineError(f'мир-владелец {owner} не ответил на окно {offset}+{size} тела {chunk_text}')
+            answer = outcome.replies[owner]
+            if isinstance(answer, ReplyError):
+                raise answer
+            return answer
+        self.created += 1
+        return await kernel.activities.kernel_create_binary_chunk_from_remote_async(
+            deferred.size, deferred.head, fetch, name=f'{chunk_text}@{owner}', type_hint=hint, extension=extension,
+            identifier=identifier)
 
     def make_binary_deferred(self, deferred, hint, extension, identifier, name):
         source = self._collection.get(deferred.token)
@@ -171,6 +207,8 @@ class SnapshotUnpackContext(KernelUnpackContext):
         if source is not None:
             raise TypeError(f'коллекция тел: у знака {deferred.token} ожидаются байты или путь, '
                             f'получено {type(source).__name__}')
+        if self._owner_reachable(identifier):
+            raise PackNeedsAsyncError(f'чанк {name}: тело {deferred.token} у мира {self._owner} — материализация асинхронна')
         if self._policy == MISSING_BODY_CORRUPTED and deferred.path:
             raise PackNeedsAsyncError(f'чанк {name}: проверка файла {deferred.path} из записи — асинхронна')
         return self._absent(deferred, hint, extension, identifier)
@@ -179,6 +217,8 @@ class SnapshotUnpackContext(KernelUnpackContext):
         source = self._collection.get(deferred.token)
         if isinstance(source, str):
             return await self._from_file(source, deferred, hint, extension, identifier)
+        if source is None and self._owner_reachable(identifier):
+            return await self._from_remote(deferred, hint, extension, identifier, name)
         if source is None and self._policy == MISSING_BODY_CORRUPTED and deferred.path:
             if (await self._exists.run_async(deferred.path)).value:
                 # Отпечаток не сошёлся — менеджер блоков пометит блок ошибочным сам (канон 010).
@@ -493,8 +533,10 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
     missing = []
     activities, globals_, module_states, tool_states, timeout_ticks, tail = [], [], {}, {}, {}, []
     created_bodies = 0
+    own = kernel.channels.world_identity
     for index, (header, values) in enumerate(parsed):
-        context = SnapshotUnpackContext(kernel, bodies, policy, missing, notify)
+        owner = None if header is None else tuple(header.world) + (header.pid,)
+        context = SnapshotUnpackContext(kernel, bodies, policy, missing, notify, None if owner == own else owner)
         entries = []
         for value in _renamed(values, mapping):
             if isinstance(value, Record) and value.label == LABEL_BODY:

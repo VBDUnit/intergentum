@@ -58,6 +58,9 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_read_block_async', 'kernel_reclassify_block_atomic', 'kernel_register_cold_block_atomic',
     'kernel_register_link_block_atomic', 'kernel_release_block_file_atomic', 'kernel_request_temperature_async',
     'kernel_retire_file_atomic', 'kernel_take_deferred_files_atomic', 'kernel_try_read_block_atomic',
+    # Тело у другого мира (ТЗ 1.15е §2.8): источник окон даёт ядро (материализация снимка), модулю его не отдать.
+    'kernel_create_block_from_remote_async', 'kernel_register_remote_block_atomic',
+    'kernel_create_binary_chunk_from_remote_async', 'kernel_create_binary_chunk_from_held_file_async',
     'kernel_broadcast_received_atomic', 'kernel_release_stdio_handle_of_atomic', 'kernel_request_async',
     'kernel_release_all_capture_contexts_of_atomic',
     # Коллекция каналов миров (ТЗ 1.15 §1 п.28): присоединяет и исключает только тело процессной комнаты (ядро).

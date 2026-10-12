@@ -66,8 +66,8 @@ class NativeTransportProtocol(TransportProtocol):
     def unpack_context(self):
         return self._context
 
-    def _pack_context(self):
-        return PackContext(self._modes, kernel=self._kernel)
+    def _pack_context(self, modes=None):
+        return PackContext(modes if modes is not None else self._modes, kernel=self._kernel)
 
     def _block(self, unit_kind, context, payload):
         result = context.finish_non_atomic()
@@ -76,16 +76,16 @@ class NativeTransportProtocol(TransportProtocol):
             raise TransportProtocolError(f'единица {len(data)} байт превышает потолок {self._max} — собеседник её не примет')
         return data, result.holds
 
-    def encode_message(self, message):
+    def encode_message(self, message, modes=None):
         if not isinstance(message, Message):
             raise TypeError(f'сообщение — Message, получено {type(message).__name__}')
-        context = self._pack_context()
+        context = self._pack_context(modes)
         return self._block(UNIT_MESSAGE, context, context.pack_message_non_atomic(message))
 
-    async def encode_message_async(self, message):
+    async def encode_message_async(self, message, modes=None):
         if not isinstance(message, Message):
             raise TypeError(f'сообщение — Message, получено {type(message).__name__}')
-        context = self._pack_context()
+        context = self._pack_context(modes)
         return self._block(UNIT_MESSAGE, context, await context.pack_message_async(message))
 
     def encode_object(self, value):

@@ -142,6 +142,11 @@ class MailboxAsyncTest(SyncAsyncContractCase):
         with self.assertRaises(WaitExhaustedError):
             await box.wait_async(_at_least(1), lambda: False, DEADLINE)
 
+    async def test_floor_check_off_allows_a_deliberate_wait_in_the_loop_thread(self):
+        box = Mailbox('m')
+        self.assertFalse(box.wait(lambda b: b.size() > 0, lambda: True, 0.05, floor_check=False),
+                         'стоящий цикл — замысел вызывающего (синхронный акт); дедлайн — False')
+
     async def test_thread_wait_from_loop_is_floor_violation(self):
         """Поточный `wait` из потока цикла — нарушение этажей (арх 006 §3), в `verbose` — ошибка."""
         box = Mailbox('test.box', loop=asyncio.get_running_loop(), quantum=QUANTUM)

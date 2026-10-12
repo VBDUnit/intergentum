@@ -1,0 +1,213 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""ТЗ 1.15е §3 п.9 (§2.9; вердикт §8 В3): тела между процессами одной машины — файл по ссылке с удержанием.
+Отправитель: сосед на этой машине и тело из собственного файла не меньше порога → ссылка на файл, скоупы держатся до
+запроса `bodies.adopted` или дедлайна (WARNING `channels.body_hold_expired`); контейнер, байты до доклада, тело
+меньше порога — байтами. Получатель с ядром достраивает единицу задачей цикла в порядке прихода, блок рождается
+копией в свой своп, владельцу уходит `bodies.adopted`; файл изменился — чанк ошибочный с WARNING, сообщение не
+теряется. Режимы укладки: ссылка на собственный файл адресату с ядром — только под удержанием с подтверждением."""
+import asyncio
+
+from kernel.blocks import PLACEMENT_OWN_FILE
+from kernel.channels.node import BODIES_ADOPTED_REQUEST, KEY_MESSAGE
+from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.entities.message import Message
+from kernel.serialization.structural import (BODY_FILE_REF, KernelUnpackContext, PackModes, PackModesError,
+                                             RECIPIENT_DURABLE_STORAGE, RECIPIENT_PROCESS_WITH_KERNEL)
+from kernel.transport import NativeTransportProtocol
+from tests.contract.kernel.block_manager._support import payload
+from tests.contract.kernel.process_rooms._support import memory_endpoint_pair
+from tests.contract.kernel.process_rooms.requests._support import (PROTOCOL_NATIVE, Peer, RequestsAsyncContractCase,
+                                                                   SCOPE_WORLD, identity, is_request, report, request,
+                                                                   wait_until_async)
+
+BODY = payload(3000, seed=19)
+SMALL = payload(200, seed=92)
+#: Порог ссылки в тестах: маленькое тело (200) — байтами, большое (3000) — ссылкой.
+REF_THRESHOLD = 512
+HOLD_DEADLINE = 0.4
+PARENT = identity(101)
+A = identity(201)
+
+
+class _BodyRefsMixin:
+    def _kernel(self, uplink=None, **overrides):
+        values = dict(channel_body_file_ref_threshold=REF_THRESHOLD, channel_body_hold_deadline=HOLD_DEADLINE,
+                      request_deadline=1.5)
+        values.update(overrides)
+        return self.make_requests_kernel(uplink=uplink, **values)
+
+    async def _cold_message(self, kernel, data=BODY):
+        from tests.contract.kernel.snapshots._support import as_module
+        with as_module('tester'):
+            chunk = kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(data, extension='bin', want_cold=True)
+        self.assertTrue(await wait_until_async(lambda: not chunk._block.is_hot), 'тело в свопе')
+        return Message((chunk,))
+
+    @staticmethod
+    def _held(kernel):
+        return kernel.blocks.kernel_get_swap_state_atomic().held
+
+    def _file_ref_encoder(self, kernel):
+        """Укладчик «как сосед на этой машине»: ссылки на собственные файлы под удержанием с подтверждением."""
+        modes = PackModes(recipient=RECIPIENT_PROCESS_WITH_KERNEL, own_file_body=BODY_FILE_REF,
+                          file_ref_threshold=REF_THRESHOLD, hold_until_adopted=True)
+        return NativeTransportProtocol(pack_modes=modes, unpack_context=KernelUnpackContext(kernel), kernel=kernel)
+
+
+class PackModesTest(_BodyRefsMixin, RequestsAsyncContractCase):
+    def test_own_file_ref_to_a_kernel_needs_hold_until_adopted(self):
+        with self.assertRaises(PackModesError):
+            PackModes(recipient=RECIPIENT_PROCESS_WITH_KERNEL, own_file_body=BODY_FILE_REF)
+        modes = PackModes(recipient=RECIPIENT_PROCESS_WITH_KERNEL, own_file_body=BODY_FILE_REF, hold_until_adopted=True)
+        self.assertTrue(modes.hold_until_adopted)
+        with self.assertRaises(PackModesError, msg='файл снимка переживает удержание — хранилищу только байтами'):
+            PackModes(recipient=RECIPIENT_DURABLE_STORAGE, own_file_body=BODY_FILE_REF, hold_until_adopted=True)
+
+
+class SenderTest(_BodyRefsMixin, RequestsAsyncContractCase):
+    async def test_large_cold_body_to_a_neighbour_on_this_machine_goes_as_a_held_file_ref(self):
+        kernel, _ = self._kernel()
+        channel, peer_a = self.world(kernel, 'a')
+        peer_a.send_object(report(A))
+        self.assertTrue(await wait_until_async(lambda: channel.peer_identity == A))
+        message = await self._cold_message(kernel)
+        await channel.send_message_async(message)
+        unit = await peer_a.next_unit_async(Peer.is_message)
+        self.assertTrue(unit.is_pending, 'тело уехало ссылкой на файл — единица достраивается получателем')
+        self.assertEqual(self._held(kernel), 1, 'скоуп тела держится до подтверждения')
+        self.assertEqual(kernel.channels.debug_snapshot()['body_holds'], 1)
+        peer_a.send_object(request(BODIES_ADOPTED_REQUEST, scope=SCOPE_WORLD, target=kernel.channels.world_identity,
+                                   payload={KEY_MESSAGE: message.id.value}, initiator=A))
+        self.assertTrue(await wait_until_async(lambda: self._held(kernel) == 0), 'подтверждение отпускает скоуп')
+        self.assertEqual(kernel.channels.debug_snapshot()['body_holds'], 0)
+        self.assert_no_warnings(kernel)
+
+    async def test_small_body_goes_as_bytes(self):
+        kernel, _ = self._kernel()
+        channel, peer_a = self.world(kernel, 'a')
+        message = await self._cold_message(kernel, SMALL)
+        await channel.send_message_async(message)
+        unit = await peer_a.next_unit_async(Peer.is_message)
+        self.assertFalse(unit.is_pending, 'меньше порога — скопировать дешевле, чем держать')
+        self.assertEqual(self._held(kernel), 0)
+
+    async def test_neighbour_on_another_machine_gets_bytes(self):
+        kernel, _ = self._kernel()
+        kernel_side, peer_side = memory_endpoint_pair('far')
+        channel = kernel.channels.kernel_attach_world_channel_atomic('far', kernel_side, source='far',
+                                                                     same_machine=False)
+        peer = Peer(kernel, peer_side)
+        self.addCleanup(peer.close)
+        self.assertFalse(channel.same_machine)
+        message = await self._cold_message(kernel)
+        await channel.send_message_async(message)
+        unit = await peer.next_unit_async(Peer.is_message)
+        self.assertFalse(unit.is_pending, 'через стенку контейнера файл не виден — байтами')
+        self.assertEqual(self._held(kernel), 0)
+
+    async def test_child_sends_bytes_up_until_the_parent_reports_the_same_machine(self):
+        kernel, up = self._kernel(uplink=PROTOCOL_NATIVE)
+        uplink = kernel.channels.uplink
+        message = await self._cold_message(kernel)
+        await uplink.send_message_async(message)
+        unit = await up.next_unit_async(Peer.is_message)
+        self.assertFalse(unit.is_pending, 'до доклада родителя — байтами')
+        up.send_object(report(PARENT, same_machine=True))
+        self.assertTrue(await wait_until_async(lambda: uplink.same_machine))
+        second = await self._cold_message(kernel)
+        await uplink.send_message_async(second)
+        unit = await up.next_unit_async(Peer.is_message)
+        self.assertTrue(unit.is_pending, 'после доклада «та же машина» — ссылкой')
+
+    async def test_unconfirmed_hold_expires_with_a_warning(self):
+        kernel, _ = self._kernel()
+        channel, peer_a = self.world(kernel, 'a')
+        message = await self._cold_message(kernel)
+        await channel.send_message_async(message)
+        unit = await peer_a.next_unit_async(Peer.is_message)
+        self.assertTrue(unit.is_pending)
+        self.assertEqual(self._held(kernel), 1)
+        self.assertTrue(await wait_until_async(lambda: self.notifications(kernel, 'channels.body_hold_expired', 'WARNING')))
+        self.assertEqual(self._held(kernel), 0, 'дедлайн истёк — скоуп отпущен, потеря честная')
+        self.assertEqual(kernel.channels.debug_snapshot()['body_holds'], 0)
+        self.assertIn(message.id.value, self.notifications(kernel, 'channels.body_hold_expired')[0].payload)
+
+    async def test_late_adoption_after_expiry_is_not_an_error(self):
+        kernel, _ = self._kernel()
+        _channel, peer_a = self.world(kernel, 'a')
+        peer_a.send_object(report(A))
+        req = request(BODIES_ADOPTED_REQUEST, scope=SCOPE_WORLD, target=kernel.channels.world_identity,
+                      payload={KEY_MESSAGE: 'message_nobody_1992'}, initiator=A)
+        peer_a.send_object(req)
+        from tests.contract.kernel.process_rooms.requests._support import is_reply
+        answer = (await peer_a.next_unit_async(lambda u: is_reply(u, req.request_id))).value
+        self.assertIsNone(answer.error, answer.error)
+        self.assertFalse(answer.result, 'удержания уже нет — честное «нет», не ошибка')
+
+
+class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
+    """Получатель — ядро с каналом вверх; родителя изображает собеседник. Единицы со ссылками укладывает ядро-владелец,
+    которое затем гасится (ядро в процессе одно): его своп-файлы остаются на диске, как у живого соседа под
+    удержанием; второго живого ядра в процессе не бывает — обмен двух настоящих миров проверяет стенд на процессах."""
+
+    async def _encoded_by_owner(self, data=BODY, tamper=False):
+        owner, _ = self._kernel()
+        message = await self._cold_message(owner, data)
+        encoded, holds = await self._file_ref_encoder(owner).encode_message_async(message)
+        self.assertEqual(len(holds), 1)
+        path = message.chunks_non_atomic()[0].body_location_atomic().path
+        for hold in holds:
+            hold.release()
+        await asyncio.wait_for(owner.kernel_shutdown_async(), 20.0)
+        if tamper:
+            with open(path, 'ab') as handle:                # тест: файл владельца подменён у получателя под носом
+                handle.write(b'\x19\x92')
+        return encoded, message.id
+
+    async def _receiver(self):
+        receiver, up = self._kernel(uplink=PROTOCOL_NATIVE)
+        up.send_object(report(PARENT, same_machine=True))
+        self.assertTrue(await wait_until_async(lambda: receiver.channels.uplink.same_machine))
+        return receiver, up
+
+    async def test_file_ref_message_is_resolved_into_an_own_copy_and_adopted(self):
+        encoded, message_id = await self._encoded_by_owner()
+        receiver, up = await self._receiver()
+        up.send_raw(encoded)
+        received = await asyncio.wait_for(receiver.channels.uplink.pop_message_async(), 5.0)
+        self.assertEqual(received.id, message_id)
+        chunk = received.chunks_non_atomic()[0]
+        self.assertIsInstance(chunk, BinaryChunk)
+        self.assertFalse(chunk.is_corrupted, chunk.corruption_reason)
+        self.assertEqual(bytes(await chunk.read_async(0, len(BODY))), BODY)
+        location = chunk.body_location_atomic()
+        self.assertEqual(location.placement, PLACEMENT_OWN_FILE, 'копия в свой своп, не ссылка на чужой')
+        self.assertTrue(location.path.startswith(receiver.settings.block_swap_dir))
+        adopted = (await up.next_unit_async(lambda u: is_request(u, BODIES_ADOPTED_REQUEST))).value
+        self.assertEqual(adopted.payload[KEY_MESSAGE], message_id.value)
+        self.assertEqual((adopted.scope, adopted.target, adopted.reply), (SCOPE_WORLD, PARENT, False))
+        self.assert_no_warnings(receiver)
+
+    async def test_order_of_messages_survives_an_asynchronous_resolution(self):
+        encoded, message_id = await self._encoded_by_owner()
+        receiver, up = await self._receiver()
+        up.send_raw(encoded)
+        up.send_message(Message((TextChunk('после'),)))
+        first = await asyncio.wait_for(receiver.channels.uplink.pop_message_async(), 5.0)
+        second = await asyncio.wait_for(receiver.channels.uplink.pop_message_async(), 5.0)
+        self.assertEqual(first.id, message_id, 'сообщение байтами не обгоняет достраиваемое')
+        self.assertEqual(second.chunks_non_atomic()[0].text, 'после')
+
+    async def test_changed_file_gives_a_corrupted_chunk_not_a_lost_message(self):
+        encoded, message_id = await self._encoded_by_owner(tamper=True)
+        receiver, up = await self._receiver()
+        up.send_raw(encoded)
+        received = await asyncio.wait_for(receiver.channels.uplink.pop_message_async(), 5.0)
+        self.assertEqual(received.id, message_id, 'сообщение дошло')
+        chunk = received.chunks_non_atomic()[0]
+        self.assertTrue(chunk.is_corrupted, 'отпечаток не сошёлся — чанк ошибочный')
+        self.assertIn('не усыновлено', chunk.corruption_reason)
+        self.assertTrue(self.notifications(receiver, 'channels.body_adopt_failed', 'WARNING'))
+        adopted = (await up.next_unit_async(lambda u: is_request(u, BODIES_ADOPTED_REQUEST))).value
+        self.assertEqual(adopted.payload[KEY_MESSAGE], message_id.value, 'владельцу отвечают и при неудаче')

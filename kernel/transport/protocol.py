@@ -91,11 +91,13 @@ class TransportProtocol:
     def max_unit_bytes(self):
         raise NotImplementedError
 
-    def encode_message(self, message):
-        """Сообщение → `(байты, идентификатор удержания или None)`; тело холодного чанка — `PackNeedsAsyncError`."""
+    def encode_message(self, message, modes=None):
+        """Сообщение → `(байты, скоупы тел)`; тело холодного чанка — `PackNeedsAsyncError`. `modes` — режимы укладки
+        на эту передачу вместо режимов протокола (канал миров: ссылки на файлы соседу на той же машине, 1.15е §2.9);
+        протокол без структурного слоя их не знает."""
         raise NotImplementedError
 
-    async def encode_message_async(self, message):
+    async def encode_message_async(self, message, modes=None):
         raise NotImplementedError
 
     def encode_object(self, value):

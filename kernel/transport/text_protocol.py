@@ -114,7 +114,7 @@ class TextTransportProtocol(TransportProtocol):
         line = encode_line_breaks(_join(self._parts(message, bodies)))
         return line.encode('utf-8') + TERMINATOR, None
 
-    def encode_message(self, message):
+    def encode_message(self, message, modes=None):
         if not isinstance(message, Message):
             raise TypeError(f'сообщение — Message, получено {type(message).__name__}')
         bodies = {}
@@ -126,7 +126,7 @@ class TextTransportProtocol(TransportProtocol):
                 bodies[id(chunk)] = body
         return self._finish(message, bodies)
 
-    async def encode_message_async(self, message):
+    async def encode_message_async(self, message, modes=None):
         if not isinstance(message, Message):
             raise TypeError(f'сообщение — Message, получено {type(message).__name__}')
         bodies = {}

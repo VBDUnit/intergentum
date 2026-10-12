@@ -74,6 +74,25 @@ class ReportsTest(RequestsAsyncContractCase):
         self.assertFalse([u for u in await up.units_async(0.1) if is_report(u, REPORT_ATTACHED) and u.value.world == PARENT],
                          'доклад родителя обратно не пересылается')
 
+    async def test_parent_report_already_in_the_pipe_before_start_marks_the_uplink(self):
+        """Настоящий ребёнок читает доклад родителя из трубы, заполненной до его старта: поток-читатель канала вверх
+        стартует в конструкторе — доклад не должен быть принят за доклад снизу (стенд 1.15е нашёл: флаг «та же
+        машина» не ставился, родитель попадал в таблицу поддерева)."""
+        from kernel.serialization.structural import DetachedUnpackContext, PackModes, RECIPIENT_PROCESS_WITH_KERNEL
+        from kernel.transport import NativeTransportProtocol
+        from tests.contract.kernel.process_rooms._support import memory_endpoint_pair
+        kernel_side, parent_side = memory_endpoint_pair('early')
+        encoder = NativeTransportProtocol(pack_modes=PackModes(recipient=RECIPIENT_PROCESS_WITH_KERNEL),
+                                          unpack_context=DetachedUnpackContext())
+        data, _holds = encoder.encode_object(report(PARENT, same_machine=True))
+        parent_side.write_all(data)                         # доклад лежит в трубе раньше рождения ядра
+        kernel, _ = self.make_requests_kernel(uplink=PROTOCOL_NATIVE, uplink_endpoint=kernel_side)
+        uplink = kernel.channels.uplink
+        self.assertTrue(await wait_until_async(lambda: uplink.peer_identity == PARENT))
+        self.assertTrue(uplink.same_machine, 'доклад родителя — про канал вверх, даже прочитанный до присвоения поля')
+        self.assertNotIn(PARENT, kernel.channels.subtree(), 'родитель — не поддерево')
+        self.assertIs(kernel.channels.route(PARENT), ROUTE_UP)
+
     async def test_atomic_detach_reports_detached_up_and_clears_table(self):
         kernel, up = self.make_requests_kernel(uplink=PROTOCOL_NATIVE)
         await up.next_unit_async(lambda u: is_report(u))

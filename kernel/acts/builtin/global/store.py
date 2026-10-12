@@ -212,7 +212,9 @@ class GlobalStore:
 
         Через ворота процесса: такт фона и закрытие хранилища не пересекаются (закрытие ждёт конца такта)."""
         with self._gate.held(self._gate_sanity):
-            return self._maintain_unguarded()
+            outcome = self._maintain_unguarded()
+        self.pool.flush_fat_answers()               # ответы заявителям — после ворот: укладка берёт замки ниже ворот
+        return outcome
 
     def _maintain_unguarded(self):
         """Такт обслуживания под уже взятыми воротами (корень, ждущий кусок посреди своей операции)."""

@@ -17,10 +17,12 @@ import contextlib
 import os
 
 from sync.base import SpinWait
+from sync.collections_concurrent import ConcurrentQueue
 from sync.shared_memory import SharedSegment
 
 from .cluster import ClusterView
-from .requests import BroadcastRequestTransport
+from .requests import RequestLayerTransport
+from kernel.globals.model import FAT_ANSWER_PENDING, FAT_ANSWER_READY, FAT_ANSWER_REFUSED
 from .layout import (ABSENT, ACTIVE, CREATING, F_CLUSTER, F_PID, F_SIZE, F_STATUS, F_TOKEN, FAT_CREATING, FAT_READY,
                      FAT_REFUSED, FLAG_EXHAUSTED, H_FLAGS, H_REFILL_SERVED,
                      FAT_SLOT, FAT_SLOTS, FREE, H_GENERATION, H_MAX_FREE, H_MIN_FREE,
@@ -41,7 +43,12 @@ class ClusterPool:
         #: Корень: номер → сегмент-владелец (созданные им куски).
         self._owned = {}
         #: Доставка заявок на толстые кластеры корню — рассылкой (модуль `requests`, ТЗ 1.14 §2.8).
-        self._requests = BroadcastRequestTransport(store)
+        self._requests = RequestLayerTransport(store)
+        #: Ответы заявителям на толстые куски (ТЗ 1.15е §2.11): копятся во время обслуживания под воротами
+        #: хранилища и уходят после их отпускания (`flush_fat_answers`) — укладка ответа берёт замки слоя ниже ворот
+        #: по иерархии, под воротами их брать нельзя (сторож иерархии). Очередь — обслуживают два потока: фон корня
+        #: и поток корня, ждущий кусок посреди своей операции.
+        self._fat_answers = ConcurrentQueue(f'{store.name}.fat_answers')
         self._processes = store.world                 # мир хранилища: личность и живость процессов
 
     @property
@@ -214,14 +221,19 @@ class ClusterPool:
             if self._fat_answer(need) == FAT_READY:
                 return
             me = self._processes.current()
-
-            def request():
-                self._requests.request_fat(me.pid, me.start_token, need)
+            ready = lambda: self._fat_answer(need) == FAT_READY             # noqa: E731 — предикаты ожидания
+            refused = lambda: self._fat_refused(need)                       # noqa: E731
             with self._waiting_room():
-                request()
-                self._wait(lambda: self._fat_answer(need) == FAT_READY, refused=lambda: self._fat_refused(need),
-                           resend=request)
-            return
+                while True:
+                    answered = self._requests.request_fat(me.pid, me.start_token, need)
+                    if answered is False:
+                        # Корень не ответил к дедлайну запроса: заявка повторяется (идемпотентна — корень повтор от
+                        # того же заявителя не дублирует); корень мёртв или хранилище закрыто — честная ошибка.
+                        self._check_alive()
+                        continue
+                    # Корень ответил (статус уже на доске) либо мы сами корень: дальше — доска физикой сегмента.
+                    self._wait(ready, refused=refused)
+                    return
         if self.count(FREE, fat=False) or (not strict and self.candidates(need)):
             return
         # Доставки пополнению не нужно: фон корня держит свободные куски каждым проходом сам. Отказу верим только от
@@ -273,12 +285,18 @@ class ClusterPool:
             self._set_entry(index, state=RETIRING)
         self._clear_fat_slot(at)
 
-    def _wait(self, ready, refused, resend=None):
-        """Ожидание корня: лестница `SpinWait`; выход — готово, отказ корня (`GlobalStoreFullError`) или `sanity`
-        хранилища «нет» (корень мёртв, хранилище закрывается). Вечного ожидания нет: корень, которому некуда
-        расти, отвечает отказом, а не молчанием. `resend` — повтор заявки раз в период крючков, пока ответа нет
-        (волна могла потеряться: рассылка — бест-эффорт)."""
-        from kernel.globals.errors import GlobalStoreFullError, GlobalStoreStateError
+    def _check_alive(self):
+        from kernel.globals.errors import GlobalStoreStateError
+        if not self._store.sanity():
+            raise GlobalStoreStateError(f'хранилище «{self._store.name}»: корень (pid '
+                                        f'{I64.unpack_from(self._buf, H_ROOT_PID)[0]}) не выдал кусок и мёртв '
+                                        f'или хранилище закрывается')
+
+    def _wait(self, ready, refused):
+        """Ожидание ответа на доске: лестница `SpinWait`; выход — готово, отказ корня (`GlobalStoreFullError`) или
+        `sanity` хранилища «нет» (корень мёртв, хранилище закрывается). Вечного ожидания нет: корень, которому некуда
+        расти, отвечает отказом, а не молчанием; заявку он уже принял (ответил на запрос) либо мы корень сами."""
+        from kernel.globals.errors import GlobalStoreFullError
         if self._store.is_root:
             self._store._maintain_unguarded()          # ворота уже у нас — мы внутри операции
             if ready():
@@ -286,20 +304,22 @@ class ClusterPool:
             if refused():
                 raise GlobalStoreFullError(self._full_text())
         spin = SpinWait()
-        hooks = self._store.hooks
-        interval = hooks.resend_interval if hooks is not None else None
-        resend_at = self._processes.monotonic() + interval if resend is not None and interval else None
         while not ready():
             if refused():
                 raise GlobalStoreFullError(self._full_text())
-            if not self._store.sanity():
-                raise GlobalStoreStateError(f'хранилище «{self._store.name}»: корень (pid '
-                                            f'{I64.unpack_from(self._buf, H_ROOT_PID)[0]}) не выдал кусок и мёртв '
-                                            f'или хранилище закрывается')
-            if resend_at is not None and self._processes.monotonic() >= resend_at:
-                resend()
-                resend_at = self._processes.monotonic() + interval
+            self._check_alive()
             spin.spin_once()
+
+    def _answer_fat(self, request, status):
+        """Ответ на запрос заявителя (ТЗ 1.15е §2.11): статус после обслуживания — отложен до отпускания ворот;
+        заявка корня ответчика не несёт."""
+        if request.responder is not None:
+            self._fat_answers.enqueue((request.responder, status))
+
+    def flush_fat_answers(self):
+        """Отправить накопленные ответы заявителям — вне ворот хранилища (зовёт `GlobalStore.maintain`)."""
+        for responder, status in self._fat_answers.drain():
+            responder.reply(result=status)
 
     def _full_text(self):
         return (f'хранилище глобальных переменных «{self._store.name}» заполнено: все {self._layout.max_clusters} '
@@ -325,14 +345,17 @@ class ClusterPool:
                 # ожидание в потоке корня) её не повторят.
                 at = self._take_fat_slot(request)
                 if at is None:
+                    self._answer_fat(request, FAT_ANSWER_PENDING)   # повтор уже в работе либо заявитель мёртв
                     continue
                 if at < 0:
-                    board_full += 1                     # ответить негде: заявитель повторит заявку через период
+                    board_full += 1                     # ответить негде: заявка ждёт во входящих следующего прохода
+                    self._requests.defer_fat(request)
                     continue
                 size = self.fat_size(request.size)
                 index, generation = self._reserve_slot(size, fat=True)
                 if index is None:
                     U64.pack_into(self._buf, at + F_STATUS, FAT_REFUSED)      # номеров нет — отказ, не молчание
+                    self._answer_fat(request, FAT_ANSWER_REFUSED)
                     continue
             try:
                 self._create(index, generation, size, fat=True)
@@ -342,6 +365,7 @@ class ClusterPool:
                     self._set_entry(index, state=ABSENT)
                     if U64.unpack_from(self._buf, at + F_STATUS)[0] == FAT_CREATING:
                         U64.pack_into(self._buf, at + F_STATUS, FAT_REFUSED)   # памяти ОС нет — отказ
+                self._answer_fat(request, FAT_ANSWER_REFUSED)
                 continue
             with self._store.pool_mutex.held(self._store.sanity):
                 still = (I64.unpack_from(self._buf, at + F_PID)[0] == request.pid
@@ -352,6 +376,7 @@ class ClusterPool:
                     U64.pack_into(self._buf, at + F_STATUS, FAT_READY)
                 else:
                     self._set_entry(index, state=RETIRING)      # заявитель умер, слот ушёл — кусок на снос
+            self._answer_fat(request, FAT_ANSWER_READY if still else FAT_ANSWER_PENDING)
             created += 1
         # Снос помеченных и лишних свободных.
         with self._store.pool_mutex.held(self._store.sanity):

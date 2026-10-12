@@ -21,6 +21,8 @@ from kernel.action_context import (FRAME_SNAPSHOT_LOAD, ActionFrame, action_cont
 from kernel.atomic import atomic_operation, check_deadline, long_atomic_operation, tighten_deadline
 from kernel.entities.activity import (ISOLATION_CONTAINER, ISOLATION_LOCAL, SHELL_ATTACHED, RemoteRoomActivity, RoomActivity,
                                       ToolActivity)
+from kernel.entities.chunks import BinaryChunk
+from kernel.entities.identifiers import ChunkId, IdentifierError
 from kernel.entities.meta import set_change_reporter
 from kernel.notifications import SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
@@ -34,12 +36,14 @@ from kernel.snapshots.facts import PROCESSES_REQUEST, FactsCollector
 from kernel.snapshots.hooks import SnapshotHooks
 from kernel.snapshots.journal import ENTRY_CHILD_FRAME, ENTRY_NOTIFICATION, ChangeJournal
 from kernel.snapshots.load import SnapshotLoader
-from kernel.snapshots.materialize import MaterializedWorld, materialize_async
+from kernel.snapshots.materialize import (CHUNK_WINDOW_REQUEST, KEY_CHUNK, KEY_OFFSET, KEY_SIZE, MaterializedWorld,
+                                          materialize_async)
 from kernel.snapshots.model import (ACTION_CAPTURE, CAPTURE_CONTEXT_CREATING, COHERENCE_AFTER_TIMEOUT, COHERENCE_FROZEN,
                                     CaptureInfo,
                                     FRAME_CAPTURED, FRAME_COLLECTED, FRAME_I, FRAME_P, FRAME_RELEASED, OPERATION_CAPTURE_I,
                                     PROCESSES_NONE, REQUEST_FULL, CaptureContextPayload, CaptureVetoedError,
-                                    FrameCollectedPayload, FramePayload, FrameReleasedPayload, FrameSubstitutionError)
+                                    ChunkNotFoundError, FrameCollectedPayload, FramePayload, FrameReleasedPayload,
+                                    FrameSubstitutionError, WindowTooLargeError)
 from kernel.snapshots.settings import CaptureSettings, LoadParams
 from kernel.snapshots.storage import SnapshotReader, SnapshotWriter
 from kernel.snapshots.transport import ApplySnapshot, CaptureCommand, ChildFrame
@@ -96,7 +100,33 @@ class KernelSnapshotManager(KernelSubsystem):
         kernel.channels.register_object_handler(CaptureCommand, self._on_capture_command)
         kernel.channels.register_object_handler(ChildFrame, self._on_child_frame)
         kernel.channels.register_request_handler(PROCESSES_REQUEST, self._facts.list_processes_async)
+        kernel.channels.register_request_handler(CHUNK_WINDOW_REQUEST, self._read_chunk_window_async)
         kernel.world_lock.register_operation(OPERATION_CAPTURE_I, self._mirrors.capture_frozen)
+
+    async def _read_chunk_window_async(self, request, _source):
+        """Обработчик запроса окна тела чанка (ТЗ 1.15е §2.8): чанк по идентификатору в любой ленте мира →
+        `read_async` окна (холодное тело читается из файла, в ОЗУ не поднимается) → байты. Окно больше настройки
+        `request_body_window_bytes` — `WindowTooLargeError`; чанка нет — `ChunkNotFoundError` (ответ с `error`)."""
+        kernel = self._kernel
+        payload = request.payload
+        if not isinstance(payload, dict):
+            raise TypeError(f'запрос «{CHUNK_WINDOW_REQUEST}»: нагрузка — словарь, получено {type(payload).__name__}')
+        offset, size = payload[KEY_OFFSET], payload[KEY_SIZE]
+        window = kernel.settings.request_body_window_bytes
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0 or size > window:
+            raise WindowTooLargeError(f'окно тела {size!r} байт больше настройки request_body_window_bytes={window} '
+                                      f'этого мира (или не целое ≥ 0)')
+        try:
+            chunk_id = ChunkId(payload[KEY_CHUNK])
+        except IdentifierError as error:            # идентификатор чужого мира не по форме — такого чанка здесь нет
+            raise ChunkNotFoundError(f'идентификатор чанка в запросе окна не по форме: {error}') from error
+        found = kernel.activities.kernel_find_chunk_anywhere_atomic(chunk_id)
+        if found is None:
+            raise ChunkNotFoundError(f'чанка {chunk_id.value} в этом мире нет: тело недоступно')
+        chunk = found[2]
+        if not isinstance(chunk, BinaryChunk):
+            raise ChunkNotFoundError(f'чанк {chunk_id.value} не бинарный: окна тела у него нет')
+        return bytes(await chunk.read_async(offset, size))
 
     def _shutdown(self):
         kernel = self._kernel

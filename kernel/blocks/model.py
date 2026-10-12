@@ -78,11 +78,17 @@ class FixedStorage:
 FileBacking = collections.namedtuple('FileBacking', 'kind path fingerprint hashes talon')
 
 #: Расположение тела чанка — ответ наружу в чанковых словах (заход 1.11а; `design_structural_serialization.md`
-#: §3.3): тело в памяти / в собственном файле системы / в чужом файле. Слово «блок» наружу не выходит.
+#: §3.3): тело в памяти / в собственном файле системы / в чужом файле / у другого мира (ТЗ 1.15е §2.8: тело живёт
+#: у мира-владельца и читается окнами по запросам). Слово «блок» наружу не выходит.
 PLACEMENT_IN_MEMORY = 'in_memory'
 PLACEMENT_OWN_FILE = 'own_file'
 PLACEMENT_FOREIGN_FILE = 'foreign_file'
-PLACEMENTS = (PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE, PLACEMENT_FOREIGN_FILE)
+PLACEMENT_REMOTE = 'remote'
+PLACEMENTS = (PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE, PLACEMENT_FOREIGN_FILE, PLACEMENT_REMOTE)
+
+#: Удалённая подложка блока (ТЗ 1.15е §2.8): подсказка для диагностики (`name`) и вызываемое
+#: `fetch(offset, size) → awaitable bytes`, которое даёт создатель блока — менеджер о мирах и каналах не знает.
+RemoteSource = collections.namedtuple('RemoteSource', 'name fetch')
 
 #: Где лежит тело чанка: расположение, размер тела, путь к файлу (`None` в памяти), хранимый отпечаток файла
 #: `(размер, mtime_ns)`, таблица crc32 кусков или `None`, размер куска таблицы или `None`.

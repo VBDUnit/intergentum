@@ -67,8 +67,8 @@ class RequestBox:
     def remaining(self):
         return max(0.0, self._started + self.request.deadline - system_acts.monotonic())
 
-    def wait_from_thread(self, sanity):
-        return self._box.wait(self._absorb, sanity, self.remaining())
+    def wait_from_thread(self, sanity, *, floor_check=True):
+        return self._box.wait(self._absorb, sanity, self.remaining(), floor_check=floor_check)
 
     async def wait_async(self, sanity):
         return await self._box.wait_async(self._absorb, sanity, self.remaining())
