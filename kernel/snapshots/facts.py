@@ -11,13 +11,21 @@
 
 Цикла до сигнала «цикл запущен» может не быть: тогда таймер ждёт сигнала (`on_event_loop_attached`); контексты без
 фактов и процессов сборщика не будят вовсе.
+
+Режим `all` (ТЗ 1.15е §2.10; вердикт §8 В4): перечень процессов **сети** — запрос `processes.list` всему дереву
+из такта (задача цикла вне замка), каждый мир отвечает своим перечнем, слепок складывается по мирам: процессы чужих
+миров — под именем мира (`world:<идентичность>/<имя>`), ключ — (мир, pid): pid-ы контейнеров — из чужих пространств
+имён. Не собралось к дедлайну (не дольше периода) — слепок несёт, что пришло, плюс WARNING `snapshots.facts_partial`:
+факты — наблюдение, кадр ждать не должен (канон 090: «родитель детей не ждёт»).
 """
 import collections
 
 from kernel import system_acts
 from kernel.acts import names as act_names
 from kernel.acts.results import ProcessInfo
-from kernel.notifications import SEVERITY_ERROR
+from kernel.channels.errors import ReplyError
+from kernel.channels.kinds import SCOPE_TREE
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.snapshots.model import (FACT_CPU_COUNT, FACT_MEMORY, PROCESSES_ALL, PROCESSES_CHILD_PROCESSES,
                                     PROCESSES_CHILD_WORLDS, PROCESSES_NONE)
 from kernel.tasks import spawn_detached_kernel_task
@@ -27,8 +35,14 @@ from sync.timers import AsyncPeriodicTimer
 #: Слепок одного такта: время сбора, память `(всего, доступно)` или `None`, число процессоров или `None`, перечни
 #: процессов по режимам: режим → {pid: ProcessInfo}.
 Facts = collections.namedtuple('Facts', 'time memory cpu_count processes')
-#: Имя дочернего мира в перечне режима «дочерние миры».
+#: Имя дочернего мира в перечне режима «дочерние миры»; префикс имени процесса чужого мира в режиме `all`.
 WORLD_NAME_PREFIX = 'world:'
+#: Вид запроса перечня процессов сети (ТЗ 1.15е §2.10): обработчик у каждого мира отвечает кортежем `ProcessInfo`.
+PROCESSES_REQUEST = 'processes.list'
+
+
+def world_text(world):
+    return '/'.join(str(part) for part in world)
 
 
 class FactsState:
@@ -139,10 +153,41 @@ class FactsCollector:
         processes = {}
         if modes:
             processes = self._list_processes(acts, modes)
+        if PROCESSES_ALL in modes:
+            processes[PROCESSES_ALL].update(await self._network_processes_async())
         now = system_acts.local_datetime()
         self._facts.set(Facts(now, memory, cpu_count, processes))
         self._collections.increment()
         self._diff(processes, now)
+
+    async def _network_processes_async(self):
+        """Процессы остальных миров сети — запросом дереву; ключи — (мир, pid), имена — с префиксом мира."""
+        channels = self._kernel.channels
+        if not channels.world_channels():
+            return {}
+        deadline = min(self._period or self._default_period, self._kernel.settings.request_deadline)
+        outcome = await channels.kernel_request_async(PROCESSES_REQUEST, None, scope=SCOPE_TREE, deadline=deadline)
+        out = {}
+        failed = []
+        for world, listing in outcome.replies.items():
+            text = world_text(world)
+            if isinstance(listing, ReplyError):
+                failed.append(f'{text}: {listing}')
+                continue
+            for item in listing:
+                info = ProcessInfo(*item)
+                out[(text, info.pid)] = info._replace(name=f'{WORLD_NAME_PREFIX}{text}/{info.name}')
+        if outcome.missing or outcome.pending or failed:
+            self._notify(SEVERITY_WARNING, 'snapshots.facts_partial',
+                         f'перечень процессов сети неполон: не ответили каналы {list(outcome.missing)}, '
+                         f'недосчитались миров {outcome.pending}, ответили ошибкой {failed}')
+        return out
+
+    async def list_processes_async(self, request, source):
+        """Обработчик запроса `processes.list` (ТЗ 1.15е §2.10): процессы своего мира — кортежем записей."""
+        acts = self._kernel.acts
+        listing = acts.kernel_get_act_atomic(act_names.PROCESS_LIST_ACT_NAME).run(('parent', 'path')).value
+        return tuple(tuple(info) for info in listing)
 
     def _list_processes(self, acts, modes):
         out = {}
@@ -175,4 +220,4 @@ class FactsCollector:
         self._previous = processes
 
 
-__all__ = ['FactsCollector', 'FactsState', 'Facts', 'WORLD_NAME_PREFIX']
+__all__ = ['FactsCollector', 'FactsState', 'Facts', 'WORLD_NAME_PREFIX', 'PROCESSES_REQUEST', 'world_text']

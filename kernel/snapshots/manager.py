@@ -30,7 +30,7 @@ from kernel.snapshots.capture import (Planned, Selection, StateCollector, captur
                                       feed_is_nested, notification_record)
 from kernel.snapshots.cascade import CaptureCascade, MirrorContexts
 from kernel.snapshots.context import CaptureContext, Captured
-from kernel.snapshots.facts import FactsCollector
+from kernel.snapshots.facts import PROCESSES_REQUEST, FactsCollector
 from kernel.snapshots.hooks import SnapshotHooks
 from kernel.snapshots.journal import ENTRY_CHILD_FRAME, ENTRY_NOTIFICATION, ChangeJournal
 from kernel.snapshots.load import SnapshotLoader
@@ -95,6 +95,7 @@ class KernelSnapshotManager(KernelSubsystem):
         set_change_reporter(self._hooks.report_meta)
         kernel.channels.register_object_handler(CaptureCommand, self._on_capture_command)
         kernel.channels.register_object_handler(ChildFrame, self._on_child_frame)
+        kernel.channels.register_request_handler(PROCESSES_REQUEST, self._facts.list_processes_async)
         kernel.world_lock.register_operation(OPERATION_CAPTURE_I, self._mirrors.capture_frozen)
 
     def _shutdown(self):
