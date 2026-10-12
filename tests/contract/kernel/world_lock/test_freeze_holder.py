@@ -101,7 +101,8 @@ class FreezeHolderTest(WorldLockContractCase):
             self.assertIn('NotFrozenError', answer.value.payload['error'], 'чужой токен — честный отказ, замок на месте')
         self.assertEqual(kernel.lock.current_operation()[0], HOLD)
         source.send_object(wave(WAVE_FREEZE, token=other, self_release=1.0))
-        self.assertIsNone(self.wave_from(source, WAVE_FROZEN, 0.3), 'второго «залочился» нет')
+        refused = self.wave_from(source, WAVE_FROZEN, token=other)   # 1.15е: отказ — ответом с ошибкой, не молчанием
+        self.assertIn('error', refused.value.payload, 'второго «залочился» нет — честный отказ')
         self.assertTrue(wait_until(lambda: self.notifications(kernel, 'world_lock.double_freeze', 'WARNING')))
         source.send_object(wave(WAVE_THAW, token=token))
         self.assertIsNotNone(self.wave_from(source, WAVE_THAWED))

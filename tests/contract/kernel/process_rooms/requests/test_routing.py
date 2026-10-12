@@ -22,7 +22,6 @@ class IdentityTest(RequestsContractCase):
         self.assertEqual(me, tuple(kernel.globals.store_identity) + (me[-1],))
         self.assertEqual(kernel.world_lock.world_identity, me)
         self.assertEqual(kernel.channels.world_identity_value(), list(me))
-        self.assertEqual(kernel.channels.root_identity, tuple(kernel.globals.store_identity) + (me[1],))
 
 
 class ReportsTest(RequestsAsyncContractCase):

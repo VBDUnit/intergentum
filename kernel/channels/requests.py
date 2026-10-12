@@ -17,8 +17,8 @@ import collections
 from kernel import system_acts
 from kernel.atomic import detached_context
 from kernel.channels.errors import (NoRouteError, ReplyError, RequestDeadlineError, RequestError,
-                                    UnknownRequestError)
-from kernel.channels.kinds import SCOPE_TREE, SCOPE_WORLD, WorldReply
+                                    UnknownRequestError, error_text)
+from kernel.channels.kinds import SCOPE_ROOT, SCOPE_TREE, WorldReply
 from kernel.channels.routing import ROUTE_SELF, ROUTE_UP
 from kernel.notifications import SEVERITY_WARNING
 from kernel.tasks import schedule_or_defer_kernel_task, spawn_kernel_task
@@ -33,10 +33,6 @@ from sync.tasks import TaskHandle
 #: ответа к дедлайну, `pending` — сколько ожидаемых по переписи ответов не пришло (внуки, доложенные числом).
 RequestOutcome = collections.namedtuple('RequestOutcome', 'replies missing pending')
 EMPTY_OUTCOME = RequestOutcome({}, (), 0)
-
-
-def error_text(error):
-    return f'{type(error).__name__}: {error}'
 
 
 class RequestBox:
@@ -98,6 +94,11 @@ class Responder:
     def source(self):
         """Источник канала, откуда пришёл запрос (`None` — запрос себе)."""
         return None if self._channel is None else self._channel.source
+
+    @property
+    def channel(self):
+        """Канал, откуда пришёл запрос (`None` — запрос себе): обратный путь для адресного без ответа («отмер»)."""
+        return self._channel
 
     def relay(self, channels):
         """Переслать запрос в перечисленные каналы (кроме источника); вернуть число пересылок для `forwarded`."""
@@ -174,6 +175,16 @@ class RequestDispatcher:
         if request.scope == SCOPE_TREE:
             targets = manager.world_channels(except_channel=channel) if channel is not None else ()
             self._execute(request, channel, relay_targets=targets)
+            return
+        if request.scope == SCOPE_ROOT:
+            uplink = manager.uplink if manager.has_channel_up() else None
+            if uplink is None:
+                self._execute(request, channel, relay_targets=())
+            elif channel is uplink:
+                self.send_reply(request, channel, error=error_text(NoRouteError(
+                    'запрос корню пришёл сверху: корень выше, маршрут нарушен')))
+            else:
+                self.relay(request, (uplink,))
             return
         route = manager.route(request.target)
         if route is ROUTE_SELF:

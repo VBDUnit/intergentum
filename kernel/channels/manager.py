@@ -25,7 +25,7 @@ from kernel.channels.dedup import WaveDedupWindow
 from kernel.channels.endpoint import ActEndpoint
 from kernel.channels.errors import (BroadcastPayloadError, NoRouteError, RequestBoxLimitError, RequestError,
                                     StdioCaptureError)
-from kernel.channels.kinds import (REPORT_ATTACHED, REPORT_DETACHED, REQUEST_ID_BYTES, SCOPE_TREE, SCOPE_WORLD, SCOPES,
+from kernel.channels.kinds import (REPORT_ATTACHED, REPORT_DETACHED, REQUEST_ID_BYTES, SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, SCOPES,
                                    SubtreeReport, Wave, WAVE_ID_BYTES, WorldReply, WorldRequest, check_world_identity)
 from kernel.channels.node import MODE_BUFFER, MODE_DISCARD, PROTOCOL_NATIVE, WorldChannel, make_protocol
 from kernel.channels.requests import EMPTY_OUTCOME, RequestBox, RequestDispatcher
@@ -371,11 +371,6 @@ class KernelChannelManager(KernelSubsystem):
     def world_identity_value(self):
         return list(self._identity)
 
-    @property
-    def root_identity(self):
-        """Идентичность корня дерева вычислима у всех: хранилище плюс pid корня (он — второй элемент хранилища)."""
-        return self._identity[:-1] + (self._identity[1],)
-
     def route(self, world):
         """Куда слать адресное миру `world`: `ROUTE_SELF`, канал вниз, `ROUTE_UP` либо `None` (корень и не знаю)."""
         return self._table.route(check_world_identity(world, 'адресат'), self._identity, self._uplink)
@@ -433,6 +428,10 @@ class KernelChannelManager(KernelSubsystem):
                                deadline, bool(reply))
         if scope == SCOPE_TREE:
             return request, self.world_channels(), False
+        if scope == SCOPE_ROOT:
+            if self.has_channel_up():
+                return request, (self._uplink,), False
+            return request, (), True
         route = self.route(request.target)
         if route is ROUTE_SELF:
             return request, (), True

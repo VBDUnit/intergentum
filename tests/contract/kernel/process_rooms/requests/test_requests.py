@@ -6,13 +6,13 @@
 import asyncio
 
 from kernel.channels.errors import NoRouteError, RequestBoxLimitError
-from kernel.channels.kinds import SCOPE_TREE, SCOPE_WORLD
+from kernel.channels.kinds import SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD
 from kernel.channels.requests import RequestOutcome
 from kernel.settings import validate_block_settings
 from sync.threads import spawn_thread
 from tests.contract.kernel.process_rooms.requests._support import (PROTOCOL_NATIVE, SHORT, Peer, RequestsAsyncContractCase,
                                                                    RequestsContractCase, as_module, identity, is_reply,
-                                                                   is_request, reply_to, report, wait_until,
+                                                                   is_request, reply_to, report, request, wait_until,
                                                                    wait_until_async)
 from tests.contract.sync._support import deadline_sanity
 
@@ -185,6 +185,34 @@ class WorldRequestTest(RequestsAsyncContractCase):
         up.send_object(reply_to(req, identity(999), result='found-above'))
         outcome = await task
         self.assertEqual(outcome.replies, {identity(999): 'found-above'})
+
+    async def test_root_request_goes_up_until_there_is_no_uplink(self):
+        """Охват «корень»: у ребёнка — вверх (идентичность корня у контейнерного ребёнка невычислима), у корня — себе."""
+        kernel, up = self.make_requests_kernel(uplink=PROTOCOL_NATIVE)
+        with as_module('tester'):
+            task = asyncio.get_running_loop().create_task(kernel.channels.kernel_request_async(
+                'test.root', 1, scope=SCOPE_ROOT, deadline=SHORT))
+        req = (await up.next_unit_async(lambda unit: is_request(unit, 'test.root'))).value
+        self.assertEqual((req.scope, req.target), (SCOPE_ROOT, None))
+        up.send_object(reply_to(req, identity(1), result='root-says'))
+        self.assertEqual((await task).replies, {identity(1): 'root-says'})
+
+    async def test_root_request_at_the_root_is_executed_locally(self):
+        root, _ = self.make_requests_kernel()
+
+        async def handler(request, source):
+            return 'me-root'
+        root.channels.register_request_handler('test.root', handler)
+        with as_module('tester'):
+            outcome = await root.channels.kernel_request_async('test.root', 1, scope=SCOPE_ROOT)
+        self.assertEqual(outcome.replies, {root.channels.world_identity: 'me-root'})
+
+    async def test_root_request_from_above_is_misrouted(self):
+        kernel, up = self.make_requests_kernel(uplink=PROTOCOL_NATIVE)
+        req = request('test.root', scope=SCOPE_ROOT, initiator=identity(1))
+        up.send_object(req)
+        answer = (await up.next_unit_async(lambda unit: is_reply(unit, req.request_id))).value
+        self.assertTrue(answer.error.startswith('NoRouteError'), answer.error)
 
     async def test_world_request_requires_target(self):
         kernel, _ = self.make_requests_kernel()

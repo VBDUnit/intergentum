@@ -46,10 +46,13 @@ REQUEST_TOOL = 'tool'
 REQUEST_AGENT = 'agent'
 #: Номер запроса: 16 случайных байт инициатора, как номер волны и жетон лока.
 REQUEST_ID_BYTES = 16
-#: Охваты запроса: всё дерево (во все стороны, кроме источника; перепись по `forwarded`) либо адресно один мир.
+#: Охваты запроса: всё дерево (во все стороны, кроме источника; перепись по `forwarded`), адресно один мир по
+#: таблице, корень дерева («вверх, пока есть канал вверх»: идентичность корня у контейнерного ребёнка со своим
+#: хранилищем невычислима — у него свой «корень» хранилища).
 SCOPE_TREE = 'tree'
 SCOPE_WORLD = 'world'
-SCOPES = (SCOPE_TREE, SCOPE_WORLD)
+SCOPE_ROOT = 'root'
+SCOPES = (SCOPE_TREE, SCOPE_WORLD, SCOPE_ROOT)
 #: События доклада о поддереве.
 REPORT_ATTACHED = 'attached'
 REPORT_DETACHED = 'detached'

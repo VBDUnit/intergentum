@@ -13,7 +13,7 @@
 """
 import os
 
-from kernel.channels.kinds import SCOPE_TREE, SCOPE_WORLD, WorldReply, WorldRequest
+from kernel.channels.kinds import SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, WorldReply, WorldRequest
 from kernel.transport import KIND_OBJECT
 from kernel.world_lock import (KIND_DO, KIND_EXPIRED, KIND_FREEZE, KIND_RELEASE, KIND_REQUEST, KIND_THAW,
                                KIND_WITHDRAW)
@@ -102,7 +102,7 @@ def wave(kind, **payload):
     elif kind == KIND_EXPIRED:
         scope, target, reply = SCOPE_WORLD, kernel.channels.world_identity, False
     else:
-        scope, target, reply = SCOPE_WORLD, kernel.channels.root_identity, True
+        scope, target, reply = SCOPE_ROOT, None, True
     request = WorldRequest(os.urandom(16), _world(payload), scope, target, kind, dict(payload), 5.0, reply)
     _SENT[request.request_id] = (kind, dict(payload))
     return request
@@ -123,7 +123,9 @@ def _matches(kind, token):
             sent_kind, payload = _SENT[value.request_id]
             return sent_kind == REPLY_OF[kind] and (token is None or payload.get('token') == token)
         return predicate
-    return lambda unit: is_lock_request(unit, kind, token)
+    if kind in TREE_KINDS or kind in (KIND_REQUEST, KIND_RELEASE, KIND_WITHDRAW, KIND_EXPIRED):
+        return lambda unit: is_lock_request(unit, kind, token)
+    return lambda unit: Peer.is_wave(unit, kind)                 # обычная волна рассылки
 
 
 def _as_wave(unit, kind):
@@ -132,6 +134,8 @@ def _as_wave(unit, kind):
     value = unit.value
     if isinstance(value, WorldRequest):
         _SEEN[(value.kind, value.payload.get('token'))] = value
+        return unit
+    if isinstance(value, Wave):
         return unit
     sent_kind, payload = _SENT[value.request_id]
     view = {'token': payload.get('token'), 'world': list(value.world), 'children': value.forwarded}

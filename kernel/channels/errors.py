@@ -1,6 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Ошибки канала процесса и рассылки (ТЗ 1.14 §1 п.3–8; записка `design_process_rooms.md`)."""
+"""Ошибки канала процесса и рассылки (ТЗ 1.14 §1 п.3–8; записка `design_process_rooms.md`); ошибки слоя запросов
+(ТЗ 1.15е) и текст ошибки для ответа."""
+
+
+def error_text(error):
+    """Текст ошибки в ответе мира: класс и причина — по нему инициатор поднимает свой класс (лок) или читает."""
+    return f'{type(error).__name__}: {error}'
+
 
 
 class ChannelError(Exception):

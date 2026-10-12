@@ -40,6 +40,16 @@ class LayoutTest(FmaosTestCase):
         self.assertEqual([v.format() for v in rules_imports.RULE_THREADS.check(as_elsewhere)], [],
                          'тропа написана примитивами слоя sync: исключение линтера ей не нужно')
 
+    def test_lock_has_one_mailbox_mechanism_not_two(self):
+        """ТЗ 1.15е §5 п.5: ящик инициатора и ожидание гранта — ящик запросов менеджера каналов; своих копий у лока нет."""
+        import kernel.world_lock.ack_thread as ack_thread
+        import kernel.world_lock.manager as manager
+        for module in (ack_thread, manager):
+            self.assertFalse(hasattr(module, 'AckCollector'), 'AckCollector удалён, не продублирован')
+        source = open(manager.__file__, encoding='utf-8').read()
+        for name in ('_pending', '_collector', 'AckCollector', 'send_wave'):
+            self.assertNotIn(name, source, f'{name}: у лока нет своей копии механизма ящика или волн')
+
     def test_world_lock_subsystem_starts_after_rooms_and_before_rules(self):
         names = [name for name, _ in Kernel.SUBSYSTEMS]
         self.assertIn('world_lock', names)

@@ -76,10 +76,10 @@ class ExecutivePhaseTest(WorldLockContractCase):
         self.assertIsNone(self.wave_from(peer_a, WAVE_DO, 0.2), 'внук ещё не доложил — такт 2 не начат')
         peer_a.send_object(wave(WAVE_FROZEN, token=token.value, world=['a', 'grand'], children=0))
         self.assertIsNotNone(self.wave_from(peer_a, WAVE_DO), 'доложили все — «делай X»')
-        peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a'], result={room_id.value: False}))
+        peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a'], children=1, result={room_id.value: False}))
         peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a', 'grand'], result={room_id.value: False}))
         self.wave_from(peer_a, WAVE_THAW)
-        peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a']))
+        peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a'], children=1))
         peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a', 'grand']))
         self.assertEqual(carrier.result(deadline_sanity()), {room_id: True})
 

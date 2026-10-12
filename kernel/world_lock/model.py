@@ -1,40 +1,37 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Модель мирового лока (арх 040 §5б; навык `kernel-lock` §7–§9; записка `design_snapshots_and_world_lock.md` §1):
-грант-токен, типы волн, ошибки.
+"""Модель мирового лока (арх 040 §5б; навык `kernel-lock` §7–§9; записка `design_snapshots_and_world_lock.md` §1, §10):
+грант-токен, виды запросов, ошибки.
 
-Все служебные сообщения лока — волны рассылки 1.14 с типами `world_lock.*` (записка §1.1): новых видов объектов
-канала нет, доставку и пересылку делает механика рассылки, дедуп по номеру волны гасит эхо. Нагрузка волны — словарь
-значений 078 с ключами ниже.
+С 1.15е (ТЗ §2.7) служебные сообщения лока — запросы слоя запросов (`WorldRequest` / `WorldReply`), не волны: «замри»,
+«делай X», «отомри» — охватом «всё дерево» с ответами «залочился» / «сделано» / «разлочился» и переписью по
+`forwarded`; запрос гранта, освобождение и отзыв — адресно корню с ответом арбитра (грант — отложенный ответ на
+запрос); «отмер» — адресно инициатору без ответа. Нагрузка запроса — словарь значений 078 с ключами ниже.
 """
 import dataclasses
 
-#: Длина значения грант-токена: 16 случайных байт процесса-просителя (как номер волны).
+#: Длина значения грант-токена: 16 случайных байт процесса-просителя (как номер запроса).
 TOKEN_BYTES = 16
+#: Потолок декоратора носителей класса `_long_atomic`: собственный дедлайн операции несёт токен и соблюдается
+#: ожиданиями фазы; потолок — страховка от бесконечности, как у любого `_long_atomic`. Здесь, а не в менеджере:
+#: носители других подсистем (снимки) берут его без импорта менеджера — иначе кольцо импортов через каналы.
+CARRIER_DEADLINE_CEILING = 3600.0
 
-WAVE_REQUEST = 'world_lock.request'      # проситель → арбитр: token, deadline, world
-WAVE_GRANT = 'world_lock.grant'          # арбитр → проситель: token
-WAVE_RELEASE = 'world_lock.release'      # держатель гранта → арбитр: token
-WAVE_FREEZE = 'world_lock.freeze'        # инициатор → каждый мир: token, self_release («замри»)
-WAVE_FROZEN = 'world_lock.frozen'        # мир → инициатор: token, world, children («залочился»)
-WAVE_DO = 'world_lock.do'                # инициатор → каждый мир: token, operation, arguments («делай X»)
-WAVE_DONE = 'world_lock.done'            # мир → инициатор: token, world, result | error
-WAVE_THAW = 'world_lock.thaw'            # инициатор → каждый мир: token («отомри»)
-WAVE_THAWED = 'world_lock.thawed'        # мир → инициатор: token, world («разлочился»)
-WAVE_EXPIRED = 'world_lock.expired'      # мир, отпустивший сам: token, world («отмер по таймауту»)
-WAVE_WITHDRAW = 'world_lock.withdraw'    # проситель → арбитр: token (не дождался гранта — отзыв запроса, ТЗ §1 п.30)
-WAVE_KINDS = (WAVE_REQUEST, WAVE_GRANT, WAVE_RELEASE, WAVE_FREEZE, WAVE_FROZEN, WAVE_DO, WAVE_DONE, WAVE_THAW,
-              WAVE_THAWED, WAVE_EXPIRED, WAVE_WITHDRAW)
+KIND_REQUEST = 'world_lock.request'      # проситель → арбитр: token, deadline, world; ответ — грант (отложенный)
+KIND_RELEASE = 'world_lock.release'      # держатель гранта → арбитр: token; ответ — подтверждение | ошибка
+KIND_WITHDRAW = 'world_lock.withdraw'    # проситель → арбитр: token (не дождался гранта — отзыв, ТЗ §1 п.30)
+KIND_FREEZE = 'world_lock.freeze'        # инициатор → каждый мир: token, self_release; ответ — «залочился»
+KIND_DO = 'world_lock.do'                # инициатор → каждый мир: token, operation, arguments; ответ — «сделано»
+KIND_THAW = 'world_lock.thaw'            # инициатор → каждый мир: token; ответ — «разлочился»
+KIND_EXPIRED = 'world_lock.expired'      # мир, отпустивший сам → инициатор: token, world (без ответа)
+REQUEST_KINDS = (KIND_REQUEST, KIND_RELEASE, KIND_WITHDRAW, KIND_FREEZE, KIND_DO, KIND_THAW, KIND_EXPIRED)
 
 KEY_TOKEN = 'token'
 KEY_DEADLINE = 'deadline'
 KEY_WORLD = 'world'
-KEY_CHILDREN = 'children'
 KEY_SELF_RELEASE = 'self_release'
 KEY_OPERATION = 'operation'
 KEY_ARGUMENTS = 'arguments'
-KEY_RESULT = 'result'
-KEY_ERROR = 'error'
 
 #: Имя операции держателя замка на время «замри» (видно в `kernel.lock.current_operation()` и диагностике).
 FREEZE_OPERATION = 'world_lock.freeze'
@@ -62,6 +59,11 @@ class WorldLockAbortedError(WorldLockError):
     def __init__(self, text, missing=()):
         super().__init__(text)
         self.missing = tuple(missing)
+
+
+class NotFrozenError(WorldLockError):
+    """«Делай X» или «отомри» пришли в мир, который этим токеном не замер: честный отказ вместо молчания (1.15е §2.7),
+    чтобы перепись инициатора не ждала его до дедлайна."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

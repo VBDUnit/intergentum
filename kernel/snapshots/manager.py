@@ -43,7 +43,7 @@ from kernel.snapshots.model import (ACTION_CAPTURE, CAPTURE_CONTEXT_CREATING, CO
 from kernel.snapshots.settings import CaptureSettings, LoadParams
 from kernel.snapshots.storage import SnapshotReader, SnapshotWriter
 from kernel.snapshots.transport import ApplySnapshot, CaptureCommand, ChildFrame
-from kernel.world_lock.manager import CARRIER_DEADLINE_CEILING
+from kernel.world_lock.model import CARRIER_DEADLINE_CEILING
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
 from sync.mailbox import Mailbox

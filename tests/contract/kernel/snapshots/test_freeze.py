@@ -116,10 +116,13 @@ class FreezeInitiatorTest(_FreezeMixin, CascadeContractCase):
         self.assertIsNotNone(self.wave_from(peer_b, WAVE_FREEZE))      # b молчит: «залочился» не шлёт
         self._frozen(peer_a, token, 'a')
         self._do(peer_a, token, context)
+        self.assertIsNotNone(self.wave_from(peer_b, WAVE_DO), '«делай X» уходит всем')
+        peer_b.send_object(wave(WAVE_DONE, token=token.value, world=['b'], error='NotFrozenError: не замер'))   # 1.15е: незамерший отвечает сразу
         peer_a.send_object(ChildFrame(context.id, FRAME_I, 1, None, CHILD_I, token.value))
         peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a'], result={'number': 1, 'missing': []}))
         self.assertIsNotNone(self.wave_from(peer_a, WAVE_THAW))
         self.assertIsNotNone(self.wave_from(peer_b, WAVE_THAW), '«отомри» уходит всем, и молчавшему тоже')
+        peer_b.send_object(wave(WAVE_THAWED, token=token.value, world=['b'], error='NotFrozenError: не замер'))
         peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a']))
         _tail, main = carrier.result(deadline_sanity())
         self.assertEqual(self.header(main).coherence, (COHERENCE_FROZEN, False, ('b',)),

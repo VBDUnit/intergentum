@@ -1,51 +1,75 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""`KernelWorldLockManager` — мировой лок (арх 040 §5б; навык `kernel-lock` §7–§9; ТЗ 1.15 §2.2; записка
-`design_snapshots_and_world_lock.md` §1–§2).
+"""`KernelWorldLockManager` — мировой лок (арх 040 §5б; навык `kernel-lock` §7–§9; ТЗ 1.15 §2.2, ТЗ 1.15е §2.7;
+записка `design_snapshots_and_world_lock.md` §1, §10).
 
 Обобщение процессных `KernelLock` над деревом миров: подготовительная фаза — асинхронная (грант у арбитра корня,
 ожидание живым), исполнительная — синхронная под своим замком в четыре такта: «замри» → все «залочились» → «делай X»
-→ все «сделали» → «отомри» → все «разлочились». Служебные сообщения — волны рассылки `world_lock.*`; грант-волны
-(запрос, грант, освобождение) обрабатываются задачами цикла — у арбитра они меняют его состояние под `KernelLock`;
-волны исполнительной фазы — в потоке читателя канала, мимо цикла (поточная тропа `ack_thread.py`).
+→ все «сделали» → «отомри» → все «разлочились». Транспорт — слой запросов (1.15е): такты — запросы охватом «всё
+дерево» с переписью по `forwarded`, грант-запросы — адресно корню; инициатор ждёт поточной тропой ящика запросов
+(`request_from_thread`, луп стоит намеренно); «замри» / «делай X» / «отомри» принимает поточный обработчик в потоке
+читателя канала и отдаёт потоку-держателю (`ack_thread.py`); грант — отложенный ответ арбитра.
 """
 import collections
 
 from kernel import system_acts
 from kernel.atomic import atomic_operation, detached_context, long_atomic_operation
+from kernel.channels.errors import ReplyError, error_text
 from kernel.entities.identifiers import Identifier
 from kernel.entities.random import process_random_bytes
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
-from kernel.world_lock.ack_thread import COMMAND_DO, COMMAND_NOTE, COMMAND_THAW, AckCollector, FreezeHolder
+from kernel.world_lock.ack_thread import COMMAND_DO, COMMAND_NOTE, COMMAND_THAW, FreezeHolder
 from kernel.world_lock.arbiter import Arbiter
-from kernel.world_lock.model import (KEY_ARGUMENTS, KEY_DEADLINE, KEY_OPERATION, KEY_SELF_RELEASE, KEY_TOKEN,
-                                     KEY_WORLD, TOKEN_BYTES, WAVE_DO, WAVE_DONE, WAVE_EXPIRED, WAVE_FREEZE,
-                                     WAVE_FROZEN, WAVE_GRANT, WAVE_RELEASE, WAVE_REQUEST, WAVE_THAW, WAVE_THAWED,
-                                     WAVE_WITHDRAW, GrantToken, WorldLockAbortedError, WorldLockError,
-                                     WorldLockNestedError, WorldLockTimeoutError, WorldLockTokenError)
-from sync.async_floor import AsyncManualResetEvent
-from sync.base import resolve_quantum
+from kernel.world_lock.model import (CARRIER_DEADLINE_CEILING, KEY_ARGUMENTS, KEY_DEADLINE, KEY_OPERATION, KEY_SELF_RELEASE, KEY_TOKEN,
+                                     KEY_WORLD, KIND_DO, KIND_EXPIRED, KIND_FREEZE, KIND_RELEASE, KIND_REQUEST,
+                                     KIND_THAW, KIND_WITHDRAW, TOKEN_BYTES, GrantToken, NotFrozenError,
+                                     WorldLockAbortedError, WorldLockError, WorldLockNestedError,
+                                     WorldLockTimeoutError, WorldLockTokenError)
 from sync.collections_rw import ReadWriteDict
+from sync.mailbox import Mailbox
 from sync.tasks import TaskHandle
 from sync.threads import spawn_thread
 from sync.timers import AsyncPeriodicTimer
 
-#: Потолок декоратора носителей класса `_long_atomic`: собственный дедлайн операции несёт токен и соблюдается
-#: ожиданиями фазы; потолок — страховка от бесконечности, как у любого `_long_atomic`.
-CARRIER_DEADLINE_CEILING = 3600.0
 #: Операция «есть ли активности» по текстам идентификаторов — первый носитель мирового лока (040 §5б).
 OPERATION_EXISTS_MANY = 'activities.exists_many'
 #: Итог исполнительной фазы: `done` — `{идентичность мира: (результат, ошибка)}` без своего мира, `missing` —
 #: перечень миров без «сделано» (источники молчавших каналов и идентичности замерших, но не ответивших),
 #: `local_result` — итог локальной части инициатора (`None`, если её не было).
 LockedOutcome = collections.namedtuple('LockedOutcome', 'done missing local_result')
+#: Ошибки арбитра, которые проситель получает текстом в ответе и поднимает своим классом.
+_REPLY_ERRORS = {cls.__name__: cls for cls in (WorldLockNestedError, WorldLockTokenError, NotFrozenError)}
 
 
 def _check_seconds(name, value, what):
     if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
         raise ValueError(f'{what} ({name}) — положительные секунды, получено {value!r}')
+
+
+def _world_text(world):
+    return '/'.join(str(part) for part in world)
+
+
+class _LocalGrant:
+    """Проситель-корень ждёт грант у своего же арбитра без запросов и задач (040 §5б: корень сам себе — вырожденный
+    вызов арбитра): ответчик, кладущий грант в почтовый ящик просителя."""
+
+    __slots__ = ('_box',)
+
+    def __init__(self, box):
+        self._box = box
+
+    def reply(self, result=None, *, error=None, forwarded=0):
+        self._box.post(error if error is not None else result)
+
+
+def _raise_reply_error(error, default=WorldLockError):
+    """Ошибка мира из ответа — своим классом, если он известен лока; иначе общей."""
+    text = str(error)
+    name, _sep, _rest = text.partition(':')
+    raise _REPLY_ERRORS.get(name, default)(text)
 
 
 class KernelWorldLockManager(KernelSubsystem):
@@ -59,9 +83,10 @@ class KernelWorldLockManager(KernelSubsystem):
         self._arbiter = None
         self._timer = None
         self._grant = None                                  # GrantToken, который держит этот мир
-        self._pending = ReadWriteDict('world_lock.pending')  # значение токена → AsyncManualResetEvent просителя
+        #: Корень: ответчики просителей, стоящих в очереди арбитра (значение токена → ответчик) — грант отвечает им.
+        self._waiting = ReadWriteDict('world_lock.waiting')
         self._holder = None                                 # FreezeHolder на время «замри»
-        self._collector = None                              # AckCollector инициатора на время исполнительной фазы
+        self._initiating = None                             # значение токена идущей исполнительной фазы инициатора
         #: Закрытый реестр операций «делай X» (записка §1.7): имя → вызываемое над ядром и аргументами.
         self._operations = {OPERATION_EXISTS_MANY: self._exists_many}
 
@@ -69,15 +94,11 @@ class KernelWorldLockManager(KernelSubsystem):
 
     def _start(self):
         channels = self._kernel.channels
-        channels.register_wave_handler(WAVE_REQUEST, self._on_request)
-        channels.register_wave_handler(WAVE_GRANT, self._on_grant)
-        channels.register_wave_handler(WAVE_RELEASE, self._on_release)
-        channels.register_wave_handler(WAVE_WITHDRAW, self._on_withdraw)
-        channels.register_wave_handler(WAVE_FREEZE, self._on_freeze, relay=False)
-        channels.register_wave_handler(WAVE_DO, self._on_do)
-        channels.register_wave_handler(WAVE_THAW, self._on_thaw)
-        for kind in (WAVE_FROZEN, WAVE_DONE, WAVE_THAWED, WAVE_EXPIRED):
-            channels.register_wave_handler(kind, self._on_ack)
+        for kind, handler in ((KIND_REQUEST, self._on_request), (KIND_RELEASE, self._on_release),
+                              (KIND_WITHDRAW, self._on_withdraw), (KIND_FREEZE, self._on_freeze),
+                              (KIND_DO, self._on_do), (KIND_THAW, self._on_thaw)):
+            channels.register_request_handler(kind, handler, threaded=True)
+        channels.register_request_handler(KIND_EXPIRED, self._on_expired_async)
         if not channels.has_channel_up():
             self._arbiter = Arbiter()
             self._timer = AsyncPeriodicTimer(self._margin / 2, self._expire_tick_async, name='world_lock.expiry',
@@ -152,23 +173,48 @@ class KernelWorldLockManager(KernelSubsystem):
             self._deliver_grant(following)
 
     def _deliver_grant(self, token_value):
-        """Грант: своему просителю — побудкой его ожидания; чужому миру — волной."""
+        """Грант следующему: отложенный ответ на его запрос; просителя, отозвавшего запрос, уже нет — тишина."""
         if token_value is None:
             return
-        found, event = self._pending.try_get(token_value)
+        found, responder = self._waiting.try_remove(token_value)
         if found:
-            self._wake(event)
-        else:
-            self.send_wave(WAVE_GRANT, {KEY_TOKEN: token_value})
-
-    def _wake(self, event):
-        loop = self._kernel.event_loop
-        if loop is not None:
-            event.set_from_thread(loop)
-        else:
-            event.set()
+            responder.reply(result=True)
 
     # --- двери: подготовительная фаза ---
+
+    async def _ask_root_async(self, kind, payload, deadline):
+        """Запрос арбитру корня адресно; ошибка арбитра — своим классом. Корень сам себе — вырожденный вызов арбитра
+        без запросов (040 §5б): грант сразу либо ожидание в почтовом ящике просителя."""
+        from kernel.channels.kinds import SCOPE_ROOT
+        if self._arbiter is not None:
+            return await self._ask_self_async(kind, payload, deadline)
+        outcome = await self._kernel.channels.kernel_request_async(kind, payload, scope=SCOPE_ROOT, deadline=deadline)
+        for result in outcome.replies.values():
+            if isinstance(result, ReplyError):
+                _raise_reply_error(result)
+            return result
+        return None
+
+    async def _ask_self_async(self, kind, payload, deadline):
+        import asyncio
+        token_value = payload[KEY_TOKEN]
+        if kind == KIND_REQUEST:
+            if self._arbiter_request_atomic(token_value, float(payload[KEY_DEADLINE]), tuple(payload[KEY_WORLD])):
+                return True
+            box = Mailbox('world_lock.grant_wait', loop=asyncio.get_running_loop())
+            self._waiting.set(token_value, _LocalGrant(box))
+            try:
+                if not await box.wait_async(lambda inbox: inbox.size() > 0, self._kernel.is_alive, deadline):
+                    return None
+            finally:
+                self._waiting.try_remove(token_value)
+            return box.drain()[0]
+        if kind == KIND_RELEASE:
+            self._deliver_grant(self._arbiter_release_atomic(token_value))
+            return True
+        self._waiting.try_remove(token_value)
+        self._deliver_grant(self._arbiter_withdraw_atomic(token_value))
+        return True
 
     async def kernel_world_lock_acquire_async(self, queue_timeout, deadline=None):
         """Захват мирового лока (арх 040 §5б): грант у арбитра корня — сразу или по очереди; ожидание — живым.
@@ -183,56 +229,21 @@ class KernelWorldLockManager(KernelSubsystem):
             raise WorldLockNestedError('вложенный захват мирового лока: этот мир уже держит грант '
                                        '(арх 040 §5б: вложенные захваты запрещены)')
         token = GrantToken(process_random_bytes(TOKEN_BYTES), float(deadline))
-        event = AsyncManualResetEvent('world_lock.grant_wait')
-        self._pending.set(token.value, event)
-        try:
-            if self._arbiter is not None:
-                granted = self._arbiter_request_atomic(token.value, token.deadline, self.world_identity)
-            else:
-                self.send_wave(WAVE_REQUEST, {KEY_TOKEN: token.value, KEY_DEADLINE: token.deadline,
-                                              KEY_WORLD: self.world_identity_value()})
-                granted = False
-            if not granted:
-                granted = await self._await_grant(event, float(queue_timeout))
-        finally:
-            self._pending.try_remove(token.value)
+        granted = await self._ask_root_async(KIND_REQUEST, {KEY_TOKEN: token.value, KEY_DEADLINE: token.deadline,
+                                                            KEY_WORLD: self.world_identity_value()},
+                                             float(queue_timeout))
         if not granted:
-            self._withdraw(token.value)
+            await self._ask_root_async(KIND_WITHDRAW, {KEY_TOKEN: token.value}, self._ack_deadline)
             raise WorldLockTimeoutError(f'мировой лок: грант не получен за {queue_timeout} с ожидания в очереди '
                                         f'арбитра — запрос отозван (ТЗ 1.15 §1 п.30)')
         self._grant = token
         return token
 
-    async def _await_grant(self, event, seconds):
-        """Ждать побудки гранта не дольше `seconds`, квантами с проверкой «ядро живо» (Правило 3): `True` — грант."""
-        deadline = system_acts.monotonic() + seconds
-        quantum = resolve_quantum(None)
-        while True:
-            remaining = deadline - system_acts.monotonic()
-            if remaining <= 0:
-                return event.try_wait()
-            if await event.try_wait_for(min(remaining, quantum)):
-                return True
-            if not self._kernel.is_alive():
-                return event.try_wait()
-
-    def _withdraw(self, token_value):
-        """Отзыв запроса, не дождавшегося гранта: корень — у своего арбитра (успевший стать держателем токен — отдан
-        следующему), ребёнок — волной `withdraw` вверх; грант, долетевший после, игнорируется (запроса в ожидающих нет)."""
-        if self._arbiter is not None:
-            self._deliver_grant(self._arbiter_withdraw_atomic(token_value))
-        else:
-            self.send_wave(WAVE_WITHDRAW, {KEY_TOKEN: token_value})
-
     async def kernel_world_lock_release_async(self, token):
         """Освобождение мирового лока держателем; чужой или уже отданный токен — `WorldLockTokenError`."""
         self._check_own_token(token)
         self._grant = None
-        if self._arbiter is not None:
-            following = self._arbiter_release_atomic(token.value)
-            self._deliver_grant(following)
-        else:
-            self.send_wave(WAVE_RELEASE, {KEY_TOKEN: token.value})
+        await self._ask_root_async(KIND_RELEASE, {KEY_TOKEN: token.value}, None)
 
     def _check_own_token(self, token):
         if not isinstance(token, GrantToken):
@@ -291,6 +302,12 @@ class KernelWorldLockManager(KernelSubsystem):
 
     # --- исполнительная фаза инициатора (под своим KernelLock, из тела носителя класса _long_atomic) ---
 
+    def _tact(self, kind, payload, deadline, reply=True):
+        """Такт исполнительной фазы: запрос дереву поточной тропой (луп стоит намеренно)."""
+        from kernel.channels.kinds import SCOPE_TREE
+        return self._kernel.channels.request_from_thread(kind, payload, scope=SCOPE_TREE, deadline=max(0.0, deadline),
+                                                         reply=reply)
+
     def _run_locked(self, token, operation, arguments, *, local=None, abort_on_incomplete=True):
         """Четыре такта по дереву; вернуть `LockedOutcome`: ответы миров без своего, перечень миров без «сделано» и
         итог локальной части. `local(done, missing)` — вызываемое инициатора, исполняется **после** сбора «сделано»
@@ -298,105 +315,117 @@ class KernelWorldLockManager(KernelSubsystem):
         операции (ТЗ 1.15 §1 п.37): неполный первый такт отменяет её (`WorldLockAbortedError`, «отомри»
         подтвердившим) либо нет — «делай X» уходит замершим, неответившие — в перечень, «отомри» — всем."""
         self._check_own_token(token)
-        if self._collector is not None:
+        if self._initiating is not None:
             raise WorldLockError('исполнительная фаза мирового лока уже идёт в этом мире')
-        channels = self._kernel.channels
-        targets = channels.world_channels()
-        if not targets:
+        if not self._kernel.channels.world_channels():
             return LockedOutcome({}, (), local({}, ()) if local is not None else None)
         started = system_acts.monotonic()
-        collector = AckCollector(token.value, targets)
-        self._collector = collector
+        self._initiating = token.value
         try:
-            freeze = channels.make_wave(WAVE_FREEZE, {KEY_TOKEN: token.value, KEY_SELF_RELEASE: self._self_release})
-            channels.relay_wave_to(freeze, targets)
-            if not collector.wait_for(lambda state: state.pending <= 0, self._ack_deadline):
-                silent = collector.silent_channels()
-                if abort_on_incomplete:
-                    self.send_wave(WAVE_THAW, {KEY_TOKEN: token.value})
-                    text = (f'мировой лок: за {self._ack_deadline} с не подтвердили «замри» {collector.pending} '
-                            f'мир(ов); каналы без доклада: {list(silent)}; операция «{operation}» отменена, '
-                            f'подтвердившим послано «отомри»')
-                    self.note(SEVERITY_WARNING, 'world_lock.aborted', text)
-                    raise WorldLockAbortedError(text, missing=silent)
-            expected = len(collector.frozen)
-            if expected:
-                self.send_wave(WAVE_DO, {KEY_TOKEN: token.value, KEY_OPERATION: operation, KEY_ARGUMENTS: arguments})
-                remaining = started + token.deadline - system_acts.monotonic()
-                if not collector.wait_for(lambda state: len(state.done) >= expected, remaining):
+            freeze = self._tact(KIND_FREEZE, {KEY_TOKEN: token.value, KEY_SELF_RELEASE: self._self_release},
+                                self._ack_deadline)
+            frozen = tuple(world for world, result in freeze.replies.items() if not isinstance(result, ReplyError))
+            if (freeze.missing or freeze.pending) and abort_on_incomplete:
+                self._tact(KIND_THAW, {KEY_TOKEN: token.value}, 0.0, reply=False)
+                text = (f'мировой лок: за {self._ack_deadline} с не подтвердили «замри» '
+                        f'{len(freeze.missing) + freeze.pending} мир(ов); каналы без доклада: {list(freeze.missing)}; '
+                        f'операция «{operation}» отменена, подтвердившим послано «отомри»')
+                self.note(SEVERITY_WARNING, 'world_lock.aborted', text)
+                raise WorldLockAbortedError(text, missing=freeze.missing)
+            done = {}
+            if frozen:
+                outcome = self._tact(KIND_DO, {KEY_TOKEN: token.value, KEY_OPERATION: operation,
+                                               KEY_ARGUMENTS: arguments},
+                                     started + token.deadline - system_acts.monotonic())
+                for world, result in outcome.replies.items():
+                    if world in frozen:
+                        done[world] = (None, str(result)) if isinstance(result, ReplyError) else (result, None)
+                if len(done) < len(frozen):
                     self.note(SEVERITY_WARNING, 'world_lock.results_incomplete',
-                              f'мировой лок: к дедлайну операции ответили {len(collector.done)} из {expected} миров')
-            missing = collector.missing_worlds()
-            local_result = local(dict(collector.done), missing) if local is not None else None
-            self.send_wave(WAVE_THAW, {KEY_TOKEN: token.value})
-            if expected and not collector.wait_for(lambda state: state.thawed >= expected, self._ack_deadline):
+                              f'мировой лок: к дедлайну операции ответили {len(done)} из {len(frozen)} миров')
+            missing = list(freeze.missing)
+            for world in frozen:
+                if world not in done and _world_text(world) not in missing:
+                    missing.append(_world_text(world))
+            missing = tuple(missing)
+            local_result = local(dict(done), missing) if local is not None else None
+            thaw = self._tact(KIND_THAW, {KEY_TOKEN: token.value}, self._ack_deadline)
+            thawed = sum(1 for world, result in thaw.replies.items()
+                         if world in frozen and not isinstance(result, ReplyError))
+            if frozen and thawed < len(frozen):
                 self.note(SEVERITY_WARNING, 'world_lock.thaw_incomplete',
-                          f'мировой лок: «разлочился» прислали {collector.thawed} из {expected} миров '
+                          f'мировой лок: «разлочился» прислали {thawed} из {len(frozen)} миров '
                           f'(остальные отпустят замок сами по длительности)')
-            return LockedOutcome(dict(collector.done), missing, local_result)
+            return LockedOutcome(dict(done), missing, local_result)
         finally:
-            self._collector = None
+            self._initiating = None
 
-    # --- волны: обработчики ---
-
-    def send_wave(self, kind, payload):
-        """Волна лока из любого потока (без локального события: это служебный трафик ядра, не событие модулям)."""
-        self._kernel.channels.send_wave_from_any_thread(kind, payload)
+    # --- запросы: обработчики (поточные — в потоке читателя; арбитр — задачей цикла под замком корня) ---
 
     def _later(self, fn, *args, reason):
         handle = TaskHandle(f'world_lock:{fn.__name__}')
         schedule_or_defer_kernel_task(self._kernel, handle, fn, args, context=detached_context(), reason=reason)
 
-    def _on_request(self, wave, source):
+    def _on_request(self, request, source, responder):
         if self._arbiter is None:
-            return                                          # транзит вверх сделала рассылка
-        self._later(self._handle_request_async, wave.payload, reason='запросе мирового лока')
+            responder.reply(error=error_text(WorldLockError('запрос гранта пришёл не корню: маршрут к арбитру нарушен')))
+            return
+        self._later(self._handle_request_async, request, responder, reason='запросе мирового лока')
 
-    async def _handle_request_async(self, payload):
+    async def _handle_request_async(self, request, responder):
+        payload = request.payload
         try:
             granted = self._arbiter_request_atomic(payload[KEY_TOKEN], float(payload[KEY_DEADLINE]),
                                                    tuple(payload.get(KEY_WORLD) or ()))
-        except WorldLockNestedError:
-            return                                          # повтор того же запроса (эхо) — тишина
+        except WorldLockNestedError as error:
+            responder.reply(error=error_text(error))
+            return
         if granted:
-            self._deliver_grant(payload[KEY_TOKEN])
+            responder.reply(result=True)
+        else:
+            self._waiting.set(payload[KEY_TOKEN], responder)
 
-    def _on_grant(self, wave, source):
-        found, event = self._pending.try_get(wave.payload[KEY_TOKEN])
-        if found:
-            self._wake(event)
-
-    def _on_release(self, wave, source):
+    def _on_release(self, request, source, responder):
         if self._arbiter is None:
+            responder.reply(error=error_text(WorldLockError('освобождение пришло не корню: маршрут к арбитру нарушен')))
             return
-        self._later(self._handle_release_async, wave.payload, reason='освобождении мирового лока')
+        self._later(self._handle_release_async, request, responder, reason='освобождении мирового лока')
 
-    async def _handle_release_async(self, payload):
+    async def _handle_release_async(self, request, responder):
+        token_value = request.payload[KEY_TOKEN]
         try:
-            following = self._arbiter_release_atomic(payload[KEY_TOKEN])
-        except WorldLockTokenError:
+            following = self._arbiter_release_atomic(token_value)
+        except WorldLockTokenError as error:
             self.note(SEVERITY_WARNING, 'world_lock.stale_release',
-                      f'освобождение мирового лока чужим или протухшим токеном {payload[KEY_TOKEN].hex()} — отказано')
+                      f'освобождение мирового лока чужим или протухшим токеном {token_value.hex()} — отказано')
+            responder.reply(error=error_text(error))
             return
+        responder.reply(result=True)
         self._deliver_grant(following)
 
-    def _on_withdraw(self, wave, source):
+    def _on_withdraw(self, request, source, responder):
         if self._arbiter is None:
+            responder.reply(error=error_text(WorldLockError('отзыв пришёл не корню: маршрут к арбитру нарушен')))
             return
-        self._later(self._handle_withdraw_async, wave.payload, reason='отзыве запроса мирового лока')
+        self._later(self._handle_withdraw_async, request, responder, reason='отзыве запроса мирового лока')
 
-    async def _handle_withdraw_async(self, payload):
-        self._deliver_grant(self._arbiter_withdraw_atomic(payload[KEY_TOKEN]))
+    async def _handle_withdraw_async(self, request, responder):
+        token_value = request.payload[KEY_TOKEN]
+        following = self._arbiter_withdraw_atomic(token_value)
+        self._waiting.try_remove(token_value)               # отозвавший грант не ждёт — ответчик забыт без ответа
+        responder.reply(result=True)
+        self._deliver_grant(following)
 
-    def _on_freeze(self, wave, source):
+    def _on_freeze(self, request, source, responder):
         holder = self._holder
         if holder is not None and not holder.finished:
-            if holder.token != wave.payload[KEY_TOKEN]:
+            if holder.token != request.payload[KEY_TOKEN]:
                 holder.post(COMMAND_NOTE, (SEVERITY_WARNING, 'world_lock.double_freeze',
                                            'второе «замри» с другим токеном, пока мир стоит: лок эксклюзивен по '
-                                           'построению — волна отвергнута (рассинхрон миров)'))
+                                           'построению — запрос отвергнут (рассинхрон миров)'))
+            responder.reply(error=error_text(WorldLockError('мир уже стоит под другим «замри»')))
             return
-        holder = FreezeHolder(self, wave, source)
+        holder = FreezeHolder(self, request, responder.channel, responder)
         self._holder = holder
         spawn_thread(holder.run, sanity=self._kernel.is_alive, name='world_lock.holder')
 
@@ -404,27 +433,43 @@ class KernelWorldLockManager(KernelSubsystem):
         if self._holder is holder:
             self._holder = None
 
-    def _on_do(self, wave, source):
+    def _to_holder(self, command, request, responder):
+        """«Делай X» / «отомри»: переслать дальше (запрос дереву), отдать держателю с этим токеном или честно отказать —
+        незамерший этим токеном мир не молчит (ТЗ 1.15е §2.7), иначе перепись инициатора ждала бы его до дедлайна."""
+        forwarded = responder.relay(self._kernel.channels.world_channels())
         holder = self._holder
-        if holder is not None and not holder.finished and holder.token == wave.payload[KEY_TOKEN]:
-            holder.post(COMMAND_DO, wave.payload)
+        if holder is not None and not holder.finished and holder.token == request.payload[KEY_TOKEN]:
+            holder.post(command, (request, responder, forwarded))
+            return
+        responder.reply(error=error_text(NotFrozenError('мир не замер этим токеном: «делай X» и «отомри» не к нему')),
+                        forwarded=forwarded)
 
-    def _on_thaw(self, wave, source):
-        holder = self._holder
-        if holder is not None and not holder.finished and holder.token == wave.payload[KEY_TOKEN]:
-            holder.post(COMMAND_THAW)
+    def _on_do(self, request, source, responder):
+        self._to_holder(COMMAND_DO, request, responder)
 
-    def _on_ack(self, wave, source):
-        collector = self._collector
-        if collector is not None and collector.token == wave.payload[KEY_TOKEN]:
-            collector.offer(wave.kind, wave.payload, source)
-        elif wave.kind == WAVE_EXPIRED and self._holder is None and self._collector is None:
-            self._later(self._note_async, SEVERITY_INFO, 'world_lock.child_expired',
-                        f'мир {wave.payload.get(KEY_WORLD)} отпустил замок сам (токен {wave.payload[KEY_TOKEN].hex()})',
-                        reason='докладе о самоотпуске')
+    def _on_thaw(self, request, source, responder):
+        self._to_holder(COMMAND_THAW, request, responder)
 
-    async def _note_async(self, severity, code, text):
-        self.note(severity, code, text)
+    def send_expired(self, token_value, initiator, channel):
+        """Из потока-держателя: «отмер» инициатору адресно, без ответа — в канал, откуда пришло «замри» (обратный
+        путь по построению; транзит дальше ведёт по идентичности инициатора)."""
+        from kernel.channels.kinds import REQUEST_ID_BYTES, SCOPE_WORLD, WorldRequest
+        channels = self._kernel.channels
+        request = WorldRequest(process_random_bytes(REQUEST_ID_BYTES), channels.world_identity, SCOPE_WORLD, initiator,
+                               KIND_EXPIRED, {KEY_TOKEN: token_value, KEY_WORLD: channels.world_identity_value()},
+                               0.0, False)
+        if channel is not None and not channel.is_closed:
+            channels.send_object_to(request, (channel,))
+        else:
+            channels.request_from_thread(KIND_EXPIRED, request.payload, scope=SCOPE_WORLD, target=initiator,
+                                         reply=False)
+
+    async def _on_expired_async(self, request, source):
+        if self._initiating is not None and self._initiating == request.payload[KEY_TOKEN]:
+            return None                                     # фаза идёт: мир сам отпустил замок — в перечень по итогам
+        self.note(SEVERITY_INFO, 'world_lock.child_expired',
+                  f'мир {request.payload.get(KEY_WORLD)} отпустил замок сам (токен {request.payload[KEY_TOKEN].hex()})')
+        return None
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
@@ -432,5 +477,5 @@ class KernelWorldLockManager(KernelSubsystem):
         snapshot.update(arbiter)
         snapshot.update(is_arbiter=self._arbiter is not None, grant=self._grant.value if self._grant else None,
                         frozen=self._holder is not None and not self._holder.finished,
-                        initiating=self._collector is not None)
+                        initiating=self._initiating is not None, waiting=self._waiting.size())
         return snapshot
