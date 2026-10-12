@@ -46,7 +46,7 @@ from kernel.snapshots.transport import ApplySnapshot, CaptureCommand, ChildFrame
 from kernel.world_lock.manager import CARRIER_DEADLINE_CEILING
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
-from sync.signals import ManualResetEvent
+from sync.mailbox import Mailbox
 
 #: Потолок операции обхода мира (`_long_atomic`): физика — I на сотнях активностей с тысячами сообщений — секунды;
 #: минута — страховка от бесконечности, не ожидание.
@@ -80,8 +80,8 @@ class KernelSnapshotManager(KernelSubsystem):
         self._mirrors = MirrorContexts(self)
         #: Кадры детей с пометкой замера (записка §9.5): токен → источники каналов, чьи кадры уже пришли; кладёт
         #: поток читателя, ждёт поток-держатель на поточном событии.
-        self._frozen_arrivals = ReadWriteDict('snapshots.frozen_arrivals')
-        self._frozen_signal = ManualResetEvent('snapshots.frozen_signal', quantum=FROZEN_WAIT_STEP)
+        #: Кадры замера: поток читателя кладёт пары (токен, источник), поток-держатель разбирает (`Mailbox`, 1.15е §2.3).
+        self._frozen_frames = Mailbox('snapshots.frozen_frames', quantum=FROZEN_WAIT_STEP)
 
     # --- жизнь ---
 
@@ -145,27 +145,22 @@ class KernelSnapshotManager(KernelSubsystem):
 
     def note_frozen_frame(self, token, source):
         """Из потока читателя: пришёл кадр ребёнка с пометкой замера `token` по каналу с источником `source`."""
-        self._frozen_arrivals.add_or_update(token, frozenset((source,)), lambda sources: sources | {source})
-        self._frozen_signal.set()
+        self._frozen_frames.post((token, source))
 
     def wait_frozen_frames(self, token, expected, seconds):
         """Поточное ожидание держателя: кадры замера `token` от каждого источника из `expected`, не дольше `seconds`
-        (ТЗ 1.15 §1 п.37, вариант (а)); вернуть источники, чьи кадры пришли. Запись о токене после — забывается."""
+        (ТЗ 1.15 §1 п.37, вариант (а)); вернуть источники, чьи кадры пришли. Кадры чужих токенов (замер, которого
+        уже никто не ждёт) — выбрасываются вместе с разбором: лок эксклюзивен, второго замера одновременно нет."""
         expected = frozenset(expected)
-        deadline = system_acts.monotonic() + max(0.0, float(seconds))
-        try:
-            while True:
-                self._frozen_signal.clear()
-                found, arrived = self._frozen_arrivals.try_get(token)
-                arrived = arrived if found else frozenset()
-                if expected <= arrived:
-                    return arrived & expected
-                remaining = deadline - system_acts.monotonic()
-                if remaining <= 0:
-                    return arrived & expected
-                self._frozen_signal.try_wait_for(min(remaining, FROZEN_WAIT_STEP))
-        finally:
-            self._frozen_arrivals.try_remove(token)
+        arrived = set()
+
+        def ready(box):
+            for item_token, source in box.drain():
+                if item_token == token:
+                    arrived.add(source)
+            return expected <= arrived
+        self._frozen_frames.wait(ready, self._kernel.is_alive, max(0.0, float(seconds)))
+        return frozenset(arrived & expected)
 
     # --- объекты каскада из потоков читателей каналов (без замка) ---
 

@@ -113,7 +113,7 @@ class MailboxAsyncTest(SyncAsyncContractCase):
         handle = spawn_thread(lambda: box.post('from-thread'), sanity=deadline_sanity(), name='poster')
         self.assertTrue(await box.wait_async(_at_least(1), deadline_sanity(), DEADLINE))
         self.assertEqual(box.drain(), ('from-thread',))
-        handle.join(deadline_sanity(), QUANTUM)
+        await handle.result_async(deadline_sanity(), QUANTUM)
 
     async def test_attach_loop_later(self):
         """Цикл, приклеенный после создания (`attach_loop`), будит так же; до него ящик копит и не падает."""
@@ -124,7 +124,7 @@ class MailboxAsyncTest(SyncAsyncContractCase):
         handle = spawn_thread(lambda: box.post('late'), sanity=deadline_sanity(), name='poster')
         self.assertTrue(await box.wait_async(_at_least(2), deadline_sanity(), DEADLINE))
         self.assertEqual(box.drain(), ('early', 'late'))
-        handle.join(deadline_sanity(), QUANTUM)
+        await handle.result_async(deadline_sanity(), QUANTUM)
 
     async def test_post_from_loop_thread(self):
         """`post` из самого потока цикла (обработчик в цикле кладёт ответ) будит ожидание без перехода потоков."""

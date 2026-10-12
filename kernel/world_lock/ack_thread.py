@@ -21,6 +21,7 @@ from kernel.world_lock.model import (FREEZE_OPERATION, KEY_CHILDREN, KEY_ERROR, 
                                      KEY_ARGUMENTS, KEY_TOKEN, KEY_WORLD, WAVE_DONE, WAVE_EXPIRED, WAVE_FROZEN,
                                      WAVE_THAWED)
 from sync.collections_concurrent import ConcurrentQueue
+from sync.mailbox import Mailbox
 from sync.signals import ManualResetEvent
 
 COMMAND_DO = 'do'
@@ -33,7 +34,7 @@ WAIT_STEP = 0.05
 class FreezeHolder:
     """Держатель замка мира на одну волну «замри» (§1.5 записки)."""
 
-    __slots__ = ('_manager', '_wave', '_token', '_self_release', '_source', '_commands', '_signal', '_finished')
+    __slots__ = ('_manager', '_wave', '_token', '_self_release', '_source', '_commands', '_finished')
 
     def __init__(self, manager, wave, source):
         self._manager = manager
@@ -41,8 +42,7 @@ class FreezeHolder:
         self._token = wave.payload[KEY_TOKEN]
         self._self_release = float(wave.payload['self_release'])
         self._source = source
-        self._commands = ConcurrentQueue('world_lock.holder.commands')
-        self._signal = ManualResetEvent('world_lock.holder.signal', quantum=WAIT_STEP)
+        self._commands = Mailbox('world_lock.holder.commands', quantum=WAIT_STEP)
         self._finished = False
 
     @property
@@ -55,8 +55,7 @@ class FreezeHolder:
 
     def post(self, command, payload=None):
         """Команда держателю из потока читателя канала: «делай X», «отомри», заметка для оповещения."""
-        self._commands.enqueue((command, payload))
-        self._signal.set()
+        self._commands.post((command, payload))
 
     def run(self):
         """Тело потока-держателя: замок → пересылка «замри» и доклад → цикл команд → отпуск → доклад."""
@@ -72,10 +71,16 @@ class FreezeHolder:
                                                 KEY_CHILDREN: len(targets)})
                 deadline = system_acts.monotonic() + self._self_release
                 while True:
-                    self._signal.clear()
-                    command = self._commands.drain()
+                    remaining = deadline - system_acts.monotonic()
+                    if remaining <= 0 or not self._commands.wait(lambda box: box.size() > 0, kernel.is_alive,
+                                                                 remaining):
+                        outcome = WAVE_EXPIRED
+                        manager.note(SEVERITY_WARNING, 'world_lock.self_released',
+                                     f'мир отпустил замок сам: «отомри» не пришло за {self._self_release} с '
+                                     f'(самоотпуск по длительности, арх 040 §5б)')
+                        break
                     thaw = False
-                    for kind, payload in command:
+                    for kind, payload in self._commands.drain():
                         if kind == COMMAND_DO:
                             self._do(payload)
                         elif kind == COMMAND_NOTE:
@@ -85,14 +90,6 @@ class FreezeHolder:
                             thaw = True
                     if thaw:
                         break
-                    remaining = deadline - system_acts.monotonic()
-                    if remaining <= 0:
-                        outcome = WAVE_EXPIRED
-                        manager.note(SEVERITY_WARNING, 'world_lock.self_released',
-                                     f'мир отпустил замок сам: «отомри» не пришло за {self._self_release} с '
-                                     f'(самоотпуск по длительности, арх 040 §5б)')
-                        break
-                    self._signal.try_wait_for(min(remaining, WAIT_STEP))
         except Exception as error:                          # держатель упал не в операции: громко, замок отпущен выше
             outcome = WAVE_EXPIRED
             manager.note(SEVERITY_WARNING, 'world_lock.holder_failed',

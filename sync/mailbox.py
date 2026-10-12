@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`Mailbox` — почтовый ящик с двумя тропами побудки (арх 006 §3; ТЗ 1.15е §2.3).
+
+Кладут из любого потока (`post`); ждут **либо** из потока ОС (`wait`), **либо** из корутины (`wait_async`) — по
+предикату над самим ящиком, квантами по Правилу 3: истёкший дедлайн — `False` (дедлайн здесь штатный исход:
+«кто не ответил — в перечень»), `sanity` «нет» — `WaitExhaustedError`. Одна коробка на обе тропы — чтобы у
+ящика ответов мирового лока (инициатор стоит под замком в потоке цикла, луп заморожен намеренно) и у ящика
+обычного запроса (клиент в корутине) был один код: кто кладёт, не знает, какой тропой ждут.
+
+Это композиция примитивов слоя (`ConcurrentQueue`, `ManualResetEvent`, `AsyncManualResetEvent`), не новый
+`WaitablePrimitive`: цикл Правила 3 не копируется — ожидание идёт ступенями `try_wait_for(квант)` с проверкой
+`sanity` между ними, как у `AsyncPeriodicTimer`. Состояние счёта (перепись, ожидаемое число) — у владельца:
+ящик только хранит и будит, поэтому гонок по построению нет — разбирает всегда один ждущий.
+"""
+import time
+
+from sync.async_floor import AsyncManualResetEvent
+from sync.base import in_loop_thread, resolve_quantum, validate_sanity
+from sync.collections_concurrent import ConcurrentQueue
+from sync.errors import FloorViolationError, WaitExhaustedError
+from sync.settings import DEBUG_OFF, current
+from sync.signals import ManualResetEvent
+
+
+def _check_deadline(deadline):
+    if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or deadline < 0:
+        raise ValueError(f'дедлайн — неотрицательные секунды, получено {deadline!r}')
+    return float(deadline)
+
+
+class Mailbox:
+    __slots__ = ('_name', '_quantum', '_items', '_signal', '_async_signal', '_loop')
+
+    def __init__(self, name, *, loop=None, quantum=None):
+        if not isinstance(name, str) or not name:
+            raise TypeError(f'имя почтового ящика — непустая строка, получено {name!r}')
+        self._name = name
+        self._quantum = resolve_quantum(quantum)
+        self._items = ConcurrentQueue(f'{name}.items')
+        self._signal = ManualResetEvent(f'{name}.signal', quantum=self._quantum)
+        self._async_signal = AsyncManualResetEvent(f'{name}.async_signal', quantum=self._quantum)
+        self._loop = loop
+
+    @property
+    def name(self):
+        return self._name
+
+    def attach_loop(self, loop):
+        """Цикл для асинхронной тропы, если его не было при создании (ящик рождён до старта цикла)."""
+        self._loop = loop
+
+    # --- постановка (любой поток) ---
+
+    def post(self, item):
+        """Положить и разбудить обе тропы: поточную — событием, асинхронную — переходом в поток цикла."""
+        self._items.enqueue(item)
+        self._signal.set()
+        loop = self._loop
+        if loop is not None:
+            self._async_signal.set_from_thread(loop)
+
+    def size(self):
+        return self._items.size()
+
+    def drain(self):
+        """Забрать всё пришедшее по порядку (кортеж); разбирает ждущий."""
+        return tuple(self._items.drain())
+
+    # --- ожидание ---
+
+    @staticmethod
+    def _check(predicate, sanity, deadline):
+        if not callable(predicate):
+            raise TypeError(f'предикат ожидания — вызываемое над ящиком, получено {type(predicate).__name__}')
+        validate_sanity(sanity)
+        return _check_deadline(deadline)
+
+    def wait(self, predicate, sanity, deadline):
+        """Из потока ОС: ждать, пока `predicate(ящик)` ложен, не дольше `deadline` секунд. `True` — дождались,
+        `False` — дедлайн; `sanity` «нет» — `WaitExhaustedError`. Из потока цикла — нарушение этажей."""
+        seconds = self._check(predicate, sanity, deadline)
+        if current().debug != DEBUG_OFF and in_loop_thread():
+            raise FloorViolationError(f'ожидание почтового ящика «{self._name}» из потока event loop: блокирующее '
+                                      f'ожидание в потоке лупа — фриз всей системы; из корутины — wait_async '
+                                      f'(арх 006 §3)')
+        stop = time.monotonic() + seconds
+        started = time.monotonic()
+        quanta = 0
+        while True:
+            self._signal.clear()
+            if predicate(self):
+                return True
+            remaining = stop - time.monotonic()
+            if remaining <= 0:
+                return False
+            self._signal.try_wait_for(min(remaining, self._quantum))
+            quanta += 1
+            if not sanity():
+                raise WaitExhaustedError(self._name, elapsed=time.monotonic() - started, quanta=quanta, holder=None,
+                                         what='ожидание почтового ящика')
+
+    async def wait_async(self, predicate, sanity, deadline):
+        """То же из корутины: ожидание — асинхронным этажом, поток лупа не блокируется."""
+        seconds = self._check(predicate, sanity, deadline)
+        stop = time.monotonic() + seconds
+        started = time.monotonic()
+        quanta = 0
+        while True:
+            self._async_signal.clear()
+            if predicate(self):
+                return True
+            remaining = stop - time.monotonic()
+            if remaining <= 0:
+                return False
+            await self._async_signal.try_wait_for(min(remaining, self._quantum))
+            quanta += 1
+            if not sanity():
+                raise WaitExhaustedError(self._name, elapsed=time.monotonic() - started, quanta=quanta, holder=None,
+                                         what='ожидание почтового ящика')
+
+    def debug_snapshot(self):
+        return {'name': self._name, 'pending': self._items.size(), 'loop_attached': self._loop is not None,
+                'signal': self._signal.is_set(), 'async_signal': self._async_signal.is_set()}
+
+    def __repr__(self):
+        return f'Mailbox({self._name!r}, pending={self._items.size()})'

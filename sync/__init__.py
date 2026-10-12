@@ -27,6 +27,7 @@ quantum)`, у `sanity` умолчания нет; все ожидающие — 
 | `ObjectPool`             | — (нет)                        | `ObjectPool<T>`             | `commons-pool`                |
 | `Async*`                 | `asyncio.Lock/Event/…` (без Правила 3) | —                   | —                             |
 | `AsyncPeriodicTimer`     | `asyncio.sleep` в цикле (запрещён)     | `PeriodicTimer`     | `ScheduledExecutorService`    |
+| `Mailbox`                | — (нет)                        | `BlockingCollection`+`Event`| `LinkedBlockingQueue`+`Condition` |
 | `Interprocess*`          | `multiprocessing.*` + heartbeat| `Mutex`/`Semaphore` (named) | —                             |
 | `spawn_thread`/`run_in_pool`/`run_blocking` | `Thread`/`ThreadPoolExecutor`/`to_thread` | `Task.Run` | `ExecutorService` |
 
@@ -36,7 +37,7 @@ quantum)`, у `sanity` умолчания нет; все ожидающие — 
 Раскладка пакета: `settings` (настройки слоя), `errors`, `context` (что читает слой из `contextvars`),
 `base` (`SpinWait`, `WaitablePrimitive`, цикл Правила 3), `locks`, `signals`, `queues`, `atomic`,
 `mutable` (`MutableObject` — временно, до захода 1.2), `collections_rw`, `collections_concurrent`,
-`pool`, `async_pool` (асинхронный пул объектов), `async_floor`, `timers` (периодический таймер), `threads`, `interprocess`, `debug` (диагностика: потоки, иерархия, граф).
+`pool`, `async_pool` (асинхронный пул объектов), `async_floor`, `timers` (периодический таймер), `mailbox` (почтовый ящик с двумя тропами побудки), `threads`, `interprocess`, `debug` (диагностика: потоки, иерархия, граф).
 """
 from sync.async_floor import (AsyncAutoResetEvent, AsyncLock, AsyncManualResetEvent, AsyncMonitor, AsyncQueue,
                               AsyncReadWriteLock, AsyncRLock, AsyncSemaphore)
@@ -50,6 +51,7 @@ from sync.errors import (DeadHolderError, DeadlockCycleError, FloorViolationErro
 from sync.interprocess import (InterprocessManualResetEvent, InterprocessMutex,
                                InterprocessReadWriteLock, InterprocessSemaphore)
 from sync.locks import Lock, Monitor, ReadWriteLock, RLock, Semaphore
+from sync.mailbox import Mailbox
 from sync.mutable import MutableObject
 from sync.os_world import os_world
 from sync.pool import ObjectPool

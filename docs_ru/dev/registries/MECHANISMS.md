@@ -71,6 +71,7 @@
 | Имя | Файл | Что это |
 |---|---|---|
 | `AsyncObjectPool` | `sync/async_pool.py` | — |
+| `Mailbox` | `sync/mailbox.py` | — |
 | `ProcessIdentity` | `sync/world.py` | Личность процесса: pid + жетон старта (0 — ОС жетона не отдаёт, личность держится на одном pid). |
 | `World` | `sync/world.py` | Четыре вызываемых о внешнем мире и чистая логика личности процесса поверх них. |
 | `os_world` | `sync/os_world.py` | Мир текущего процесса на вызовах ОС: `os.getpid`, `time.monotonic`, сведения о процессах платформы. |
