@@ -36,6 +36,7 @@ from kernel.snapshots.journal import ENTRY_CHILD_FRAME, ENTRY_NOTIFICATION, Chan
 from kernel.snapshots.load import SnapshotLoader
 from kernel.snapshots.materialize import MaterializedWorld, materialize_async
 from kernel.snapshots.model import (ACTION_CAPTURE, CAPTURE_CONTEXT_CREATING, COHERENCE_AFTER_TIMEOUT, COHERENCE_FROZEN,
+                                    CaptureInfo,
                                     FRAME_CAPTURED, FRAME_COLLECTED, FRAME_I, FRAME_P, FRAME_RELEASED, OPERATION_CAPTURE_I,
                                     PROCESSES_NONE, REQUEST_FULL, CaptureContextPayload, CaptureVetoedError,
                                     FrameCollectedPayload, FramePayload, FrameReleasedPayload, FrameSubstitutionError)
@@ -334,9 +335,19 @@ class KernelSnapshotManager(KernelSubsystem):
             if found is None:
                 found = cache[name] = tuple(by_module.get(name, ()))
             return found
-        records = self._states.module_records(kind, context._recorder, tools_of)
-        records += self._states.tool_records(kind, context._recorder, tools)
+        capture = self._capture_info(context, kind)
+        records = self._states.module_records(kind, context._recorder, tools_of, capture)
+        records += self._states.tool_records(kind, context._recorder, tools, capture)
         return records
+
+    @staticmethod
+    def _capture_info(context, kind):
+        """Описание захвата для функций состояния: номер — у кадра, который сейчас снимается (ещё не присвоен контексту)."""
+        settings = context.settings
+        return CaptureInfo(context_id=context.id, owner=context.owner, kind=kind, number=context._number + 1,
+                           base=None if kind == FRAME_I else context._number, through=bool(settings.through),
+                           selection=None if settings.rooms is None else tuple(room.value for room in settings.rooms),
+                           bodies=settings.bodies, cascade_id=context.cascade_id)
 
     def _fact_records(self, context, kind):
         facts = self._facts.facts()

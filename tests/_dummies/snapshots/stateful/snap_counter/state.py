@@ -4,13 +4,14 @@
 
 CTX = None
 COUNT = 0
-#: Вызовы `get_i_state`: (под замком ли, имя операции замка, кортеж id тул-активностей из лямбды).
+#: Вызовы `get_i_state`: (под замком ли, имя операции замка, кортеж id тул-активностей из лямбды, описание захвата).
 I_CALLS = []
-#: Вызовы `get_p_state`: (prev_i, кортеж prev_p_list, результат).
+#: Вызовы `get_p_state`: (prev_i, кортеж prev_p_list, результат, описание захвата).
 P_CALLS = []
-#: Вызовы пер-туловой пары: id активности.
+#: Вызовы пер-туловой пары: id активности; описания захвата этих вызовов — отдельно, по порядку.
 TOOL_I_CALLS = []
 TOOL_P_CALLS = []
+TOOL_CAPTURES = []
 #: Что отдавать из `get_tool_p_state` (None — «не менялось»).
 TOOL_P_VALUE = None
 
@@ -23,3 +24,4 @@ def reset():
     P_CALLS.clear()
     TOOL_I_CALLS.clear()
     TOOL_P_CALLS.clear()
+    TOOL_CAPTURES.clear()

@@ -19,11 +19,11 @@ MODULE_DIR = os.path.join(ROOT, 'tests', '_dummies', 'dummy_module')
 PROTOCOL = {
     'init': ['ctx'],
     'unload': ['ctx'],
-    'get_i_state': ['ctx', 'tool_activities'],
-    'get_p_state': ['ctx', 'tool_activities', 'prev_i', 'prev_p_list'],
+    'get_i_state': ['ctx', 'capture', 'tool_activities'],
+    'get_p_state': ['ctx', 'capture', 'tool_activities', 'prev_i', 'prev_p_list'],
     'restore_state': ['ctx', 'i_state', 'p_state_list', 'load_params'],
-    'get_tool_i_state': ['ctx', 'tool_activity'],
-    'get_tool_p_state': ['ctx', 'tool_activity', 'prev_i', 'prev_p_list'],
+    'get_tool_i_state': ['ctx', 'capture', 'tool_activity'],
+    'get_tool_p_state': ['ctx', 'capture', 'tool_activity', 'prev_i', 'prev_p_list'],
     'restore_tool_state': ['ctx', 'tool_activity', 'i_state', 'p_states', 'load_params'],
 }
 

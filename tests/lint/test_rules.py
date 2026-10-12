@@ -69,6 +69,7 @@ REL_BY_RULE = {
     'external_boundary': ('modules/demo/state.py', 'modules/demo/state.py'),
     'external_class_reference': ('modules/demo/state.py', 'modules/demo/state.py'),
     'context_door_match': ('kernel/modules/context.py', 'kernel/modules/context.py'),
+    'kernel_config_door': ('kernel/demo.py', 'kernel/config.py'),
 }
 
 

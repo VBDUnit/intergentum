@@ -10,7 +10,10 @@
 Ручка отделена от постановки: `TaskHandle` рождается сразу, а `schedule_task` ставит задачу в цикл тогда,
 когда цикл есть, — так ядро копит задачи до сигнала «цикл запущен» и стравливает их по порядку.
 Исключение тела не глотается: хранится, поднимается ожидающему и отдаётся `on_done` — точке перехвата
-ядра (иначе ошибка фоновой задачи умерла бы молча).
+ядра (иначе ошибка фоновой задачи умерла бы молча). Сверх `on_done` у ручки есть обработчик падения
+(`set_failure_handler`): его ставит дверь задач ядра по умолчанию всем ручкам, которые не объявили
+`handles_failure=True`, — так задача без ожидающего и без своего доклада не умирает молча (ТЗ 1.15е-0 §1).
+Отмена — штатный финал, не падение.
 """
 import asyncio
 import contextvars
@@ -23,14 +26,19 @@ from sync.signals import ManualResetEvent
 class TaskHandle:
     """Ручка задачи: `result`/`join` из потока, `result_async` из корутины, `is_done()`."""
 
-    __slots__ = ('_name', '_done', '_async_done', '_result', '_error', '_task', '_on_done')
+    __slots__ = ('_name', '_done', '_async_done', '_result', '_error', '_task', '_on_done', '_on_failed',
+                 '_handles_failure')
 
-    def __init__(self, name, on_done=None):
+    def __init__(self, name, on_done=None, *, handles_failure=False):
         if not isinstance(name, str) or not name:
             raise TypeError('имя задачи обязательно — по нему задача видна в диагностике и ошибках')
         if on_done is not None and not callable(on_done):
             raise TypeError('on_done — вызываемый обработчик завершения или None')
+        if handles_failure and on_done is None:
+            raise TypeError('handles_failure=True без on_done — некому разбирать падение')
         self._name = name
+        self._on_failed = None
+        self._handles_failure = bool(handles_failure)
         self._done = ManualResetEvent(name=f'task-done:{name}')
         self._async_done = AsyncManualResetEvent(name=f'task-done-async:{name}')
         self._result = None
@@ -50,6 +58,21 @@ class TaskHandle:
     @property
     def error(self):
         return self._error
+
+    @property
+    def handles_failure(self):
+        """Свой `on_done` сам докладывает о падении — обработчик падения по умолчанию ставить не надо."""
+        return self._handles_failure
+
+    def set_failure_handler(self, on_failed):
+        """Поставить обработчик падения `(handle)`, если его ещё нет и ручка не докладывает сама; зовётся из
+        `_finish` после `on_done` при ошибке тела (отмена — не ошибка). Вернуть, поставлен ли."""
+        if not callable(on_failed):
+            raise TypeError('обработчик падения — вызываемый')
+        if self._handles_failure or self._on_failed is not None:
+            return False
+        self._on_failed = on_failed
+        return True
 
     def is_done(self):
         return self._done.is_set()
@@ -95,6 +118,8 @@ class TaskHandle:
         try:
             if self._on_done is not None:
                 self._on_done(self)
+            if self._on_failed is not None and self._error is not None and not task.cancelled():
+                self._on_failed(self)
         finally:
             self._done.set()
             self._async_done.set()      # мы в потоке цикла (done-callback) — будить задачные ожидания можно

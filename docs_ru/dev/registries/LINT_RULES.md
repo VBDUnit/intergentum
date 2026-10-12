@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 44. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
+Правил: 45. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
 
 | Правило | Области | Источник канона | Что запрещает |
 |---|---|---|---|
@@ -34,6 +34,7 @@
 | `identity_outside_action_context` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_040_kernel §2.1 (идентичность — из ActionContext, одно место) + architecture_060 «Имя модуля» | вывод идентичности вызывающего мимо kernel/action_context.py (current_module() or …, литерал «kernel»): владение — только current_identity() и KERNEL_IDENTITY |
 | `json_outside_protocol` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `launch/` | discipline_plate п.5 (сериализация одна, своя, бинарная — 078) | json вне границы чужого протокола: JSON живёт только там, где его требует чужая сторона (конфиги и конверты MCP, HTTP-API провайдеров, текст вызовов тулов от модели); внутри системы — 078 |
 | `kernel_class_prefix_outside_kernel` | `modules/`, `sync/` | architecture_000_overview §«конвенции имён» (п.1, FIX v10.3) | класс с префиксом Kernel вне ядра: префикс — привилегия ядра, по нему видно критическую подсистему |
+| `kernel_config_door` | `kernel/` | ТЗ 1.15е-0 §3 / architecture_040_kernel §5.4 (настройки ядра извне: одна ручка kernel_config_async) | ручка настроек ядра не на месте или не того класса: семейство kernel_config_* объявляется в подсистеме KernelConfig, на контексте модуля и в его протоколе, классом _async (исключение — kernel_config_pending_atomic) |
 | `kernel_function_postfix` | `kernel/`, `kernel/acts/builtin/` | architecture_000_overview §«постфиксная реформа» | функция ядра без классового постфикса: имя обязано нести _atomic / _long_atomic / _non_atomic / _async |
 | `kernel_lib_from_modules` | `modules/` | architecture_040_kernel §6.3 (либы ядра модулям напрямую звать нельзя) | модуль импортирует либу ядра (kernel.lib) напрямую: чистые утилиты ядра — для кода ядра; модулю — дверь kernel_*_atomic поверх либы, нет двери — просить её у ядра |
 | `kernel_prefix_outside_kernel` | `modules/`, `sync/` | architecture_000_overview §«конвенции имён» (п.1, FIX v10.3) | префикс kernel_ вне ядра: по нему отличают функции микроядра от тулов и публичных функций |

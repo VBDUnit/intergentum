@@ -4,8 +4,10 @@
 упавший → ERROR, записи нет, кадр отдан; `prev_i`/`prev_p_list` пер-контекстны; пер-туловая пара зовётся по каждой
 инструментальной активности выборки, для комнат — нет; лямбда отдаёт только тул-активности выборки данного модуля;
 состояние чужого типа — ERROR, записи нет; состояние ядра (счётчики таймаутов) — в I."""
+import dataclasses
+
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
-from kernel.snapshots import FRAME_I
+from kernel.snapshots import BODIES_SKIP, FRAME_I, FRAME_P, CaptureInfo
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase, frame_records, module_state
 
 
@@ -26,7 +28,7 @@ class ModuleStateTest(SnapshotsAsyncContractCase):
         context = self.context(kernel, notifications=False)
         frame = context.capture_frame()
         self.assertEqual(len(state.I_CALLS), 1)
-        under_lock, operation, tool_ids = state.I_CALLS[0]
+        under_lock, operation, tool_ids, _capture = state.I_CALLS[0]
         self.assertTrue(under_lock, 'get_i_state — внутри атомарной операции снятия')
         self.assertEqual(operation, 'snapshots.capture_i')
         self.assertEqual(tool_ids, ())
@@ -124,3 +126,52 @@ class ModuleStateTest(SnapshotsAsyncContractCase):
         self.assertEqual(state.I_CALLS[-1][2], (inside,))
         self.assertEqual(set(self._states(frame, frame_records.LABEL_TOOL_STATE)), {inside.value})
         self.assertEqual(self._states(frame)['snap_counter'], ('i', {'count': 0, 'tools': 1}))
+
+
+class CaptureInfoTest(SnapshotsAsyncContractCase):
+    """ТЗ 1.15е-0 §2: функции состояния получают описание захвата — какой контекст, чей, какой кадр, с какими
+    настройками; описание — неизменяемый снимок полей, без живых объектов."""
+
+    async def test_state_functions_see_which_context_calls_them(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, 'stateful')
+        room_id, root_id = self.room(kernel)
+        state = module_state('snap_counter')
+        plain = self.context(kernel, notifications=False)
+        narrow = self.context(kernel, notifications=False, rooms=(room_id,), through=True, bodies=BODIES_SKIP)
+        plain.capture_frame()
+        info = state.I_CALLS[-1][3]
+        self.assertIsInstance(info, CaptureInfo)
+        self.assertEqual((info.context_id, info.owner, info.kind, info.number, info.base),
+                         (plain.id, 'tester', FRAME_I, 1, None))
+        self.assertFalse(info.through)
+        self.assertIsNone(info.selection, 'весь мир процесса')
+        self.assertEqual(info.cascade_id, plain.cascade_id)
+        narrow.capture_frame()
+        info = state.I_CALLS[-1][3]
+        self.assertEqual(info.context_id, narrow.id)
+        self.assertTrue(info.through)
+        self.assertEqual(info.selection, (room_id.value,))
+        self.assertEqual(info.bodies, BODIES_SKIP)
+        state.COUNT = 1
+        plain.try_capture_p_frame()
+        info = state.P_CALLS[-1][3]
+        self.assertEqual((info.context_id, info.kind, info.number, info.base), (plain.id, FRAME_P, 2, 1))
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            info.kind = FRAME_I
+        for value in dataclasses.astuple(info):
+            self.assertIsInstance(value, (str, int, bool, tuple, type(None)), 'снимок полей, не живые объекты')
+
+    async def test_tool_pair_gets_the_same_capture_info(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, 'stateful')
+        room_id, root_id = self.room(kernel)
+        state = module_state('snap_counter')
+        self.launch(kernel, root_id, 'snap_hold')
+        self.assertTrue(await self.wait_for(lambda: len(kernel.tools.kernel_get_running_tools_atomic()) >= 1))
+        context = self.context(kernel, notifications=False)
+        context.capture_frame()
+        self.assertEqual(len(state.TOOL_CAPTURES), 1)
+        self.assertEqual(state.TOOL_CAPTURES[0], state.I_CALLS[-1][3], 'одно описание на кадр для всех вызовов')
+        context.try_capture_p_frame()
+        self.assertEqual(state.TOOL_CAPTURES[-1].kind, FRAME_P)

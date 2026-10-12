@@ -189,7 +189,7 @@ class KernelRoomManager(KernelSubsystem):
             self._remember(room)
             self._detach(room)
         handle = spawn_detached_kernel_task(room.reap_async, name=f'rooms.reaper:{room.room_id.value}', loop=loop,
-                                            on_done=done)
+                                            on_done=done, kernel=self._kernel)
         self._reapers.set(room.room_id, handle)
 
     def _remember(self, room):

@@ -96,6 +96,10 @@ class KernelExternalActsManager(KernelSubsystem):
         self._payloads_built = Atomic(0)
         self._substitutions = Atomic(0)
 
+    def _apply_config(self, changes):
+        if 'debug' in changes:
+            self._measure = self._kernel.settings.guards_measure
+
     def _start(self):
         from kernel.acts.builtin import providers
         # Менеджер событий стартует позже (арх 040 §1.1): до его старта подписчиков нет по построению; ссылка

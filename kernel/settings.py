@@ -4,6 +4,13 @@
 from kernel.language import AUTO, LANGUAGE_SETTINGS
 from sync.settings import DEBUG_MINIMAL, DEBUG_MODES, DEBUG_OFF
 
+#: Классы изменяемости настроек извне (ТЗ 1.15е-0 §3; дверь — `kernel_config_async`): `live` — применяется сразу и
+#: пишется в файл; `restart` — пишется, действует после перезапуска; `fixed` — извне не меняется.
+CONFIG_LIVE = 'live'
+CONFIG_RESTART = 'restart'
+CONFIG_FIXED = 'fixed'
+CONFIG_CLASSES = (CONFIG_LIVE, CONFIG_RESTART, CONFIG_FIXED)
+
 KIB = 1024
 MIB = 1024 * KIB
 GIB = 1024 * MIB
@@ -286,6 +293,23 @@ EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_S
                        **WORLD_LOCK_SETTING_SPECS, **SNAPSHOT_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
+#: Класс изменяемости настройки, если он не `restart` (умолчание: чтение один раз при старте — норма всех настроек).
+#: `fixed` — то, что держит структуры процесса с момента сборки: квант замка, кольцо оповещений, пределы границы
+#: актов, сверка целостности ядра, пути и имена сегментов (своп, сегмент глобальных, каталог тел контейнера);
+#: `live` — только там, где у подсистемы-владельца есть крючок применения `_apply_config` (сторожа замка и актов
+#: перечитывают `guards_measure`).
+CONFIG_CLASS_EXCEPTIONS = {
+    'debug': CONFIG_LIVE,
+    'lock_quantum': CONFIG_FIXED,
+    'notification_ring': CONFIG_FIXED,
+    'act_max_objects': CONFIG_FIXED,
+    'act_max_bytes': CONFIG_FIXED,
+    'kernel_integrity_check': CONFIG_FIXED,
+    'globals_segment': CONFIG_FIXED,
+    'block_swap_dir': CONFIG_FIXED,
+    'container_bodies_dir': CONFIG_FIXED,
+}
+
 
 def _check_block_value(name, value, rule):
     if isinstance(rule, tuple):
@@ -431,6 +455,18 @@ class KernelSettings:
 
     def __setattr__(self, name, value):
         raise AttributeError('KernelSettings неизменяем')
+
+    def values(self):
+        """Все настройки по именам `__slots__` — словарь, из которого собирается такой же объект."""
+        return {name: getattr(self, name) for name in self.__slots__}
+
+    def with_changes(self, **changes):
+        """Новый объект «текущие значения + изменения» через тот же конструктор: валидаторы и инварианты — те же, что
+        при старте; неизвестное имя — `TypeError`, невалидное значение — `ValueError` (объект не создаётся)."""
+        unknown = set(changes) - set(self.__slots__)
+        if unknown:
+            raise TypeError(f'неизвестные настройки ядра: {sorted(unknown)}')
+        return type(self)(**{**self.values(), **changes})
 
     def __repr__(self):
         return (f'KernelSettings(lock_quantum={self.lock_quantum}, long_hold_threshold={self.long_hold_threshold}, '

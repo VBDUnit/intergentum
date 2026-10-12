@@ -106,6 +106,10 @@ class KernelLock(KernelSubsystem):
         self._threshold = kernel.settings.long_hold_threshold
         self._measure = kernel.settings.guards_measure
 
+    def _apply_config(self, changes):
+        if 'debug' in changes:
+            self._measure = self._kernel.settings.guards_measure
+
     def held(self, operation_name, sanity, quantum=None):
         """Захват по Правилу 3 (у `sanity` умолчания нет, как у всего слоя); `quantum=None` — из настроек ядра."""
         if not isinstance(operation_name, str) or not operation_name:

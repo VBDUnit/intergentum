@@ -41,6 +41,10 @@ FUNCTION_CLASSES = (FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC, FUNCTION_ASYNC)
 #: Восемь обязательных функций модуля (арх 060 «Обязательные функции модуля»), все синхронные.
 PROTOCOL_FUNCTIONS = ('init', 'unload', 'get_i_state', 'get_p_state', 'restore_state', 'get_tool_i_state',
                       'get_tool_p_state', 'restore_tool_state')
+#: Число позиционных аргументов каждой функции протокола (060; описание захвата — второй аргумент функций состояния,
+#: ТЗ 1.15е-0 §2): модуль прежней формы не грузится, а не падает на первом кадре.
+PROTOCOL_ARITY = {'init': 1, 'unload': 1, 'get_i_state': 3, 'get_p_state': 5, 'restore_state': 4,
+                  'get_tool_i_state': 3, 'get_tool_p_state': 5, 'restore_tool_state': 5}
 #: Имя главного файла модуля и корень внутренних имён пакетов (ТЗ §1 п.3).
 MAIN_FILE = 'main.py'
 SETTINGS_FILE = 'settings.toml'

@@ -71,6 +71,8 @@ KERNEL_ONLY_DOORS = frozenset((
     # Запись в обход префиксного запрета — внутренний путь ядра (зеркалирование, пауза мира); модулю не отдаётся
     # (ТЗ 1.14 §1 п.17: канонический пользователь «bootstrap в контейнере» снят — зеркалит ядро).
     'kernel_set_global_variable_atomic',
+    # Подмена живого объекта настроек — внутренний шаг `kernel_config_async` (ТЗ 1.15е-0 §3); модуль просит ручкой.
+    'kernel_replace_settings_atomic',
 ))
 #: Двери, у которых форма на контексте своя: имя модуля подставляет контекст, источник оповещения — идентичность.
 CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_settings_atomic',
@@ -269,6 +271,16 @@ class ModuleContext:
     @atomic_door
     def kernel_get_launch_configuration_atomic(self):
         return self._invoke(self._kernel.kernel_get_launch_configuration_atomic)
+
+    # --- настройки ядра извне (ТЗ 1.15е-0 §3): инициатор события — модуль из кадра ---
+
+    @async_door
+    async def kernel_config_async(self, **changes):
+        return await self._invoke_async(self._kernel.config.kernel_config_async, **changes)
+
+    @atomic_door
+    def kernel_config_pending_atomic(self):
+        return self._invoke(self._kernel.config.kernel_config_pending_atomic)
 
     @async_door
     async def kernel_collect_includes_async(self, text=None, *, path=None, base_path=None, options=None):

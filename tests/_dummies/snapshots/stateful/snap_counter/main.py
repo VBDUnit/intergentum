@@ -17,19 +17,19 @@ def unload(ctx):
     return None
 
 
-def get_i_state(ctx, tool_activities):
+def get_i_state(ctx, capture, tool_activities):
     from kernel.atomic import current_operation_name, in_atomic_operation
     from modules.snap_counter import state
     ids = tuple(activity.id for activity in tool_activities())
-    state.I_CALLS.append((in_atomic_operation(), current_operation_name(), ids))
+    state.I_CALLS.append((in_atomic_operation(), current_operation_name(), ids, capture))
     return {'count': state.COUNT, 'tools': len(ids)}
 
 
-def get_p_state(ctx, tool_activities, prev_i, prev_p_list):
+def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
     from modules.snap_counter import state
     last = prev_p_list[-1] if prev_p_list else prev_i
     result = None if last is not None and last.get('count') == state.COUNT else {'count': state.COUNT}
-    state.P_CALLS.append((prev_i, tuple(prev_p_list), result))
+    state.P_CALLS.append((prev_i, tuple(prev_p_list), result, capture))
     return result
 
 
@@ -37,15 +37,17 @@ def restore_state(ctx, i_state, p_state_list, load_params):
     return None
 
 
-def get_tool_i_state(ctx, tool_activity):
+def get_tool_i_state(ctx, capture, tool_activity):
     from modules.snap_counter import state
     state.TOOL_I_CALLS.append(tool_activity.id)
+    state.TOOL_CAPTURES.append(capture)
     return {'tool': tool_activity.tool_name}
 
 
-def get_tool_p_state(ctx, tool_activity, prev_i, prev_p_list):
+def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
     from modules.snap_counter import state
     state.TOOL_P_CALLS.append(tool_activity.id)
+    state.TOOL_CAPTURES.append(capture)
     return state.TOOL_P_VALUE
 
 

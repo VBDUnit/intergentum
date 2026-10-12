@@ -19,7 +19,9 @@ class EightFunctionsTest(ModulesContractCase):
         failed = self.failures(kernel)
         self.assertIn('restore_tool_state', failed['seven_funcs'])
         self.assertIn('init', failed['async_init'])
-        self.assertEqual(len(self.notifications(kernel, 'modules.candidate_rejected', SEVERITY_ERROR)), 2)
+        self.assertIn('get_i_state', failed['old_arity'], 'функция состояния без описания захвата — не по протоколу')
+        self.assertIn('арност', failed['old_arity'])
+        self.assertEqual(len(self.notifications(kernel, 'modules.candidate_rejected', SEVERITY_ERROR)), 3)
 
     def test_noncritical_init_failure_rolls_back_registrations(self):
         kernel = self.make_modules_kernel()
