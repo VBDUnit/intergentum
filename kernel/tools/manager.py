@@ -58,8 +58,9 @@ from kernel.tools.model import (ABSENT, ADDITIONAL_TOOLS_DESCRIPTION, ADDITIONAL
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
 from sync.tasks import TaskHandle
+from sync.busy_cell import BusyCell
 from sync.collections_concurrent import ConcurrentDict
-from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
+from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before, wait_idle_async
 from sync.timers import AsyncPeriodicTimer
 
 #: Производные события операций реестра (050 §2).
@@ -91,11 +92,17 @@ class ToolRegistryPayload(EventPayload):
 class _ToolState:
     """Изменяемое состояние тула (отдельно от frozen-регистрации); меняется только под `KernelLock`."""
 
-    __slots__ = ('enabled', 'deleting')
+    __slots__ = ('enabled', 'gate')
 
     def __init__(self):
         self.enabled = True
-        self.deleting = False
+        #: Ячейка занятости (`sync/busy_cell.py`; ТЗ 1.15ж, пакет 2.1): у тула — только биты закрытия (удаление с
+        #: ожиданием, выгрузка владельца); занятость считается по живым активностям и исполнениям, не по входам.
+        self.gate = BusyCell()
+
+    @property
+    def deleting(self):
+        return self.gate.closed
 
 
 class Execution:
@@ -471,9 +478,11 @@ class KernelToolManager(KernelSubsystem):
         if tool is None:
             return None
         state = self._state_of(tool.name)
-        if deleting and state.deleting:
-            raise ToolDeletingError(f'тул «{tool.name}» уже удаляется (асинхронное удаление идёт)')
-        state.deleting = deleting
+        if deleting:
+            if not state.gate.close():
+                raise ToolDeletingError(f'тул «{tool.name}» уже удаляется (асинхронное удаление идёт)')
+        else:
+            state.gate.reopen()                 # закрытый выгрузкой владельца остаётся закрытым
         return tool
 
     @atomic_operation('tools.finish_delete')
@@ -492,12 +501,10 @@ class KernelToolManager(KernelSubsystem):
         self._events.kernel_emit_non_atomic(DELETE_ASYNC[0], ToolRegistryPayload(tool=tool.name, owner=owner,
                                                                                  operation='асинхронное удаление'))
         try:
-            while True:
-                if not self._tool_busy(tool.name) and self._finish_delete_atomic(tool):
-                    break
-                await self._changes.try_wait_for(self._quantum_value())
-                if not self._kernel.is_alive():
-                    raise RuntimeError(f'ядро завершено во время удаления тула «{tool.name}»')
+            if not await wait_idle_async(self._kernel, self._changes,
+                                         lambda: self._tool_busy(tool.name) or not self._finish_delete_atomic(tool),
+                                         quantum=self._quantum_value()):
+                raise RuntimeError(f'ядро завершено во время удаления тула «{tool.name}»')
         except asyncio.CancelledError:
             self._mark_deleting_atomic(tool.name, False)
             raise
@@ -545,7 +552,7 @@ class KernelToolManager(KernelSubsystem):
         for tool in self._tools_of(identity):
             state = self._state_of(tool.name)
             if state is not None:
-                state.deleting = True
+                state.gate.retire()
             if tool.is_room_tool:
                 rooms.extend(self._live_activity_ids(tool.name))
         self.kernel_stop_tool_executions_of_atomic(module, reason)
@@ -564,17 +571,8 @@ class KernelToolManager(KernelSubsystem):
             if self._activities.kernel_activity_exists_atomic(room_id):
                 self._activities.kernel_delete_room_long_atomic(room_id)
         identity = identity_of(module)
-        while self._owner_busy(identity):
-            if not self._kernel.is_alive():
-                return False
-            quantum = self._quantum_value()
-            if deadline is not None:
-                remaining = deadline - system_acts.monotonic()
-                if remaining <= 0:
-                    return False
-                quantum = min(quantum, remaining)
-            await self._changes.try_wait_for(quantum)
-        return True
+        return await wait_idle_async(self._kernel, self._changes, lambda: self._owner_busy(identity), deadline,
+                                     self._quantum_value())
 
     @atomic_operation('tools.discard')
     def kernel_discard_tool_atomic(self, name):

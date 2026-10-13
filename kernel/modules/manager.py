@@ -43,7 +43,7 @@ from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_A
                                   SYSTEM_SHUTTING_DOWN, LoadReport, ModuleEventPayload, ModuleInfo, ModulesPayload,
                                   ModulesTable, PublicFunctionInfo)
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
-from kernel.registry import EntityRegistry
+from kernel.registry import EntityRegistry, wait_idle_async
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_kernel_task
 from kernel.toml_file import TomlFileUpdater
@@ -494,11 +494,9 @@ class KernelModuleManager(KernelSubsystem):
         или ожидание выключено при живых вызовах — WARNING `modules.unload_busy`, выгрузка продолжается."""
         if record.active_calls.get() == 0:
             return
-        while self._wait_public_calls and record.active_calls.get() > 0:
-            remaining = deadline - system_acts.monotonic()
-            if not self._kernel.is_alive() or remaining <= 0:
-                break
-            await self._calls_changed.try_wait_for(min(self._quantum_value(), remaining))
+        if self._wait_public_calls:
+            await wait_idle_async(self._kernel, self._calls_changed, lambda: record.active_calls.get() > 0, deadline,
+                                  self._quantum_value())
         busy = record.active_calls.get()
         if busy > 0:
             self._notify(SEVERITY_WARNING, 'modules.unload_busy',

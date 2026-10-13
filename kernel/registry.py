@@ -114,3 +114,23 @@ def emit_registry_after(events, event, payload_factory, notify, code):
     result = events.kernel_emit_lazy_atomic(event, payload_factory)
     result.warn_if_vetoed(notify, code)
     return result
+
+
+async def wait_idle_async(kernel, changes, busy, deadline=None, quantum=None):
+    """Ждать квантами на событии `changes`, пока `busy()` (ТЗ 1.15ж, пакет 2.1: MM-07 — один цикл «закрыть — ждать —
+    снять» на менеджеры эффекторов, тулов и модулей): Правило 3 с дедлайном-моментом монотонных часов
+    (`sys.time.monotonic`; `None` — пока ядро живо). Вернуть, дождались ли: ядро умерло или дедлайн вышел — `False`.
+    `busy` зовётся вызывающим слоем — ему решать, что считать занятостью (ячейка, живые активности, счётчик вызовов)."""
+    from kernel import system_acts
+    from sync import settings as sync_settings
+    while busy():
+        if not kernel.is_alive():
+            return False
+        step = quantum if quantum is not None else sync_settings.current().quantum
+        if deadline is not None:
+            remaining = deadline - system_acts.monotonic()
+            if remaining <= 0:
+                return False
+            step = min(step, remaining)
+        await changes.try_wait_for(step)
+    return True

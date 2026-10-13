@@ -16,7 +16,6 @@
 import asyncio
 import dataclasses
 
-from kernel import system_acts
 from kernel.action_context import FRAME_EFFECTOR, action_context_snapshot, current_identity, identity_of
 from kernel.atomic import atomic_operation
 from kernel.entities.chunks import DetachedBinaryChunk
@@ -32,12 +31,12 @@ from kernel.multimodal.router import EffectorRouter
 from kernel.multimodal.stock import stock_effectors
 from kernel.multimodal.tokens import UNCOUNTED, TokenCounter
 from kernel.notifications import SEVERITY_WARNING
-from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before
+from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before, wait_idle_async
 from kernel.subsystem import KernelSubsystem
 from kernel.workers import RemoteWorkerPool
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
-from sync.atomic import Atomic
+from sync.busy_cell import CLOSE_BUSY, BusyCell
 
 BEFORE_REGISTER, AFTER_REGISTER = declare_operation_events('kernel_register_effector_atomic')
 BEFORE_DELETE, AFTER_DELETE = declare_operation_events('kernel_delete_effector_atomic')
@@ -138,24 +137,19 @@ class KernelMultimodalManager(KernelSubsystem):
                                             f'владелец, а не «{identity}»')
         return effector
 
-    # --- вход и выход исполнения: одна атомарная ячейка на эффектор ---
+    # --- вход и выход исполнения: ячейка занятости эффектора (`sync/busy_cell.py`; ТЗ 1.15ж, пакет 2.1) ---
 
     def _enter(self, effector):
-        state = effector._state
-        while True:
-            value = state.get()
-            if value & 1 or not effector.is_alive:
-                raise EffectorExecutionError(f'эффектор «{effector.name}» удаляется или снят: новые запуски запрещены')
-            if state.compare_exchange(value, value + 2) == value:
-                return
+        if not effector._state.try_enter():
+            raise EffectorExecutionError(f'эффектор «{effector.name}» удаляется или снят: новые запуски запрещены')
 
     def _leave(self, effector):
-        if effector._state.add(-2) - 2 == 1:
-            self._poke()                       # последний работающий ушёл, а эффектор ждёт удаления
+        if effector._state.leave():
+            self._poke()                       # последний работающий ушёл, а эффектор ждёт снятия
 
     @staticmethod
     def _running(effector):
-        return effector._state.get() >> 1
+        return effector._state.entries
 
     # --- реестр (атомарные, через ctx) ---
 
@@ -169,7 +163,8 @@ class KernelMultimodalManager(KernelSubsystem):
         self._registry_event(BEFORE_REGISTER, key, owner, 'регистрация')
         effector._manager = self
         effector._owner = owner
-        effector._state = Atomic(0)
+        effector._state = BusyCell()
+        effector._deleters = 0
         effector._alive = True
         if not self._registry.try_add(key, effector):
             effector._alive = False
@@ -180,9 +175,11 @@ class KernelMultimodalManager(KernelSubsystem):
 
     @atomic_operation('multimodal.delete_effector')
     def kernel_delete_effector_atomic(self, name):
-        """Удалить сейчас — только владелец; эффектор работает (или открыт его сеанс) → `EffectorInUseError`."""
+        """Удалить сейчас — только владелец; эффектор работает (или открыт его сеанс) → `EffectorInUseError`. Ячейка
+        закрывается до снятия (MM-01: вход, начатый до закрытия, либо успел и удаление отказано, либо отвергнут);
+        закрытая пустая (выгрузкой или удалением с ожиданием) снимается без ошибки."""
         effector = self._require(name, for_owner=True)
-        if self._running(effector):
+        if effector._state.try_close() == CLOSE_BUSY:
             raise EffectorInUseError(f'эффектор «{effector.name}» работает ({self._running(effector)} '
                                      f'исполнений): удаление с ожиданием — kernel_delete_effector_async')
         self._registry_event(BEFORE_DELETE, effector.name, effector.owner, 'удаление')
@@ -190,6 +187,7 @@ class KernelMultimodalManager(KernelSubsystem):
         self._registry_event(AFTER_DELETE, effector.name, effector.owner, 'удаление', after=True)
 
     def _remove(self, effector):
+        effector._state.close()                # снятого не впускать, кем бы он ни был снят
         effector._alive = False
         self._registry.try_remove(effector.name)
         self.router.reset()
@@ -201,41 +199,43 @@ class KernelMultimodalManager(KernelSubsystem):
             if frame.kind == FRAME_EFFECTOR and frame.entity == effector.name:
                 raise EffectorRegistrationError(f'эффектор «{effector.name}» удаляет себя изнутри своего исполнения: '
                                                 f'ожидание самого себя не кончится никогда')
-        state = effector._state
-        while True:
-            value = state.get()
-            if value & 1:
-                raise EffectorRegistrationError(f'эффектор «{effector.name}» уже удаляется')
-            if state.compare_exchange(value, value | 1) == value:
-                return effector
+        # Закрытая ячейка (чужое удаление с ожиданием или выгрузка владельца) — не ошибка: это удаление
+        # присоединяется к ожиданию (вердикт 4.3 к MM-05а); бит снимает отмена последнего из присоединившихся.
+        effector._state.close()
+        effector._deleters += 1
+        return effector
 
     @atomic_operation('multimodal.unmark_deleting')
     def _unmark_deleting_atomic(self, effector):
-        state = effector._state
-        while True:
-            value = state.get()
-            if state.compare_exchange(value, value & ~1) == value:
-                return
+        """Удаление отменено: ячейка открывается, когда отменено последнее из присоединившихся; закрытую выгрузкой
+        владельца не открывает никто (MM-05б)."""
+        effector._deleters -= 1
+        if effector._deleters == 0:
+            effector._state.reopen()
 
     @atomic_operation('multimodal.finish_delete')
     def _finish_delete_atomic(self, effector):
-        if effector._state.get() != 1:
+        """Снять, когда закрытая ячейка пуста; уже снятый (чужим удалением, выгрузкой) — готово."""
+        if not effector.is_alive:
+            return True
+        if not effector._state.idle_closed:
             return False
         self._remove(effector)
         return True
 
     async def kernel_delete_effector_async(self, name):
         """С момента вызова новые запуски запрещены; ожидание окончания работающих (открытые сеансы, задачи в пуле) —
-        по Правилу 3 квантами; затем снятие. Отмена ожидания возвращает эффектор в строй."""
+        по Правилу 3 квантами; затем снятие. Эффектор уже закрыт (чужим удалением с ожиданием, выгрузкой владельца)
+        — присоединение к ожиданию, не ошибка. Отмена ожидания возвращает эффектор в строй, если не осталось других
+        ждущих и его не закрыла выгрузка."""
         effector = self._mark_deleting_atomic(name)
         owner = effector.owner
         self._events.kernel_emit_non_atomic(BEFORE_DELETE_ASYNC, EffectorRegistryPayload(
             effector=effector.name, owner=owner, operation='асинхронное удаление'))
         try:
-            while not self._finish_delete_atomic(effector):
-                await self._changes.try_wait_for(self._quantum())
-                if not self._kernel.is_alive():
-                    raise RuntimeError(f'ядро завершено во время удаления эффектора «{effector.name}»')
+            if not await wait_idle_async(self._kernel, self._changes,
+                                         lambda: not self._finish_delete_atomic(effector), quantum=self._quantum()):
+                raise RuntimeError(f'ядро завершено во время удаления эффектора «{effector.name}»')
         except asyncio.CancelledError:
             self._unmark_deleting_atomic(effector)
             raise
@@ -244,17 +244,14 @@ class KernelMultimodalManager(KernelSubsystem):
 
     @atomic_operation('multimodal.retire_of')
     def _retire_effectors_of_atomic(self, module):
-        """Поставить флаг «удаляется» всем эффекторам владельца: новые запуски отклонены; вернуть их."""
+        """Закрыть выгрузкой ячейки всех эффекторов владельца: новые запуски отклонены, отмена чужого удаления их не
+        откроет; вернуть их."""
         identity = identity_of(module)
         retired = []
         for effector in self._registry.values():
             if effector.owner != identity:
                 continue
-            state = effector._state
-            while True:
-                value = state.get()
-                if value & 1 or state.compare_exchange(value, value | 1) == value:
-                    break
+            effector._state.retire()
             retired.append(effector)
         return tuple(retired)
 
@@ -264,17 +261,9 @@ class KernelMultimodalManager(KernelSubsystem):
         живо). Вернуть, дождались ли: дедлайн вышел или ядро умерло — `False`, двери остаются закрытыми. Эффекторы
         остаются в реестре — их снимает `unload` модуля или менеджер модулей."""
         retired = self._retire_effectors_of_atomic(module)
-        while any(self._running(effector) for effector in retired):
-            if not self._kernel.is_alive():
-                return False
-            quantum = self._quantum()
-            if deadline is not None:
-                remaining = deadline - system_acts.monotonic()
-                if remaining <= 0:
-                    return False
-                quantum = min(quantum, remaining)
-            await self._changes.try_wait_for(quantum)
-        return True
+        return await wait_idle_async(self._kernel, self._changes,
+                                     lambda: any(self._running(effector) for effector in retired), deadline,
+                                     self._quantum())
 
     @atomic_operation('multimodal.discard_effector')
     def kernel_discard_effector_atomic(self, name):

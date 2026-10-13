@@ -224,6 +224,36 @@ class UpdateAndDeleteTest(ToolsAsyncContractCase):
         self.assertFalse(tools.kernel_tool_exists_atomic('waiting'))
         self.register(kernel, 'w')                         # строки свободны
 
+    async def test_cancel_of_a_deletion_does_not_reopen_a_tool_retired_by_unload(self):
+        """ТЗ 1.15ж, пакет 2.1 (аналог MM-05б у тулов): ячейка занятости тула, закрытая выгрузкой владельца, не
+        открывается отменой начатого раньше удаления с ожиданием."""
+        kernel = self.make_tools_kernel()
+        tools = kernel.tools
+        gate = []
+
+        async def waiting(**kwargs):
+            while not gate:
+                await self.wait_for(lambda: gate, 0.05)
+
+        self.register(kernel, 'waiting', waiting)
+        room_id, root = self.room(kernel)
+        activity_id = self.launch(kernel, root, 'waiting')
+        import asyncio
+        with as_module('tester'):
+            deleting = asyncio.ensure_future(tools.kernel_delete_tool_async('waiting'))
+        await self.wait_for(lambda: not tools.kernel_tool_exists_atomic('waiting'))
+        retiring = asyncio.ensure_future(tools.kernel_retire_tools_of_async('tester', tools.STOP_UNLOADED))
+        await asyncio.sleep(0)                              # выгрузка закрыла двери и послала телу отмену
+        deleting.cancel()                                   # отмена удаления — раньше, чем тело успело кончиться
+        with self.assertRaises(asyncio.CancelledError):
+            await deleting
+        self.assertFalse(tools.kernel_tool_exists_atomic('waiting'), 'выгрузка закрыла — отмена удаления не открыла')
+        with self.assertRaises(ToolDeletingError):
+            self.launch(kernel, root, 'waiting')
+        gate.append(True)
+        await self.wait_gone(kernel, activity_id)
+        self.assertTrue(await retiring)
+
     async def test_disabled_tool_is_visible_but_not_callable(self):
         kernel = self.make_tools_kernel()
         self.register(kernel, 'x')

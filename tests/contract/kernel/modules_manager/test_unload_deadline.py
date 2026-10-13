@@ -61,7 +61,7 @@ class UnloadDeadlineTest(ModulesAsyncContractCase):
         elapsed = time.monotonic() - started
         self.assertEqual(len(self.notifications(kernel, 'modules.unload_timeout', SEVERITY_WARNING)), 1,
                          'дедлайн один на фазы — и предупреждение одно')
-        self.assertTrue(effector._state.get() & 1, 'эффекторы закрыты и после того, как дедлайн съели тулы')
+        self.assertTrue(effector._state.retired, 'эффекторы закрыты и после того, как дедлайн съели тулы')
         with self.assertRaises(EffectorExecutionError):
             await effector.invoke_async(TextChunk('y', type_hint='text/plain'))
         self.assertLess(elapsed, TIMEOUT * 1.8, 'ожидание тулов и эффекторов — в одном дедлайне')

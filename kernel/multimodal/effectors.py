@@ -75,7 +75,7 @@ class Effector:
 
     __slots__ = ('_name', '_session', '_async_session', '_input_types', '_output_types', '_parameters', '_execution', '_input_stream',
                  '_output_stream', '_routable', '_lossy', '_cost', '_universal', '_prose', '_manager', '_owner',
-                 '_state', '_alive')
+                 '_state', '_deleters', '_alive')
 
     def __init__(self, *, name, session, async_session=None, input_types=(), output_types=(), parameters=(),
                  execution=EXECUTION_IN_PROCESS_ONLY, input_stream=False, output_stream=False, routable=False, lossy=None,
@@ -101,7 +101,8 @@ class Effector:
         self._prose = prose
         self._manager = None
         self._owner = None
-        self._state = None
+        self._state = None                 # ячейка занятости (`sync/busy_cell.py`), даёт менеджер при регистрации
+        self._deleters = 0                 # удаления с ожиданием, присоединившиеся к закрытой ячейке (под замком)
         self._alive = False
 
     # --- паспорт ---
