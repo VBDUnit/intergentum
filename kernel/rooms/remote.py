@@ -18,12 +18,13 @@
 import dataclasses
 
 from kernel.action_context import acting_as_kernel_scope
+from kernel.acts import names as act_names
 from kernel.acts.scope import unrestricted_acts_scope
 from kernel.channels.endpoint import ActEndpoint
 from kernel.channels.kinds import Finish
 from kernel.channels.projection import OVERFLOW_CLOSE_CHANNEL, FeedProjection, OutboxPolicy, ProjectionReports
 from kernel.entities.activity import ISOLATION_CONTAINER
-from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.rooms.errors import RemoteRoomCrashError
 from kernel.rooms.launch import kernel_spawn_self_process_async
 from kernel.tasks import spawn_kernel_task
@@ -45,6 +46,7 @@ class RemoteRoom:
         self.plan = plan
         self.child = None
         self.exit_code = None
+        self.container_name = None             # контейнерная комната — имя контейнера у демона (id комнаты)
         # Перекачка — проекция ленты комнаты на канал мира (ТЗ 1.15ж, пакет 4.12; вердикт 2.2): очередь вниз копится с
         # плана комнаты, канал присоединяется в `run_async`; анти-эхо, обратное давление, потолок — у проекции.
         settings = manager.kernel.settings
@@ -109,7 +111,10 @@ class RemoteRoom:
         kernel = self.manager.kernel
         name = f'room:{self.room_id.value}'
         in_container = self.plan.isolation == ISOLATION_CONTAINER
-        self.child = await kernel_spawn_self_process_async(kernel, name=name, in_container=in_container)
+        # Имя контейнера — id комнаты: по нему жнец останавливает контейнер у демона (ТЗ 1.15ж, пакет 6.12).
+        self.container_name = self.room_id.value if in_container else None
+        self.child = await kernel_spawn_self_process_async(kernel, name=name, in_container=in_container,
+                                                           container_name=self.container_name)
         stdin, stdout = self.child.stdio_talons
         endpoint = ActEndpoint(kernel, read_talon=stdout, write_talon=stdin,
                                chunk_size=kernel.settings.transport_read_chunk_bytes, owns_talons=False, name=name)
@@ -150,6 +155,20 @@ class RemoteRoom:
             text += f' (канал: {reason})'
         return text + (f'; хвост stderr:\n{tail}' if tail else '; stderr пуст')
 
+    async def _stop_container_async(self):
+        """Контейнерная комната — `proc.container.kill` по её имени; не контейнер — ничего. Код выхода команды не ноль
+        (контейнер уже остановлен или его нет) — INFO, не ошибка: жнец доводит снос до конца."""
+        name = self.container_name
+        if name is None:
+            return
+        kernel = self.manager.kernel
+        act = kernel.acts.kernel_get_act_atomic(act_names.PROC_CONTAINER_KILL_ACT_NAME)
+        code = (await act.run_async(kernel.settings.container_runtime, name)).value
+        if code != 0:
+            self.manager._notify(SEVERITY_INFO, 'rooms.container_kill_nonzero',
+                                   f'контейнер «{name}»: «{kernel.settings.container_runtime} kill» вернул {code} '
+                                   f'(уже остановлен или его нет)')
+
     async def reap_async(self):
         """Жнец (снос снаружи и остановка системы): `finish` → выход не дольше дедлайна → убить группу → закрыть."""
         kernel = self.manager.kernel
@@ -162,8 +181,17 @@ class RemoteRoom:
         if child is not None:
             # `finish` не ушёл (канал закрыт) — вежливого выхода не будет: сразу убить, дедлайн не ждать (CH-14).
             if not finish_sent:
+                await self._stop_container_async()
                 await child.kill_async(tree=True)
-            code = await child.terminate_async(timeout)
+            if self.container_name is None:
+                code = await child.terminate_async(timeout)
+            else:
+                code = await child.wait_async(timeout)
+                if code is None:
+                    # Дедлайн вышел: контейнер останавливается у демона актом (клиента `docker run` убить мало — его
+                    # группа контейнер не держит), затем добивается клиент (ТЗ 1.15ж, пакет 6.12; арх 030 §4.3).
+                    await self._stop_container_async()
+                    code = await child.terminate_async(timeout)
             self.exit_code = code
             await child.close_async(kill_timeout=timeout, kill_tree=True)
         if channel is not None:

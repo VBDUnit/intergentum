@@ -291,7 +291,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_set_tool_enabled_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/modules/context.py:970, kernel/modules/protocol.py:350, kernel/tools/manager.py:514 |  |
 | `kernel_shadow_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:370, kernel/modules/context.py:444, kernel/modules/protocol.py:123 |  |
 | `kernel_shutdown_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/kernel/architecture_080_errors.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | kernel/kernel.py:461, kernel/modules/context.py:321, kernel/modules/protocol.py:77 |  |
-| `kernel_spawn_self_process_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md | kernel/rooms/launch.py:61 |  |
+| `kernel_spawn_self_process_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md | kernel/rooms/launch.py:62 |  |
 | `kernel_spawn_task_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | — |  |
 | `kernel_spawn_task_non_atomic` | — | kernel/modules/context.py:205, kernel/modules/manager.py:669, kernel/modules/protocol.py:30 |  |
 | `kernel_stop_tool_executions_of_atomic` | — | kernel/tools/manager.py:533 |  |

@@ -115,6 +115,26 @@ def kill(talon, tree=False, *, quarantine):
     return True
 
 
+#: Потолок `<runtime> kill`: демон контейнеров отвечает за доли секунды; полминуты — страховка от зависшего демона.
+CONTAINER_KILL_DEADLINE = 30.0
+
+
+def _container_kill_step(runtime, name):
+    completed = subprocess.run([runtime, 'kill', name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=CONTAINER_KILL_DEADLINE, check=False)
+    return completed.returncode
+
+
+async def container_kill(runtime, name):
+    """Остановить контейнер у демона по имени — `<runtime> kill <name>`; вернуть код выхода команды (не ноль —
+    контейнера нет или он уже остановлен: решает вызывающий). Клиент `docker run` контейнер не держит: убийство
+    клиента и его группы контейнер у демона не останавливает (арх 030 §4.3; ТЗ 1.15ж, пакет 6.12)."""
+    for what, value in (('runtime', runtime), ('name', name)):
+        if not isinstance(value, str) or not value:
+            raise ValueError(f'proc.container.kill: {what} — непустая строка, получено {value!r}')
+    return await run_blocking(_container_kill_step, runtime, name, sanity=step_sanity(CONTAINER_KILL_DEADLINE))
+
+
 # --- асинхронные двойники (как у `fs.*`): то же тело в пуле слоя 006 ---
 
 async def spawn_async(argv, cwd=None, env=None, new_group=False, *, quarantine):
@@ -155,6 +175,9 @@ def _acts(kernel=None):
                 'дождаться завершения: код выхода (талон погашен) или None', KIND_BARE, PUBLIC),
         ActSpec(act_names.PROC_KILL_ACT_NAME, kill, IRREVERSIBLE, (T, ActArgument('tree', kind='bool')), SYNC,
                 'принудительно завершить (tree — вместе с потомками)', KIND_BARE, PUBLIC),
+        ActSpec(act_names.PROC_CONTAINER_KILL_ACT_NAME, container_kill, IRREVERSIBLE,
+                (ActArgument('runtime', kind='str'), ActArgument('name', kind='str')), ASYNC,
+                'остановить контейнер у демона по имени → код выхода команды', KIND_BARE, PUBLIC),
     )
     twins = tuple(ActSpec(act_names.async_twin(s.name), globals()[f'{s.body.__name__}_async'], s.categories, s.arguments, ASYNC,
                           f'{s.description} (асинхронно)', s.kind, PUBLIC, s.wrapper)

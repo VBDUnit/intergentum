@@ -241,7 +241,7 @@ class ContainerBodiesPolicyTest(_NestingMixin, CascadeContractCase):
                          'выброшенное тело — чанк ошибочный у ребёнка: политика едет в параметрах загрузки')
         self.assertTrue(self.notifications(lenient, 'snapshots.container_body_dropped', SEVERITY_WARNING))
         from kernel.rooms.launch import container_command
-        command = container_command(lenient, [])
+        command = container_command(lenient, [], name='room_golden')
         self.assertIn(f'{folder}:{CONTAINER_BODIES_ROOT}:ro', command, 'каталог тел примонтирован только на чтение')
         bare = self.another(lenient, container_enabled=True, snapshot_container_bodies='mount')
         with self.assertRaises(SnapshotContainerBodiesError):

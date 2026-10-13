@@ -39,11 +39,12 @@ def _into_container(argument, root):
     return f'{key}={value}'
 
 
-def container_command(kernel, arguments):
-    """`docker run -i --rm …` с образом и лимитами из настроек ядра (ТЗ 1.14 §1 п.15)."""
+def container_command(kernel, arguments, *, name):
+    """`docker run -i --rm --name <имя> …` с образом и лимитами из настроек ядра (ТЗ 1.14 §1 п.15); имя — по id
+    комнаты: по нему жнец останавливает контейнер у демона (ТЗ 1.15ж, пакет 6.12; арх 030 §4.3)."""
     settings = kernel.settings
     root = system_root()
-    command = [settings.container_runtime, 'run', '-i', '--rm', '--init',
+    command = [settings.container_runtime, 'run', '-i', '--rm', '--init', '--name', name,
                '--memory', settings.container_memory, '--pids-limit', str(settings.container_pids_limit),
                '--shm-size', settings.container_shm_size,
                '-v', f'{root}:{CONTAINER_ROOT}:ro', '-w', CONTAINER_ROOT,
@@ -58,12 +59,12 @@ def container_command(kernel, arguments):
     return command
 
 
-async def kernel_spawn_self_process_async(kernel, *, name, in_container=False):
+async def kernel_spawn_self_process_async(kernel, *, name, in_container=False, container_name=None):
     """Запустить систему саму собой: отдельным процессом (`-m launch.main` текущим интерпретатором) или в контейнере.
     Процесс — в своей группе: снос добивает его вместе с потомками. Вернуть `ChildProcess`."""
     arguments = child_argv(kernel, in_container=in_container)
     if in_container:
-        argv = container_command(kernel, arguments)
+        argv = container_command(kernel, arguments, name=container_name)
     else:
         argv = (kernel.executable, '-m', ENTRY_MODULE, *arguments)
     return await ChildProcess.spawn_async(kernel, tuple(argv), cwd=system_root(), new_group=True, name=name)

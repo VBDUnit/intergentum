@@ -27,6 +27,29 @@ def _exit_with(code):
     return [sys.executable, '-c', f'import sys; sys.exit({code})']
 
 
+class ContainerStopTest(TransportAsyncContractCase):
+    """ТЗ 1.15ж, пакет 6.12 (вердикт 2.13, CH-05; арх 030 §4.3): контейнер запускается с именем по id комнаты, а
+    остановка после дедлайна — акт `proc.container.kill` (`<runtime> kill <имя>`): `killpg` клиента `docker run`
+    контейнер у демона не убивает."""
+
+    async def test_container_command_names_the_container_by_the_room(self):
+        from kernel.rooms.launch import container_command
+        kernel = self.make_transport_kernel(container_enabled=True)
+        command = container_command(kernel, ['--x'], name='room_1992_0905')
+        index = command.index('--name')
+        self.assertEqual(command[index + 1], 'room_1992_0905')
+        self.assertLess(index, command.index(kernel.settings.container_image), 'ключ docker run — до образа')
+
+    async def test_container_kill_act_runs_the_runtime_kill_and_returns_its_code(self):
+        kernel = self.make_transport_kernel()
+        act = kernel.acts.kernel_get_act_atomic(act_names.PROC_CONTAINER_KILL_ACT_NAME)
+        self.assertEqual(act.kind, KIND_BARE)
+        with as_module('user'):
+            # Вместо docker — интерпретатор: «python kill <имя>» — файла kill нет, код выхода 2; акт его отдаёт.
+            code = (await act.run_async(sys.executable, 'room_1992_0905')).value
+        self.assertEqual(code, 2)
+
+
 class ProcActsTest(TransportAsyncContractCase):
     async def test_spawn_gate_blocks_until_all_tokens_released(self):
         kernel = self.make_transport_kernel()
