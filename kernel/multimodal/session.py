@@ -22,7 +22,7 @@ import collections
 import inspect
 
 from kernel.entities.chunks import TextChunk
-from kernel.multimodal.errors import SyncAttemptRefusedError
+from kernel.multimodal.errors import EffectorExecutionError, SyncAttemptRefusedError
 from kernel.workers.executor import mark_progress
 
 __all__ = ('END_OF_STREAM', 'EffectorSession', 'AsyncEffectorSession', 'SingleShotSession', 'AsyncSingleShotSession',
@@ -241,7 +241,9 @@ class _Stage:
 
 class _ItemStage(_Stage):
     """Звено «элемент → …» над потоком: на каждый входной элемент — свой сеанс; «элемент → элемент» —
-    отображение (один результат), «элемент → поток» — все результаты сеанса по одному."""
+    отображение (ровно один результат на элемент, как `Select`: сеанс без результата — ошибка с именем звена, не
+    пропуск элемента, арх 043 §5а; ТЗ 1.15ж, пакет 1.11: MM-03 — так же, как `_single` у звеньев порознь),
+    «элемент → поток» — все результаты сеанса по одному."""
 
     def __init__(self, name, failure, session_class, parameters, output_stream, upstream):
         super().__init__(name, failure)
@@ -258,6 +260,8 @@ class _ItemStage(_Stage):
                 await self._drop()
                 if result is not END_OF_STREAM:
                     return SEGMENT_ITEM, result
+                if not self._output_stream:
+                    raise EffectorExecutionError(f'эффектор «{self.name}»: сеанс не дал ни одного результата')
             state, item = await self._upstream.pull()
             if state != SEGMENT_ITEM:
                 return state, None

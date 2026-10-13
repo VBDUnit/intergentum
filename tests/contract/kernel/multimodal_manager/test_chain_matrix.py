@@ -257,6 +257,8 @@ class ChainMatrixCase(MultimodalAsyncCase):
             expected = model.run(links, value)
         except model.NotSingle:
             expected = model.NotSingle                          # одиночная цепочка без ровно одного результата
+        except model.NoResult:
+            expected = model.NoResult                           # звено «элемент → элемент» без результата — ошибка
         stream = model.chain_output_stream(links)
         if built.output_stream != stream:
             failures.append(('мощность цепочки', names, value_tag, f'{built.output_stream} != {stream}'))
@@ -297,6 +299,8 @@ class ChainMatrixCase(MultimodalAsyncCase):
             except EffectorExecutionError as error:
                 if expected is model.NotSingle and 'ожидался один результат' in str(error):
                     continue
+                if expected is model.NoResult and 'ни одного результата' in str(error):
+                    continue
                 if is_refusal(error):
                     if not refusal:
                         failures.append((f'{mode}: отказ синхронного тела, а не ожидался', names, value_tag,
@@ -306,6 +310,9 @@ class ChainMatrixCase(MultimodalAsyncCase):
                 continue
             except Exception as error:                         # собираем все расхождения, не обрываясь
                 failures.append((f'{mode}: исключение', names, value_tag, f'{type(error).__name__}: {error}'))
+                continue
+            if expected is model.NoResult:
+                failures.append((f'{mode}: звено без результата не дало ошибки', names, value_tag, f'{got!r}'))
                 continue
             if got != expected:
                 failures.append((f'{mode}: результат', names, value_tag, f'{got!r} != {expected!r}'))

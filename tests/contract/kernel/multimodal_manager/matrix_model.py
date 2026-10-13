@@ -32,10 +32,11 @@ def _result(link, text):
 
 
 def produce(link, value):
-    """Звено, не принимающее поток, на один входной элемент: «→ элемент» — один результат, «→ поток» — count."""
+    """Звено, не принимающее поток, на один входной элемент: «→ элемент» — один результат (`count == 0` — ни одного:
+    ось «звено без результата», ТЗ 1.15ж пакет 1.11), «→ поток» — count."""
     text = text_of(value)
     if link.card == II:
-        return [_result(link, f'{link.tag}({text})')]
+        return [] if link.count == 0 else [_result(link, f'{link.tag}({text})')]
     return [_result(link, f'{link.tag}{i}({text})') for i in range(link.count)]
 
 
@@ -87,6 +88,11 @@ class NotSingle(AssertionError):
     """Одиночная цепочка дала не ровно один результат (например, пустой поток перед звеном «элемент → элемент»)."""
 
 
+class NoResult(AssertionError):
+    """Звено «элемент → элемент» не дало результата на элемент: по канону (арх 043 §5а, `Select`) это ошибка
+    исполнения с именем звена в любом режиме, а не пропуск элемента."""
+
+
 def run(links, value):
     """Результат цепочки: список элементов (поток) или один элемент."""
     stream = [value]
@@ -98,7 +104,13 @@ def run(links, value):
             out.extend(finish(link, state))
             stream = out
         else:
-            stream = [result for item in stream for result in produce(link, item)]
+            out = []
+            for item in stream:
+                produced = produce(link, item)
+                if not produced and link.card == II:
+                    raise NoResult(f'модель: звено {link.tag} без результата')
+                out.extend(produced)
+            stream = out
     if chain_output_stream(links):
         return stream
     if len(stream) != 1:

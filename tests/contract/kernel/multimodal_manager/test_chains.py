@@ -4,6 +4,7 @@
 поток), мощность цепочки как в LINQ; исполнение ленивое; синхронно — только если все звенья могут; подряд идущие
 пуловые звенья объединяются в одном воркере, и результат байт-в-байт тот же; ошибка называет звено; ручная сборка
 проверяет совместимость."""
+import contextlib
 import os
 import re
 import tempfile
@@ -143,6 +144,27 @@ class FusionTest(MultimodalAsyncCase):
         self.assertEqual([t.rsplit('@', 1)[0] for t in fused], [t.rsplit('@', 1)[0] for t in unfused])
         self.assertEqual(len(seen) - fused_acquisitions, 1,
                          'без объединения — те же звенья отдельными сеансами, но аренда на цепочку одна')
+
+    async def test_a_link_without_a_result_is_the_same_error_fused_and_unfused(self):
+        """ТЗ 1.15ж, пакет 1.11 (MM-03): «элемент → элемент» после потока — к каждому элементу (`Select`, арх 043
+        §5а): сеанс без результата — ошибка с именем звена, а не молча пропущенный элемент; объединённый сегмент и
+        звенья порознь дают одну и ту же ошибку."""
+        kernel = self.make_kernel()
+        self.pooled(kernel, 'processor_text_frames', samples.Frames, output_stream=True,
+                    parameters=(Field('start', 'int', default=0),))
+        self.pooled(kernel, 'processor_text_silent', samples.Silent)
+        chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_frames', 'processor_text_silent'))
+        errors = []
+        for fuse in (True, False):
+            with self.assertRaises(EffectorExecutionError) as caught:
+                async with contextlib.aclosing(chain.iterate_async(self.text('2'), fuse=fuse)) as items:
+                    async for _item in items:
+                        self.fail(f'fuse={fuse}: звено без результата отдало элемент')
+            errors.append(caught.exception)
+        for fuse, error in zip((True, False), errors):
+            self.assertIn('ни одного результата', str(error), f'fuse={fuse}')
+            self.assertIn('processor_text_silent', str(error) + ' '.join(getattr(error, '__notes__', ())),
+                          f'fuse={fuse}: ошибка называет звено')
 
     async def test_stream_input_link_fuses_with_its_neighbours(self):
         kernel = self.make_kernel()

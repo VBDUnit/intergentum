@@ -67,6 +67,16 @@ class Slow(SingleShotSession):
         return {'value': [start, time.monotonic()]}
 
 
+class Silent(EffectorSession):
+    """Звено «элемент → элемент» без результата: первый же `next` — конец потока."""
+
+    def open(self, input=None):
+        pass
+
+    def next(self):
+        return END_OF_STREAM
+
+
 class Frames(EffectorSession):
     """Итерирующий: кадры `0..count-1` текстовыми чанками; `setup(start=…)` — перемотка."""
 
