@@ -211,3 +211,25 @@ class HoldConsistencyTest(BlocksAsyncContractCase):
                          'обе отложенные записи сняты: второе откладывание не затёрло первое')
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().tombstones, 0)
         self.assert_no_warnings(kernel)
+
+
+class ShutdownReleasesDeferredTest(BlocksAsyncContractCase):
+    """ТЗ 1.15ж, пакет 2.13 (старые-19): при завершении ядра отложенные под скоупом файлы снимаются тоже — скоупы
+    никому не нужны; лок ОС на чужой файл не держится до выхода процесса."""
+
+    async def test_link_under_an_open_hold_is_unlinked_at_shutdown(self):
+        kernel = self.make_blocks_kernel()
+        path = self.write_file('held_at_exit.bin', payload(THRESHOLD + 509, seed=5))
+        block = await kernel.blocks.kernel_create_block_from_file_async(path)
+        hold = kernel.blocks.kernel_hold_block_file_atomic(block)
+        del block
+        gc.collect()
+        await kernel.blocks.kernel_run_swap_cycle_async()
+        self.assertTrue(kernel.blocks.kernel_is_file_used_by_block_atomic(path).used, 'под скоупом ссылка отложена')
+        disposed = []
+        original = kernel.blocks._dispose_file
+        kernel.blocks._dispose_file = lambda backing, key: (disposed.append(backing.path), original(backing, key))
+        kernel.shutdown()
+        self.assertIn(path, disposed, 'отложенная ссылка снята при завершении, несмотря на открытый скоуп')
+        self.assertFalse(kernel.blocks._links.contains(path))
+        del hold

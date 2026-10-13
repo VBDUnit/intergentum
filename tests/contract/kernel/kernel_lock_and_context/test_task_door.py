@@ -259,7 +259,7 @@ class FailureReportTest(UnitsAsyncContractCase):
         handle = schedule_or_defer_kernel_task(kernel, TaskHandle('probe.forever'), forever, (),
                                                context=detached_context(), reason='тесте отмены')
         await started.wait()
-        self.assertTrue(handle.cancel())
+        handle.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await handle.result_async(deadline_sanity(), QUANTUM)
         self.assertEqual(self._errors(kernel), ())

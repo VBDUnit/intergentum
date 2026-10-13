@@ -156,6 +156,21 @@ class AsyncObjectPoolTest(SyncAsyncContractCase):
         for item in got:
             pool.release(item)
 
+    async def test_cancelled_waiter_does_not_leave_idle_objects_beyond_the_ceiling(self):
+        """ТЗ 1.15ж, пакет 2.13 (WP-05): возврат при ждущем кладёт объект в свободные сверх потолка; ждущий отменён и
+        объект не забрал — лишний свободный уничтожается, а не живёт до следующей выдачи."""
+        factory = _Factory()
+        pool = self._pool(factory, max_total=1, max_idle=0)
+        item = await pool.acquire_async(deadline_sanity(), QUANTUM)
+        waiter = asyncio.ensure_future(pool.acquire_async(deadline_sanity(), QUANTUM))
+        await asyncio.sleep(QUANTUM * 3)
+        pool.release(item)                                   # ждущий есть — объект в свободные сверх потолка
+        waiter.cancel()                                      # ... но ждущий ушёл, не забрав
+        with self.assertRaises(asyncio.CancelledError):
+            await waiter
+        await _until(lambda: factory.destroyed == [item])
+        self.assertEqual(len(pool._idle), 0, 'свободных не больше потолка')
+
     async def test_discard_destroys_and_does_not_return(self):
         factory = _Factory()
         pool = self._pool(factory, max_total=1, max_idle=1)

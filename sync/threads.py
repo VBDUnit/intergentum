@@ -17,16 +17,29 @@
 import asyncio
 import contextvars
 import threading
-import time
 
 from sync import debug, settings
-from sync.base import LEVEL_DEFAULT, resolve_quantum, validate_sanity
-from sync.errors import WaitExhaustedError
+from sync.base import LEVEL_DEFAULT, WaitablePrimitive, validate_sanity
 from sync.locks import Lock
 from sync.queues import BlockingQueue
 from sync.signals import ManualResetEvent
 
 _local = threading.local()
+
+
+class _ThreadExit(WaitablePrimitive):
+    """Ожидание выхода потока ОС как примитив слоя: один шаг — `join` на квант; держателя нет (ждём не замок)."""
+
+    kind = 'ThreadExit'
+
+    def __init__(self, thread, name):
+        super().__init__(f'thread-exit:{name}', floor_check=False)
+        self._thread = thread
+
+    def _try_once(self, timeout):
+        if timeout > 0:
+            self._thread.join(timeout)
+        return not self._thread.is_alive()
 
 
 class ThreadHandle:
@@ -74,17 +87,9 @@ class ThreadHandle:
         thread = self._thread
         if thread is None or not thread.is_alive():
             return
-        step = resolve_quantum(quantum)
-        started = time.monotonic()
-        quanta = 0
-        while True:
-            thread.join(step)
-            if not thread.is_alive():
-                return
-            quanta += 1
-            if not sanity():
-                raise WaitExhaustedError(f'thread-exit:{self._name}', elapsed=time.monotonic() - started,
-                                         quanta=quanta, holder=None, what='выход потока')
+        # Ожидание выхода — тем же циклом Правила 3 базы слоя, не своим (ТЗ 1.15ж, пакет 2.13: старые-14).
+        exit_wait = _ThreadExit(thread, self._name)
+        exit_wait._wait(sanity, quantum, exit_wait._try_once, what='выход потока', graph=False)
 
     def result(self, sanity, quantum=None):
         """Дождаться и вернуть результат; исключение тела поднимается здесь."""

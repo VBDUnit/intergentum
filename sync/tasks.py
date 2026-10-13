@@ -78,12 +78,14 @@ class TaskHandle:
         return self._done.is_set()
 
     def cancel(self):
-        """Отменить задачу из любого потока (отмена доезжает в поток её цикла): `False` — задачи ещё нет в цикле
-        или она уже завершена; отмена поставленной задачи, но ещё не стартовавшей, — штатная (`CancelledError`)."""
+        """Попросить отмену из любого потока (отмена доезжает в поток её цикла); задачи ещё нет или она завершена —
+        ничего. Ничего не возвращает (ТЗ 1.15ж, пакет 2.13: старые-22): из чужого потока исход неизвестен в момент
+        вызова, отменилась ли задача — по её исходу (`CancelledError` из `result`/`result_async`); отмена
+        поставленной, но не стартовавшей задачи — штатная."""
         task = self._task
         if task is None or task.done():
-            return False
-        return call_in_loop(task.get_loop(), task.cancel)
+            return
+        call_in_loop(task.get_loop(), task.cancel)
 
     def join(self, sanity, quantum=None):
         validate_sanity(sanity)

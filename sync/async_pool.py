@@ -120,7 +120,11 @@ class AsyncObjectPool(AsyncWaitablePrimitive):
                 box.append(found)
                 return True
 
-            await self._wait_async(sanity, quantum, try_once, what='выдача', graph=False)
+            try:
+                await self._wait_async(sanity, quantum, try_once, what='выдача', graph=False)
+            except asyncio.CancelledError:
+                self._trim()                         # отменённый ждущий объект не забрал — лишний не держать (WP-05)
+                raise
             claim = box[0]
         place, obj = claim
         if place == _IDLE:
@@ -161,6 +165,12 @@ class AsyncObjectPool(AsyncWaitablePrimitive):
             self._idle.append(obj)
             self._waiters.notify(1)
         self._drained.notify_all()
+
+    def _trim(self):
+        """Подрезка свободных сверх потолка, которых больше никто не ждёт (ТЗ 1.15ж, пакет 2.13: WP-05): одним участком
+        в потоке цикла, без точек ожидания; свободных остаётся не больше `max(max_idle, ждущих)`."""
+        while len(self._idle) > max(self._max_idle, len(self._waiters)):
+            self._destroy(self._idle.pop())
 
     def discard(self, obj):
         """Списать сломанный объект: из учёта, уничтожить, в свободные не класть."""

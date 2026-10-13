@@ -305,23 +305,23 @@ class SetFromThreadTest(SyncAsyncContractCase):
     async def test_task_handle_cancel_works_from_any_thread(self):
         from sync.tasks import TaskHandle, spawn_task
         from sync.threads import spawn_thread
-        self.assertFalse(TaskHandle('unscheduled').cancel(), 'задачи ещё нет — отменять нечего')
+        self.assertIsNone(TaskHandle('unscheduled').cancel(), 'задачи ещё нет — отменять нечего, без ошибки')
         gate = AsyncManualResetEvent(name='never')
 
         async def body():
             await gate.wait(deadline_sanity(), HUGE_QUANTUM)
         handle = spawn_task(body, name='cancel-me')
         await asyncio.sleep(0)
-        self.assertTrue(handle.cancel(), 'из потока цикла')
+        handle.cancel()                                          # из потока цикла; исход — по задаче
         with self.assertRaises(asyncio.CancelledError):
             await handle.result_async(deadline_sanity(), QUANTUM)
-        self.assertFalse(handle.cancel(), 'завершённая — уже нет')
+        self.assertIsNone(handle.cancel(), 'завершённая — ничего не делать')
         second = spawn_task(body, name='cancel-me-from-thread')
         await asyncio.sleep(0)
         canceller = spawn_thread(second.cancel, sanity=deadline_sanity(), name='canceller')
         with self.assertRaises(asyncio.CancelledError):
             await second.result_async(deadline_sanity(), QUANTUM)
-        self.assertTrue(await canceller.result_async(deadline_sanity(), QUANTUM))
+        self.assertIsNone(await canceller.result_async(deadline_sanity(), QUANTUM), 'исход — по задаче, не по возврату')
 
 
 class SetFromThreadClosedLoopTest(SyncContractCase):

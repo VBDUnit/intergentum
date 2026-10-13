@@ -145,3 +145,35 @@ class ChangeCounterTest(SyncContractCase):
         before = collection.change_counter
         collection.notify_change()
         self.assertEqual(collection.change_counter, before + 1)
+
+
+class BoundedEnqueueTest(SyncContractCase):
+    """ТЗ 1.15ж, пакет 2.13 (B-06; вердикт 9.7): «добавить с потолком, вытеснив старейшую» — одним захватом: конкурентные
+    добавления при полной очереди дают ровно потолок, выброшено ровно лишнее."""
+
+    def test_concurrent_bounded_enqueue_keeps_the_ceiling_exactly(self):
+        from sync.collections_rw import ReadWriteQueue
+        from sync.threads import spawn_thread
+        queue = ReadWriteQueue('bounded')
+        limit, threads, per_thread = 9, 8, 92
+        evicted = []
+
+        def push(base):
+            for index in range(per_thread):
+                accepted, old = queue.enqueue_bounded((base, index), limit, evict_oldest=True)
+                self.assertTrue(accepted)
+                if old is not None:
+                    evicted.append(old)
+        handles = [spawn_thread(push, sanity=deadline_sanity(), name=f'bounded-{n}', args=(n,)) for n in range(threads)]
+        for handle in handles:
+            handle.result(deadline_sanity())
+        self.assertEqual(queue.size(), limit)
+        self.assertEqual(len(evicted), threads * per_thread - limit, 'выброшено ровно лишнее')
+
+    def test_refuse_new_when_full(self):
+        from sync.collections_rw import ReadWriteQueue
+        queue = ReadWriteQueue('bounded-refuse')
+        self.assertEqual(queue.enqueue_bounded('a', 1, evict_oldest=False), (True, None))
+        self.assertEqual(queue.enqueue_bounded('b', 1, evict_oldest=False), (False, None))
+        self.assertEqual(queue.enqueue_bounded('c', 1, evict_oldest=True), (True, 'a'))
+        self.assertEqual(queue.snapshot(), ('c',))

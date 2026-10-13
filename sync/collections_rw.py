@@ -322,6 +322,23 @@ class ReadWriteQueue(_ReadWriteCollection):
                 return True, item
             return False, None
 
+    def enqueue_bounded(self, item, limit, *, evict_oldest):
+        """Добавить с потолком одним захватом (ТЗ 1.15ж, пакет 2.13: B-06, вердикт 9.7): место есть — добавить;
+        полна — при `evict_oldest` вытеснить старейший и добавить, иначе отказать. Вернуть `(добавлено, вытесненный
+        или None)`. Проверка размера и изменение неделимы: конкурентные добавления не переполняют очередь и не
+        выбрасывают лишнего."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError(f'потолок очереди «{self._name}» — положительное целое, получено {limit!r}')
+        with self._write():
+            evicted = None
+            if len(self._items) >= limit:
+                if not evict_oldest:
+                    return False, None
+                evicted = self._items.popleft()
+            self._items.append(item)
+            self.notify_change()
+            return True, evicted
+
     def drain(self):
         """Забрать всё накопленное кортежем в порядке постановки и опустошить очередь одним захватом write-замка."""
         with self._write():

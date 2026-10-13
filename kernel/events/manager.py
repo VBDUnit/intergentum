@@ -177,7 +177,7 @@ class KernelEventManager(KernelSubsystem):
                                            and (wanted is None or name in wanted))
         for name, state in removed:
             for sub in state.subs.snapshot():
-                self._by_id.try_remove(sub.id)
+                self._remove(sub, state=state)          # одна дорожка снятия подписки (ТЗ 1.15ж, пакет 2.13)
                 self._notify(SEVERITY_WARNING, 'events.subscription_auto_removed',
                              f'подписка {sub.id} модуля «{sub.owner}» на «{name}» снята: тип события снят вместе с '
                              f'его владельцем «{module}»')
@@ -281,11 +281,15 @@ class KernelEventManager(KernelSubsystem):
         self._remove(sub)
         return True
 
-    def _remove(self, sub):
-        state = self._state(sub.event)
+    def _remove(self, sub, *, state=None):
+        """Снять подписку со всех индексов. `state` — состояние уже снятого типа (снятие типа с владельцем):
+        перестраивать его порядок незачем — тип ушёл целиком."""
+        removed_kind = state is not None
+        state = state if removed_kind else self._state(sub.event)
         state.subs.remove_first_where(lambda s: s.id == sub.id)
         self._by_id.try_remove(sub.id)
-        state.rebuild()
+        if not removed_kind:
+            state.rebuild()
 
     @atomic_operation('events.unsubscribe_all_of')
     def kernel_unsubscribe_all_of_atomic(self, owner):

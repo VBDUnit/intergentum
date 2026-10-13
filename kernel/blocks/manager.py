@@ -184,20 +184,21 @@ class KernelBlockManager(KernelSubsystem):
         timer = self._timer
         if timer is not None and timer.is_running():
             timer.stop()
-        # Надгробия — синхронными актами; своп-файлы живых блоков остаются (их судьба — у снимков, заход 15);
-        # локи живых ссылок снимаются.
+        # Надгробия и отложенные — синхронными актами; своп-файлы живых блоков остаются (их судьба — у снимков,
+        # заход 15); локи живых ссылок снимаются. Скоупы тел при завершении ядра никому не нужны — считаются
+        # закрытыми (ТЗ 1.15ж, пакет 2.13: старые-19): иначе лок ОС на чужой файл под отложенной ссылкой держался бы
+        # до выхода процесса.
         for slot in self._drain_tombstones():
             self._slots.try_remove(slot.key)
             backing = slot.file
-            if backing is not None and not self._held(backing.path):
+            if backing is not None:
                 self._unindex_file(backing, slot.key)
                 self._dispose_file(backing, slot.key)
         for path, waiting in tuple(self._deferred.items()):
-            if not self._held(path):
-                del self._deferred[path]
-                for key, backing in waiting.items():
-                    self._unindex_file(backing, key)
-                    self._dispose_file(backing, key)
+            del self._deferred[path]
+            for key, backing in waiting.items():
+                self._unindex_file(backing, key)
+                self._dispose_file(backing, key)
         for slot in self._slots.values_snapshot():
             backing = slot.file
             if backing is not None and backing.talon is not None:
