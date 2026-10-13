@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "685eef56f5e488cc6882b111c72d05a3"
+kernel_hash = "248b5d72f5b42f9d6caf6e672c92b9c4"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -217,9 +217,9 @@ kernel_hash = "685eef56f5e488cc6882b111c72d05a3"
 "kernel/transport/channel.py" = "6984166340b0a1d61954df254fdda244"
 "kernel/transport/child_process.py" = "9ae80fa01bffd5da6c77a98c0c5ff70a"
 "kernel/transport/errors.py" = "4b388c806c3265276b077d2d0a1cec78"
-"kernel/transport/native_protocol.py" = "90912a23a70328d82890c8ed689d4517"
+"kernel/transport/native_protocol.py" = "94dd53fd91ca7f181c4cd4b64f8a066a"
 "kernel/transport/protocol.py" = "e2aef26637f70f24b018381951376fa7"
-"kernel/transport/text_protocol.py" = "57548313d46bb6794198ba4ec545dfee"
+"kernel/transport/text_protocol.py" = "455937cfa334af0f9602e41aa14a6512"
 "kernel/transport/transceiver.py" = "77696e27812de555275a4bacd7039aca"
 "kernel/workers/__init__.py" = "8adce3b3a072d6b18021cfed4915f1ec"
 "kernel/workers/errors.py" = "a2a0551b67db6ed498375c7b102dd527"

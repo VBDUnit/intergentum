@@ -150,6 +150,9 @@ class _TextDecoder(TransportDecoder):
         self._context = context
         self._buffer = bytearray()
         self._position = 0
+        # Сколько байт буфера уже просмотрено без перевода строки: длинная строка из многих порций не
+        # пересматривается с начала на каждой (ТЗ 1.15ж, пакет 4.6: TRN-09).
+        self._scanned = 0
 
     def _message(self, raw):
         diagnostics = ()
@@ -166,17 +169,22 @@ class _TextDecoder(TransportDecoder):
         return DecodedUnit(KIND_MESSAGE, message, diagnostics)
 
     def feed(self, data):
-        self._buffer += data
+        buffer = self._buffer
+        buffer += data
         units = []
+        start = 0                                  # начало ещё не отданной строки; сдвиг буфера — один раз в конце
         while True:
-            cut = self._buffer.find(b'\n')
+            cut = buffer.find(b'\n', max(start, self._scanned))
             if cut < 0:
+                self._scanned = len(buffer)
                 break
-            end = cut - 1 if cut > 0 and self._buffer[cut - 1] == 0x0D else cut
-            units.append(self._message(bytes(self._buffer[:end])))
-            consumed = cut + 1
-            del self._buffer[:consumed]
-            self._position += consumed
+            end = cut - 1 if cut > start and buffer[cut - 1] == 0x0D else cut
+            units.append(self._message(bytes(buffer[start:end])))
+            self._position += cut + 1 - start
+            start = cut + 1
+        if start:
+            del buffer[:start]
+            self._scanned -= start
         return tuple(units)
 
     def finish(self):
@@ -184,6 +192,7 @@ class _TextDecoder(TransportDecoder):
             return ()
         raw = bytes(self._buffer)
         self._buffer.clear()
+        self._scanned = 0
         unit = self._message(raw)
         self._position += len(raw)
         return (unit,)

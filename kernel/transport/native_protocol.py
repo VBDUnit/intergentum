@@ -16,6 +16,8 @@ vint длины → тело → свёртка и конечная магия; 
 
 Модуль ядра не импортирует: им пользуется воркер без ядра.
 """
+import collections
+
 from kernel.entities.message import Message
 from kernel.serialization import format as fmt
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
@@ -138,7 +140,10 @@ class _NativeDecoder(TransportDecoder):
     def __init__(self, context, max_unit_bytes):
         self._context = context
         self._max = max_unit_bytes
-        self._pieces = []
+        # Порции — представления памяти над неизменяемыми байтами; единица, целиком лежащая в первой порции, — её
+        # срез без копии; через границу порций — одна склейка ровно её байт; остаток не копируется никогда
+        # (ТЗ 1.15ж, пакет 4.6: TRN-05 — прежняя склейка с хвостом копировала остаток на каждую единицу).
+        self._pieces = collections.deque()
         self._size = 0
         self._position = 0            # байт потока, уже отданных или отброшенных
         self._dead = None
@@ -165,7 +170,7 @@ class _NativeDecoder(TransportDecoder):
         error = TransportProtocolError(f'{text} (позиция {self._position + offset})', position=self._position + offset,
                                        tail=self._tail_bytes(offset))
         self._dead = error
-        self._pieces = []
+        self._pieces = collections.deque()
         self._size = 0
         raise error
 
@@ -227,22 +232,45 @@ class _NativeDecoder(TransportDecoder):
         if self._dead is not None:
             raise self._dead
         if data:
-            self._pieces.append(bytes(data) if not isinstance(data, bytes) else data)
-            self._size += len(data)
+            piece = memoryview(data if isinstance(data, bytes) else bytes(data))
+            self._pieces.append(piece)
+            self._size += len(piece)
         units = []
         while self._pieces:
             total = self._header()
             if total is None or self._size < total:
                 break
-            joined = self._pieces[0] if len(self._pieces) == 1 else b''.join(self._pieces)
-            view = memoryview(joined)
-            unit = self._unit(view[:total])          # нулевая копия: буфер неизменяем, значения — его представления
-            rest = joined[total:]
-            self._pieces = [rest] if rest else []
-            self._size = len(rest)
+            unit = self._unit(self._take(total))
             self._position += total
             units.append(unit)
         return tuple(units)
+
+    def _take(self, count):
+        """Первые `count` байт накопителя одним представлением: срез первой порции либо одна склейка через границу."""
+        pieces = self._pieces
+        first = pieces[0]
+        if len(first) >= count:
+            block = first[:count]
+            if len(first) > count:
+                pieces[0] = first[count:]
+            else:
+                pieces.popleft()
+        else:
+            parts = []
+            need = count
+            while need:
+                piece = pieces[0]
+                if len(piece) <= need:
+                    parts.append(piece)
+                    pieces.popleft()
+                    need -= len(piece)
+                else:
+                    parts.append(piece[:need])
+                    pieces[0] = piece[need:]
+                    need = 0
+            block = memoryview(b''.join(parts))
+        self._size -= count
+        return block
 
     def finish(self):
         if self._dead is not None:
