@@ -80,10 +80,7 @@ class ActEndpoint(ChannelEndpoint):
         self._closed = True
         reader, self._reader = self._reader, None
         if reader is not None:
-            try:
-                self._finish.run(reader)
-            except TalonError:
-                pass
+            self._finish.run(reader)                 # повтор своего — тихий успех акта; чужой — громко (X-12)
         if self._owns:
             self.close_write()
             self._safe_close(self._read_talon)
@@ -91,7 +88,4 @@ class ActEndpoint(ChannelEndpoint):
     def _safe_close(self, talon):
         if talon is None:
             return
-        try:
-            self._close_act.run(talon)
-        except TalonError:
-            pass                                     # уже погашен владельцем процесса — закрывать нечего
+        self._close_act.run(talon)                   # погашен владельцем процесса раньше — тихий успех акта (X-12)

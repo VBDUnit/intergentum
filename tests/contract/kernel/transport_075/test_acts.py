@@ -189,8 +189,9 @@ class StdioActsTest(TransportAsyncContractCase):
             self.assertEqual((await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, DEADLINE)).value, 0)
             get(act_names.STDIO_CLOSE_ACT_NAME).run(handles.stdout)
             get(act_names.STDIO_CLOSE_ACT_NAME).run(handles.stderr)
-            with self.assertRaises(TalonError):
-                get(act_names.STDIO_CLOSE_ACT_NAME).run(handles.stderr)
+            get(act_names.STDIO_CLOSE_ACT_NAME).run(handles.stderr)   # повтор своего — тихий успех (вердикт 3.7)
+            with as_module('stranger'), self.assertRaises(TalonError):
+                get(act_names.STDIO_CLOSE_ACT_NAME).run(handles.stderr)  # чужому — ошибка, как и раньше
 
     async def test_a_descriptor_closed_by_foreign_hands_is_an_error_and_eof_is_only_for_the_pipe_end_or_own_close(self):
         """ТЗ 1.15ж, пакет 1.4 (TRN-11): конец потока — только конец пайпа (собеседник закрыл запись) и своё закрытие;

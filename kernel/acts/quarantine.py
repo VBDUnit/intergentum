@@ -29,6 +29,10 @@ class QuarantineStore(ConcurrentDict):
         self._module = module
         self._entropy = entropy
         self._talons = ConcurrentDict(f'acts.talons.{module}')
+        #: Погашенные талоны → идентичность гасившего (ТЗ 1.15ж, пакет 2.6: X-12, вердикт 3.7): повторное гашение
+        #: своего талона — тихий успех, чужого или неизвестного — ошибка. Запись — строка и идентичность на каждый
+        #: погашенный талон; живёт, пока жив карантин модуля.
+        self._revoked = ConcurrentDict(f'acts.revoked_talons.{module}')
         self._owner_view = _OwnerView(self)
 
     @property
@@ -67,10 +71,32 @@ class QuarantineStore(ConcurrentDict):
             raise TalonError(f'талон — строка, получено {type(talon).__name__}')
         return self._lookup(talon, as_identity)
 
+    def try_revoke_talon(self, talon, *, as_identity=None):
+        """Погасить талон и забрать объект одной операцией словаря (П-2: из двух одновременных гашений объект
+        получает ровно одно): `(True, объект)`; свой талон, погашенный раньше, — `(False, None)`; чужой или неизвестный
+        — `TalonError` без раскрытия, существует ли он."""
+        if not isinstance(talon, str):
+            raise TalonError(f'талон — строка, получено {type(talon).__name__}')
+        identity = as_identity if as_identity is not None else self._identity()
+
+        def take(found, record):
+            if not found or record[0] != identity:
+                return found, record                     # чужой — не трогать; нет — нечего снимать
+            return False, None
+        found, record = self._talons.update_or_remove(talon, take)
+        if found and record[0] == identity:
+            self._revoked.set(talon, identity)
+            return True, record[1]
+        found, owner = self._revoked.try_get(talon)
+        if found and owner == identity:
+            return False, None
+        raise TalonError(f'талон «{talon}» карантину «{self._module}» неизвестен или погашен')
+
     def revoke_talon(self, talon, *, as_identity=None):
-        """Забрать объект по талону и погасить талон."""
-        value = self.by_talon(talon, as_identity=as_identity)
-        self._talons.try_remove(talon)
+        """Забрать объект по талону и погасить талон; погашенный, чужой или неизвестный — `TalonError`."""
+        revoked, value = self.try_revoke_talon(talon, as_identity=as_identity)
+        if not revoked:
+            raise TalonError(f'талон «{talon}» карантину «{self._module}» неизвестен или погашен')
         return value
 
     def talon_count(self):
@@ -78,7 +104,7 @@ class QuarantineStore(ConcurrentDict):
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
-        snapshot.update({'module': self._module, 'talons': self._talons.size()})
+        snapshot.update({'module': self._module, 'talons': self._talons.size(), 'revoked': self._revoked.size()})
         return snapshot
 
 
@@ -102,3 +128,6 @@ class _OwnerView:
 
     def revoke_talon(self, talon):
         return self._store.revoke_talon(talon, as_identity=self._store.module)
+
+    def try_revoke_talon(self, talon):
+        return self._store.try_revoke_talon(talon, as_identity=self._store.module)

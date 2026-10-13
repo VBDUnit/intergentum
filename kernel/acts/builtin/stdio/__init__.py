@@ -123,12 +123,13 @@ def read_next_sync(reader_talon, timeout, *, quarantine):
 
 
 async def read_finish(reader_talon, *, quarantine):
-    quarantine.revoke_talon(reader_talon)
+    """Погасить талон чтения; свой, погашенный раньше, — тихий успех (ТЗ 1.15ж, пакет 2.6; вердикт 3.7)."""
+    quarantine.try_revoke_talon(reader_talon)
     return None
 
 
 def read_finish_sync(reader_talon, *, quarantine):
-    quarantine.revoke_talon(reader_talon)
+    quarantine.try_revoke_talon(reader_talon)
     return None
 
 
@@ -162,8 +163,11 @@ def write_sync(stream_talon, data, *, quarantine):
 
 
 def close(stream_talon, *, quarantine):
-    """Закрыть поток и погасить талон (stdin ребёнка — конец потока собеседнику)."""
-    stream = quarantine.revoke_talon(stream_talon)
+    """Закрыть поток и погасить талон (stdin ребёнка — конец потока собеседнику). Повторное закрытие своего талона
+    — тихий успех (ТЗ 1.15ж, пакет 2.6; вердикт 3.7); чужой или неизвестный талон — `TalonError`."""
+    revoked, stream = quarantine.try_revoke_talon(stream_talon)
+    if not revoked:
+        return None
     try:
         stream.close()
     except OSError:
