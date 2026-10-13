@@ -13,7 +13,7 @@ import os
 import sys
 
 from kernel.acts import names as act_names
-from kernel.acts.builtin._shared import check_path, deadline_sanity, diag, open_at, read_window
+from kernel.acts.builtin._shared import check_path, step_sanity, diag, open_at, read_window
 from kernel.acts.builtin.block import watchers
 from kernel.acts.model import ASYNC, KIND_ATOMIC, KIND_BARE, PRIVATE, SYNC, ActArgument
 from kernel.acts.results import FileStamp
@@ -46,7 +46,7 @@ async def read_begin(path, offset, length, window, *, quarantine):
             raise ValueError(f'block.read.begin: {label} — целое ≥ 0, получено {value!r}')
     if window == 0:
         raise ValueError('block.read.begin: окно — целое ≥ 1')
-    handle = await run_blocking(open_at, path, offset, sanity=deadline_sanity(STEP_DEADLINE))
+    handle = await run_blocking(open_at, path, offset, sanity=step_sanity(STEP_DEADLINE))
     # Состояние сессии — список (изменяемый): [дескриптор, осталось байт, окно].
     return quarantine.issue_talon([handle, length, window])
 
@@ -57,7 +57,7 @@ async def read_next(talon, *, quarantine):
     handle, remaining, window = session
     if remaining <= 0:
         return None
-    piece = await run_blocking(handle.read, min(window, remaining), sanity=deadline_sanity(STEP_DEADLINE))
+    piece = await run_blocking(handle.read, min(window, remaining), sanity=step_sanity(STEP_DEADLINE))
     if not piece:
         session[1] = 0
         return None
@@ -86,7 +86,7 @@ def _open_tmp(tmp_path):
 
 async def write_begin(tmp_path, *, quarantine):
     """Создать каталог при нужде, открыть временный файл → талон."""
-    handle = await run_blocking(_open_tmp, tmp_path, sanity=deadline_sanity(STEP_DEADLINE))
+    handle = await run_blocking(_open_tmp, tmp_path, sanity=step_sanity(STEP_DEADLINE))
     return quarantine.issue_talon([handle, tmp_path])
 
 
@@ -95,7 +95,7 @@ async def write_next(talon, data, *, quarantine):
     if not isinstance(data, bytes):
         raise TypeError(f'block.write.next: данные — bytes, получено {type(data).__name__}')
     handle, _ = quarantine.by_talon(talon)
-    return await run_blocking(handle.write, data, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(handle.write, data, sanity=step_sanity(STEP_DEADLINE))
 
 
 def _finish_write(handle, tmp_path, final_path):
@@ -117,7 +117,7 @@ def _finish_write(handle, tmp_path, final_path):
 async def write_finish(talon, final_path, *, quarantine):
     """Закрыть и атомарно заменить временный файл итоговым; `final_path=None` — отменить (временный удалить)."""
     handle, tmp_path = quarantine.revoke_talon(talon)
-    return await run_blocking(_finish_write, handle, tmp_path, final_path, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(_finish_write, handle, tmp_path, final_path, sanity=step_sanity(STEP_DEADLINE))
 
 
 # --- block.warm: окно тела для нагрева ---
@@ -127,7 +127,7 @@ async def warm(path, offset, length):
     for label, value in (('offset', offset), ('length', length)):
         if not isinstance(value, int) or value < 0:
             raise ValueError(f'block.warm: {label} — целое ≥ 0, получено {value!r}')
-    return await run_blocking(read_window, path, offset, length, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(read_window, path, offset, length, sanity=step_sanity(STEP_DEADLINE))
 
 
 # --- block.link / block.unlink: лок файла-ссылки ---

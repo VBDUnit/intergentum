@@ -53,6 +53,7 @@ from kernel.tools.errors import ToolInUseError, ToolNotFoundError
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
+from sync.base import deadline_sanity
 from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle
 from kernel.multimodal.errors import EffectorInUseError, EffectorNotRegisteredError
@@ -468,7 +469,8 @@ class KernelModuleManager(KernelSubsystem):
         name = record.name
         handle = self._spawn_module_task(name, function, (record.context,), PREPARE_UNLOAD, awaited=True)
         try:
-            await handle.result_async(lambda: self._kernel.is_alive() and system_acts.monotonic() < deadline,
+            await handle.result_async(deadline_sanity(deadline - system_acts.monotonic(), system_acts.monotonic,
+                                                      alive=self._kernel.is_alive),
                                       self._quantum_value())
         except WaitExhaustedError:
             handle.cancel()

@@ -93,9 +93,8 @@ class ChildProcess:
         `True` — дочитан; `False` — не дочитан за `timeout` секунд (поток держит кто-то ещё, например внук)."""
         if self._stderr_done:
             return True
-        deadline = system_acts.monotonic() + timeout
         try:
-            await self._stderr_task.result_async(lambda: system_acts.monotonic() < deadline, self._quantum)
+            await self._stderr_task.result_within_async(timeout, system_acts.monotonic, self._quantum)
         except WaitExhaustedError:
             return False
         return True

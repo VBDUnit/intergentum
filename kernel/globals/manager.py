@@ -37,7 +37,7 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel import language as language_module
 from kernel.tasks import spawn_detached_kernel_task
-from sync.base import in_loop_thread
+from sync.base import deadline_sanity, in_loop_thread
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
 from sync.timers import AsyncPeriodicTimer
@@ -132,9 +132,8 @@ class KernelGlobalVariablesManager(KernelSubsystem):
                 # закрытие хранилища разведены воротами хранилища; поток выйдет на ближайшей проверке остановки.
                 self._orphan_maintenance = handle
             else:
-                stop_at = system_acts.monotonic() + MAINTENANCE_JOIN
                 # Исключение тела фона (не OSError и не ошибка хранилища) поднимается здесь — не глотается.
-                handle.result(lambda: system_acts.monotonic() < stop_at)
+                handle.result(deadline_sanity(MAINTENANCE_JOIN, system_acts.monotonic))
         if self._acts is not None:
             self._acts[act_names.GLOBAL_VAR_CLOSE_ACT_NAME].run()
             self._kernel.acts.quarantine_for_kernel().try_remove(HOOKS_KEY)

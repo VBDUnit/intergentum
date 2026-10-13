@@ -30,6 +30,7 @@ from kernel.workers.events import (REASON_CLEAR_FAILED, REASON_EXPIRED, REASON_L
 from kernel.workers.worker import MODE_PROCESS, MODES, STOP_EMERGENCY, STOP_HYBRID, RemoteWorker
 from sync.async_floor import AsyncAutoResetEvent, AsyncLock, AsyncSemaphore
 from sync.async_pool import AsyncObjectPool
+from sync.base import deadline_sanity
 from sync.errors import PoolClosedError, WaitExhaustedError
 from sync.tasks import TaskHandle
 
@@ -345,9 +346,8 @@ class RemoteWorkerPool:
         if timeout is None:
             await self._pool.close_async(self._kernel_alive, self._quantum)
             return
-        deadline = system_acts.monotonic() + timeout
         try:
-            await self._pool.close_async(lambda: system_acts.monotonic() < deadline, self._quantum)
+            await self._pool.close_async(deadline_sanity(timeout, system_acts.monotonic), self._quantum)
         except WaitExhaustedError:
             await self._kill_issued()
             await self._pool.close_async(self._kernel_alive, self._quantum)

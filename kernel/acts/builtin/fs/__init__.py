@@ -15,7 +15,7 @@ import shutil
 import stat
 
 from kernel.acts import names as act_names
-from kernel.acts.builtin._shared import check_bytes, check_path, deadline_sanity, diag, read_window
+from kernel.acts.builtin._shared import check_bytes, check_path, step_sanity, diag, read_window
 from kernel.acts.model import ActArgument, KIND_BARE, KIND_WRAPPED, PUBLIC, SYNC, ASYNC
 from kernel.acts.results import DirEntry, DriveInfo, FileInfo
 from sync.threads import run_blocking
@@ -273,14 +273,14 @@ def _open_for(path, mode):
 
 
 async def stream_read_begin(path, chunk_size=CHUNK_SIZE, *, quarantine):
-    handle = await run_blocking(_open_for, path, 'rb', sanity=deadline_sanity(STEP_DEADLINE))
+    handle = await run_blocking(_open_for, path, 'rb', sanity=step_sanity(STEP_DEADLINE))
     return quarantine.issue_talon((handle, chunk_size))
 
 
 async def stream_read_next(talon, *, quarantine):
     """Следующий кусок или `None` в конце файла."""
     handle, chunk_size = quarantine.by_talon(talon)
-    chunk = await run_blocking(handle.read, chunk_size, sanity=deadline_sanity(STEP_DEADLINE))
+    chunk = await run_blocking(handle.read, chunk_size, sanity=step_sanity(STEP_DEADLINE))
     return chunk if chunk else None
 
 
@@ -291,13 +291,13 @@ async def stream_read_finish(talon, *, quarantine):
 
 
 async def stream_write_begin(path, overwrite=True, *, quarantine):
-    handle = await run_blocking(_open_for, path, 'wb' if overwrite else 'xb', sanity=deadline_sanity(STEP_DEADLINE))
+    handle = await run_blocking(_open_for, path, 'wb' if overwrite else 'xb', sanity=step_sanity(STEP_DEADLINE))
     return quarantine.issue_talon(handle)
 
 
 async def stream_write_next(talon, data, *, quarantine):
     handle = quarantine.by_talon(talon)
-    return await run_blocking(handle.write, check_bytes(data), sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(handle.write, check_bytes(data), sanity=step_sanity(STEP_DEADLINE))
 
 
 async def stream_write_finish(talon, *, quarantine):
@@ -309,85 +309,85 @@ async def stream_write_finish(talon, *, quarantine):
 # --- асинхронные двойники (арх 041 §11; 041_builtin «Классы синхронности»): то же тело в пуле слоя 006 ---
 
 async def file_read_async(path):
-    return await run_blocking(file_read, path, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(file_read, path, sanity=step_sanity(STEP_DEADLINE))
 
 async def file_write_async(path, data, overwrite=True):
-    return await run_blocking(file_write, path, data, overwrite, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(file_write, path, data, overwrite, sanity=step_sanity(STEP_DEADLINE))
 
 async def file_append_async(path, data):
-    return await run_blocking(file_append, path, data, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(file_append, path, data, sanity=step_sanity(STEP_DEADLINE))
 
 async def file_info_async(path):
-    return await run_blocking(file_info, path, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(file_info, path, sanity=step_sanity(STEP_DEADLINE))
 
 async def file_rename_async(source, target):
-    return await run_blocking(file_rename, source, target, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(file_rename, source, target, sanity=step_sanity(STEP_DEADLINE))
 
 async def file_delete_async(path):
-    return await run_blocking(file_delete, path, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(file_delete, path, sanity=step_sanity(STEP_DEADLINE))
 
 async def file_exists_async(path):
-    return await run_blocking(file_exists, path, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(file_exists, path, sanity=step_sanity(STEP_DEADLINE))
 
 async def session_open_async(path, mode='read', *, quarantine):
-    return await run_blocking(functools.partial(session_open, path, mode, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(functools.partial(session_open, path, mode, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
 
 async def session_read_async(talon, length=-1, *, quarantine):
-    return await run_blocking(functools.partial(session_read, talon, length, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(functools.partial(session_read, talon, length, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
 
 async def session_write_async(talon, data, *, quarantine):
-    return await run_blocking(functools.partial(session_write, talon, data, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(functools.partial(session_write, talon, data, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
 
 async def session_seek_async(talon, position, whence=0, *, quarantine):
-    return await run_blocking(functools.partial(session_seek, talon, position, whence, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(functools.partial(session_seek, talon, position, whence, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
 
 async def session_tell_async(talon, *, quarantine):
-    return await run_blocking(functools.partial(session_tell, talon, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(functools.partial(session_tell, talon, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
 
 async def session_truncate_async(talon, size=None, *, quarantine):
-    return await run_blocking(functools.partial(session_truncate, talon, size, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(functools.partial(session_truncate, talon, size, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
 
 async def session_flush_async(talon, *, quarantine):
-    return await run_blocking(functools.partial(session_flush, talon, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(functools.partial(session_flush, talon, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
 
 async def session_close_async(talon, *, quarantine):
-    return await run_blocking(functools.partial(session_close, talon, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(functools.partial(session_close, talon, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
 
 async def dir_list_async(path):
-    return await run_blocking(dir_list, path, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(dir_list, path, sanity=step_sanity(STEP_DEADLINE))
 
 async def dir_create_async(path, parents=True):
-    return await run_blocking(dir_create, path, parents, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(dir_create, path, parents, sanity=step_sanity(STEP_DEADLINE))
 
 async def dir_delete_async(path, recursive=False):
-    return await run_blocking(dir_delete, path, recursive, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(dir_delete, path, recursive, sanity=step_sanity(STEP_DEADLINE))
 
 async def drive_list_async():
-    return await run_blocking(drive_list, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(drive_list, sanity=step_sanity(STEP_DEADLINE))
 
 async def binary_read_async(path, offset=0, length=None):
-    return await run_blocking(binary_read, path, offset, length, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(binary_read, path, offset, length, sanity=step_sanity(STEP_DEADLINE))
 
 async def binary_write_async(path, data, overwrite=True):
-    return await run_blocking(binary_write, path, data, overwrite, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(binary_write, path, data, overwrite, sanity=step_sanity(STEP_DEADLINE))
 
 async def binary_append_async(path, data):
-    return await run_blocking(binary_append, path, data, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(binary_append, path, data, sanity=step_sanity(STEP_DEADLINE))
 
 async def binary_patch_async(path, offset, data):
-    return await run_blocking(binary_patch, path, offset, data, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(binary_patch, path, offset, data, sanity=step_sanity(STEP_DEADLINE))
 
 async def binary_probe_async(path, count=512):
-    return await run_blocking(binary_probe, path, count, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(binary_probe, path, count, sanity=step_sanity(STEP_DEADLINE))
 
 async def binary_hash_async(path, algorithm='sha256', chunk_size=CHUNK_SIZE):
-    return await run_blocking(binary_hash, path, algorithm, chunk_size, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(binary_hash, path, algorithm, chunk_size, sanity=step_sanity(STEP_DEADLINE))
 
 async def binary_scan_signature_async(path, signature, max_hits=1, forward=True, start=0, mask=None):
-    return await run_blocking(binary_scan_signature, path, signature, max_hits, forward, start, mask, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(binary_scan_signature, path, signature, max_hits, forward, start, mask, sanity=step_sanity(STEP_DEADLINE))
 
 async def binary_check_filled_async(path, byte_value, chunk_size=CHUNK_SIZE):
-    return await run_blocking(binary_check_filled, path, byte_value, chunk_size, sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(binary_check_filled, path, byte_value, chunk_size, sanity=step_sanity(STEP_DEADLINE))
 
 
 # --- обёртка актов, трогающих содержимое файлов: спросить менеджер блоков (арх 040 §6.2; концепт 010) ---

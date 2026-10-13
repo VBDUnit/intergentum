@@ -201,12 +201,11 @@ class ProcessWorkerBackend(WorkerBackend):
     async def _receive(self, link, timeout):
         if timeout is None:
             return await link.pop_object_async()
-        deadline = system_acts.monotonic() + timeout
         handle = schedule_or_defer_kernel_task(self._kernel, awaited_task_handle(f'workers.{self._name}.reply'),
                                                link.pop_object_async, (), context=contextvars.copy_context(),
                                                reason=f'ответе воркера «{self._name}»')
         try:
-            return await handle.result_async(lambda: system_acts.monotonic() < deadline, self._quantum)
+            return await handle.result_within_async(timeout, system_acts.monotonic, self._quantum)
         except WaitExhaustedError:
             handle.cancel()
             await self._child.kill_async(tree=True)
@@ -335,12 +334,11 @@ class InProcessWorkerBackend(WorkerBackend):
             if timeout is None:
                 reply = await self._execute(copy)
             else:
-                deadline = system_acts.monotonic() + timeout
                 handle = schedule_or_defer_kernel_task(
                     self._kernel, awaited_task_handle(f'workers.{self._name}.in_process'), self._execute, (copy,),
                     context=contextvars.copy_context(), reason=f'задаче воркера «{self._name}» в процессе')
                 try:
-                    reply = await handle.result_async(lambda: system_acts.monotonic() < deadline, self._quantum)
+                    reply = await handle.result_within_async(timeout, system_acts.monotonic, self._quantum)
                 except WaitExhaustedError:
                     self._broken = RemoteWorkerStoppedError(f'воркер «{self._name}»: задача в текущем процессе '
                                                             f'превысила таймаут и не может быть остановлена — воркер '

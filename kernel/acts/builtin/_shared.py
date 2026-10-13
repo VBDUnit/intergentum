@@ -9,6 +9,8 @@
 """
 import time
 
+from sync.base import deadline_sanity
+
 
 def check_path(path):
     if not isinstance(path, str) or not path:
@@ -35,10 +37,10 @@ def diag(error, path):
     return error
 
 
-def deadline_sanity(seconds):
-    """`sanity` блокирующего шага в пуле: «дедлайн ещё не истёк» (вечного ожидания не существует)."""
-    stop_at = time.monotonic() + seconds
-    return lambda: time.monotonic() < stop_at
+def step_sanity(seconds):
+    """`sanity` блокирующего шага тела акта в пуле: «дедлайн ещё не истёк» по часам ОС (тело акта и есть внешний мир;
+    вечного ожидания не существует). Фабрика — общая слоя (`sync.base.deadline_sanity`), здесь — только выбор часов."""
+    return deadline_sanity(seconds, time.monotonic)
 
 
 def open_at(path, offset, mode='rb'):

@@ -23,7 +23,7 @@ from kernel.channels.routing import ROUTE_SELF, ROUTE_UP
 from kernel.notifications import SEVERITY_WARNING
 from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_kernel_task
 from sync.atomic import Atomic
-from sync.base import resolve_quantum
+from sync.base import deadline_sanity, resolve_quantum
 from sync.collections_rw import ReadWriteDict
 from sync.errors import WaitExhaustedError
 from sync.mailbox import Mailbox
@@ -249,12 +249,12 @@ class RequestDispatcher:
     async def _run_async(self, handler, request, channel, forwarded):
         kernel = self._kernel
         source = None if channel is None else channel.source
-        stop = system_acts.monotonic() + request.deadline if request.deadline > 0 else None
         handle = spawn_kernel_task(handler, request, source, name=f'channels.request_body:{request.kind}',
                                    loop=kernel.event_loop, context=detached_context())
         try:
             result = await handle.result_async(
-                lambda: kernel.is_alive() and (stop is None or system_acts.monotonic() < stop), self._quantum)
+                deadline_sanity(request.deadline, system_acts.monotonic, alive=kernel.is_alive)
+                if request.deadline > 0 else kernel.is_alive, self._quantum)
         except WaitExhaustedError:
             handle.cancel()
             error = RequestDeadlineError(f'обработчик запроса «{request.kind}» не уложился в {request.deadline} с')

@@ -46,6 +46,7 @@ from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PR
 from kernel.transport.protocol import describe_losses
 from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
+from sync.base import deadline_sanity
 from sync.collections_concurrent import ConcurrentQueue
 from sync.errors import WaitExhaustedError
 from sync.locks import Lock
@@ -512,9 +513,9 @@ class WorldChannel:
         комнаты ребёнка обязано дойти до родителя). Вернуть, успел ли писатель всё дописать."""
         self._draining.set(1)
         self._work.set()
-        stop = system_acts.monotonic() + timeout
         try:
-            await self._writer_done.wait(lambda: system_acts.monotonic() < stop and self._writer_exited.get() == 0,
+            await self._writer_done.wait(deadline_sanity(timeout, system_acts.monotonic,
+                                                         alive=lambda: self._writer_exited.get() == 0),
                                          self._quantum)
         except WaitExhaustedError:
             pass

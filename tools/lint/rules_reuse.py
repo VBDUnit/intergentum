@@ -74,6 +74,14 @@ def _check_constant_sanity(unit):
     trivial = {func.name for func in ast.walk(unit.tree)
                if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) and _trivially_true(func)}
     out = []
+    # Фабрика sanity (функция с «sanity» в имени) с веткой, возвращающей постоянный предикат, — тот же always_wait,
+    # спрятанный за именем (ТЗ 1.15ж, пакет 4.2: X-03, BL-02).
+    for func in ast.walk(unit.tree):
+        if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) and 'sanity' in func.name:
+            for node in ast.walk(func):
+                if isinstance(node, ast.Return) and node.value is not None and _constant_predicate(node.value, trivial):
+                    out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_CONSTANT_SANITY,
+                                         f'{func.name} → {ast.unparse(node.value)}'))
     for node in ast.walk(unit.tree):
         if not isinstance(node, ast.Call):
             continue

@@ -7,7 +7,7 @@ import os
 from kernel.acts.builtin import _shared, block, fs
 from tests.contract.kernel.acts_manager._support import ActsAsyncContractCase, as_module
 
-SHARED = ('check_path', 'check_bytes', 'diag', 'deadline_sanity', 'open_at', 'read_window')
+SHARED = ('check_path', 'check_bytes', 'diag', 'step_sanity', 'open_at', 'read_window')
 
 
 class BuiltinSharedHelpersTest(ActsAsyncContractCase):
@@ -24,7 +24,7 @@ class BuiltinSharedHelpersTest(ActsAsyncContractCase):
                 self.assertFalse(hasattr(module, name), f'{module.__name__}.{name} — своя копия помощника')
             self.assertIs(module.diag, _shared.diag)
             self.assertIs(module.check_path, _shared.check_path)
-            self.assertIs(module.deadline_sanity, _shared.deadline_sanity)
+            self.assertIs(module.step_sanity, _shared.step_sanity)
 
     async def test_missing_file_and_existing_file_diagnosed_identically(self):
         kernel = self.make_acts_kernel()

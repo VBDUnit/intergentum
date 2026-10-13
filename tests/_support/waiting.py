@@ -10,6 +10,7 @@ import asyncio
 import time
 
 from sync.base import SpinWait
+from sync.base import deadline_sanity as _layer_deadline_sanity
 
 __all__ = ('QUANTUM', 'DEADLINE', 'CHILD_DEADLINE', 'TREE_DEADLINE', 'STEP', 'deadline_sanity', 'wait_until',
            'wait_until_async', 'within')
@@ -34,9 +35,8 @@ TREE_DEADLINE = 90.0
 
 
 def deadline_sanity(seconds=DEADLINE):
-    """`sanity` теста: ожидание осмысленно, пока не вышел дедлайн (не «вечно»)."""
-    stop_at = time.monotonic() + seconds
-    return lambda: time.monotonic() < stop_at
+    """`sanity` теста: ожидание осмысленно, пока не вышел дедлайн (не «вечно»); фабрика слоя, часы ОС."""
+    return _layer_deadline_sanity(seconds, time.monotonic)
 
 
 def wait_until(predicate, seconds=DEADLINE):

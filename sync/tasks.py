@@ -19,7 +19,7 @@ import asyncio
 import contextvars
 
 from sync.async_floor import AsyncManualResetEvent
-from sync.base import call_in_loop, running_loop_or_none, validate_sanity
+from sync.base import call_in_loop, deadline_sanity, running_loop_or_none, validate_sanity
 from sync.signals import ManualResetEvent
 
 
@@ -105,6 +105,11 @@ class TaskHandle:
         if self._error is not None:
             raise self._error
         return self._result
+
+    async def result_within_async(self, seconds, clock, quantum=None, *, alive=None):
+        """Из корутины: дождаться не дольше `seconds` по часам `clock` (и пока `alive()`, если дан) —
+        `deadline_sanity` слоя; не дождался — `WaitExhaustedError`, задача не отменяется: решает вызывающий."""
+        return await self.result_async(deadline_sanity(seconds, clock, alive=alive), quantum)
 
     def _finish(self, task):
         # Порядок — семантика: результат и ошибка записаны ДО взведения событий; читатель, которого событие

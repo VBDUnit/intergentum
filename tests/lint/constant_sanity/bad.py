@@ -18,3 +18,11 @@ class Holder:
         with self._lock.held(lambda: True):  # НАРУШЕНИЕ
             pass
         return pool.acquire(sanity=lambda: True)  # НАРУШЕНИЕ
+
+
+def _deadline_sanity(seconds, clock):
+    """Фабрика sanity, у которой есть ветка с постоянным ответом, — тот же always_wait, только спрятанный."""
+    if clock is None:
+        return lambda: True  # НАРУШЕНИЕ
+    stop_at = clock() + seconds
+    return lambda: clock() < stop_at

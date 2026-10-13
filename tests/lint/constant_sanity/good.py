@@ -15,3 +15,13 @@ class Holder:
             pass
         fallback = getattr(pool, 'is_alive', lambda: True)       # не sanity: умолчание атрибута
         return pool.acquire(sanity=lambda: not self._closed), fallback
+
+
+def deadline_sanity(seconds, clock):
+    """Фабрика sanity без постоянных веток."""
+    stop_at = clock() + seconds
+    return lambda: clock() < stop_at
+
+
+def remember_sanity(default=lambda: True):  # не фабрика: умолчание параметра не возврат
+    return default

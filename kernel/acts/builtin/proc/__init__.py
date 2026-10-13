@@ -14,7 +14,7 @@ import os
 import subprocess
 
 from kernel.acts import names as act_names
-from kernel.acts.builtin._shared import deadline_sanity
+from kernel.acts.builtin._shared import step_sanity
 from kernel.acts.errors import ProcessSpawnBlockedError
 from kernel.acts.model import ASYNC, KIND_BARE, KIND_WRAPPED, PUBLIC, SYNC, ActArgument
 from kernel.acts.results import ProcessHandles
@@ -85,7 +85,7 @@ async def wait(talon, timeout, *, quarantine):
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout < 0:
         raise ValueError(f'proc.wait: timeout — секунды ≥ 0, получено {timeout!r}')
     process = quarantine.by_talon(talon)
-    code = await run_blocking(_wait_step, process, float(timeout), sanity=deadline_sanity(timeout + STEP_DEADLINE))
+    code = await run_blocking(_wait_step, process, float(timeout), sanity=step_sanity(timeout + STEP_DEADLINE))
     if code is not None:
         quarantine.revoke_talon(talon)
     return code
@@ -119,16 +119,16 @@ def kill(talon, tree=False, *, quarantine):
 
 async def spawn_async(argv, cwd=None, env=None, new_group=False, *, quarantine):
     return await run_blocking(functools.partial(spawn, argv, cwd, env, new_group, quarantine=quarantine),
-                              sanity=deadline_sanity(STEP_DEADLINE))
+                              sanity=step_sanity(STEP_DEADLINE))
 
 
 async def alive_async(talon, *, quarantine):
-    return await run_blocking(functools.partial(alive, talon, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(functools.partial(alive, talon, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
 
 
 async def kill_async(talon, tree=False, *, quarantine):
     return await run_blocking(functools.partial(kill, talon, tree, quarantine=quarantine),
-                              sanity=deadline_sanity(STEP_DEADLINE))
+                              sanity=step_sanity(STEP_DEADLINE))
 
 
 def _spawn_guard(kernel, *args, call_body, raise_external_touched):

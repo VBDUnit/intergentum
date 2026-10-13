@@ -196,6 +196,6 @@
 | `check_path` | `kernel/acts/builtin/_shared.py` | — |
 | `check_bytes` | `kernel/acts/builtin/_shared.py` | — |
 | `diag` | `kernel/acts/builtin/_shared.py` | Ошибка ОС → та же ошибка с человеческим текстом и путём; незнакомая — как есть. |
-| `deadline_sanity` | `kernel/acts/builtin/_shared.py` | `sanity` блокирующего шага в пуле: «дедлайн ещё не истёк» (вечного ожидания не существует). |
+| `step_sanity` | `kernel/acts/builtin/_shared.py` | `sanity` блокирующего шага тела акта в пуле: «дедлайн ещё не истёк» по часам ОС (тело акта и есть внешний мир; |
 | `open_at` | `kernel/acts/builtin/_shared.py` | Открыть файл и встать на смещение; ошибки ОС — диагностируемые. |
 | `read_window` | `kernel/acts/builtin/_shared.py` | Прочитать `length` байт со смещения `offset` (`None` — до конца файла); ошибки ОС — диагностируемые. |

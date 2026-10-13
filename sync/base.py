@@ -87,6 +87,23 @@ def resolve_quantum(quantum, heavy=False):
     return float(quantum)
 
 
+def deadline_sanity(seconds, clock, *, alive=None):
+    """Предикат актуальности «не позже момента» (арх 006 §2): истинен, пока часы `clock()` не дошли до момента
+    «`clock()` при создании + `seconds`», и — если дан `alive` — пока `alive()` истинно. Часы — у вызывающего: у ядра
+    акт монотонного времени, у тел актов и стороны без ядра — часы поставщика мира; слой сам часов не берёт.
+    `seconds` ≤ 0 — момент уже прошёл. Единственная фабрика дедлайна: свои `monotonic() < deadline` — дубль."""
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        raise TypeError(f'deadline_sanity: seconds — число секунд, получено {seconds!r}')
+    if not callable(clock):
+        raise TypeError(f'deadline_sanity: clock — вызываемые часы, получено {clock!r}')
+    if alive is not None and not callable(alive):
+        raise TypeError(f'deadline_sanity: alive — вызываемый предикат, получено {alive!r}')
+    stop_at = clock() + seconds
+    if alive is None:
+        return lambda: clock() < stop_at
+    return lambda: bool(alive()) and clock() < stop_at
+
+
 def holders_alive_sanity(primitive):
     """Минимальный `sanity` для внутренних ожиданий слоя: потоки-держатели ещё живы.
 

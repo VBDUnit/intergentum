@@ -45,7 +45,7 @@ from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
 from sync.async_floor import AsyncManualResetEvent
 from sync.atomic import Atomic
-from sync.base import resolve_quantum
+from sync.base import deadline_sanity, resolve_quantum
 from sync.collections_concurrent import ConcurrentDict
 from sync.collections_rw import ReadWriteDict
 from sync.tasks import TaskHandle
@@ -146,9 +146,9 @@ class KernelChannelManager(KernelSubsystem):
         корневой обязано дойти целиком, не только байтами единицы. Предел — дедлайн удержания (его задачи сами
         отпускают скоупы с WARNING); раньше — если сосед закрыл канал: подтверждать уже некому."""
         settings = self._kernel.settings
-        stop = system_acts.monotonic() + settings.channel_body_hold_deadline
+        in_time = deadline_sanity(settings.channel_body_hold_deadline, system_acts.monotonic)
         quantum = settings.transport_wait_quantum
-        while not uplink.is_closed and system_acts.monotonic() < stop:
+        while not uplink.is_closed and in_time():
             pending = [entry for _id, entry in self._body_holds.snapshot() if entry.channel == uplink.name]
             if not pending:
                 return

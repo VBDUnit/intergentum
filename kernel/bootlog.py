@@ -21,7 +21,7 @@
 from kernel import system_acts
 from kernel.acts import scope as acts_scope
 from sync.atomic import Atomic
-from sync.base import holders_alive_sanity
+from sync.base import deadline_sanity, holders_alive_sanity
 from sync.errors import WaitExhaustedError
 from sync.locks import Lock
 from sync.collections_concurrent import ConcurrentQueue
@@ -31,19 +31,6 @@ from sync.threads import spawn_thread
 
 #: Потолок ожидания писаря на контрольной точке: строки — микросекунды, акт — миллисекунды, 5 с — с запасом на CI.
 FLUSH_DEADLINE = 5.0
-
-
-def _deadline_sanity(seconds):
-    """`sanity` «ждать осмысленно, пока не вышел потолок»; до старта актов часов нет — ждём без потолка (его и нечего ждать)."""
-    started = system_acts.monotonic_or_none()
-    if started is None:
-        return lambda: True
-    stop_at = started + seconds
-
-    def sanity():
-        now = system_acts.monotonic_or_none()
-        return now is not None and now < stop_at
-    return sanity
 
 
 class BootLogger:
@@ -147,7 +134,7 @@ class BootLogger:
         на событии «очередь пуста» по Правилу 3 с потолком; потолок вышел — точка не ждёт дальше."""
         if self._append is None or self._busy.get() == 0:
             return
-        sanity = _deadline_sanity(FLUSH_DEADLINE)
+        sanity = deadline_sanity(FLUSH_DEADLINE, system_acts.monotonic)
         while self._append is not None and self._busy.get() > 0:
             try:
                 self._idle.wait(sanity)
@@ -204,7 +191,7 @@ class BootLogger:
         if writer is None:
             return
         self._stopping = True
-        writer.join(_deadline_sanity(FLUSH_DEADLINE))
+        writer.join(deadline_sanity(FLUSH_DEADLINE, system_acts.monotonic))
 
     def _close_handle(self):
         handle, self._handle = self._handle, None

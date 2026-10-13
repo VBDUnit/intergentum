@@ -16,7 +16,7 @@ import sys
 import time
 
 from kernel.acts import names as act_names
-from kernel.acts.builtin._shared import check_bytes, deadline_sanity
+from kernel.acts.builtin._shared import check_bytes, step_sanity
 from kernel.acts.model import ASYNC, KIND_BARE, PRIVATE, PUBLIC, SYNC, ActArgument
 from kernel.acts.results import StdioHandles
 from sync.threads import run_blocking
@@ -112,7 +112,7 @@ async def read_next(reader_talon, timeout, *, quarantine):
     """Следующая порция: байты, `b''` (ничего за таймаут) или `None` (конец потока)."""
     timeout = _check_timeout(timeout, 'stdio.read.next')
     stream, size = quarantine.by_talon(reader_talon)
-    return await run_blocking(_read_step, stream, size, timeout, sanity=deadline_sanity(timeout + STEP_DEADLINE))
+    return await run_blocking(_read_step, stream, size, timeout, sanity=step_sanity(timeout + STEP_DEADLINE))
 
 
 def read_next_sync(reader_talon, timeout, *, quarantine):
@@ -148,7 +148,7 @@ async def write(stream_talon, data, *, quarantine):
     """Записать байты целиком; потоки без буфера, сброс не нужен."""
     stream = quarantine.by_talon(stream_talon)
     try:
-        return await run_blocking(_write_all, stream, check_bytes(data), sanity=deadline_sanity(STEP_DEADLINE))
+        return await run_blocking(_write_all, stream, check_bytes(data), sanity=step_sanity(STEP_DEADLINE))
     except BrokenPipeError:
         raise BrokenPipeError('stdio.write: собеседник закрыл поток') from None
 
@@ -179,11 +179,11 @@ def close(stream_talon, *, quarantine):
 
 async def self_handles_async(stdin_fd=0, stdout_fd=1, stderr_fd=2, *, quarantine):
     return await run_blocking(functools.partial(self_handles, stdin_fd, stdout_fd, stderr_fd, quarantine=quarantine),
-                              sanity=deadline_sanity(STEP_DEADLINE))
+                              sanity=step_sanity(STEP_DEADLINE))
 
 
 async def close_async(stream_talon, *, quarantine):
-    return await run_blocking(functools.partial(close, stream_talon, quarantine=quarantine), sanity=deadline_sanity(STEP_DEADLINE))
+    return await run_blocking(functools.partial(close, stream_talon, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
 
 
 def _acts(kernel=None):

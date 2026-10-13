@@ -22,6 +22,7 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.rooms.remote import RemoteRoom, remote_room_body_async
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import spawn_detached_kernel_task
+from sync.base import deadline_sanity
 from sync.collections_rw import ReadWriteDict
 
 #: Перекачка вниз подписана на события «после» всех операций, кладущих сообщение в ленту (030 §4.2 шаг 7: «сообщения,
@@ -61,10 +62,10 @@ class KernelRoomManager(KernelSubsystem):
             self.reap(room)
         # Дедлайн жнеца — два шага по `transport_kill_timeout` (вежливо и после убийства) плюс закрытие: ждать дольше
         # нечего, жнец сам добивает группу процесса.
-        stop = system_acts.monotonic() + 3 * self._kernel.settings.transport_kill_timeout
+        in_time = deadline_sanity(3 * self._kernel.settings.transport_kill_timeout, system_acts.monotonic)
         for handle in self._reapers.values_snapshot():
             try:
-                await handle.result_async(lambda: system_acts.monotonic() < stop)
+                await handle.result_async(in_time)
             except Exception as error:                   # жнец не должен сорвать остановку — громко
                 self._notify(SEVERITY_WARNING, 'rooms.reaper_failed', f'жнец процесса комнаты: {error!r}')
 
