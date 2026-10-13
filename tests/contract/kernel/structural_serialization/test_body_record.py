@@ -46,3 +46,40 @@ class BodyRecordTest(StructuralAsyncContractCase):
             DetachedUnpackContext().feed_body_non_atomic(old)
         self.assertNotIn('older_versions', {field.name for field in dataclasses.fields(StructureKind)},
                          'у вида одна текущая версия раскладки — приёма прежних нет')
+
+
+class UnitContextTest(StructuralAsyncContractCase):
+    """ТЗ 1.15ж, пакет 1.1 (SER-07): занятый номер тела не перезаписывается молча; контекст восстановления умеет
+    родить свежий контекст той же конфигурации без тел — на каждую единицу транспорта свой."""
+
+    def _body_record(self, kernel, data):
+        context = PackContext(modes(dedup_bodies=True), kernel=kernel)
+        context.pack_chunk_non_atomic(self.hot_chunk(kernel, data))
+        return context.finish_non_atomic().bodies[0]
+
+    def test_occupied_body_number_is_refused(self):
+        from kernel.serialization.structural import StructureError
+        kernel = self.make_kernel_for_structures()
+        first, second = self._body_record(kernel, payload(100, 1)), self._body_record(kernel, payload(100, 2))
+        receiver = DetachedUnpackContext()
+        receiver.feed_body_non_atomic(first)
+        with self.assertRaisesRegex(StructureError, 'тела №1'):
+            receiver.feed_body_non_atomic(second)
+        self.assertEqual(bytes(receiver.body(1, 'probe')[1]), payload(100, 1), 'первая запись осталась нетронутой')
+
+    def test_fresh_context_keeps_the_configuration_and_has_no_bodies(self):
+        from kernel.serialization.structural import DanglingBodyError, KernelUnpackContext
+        kernel = self.make_kernel_for_structures()
+        record = self._body_record(kernel, payload(100, 3))
+        failures = []
+        for template in (KernelUnpackContext(kernel, adopt_own_files=True, adopt_failed=failures.append),
+                         DetachedUnpackContext(sync_file_reads=True)):
+            template.feed_body_non_atomic(record)
+            fresh = template.fresh_non_atomic()
+            self.assertIs(type(fresh), type(template))
+            self.assertEqual(fresh.configuration_non_atomic(), template.configuration_non_atomic())
+            with self.assertRaises(DanglingBodyError):
+                fresh.body(1, 'probe')
+            self.assertIsNone(fresh.body_token(1))
+            fresh.feed_body_non_atomic(record)
+            self.assertIsNotNone(template.body_token(1), 'шаблон свежим контекстом не задет')

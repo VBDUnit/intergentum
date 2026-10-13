@@ -16,7 +16,7 @@ from kernel.serialization import kernel_deserialize_non_atomic
 from kernel.serialization.record import Record
 from kernel.serialization.structural import BODY_FILE_REF, LABEL_BODY, LABEL_MESSAGE
 from kernel.transport import UNIT_MESSAGE, UNIT_OBJECT, TransportProtocolError
-from tests.contract.kernel.transport_075._support import (COLD_SIZE, WHEN, TransportAsyncContractCase,
+from tests.contract.kernel.transport_075._support import (COLD_SIZE, LINK_SIZE, WHEN, TransportAsyncContractCase,
                                                           TransportContractCase, as_module, payload, text_only)
 
 
@@ -197,3 +197,55 @@ class NativeStreamTest(TransportContractCase):
         self.assertEqual(values[0], UNIT_MESSAGE)
         self.assertEqual(values[1].label, LABEL_BODY)
         self.assertEqual(values[-1].label, LABEL_MESSAGE)
+
+
+class UnitStateTest(TransportAsyncContractCase):
+    """ТЗ 1.15ж, пакет 1.1 (TRN-01, SER-07): состояние восстановления — записи тел, знаки, обход — принадлежит
+    единице, не протоколу. Номера тел начинаются с 1 в каждой единице, поэтому единица, которая собирается не сразу
+    (тело в файле), обязана дочитываться из своей таблицы, а не из таблицы следующей единицы."""
+
+    async def _two_deferred_units(self, sizes):
+        """Две единицы с телами в чужих файлах (ссылка на чужой файл адресату с ядром — восстановление асинхронно)."""
+        kernel = self.make_transport_kernel()
+        protocol = self.native_protocol(kernel, foreign_file_body=BODY_FILE_REF, file_ref_threshold=0)
+        data, holds = b'', []
+        for seed, size in enumerate(sizes, start=1):
+            link = await self.link_chunk(kernel, self.link_file(f'link-{seed}.bin', seed=seed, size=size))
+            encoded, held = await protocol.encode_object_async({'c': link})
+            holds.extend(held)                          # скоупы тел — вызывающему; держим до конца теста
+            data += encoded
+        self.addCleanup(lambda: [hold.release() for hold in holds])
+        units = self.feed_all(protocol.decoder(), data)
+        self.assertEqual([unit.is_pending for unit in units], [True, True], 'тела по ссылке — единицы достраиваются')
+        return [await unit.resolve_async() for unit in units]
+
+    async def test_two_deferred_units_of_equal_size_in_one_feed_keep_their_own_bodies(self):
+        back = await self._two_deferred_units((LINK_SIZE, LINK_SIZE))
+        self.assertEqual(bytes(await back[0]['c'].read_all_async()), payload(LINK_SIZE, 1))
+        self.assertEqual(bytes(await back[1]['c'].read_all_async()), payload(LINK_SIZE, 2))
+
+    async def test_two_deferred_units_of_different_size_in_one_feed_both_resolve(self):
+        back = await self._two_deferred_units((LINK_SIZE, LINK_SIZE + 92))
+        self.assertEqual(bytes(await back[0]['c'].read_all_async()), payload(LINK_SIZE, 1))
+        self.assertEqual(bytes(await back[1]['c'].read_all_async()), payload(LINK_SIZE + 92, 2))
+
+    async def test_bodies_of_a_unit_are_not_visible_to_the_next_unit(self):
+        from kernel.serialization import kernel_serialize_non_atomic
+        kernel = self.make_transport_kernel()
+        protocol = self.native_protocol(kernel)
+        data, _ = protocol.encode_object([self.hot_chunk(kernel, payload(300, 9))])
+        values, _ = kernel_deserialize_non_atomic(data)
+        self.assertEqual(values[1].label, LABEL_BODY)
+        orphan = kernel_serialize_non_atomic((values[0], values[-1]))          # та же нагрузка без своей записи тела
+        units = self.feed_all(protocol.decoder(), data + orphan)
+        self.assertEqual([unit.kind for unit in units], ['object', 'error'])
+        self.assertIn('запись тела №1', str(units[1].value), 'ссылка на тело предыдущей единицы — висячая')
+
+    def test_the_protocol_context_is_a_template_and_every_unit_gets_a_fresh_one(self):
+        from kernel.serialization.structural import DanglingBodyError
+        kernel = self.make_transport_kernel()
+        protocol = self.native_protocol(kernel)
+        data, _ = protocol.encode_object([self.hot_chunk(kernel, payload(64, 1))])
+        self.feed_all(protocol.decoder(), data)
+        with self.assertRaises(DanglingBodyError):
+            protocol.unpack_context.body(1, 'probe')

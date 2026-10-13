@@ -152,6 +152,10 @@ class SnapshotUnpackContext(KernelUnpackContext):
         self._exists = kernel.acts.kernel_get_act_atomic(act_names.FS_FILE_EXISTS_ACT_NAME + '_async')
         self.created = 0
 
+    def configuration_non_atomic(self):
+        return dict(kernel=self._kernel, bodies=self._collection, policy=self._policy, missing=self._missing,
+                    notify=self._notify, owner=self._owner)
+
     def _from_bytes(self, data, deferred, hint, extension, identifier):
         self.created += 1
         return self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(

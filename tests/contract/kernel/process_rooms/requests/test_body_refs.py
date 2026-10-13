@@ -15,6 +15,7 @@ from kernel.entities.message import Message
 from kernel.serialization.structural import (BODY_FILE_REF, KernelUnpackContext, PackModes, PackModesError,
                                              RECIPIENT_DURABLE_STORAGE, RECIPIENT_PROCESS_WITH_KERNEL)
 from kernel.transport import NativeTransportProtocol
+from tests._support.frames import as_module
 from tests.contract.kernel.block_manager._support import payload
 from tests.contract.kernel.process_rooms._support import memory_endpoint_pair
 from tests.contract.kernel.process_rooms.requests._support import (PROTOCOL_NATIVE, Peer, RequestsAsyncContractCase,
@@ -38,7 +39,6 @@ class _BodyRefsMixin:
         return self.make_requests_kernel(uplink=uplink, **values)
 
     async def _cold_message(self, kernel, data=BODY):
-        from tests.contract.kernel.snapshots._support import as_module
         with as_module('tester'):
             chunk = kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(data, extension='bin', want_cold=True)
         self.assertTrue(await wait_until_async(lambda: not chunk._block.is_hot), 'тело в свопе')
@@ -187,6 +187,48 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
         adopted = (await up.next_unit_async(lambda u: is_request(u, BODIES_ADOPTED_REQUEST))).value
         self.assertEqual(adopted.payload[KEY_MESSAGE], message_id.value)
         self.assertEqual((adopted.scope, adopted.target, adopted.reply), (SCOPE_WORLD, PARENT, False))
+        self.assert_no_warnings(receiver)
+
+    async def _encoded_many_by_owner(self, count):
+        """Несколько единиц со ссылками от одного владельца (ядро в процессе одно — владелец гасится до получателя)."""
+        owner, _ = self._kernel()
+        encoder = self._file_ref_encoder(owner)
+        encoded, messages, holds = [], [], []
+        for seed in range(count):
+            message = await self._cold_message(owner, payload(len(BODY), seed=seed))
+            data, held = await encoder.encode_message_async(message)
+            encoded.append(data)
+            messages.append(message)                    # отправитель держит сообщения живыми до усыновления
+            holds.extend(held)
+        for hold in holds:
+            hold.release()
+        await asyncio.wait_for(owner.kernel_shutdown_async(), 20.0)
+        return encoded, messages
+
+    async def test_reader_thread_keeps_decoding_while_the_loop_task_resolves_a_pending_unit(self):
+        """ТЗ 1.15ж, пакет 1.1 (TRN-01 в канале миров): поток читателя декодирует следующие единицы с телами того же
+        размера и номера, пока задача цикла копирует файл достраиваемой единицы; у каждой единицы своё тело."""
+        rounds, per_round = 9, 20
+        encoded, messages = await self._encoded_many_by_owner(rounds)
+        receiver, up = await self._receiver()
+        uplink = receiver.channels.uplink
+        for round_index in range(rounds):
+            burst = encoded[round_index]
+            expected = [(messages[round_index].id, payload(len(BODY), seed=round_index))]
+            for index in range(per_round):
+                body = payload(len(BODY), seed=1000 + round_index * per_round + index)
+                with as_module('tester'):
+                    chunk = receiver.activities.kernel_create_binary_chunk_from_bytes_atomic(body, extension='bin')
+                message = Message((chunk, TextChunk(f'{round_index}:{index}')))
+                burst += up.protocol.encode_message(message)[0]
+                expected.append((message.id, body))
+            up.send_raw(burst)                                   # одной порцией: читатель декодирует всё подряд
+            for message_id, body in expected:
+                received = await asyncio.wait_for(uplink.pop_message_async(), 5.0)
+                self.assertEqual(received.id, message_id, 'порядок прихода сохранён')
+                chunk = received.chunks_non_atomic()[0]
+                self.assertFalse(chunk.is_corrupted, chunk.corruption_reason)
+                self.assertEqual(bytes(await chunk.read_async(0, len(body))), body, 'у единицы своё тело')
         self.assert_no_warnings(receiver)
 
     async def test_order_of_messages_survives_an_asynchronous_resolution(self):

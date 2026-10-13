@@ -200,18 +200,37 @@ class PackContext:
 
 
 class _UnpackContext:
-    """Общее у получателей с ядром и без: записи тел, выбор вида по записи, восстановление."""
+    """Общее у получателей с ядром и без: записи тел, выбор вида по записи, восстановление.
+
+    Одна передача (единица транспорта, кадр снимка) — один контекст: записи тел, знаки и обход принадлежат ей.
+    Номера тел начинаются с 1 в каждой передаче, поэтому таблица, общая на несколько передач, подменяла бы тело
+    единицы, которая собирается не сразу, телом следующей (ТЗ 1.15ж, пакет 1.1). Кто принимает много передач
+    (декодер протокола), держит контекст как шаблон конфигурации и на каждую передачу берёт `fresh_non_atomic()`.
+    """
 
     def __init__(self):
         self._bodies = {}
         self._tokens = {}
         self._walk = None
 
+    def configuration_non_atomic(self):
+        """Конфигурация получателя (ядро, фабрики, политики) — аргументы конструктора; состояния передачи здесь нет.
+        Наследник с собственными аргументами конструктора обязан дополнить словарь."""
+        return {}
+
+    def fresh_non_atomic(self):
+        """Свежий контекст той же конфигурации без записей тел и обхода — на следующую передачу."""
+        return type(self)(**self.configuration_non_atomic())
+
     def feed_body_non_atomic(self, record):
-        """Зарегистрировать запись тела; записи тел обязаны приходить раньше ссылок на них."""
+        """Зарегистрировать запись тела; записи тел обязаны приходить раньше ссылок на них; занятый номер — отказ
+        (молчаливая перезапись и есть подмена тела одной передачи телом другой)."""
         if not isinstance(record, Record) or record.label != LABEL_BODY:
             raise StructureError('кормить контекст восстановления можно только записями тел')
         number, token, payload_kind, payload = kind_of(record).unpack(record, self)
+        if number in self._bodies:
+            raise StructureError(f'запись тела №{number} уже есть в этой передаче: номера тел уникальны внутри одной '
+                                 f'передачи, на следующую — свежий контекст')
         self._bodies[number] = (payload_kind, payload)
         self._tokens[number] = token
 
@@ -304,6 +323,9 @@ class KernelUnpackContext(_UnpackContext):
         self._adopt_own = bool(adopt_own_files)
         self._adopt_failed = adopt_failed
 
+    def configuration_non_atomic(self):
+        return dict(kernel=self._kernel, adopt_own_files=self._adopt_own, adopt_failed=self._adopt_failed)
+
     @property
     def kernel(self):
         return self._kernel
@@ -372,6 +394,9 @@ class DetachedUnpackContext(_UnpackContext):
     def __init__(self, sync_file_reads=False):
         super().__init__()
         self._sync_file_reads = bool(sync_file_reads)
+
+    def configuration_non_atomic(self):
+        return dict(sync_file_reads=self._sync_file_reads)
 
     @staticmethod
     def make_binary_from_bytes(data, hint, extension, identifier):
