@@ -6,12 +6,13 @@
 сторож в конструкторе и в каждом методе отказывает, если в процессе стартовал менеджер внешнего взаимодействия
 (модуль `kernel.system_acts` импортирован и акты привязаны) — внешний мир тогда только через акты. Проверка —
 через `sys.modules`, без импорта ядра: этот модуль ядра не импортирует и обязан работать там, где ядра нет.
-Здесь единственное место транспорта, где `os.read`/`os.write`/`select` легальны (ТЗ §3 п.1).
+Здесь единственное место транспорта, где `os.read`/`os.write` легальны (ТЗ §3 п.1); ожидание данных в трубе —
+общий лист `pipe_wait.py` (ТЗ 1.15ж, пакет 4.11).
 """
 import os
 import sys
-import time
 
+from kernel.transport.pipe_wait import wait_readable
 from kernel.transport.errors import ActsRequiredError, TransportChannelError, TransportClosedError, CLOSE_CLOSED
 from sync.errors import WaitExhaustedError
 from sync.threads import run_blocking
@@ -20,8 +21,6 @@ from sync.threads import run_blocking
 DEFAULT_CHUNK_SIZE = 1 << 20
 #: Квант ожидания по умолчанию у стороны без ядра.
 DEFAULT_QUANTUM = 0.05
-#: Шаг опроса пайпа на Windows.
-PEEK_STEP = 0.005
 
 
 class TransportChannel:
@@ -48,31 +47,6 @@ class TransportChannel:
         raise NotImplementedError
 
 
-if sys.platform == 'win32':
-    import ctypes
-    import ctypes.wintypes
-    import msvcrt
-
-    def _wait_readable(fd, timeout):
-        handle = msvcrt.get_osfhandle(fd)
-        available = ctypes.wintypes.DWORD(0)
-        deadline = time.monotonic() + timeout
-        while True:
-            ok = ctypes.windll.kernel32.PeekNamedPipe(ctypes.wintypes.HANDLE(handle), None, 0, None,
-                                                      ctypes.byref(available), None)
-            if not ok or available.value:
-                return True
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(PEEK_STEP)
-else:
-    import select
-
-    def _wait_readable(fd, timeout):
-        ready, _, _ = select.select([fd], [], [], timeout)
-        return bool(ready)
-
-
 def _refuse_if_acts_manager_present():
     module = sys.modules.get('kernel.system_acts')
     if module is not None and module.is_bound():
@@ -84,7 +58,7 @@ def _read_step(fd, size, timeout):
     """Порция: непустые байты; `b''` — данных нет за таймаут; `None` — конец потока (пустое чтение или сломанный
     пайп). Любая другая ошибка дескриптора — наверх: закрытый чужими руками дескриптор — не конец потока
     (ТЗ 1.15ж, пакет 1.4)."""
-    if not _wait_readable(fd, timeout):
+    if not wait_readable(fd, timeout):
         return b''
     try:
         data = os.read(fd, size)

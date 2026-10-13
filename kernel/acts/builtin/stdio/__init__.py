@@ -4,7 +4,7 @@
 
 Единый дом потоков: талоны потоков даёт `proc.spawn` (пайпы ребёнка) или `stdio.self` (собственные дескрипторы
 0, 1, 2). Чтение — итераторная тройка `stdio.read.begin/next/finish`: `next` ждёт данных не дольше `timeout`
-секунд (POSIX — `select`, Windows — `PeekNamedPipe` через `ctypes` с опросом малым шагом) и возвращает непустые
+секунд (общий лист `kernel/transport/pipe_wait.py`: POSIX — `select`, Windows — `PeekNamedPipe`) и возвращает непустые
 байты, пустые байты (данных нет) или `None` (конец потока) — исключений по таймауту нет. Запись — целиком, без
 буферизации Python (сброс не нужен: потоки открыты без буфера). `stdio.close` закрывает поток и гасит талон:
 для stdin ребёнка собеседник получает конец потока. Тела — функции без замыканий; единственное место ядра,
@@ -12,46 +12,17 @@
 """
 import functools
 import io
-import sys
-import time
 
 from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import check_bytes, step_sanity
 from kernel.acts.model import ASYNC, KIND_BARE, PRIVATE, PUBLIC, SYNC, ActArgument
 from kernel.acts.results import StdioHandles
+from kernel.transport.pipe_wait import wait_readable
 from sync.threads import run_blocking
 
 CATEGORIES = ('local',)
 #: Запас дедлайна блокирующего шага сверх таймаута вызывающего.
 STEP_DEADLINE = 60.0
-#: Шаг опроса пайпа на Windows, где `select` на пайпах не работает.
-PEEK_STEP = 0.005
-
-if sys.platform == 'win32':
-    import ctypes
-    import ctypes.wintypes
-    import msvcrt
-
-    def _wait_readable(fd, timeout):
-        """Есть ли данные в пайпе (или он закрыт) в течение `timeout` секунд — `PeekNamedPipe`."""
-        handle = msvcrt.get_osfhandle(fd)
-        available = ctypes.wintypes.DWORD(0)
-        deadline = time.monotonic() + timeout
-        while True:
-            ok = ctypes.windll.kernel32.PeekNamedPipe(ctypes.wintypes.HANDLE(handle), None, 0, None,
-                                                      ctypes.byref(available), None)
-            if not ok or available.value:
-                return True                       # данные есть, либо пайп сломан — чтение отдаст конец потока
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(PEEK_STEP)
-else:
-    import select
-
-    def _wait_readable(fd, timeout):
-        ready, _, _ = select.select([fd], [], [], timeout)
-        return bool(ready)
-
 
 def _check_timeout(timeout, what):
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout < 0:
@@ -96,7 +67,7 @@ def _read_step(stream, size, timeout):
     if stream.closed:
         return None
     try:
-        if not _wait_readable(stream.fileno(), timeout):
+        if not wait_readable(stream.fileno(), timeout):
             return b''
         data = stream.read(size)
     except BrokenPipeError:

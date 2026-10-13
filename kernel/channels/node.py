@@ -41,16 +41,17 @@ from kernel.entities.message import Message
 from kernel.serialization.structural import (BODY_FILE_REF, KernelUnpackContext, PackModes,
                                              RECIPIENT_PROCESS_WITH_KERNEL, StructureError)
 from kernel.tasks import schedule_or_defer_detached_kernel_task
-from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR, KIND_ERROR,
+from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR,
                               KIND_MESSAGE, KIND_OBJECT, NativeTransportProtocol, TextTransportProtocol, TransportClosedError,
                               TransportProtocolError)
-from kernel.transport.protocol import describe_losses
+from kernel.transport.protocol import describe_losses, screen_units
 from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
 from sync.base import deadline_sanity
 from sync.collections_concurrent import ConcurrentQueue
 from sync.errors import WaitExhaustedError
 from sync.locks import Lock
+from sync.mailbox import Mailbox
 from sync.signals import AutoResetEvent
 from sync.tasks import TaskHandle
 from sync.threads import spawn_thread
@@ -115,10 +116,10 @@ class WorldChannel:
         self._quantum = settings.transport_wait_quantum
         self._owner_limit = settings.channel_owner_buffer_messages
         self._write_limit = settings.channel_write_queue_messages
-        self._messages = ConcurrentQueue(f'channels.{name}.messages')
-        self._owner_objects = ConcurrentQueue(f'channels.{name}.owner_objects')
-        self._message_signal = AsyncAutoResetEvent(f'channels.{name}.message_signal', quantum=self._quantum)
-        self._owner_signal = AsyncAutoResetEvent(f'channels.{name}.owner_signal', quantum=self._quantum)
+        # Очереди потребителю: кладёт поток читателя или задача достройки, разбирает корутина владельца — ящик слоя
+        # (ТЗ 1.15ж, пакет 4.11: X-24); цикл потребителя ящик приклеивает при первом ожидании.
+        self._messages = Mailbox(f'channels.{name}.messages', loop=kernel.event_loop, quantum=self._quantum)
+        self._owner_objects = Mailbox(f'channels.{name}.owner_objects', loop=kernel.event_loop, quantum=self._quantum)
         self._service = ConcurrentQueue(f'channels.{name}.service')
         self._outgoing = ConcurrentQueue(f'channels.{name}.outgoing')
         self._work = AutoResetEvent(f'channels.{name}.work', quantum=self._quantum)
@@ -278,14 +279,8 @@ class WorldChannel:
         self._close(CLOSE_PROTOCOL_ERROR)
 
     def _dispatch(self, units):
-        for unit in units:
-            if unit.kind == KIND_ERROR:
-                self._manager.notify_warning('channels.unknown_object',
-                                             f'канал «{self.name}»: единица выброшена — {unit.value}')
-                continue
-            for diagnostic in unit.diagnostics:      # не молча (ТЗ 1.15ж, пакет 3.5: CH-16) — задачей, без замка
-                self._manager.notify_warning('channels.decode_diagnostic',
-                                             f'канал «{self.name}»: {diagnostic.text}')
+        # Диагностики — не молча (ТЗ 1.15ж, пакет 3.5: CH-16): поток читателя докладывает дверью «из любого потока».
+        for unit in screen_units(units, dropped=self._unit_dropped, diagnosed=self._decode_diagnostic):
             if not unit.is_pending and unit.kind == KIND_OBJECT and isinstance(unit.value, KERNEL_KINDS):
                 self._deliver(unit)                     # ядерные объекты цепочку минуют (см. шапку модуля)
                 continue
@@ -303,14 +298,19 @@ class WorldChannel:
             elif not queued:
                 self._deliver(unit)
 
+    def _unit_dropped(self, text):
+        self._manager.notify_warning('channels.unknown_object', f'канал «{self.name}»: единица выброшена — {text}')
+
+    def _decode_diagnostic(self, text):
+        self._manager.notify_warning('channels.decode_diagnostic', f'канал «{self.name}»: {text}')
+
     def _deliver(self, unit):
         if unit.kind == KIND_MESSAGE:
             self._accept_message(unit.value)
         elif isinstance(unit.value, KERNEL_KINDS):
             self._manager.on_kernel_object(self, unit.value)
         elif isinstance(unit.value, OWNER_KINDS):
-            self._owner_objects.enqueue(unit.value)
-            self._signal(self._owner_signal)
+            self._owner_objects.post(unit.value)
         else:
             self._manager.notify_warning('channels.unknown_object',
                                          f'канал «{self.name}»: объект {type(unit.value).__name__} не из перечня '
@@ -327,8 +327,8 @@ class WorldChannel:
                 if not found:
                     self._chain_active = False
             if not found:
-                self._signal(self._message_signal)
-                self._signal(self._owner_signal)
+                self._messages.wake()
+                self._owner_objects.wake()
                 return
             if unit.is_pending:
                 try:
@@ -384,11 +384,9 @@ class WorldChannel:
                     f'сбрасываются до освобождения места (настройка channel_owner_buffer_messages)')
             return
         self._overflowing = False
-        self._messages.enqueue(message)
+        self._messages.post(message)
         if self._mode.get() == MODE_DISCARD:     # режим сменился между проверкой и постановкой: положенное — сбросить
             self._drop_buffered()
-            return
-        self._signal(self._message_signal)
 
     # --- приём (цикл) ---
 
@@ -398,31 +396,33 @@ class WorldChannel:
         reason = self.close_reason or CLOSE_CLOSED
         return TransportClosedError(reason, f'канал «{self.name}» закрыт ({reason})')
 
-    async def _pop(self, queue, signal):
-        """Следующий элемент очереди; «закрыт» — только когда больше ничего не придёт, и только после выборки,
+    async def _pop(self, box):
+        """Следующий элемент ящика; «закрыт» — только когда больше ничего не придёт, и только после выборки,
         сделанной ПОСЛЕ этой проверки: читатель кладёт последний элемент и закрывает канал в этом порядке, значит
-        выборка после признака закрытия видит всё, что положено до него."""
+        выборка после признака закрытия видит всё, что положено до него. Ждёт — квант за квантом, пока не пришло и
+        не закрыто; смерть ядра — тоже «больше ничего не придёт» (её видит `_drained_after_close`)."""
         while True:
-            found, item = queue.try_dequeue()
+            found, item = box.try_take()
             if found:
                 return item
             if self._drained_after_close():
-                found, item = queue.try_dequeue()
+                found, item = box.try_take()
                 if found:
                     return item
                 raise self._closed_error()
             try:
-                await signal.wait(lambda: queue.size() == 0 and not self._drained_after_close(), self._quantum)
+                await box.wait_async(lambda b: b.size() > 0 or self._drained_after_close(), self._kernel.is_alive,
+                                     self._quantum)
             except WaitExhaustedError:
-                continue
+                continue                             # ядро умерло между квантами: следующий круг поднимет «закрыт»
 
     async def pop_message_async(self):
         """Следующее сообщение собеседника; принятое до конца потока отдаётся, затем — `TransportClosedError`."""
-        return await self._pop(self._messages, self._message_signal)
+        return await self._pop(self._messages)
 
     async def pop_owner_object_async(self):
         """Следующий владельческий объект (`LaunchParams`, `Finish`)."""
-        return await self._pop(self._owner_objects, self._owner_signal)
+        return await self._pop(self._owner_objects)
 
     # --- отправка ---
 
@@ -502,8 +502,8 @@ class WorldChannel:
             return
         self.endpoint.close()
         self._work.set()
-        self._signal(self._message_signal)
-        self._signal(self._owner_signal)
+        self._messages.wake()
+        self._owner_objects.wake()
         self._manager.channel_closed(self)
 
     def close(self, reason=CLOSE_CLOSED):

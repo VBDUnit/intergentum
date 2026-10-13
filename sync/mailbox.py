@@ -8,6 +8,12 @@
 ящика ответов мирового лока (инициатор стоит под замком в потоке цикла, луп заморожен намеренно) и у ящика
 обычного запроса (клиент в корутине) был один код: кто кладёт, не знает, какой тропой ждут.
 
+Второе назначение (ТЗ 1.15ж, пакет 4.11: X-24) — очередь «из любых потоков — одному разбирающему»: разбирающий
+берёт по одной (`try_take`), ждёт `wait_async` с предикатом «есть посылка или моё внешнее условие»; `wake` будит без
+посылки (условие лежит вне ящика: канал закрыт); ящик без цикла приклеивает цикл первым асинхронным ожиданием. Так
+устроены очереди потребителю канала мира и очередь вниз удалённой комнаты — ручной сборки «очередь + событие с
+побудкой из потока» в ядре больше нет.
+
 Это композиция примитивов слоя (`ConcurrentQueue`, `ManualResetEvent`, `AsyncManualResetEvent`), не новый
 `WaitablePrimitive`: цикл Правила 3 не копируется — ожидание идёт ступенями `try_wait_for(квант)` с проверкой
 `sanity` между ними, как у `AsyncPeriodicTimer`. Состояние счёта (перепись, ожидаемое число) — у владельца:
@@ -16,7 +22,7 @@
 import time
 
 from sync.async_floor import AsyncManualResetEvent
-from sync.base import in_loop_thread, resolve_quantum, validate_sanity
+from sync.base import in_loop_thread, resolve_quantum, running_loop_or_none, validate_sanity
 from sync.collections_concurrent import ConcurrentQueue
 from sync.errors import FloorViolationError, WaitExhaustedError
 from sync.settings import DEBUG_OFF, current
@@ -62,12 +68,29 @@ class Mailbox:
         if loop is not None:
             self._async_signal.set_from_thread(loop)
 
+    def wake(self):
+        """Разбудить обе тропы без посылки: условие ожидающего лежит вне ящика (канал закрыт, цепочка опустела) — он
+        перепроверит свой предикат сейчас, а не через квант."""
+        self._signal.set()
+        loop = self._loop
+        if loop is not None:
+            self._async_signal.set_from_thread(loop)
+
     def size(self):
         return self._items.size()
+
+    def try_take(self):
+        """Одна посылка по порядку прихода: `(True, посылка)` либо `(False, None)` — ящик пуст. Очередь «из любых
+        потоков — одному разбирающему» (ТЗ 1.15ж, пакет 4.11: X-24): разбирающий берёт по одной, ждёт — `wait_async`."""
+        return self._items.try_dequeue()
 
     def drain(self):
         """Забрать всё пришедшее по порядку (кортеж); разбирает ждущий."""
         return tuple(self._items.drain())
+
+    def snapshot(self):
+        """Посылки на момент, без выемки (диагностика)."""
+        return self._items.snapshot()
 
     # --- ожидание ---
 
@@ -105,8 +128,13 @@ class Mailbox:
                                          what='ожидание почтового ящика')
 
     async def wait_async(self, predicate, sanity, deadline):
-        """То же из корутины: ожидание — асинхронным этажом, поток лупа не блокируется."""
+        """То же из корутины: ожидание — асинхронным этажом, поток лупа не блокируется. Ящик без цикла приклеивает цикл
+        ожидающего здесь, до первой проверки предиката: посылка, положенная после этой проверки, видит цикл (запись цикла
+        предшествует захвату замка очереди проверкой, тот — захвату постановкой) и будит переходом в цикл; положенную
+        до неё проверка видит сама."""
         seconds = self._check(predicate, sanity, deadline)
+        if self._loop is None:
+            self._loop = running_loop_or_none()
         stop = time.monotonic() + seconds
         started = time.monotonic()
         quanta = 0

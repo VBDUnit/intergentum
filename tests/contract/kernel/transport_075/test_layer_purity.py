@@ -14,6 +14,8 @@ PROC_ACTS = os.path.join(ROOT, 'kernel', 'acts', 'builtin', 'proc', '__init__.py
 OUTSIDE_WORLD_MODULES = ('subprocess', 'select', 'socket')
 OUTSIDE_WORLD_CALLS = ('open',)
 OS_IO_ATTRS = ('read', 'write', 'pipe', 'dup', 'dup2', 'close', 'fdopen')
+#: Листы без импортов системы, которые телам актов звать можно поимённо (ТЗ 1.15ж, пакет 4.11; вердикт 3.3).
+ACT_BODY_LEAVES = ('kernel.transport.pipe_wait',)
 
 
 def _parse(path):
@@ -37,7 +39,7 @@ class TransportPurityTest(FmaosTestCase):
     def test_no_outside_world_outside_descriptor_channel(self):
         for path in self._modules():
             tree, _ = _parse(path)
-            is_channel = os.path.basename(path) == 'channel.py'
+            is_channel = os.path.basename(path) in ('channel.py', 'pipe_wait.py')
             for name in _imports(tree):
                 root = name.split('.')[0]
                 if root in OUTSIDE_WORLD_MODULES and not is_channel:
@@ -65,5 +67,5 @@ class TransportPurityTest(FmaosTestCase):
         for path in (STDIO_ACTS, PROC_ACTS):
             tree, _ = _parse(path)
             for name in _imports(tree):
-                if name.startswith('kernel.'):
+                if name.startswith('kernel.') and name not in ACT_BODY_LEAVES:
                     self.assertTrue(name.startswith('kernel.acts'), f'{path}: импорт {name} из тел актов')

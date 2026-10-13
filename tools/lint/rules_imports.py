@@ -62,10 +62,11 @@ PRE_ACTS_WORLD_FILES = ('kernel/notifications.py', 'kernel/bootlog.py')
 #: отказывает, если в процессе стартовал менеджер актов (`075` §1); исполнитель воркера (`kernel/workers/executor.py`,
 #: `045`) — процесс без ядра, то есть сам внешняя среда. Источник тела чанка в файле у отвязанного чанка
 #: (`detached.py`) читает файл сам по той же причине (`design_structural_serialization.md` §3.7); поимённый
-#: белый список с контрольной суммой — ТЗ 1.15ж, пакет 8.3. Исключение — область «этот файл»; остальные правила
-#: на нём действуют.
+#: белый список с контрольной суммой — ТЗ 1.15ж, пакет 8.3. Ожидание данных в трубе (`pipe_wait.py`) — один лист
+#: без импортов системы на обе стороны: его зовут канал без ядра и тела актов `stdio.*` (ТЗ 1.15ж, пакет 4.11: TRN-08;
+#: вердикт 3.3 — «строка белого списка поимённо»). Исключение — область «этот файл»; остальные правила на нём действуют.
 KERNELLESS_SIDE_FILES = ('kernel/serialization/structural/detached.py', 'kernel/transport/channel.py',
-                         'kernel/workers/executor.py')
+                         'kernel/transport/pipe_wait.py', 'kernel/workers/executor.py')
 #: Внешняя среда: файл, сеть, процесс, время, окружение, случайность. Всё это — акты менеджера актов.
 WORLD_PREFIXES = (
     'os.environ', 'os.listdir', 'os.remove', 'os.rename', 'os.mkdir', 'os.makedirs', 'os.stat',

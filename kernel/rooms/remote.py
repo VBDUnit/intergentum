@@ -33,9 +33,8 @@ from kernel.serialization.errors import SerializationError
 from kernel.serialization.structural import StructureError
 from kernel.tasks import spawn_kernel_task
 from kernel.transport import CLOSE_EOF, TransportClosedError, TransportProtocolError
-from sync.async_floor import AsyncAutoResetEvent
-from sync.collections_concurrent import ConcurrentQueue
 from sync.errors import WaitExhaustedError
+from sync.mailbox import Mailbox
 from kernel.snapshots.delivery import prepare_bodies_for_container_async
 
 #: Флаг перекачки: сообщение кладёт в ленту-зеркало сама перекачка — обратно в канал его не отправлять (анти-эхо по
@@ -57,8 +56,9 @@ class RemoteRoom:
         self.child = None
         self.channel = None
         self.exit_code = None
-        self._outbox = ConcurrentQueue(f'rooms.{room_id.value}.outbox')
-        self._outbox_signal = AsyncAutoResetEvent(f'rooms.{room_id.value}.outbox')
+        # Очередь вниз: кладёт синхронный обработчик под замком ядра (любой поток), разбирает отправитель — ящик слоя
+        # (ТЗ 1.15ж, пакет 4.11: X-24); цикл отправителя ящик приклеивает при первом ожидании.
+        self._outbox = Mailbox(f'rooms.{room_id.value}.outbox')
         self._backlog_warned = 0          # сколько долей потолка уже отмечено предупреждением (не повторять)
         self._backlog_overflow = False
 
@@ -68,11 +68,8 @@ class RemoteRoom:
         """Из синхронного обработчика «сообщение добавлено» (под замком): только постановка, отправка — задачей."""
         if PUMPING.get() == self.room_id:
             return
-        self._outbox.enqueue(message)
+        self._outbox.post(message)
         self._account_backlog(self._outbox.size())
-        loop = self.manager.kernel.event_loop
-        if loop is not None:
-            self._outbox_signal.set_from_thread(loop)
 
     def _account_backlog(self, size):
         """Очередь вниз против потолка — на каждом добавлении (все добавления — атомарные операции под замком ядра,
@@ -111,18 +108,24 @@ class RemoteRoom:
                 channel.close(CLOSE_BACKLOG_OVERFLOW)                 # закрытие — вне замка, в задаче
                 return
             if pending is None:
-                found, pending = self._outbox.try_dequeue()
+                found, pending = self._outbox.try_take()
                 if not found:
                     try:
-                        await self._outbox_signal.wait(lambda: not channel.is_closed and self._outbox.size() == 0,
-                                                       quantum)
+                        await self._outbox.wait_async(
+                            lambda box: box.size() > 0 or channel.is_closed or self._backlog_overflow,
+                            kernel.is_alive, quantum)
                     except WaitExhaustedError:
-                        pass
+                        pass                                          # ядро умерло: круг увидит закрытый канал
                     continue
             try:
                 await channel.send_message_async(pending)
             except ChannelOverflowError:
-                await self._outbox_signal.try_wait_for(quantum)      # очередь записи полна — обратное давление
+                # Очередь записи канала полна — обратное давление: квант (посылки вниз ждущего не будят — предикат
+                # смотрит только на закрытие канала).
+                try:
+                    await self._outbox.wait_async(lambda box: channel.is_closed, kernel.is_alive, quantum)
+                except WaitExhaustedError:
+                    pass                                              # ядро умерло: круг увидит закрытый канал
                 continue
             except TransportClosedError:
                 return                                                # канал закрылся — штатный выход

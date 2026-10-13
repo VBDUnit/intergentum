@@ -6,7 +6,7 @@
 from kernel.channels.node import MODE_BUFFER, MODE_DISCARD
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
-from sync.collections_concurrent import ConcurrentQueue
+from sync.mailbox import Mailbox
 from sync.threads import spawn_thread
 from tests.contract.kernel.process_rooms._support import ChannelsAsyncContractCase
 from tests.contract.sync._support import deadline_sanity
@@ -16,7 +16,7 @@ SENT = 1992
 SWITCHES = 509
 
 
-class _QueueWithTrip(ConcurrentQueue):
+class _QueueWithTrip(Mailbox):
     """Очередь потребителя с подножкой: перед первой постановкой цикл переключает канал в discard — ровно окно
     «читатель проверил режим buffer, потребитель ушёл, читатель положил»."""
 
@@ -24,11 +24,11 @@ class _QueueWithTrip(ConcurrentQueue):
         super().__init__(name)
         self._trip = trip
 
-    def enqueue(self, item):
+    def post(self, item):
         trip, self._trip = self._trip, None
         if trip is not None:
             trip()
-        super().enqueue(item)
+        super().post(item)
 
 
 class ChannelModeRaceTest(ChannelsAsyncContractCase):

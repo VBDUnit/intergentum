@@ -164,3 +164,74 @@ class MailboxAsyncTest(SyncAsyncContractCase):
         box.post('from-loop')
         await handle.result_async(deadline_sanity(), QUANTUM)
         self.assertEqual(outcome, [True])
+
+
+#: Квант «длинный»: побудка, а не опрос, должна разбудить ожидающего заметно раньше него.
+LONG_QUANTUM = 5.0
+#: Поставщиков и посылок у каждого — «много потоков × одна корутина» (ТЗ 1.15ж, пакет 4.11: X-24).
+PRODUCERS = 9
+POSTS = 1992 // 4
+
+
+class MailboxQueueTest(SyncAsyncContractCase):
+    """Ящик как очередь «из любых потоков — корутине» (ТЗ 1.15ж, пакет 4.11: X-24; вердикт 9.7 — готовое прежде
+    нового): выдача по одному, побудка без элемента, цикл приклеивается первым асинхронным ожиданием."""
+
+    async def test_try_take_gives_one_by_one_in_order(self):
+        box = Mailbox('test.box', quantum=QUANTUM)
+        self.assertEqual(box.try_take(), (False, None))
+        for item in ('a', 'b', 'c'):
+            box.post(item)
+        self.assertEqual([box.try_take() for _ in range(4)], [(True, 'a'), (True, 'b'), (True, 'c'), (False, None)])
+        self.assertEqual(box.snapshot(), ())
+
+    async def test_first_async_wait_attaches_the_loop_and_a_thread_post_wakes_it(self):
+        """Ящик рождён без цикла; первое `wait_async` приклеивает цикл ожидающего — пост из потока будит его
+        переходом в цикл, а не очередным квантом."""
+        box = Mailbox('test.box', quantum=LONG_QUANTUM)
+        loop = asyncio.get_running_loop()
+        waiter = loop.create_task(box.wait_async(_at_least(1), deadline_sanity(), DEADLINE))
+        stop = loop.time() + DEADLINE
+        while not box.debug_snapshot()['loop_attached']:
+            self.assertLess(loop.time(), stop, 'первое асинхронное ожидание не приклеило цикл')
+            await asyncio.sleep(QUANTUM)
+        started = loop.time()
+        handle = spawn_thread(lambda: box.post('x'), sanity=deadline_sanity(), name='poster')
+        self.assertTrue(await waiter)
+        self.assertLess(loop.time() - started, LONG_QUANTUM / 2, 'разбудил пост, не квант')
+        await handle.result_async(deadline_sanity(), QUANTUM)
+
+    async def test_wake_without_item_rechecks_the_predicate(self):
+        """`wake` — побудка без элемента: условие ожидающего лежит вне ящика (канал закрыт)."""
+        box = Mailbox('test.box', loop=asyncio.get_running_loop(), quantum=LONG_QUANTUM)
+        closed = []
+        loop = asyncio.get_running_loop()
+        waiter = loop.create_task(box.wait_async(lambda b: bool(closed), deadline_sanity(), DEADLINE))
+        await asyncio.sleep(0)
+        started = loop.time()
+
+        def close():
+            closed.append(True)
+            box.wake()
+        handle = spawn_thread(close, sanity=deadline_sanity(), name='closer')
+        self.assertTrue(await waiter)
+        self.assertLess(loop.time() - started, LONG_QUANTUM / 2)
+        self.assertEqual(box.size(), 0)
+        await handle.result_async(deadline_sanity(), QUANTUM)
+
+    async def test_many_threads_one_coroutine_lose_nothing_and_keep_each_order(self):
+        box = Mailbox('test.box', quantum=QUANTUM)
+        handles = [spawn_thread(lambda p=p: [box.post((p, i)) for i in range(POSTS)], sanity=deadline_sanity(),
+                                name=f'poster-{p}') for p in range(PRODUCERS)]
+        received = []
+        while len(received) < PRODUCERS * POSTS:
+            found, item = box.try_take()
+            if found:
+                received.append(item)
+                continue
+            self.assertTrue(await box.wait_async(_at_least(1), deadline_sanity(), DEADLINE), 'посылка потерялась')
+        for handle in handles:
+            await handle.result_async(deadline_sanity(), QUANTUM)
+        self.assertEqual(box.try_take(), (False, None))
+        for producer in range(PRODUCERS):
+            self.assertEqual([i for p, i in received if p == producer], list(range(POSTS)))

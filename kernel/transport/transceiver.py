@@ -25,7 +25,7 @@ from kernel.entities.message import Message
 from kernel.serialization.structural.registry import StructureError
 from kernel.transport.errors import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR, CLOSE_READER_FAILED,
                                      TransportCapabilityError, TransportClosedError, TransportProtocolError)
-from kernel.transport.protocol import KIND_ERROR, KIND_MESSAGE, TransportProtocol, describe_losses
+from kernel.transport.protocol import KIND_MESSAGE, TransportProtocol, describe_losses, screen_units
 from kernel.transport.channel import TransportChannel
 from sync.async_floor import AsyncLock, AsyncQueue
 from sync.base import validate_sanity
@@ -137,14 +137,7 @@ class Transceiver:
         await self._close(CLOSE_READER_FAILED)
 
     async def _dispatch(self, units):
-        for unit in units:
-            if unit.kind == KIND_ERROR:
-                self._notify(True, 'transport.unit_dropped',
-                             f'приёмопередатчик «{self._name}»: единица выброшена — {unit.value}')
-                continue
-            for diagnostic in unit.diagnostics:
-                self._notify(True, 'transport.decode_diagnostic',
-                             f'приёмопередатчик «{self._name}»: {diagnostic.text}')
+        for unit in screen_units(units, dropped=self._unit_dropped, diagnosed=self._decode_diagnostic):
             try:
                 value = await unit.resolve_async()
             except (StructureError, BlockError, OSError) as error:
@@ -154,6 +147,12 @@ class Transceiver:
                              f'приёмопередатчик «{self._name}»: единица выброшена — {type(error).__name__}: {error}')
                 continue
             (self._messages if unit.kind == KIND_MESSAGE else self._objects).enqueue(value)
+
+    def _unit_dropped(self, text):
+        self._notify(True, 'transport.unit_dropped', f'приёмопередатчик «{self._name}»: единица выброшена — {text}')
+
+    def _decode_diagnostic(self, text):
+        self._notify(True, 'transport.decode_diagnostic', f'приёмопередатчик «{self._name}»: {text}')
 
     def _notify(self, warning, code, text):
         kernel = self._kernel

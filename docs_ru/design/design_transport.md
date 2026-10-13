@@ -22,7 +22,9 @@ kernel/transport/
   __init__.py          экспорт публичных имён
   errors.py            TransportError и наследники
   channel.py           TransportChannel, ActStdioChannel, DescriptorChannel
-  protocol.py          TransportProtocol, TransportCapabilities, TransportDecoder, DecodedUnit, UNIT_MESSAGE/UNIT_OBJECT
+  pipe_wait.py         wait_readable — ожидание данных в трубе, один лист на канал без ядра и тела `stdio.*` (1.15ж, 4.11)
+  protocol.py          TransportProtocol, TransportCapabilities, TransportDecoder, DecodedUnit, UNIT_MESSAGE/UNIT_OBJECT,
+                       screen_units — общий разбор готовых единиц двух стеков канала (1.15ж, 4.11)
   text_protocol.py     TextTransportProtocol (+ кодирование/разворот `\v`, заглушка, data-URI)
   native_protocol.py   NativeTransportProtocol (+ потоковый разрез конверта 078)
   transceiver.py       Transceiver
@@ -104,6 +106,18 @@ tests/chaos/transport/                  медленный слой
 | Настройки `transport_*` | Новые параметры ядра; стиль `block_*`. |
 | Автомат разреза конверта 078 в `native_protocol.py` | `kernel_deserialize_stream_non_atomic` требует целый буфер и ресинхронизирует; транспорту нужен потоковый разрез без пропусков. Константы и правило vint — общие. |
 | `tools/golden_075.py`, `tools/transport_dump.py` | Оснастка; генераторы golden — по одному на набор, как `golden_078*`. |
+
+**Два стека канала и общее у них (ТЗ 1.15ж, пакет 4.11; вердикты 2.3, 3.3, 9.7).** Приёмопередатчик (задача цикла,
+для детей без мира — воркер, точка входа) и канал мира (`kernel/channels/node.py`, потоки ОС читателя и писателя) —
+два узаконенных стека с границей «знает ли стек миры». Общее сведено в одно: разбор готовых единиц —
+`screen_units(units, dropped=, diagnosed=)` в `protocol.py` (ошибочная — доклад и мимо, диагностики годной — доклад,
+годные — дальше; этажа функция не знает, доклады — вызываемые стека); ожидание данных в трубе — лист `pipe_wait.py`
+без импортов системы, поимённо в белом списке концепта 041 (`KERNELLESS_SIDE_FILES`) и в перечне листов, которые
+телам актов звать можно (`test_layer_purity.py`); очередь «из любых потоков — корутине» — существующий ящик слоя
+`sync.mailbox.Mailbox`, дополненный выдачей по одной (`try_take`), побудкой без посылки (`wake`), снимком и
+приклейкой цикла первым асинхронным ожиданием (новый класс не заведён: ящик уже клал из любого потока и будил
+корутину). Чтение и запись у двух сторон разные (голый дескриптор против `io.FileIO` с проверкой закрытия) и
+остались своими.
 
 Переиспользовано без изменений: оба слоя сериализации, карантин и талоны, `run_blocking`, `AsyncQueue`, `AsyncLock`,
 `ReadWriteSet`, дверь задач, оповещения, `Chunk.visible_name`, `deadline_sanity`, образец обёртки `_guard`.

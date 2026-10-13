@@ -69,6 +69,21 @@ class DecodedUnit:
         return f'DecodedUnit({self.kind}, pending={self.is_pending}, diagnostics={len(self.diagnostics)})'
 
 
+def screen_units(units, *, dropped, diagnosed):
+    """Общий разбор готовых единиц двух стеков канала — приёмопередатчика и канала мира (ТЗ 1.15ж, пакет 4.11: X-02;
+    вердикт 2.3): ошибочная единица (`KIND_ERROR`) — `dropped(текст)` и мимо; у годной — `diagnosed(текст)` по
+    каждой диагностике декодера, затем сама единица дальше, в порядке прихода. Этажа функция не знает: доклады —
+    вызываемые стека (приёмопередатчик оповещает сразу, канал мира — задачей без замка), а что делать с годной
+    единицей — достраивать ли тело, в какую очередь класть — решает вызывающий."""
+    for unit in units:
+        if unit.kind == KIND_ERROR:
+            dropped(str(unit.value))
+            continue
+        for diagnostic in unit.diagnostics:
+            diagnosed(diagnostic.text)
+        yield unit
+
+
 class TransportDecoder:
     """Потоковый декодер: `feed(bytes) -> tuple[DecodedUnit, ...]`, `finish() -> tuple[DecodedUnit, ...]`;
     ошибка протокола — `TransportProtocolError`, после неё декодер непригоден."""
