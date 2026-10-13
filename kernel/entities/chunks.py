@@ -168,7 +168,10 @@ def concatenate_text_chunks(chunks):
             out.append(run[0])
         elif run:
             first = run[0]
-            merged = TextChunk(''.join(chunk.text for chunk in run), type_hint=first.type_hint, extension=first.extension)
+            # Рождённый id первого переходит склейке (ТЗ 1.15ж, пакет 6.24; вердикт 8.2): мета получателя по id не
+            # теряется; не рождённый — склейка родит свой лениво.
+            merged = TextChunk(''.join(chunk.text for chunk in run), type_hint=first.type_hint, extension=first.extension,
+                               identifier=first.id if first.identifier_generated else None)
             pairs = first.meta.all_pairs_raw()
             if pairs:
                 merged.meta.restore_pairs_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))

@@ -39,6 +39,25 @@ class AddIfAbsentTest(ChannelsContractCase):
         self.assertEqual(added, [message.id], 'события — только у настоящего добавления')
 
 
+class MirroredTimeTest(ChannelsContractCase):
+    def test_mirrored_message_keeps_the_time_of_the_child(self):
+        """ТЗ 1.15ж, пакет 6.24 (вердикт 8.1, старые-10): зеркало хранит время сообщения ребёнка — порядок ленты
+        ребёнка истина; сообщение без времени штампуется при укладке, как прежде."""
+        import datetime
+        from kernel.entities.chunks import TextChunk
+        from kernel.entities.message import Message
+        kernel, _ = self.make_channels_kernel()
+        room_id, _root = self.room(kernel)
+        child_time = datetime.datetime(1992, 9, 5, 19, 9, tzinfo=datetime.timezone.utc)
+        with as_module('pump'):
+            kernel.activities.kernel_add_message_if_absent_atomic(room_id, Message((TextChunk('у ребёнка'),),
+                                                                                    time=child_time))
+            kernel.activities.kernel_add_message_if_absent_atomic(room_id, text('без времени'))
+        feed = kernel.activities.kernel_get_activity_atomic(room_id).feed_snapshot_non_atomic().messages
+        self.assertEqual(feed[0].time, child_time)
+        self.assertIsNotNone(feed[1].time)
+
+
 class LaunchedRoomTest(ChannelsContractCase):
     def _launch(self, kernel, request, root_kind=AgentActivityId, meta=()):
         launch = LaunchParams(RoomId.generate(), root_kind.generate(), request, meta)

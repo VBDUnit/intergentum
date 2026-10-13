@@ -1391,11 +1391,13 @@ class KernelActivityManager(KernelSubsystem):
     def kernel_add_message_if_absent_atomic(self, activity_id, message):
         """Добавить сообщение в конец ленты, если сообщения с таким id в ней нет (ТЗ 1.14 §1 п.13): общий кирпич
         перекачек лент процессных комнат — по обе стороны канала и после восстановления из снимка («сверка по id
-        навсегда», 090 §6). `True` — добавлено (с парой событий этой операции); `False` — уже есть, тишина."""
+        навсегда», 090 §6). `True` — добавлено (с парой событий этой операции); `False` — уже есть, тишина. Время
+        сообщения, если оно есть, сохраняется: у зеркала время ребёнка — порядок ленты ребёнка истина (ТЗ 1.15ж,
+        пакет 6.24; вердикт 8.1)."""
         activity = self._activity(activity_id)
         if activity._feed.index_of(message.id) is not None:
             return False
-        self._add(ADD_IF_ABSENT, activity_id, message, None)
+        self._add(ADD_IF_ABSENT, activity_id, message, None, keep_time=True)
         return True
 
     @atomic_operation('activities.insert_message_after')
