@@ -554,10 +554,11 @@ class KernelToolManager(KernelSubsystem):
     def _owner_busy(self, identity):
         return any(self._tool_busy(tool.name) for tool in self._tools_of(identity))
 
-    async def kernel_retire_tools_of_async(self, module, reason):
+    async def kernel_retire_tools_of_async(self, module, reason, deadline=None):
         """Выгрузка модуля (ТЗ 1.13 §1 п.9): двери его тулов закрыты, живые исполнения остановлены с причиной,
-        комнаты его комнатных тулов снесены, ожидание нуля живых по Правилу 3. Тулы остаются в реестре — их снимает
-        `unload` модуля или менеджер модулей по журналу. Отмена ожидания — тулы остаются закрытыми (завершение)."""
+        комнаты его комнатных тулов снесены, ожидание нуля живых по Правилу 3 — до `deadline` (момент монотонных часов
+        `sys.time.monotonic`; `None` — пока ядро живо). Вернуть, дождались ли нуля: дедлайн вышел или ядро умерло —
+        `False`, тулы остаются закрытыми. Тулы остаются в реестре — их снимает `unload` модуля или менеджер модулей."""
         rooms = self._retire_tools_of_atomic(module, reason)
         for room_id in rooms:
             if self._activities.kernel_activity_exists_atomic(room_id):
@@ -565,8 +566,15 @@ class KernelToolManager(KernelSubsystem):
         identity = identity_of(module)
         while self._owner_busy(identity):
             if not self._kernel.is_alive():
-                return
-            await self._changes.try_wait_for(self._quantum_value())
+                return False
+            quantum = self._quantum_value()
+            if deadline is not None:
+                remaining = deadline - system_acts.monotonic()
+                if remaining <= 0:
+                    return False
+                quantum = min(quantum, remaining)
+            await self._changes.try_wait_for(quantum)
+        return True
 
     @atomic_operation('tools.discard')
     def kernel_discard_tool_atomic(self, name):

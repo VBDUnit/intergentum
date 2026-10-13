@@ -7,6 +7,7 @@
 import os
 import tomllib
 
+from kernel.acts import ACT_RUN_BEFORE, ASYNC_ACT_RUN_BEFORE
 from kernel.config import (CONFIG_FIXED, CONFIG_LIVE, CONFIG_RESTART, CONFIG_CHANGED, CONFIG_CHANGING, ConfigOutcome,
                            KernelConfigError, config_class_of)
 from kernel.events import FORM_SYNC, HandlerResult
@@ -177,6 +178,30 @@ class ConfigClassesTest(_ConfigMixin, ModulesAsyncContractCase):
 
 
 class ConfigThroughContextTest(_ConfigMixin, ModulesAsyncContractCase):
+    async def test_the_file_is_written_by_the_calling_module_through_a_temporary_file(self):
+        """ТЗ 1.15ж, пакет 1.12 (5.4б, M-11): акты записи идут под кадром вызывающего модуля — события актов называют
+        его (след «кто тронул»); тело пишется во временный файл рядом и переименовывается поверх исходного."""
+        path = self.settings_file()
+        kernel = self.kernel_with_file(path)
+        self.load(kernel, 'settings')
+        ctx = module_state('settings_demo').CTX
+        calls = []
+        with as_module('watcher'):
+            for event in (ACT_RUN_BEFORE, ASYNC_ACT_RUN_BEFORE):
+                kernel.events.kernel_subscribe_atomic(
+                    event, lambda payload: calls.append((payload.act, payload.caller, payload.arguments)), FORM_SYNC)
+        await ctx.kernel_config_async(kernel_language='en')
+        by_act = {act: (caller, arguments) for act, caller, arguments in calls}
+        self.assertIn('fs.file.write_async', by_act)
+        self.assertIn('fs.file.rename', by_act)
+        self.assertEqual({caller for _, caller, _ in calls}, {'settings_demo'}, 'все акты записи — от имени вызывающего')
+        temporary = by_act['fs.file.write_async'][1][0]
+        self.assertNotEqual(temporary, path, 'запись — во временный файл')
+        self.assertEqual(os.path.dirname(temporary), os.path.dirname(path))
+        self.assertEqual(tuple(by_act['fs.file.rename'][1][:2]), (temporary, path))
+        self.assertFalse(os.path.exists(temporary))
+        self.assertEqual(self.read(path)['kernel_language'], 'en')
+
     async def test_module_asks_through_its_context_and_is_named_as_the_initiator(self):
         path = self.settings_file()
         kernel = self.kernel_with_file(path)

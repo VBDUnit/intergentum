@@ -8,22 +8,23 @@
 `kernel_config_async(**changes)`: неизвестное имя → ошибка целиком; те же валидаторы и инварианты, что при старте
 («текущие + изменения» собираются в новый `KernelSettings`) → невалидно — ошибка целиком, файл не тронут; `fixed` →
 в отказы с причиной; событие `config_changing_atomic` (вето → ошибка с причиной: права решает модуль безопасности,
-ядро прав не знает); запись `global_settings.toml` по месту актами `fs.file.*` (комментарии остаются), если у
-процесса есть конфигурация запуска с путём файла — иначе (встроенное ядро) ничего не пишется, `persisted=False`, и
+ядро прав не знает); запись `global_settings.toml` по месту (`kernel/toml_file.py`: актами `fs.file.*` под кадром
+вызывающего, комментарии остаются, временный файл и переименование), если у процесса есть конфигурация запуска с путём
+файла — иначе (встроенное ядро) ничего не пишется, `persisted=False`, и
 хозяин читает `kernel_config_pending_atomic()` сам; затем под замком: `live` — новый объект настроек у `Kernel` и
 крючок `_apply_config(changes)` у каждой подсистемы, `restart` — в ожидающие; событие `config_changed_atomic`, INFO
 `config.changed`. Вызовы сериализованы замком слоя: два одновременных запроса не затирают друг другу файл.
 """
 import dataclasses
 
-from kernel.acts import names as act_names
 from kernel.atomic import atomic_operation
 from kernel.events import EventPayload, SCOPE_UNDER_LOCK, declare_event_kind
-from kernel.lib.toml_update import TomlUpdateError, update_values
+from kernel.lib.toml_update import TomlUpdateError
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.settings import (CONFIG_CLASS_EXCEPTIONS, CONFIG_CLASSES, CONFIG_FIXED, CONFIG_LIVE, CONFIG_RESTART,
                              KernelSettings)
 from kernel.subsystem import KernelSubsystem
+from kernel.toml_file import TomlFileUpdater
 from sync.async_floor import AsyncLock
 from sync.collections_rw import ReadWriteDict
 
@@ -86,6 +87,7 @@ class KernelConfig(KernelSubsystem):
         self._pending = ReadWriteDict('config.pending')
         #: Просьбы сериализованы: чтение-правка-запись файла двумя вызовами вперемешку затёрло бы одну из них.
         self._calls = AsyncLock('config.calls')
+        self._file = TomlFileUpdater(kernel, 'config.settings_file')
 
     async def kernel_config_async(self, **changes):
         """Изменить настройки ядра: имена — как в `global_settings.toml`; исход — `ConfigOutcome` с причинами."""
@@ -122,24 +124,16 @@ class KernelConfig(KernelSubsystem):
         return tuple(refused), accepted
 
     async def _persist_async(self, accepted):
-        """Заменить значения в `global_settings.toml` по месту актами (образец — настройки модуля); нет пути —
-        встроенное ядро, ничего не пишется (`False`)."""
+        """Заменить значения в `global_settings.toml` по месту (`kernel/toml_file.py`, та же процедура, что у настроек
+        модуля); нет пути — встроенное ядро, ничего не пишется (`False`)."""
         launch = self._kernel.launch_configuration
         path = launch.settings_path if launch is not None else None
         if path is None:
             return False
-        acts = self._kernel.acts
-        reader = acts.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME + '_async')
-        writer = acts.kernel_get_act_atomic(act_names.FS_FILE_WRITE_ACT_NAME + '_async')
-        if acts.kernel_get_act_atomic(act_names.FS_FILE_EXISTS_ACT_NAME).run(path).value:
-            text = bytes((await reader.run_async(path)).value).decode('utf-8-sig')
-        else:
-            text = ''
         try:
-            updated = update_values(text, {('', name): value for name, value in accepted.items()})
+            await self._file.update_async(path, {('', name): value for name, value in accepted.items()})
         except TomlUpdateError as error:
             raise KernelConfigError(f'настройки ядра не записаны в {path}: {error}') from None
-        await writer.run_async(path, updated.encode('utf-8'), True)
         return True
 
     @atomic_operation('config.commit')

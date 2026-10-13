@@ -80,15 +80,15 @@
   исключение пролетает победителю.
 - `kernel_shutdown_async` позван из обработчика события (bootstrap) — это задача ядра; `Kernel.shutdown()` в конце
   отменяет исполнения тулов, но не задачи обработчиков — вызывающая задача доживает до возврата.
-- Выгрузка модуля: `_mark_unloading_atomic` (состояние + событие) → по журналу: тулы → `kernel_delete_tool_async`
-  каждого от имени модуля (кадр) после `kernel_stop_tool_executions_of_atomic(module, STOP_UNLOADED)`; ожидание —
-  внутри `kernel_delete_tool_async` (квант `tools_wait_quantum`), общий дедлайн — `asyncio.wait_for` вокруг всей
-  фазы тулов модуля с `modules_unload_timeout`; дедлайн → отмена ожидания (тул возвращается «в строй» внутри
-  `kernel_delete_tool_async` при отмене — поэтому после дедлайна тулы снимаются принудительно: `kernel_delete_tool_atomic`
-  отказал бы при живых, значит — страховочная зачистка по владельцу внизу снимает запись тула атомарной дверью
-  `kernel_remove_tools_of_atomic(module)` (новая, без ожидания: завершение системы — единственный вызывающий)) →
-  эффекторы `kernel_delete_effector_async` → `unload(ctx)` → остатки журнала → зачистка по владельцу → карантин →
-  ctx мёртв → `_mark_unloaded_atomic`.
+- Выгрузка модуля: `_mark_unloading_atomic` (состояние + событие) → один монотонный дедлайн
+  `monotonic() + modules_unload_timeout` на три фазы ожидания (ТЗ 1.15ж, пакет 1.12: M-01, M-08; вердикт 5.1 —
+  `asyncio.wait_for` снят): тулы — `kernel_retire_tools_of_async(module, STOP_UNLOADED, deadline=…)` (двери закрыты,
+  живые остановлены с причиной, комнаты снесены, квантовый цикл до дедлайна, возвращает «дождались ли») → эффекторы —
+  `kernel_retire_effectors_of_async(module, deadline=…)` (двери закрыты, ожидание до того же дедлайна) → публичные
+  вызовы — квантовый цикл до того же дедлайна (`modules.unload_busy` при живых). Фаза, съевшая дедлайн, следующих не
+  отменяет: эффекторы закрываются и после того, как тулы не уложились; WARNING `modules.unload_timeout` один на модуль.
+  Дальше: `unload(ctx)` → остатки журнала (тулы и эффекторы с живыми исполнениями снимаются принудительно —
+  страховочная зачистка по владельцу) → зачистка по владельцу → карантин → ctx мёртв → `_mark_unloaded_atomic`.
 - Ядро умерло во время ожидания (`is_alive` ложь) — ожидания внутри `kernel_delete_tool_async` бросают
   `RuntimeError`; выгрузка модуля прерывается с ERROR, следующие модули не выгружаются — `shutdown_completed` в
   `finally`.
@@ -107,9 +107,14 @@
 `kernel_get_module_settings_atomic(schema=None)`: словарь читается менеджером при обнаружении один раз (тот же
 `tomllib`-разбор, что для `[module]`); копия глубокая, без `[module]` и `[tool_timeouts]`; со схемой —
 `validation.validate(copy, schema, where='settings.toml')`. `kernel_update_module_settings_async(changes)`: `changes` —
-`{(секция, ключ): значение}`, секции `module`/`tool_timeouts` → `ModuleSettingsError`; текст — `fs.file.read`,
-`toml_update.update_values`, `fs.file.write` (overwrite) от имени модуля (кадр); кеш менеджера обновляется после записи
-(`_settings_updated_atomic`), чтобы следующий `kernel_get_module_settings_atomic` видел новые значения без перечитывания.
+`{(секция, ключ): значение}`, секции `module`/`tool_timeouts` → `ModuleSettingsError`; запись — общей процедурой
+`kernel/toml_file.py::TomlFileUpdater` (ТЗ 1.15ж, пакет 1.12: M-02, M-09, M-11; вердикты 5.4, 5.4б), той же, что у
+`global_settings.toml` в `KernelConfig`: замок слоя на путь (две одновременные записи не затирают друг друга),
+`fs.file.read` → `toml_update.update_values` → `fs.file.write` во временный файл рядом (`<путь>.1992.tmp`) →
+`fs.file.rename` поверх исходного (смерть процесса посреди записи не оставляет пустого файла; упавшее переименование —
+временный файл убран, исходный цел); акты — от имени вызывающего (кадр: события актов называют, кто тронул файл);
+кеш менеджера обновляется под тем же замком после записи (`_settings_updated_atomic` через `after`) — в порядке
+записей, чтобы следующий `kernel_get_module_settings_atomic` видел новые значения без перечитывания.
 
 ## 5. Линтер
 Область `modules`: папка `unsafe_*`/`*_unsafe` при флаге получает область `AREA_UNSAFE_MODULES` (`area_of` смотрит

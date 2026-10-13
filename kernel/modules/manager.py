@@ -12,19 +12,19 @@
 `unload(ctx)` → остатки журнала контекста в обратном порядке → страховочная зачистка по владельцу → карантин →
 контекст погашен. Политика ошибок — заглушка до захода 16 (ТЗ §1 п.14).
 """
-import asyncio
+import copy
 import dataclasses
 import inspect
+import os
 import traceback
 
 from kernel import system_acts
 from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_PUBLIC_FUNCTION, current_identity,
                                    frame_scope)
-from kernel.acts import names as act_names
 from kernel.atomic import KernelGateError, atomic_operation
 from kernel.entities.meta import CARRIER_MODULE, Meta
 from kernel.lib.names import check_identifier, check_not_kernel_name
-from kernel.lib.toml_update import TomlUpdateError, update_values
+from kernel.lib.toml_update import TomlUpdateError
 from kernel.lib.validation import ValidationError, validate
 from kernel.integrity import IntegrityChecker, digest
 from kernel.modules import discovery, loader
@@ -45,19 +45,12 @@ from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_A
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.registry import EntityRegistry
 from kernel.subsystem import KernelSubsystem
+from kernel.toml_file import TomlFileUpdater
 from kernel.tools.errors import ToolInUseError, ToolNotFoundError
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
 from kernel.multimodal.errors import EffectorInUseError, EffectorNotRegisteredError
-
-#: Копия настроек модуля для контекста — глубокая по словарям и спискам (значения TOML — скаляры).
-def _copy(value):
-    if isinstance(value, dict):
-        return {key: _copy(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_copy(item) for item in value]
-    return value
 
 
 class _ModuleRecord:
@@ -133,6 +126,8 @@ class KernelModuleManager(KernelSubsystem):
         self._wait_public_calls = settings.modules_unload_wait_public_calls
         self._quantum = settings.tools_wait_quantum
         self._calls_changed = AsyncAutoResetEvent(name='modules.calls_changed')
+        #: Записи `settings.toml` модулей — одна процедура с замком на путь (ТЗ 1.15ж, пакет 1.12).
+        self._settings_files = TomlFileUpdater(kernel, 'modules.settings_files')
 
     # --- сборка ---
 
@@ -431,8 +426,11 @@ class KernelModuleManager(KernelSubsystem):
         name = record.name
         self._mark_unloading_atomic(record)
         with frame_scope(ActionFrame(kind=FRAME_MODULE_FUNCTION, module=name, entity='unload')):
-            await self._drain_entities(record)
-            await self._drain_public_calls(record)
+            # Один монотонный дедлайн на три фазы ожидания — тулы, эффекторы, публичные вызовы (ТЗ 1.15ж, пакет 1.12:
+            # M-01, M-08; вердикт 5.1): фаза, съевшая дедлайн, не отменяет следующих — они закрывают двери и идут дальше.
+            deadline = system_acts.monotonic() + self._unload_timeout
+            await self._drain_entities(record, deadline)
+            await self._drain_public_calls(record, deadline)
             error_text = self._call_protocol(record, 'unload', record.context)
             if error_text is not None:
                 self._notify(SEVERITY_ERROR, 'modules.unload_failed', f'unload модуля «{name}» упал: {error_text}')
@@ -442,17 +440,14 @@ class KernelModuleManager(KernelSubsystem):
         record.context._kill()
         self._mark_unloaded_atomic(record)
 
-    async def _drain_entities(self, record):
+    async def _drain_entities(self, record, deadline):
         """Тулы: запрет новых, остановка живых с причиной «выгрузка», ожидание; эффекторы: запрет новых, ожидание.
-        Общий дедлайн `modules_unload_timeout`: вышел — WARNING и дальше."""
+        Ожидания — квантовые циклы менеджеров до общего дедлайна; вышел в любой фазе — один WARNING и дальше."""
         name = record.name
         tools = self._kernel.tools
-        started = system_acts.monotonic()
-        try:
-            await asyncio.wait_for(tools.kernel_retire_tools_of_async(name, tools.STOP_UNLOADED), self._unload_timeout)
-            remaining = max(0.0, self._unload_timeout - (system_acts.monotonic() - started))
-            await asyncio.wait_for(self._kernel.multimodal.kernel_retire_effectors_of_async(name), remaining)
-        except asyncio.TimeoutError:
+        tools_drained = await tools.kernel_retire_tools_of_async(name, tools.STOP_UNLOADED, deadline=deadline)
+        effectors_drained = await self._kernel.multimodal.kernel_retire_effectors_of_async(name, deadline=deadline)
+        if not (tools_drained and effectors_drained) and self._kernel.is_alive():
             self._notify(SEVERITY_WARNING, 'modules.unload_timeout',
                          f'модуль «{name}»: живые исполнения тулов или эффекторов не завершились за '
                          f'{self._unload_timeout} с — выгрузка продолжается, остатки снимаются принудительно')
@@ -460,17 +455,17 @@ class KernelModuleManager(KernelSubsystem):
     def _quantum_value(self):
         return self._quantum if self._quantum is not None else sync_settings.current().quantum
 
-    async def _drain_public_calls(self, record):
+    async def _drain_public_calls(self, record, deadline):
         """Живые вызовы публичных функций модуля: новых после `unloading` нет (счётчик берётся с перепроверкой
-        состояния), текущие ждутся до `modules_unload_timeout` при `modules_unload_wait_public_calls`; дедлайн вышел
+        состояния), текущие ждутся до общего дедлайна выгрузки при `modules_unload_wait_public_calls`; дедлайн вышел
         или ожидание выключено при живых вызовах — WARNING `modules.unload_busy`, выгрузка продолжается."""
         if record.active_calls.get() == 0:
             return
-        deadline = system_acts.monotonic() + self._unload_timeout
         while self._wait_public_calls and record.active_calls.get() > 0:
-            if not self._kernel.is_alive() or system_acts.monotonic() >= deadline:
+            remaining = deadline - system_acts.monotonic()
+            if not self._kernel.is_alive() or remaining <= 0:
                 break
-            await self._calls_changed.try_wait_for(self._quantum_value())
+            await self._calls_changed.try_wait_for(min(self._quantum_value(), remaining))
         busy = record.active_calls.get()
         if busy > 0:
             self._notify(SEVERITY_WARNING, 'modules.unload_busy',
@@ -616,7 +611,7 @@ class KernelModuleManager(KernelSubsystem):
     @atomic_operation('modules.get_settings')
     def kernel_get_module_settings_atomic(self, name, schema=None):
         record = self._record(name)
-        values = {key: _copy(value) for key, value in record.settings.items() if key not in KERNEL_SECTIONS}
+        values = {key: copy.deepcopy(value) for key, value in record.settings.items() if key not in KERNEL_SECTIONS}
         if schema is None:
             return values
         try:
@@ -625,27 +620,20 @@ class KernelModuleManager(KernelSubsystem):
             raise ModuleSettingsError(f'настройки модуля «{name}» не по схеме: {error}') from None
 
     async def kernel_update_module_settings_async(self, name, changes):
-        """Заменить значения `settings.toml` модуля по месту (ТЗ §1 п.7) актами от имени вызывающего; секции ядра
-        (`[module]`, `[tool_timeouts]`) не пишутся."""
+        """Заменить значения `settings.toml` модуля по месту (ТЗ §1 п.7) актами от имени вызывающего
+        (`kernel/toml_file.py`: замок на путь, временный файл и переименование); кеш менеджера обновляется под тем же
+        замком — в порядке записей; секции ядра (`[module]`, `[tool_timeouts]`) не пишутся."""
         record = self._record(name)
         changes = dict(changes)
         for section, key in changes:
             if not isinstance(section, str) or section.casefold() in KERNEL_SECTIONS:
                 raise ModuleSettingsError(f'секция [{section}] принадлежит ядру — через настройки модуля не пишется')
-        acts = self._kernel.acts
-        path = f'{record.path}/{SETTINGS_FILE}'
-        reader = acts.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME + '_async')
-        writer = acts.kernel_get_act_atomic(act_names.FS_FILE_WRITE_ACT_NAME + '_async')
-        if acts.kernel_get_act_atomic(act_names.FS_FILE_EXISTS_ACT_NAME).run(path).value:
-            text = bytes((await reader.run_async(path)).value).decode('utf-8-sig')
-        else:
-            text = ''
+        path = os.path.join(record.path, SETTINGS_FILE)
         try:
-            updated = update_values(text, changes)
+            await self._settings_files.update_async(path, changes,
+                                                    after=lambda: self._settings_updated_atomic(record, changes))
         except TomlUpdateError as error:
             raise ModuleSettingsError(f'настройки модуля «{name}»: {error}') from None
-        await writer.run_async(path, updated.encode('utf-8'), True)
-        self._settings_updated_atomic(record, changes)
 
     @atomic_operation('modules.settings_updated')
     def _settings_updated_atomic(self, record, changes):

@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.13 §4 п.6: настройки модуля через ctx — чтение без схемы и со схемой (валидатор §1 п.6), запись по месту с
-сохранением комментариев (§1 п.7), запрет секций ядра, `[tool_timeouts]` доезжает до тула (приложение 1.10 §12)."""
+сохранением комментариев (§1 п.7), запрет секций ядра, `[tool_timeouts]` доезжает до тула (приложение 1.10 §12).
+ТЗ 1.15ж, пакет 1.12 (M-02, M-11): две одновременные записи не теряют друг друга ни в файле, ни в кеше; запись идёт
+во временный файл рядом и переименованием — упавшее переименование оставляет исходный файл целым."""
+import asyncio
 import os
 import shutil
 import tempfile
 import tomllib
 
+from kernel.acts import ASYNC_ACT_RUN_BEFORE, KIND_WRAPPED
+from kernel.events import FORM_SYNC
 from kernel.modules import ModuleSettingsError
 from tests.contract.kernel.modules_manager._support import (ModulesAsyncContractCase, ModulesContractCase, as_module,
                                                             module_state, set_dir)
@@ -95,3 +100,44 @@ class SettingsWriteTest(ModulesAsyncContractCase):
         with self.assertRaises(ModuleSettingsError):
             await self.ctx.kernel_update_module_settings_async({('tool_timeouts', 'sleeper'): 1})
         self.assertIn('sleeper = 7', self._text())
+
+    async def test_two_concurrent_updates_both_land_in_the_file_and_in_the_cache(self):
+        await asyncio.gather(self.ctx.kernel_update_module_settings_async({('limits', 'max_items'): 1992}),
+                             self.ctx.kernel_update_module_settings_async({('limits', 'label'): 'bbb'}))
+        parsed = tomllib.loads(self._text())
+        self.assertEqual((parsed['limits']['max_items'], parsed['limits']['label']), (1992, 'bbb'), 'в файле — обе')
+        cached = self.ctx.kernel_get_module_settings_atomic()['limits']
+        self.assertEqual((cached['max_items'], cached['label']), (1992, 'bbb'), 'в кеше — обе')
+
+    async def test_a_failed_rename_leaves_the_original_file_and_the_cache_intact(self):
+        folder = os.path.join(self.folder, 'settings_writable')
+        target = os.path.join(folder, 'settings.toml')
+        before, written = self._text(), []
+        with as_module('disk_watcher'):
+            self.kernel.events.kernel_subscribe_atomic(
+                ASYNC_ACT_RUN_BEFORE,
+                lambda payload: written.append(payload.arguments[0]) if payload.act == 'fs.file.write_async' else None,
+                FORM_SYNC)
+            self.kernel.acts.kernel_shadow_act_atomic('fs.file.rename', _never_called, kind=KIND_WRAPPED,
+                                                      wrapper=_failing_rename)
+        with self.assertRaises(OSError):
+            await self.ctx.kernel_update_module_settings_async({('limits', 'max_items'): 5})
+        self.assertEqual(len(written), 1)
+        self.assertNotEqual(written[0], target, 'запись — во временный файл рядом, не поверх исходного')
+        self.assertEqual(os.path.dirname(written[0]), folder)
+        self.assertEqual(self._text(), before, 'исходный файл цел')
+        self.assertEqual(self.ctx.kernel_get_module_settings_atomic()['limits']['max_items'], 3, 'кеш не тронут')
+        self.assertFalse(os.path.exists(written[0]), 'временного файла не осталось')
+        with as_module('disk_watcher'):
+            self.kernel.acts.kernel_unshadow_act_atomic('fs.file.rename')
+        await self.ctx.kernel_update_module_settings_async({('limits', 'max_items'): 5})
+        self.assertEqual(tomllib.loads(self._text())['limits']['max_items'], 5)
+        self.assertFalse(os.path.exists(written[-1]), 'временный файл переименован в целевой')
+
+
+def _never_called(source, target):
+    raise AssertionError('тело затенённого переименования звать не должны')
+
+
+def _failing_rename(source, target, *, call_body, raise_external_touched):
+    raise OSError(f'переименование {source} не удалось: диск отвалился (0905)')

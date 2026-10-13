@@ -16,6 +16,7 @@
 import asyncio
 import dataclasses
 
+from kernel import system_acts
 from kernel.action_context import FRAME_EFFECTOR, action_context_snapshot, current_identity, identity_of
 from kernel.atomic import atomic_operation
 from kernel.entities.chunks import DetachedBinaryChunk
@@ -257,14 +258,23 @@ class KernelMultimodalManager(KernelSubsystem):
             retired.append(effector)
         return tuple(retired)
 
-    async def kernel_retire_effectors_of_async(self, module):
+    async def kernel_retire_effectors_of_async(self, module, deadline=None):
         """Выгрузка модуля (ТЗ 1.13 §1 п.9): новые запуски эффекторов владельца запрещены, ожидание окончания
-        работающих по Правилу 3. Эффекторы остаются в реестре — их снимает `unload` модуля или менеджер модулей."""
+        работающих по Правилу 3 — до `deadline` (момент монотонных часов `sys.time.monotonic`; `None` — пока ядро
+        живо). Вернуть, дождались ли: дедлайн вышел или ядро умерло — `False`, двери остаются закрытыми. Эффекторы
+        остаются в реестре — их снимает `unload` модуля или менеджер модулей."""
         retired = self._retire_effectors_of_atomic(module)
         while any(self._running(effector) for effector in retired):
             if not self._kernel.is_alive():
-                return
-            await self._changes.try_wait_for(self._quantum())
+                return False
+            quantum = self._quantum()
+            if deadline is not None:
+                remaining = deadline - system_acts.monotonic()
+                if remaining <= 0:
+                    return False
+                quantum = min(quantum, remaining)
+            await self._changes.try_wait_for(quantum)
+        return True
 
     @atomic_operation('multimodal.discard_effector')
     def kernel_discard_effector_atomic(self, name):
