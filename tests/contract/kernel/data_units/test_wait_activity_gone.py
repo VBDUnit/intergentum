@@ -97,3 +97,34 @@ class WaitActivityGoneTest(UnitsAsyncContractCase):
         gone = acts.kernel_wait_activity_gone_async(child, quantum=HUGE_QUANTUM)
         await asyncio.wait_for(gone, DEADLINE)
         self.assertLess(time.monotonic() - started, 2.0, 'снос содержимого — по побудке, не по кванту')
+
+
+class WaitersOfTwoLoopsTest(UnitsAsyncContractCase):
+    """ТЗ 1.15ж, пакет 2.12 (старые-13): ждуны одной активности из двух циклов событий процесса — у каждого цикла своё
+    событие; смерть будит обоих побудкой, а не квантом."""
+
+    async def test_a_waiter_in_a_second_loop_wakes_on_deletion_too(self):
+        kernel = self.make_units_kernel()
+        acts = kernel.activities
+        room_id, root = self.room(kernel)
+        tool_id = self.tool(kernel, root)
+        with as_activity('tester', tool_id, room_id):
+            child = acts.kernel_create_agent_activity_atomic(room_id, AgentActivityParams())
+        mine = asyncio.ensure_future(acts.kernel_wait_activity_gone_async(child, quantum=HUGE_QUANTUM))
+        await asyncio.sleep(0.05)
+        elapsed = []
+
+        def other_loop():
+            async def wait():
+                started = time.monotonic()
+                await acts.kernel_wait_activity_gone_async(child, quantum=HUGE_QUANTUM)
+                elapsed.append(time.monotonic() - started)
+            asyncio.run(wait())
+        handle = spawn_thread(other_loop, sanity=deadline_sanity(), name='second-loop-1992')
+        await asyncio.sleep(0.2)                                        # второй цикл встал в ждуны
+        with as_module('tester'):
+            acts.kernel_delete_activity_atomic(child)
+        await asyncio.wait_for(mine, DEADLINE)
+        await handle.result_async(deadline_sanity())
+        self.assertEqual(len(elapsed), 1)
+        self.assertLess(elapsed[0], 2.0, 'ждун второго цикла разбужен своим событием, не истечением кванта')

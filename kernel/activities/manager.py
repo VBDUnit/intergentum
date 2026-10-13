@@ -153,8 +153,8 @@ class KernelActivityManager(KernelSubsystem):
         """Снятие с реестра состоялось: будим ждунов этой активности (из любого потока — в поток их цикла)."""
         found, entry = self._death_waiters.try_remove(activity_id)
         if found:
-            loop, event = entry
-            event.set_from_thread(loop)
+            for loop, event in entry:                    # по событию на каждый цикл, где ждут (ТЗ 1.15ж, пакет 2.12)
+                event.set_from_thread(loop)
 
     def _start(self):
         self._events = self._kernel.events
@@ -1159,8 +1159,18 @@ class KernelActivityManager(KernelSubsystem):
         # Порядок — семантика: сначала встать в ждуны, потом проверить наличие. Смерть, случившаяся между этими
         # двумя шагами, уже видит запись и взводит событие; смерть до записи видна проверкой.
         loop = asyncio.get_running_loop()
-        _, event = self._death_waiters.get_or_add(
-            activity_id, lambda: (loop, AsyncManualResetEvent(name=f'activities.death:{activity_id.value}')))
+        candidate = AsyncManualResetEvent(name=f'activities.death:{activity_id.value}')
+
+        def join(found, pairs):
+            # Ждуны — `id → ((цикл, событие), …)`: событие асинхронного этажа принадлежит своему циклу, ждуны из
+            # другого цикла процесса (старые-13) получают своё, а не чужое.
+            pairs = pairs if found else ()
+            if any(owner is loop for owner, _event in pairs):
+                return True, pairs
+            return True, pairs + ((loop, candidate),)
+        self._death_waiters.update_or_remove(activity_id, join)
+        _, pairs = self._death_waiters.try_get(activity_id)
+        event = next((event for owner, event in pairs or () if owner is loop), candidate)
         while self._registry.contains(activity_id):
             if not self._kernel.is_alive():
                 return
