@@ -5,14 +5,24 @@
 (единственная тропа без актов — актов ещё нет), после старта — только актом `fs.file.append` вне замка ядра
 (акт не атомарной ступени из-под `KernelLock` не зовётся — арх 041 §2), строки — в порядке рождения."""
 import os
+import time
 
-from kernel.acts import ACT_RUN_BEFORE
+from kernel.acts import ACT_RUN_BEFORE, KIND_WRAPPED
 from kernel.acts import names as act_names
 from kernel.events import FORM_SYNC
-from kernel.notifications import SEVERITIES
+from kernel.notifications import SEVERITIES, SEVERITY_WARNING
 from sync.atomic import Atomic
+from tests._support.frames import as_module
 from tests.contract.kernel.kernel_lock_and_context._support import KernelContractCase, settings
 from tests.contract.sync._support import wait_until
+
+
+def _never(path, data):
+    raise AssertionError('тело затенённого акта звать не должны')
+
+
+def _disk_gone(path, data, *, call_body, raise_external_touched):
+    raise OSError(f'запись {path} не удалась: диск отвалился (1992)')
 
 
 class NotificationsTest(KernelContractCase):
@@ -60,6 +70,27 @@ class NotificationsTest(KernelContractCase):
         kernel.shutdown()
         self.assertIn('shutdown', self._text(path), 'строка завершения дописана до выхода из shutdown')
         self.assertIsNone(kernel.bootlog_path)
+
+    def test_a_failing_append_act_closes_the_log_with_one_warning_and_does_not_slow_the_kernel(self):
+        """ТЗ 1.15ж, пакет 1.14 (BL-01, BL-02): акт записи упал — писарь не умирает молча: лог гаснет, одно WARNING
+        `kernel.bootlog_failed`, дальнейшие оповещения и `shutdown` не ждут потолка писаря."""
+        path = self._log_path()
+        kernel = self.make_kernel(settings=settings(bootlog_whole_run=True), bootlog_path=path)
+        with as_module('breaker'):
+            kernel.acts.kernel_shadow_act_atomic(act_names.FS_FILE_APPEND_ACT_NAME, _never, kind=KIND_WRAPPED,
+                                                 wrapper=_disk_gone)
+        kernel.notifications.kernel_notify_atomic('INFO', 'kernel.test.doomed', 'эта строка не ляжет')
+        self.assertTrue(wait_until(lambda: kernel.bootlog_path is None), 'лог закрыт после отказа акта')
+        warnings = self.notifications(kernel, 'kernel.bootlog_failed', SEVERITY_WARNING)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('1992', warnings[0].payload)
+        started = time.monotonic()
+        for index in range(12):
+            kernel.notifications.kernel_notify_atomic('INFO', 'kernel.test.after', f'после {index}')
+        kernel.shutdown()
+        self.assertLess(time.monotonic() - started, 1.0, 'ни контрольные точки, ни shutdown не ждут мёртвого писаря')
+        self.assertFalse(kernel.is_alive())
+        self.assertEqual(len(self.notifications(kernel, 'kernel.bootlog_failed', SEVERITY_WARNING)), 1)
 
     def test_without_a_path_there_is_no_log(self):
         kernel = self.make_kernel()

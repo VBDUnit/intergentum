@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "a3a0e44390ddd3d694679ba30076a85e"
+kernel_hash = "a220d08e8536a442173b2e09a8481207"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -52,7 +52,7 @@ kernel_hash = "a3a0e44390ddd3d694679ba30076a85e"
 "kernel/blocks/model.py" = "085f81e61a14ea94649fd807faed9a32"
 "kernel/blocks/policy.py" = "9b1c3d7f20c18cb44e5960d2bd8003ec"
 "kernel/boot_record.py" = "990fa0dc83e4a815a54ea590bf11d7f6"
-"kernel/bootlog.py" = "902aacda2765634b8382bb7a0cc744d6"
+"kernel/bootlog.py" = "cb28fa1dbaa18f7cc084a4dd1b9d93f1"
 "kernel/channels/__init__.py" = "fd3fda9a2dc3332dc98850beee54376c"
 "kernel/channels/dedup.py" = "916bb4eba6a3c2133bc52542072c71b3"
 "kernel/channels/endpoint.py" = "9e9e13756028e5c578063851a3b5f10a"
@@ -96,7 +96,7 @@ kernel_hash = "a3a0e44390ddd3d694679ba30076a85e"
 "kernel/includes/expand.py" = "1f0738f60c4fbcb531f21d7c9c8b1e75"
 "kernel/includes/options.py" = "c1a59782993a2bcdabbc210523e94a9d"
 "kernel/integrity.py" = "1a41c1707a5315a68a85beb847fe13c6"
-"kernel/kernel.py" = "3aaacec04b4e942672f2b43bebb40442"
+"kernel/kernel.py" = "0c3edcee91a6f59f869cecbfc9012d19"
 "kernel/language.py" = "e5d408dcf634198ce68d58fa9746771e"
 "kernel/launch_config.py" = "56f6e2cd12a2ad20e288ef6aadd60b10"
 "kernel/lib/__init__.py" = "8e0e42bd6d4079c4eca150ba8775f376"

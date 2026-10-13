@@ -43,7 +43,7 @@ from kernel.integrity import IntegrityChecker, KernelIntegrityError, check_table
 from kernel.lib import module_hash
 from kernel.lock import KernelLock
 from kernel.bootlog import BootLogger
-from kernel.notifications import KernelNotifications, SEVERITY_INFO
+from kernel.notifications import KernelNotifications, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.settings import KernelSettings
 from kernel.tasks import schedule_kernel_task
 from sync.atomic import Atomic
@@ -178,7 +178,8 @@ class Kernel:
                     self._resolve_cpu_count()
                     self._resolve_executable()
                     self._resolve_integrity()
-                    self._bootlog.rebind_to_acts(self.acts.kernel_get_act_atomic(act_names.FS_FILE_APPEND_ACT_NAME))
+                    self._bootlog.rebind_to_acts(self.acts.kernel_get_act_atomic(act_names.FS_FILE_APPEND_ACT_NAME),
+                                                 self._bootlog_failed)
                 self.notifications.kernel_notify_atomic(SEVERITY_INFO, 'kernel.boot', f'_start {name}', source='kernel')
                 self._bootlog.flush()                      # контрольная точка сборки — вне замка
             self._phase = 'running'
@@ -187,15 +188,31 @@ class Kernel:
             self._bootlog.flush()                          # последняя веха сборки лежит в файле, когда сборка вернулась
             if not self._settings.bootlog_whole_run:
                 self._bootlog.close()
-        except BaseException:
-            # Сборка не удалась: стартовавшие подсистемы гасятся в обратном порядке, место в процессе освобождается.
+        except BaseException as error:
+            # Сборка не удалась: стартовавшие подсистемы гасятся в обратном порядке — тем же порядком, что `shutdown()`
+            # (хвост boot-лога дописывается актом до гашения актов; ТЗ 1.15ж, пакет 1.14: П-1); вторичная ошибка
+            # отката исходную не затирает — она в примечании к ней; место в процессе освобождается всегда.
             self._alive = False
             self._phase = 'failed'
-            for name in reversed(self._started):
-                self._subsystems[name]._shutdown()
-            self._bootlog.close()
-            Kernel._release_alive(self)
+            try:
+                for name in reversed(self._started):
+                    if name == 'acts':
+                        self._bootlog.rebind_direct()
+                    self._subsystems[name]._shutdown()
+            except BaseException as secondary:
+                error.add_note(f'при откате сборки упало ещё: {type(secondary).__name__}: {secondary}')
+            finally:
+                self._bootlog.close()
+                Kernel._release_alive(self)
             raise
+
+    def _bootlog_failed(self, error):
+        """Доклад писаря boot-лога (из его потока): акт записи отказал, лог погашен — одно WARNING."""
+        if self._alive:
+            self.notifications.kernel_notify_atomic(
+                SEVERITY_WARNING, 'kernel.bootlog_failed',
+                f'boot-лог {self._bootlog.path!r} погашен: акт fs.file.append отказал: {type(error).__name__}: {error}',
+                source='kernel')
 
     # --- доступ к подсистемам ---
 

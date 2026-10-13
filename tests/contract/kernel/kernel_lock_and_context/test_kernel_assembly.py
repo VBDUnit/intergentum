@@ -36,6 +36,20 @@ class Probe(KernelSubsystem):
         Probe.journal.append(('shutdown', self.name))
 
 
+class FailingAfterActs(KernelSubsystem):
+    """Подсистема, падающая в `_start` после того, как положила строку в очередь boot-лога."""
+
+    def __init__(self, kernel):
+        super().__init__(kernel, 'failing')
+
+    def _start(self):
+        self._notify('INFO', 'failing.hello', 'строка в очереди писаря (0905)')
+        raise RuntimeError('подсистема не поднялась (1992)')
+
+    def _shutdown(self):
+        pass
+
+
 class ProbeB(Probe):
     def __init__(self, kernel):
         KernelSubsystem.__init__(self, kernel, 'probe-b')
@@ -78,6 +92,20 @@ class TwoPhaseAssemblyTest(KernelContractCase):
         self.assertIn('probe', str(caught.exception))
         self.assertIn('lock', str(caught.exception))
         # Неудавшаяся сборка не оставляет «живого» ядра — следующее создаётся.
+        self.make_kernel()
+
+    def test_a_failed_assembly_after_acts_raises_the_original_error_and_frees_the_place(self):
+        """ТЗ 1.15ж, пакет 1.14 (П-1): подсистема после `acts` упала в `_start` при непустой очереди boot-лога —
+        наружу исходная ошибка (не ошибка дописывания лога остановленными актами), очередь дописана до гашения актов
+        (как в `shutdown`), лог закрыт, место в процессе освобождено."""
+        path = os.path.join(self.tmp_dir(), 'boot.log')
+        subsystems = SUBSYSTEMS[:3] + (('failing', FailingAfterActs),)
+        with self.assertRaises(RuntimeError) as caught:
+            Kernel(settings=settings(), bootlog_path=path, subsystems=subsystems)
+        self.assertIn('1992', str(caught.exception))
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        self.assertIn('failing.hello', text, 'очередь писаря дописана актом до гашения менеджера актов')
         self.make_kernel()
 
     def test_start_order_is_the_list_and_shutdown_is_reverse(self):
