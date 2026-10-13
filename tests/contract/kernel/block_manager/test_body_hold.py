@@ -11,7 +11,8 @@ import gc
 import os
 
 from kernel.blocks import COLD, HOT, BlockStateError
-from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, CHUNK, payload
+from kernel.blocks.model import PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE
+from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, CHUNK, THRESHOLD, payload
 
 #: Размер блока для тестов: несколько окон чтения, заведомо больше шапки.
 SIZE = CHUNK * 3
@@ -168,3 +169,45 @@ class BodyHoldTest(BlocksAsyncContractCase):
         kernel = self.make_blocks_kernel()
         self.assertFalse(hasattr(kernel.blocks, 'kernel_hold_swap_files_atomic'))
         self.assertFalse(hasattr(kernel.blocks, 'kernel_release_swap_files_atomic'))
+
+
+class HoldConsistencyTest(BlocksAsyncContractCase):
+    """ТЗ 1.15ж, пакет 1.16 (старые-02, старые-03): скоуп несёт расположение тела, вычисленное той же атомарной
+    операцией, — охлаждение между «открыть скоуп» и «спросить расположение» не разводит их; два блока-ссылки на один
+    файл, умершие под скоупом, оба отпускают свои записи."""
+
+    async def test_hold_carries_the_location_of_the_same_operation(self):
+        kernel = self.make_blocks_kernel()
+        block = kernel.blocks.kernel_create_block_from_bytes_atomic(payload(SIZE, 7))
+        hold = kernel.blocks.kernel_hold_block_file_atomic(block)
+        self.assertEqual(hold.location.placement, PLACEMENT_IN_MEMORY)
+        self.assertIsNone(hold.path, 'тело в памяти — держать нечего')
+        self.assertTrue((await kernel.blocks.kernel_request_temperature_async(block, COLD)).changed)
+        later = kernel.blocks.kernel_get_block_body_location_atomic(block)
+        self.assertEqual(later.placement, PLACEMENT_OWN_FILE, 'после охлаждения тело в файле')
+        self.assertEqual(hold.location.placement, PLACEMENT_IN_MEMORY,
+                         'расположение у скоупа — то, что было при его открытии: путь скоупа = путь расположения')
+        self.assertEqual(hold.location.path, hold.path)
+        hold.release()
+        cold_hold = kernel.blocks.kernel_hold_block_file_atomic(block)
+        self.assertEqual((cold_hold.location.placement, cold_hold.location.path), (PLACEMENT_OWN_FILE, cold_hold.path))
+        cold_hold.release()
+        self.assert_no_warnings(kernel)
+
+    async def test_two_link_blocks_on_one_file_dead_under_a_hold_both_let_go(self):
+        kernel = self.make_blocks_kernel()
+        path = self.write_file('shared.bin', payload(THRESHOLD + 500, seed=11))
+        first = await kernel.blocks.kernel_create_block_from_file_async(path)
+        second = await kernel.blocks.kernel_create_block_from_file_async(path)
+        hold = kernel.blocks.kernel_hold_block_file_atomic(first)
+        self.assertEqual(hold.path, path)
+        del first, second
+        gc.collect()
+        await kernel.blocks.kernel_run_swap_cycle_async()
+        self.assertTrue(kernel.blocks.kernel_is_file_used_by_block_atomic(path).used, 'под скоупом ссылки живут')
+        hold.release()
+        await kernel.blocks.kernel_run_swap_cycle_async()
+        self.assertFalse(kernel.blocks.kernel_is_file_used_by_block_atomic(path).used,
+                         'обе отложенные записи сняты: второе откладывание не затёрло первое')
+        self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().tombstones, 0)
+        self.assert_no_warnings(kernel)

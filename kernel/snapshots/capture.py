@@ -163,7 +163,7 @@ class SnapshotPackContext(PackContext):
         hold = chunk.hold_body_atomic()
         keep_hold = False
         try:
-            location = chunk.body_location_atomic()
+            location = hold.location                     # той же операции, что скоуп: охлаждение между ними не разводит
             reason = self._policy(chunk, location)
             if reason is None:
                 if location.placement == PLACEMENT_IN_MEMORY:

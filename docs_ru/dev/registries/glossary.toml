@@ -19,6 +19,7 @@ kernel_function = [
     "kernel_attach_chunk_by_id_atomic",
     "kernel_attach_event_loop_non_atomic",
     "kernel_attach_world_channel_atomic",
+    "kernel_begin_block_read_atomic",
     "kernel_block_process_spawn_atomic",
     "kernel_broadcast_atomic",
     "kernel_broadcast_received_atomic",
@@ -1821,7 +1822,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 273
+kernel_function = 274
 kernel_class = 28
 global_variable = 5
 act = 120
@@ -1835,4 +1836,4 @@ meta_key = 70
 setting = 400
 notification = 182
 module = 43
-conflicts = 24
+conflicts = 25

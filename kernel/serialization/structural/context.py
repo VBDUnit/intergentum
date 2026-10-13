@@ -162,7 +162,7 @@ class PackContext:
 
     def plan_body(self, chunk):
         """Форма тела чанка по режимам: в памяти — байтами; в файле — ссылкой, если режим разрешает и тело не меньше
-        порога, иначе байтами. Скоуп тела открывается ДО вопроса о расположении (порядок — записка §3.4): иначе
+        порога, иначе байтами. Расположение тела — у скоупа, одной операцией с закреплением (записка §3.4): иначе
         между ответом «в файле» и скоупом такт мог бы снять файл с блока. Тело уходит байтами — скоуп закрывается
         тут же; ссылкой — остаётся открытым до закрытия вызывающим. Одно тело — один скоуп (повтор чанка при
         дедупликации плана не меняет)."""
@@ -172,7 +172,7 @@ class PackContext:
         hold = chunk.hold_body_atomic()
         plan = BodyPlan(None)
         try:
-            location = chunk.body_location_atomic()
+            location = hold.location
             if location.placement == PLACEMENT_OWN_FILE:
                 form, kind = self._modes.own_file_body, FILE_OWN
             elif location.placement == PLACEMENT_FOREIGN_FILE:

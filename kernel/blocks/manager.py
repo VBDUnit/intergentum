@@ -128,7 +128,9 @@ class KernelBlockManager(KernelSubsystem):
         self._hold_seq = Atomic(0)
         #: Скоупы, закрытые сборщиком мусора вместо владельца: обратный вызов — один `deque.append`; разбирает такт.
         self._leaked_holds = collections.deque()
-        #: Файлы, удаление (своп) или снятие лока (ссылка) которых ждёт закрытия скоупов на путь: путь → запись.
+        #: Файлы, удаление (своп) или снятие лока (ссылка) которых ждёт закрытия скоупов на путь: путь → {ключ блока →
+        #: запись о файле}. Записей на путь несколько: два блока-ссылки на один файл, умершие под скоупом, ждут оба
+        #: (ТЗ 1.15ж, пакет 1.16: второе откладывание не затирает первое).
         self._deferred = {}
         self._keys = Atomic(0)
         self._load = Atomic(0)
@@ -190,11 +192,12 @@ class KernelBlockManager(KernelSubsystem):
             if backing is not None and not self._held(backing.path):
                 self._unindex_file(backing, slot.key)
                 self._dispose_file(backing, slot.key)
-        for path, (backing, key) in tuple(self._deferred.items()):
+        for path, waiting in tuple(self._deferred.items()):
             if not self._held(path):
                 del self._deferred[path]
-                self._unindex_file(backing, key)
-                self._dispose_file(backing, key)
+                for key, backing in waiting.items():
+                    self._unindex_file(backing, key)
+                    self._dispose_file(backing, key)
         for slot in self._slots.values_snapshot():
             backing = slot.file
             if backing is not None and backing.talon is not None:
@@ -804,6 +807,23 @@ class KernelBlockManager(KernelSubsystem):
     @atomic_operation('blocks.try_read')
     def kernel_try_read_block_atomic(self, block, offset, size):
         """Синхронная попытка: readonly `memoryview` (шапка у любого, тело у горячего) либо `None` — байтов в ОЗУ нет."""
+        return self._try_read(block, offset, size, block._storage.get())
+
+    @atomic_operation('blocks.begin_read')
+    def kernel_begin_block_read_atomic(self, block, offset, size):
+        """Начать чтение одной операцией (ТЗ 1.15ж, пакет 1.16): `(байты, None, None)` — диапазон в ОЗУ (та же
+        попытка, что `kernel_try_read_block_atomic`), иначе `(None, id скоупа, запись о файле или None)` — файл блока
+        закреплён за внутренним скоупом чтения по тому же хранилищу, что видела попытка. Нагрев между попыткой и
+        закреплением невозможен по построению: смена температуры — атомарная операция под тем же замком."""
+        storage = block._storage.get()
+        view = self._try_read(block, offset, size, storage)
+        if view is not None:
+            return view, None, None
+        hold_id, backing = self._pin(block, storage)
+        return None, hold_id, backing
+
+    def _try_read(self, block, offset, size, storage):
+        """Под `KernelLock`, по данному хранилищу: проверки, попытка из ОЗУ, статистика, флаг «ошибочный» дважды."""
         self._check_block(block)
         self._check_range(block, offset, size)
         if size == 0:
@@ -812,7 +832,6 @@ class KernelBlockManager(KernelSubsystem):
         if block._corrupted:
             self._react_corrupted(block)
             warned = True
-        storage = block._storage.get()
         if type(storage) is FullBody:
             result = memoryview(storage.data)[offset:offset + size]
         elif offset + size <= block._header_len:
@@ -836,31 +855,24 @@ class KernelBlockManager(KernelSubsystem):
                                   f'{self._settings.block_max_read_bytes}')
 
     async def kernel_read_block_async(self, block, offset, size):
-        """Асинхронное чтение: сначала синхронная попытка; «не получилось» → файл (своп или ссылка) актами."""
-        result = self.kernel_try_read_block_atomic(block, offset, size)
+        """Асинхронное чтение: одна атомарная «начать чтение» — байты из ОЗУ либо закреплённый файл (своп или
+        ссылка), который читается актами; файл держится на время чтения (концепт 010: внутри системы —
+        автоматически): между окнами такт мог бы нагреть блок и удалить двойник по бюджету."""
+        result, hold_id, backing = self.kernel_begin_block_read_atomic(block, offset, size)
         if result is not None:
             return result
-        remote = block._remote
-        if remote is not None:
-            # Гонка с нагревом безобидна: подложка снимается одной записью вместе с установкой файла, и читатель видит
-            # либо её, либо файл; взятая до снятия ссылка годна — владелец отвечает, пока жив, копия у нас ей не мешает.
-            return await self._read_remote_async(block, remote, offset, size)
-        # Файл держится на время чтения (концепт 010: внутри системы — автоматически): между окнами такт мог бы
-        # нагреть блок и удалить двойник по бюджету.
-        hold_id, backing = self.kernel_pin_block_file_atomic(block)
         try:
             if backing is None:
+                remote = block._remote
+                if remote is not None:
+                    # Гонка с нагревом безобидна: подложка снимается одной записью вместе с установкой файла, и
+                    # читатель видит либо её, либо файл; взятая до снятия ссылка годна — владелец отвечает, пока жив.
+                    return await self._read_remote_async(block, remote, offset, size)
                 raise BlockStateError(f'блок {block._key} холодный без файла: читать неоткуда')
             return await self._read_from_file_async(block, backing, offset, size)
         finally:
             if self._acts is not None:                  # ядро завершилось — учёт скоупов уже никому не нужен
                 self.kernel_release_block_file_atomic(hold_id)
-
-    @atomic_operation('blocks.pin_file')
-    def kernel_pin_block_file_atomic(self, block):
-        """Внутренний скоуп чтения: `(id, запись о файле)` одной операцией — файл, который читается, и файл, который
-        закреплён, не могут разойтись."""
-        return self._pin(block)
 
     async def _read_from_file_async(self, block, backing, offset, size):
         path = backing.path
@@ -1112,8 +1124,12 @@ class KernelBlockManager(KernelSubsystem):
         блок-ссылка → чужой файл; тело у другого мира (ТЗ 1.15е §2.8) → `remote` без пути; холодный без файла
         (своп выброшен) — читать неоткуда, ошибка состояния."""
         self._check_block(block)
+        return self._location(block, block._storage.get())
+
+    def _location(self, block, storage):
+        """Под `KernelLock`, по данному хранилищу (попытка, скоуп и расположение одной операции смотрят на одно)."""
         size = block._size
-        if type(block._storage.get()) is FullBody:
+        if type(storage) is FullBody:
             return BodyLocation(PLACEMENT_IN_MEMORY, size, None, None, None, None)
         backing = block._file
         if backing is None:
@@ -1142,10 +1158,10 @@ class KernelBlockManager(KernelSubsystem):
     def _held(self, path):
         return self._file_holds.get(path, 0) > 0
 
-    def _pin(self, block):
-        """Под `KernelLock`: закрепить за новым скоупом файл блока (у горячего тело в памяти — закреплять нечего);
-        вернуть `(id скоупа, запись о файле или None)`."""
-        backing = None if block.is_hot else block._file
+    def _pin(self, block, storage):
+        """Под `KernelLock`, по данному хранилищу: закрепить за новым скоупом файл блока (у горячего тело в памяти —
+        закреплять нечего); вернуть `(id скоупа, запись о файле или None)`."""
+        backing = None if type(storage) is FullBody else block._file
         path = backing.path if backing is not None else None
         hold_id = self._hold_seq.increment() + 1
         self._hold_paths[hold_id] = path
@@ -1168,11 +1184,15 @@ class KernelBlockManager(KernelSubsystem):
     @atomic_operation('blocks.hold_file')
     def kernel_hold_block_file_atomic(self, block):
         """Открыть скоуп тела (зовёт чанк — `hold_body_atomic`): файл, который есть у блока сейчас, не удаляется и
-        не переписывается, пока скоуп не закрыт; тело в памяти — скоуп без файла (память держит сборщик).
+        не переписывается, пока скоуп не закрыт; тело в памяти — скоуп без файла (память держит сборщик). Скоуп
+        несёт расположение тела (`location`), вычисленное этой же операцией по тому же хранилищу: путь скоупа и
+        путь расположения разойтись не могут (ТЗ 1.15ж, пакет 1.16); холодный без файла — ошибка состояния.
         Закрывает владелец; закрытый сборщиком мусора — закроет такт с WARNING `blocks.hold_leaked`."""
         self._check_block(block)
-        hold_id, backing = self._pin(block)
-        hold = BodyHold(self, hold_id, backing.path if backing is not None else None)
+        storage = block._storage.get()
+        location = self._location(block, storage)
+        hold_id, backing = self._pin(block, storage)
+        hold = BodyHold(self, hold_id, backing.path if backing is not None else None, location)
         finalizer = weakref.finalize(hold, self._leaked_holds.append, hold_id)   # обратный вызов — один append
         finalizer.atexit = False
         hold._arm(finalizer)
@@ -1212,7 +1232,7 @@ class KernelBlockManager(KernelSubsystem):
         if backing is None:
             return None
         if self._held(backing.path):
-            self._deferred[backing.path] = (backing, key)
+            self._deferred.setdefault(backing.path, {})[key] = backing
             return None
         self._unindex_file(backing, key)
         return backing
@@ -1221,12 +1241,13 @@ class KernelBlockManager(KernelSubsystem):
     def kernel_take_deferred_files_atomic(self):
         """Отложенные файлы, на которые скоупов больше нет: снять с реестров и отдать на удаление вне замка."""
         ready = []
-        for path, (backing, key) in tuple(self._deferred.items()):
+        for path, waiting in tuple(self._deferred.items()):
             if self._held(path):
                 continue
             del self._deferred[path]
-            self._unindex_file(backing, key)
-            ready.append((backing, key))
+            for key, backing in waiting.items():
+                self._unindex_file(backing, key)
+                ready.append((backing, key))
         return ready
 
     def _unindex_file(self, backing, key):
@@ -1488,7 +1509,8 @@ class KernelBlockManager(KernelSubsystem):
             cools=self._cools.get(), warms=self._warms.get(), flips=self._flips.get(), refusals=self._refusals.get(),
             cold_reads=self._cold_reads.get(), hash_checks=self._hash_checks.get(),
             corrupted=self._corrupted_count.get(), reclassified=self._reclassified.get(),
-            tombstones=len(self._tombstones) + len(self._deferred), held=len(self._hold_paths),
+            tombstones=len(self._tombstones) + sum(len(waiting) for waiting in self._deferred.values()),
+            held=len(self._hold_paths),
             twins_bytes=self._twins_bytes, watched=self._watched.size(), watch_evictions=self._watch_evictions.get(),
             watch_skipped=self._watch_skipped.get())
 

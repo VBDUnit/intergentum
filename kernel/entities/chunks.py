@@ -369,7 +369,7 @@ class DetachedBinaryChunk(_BodyReading, Chunk):
 
     def hold_body_atomic(self):
         """Та же поверхность, что у чанка ядра; держать файл на стороне без ядра некому — скоуп без действия."""
-        return BodyHold.inert()
+        return BodyHold.inert(self.body_location_atomic())
 
     async def request_cool_async(self):
         return TemperatureOutcome(False, False, 'чанк стороны без ядра: температурой управлять некому')

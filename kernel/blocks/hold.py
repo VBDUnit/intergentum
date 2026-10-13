@@ -19,25 +19,33 @@ __all__ = ['BodyHold']
 
 
 class BodyHold:
-    """Открытый скоуп тела: путь закреплённого файла (`None` — тело в памяти, держать нечего), `release()`."""
+    """Открытый скоуп тела: путь закреплённого файла (`None` — тело в памяти, держать нечего), расположение тела
+    (`BodyLocation`) на момент открытия — той же атомарной операцией, что и закрепление, `release()`."""
 
-    __slots__ = ('_manager', '_id', '_path', '_active', '_finalizer', '__weakref__')
+    __slots__ = ('_manager', '_id', '_path', '_location', '_active', '_finalizer', '__weakref__')
 
-    def __init__(self, manager, hold_id, path):
+    def __init__(self, manager, hold_id, path, location):
         self._manager = manager
         self._id = hold_id
         self._path = path
+        self._location = location
         self._active = manager is not None
         self._finalizer = None
 
     @classmethod
-    def inert(cls):
+    def inert(cls, location):
         """Скоуп без действия — у чанка стороны без ядра: та же поверхность, никакого учёта."""
-        return cls(None, None, None)
+        return cls(None, None, location.path, location)
 
     @property
     def path(self):
         return self._path
+
+    @property
+    def location(self):
+        """Где лежало тело, когда скоуп открывался: у ссылки на файл `location.path == path`; тело в памяти —
+        путь `None`. Кто держит скоуп, читает расположение отсюда, а не отдельным вопросом менеджеру."""
+        return self._location
 
     @property
     def active(self):

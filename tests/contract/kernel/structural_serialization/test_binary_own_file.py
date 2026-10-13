@@ -147,9 +147,10 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
             self.assertFalse(os.path.exists(path), f'после отпускания уборка догнала: {path}')
         self.assert_no_warnings(kernel, allowed=('blocks.corrupted', 'blocks.read_of_corrupted', 'blocks.file_changed'))
 
-    async def test_hold_is_taken_before_the_body_location_is_asked(self):
-        """Порядок «скоуп → расположение»: скоуп уже открыт, когда контекст спрашивает чанк о теле, — иначе между
-        ответом «в файле» и открытием скоупа такт мог бы снять файл с блока."""
+    async def test_the_body_location_comes_from_the_hold_not_from_a_separate_question(self):
+        """Расположение тела — у скоупа, той же атомарной операцией, что и закрепление (ТЗ 1.15ж, пакет 1.16): отдельного
+        вопроса чанку о теле укладка не задаёт — иначе между ответом «в файле» и скоупом такт мог бы снять файл с блока,
+        а между скоупом и ответом — охладить блок, и путь скоупа разошёлся бы с путём ссылки."""
         kernel = self.make_kernel_for_structures()
         chunk = await self.cold_chunk(kernel, seed=13)
         observed = []
@@ -165,7 +166,9 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
             holds = context.finish_non_atomic().holds
         finally:
             type(chunk).body_location_atomic = original
-        self.assertEqual(observed, [1])
+        self.assertEqual(observed, [], 'отдельного вопроса о расположении нет: оно у скоупа')
+        self.assertEqual(len(holds), 1)
+        self.assertEqual(holds[0].location.path, holds[0].path)
         for hold in holds:
             hold.release()
 

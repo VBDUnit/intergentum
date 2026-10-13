@@ -54,7 +54,7 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_account_cold_read_atomic', 'kernel_adopt_block_atomic', 'kernel_commit_block_temperature_atomic',
     'kernel_create_block_from_bytes_atomic', 'kernel_create_block_from_file_async', 'kernel_decide_temperature_atomic',
     'kernel_detach_block_file_atomic', 'kernel_get_block_body_location_atomic', 'kernel_hold_block_file_atomic',
-    'kernel_index_block_file_atomic', 'kernel_mark_block_corrupted_atomic', 'kernel_pin_block_file_atomic',
+    'kernel_index_block_file_atomic', 'kernel_mark_block_corrupted_atomic', 'kernel_begin_block_read_atomic',
     'kernel_read_block_async', 'kernel_reclassify_block_atomic', 'kernel_register_cold_block_atomic',
     'kernel_register_link_block_atomic', 'kernel_release_block_file_atomic', 'kernel_request_temperature_async',
     'kernel_retire_file_atomic', 'kernel_take_deferred_files_atomic', 'kernel_try_read_block_atomic',

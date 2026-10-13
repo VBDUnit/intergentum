@@ -4,9 +4,11 @@
 успех асинхронно; отмена асинхронного чтения — исключение отмены; результат — всегда readonly `memoryview`;
 границы диапазона; статистика (арх 010 §5; вердикты 1.6 п.1–2)."""
 import asyncio
+import os
 import time
 
-from kernel.blocks import COLD, BlockRangeError
+from kernel.blocks import COLD, BlockRangeError, FullBody
+from kernel.blocks.model import OPERATION_WARM
 from tests.contract.kernel.block_manager._support import (BlocksAsyncContractCase, CHUNK, HEADER, payload)
 
 #: Задержка каждого окна чтения в тесте отмены: 20 мс × 16 окон — чтение заведомо переживёт отмену.
@@ -120,4 +122,69 @@ class ReadingTest(BlocksAsyncContractCase):
         self.on_act(kernel, 'block.read.begin', lambda p: acts.append(p.act) or None, phase='before', sync='async')
         await kernel.blocks.kernel_read_block_async(block, 0, 1000)
         self.assertEqual(acts, [], 'горячий блок читается синхронным путём, без единого акта')
+        self.assert_no_warnings(kernel)
+
+
+class BeginReadTest(BlocksAsyncContractCase):
+    """ТЗ 1.15ж, пакет 1.16 (старые-01): асинхронное чтение начинается одной атомарной операцией — байты из ОЗУ либо
+    закреплённый файл; нагрев между попыткой из ОЗУ и закреплением невозможен по построению."""
+
+    def _warm_by_commit(self, kernel, block, data):
+        """Нагрев «в лоб» той же точкой смены температуры, что и такт: хранилище шапки → полное тело."""
+        header = block._storage.get()
+        self.assertTrue(kernel.blocks.kernel_commit_block_temperature_atomic(block, header, FullBody(data, header),
+                                                                              OPERATION_WARM))
+        self.assertTrue(block.is_hot)
+
+    async def test_warming_between_the_try_and_the_pin_does_not_break_the_read(self):
+        kernel = self.make_blocks_kernel()
+        data = payload(CHUNK * 3, seed=12)
+        block = kernel.blocks.kernel_create_block_from_bytes_atomic(data)
+        self.assertTrue((await kernel.blocks.kernel_request_temperature_async(block, COLD)).changed)
+        original = kernel.blocks.kernel_try_read_block_atomic
+        warmed = []
+
+        def try_then_warm(target, offset, size):
+            result = original(target, offset, size)
+            if result is None and not warmed:
+                warmed.append(True)
+                self._warm_by_commit(kernel, target, data)      # такт успел нагреть между попыткой и закреплением
+            return result
+        kernel.blocks.kernel_try_read_block_atomic = try_then_warm
+        self.addCleanup(lambda: setattr(kernel.blocks, 'kernel_try_read_block_atomic', original))
+        self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, 0, CHUNK * 3)), data)
+        self.assertEqual(warmed, [], 'чтение не ходит в отдельную попытку: окна между попыткой и закреплением нет')
+        self.assert_no_warnings(kernel)
+
+    async def test_warming_after_begin_leaves_the_pinned_file_readable(self):
+        kernel = self.make_blocks_kernel()
+        data = payload(CHUNK * 3, seed=14)
+        block = kernel.blocks.kernel_create_block_from_bytes_atomic(data)
+        self.assertTrue((await kernel.blocks.kernel_request_temperature_async(block, COLD)).changed)
+        view, hold_id, backing = kernel.blocks.kernel_begin_block_read_atomic(block, 0, CHUNK * 3)
+        self.assertIsNone(view)
+        self._warm_by_commit(kernel, block, data)                # нагрев после начала чтения: двойник под скоупом
+        self.assertIsNone(kernel.blocks.kernel_detach_block_file_atomic(block), 'двойник закреплён чтением')
+        self.assertTrue(os.path.exists(backing.path))
+        self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, 0, CHUNK * 3)), data)
+        kernel.blocks.kernel_release_block_file_atomic(hold_id)
+        self.assertIs(kernel.blocks.kernel_detach_block_file_atomic(block), backing, 'после закрытия — снять можно')
+        self.assert_no_warnings(kernel)
+
+    async def test_begin_read_gives_bytes_or_a_pinned_file_in_one_operation(self):
+        kernel = self.make_blocks_kernel()
+        data = payload(CHUNK * 3, seed=13)
+        block = kernel.blocks.kernel_create_block_from_bytes_atomic(data)
+        view, hold_id, backing = kernel.blocks.kernel_begin_block_read_atomic(block, 0, CHUNK * 2)
+        self.assertEqual((bytes(view), hold_id, backing), (data[:CHUNK * 2], None, None), 'горячий: байты, скоупа нет')
+        self.assertTrue((await kernel.blocks.kernel_request_temperature_async(block, COLD)).changed)
+        view, hold_id, backing = kernel.blocks.kernel_begin_block_read_atomic(block, 0, CHUNK * 2)
+        self.assertIsNone(view)
+        self.assertEqual(backing.path, self.swap_path_of(block))
+        self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().held, 1, 'файл закреплён той же операцией')
+        self.assertIsNone(kernel.blocks.kernel_detach_block_file_atomic(block), 'снять файл под чтением нельзя')
+        kernel.blocks.kernel_release_block_file_atomic(hold_id)
+        self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().held, 0)
+        view, hold_id, backing = kernel.blocks.kernel_begin_block_read_atomic(block, 0, HEADER)
+        self.assertEqual((bytes(view), hold_id), (data[:HEADER], None), 'шапка холодного — из ОЗУ, без скоупа')
         self.assert_no_warnings(kernel)
