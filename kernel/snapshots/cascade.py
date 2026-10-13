@@ -126,10 +126,20 @@ class CaptureCascade:
     # --- кадры детей (поток читателя) ---
 
     def on_child_frame(self, frame, channel):
-        self._manager.hooks.note_child_frame(frame.context_id, channel.source, frame.kind, frame.number, frame.base,
-                                             frame.data, frame.token)
+        manager = self._manager
+        if not manager.hooks.note_child_frame(frame.context_id, channel.source, frame.kind, frame.number, frame.base,
+                                              frame.data, frame.token):
+            # Кадр тяжелее потолка журнала — уронен один (ТЗ 1.15ж, пакет 1.8: snap-10а): линия ребёнка разорвана,
+            # ребёнку — «полный», чтобы она началась заново; прочие читатели журнала ничего не потеряли.
+            manager.notify_from_thread(SEVERITY_WARNING, 'snapshots.journal_entry_dropped',
+                                       f'кадр {frame.kind} №{frame.number} ребёнка «{channel.source}» для контекста '
+                                       f'{frame.context_id} ({len(frame.data)} байт) тяжелее потолка журнала '
+                                       f'({manager.hooks.journal.max_bytes} байт, настройка snapshot_journal_max_bytes) '
+                                       f'— уронен; ребёнку послан «полный»')
+            manager.kernel.channels.send_object_to(CaptureCommand(frame.context_id, ACTION_CAPTURE, request=REQUEST_FULL),
+                                                   (channel,))
         if frame.token is not None:                      # кадр замера: держатель этого мира ждёт его (записка §9.5)
-            self._manager.note_frozen_frame(frame.token, channel.source)
+            manager.note_frozen_frame(frame.token, channel.source)
 
 
 class MirrorContexts:

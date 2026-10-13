@@ -65,7 +65,7 @@ class IndependentContextsTest(SnapshotsContractCase):
             self.add(kernel, root_id, 'x' * 512)
             fast.try_capture_p_frame()
         warnings = self.notifications(kernel, 'snapshots.journal_overflow', SEVERITY_WARNING)
-        self.assertGreaterEqual(len(warnings), 1)
+        self.assertEqual(len(warnings), 1, 'отставший потерял базу один раз — одно WARNING, обрезку он больше не держит')
         self.assertIsNone(slow.try_capture_p_frame(), 'база потеряна — P дать нельзя')
         frame = slow.capture_frame()
         self.assertEqual(frame.kind, FRAME_I, 'отстающий контекст отдаёт I по следующему capture_frame()')

@@ -13,7 +13,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.chunks import Chunk
 from kernel.entities.meta import CARRIER_ACTIVITY, CARRIER_CHUNK, CARRIER_MESSAGE
-from kernel.snapshots.journal import (ENTRY_CHILD_FRAME, ENTRY_ACTIVITY_CREATED, ENTRY_ACTIVITY_REMOVED, ENTRY_GLOBAL, ENTRY_META,
+from kernel.snapshots.journal import (APPEND_OVERSIZED, ENTRY_CHILD_FRAME, ENTRY_ACTIVITY_CREATED, ENTRY_ACTIVITY_REMOVED, ENTRY_GLOBAL, ENTRY_META,
                                       ENTRY_MESSAGE_ADDED, ENTRY_MESSAGE_CHANGED, ENTRY_MESSAGE_INSERTED,
                                       ENTRY_MESSAGE_REMOVED, ENTRY_NOTIFICATION, ENTRY_PROCESS_APPEARED,
                                       ENTRY_PROCESS_DISAPPEARED)
@@ -100,8 +100,11 @@ class SnapshotHooks:
     # --- вложенные кадры детей (поток читателя канала; 1.15д) ---
 
     def note_child_frame(self, context_id, room, kind, number, base, data, token=None):
-        self._journal.append(ENTRY_CHILD_FRAME, (context_id, room, kind, number, base, data, token),
-                             ENTRY_WEIGHT + len(data))
+        """`False` — кадр тяжелее потолка журнала и уронен один (ТЗ 1.15ж, пакет 1.8: snap-10а): базы прочих
+        читателей целы — это линия ребёнка, её чинит каскад («полный» ребёнку)."""
+        outcome = self._journal.append(ENTRY_CHILD_FRAME, (context_id, room, kind, number, base, data, token),
+                                       ENTRY_WEIGHT + len(data), lose_readers=False)
+        return outcome != APPEND_OVERSIZED
 
     # --- процессы (задача цикла) ---
 

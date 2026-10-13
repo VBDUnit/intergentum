@@ -208,13 +208,17 @@ class KernelSnapshotManager(KernelSubsystem):
         self._cascade.on_child_frame(frame, channel)
 
     def _misrouted(self, text):
+        self.notify_from_thread(SEVERITY_WARNING, 'snapshots.cascade_misrouted', text + ' — отвергнуто')
+
+    def notify_from_thread(self, severity, code, text):
+        """Оповещение из потока читателя канала (замок там не берут): задачей цикла с отсоединённым контекстом."""
         from kernel.tasks import schedule_or_defer_kernel_task
         from kernel.atomic import detached_context
         from sync.tasks import TaskHandle
         if self._kernel.is_alive():
-            schedule_or_defer_kernel_task(self._kernel, TaskHandle('snapshots.misrouted'), self._notify_async,
-                                          (SEVERITY_WARNING, 'snapshots.cascade_misrouted', text + ' — отвергнуто'),
-                                          context=detached_context(), reason='рассинхроне каскада снимков')
+            schedule_or_defer_kernel_task(self._kernel, TaskHandle(f'snapshots.notify:{code}'), self._notify_async,
+                                          (severity, code, text), context=detached_context(),
+                                          reason='оповещении подсистемы снимков из потока читателя')
 
     async def _notify_async(self, severity, code, text):
         if self._kernel.is_alive():
@@ -241,8 +245,9 @@ class KernelSnapshotManager(KernelSubsystem):
 
     def _overflowed(self):
         self._notify(SEVERITY_WARNING, 'snapshots.journal_overflow',
-                     f'журнал изменений переполнен (потолок {self._journal.state().weight} байт и выше): хвост '
-                     f'обрезан, отстающие контексты теряют базу и отдадут I')
+                     f'журнал изменений переполнен (потолок {self._journal.max_bytes} байт, настройка '
+                     f'snapshot_journal_max_bytes): хвост обрезан, отстающие контексты теряют базу и отдадут I; '
+                     f'следующее предупреждение — после снятия без переполнения')
 
     # --- контексты ---
 
@@ -268,6 +273,9 @@ class KernelSnapshotManager(KernelSubsystem):
                                                         CaptureContextPayload(owner=owner, settings=settings))
         result.raise_if_vetoed(CaptureVetoedError, f'создание контекста захвата владельцем «{owner}»')
         context = CaptureContext(self, f'{CONTEXT_ID_PREFIX}{self._ids.increment() + 1}', owner, settings, cascade_id)
+        self._journal.activate(True)             # до нумерации: записи, кладущиеся сейчас, уже ловятся
+        self._journal.drain()
+        context._cursor = self._journal.head     # интервал первого кадра — с создания контекста (арх 090 §1.1 п.10)
         self._contexts.set(context.id, context)
         self._contexts_changed()
         self._cascade.on_context_created(context)
@@ -311,7 +319,7 @@ class KernelSnapshotManager(KernelSubsystem):
             self._journal.clear()
         else:
             self._journal.activate(True)
-            self._journal.trim(min(context._cursor for context in contexts))
+            self._trim(contexts)
         self._facts.reconfigure([context.settings for context in contexts])
 
     def contexts_count(self):
@@ -395,10 +403,16 @@ class KernelSnapshotManager(KernelSubsystem):
     def _ready(records):
         return [Planned(None, record) for record in records]
 
-    def _trim(self):
-        contexts = self._contexts.values_snapshot()
+    def _trim(self, contexts=None):
+        """Обрезать прочитанное всеми, кто ещё читает ленту: контекст, чей курсор ниже пола (журнал потерян), обрезку
+        не держит — его следующий кадр I, лента ему не нужна (ТЗ 1.15ж, пакет 1.8: snap-05); если таких все — лента не
+        нужна никому."""
+        journal = self._journal
+        if contexts is None:
+            contexts = self._contexts.values_snapshot()
         if contexts:
-            self._journal.trim(min(context._cursor for context in contexts))
+            cursors = [context._cursor for context in contexts if not journal.lost(context._cursor)]
+            journal.trim(min(cursors) if cursors else journal.head)
 
     def _build_p(self, context, entries, started):
         settings = context.settings
