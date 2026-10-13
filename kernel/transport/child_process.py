@@ -36,7 +36,9 @@ class ChildProcess:
         self._alive_act = get(act_names.PROC_ALIVE_ACT_NAME)
         self._wait_act = get(act_names.PROC_WAIT_ACT_NAME)
         self._kill_act = get(act_names.PROC_KILL_ACT_NAME)
-        self._close_act = get(act_names.STDIO_CLOSE_ACT_NAME)
+        # В корутине — только асинхронные двойники (TRN-07): синхронный акт остановил бы цикл на системном вызове.
+        self._kill_async_act = get(act_names.async_twin(act_names.PROC_KILL_ACT_NAME))
+        self._close_async_act = get(act_names.async_twin(act_names.STDIO_CLOSE_ACT_NAME))
         self._stderr_channel = ActStdioChannel(kernel, read_talon=handles.stderr, quantum=quantum,
                                                name=f'{name}.stderr')
         from kernel.tasks import schedule_or_defer_kernel_task
@@ -54,8 +56,8 @@ class ChildProcess:
         if not isinstance(name, str) or not name:
             raise TypeError('имя дочернего процесса обязательно — по нему он виден в диагностике')
         settings = kernel.settings
-        spawn = kernel.acts.kernel_get_act_atomic(act_names.PROC_SPAWN_ACT_NAME)
-        handles = spawn.run(tuple(argv), cwd, env, new_group).value
+        spawn = kernel.acts.kernel_get_act_atomic(act_names.async_twin(act_names.PROC_SPAWN_ACT_NAME))
+        handles = (await spawn.run_async(tuple(argv), cwd, env, new_group)).value
         return cls(kernel, handles,
                    stderr_tail_bytes=stderr_tail_bytes if stderr_tail_bytes is not None else settings.transport_stderr_tail_bytes,
                    on_stderr_line=on_stderr_line,
@@ -185,7 +187,21 @@ class ChildProcess:
             return False
 
     async def kill_async(self, *, tree=False):
-        return self.kill_non_atomic(tree=tree)
+        """То же, что `kill_non_atomic`, асинхронным двойником акта — цикл не стоит на системном вызове."""
+        try:
+            return bool((await self._kill_async_act.run_async(self._handles.process, tree)).value)
+        except TalonError:
+            return False
+
+    async def terminate_async(self, timeout, *, tree=True):
+        """Единственная дверь завершения (арх 075 §5): дождаться выхода не дольше `timeout`; не вышел — убить
+        (`tree` — вместе с группой) и дождаться ещё раз. Вышедший сам не убивается. Код выхода или `None`, если
+        процесс пережил и убийство в пределах второго `timeout`."""
+        code = await self.wait_async(timeout)
+        if code is None:
+            await self.kill_async(tree=tree)
+            code = await self.wait_async(timeout)
+        return code
 
     # --- закрытие ---
 
@@ -194,30 +210,36 @@ class ChildProcess:
         if kernel.is_alive():
             kernel.notifications.kernel_notify_atomic(SEVERITY_WARNING, code, text, source='transport')
 
-    def _close_talon(self, talon):
+    async def _close_talon_async(self, talon):
         """Погасить талон потока при закрытии без канала; талон уже отозван снаружи — WARNING, не тишина
         (повторное закрытие своё отсекает `_closed`)."""
         try:
-            self._close_act.run(talon)
+            await self._close_async_act.run_async(talon)
         except TalonError as error:
             self._notify_warning('transport.talon_lost', f'дочерний процесс «{self._name}»: талон потока при '
                                                          f'закрытии уже отозван — {error}')
 
     async def close_async(self, *, kill_timeout=None, kill_tree=False):
-        """Идемпотентно: закрыть канал (stdin — конец потока ребёнку), дождаться, при нужде убить и дождаться ещё
-        раз, остановить чтение stderr, погасить талоны."""
+        """Идемпотентно, порядок арх 075 §5 (вердикт 3.5): закрыть сторону записи (ребёнок видит конец stdin и
+        выходит сам) → `terminate_async` → сторону чтения, дочитав её: идущее чтение канала доходит до конца потока
+        ребёнка (последние единицы — ответ на `Finish`, предсмертный результат — не теряются), хвост stderr
+        дочитывается; каждое дочитывание — не дольше `kill_timeout`; затем погасить талоны."""
         if self._closed:
             return
         self._closed = True
         timeout = kill_timeout if kill_timeout is not None else self._kernel.settings.transport_kill_timeout
-        if self._channel is not None:
-            await self._channel.close_async()
+        channel = self._channel
+        if channel is not None:
+            await channel.close_write_async()
         else:
-            self._close_talon(self._handles.stdin)
-            self._close_talon(self._handles.stdout)
-        if await self.wait_async(timeout) is None:
-            await self.kill_async(tree=kill_tree)
-            await self.wait_async(timeout)
+            await self._close_talon_async(self._handles.stdin)
+        await self.terminate_async(timeout, tree=kill_tree)
+        await self.wait_stderr_async(timeout)
+        if channel is not None:
+            await channel.wait_read_end_async(timeout)
+            await channel.close_async()
+        else:
+            await self._close_talon_async(self._handles.stdout)
         await self._stderr_channel.close_async()
 
     def debug_snapshot(self):

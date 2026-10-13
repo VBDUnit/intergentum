@@ -6,6 +6,7 @@
 from kernel.acts import names as act_names
 from kernel.transport.channel import TransportChannel
 from kernel.transport.errors import CLOSE_CLOSED, TransportChannelError, TransportClosedError
+from sync.async_floor import AsyncManualResetEvent
 
 
 class ActStdioChannel(TransportChannel):
@@ -30,10 +31,15 @@ class ActStdioChannel(TransportChannel):
         self._read_next = get(act_names.STDIO_READ_NEXT_ACT_NAME)
         self._read_finish = get(act_names.STDIO_READ_FINISH_ACT_NAME)
         self._write = get(act_names.STDIO_WRITE_ACT_NAME)
-        self._close = get(act_names.STDIO_CLOSE_ACT_NAME)
+        self._close = get(act_names.async_twin(act_names.STDIO_CLOSE_ACT_NAME))
         self._open = True
         self._write_closed = write_talon is None
         self._read_closed = read_talon is None
+        # Конец стороны чтения (конец потока собеседника или закрытие): его ждёт закрытие процесса, чтобы идущее
+        # чтение дочитало последние единицы ребёнка (ТЗ 1.15ж, пакет 4.1).
+        self._read_ended = AsyncManualResetEvent(f'{name}.read_ended', quantum=self._quantum)
+        if self._read_closed:
+            self._read_ended.set()
 
     @property
     def name(self):
@@ -57,7 +63,15 @@ class ActStdioChannel(TransportChannel):
         if piece is None:
             await self._finish_reader()
             self._read_closed = True
+            self._read_ended.set()
         return piece
+
+    async def wait_read_end_async(self, timeout):
+        """Дождаться конца стороны чтения не дольше `timeout` секунд, если чтение идёт; `True` — дочитано (или
+        никто не читает — ждать нечего), `False` — за `timeout` конец потока не пришёл."""
+        if self._read_closed or self._reader_talon is None:
+            return True
+        return await self._read_ended.try_wait_for(timeout)
 
     async def _finish_reader(self):
         talon, self._reader_talon = self._reader_talon, None
@@ -67,7 +81,7 @@ class ActStdioChannel(TransportChannel):
     async def close_write_async(self):
         if not self._write_closed:
             self._write_closed = True
-            self._close.run(self._write_talon)
+            await self._close.run_async(self._write_talon)
 
     async def close_async(self):
         if not self._open:
@@ -78,7 +92,8 @@ class ActStdioChannel(TransportChannel):
         if not self._read_closed or self._read_talon is not None:
             self._read_closed = True
             if self._read_talon is not None:
-                self._close.run(self._read_talon)
+                await self._close.run_async(self._read_talon)
                 self._read_talon = None
+        self._read_ended.set()
 
 

@@ -214,7 +214,7 @@ def _acts(kernel=None):
     )
     # Асинхронные двойники — у синхронных актов с телом-двойником в модуле (у синхронных двойников потоков их нет:
     # асинхронная форма уже есть — сам исходный акт).
-    twins = tuple(ActSpec(f'{s.name}_async', globals()[f'{s.body.__name__}_async'], s.categories, s.arguments, ASYNC,
+    twins = tuple(ActSpec(act_names.async_twin(s.name), globals()[f'{s.body.__name__}_async'], s.categories, s.arguments, ASYNC,
                           f'{s.description} (асинхронно)', s.kind, s.visibility)
                   for s in specs if s.sync == SYNC and f'{s.body.__name__}_async' in globals())
     return specs + twins

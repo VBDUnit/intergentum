@@ -176,11 +176,8 @@ class RemoteRoom:
             await self._receiver()                   # до конца потока ребёнка: принятое до него — в ленте
         finally:
             sender.cancel()
-        code = await self.child.wait_async(kernel.settings.transport_kill_timeout)
+        code = await self.child.terminate_async(kernel.settings.transport_kill_timeout)
         await self.child.wait_stderr_async(kernel.settings.transport_kill_timeout)
-        if code is None:
-            await self.child.kill_async(tree=True)
-            code = await self.child.wait_async(kernel.settings.transport_kill_timeout)
         self.exit_code = code
         if code != 0:
             raise RemoteRoomCrashError(self._crash_text(code))
@@ -208,10 +205,9 @@ class RemoteRoom:
             finish_sent = channel.enqueue_service(data)
         if child is not None:
             # `finish` не ушёл (канал закрыт) — вежливого выхода не будет: сразу убить, дедлайн не ждать (CH-14).
-            code = await child.wait_async(timeout) if finish_sent else None
-            if code is None:
+            if not finish_sent:
                 await child.kill_async(tree=True)
-                code = await child.wait_async(timeout)
+            code = await child.terminate_async(timeout)
             self.exit_code = code
             await child.close_async(kill_timeout=timeout, kill_tree=True)
         if channel is not None:

@@ -482,7 +482,7 @@ def _acts(kernel=None):
     )
     # Каждая синхронная операция существует и асинхронным двойником `<имя>_async` (то же тело в пуле); обёртка —
     # та же, что у синхронного (обёртка синхронна, тело двойника — async def, это допустимо у async-акта).
-    twins = tuple(ActSpec(f'{s.name}_async', globals()[f'{s.body.__name__}_async'], s.categories, s.arguments, ASYNC,
+    twins = tuple(ActSpec(act_names.async_twin(s.name), globals()[f'{s.body.__name__}_async'], s.categories, s.arguments, ASYNC,
                           f'{s.description} (асинхронно)', s.kind, PUBLIC,
                           _wrapper_for(kernel, s.name) if s.wrapper is not None else None)
                   for s in specs if s.sync == SYNC)

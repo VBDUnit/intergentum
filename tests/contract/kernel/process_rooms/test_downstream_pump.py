@@ -137,6 +137,13 @@ class _FakeChild:
         self.exit = 9
         return True
 
+    async def terminate_async(self, timeout, *, tree=True):
+        code = await self.wait_async(timeout)
+        if code is None:
+            await self.kill_async(tree=tree)
+            code = await self.wait_async(timeout)
+        return code
+
     def kill_non_atomic(self, *, tree=False):
         self.calls.append(('kill_sync', tree))
         self.exit = 9

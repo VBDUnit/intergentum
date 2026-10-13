@@ -3,10 +3,15 @@
 """ТЗ 1.11б §4.9: `ChildProcess` и приёмопередатчик с настоящими дочерними процессами — нативное эхо (наш пакет без
 ядра) и текстовое эхо (голый stdlib)."""
 import asyncio
+import os
+import sys
 
+from kernel.acts import ACT_RUN_BEFORE, ASYNC_ACT_RUN_BEFORE
 from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
 from kernel.entities.message import Message
+from kernel.events import FORM_SYNC
 from kernel.transport import ChildProcess, TransportClosedError
+from tests._support.processes import process_alive
 from tests.contract.kernel.transport_075._support import (QUANTUM, TransportAsyncContractCase, as_module, payload,
                                                           text_only)
 from tests.stand.transport._support import (CHILD_DEADLINE, NATIVE_CHILD, ROOT, TEXT_CHILD, close_as_owner, env,
@@ -170,3 +175,101 @@ class TextChildTest(TransportAsyncContractCase):
             await within(link.pop_message_async())
             await link.close_async()
             self.assertEqual(await within(child.wait_async(CHILD_DEADLINE)), 0)
+
+
+FAREWELL = 'прощай'
+# Ребёнок дочитывает stdin до конца, потом — нарочито после паузы — пишет последнюю строку и выходит сам.
+FAREWELL_CHILD = [sys.executable, '-c',
+                  'import sys, time\n'
+                  'sys.stdin.buffer.read()\n'
+                  'time.sleep(0.2)\n'
+                  f'sys.stdout.buffer.write({FAREWELL!r}.encode() + b"\\n"); sys.stdout.buffer.flush()\n'
+                  'sys.exit(0)\n']
+
+
+def _tree_child(pid_file):
+    """Лидер группы с внуком: внук спит, его pid — в файл; лидер висит, пока его не убьют."""
+    return [sys.executable, '-c',
+            'import subprocess, sys, time\n'
+            'g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
+            f'open({pid_file!r}, "w").write(str(g.pid))\n'
+            'time.sleep(60)\n']
+
+
+class TerminateTest(TransportAsyncContractCase):
+    """ТЗ 1.15ж, пакет 4.1 (X-01, WP-07, TRN-07; вердикт 3.5, арх 075 §5): единственная дверь завершения —
+    `terminate_async`; закрытие — сторона записи → ожидание выхода → при нужде завершение → сторона чтения, дочитав
+    поток; в корутине — только асинхронные двойники актов."""
+
+    def _spy(self, kernel):
+        sync_runs, async_runs = [], []
+        kernel.events.kernel_subscribe_atomic(ACT_RUN_BEFORE, lambda payload: sync_runs.append(payload.act), FORM_SYNC)
+        kernel.events.kernel_subscribe_atomic(ASYNC_ACT_RUN_BEFORE, lambda payload: async_runs.append(payload.act),
+                                              FORM_SYNC)
+        return sync_runs, async_runs
+
+    def _assert_no_blocking_acts(self, sync_runs):
+        # `proc.alive` сюда не входит: это мгновенный опрос без ожидания, его зовёт синхронный крючок живости
+        # приёмопередатчика.
+        blocking = [name for name in sync_runs if name.split('.')[0] in ('proc', 'stdio') and name != 'proc.alive']
+        self.assertEqual(blocking, [], 'из корутины — только асинхронные двойники актов proc/stdio')
+
+    async def test_close_ends_writing_first_and_reads_the_last_words(self):
+        kernel = self.make_transport_kernel()
+        sync_runs, async_runs = self._spy(kernel)
+        with as_module('owner'):
+            child = await ChildProcess.spawn_async(kernel, FAREWELL_CHILD, name='farewell')
+            link = self.transceiver(child.channel(), self.text_protocol(kernel), kernel=kernel,
+                                    alive=child.alive_non_atomic, name='to-farewell')
+        self.addAsyncCleanup(close_as_owner, child, link)
+        with as_module('owner'):
+            last = asyncio.ensure_future(link.pop_message_async())
+            await within(child.close_async(kill_timeout=CHILD_DEADLINE))
+            self.assertEqual((await within(last)).chunks_non_atomic()[0].text, FAREWELL,
+                             'последняя строка ребёнка после конца stdin не потеряна')
+            self.assertEqual(child.exit_code, 0, 'ребёнок вышел сам: увидел конец потока и не был убит')
+        order = [name for name in async_runs if name in ('stdio.close_async', 'proc.wait')]
+        self.assertEqual(order[0], 'stdio.close_async', 'первой закрывается сторона записи')
+        self.assertIn('proc.wait', order[1:2], 'ожидание выхода — до закрытия стороны чтения')
+        self.assertNotIn('proc.kill_async', async_runs, 'вышедшего сам не убивают')
+        self._assert_no_blocking_acts(sync_runs)
+
+    async def test_terminate_kills_the_hung_tree_and_returns_the_code(self):
+        kernel = self.make_transport_kernel()
+        sync_runs, async_runs = self._spy(kernel)
+        pid_file = os.path.join(self.tmp_dir(), 'grandchild.pid')
+        with as_module('owner'):
+            child = await ChildProcess.spawn_async(kernel, _tree_child(pid_file), new_group=True, name='tree')
+        self.addAsyncCleanup(close_as_owner_without_link, child)
+        deadline = asyncio.get_running_loop().time() + CHILD_DEADLINE
+        while not os.path.exists(pid_file) or not open(pid_file).read():
+            self.assertLess(asyncio.get_running_loop().time(), deadline, 'внук не родился')
+            await asyncio.sleep(QUANTUM)
+        grandchild = int(open(pid_file).read())
+        with as_module('owner'):
+            code = await within(child.terminate_async(QUANTUM * 2))
+        self.assertIsNotNone(code, 'убитый процесс отдаёт код выхода')
+        self.assertEqual(child.exit_code, code)
+        self.assertIn('proc.kill_async', async_runs)
+        while process_alive(grandchild, kernel=kernel):
+            self.assertLess(asyncio.get_running_loop().time(), deadline + CHILD_DEADLINE, 'внук пережил завершение')
+            await asyncio.sleep(QUANTUM)
+        self._assert_no_blocking_acts(sync_runs)
+
+    async def test_terminate_of_an_exiting_child_does_not_kill(self):
+        kernel = self.make_transport_kernel()
+        sync_runs, async_runs = self._spy(kernel)
+        with as_module('owner'):
+            child = await ChildProcess.spawn_async(kernel, [sys.executable, '-c', 'import sys; sys.exit(5)'],
+                                                   new_group=True, name='quick')
+        self.addAsyncCleanup(close_as_owner_without_link, child)
+        with as_module('owner'):
+            self.assertEqual(await within(child.terminate_async(CHILD_DEADLINE)), 5)
+            self.assertEqual(await within(child.terminate_async(CHILD_DEADLINE)), 5, 'повтор — тот же код')
+        self.assertNotIn('proc.kill_async', async_runs)
+        self._assert_no_blocking_acts(sync_runs)
+
+
+async def close_as_owner_without_link(child):
+    with as_module('owner'):
+        await child.close_async()

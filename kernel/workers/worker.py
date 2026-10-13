@@ -190,10 +190,7 @@ class ProcessWorkerBackend(WorkerBackend):
         """Собеседник пропал или нарушил протокол: дождаться выхода (при нужде убить), бэкенд мёртв навсегда."""
         child = self._child
         timeout = self._kernel.settings.transport_kill_timeout
-        code = await child.wait_async(timeout)
-        if code is None:
-            await child.kill_async(tree=True)
-            code = await child.wait_async(timeout)
+        code = await child.terminate_async(timeout)
         await self._drain_stderr()
         self._dead = RemoteWorkerDiedError(f'воркер «{self._name}» умер ({type(cause).__name__}: {cause})',
                                            exit_code=code, stderr_tail=child.stderr_tail, last_mark=self._last_mark)
@@ -253,6 +250,7 @@ class ProcessWorkerBackend(WorkerBackend):
             return None
         if mode == STOP_EMERGENCY:
             await child.kill_async(tree=True)
+            await child.wait_async(self._kernel.settings.transport_kill_timeout)
         else:
             if timeout is None:
                 timeout = GRACEFUL_STOP_TIMEOUT if mode == STOP_GRACEFUL else HYBRID_STOP_TIMEOUT
@@ -261,11 +259,11 @@ class ProcessWorkerBackend(WorkerBackend):
                 await self._link.send_object_async(ExitTask())
             except TransportError:
                 pass                               # канал уже закрыт — процесс уходит сам или уже ушёл
-            if await child.wait_async(timeout) is None:
-                if mode == STOP_GRACEFUL:
+            if mode == STOP_GRACEFUL:
+                if await child.wait_async(timeout) is None:
                     return None                    # штатная остановка не убивает: процесс жив, решать владельцу
-                await child.kill_async(tree=True)
-        await child.wait_async(self._kernel.settings.transport_kill_timeout)
+            else:
+                await child.terminate_async(timeout)
         await self._finish_process()
         if self._dead is None:
             self._dead = RemoteWorkerStoppedError(f'воркер «{self._name}» остановлен')

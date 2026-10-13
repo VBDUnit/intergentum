@@ -156,7 +156,7 @@ def _acts(kernel=None):
         ActSpec(act_names.PROC_KILL_ACT_NAME, kill, IRREVERSIBLE, (T, ActArgument('tree', kind='bool')), SYNC,
                 'принудительно завершить (tree — вместе с потомками)', KIND_BARE, PUBLIC),
     )
-    twins = tuple(ActSpec(f'{s.name}_async', globals()[f'{s.body.__name__}_async'], s.categories, s.arguments, ASYNC,
+    twins = tuple(ActSpec(act_names.async_twin(s.name), globals()[f'{s.body.__name__}_async'], s.categories, s.arguments, ASYNC,
                           f'{s.description} (асинхронно)', s.kind, PUBLIC, s.wrapper)
                   for s in specs if s.sync == SYNC)
     return specs + twins
