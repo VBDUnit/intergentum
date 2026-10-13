@@ -19,6 +19,9 @@ DriveInfo = collections.namedtuple('DriveInfo', 'path total used free')
 LocalTime = collections.namedtuple('LocalTime', 'year month day hour minute second microsecond utc_offset')
 #: `sys.platform`: система, релиз, машина, версия python.
 PlatformInfo = collections.namedtuple('PlatformInfo', 'system release machine python')
+#: `sys.machine.passport`: паспорт текущей машины (ОС, её релиз и версия, архитектура, число ядер) и его хеш —
+#: sha256 полей по порядку (концепт 090 «Паспорт машины»; ТЗ 1.15ж, пакет 6.1).
+MachinePassport = collections.namedtuple('MachinePassport', 'system release version machine cpu_count hash')
 #: `sys.memory.info`: ОЗУ машины без файла подкачки, байт; `None` — ОС не отдаёт.
 MemoryInfo = collections.namedtuple('MemoryInfo', 'total available')
 #: `block.stat`: отпечаток целостности файла — размер и время изменения в наносекундах.
@@ -32,4 +35,4 @@ StdioHandles = collections.namedtuple('StdioHandles', 'stdin stdout stderr')
 
 #: Все записи, которые граница типов пропускает и клонирует как записи (замкнутый перечень).
 RECORDS = frozenset((FileInfo, DirEntry, DriveInfo, LocalTime, PlatformInfo, MemoryInfo, FileStamp, ProcessHandles,
-                     StdioHandles, ProcessInfo))
+                     StdioHandles, ProcessInfo, MachinePassport))

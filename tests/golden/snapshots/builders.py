@@ -20,6 +20,8 @@ LATER = WHEN + datetime.timedelta(seconds=5)
 WORLD = ('fmaos-golden', 1992, 905)
 EPOCH = '19920905' * 4
 KERNEL_HASH = '05091992' * 4
+#: Хеш паспорта машины — 32 байта (ТЗ 1.15ж, пакет 6.1).
+MACHINE_PASSPORT_HASH = bytes.fromhex('1992' '0905' '09' '05' '19' '92') * 4
 ENVIRONMENT = ('Linux', '6.0', 'x86_64', '3.13.0')
 CONTEXT_ID = 'capture_0509'
 ROOM_ID = 'room_golden_0509199200_bcd_fixed_room'
@@ -39,7 +41,8 @@ def _modes():
 def _header(kind, number, base, selection=None, bodies=BODIES_EMBED, processes=PROCESSES_NONE, module_hashes=()):
     return fr.header(kind=kind, number=number, base=base, time=WHEN, pid=1992, world=WORLD, epoch=EPOCH,
                      kernel_hash=KERNEL_HASH, environment=ENVIRONMENT, module_hashes=module_hashes,
-                     context_id=CONTEXT_ID, selection=selection, bodies_policy=bodies, processes=processes)
+                     context_id=CONTEXT_ID, selection=selection, bodies_policy=bodies, processes=processes,
+                     machine_passport_hash=MACHINE_PASSPORT_HASH)
 
 
 def _message(context, identifier, *chunks):

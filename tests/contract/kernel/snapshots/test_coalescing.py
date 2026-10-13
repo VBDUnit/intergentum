@@ -162,7 +162,8 @@ class CoalescingTest(SnapshotsContractCase):
         self.assertEqual(chunk_id, live.id.value, 'id нового чанка — получателю для меты по id')
         self.assertEqual((addition, meta_delta, after), (' +1 +2', None, ()))
         self.assertEqual(live.text, 'старт +1 +2')
-        self.assertLess(len(frame.bytes), 2 * len('старт +1 +2') + 400, 'в кадре — добавка, не сообщение целиком')
+        # Запас — служебное кадра: 400 байт плюс хеш паспорта машины в заголовке (32 байта и обёртка поля, пакет 6.1).
+        self.assertLess(len(frame.bytes), 2 * len('старт +1 +2') + 400 + 40, 'в кадре — добавка, не сообщение целиком')
 
     def test_text_extension_with_chunks_after_is_one_record(self):
         kernel, room_id, root_id, context = self._world()

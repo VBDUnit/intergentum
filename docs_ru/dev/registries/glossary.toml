@@ -76,6 +76,7 @@ kernel_function = [
     "kernel_delete_room_long_atomic",
     "kernel_delete_tool_async",
     "kernel_delete_tool_atomic",
+    "kernel_deserialize_first_non_atomic",
     "kernel_deserialize_non_atomic",
     "kernel_deserialize_stream_non_atomic",
     "kernel_deserialize_value_non_atomic",
@@ -1830,7 +1831,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 282
+kernel_function = 283
 kernel_class = 28
 global_variable = 5
 act = 120
@@ -1844,4 +1845,4 @@ meta_key = 70
 setting = 400
 notification = 182
 module = 43
-conflicts = 33
+conflicts = 34

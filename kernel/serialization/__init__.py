@@ -11,11 +11,13 @@ from kernel.serialization import format
 from kernel.serialization.errors import (BlockIntegrityError, BlockSizeError, DepthLimitError, FormatVersionError,
                                          IncompatibleValueError, SerializationError, UnknownTypeError)
 from kernel.serialization.record import Record
-from kernel.serialization.reader import (SkippedRange, StreamReport, kernel_deserialize_non_atomic,
+from kernel.serialization.reader import (SkippedRange, StreamReport, kernel_deserialize_first_non_atomic,
+                                         kernel_deserialize_non_atomic,
                                          kernel_deserialize_stream_non_atomic, kernel_deserialize_value_non_atomic)
 from kernel.serialization.writer import kernel_serialize_non_atomic, kernel_serialize_value_non_atomic
 
 __all__ = ['format', 'SerializationError', 'IncompatibleValueError', 'FormatVersionError', 'BlockIntegrityError',
            'DepthLimitError', 'BlockSizeError', 'UnknownTypeError', 'Record', 'SkippedRange', 'StreamReport',
            'kernel_serialize_non_atomic', 'kernel_serialize_value_non_atomic', 'kernel_deserialize_non_atomic',
-           'kernel_deserialize_value_non_atomic', 'kernel_deserialize_stream_non_atomic']
+           'kernel_deserialize_value_non_atomic', 'kernel_deserialize_stream_non_atomic',
+           'kernel_deserialize_first_non_atomic']

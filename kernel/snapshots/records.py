@@ -106,7 +106,10 @@ FRAME_LABELS = frozenset(label for _name, label, _where, _fields in RECORDS) | {
 
 #: Заголовок кадра полями.
 FrameHeader = collections.namedtuple('FrameHeader', 'kind number base time pid world epoch kernel_hash environment '
-                                                    'module_hashes context_id selection bodies_policy processes coherence')
+                                                    'module_hashes context_id selection bodies_policy processes coherence '
+                                                    'machine_passport_hash')
+#: Полей заголовка с версией записи (хеш паспорта машины — восемнадцатое, ТЗ 1.15ж, пакет 6.1).
+HEADER_FIELDS = 18
 
 
 def labels():
@@ -117,13 +120,13 @@ def labels():
 # --- заголовок ---------------------------------------------------------------------------------------------------
 
 def header(*, kind, number, base, time, pid, world, epoch, kernel_hash, environment, module_hashes, context_id,
-           selection, bodies_policy, processes, coherence=None):
+           selection, bodies_policy, processes, coherence=None, machine_passport_hash=None):
     if kind not in FRAME_KINDS:
         raise ValueError(f'вид кадра — одно из {FRAME_KINDS}, получено {kind!r}')
     return Record(LABEL_FRAME_HEADER, (VERSION, FORMAT_VERSION, kind, number, base, time, pid, tuple(world), epoch,
                                        kernel_hash, tuple(environment), tuple(module_hashes), context_id,
                                        None if selection is None else tuple(selection), bodies_policy, processes,
-                                       coherence))
+                                       coherence, machine_passport_hash))
 
 
 def parse_header(record):
@@ -131,8 +134,8 @@ def parse_header(record):
     if not isinstance(record, Record) or record.label != LABEL_FRAME_HEADER:
         raise ValueError('первая запись кадра — заголовок (0x0200)')
     fields = record.fields
-    if len(fields) != 17 or fields[0] != VERSION:
-        raise ValueError(f'заголовок кадра: ожидается 17 полей версии {VERSION}, получено {len(fields)}')
+    if len(fields) != HEADER_FIELDS or fields[0] != VERSION:
+        raise ValueError(f'заголовок кадра: ожидается {HEADER_FIELDS} полей версии {VERSION}, получено {len(fields)}')
     if fields[1] != FORMAT_VERSION:
         raise ValueError(f'версия формата кадра {fields[1]!r} не поддерживается (знаю {FORMAT_VERSION})')
     if fields[2] not in FRAME_KINDS:

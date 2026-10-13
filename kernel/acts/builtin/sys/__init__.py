@@ -5,6 +5,7 @@
 Все акты — атомарные (ничего не ждут, спрашивают ОС/процесс из памяти), публичные, категории `system` +
 `local`. Тела — обычные функции без замыканий; единственное место ядра, где `time`/`os`/`secrets` легальны.
 """
+import hashlib
 import locale
 import os
 import platform
@@ -15,7 +16,7 @@ import time
 
 from kernel.acts import names as act_names
 from kernel.acts.model import ActArgument, KIND_ATOMIC, PUBLIC, SYNC
-from kernel.acts.results import LocalTime, MemoryInfo, PlatformInfo, ProcessInfo
+from kernel.acts.results import LocalTime, MachinePassport, MemoryInfo, PlatformInfo, ProcessInfo
 from sync.processes import process_inspector
 
 CATEGORIES = ('system', 'local')
@@ -129,6 +130,15 @@ def platform_info():
     return PlatformInfo(platform.system(), platform.release(), platform.machine(), platform.python_version())
 
 
+def machine_passport():
+    """Паспорт текущей машины — только то, что даёт стандартная библиотека и что важно системе: ОС, её релиз и
+    версия, архитектура процессора, число ядер (память, экран, видеокарта — отпечатки пользователя, в паспорт не
+    входят; концепт 090). Хеш — sha256 полей по порядку через нулевой символ: вход хеш-функции, не обмен данными."""
+    fields = (platform.system(), platform.release(), platform.version(), platform.machine(), cpu_count())
+    digest = hashlib.sha256('\x00'.join(str(value) for value in fields).encode('utf-8')).digest()
+    return MachinePassport(*fields, digest)
+
+
 
 
 def _memory_linux():
@@ -207,6 +217,8 @@ def _acts(kernel=None):
         _spec(act_names.CPU_COUNT_ACT_NAME, cpu_count, 'число процессоров'),
         _spec(act_names.PLATFORM_ACT_NAME, platform_info, 'система, релиз, машина, версия python'),
         _spec(act_names.EXECUTABLE_ACT_NAME, executable, 'путь интерпретатора текущего процесса'),
+        _spec(act_names.MACHINE_PASSPORT_ACT_NAME, machine_passport,
+              'паспорт текущей машины (ОС и версия, архитектура, число ядер) и его хеш'),
         _spec(act_names.MEMORY_ACT_NAME, memory_info, 'ОЗУ машины без файла подкачки: (всего, доступно) байт или None'),
     )
 

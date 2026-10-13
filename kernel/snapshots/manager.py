@@ -17,6 +17,7 @@
 """
 import collections
 from kernel import system_acts
+from kernel.acts import names as act_names
 from kernel.action_context import (FRAME_SNAPSHOT_LOAD, ActionFrame, action_context_snapshot, current_identity,
                                    frame_scope)
 from kernel.atomic import atomic_operation, check_deadline, long_atomic_operation, tighten_deadline
@@ -27,6 +28,8 @@ from kernel.entities.identifiers import ChunkId, IdentifierError
 from kernel.entities.meta import set_change_reporter
 from kernel.notifications import SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
+from kernel.serialization import kernel_deserialize_first_non_atomic
+from kernel.serialization.format import EMPTY_MAGIC
 from kernel.serialization.record import Record
 from kernel.snapshots import records as fr
 from kernel.snapshots.capture import (Planned, Selection, StateCollector, capture_activity, child_frame_record, coalesce,
@@ -86,6 +89,7 @@ class KernelSnapshotManager(KernelSubsystem):
         self._frames = Atomic(0)
         self._cascade = CaptureCascade(self)
         self._mirrors = MirrorContexts(self)
+        self._machine_passport_hash = None          # берётся в _start: акты ещё не стартовали
         #: Кадры детей с пометкой замера (записка §9.5): токен → источники каналов, чьи кадры уже пришли; кладёт
         #: поток читателя, ждёт поток-держатель на поточном событии.
         #: Кадры замера: поток читателя кладёт пары (токен, источник), поток-держатель разбирает (`Mailbox`, 1.15е §2.3).
@@ -106,6 +110,10 @@ class KernelSnapshotManager(KernelSubsystem):
         kernel.channels.register_request_handler(PROCESSES_REQUEST, self._facts.list_processes_async)
         kernel.channels.register_request_handler(CHUNK_WINDOW_REQUEST, self._read_chunk_window_async)
         kernel.world_lock.register_operation(OPERATION_CAPTURE_I, self._mirrors.capture_frozen)
+        # Паспорт машины — один раз на жизнь ядра (ТЗ 1.15ж, пакет 6.1; концепт 090 «Паспорт машины»): в каждый I- и
+        # P-кадр вшивается только его хеш; решений по нему ядро не принимает.
+        self._machine_passport_hash = kernel.acts.kernel_get_act_atomic(
+            act_names.MACHINE_PASSPORT_ACT_NAME).run().value.hash
 
     async def _read_chunk_window_async(self, request, _source):
         """Обработчик запроса окна тела чанка (ТЗ 1.15е §2.8): чанк по идентификатору в любой ленте мира →
@@ -337,7 +345,8 @@ class KernelSnapshotManager(KernelSubsystem):
                          module_hashes=tuple(sorted(kernel.modules.kernel_get_module_hashes_atomic().items())),
                          context_id=context.id,
                          selection=None if settings.rooms is None else tuple(room.value for room in settings.rooms),
-                         bodies_policy=settings.bodies, processes=settings.processes, coherence=context._coherence)
+                         bodies_policy=settings.bodies, processes=settings.processes, coherence=context._coherence,
+                         machine_passport_hash=self._machine_passport_hash)
 
     def _selection(self, context):
         return Selection(context.settings.rooms, self._kernel.activities)
@@ -479,7 +488,7 @@ class KernelSnapshotManager(KernelSubsystem):
         outcome = kernel.world_lock.kernel_run_under_world_lock_long_atomic(token, OPERATION_CAPTURE_I, arguments,
                                                                             local=local, abort_on_incomplete=False)
         tail, main = outcome.local_result
-        _kind, strict, names = main.header.fields[-1]
+        _kind, strict, names = fr.parse_header(main.header).coherence
         if not strict:
             self._notify(SEVERITY_WARNING, 'snapshots.freeze_incomplete',
                          f'снимок под мировым локом (контекст {context.id}, кадр I №{main.number}): без кадра к '
@@ -655,6 +664,17 @@ class KernelSnapshotManager(KernelSubsystem):
         return any(frame.kind == FRAME_SNAPSHOT_LOAD for frame in action_context_snapshot())
 
     # --- хранение ---
+
+    def kernel_read_frame_passport_hash_non_atomic(self, data):
+        """Хеш паспорта машины из байт кадра (концепт 090 «Паспорт машины», арх 090; ТЗ 1.15ж, пакет 6.1): разбирается
+        только первая запись — заголовок; вырожденный P заголовка не несёт → `None`; первая запись не заголовок кадра —
+        `ValueError`. Что делать с несовпадением хеша — решает читающий, ядро решений по нему не принимает."""
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError(f'байты кадра — bytes, получено {type(data).__name__}')
+        if bytes(data) == EMPTY_MAGIC:
+            return None
+        first, _end = kernel_deserialize_first_non_atomic(data)
+        return fr.parse_header(first).machine_passport_hash
 
     async def kernel_write_snapshot_async(self, frame, frame_path, bodies_dir):
         """Кадр в файл, отложенные тела — файлами по знакам в каталоге тел (тела раньше кадра); вернуть пути тел."""

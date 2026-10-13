@@ -270,6 +270,10 @@ class ModuleContext:
     def kernel_is_snapshot_loading_atomic(self):
         return self._invoke(self._kernel.snapshots.kernel_is_snapshot_loading_atomic)
 
+    @non_atomic_door
+    def kernel_read_frame_passport_hash_non_atomic(self, data):
+        return self._invoke(self._kernel.snapshots.kernel_read_frame_passport_hash_non_atomic, data)
+
     # --- modules ---
 
     @atomic_door

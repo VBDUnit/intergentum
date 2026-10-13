@@ -228,8 +228,9 @@ READERS = {
 }
 
 
-def _parse_block(data, offset, *, max_depth, max_block_bytes):
-    """Один блок с позиции `offset` → (значения, позиция за блоком). Вырожденный блок → ((), offset + 4)."""
+def _parse_block(data, offset, *, max_depth, max_block_bytes, first_only=False):
+    """Один блок с позиции `offset` → (значения, позиция за блоком). Вырожденный блок → ((), offset + 4).
+    `first_only` — разобрать только первое значение тела (конверт, свёртка и магии проверяются как всегда)."""
     view = memoryview(data)
     total = len(view)
     if offset < 0 or offset > total:
@@ -283,6 +284,8 @@ def _parse_block(data, offset, *, max_depth, max_block_bytes):
     block_end = end_at + len(fmt.END_MAGIC)
     parser = _Body(body, max_depth=max_depth, base=0 if compressed else body_start, compressed=compressed)
     try:
+        if first_only:
+            return ((parser.read_value(),) if parser.position < len(parser.data) else ()), block_end
         return parser.read_all(), block_end
     except SerializationError as error:
         error.block_end = block_end     # конверт цел — поток знает, где кончается негодный блок
@@ -295,6 +298,18 @@ def kernel_deserialize_non_atomic(data, offset=0, *, max_depth=fmt.DEFAULT_MAX_D
     if max_depth < 1:
         raise ValueError(f'предел глубины {max_depth}: не меньше 1')
     return _parse_block(data, offset, max_depth=max_depth, max_block_bytes=max_block_bytes)
+
+
+def kernel_deserialize_first_non_atomic(data, offset=0, *, max_depth=fmt.DEFAULT_MAX_DEPTH,
+                                        max_block_bytes=fmt.DEFAULT_MAX_BLOCK_BYTES):
+    """Первое значение блока 078 с позиции `offset` без разбора остальных → `(значение | None, позиция за
+    блоком)`; `None` — блок пуст (вырожденный). Конверт блока (магии, длина, свёртка тела) проверяется целиком, как
+    у полного чтения: разбор короче, доверия не меньше. Нужен заголовку кадра снимка (хеш паспорта машины без
+    полного декода кадра; ТЗ 1.15ж, пакет 6.1)."""
+    if max_depth < 1:
+        raise ValueError(f'предел глубины {max_depth}: не меньше 1')
+    values, end = _parse_block(data, offset, max_depth=max_depth, max_block_bytes=max_block_bytes, first_only=True)
+    return (values[0] if values else None), end
 
 
 def kernel_deserialize_value_non_atomic(data, offset=0, **options):

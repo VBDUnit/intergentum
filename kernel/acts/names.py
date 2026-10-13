@@ -45,6 +45,8 @@ PLATFORM_ACT_NAME = 'sys.platform'
 EXECUTABLE_ACT_NAME = 'sys.executable'
 #: ОЗУ машины — цели менеджера блоков.
 MEMORY_ACT_NAME = 'sys.memory.info'
+#: паспорт текущей машины и его хеш — хеш в каждом кадре снимка (ТЗ 1.15ж, пакет 6.1).
+MACHINE_PASSPORT_ACT_NAME = 'sys.machine.passport'
 
 # --- домен `fs`: файлы и папки (публичные; модуль работы с файлами затеняет их целиком) ---
 FS_BINARY_APPEND_ACT_NAME = 'fs.binary.append'
