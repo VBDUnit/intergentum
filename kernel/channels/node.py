@@ -30,6 +30,7 @@
 import asyncio
 
 from kernel import system_acts
+from kernel.acts.errors import TalonError
 from kernel.blocks.errors import BlockError
 from kernel.channels.errors import ChannelOverflowError, NoRouteError
 from kernel.atomic import detached_context
@@ -213,6 +214,8 @@ class WorldChannel:
             self._read_units()
         except Exception as error:                   # поток умер не по протоколу: канал закрыт громко, не навсегда открыт
             self._thread_failed('читатель', error)
+        finally:
+            self._release_side(self.endpoint.release_reader, 'читатель')
 
     def _write_loop(self):
         try:
@@ -220,8 +223,18 @@ class WorldChannel:
         except Exception as error:
             self._thread_failed('писатель', error)
         finally:
+            self._release_side(self.endpoint.release_writer, 'писатель')
             self._writer_exited.set(1)
             self._signal(self._writer_done)
+
+    def _release_side(self, release, who):
+        """Поток уходит — своя сторона точки отпускается им же (CH-11); отказ — громко, поток всё равно выходит."""
+        try:
+            release()
+        except (TalonError, OSError) as error:
+            self._manager.notify_warning('channels.release_failed',
+                                         f'канал «{self.name}»: {who} не отпустил свою сторону — {type(error).__name__}: '
+                                         f'{error}')
 
     def _thread_failed(self, who, error):
         self._error = error
@@ -449,6 +462,8 @@ class WorldChannel:
 
     def _write_units(self):
         while True:
+            if self.is_closed:                       # закрыт немедленно: неотправленное теряется (`close`)
+                return
             found, data = self._next_unit()
             if not found:
                 if self.is_closed or not self._kernel.is_alive():

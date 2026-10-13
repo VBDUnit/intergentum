@@ -26,11 +26,21 @@ class ChannelEndpoint:
         """Закрыть обе стороны. Идемпотентно."""
         raise NotImplementedError
 
+    def release_reader(self):
+        """Поток чтения уходит: отпустить ресурсы стороны чтения (ТЗ 1.15ж, пакет 2.10). По умолчанию — нечего."""
+
+    def release_writer(self):
+        """Поток записи уходит: отпустить ресурсы стороны записи. По умолчанию — нечего."""
+
 
 class ActEndpoint(ChannelEndpoint):
     """Конечная точка над талонами потоков (`stdio.self` или пайпы `ChildProcess`): чтение — `stdio.read.*_sync`,
     запись — `stdio.write_sync`. Талоны выданы идентичности создателя — потоки канала наследуют её контекстом.
-    `owns_talons=False` — талоны гасит их владелец (`ChildProcess.close_async`), точка только завершает чтение."""
+    `owns_talons=False` — талоны гасит их владелец (`ChildProcess.close_async`), точка только завершает чтение.
+
+    Гасит талоны тот, кто ими пользуется (ТЗ 1.15ж, пакет 2.10: CH-11): `close()` только ставит флаг; поток чтения на
+    выходе зовёт `release_reader`, поток записи — `release_writer`. Закрытие из цикла больше не гасит поток посреди
+    многошаговой записи, и талон чтения, взятый после закрытия, не остаётся в карантине навсегда."""
 
     def __init__(self, kernel, *, read_talon=None, write_talon=None, chunk_size, owns_talons=True, name):
         get = kernel.acts.kernel_get_act_atomic
@@ -54,6 +64,9 @@ class ActEndpoint(ChannelEndpoint):
         try:
             if self._reader is None:
                 self._reader = self._begin.run(self._read_talon, self._chunk).value
+                if self._closed:                     # закрыли между проверкой и началом чтения: талон — не держать
+                    self.release_reader()
+                    return None
             return self._next.run(self._reader, timeout).value
         except TalonError:
             return None                              # поток погашен владельцем — для читателя это конец
@@ -75,15 +88,19 @@ class ActEndpoint(ChannelEndpoint):
         self._safe_close(self._write_talon)
 
     def close(self):
-        if self._closed:
-            return
+        """Флаг «закрыта»: потоки увидят его на ближайшем шаге и отпустят свои талоны сами."""
         self._closed = True
+
+    def release_reader(self):
         reader, self._reader = self._reader, None
         if reader is not None:
             self._finish.run(reader)                 # повтор своего — тихий успех акта; чужой — громко (X-12)
         if self._owns:
-            self.close_write()
             self._safe_close(self._read_talon)
+
+    def release_writer(self):
+        if self._owns:
+            self.close_write()
 
     def _safe_close(self, talon):
         if talon is None:

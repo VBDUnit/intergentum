@@ -253,7 +253,9 @@ class KernelChannelManager(KernelSubsystem):
         try:
             self.kernel_attach_world_channel_atomic(channel, report)
         except ValueError:
-            endpoint.close()
+            endpoint.close()                         # потоков у канала нет — стороны отпускает открывший
+            endpoint.release_reader()
+            endpoint.release_writer()
             raise
         channel.start_threads()
         return channel
