@@ -37,8 +37,9 @@ def is_child_frame(kind=None, context_id=None):
 class _CascadeMixin(_SnapshotsMixin, _ChannelsMixin):
     def make_cascade_kernel(self, uplink=None, launch=None, **overrides):
         """Ядро с подсистемой снимков и каналами; `uplink` — протокол канала вверх (сторона ребёнка)."""
-        from tests.contract.kernel.snapshots._support import WARNING_THRESHOLD
+        from tests.contract.kernel.snapshots._support import WARNING_THRESHOLD, WATCHDOG_THRESHOLD
         overrides.setdefault('snapshot_module_state_warning', WARNING_THRESHOLD)
+        overrides.setdefault('atomic_act_threshold', WATCHDOG_THRESHOLD)
         overrides.setdefault('tools_timeout_tick', 0.05)
         return self.make_channels_kernel(uplink=uplink, launch=launch, **overrides)
 

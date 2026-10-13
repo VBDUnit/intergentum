@@ -31,6 +31,11 @@ SETS_DIR = os.path.join(fixtures.DUMMIES_DIR, GROUP)
 set_dir = functools.partial(fixtures.set_dir, GROUP)
 #: Порог замера функций состояния в тестах: медленная фикстура держит 30 мс, обычная — микросекунды.
 WARNING_THRESHOLD = 0.02
+#: Порог сторожа честности атомарных актов в тестах снимков: дедлайн теста. Тесты кадров проверяют механику кадров,
+#: а INFO сторожа (`acts.world_stalled`) — настоящий факт мира и ложится в разностный кадр: на голодающей машине
+#: (параллельные наборы, 4 ядра) атомарный акт стоял 0,36 с при пороге 0,3 с, и «пустой» P переставал быть пустым.
+#: Застой дольше дедлайна теста уронит тест и так; сам сторож проверяется в тестах менеджера актов.
+WATCHDOG_THRESHOLD = DEADLINE
 
 
 # --- вид мира по записям кадра: сравнение «до/после» загрузки без ссылок на живые объекты -------------------------
@@ -94,6 +99,7 @@ def body_bytes(values):
 class _SnapshotsMixin:
     def make_snapshot_kernel(self, **overrides):
         overrides.setdefault('snapshot_module_state_warning', WARNING_THRESHOLD)
+        overrides.setdefault('atomic_act_threshold', WATCHDOG_THRESHOLD)
         return self.make_tools_kernel(**overrides)
 
     @staticmethod
