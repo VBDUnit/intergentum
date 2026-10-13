@@ -92,7 +92,10 @@ LOAD_ADD = 'add'
 LOAD_MODES = (LOAD_REPLACE, LOAD_ADD)
 #: Оси правил слияния для непустого мира (арх 090 §6): добавленные → добавить / пропустить; удалённые → удалить /
 #: оставить; изменённые → версия снимка / живая.
-MERGE_ADDED = ('add', 'skip')
+#: Значения оси «добавленные».
+MERGE_ADD = 'add'
+MERGE_SKIP = 'skip'
+MERGE_ADDED = (MERGE_ADD, MERGE_SKIP)
 MERGE_REMOVED = ('delete', 'keep')
 MERGE_CHANGED = ('new', 'old')
 #: Режимы состояния модулей при загрузке (арх 060): грузить из снимка / не грузить.

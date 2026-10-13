@@ -72,7 +72,7 @@
 |---|---|---|
 | `AsyncObjectPool` | `sync/async_pool.py` | — |
 | `BusyCell` | `sync/busy_cell.py` | Входы и биты закрытия в одном слове; все операции — неблокирующие, из любого потока. |
-| `Mailbox` | `sync/mailbox.py` | — |
+| `Mailbox` | `sync/mailbox.py` | Почтовый ящик с двумя тропами побудки: кладут из любого потока, ждут из потока ОС или из корутины (арх 006). |
 | `ProcessIdentity` | `sync/world.py` | Личность процесса: pid + жетон старта (0 — ОС жетона не отдаёт, личность держится на одном pid). |
 | `World` | `sync/world.py` | Четыре вызываемых о внешнем мире и чистая логика личности процесса поверх них. |
 | `os_world` | `sync/os_world.py` | Мир текущего процесса на вызовах ОС: `os.getpid`, `time.monotonic`, сведения о процессах платформы. |
@@ -108,6 +108,55 @@
 | `detached_context` | `kernel/atomic.py` | Копия текущего контекста без флагов замка и обработчика — для задач, которые ставятся из-под замка. |
 | `atomic_operation` | `kernel/atomic.py` | `@atomic_operation("имя")` для `*_atomic`: захват замка, флаг, имя, кадр; тело — микросекунды. |
 | `long_atomic_operation` | `kernel/atomic.py` | `@long_atomic_operation("имя", deadline)` для `*_long_atomic`: то же плюс дедлайн и `check_deadline()`. |
+| `allowed_acts_scope` | `kernel/acts/scope.py` | `with allowed_acts_scope(("fs.*", "sys.time"))`: внутри разрешены только такие акты; `()` — никаких. |
+| `unrestricted_acts_scope` | `kernel/acts/scope.py` | `with unrestricted_acts_scope()`: ограничение снято на время блока. |
+| `current_restriction` | `kernel/acts/scope.py` | Действующий кортеж шаблонов или `None`. |
+| `reset_restriction` | `kernel/acts/scope.py` | Сбросить ограничение в текущем контексте (для `detached_context()` ядра). |
+| `is_allowed` | `kernel/acts/scope.py` | — |
+
+## Язык системы
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `language_code` | `kernel/language.py` | Код языка из текста локали (`ru_RU.UTF-8`, `Russian_Russia.1251`, `en-US`) или `None`. |
+| `pick_text` | `kernel/language.py` | Значение словаря языков с одной цепочкой отката: язык → язык системы → английский → первое имеющееся; |
+| `check_language_bank` | `kernel/language.py` | Гейт словаря «код языка → значение»: словарь не пуст, ключи — коды языков строками, каждое значение проходит |
+| `resolve_language` | `kernel/language.py` | Язык системы по настройке и тексту локали ОС. |
+
+## Реестры сущностей
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `EntityRegistry` | `kernel/registry.py` | Реестр ключ → сущность: мутации — под `KernelLock` у вызывающего, чтения — по опубликованному снимку. |
+| `emit_registry_before` | `kernel/registry.py` | Событие «перед …» реестра (регистрация, удаление, изменение): нагрузка собирается лениво; вето синхронного |
+| `emit_registry_after` | `kernel/registry.py` | Событие «после …» реестра: операция состоялась, вето отменить её не может — одно предупреждение `code` |
+| `wait_idle_async` | `kernel/registry.py` | Ждать квантами на событии `changes`, пока `busy()` (ТЗ 1.15ж, пакет 2.1: MM-07 — один цикл «закрыть — ждать — |
+
+## Каркас подсистем
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `KernelSubsystem` | `kernel/subsystem.py` | Базовый класс подсистем; конструктор наследника делает только своё — связи в `_start()`. |
+
+## Время, случайность и процесс
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `KernelActsNotReadyError` | `kernel/system_acts.py` | Обращение ядра к системному акту до старта менеджера актов (или после его завершения). |
+| `bind` | `kernel/system_acts.py` | Привязать акты (объекты `ExternalAct`) — зовёт менеджер актов в конце своего `_start()`. |
+| `unbind` | `kernel/system_acts.py` | — |
+| `is_bound` | `kernel/system_acts.py` | — |
+| `monotonic` | `kernel/system_acts.py` | Монотонные секунды актом `sys.time.monotonic`. |
+| `monotonic_or_none` | `kernel/system_acts.py` | То же, но до привязки — `None` (сторожа, которым до старта актов мерить нечего). |
+| `local_datetime` | `kernel/system_acts.py` | Местное время как `datetime` с поясом (актом `sys.time.local`) — единственное представление времени у |
+| `local_datetime_or_none` | `kernel/system_acts.py` | То же, но до привязки актов — `None` (оповещения и записи фазы сборки). |
+| `wall_clock_text` | `kernel/system_acts.py` | `ЧЧ:ММ:СС.ммм` местного времени — только для строк boot-лога (человеку в файл), не для хранения. |
+| `wall_clock_text_or_dash` | `kernel/system_acts.py` | Метка времени или прочерк до старта менеджера актов (строки boot-лога фазы сборки). |
+| `random_bytes` | `kernel/system_acts.py` | Случайные байты актом `sys.random.bytes` — зерно генератора ядра, одно обращение за жизнь процесса. |
+| `pid` | `kernel/system_acts.py` | — |
+| `process_alive` | `kernel/system_acts.py` | Жив ли процесс `pid` — актом `sys.process.alive`. |
+| `process_start_token` | `kernel/system_acts.py` | Жетон старта процесса `pid` или `None` — актом `sys.process.start_token`. |
+| `world` | `kernel/system_acts.py` | Мир для примитивов слоя `sync/`: четыре вопроса — четыре акта; до привязки актов — ошибка. |
 
 ## Потоки и задачи
 
@@ -122,23 +171,16 @@
 | `schedule_or_defer_detached_kernel_task` | `kernel/tasks.py` | `schedule_or_defer_kernel_task` с отсоединённым контекстом (`detached_context`): одна дверь для постановки из |
 | `schedule_or_defer_kernel_task` | `kernel/tasks.py` | Поставить `fn(*args)` задачей ядра сейчас, если цикл известен; иначе — прицепиться к работающему циклу |
 
-## Реестры сущностей
+## Помощники тел актов
 
 | Имя | Файл | Что это |
 |---|---|---|
-| `EntityRegistry` | `kernel/registry.py` | Реестр ключ → сущность: мутации — под `KernelLock` у вызывающего, чтения — по опубликованному снимку. |
-| `emit_registry_before` | `kernel/registry.py` | Событие «перед …» реестра (регистрация, удаление, изменение): нагрузка собирается лениво; вето синхронного |
-| `emit_registry_after` | `kernel/registry.py` | Событие «после …» реестра: операция состоялась, вето отменить её не может — одно предупреждение `code` |
-| `wait_idle_async` | `kernel/registry.py` | Ждать квантами на событии `changes`, пока `busy()` (ТЗ 1.15ж, пакет 2.1: MM-07 — один цикл «закрыть — ждать — |
-
-## Язык системы
-
-| Имя | Файл | Что это |
-|---|---|---|
-| `language_code` | `kernel/language.py` | Код языка из текста локали (`ru_RU.UTF-8`, `Russian_Russia.1251`, `en-US`) или `None`. |
-| `pick_text` | `kernel/language.py` | Значение словаря языков с одной цепочкой отката: язык → язык системы → английский → первое имеющееся; |
-| `check_language_bank` | `kernel/language.py` | Гейт словаря «код языка → значение»: словарь не пуст, ключи — коды языков строками, каждое значение проходит |
-| `resolve_language` | `kernel/language.py` | Язык системы по настройке и тексту локали ОС. |
+| `check_path` | `kernel/acts/builtin/_shared.py` | — |
+| `check_bytes` | `kernel/acts/builtin/_shared.py` | — |
+| `diag` | `kernel/acts/builtin/_shared.py` | Ошибка ОС → та же ошибка с человеческим текстом и путём; незнакомая — как есть. |
+| `step_sanity` | `kernel/acts/builtin/_shared.py` | `sanity` блокирующего шага тела акта в пуле: «дедлайн ещё не истёк» по часам ОС (тело акта и есть внешний мир; |
+| `open_at` | `kernel/acts/builtin/_shared.py` | Открыть файл и встать на смещение; ошибки ОС — диагностируемые. |
+| `read_window` | `kernel/acts/builtin/_shared.py` | Прочитать `length` байт со смещения `offset` (`None` — до конца файла); ошибки ОС — диагностируемые. |
 
 ## Алгоритмы над данными
 
@@ -188,14 +230,3 @@
 | `matches` | `kernel/lib/wildcards.py` | Подходит ли `text` под `pattern` целиком. |
 | `matches_any` | `kernel/lib/wildcards.py` | Подходит ли строка хотя бы под один шаблон кортежа (объединение по «или»). |
 | `check_patterns` | `kernel/lib/wildcards.py` | Проверить кортеж шаблонов: непустые строки; вернуть кортеж. |
-
-## Помощники тел актов
-
-| Имя | Файл | Что это |
-|---|---|---|
-| `check_path` | `kernel/acts/builtin/_shared.py` | — |
-| `check_bytes` | `kernel/acts/builtin/_shared.py` | — |
-| `diag` | `kernel/acts/builtin/_shared.py` | Ошибка ОС → та же ошибка с человеческим текстом и путём; незнакомая — как есть. |
-| `step_sanity` | `kernel/acts/builtin/_shared.py` | `sanity` блокирующего шага тела акта в пуле: «дедлайн ещё не истёк» по часам ОС (тело акта и есть внешний мир; |
-| `open_at` | `kernel/acts/builtin/_shared.py` | Открыть файл и встать на смещение; ошибки ОС — диагностируемые. |
-| `read_window` | `kernel/acts/builtin/_shared.py` | Прочитать `length` байт со смещения `offset` (`None` — до конца файла); ошибки ОС — диагностируемые. |

@@ -10,6 +10,7 @@
 конвейера акта до события «перед» (`kernel/acts/act.py`). Переменная едет в задачи копией контекста и в потоки
 обёртками слоя `sync/`; `detached_context()` ядра сбрасывает её, как флаги замка.
 """
+#: MECHANISM: Идентичность и контекст
 import contextvars
 
 from kernel.lib import wildcards

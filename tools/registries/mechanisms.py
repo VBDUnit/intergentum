@@ -2,10 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Реестр готовых механизмов: что исполнитель обязан взять, а не написать заново (плашка п.18; ТЗ ревизии 1.1–1.10 §4.6).
 
-Собирается из публичных имён слоя `sync/` (`__all__`), либ ядра `kernel/lib/*.py`, двери задач `kernel/tasks.py`,
-каркаса реестра `kernel/registry.py`, контекста действия `kernel/action_context.py`, атомарности `kernel/atomic.py`,
-языка `kernel/language.py` и общих помощников тел встроенных актов `kernel/acts/builtin/_shared.py`: имя → файл → первая строка докстринга. Руками не
-правится: новый механизм попадает сюда сам, как только у него есть публичное имя и докстринг.
+Собирается из публичных имён слоя `sync/` (`__all__`), либ ядра `kernel/lib/*.py` и файлов ядра с пометкой
+`#: MECHANISM: <секция>` в шапке (ТЗ 1.15ж, пакет 4.9): имя → файл → первая строка докстринга. Руками не правится:
+новый механизм попадает сюда сам, как только у его файла есть пометка, у него — публичное имя и докстринг.
 """
 import ast
 import importlib
@@ -14,15 +13,36 @@ import sys
 import types
 
 HEADER = '# Реестр готовых механизмов (генерируется `tools/registries/mechanisms.py`; руками не править)'
-#: Секции реестра: заголовок → файлы ядра, чьи публичные имена в неё попадают.
-KERNEL_SECTIONS = (
-    ('Идентичность и контекст', ('kernel/action_context.py', 'kernel/atomic.py')),
-    ('Потоки и задачи', ('kernel/tasks.py',)),
-    ('Реестры сущностей', ('kernel/registry.py',)),
-    ('Язык системы', ('kernel/language.py',)),
-    ('Алгоритмы над данными', None),                      # kernel/lib/*.py
-    ('Помощники тел актов', ('kernel/acts/builtin/_shared.py',)),
-)
+#: Пометка файла ядра, чьи публичные имена — механизмы (ТЗ 1.15ж, пакет 4.9: X-16): `#: MECHANISM: <секция>` в шапке
+#: модуля. Ручного списка файлов нет: новая дверь попадает в реестр вместе с пометкой своего файла.
+MARK = '#: MECHANISM:'
+#: Сколько первых строк файла просматривается в поисках пометки — шапка модуля, не тело.
+MARK_LINES = 40
+#: Либы ядра — секция по положению (`kernel/lib/*.py`), без пометки.
+LIB_SECTION = 'Алгоритмы над данными'
+
+
+def _marked_sections(root):
+    """`{секция: [файлы]}` по пометкам в шапках файлов `kernel/` (кроме `kernel/lib/`) в порядке обхода."""
+    sections = {}
+    kernel_root = os.path.join(root, 'kernel')
+    for folder, dirs, files in os.walk(kernel_root):
+        dirs[:] = sorted(d for d in dirs if d != '__pycache__' and not d.startswith('.'))
+        rel_folder = os.path.relpath(folder, root).replace(os.sep, '/')
+        if rel_folder == 'kernel/lib' or rel_folder.startswith('kernel/lib/'):
+            continue
+        for name in sorted(files):
+            if not name.endswith('.py'):
+                continue
+            rel = f'{rel_folder}/{name}'
+            with open(os.path.join(folder, name), encoding='utf-8') as f:
+                head = [next(f, '') for _ in range(MARK_LINES)]
+            for line in head:
+                if line.startswith(MARK):
+                    sections.setdefault(line[len(MARK):].strip(), []).append(rel)
+                    break
+    return sections
+
 #: Разбивка слоя `sync/` по модулям-источникам.
 SYNC_SECTIONS = (
     ('Ожидание и замки', ('sync.base', 'sync.locks', 'sync.signals', 'sync.async_floor', 'sync.interprocess',
@@ -92,10 +112,12 @@ def update(root: str) -> str:
     for title, rows in _sync_rows(root).items():
         if rows:
             lines += [f'## {title} (слой `sync/`)', ''] + _table(rows) + ['']
-    for title, files in KERNEL_SECTIONS:
-        if files is None:
-            files = tuple(sorted(f'kernel/lib/{name}' for name in os.listdir(os.path.join(root, 'kernel', 'lib'))
-                                 if name.endswith('.py') and name != '__init__.py'))
+    sections = list(_marked_sections(root).items())
+    lib_folder = os.path.join(root, 'kernel', 'lib')
+    if os.path.isdir(lib_folder):
+        sections.append((LIB_SECTION, tuple(sorted(f'kernel/lib/{name}' for name in os.listdir(lib_folder)
+                                                   if name.endswith('.py') and name != '__init__.py'))))
+    for title, files in sections:
         rows = []
         for rel in files:
             if os.path.exists(os.path.join(root, rel)):

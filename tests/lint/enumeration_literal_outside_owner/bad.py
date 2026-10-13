@@ -18,3 +18,8 @@ def frame(name):
 
 def reserved(name):
     return name.startswith('kernel_')  # НАРУШЕНИЕ
+
+
+def reaction(settings):
+    """Реакция настройки литералом вместо константы владельца (ТЗ 1.15ж, пакет 4.9: S-11)."""
+    return settings.block_corrupted_reaction == 'raise'  # НАРУШЕНИЕ

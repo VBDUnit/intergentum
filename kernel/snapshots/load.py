@@ -39,7 +39,7 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.snapshots import records as fr
 from kernel.snapshots.capture import Selection
 from kernel.snapshots.model import (CONTAINER_BODIES_REFUSE, CONTAINER_BODIES_STUB, LOAD_ADD, LOAD_REPLACE,
-                                    MODULE_STATE_LOAD, SNAPSHOT_LOADED, SNAPSHOT_LOADING, TOOL_ACTIVITY_RESTORING,
+                                    MERGE_SKIP, MODULE_STATE_LOAD, SNAPSHOT_LOADED, SNAPSHOT_LOADING, TOOL_ACTIVITY_RESTORING,
                                     LoadParamsError, MaterializedConsumedError, SnapshotCollisionError,
                                     SnapshotContainerBodiesError, SnapshotLoadedPayload, SnapshotLoadingPayload,
                                     SnapshotMergeRulesError, SnapshotReferenceError, SnapshotRoomSelectionError,
@@ -304,7 +304,7 @@ class SnapshotLoader:
                         done.add(activity.root_id)
                     continue
                 self._activities.kernel_finish_activity_atomic(activity.identifier)
-            elif merge is not None and merge.added == 'skip':
+            elif merge is not None and merge.added == MERGE_SKIP:
                 skipped.add(activity.identifier)
                 if activity.kind == ROOM:
                     skipped.add(activity.root_id)

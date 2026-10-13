@@ -17,6 +17,7 @@
 обработчик падения по умолчанию — ERROR `kernel.task_failed` с именем задачи и ошибкой; отмена — штатный финал;
 после остановки ядра оповещений нет (кольцо мёртво).
 """
+#: MECHANISM: Потоки и задачи
 import contextvars
 
 from kernel.action_context import ActionFrame, FRAME_TASK, frame_scope

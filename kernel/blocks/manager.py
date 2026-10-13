@@ -40,6 +40,7 @@ from kernel.blocks.model import (ALWAYS_COLD, ALWAYS_HOT, CHANGING, COLD, FILE_L
                                  FileBacking, FileUse, FullBody, Header, RemoteSource, SwapState, TemperatureOutcome)
 from kernel.entities.random import process_random_bytes
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
+from kernel.settings import REACTION_RAISE, REACTION_REFUSE, REACTION_WARN
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
 from sync.async_floor import AsyncLock
@@ -274,7 +275,7 @@ class KernelBlockManager(KernelSubsystem):
 
     def _react_corrupted(self, block):
         """Реакция на взведённый флаг при чтении (арх 010 §5); под `KernelLock`."""
-        if self._reaction == 'raise':
+        if self._reaction == REACTION_RAISE:
             raise BlockCorruptedError(block._key, block._corruption_reason)
         self._warn_limited(block)
 
@@ -302,7 +303,7 @@ class KernelBlockManager(KernelSubsystem):
             mutable = True
         storage = FullBody(data, header)
         if category == ALWAYS_COLD and self._swap_dir is None:
-            if self._settings.block_no_swap_policy == 'refuse':
+            if self._settings.block_no_swap_policy == REACTION_REFUSE:
                 raise BlockSourceError(f'блок из {size} байт вечно холодный (порог {self._threshold}), а своп выключен '
                                        f'(block_swap_dir не задан): создание отвергнуто (block_no_swap_policy=refuse)')
             mutable = False                                 # keep_hot: остаётся горячим навсегда
@@ -499,7 +500,7 @@ class KernelBlockManager(KernelSubsystem):
 
     async def _create_link_async(self, path, fingerprint):
         size = fingerprint[0]
-        if (self._settings.block_watch_exhausted_reaction == 'raise' and not self._watched.contains(path)
+        if (self._settings.block_watch_exhausted_reaction == REACTION_RAISE and not self._watched.contains(path)
                 and not self._watch_room(FILE_LINK)):
             raise BlockWatchLimitError(f'{path}: потолок наблюдений block_watch_limit='
                                        f'{self._settings.block_watch_limit} исчерпан, вытеснить нечего: блок-ссылка '
@@ -615,7 +616,7 @@ class KernelBlockManager(KernelSubsystem):
             return _REFUSE, f'блок {block._key}: идёт охлаждение, нагрев позже'
         if block.is_hot:
             return _DONE, 'уже горячий'
-        if block._corrupted and self._reaction == 'raise':
+        if block._corrupted and self._reaction == REACTION_RAISE:
             return _REFUSE, f'блок {block._key} ошибочный ({block._corruption_reason}): при реакции raise не греется'
         if block._file is None:
             if block._remote is None:
@@ -715,7 +716,7 @@ class KernelBlockManager(KernelSubsystem):
 
     async def _warm_async(self, block):
         if block._corrupted:
-            if self._reaction == 'raise':
+            if self._reaction == REACTION_RAISE:
                 return TemperatureOutcome(False, False, f'блок {block._key} ошибочный: при реакции raise не греется')
             backing = block._file
             if backing is not None:
@@ -749,7 +750,7 @@ class KernelBlockManager(KernelSubsystem):
                 return TemperatureOutcome(False, False, 'файл блока отсутствует')
             if before != backing.fingerprint:
                 self.kernel_mark_block_corrupted_atomic(block, self._describe_mismatch(backing.fingerprint, before))
-                if self._reaction == 'raise':
+                if self._reaction == REACTION_RAISE:
                     return TemperatureOutcome(False, False, 'файл блока изменён снаружи')
             # Одно чтение на всё тело: клон на границе акта — единственная копия, `bytes` становится хранилищем.
             body = (await self._act(act_names.BLOCK_WARM_ACT_NAME).run_async(path, 0, size)).value
@@ -1068,7 +1069,7 @@ class KernelBlockManager(KernelSubsystem):
         if use.kind == FILE_SWAP:
             raise BlockSwapFileError(f'{act_name}: {path} — своп-файл ядра, для fs.* закрыт (концепт 010)')
         if use.used and mutating:
-            if self._settings.block_linked_file_write == 'refuse':
+            if self._settings.block_linked_file_write == REACTION_REFUSE:
                 raise BlockLinkedFileError(f'{act_name}: файл {path} используется блоком ({use.kind}); изменение '
                                            f'отвергнуто (block_linked_file_write=refuse)')
             self._notify(SEVERITY_WARNING, 'blocks.linked_file_write',
@@ -1097,7 +1098,7 @@ class KernelBlockManager(KernelSubsystem):
             victim = self._evictable_swap_watch() if kind == FILE_LINK else None
             if victim is None:
                 self._watch_skipped.increment()
-                if kind == FILE_LINK and self._settings.block_watch_exhausted_reaction == 'warn':
+                if kind == FILE_LINK and self._settings.block_watch_exhausted_reaction == REACTION_WARN:
                     self._notify(SEVERITY_WARNING, 'blocks.watch_limit',
                                  f'потолок наблюдений block_watch_limit={self._settings.block_watch_limit} исчерпан: '
                                  f'файл-ссылка {path} без наблюдения (сверка отпечатков остаётся)')
@@ -1369,7 +1370,7 @@ class KernelBlockManager(KernelSubsystem):
                     aged += 1
         forced, cool, warm, drops, twins = [], [], [], [], []
         twins_bytes = 0
-        raise_mode = self._reaction == 'raise'
+        raise_mode = self._reaction == REACTION_RAISE
         for slot, block, hot in entries:
             idle_op = block._op.get() is None and slot.failed_until_tick <= tick
             if slot.category == CHANGING and idle_op:

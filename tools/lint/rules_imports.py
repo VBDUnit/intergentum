@@ -54,6 +54,8 @@ OS_PURE = frozenset((
 #: тропа, которой ядро сообщает о баге самих актов (вердикт архитектора по A-01); там же — прямая запись boot-лога,
 #: пока менеджера актов нет (вердикт по A-02). Оба места — белый список канона (правит архитектор).
 PROCESS_STREAMS = ('sys.stdin', 'sys.stdout', 'sys.stderr')
+#: Факты процесса и платформы — тоже внешний мир: их дают акты `sys.*` (ТЗ 1.15ж, пакет 4.9: X-23).
+PROCESS_FACTS = ('sys.argv', 'sys.orig_argv', 'sys.executable', 'sys.platform')
 PRE_ACTS_WORLD_FILES = ('kernel/notifications.py', 'kernel/bootlog.py')
 #: Сторона БЕЗ ЯДРА (воркер пула) — белый список концепта 041 («Ключевые правила», п.1): канал байт на сырых
 #: дескрипторах (`DescriptorChannel`, `kernel/transport/channel.py`) существует только у стороны без ядра и сам
@@ -70,6 +72,12 @@ WORLD_PREFIXES = (
     'os.getenv', 'os.putenv', 'os.system', 'shutil.', 'socket.', 'subprocess.', 'urllib.',
     'time.time', 'time.sleep', 'time.monotonic', 'datetime.now', 'datetime.utcnow',
     'datetime.datetime.now', 'datetime.datetime.utcnow', 'random.', 'secrets.',
+    # Дыры, найденные ревью (ТЗ 1.15ж, пакет 4.9: X-23): «сегодня» — те же часы; процессы и сеть цикла событий;
+    # открытие файла мимо встроенной `open`.
+    'datetime.date.today', 'datetime.datetime.today', 'date.today', 'datetime.today',
+    'asyncio.create_subprocess_exec', 'asyncio.create_subprocess_shell', 'asyncio.open_connection',
+    'asyncio.start_server', 'asyncio.open_unix_connection', 'asyncio.start_unix_server',
+    'io.open', 'codecs.open', 'builtins.open',
 )
 #: Встроенные функции-двери наружу.
 WORLD_BUILTINS = ('open', 'input', 'eval', 'exec')
@@ -199,6 +207,9 @@ def _check_outside_world(unit):
         elif (isinstance(node.func, ast.Name) and node.func.id in WORLD_BUILTINS
               and not (node.func.id == 'open' and unit.rel in PRE_ACTS_WORLD_FILES)):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, node.func.id + '()'))
+        elif _is_getattr_of_os(node):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD,
+                                 f"getattr(os, {node.args[1].value!r})"))
     seen = set()
     for node in ast.walk(unit.tree):
         if not isinstance(node, ast.Attribute):
@@ -215,7 +226,17 @@ def _check_outside_world(unit):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
         elif full in PROCESS_STREAMS and unit.rel not in PRE_ACTS_WORLD_FILES:
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
+        elif full in PROCESS_FACTS:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
     return out
+
+
+def _is_getattr_of_os(node):
+    """`getattr(os, 'имя')` — тот же атрибут `os.имя`, спрятанный строкой; чистые функции путей — можно."""
+    return (isinstance(node.func, ast.Name) and node.func.id == 'getattr' and len(node.args) >= 2
+            and isinstance(node.args[0], ast.Name) and node.args[0].id == 'os'
+            and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str)
+            and f'os.{node.args[1].value}' not in OS_PURE)
 
 
 #: Динамический импорт обходит любой запрет по имени модуля. Единственное место, где он нужен ядру, — ленивая

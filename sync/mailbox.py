@@ -30,6 +30,8 @@ def _check_deadline(deadline):
 
 
 class Mailbox:
+    """Почтовый ящик с двумя тропами побудки: кладут из любого потока, ждут из потока ОС или из корутины (арх 006)."""
+
     __slots__ = ('_name', '_quantum', '_items', '_signal', '_async_signal', '_loop')
 
     def __init__(self, name, *, loop=None, quantum=None):

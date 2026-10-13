@@ -190,6 +190,7 @@ RULE_FOREIGN_PRIVATE = Rule(
 _NOTIFICATIONS = ('kernel/notifications.py',)
 _CONTEXT = ('kernel/action_context.py',)
 _ATOMIC = ('kernel/atomic.py',)
+_SETTINGS = ('kernel/settings.py',)
 ENUMERATION_OWNERS = {
     'TRACE': _NOTIFICATIONS, 'DEBUG': _NOTIFICATIONS, 'INFO': _NOTIFICATIONS, 'WARNING': _NOTIFICATIONS,
     'ERROR': _NOTIFICATIONS, 'CRITICAL': _NOTIFICATIONS,
@@ -198,6 +199,10 @@ ENUMERATION_OWNERS = {
     'act': _CONTEXT + _ATOMIC,                      # вид кадра и вид гейта — два перечисления с общим словом
     'atomic_act': _ATOMIC, 'iterative_search': _ATOMIC, 'long_atomic': _ATOMIC, 'task_wait': _ATOMIC,
     'kernel_': ('kernel/lib/names.py',),
+    # Реакции настроек менеджера блоков (ТЗ 1.15ж, пакет 4.9: S-11): владелец — таблица настроек.
+    # «Отказ» — слово трёх перечислений: реакция настройки, исход решения о температуре блока, политики снимков.
+    'warn': _SETTINGS, 'raise': _SETTINGS, 'keep_hot': _SETTINGS,
+    'refuse': _SETTINGS + ('kernel/blocks/manager.py', 'kernel/snapshots/model.py'),
 }
 SRC_ENUMERATIONS = 'навык general-coding §8 (имена — по файлам); концепт 040 (уровни оповещений); арх 040 §2.1 (виды кадров)'
 

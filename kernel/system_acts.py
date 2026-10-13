@@ -12,6 +12,7 @@
 `sys.time.monotonic`, `sys.process.alive`, `sys.process.start_token`). Исключения — только там, где актов нет
 или где акт звал бы акт: сборка ядра до старта менеджера актов и тела встроенных актов берут `sync.os_world`.
 """
+#: MECHANISM: Время, случайность и процесс
 
 import datetime
 

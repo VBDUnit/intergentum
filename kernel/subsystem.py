@@ -10,6 +10,7 @@
 `*_atomic` обязан нести `@atomic_operation`, `*_long_atomic` — `@long_atomic_operation`; иначе класс не
 создаётся (импорт падает). Линтер можно не запустить — импорт нельзя.
 """
+#: MECHANISM: Каркас подсистем
 from kernel.atomic import ATOMIC_MARKER, LONG_ATOMIC_MARKER, AtomicPostfixError
 
 

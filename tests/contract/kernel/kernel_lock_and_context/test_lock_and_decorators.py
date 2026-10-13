@@ -162,10 +162,11 @@ class LongHoldGuardTest(KernelContractCase):
         kernel = self.make_kernel(settings=settings(long_hold_threshold=0.002), subsystems=SUBSYSTEMS)
         ops = kernel.subsystem('ops')
         self.assertEqual(ops.busy_atomic(0.01), 'busy')
-        warnings = [e for e in kernel.notifications.ring_snapshot() if e.code == 'kernel.lock.long_hold']
+        # Порог 2 мс: под нагрузкой его по праву превышает и чужая операция (сборка ядра) — считаются только свои.
+        warnings = [e for e in kernel.notifications.ring_snapshot()
+                    if e.code == 'kernel.lock.long_hold' and 'ops.busy' in str(e.payload)]
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0].severity, 'WARNING')
-        self.assertIn('ops.busy', str(warnings[0].payload))
 
     def test_short_hold_is_silent(self):
         kernel = self.make_kernel(settings=settings(long_hold_threshold=0.5), subsystems=SUBSYSTEMS)

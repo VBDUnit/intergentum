@@ -11,6 +11,14 @@ CONFIG_RESTART = 'restart'
 CONFIG_FIXED = 'fixed'
 CONFIG_CLASSES = (CONFIG_LIVE, CONFIG_RESTART, CONFIG_FIXED)
 
+#: Реакции настроек менеджера блоков — одно имя на всю систему (ТЗ 1.15ж, пакет 4.9: S-11): владелец значения —
+#: таблица настроек, читатели сравнивают с константой, не с литералом.
+REACTION_WARN = 'warn'
+REACTION_RAISE = 'raise'
+REACTION_REFUSE = 'refuse'
+REACTION_IGNORE = 'ignore'
+REACTION_KEEP_HOT = 'keep_hot'
+
 KIB = 1024
 MIB = 1024 * KIB
 GIB = 1024 * MIB
@@ -35,7 +43,7 @@ BLOCK_SETTING_SPECS = {
     # Период фонового такта — минута (концепт 010 «Частота фоновой проверки»).
     'block_swap_period': (60.0, 'positive_seconds'),
     # Реакция на флаг «ошибочный»: `warn` — чтение с предупреждением, `raise` — исключение (арх 010 §4).
-    'block_corrupted_reaction': ('warn', ('warn', 'raise')),
+    'block_corrupted_reaction': (REACTION_WARN, (REACTION_WARN, REACTION_RAISE)),
     # Предупреждений о чтении ошибочного блока — не больше N на блок за такт (вердикт 1.6 п.8): шторм не сигнал.
     'block_corrupted_warnings_per_tick': (1, 'positive_int'),
     # Кусочный хеш — по умолчанию выключен: ресурсоёмок (концепт 010 «Проверка хеша файла»).
@@ -49,11 +57,11 @@ BLOCK_SETTING_SPECS = {
     # Каталог свопа (абсолютный путь); `None` — своп выключен (WARNING при старте).
     'block_swap_dir': (None, 'optional_str'),
     # Своп выключен, а блок из байт вечно холодный: `refuse` — отказ, `keep_hot` — горячим с WARNING (вердикт п.12).
-    'block_no_swap_policy': ('refuse', ('refuse', 'keep_hot')),
+    'block_no_swap_policy': (REACTION_REFUSE, (REACTION_REFUSE, REACTION_KEEP_HOT)),
     # Бюджет своп-двойников горячих блоков: по умолчанию равен цели (32 ГиБ); сверх — удаляются давние (вердикт п.10).
     'block_swap_twin_budget': (32 * GIB, 'non_negative_int'),
     # Запись в файл под блоком-ссылкой публичным актом: `warn` — оповещение (по умолчанию), `refuse` — отказ (040 §6.2).
-    'block_linked_file_write': ('warn', ('warn', 'refuse')),
+    'block_linked_file_write': (REACTION_WARN, (REACTION_WARN, REACTION_REFUSE)),
     # Изменение наблюдаемого файла помечает блок ошибочным — по умолчанию выключено (концепт 010 «Меры защиты»).
     'block_watch_marks_corrupted': (False, 'bool'),
     # Разделяемый лок файла-ссылки на POSIX — по умолчанию выключен: дескриптор на каждую ссылку (вердикт п.5).
@@ -63,7 +71,7 @@ BLOCK_SETTING_SPECS = {
     'block_watch_limit': (512, 'positive_int'),
     # Ссылке не хватило наблюдения и вытеснять нечего: `ignore` — молча, `warn` — WARNING (по умолчанию),
     # `raise` — отказ создать блок-ссылку. Наблюдение — помощь, не защита: сверка отпечатков работает и без него.
-    'block_watch_exhausted_reaction': ('warn', ('ignore', 'warn', 'raise')),
+    'block_watch_exhausted_reaction': (REACTION_WARN, (REACTION_IGNORE, REACTION_WARN, REACTION_RAISE)),
 }
 BLOCK_SETTINGS = tuple(BLOCK_SETTING_SPECS)
 
