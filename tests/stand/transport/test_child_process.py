@@ -114,6 +114,24 @@ class NativeChildTest(TransportAsyncContractCase):
         self.assertEqual(store.talon_count(), 0, 'талоны процесса и потоков погашены')
 
 
+class OwnCloseTest(TransportAsyncContractCase):
+    """ТЗ 1.15ж, пакет 1.4 (TRN-11): штатное закрытие владельцем отзывает талоны потоков посреди чтения — это
+    своё закрытие, конец потока без единого WARNING (ни у читателя канала, ни у чтения stderr)."""
+
+    async def test_own_close_revokes_the_talons_quietly(self):
+        kernel = self.make_transport_kernel()
+        with as_module('owner'):
+            child = await ChildProcess.spawn_async(kernel, NATIVE_CHILD, cwd=ROOT, env=env(), name='quiet')
+            link = self.transceiver(child.channel(), self.native_protocol(kernel), kernel=kernel,
+                                    alive=child.alive_non_atomic, name='to-quiet')
+            await link.send_object_async({'value': 9})
+            self.assertEqual((await within(link.pop_object_async()))['value'], 9)
+            await link.close_async()
+            await child.close_async(kill_timeout=CHILD_DEADLINE)
+        self.assertTrue(await child.wait_stderr_async(CHILD_DEADLINE))
+        self.assert_no_warnings(kernel)
+
+
 class TextChildTest(TransportAsyncContractCase):
     async def _spawn(self, kernel):
         with as_module('owner'):

@@ -11,6 +11,7 @@ import contextvars
 from kernel import system_acts
 from kernel.acts import TalonError
 from kernel.acts import names as act_names
+from kernel.notifications import SEVERITY_WARNING
 from kernel.transport.act_channel import ActStdioChannel
 from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle
@@ -123,7 +124,10 @@ class ChildProcess:
                         self._stderr.append(last[-self._stderr_limit:])
                         self._stderr_size = len(self._stderr[0])
                     self._feed_lines(piece)
-        except TalonError:
+        except TalonError as error:
+            if not self._closed:                  # талоны отозваны снаружи при живом ребёнке — не молчать
+                self._notify_warning('transport.stderr_lost',
+                                     f'дочерний процесс «{self._name}»: чтение stderr прервано — {error}')
             return
         finally:
             if self._stderr_partial:
@@ -181,11 +185,19 @@ class ChildProcess:
 
     # --- закрытие ---
 
+    def _notify_warning(self, code, text):
+        kernel = self._kernel
+        if kernel.is_alive():
+            kernel.notifications.kernel_notify_atomic(SEVERITY_WARNING, code, text, source='transport')
+
     def _close_talon(self, talon):
+        """Погасить талон потока при закрытии без канала; талон уже отозван снаружи — WARNING, не тишина
+        (повторное закрытие своё отсекает `_closed`)."""
         try:
             self._close_act.run(talon)
-        except TalonError:
-            pass
+        except TalonError as error:
+            self._notify_warning('transport.talon_lost', f'дочерний процесс «{self._name}»: талон потока при '
+                                                         f'закрытии уже отозван — {error}')
 
     async def close_async(self, *, kill_timeout=None, kill_tree=False):
         """Идемпотентно: закрыть канал (stdin — конец потока ребёнку), дождаться, при нужде убить и дождаться ещё

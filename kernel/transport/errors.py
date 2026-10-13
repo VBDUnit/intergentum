@@ -7,7 +7,9 @@ CLOSE_EOF = 'eof'
 CLOSE_PROTOCOL_ERROR = 'protocol_error'
 CLOSE_CLOSED = 'closed'
 CLOSE_PEER_DEAD = 'peer_dead'
-CLOSE_REASONS = (CLOSE_EOF, CLOSE_PROTOCOL_ERROR, CLOSE_CLOSED, CLOSE_PEER_DEAD)
+#: Задача (поток) чтения упала не по протоколу — любое исключение вне разбора единиц (арх 075 §2; ТЗ 1.15ж, пакет 1.4).
+CLOSE_READER_FAILED = 'reader_failed'
+CLOSE_REASONS = (CLOSE_EOF, CLOSE_PROTOCOL_ERROR, CLOSE_CLOSED, CLOSE_PEER_DEAD, CLOSE_READER_FAILED)
 
 
 class TransportError(RuntimeError):

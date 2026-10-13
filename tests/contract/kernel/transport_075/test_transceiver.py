@@ -7,10 +7,11 @@ import asyncio
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
-from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PROTOCOL_ERROR, TransportCapabilityError,
-                              TransportClosedError, TransportProtocolError)
-from tests.contract.kernel.transport_075._support import (QUANTUM, TransportAsyncContractCase, memory_channel_pair,
-                                                          payload, text_only)
+from kernel.serialization.structural import BODY_FILE_REF
+from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PROTOCOL_ERROR, CLOSE_READER_FAILED,
+                              TransportCapabilityError, TransportClosedError, TransportProtocolError)
+from tests.contract.kernel.transport_075._support import (LINK_SIZE, QUANTUM, MemoryChannel, TransportAsyncContractCase,
+                                                          memory_channel_pair, payload, text_only)
 from tests._support.waiting import within
 
 
@@ -149,3 +150,119 @@ class SendFailureHoldsTest(TransportAsyncContractCase):
         with self.assertRaises(TransportClosedError):
             await link.send_object_async({'c': cold})
         self.assertEqual(self.swap_state(kernel).held, 0, 'ни одного скоупа после отказа записи')
+
+
+class _FailingChannel(MemoryChannel):
+    """Сторона пары, чьё чтение по команде падает ошибкой канала (дескриптор закрыт чужими руками и подобное)."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.fail_with = None
+
+    async def pop_bytes_async(self):
+        if self.fail_with is not None:
+            raise self.fail_with
+        return await super().pop_bytes_async()
+
+
+class _GatedChannel(MemoryChannel):
+    """Сторона пары, чья запись стоит, пока ворота закрыты: отправка держит замок записи сколько нужно тесту."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.gate_open = False
+
+    async def push_bytes_async(self, data):
+        while not self.gate_open:
+            await asyncio.sleep(QUANTUM)
+        await super().push_bytes_async(data)
+
+
+class ReaderFailureTest(TransportAsyncContractCase):
+    """ТЗ 1.15ж, пакет 1.4 (TRN-02, TRN-11): падение задачи чтения — не вечный сон ожидающих. Ошибка канала →
+    закрытие с причиной `reader_failed`, WARNING, `TransportClosedError` всем ожидающим в ближайший квант (с ядром
+    и без). Ошибка дочитывания одной единицы (чужой файл подменён между укладкой и приёмом) — единица выброшена с
+    WARNING, приёмопередатчик жив, следующая единица доходит (арх 075 §2)."""
+
+    def _failing_pair(self, kernel, *, detached=False):
+        left, right = MemoryChannel('left'), _FailingChannel('right')
+        left._bind(right)
+        right._bind(left)
+        make = lambda: self.native_protocol(kernel, detached=detached)
+        a = self.transceiver(left, make(), kernel=kernel, name='a')
+        b = self.transceiver(right, make(), kernel=kernel, name='b')
+        return right, a, b
+
+    async def _assert_reader_failure(self, right, a, b):
+        waiter = asyncio.ensure_future(b.pop_object_async())
+        await asyncio.sleep(QUANTUM)
+        self.assertFalse(waiter.done())
+        right.fail_with = OSError(9, 'дескриптор закрыт чужими руками')
+        with self.assertRaises(TransportClosedError) as caught:
+            await within(waiter, QUANTUM * 50)
+        self.assertEqual(caught.exception.reason, CLOSE_READER_FAILED)
+        self.assertIsInstance(caught.exception.__cause__, OSError, 'причина падения — в ошибке ожидающему')
+        self.assertTrue(b.is_closed)
+        self.assertEqual(b.close_reason, CLOSE_READER_FAILED)
+        with self.assertRaises(TransportClosedError) as later:
+            await b.pop_message_async()
+        self.assertEqual(later.exception.reason, CLOSE_READER_FAILED)
+        with self.assertRaises(TransportClosedError):
+            await b.send_object_async(1)
+
+    async def test_channel_error_closes_with_reader_failed_and_wakes_the_waiter_within_a_quantum(self):
+        kernel = self.make_transport_kernel()
+        right, a, b = self._failing_pair(kernel)
+        await self._assert_reader_failure(right, a, b)
+        notes = self.notifications(kernel, 'transport.reader_failed', SEVERITY_WARNING)
+        self.assertEqual(len(notes), 1)
+        self.assertIn('чужими руками', str(notes[0].payload))
+        self.assertFalse(self.notifications(kernel, 'kernel.task_failed'), 'падение разобрано самим приёмопередатчиком')
+
+    async def test_the_same_without_a_kernel(self):
+        right, a, b = self._failing_pair(None, detached=True)
+        await self._assert_reader_failure(right, a, b)
+
+    async def test_a_unit_whose_foreign_file_changed_is_dropped_and_the_next_one_arrives(self):
+        kernel = self.make_transport_kernel()
+        left, right = memory_channel_pair()
+        make = lambda: self.native_protocol(kernel, foreign_file_body=BODY_FILE_REF, file_ref_threshold=0)
+        a = self.transceiver(left, make(), kernel=kernel, name='a')
+        b = self.transceiver(right, make(), kernel=kernel, name='b')
+        first = self.link_file('first.bin', seed=1, size=LINK_SIZE)
+        chunk = await self.link_chunk(kernel, first)
+        data, holds = await a.protocol.encode_object_async({'c': chunk, 'n': 1})
+        self.addCleanup(lambda: [hold.release() for hold in holds])
+        with open(first, 'ab') as f:                 # файл подменён между укладкой и приёмом
+            f.write(b'\x19\x92')
+        await left.push_bytes_async(data)
+        second = await self.link_chunk(kernel, self.link_file('second.bin', seed=2, size=LINK_SIZE))
+        holds2 = await a.send_object_async({'c': second, 'n': 2})
+        self.addCleanup(lambda: [hold.release() for hold in holds2])
+        received = await within(b.pop_object_async())
+        self.assertEqual(received['n'], 2, 'единица с подменённым файлом выброшена, следующая дошла')
+        self.assertEqual(bytes(await received['c'].read_all_async()), payload(LINK_SIZE, 2))
+        self.assertFalse(b.is_closed)
+        notes = self.notifications(kernel, 'transport.unit_dropped', SEVERITY_WARNING)
+        self.assertEqual(len(notes), 1)
+        self.assertIn('изменён между укладкой и приёмом', str(notes[0].payload))
+
+    async def test_a_send_waiting_for_the_write_lock_gets_closed_error_when_closed_meanwhile(self):
+        """TRN-04: ожидание замка записи, прерванное закрытием, — `TransportClosedError`, не ошибка слоя `sync/`."""
+        kernel = self.make_transport_kernel()
+        left, right = _GatedChannel('left'), MemoryChannel('right')
+        left._bind(right)
+        right._bind(left)
+        a = self.transceiver(left, self.native_protocol(kernel), kernel=kernel, name='a')
+        holder = asyncio.ensure_future(a.send_object_async(1))
+        await asyncio.sleep(QUANTUM)
+        waiter = asyncio.ensure_future(a.send_object_async(2))
+        await asyncio.sleep(QUANTUM)
+        self.assertFalse(waiter.done(), 'вторая отправка ждёт замок записи')
+        await a.close_async()
+        with self.assertRaises(TransportClosedError) as caught:
+            await within(waiter, QUANTUM * 50)
+        self.assertEqual(caught.exception.reason, CLOSE_CLOSED)
+        left.gate_open = True
+        with self.assertRaises(TransportClosedError):
+            await within(holder, QUANTUM * 50)

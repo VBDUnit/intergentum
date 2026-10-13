@@ -9,15 +9,21 @@
 Ожидания — по Правилу 3: квант плюс `sanity` «не закрыт и собеседник жив»; единицы, уже лежащие в очереди,
 отдаются и после смерти собеседника. Записи единиц в канал — под одним асинхронным замком (единица пишется
 целиком, две отправки не перемешиваются). Конец потока — закрытие с причиной `eof`; ошибка протокола —
-закрытие с причиной `protocol_error`, исключение всем ожидающим и последующим вызовам.
+закрытие с причиной `protocol_error`, исключение всем ожидающим и последующим вызовам; любое иное падение
+задачи чтения (ошибка канала, отозванный талон) — закрытие с причиной `reader_failed`, WARNING, ожидающим —
+`TransportClosedError` в ближайший квант (арх 075 §2; ТЗ 1.15ж, пакет 1.4: мёртвый читатель не оставляет
+ожидающих спать вечно). Единица, которую не удалось дочитать (чужой файл подменён между укладкой и приёмом,
+тело не читается), выбрасывается с WARNING — приёмопередатчик жив, поток синхронен.
 
 Модуль ядра не импортирует: ядро приходит объектом (для оповещений, настроек, двери задач); без ядра задача
 ставится дверью слоя `sync/`, оповещений нет.
 """
 import contextvars
 
+from kernel.blocks.errors import BlockError
 from kernel.entities.message import Message
-from kernel.transport.errors import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR,
+from kernel.serialization.structural.registry import StructureError
+from kernel.transport.errors import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR, CLOSE_READER_FAILED,
                                      TransportCapabilityError, TransportClosedError, TransportProtocolError)
 from kernel.transport.protocol import KIND_ERROR, KIND_MESSAGE, TransportProtocol, describe_losses
 from kernel.transport.channel import TransportChannel
@@ -119,17 +125,33 @@ class Transceiver:
             await self._close(CLOSE_PROTOCOL_ERROR)
         except TransportClosedError:
             await self._close(CLOSE_CLOSED)
+        except Exception as error:               # задача чтения умерла не по протоколу: закрыть громко, не спать вечно
+            await self._reader_failed(error)
+
+    async def _reader_failed(self, error):
+        self._error = TransportClosedError(CLOSE_READER_FAILED, f'приёмопередатчик «{self._name}»: задача чтения '
+                                                                f'упала — {type(error).__name__}: {error}')
+        self._error.__cause__ = error
+        self._notify(True, 'transport.reader_failed', f'{self._error}; приёмопередатчик закрыт')
+        await self._close(CLOSE_READER_FAILED)
 
     async def _dispatch(self, units):
         for unit in units:
             if unit.kind == KIND_ERROR:
-                self._notify(True, 'transport.decode_diagnostic',
+                self._notify(True, 'transport.unit_dropped',
                              f'приёмопередатчик «{self._name}»: единица выброшена — {unit.value}')
                 continue
             for diagnostic in unit.diagnostics:
                 self._notify(True, 'transport.decode_diagnostic',
                              f'приёмопередатчик «{self._name}»: {diagnostic.text}')
-            value = await unit.resolve_async()
+            try:
+                value = await unit.resolve_async()
+            except (StructureError, BlockError, OSError) as error:
+                # Единица не дочиталась (тело по ссылке: файл подменён, не читается) — беда единицы, не потока:
+                # блок прочитан целиком, следующая единица начинается с чистой границы.
+                self._notify(True, 'transport.unit_dropped',
+                             f'приёмопередатчик «{self._name}»: единица выброшена — {type(error).__name__}: {error}')
+                continue
             (self._messages if unit.kind == KIND_MESSAGE else self._objects).enqueue(value)
 
     def _notify(self, warning, code, text):
@@ -153,7 +175,13 @@ class Transceiver:
             self._notify(False, 'transport.lossy_encoding', f'приёмопередатчик «{self._name}»: {losses}')
 
     async def _write(self, data):
-        await self._write_lock.acquire(sanity=lambda: not self._closed, quantum=self._quantum)
+        try:
+            await self._write_lock.acquire(sanity=lambda: not self._closed, quantum=self._quantum)
+        except WaitExhaustedError:
+            # Ожидание замка прервано закрытием: вызывающему — ошибка транспорта, не ошибка слоя `sync/`.
+            raise TransportClosedError(self._close_reason or CLOSE_CLOSED,
+                                       f'приёмопередатчик «{self._name}» закрыт во время ожидания записи '
+                                       f'({self._close_reason or CLOSE_CLOSED})') from None
         try:
             self._check_open()
             await self._channel.push_bytes_async(data)
@@ -208,7 +236,7 @@ class Transceiver:
             if found:
                 return value
             if self._error is not None:
-                raise self._error from None
+                raise self._error from self._error.__cause__      # контекст ожидания — шум; причина — своя
             if self._closed:
                 raise TransportClosedError(self._close_reason,
                                            f'приёмопередатчик «{self._name}» закрыт ({self._close_reason})') from None

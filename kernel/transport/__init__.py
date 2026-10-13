@@ -12,7 +12,8 @@
 from kernel.transport.act_channel import ActStdioChannel
 from kernel.transport.channel import DescriptorChannel, TransportChannel
 from kernel.transport.child_process import ChildProcess
-from kernel.transport.errors import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR, CLOSE_REASONS,
+from kernel.transport.errors import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR, CLOSE_READER_FAILED,
+                                     CLOSE_REASONS,
                                      ActsRequiredError, TransportCapabilityError, TransportChannelError,
                                      TransportClosedError, TransportError, TransportProtocolError)
 from kernel.transport.native_protocol import NativeTransportProtocol
@@ -25,7 +26,7 @@ __all__ = [
     'Transceiver', 'TransportProtocol', 'TextTransportProtocol', 'NativeTransportProtocol', 'TransportCapabilities',
     'TransportDecoder', 'DecodedUnit', 'Diagnostic', 'TransportChannel', 'ActStdioChannel', 'DescriptorChannel',
     'ChildProcess', 'UNIT_MESSAGE', 'UNIT_OBJECT', 'KIND_MESSAGE', 'KIND_OBJECT', 'KIND_ERROR',
-    'CLOSE_EOF', 'CLOSE_PROTOCOL_ERROR', 'CLOSE_CLOSED', 'CLOSE_PEER_DEAD', 'CLOSE_REASONS',
+    'CLOSE_EOF', 'CLOSE_PROTOCOL_ERROR', 'CLOSE_CLOSED', 'CLOSE_PEER_DEAD', 'CLOSE_READER_FAILED', 'CLOSE_REASONS',
     'TransportError', 'TransportProtocolError', 'TransportClosedError', 'TransportCapabilityError',
     'TransportChannelError', 'ActsRequiredError',
 ]

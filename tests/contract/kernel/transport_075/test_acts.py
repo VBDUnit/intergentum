@@ -192,6 +192,40 @@ class StdioActsTest(TransportAsyncContractCase):
             with self.assertRaises(TalonError):
                 get(act_names.STDIO_CLOSE_ACT_NAME).run(handles.stderr)
 
+    async def test_a_descriptor_closed_by_foreign_hands_is_an_error_and_eof_is_only_for_the_pipe_end_or_own_close(self):
+        """ТЗ 1.15ж, пакет 1.4 (TRN-11): конец потока — только конец пайпа (собеседник закрыл запись) и своё закрытие;
+        дескриптор, закрытый чужими руками, — ошибка наверх, не ложный EOF."""
+        kernel = self.make_transport_kernel()
+        get = kernel.acts.kernel_get_act_atomic
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(lambda: [os.close(fd) for fd in (read_fd, write_fd) if fd in alive_fds])
+        alive_fds = {read_fd, write_fd}
+        own = get(act_names.STDIO_SELF_ACT_NAME).run(read_fd, write_fd, 2).value
+        reader = (await get(act_names.STDIO_READ_BEGIN_ACT_NAME).run_async(own.stdin, 64)).value
+        await get(act_names.STDIO_WRITE_ACT_NAME).run_async(own.stdout, b'\x19\x92')
+        self.assertEqual((await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader, DEADLINE)).value, b'\x19\x92')
+        os.close(read_fd)                                   # чужие руки: дескриптор под потоком закрыт
+        alive_fds.discard(read_fd)
+        with self.assertRaises(OSError):
+            await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader, DEADLINE)
+        self.assertEqual(get(act_names.STDIO_CLOSE_ACT_NAME).run(own.stdin).value, None, 'своё закрытие — штатное')
+        self.assertIsNone((await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader, DEADLINE)).value,
+                          'после своего закрытия — конец потока, не ошибка')
+        await get(act_names.STDIO_READ_FINISH_ACT_NAME).run_async(reader)
+        get(act_names.STDIO_CLOSE_ACT_NAME).run(own.stdout)
+        get(act_names.STDIO_CLOSE_ACT_NAME).run(own.stderr)
+        # Конец пайпа: собеседник закрыл сторону записи — конец потока.
+        read_fd2, write_fd2 = os.pipe()
+        own2 = get(act_names.STDIO_SELF_ACT_NAME).run(read_fd2, write_fd2, 2).value
+        reader2 = (await get(act_names.STDIO_READ_BEGIN_ACT_NAME).run_async(own2.stdin, 64)).value
+        os.close(write_fd2)
+        self.assertIsNone((await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader2, DEADLINE)).value)
+        await get(act_names.STDIO_READ_FINISH_ACT_NAME).run_async(reader2)
+        get(act_names.STDIO_CLOSE_ACT_NAME).run(own2.stdin)
+        get(act_names.STDIO_CLOSE_ACT_NAME).run(own2.stdout)
+        get(act_names.STDIO_CLOSE_ACT_NAME).run(own2.stderr)
+        os.close(read_fd2)
+
     async def test_self_handles(self):
         kernel = self.make_transport_kernel()
         get = kernel.acts.kernel_get_act_atomic

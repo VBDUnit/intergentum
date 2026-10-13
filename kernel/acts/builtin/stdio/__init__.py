@@ -90,15 +90,21 @@ def read_begin_sync(stream_talon, chunk_size, *, quarantine):
 
 
 def _read_step(stream, size, timeout):
-    """Порция: непустые байты; `b''` — данных нет за таймаут; `None` — конец потока или поток закрыт."""
+    """Порция: непустые байты; `b''` — данных нет за таймаут; `None` — конец потока (пустое чтение, сломанный
+    пайп) или поток закрыт своим `stdio.close`. Любая другая ошибка дескриптора — наверх: дескриптор, закрытый
+    чужими руками, — не конец потока (ТЗ 1.15ж, пакет 1.4)."""
     if stream.closed:
         return None
     try:
         if not _wait_readable(stream.fileno(), timeout):
             return b''
         data = stream.read(size)
-    except (OSError, ValueError):
+    except BrokenPipeError:
         return None
+    except (OSError, ValueError):
+        if stream.closed:
+            return None                           # своё закрытие посреди шага
+        raise
     return data if data else None
 
 

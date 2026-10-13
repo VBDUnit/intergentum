@@ -13,6 +13,7 @@ import sys
 import time
 
 from kernel.transport.errors import ActsRequiredError, TransportChannelError, TransportClosedError, CLOSE_CLOSED
+from sync.errors import WaitExhaustedError
 from sync.threads import run_blocking
 
 #: Порция чтения по умолчанию у стороны без ядра (у стороны с ядром — настройка `transport_read_chunk_bytes`).
@@ -80,11 +81,14 @@ def _refuse_if_acts_manager_present():
 
 
 def _read_step(fd, size, timeout):
+    """Порция: непустые байты; `b''` — данных нет за таймаут; `None` — конец потока (пустое чтение или сломанный
+    пайп). Любая другая ошибка дескриптора — наверх: закрытый чужими руками дескриптор — не конец потока
+    (ТЗ 1.15ж, пакет 1.4)."""
     if not _wait_readable(fd, timeout):
         return b''
     try:
         data = os.read(fd, size)
-    except OSError:
+    except BrokenPipeError:
         return None
     return data if data else None
 
@@ -131,7 +135,13 @@ class DescriptorChannel(TransportChannel):
         _refuse_if_acts_manager_present()
         if self._read_closed or not self._open:
             return None
-        piece = await run_blocking(_read_step, self._read_fd, self._chunk_size, self._quantum, sanity=self._still_open)
+        try:
+            piece = await run_blocking(_read_step, self._read_fd, self._chunk_size, self._quantum,
+                                       sanity=self._still_open)
+        except (WaitExhaustedError, OSError):
+            if not self._open:
+                return None                      # своё закрытие посреди шага — конец потока, не ошибка
+            raise
         if piece is None:
             self._read_closed = True
         return piece
@@ -140,10 +150,7 @@ class DescriptorChannel(TransportChannel):
         _refuse_if_acts_manager_present()
         if not self._write_closed:
             self._write_closed = True
-            try:
-                os.close(self._write_fd)
-            except OSError:
-                pass
+            os.close(self._write_fd)
 
     async def close_async(self):
         _refuse_if_acts_manager_present()
@@ -153,7 +160,4 @@ class DescriptorChannel(TransportChannel):
         await self.close_write_async()
         if not self._read_closed:
             self._read_closed = True
-            try:
-                os.close(self._read_fd)
-            except OSError:
-                pass
+            os.close(self._read_fd)
