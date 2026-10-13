@@ -154,7 +154,7 @@ class Glossary:
         self.conflicts = []
         # Пропущенное по правилам: не молчаливое выбрасывание, а видимый счёт с причиной —
         # иначе «в реестре нет имени» и «имя отфильтровано» выглядят одинаково.
-        self.skipped = {'снесено': set(), 'метка': set(), 'семейное упоминание': set()}
+        self.skipped = {'снесено': set(), 'метка': set(), 'семейное упоминание': set(), 'настройка ядра': set()}
 
     def add(self, kind, name, doc=None, code=None):
         entries = self.by_kind.setdefault(kind, {})
@@ -231,6 +231,25 @@ def _sentence_of(text, position):
     return text[left + 1:right].lower()
 
 
+#: Файл настроек ядра: ключи словарей `*_SETTING_SPECS` — имена настроек; у имени настройки постфикса не бывает,
+#: а префикс `kernel_` у неё — обычное дело (`kernel_language`, `kernel_integrity_check`).
+KERNEL_SETTINGS_CODE = 'kernel/settings.py'
+
+
+def _kernel_setting_names(root):
+    """Имена настроек ядра: строковые ключи словарей `*_SETTING_SPECS` в `kernel/settings.py`."""
+    out = set()
+    path = os.path.join(root, KERNEL_SETTINGS_CODE)
+    if not os.path.exists(path):
+        return frozenset()
+    for node in ast.walk(ast.parse(_read(path))):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict) and any(
+                isinstance(target, ast.Name) and target.id.endswith('_SETTING_SPECS') for target in node.targets):
+            out.update(key.value for key in node.value.keys
+                       if isinstance(key, ast.Constant) and isinstance(key.value, str))
+    return frozenset(out)
+
+
 def _collect_kernel_names(glossary, root):
     """Функции, классы и переменные ядра: вид узнаётся по префиксу имени и по контексту упоминания.
 
@@ -239,6 +258,7 @@ def _collect_kernel_names(glossary, root):
     существующей полной форме. Всё перечисленное отсеивается ДАННЫМИ, а не догадками по месту.
     """
     variables = _kernel_segment_variables(root)
+    kernel_settings = _kernel_setting_names(root)
     short = []
     for path in _canon_docs(root):
             rel = os.path.relpath(path, root).replace(os.sep, '/')
@@ -251,6 +271,8 @@ def _collect_kernel_names(glossary, root):
                         glossary.skipped['метка'].add(token)
                     elif token in variables:
                         glossary.add('global_variable', token, doc=rel)
+                    elif token in kernel_settings:
+                        glossary.skipped['настройка ядра'].add(token)
                     elif any(marker in _sentence_of(text, text.find('`' + token + '`'))
                              for marker in REMOVAL_MARKERS):
                         glossary.skipped['снесено'].add(token)

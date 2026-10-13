@@ -4,27 +4,28 @@
 
 | Вид | Имён |
 |---|---|
-| Функции ядра | 273 |
+| Функции ядра | 272 |
 | Классы ядра | 28 |
 | Глобальные переменные ядерного сегмента | 5 |
 | Акты внешнего взаимодействия | 120 |
 | Утверждения | 202 |
 | Эффекторы | 37 |
 | Тулы | 228 |
-| События смысловые | 31 |
+| События смысловые | 39 |
 | События производные | 144 |
 | События модулей | 6 |
 | Ключи меты | 70 |
 | Настройки | 400 |
 | Оповещения | 182 |
 | Модули | 43 |
-| **Конфликты** | **24** |
+| **Конфликты** | **23** |
 
 ### Пропущено по правилам
 
 Не «потерялось», а отсеяно данными: упоминание снесённого (маркер в том же предложении), метка архитектора, семейное упоминание при существующей полной форме.
 
 - метка: `kernel_review`
+- настройка ядра: `kernel_integrity_check`
 - семейное упоминание: `kernel_find_acts`, `kernel_notify`, `kernel_render_text`
 - снесено: `kernel_get_feed_generation`, `kernel_substitute_global_variables`
 
@@ -209,7 +210,6 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_insert_chunk_at_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:1435, kernel/modules/context.py:630, kernel/modules/protocol.py:231 |  |
 | `kernel_insert_message_after_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_hints.md | kernel/activities/manager.py:1323, kernel/modules/context.py:634, kernel/modules/protocol.py:233 |  |
 | `kernel_insert_message_at_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:1327, kernel/modules/context.py:638, kernel/modules/protocol.py:235 |  |
-| `kernel_integrity_check` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | — | без классового постфикса |
 | `kernel_is_file_used_by_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:1043, kernel/modules/context.py:458, kernel/modules/protocol.py:151 |  |
 | `kernel_is_snapshot_loading_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_idle_guard.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/modules/context.py:214, kernel/modules/protocol.py:51, kernel/snapshots/manager.py:619 |  |
 | `kernel_load_modules_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/manager.py:164 |  |
@@ -336,7 +336,7 @@ _префикс `Kernel` — привилегия ядра_
 | `KernelNotifications` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/notifications.py:57 |  |
 | `KernelRoomManager` | — | kernel/rooms/manager.py:39 |  |
 | `KernelRulesEngine` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | kernel/rules/engine.py:55 |  |
-| `KernelSettings` | — | kernel/settings.py:426 |  |
+| `KernelSettings` | — | kernel/settings.py:424 |  |
 | `KernelSnapshotManager` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/snapshots/manager.py:70 |  |
 | `KernelSubsystem` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/subsystem.py:16 |  |
 | `KernelToolManager` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/tools/manager.py:136 |  |
@@ -986,7 +986,7 @@ _постфикс скоупа — руками, каталог `events_catalog_
 | `async_act_run_before_non_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `atomic_act_run_after_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `atomic_act_run_before_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/dev/events_catalog_scopes.md | — |  |
-| `broadcast_arrived_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | — |  |
+| `broadcast_arrived_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `capture_context_creating_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `config_changed_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
 | `config_changing_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
@@ -1003,10 +1003,18 @@ _постфикс скоупа — руками, каталог `events_catalog_
 | `module_unloading_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `snapshot_loaded_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `snapshot_loading_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/dev/events_catalog_scopes.md | — |  |
-| `system_shutting_down_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | — |  |
+| `system_shutting_down_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `tool_activity_finished_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/dev/events_catalog_scopes.md | — |  |
 | `tool_activity_restoring_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
 | `tool_body_finished_after_delete_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/dev/events_catalog_scopes.md | — |  |
+| `worker_acquired_non_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
+| `worker_died_non_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
+| `worker_discarded_non_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
+| `worker_released_non_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
+| `worker_started_non_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
+| `worker_stopped_non_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
+| `worker_task_finished_non_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
+| `worker_task_started_non_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
 
 ## События производные
 
@@ -1918,7 +1926,6 @@ _канонические имена по именам арх-доков_
 - `kernel_global_increment_atomic` — есть в коде (kernel/globals/manager.py:340, kernel/modules/context.py:713, kernel/modules/protocol.py:271), нет в доках
 - `kernel_global_set_atomic` — есть в коде (kernel/globals/manager.py:320, kernel/modules/context.py:721, kernel/modules/protocol.py:275), нет в доках
 - `kernel_global_try_get_atomic` — есть в коде (kernel/globals/manager.py:316, kernel/modules/context.py:725, kernel/modules/protocol.py:277), нет в доках
-- `kernel_integrity_check` — функция ядра без классового постфикса (`000`: таких не существует)
 - `kernel_retire_tools_of_async` — есть в коде (kernel/tools/manager.py:557), нет в доках
 - `kernel_stop_tool_executions_of_atomic` — есть в коде (kernel/tools/manager.py:527), нет в доках
 - `kernel_unregister_all_public_functions_of_atomic` — есть в коде (kernel/modules/manager.py:698), нет в доках

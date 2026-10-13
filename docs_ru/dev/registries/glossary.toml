@@ -177,7 +177,6 @@ kernel_function = [
     "kernel_insert_chunk_at_atomic",
     "kernel_insert_message_after_atomic",
     "kernel_insert_message_at_atomic",
-    "kernel_integrity_check",
     "kernel_is_file_used_by_block_atomic",
     "kernel_is_snapshot_loading_atomic",
     "kernel_load_modules_non_atomic",
@@ -947,6 +946,14 @@ event_semantic = [
     "tool_activity_finished_atomic",
     "tool_activity_restoring_atomic",
     "tool_body_finished_after_delete_atomic",
+    "worker_acquired_non_atomic",
+    "worker_died_non_atomic",
+    "worker_discarded_non_atomic",
+    "worker_released_non_atomic",
+    "worker_started_non_atomic",
+    "worker_stopped_non_atomic",
+    "worker_task_finished_non_atomic",
+    "worker_task_started_non_atomic",
 ]
 
 event_derived = [
@@ -1813,18 +1820,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 273
+kernel_function = 272
 kernel_class = 28
 global_variable = 5
 act = 120
 assertion = 202
 effector = 37
 tool = 228
-event_semantic = 31
+event_semantic = 39
 event_derived = 144
 event_module = 6
 meta_key = 70
 setting = 400
 notification = 182
 module = 43
-conflicts = 24
+conflicts = 23

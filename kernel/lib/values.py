@@ -12,8 +12,7 @@ import numbers
 
 def values_equal(left, right, *, case_sensitive=False):
     """Равны ли два значения; `case_sensitive` касается только строк."""
-    # CANON-QUESTION: `True` ≠ `1` при поиске по мете — смена наблюдаемого поведения относительно прежнего `==`
-    # предикатов (второе ревью, R-08); закрепить или вернуть — строкой в концепт 040 §3.2 (вопрос архитектору).
+    # `True` ≠ `1`: булево равно только булеву (концепт 040 §3.2, вердикт архитектора по R-08 второго ревью).
     if isinstance(left, bool) or isinstance(right, bool):
         return isinstance(left, bool) and isinstance(right, bool) and left == right
     if isinstance(left, numbers.Number) and isinstance(right, numbers.Number):
