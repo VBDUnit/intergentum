@@ -98,6 +98,7 @@ PROTOCOL_BOUNDARY_AREAS = (
 
 SRC_006 = 'architecture_006_sync_primitives §6а (голые примитивы запрещены — линтер бьёт по импортам)'
 SRC_041 = 'concept_041_external_acts / discipline_plate п.6 (внешний мир — только актами)'
+SRC_060_TASKS = 'architecture_060_modules §«Фоновые задачи» (задачи модуля — только дверью контекста; голый spawn_task запрещён)'
 SRC_060 = 'architecture_060_modules §«зависимости» (сторонних пакетов не бывает)'
 SRC_078 = 'discipline_plate п.5 (сериализация одна, своя, бинарная — 078)'
 SRC_PLATE_8 = 'discipline_plate п.8 (оповещения ядра вместо print/логов; логгера в системе нет)'
@@ -134,6 +135,25 @@ def _check_bare_threads(unit):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_THREADS, full))
         if full and full.endswith('.run_in_executor'):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_THREADS, full))
+    return out
+
+
+#: Голая постановка задачи слоя в модулях: импорт `sync.tasks.spawn_task` и вызов `spawn_task(...)` по любому имени.
+BARE_TASK_NAMES = ('spawn_task', 'schedule_task')
+
+
+def _check_module_bare_task(unit):
+    out = []
+    for node in ast.walk(unit.tree):
+        if isinstance(node, ast.ImportFrom) and not node.level and node.module == 'sync.tasks':
+            for alias in node.names:
+                if alias.name in BARE_TASK_NAMES:
+                    out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_MODULE_BARE_TASK,
+                                         f'from sync.tasks import {alias.name}'))
+    for node in _calls(unit.tree):
+        full = dotted(node.func) or (node.func.id if isinstance(node.func, ast.Name) else None)
+        if full and full.split('.')[-1] in BARE_TASK_NAMES and not full.startswith('ctx.'):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_MODULE_BARE_TASK, full))
     return out
 
 
@@ -385,6 +405,11 @@ RULE_THREADS = Rule(
     'голый примитив многопоточности: потоки и ожидания — только обёртками слоя 006, иначе поток стартует '
     'с пустым контекстом и белый список ядра видит «чистые» флаги',
     _check_bare_threads)
+RULE_MODULE_BARE_TASK = Rule(
+    'module_bare_task', SRC_060_TASKS, (AREA_MODULES,),
+    'фоновые задачи модуль рождает только дверью контекста kernel_spawn_task_non_atomic: голая spawn_task слоя '
+    'уносит в задачу флаги замка и обработчика постановщика и не даёт ей кадра и доклада о падении',
+    _check_module_bare_task)
 RULE_WORLD = Rule(
     'outside_world_outside_acts', SRC_041, NO_WORLD_AREAS,
     'всё взаимодействие с внешней средой — только актами внешнего взаимодействия: время, случайность, pid, '
@@ -467,7 +492,7 @@ RULE_LAUNCH_READS = Rule(
     _check_launch_reads)
 
 RULES = [
-    RULE_LAUNCH_READS, RULE_THREADS, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES, RULE_THIRD_PARTY,
+    RULE_LAUNCH_READS, RULE_THREADS, RULE_MODULE_BARE_TASK, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES, RULE_THIRD_PARTY,
     RULE_SERIALIZER,
     RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT, RULE_SYNC_WORLD,
 ]

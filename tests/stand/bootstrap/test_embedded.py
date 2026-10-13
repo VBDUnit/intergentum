@@ -6,7 +6,12 @@
 возвращают ту же, вызов с другим корнем — честная ошибка, одновременные — одна комната. Имена публичных функций — без
 имени модуля (`get_root_room`, `start_root_room`): адресация — парой «модуль, функция»."""
 import asyncio
+import sys
+import threading
 
+from sync.threads import spawn_thread
+from tests._support.waiting import DEADLINE
+from tests.contract.sync._support import deadline_sanity
 from tests.stand.bootstrap._support import BootstrapStandCase
 from tests.stand.process_rooms._support import wait_until_async
 
@@ -68,3 +73,45 @@ class EmbeddedBootstrapTest(BootstrapStandCase):
         await asyncio.sleep(0.2)
         self.assertTrue(kernel.is_alive() and not kernel.is_shutting_down(),
                         'встроившая программа получает ошибку, её ядро не гасится')
+
+
+class StopInitiationTest(BootstrapStandCase):
+    """ТЗ 1.15ж, пакет 1.13 (N-01, B-05): остановку инициирует синхронный обработчик смерти корневой в потоке того,
+    кто её снёс, — задача остановки ставится в цикл процесса из любого потока; две инициации из двух потоков — одна
+    задача (право остановить — одно на процесс, атомарно)."""
+
+    def _embedded(self):
+        modules, _settings = self.parent_set()
+        kernel, _ = self.make_channels_kernel()
+        kernel.modules.kernel_load_modules_non_atomic(modules, {})
+        self.addAsyncCleanup(self._stop, kernel)
+        return kernel
+
+    async def test_root_deleted_from_a_layer_thread_stops_the_kernel_with_code_zero(self):
+        kernel = self._embedded()
+        await wait_until_async(lambda: self.notifications(kernel, 'bootstrap.embedded'))
+        room_id = await kernel.modules.kernel_call_module_function_async('bootstrap', 'start_root_room', ECHO_ROOT)
+        handle = spawn_thread(lambda: kernel.activities.kernel_delete_room_long_atomic(room_id),
+                              sanity=deadline_sanity(), name='deleter-1992')
+        await handle.result_async(deadline_sanity())
+        self.assertTrue(await wait_until_async(lambda: kernel.shutdown_completed.is_set(), DEADLINE),
+                        'снос корневой из чужого потока — штатная остановка процесса')
+        self.assertEqual(kernel.exit_code, 0)
+        self.assertFalse(kernel.is_alive())
+
+    async def test_two_initiations_from_two_threads_take_one_right_to_stop(self):
+        kernel = self._embedded()
+        await wait_until_async(lambda: self.notifications(kernel, 'bootstrap.embedded'))
+        lifecycle = sys.modules['modules.bootstrap.handlers.lifecycle']
+        barrier, outcomes = threading.Barrier(2), []
+
+        def initiate(code):
+            barrier.wait(DEADLINE)
+            outcomes.append(lifecycle._shutdown(code))
+        handles = [spawn_thread(lambda code=code: initiate(code), sanity=deadline_sanity(), name=f'stopper-{code}')
+                   for code in (0, 9)]
+        for handle in handles:
+            await handle.result_async(deadline_sanity())
+        self.assertEqual(sorted(outcomes), [False, True], 'право остановить взял ровно один')
+        self.assertTrue(await wait_until_async(lambda: kernel.shutdown_completed.is_set(), DEADLINE))
+        self.assertIn(kernel.exit_code, (0, 9))

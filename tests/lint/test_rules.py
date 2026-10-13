@@ -35,6 +35,7 @@ REL_BY_RULE = {
     'kernel_prefix_outside_kernel': ('modules/demo/state.py', 'modules/demo/state.py'),
     'kernel_class_prefix_outside_kernel': ('modules/demo/state.py', 'modules/demo/state.py'),
     'bare_thread_primitives': ('modules/demo/state.py', 'modules/demo/state.py'),
+    'module_bare_task': ('modules/demo/state.py', 'modules/demo/state.py'),
     'outside_world_outside_acts': ('modules/demo/state.py', 'modules/demo/state.py'),
     'dynamic_import': ('kernel/demo.py', 'kernel/demo.py'),
     'act_body_import_outside_acts': ('kernel/demo.py', 'kernel/demo.py'),

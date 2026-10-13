@@ -80,7 +80,7 @@ KERNEL_ONLY_DOORS = frozenset((
 #: Двери, у которых форма на контексте своя: имя модуля подставляет контекст, источник оповещения — идентичность.
 CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_settings_atomic',
                                   'kernel_update_module_settings_async', 'kernel_register_public_function_atomic',
-                                  'kernel_unregister_public_function_atomic'))
+                                  'kernel_unregister_public_function_atomic', 'kernel_spawn_task_non_atomic'))
 
 
 class ModuleContext:
@@ -153,6 +153,13 @@ class ModuleContext:
     async def kernel_update_module_settings_async(self, changes):
         """Заменить значения в своём `settings.toml` по месту (комментарии остаются); секции ядра — нельзя."""
         return await self._invoke_async(self._manager.kernel_update_module_settings_async, self._name, changes)
+
+    @non_atomic_door
+    def kernel_spawn_task_non_atomic(self, fn, *args, name, awaited=False):
+        """Фоновая задача модуля (арх 060): `fn(*args)` — `async def`; из любого потока и из синхронного обработчика;
+        упала — ERROR `modules.task_failed`, при `awaited` исход разбирает ожидающий ручки. Голый `spawn_task` слоя
+        в модулях запрещён (линтер `module_bare_task`)."""
+        return self._invoke(self._manager.kernel_spawn_task_non_atomic, self._name, fn, args, name, awaited)
 
     @atomic_door
     def kernel_register_public_function_atomic(self, name, function, description, function_class):

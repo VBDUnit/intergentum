@@ -123,6 +123,38 @@ class UnloadTest(ModulesAsyncContractCase):
         self.assertEqual(closed, list(reversed(kernel.subsystem_names())))
         self.assertTrue(kernel.multimodal.pool.is_closed)
 
+    async def test_a_failing_async_hook_still_finalizes_the_kernel_and_the_waiting_caller_gets_code_1(self):
+        """ТЗ 1.15ж, пакет 1.13 (S-01, S-02): победитель упал посреди асинхронной финализации — ядро всё равно
+        финализировано (`shutdown()`), исключение — победителю, ждущий получает код 1, `is_alive()` ложь."""
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'no_main')
+
+        async def failing_hook():
+            raise RuntimeError('пул не погас (1992)')
+        kernel.subsystem('multimodal')._shutdown_async = failing_hook
+        first = asyncio.ensure_future(kernel.kernel_shutdown_async(0))
+        await asyncio.sleep(0)
+        second = asyncio.ensure_future(kernel.kernel_shutdown_async(9))
+        with self.assertRaises(RuntimeError) as caught:
+            await asyncio.wait_for(first, DEADLINE)
+        self.assertIn('1992', str(caught.exception))
+        self.assertEqual(await asyncio.wait_for(second, DEADLINE), 1, 'ждущий получает код ошибки, не переданный 0')
+        self.assertEqual(kernel.exit_code, 1)
+        self.assertFalse(kernel.is_alive(), 'ядро финализировано несмотря на падение')
+        self.assertTrue(kernel.shutdown_completed.is_set())
+
+    async def test_a_failing_async_hook_keeps_a_nonzero_requested_code(self):
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'no_main')
+
+        async def failing_hook():
+            raise RuntimeError('пул не погас (0905)')
+        kernel.subsystem('multimodal')._shutdown_async = failing_hook
+        with self.assertRaises(RuntimeError):
+            await asyncio.wait_for(kernel.kernel_shutdown_async(5), DEADLINE)
+        self.assertEqual(await asyncio.wait_for(kernel.kernel_shutdown_async(9), DEADLINE), 5)
+        self.assertFalse(kernel.is_alive())
+
     async def test_unload_deadline_warns_and_proceeds(self):
         kernel = self.make_modules_kernel(modules_unload_timeout=0.1)
         self.load(kernel, 'tooled')

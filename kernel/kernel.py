@@ -50,6 +50,7 @@ from sync.atomic import Atomic
 from sync.async_floor import AsyncManualResetEvent
 from sync.base import LEVEL_COLLECTION, LEVEL_KERNEL_LOCK, holders_alive_sanity
 from sync.collections_rw import ReadWriteQueue, ReadWriteSet
+from sync.errors import WaitExhaustedError
 from sync.locks import Lock
 
 
@@ -449,14 +450,21 @@ class Kernel:
     async def kernel_shutdown_async(self, exit_code=0):
         """Штатное завершение системы (070 §6): событие «система завершается» → выгрузка модулей в обратном
         порядке загрузки → асинхронная финализация подсистем в обратном порядке старта (пулы) → синхронный
-        `shutdown()`. Первый вызывающий делает работу; параллельные ждут и получают тот же код выхода."""
+        `shutdown()`. Первый вызывающий делает работу; параллельные ждут и получают тот же код выхода. Победитель
+        упал посреди (ТЗ 1.15ж, пакет 1.13: S-01) — ядро всё равно финализируется `shutdown()` (ошибка финализации
+        поднимается поверх исходной, та — в `__context__`), код выхода — переданный либо 1, исключение — победителю."""
         if not isinstance(exit_code, int) or isinstance(exit_code, bool):
             raise TypeError(f'код выхода — целое, получено {exit_code!r}')
+        completed = self._shutdown_completed
         if self._shutdown_claimed.compare_exchange(0, 1) != 0:
-            await self._shutdown_completed.wait(self.is_shutting_down)
+            while not completed.try_wait():
+                try:
+                    await completed.wait(lambda: not completed.try_wait())
+                except WaitExhaustedError:
+                    continue                    # взведено между квантом и проверкой актуальности — перепроверить
             return self._exit_code
         if not self._alive:
-            self._shutdown_completed.set()
+            completed.set()
             raise KernelNotAliveError('Kernel уже завершён')
         self._exit_code = exit_code
         try:
@@ -465,8 +473,13 @@ class Kernel:
             for name in reversed(self._started):
                 await self._subsystems[name]._shutdown_async()
             self.shutdown()
+        except BaseException:
+            self._exit_code = exit_code or 1
+            if self._alive:
+                self.shutdown()
+            raise
         finally:
-            self._shutdown_completed.set()
+            completed.set()
         return exit_code
 
     @classmethod

@@ -250,6 +250,7 @@ kernel_function = [
     "kernel_shutdown_async",
     "kernel_spawn_self_process_async",
     "kernel_spawn_task_async",
+    "kernel_spawn_task_non_atomic",
     "kernel_stop_tool_executions_of_atomic",
     "kernel_subscribe_atomic",
     "kernel_take_deferred_files_atomic",
@@ -1820,7 +1821,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 272
+kernel_function = 273
 kernel_class = 28
 global_variable = 5
 act = 120
@@ -1834,4 +1835,4 @@ meta_key = 70
 setting = 400
 notification = 182
 module = 43
-conflicts = 23
+conflicts = 24

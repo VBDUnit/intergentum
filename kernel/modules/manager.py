@@ -19,9 +19,9 @@ import os
 import traceback
 
 from kernel import system_acts
-from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_PUBLIC_FUNCTION, current_identity,
+from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_PUBLIC_FUNCTION, FRAME_TASK, current_identity,
                                    frame_scope)
-from kernel.atomic import KernelGateError, atomic_operation
+from kernel.atomic import KernelGateError, atomic_operation, detached_context
 from kernel.entities.meta import CARRIER_MODULE, Meta
 from kernel.lib.names import check_identifier, check_not_kernel_name
 from kernel.lib.toml_update import TomlUpdateError
@@ -45,11 +45,13 @@ from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_A
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.registry import EntityRegistry
 from kernel.subsystem import KernelSubsystem
+from kernel.tasks import schedule_or_defer_kernel_task
 from kernel.toml_file import TomlFileUpdater
 from kernel.tools.errors import ToolInUseError, ToolNotFoundError
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
+from sync.tasks import TaskHandle
 from kernel.multimodal.errors import EffectorInUseError, EffectorNotRegisteredError
 
 
@@ -107,6 +109,12 @@ class _PublicFunction:
         except (TypeError, ValueError):
             signature = '(…)'
         return PublicFunctionInfo(self.module, self.name, self.description, self.function_class, signature)
+
+
+async def _module_task(module, name, fn, args):
+    """Тело задачи модуля под кадром «задача» с его идентичностью (поверх кадра задачи ядра)."""
+    with frame_scope(ActionFrame(kind=FRAME_TASK, module=module, entity=name)):
+        return await fn(*args)
 
 
 class KernelModuleManager(KernelSubsystem):
@@ -618,6 +626,34 @@ class KernelModuleManager(KernelSubsystem):
             return validate(values, schema, where=SETTINGS_FILE)
         except ValidationError as error:
             raise ModuleSettingsError(f'настройки модуля «{name}» не по схеме: {error}') from None
+
+    # --- фоновые задачи модуля (арх 060 «Фоновые задачи»; ТЗ 1.15ж, пакет 1.13: N-01) ---
+
+    def kernel_spawn_task_non_atomic(self, module, fn, args, name, awaited=False):
+        """Поставить `fn(*args)` фоновой задачей модуля (через ctx: `kernel_spawn_task_non_atomic(fn, *args, name=…)`).
+        Ставится из любого потока и из синхронного обработчика: контекст задачи — отсоединённый (флаги замка и
+        обработчика постановщика задаче не принадлежат; иначе задача, рождённая под замком, умирала бы на гейте
+        первого акта); внутри — кадр «задача» с идентичностью модуля; цикла ещё нет — задача ждёт сигнала «цикл
+        запущен». Упала — ERROR `modules.task_failed` с именем модуля и задачи; `awaited` — исход разбирает ожидающий
+        ручки, доклада нет. Вернуть ручку задачи слоя."""
+        self._loaded_record(module)
+        if not callable(fn):
+            raise TypeError(f'задача модуля «{module}»: тело — вызываемое (async def), получено {type(fn).__name__}')
+        if not isinstance(name, str) or not name:
+            raise TypeError(f'задача модуля «{module}»: имя задачи обязательно — по нему она видна в диагностике')
+        handle = TaskHandle(f'{module}:{name}')
+        if awaited:
+            handle.set_failure_handler(lambda failed: None)        # исход разбирает ожидающий
+        else:
+            handle.set_failure_handler(lambda failed: self._task_failed(module, name, failed.error))
+        schedule_or_defer_kernel_task(self._kernel, handle, _module_task, (module, name, fn, args),
+                                      context=detached_context(), reason=f'задаче модуля «{module}»')
+        return handle
+
+    def _task_failed(self, module, name, error):
+        if self._kernel.is_alive():
+            self._notify(SEVERITY_ERROR, 'modules.task_failed',
+                         f'задача «{name}» модуля «{module}» упала: {type(error).__name__}: {error}')
 
     async def kernel_update_module_settings_async(self, name, changes):
         """Заменить значения `settings.toml` модуля по месту (ТЗ §1 п.7) актами от имени вызывающего
