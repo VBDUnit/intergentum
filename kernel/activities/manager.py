@@ -131,6 +131,7 @@ class KernelActivityManager(KernelSubsystem):
         super().__init__(kernel, 'activities')
         self._registry = ReadWriteDict('activities.registry')
         self._children = ReadWriteDict('activities.children')
+        self._remote_rooms = None                     # оркестратор удалённых комнат — подсистема комнат (`attach_remote_rooms`)
         self._events = None
         self._blocks = None
         self._epoch = None
@@ -641,6 +642,19 @@ class KernelActivityManager(KernelSubsystem):
         feed.subscribe(room, container=False)
         return room, root
 
+    def attach_remote_rooms(self, orchestrator):
+        """Шов подсистемы комнат (вердикт 2.9 к ТЗ 1.15ж; пакет 4.10): удалённую комнату оркеструет она — проверка
+        изоляции, заказ ребёнку, тело, снос плана; менеджер активностей строит только оболочку и знает оркестратора
+        по этому шву, не по имени подсистемы. `None` — отключить (остановка подсистемы комнат)."""
+        self._remote_rooms = orchestrator
+
+    def _orchestrator(self):
+        orchestrator = self._remote_rooms
+        if orchestrator is None:
+            raise ActivityParamsError('удалённые комнаты недоступны: подсистема комнат не подключена (не стартовала '
+                                      'или уже остановлена)')
+        return orchestrator
+
     def _check_free_ids(self, room_id, root_id, tool_rooted):
         """Идентификаторы, выданные родителем процессной комнаты (ТЗ 1.14 §1 п.11): вида комнаты и корневой, не заняты."""
         if not isinstance(room_id, RoomId):
@@ -659,7 +673,7 @@ class KernelActivityManager(KernelSubsystem):
         идентификаторы комнаты и корневой выдаёт родитель, пара событий двери — штатная; заказ ребёнку и тело
         удалённой комнаты — у подсистемы комнат. Функция-проверка вызывающего остаётся у родителя (на записи
         исполнения), функция настройки корня-агента зовётся ребёнком: код через границу процессов не едет."""
-        rooms = self._kernel.rooms
+        rooms = self._orchestrator()
         rooms.check_isolation_available(isolation)
         tools = self._tools
         tool_rooted = isinstance(root_params, ToolLaunchParams)
@@ -704,9 +718,7 @@ class KernelActivityManager(KernelSubsystem):
         с идентификаторами от родителя. Заказ — корень-тул, корень-агент или вызов комнатного тула с аргументами
         (функция настройки корневой исполняется здесь, где живёт корневая; аргумент изоляции у ребёнка не действует —
         комната своя). Только из кода модуля (обычно — модуля старта), не из тела тула."""
-        from kernel.channels.kinds import LaunchParams
-        if not isinstance(launch_params, LaunchParams):
-            raise ActivityParamsError(f'заказ комнаты — LaunchParams, получено {type(launch_params).__name__}')
+        self._orchestrator().check_launch_params(launch_params)
         self._door_emitter(None)
         request = launch_params.request
         ids = (launch_params.room_id, launch_params.root_id)
@@ -825,7 +837,7 @@ class KernelActivityManager(KernelSubsystem):
             self._register(live_room)
             self._pour_messages(live_room, root.messages if root is not None else room.messages)
             if launch is not None:
-                self._kernel.rooms.plan_remote_room(live_room, launch.request, launch.meta, launch.snapshot)
+                self._orchestrator().plan_remote_room(live_room, launch.request, launch.meta, launch.snapshot)
         else:
             def make_root(feed):
                 if tool_rooted:
@@ -1028,8 +1040,8 @@ class KernelActivityManager(KernelSubsystem):
         activity._feed.unsubscribe(activity)
         if isinstance(activity, ToolActivity) and self._kernel.is_started('tools'):
             self._kernel.tools.on_activity_deleted(activity)
-        if isinstance(activity, RemoteRoomActivity) and self._kernel.is_started('rooms'):
-            self._kernel.rooms.on_room_deleted(activity)
+        if isinstance(activity, RemoteRoomActivity) and self._remote_rooms is not None:
+            self._remote_rooms.on_room_deleted(activity)
         self._events.kernel_emit_lazy_atomic(DELETE[1], lambda: ActivityDeletePayload(
             activity_id=activity.id, kind=activity.kind, emitter_id=activity.emitter_id, room_id=activity.room_id,
             last_message=last_message, is_root=activity.is_root))

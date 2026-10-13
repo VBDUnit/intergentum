@@ -18,6 +18,7 @@ import inspect
 import os
 
 from kernel import system_acts
+from kernel.launch_config import SYSTEM_ROOT
 from kernel.serialization.structural import (BODY_FILE_REF, DetachedUnpackContext, KernelUnpackContext, PackModes,
                                              RECIPIENT_PROCESS_WITHOUT_KERNEL, StructureError)
 from kernel.tasks import awaited_task_handle, schedule_or_defer_kernel_task
@@ -60,7 +61,7 @@ USABLE_OUTCOMES = (OUTCOME_OK, OUTCOME_FAILED)
 #: Точка входа процесса-воркера (до-ядерный код вне `kernel/`): `python -m` с ней запускает сторону воркера.
 EXECUTOR_MODULE = 'launch.worker'
 #: Корень репозитория — рабочий каталог воркера: от него импортируются `kernel` и модули задач.
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+ROOT = SYSTEM_ROOT
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

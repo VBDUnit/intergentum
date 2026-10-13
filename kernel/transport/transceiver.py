@@ -31,11 +31,13 @@ from sync.async_floor import AsyncLock, AsyncQueue
 from sync.base import validate_sanity
 from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle
+from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
+from kernel.tasks import schedule_or_defer_kernel_task
+from kernel.tasks import spawn_task_without_kernel
 
 
 def _severities():
     """Уровни оповещений — константы владельца; импорт ленивый: у стороны без ядра оповещений нет и ядро не грузится."""
-    from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
     return SEVERITY_INFO, SEVERITY_WARNING
 
 
@@ -95,11 +97,9 @@ class Transceiver:
     def _spawn_reader(self):
         task_name = f'transport.{self._name}.reader'
         if self._kernel is not None:
-            from kernel.tasks import schedule_or_defer_kernel_task
             return schedule_or_defer_kernel_task(self._kernel, TaskHandle(task_name), self._read_loop, (),
                                                  context=contextvars.copy_context(),
                                                  reason=f'создании приёмопередатчика «{self._name}»')
-        from kernel.tasks import spawn_task_without_kernel
         return spawn_task_without_kernel(self._read_loop, name=task_name)
 
     def _kernel_alive(self):

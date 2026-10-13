@@ -16,13 +16,16 @@ Interlocked-сторожем (`Kernel._alive_flag`, CompareExchange 0→1) — �
 from kernel.activities.manager import KernelActivityManager
 from kernel.acts import names as act_names
 from kernel.acts.manager import KernelExternalActsManager
-from kernel.atomic import atomic_operation
+from kernel.atomic import atomic_operation, silent_acts_scope
 from kernel.blocks.manager import KernelBlockManager
+from kernel.boot_record import BootRecord, FileWrite
 from kernel.action_context import action_context_snapshot
 from kernel.events import KernelEventManager
 from kernel.config import KernelConfig
 from kernel.globals.manager import KernelGlobalVariablesManager
+from kernel.launch_config import LaunchConfiguration, system_root
 from kernel.channels.manager import KernelChannelManager
+from kernel.channels.uplink import UplinkSpec
 from kernel.rooms.manager import KernelRoomManager
 from kernel.world_lock.manager import KernelWorldLockManager
 from kernel import language as language_module
@@ -101,8 +104,6 @@ class Kernel:
         self._settings = settings if settings is not None else KernelSettings()
         if not isinstance(self._settings, KernelSettings):
             raise TypeError('settings — KernelSettings')
-        from kernel.channels.uplink import UplinkSpec
-        from kernel.launch_config import LaunchConfiguration
         if uplink is not None and not isinstance(uplink, UplinkSpec):
             raise TypeError(f'uplink — UplinkSpec (канал процесса вверх от точки входа), получено {type(uplink).__name__}')
         if launch is not None and not isinstance(launch, LaunchConfiguration):
@@ -116,7 +117,6 @@ class Kernel:
         self._kernel_table = check_table_shape(kernel_table) if kernel_table is not None else None
         self._bootlog = BootLogger(bootlog_path)
         #: Запись сборки (070 §2 п.3): прочитанное точкой входа мимо актов; запечатывается на «boot complete».
-        from kernel.boot_record import BootRecord, FileWrite
         self._boot_reads = tuple(boot_reads)
         BootRecord(reads=self._boot_reads)                      # форма проверяется сразу, до сборки
         self._boot_writes = (FileWrite(bootlog_path, 'a'),) if bootlog_path is not None else ()
@@ -324,7 +324,6 @@ class Kernel:
         setting = self._settings.kernel_language
         locale_text = None
         if setting == language_module.AUTO:
-            from kernel.atomic import silent_acts_scope
             with silent_acts_scope():
                 locale_text = self.acts.kernel_get_act_atomic(act_names.LOCALE_ACT_NAME).run().value
         self._language = language_module.resolve_language(setting, locale_text)
@@ -333,14 +332,12 @@ class Kernel:
         """Шаг сборки (по образцу языка системы): число логических ядер — один раз за жизнь процесса атомарным актом
         `sys.cpu_count` (менеджер актов уже стартовал). Дальше значение неизменно; глобальную `kernel_cpu_count` пишет
         менеджер глобальных при своём старте в корневом процессе (публичная точка правды для модулей и процессов)."""
-        from kernel.atomic import silent_acts_scope
         with silent_acts_scope():
             self._cpu_count = self.acts.kernel_get_act_atomic(act_names.CPU_COUNT_ACT_NAME).run().value
 
     def _resolve_executable(self):
         """Шаг сборки: путь интерпретатора текущего процесса — один раз атомарным актом `sys.executable` (арх
         041_builtin домен `sys`; арх 040: неизменное значение внешней среды узнаётся один раз и хранится)."""
-        from kernel.atomic import silent_acts_scope
         with silent_acts_scope():
             self._executable = self.acts.kernel_get_act_atomic(act_names.EXECUTABLE_ACT_NAME).run().value
 
@@ -348,8 +345,6 @@ class Kernel:
         """Шаг сборки (ТЗ 1.15 §1 п.31): среда — кортеж из атомарного акта `sys.platform`; хеш ядра — дайджест перечня
         `kernel/` и `sync/` корня системы (один раз на процесс, `kernel.integrity`); при включённой настройке и данной
         таблице перечень сверяется с ней — расхождение есть отказ сборки (код ядра целиком критичен)."""
-        from kernel.atomic import silent_acts_scope
-        from kernel.rooms.launch import system_root
         with silent_acts_scope():
             self._kernel_environment = tuple(self.acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value)
             listing = listing_of_kernel(IntegrityChecker(self.acts), system_root())
@@ -621,7 +616,6 @@ class Kernel:
         return detect_text_encoding(sample)
 
     def _seal_boot_record(self):
-        from kernel.boot_record import BootRecord
         lines = self._bootlog.stop_remembering() if self._boot_writes else ()
         self._boot_record = BootRecord(self._boot_reads, self._boot_writes, tuple(lines))
 

@@ -11,7 +11,7 @@ import dataclasses
 
 from kernel import system_acts
 from kernel.activities import MESSAGE_ADDED_EVENTS, added_messages
-from kernel.activities.errors import IsolationNotSupportedError
+from kernel.activities.errors import ActivityParamsError, IsolationNotSupportedError
 from kernel.atomic import atomic_operation
 from kernel.channels.kinds import LaunchParams
 from kernel.entities.activity import (ISOLATION_CONTAINER, ISOLATION_PROCESS, SHELL_ATTACHED, SHELL_CONNECTING,
@@ -52,9 +52,13 @@ class KernelRoomManager(KernelSubsystem):
         return self._kernel
 
     def _start(self):
+        self._kernel.activities.attach_remote_rooms(self)      # вердикт 2.9: удалённую комнату оркеструют комнаты
         events = self._kernel.events
         self._subscriptions = tuple(events.kernel_subscribe_atomic(name, self._on_added, FORM_SYNC)
                                     for name in ADD_EVENTS)
+
+    def _shutdown(self):
+        self._kernel.activities.attach_remote_rooms(None)      # комнат больше нет — оболочки строить некому
 
     async def _shutdown_async(self):
         for room in self._live.values_snapshot():
@@ -90,6 +94,13 @@ class KernelRoomManager(KernelSubsystem):
         raise IsolationNotSupportedError(f'режим изоляции «{isolation}» неизвестен подсистеме комнат')
 
     # --- план и тело ---
+
+    @staticmethod
+    def check_launch_params(launch_params):
+        """Заказ комнаты от родителя — `LaunchParams` вида каналов (шов менеджера активностей: тип заказа знают
+        комнаты, не активности)."""
+        if not isinstance(launch_params, LaunchParams):
+            raise ActivityParamsError(f'заказ комнаты — LaunchParams, получено {type(launch_params).__name__}')
 
     def plan_remote_room(self, room, request, meta, snapshot=None):
         """Заказ ребёнку — из атомарной операции создания комнаты, сразу после регистрации и до события «комната

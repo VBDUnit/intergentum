@@ -15,6 +15,7 @@ from kernel.notifications import SEVERITY_WARNING
 from kernel.transport.act_channel import ActStdioChannel
 from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle
+from kernel.tasks import schedule_or_defer_kernel_task
 
 
 class ChildProcess:
@@ -41,7 +42,6 @@ class ChildProcess:
         self._close_async_act = get(act_names.async_twin(act_names.STDIO_CLOSE_ACT_NAME))
         self._stderr_channel = ActStdioChannel(kernel, read_talon=handles.stderr, quantum=quantum,
                                                name=f'{name}.stderr')
-        from kernel.tasks import schedule_or_defer_kernel_task
         self._stderr_task = schedule_or_defer_kernel_task(
             kernel, TaskHandle(f'transport.{name}.stderr'), self._pump_stderr, (),
             context=contextvars.copy_context(), reason=f'запуске дочернего процесса «{name}»')

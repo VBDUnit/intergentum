@@ -9,18 +9,13 @@
 чтение."""
 import os
 
+from kernel.launch_config import system_root
 from kernel.transport import ChildProcess
 
 #: Точка входа системы (070 §1: доядерный код живёт пакетом `launch/`).
 ENTRY_MODULE = 'launch.main'
 #: Где система лежит внутри контейнера: примонтированный только на чтение корень (стоковый образ без поставки своего).
 CONTAINER_ROOT = '/fmaos'
-
-
-def system_root():
-    """Корень системы — каталог, в котором лежат пакеты `kernel/` и `launch/` (тот же, что у процесса-воркера)."""
-    from kernel.workers.worker import ROOT
-    return ROOT
 
 
 def child_argv(kernel, *, in_container=False):

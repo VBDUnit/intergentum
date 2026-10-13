@@ -10,12 +10,14 @@
 (`request_from_thread`, луп стоит намеренно); «замри» / «делай X» / «отомри» принимает поточный обработчик в потоке
 читателя канала и отдаёт потоку-держателю (`ack_thread.py`); грант — отложенный ответ арбитра.
 """
+import asyncio
 import collections
 
 from kernel import system_acts
 from kernel.atomic import atomic_operation, long_atomic_operation
 from kernel.channels.errors import ChannelError, ReplyError, error_text
 from kernel.channels.identity import check_world_identity
+from kernel.channels.scopes import SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD
 from kernel.entities.identifiers import Identifier
 from kernel.entities.random import process_random_bytes
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
@@ -202,7 +204,6 @@ class KernelWorldLockManager(KernelSubsystem):
     async def _ask_root_async(self, kind, payload, deadline):
         """Запрос арбитру корня адресно; ошибка арбитра — своим классом. Корень сам себе — вырожденный вызов арбитра
         без запросов (040 §5б): грант сразу либо ожидание в почтовом ящике просителя."""
-        from kernel.channels.kinds import SCOPE_ROOT
         if self._arbiter is not None:
             return await self._ask_self_async(kind, payload, deadline)
         outcome = await self._kernel.channels.kernel_request_async(kind, payload, scope=SCOPE_ROOT, deadline=deadline)
@@ -213,7 +214,6 @@ class KernelWorldLockManager(KernelSubsystem):
         return None
 
     async def _ask_self_async(self, kind, payload, deadline):
-        import asyncio
         token_value = payload[KEY_TOKEN]
         if kind == KIND_REQUEST:
             if self._arbiter_request_atomic(token_value, float(payload[KEY_DEADLINE]),
@@ -341,7 +341,6 @@ class KernelWorldLockManager(KernelSubsystem):
     def _tact(self, kind, payload, deadline, reply=True):
         """Такт исполнительной фазы: запрос дереву поточной тропой (луп стоит намеренно); ящик такта — на время такта
         у менеджера: «отмер» мира кладёт в него ответ-ошибку за этот мир (WL-04, вердикт 2.5)."""
-        from kernel.channels.kinds import SCOPE_TREE
         try:
             return self._kernel.channels.request_from_thread(kind, payload, scope=SCOPE_TREE,
                                                              deadline=max(0.0, deadline), reply=reply,
@@ -509,7 +508,8 @@ class KernelWorldLockManager(KernelSubsystem):
     def send_expired(self, token_value, initiator, channel):
         """Из потока-держателя: «отмер» инициатору адресно, без ответа — в канал, откуда пришло «замри» (обратный
         путь по построению; транзит дальше ведёт по идентичности инициатора)."""
-        from kernel.channels.kinds import REQUEST_ID_BYTES, SCOPE_WORLD, WorldRequest
+        # Кольцо настоящее (CH-09): виды каналов импортируют настройки снимков, снимки — мировой лок.
+        from kernel.channels.kinds import REQUEST_ID_BYTES, WorldRequest
         channels = self._kernel.channels
         request = WorldRequest(process_random_bytes(REQUEST_ID_BYTES), channels.world_identity, SCOPE_WORLD, initiator,
                                KIND_EXPIRED, {KEY_TOKEN: token_value, KEY_WORLD: channels.world_identity_value()},

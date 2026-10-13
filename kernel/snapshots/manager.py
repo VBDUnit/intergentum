@@ -52,6 +52,8 @@ from kernel.world_lock.model import CARRIER_DEADLINE_CEILING
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
 from sync.mailbox import Mailbox
+from kernel.snapshots.context import release_leaked_frame
+from kernel.activities.errors import ActivityParamsError
 
 #: Потолок операции обхода мира (`_long_atomic`): физика — I на сотнях активностей с тысячами сообщений — секунды;
 #: минута — страховка от бесконечности, не ожидание.
@@ -577,7 +579,6 @@ class KernelSnapshotManager(KernelSubsystem):
 
     def drain_leaked_frames(self):
         """Закрыть скоупы брошенных кадров и предупредить о каждом — вне сборщика (snap-11)."""
-        from kernel.snapshots.context import release_leaked_frame
         while True:
             try:
                 entry = self._leaked_frames.popleft()
@@ -622,7 +623,6 @@ class KernelSnapshotManager(KernelSubsystem):
         подключённым телом (иначе `ActivityParamsError`), объект `apply_snapshot` с байтами кадров и коллекцией тел
         материализации — в канал комнаты (контейнеру тела — по настройке `snapshot_container_bodies`); возврат после
         постановки, мир родителя не тронут; исход у ребёнка родитель видит по ленте-зеркалу и оповещениям ребёнка."""
-        from kernel.activities.errors import ActivityParamsError
         from kernel.snapshots.delivery import prepare_bodies_for_container_async
         if not isinstance(materialized, MaterializedWorld):
             raise TypeError(f'ребёнку отправляется MaterializedWorld, получено {type(materialized).__name__}')

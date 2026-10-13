@@ -36,6 +36,7 @@ from kernel.transport import CLOSE_EOF, TransportClosedError, TransportProtocolE
 from sync.async_floor import AsyncAutoResetEvent
 from sync.collections_concurrent import ConcurrentQueue
 from sync.errors import WaitExhaustedError
+from kernel.snapshots.delivery import prepare_bodies_for_container_async
 
 #: Флаг перекачки: сообщение кладёт в ленту-зеркало сама перекачка — обратно в канал его не отправлять (анти-эхо по
 #: построению, записка §4.3 п.4).
@@ -164,7 +165,6 @@ class RemoteRoom:
         if in_container and launch.snapshot is not None:
             # Тела снимка контейнеру — по настройке (ТЗ 1.15 §1 п.36); отказ — крах тела до заказа, ребёнок без
             # корневой выйдет сам по таймауту заказа.
-            from kernel.snapshots.delivery import prepare_bodies_for_container_async
             launch = dataclasses.replace(launch, snapshot=await prepare_bodies_for_container_async(kernel, launch.snapshot))
         data, _holds = await self.channel.protocol.encode_object_async(launch)
         self.channel.enqueue_service(data)
