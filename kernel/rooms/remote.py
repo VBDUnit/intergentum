@@ -24,7 +24,7 @@ from kernel.acts.scope import unrestricted_acts_scope
 from kernel.blocks.errors import BlockError
 from kernel.channels.endpoint import ActEndpoint
 from kernel.channels.errors import ChannelOverflowError
-from kernel.channels.kinds import Finish, GlobalsSnapshot
+from kernel.channels.kinds import Finish
 from kernel.entities.activity import ISOLATION_CONTAINER
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.rooms.errors import RemoteRoomCrashError
@@ -168,9 +168,9 @@ class RemoteRoom:
         data, _holds = await self.channel.protocol.encode_object_async(launch)
         self.channel.enqueue_service(data)
         if in_container:
-            pairs = kernel.globals.kernel_global_get_pairs_atomic()
-            data, _holds = await self.channel.protocol.encode_object_async(GlobalsSnapshot(tuple(pairs)))
-            self.channel.enqueue_service(data)
+            # Слепок глобальных — одной атомарной операцией сразу за заказом: пары и постановка под замком, волна о
+            # записи между присоединением и слепком не обгоняет его (ТЗ 1.15ж, пакет 1.17).
+            kernel.channels.kernel_send_globals_snapshot_atomic(self.channel)
         sender = self.start_sender()
         try:
             await self._receiver()                   # до конца потока ребёнка: принятое до него — в ленте

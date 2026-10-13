@@ -26,7 +26,8 @@ from kernel.channels.endpoint import ActEndpoint
 from kernel.channels.errors import (BroadcastPayloadError, NoRouteError, RequestBoxLimitError, RequestError,
                                     StdioCaptureError)
 from kernel.channels.kinds import (REPORT_ATTACHED, REPORT_DETACHED, REQUEST_ID_BYTES, SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, SCOPES,
-                                   SubtreeReport, Wave, WAVE_ID_BYTES, WorldReply, WorldRequest, check_world_identity)
+                                   GlobalsSnapshot, SubtreeReport, Wave, WAVE_ID_BYTES, WorldReply, WorldRequest,
+                                   check_world_identity)
 from kernel.channels.node import (BODIES_ADOPTED_REQUEST, KEY_MESSAGE, MODE_BUFFER, MODE_DISCARD, PROTOCOL_NATIVE,
                                   WorldChannel, make_protocol)
 from kernel.channels.requests import EMPTY_OUTCOME, RequestBox, RequestDispatcher
@@ -251,6 +252,17 @@ class KernelChannelManager(KernelSubsystem):
         self.send_object_to(SubtreeReport(self._identity, (self._identity,), REPORT_ATTACHED, bool(same_machine)),
                             (channel,))
         return channel
+
+    @atomic_operation('channels.globals_snapshot')
+    def kernel_send_globals_snapshot_atomic(self, channel):
+        """Начальный слепок глобальных контейнерному ребёнку (у него своё хранилище; ТЗ 1.14 §1 п.15) — служебная
+        единица присоединения одной атомарной операцией (ТЗ 1.15ж, пакет 1.17): пары, кодирование и постановка в
+        очередь канала под `KernelLock`. Сток журнала глобальных зеркалирует записи волнами под тем же замком, поэтому
+        волна о записи, сделанной до слепка, не встаёт в очередь раньше слепка со старым значением. Пересылку чужих
+        волн из потоков читателей замок не упорядочивает — это поколение хранилища (пакет 6.6). Вернуть длину
+        единицы в байтах."""
+        pairs = self._kernel.globals.kernel_global_get_pairs_atomic()
+        return self.send_object_to(GlobalsSnapshot(tuple(pairs)), (channel,))
 
     @atomic_operation('channels.detach_world')
     def kernel_detach_world_channel_atomic(self, name):
