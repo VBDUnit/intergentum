@@ -15,7 +15,7 @@ class RouterTest(MultimodalAsyncCase):
     def converter(self, kernel, name, source, target, *, cost=100, lossy=False, routable=True, session=None, **kwargs):
         return self.register(kernel, Converter(name=name, session=session or samples.Retype, pairs={source: target},
                                                parameters=(Field('to', 'str', default=target),), routable=routable,
-                                               lossy=lossy, cost=cost, **kwargs))
+                                               lossy=lossy, cost=cost, **kwargs, max_duration=9.05))
 
     def route(self, kernel, source, target, **kwargs):
         return kernel.multimodal.kernel_find_route_non_atomic(source, target, **kwargs)
@@ -95,13 +95,14 @@ class RouterTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
         self.register(kernel, Analyzer(name='analyzer_test_describe', session=samples.Describe, input_types=('test/a',),
                                        output_schema=Schema((Field('title', 'str'), Field('width', 'int'))),
-                                       routable=True, lossy=True))
+                                       routable=True, lossy=True, max_duration=9.05))
         self.register(kernel, Generator(name='generator_test_painter', session=samples.Painter,
                                         output_types=('test/z',), routable=True, lossy=True,
-                                        input_schema=Schema((Field('title', 'str'), Field('width', 'float')))))
+                                        input_schema=Schema((Field('title', 'str'), Field('width', 'float'))),
+                                        max_duration=9.05))
         self.register(kernel, Generator(name='generator_test_mismatch', session=samples.Painter,
                                         output_types=('test/y',), routable=True, lossy=True,
-                                        input_schema=Schema((Field('colour', 'str'),))))
+                                        input_schema=Schema((Field('colour', 'str'),)), max_duration=9.05))
         with self.assertRaises(EffectorRouteError):
             self.route(kernel, 'test/a', 'test/z')
         with self.assertRaises(EffectorRouteError):

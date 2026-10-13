@@ -74,4 +74,9 @@ class RemoteObjectError(RemoteWorkerError):
 
 
 class RemoteLeaseExpiredError(RemoteWorkerError):
-    """Аренда воркера истекла по простою: воркер убит и списан, вызовов больше нет."""
+    """Аренда воркера истекла — по простою или по дедлайну аренды: воркер убит и списан, вызовов больше нет.
+    `last_mark` — последняя метка хода вызова, оборванного дедлайном (`None` — вызова не было)."""
+
+    def __init__(self, text, *, last_mark=None):
+        self.last_mark = last_mark
+        super().__init__(text + _mark_text(last_mark))

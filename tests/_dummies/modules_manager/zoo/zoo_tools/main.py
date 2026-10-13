@@ -21,7 +21,7 @@ def init(ctx):
                                     default_timeout=0)
     ctx.kernel_register_assertion_atomic('zoo.is_even', is_even, (), True, 'чётное?', prose=prose())
     ctx.kernel_register_effector_atomic(Analyzer(name='analyzer_zoo_length', session=LengthSession,
-                                                 input_types=('text/plain',)))
+                                                 input_types=('text/plain',), max_duration=9.05))
     ctx.kernel_register_public_function_atomic('steal_semilocal', steal_semilocal, 'чужая полулокальная', FUNCTION_ATOMIC)
     ctx.kernel_register_public_function_atomic('peek', peek, 'чтение меты', FUNCTION_ATOMIC)
     ctx.kernel_register_public_function_atomic('write_own_local', write_own_local, 'своя локальная', FUNCTION_ATOMIC)

@@ -190,6 +190,11 @@ MULTIMODAL_SETTING_SPECS = {
     'multimodal_route_max_steps': (3, 'positive_int'),
     'multimodal_route_pins': ((), 'str_tuple'),
     'multimodal_route_excluded': ((), 'str_tuple'),
+    # Дедлайн цепочки (арх 043 «Предел времени»; ТЗ 1.15ж, пакет 6.4) = Σ пределов звеньев × множитель + запас:
+    # множитель 1.2 — пределы паспортов честные, но машина под нагрузкой медленнее эталонной на десятки процентов;
+    # запас 10 с — постоянная цена цепочки (подъём воркера, укладка тел, передача), не зависящая от звеньев.
+    'multimodal_chain_deadline_factor': (1.2, 'positive_number'),
+    'multimodal_chain_deadline_extra': (10.0, 'non_negative_seconds'),
 }
 #: Менеджер модулей (ТЗ 1.13 §2.4).
 MODULES_SETTING_SPECS = {
@@ -353,6 +358,10 @@ def _check_block_value(name, value, rule):
         if not isinstance(value, str) or not value:
             raise ValueError(f'{name} — непустая строка, получено {value!r}')
         return value
+    if rule == 'positive_number':
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value < float('inf'):
+            raise ValueError(f'{name} — конечное число > 0, получено {value!r}')
+        return float(value)
     if rule == 'non_negative_number':
         if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
             raise ValueError(f'{name} — число ≥ 0, получено {value!r}')

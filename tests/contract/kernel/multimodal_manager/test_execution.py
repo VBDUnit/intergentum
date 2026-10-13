@@ -46,7 +46,7 @@ class SessionTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
         frames = self.register(kernel, Processor(name='processor_text_frames', session=samples.Frames,
                                                  types=('text/plain',), output_stream=True,
-                                                 parameters=(Field('start', 'int', default=0),)))
+                                                 parameters=(Field('start', 'int', default=0),), max_duration=9.05))
         with frames.session(self.text('5')) as session:
             first = next(session)
             session.setup({'start': 3})
@@ -57,7 +57,7 @@ class SessionTest(MultimodalAsyncCase):
     async def test_stream_input_session(self):
         kernel = self.make_kernel()
         concat = self.register(kernel, Processor(name='processor_text_join', session=samples.Concat,
-                                                 types=('text/plain',), input_stream=True))
+                                                 types=('text/plain',), input_stream=True, max_duration=9.05))
         async with concat.session_async() as session:
             for part in ('a', 'b', 'c'):
                 self.assertEqual(await session.feed_async(self.text(part)), [])
@@ -66,7 +66,7 @@ class SessionTest(MultimodalAsyncCase):
     async def test_async_session_runs_only_async(self):
         kernel = self.make_kernel()
         counter = self.register(kernel, Processor(name='processor_text_count', session=samples.AsyncCounter,
-                                                  types=('text/plain',), output_stream=True))
+                                                  types=('text/plain',), output_stream=True, max_duration=9.05))
         self.assertFalse(counter.can_run_sync())
         self.assertTrue(counter.can_run_async())
         with self.assertRaises(EffectorExecutionError):
@@ -161,7 +161,7 @@ class PoolExecutionTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
         endless = self.register(kernel, Processor(name='processor_text_endless', session=samples.EndlessWithWitness,
                                                   types=('text/plain',), output_stream=True,
-                                                  execution=EXECUTION_POOL_ONLY))
+                                                  execution=EXECUTION_POOL_ONLY, max_duration=9.05))
         with tempfile.TemporaryDirectory() as folder:
             async with endless.session_async(self.text(os.path.join(folder, 'w'))) as session:
                 first = await within(session.__anext__())
@@ -172,7 +172,8 @@ class PoolExecutionTest(MultimodalAsyncCase):
         module = 'tests.contract.kernel.multimodal_manager.external_codec'
         sys.modules.pop(module, None)
         codec = self.register(kernel, Processor(name='processor_text_codec', session=ExternalClass(module, 'Codec'),
-                                                types=('text/plain',), execution=EXECUTION_POOL_ONLY))
+                                                types=('text/plain',), execution=EXECUTION_POOL_ONLY,
+                                                max_duration=9.05))
         result = await within(codec.invoke_async(self.text('x')))
         self.assertTrue(result.text.startswith('декодировано в '))
         self.assertNotEqual(result.text, f'декодировано в {os.getpid()}')
@@ -181,17 +182,17 @@ class PoolExecutionTest(MultimodalAsyncCase):
     async def test_in_process_body_binary_result_becomes_kernel_chunk(self):
         kernel = self.make_kernel()
         local = self.register(kernel, Analyzer(name='analyzer_test_raw', session=samples.SizeAnalyzer,
-                                               input_types=('test/raw',)))
+                                               input_types=('test/raw',), max_duration=9.05))
         self.assertEqual(local.try_invoke(self.hot_chunk(kernel, b'12345', type_hint='test/raw')), (True, {'value': 5}))
         converter = self.register(kernel, Processor(name='processor_test_reverse', session=samples.FakeEncoder,
-                                                    types=('test/raw',), execution=EXECUTION_BOTH))
+                                                    types=('test/raw',), execution=EXECUTION_BOTH, max_duration=9.05))
         with self.assertRaises(EffectorExecutionError):
             await within(converter.invoke_async(self.hot_chunk(kernel, b'ab', type_hint='test/raw')))
 
     async def test_in_process_detached_chunk_is_materialized(self):
         kernel = self.make_kernel()
         flip = self.register(kernel, Processor(name='processor_test_flip', session=samples.FakeEncoder,
-                                               types=('test/packed',)))
+                                               types=('test/packed',), max_duration=9.05))
         result = await within(flip.invoke_async(self.hot_chunk(kernel, b'abc', type_hint='test/packed')))
         self.assertIsInstance(result, BinaryChunk, 'бинарный чанк стороны без ядра стал чанком ядра')
         self.assertEqual(bytes(result.try_read_all_atomic()), b'cba')

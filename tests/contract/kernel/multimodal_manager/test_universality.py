@@ -12,13 +12,13 @@ from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCas
 
 class UniversalityTest(MultimodalAsyncCase):
     def size(self, name, universality, **kwargs):
-        return Analyzer(name=name, session=samples.SizeAnalyzer, universality=universality, **kwargs)
+        return Analyzer(name=name, session=samples.SizeAnalyzer, universality=universality, max_duration=9.05, **kwargs)
 
     async def test_three_values_and_the_old_flag_is_gone(self):
         self.assertEqual(UNIVERSALITIES, (NOT_UNIVERSAL, UNIVERSAL_BINARY, UNIVERSAL_BINARY_AND_TEXT))
         self.assertEqual(self.analyzer().universality, NOT_UNIVERSAL, 'по умолчанию — только объявленные типы')
         with self.assertRaises(TypeError):
-            Analyzer(name='analyzer_any_size', session=samples.SizeAnalyzer, universal=True)
+            Analyzer(name='analyzer_any_size', session=samples.SizeAnalyzer, universal=True, max_duration=9.05)
 
     async def test_gates_read_the_enumeration(self):
         kernel = self.make_kernel()
@@ -44,7 +44,7 @@ class UniversalityTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
 
         effector = self.register(kernel, Analyzer(name='analyzer_any_has_it', session=HasContentSession,
-                                                  universality=UNIVERSAL_BINARY_AND_TEXT))
+                                                  universality=UNIVERSAL_BINARY_AND_TEXT, max_duration=9.05))
         self.assertEqual(effector.try_invoke(self.text('0905'))[1], {'value': True})
         self.assertEqual(effector.try_invoke(self.hot_chunk(kernel, b'\x05', type_hint='image/png'))[1], {'value': True})
 

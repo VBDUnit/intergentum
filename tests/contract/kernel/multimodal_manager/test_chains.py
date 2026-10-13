@@ -24,7 +24,7 @@ class ChainTest(MultimodalAsyncCase):
     def frames(self, kernel, **kwargs):
         return self.register(kernel, Processor(name='processor_text_frames', session=samples.Frames, types=TEXT,
                                                output_stream=True, parameters=(Field('start', 'int', default=0),),
-                                               **kwargs))
+                                               **kwargs, max_duration=9.05))
 
     def upper(self, kernel, **kwargs):
         return self.register(kernel, self.processor(**kwargs))
@@ -49,7 +49,7 @@ class ChainTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
         self.frames(kernel)
         self.register(kernel, Processor(name='processor_text_join', session=samples.Concat, types=TEXT,
-                                        input_stream=True))
+                                        input_stream=True, max_duration=9.05))
         chain = self.chain(kernel, 'processor_text_frames', 'processor_text_join')
         self.assertFalse(chain.output_stream)
         self.assertEqual((await within(chain.run_async(self.text('3')))).text, 'кадр 0кадр 1кадр 2')
@@ -59,7 +59,7 @@ class ChainTest(MultimodalAsyncCase):
     async def test_lazy_execution_takes_first_item_of_endless_stream(self):
         kernel = self.make_kernel()
         self.register(kernel, Processor(name='processor_text_endless', session=samples.EndlessWithWitness,
-                                        types=TEXT, output_stream=True))
+                                        types=TEXT, output_stream=True, max_duration=9.05))
         self.upper(kernel)
         chain = self.chain(kernel, 'processor_text_endless', 'processor_text_upper')
         with tempfile.TemporaryDirectory() as folder:
@@ -71,7 +71,7 @@ class ChainTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
         self.upper(kernel)
         self.register(kernel, Processor(name='processor_text_count', session=samples.AsyncCounter, types=TEXT,
-                                        output_stream=True))
+                                        output_stream=True, max_duration=9.05))
         self.assertTrue(self.chain(kernel, 'processor_text_upper').can_run_sync())
         mixed = self.chain(kernel, 'processor_text_count', 'processor_text_upper')
         self.assertFalse(mixed.can_run_sync())
@@ -94,9 +94,11 @@ class ChainTest(MultimodalAsyncCase):
         self.upper(kernel)
         self.register(kernel, self.decoder())
         self.register(kernel, Analyzer(name='analyzer_text_describe', session=samples.Describe, input_types=TEXT,
-                                       output_schema=Schema((Field('title', 'str'), Field('width', 'int')))))
+                                       output_schema=Schema((Field('title', 'str'), Field('width', 'int'))),
+                                       max_duration=9.05))
         self.register(kernel, Generator(name='generator_text_painter', session=samples.Painter, output_types=TEXT,
-                                        input_schema=Schema((Field('title', 'str'), Field('width', 'float')))))
+                                        input_schema=Schema((Field('title', 'str'), Field('width', 'float'))),
+                                        max_duration=9.05))
         with self.assertRaises(EffectorChainError):
             self.chain(kernel, 'processor_text_upper', 'decoder_test_packed')        # типы не сходятся
         with self.assertRaises(EffectorChainError):
@@ -118,9 +120,10 @@ class PlaceInfoTest(MultimodalAsyncCase):
     async def test_a_stream_through_a_pool_only_link_against_the_wish_gives_one_info(self):
         kernel = self.make_kernel()
         self.register(kernel, Processor(name='processor_text_frames', session=samples.Frames, types=TEXT,
-                                        output_stream=True, parameters=(Field('start', 'int', default=0),)))
+                                        output_stream=True, parameters=(Field('start', 'int', default=0),),
+                                        max_duration=9.05))
         self.register(kernel, Processor(name='processor_text_pid', session=samples.PidText, types=TEXT,
-                                        execution=EXECUTION_POOL_ONLY))
+                                        execution=EXECUTION_POOL_ONLY, max_duration=9.05))
         chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_frames', 'processor_text_pid'))
         for fuse in (True, False):
             before = len(self._infos(kernel))
@@ -138,7 +141,7 @@ class PlaceInfoTest(MultimodalAsyncCase):
 class FusionTest(MultimodalAsyncCase):
     def pooled(self, kernel, name, session, **kwargs):
         return self.register(kernel, Processor(name=name, session=session, types=TEXT, execution=EXECUTION_POOL_ONLY,
-                                               **kwargs))
+                                               **kwargs, max_duration=9.05))
 
     def acquisitions(self, kernel):
         seen = []
@@ -214,7 +217,8 @@ class FusionTest(MultimodalAsyncCase):
     async def test_segment_fed_by_a_stream_sees_the_whole_stream(self):
         kernel = self.make_kernel()
         self.register(kernel, Processor(name='processor_text_frames', session=samples.Frames, types=TEXT,
-                                        output_stream=True, parameters=(Field('start', 'int', default=0),)))
+                                        output_stream=True, parameters=(Field('start', 'int', default=0),),
+                                        max_duration=9.05))
         self.pooled(kernel, 'processor_text_join', samples.Concat, input_stream=True)
         self.pooled(kernel, 'processor_text_stamp', samples.PidText)
         chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_frames', 'processor_text_join',

@@ -51,7 +51,7 @@ class RandomGraph:
             cost, lossy = rng.choice((0, 0, 1, 2, 5, 50)), rng.random() < 0.2
             session = samples.AsyncRetype if rng.random() < 0.2 else samples.Retype
             common = dict(name=name, session=session, routable=True, lossy=lossy, cost=cost,
-                          parameters=(Field('to', 'str', default='test/t0'),))
+                          parameters=(Field('to', 'str', default='test/t0'),), max_duration=9.05)
             weight = 1000 * lossy + cost
             if kind == 'converter':
                 pairs = {}
@@ -84,14 +84,14 @@ class RandomGraph:
             name, schema = f'analyzer_test_s{index}', rng.choice(('wide', 'narrow'))
             inputs, cost = rng.sample(self.types, rng.choice((1, 2))), rng.choice((0, 1, 5))
             self.passports.append(Analyzer(name=name, session=samples.Describe, input_types=inputs, routable=True,
-                                           lossy=True, cost=cost, output_schema=schemas[schema]))
+                                           lossy=True, cost=cost, output_schema=schemas[schema], max_duration=9.05))
             analyzers.append((name, schema))
             self.structure_edges.extend(('a', name, t, ('structure', name), 1000 + cost) for t in inputs)
         for index in range(rng.choice((1, 2, 3))):
             name, schema = f'generator_test_g{index}', rng.choice(('wide', 'narrow'))
             outputs, cost = rng.sample(self.types, rng.choice((1, 2))), rng.choice((0, 1, 5))
             self.passports.append(Generator(name=name, session=samples.Painter, output_types=outputs, routable=True,
-                                            lossy=True, cost=cost, input_schema=schemas[schema]))
+                                            lossy=True, cost=cost, input_schema=schemas[schema], max_duration=9.05))
             for analyzer, produced in analyzers:
                 if schema == 'narrow' or produced == 'wide':
                     self.structure_edges.extend(('g', name, ('structure', analyzer), t, 1000 + cost) for t in outputs)
@@ -170,7 +170,7 @@ class RouterMatrixTest(MultimodalAsyncCase):
             pairs = {rng.choice(types): rng.choice(types) for _ in range(rng.choice((1, 2, 3)))}
             self.register(kernel, Converter(name=f'converter_test_n{index:04d}', session=samples.Retype, pairs=pairs,
                                             routable=True, lossy=rng.random() < 0.1, cost=rng.randint(0, 100),
-                                            parameters=(Field('to', 'str', default='test/t0'),)))
+                                            parameters=(Field('to', 'str', default='test/t0'),), max_duration=9.05))
         timings = []
         for steps in (3, 16, 256):
             for source, target in [(rng.choice(types), rng.choice(types)) for _ in range(5)]:

@@ -20,7 +20,8 @@ def init(ctx):
     ctx.kernel_register_event_kind_atomic("leaky_thing_happened_atomic", "тестовый тип", SCOPE_UNDER_LOCK)
     ctx.kernel_register_act_atomic("leaky.probe.read", act_body, ("local",), (), SYNC, "проба")
     ctx.kernel_register_assertion_atomic("leaky.is_ok", is_ok, (), True, "ок?", prose=prose())
-    ctx.kernel_register_effector_atomic(Analyzer(name="analyzer_leaky_size", session=SizeSession, input_types=("test/raw",)))
+    ctx.kernel_register_effector_atomic(Analyzer(name="analyzer_leaky_size", session=SizeSession, input_types=("test/raw",),
+                                                 max_duration=9.05))
     ctx.kernel_register_public_function_atomic("ping", ping, "эхо", FUNCTION_ATOMIC)
     ctx.kernel_register_tool_atomic("leaky_noop", body, DESCRIPTION, (), default_timeout=0)
     state.SUBSCRIPTION = ctx.kernel_subscribe_atomic("all_modules_loaded_atomic", on_all_loaded, FORM_SYNC)

@@ -120,6 +120,32 @@ class LeaseTest(WorkerAsyncCase):
         self.assertEqual(len(_warnings(kernel, 'workers.lease_expired')), 1)
         self.assertNotEqual(await within(pool.run_async(_pid_of_new_counter)), pid, 'истёкшая аренда — воркер убит')
 
+    async def test_call_that_outlives_the_lease_deadline_kills_the_worker(self):
+        """ТЗ 1.15ж, пакет 6.4 (вердикт 4.7): аренда с дедлайном живёт до него — вызов, который не укладывается, пул
+        обрывает убийством воркера (механизм таймаута задачи); ошибка — «дедлайн аренды», воркер списан."""
+        from kernel import system_acts
+        kernel = self.make_worker_kernel()
+        pool = self.pool(kernel, max_workers=1, max_free=1)
+        async with pool.lease_async(deadline=system_acts.monotonic() + 0.905) as lease:
+            ref = await within(lease.create_async(objects.Counter, (5,)))
+            pid = await within(lease.call_async(ref, 'pid'))
+            with self.assertRaises(RemoteLeaseExpiredError) as caught:
+                await within(lease.call_async(ref, 'slow', (19.92,)))
+            self.assertIn('дедлайн аренды', str(caught.exception))
+            self.assertTrue(lease.expired)
+        self.assertNotEqual(await within(pool.run_async(_pid_of_new_counter)), pid, 'воркер за дедлайном — убит')
+
+    async def test_lease_past_its_deadline_refuses_calls_and_is_discarded(self):
+        from kernel import system_acts
+        kernel = self.make_worker_kernel()
+        pool = self.pool(kernel, max_workers=1, max_free=1)
+        async with pool.lease_async() as lease:
+            pid = await within(lease.run_async(_pid_of_new_counter))
+        async with pool.lease_async(deadline=system_acts.monotonic() - 1) as lease:
+            with self.assertRaises(RemoteLeaseExpiredError):
+                await within(lease.run_async(_pid_of_new_counter))
+        self.assertNotEqual(await within(pool.run_async(_pid_of_new_counter)), pid, 'аренда за дедлайном — воркер списан')
+
     async def test_long_call_is_not_idleness(self):
         kernel = self.make_worker_kernel()
         pool = self.pool(kernel, max_workers=1, max_free=1, lease_idle_timeout=0.3)

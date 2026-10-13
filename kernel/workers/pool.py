@@ -22,8 +22,8 @@ from kernel.events import FORM_SYNC
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.settings import LEFTOVER_DISCARD, LEFTOVER_POLICIES, LEFTOVER_WARN
 from kernel.tasks import schedule_or_defer_kernel_task
-from kernel.workers.errors import (RemoteLeaseExpiredError, RemoteWorkerError, RemoteWorkerPoolClosedError,
-                                   RemoteWorkerStoppedError)
+from kernel.workers.errors import (RemoteLeaseExpiredError, RemoteTaskTimeoutError, RemoteWorkerError,
+                                   RemoteWorkerPoolClosedError, RemoteWorkerStoppedError)
 from kernel.workers.events import (REASON_CLEAR_FAILED, REASON_EXPIRED, REASON_LEAKED, REASON_LEFTOVERS,
                                    REASON_MAX_LEASES, WORKER_ACQUIRED, WORKER_DISCARDED, WORKER_EVENTS,
                                    WORKER_RELEASED, emit_worker_event, notification_code)
@@ -267,11 +267,15 @@ class RemoteWorkerPool:
         finally:
             self._leave_key(key, gate)
 
-    def lease_async(self, key=None):
-        """Аренда воркера: `async with pool.lease_async() as lease:` — объекты и задачи на одном воркере."""
-        return _LeaseScope(self, key)
+    def lease_async(self, key=None, deadline=None):
+        """Аренда воркера: `async with pool.lease_async() as lease:` — объекты и задачи на одном воркере.
+        `deadline` — момент по монотонным часам ядра, до которого аренда живёт (ТЗ 1.15ж, пакет 6.4): вызов, не
+        уложившийся в остаток, пул обрывает убийством воркера; после момента вызовы отвергаются, воркер списывается."""
+        if deadline is not None and (isinstance(deadline, bool) or not isinstance(deadline, (int, float))):
+            raise TypeError(f'дедлайн аренды — момент монотонных часов (число) или None, получено {deadline!r}')
+        return _LeaseScope(self, key, deadline)
 
-    async def _open_lease(self, key):
+    async def _open_lease(self, key, deadline):
         gate = await self._enter_key(key)
         try:
             worker = await self._acquire()
@@ -280,13 +284,14 @@ class RemoteWorkerPool:
             raise
         self._lease_counts[worker] = self._lease_counts.get(worker, 0) + 1
         worker.keep_body_holds()
-        return WorkerLease(self, worker, key, gate)
+        return WorkerLease(self, worker, key, gate, deadline)
 
     async def _close_lease(self, lease):
         """Выход из аренды: решить «вернуть или списать» по состоянию воркера; отдать место по ключу."""
         worker = lease.worker
         try:
             worker.release_body_holds()           # телом в воркере после аренды не пользуется никто
+            lease.check_deadline()                # аренда пережила свой дедлайн — воркер списывается и без вызова
             if lease.expired:
                 self._discard(worker, REASON_EXPIRED)
                 return
@@ -362,15 +367,16 @@ class RemoteWorkerPool:
 class _LeaseScope:
     """`async with` аренды: вход — выдать воркер, выход — вернуть или списать."""
 
-    __slots__ = ('_pool', '_key', '_lease')
+    __slots__ = ('_pool', '_key', '_deadline', '_lease')
 
-    def __init__(self, pool, key):
+    def __init__(self, pool, key, deadline):
         self._pool = pool
         self._key = key
+        self._deadline = deadline
         self._lease = None
 
     async def __aenter__(self):
-        self._lease = await self._pool._open_lease(self._key)
+        self._lease = await self._pool._open_lease(self._key, self._deadline)
         return self._lease
 
     async def __aexit__(self, *exc):
@@ -382,15 +388,18 @@ class _LeaseScope:
 
 class WorkerLease:
     """Аренда одного воркера пула: удалённые объекты и задачи на нём. Вызовы — по одному (замок асинхронного этажа);
-    таймаут на вызов — `task_timeout` пула. Смерть или таймаут ломают аренду; простой дольше предела — истекает."""
+    таймаут на вызов — `task_timeout` пула, не дальше дедлайна аренды. Смерть или таймаут ломают аренду; простой
+    дольше предела или дедлайн — истекает."""
 
-    def __init__(self, pool, worker, key, gate):
+    def __init__(self, pool, worker, key, gate, deadline=None):
         self._pool = pool
         self.worker = worker
         self.key = key
         self.gate = gate
         self.broken = None
         self.expired = False
+        self._expired_why = 'истекла по простою'
+        self._deadline = deadline
         self._closed = False
         self._in_call = False
         self._lock = AsyncLock(name=f'workers.{worker.name}.lease', quantum=pool._quantum)
@@ -418,18 +427,45 @@ class WorkerLease:
             self.expired = True
             await self._pool._expire_lease(self)
 
-    async def _call(self, method, *args, **kwargs):
+    def check_deadline(self):
+        """Дедлайн аренды прошёл — аренда истекла (вызовы отвергаются, воркер при закрытии списывается); вернуть
+        остаток секунд до дедлайна (`None` — дедлайна нет)."""
+        if self._deadline is None:
+            return None
+        left = self._deadline - system_acts.monotonic()
+        if left <= 0 and not self.expired:
+            self.expired = True
+            self._expired_why = 'истекла: дедлайн аренды прошёл'
+        return left
+
+    def _refuse_expired(self):
         if self.expired:
-            raise RemoteLeaseExpiredError(f'аренда воркера «{self.worker.name}» истекла по простою')
+            raise RemoteLeaseExpiredError(f'аренда воркера «{self.worker.name}» {self._expired_why}')
+
+    async def _call(self, method, *args, **kwargs):
+        self._refuse_expired()
         if self._closed:
             raise RemoteWorkerStoppedError(f'аренда воркера «{self.worker.name}» закрыта')
         await self._lock.acquire(self._alive, self._pool._quantum)
         try:
-            if self.expired:
-                raise RemoteLeaseExpiredError(f'аренда воркера «{self.worker.name}» истекла по простою')
+            left = self.check_deadline()
+            self._refuse_expired()
+            timeout = self._pool._task_timeout
+            by_deadline = left is not None and (timeout is None or left < timeout)
+            if by_deadline:
+                timeout = left
             self._in_call = True
             try:
-                return await method(*args, timeout=self._pool._task_timeout, post=self._observe, **kwargs)
+                return await method(*args, timeout=timeout, post=self._observe, **kwargs)
+            except RemoteTaskTimeoutError as error:
+                if not by_deadline:
+                    raise
+                # Остаток дедлайна оборвал вызов: воркер уже убит механизмом таймаута задачи (ТЗ 1.15ж, пакет 6.4).
+                self.expired = True
+                self._expired_why = 'истекла: дедлайн аренды прошёл'
+                raise RemoteLeaseExpiredError(f'аренда воркера «{self.worker.name}»: вызов не уложился в дедлайн '
+                                              f'аренды ({left:.3f} с остатка) — воркер убит',
+                                              last_mark=error.last_mark) from error
             finally:
                 self._in_call = False
                 self._activity.set()

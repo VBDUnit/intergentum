@@ -16,7 +16,7 @@ class EffectorDeleteTest(MultimodalAsyncCase):
     async def test_atomic_delete_refuses_while_session_is_open(self):
         kernel = self.make_kernel()
         frames = self.register(kernel, Processor(name='processor_text_frames', session=samples.Frames,
-                                                 types=('text/plain',), output_stream=True))
+                                                 types=('text/plain',), output_stream=True, max_duration=9.05))
         with frames.session(self.text('3')):
             with as_module('demo'):
                 with self.assertRaises(EffectorInUseError):
@@ -45,7 +45,7 @@ class EffectorDeleteTest(MultimodalAsyncCase):
     async def test_deleting_itself_from_inside_is_refused(self):
         kernel = self.make_kernel()
         frames = self.register(kernel, Processor(name='processor_text_frames', session=samples.Frames,
-                                                 types=('text/plain',), output_stream=True))
+                                                 types=('text/plain',), output_stream=True, max_duration=9.05))
         with frames.session(self.text('3')):
             with as_module('demo'):
                 from kernel.action_context import ActionFrame, FRAME_EFFECTOR, frame_scope

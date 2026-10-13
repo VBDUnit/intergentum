@@ -31,16 +31,18 @@ class EffectorGatesTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
         for execution in (EXECUTION_IN_PROCESS_ONLY, EXECUTION_BOTH):
             self.refused(kernel, Decoder(name='decoder_test_packed', session=samples.FakeDecoder,
-                                         input_types=('test/packed',), output_types=('test/raw',), execution=execution))
+                                         input_types=('test/packed',), output_types=('test/raw',), execution=execution,
+                                         max_duration=9.05))
         self.refused(kernel, Encoder(name='encoder_test_packed', session=samples.FakeEncoder, input_types=('test/raw',),
                                      output_types=('test/packed',), execution=EXECUTION_IN_PROCESS_ONLY,
-                                     lossless_compression=True, lossy_compression=False))
+                                     lossless_compression=True, lossy_compression=False, max_duration=9.05))
 
     async def test_encoder_requires_compression_flags_converter_requires_pairs(self):
         kernel = self.make_kernel()
         self.refused(kernel, Encoder(name='encoder_test_packed', session=samples.FakeEncoder, input_types=('test/raw',),
-                                     output_types=('test/packed',), execution=EXECUTION_POOL_ONLY))
-        self.refused(kernel, Converter(name='converter_test_any', session=samples.FakeDecoder, pairs={}))
+                                     output_types=('test/packed',), execution=EXECUTION_POOL_ONLY, max_duration=9.05))
+        self.refused(kernel, Converter(name='converter_test_any', session=samples.FakeDecoder, pairs={},
+                                       max_duration=9.05))
 
     async def test_routable_rules(self):
         kernel = self.make_kernel()
@@ -48,7 +50,7 @@ class EffectorGatesTest(MultimodalAsyncCase):
         self.register(kernel, self.decoder(routable=True, lossy=False))
         self.refused(kernel, self.processor('processor_text_shout', routable=True, lossy=False))
         self.refused(kernel, Analyzer(name='analyzer_any_size', session=samples.SizeAnalyzer, universality=UNIVERSAL_BINARY,
-                                      routable=True, lossy=True))
+                                      routable=True, lossy=True, max_duration=9.05))
         self.refused(kernel, self.analyzer('analyzer_test_width', routable=True, lossy=True))   # без схемы
         self.register(kernel, self.analyzer('analyzer_test_height', routable=True, lossy=True,
                                             output_schema=Schema((Field('value', 'int'),))))
@@ -72,8 +74,10 @@ class EffectorGatesTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
         self.register(kernel, Generator(name='generator_text_painter', session=samples.Painter,
                                         output_types=('text/plain',),
-                                        input_schema=Schema((Field('title', 'str'), Field('width', 'float')))))
-        self.refused(kernel, Generator(name='generator_text_empty', session=samples.Painter, output_types=()))
+                                        input_schema=Schema((Field('title', 'str'), Field('width', 'float'))),
+                                        max_duration=9.05))
+        self.refused(kernel, Generator(name='generator_text_empty', session=samples.Painter, output_types=(),
+                                       max_duration=9.05))
 
     async def test_registry_ownership_and_search(self):
         kernel = self.make_kernel()

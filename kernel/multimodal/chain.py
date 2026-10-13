@@ -18,6 +18,7 @@
 """
 import contextlib
 
+from kernel import system_acts
 from kernel.multimodal.effectors import EXECUTION_POOL_ONLY, KIND_ANALYZER, KIND_GENERATOR, NOT_UNIVERSAL
 from kernel.multimodal.errors import EffectorChainError, EffectorExecutionError, SyncAttemptRefusedError, cleanup_failed
 from kernel.multimodal.session import (SEGMENT_END, SEGMENT_ITEM, ChainSession, segment_close_input, segment_pull,
@@ -67,7 +68,7 @@ class EffectorChain:
     """Цепочка звеньев-эффекторов: `try_run`/`try_iterate` (попытаться синхронно, целиком или ничего),
     `run_async`/`iterate_async`."""
 
-    __slots__ = ('_manager', '_links', '_output_stream', '_cost', '_lossy')
+    __slots__ = ('_manager', '_links', '_output_stream', '_cost', '_lossy', '_deadline')
 
     def __init__(self, manager, links):
         if not links:
@@ -84,6 +85,7 @@ class EffectorChain:
         self._output_stream = state == STREAM
         self._lossy = sum(1 for link in self._links if link.lossy)
         self._cost = 1000 * self._lossy + sum(link.cost for link in self._links)
+        self._deadline = manager.chain_deadline(self._links)   # до него живёт аренда воркера под цепочку
 
     def _check(self):
         for index, link in enumerate(self._links):
@@ -114,6 +116,11 @@ class EffectorChain:
     @property
     def links(self):
         return self._links
+
+    @property
+    def deadline(self):
+        """Дедлайн исполнения цепочки, секунды от старта: Σ пределов звеньев × множитель + запас."""
+        return self._deadline
 
     @property
     def names(self):
@@ -258,6 +265,7 @@ class EffectorChain:
         """Одна аренда на всё исполнение цепочки: все пуловые звенья — объединённые и нет — работают на ней.
         Аренда на звено держала бы по воркеру на каждый открытый сеанс потокового звена, и при потолке воркеров
         меньше их числа цепочка ждала бы сама себя (захват с ожиданием). Ключи лимита — всех пуловых звеньев."""
+        started = system_acts.monotonic()          # ленивая цепочка — тот же дедлайн от старта, не от первого элемента
         groups = self._segments(preferred, fuse)
         execution = self._manager.execution
         keys = tuple(dict.fromkeys(link.name for group in groups for link in group
@@ -270,7 +278,7 @@ class EffectorChain:
                     async for item in items:
                         yield item
                 return
-            scope = self._manager.pool.lease_async(key=keys)
+            scope = self._manager.pool.lease_async(key=keys, deadline=started + self._deadline)
             try:
                 own = await scope.__aenter__()
             except RemoteWorkerError as error:        # пул закрыт — ошибка исполнения с причиной, не ошибка пула

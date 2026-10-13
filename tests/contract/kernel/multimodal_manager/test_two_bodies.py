@@ -20,7 +20,7 @@ RAW = ('test/raw',)
 class TwoBodiesTest(MultimodalAsyncCase):
     def reverse(self, kernel, name='processor_test_reverse', **kwargs):
         kwargs.setdefault('session', bodies.SyncReverse)
-        return self.register(kernel, Processor(name=name, types=RAW, **kwargs))
+        return self.register(kernel, Processor(name=name, types=RAW, **kwargs, max_duration=9.05))
 
     async def cold(self, kernel):
         return await self.cold_chunk(kernel, type_hint='test/raw')
@@ -79,7 +79,7 @@ class TwoBodiesTest(MultimodalAsyncCase):
         идёт асинхронно; «целиком» делает цепочка."""
         kernel = self.make_kernel()
         stream = self.register(kernel, Processor(name='processor_test_stream', types=RAW, output_stream=True,
-                                                 session=bodies.SyncRefusingStream))
+                                                 session=bodies.SyncRefusingStream, max_duration=9.05))
         hot = self.hot_chunk(kernel, b'abc', type_hint='test/raw')
         with stream.session(hot) as session:
             self.assertEqual(bytes(next(session).try_read_all_atomic()), b'first')
@@ -117,7 +117,7 @@ class TwoBodiesTest(MultimodalAsyncCase):
         kernel = self.make_kernel(structural_file_ref_threshold=1)
         pooled = self.reverse(kernel, 'processor_test_pooled', execution=EXECUTION_POOL_ONLY)
         probe = self.register(kernel, Analyzer(name='analyzer_test_probe', input_types=RAW, session=bodies.SyncProbe,
-                                               execution=EXECUTION_POOL_ONLY))
+                                               execution=EXECUTION_POOL_ONLY, max_duration=9.05))
         cold = await self.cold(kernel)
         report = await within(probe.invoke_async(cold))
         self.assertEqual(report['placement'], 'own_file', 'тело приехало ссылкой на файл')
@@ -143,7 +143,8 @@ class TwoBodiesTest(MultimodalAsyncCase):
 
     async def test_token_function_treats_a_refusal_as_uncounted(self):
         kernel = self.make_kernel()
-        self.register(kernel, Analyzer(name='get_test_raw_tokens', input_types=RAW, session=bodies.SyncRawTokens))
+        self.register(kernel, Analyzer(name='get_test_raw_tokens', input_types=RAW, session=bodies.SyncRawTokens,
+                                       max_duration=9.05))
         hot = self.hot_chunk(kernel, b'x' * 100, type_hint='test/raw')
         self.assertEqual(kernel.multimodal.kernel_get_chunk_tokens_non_atomic(hot), 10)
         cold = await self.cold(kernel)
@@ -164,9 +165,10 @@ class TwoBodiesTest(MultimodalAsyncCase):
     async def test_chain_try_run_and_try_iterate_are_whole_or_nothing(self):
         kernel = self.make_kernel()
         self.reverse(kernel, 'processor_test_reverse')
-        self.register(kernel, Analyzer(name='analyzer_test_size', input_types=RAW, session=bodies.SyncSize))
+        self.register(kernel, Analyzer(name='analyzer_test_size', input_types=RAW, session=bodies.SyncSize,
+                                       max_duration=9.05))
         self.register(kernel, Processor(name='processor_test_stream', types=RAW, output_stream=True,
-                                        session=bodies.SyncRefusingStream))
+                                        session=bodies.SyncRefusingStream, max_duration=9.05))
         chain = kernel.multimodal.kernel_build_chain_atomic(('processor_test_reverse', 'analyzer_test_size'))
         self.assertTrue(chain.can_run_sync())
         self.assertFalse(hasattr(chain, 'run'), 'синхронного «выполнить» у цепочки нет — только попытка')

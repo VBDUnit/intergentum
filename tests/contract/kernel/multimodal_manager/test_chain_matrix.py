@@ -80,7 +80,7 @@ class Variant:
                                   Field('tag', 'str', default=link.tag), Field('count', 'int', default=link.count),
                                   Field('multi', 'bool', default=link.multi)),
                       execution={'p': EXECUTION_IN_PROCESS_ONLY, 'w': EXECUTION_POOL_ONLY, 'b': EXECUTION_BOTH}[self.place],
-                      input_stream=model.input_stream(link), output_stream=model.output_stream(link))
+                      input_stream=model.input_stream(link), output_stream=model.output_stream(link), max_duration=9.05)
         if self.kind == 'processor':
             return Processor(types=TYPES, **common)
         if self.kind == 'converter':
@@ -568,7 +568,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
             effector = self.register(kernel, Processor(
                 name=name, session=sessions.AsyncSeek if asynchronous else sessions.SyncSeek, types=TEXT,
                 output_stream=True, parameters=(Field('start', 'any', default=None),),
-                execution=EXECUTION_POOL_ONLY if place == 'w' else EXECUTION_IN_PROCESS_ONLY))
+                execution=EXECUTION_POOL_ONLY if place == 'w' else EXECUTION_IN_PROCESS_ONLY, max_duration=9.05))
             async with effector.session_async(as_input('10')) as session:
                 first = (await within(session.__anext__())).text
                 await session.setup_async({'start': 7})

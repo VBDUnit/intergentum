@@ -11,6 +11,7 @@
 сеанса без смешения; класс внешней среды — только у пулового; пуловый класс обязан быть доступен воркеру по пути.
 """
 import inspect
+import math
 
 from kernel.lib.names import check_identifier
 from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, EXECUTIONS,
@@ -48,6 +49,7 @@ def check_effector(effector):
         _refuse(name, 'этот паспорт уже зарегистрирован — у эффектора одна регистрация')
     _check_name(name, effector)
     _check_types(name, effector)
+    _check_duration(name, effector)
     _check_execution(name, effector)
     _check_session(name, effector)
     _check_routing(name, effector)
@@ -96,6 +98,13 @@ def _check_types(name, effector):
             _refuse(name, f'{flag} — булево')
     if effector.prose is not None and not isinstance(effector.prose, str):
         _refuse(name, 'контекст прозой — строка или None')
+
+
+def _check_duration(name, effector):
+    value = effector.max_duration
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < math.inf:
+        _refuse(name, f'предел времени max_duration — обязательное конечное число секунд > 0 (худший случай работы '
+                      f'эффектора; из пределов звеньев складывается дедлайн цепочки), получено {value!r}')
 
 
 def _check_execution(name, effector):

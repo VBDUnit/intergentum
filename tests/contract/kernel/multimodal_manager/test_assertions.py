@@ -23,7 +23,8 @@ class AssertionsUseManagerTest(MultimodalAsyncCase):
 
     async def test_module_assertion_calls_an_analyzer_through_ctx(self):
         kernel = self.make_kernel()
-        self.register(kernel, Analyzer(name='analyzer_text_digit', session=samples.HasDigit, input_types=('text/plain',)))
+        self.register(kernel, Analyzer(name='analyzer_text_digit', session=samples.HasDigit, input_types=('text/plain',),
+                                       max_duration=9.05))
         prose = {'ru': lambda params: 'есть цифра', 'en': lambda params: 'has a digit'}
         with as_module('demo'):
             kernel.rules.kernel_register_assertion_atomic('demo.text_has_digit', has_digit_body, (), True,

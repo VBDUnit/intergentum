@@ -101,6 +101,13 @@ class KernelMultimodalManager(KernelSubsystem):
     def pool(self):
         return self._pool
 
+    def chain_deadline(self, links):
+        """Дедлайн цепочки из звеньев `links`, секунды от старта (арх 043 «Предел времени»; ТЗ 1.15ж, пакет 6.4):
+        Σ пределов звеньев × `multimodal_chain_deadline_factor` + `multimodal_chain_deadline_extra`."""
+        settings = self._settings
+        return (sum(link.max_duration for link in links) * settings.multimodal_chain_deadline_factor
+                + settings.multimodal_chain_deadline_extra)
+
     def structure_limits(self):
         return {'max_bytes': self._settings.multimodal_structure_max_bytes,
                 'max_depth': self._settings.multimodal_structure_max_depth}

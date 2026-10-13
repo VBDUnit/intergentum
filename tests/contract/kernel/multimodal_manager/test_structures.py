@@ -68,27 +68,29 @@ class StructureExecutionTest(MultimodalAsyncCase):
         kernel = self.make_kernel()
         painter = self.register(kernel, Generator(name='generator_text_painter', session=samples.Painter,
                                                   output_types=('text/plain',),
-                                                  input_schema=Schema((Field('title', 'str'), Field('width', 'float')))))
+                                                  input_schema=Schema((Field('title', 'str'), Field('width', 'float'))),
+                                                  max_duration=9.05))
         self.assertEqual(painter.try_invoke({'title': 'w', 'width': 2, 'ignored': 1})[1].text, 'w:2.0')
         with self.assertRaises(EffectorExecutionError):
             painter.try_invoke({'title': 'w', 'width': 'два'})
         liar = self.register(kernel, Analyzer(name='analyzer_test_liar', session=samples.Liar,
-                                              input_types=('test/raw',), output_schema=Schema((Field('value', 'int'),))))
+                                              input_types=('test/raw',), output_schema=Schema((Field('value', 'int'),)),
+                                              max_duration=9.05))
         raw = self.hot_chunk(kernel, b'x', type_hint='test/raw')
         with self.assertRaises(EffectorExecutionError):
             liar.try_invoke(raw)
         cyclic = self.register(kernel, Analyzer(name='analyzer_test_cyclic', session=samples.Cyclic,
-                                                input_types=('test/raw',)))
+                                                input_types=('test/raw',), max_duration=9.05))
         with self.assertRaises(EffectorExecutionError):
             await within(cyclic.invoke_async(raw))
 
     async def test_structure_ceiling_comes_from_settings(self):
         kernel = self.make_kernel(multimodal_structure_max_bytes=4)
         analyzer = self.register(kernel, Analyzer(name='analyzer_test_size', session=samples.PidAnalyzer,
-                                                  input_types=('test/raw',)))
+                                                  input_types=('test/raw',), max_duration=9.05))
         self.assertEqual(set(analyzer.try_invoke(self.hot_chunk(kernel, b'x', type_hint='test/raw'))[1]),
                          {'value', 'by_reference'})
         big = self.register(kernel, Analyzer(name='analyzer_test_big', session=samples.Liar,
-                                             input_types=('test/raw',)))
+                                             input_types=('test/raw',), max_duration=9.05))
         with self.assertRaises(EffectorExecutionError):
             big.try_invoke(self.hot_chunk(kernel, b'x', type_hint='test/raw'))

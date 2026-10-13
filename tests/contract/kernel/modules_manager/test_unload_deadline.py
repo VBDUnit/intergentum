@@ -38,7 +38,7 @@ class UnloadDeadlineTest(ModulesAsyncContractCase):
         with as_module('tooled'):
             kernel.activities.kernel_create_tool_activity_atomic(root_id, ToolLaunchParams('stubborn', ()))
             effector = kernel.multimodal.kernel_register_effector_atomic(
-                Analyzer(name='analyzer_hanging', session=Hanging, input_types=('text/plain',)))
+                Analyzer(name='analyzer_hanging', session=Hanging, input_types=('text/plain',), max_duration=9.05))
             run = asyncio.ensure_future(effector.invoke_async(TextChunk('x', type_hint='text/plain')))
         for _ in range(100):
             if kernel.multimodal._running(effector) == 1:

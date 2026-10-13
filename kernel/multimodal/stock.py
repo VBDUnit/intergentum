@@ -15,6 +15,9 @@ from kernel.multimodal.schema import Field, Schema
 from kernel.multimodal.session import SingleShotSession
 
 MODES = ('start', 'middle', 'end')
+#: Предел времени стоковых эффекторов в худшем случае (арх 043 «Предел времени»): линейный проход по тексту или шапке
+#: в памяти — десятки мегабайт текста за доли секунды; 19.92 с — запас на машину под нагрузкой, не ожидание.
+STOCK_MAX_DURATION = 19.92
 
 
 def _texts(input):
@@ -136,28 +139,32 @@ def stock_effectors():
     value = Schema((Field('value'),))
     return (
         Analyzer(name='analyzer_any_constant', session=ConstantSession, universality=UNIVERSAL_BINARY_AND_TEXT,
-                 parameters=(Field('value', default=None),), output_schema=value, cost=1, lossy=True),
+                 parameters=(Field('value', default=None),), output_schema=value, cost=1, lossy=True,
+                 max_duration=STOCK_MAX_DURATION),
         Analyzer(name='analyzer_any_has_content', session=HasContentSession, universality=UNIVERSAL_BINARY_AND_TEXT,
-                 output_schema=Schema((Field('value', 'bool'),)), cost=1),
+                 output_schema=Schema((Field('value', 'bool'),)), cost=1, max_duration=STOCK_MAX_DURATION),
         Analyzer(name='analyzer_any_meta_value', session=MetaValueSession, universality=UNIVERSAL_BINARY_AND_TEXT,
-                 parameters=(Field('key', 'str'),), output_schema=value, cost=1),
+                 parameters=(Field('key', 'str'),), output_schema=value, cost=1, max_duration=STOCK_MAX_DURATION),
         Analyzer(name='analyzer_text_length', session=TextLengthSession, input_types=text,
-                 output_schema=Schema((Field('value', 'int'),)), cost=1),
+                 output_schema=Schema((Field('value', 'int'),)), cost=1, max_duration=STOCK_MAX_DURATION),
         Analyzer(name='analyzer_text_tokens', session=TextTokensSession, input_types=text,
-                 output_schema=Schema((Field('value', 'int'),)), cost=5),
+                 output_schema=Schema((Field('value', 'int'),)), cost=5, max_duration=STOCK_MAX_DURATION),
         Analyzer(name='analyzer_binary_size', session=BinarySizeSession, universality=UNIVERSAL_BINARY,
-                 output_schema=Schema((Field('value', 'int', unit='bytes'),)), cost=1),
+                 output_schema=Schema((Field('value', 'int', unit='bytes'),)), cost=1, max_duration=STOCK_MAX_DURATION),
         Analyzer(name='analyzer_binary_head', session=BinaryHeadSession, universality=UNIVERSAL_BINARY,
                  parameters=(Field('count', 'int', default=16),), output_schema=Schema((Field('value', 'bytes'),)),
-                 cost=1),
+                 cost=1, max_duration=STOCK_MAX_DURATION),
         Processor(name='processor_text_concat', session=ConcatSession, types=text,
-                  parameters=(Field('separator', 'str', default=''),), cost=1, lossy=False),
+                  parameters=(Field('separator', 'str', default=''),), cost=1, lossy=False,
+                  max_duration=STOCK_MAX_DURATION),
         Processor(name='processor_text_truncate', session=TruncateSession, types=text,
                   parameters=(Field('percent', 'int'), Field('mode', 'str', default='middle'),
-                              Field('placeholder', 'str', default='')), cost=1, lossy=True),
+                              Field('placeholder', 'str', default='')), cost=1, lossy=True,
+                              max_duration=STOCK_MAX_DURATION),
         Processor(name='processor_text_trim', session=TrimSession, types=text,
                   parameters=(Field('max_chars', 'int'), Field('mode', 'str', default='middle'),
-                              Field('placeholder', 'str', default='')), cost=1, lossy=True),
+                              Field('placeholder', 'str', default='')), cost=1, lossy=True,
+                              max_duration=STOCK_MAX_DURATION),
         Processor(name='processor_text_split', session=SplitSession, types=text,
-                  parameters=(Field('max_chars', 'int'),), cost=1, lossy=False),
+                  parameters=(Field('max_chars', 'int'),), cost=1, lossy=False, max_duration=STOCK_MAX_DURATION),
     )

@@ -33,17 +33,20 @@ class MultimodalAsyncCase(TransportAsyncContractCase):
 
     def decoder(self, name='decoder_test_packed', session=None, **kwargs):
         from tests.contract.kernel.multimodal_manager import samples
+        kwargs.setdefault('max_duration', 9.05)
         return Decoder(name=name, session=session or samples.FakeDecoder, input_types=('test/packed',),
                        output_types=('test/raw',), execution=EXECUTION_POOL_ONLY, **kwargs)
 
     def analyzer(self, name='analyzer_test_size', session=None, **kwargs):
         from tests.contract.kernel.multimodal_manager import samples
         kwargs.setdefault('input_types', ('test/raw',))
+        kwargs.setdefault('max_duration', 9.05)
         return Analyzer(name=name, session=session or samples.SizeAnalyzer, **kwargs)
 
     def processor(self, name='processor_text_upper', session=None, **kwargs):
         from tests.contract.kernel.multimodal_manager import samples
         from kernel.multimodal import Field
         kwargs.setdefault('types', ('text/plain',))
+        kwargs.setdefault('max_duration', 9.05)
         kwargs.setdefault('parameters', (Field('suffix', 'str', default=''),))
         return Processor(name=name, session=session or samples.Upper, **kwargs)
