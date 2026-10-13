@@ -15,10 +15,10 @@ import shutil
 import stat
 
 from kernel.acts import names as act_names
-from kernel.acts.builtin._shared import check_bytes, check_path, step_sanity, diag, read_window
+from kernel.acts.builtin._shared import check_bytes, check_path, close_handle, step_sanity, diag, read_window
 from kernel.acts.model import ActArgument, KIND_BARE, KIND_WRAPPED, PUBLIC, SYNC, ASYNC
 from kernel.acts.results import DirEntry, DriveInfo, FileInfo
-from sync.threads import run_blocking
+from sync.threads import run_blocking, run_blocking_acquire
 
 READ = ('filesystem', 'local')
 WRITE = ('filesystem', 'local', 'irreversible')
@@ -273,7 +273,8 @@ def _open_for(path, mode):
 
 
 async def stream_read_begin(path, chunk_size=CHUNK_SIZE, *, quarantine):
-    handle = await run_blocking(_open_for, path, 'rb', sanity=step_sanity(STEP_DEADLINE))
+    handle = await run_blocking_acquire(_open_for, path, 'rb', release=close_handle, sanity=step_sanity(STEP_DEADLINE),
+                                        release_sanity=step_sanity(STEP_DEADLINE))
     return quarantine.issue_talon((handle, chunk_size))
 
 
@@ -291,7 +292,8 @@ async def stream_read_finish(talon, *, quarantine):
 
 
 async def stream_write_begin(path, overwrite=True, *, quarantine):
-    handle = await run_blocking(_open_for, path, 'wb' if overwrite else 'xb', sanity=step_sanity(STEP_DEADLINE))
+    handle = await run_blocking_acquire(_open_for, path, 'wb' if overwrite else 'xb', release=close_handle,
+                                        sanity=step_sanity(STEP_DEADLINE), release_sanity=step_sanity(STEP_DEADLINE))
     return quarantine.issue_talon(handle)
 
 

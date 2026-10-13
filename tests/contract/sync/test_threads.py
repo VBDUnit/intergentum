@@ -11,7 +11,7 @@ import time
 from sync import debug as sync_debug
 from sync.errors import WaitExhaustedError
 from sync.signals import ManualResetEvent
-from sync.threads import run_blocking, run_in_pool, spawn_thread
+from sync.threads import run_blocking, run_blocking_acquire, run_in_pool, spawn_thread
 from tests.contract.sync._support import (QUANTUM, SyncAsyncContractCase, SyncContractCase, deadline_sanity,
                                           wait_until)
 
@@ -154,3 +154,73 @@ class RunBlockingTest(SyncAsyncContractCase):
         gc.collect()
         self.assertIsNone(watch_result(), 'поток пула держит результат последней задачи')
         self.assertIsNone(watch_argument(), 'задача пула держит аргументы после исполнения')
+
+
+class RunBlockingAcquireTest(SyncAsyncContractCase):
+    """Получение ресурса в потоке пула (открыть файл) не теряет ресурс, когда ожидание прервано: поток всё равно его
+    получит, и ожидающий отдаёт его `release`, а затем поднимает своё прерывание (ТЗ 1.15ж: утечка временного файла
+    свопа при отмене достройки тела по дедлайну, найдена прогоном пакета 4.11)."""
+
+    def _gated(self):
+        gate = ManualResetEvent(name='gate')
+        started = ManualResetEvent(name='started')
+        resource = object()
+
+        def acquire():
+            started.set()
+            gate.wait(deadline_sanity(), QUANTUM)
+            return resource
+        return gate, started, resource, acquire
+
+    async def _until(self, event):
+        import asyncio
+        stop_at = time.monotonic() + 20.0
+        while not event.is_set():
+            self.assertLess(time.monotonic(), stop_at)
+            await asyncio.sleep(0)
+
+    async def test_resource_is_returned_and_not_released_on_the_normal_path(self):
+        released = []
+        resource = object()
+        got = await run_blocking_acquire(lambda: resource, release=released.append, sanity=deadline_sanity(),
+                                         release_sanity=deadline_sanity(), quantum=QUANTUM)
+        self.assertIs(got, resource)
+        self.assertEqual(released, [])
+
+    async def test_cancelled_wait_releases_the_resource_the_thread_still_gets(self):
+        import asyncio
+        gate, started, resource, acquire = self._gated()
+        released = []
+        task = asyncio.ensure_future(run_blocking_acquire(acquire, release=released.append, sanity=deadline_sanity(),
+                                                          release_sanity=deadline_sanity(), quantum=QUANTUM))
+        await self._until(started)
+        task.cancel()
+        await asyncio.sleep(0)
+        gate.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(released, [resource], 'ресурс, полученный потоком после отмены, отдан release')
+
+    async def test_exhausted_sanity_releases_the_resource_too(self):
+        gate, started, resource, acquire = self._gated()
+        released = []
+        alive = [True]
+
+        def sanity():
+            if started.is_set():
+                gate.set()                     # поток получит ресурс уже после того, как ожидание сдалось
+                return False
+            return True
+        with self.assertRaises(WaitExhaustedError):
+            await run_blocking_acquire(acquire, release=released.append, sanity=sanity,
+                                       release_sanity=lambda: alive[0], quantum=QUANTUM)
+        self.assertEqual(released, [resource])
+
+    async def test_failed_acquire_releases_nothing_and_raises_its_own_error(self):
+        def acquire():
+            raise OSError('нет файла')
+        released = []
+        with self.assertRaises(OSError):
+            await run_blocking_acquire(acquire, release=released.append, sanity=deadline_sanity(),
+                                       release_sanity=deadline_sanity(), quantum=QUANTUM)
+        self.assertEqual(released, [])

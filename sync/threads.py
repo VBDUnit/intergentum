@@ -273,5 +273,28 @@ async def run_blocking(fn, *args, sanity, quantum=None):
     return await task.result_async(sanity, quantum)
 
 
+async def run_blocking_acquire(fn, *args, release, sanity, release_sanity, quantum=None):
+    """Из корутины: получить ресурс блокирующей функцией в пуле (открыть файл, дескриптор) так, чтобы прерванное
+    ожидание его не потеряло. Поток пула доделывает шаг и тогда, когда ожидающего отменили или его `sanity` сказал
+    «нет»; у `run_blocking` полученный ресурс в этом случае уходит в никуда (незакрытый файл до сборщика). Здесь
+    прерванный ожидающий дожидается конца шага по `release_sanity` — своему, не исходному: исходный уже сказал «нет»
+    или задачу отменили, — отдаёт ресурс `release` в пуле и поднимает своё прерывание. Шаг упал сам — его ошибка, и
+    отдавать нечего (ТЗ 1.15ж: утечка временного файла свопа при отмене достройки тела по дедлайну)."""
+    validate_sanity(sanity)
+    validate_sanity(release_sanity)
+    if not callable(release):
+        raise TypeError('run_blocking_acquire ждёт вызываемое release — кому отдать ресурс прерванного ожидания')
+    task = run_in_pool(fn, *args)
+    try:
+        return await task.result_async(sanity, quantum)
+    except BaseException:
+        # Конец шага — успехом или его собственной ошибкой; ошибку шага здесь не поднимать: прерывание первично,
+        # а упавшему шагу отдавать нечего.
+        await task._async_done.wait(release_sanity, quantum)
+        if task._error is None:
+            await run_blocking(release, task._result, sanity=release_sanity, quantum=quantum)
+        raise
+
+
 def pool_snapshot():
     return _the_pool().debug_snapshot()

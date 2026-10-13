@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "28f9cca362c5791215c0fe51e36b16e1"
+kernel_hash = "e889859c374237f83320ca0d79b384ea"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -17,13 +17,13 @@ kernel_hash = "28f9cca362c5791215c0fe51e36b16e1"
 "kernel/acts/act.py" = "1a159e1bb191e3d68d249c094f24f46e"
 "kernel/acts/boundary.py" = "c1b3221b1e59fa47cb5b538841d65e31"
 "kernel/acts/builtin/__init__.py" = "c4be69432d2f422cf94581127783f5e9"
-"kernel/acts/builtin/_shared.py" = "c241d0c519f2d642cc27cc3e53ccddf8"
-"kernel/acts/builtin/block/__init__.py" = "a739b54aa3cf1e21a3fac8468d888870"
+"kernel/acts/builtin/_shared.py" = "ce7b2ea738630fca880462a3b3dba958"
+"kernel/acts/builtin/block/__init__.py" = "9ca7307acfe54ef5bca3b1d291d375b1"
 "kernel/acts/builtin/block/watchers/__init__.py" = "e702b93e7bac60c0341401376a0a52cd"
 "kernel/acts/builtin/block/watchers/bsd.py" = "91679d07be2a4a87a9f77e61a3718e20"
 "kernel/acts/builtin/block/watchers/linux.py" = "841140656cdd60d45eb3db3fdca84f33"
 "kernel/acts/builtin/block/watchers/windows.py" = "4e99ec3ea987841c20ed1f5158ef94d7"
-"kernel/acts/builtin/fs/__init__.py" = "fd5f885643c6fe0f3d5d62eb69265aa9"
+"kernel/acts/builtin/fs/__init__.py" = "f7d4e745492e3f2e4d3f9af0d68f0483"
 "kernel/acts/builtin/global/__init__.py" = "c8e57d6c4557e1d3bef6cfe7f7eb3647"
 "kernel/acts/builtin/global/catalog.py" = "d24b2a0f57d24aa6ea1122dfd4bd200e"
 "kernel/acts/builtin/global/cluster.py" = "e2ae31abb099db44c997778ae315d28a"
@@ -258,6 +258,6 @@ kernel_hash = "28f9cca362c5791215c0fe51e36b16e1"
 "sync/shared_memory.py" = "ab337fbfa58addd3c6a7c9ada643518f"
 "sync/signals.py" = "114137f6a381a2ef90fd4137a6787936"
 "sync/tasks.py" = "5c6fb248a782849f93cbed465ac4a3e0"
-"sync/threads.py" = "70e0412687d6c7b23a64df0d81d9ac4b"
+"sync/threads.py" = "bdb44a134ee446cd2c7407caa033dd20"
 "sync/timers.py" = "140b8fa2821fbb4885eb084086fce0f7"
 "sync/world.py" = "f95968cb683c7750d90db028d960697e"

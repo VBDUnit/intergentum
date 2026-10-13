@@ -9,15 +9,16 @@
 место ядра (вместе с `fs` и `sys`), где `open`/`os` легальны. Категории: `filesystem`, `local`, у пишущих —
 `irreversible`; `block.stat` — атомарный акт (только спрашивает ОС из памяти).
 """
+import functools
 import os
 import sys
 
 from kernel.acts import names as act_names
-from kernel.acts.builtin._shared import check_path, step_sanity, diag, open_at, read_window
+from kernel.acts.builtin._shared import check_path, close_handle, step_sanity, diag, open_at, read_window
 from kernel.acts.builtin.block import watchers
 from kernel.acts.model import ASYNC, KIND_ATOMIC, KIND_BARE, PRIVATE, SYNC, ActArgument
 from kernel.acts.results import FileStamp
-from sync.threads import run_blocking
+from sync.threads import run_blocking, run_blocking_acquire
 
 READ = ('filesystem', 'local')
 WRITE = ('filesystem', 'local', 'irreversible')
@@ -46,7 +47,8 @@ async def read_begin(path, offset, length, window, *, quarantine):
             raise ValueError(f'block.read.begin: {label} — целое ≥ 0, получено {value!r}')
     if window == 0:
         raise ValueError('block.read.begin: окно — целое ≥ 1')
-    handle = await run_blocking(open_at, path, offset, sanity=step_sanity(STEP_DEADLINE))
+    handle = await run_blocking_acquire(open_at, path, offset, release=close_handle, sanity=step_sanity(STEP_DEADLINE),
+                                        release_sanity=step_sanity(STEP_DEADLINE))
     # Состояние сессии — список (изменяемый): [дескриптор, осталось байт, окно].
     return quarantine.issue_talon([handle, length, window])
 
@@ -84,9 +86,20 @@ def _open_tmp(tmp_path):
         raise diag(error, tmp_path) from None
 
 
+def _discard_tmp(handle, tmp_path):
+    """Временный файл прерванного начала записи: закрыть и удалить — записи по нему не будет."""
+    handle.close()
+    try:
+        os.remove(tmp_path)
+    except FileNotFoundError:
+        pass
+
+
 async def write_begin(tmp_path, *, quarantine):
-    """Создать каталог при нужде, открыть временный файл → талон."""
-    handle = await run_blocking(_open_tmp, tmp_path, sanity=step_sanity(STEP_DEADLINE))
+    """Создать каталог при нужде, открыть временный файл → талон. Прерванное ожидание (отмена достройки по дедлайну)
+    файл не теряет: поток его откроет, и он будет закрыт и удалён (ТЗ 1.15ж)."""
+    handle = await run_blocking_acquire(_open_tmp, tmp_path, release=functools.partial(_discard_tmp, tmp_path=tmp_path),
+                                        sanity=step_sanity(STEP_DEADLINE), release_sanity=step_sanity(STEP_DEADLINE))
     return quarantine.issue_talon([handle, tmp_path])
 
 

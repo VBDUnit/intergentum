@@ -44,6 +44,12 @@ def step_sanity(seconds):
     return deadline_sanity(seconds, time.monotonic)
 
 
+def close_handle(handle):
+    """Закрыть файл, открытый телом акта для прерванного ожидания (`release` у `run_blocking_acquire`): ожидание
+    отменили, пока поток открывал файл, — открытый файл не должен ждать сборщика."""
+    handle.close()
+
+
 def open_at(path, offset, mode='rb'):
     """Открыть файл и встать на смещение; ошибки ОС — диагностируемые."""
     try:
