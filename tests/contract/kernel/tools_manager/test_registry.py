@@ -254,6 +254,19 @@ class UpdateAndDeleteTest(ToolsAsyncContractCase):
         await self.wait_gone(kernel, activity_id)
         self.assertTrue(await retiring)
 
+    async def test_veto_before_async_delete_keeps_the_tool(self):
+        """ТЗ 1.15ж, пакет 2.3 (аналог MM-06): вето «перед асинхронным удалением» — ошибка, тул в строю."""
+        from kernel.events import HandlerResult
+        kernel = self.make_tools_kernel()
+        self.register(kernel, 'kept')
+        self.subscribe(kernel, 'before_kernel_delete_tool_async', lambda payload: HandlerResult.veto('нельзя 1992'))
+        with as_module('tester'), self.assertRaises(ToolRegistrationError) as caught:
+            await kernel.tools.kernel_delete_tool_async('kept')
+        self.assertIn('нельзя 1992', str(caught.exception))
+        self.assertTrue(kernel.tools.kernel_tool_exists_atomic('kept'))
+        room_id, root = self.room(kernel)
+        self.launch(kernel, root, 'kept')
+
     async def test_disabled_tool_is_visible_but_not_callable(self):
         kernel = self.make_tools_kernel()
         self.register(kernel, 'x')

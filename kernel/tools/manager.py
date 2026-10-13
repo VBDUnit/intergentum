@@ -498,8 +498,11 @@ class KernelToolManager(KernelSubsystem):
         ожидания возвращает тул в строй."""
         tool = self._mark_deleting_atomic(name, True)
         owner = tool.owner
-        self._events.kernel_emit_non_atomic(DELETE_ASYNC[0], ToolRegistryPayload(tool=tool.name, owner=owner,
-                                                                                 operation='асинхронное удаление'))
+        before = self._events.kernel_emit_non_atomic(DELETE_ASYNC[0], ToolRegistryPayload(
+            tool=tool.name, owner=owner, operation='асинхронное удаление'))
+        if before.vetoed:                       # вето «перед» отменяет удаление (ТЗ 1.15ж, пакет 2.3: аналог MM-06)
+            self._mark_deleting_atomic(tool.name, False)
+            before.raise_if_vetoed(ToolRegistrationError, f'асинхронное удаление тула «{tool.name}»')
         try:
             if not await wait_idle_async(self._kernel, self._changes,
                                          lambda: self._tool_busy(tool.name) or not self._finish_delete_atomic(tool),

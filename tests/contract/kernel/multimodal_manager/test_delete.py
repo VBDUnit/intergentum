@@ -173,3 +173,19 @@ class BusyCellProtocolTest(MultimodalAsyncCase):
         await within(running)
         await within(second)
         self.assertFalse(kernel.multimodal.kernel_effector_exists_atomic('analyzer_test_slow'))
+
+
+class AsyncDeleteVetoTest(MultimodalAsyncCase):
+    """ТЗ 1.15ж, пакет 2.3 (MM-06): вето синхронного обработчика на «перед асинхронным удалением» отменяет удаление —
+    ошибка вызвавшему, эффектор в строю, вход разрешён."""
+
+    async def test_veto_keeps_the_effector(self):
+        from kernel.events import HandlerResult
+        kernel = self.make_kernel()
+        upper = self.register(kernel, self.processor())
+        self.subscribe(kernel, 'before_kernel_delete_effector_async', lambda payload: HandlerResult.veto('нельзя 0905'))
+        with as_module('demo'), self.assertRaises(EffectorRegistrationError) as caught:
+            await within(kernel.multimodal.kernel_delete_effector_async('processor_text_upper'))
+        self.assertIn('нельзя 0905', str(caught.exception))
+        self.assertTrue(kernel.multimodal.kernel_effector_exists_atomic('processor_text_upper'))
+        await within(upper.invoke_async(self.text('a')))

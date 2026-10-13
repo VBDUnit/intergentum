@@ -234,8 +234,11 @@ class KernelMultimodalManager(KernelSubsystem):
         ждущих и его не закрыла выгрузка."""
         effector = self._mark_deleting_atomic(name)
         owner = effector.owner
-        self._events.kernel_emit_non_atomic(BEFORE_DELETE_ASYNC, EffectorRegistryPayload(
+        before = self._events.kernel_emit_non_atomic(BEFORE_DELETE_ASYNC, EffectorRegistryPayload(
             effector=effector.name, owner=owner, operation='асинхронное удаление'))
+        if before.vetoed:                       # вето «перед» отменяет удаление (арх 043 §1; ТЗ 1.15ж, пакет 2.3: MM-06)
+            self._unmark_deleting_atomic(effector)
+            before.raise_if_vetoed(EffectorRegistrationError, f'асинхронное удаление эффектора «{effector.name}»')
         try:
             if not await wait_idle_async(self._kernel, self._changes,
                                          lambda: not self._finish_delete_atomic(effector), quantum=self._quantum()):
