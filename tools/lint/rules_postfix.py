@@ -60,6 +60,26 @@ def _check_decorator_matches(unit):
     return out
 
 
+def _check_private_atomic_decorator(unit):
+    """Приватная функция или метод с постфиксом `_atomic` / `_long_atomic` — только с декоратором своего класса
+    (ТЗ 1.15ж, пакет 4.15: старые-21): постфикс — обещание замка, а замок берёт декоратор; приватность обещания не
+    отменяет. Публичные `kernel_*` уровня модуля — правило `postfix_decorator_match`; здесь — всё приватное, и
+    методы классов в том числе."""
+    out = []
+    for func in ast.walk(unit.tree):
+        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        name = func.name
+        if not name.startswith('_') or name.startswith('__'):
+            continue
+        postfix = postfix_of(name)
+        wanted = DECORATOR_BY_POSTFIX.get(postfix)
+        if wanted and wanted not in decorator_names(func):
+            out.append(Violation(unit.rel, func.lineno, func.col_offset, RULE_PRIVATE_ATOMIC_DECORATOR,
+                                 f'{name}: нет @{wanted}'))
+    return out
+
+
 def _check_async_matches_postfix(unit):
     out = []
     for func in _kernel_funcs(unit):
@@ -173,6 +193,11 @@ RULE_DECORATOR_MATCH = Rule(
     'postfix_decorator_match', SRC_040, KERNEL_AREAS,
     'постфикс и декоратор расходятся: лок берёт декоратор, а не руки — одна точка правды',
     _check_decorator_matches)
+RULE_PRIVATE_ATOMIC_DECORATOR = Rule(
+    'private_atomic_decorator', SRC_040, KERNEL_AREAS,
+    'приватная функция с постфиксом _atomic / _long_atomic без декоратора своего класса: постфикс обещает замок, '
+    'замок берёт декоратор — и у приватных тоже',
+    _check_private_atomic_decorator)
 RULE_ASYNC_DEF = Rule(
     'async_postfix_def', SRC_000, KERNEL_AREAS,
     '_async обязана быть async def, остальные классы — обычными def',
@@ -207,7 +232,7 @@ RULE_KERNEL_CLASS = Rule(
     _check_kernel_class_outside)
 
 RULES = [
-    RULE_POSTFIX_PRESENT, RULE_DECORATOR_MATCH, RULE_ASYNC_DEF, RULE_NO_AWAIT,
+    RULE_POSTFIX_PRESENT, RULE_DECORATOR_MATCH, RULE_PRIVATE_ATOMIC_DECORATOR, RULE_ASYNC_DEF, RULE_NO_AWAIT,
     RULE_NO_CALLABLE_PARAM, RULE_NO_SLOW_CALL, RULE_NO_YIELD, RULE_ENTITY_METHOD_POSTFIX, RULE_KERNEL_PREFIX,
     RULE_KERNEL_CLASS,
 ]

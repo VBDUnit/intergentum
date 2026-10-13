@@ -313,7 +313,7 @@ class KernelWorldLockManager(KernelSubsystem):
         return self._run_locked(token, operation, arguments, local=local, abort_on_incomplete=abort_on_incomplete)
 
     def _exists_many(self, texts, token=None):
-        return self._kernel.activities.exists_by_text(tuple(texts))
+        return self._kernel.activities.kernel_activities_exist_by_text_atomic(tuple(texts))
 
     def register_operation(self, name, operation):
         """Операция «делай X» другой подсистемы ядра (записка §9.5: снимок под freeze) — `operation(arguments, token)`

@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 47. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
+Правил: 48. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
 
 | Правило | Области | Источник канона | Что запрещает |
 |---|---|---|---|
@@ -48,6 +48,7 @@
 | `outside_world_outside_acts` | `kernel/`, `modules/` | concept_041_external_acts / discipline_plate п.6 (внешний мир — только актами) | всё взаимодействие с внешней средой — только актами внешнего взаимодействия: время, случайность, pid, окружение, файлы, сеть, процессы и потоки процесса — тоже внешняя среда (концепт 041 правило 1; арх 041_builtin домен sys; плашка п.6); импорт модуля внешнего мира, обращение к os вне чистых функций путей, open/input — отказ |
 | `postfix_decorator_match` | `kernel/`, `kernel/acts/builtin/` | architecture_040_kernel §2 (декоратор atomic_operation; З-10) | постфикс и декоратор расходятся: лок берёт декоратор, а не руки — одна точка правды |
 | `print_or_logging` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `launch/` | discipline_plate п.8 (оповещения ядра вместо print/логов; логгера в системе нет) | print или logging в коде системы: логгера в системе нет, есть оповещения ядра с кодом |
+| `private_atomic_decorator` | `kernel/`, `kernel/acts/builtin/` | architecture_040_kernel §2 (декоратор atomic_operation; З-10) | приватная функция с постфиксом _atomic / _long_atomic без декоратора своего класса: постфикс обещает замок, замок берёт декоратор — и у приватных тоже |
 | `sync_private_access` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_006_sync_primitives §5 (составные операции — методами коллекции, никогда замком снаружи) | приватное поле коллекции или замка слоя снаружи слоя: нет нужного метода — расширение слоя с contract-тестом, не обход |
 | `sync_world_outside_provider` | `sync/` | architecture_006_sync_primitives «Межпроцессный этаж» / вердикт по вопросу 6 второго ревью (мир — поставщиком) | сведения о мире (pid, живость процесса, жетон старта, часы heartbeat) примитив слоя спрашивает у поставщика World, данного при создании; прямые вопросы к ОС — только в sync/os_world.py и sync/processes.py |
 | `third_party_import` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `launch/`, `tools/`, `tests/` | architecture_060_modules §«зависимости» (сторонних пакетов не бывает) | сторонний импорт: зависимостей у системы ровно ноль — либа своя или её нет |

@@ -362,9 +362,12 @@ class KernelActivityManager(KernelSubsystem):
             return False
         return self._registry.contains(activity_id)
 
-    def exists_by_text(self, texts):
+    @atomic_operation('activities.exist_by_text')
+    def kernel_activities_exist_by_text_atomic(self, texts):
         """Есть ли активности с такими текстами идентификаторов — операция «делай X» мирового лока по всем мирам
-        (040 §5б): тексты, потому что идентификаторы ездят между мирами строками. Зовётся под `KernelLock`."""
+        (040 §5б): тексты, потому что идентификаторы ездят между мирами строками. Зовётся под `KernelLock` (замок
+        реентерабелен: декоратор только подтверждает класс; ТЗ 1.15ж, пакет 4.15 — имя без постфикса было обещанием,
+        которого никто не проверял)."""
         known = {identifier.value for identifier, _ in self._registry.snapshot()}
         return {text: text in known for text in texts}
 

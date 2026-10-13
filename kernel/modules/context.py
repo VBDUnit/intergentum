@@ -75,7 +75,7 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_delete_room_if_exists_long_atomic',
     # Исполнительная фаза мирового лока для носителей операций других подсистем ядра (снимок под замером, 1.15ж 4.7).
     'kernel_run_under_world_lock_long_atomic',
-    'kernel_get_feed_state_atomic',
+    'kernel_get_feed_state_atomic', 'kernel_activities_exist_by_text_atomic',
     'kernel_set_room_shell_state_atomic',
     # Внутренние операции вливания снимка (1.15в; записка §8.7): зовёт только фаза вливания под замком.
     'kernel_pour_room_atomic', 'kernel_pour_activity_atomic', 'kernel_pour_message_atomic',

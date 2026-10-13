@@ -27,6 +27,7 @@ DIRTY_STAND = 'dirty_module'
 REL_BY_RULE = {
     'kernel_function_postfix': ('kernel/demo.py', 'kernel/demo.py'),
     'postfix_decorator_match': ('kernel/demo.py', 'kernel/demo.py'),
+    'private_atomic_decorator': ('kernel/demo.py', 'kernel/demo.py'),
     'async_postfix_def': ('kernel/demo.py', 'kernel/demo.py'),
     'atomic_no_await': ('kernel/demo.py', 'kernel/demo.py'),
     'atomic_no_callable_param': ('kernel/demo.py', 'kernel/demo.py'),
