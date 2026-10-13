@@ -72,12 +72,12 @@ class Includes:
     async def _read(self, path):
         acts = self._kernel.acts
         try:
-            info = (await acts.kernel_get_act_atomic(act_names.FS_FILE_INFO_ACT_NAME + '_async').run_async(path)).value
+            info = (await acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_FILE_INFO_ACT_NAME)).run_async(path)).value
         except FileNotFoundError:
             return IncludeEntry(path, None, None, None, None)
         if not info.is_file:
             return IncludeEntry(path, None, None, None, None)
-        data = (await acts.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME + '_async').run_async(path)).value
+        data = (await acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_FILE_READ_ACT_NAME)).run_async(path)).value
         text, encoding = _decode(data)
         return IncludeEntry(path, text, encoding, len(data), info.modified)
 

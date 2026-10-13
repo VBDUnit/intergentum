@@ -86,9 +86,9 @@ class SnapshotWriter:
     def __init__(self, kernel):
         self._kernel = kernel
         acts = kernel.acts
-        self._exists = acts.kernel_get_act_atomic(act_names.FS_FILE_EXISTS_ACT_NAME + '_async')
-        self._mkdir = acts.kernel_get_act_atomic(act_names.FS_DIR_CREATE_ACT_NAME + '_async')
-        self._write = acts.kernel_get_act_atomic(act_names.FS_BINARY_WRITE_ACT_NAME + '_async')
+        self._exists = acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_FILE_EXISTS_ACT_NAME))
+        self._mkdir = acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_DIR_CREATE_ACT_NAME))
+        self._write = acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_BINARY_WRITE_ACT_NAME))
         self._begin = acts.kernel_get_act_atomic(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME)
         self._next = acts.kernel_get_act_atomic(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME)
         self._finish = acts.kernel_get_act_atomic(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME)
@@ -124,8 +124,8 @@ class SnapshotWriter:
 class SnapshotReader:
     def __init__(self, kernel):
         acts = kernel.acts
-        self._read = acts.kernel_get_act_atomic(act_names.FS_BINARY_READ_ACT_NAME + '_async')
-        self._exists = acts.kernel_get_act_atomic(act_names.FS_FILE_EXISTS_ACT_NAME + '_async')
+        self._read = acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_BINARY_READ_ACT_NAME))
+        self._exists = acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_FILE_EXISTS_ACT_NAME))
 
     async def read_async(self, frame_path, bodies_dir):
         """`(SnapshotFrameI | SnapshotFrameP, {знак: путь файла тела})`."""

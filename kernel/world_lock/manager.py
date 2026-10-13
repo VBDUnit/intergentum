@@ -15,6 +15,7 @@ import collections
 from kernel import system_acts
 from kernel.atomic import atomic_operation, long_atomic_operation
 from kernel.channels.errors import ChannelError, ReplyError, error_text
+from kernel.channels.identity import check_world_identity
 from kernel.entities.identifiers import Identifier
 from kernel.entities.random import process_random_bytes
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
@@ -49,8 +50,14 @@ def _check_seconds(name, value, what):
         raise ValueError(f'{what} ({name}) — положительные секунды, получено {value!r}')
 
 
+def _payload_world(payload):
+    """Мир из нагрузки запроса лока: на проводе текст (вердикт 2.11) — внутри `WorldIdentity`; нет — `None`."""
+    world = payload.get(KEY_WORLD)
+    return None if world is None else check_world_identity(world, 'мир в нагрузке лока')
+
+
 def _world_text(world):
-    return '/'.join(str(part) for part in world)
+    return check_world_identity(world, 'мир').text
 
 
 class _LocalGrant:
@@ -209,7 +216,8 @@ class KernelWorldLockManager(KernelSubsystem):
         import asyncio
         token_value = payload[KEY_TOKEN]
         if kind == KIND_REQUEST:
-            if self._arbiter_request_atomic(token_value, float(payload[KEY_DEADLINE]), tuple(payload[KEY_WORLD])):
+            if self._arbiter_request_atomic(token_value, float(payload[KEY_DEADLINE]),
+                                            check_world_identity(payload[KEY_WORLD], 'мир просителя')):
                 return True
             box = Mailbox('world_lock.grant_wait', loop=asyncio.get_running_loop())
             self._waiting.set(token_value, _LocalGrant(box))
@@ -363,6 +371,10 @@ class KernelWorldLockManager(KernelSubsystem):
             frozen = tuple(world for world, result in freeze.replies.items() if not isinstance(result, ReplyError))
             # Ответ-ошибка на «замри» — не подтверждение (WL-01): отказавший мир — как неответивший, с причиной.
             refused = {world: str(result) for world, result in freeze.replies.items() if isinstance(result, ReplyError)}
+            # Мир в перечнях — источником канала, по которому пришёл его ответ, тем же словом, что каналы без доклада:
+            # по нему инициатор адресует опоздавшему «полный» (ТЗ 1.15ж, пакет 4.8); без источника — текстом.
+            def name(world):
+                return freeze.sources.get(world) or _world_text(world)
             if (freeze.missing or freeze.pending or refused) and abort_on_incomplete:
                 self._tact(KIND_THAW, {KEY_TOKEN: token.value}, 0.0, reply=False)
                 refusals = '; '.join(f'{_world_text(world)}: {reason}' for world, reason in refused.items())
@@ -371,8 +383,7 @@ class KernelWorldLockManager(KernelSubsystem):
                         f'{list(freeze.missing)}; отказали: {refusals or "никто"}; '
                         f'операция «{operation}» отменена, подтвердившим послано «отомри»')
                 self.note(SEVERITY_WARNING, 'world_lock.aborted', text)
-                raise WorldLockAbortedError(text, missing=tuple(freeze.missing)
-                                            + tuple(_world_text(world) for world in refused))
+                raise WorldLockAbortedError(text, missing=tuple(freeze.missing) + tuple(name(world) for world in refused))
             done = {}
             if frozen:
                 outcome = self._tact(KIND_DO, {KEY_TOKEN: token.value, KEY_OPERATION: operation,
@@ -386,8 +397,8 @@ class KernelWorldLockManager(KernelSubsystem):
                               f'мировой лок: к дедлайну операции ответили {len(done)} из {len(frozen)} миров')
             missing = list(freeze.missing)
             for world in tuple(frozen) + tuple(refused):
-                if world not in done and _world_text(world) not in missing:
-                    missing.append(_world_text(world))
+                if world not in done and name(world) not in missing:
+                    missing.append(name(world))
             missing = tuple(missing)
             local_result = local(dict(done), missing) if local is not None else None
             thaw = self._tact(KIND_THAW, {KEY_TOKEN: token.value}, self._ack_deadline)
@@ -417,7 +428,7 @@ class KernelWorldLockManager(KernelSubsystem):
         payload = request.payload
         try:
             granted = self._arbiter_request_atomic(payload[KEY_TOKEN], float(payload[KEY_DEADLINE]),
-                                                   tuple(payload.get(KEY_WORLD) or ()))
+                                                   _payload_world(payload) or ())
         except WorldLockNestedError as error:
             responder.reply(error=error_text(error))
             return
@@ -518,7 +529,7 @@ class KernelWorldLockManager(KernelSubsystem):
         токеном идёт — ответ-ошибка за этот мир в ящик текущего такта (WL-04, вердикт 2.5: инициатор не ждёт дедлайн);
         иначе — INFO задачей цикла (оповещение берёт `KernelLock`, поток читателя его не берёт)."""
         payload = request.payload
-        world = payload.get(KEY_WORLD)
+        world = _payload_world(payload)
         box = self._tact_box
         if (self._initiating is not None and self._initiating == payload[KEY_TOKEN] and box is not None
                 and world is not None):

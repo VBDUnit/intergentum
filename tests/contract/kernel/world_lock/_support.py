@@ -55,8 +55,9 @@ def register_kernel(kernel):
 
 
 def _world(payload):
+    from kernel.channels.kinds import check_world_identity
     world = payload.get('world')
-    return tuple(world) if world else PEER_WORLD
+    return check_world_identity(world, 'мир') if world else PEER_WORLD
 
 
 class _View:

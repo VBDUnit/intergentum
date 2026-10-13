@@ -31,7 +31,8 @@ class ShellStatesTest(ChannelsContractCase):
         kernel_side, peer_side = memory_endpoint_pair('shell')
         self.addCleanup(peer_side.close)
         name = f'room:{room_id.value}'
-        channel = kernel.channels.kernel_open_world_channel_non_atomic(name, kernel_side, source=room_id.value)
+        channel = kernel.channels.kernel_open_world_channel_non_atomic(name, kernel_side, source=room_id.value,
+                                                                       room_id=room_id)
         self.assertEqual(room.shell_state, SHELL_ATTACHED)
         self.assertIn(channel, kernel.channels.world_channels(), 'подключённая оболочка — мир в переписи лока')
         detached = kernel.channels.kernel_detach_world_channel_atomic(name)

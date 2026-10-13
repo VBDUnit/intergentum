@@ -9,6 +9,7 @@
 """
 import dataclasses
 
+from kernel.entities.identifiers import Identifier
 from kernel.events.declared import declare_event_kind
 from kernel.events.model import SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK, EventPayload
 
@@ -225,7 +226,7 @@ class ToolRestoringPayload(EventPayload):
     имя тула, владелец, аргументы из записи (секретные — заглушкой); подменяемое поле `launch_check` — функция-корутина
     без аргументов, которую обвязка позовёт до тела."""
 
-    activity_id: object = None
+    activity_id: Identifier | None = None
     tool_name: str = ''
     owner: str | None = None
     arguments: tuple = ()

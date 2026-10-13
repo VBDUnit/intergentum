@@ -16,6 +16,7 @@
 """
 import dataclasses
 
+from kernel.channels.identity import WorldIdentity, check_world_identity
 from kernel.channels.scopes import SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, SCOPES
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
 from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, ToolActivityId
@@ -54,15 +55,6 @@ REPORT_DETACHED = 'detached'
 REPORT_EVENTS = (REPORT_ATTACHED, REPORT_DETACHED)
 
 
-def check_world_identity(value, what):
-    """Идентичность мира — кортеж скаляров (сегмент, pid корня, жетон старта корня, pid); из 078 приезжает списком —
-    нормализуется в кортеж (ключ таблицы маршрутов и словаря ответов)."""
-    if not isinstance(value, (tuple, list)) or not value:
-        raise ValueError(f'{what} — непустой кортеж идентичности мира, получено {value!r:.60}')
-    for part in value:
-        if isinstance(part, bool) or not isinstance(part, (str, int)):
-            raise ValueError(f'{what} — кортеж строк и целых, получено {value!r:.60}')
-    return tuple(value)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -136,9 +128,9 @@ class WorldRequest:
     ответа (`reply=False` — получатель не отвечает, ящика у инициатора нет)."""
 
     request_id: bytes
-    initiator: tuple
+    initiator: WorldIdentity
     scope: str
-    target: tuple | None
+    target: WorldIdentity | None
     kind: str
     payload: object = None
     deadline: float = 0.0
@@ -169,8 +161,8 @@ class WorldReply:
     запрос (доклад для переписи), ровно одно из `result` / `error` (текст класса и причины)."""
 
     request_id: bytes
-    initiator: tuple
-    world: tuple
+    initiator: WorldIdentity
+    world: WorldIdentity
     forwarded: int = 0
     result: object = None
     error: str | None = None
@@ -194,7 +186,7 @@ class SubtreeReport:
     """Доклад о поддереве (ТЗ 1.15е §2.5): кто докладывает, миры его поддерева (включая его самого; у доклада родителя
     ребёнку — только он сам), событие, сосед на этой машине (`None` — докладчик не знает)."""
 
-    world: tuple
+    world: WorldIdentity
     worlds: tuple
     event: str
     same_machine: bool | None = None
@@ -364,7 +356,8 @@ def _unpack_child_frame(record, context):
 # --- слой запросов (0x0406, 0x0408, 0x0409) ---
 
 def _pack_request(request, context):
-    return Record(LABEL_WORLD_REQUEST, (VERSION, request.request_id, request.initiator, request.scope, request.target,
+    target = None if request.target is None else request.target.text
+    return Record(LABEL_WORLD_REQUEST, (VERSION, request.request_id, request.initiator.text, request.scope, target,
                                         request.kind, context.pack_value_non_atomic(request.payload), request.deadline,
                                         request.reply))
 
@@ -372,14 +365,14 @@ def _pack_request(request, context):
 def _unpack_request(record, context):
     _version, request_id, initiator, scope, target, kind, payload, deadline, reply = _fields(record, 9, 'запроса')
     try:
-        return WorldRequest(bytes(request_id), initiator, scope, None if target is None else tuple(target), kind,
+        return WorldRequest(bytes(request_id), initiator, scope, target, kind,
                             context.unpack_value_non_atomic(payload), deadline, reply)
     except (TypeError, ValueError) as error:
         raise StructureError(f'запрос не по форме: {error}') from None
 
 
 def _pack_reply(reply, context):
-    return Record(LABEL_WORLD_REPLY, (VERSION, reply.request_id, reply.initiator, reply.world, reply.forwarded,
+    return Record(LABEL_WORLD_REPLY, (VERSION, reply.request_id, reply.initiator.text, reply.world.text, reply.forwarded,
                                       context.pack_value_non_atomic(reply.result), reply.error))
 
 
@@ -392,7 +385,8 @@ def _unpack_reply(record, context):
 
 
 def _pack_report(report, context):
-    return Record(LABEL_SUBTREE_REPORT, (VERSION, report.world, report.worlds, report.event, report.same_machine))
+    return Record(LABEL_SUBTREE_REPORT, (VERSION, report.world.text, tuple(world.text for world in report.worlds),
+                                         report.event, report.same_machine))
 
 
 def _unpack_report(record, context):

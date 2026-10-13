@@ -38,7 +38,7 @@ class _PumpMixin:
         kernel_side, peer_side = memory_endpoint_pair(f'room-{room_id.value}')
         self.addCleanup(peer_side.close)
         room.channel = kernel.channels.kernel_open_world_channel_non_atomic(f'room:{room_id.value}', kernel_side,
-                                                                         source=room_id.value)
+                                                                         source=room_id.value, room_id=room_id)
         peer = Peer(kernel, peer_side)
         self.addCleanup(peer.close)
         return room, peer

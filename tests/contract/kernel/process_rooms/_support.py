@@ -236,10 +236,11 @@ class _ChannelsMixin:
             kernel.kernel_attach_event_loop_non_atomic()
         return kernel, peer
 
-    def world(self, kernel, name='child'):
-        """Канал мира вниз над парой в памяти: `(канал ядра, собеседник-ребёнок)`."""
+    def world(self, kernel, name='child', room_id=None):
+        """Канал мира вниз над парой в памяти: `(канал ядра, собеседник-ребёнок)`; `room_id` — комната, чьё тело
+        изображает собеседник (у канала настоящей процессной комнаты он есть всегда)."""
         kernel_side, peer_side = memory_endpoint_pair(name)
-        channel = kernel.channels.kernel_open_world_channel_non_atomic(name, kernel_side, source=name)
+        channel = kernel.channels.kernel_open_world_channel_non_atomic(name, kernel_side, source=name, room_id=room_id)
         peer = Peer(kernel, peer_side)
         self.addCleanup(peer.close)
         return channel, peer

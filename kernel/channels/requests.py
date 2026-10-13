@@ -18,7 +18,7 @@ from kernel import system_acts
 from kernel.atomic import detached_context
 from kernel.channels.errors import (NoRouteError, ReplyError, RequestDeadlineError, RequestError,
                                     UnknownRequestError, error_text)
-from kernel.channels.kinds import SCOPE_ROOT, SCOPE_TREE, WorldReply
+from kernel.channels.kinds import SCOPE_ROOT, SCOPE_TREE, WorldReply, check_world_identity
 from kernel.channels.routing import ROUTE_SELF, ROUTE_UP
 from kernel.notifications import SEVERITY_WARNING
 from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_kernel_task
@@ -30,9 +30,11 @@ from sync.mailbox import Mailbox
 from sync.tasks import TaskHandle
 
 #: Итог запроса: `replies` — `{идентичность мира: результат | ReplyError}`, `missing` — источники каналов без единого
-#: ответа к дедлайну, `pending` — сколько ожидаемых по переписи ответов не пришло (внуки, доложенные числом).
-RequestOutcome = collections.namedtuple('RequestOutcome', 'replies missing pending')
-EMPTY_OUTCOME = RequestOutcome({}, (), 0)
+#: ответа к дедлайну, `pending` — сколько ожидаемых по переписи ответов не пришло (внуки, доложенные числом),
+#: `sources` — `{идентичность мира: источник канала, по которому пришёл его ответ}`: тем же словом, что `missing`, так
+#: называются миры в перечнях неответивших (ТЗ 1.15ж, пакет 4.8).
+RequestOutcome = collections.namedtuple('RequestOutcome', 'replies missing pending sources', defaults=({},))
+EMPTY_OUTCOME = RequestOutcome({}, (), 0, {})
 
 
 _Failure = collections.namedtuple('_Failure', 'world text')
@@ -41,11 +43,12 @@ _Failure = collections.namedtuple('_Failure', 'world text')
 class RequestBox:
     """Ящик одного запроса инициатора: ответы кладут потоки читателей, разбирает ждущий (одна из двух троп)."""
 
-    __slots__ = ('request', 'replies', 'per_channel', 'expected', 'received', '_box', '_started', '_failed')
+    __slots__ = ('request', 'replies', 'sources', 'per_channel', 'expected', 'received', '_box', '_started', '_failed')
 
     def __init__(self, request, sources, loop, quantum):
         self.request = request
         self.replies = {}
+        self.sources = {}
         #: Доклады по каналам — по источнику канала (id комнаты у тела процессной комнаты; `uplink` у канала вверх):
         #: так же их называет перечень неответивших и пометка когерентности снимка.
         self.per_channel = {source: 0 for source in sources}
@@ -65,11 +68,12 @@ class RequestBox:
     def offer_failure(self, world, source, text):
         """Ответ-ошибка за мир `world` (из любого потока): мир сообщил, что ответа не будет (самоотпуск держателя
         во время фазы); уже ответивший мир не трогается."""
-        self._box.post((_Failure(tuple(world), text), source))
+        self._box.post((_Failure(check_world_identity(world, 'мир ответа-ошибки'), text), source))
 
     def _absorb(self, box):
         for reply, source in box.drain():
             world = reply.world
+            self.sources.setdefault(world, source)
             if isinstance(reply, _Failure):
                 if world in self.replies:
                     continue                           # мир успел ответить сам — его ответ и есть итог
@@ -100,7 +104,7 @@ class RequestBox:
 
     def outcome(self):
         missing = tuple(source for source, count in self.per_channel.items() if count == 0)
-        return RequestOutcome(dict(self.replies), missing, max(0, self.expected - self.received))
+        return RequestOutcome(dict(self.replies), missing, max(0, self.expected - self.received), dict(self.sources))
 
 
 class Responder:

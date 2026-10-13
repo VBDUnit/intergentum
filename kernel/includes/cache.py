@@ -7,6 +7,7 @@
 поэтому внутри — RW-словарь слоя примитивов.
 """
 import dataclasses
+import datetime
 
 from sync.collections_rw import ReadWriteDict
 
@@ -16,10 +17,10 @@ class IncludeEntry:
     """Файл включения: текст (или `None` — файла нет), кодировка, отпечаток «размер + время изменения»."""
 
     path: str
-    text: object
-    encoding: object
-    size: object
-    modified: object
+    text: str | None
+    encoding: str | None
+    size: int | None
+    modified: datetime.datetime | None
 
     @property
     def exists(self):

@@ -79,8 +79,8 @@ class _Delivery:
 
     async def _inline(self, bodies):
         acts = self._kernel.acts
-        info = acts.kernel_get_act_atomic(act_names.FS_FILE_INFO_ACT_NAME + '_async')
-        read = acts.kernel_get_act_atomic(act_names.FS_BINARY_READ_ACT_NAME + '_async')
+        info = acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_FILE_INFO_ACT_NAME))
+        read = acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_BINARY_READ_ACT_NAME))
         out = {}
         total = 0
         for token, source in bodies.items():

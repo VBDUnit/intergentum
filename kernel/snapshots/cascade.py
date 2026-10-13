@@ -26,7 +26,6 @@
 import dataclasses
 
 from kernel.entities.activity import RemoteRoomActivity
-from kernel.entities.identifiers import IdentifierError, RoomId
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.snapshots.capture import Selection
 from kernel.snapshots.model import (ACTION_CAPTURE, ACTION_CREATE, ACTION_RELEASE, ACTION_UPDATE, COHERENCE_AFTER_TIMEOUT,
@@ -71,14 +70,12 @@ class CaptureCascade:
         for channel in channels.world_channels():
             if channel is uplink:
                 continue
-            if selection is None or self._in_selection(selection, channel.source):
+            if selection is None or self._in_selection(selection, channel.room_id):
                 out.append(channel)
         return out
 
-    def _in_selection(self, selection, source):
-        try:
-            room_id = RoomId(source)
-        except IdentifierError:
+    def _in_selection(self, selection, room_id):
+        if room_id is None:
             return False
         room = self._manager.kernel.activities.kernel_find_activity_atomic(room_id)
         return isinstance(room, RemoteRoomActivity) and selection.contains(room.id, room.room_id)

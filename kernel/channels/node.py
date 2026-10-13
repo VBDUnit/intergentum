@@ -36,6 +36,7 @@ from kernel.channels.errors import ChannelOverflowError, NoRouteError
 from kernel.atomic import detached_context
 from kernel.channels.kinds import KERNEL_KINDS, OWNER_KINDS
 from kernel.channels.scopes import SCOPE_WORLD
+from kernel.entities.identifiers import RoomId
 from kernel.entities.message import Message
 from kernel.serialization.structural import (BODY_FILE_REF, KernelUnpackContext, PackModes,
                                              RECIPIENT_PROCESS_WITH_KERNEL, StructureError)
@@ -83,13 +84,18 @@ def make_protocol(kernel, kind, *, adopt_failed=None):
 
 
 class WorldChannel:
-    def __init__(self, manager, endpoint, protocol_kind, *, name, source, start=True):
+    def __init__(self, manager, endpoint, protocol_kind, *, name, source, room_id=None, start=True):
         kernel = manager.kernel
         settings = kernel.settings
         self._manager = manager
         self._kernel = kernel
         self.endpoint = endpoint
         self.name = name
+        # Комната, чьё тело на том конце (`RoomId`), — у канала процессной комнаты; у канала вверх и тестовых — `None`
+        # (ТЗ 1.15ж, пакет 4.8: X-09 — тип вместо разбора текста источника).
+        if room_id is not None and not isinstance(room_id, RoomId):
+            raise TypeError(f'room_id канала — RoomId или None, получено {type(room_id).__name__}')
+        self.room_id = room_id
         self.source = source
         self.protocol_kind = protocol_kind
         self.protocol = make_protocol(kernel, protocol_kind, adopt_failed=self._adopt_failed)

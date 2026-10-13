@@ -54,6 +54,8 @@ from sync.tasks import TaskHandle
 SOURCE_LOCAL = 'local'
 #: Источник волны с канала вверх.
 SOURCE_UPLINK = 'uplink'
+#: Имя канала вверх в коллекции каналов — то же слово, что источник, но другой смысл (имя, не источник; X-11).
+UPLINK_NAME = 'uplink'
 
 BROADCAST_ARRIVED = declare_event_kind('broadcast_arrived_atomic', SCOPE_UNDER_LOCK,
                                        'волна рассылки прибыла в этот процесс (или отправлена им самим)')
@@ -110,7 +112,8 @@ class KernelChannelManager(KernelSubsystem):
     def _start(self):
         kernel = self._kernel
         self._encoder = make_protocol(kernel, PROTOCOL_NATIVE)
-        self._identity = tuple(kernel.globals.store_identity) + (system_acts.pid(),)
+        self._identity = check_world_identity(tuple(kernel.globals.store_identity) + (system_acts.pid(),),
+                                              'идентичность своего мира')
         # Объекты слоя запросов — до канала вверх: его читатель стартует с конструктором.
         self.register_object_handler(WorldRequest, self._on_request)
         self.register_object_handler(WorldReply, self._on_reply)
@@ -127,8 +130,8 @@ class KernelChannelManager(KernelSubsystem):
                 handles = kernel.acts.kernel_get_act_atomic(act_names.STDIO_SELF_ACT_NAME).run(
                     spec.read_fd, spec.write_fd, 2).value
                 endpoint = ActEndpoint(kernel, read_talon=handles.stdin, write_talon=handles.stdout,
-                                       chunk_size=kernel.settings.transport_read_chunk_bytes, name='uplink')
-            self._uplink = WorldChannel(self, endpoint, spec.protocol, name='uplink', source=SOURCE_UPLINK)
+                                       chunk_size=kernel.settings.transport_read_chunk_bytes, name=UPLINK_NAME)
+            self._uplink = WorldChannel(self, endpoint, spec.protocol, name=UPLINK_NAME, source=SOURCE_UPLINK)
             # Доклад о своём поддереве вверх (ТЗ 1.15е §2.5): на старте поддерево — я один; внуки доложатся сами.
             self.send_object_to(SubtreeReport(self._identity, (self._identity,), REPORT_ATTACHED, None), (self._uplink,))
         from kernel.modules.model import ALL_MODULES_LOADED
@@ -227,14 +230,14 @@ class KernelChannelManager(KernelSubsystem):
     # --- каналы миров вниз ---
 
     def kernel_open_world_channel_non_atomic(self, name, endpoint, *, source, protocol=PROTOCOL_NATIVE,
-                                             same_machine=True):
+                                             same_machine=True, room_id=None):
         """Канал к дочернему миру (тело процессной комнаты): канал строится и доклад ребёнку кодируется ДО замка ядра,
         под замком — только присоединение (`kernel_attach_world_channel_atomic`), потоки читателя и писателя стартуют
         после него (ТЗ 1.15ж, пакет 2.9: X-14, CH-13; вердикт 2.4). Потребитель сообщений — тот, кто открыл канал.
         `same_machine` — ребёнок — процесс на этой машине (из плана заказа; контейнер — ложь): по нему тела едут
         ссылкой или байтами (ТЗ 1.15е §2.9); ребёнку это сообщает доклад родителя. Внутренняя дверь ядра; модулям не
         отдаётся. Занятое имя — `ValueError`; конечная точка закрыта здесь, вне замка (её закрытие — акты)."""
-        channel = WorldChannel(self, endpoint, protocol, name=name, source=source, start=False)
+        channel = WorldChannel(self, endpoint, protocol, name=name, source=source, room_id=room_id, start=False)
         channel.same_machine = bool(same_machine)
         report, _holds = self._encoder.encode_object(
             SubtreeReport(self._identity, (self._identity,), REPORT_ATTACHED, bool(same_machine)))
@@ -458,7 +461,8 @@ class KernelChannelManager(KernelSubsystem):
         return self._identity
 
     def world_identity_value(self):
-        return list(self._identity)
+        """Идентичность мира текстом — для нагрузок запросов (вердикт 2.11: на проводе текст)."""
+        return self._identity.text
 
     def route(self, world):
         """Куда слать адресное миру `world`: `ROUTE_SELF`, канал вниз, `ROUTE_UP` либо `None` (корень и не знаю)."""

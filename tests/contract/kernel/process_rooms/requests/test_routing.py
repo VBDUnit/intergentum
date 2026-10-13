@@ -21,7 +21,7 @@ class IdentityTest(RequestsContractCase):
         me = kernel.channels.world_identity
         self.assertEqual(me, tuple(kernel.globals.store_identity) + (me[-1],))
         self.assertEqual(kernel.world_lock.world_identity, me)
-        self.assertEqual(kernel.channels.world_identity_value(), list(me))
+        self.assertEqual(kernel.channels.world_identity_value(), me.text, 'в нагрузках — текст (вердикт 2.11)')
 
 
 class ReportsTest(RequestsAsyncContractCase):

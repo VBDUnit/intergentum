@@ -24,6 +24,7 @@ I ребёнка в диапазоне «I родителя + хвост» и P 
 запоминаются (`frames`, `bodies_collection`) — ими родитель заказывает ребёнка.
 """
 import dataclasses
+import datetime
 
 from kernel.acts import names as act_names
 from kernel.blocks.model import COLD
@@ -75,7 +76,7 @@ class PreparedActivity:
     tool_owner: str | None
     arguments: tuple
     launch_checked: bool
-    created: object
+    created: datetime.datetime | None
     lineage: tuple
     is_root: bool
     meta_pairs: tuple
@@ -149,7 +150,7 @@ class SnapshotUnpackContext(KernelUnpackContext):
         self._missing = missing
         self._notify = notify
         self._owner = owner
-        self._exists = kernel.acts.kernel_get_act_atomic(act_names.FS_FILE_EXISTS_ACT_NAME + '_async')
+        self._exists = kernel.acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_FILE_EXISTS_ACT_NAME))
         self.created = 0
 
     def configuration_non_atomic(self):

@@ -80,8 +80,8 @@ class CascadeCommandsTest(CascadeContractCase):
         with as_module('tester'):
             first = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('child_root', ()), 'process')
             second = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('child_root', ()), 'process')
-        _c1, peer_first = self.world(kernel, first.value)
-        _c2, peer_second = self.world(kernel, second.value)
+        _c1, peer_first = self.world(kernel, first.value, first)
+        _c2, peer_second = self.world(kernel, second.value, second)
         _c3, peer_plain = self.world(kernel, 'plain')
         narrow = self.context(kernel, notifications=False, through=True, rooms=(first,))
         self.assertIsNotNone(peer_first.next_unit(is_command(ACTION_CREATE, narrow.id)))

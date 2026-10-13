@@ -158,6 +158,7 @@ class RemoteRoom:
         endpoint = ActEndpoint(kernel, read_talon=stdout, write_talon=stdin,
                                chunk_size=kernel.settings.transport_read_chunk_bytes, owns_talons=False, name=name)
         self.channel = kernel.channels.kernel_open_world_channel_non_atomic(name, endpoint, source=self.room_id.value,
+                                                                        room_id=self.room_id,
                                                                         same_machine=not in_container)
         launch = self.plan.launch
         if in_container and launch.snapshot is not None:

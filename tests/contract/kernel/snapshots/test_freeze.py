@@ -68,7 +68,7 @@ class FreezeInitiatorTest(_FreezeMixin, CascadeContractCase):
     def _frozen(self, peer, token, name):
         freeze = self.wave_from(peer, WAVE_FREEZE)
         self.assertEqual(freeze.value.payload['token'], token.value)
-        peer.send_object(wave(WAVE_FROZEN, token=token.value, world=[name], children=0))
+        peer.send_object(wave(WAVE_FROZEN, token=token.value, world=[name, 1, 1, 1], children=0))
 
     def _do(self, peer, token, context):
         do = self.wave_from(peer, WAVE_DO)
@@ -87,10 +87,10 @@ class FreezeInitiatorTest(_FreezeMixin, CascadeContractCase):
         for name, peer in worlds.items():
             self._do(peer, token, context)
             peer.send_object(ChildFrame(context.id, FRAME_I, 1, None, CHILD_I, token.value))
-            peer.send_object(wave(WAVE_DONE, token=token.value, world=[name], result={'number': 1, 'missing': []}))
+            peer.send_object(wave(WAVE_DONE, token=token.value, world=[name, 1, 1, 1], result={'number': 1, 'missing': []}))
         for name, peer in worlds.items():
             self.assertIsNotNone(self.wave_from(peer, WAVE_THAW), '«отомри» после своего I')
-            peer.send_object(wave(WAVE_THAWED, token=token.value, world=[name]))
+            peer.send_object(wave(WAVE_THAWED, token=token.value, world=[name, 1, 1, 1]))
         tail, main = carrier.result(deadline_sanity())
         self.assertIsNone(tail, 'первый кадр контекста — хвоста нет')
         self.assertEqual(main.kind, FRAME_I)
@@ -116,18 +116,18 @@ class FreezeInitiatorTest(_FreezeMixin, CascadeContractCase):
         carrier = self.carrier(context, token)
         peer_a, peer_b = worlds['a'], worlds['b']
         self.assertIsNotNone(self.wave_from(peer_b, WAVE_FREEZE))
-        peer_b.send_object(wave(WAVE_FROZEN, token=token.value, world=['b'], error='WorldLockError: занят (0905)'))
+        peer_b.send_object(wave(WAVE_FROZEN, token=token.value, world=['b', 1, 1, 2], error='WorldLockError: занят (0905)'))
         self._frozen(peer_a, token, 'a')
         self._do(peer_a, token, context)
         peer_a.send_object(ChildFrame(context.id, FRAME_I, 1, None, CHILD_I, token.value))
-        peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a'], result={'number': 1, 'missing': []}))
+        peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a', 1, 1, 1], result={'number': 1, 'missing': []}))
         self.assertIsNotNone(self.wave_from(peer_a, WAVE_THAW))
         self.assertIsNotNone(self.wave_from(peer_b, WAVE_THAW), '«отомри» уходит всем, и отказавшему тоже')
-        peer_b.send_object(wave(WAVE_THAWED, token=token.value, world=['b'], error='NotFrozenError: не замер'))
-        peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a']))
+        peer_b.send_object(wave(WAVE_THAWED, token=token.value, world=['b', 1, 1, 2], error='NotFrozenError: не замер'))
+        peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a', 1, 1, 1]))
         _tail, main = carrier.result(deadline_sanity())
         self.assertEqual(self.header(main).coherence, (COHERENCE_FROZEN, False, ('b',)),
-                         'отказавший на «замри» мир — в перечне, как и молчавший')
+                         'отказавший на «замри» мир — в перечне источником своего канала, как и молчавший')
         after = peer_b.next_unit(is_command(ACTION_CAPTURE, context.id))
         self.assertIsNotNone(after, 'отказавшему после «отомри» — «полный»')
         self.assertEqual((after.value.request, after.value.coherence), ('full', COHERENCE_AFTER_TIMEOUT))
@@ -141,13 +141,13 @@ class FreezeInitiatorTest(_FreezeMixin, CascadeContractCase):
         self._frozen(peer_a, token, 'a')
         self._do(peer_a, token, context)
         self.assertIsNotNone(self.wave_from(peer_b, WAVE_DO), '«делай X» уходит всем')
-        peer_b.send_object(wave(WAVE_DONE, token=token.value, world=['b'], error='NotFrozenError: не замер'))   # 1.15е: незамерший отвечает сразу
+        peer_b.send_object(wave(WAVE_DONE, token=token.value, world=['b', 1, 1, 2], error='NotFrozenError: не замер'))   # 1.15е: незамерший отвечает сразу
         peer_a.send_object(ChildFrame(context.id, FRAME_I, 1, None, CHILD_I, token.value))
-        peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a'], result={'number': 1, 'missing': []}))
+        peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a', 1, 1, 1], result={'number': 1, 'missing': []}))
         self.assertIsNotNone(self.wave_from(peer_a, WAVE_THAW))
         self.assertIsNotNone(self.wave_from(peer_b, WAVE_THAW), '«отомри» уходит всем, и молчавшему тоже')
-        peer_b.send_object(wave(WAVE_THAWED, token=token.value, world=['b'], error='NotFrozenError: не замер'))
-        peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a']))
+        peer_b.send_object(wave(WAVE_THAWED, token=token.value, world=['b', 1, 1, 2], error='NotFrozenError: не замер'))
+        peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a', 1, 1, 1]))
         _tail, main = carrier.result(deadline_sanity())
         self.assertEqual(self.header(main).coherence, (COHERENCE_FROZEN, False, ('b',)),
                          'снимок собран, когерентность не гарантирована, молчавший мир назван')
@@ -168,13 +168,13 @@ class FreezeInitiatorTest(_FreezeMixin, CascadeContractCase):
         carrier = self.carrier(context, token)
         peer = worlds['a']
         self.wave_from(peer, WAVE_FREEZE)
-        peer.send_object(wave(WAVE_FROZEN, token=token.value, world=['a'], children=1))
-        peer.send_object(wave(WAVE_FROZEN, token=token.value, world=['a', 'grand'], children=0))
+        peer.send_object(wave(WAVE_FROZEN, token=token.value, world=['a', 1, 1, 1], children=1))
+        peer.send_object(wave(WAVE_FROZEN, token=token.value, world=['a/grand', 1, 1, 7], children=0))
         self.assertIsNotNone(self.wave_from(peer, WAVE_DO))
         peer.send_object(ChildFrame(context.id, FRAME_I, 1, None, CHILD_I, token.value))
-        peer.send_object(wave(WAVE_DONE, token=token.value, world=['a'], children=1,                 # перепись: a переслал внуку
+        peer.send_object(wave(WAVE_DONE, token=token.value, world=['a', 1, 1, 1], children=1,                 # перепись: a переслал внуку
                               result={'number': 1, 'missing': ['grand_room']}))
-        peer.send_object(wave(WAVE_DONE, token=token.value, world=['a', 'grand'],
+        peer.send_object(wave(WAVE_DONE, token=token.value, world=['a/grand', 1, 1, 7],
                               error='WorldLockError: зеркала capture_0905 нет'))
         self.wave_from(peer, WAVE_THAW)
         _tail, main = carrier.result(deadline_sanity())

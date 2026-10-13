@@ -16,7 +16,6 @@ from kernel.atomic import atomic_operation
 from kernel.channels.kinds import LaunchParams
 from kernel.entities.activity import (ISOLATION_CONTAINER, ISOLATION_PROCESS, SHELL_ATTACHED, SHELL_CONNECTING,
                                       RemoteRoomActivity)
-from kernel.entities.identifiers import IdentifierError, RoomId
 from kernel.events import FORM_SYNC
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.rooms.remote import RemoteRoom, remote_room_body_async
@@ -145,23 +144,20 @@ class KernelRoomManager(KernelSubsystem):
     def world_channel_attached(self, channel):
         """Шов менеджера каналов (под его атомарной операцией): канал мира присоединён — оболочка комнаты `source`
         «тело подключено»; каналы с иным источником (тесты, встраивание) оболочки не имеют."""
-        shell = self._shell_of_source(channel.source)
+        shell = self._shell_of(channel)
         if shell is not None:
             self._kernel.activities.kernel_set_room_shell_state_atomic(shell.id, SHELL_ATTACHED)
 
     def world_channel_detached(self, channel):
         """Шов менеджера каналов: канал исключён из коллекции — оболочка, если ещё жива, снова «соединяется»
         (тело ещё не вышло; снос комнаты снимает запись сам)."""
-        shell = self._shell_of_source(channel.source)
+        shell = self._shell_of(channel)
         if shell is not None:
             self._kernel.activities.kernel_set_room_shell_state_atomic(shell.id, SHELL_CONNECTING)
 
-    def _shell_of_source(self, source):
-        try:
-            room_id = RoomId(source)
-        except IdentifierError:                      # источник канала — не идентификатор комнаты (канал теста)
-            return None
-        return self._shell(room_id)
+    def _shell_of(self, channel):
+        """Оболочка комнаты канала по его `room_id`; канал без комнаты (вверх, тестовый) — `None`."""
+        return None if channel.room_id is None else self._shell(channel.room_id)
 
     def _detach(self, room):
         if room.channel is not None:

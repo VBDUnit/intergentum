@@ -164,7 +164,7 @@ class RemoteShellsInLoadTest(_NestingMixin, CascadeContractCase):
         with as_module('tester'):
             shell = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('child_root', ()),
                                                                      ISOLATION_PROCESS)
-        channel, _peer = self.world(kernel, shell.value)
+        channel, _peer = self.world(kernel, shell.value, shell)
         original = channel.protocol.encode_object_async
 
         async def encode_then_close(value):
@@ -190,7 +190,7 @@ class RemoteShellsInLoadTest(_NestingMixin, CascadeContractCase):
             self.wait(kernel.snapshots.kernel_apply_snapshot_to_room_async(shell, materialized))   # тела ещё нет
         with as_module('tester'), self.assertRaises(ActivityParamsError):
             self.wait(kernel.snapshots.kernel_apply_snapshot_to_room_async(room_id, materialized))  # локальная комната
-        _channel, peer = self.world(kernel, shell.value)
+        _channel, peer = self.world(kernel, shell.value, shell)
         with as_module('tester'):
             self.wait(kernel.snapshots.kernel_apply_snapshot_to_room_async(shell, materialized))
         unit = peer.next_unit(lambda u: isinstance(u.value, ApplySnapshot))

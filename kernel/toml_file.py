@@ -44,14 +44,14 @@ class TomlFileUpdater:
     async def _rewrite_async(self, path, changes):
         get = self._kernel.acts.kernel_get_act_atomic
         if get(act_names.FS_FILE_EXISTS_ACT_NAME).run(path).value:
-            reader = get(act_names.FS_FILE_READ_ACT_NAME + '_async')
+            reader = get(act_names.async_twin(act_names.FS_FILE_READ_ACT_NAME))
             text = bytes((await reader.run_async(path)).value).decode('utf-8-sig')
         else:
             text = ''
         updated = update_values(text, changes)
         temporary = path + TEMPORARY_SUFFIX
         try:
-            await get(act_names.FS_FILE_WRITE_ACT_NAME + '_async').run_async(temporary, updated.encode('utf-8'), True)
+            await get(act_names.async_twin(act_names.FS_FILE_WRITE_ACT_NAME)).run_async(temporary, updated.encode('utf-8'), True)
             get(act_names.FS_FILE_RENAME_ACT_NAME).run(temporary, path)
         except BaseException:
             if get(act_names.FS_FILE_EXISTS_ACT_NAME).run(temporary).value:

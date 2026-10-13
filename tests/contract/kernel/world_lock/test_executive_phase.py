@@ -51,18 +51,18 @@ class ExecutivePhaseTest(WorldLockContractCase):
         for peer, name in ((peer_a, 'a'), (peer_b, 'b')):
             freeze = self.wave_from(peer, WAVE_FREEZE)
             self.assertEqual(freeze.value.payload['token'], token.value)
-            peer.send_object(wave(WAVE_FROZEN, token=token.value, world=[name], children=0))
+            peer.send_object(wave(WAVE_FROZEN, token=token.value, world=[name, 1, 1, 1], children=0))
         self.assertFalse(carrier.is_done(), 'после такта 1 инициатор ждёт результатов')
         for peer, name, found in ((peer_a, 'a', False), (peer_b, 'b', True)):
             do = self.wave_from(peer, WAVE_DO)
             self.assertEqual(do.value.payload['operation'], 'activities.exists_many')
             self.assertEqual(do.value.payload['arguments'], [room_id.value, 'act_far_0002'])
-            peer.send_object(wave(WAVE_DONE, token=token.value, world=[name],
+            peer.send_object(wave(WAVE_DONE, token=token.value, world=[name, 1, 1, 1],
                                   result={room_id.value: False, 'act_far_0002': found}))
         for peer, name in ((peer_a, 'a'), (peer_b, 'b')):
             thaw = self.wave_from(peer, WAVE_THAW)
             self.assertEqual(thaw.value.payload['token'], token.value)
-            peer.send_object(wave(WAVE_THAWED, token=token.value, world=[name]))
+            peer.send_object(wave(WAVE_THAWED, token=token.value, world=[name, 1, 1, 1]))
         result = carrier.result(deadline_sanity())
         self.assertEqual(result, {room_id: True, 'act_far_0002': True}, 'своё «есть» и чужое «есть» через «или»')
         self.assert_no_warnings(kernel)
@@ -73,15 +73,15 @@ class ExecutivePhaseTest(WorldLockContractCase):
         token = self._grant(kernel)
         carrier = self._run_check(kernel, (room_id,), token)
         self.wave_from(peer_a, WAVE_FREEZE)
-        peer_a.send_object(wave(WAVE_FROZEN, token=token.value, world=['a'], children=1))
+        peer_a.send_object(wave(WAVE_FROZEN, token=token.value, world=['a', 1, 1, 1], children=1))
         self.assertIsNone(self.wave_from(peer_a, WAVE_DO, 0.2), 'внук ещё не доложил — такт 2 не начат')
-        peer_a.send_object(wave(WAVE_FROZEN, token=token.value, world=['a', 'grand'], children=0))
+        peer_a.send_object(wave(WAVE_FROZEN, token=token.value, world=['a/grand', 1, 1, 7], children=0))
         self.assertIsNotNone(self.wave_from(peer_a, WAVE_DO), 'доложили все — «делай X»')
-        peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a'], children=1, result={room_id.value: False}))
-        peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a', 'grand'], result={room_id.value: False}))
+        peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a', 1, 1, 1], children=1, result={room_id.value: False}))
+        peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a/grand', 1, 1, 7], result={room_id.value: False}))
         self.wave_from(peer_a, WAVE_THAW)
-        peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a'], children=1))
-        peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a', 'grand']))
+        peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a', 1, 1, 1], children=1))
+        peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a/grand', 1, 1, 7]))
         self.assertEqual(carrier.result(deadline_sanity()), {room_id: True})
 
     def test_a_world_that_does_not_freeze_in_time_aborts_the_operation_with_thaw_to_the_rest(self):
@@ -92,7 +92,7 @@ class ExecutivePhaseTest(WorldLockContractCase):
         carrier = self._run_check(kernel, (room_id,), token)
         self.wave_from(peer_a, WAVE_FREEZE)
         self.wave_from(peer_b, WAVE_FREEZE)
-        peer_a.send_object(wave(WAVE_FROZEN, token=token.value, world=['a'], children=0))   # b молчит
+        peer_a.send_object(wave(WAVE_FROZEN, token=token.value, world=['a', 1, 1, 1], children=0))   # b молчит
         thaw = self.wave_from(peer_a, WAVE_THAW, LOCK_SETTINGS['world_lock_ack_deadline'] + 2.0)
         self.assertIsNotNone(thaw, 'подтвердившему — «отомри» немедленно после дедлайна')
         self.assertIsNone(self.wave_from(peer_a, WAVE_DO, 0.2), 'X не исполнялся нигде')
@@ -113,15 +113,15 @@ class ExecutivePhaseTest(WorldLockContractCase):
         carrier = self._run_check(kernel, (room_id,), token)
         self.wave_from(peer_a, WAVE_FREEZE)
         self.wave_from(peer_b, WAVE_FREEZE)
-        peer_a.send_object(wave(WAVE_FROZEN, token=token.value, world=['a'], children=0))
-        peer_b.send_object(wave(WAVE_FROZEN, token=token.value, world=['b'], error='WorldLockError: занят (1992)'))
+        peer_a.send_object(wave(WAVE_FROZEN, token=token.value, world=['a', 1, 1, 1], children=0))
+        peer_b.send_object(wave(WAVE_FROZEN, token=token.value, world=['b', 1, 1, 2], error='WorldLockError: занят (1992)'))
         self.assertIsNotNone(self.wave_from(peer_a, WAVE_THAW, 2.0), 'подтвердившему — «отомри» сразу, не по дедлайну')
         self.assertIsNone(self.wave_from(peer_a, WAVE_DO, 0.2), 'X не исполнялся нигде')
         with self.assertRaises(WorldLockAbortedError) as caught:
             carrier.result(deadline_sanity())
         self.assertIn('b', str(caught.exception))
         self.assertIn('1992', str(caught.exception), 'причина отказа — в тексте')
-        self.assertEqual(caught.exception.missing, ('b',))
+        self.assertEqual(caught.exception.missing, ('b',), 'отказавший мир — источником своего канала')
         self.assertEqual(len(self.notifications(kernel, 'world_lock.aborted', 'WARNING')), 1)
 
     def test_frozen_with_a_stale_token_is_not_counted(self):
@@ -130,7 +130,7 @@ class ExecutivePhaseTest(WorldLockContractCase):
         token = self._grant(kernel)
         carrier = self._run_check(kernel, (room_id,), token)
         self.wave_from(peer_a, WAVE_FREEZE)
-        peer_a.send_object(wave(WAVE_FROZEN, token=token_bytes(), world=['a'], children=0))
+        peer_a.send_object(wave(WAVE_FROZEN, token=token_bytes(), world=['a', 1, 1, 1], children=0))
         self.assertIsNone(self.wave_from(peer_a, WAVE_DO, 0.2), 'чужой токен — не подтверждение')
         with self.assertRaises(WorldLockAbortedError):
             carrier.result(deadline_sanity())
@@ -167,7 +167,7 @@ class ExpiredDuringPhaseTest(WorldLockAsyncContractCase):
         from kernel.channels.kinds import SCOPE_TREE, WorldReply, WorldRequest
         from kernel.channels.requests import RequestBox
         from kernel.channels.errors import ReplyError
-        initiator, a, b = ('корень', 1, 1), ('мир_а', 2, 2), ('мир_б', 3, 3)
+        initiator, a, b = ('корень', 1, 1, 1), ('мир_а', 2, 2, 2), ('мир_б', 3, 3, 3)
         request = WorldRequest(token_bytes(), initiator, SCOPE_TREE, None, 'world_lock.do', None, 5.0, True)
         box = RequestBox(request, ('a', 'b'), None, 0.01)
         box.offer_failure(a, 'a', 'отпустил сам')
@@ -192,7 +192,7 @@ class ExpiredDuringPhaseTest(WorldLockAsyncContractCase):
         self.addCleanup(lambda: (setattr(manager, '_initiating', None), setattr(manager, '_tact_box', None)))
         from kernel.channels.kinds import SCOPE_WORLD, WorldRequest
         from kernel.world_lock.model import KEY_TOKEN, KEY_WORLD, KIND_EXPIRED
-        request = WorldRequest(token_bytes(), ('мир_а', 2, 2), SCOPE_WORLD, ('корень', 1, 1), KIND_EXPIRED,
-                               {KEY_TOKEN: token, KEY_WORLD: ['мир_а', 2, 2]}, 0.0, False)
+        request = WorldRequest(token_bytes(), ('мир_а', 2, 2, 2), SCOPE_WORLD, ('корень', 1, 1, 1), KIND_EXPIRED,
+                               {KEY_TOKEN: token, KEY_WORLD: ['мир_а', 2, 2, 2]}, 0.0, False)
         manager._on_expired(request, 'a', None)
-        self.assertEqual(offered, [(('мир_а', 2, 2), 'a')])
+        self.assertEqual(offered, [(('мир_а', 2, 2, 2), 'a')])

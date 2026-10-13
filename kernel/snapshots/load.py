@@ -71,7 +71,7 @@ class LoadOutcome:
     bodies: int
     renames: dict
     skipped_globals: tuple
-    room_id: object = None
+    room_id: RoomId | None = None
 
 
 def _aborting_body(text):
