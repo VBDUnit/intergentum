@@ -58,8 +58,7 @@ async def prepare_unload_async():
     writer = state.WRITER
     if writer is None:
         return
-    state.FINISHING.set(1)
-    state.OUTBOX_SIGNAL.set()
+    state.PROJECTION.finish()
     try:
         await writer.result_async(lambda: not writer.is_done())
     except WaitExhaustedError:
@@ -70,7 +69,6 @@ async def on_all_loaded(payload):
     """Асинхронный: мир собран — поднять корневую и включить проекцию. Ядро встроено («dll»: конфигурации запуска нет)
     — молчать: корневую поднимет встроившая программа пинком `start_root_room`, если ей нужно."""
     ctx = state.CTX
-    state.LOOP = asyncio.get_running_loop()
     if state.LAUNCH is None:
         ctx.kernel_notify_atomic(SEVERITY_INFO, 'bootstrap.embedded',
                                  'ядро встроено в программу: корневая сама не создаётся — её поднимает программа '
@@ -259,6 +257,6 @@ ACTIVITY_DELETED = ACTIVITY_DELETED_EVENT
 
 def _start_projection():
     spawn = state.CTX.kernel_spawn_task_non_atomic
-    state.WRITER = spawn(projection.writer, name='writer')
-    state.TASKS.extend((state.WRITER, spawn(projection.reader, name='reader'),
+    state.WRITER = spawn(state.PROJECTION.writer_async, name='writer')
+    state.TASKS.extend((state.WRITER, spawn(state.PROJECTION.reader_async, name='reader'),
                         spawn(projection.owner_objects, name='owner_objects')))

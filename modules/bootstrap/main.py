@@ -41,6 +41,9 @@ def init(ctx):
     state.CTX = ctx
     _settings(ctx)
     state.HANDLE = ctx.kernel_try_capture_stdio_handle_atomic()
+    if state.HANDLE is not None:
+        from modules.bootstrap.handlers import projection
+        state.PROJECTION = projection.make_projection(ctx, state.HANDLE, state.SETTINGS)
     _public_functions(ctx)
     _subscriptions(ctx)
     return None

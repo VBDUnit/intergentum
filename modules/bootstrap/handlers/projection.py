@@ -2,20 +2,46 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Проекция корневой ленты на канал процесса (бутстрап §16 и справочный блок «Проекция»).
 
-Вход — задача-читатель: сообщение собеседника → лента корневой с автором `stdin` (у ребёнка-комнаты — с тем же
-идентификатором, «добавить, если нет»: перекачка родителя дедупится по id). Выход — синхронный обработчик добавления
-в ленту корневой кладёт ССЫЛКУ на сообщение в очередь (атомарно, без кодирования под замком), задача-писатель
-укладывает его протоколом канала. Наружу не идёт: положенное самой проекцией входа (анти-эхо по построению) и любое
-сообщение с автором `stdin`. Владельческие объекты канала — отдельная задача: `finish` — снос корневой.
-Конец входа: метка `bootstrap.keep_alive` у корневой — читатель гаснет, комната живёт; нет метки — снос корневой.
+Механика проекции — сущность ядра `FeedProjection` (ТЗ 1.15ж, пакет 4.12; вердикт 2.2: одна на тело удалённой
+комнаты и на модуль старта): очередь вывода по политике `[stdio]`, задача-писатель с обратным давлением,
+задача-читатель, анти-эхо по построению (положенное входом проекции наружу не возвращается). Здесь — то, что у
+модуля своё: какая лента (корневая), вход — с автором `stdin` (у ребёнка-комнаты — с тем же идентификатором, «добавить,
+если нет»: перекачка родителя дедупится по id), наружу не идёт сообщение с автором `stdin`, досмотр ленты старта,
+финал корневой-тула, владельческие объекты канала (`finish` — снос корневой, `apply_snapshot` — горячая загрузка),
+конец входа: метка `bootstrap.keep_alive` у корневой — читатель гаснет, комната живёт; нет метки — снос корневой.
 """
 from kernel.activities import added_messages
+from kernel.channels.projection import (OVERFLOW_EVICT_OLDEST, OVERFLOW_REFUSE_NEW, FeedProjection, OutboxPolicy,
+                                        ProjectionReports)
 from kernel.entities.message import Message, ServiceAuthor
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from modules.bootstrap import schema, state
 
 #: Метка у корневой активности, по которой конец входа не сносит комнату (бутстрап §15; область — глобальная).
 KEEP_ALIVE = 'bootstrap.keep_alive'
+#: Квант писателя: пауза при полной очереди записи канала (обратное давление) и шаг ожидания очереди вывода.
+QUANTUM = 0.05
+
+
+def make_projection(ctx, handle, settings):
+    """Проекция над захваченным каналом процесса по настройкам `[stdio]`."""
+    overflow = OVERFLOW_REFUSE_NEW if settings.stdio.overflow_policy == schema.REFUSE_NEW else OVERFLOW_EVICT_OLDEST
+    return FeedProjection('bootstrap.stdio', policy=OutboxPolicy(settings.stdio.queue_size, overflow),
+                          reports=ProjectionReports(overflow=_overflowed, not_sent=_not_sent),
+                          alive=lambda: ctx.is_alive, quantum=QUANTUM, deliver=add_from_channel,
+                          on_input_end=_input_ended, channel=handle)
+
+
+def _overflowed(limit, evicted):
+    lost = 'старейшее сообщение потеряно' if evicted else 'новое сообщение не отправлено'
+    state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.output_queue_overflow',
+                                   f'очередь вывода ({limit}) полна: {lost}')
+
+
+def _not_sent(message, error):
+    state.CTX.kernel_notify_atomic(SEVERITY_ERROR, 'bootstrap.message_not_sent',
+                                   f'сообщение {message.id.value} не уложилось в канал процесса — '
+                                   f'{type(error).__name__}: {error}; вывод продолжается')
 
 
 def _is_root_feed(activity_id):
@@ -27,8 +53,6 @@ def _is_root_feed(activity_id):
 def on_root_feed_added(payload):
     """Синхронный обработчик добавления сообщения: в ленту корневой — в очередь вывода (и всё); одиночное добавление
     и пачка — одинаково, в порядке операции."""
-    if state.PUMPING.get():
-        return None
     for activity_id, message in added_messages(payload):
         if _is_root_feed(activity_id):
             offer(message)
@@ -49,67 +73,13 @@ def on_root_tool_finished(payload):
 
 
 def offer(message):
-    if message.author is ServiceAuthor.STDIN:
+    """Сообщение корневой ленты — наружу: кроме автора `stdin` и уже отправленного досмотром старта; очередь, потолок,
+    анти-эхо — у проекции."""
+    if message.author is ServiceAuthor.STDIN or state.PROJECTION is None:
         return
     if state.STARTUP and not state.OFFERED.add(message.id):
         return                                      # уже отправил досмотр ленты старта (или обработчик — его)
-    limit = state.SETTINGS.stdio.queue_size
-    evict = state.SETTINGS.stdio.overflow_policy != schema.REFUSE_NEW
-    # Проверка потолка и добавление — одной операцией очереди (B-06): `offer` зовут и из обработчика под замком, и из
-    # задачи цикла без замка — порознь вышло бы «две старых выброшено при одной лишней» или очередь сверх потолка.
-    accepted, evicted = state.OUTBOX.enqueue_bounded(message, limit, evict_oldest=evict)
-    if not accepted:
-        state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.output_queue_overflow',
-                                       f'очередь вывода ({limit}) полна: новое сообщение не отправлено')
-        return
-    if evicted is not None:
-        state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.output_queue_overflow',
-                                       f'очередь вывода ({limit}) полна: старейшее сообщение потеряно')
-    if state.LOOP is not None:
-        state.OUTBOX_SIGNAL.set_from_thread(state.LOOP)
-
-
-#: Пауза писателя при полной очереди записи канала (обратное давление): квант, после которого сообщение — снова.
-OVERFLOW_PAUSE = 0.05
-
-
-async def flush():
-    """Записать всё накопленное в канал (по сообщению; запись целиком — строкочитатели ждут строку немедленно).
-    Очередь записи канала полна — сообщение не теряется и писатель не падает: пауза и повтор того же сообщения
-    (ТЗ 1.15ж, пакет 3.1: B-01 — иначе вывод вставал навсегда)."""
-    from kernel.channels.errors import ChannelOverflowError
-    from kernel.transport import TransportClosedError
-    while True:
-        found, message = state.OUTBOX.try_dequeue()
-        if not found:
-            return
-        while True:
-            try:
-                await state.HANDLE.send_message_async(message)
-                break
-            except ChannelOverflowError:
-                if state.HANDLE.is_closed:
-                    return
-                await state.OUTBOX_SIGNAL.try_wait_for(OVERFLOW_PAUSE)
-            except TransportClosedError:
-                return                              # собеседник ушёл: писать некуда, конец входа решит судьбу
-
-
-async def writer():
-    """Единственный, кто пишет в канал: по очереди, целиком. Живёт до стадии подготовки к выгрузке модуля
-    (`lifecycle.prepare_unload_async`): по её знаку выписывает всё накопленное и выходит, стадия его ждёт (иначе
-    сообщение «в полёте» у писателя потерялось бы при гашении канала). Остановка процесса сама по себе писателя не
-    гасит: пока умирают чужие модули, их финальные сообщения в корневой ленте ещё уходят наружу."""
-    from sync.errors import WaitExhaustedError
-    while not state.HANDLE.is_closed:
-        await flush()
-        if state.FINISHING.get() and state.OUTBOX.size() == 0:
-            return
-        try:
-            await state.OUTBOX_SIGNAL.wait(lambda: not state.HANDLE.is_closed and not state.FINISHING.get()
-                                           and state.OUTBOX.size() == 0)
-        except WaitExhaustedError:
-            continue
+    state.PROJECTION.offer(message)
 
 
 def offer_startup_feed():
@@ -130,11 +100,10 @@ def _as_stdin(message):
 
 
 def add_from_channel(message):
-    token = state.PUMPING.set(True)
-    try:
-        return state.CTX.kernel_add_message_if_absent_atomic(state.ROOT_ID, _as_stdin(message))
-    finally:
-        state.PUMPING.reset(token)
+    """Вход проекции (её флаг уже стоит): сообщение собеседника — в ленту корневой, если корневая жива."""
+    if state.ROOT_ID is None or not state.CTX.kernel_activity_exists_atomic(state.ROOT_ID):
+        return None
+    return state.CTX.kernel_add_message_if_absent_atomic(state.ROOT_ID, _as_stdin(message))
 
 
 def delete_root_room():
@@ -152,17 +121,10 @@ def _keep_alive():
     return found and value is True
 
 
-async def reader():
-    from kernel.transport import TransportClosedError, TransportProtocolError
-    while True:
-        try:
-            message = await state.HANDLE.pop_message_async()
-        except (TransportClosedError, TransportProtocolError):
-            if not _keep_alive():
-                delete_root_room()                  # поведение unix-фильтра; у ребёнка — самоликвидация сироты
-            return
-        if state.ROOT_ID is not None and state.CTX.kernel_activity_exists_atomic(state.ROOT_ID):
-            add_from_channel(message)
+def _input_ended():
+    """Конец входа: метки `keep_alive` нет — снос корневой (поведение unix-фильтра; у ребёнка — самоликвидация сироты)."""
+    if not _keep_alive():
+        delete_root_room()
 
 
 async def owner_objects():

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Состояние модуля старта — свойства ЖИВОГО процесса, не данные мира (бутстрап §4: `get_i_state` — `None`)."""
-import contextvars
 
 #: Контекст модуля (его идентичность) и захваченный канал процесса вверх (`None` — канала нет).
 CTX = None
@@ -12,17 +11,13 @@ LAUNCH = None
 #: Корневая комната процесса и её корневая активность.
 ROOM_ID = None
 ROOT_ID = None
-#: Цикл событий процесса — для побудки писателя из синхронного обработчика в любом потоке.
-LOOP = None
-#: Очередь вывода проекции и её сигнал (заполняет синхронный обработчик, вычерпывает задача-писатель).
-OUTBOX = None
-OUTBOX_SIGNAL = None
+#: Проекция корневой ленты на канал процесса — сущность ядра (ТЗ 1.15ж, пакет 4.12): очередь вывода, писатель,
+#: читатель, анти-эхо; `None` — канала нет.
+PROJECTION = None
 #: Окно старта проекции: корневая создана, но её идентификаторы ещё не известны обработчику (сообщения старта уже в
 #: ленте). Пока окно открыто, «кто первым отметил id — тот и отправил» (обработчик или досмотр ленты после создания).
 STARTUP = True
 OFFERED = None
-#: Флаг перекачки: сообщение кладёт в ленту сама проекция входа — наружу его не отправлять (анти-эхо по построению).
-PUMPING = contextvars.ContextVar('bootstrap_pumping', default=False)
 #: Право остановить процесс (одно на процесс, атомарно — ТЗ 1.15ж, пакет 1.13: B-05): 0 — свободно, 1 — взято;
 #: инициируют из разных потоков (смерть корневой — поток снёсшего, отказ корневой — цикл).
 SHUTTING_DOWN = None
@@ -35,11 +30,10 @@ START_CLAIM = None
 START_ROOT = None
 START_DONE = None
 START_ERROR = None
-#: Задача-писатель (ручка) и знак ей «выписать очередь и выйти» (0 — работать, 1 — дописать и выйти): ставится
-#: стадией подготовки к выгрузке модуля (ТЗ 1.15ж, пакет 1.18: B-04) — до неё писатель живёт при любом источнике
-#: остановки (сигнал ОС, смерть корневой): финальные сообщения чужих умирающих модулей ещё уходят наружу.
+#: Задача-писатель проекции (ручка); знак ей «выписать очередь и выйти» — `PROJECTION.finish()` стадии подготовки к
+#: выгрузке модуля (ТЗ 1.15ж, пакет 1.18: B-04) — до неё писатель живёт при любом источнике остановки (сигнал ОС,
+#: смерть корневой): финальные сообщения чужих умирающих модулей ещё уходят наружу.
 WRITER = None
-FINISHING = None
 #: Задача остановки (ручка): переживает выгрузку модуля — выгрузка и есть её шаг.
 STOPPER = None
 #: Задачи проекции (читатель, владельческие объекты, писатель) — гасятся при выгрузке.
@@ -47,16 +41,13 @@ TASKS = []
 
 
 def reset():
-    global CTX, HANDLE, SETTINGS, LAUNCH, ROOM_ID, ROOT_ID, LOOP, OUTBOX, OUTBOX_SIGNAL, SHUTTING_DOWN, TASKS, REPLACING_ROOT
-    global STARTUP, OFFERED, WRITER, FINISHING, STOPPER, START_CLAIM, START_ROOT, START_DONE, START_ERROR
-    from sync.async_floor import AsyncAutoResetEvent
+    global CTX, HANDLE, SETTINGS, LAUNCH, ROOM_ID, ROOT_ID, PROJECTION, SHUTTING_DOWN, TASKS, REPLACING_ROOT
+    global STARTUP, OFFERED, WRITER, STOPPER, START_CLAIM, START_ROOT, START_DONE, START_ERROR
     from sync.atomic import Atomic
-    from sync.collections_rw import ReadWriteQueue, ReadWriteSet
-    CTX = HANDLE = SETTINGS = LAUNCH = ROOM_ID = ROOT_ID = LOOP = WRITER = STOPPER = START_ROOT = START_DONE = START_ERROR = None
-    OUTBOX = ReadWriteQueue('bootstrap.outbox')
-    OUTBOX_SIGNAL = AsyncAutoResetEvent('bootstrap.outbox')
+    from sync.collections_rw import ReadWriteSet
+    CTX = HANDLE = SETTINGS = LAUNCH = ROOM_ID = ROOT_ID = WRITER = STOPPER = START_ROOT = START_DONE = START_ERROR = None
+    PROJECTION = None
     SHUTTING_DOWN = Atomic(0)
-    FINISHING = Atomic(0)
     REPLACING_ROOT = False
     TASKS = []
     STARTUP = True
