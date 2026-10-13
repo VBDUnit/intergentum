@@ -15,6 +15,7 @@
 (вне замка; `materialize.py`), фаза 2 — `kernel_set_snapshot_long_atomic` и `kernel_create_room_from_snapshot_long_atomic`
 (под замком, кадр контекста `snapshot_load` на всю операцию; `load.py`), флаг — `kernel_is_snapshot_loading_atomic`.
 """
+import collections
 from kernel import system_acts
 from kernel.action_context import (FRAME_SNAPSHOT_LOAD, ActionFrame, action_context_snapshot, current_identity,
                                    frame_scope)
@@ -71,6 +72,7 @@ class KernelSnapshotManager(KernelSubsystem):
     def __init__(self, kernel):
         super().__init__(kernel, 'snapshots')
         settings = kernel.settings
+        self._leaked_frames = collections.deque()
         self._journal = ChangeJournal(settings.snapshot_journal_max_bytes, self._overflowed)
         self._hooks = SnapshotHooks(self._journal)
         self._contexts = ReadWriteDict('snapshots.contexts')
@@ -136,6 +138,7 @@ class KernelSnapshotManager(KernelSubsystem):
         kernel.activities.attach_snapshot_hooks(None)
         if self._facts is not None:
             self._facts.stop()
+        self._mirrors.release_all()                         # зеркала каскада — вместе с подсистемой (snap-16)
         for context in self._contexts.values_snapshot():
             context._kill()
         self._journal.activate(False)
@@ -566,7 +569,23 @@ class KernelSnapshotManager(KernelSubsystem):
 
     # --- вне замка ---
 
+    @property
+    def leaked_frames(self):
+        """Брошенные кадры от финализаторов (`deque`: `append` без замков); разбирает `drain_leaked_frames`."""
+        return self._leaked_frames
+
+    def drain_leaked_frames(self):
+        """Закрыть скоупы брошенных кадров и предупредить о каждом — вне сборщика (snap-11)."""
+        from kernel.snapshots.context import release_leaked_frame
+        while True:
+            try:
+                entry = self._leaked_frames.popleft()
+            except IndexError:
+                return
+            release_leaked_frame(entry, self._notify)
+
     def frame_released(self, context, frame):
+        self.drain_leaked_frames()
         self._kernel.events.kernel_emit_non_atomic(FRAME_RELEASED, FrameReleasedPayload(
             context_id=context.id, owner=context.owner, kind=frame.kind, number=frame.number, size=len(frame.bytes)))
 
@@ -623,7 +642,9 @@ class KernelSnapshotManager(KernelSubsystem):
         if room.isolation == ISOLATION_CONTAINER:
             snapshot = await prepare_bodies_for_container_async(kernel, snapshot)
         data, _holds = await channel.protocol.encode_object_async(snapshot)
-        channel.enqueue_service(data)
+        if not channel.enqueue_service(data):                # канал закрылся за время укладки (snap-22) — не молча
+            raise ActivityParamsError(f'горячая загрузка снимка: тело комнаты {room.id.value} отключилось до '
+                                      f'доставки снимка (канал «{channel.name}» закрыт: {channel.close_reason})')
         return None
 
     @atomic_operation('snapshots.is_loading')

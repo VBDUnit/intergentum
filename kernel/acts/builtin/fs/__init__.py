@@ -143,7 +143,7 @@ def dir_list(path):
                 try:
                     size = entry.stat().st_size if entry.is_file() else 0
                 except OSError:
-                    size = 0
+                    size = None                      # размер не узнать (файл исчез, нет прав): «0» был бы ложью (R-02)
                 out.append(DirEntry(entry.name, entry.is_dir(), entry.is_file(), size))
             return out
     except OSError as error:
@@ -151,16 +151,18 @@ def dir_list(path):
 
 
 def dir_create(path, parents=True):
+    path = check_path(path)                          # одна проверка пути на обе ветви (R-02)
     try:
-        os.makedirs(check_path(path), exist_ok=True) if parents else os.mkdir(path)
+        os.makedirs(path, exist_ok=True) if parents else os.mkdir(path)
     except OSError as error:
         raise diag(error, path) from None
     return None
 
 
 def dir_delete(path, recursive=False):
+    path = check_path(path)
     try:
-        shutil.rmtree(check_path(path)) if recursive else os.rmdir(path)
+        shutil.rmtree(path) if recursive else os.rmdir(path)
     except OSError as error:
         raise diag(error, path) from None
     return None

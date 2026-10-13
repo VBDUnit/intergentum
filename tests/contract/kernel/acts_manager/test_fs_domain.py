@@ -43,6 +43,11 @@ class FsDomainTest(ActsContractCase):
             get('fs.dir.create').run(sub, True)
             self.assertTrue(get('fs.file.exists').run(sub).value)
             get('fs.dir.delete').run(os.path.join(self.dir, 'sub'), True)
+            for flag in (True, False):                       # ТЗ 1.15ж, пакет 3.4 (R-02): путь проверяется в обеих ветвях
+                with self.assertRaises(ValueError):
+                    get('fs.dir.create').run('', flag)
+                with self.assertRaises(ValueError):
+                    get('fs.dir.delete').run('', flag)
             moved = os.path.join(self.dir, 'b.bin')
             get('fs.file.rename').run(path, moved)
             get('fs.file.delete').run(moved)

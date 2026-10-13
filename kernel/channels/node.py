@@ -276,6 +276,9 @@ class WorldChannel:
                 self._manager.notify_warning('channels.unknown_object',
                                              f'канал «{self.name}»: единица выброшена — {unit.value}')
                 continue
+            for diagnostic in unit.diagnostics:      # не молча (ТЗ 1.15ж, пакет 3.5: CH-16) — задачей, без замка
+                self._manager.notify_warning('channels.decode_diagnostic',
+                                             f'канал «{self.name}»: {diagnostic.text}')
             if not unit.is_pending and unit.kind == KIND_OBJECT and isinstance(unit.value, KERNEL_KINDS):
                 self._deliver(unit)                     # ядерные объекты цепочку минуют (см. шапку модуля)
                 continue

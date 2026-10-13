@@ -178,3 +178,21 @@ class EofRaceTest(ChannelsAsyncContractCase):
             await handle.result_async(deadline_sanity(), QUANTUM)
         self.assertEqual(torn.get(), 0, 'признак «закрыт» без причины не виден никому')
         self.assertEqual(channel.close_reason, 'eof')
+
+
+class DecodeDiagnosticsTest(ChannelsAsyncContractCase):
+    """ТЗ 1.15ж, пакет 3.5 (CH-16): диагностики разбора единицы канала мира (например, байты не UTF-8 в текстовом
+    протоколе) — WARNING, а не молча выброшенная подробность."""
+
+    async def test_invalid_utf8_line_is_delivered_with_a_warning(self):
+        from tests.contract.kernel.process_rooms._support import memory_endpoint_pair
+        kernel, _ = self.make_channels_kernel()
+        kernel_side, peer_side = memory_endpoint_pair('text-diag')
+        channel = kernel.channels.kernel_open_world_channel_non_atomic('text-diag', kernel_side, source='text-diag',
+                                                                      protocol=PROTOCOL_TEXT)
+        peer = Peer(kernel, peer_side, PROTOCOL_TEXT)
+        self.addCleanup(peer.close)
+        peer.send_raw(b'\xff\xfe 1992\n')
+        await asyncio.wait_for(channel.pop_message_async(), DEADLINE)
+        self.assertTrue(await wait_until_async(lambda: self.notifications(kernel, 'channels.decode_diagnostic')),
+                        'диагностика разбора доложена')

@@ -152,6 +152,29 @@ class RemoteShellsInLoadTest(_NestingMixin, CascadeContractCase):
         self.assertEqual(self.feed_texts(self.activity_record(self.snapshot_i(kernel), room_id)), ['в снимке'],
                          'лента-зеркало оболочки — из снимка: перекачка ребёнка дедупится по id')
 
+    def test_apply_snapshot_to_a_channel_closed_during_packing_is_an_error_not_silence(self):
+        """ТЗ 1.15ж, пакет 3.4 (snap-22): канал закрылся за время укладки — снимок не доставлен, дверь бросает."""
+        from kernel.activities import ActivityParamsError
+        kernel = self.parent()
+        room_id, root_id = self.room(kernel)
+        self.add(kernel, root_id, 'горячо')
+        frame = self.snapshot_i(kernel, rooms=(room_id,), notifications=False)
+        materialized = self.wait(self.materialize(kernel, frame))
+        self.register(kernel, 'child_root')
+        with as_module('tester'):
+            shell = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('child_root', ()),
+                                                                     ISOLATION_PROCESS)
+        channel, _peer = self.world(kernel, shell.value)
+        original = channel.protocol.encode_object_async
+
+        async def encode_then_close(value):
+            result = await original(value)
+            channel.close()                                   # тело отключилось, пока укладывали
+            return result
+        channel.protocol.encode_object_async = encode_then_close
+        with as_module('tester'), self.assertRaises(ActivityParamsError):
+            self.wait(kernel.snapshots.kernel_apply_snapshot_to_room_async(shell, materialized))
+
     def test_apply_snapshot_goes_to_an_attached_child_only(self):
         from kernel.activities import ActivityParamsError
         kernel = self.parent()

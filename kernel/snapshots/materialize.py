@@ -30,7 +30,7 @@ from kernel.blocks.model import COLD
 from kernel.channels.errors import ReplyError, RequestDeadlineError
 from kernel.channels.scopes import SCOPE_WORLD
 from kernel.entities.activity import AGENT, ISOLATION_LOCAL, ROOM, ROOM_CLASSES, TOOL, AgentCard, ToolCard
-from kernel.entities.chunks import concatenate_text_chunks
+from kernel.entities.chunks import TextChunk, concatenate_text_chunks
 from kernel.entities.identifiers import KINDS, Identifier, IdentifierError
 from kernel.entities.meta import CARRIER_ACTIVITY, Meta
 from kernel.notifications import SEVERITY_WARNING
@@ -173,6 +173,10 @@ class SnapshotUnpackContext(KernelUnpackContext):
         self._missing.append(deferred.token)
         reason = (f'тело {deferred.token} из {deferred.size} байт отсутствовало при загрузке снимка: расположение '
                  f'{deferred.placement}, путь {deferred.path}, причина отложенности {deferred.reason}')
+        if self._policy == MISSING_BODY_REFUSE:
+            # Фаза всё равно откажет перечнем отсутствующих (snap-17): блок-заглушка и WARNING `blocks.corrupted` на
+            # каждое тело были бы шумом и мусором до сборщика — место чанка держит текст без блока.
+            return TextChunk(reason)
         return self.make_corrupted_stub(reason, hint, extension, identifier)
 
     def _owner_reachable(self, identifier):

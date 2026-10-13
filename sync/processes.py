@@ -28,6 +28,21 @@ import sys
 import threading
 
 
+class ProcessListError(OSError):
+    """Перечень процессов на этой платформе не получен или неправдоподобен (ТЗ 1.15ж, пакет 3.4: старые-20): ошибка,
+    а не молча пустой кортеж — пустой перечень на платформе, где он обязан быть, неотличим от «процессов нет»."""
+
+
+def check_plausible_processes(records, platform):
+    """Проверка правдоподобия перечня, разобранного по жёстким смещениям структуры ОС: pid > 0 и печатаемое имя у
+    каждой записи; иначе смещения не сошлись с этой версией ОС — `ProcessListError`, а не мусор в перечне."""
+    for pid, name, *_rest in records:
+        if not isinstance(pid, int) or pid <= 0 or not isinstance(name, str) or not name.isprintable():
+            raise ProcessListError(f'перечень процессов ({platform}): неправдоподобная запись pid={pid!r}, '
+                                   f'имя={name!r} — смещения структуры ядра ОС не сошлись с этой версией')
+    return records
+
+
 class ProcessInspector:
     """База: два вопроса к ОС о процессах. Наследник реализует `is_alive` и `start_token`."""
 
@@ -199,11 +214,11 @@ class MacProcessInspector(PosixProcessInspector):
             mib = (ctypes.c_int * 3)(1, 14, 0)                   # CTL_KERN, KERN_PROC, KERN_PROC_ALL
             size = ctypes.c_size_t(0)
             if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or size.value == 0:
-                return ()
+                raise ProcessListError('перечень процессов (darwin): sysctl KERN_PROC_ALL не отдал размер')
             buffer = ctypes.create_string_buffer(size.value + self._KINFO_PROC_SIZE * 16)
             size = ctypes.c_size_t(len(buffer))
             if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
-                return ()
+                raise ProcessListError('перечень процессов (darwin): sysctl KERN_PROC_ALL отказал')
             raw = buffer.raw[:size.value]
             out = []
             for offset in range(0, len(raw) - self._KINFO_PROC_SIZE + 1, self._KINFO_PROC_SIZE):
@@ -212,9 +227,11 @@ class MacProcessInspector(PosixProcessInspector):
                 comm = raw[offset + self._P_COMM_OFFSET:offset + self._P_COMM_OFFSET + 17].split(b'\0', 1)[0]
                 parent = struct.unpack_from('i', raw, offset + self._E_PPID_OFFSET)[0] if want_parent else None
                 out.append((pid, comm.decode('utf-8', 'replace'), seconds * 1_000_000 + microseconds, parent, None))
-            return tuple(out)
-        except (OSError, AttributeError, struct.error):
-            return ()
+            return check_plausible_processes(tuple(item for item in out if item[0] != 0), 'darwin')  # pid 0 — kernel_task
+        except ProcessListError:
+            raise
+        except (OSError, AttributeError, struct.error) as error:
+            raise ProcessListError(f'перечень процессов (darwin) не получен: {type(error).__name__}: {error}') from error
 
 
 class WindowsProcessInspector(ProcessInspector):

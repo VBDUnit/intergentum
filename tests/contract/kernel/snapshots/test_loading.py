@@ -386,6 +386,8 @@ class MissingBodyTest(_LoadingMixin, SnapshotsAsyncContractCase):
             await self.materialize(kernel, frame, bodies={})
         self.assertIn(token, str(caught.exception))
         self.assertEqual(world_view(self.snapshot_i(kernel)), before)
+        self.assertEqual(self.notifications(kernel, 'blocks.corrupted'), (),
+                         'при отказе блоков-заглушек не рождается (ТЗ 1.15ж, пакет 3.4: snap-17)')
         frame.release()
 
     async def test_bodies_collection_with_bytes_restores_the_body(self):

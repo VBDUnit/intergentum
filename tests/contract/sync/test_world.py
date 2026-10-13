@@ -133,3 +133,16 @@ class PrimitivesAskTheWorldTest(SyncContractCase):
         child.join(CHILD_DEADLINE)
         self.assertEqual(verdict.value, 1, 'лямбды не едут в другой процесс: там мир — ОС, пока ядро не дало свой')
         self.assertIsNot(mutex.world, os_world(), 'у отправителя мир остался его')
+
+
+class ProcessListPlausibilityTest(SyncContractCase):
+    """ТЗ 1.15ж, пакет 3.4 (старые-20): перечень по жёстким смещениям проверяется на правдоподобие — мусор вместо
+    pid и имён даёт ошибку, а не тихий перечень."""
+
+    def test_garbage_records_are_an_error(self):
+        from sync.processes import ProcessListError, check_plausible_processes
+        good = ((1992, 'launchd', 0, None, None), (905, 'zsh', 1, 1992, None))
+        self.assertEqual(check_plausible_processes(good, 'darwin'), good)
+        for bad in (((-5, 'x', 0, None, None),), ((7, 'a\x00\x01', 0, None, None),)):
+            with self.assertRaises(ProcessListError):
+                check_plausible_processes(bad, 'darwin')

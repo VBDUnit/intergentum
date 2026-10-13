@@ -140,6 +140,39 @@ class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().held, 0)
         frame.release()
 
+    def test_a_forgotten_frame_is_closed_without_the_kernel_lock_in_the_collector(self):
+        """ТЗ 1.15ж, пакет 3.4 (snap-11): финализатор брошенного кадра замков не берёт (его зовёт сборщик в любом
+        потоке, в том числе под внутренним замком); скоупы закрывает и предупреждает менеджер при ближайшей отдаче
+        кадра."""
+        import gc
+        import time
+        from sync.signals import ManualResetEvent
+        from sync.threads import spawn_thread
+        from tests.contract.sync._support import deadline_sanity
+        kernel = self.make_snapshot_kernel()
+        room_id, root_id = self.room(kernel)
+        self.post(kernel, root_id, self.hot(kernel))
+        context = self.context(kernel, bodies=BODIES_SKIP)
+        frame = context.capture_frame()
+        release, taken = ManualResetEvent('test.release.snap11'), ManualResetEvent('test.taken.snap11')
+
+        def hold():
+            with kernel.lock.held('test.hold_snap11', kernel.lock.default_sanity, None):
+                taken.set()
+                release.try_wait_for(5.0)
+        holder = spawn_thread(hold, sanity=deadline_sanity(), name='holder-snap11')
+        self.assertTrue(taken.try_wait_for(2.0))
+        started = time.monotonic()
+        del frame
+        gc.collect()                                          # финализатор — здесь, при замке у чужого потока
+        self.assertLess(time.monotonic() - started, 0.5, 'финализатор не ждал KernelLock')
+        release.set()
+        holder.result(deadline_sanity())
+        self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().held, 1, 'скоуп ещё открыт: закроет менеджер')
+        context.try_capture_p_frame().release()               # ближайшая отдача кадра разбирает брошенные
+        self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().held, 0)
+        self.assertEqual(len(self.notifications(kernel, 'snapshots.frame_leaked')), 1)
+
 
 
 

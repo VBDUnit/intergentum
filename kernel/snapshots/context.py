@@ -40,7 +40,7 @@ class Frame:
     __slots__ = ('kind', 'number', 'base', 'time', 'bytes', 'records', 'bodies', 'lock_seconds', 'pack_seconds',
                  '_holds', '_finalizer', '__weakref__')
 
-    def __init__(self, kind, number, base, time, data, records, bodies, holds, lock_seconds, pack_seconds, notify):
+    def __init__(self, kind, number, base, time, data, records, bodies, holds, lock_seconds, pack_seconds, leak_sink):
         self.kind = kind
         self.number = number
         self.base = base
@@ -53,7 +53,10 @@ class Frame:
         self._holds = list(holds)
         self._finalizer = None
         if self._holds:
-            self._finalizer = weakref.finalize(self, _release_leaked, list(self._holds), notify, kind, number)
+            # Обратный вызов сборщика — один `deque.append` (ТЗ 1.15ж, пакет 3.4: snap-11): он зовётся в произвольный
+            # момент произвольного потока, в том числе под самым внутренним замком, — `KernelLock` здесь брать
+            # нельзя; скоупы закрывает и предупреждает менеджер при ближайшей отдаче кадра.
+            self._finalizer = weakref.finalize(self, leak_sink, (tuple(self._holds), kind, number))
             self._finalizer.atexit = False
 
     @property
@@ -83,12 +86,15 @@ def delivered_body_tokens(records):
             if record.label == fr.LABEL_BODY and record.fields[3] == fr.BODY_PAYLOAD_BYTES}
 
 
-def _release_leaked(holds, notify, kind, number):
+def release_leaked_frame(entry, notify):
+    """Брошенный без `release()` кадр (запись `(скоупы, вид, номер)` из финализатора): закрыть его скоупы тел и
+    предупредить — из обычной операции менеджера, не из сборщика."""
+    holds, kind, number = entry
     for hold in holds:
         if hold.active:
             hold.release()
     notify(SEVERITY_WARNING, 'snapshots.frame_leaked',
-           f'кадр {kind} №{number} с {len(holds)} отложенными телами брошен без release(): скоупы тел закрыл сборщик')
+           f'кадр {kind} №{number} с {len(holds)} отложенными телами брошен без release(): скоупы тел закрыты')
 
 
 class CaptureContext:
@@ -310,7 +316,7 @@ class CaptureContext:
     def _assemble(self, captured, records, deferred, holds, started):
         data = kernel_serialize_non_atomic(records) if records else EMPTY_MAGIC
         frame = Frame(captured.kind, captured.number, captured.base, captured.time, data, records, deferred, holds,
-                      captured.lock_seconds, system_acts.monotonic() - started, self._manager._notify)
+                      captured.lock_seconds, system_acts.monotonic() - started, self._manager.leaked_frames.append)
         self._manager.frame_released(self, frame)
         return frame
 
