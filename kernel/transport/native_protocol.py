@@ -19,7 +19,7 @@ vint длины → тело → свёртка и конечная магия; 
 from kernel.entities.message import Message
 from kernel.serialization import format as fmt
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
-from kernel.serialization.errors import SerializationError
+from kernel.serialization.errors import BlockSizeError, SerializationError
 from kernel.serialization.record import Record
 from kernel.serialization.structural import LABEL_BODY, PackContext, PackModes, PackNeedsAsyncError, StructureError
 from kernel.transport.errors import TransportProtocolError
@@ -72,31 +72,56 @@ class NativeTransportProtocol(TransportProtocol):
         return PackContext(modes if modes is not None else self._modes, kernel=self._kernel)
 
     def _block(self, unit_kind, context, payload):
+        """Собрать блок единицы. Потолок — по ходу записи (писатель отказывает на первом же байте сверх предела,
+        блок больше потолка в памяти не собирается; ТЗ 1.15ж, пакет 1.3); при сжатии писатель меряет несжатую
+        позицию, поэтому потолок ему не передаётся — сжатую единицу сверяет проверка после сборки."""
         result = context.finish_non_atomic()
-        data = kernel_serialize_non_atomic((unit_kind, *result.bodies, payload), compress=self._compress)
+        limit = fmt.DEFAULT_MAX_BLOCK_BYTES if self._compress else self._max
+        try:
+            data = kernel_serialize_non_atomic((unit_kind, *result.bodies, payload), compress=self._compress,
+                                               max_block_bytes=limit)
+        except BlockSizeError as error:
+            raise TransportProtocolError(f'единица превышает потолок {self._max} байт — собеседник её не примет: '
+                                         f'{error}') from error
         if len(data) > self._max:
             raise TransportProtocolError(f'единица {len(data)} байт превышает потолок {self._max} — собеседник её не примет')
         return data, result.holds
+
+    def _encode(self, unit_kind, context, pack):
+        """Укладка и сборка под одним стражем: любое исключение — скоупы тел контекста закрыты (`abort_non_atomic`),
+        исключение наружу. Иначе отказ посреди значения оставлял бы своп-файлы закреплёнными до сборщика мусора."""
+        try:
+            return self._block(unit_kind, context, pack())
+        except BaseException:
+            context.abort_non_atomic()
+            raise
+
+    async def _encode_async(self, unit_kind, context, pack):
+        try:
+            return self._block(unit_kind, context, await pack())
+        except BaseException:
+            context.abort_non_atomic()
+            raise
 
     def encode_message(self, message, modes=None):
         if not isinstance(message, Message):
             raise TypeError(f'сообщение — Message, получено {type(message).__name__}')
         context = self._pack_context(modes)
-        return self._block(UNIT_MESSAGE, context, context.pack_message_non_atomic(message))
+        return self._encode(UNIT_MESSAGE, context, lambda: context.pack_message_non_atomic(message))
 
     async def encode_message_async(self, message, modes=None):
         if not isinstance(message, Message):
             raise TypeError(f'сообщение — Message, получено {type(message).__name__}')
         context = self._pack_context(modes)
-        return self._block(UNIT_MESSAGE, context, await context.pack_message_async(message))
+        return await self._encode_async(UNIT_MESSAGE, context, lambda: context.pack_message_async(message))
 
     def encode_object(self, value):
         context = self._pack_context()
-        return self._block(UNIT_OBJECT, context, context.pack_value_non_atomic(value))
+        return self._encode(UNIT_OBJECT, context, lambda: context.pack_value_non_atomic(value))
 
     async def encode_object_async(self, value):
         context = self._pack_context()
-        return self._block(UNIT_OBJECT, context, await context.pack_value_async(value))
+        return await self._encode_async(UNIT_OBJECT, context, lambda: context.pack_value_async(value))
 
     def decoder(self):
         return _NativeDecoder(self._context, self._max)

@@ -160,13 +160,24 @@ class Transceiver:
         finally:
             self._write_lock.release()
 
+    async def _write_or_release(self, data, holds, before=None):
+        """Записать единицу; не вышло (закрыт, собеседник умер) — скоупы тел закрыть здесь же: укладка состоялась,
+        передача нет, держать файлы больше не для кого (ТЗ 1.15ж, пакет 1.3)."""
+        try:
+            if before is not None:
+                before()
+            await self._write(data)
+        except BaseException:
+            for hold in holds:
+                hold.release()
+            raise
+
     async def send_message_async(self, message):
         self._check_open()
         if not isinstance(message, Message):
             raise TypeError(f'сообщение — Message, получено {type(message).__name__}')
         data, holds = await self._protocol.encode_message_async(message)
-        self._report_losses(message)
-        await self._write(data)
+        await self._write_or_release(data, holds, lambda: self._report_losses(message))
         return holds
 
     async def send_object_async(self, value):
@@ -174,7 +185,7 @@ class Transceiver:
         if not self.capabilities.encode_objects:
             raise TransportCapabilityError(f'приёмопередатчик «{self._name}»: протокол объектов не умеет')
         data, holds = await self._protocol.encode_object_async(value)
-        await self._write(data)
+        await self._write_or_release(data, holds)
         return holds
 
     # --- приём ---

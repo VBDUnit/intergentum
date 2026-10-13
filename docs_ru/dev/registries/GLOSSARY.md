@@ -340,7 +340,7 @@ _префикс `Kernel` — привилегия ядра_
 | `KernelSnapshotManager` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/snapshots/manager.py:70 |  |
 | `KernelSubsystem` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/subsystem.py:16 |  |
 | `KernelToolManager` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/tools/manager.py:136 |  |
-| `KernelUnpackContext` | — | kernel/serialization/structural/context.py:310 |  |
+| `KernelUnpackContext` | — | kernel/serialization/structural/context.py:319 |  |
 | `KernelWorldLockManager` | — | kernel/world_lock/manager.py:75 |  |
 
 ## Глобальные переменные ядерного сегмента

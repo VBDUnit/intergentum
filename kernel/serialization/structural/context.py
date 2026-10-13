@@ -145,6 +145,15 @@ class PackContext:
         self._finished = True
         return PackResult(tuple(self._bodies), tuple(self._holds))
 
+    def abort_non_atomic(self):
+        """Укладка не состоялась (чужой тип посреди значения, отказ по потолку, закрытый канал): закрыть все
+        выданные скоупы тел и контекст. Иначе скоупы жили бы до сборщика мусора, а своп-файлы — закреплёнными
+        (ТЗ 1.15ж, пакет 1.3). Повтор — не ошибка: закрывать уже нечего."""
+        self._finished = True
+        holds, self._holds = self._holds, []
+        for hold in holds:
+            hold.release()
+
     def _check_open(self):
         if self._finished:
             raise StructureError('контекст укладки закрыт: finish_non_atomic уже вызван')

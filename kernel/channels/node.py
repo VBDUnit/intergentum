@@ -398,12 +398,19 @@ class WorldChannel:
             raise ChannelOverflowError(f'канал «{self.name}»: очередь записи полна ({self._write_limit} сообщений)')
         modes = self._file_ref_modes if self.same_machine and self.protocol_kind == PROTOCOL_NATIVE else None
         data, holds = await self.protocol.encode_message_async(message, modes)
-        losses = describe_losses(message, self.protocol.capabilities)
-        if losses is not None:
-            self._manager.notify_info('transport.lossy_encoding', f'канал «{self.name}»: {losses}')
-        if holds:
-            # До постановки в очередь: подтверждение получателя не должно застать скоупы незарегистрированными.
-            self._manager.hold_bodies(message.id.value, holds, self)
+        try:
+            if self.is_closed:                       # закрылся, пока укладывали: держать файлы больше не для кого
+                raise self._closed_error()
+            losses = describe_losses(message, self.protocol.capabilities)
+            if losses is not None:
+                self._manager.notify_info('transport.lossy_encoding', f'канал «{self.name}»: {losses}')
+            if holds:
+                # До постановки в очередь: подтверждение получателя не должно застать скоупы незарегистрированными.
+                self._manager.hold_bodies(message.id.value, holds, self)
+        except BaseException:
+            for hold in holds:
+                hold.release()
+            raise
         self._outgoing.enqueue(data)
         self._work.set()
 
