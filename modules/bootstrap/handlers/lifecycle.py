@@ -46,15 +46,24 @@ def _shutdown(code):
 
 
 async def _shutdown_async(code):
-    """Последние сообщения корневой — наружу до остановки: писатель выписывает очередь и выходит, остановка его ждёт."""
-    writer = state.WRITER
-    if writer is not None:
-        state.OUTBOX_SIGNAL.set()
-        try:
-            await writer.result_async(lambda: not writer.is_done())
-        except WaitExhaustedError:
-            pass                                    # писатель вышел между проверками — ждать нечего
+    """Штатная остановка ядра; последние сообщения корневой уходят наружу на стадии подготовки к выгрузке модуля —
+    она у bootstrap последняя, после чужих модулей (`prepare_unload_async`)."""
     await state.CTX.kernel_shutdown_async(code)
+
+
+async def prepare_unload_async():
+    """Стадия «асинхронная подготовка к выгрузке» (арх 060; ТЗ 1.15ж, пакет 1.18: B-04): при любом источнике остановки
+    (сигнал ОС у точки входа, смерть корневой, отказ корневой) писатель дописывает очередь вывода и выходит; ядро ждёт
+    стадию до дедлайна выгрузки. Чужие модули к этому моменту уже выгружены — их финальные сообщения в очереди."""
+    writer = state.WRITER
+    if writer is None:
+        return
+    state.FINISHING.set(1)
+    state.OUTBOX_SIGNAL.set()
+    try:
+        await writer.result_async(lambda: not writer.is_done())
+    except WaitExhaustedError:
+        pass                                        # писатель вышел между проверками — ждать нечего
 
 
 async def on_all_loaded(payload):

@@ -37,8 +37,11 @@ START_CLAIM = None
 START_ROOT = None
 START_DONE = None
 START_ERROR = None
-#: Задача-писатель (ручка): остановка ждёт, пока она выпишет очередь.
+#: Задача-писатель (ручка) и знак ей «выписать очередь и выйти» (0 — работать, 1 — дописать и выйти): ставится
+#: стадией подготовки к выгрузке модуля (ТЗ 1.15ж, пакет 1.18: B-04) — до неё писатель живёт при любом источнике
+#: остановки (сигнал ОС, смерть корневой): финальные сообщения чужих умирающих модулей ещё уходят наружу.
 WRITER = None
+FINISHING = None
 #: Задача остановки (ручка): переживает выгрузку модуля — выгрузка и есть её шаг.
 STOPPER = None
 #: Задачи проекции (читатель, владельческие объекты, писатель) — гасятся при выгрузке.
@@ -47,7 +50,7 @@ TASKS = []
 
 def reset():
     global CTX, HANDLE, SETTINGS, LAUNCH, ROOM_ID, ROOT_ID, LOOP, OUTBOX, OUTBOX_SIGNAL, SHUTTING_DOWN, TASKS, REPLACING_ROOT
-    global STARTUP, OFFERED, WRITER, STOPPER, START_CLAIM, START_ROOT, START_DONE, START_ERROR
+    global STARTUP, OFFERED, WRITER, FINISHING, STOPPER, START_CLAIM, START_ROOT, START_DONE, START_ERROR
     from sync.async_floor import AsyncAutoResetEvent
     from sync.atomic import Atomic
     from sync.collections_rw import ReadWriteSet
@@ -55,6 +58,7 @@ def reset():
     OUTBOX = ConcurrentQueue('bootstrap.outbox')
     OUTBOX_SIGNAL = AsyncAutoResetEvent('bootstrap.outbox')
     SHUTTING_DOWN = Atomic(0)
+    FINISHING = Atomic(0)
     REPLACING_ROOT = False
     TASKS = []
     STARTUP = True

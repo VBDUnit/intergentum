@@ -81,15 +81,17 @@ async def flush():
 
 
 async def writer():
-    """Единственный, кто пишет в канал: по очереди, целиком. При остановке выписывает всё накопленное и выходит —
-    остановка ждёт его (иначе сообщение «в полёте» у писателя потерялось бы при гашении канала)."""
+    """Единственный, кто пишет в канал: по очереди, целиком. Живёт до стадии подготовки к выгрузке модуля
+    (`lifecycle.prepare_unload_async`): по её знаку выписывает всё накопленное и выходит, стадия его ждёт (иначе
+    сообщение «в полёте» у писателя потерялось бы при гашении канала). Остановка процесса сама по себе писателя не
+    гасит: пока умирают чужие модули, их финальные сообщения в корневой ленте ещё уходят наружу."""
     from sync.errors import WaitExhaustedError
     while not state.HANDLE.is_closed:
         await flush()
-        if state.SHUTTING_DOWN.get() and state.OUTBOX.size() == 0:
+        if state.FINISHING.get() and state.OUTBOX.size() == 0:
             return
         try:
-            await state.OUTBOX_SIGNAL.wait(lambda: not state.HANDLE.is_closed and not state.SHUTTING_DOWN.get()
+            await state.OUTBOX_SIGNAL.wait(lambda: not state.HANDLE.is_closed and not state.FINISHING.get()
                                            and state.OUTBOX.size() == 0)
         except WaitExhaustedError:
             continue
