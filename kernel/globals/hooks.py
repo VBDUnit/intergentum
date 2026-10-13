@@ -2,8 +2,10 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Крючки менеджера для тел актов `global.var.*` — журнал изменений и происшествий (кладётся в карантин ядра).
 
-Тела событий не рождают (арх 041 §7) и ядра не видят: после отпуска замков они дописывают запись в журнал и
-будят сток. Сток — задача менеджера: событие `global_var_changed_non_atomic` и зеркалирование (каталог событий,
+Тела событий не рождают (арх 041 §7) и ядра не видят: запись в журнал (`note_change`) они делают под воротами
+хранилища, в той же критической секции, что и само изменение, — порядок журнала равен порядку изменений по построению
+(ТЗ 1.15ж, пакет 1.9: snap-04; очереди неблокирующие, замков не берут — иерархия ворот-листьев цела); сток будят
+(`wake`) уже после отпуска ворот. Сток — задача менеджера: событие `global_var_changed_non_atomic` и зеркалирование (каталог событий,
 строка 12: «тело задачи после акта»). Журнал — неблокирующая очередь слоя; будильник — побудка таймера стока
 (потокобезопасна: `AsyncPeriodicTimer.poke` доставляет сигнал в поток цикла сам).
 
@@ -82,11 +84,15 @@ class GlobalsHooks:
         return self._reads.drain()
 
     def note_change(self, name, value, deleted, initiator, previous=None, has_previous=False):
+        """Запись об изменении — под воротами хранилища (замков не берёт, не ждёт); побудка стока — `wake()` снаружи."""
         self._changes.enqueue(GlobalChange(name, value, deleted, initiator, previous, has_previous,
                                            SKIP_MIRROR.get()))
         hooks = self.snapshot_hooks
         if hooks is not None:
             hooks.note_global_change(name, value, deleted, has_previous, previous)
+
+    def wake(self):
+        """Разбудить сток (после отпуска ворот)."""
         self._wake()
 
     def note_incident(self, code, text):

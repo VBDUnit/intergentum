@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд-хаос снятия с оракулом (хвост 1.15б по слову архитектора): жирные ленты агентов и комнаты редактируются —
 добавления, вставки после якоря, удаления, добавки и вставки чанков, удаления чанков, замена содержимого, склейка
-текстовых чанков, мета сообщений и активностей, рождение и смерть агентов — одновременно со снятием I- и P-кадров
+текстовых чанков, мета сообщений и активностей, рождение и смерть агентов, запись и удаление глобальных переменных
+(ТЗ 1.15ж, пакет 1.9: оракул сравнивает и глобальные) — одновременно со снятием I- и P-кадров
 двумя контекстами (с телами и без), синхронно и асинхронно, с принудительными I посреди потока.
 
 Оракул. Мутаторы — корутины одной нити с ядром: каждая операция ядра и правка теневой модели мира идут без `await`
@@ -48,7 +49,8 @@ BODY = payload(1992, seed=9)
 TIMES = {'apply': 0.0, 'unpack': 0.0, 'view': 0.0, 'lock': 0.0, 'pack': 0.0, 'shadow_view': 0.0}
 ALL_KINDS = frozenset(('add', 'insert_after', 'remove_message', 'append_chunk', 'insert_chunk', 'remove_chunk',
                        'replace_content', 'concatenate', 'message_meta', 'activity_meta', 'create_agent', 'delete_agent',
-                       'via_room'))
+                       'via_room', 'global_set', 'global_delete'))
+GLOBAL_NAMES = tuple(f'chaos_{index:04d}' for index in (1992, 905, 19, 92, 9, 5))
 WORDS = ('альфа', 'бета', 'гамма', 'дельта', 'эпсилон', 'дзета', 'эта', 'тета', 'йота', 'каппа')
 
 
@@ -75,6 +77,7 @@ class Shadow:
     def __init__(self):
         self.activities = {}
         self.owner_of = {}          # id сообщения → id активности-владельца ленты
+        self.globals = {}           # глобальные переменные: имя → значение
 
     def add_activity(self, identifier, kind, room, feed=True):
         self.activities[identifier] = {'kind': kind, 'room': room, 'meta': {}, 'feed': [] if feed else None}
@@ -131,9 +134,12 @@ class Replica(Shadow):
     def load_i(self, frame):
         self.activities.clear()
         self.owner_of.clear()
+        self.globals.clear()
         for record in frame.records:
             if record.label == fr.LABEL_ACTIVITY:
                 self._activity_record(record)
+            elif record.label == fr.LABEL_GLOBAL_VAR:
+                self.globals[record.fields[1]] = record.fields[2]
 
     def _activity_record(self, record):
         identifier, kind, room = record.fields[1], record.fields[2], record.fields[4]
@@ -176,6 +182,10 @@ class Replica(Shadow):
                 kind, text = entry[1][position]
                 entry[1][position] = (kind, text + addition)
                 entry[1].extend(_record_sig(c) for c in after)
+            elif label == fr.LABEL_GLOBAL_SET:
+                self.globals[record.fields[1]] = record.fields[2]
+            elif label == fr.LABEL_GLOBAL_DELETED:
+                self.globals.pop(record.fields[1], None)
             elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
                 carrier_kind, carrier_id, area, name, owner = record.fields[1:6]
                 key = (area, name, owner)
@@ -211,7 +221,18 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
         feed = shadow.feed(feed_owner.value)
         roll = rng.random()
         with as_module(MODULE):
-            if roll < 0.25 or not feed:
+            if roll < 0.04:
+                name = rng.choice(GLOBAL_NAMES)
+                if rng.random() < 0.3 and name in shadow.globals:
+                    state['kinds'].add('global_delete')
+                    kernel.globals.kernel_global_delete_atomic(name)
+                    del shadow.globals[name]
+                else:
+                    state['kinds'].add('global_set')
+                    value = rng.choice((rng.randint(0, 1992), rng.choice(WORDS)))
+                    kernel.globals.kernel_global_set_atomic(name, value)
+                    shadow.globals[name] = value
+            elif roll < 0.25 or not feed:
                 state['kinds'].add('add')
                 chunks = self._text(rng)
                 if rng.random() < 0.05:
@@ -327,7 +348,8 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
                 counter[0] += 1
                 time.sleep(0.003)
 
-    def _check(self, context, frame, replica, shadow_view, skip, label):
+    def _check(self, context, frame, replica, expected, skip, label):
+        shadow_view, shadow_globals = expected
         started = time.monotonic()
         if frame.kind == FRAME_I:
             replica.load_i(frame)
@@ -345,6 +367,7 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
         TIMES['pack'] += frame.pack_seconds
         if got != shadow_view:
             self._explain(got, shadow_view, label)
+        self.assertEqual(replica.globals, shadow_globals, f'{label}: глобальные переменные реплики ≠ тени')
 
     def _explain(self, got, expected, label):
         for identifier in sorted(set(got) | set(expected)):
@@ -375,6 +398,7 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
         shadow.add_activity(room_id.value, 'room', room_info.room_id.value if room_info.room_id is not None else None,
                             feed=False)
         shadow.add_activity(root_id.value, kernel.activities.kernel_get_activity_info_atomic(root_id).kind, room_id.value)
+        shadow.globals = dict(kernel.globals.kernel_global_get_pairs_atomic())
         agents = [self.agent(kernel, room_id) for _ in range(AGENTS)]
         rng = random.Random(0x1992)
         with as_module(MODULE):
@@ -398,6 +422,7 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
         replicas[skipping].load_i(second)
         second.release()
         self.assertEqual(replicas[embed].view(skip), shadow.view(skip), 'стартовый I равен тени')
+        self.assertEqual(replicas[embed].globals, shadow.globals, 'глобальные стартового I равны тени')
         stop = asyncio.Event()
         state = {'mutations': 0, 'kinds': set()}
         flag = [True]
@@ -416,7 +441,7 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
                 next_tick += 1.0 / RATE
                 for context in (embed, skipping):
                     started = time.monotonic()
-                    expected = shadow.view(skip)                 # тень на момент атомарной фазы: между ней и вызовом нет await
+                    expected = (shadow.view(skip), dict(shadow.globals))   # тень на момент атомарной фазы: между ней и вызовом нет await
                     TIMES['shadow_view'] += time.monotonic() - started
                     if tick % 13 == 0 and context is skipping:
                         tail, whole = await context.capture_i_frame_async()
@@ -447,6 +472,7 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
         replicas[embed].load_i(final)
         self.assertGreater(len(self.unpack(final.bytes)), AGENTS, 'финальный I разбирается стороной без ядра')
         self.assertEqual(replicas[embed].view(skip), shadow.view(skip), 'финальный I равен тени')
+        self.assertEqual(replicas[embed].globals, shadow.globals, 'глобальные финального I равны тени')
         for agent_id in thread_agents:
             live = [''.join(c.text for c in m.chunks_non_atomic())
                     for m in kernel.activities.kernel_get_feed_messages_non_atomic(agent_id)]

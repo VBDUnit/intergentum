@@ -9,8 +9,9 @@
 
 Маршрут: имя на `kernel_` (casefold) → ядерное хранилище, иначе обычное (правило несмешивания, арх 040 §5.1).
 Префиксный запрет: запись/удаление `kernel_*` модульным вызывающим (`ActionContext`: модуль, не ядро) — отказ.
-Тела событий не рождают (арх 041 §7): изменение дописывается в журнал крючков после отпуска замков — событие и
-зеркалирование делает задача менеджера.
+Тела событий не рождают (арх 041 §7): изменение дописывается в журнал крючков под воротами хранилища, в той же
+критической секции, что и запись (порядок журнала = порядок изменений; ТЗ 1.15ж, пакет 1.9), сток будится после
+отпуска ворот — событие и зеркалирование делает задача менеджера.
 
 Имя пакета — `global` (из канона); это ключевое слово Python, поэтому внутри — относительные импорты, а снаружи —
 `importlib.import_module('kernel.acts.builtin.global')`.
@@ -70,10 +71,9 @@ def _hooks(quarantine):
     return hooks if found else None
 
 
-def _note(quarantine, folded, value, deleted, previous=(False, None)):
-    hooks = _hooks(quarantine)
-    if hooks is not None:
-        hooks.note_change(folded, value, deleted, _caller(), previous[1], previous[0])
+def _note(hooks, folded, value, deleted, previous=(False, None)):
+    """Под воротами хранилища (`after` мутации): запись в журналы крючков."""
+    hooks.note_change(folded, value, deleted, _caller(), previous[1], previous[0])
 
 
 def _read_noted(quarantine, act, names):
@@ -84,16 +84,20 @@ def _read_noted(quarantine, act, names):
 
 
 def _write(quarantine, folded, value):
-    """Записать и отметить изменение; старое значение — только если его просит настройка (атомарно с записью)."""
+    """Записать и отметить изменение под теми же воротами; старое значение — только если его просит настройка
+    (атомарно с записью); сток разбудить после ворот."""
     blob = _encode(value)
     store = _route(quarantine, folded)
     hooks = _hooks(quarantine)
-    previous = (False, None)
-    if hooks is not None and hooks.want_previous:
-        previous = store.update(folded, lambda found, old: (blob, (found, _decode(folded, old) if found else None)))
-    else:
+    if hooks is None:
         store.write(folded, blob)
-    _note(quarantine, folded, value, False, previous)
+        return
+    if hooks.want_previous:
+        store.update(folded, lambda found, old: (blob, (found, _decode(folded, old) if found else None)),
+                     after=lambda previous: _note(hooks, folded, value, False, previous))
+    else:
+        store.write(folded, blob, after=lambda _result: _note(hooks, folded, value, False))
+    hooks.wake()
 
 
 def _encode(value):
@@ -148,13 +152,15 @@ def delete(name, *, quarantine):
     _guard_write(folded)
     store = _route(quarantine, folded)
     hooks = _hooks(quarantine)
+    if hooks is None:
+        return store.remove(folded)
     previous = (False, None)
-    if hooks is not None and hooks.want_previous:
+    if hooks.want_previous:
         blob = store.read(folded)                          # по настройке: лишнее чтение (арх 040 §5.3)
         previous = (blob is not None, None if blob is None else _decode(folded, blob))
-    removed = store.remove(folded)
+    removed = store.remove(folded, after=lambda was: was and _note(hooks, folded, None, True, previous))
     if removed:
-        _note(quarantine, folded, None, True, previous)
+        hooks.wake()
     return removed
 
 
@@ -202,18 +208,24 @@ def _interlocked(name, quarantine, compute):
     """Interlocked над одной переменной (атомарность — write-замок кластера); вернуть предыдущее."""
     folded = normalize_name(name)
     _guard_write(folded)
+    hooks = _hooks(quarantine)
     written = []
 
     def step(found, old_blob):
+        written.clear()                                   # `step` зовётся до двух раз — верно последнее решение
         old = _decode(folded, old_blob) if found else None
         new, write = compute(old)
         if not write:
             return None, old
         written[:] = [new, found]
         return _encode(new), old
-    previous = _route(quarantine, folded).update(folded, step)
-    if written:
-        _note(quarantine, folded, written[0], False, (written[1], previous))
+
+    def noted(previous):
+        if written:
+            _note(hooks, folded, written[0], False, (written[1], previous))
+    previous = _route(quarantine, folded).update(folded, step, after=noted if hooks is not None else None)
+    if written and hooks is not None:
+        hooks.wake()
     return previous
 
 

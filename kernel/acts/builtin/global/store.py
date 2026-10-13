@@ -379,20 +379,35 @@ class GlobalStore:
         with self._gate.held(self.sanity):
             return self._read_unguarded(folded)
 
-    def write(self, folded, blob):
+    # `after(итог)` у мутаций — вызов под теми же воротами сразу за изменением (ТЗ 1.15ж, пакет 1.9: snap-04): кто
+    # пишет вслед за изменением куда-то ещё (журнал снимков, журнал стока), делает это в той же критической секции —
+    # порядок записей там равен порядку изменений по построению. Ворота — лист иерархии замков: `after` не берёт
+    # замков коллекций и не ждёт (неблокирующие очереди — можно).
+
+    def write(self, folded, blob, after=None):
         """Записать блоб 078 значения."""
         with self._gate.held(self.sanity):
-            return self._write_unguarded(folded, blob)
+            result = self._write_unguarded(folded, blob)
+            if after is not None:
+                after(result)
+            return result
 
-    def remove(self, folded):
+    def remove(self, folded, after=None):
         """Удалить → было ли."""
         with self._gate.held(self.sanity):
-            return self._remove_unguarded(folded)
+            removed = self._remove_unguarded(folded)
+            if after is not None:
+                after(removed)
+            return removed
 
-    def update(self, folded, compute):
-        """Interlocked над одной переменной → результат `compute`."""
+    def update(self, folded, compute, after=None):
+        """Interlocked над одной переменной → результат `compute` (он может быть позван дважды — быстрый путь и путь
+        через каталог; `after` — ровно один раз, с итогом)."""
         with self._gate.held(self.sanity):
-            return self._update_unguarded(folded, compute)
+            result = self._update_unguarded(folded, compute)
+            if after is not None:
+                after(result)
+            return result
 
     def _write_unguarded(self, folded, blob):
         """Записать блоб 078 значения: на месте (copy-on-write в том же кластере) или создать/переселить."""
