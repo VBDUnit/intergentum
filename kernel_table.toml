@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "ce17af8c8cec0fc06183fa08f5d084e2"
+kernel_hash = "49c5aebbd4fa86badf2dd5d74dadbcd9"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -58,9 +58,9 @@ kernel_hash = "ce17af8c8cec0fc06183fa08f5d084e2"
 "kernel/channels/endpoint.py" = "9e9e13756028e5c578063851a3b5f10a"
 "kernel/channels/errors.py" = "21a1f89f2e1443db72604c44a46d5c74"
 "kernel/channels/kinds.py" = "045457dc06ef8fec9b91b60de67c55c9"
-"kernel/channels/manager.py" = "afb638442e7fef6ede299102e8f036ac"
+"kernel/channels/manager.py" = "1c07fb5e5b2ee5615a6f70e50636aae6"
 "kernel/channels/node.py" = "38c174978d1b38b3a391b0c507bfbaca"
-"kernel/channels/requests.py" = "4f7a2224773109de5f9e693aefb12919"
+"kernel/channels/requests.py" = "408f40fd1949542722c6dc3c0090b3a7"
 "kernel/channels/routing.py" = "b8fbc93be2708f47496d0ada07e270f4"
 "kernel/channels/scopes.py" = "c80122078c1089059fc3b60afef6386d"
 "kernel/channels/uplink.py" = "94e8c6ce888ebb72b4bf3bf532b07547"

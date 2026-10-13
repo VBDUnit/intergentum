@@ -124,9 +124,8 @@ class RequestDispatcher:
             raise ValueError('вид запроса — непустая строка')
         if not callable(handler):
             raise TypeError(f'обработчик запроса «{kind}» — вызываемое')
-        if self._handlers.contains(kind):
+        if not self._handlers.try_add(kind, (handler, bool(threaded))):      # проверка и вставка — один захват (X-05)
             raise ValueError(f'обработчик запроса «{kind}» уже зарегистрирован')
-        self._handlers.set(kind, (handler, bool(threaded)))
 
     # --- отправка ---
 

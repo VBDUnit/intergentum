@@ -43,6 +43,7 @@ from kernel.serialization.structural import PackNeedsAsyncError, StructureError,
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
 from sync.async_floor import AsyncManualResetEvent
+from sync.atomic import Atomic
 from sync.base import in_loop_thread, resolve_quantum
 from sync.collections_concurrent import ConcurrentDict
 from sync.collections_rw import ReadWriteDict
@@ -93,6 +94,9 @@ class KernelChannelManager(KernelSubsystem):
         self._table = SubtreeTable()
         self._requests = RequestDispatcher(self)
         self._boxes = ReadWriteDict('channels.request_boxes')
+        #: Занятые места под ящики (ТЗ 1.15ж, пакет 2.5: RQ-02/X-05): место резервируется `compare_exchange` до создания
+        #: ящика и освобождается с ним — проверка потолка и занятие неделимы, N потоков сверх потолка не пройдут.
+        self._box_slots = Atomic(0)
         #: Скоупы тел отправленных ссылками сообщений (ТЗ 1.15е §2.9): id сообщения → `_BodyHoldEntry`; снимает
         #: подтверждение получателя либо дедлайн `channel_body_hold_deadline`.
         self._body_holds = ConcurrentDict('channels.body_holds')
@@ -528,12 +532,19 @@ class KernelChannelManager(KernelSubsystem):
     def _open_box(self, request, targets, local):
         if not request.reply or (not targets and not local):
             return None
-        if self._boxes.size() >= self._box_limit:
-            raise RequestBoxLimitError(f'потолок живых ящиков запросов {self._box_limit} (настройка request_box_limit) '
-                                       f'достигнут: клиент плодит запросы без ответа')
+        slots = self._box_slots
+        while True:
+            taken = slots.get()
+            if taken >= self._box_limit:
+                raise RequestBoxLimitError(f'потолок живых ящиков запросов {self._box_limit} (настройка '
+                                           f'request_box_limit) достигнут: клиент плодит запросы без ответа')
+            if slots.compare_exchange(taken, taken + 1) == taken:
+                break
         sources = tuple(channel.source for channel in targets) if not local else (None,)
         box = RequestBox(request, sources, self._kernel.event_loop, self._quantum)
-        self._boxes.set(request.request_id, box)
+        if not self._boxes.try_add(request.request_id, box):
+            slots.decrement()
+            raise RequestError(f'запрос {request.request_id!r} уже ждёт ответа: номер запроса повторён')
         return box
 
     def _send_request(self, request, targets, local):
@@ -546,7 +557,9 @@ class KernelChannelManager(KernelSubsystem):
             self._requests.on_request(request, None)
 
     def _close_box(self, box):
-        self._boxes.try_remove(box.request.request_id)
+        removed, _ = self._boxes.try_remove(box.request.request_id)
+        if removed:
+            self._box_slots.decrement()
         return box.outcome()
 
     async def kernel_request_async(self, kind, payload=None, *, scope, target=None, deadline=None, reply=True):

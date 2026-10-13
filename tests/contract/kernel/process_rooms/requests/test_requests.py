@@ -264,3 +264,52 @@ class RequestSettingsTest(RequestsContractCase):
                                      'world_lock_ack_deadline': 2.0})
         self.assertIn('request_deadline', str(caught.exception))
         self.assertIn('world_lock_self_release', str(caught.exception))
+
+
+class BoxLimitRaceTest(RequestsAsyncContractCase):
+    """ТЗ 1.15ж, пакет 2.5 (RQ-02/X-05): проверка потолка ящиков и занятие места неделимы — второй запрос, вставший
+    между проверкой и вставкой первого, при потолке 1 отказывает, а не проходит сверх потолка."""
+
+    async def test_a_request_interposed_between_check_and_insert_does_not_exceed_the_limit(self):
+        from sync.collections_rw import ReadWriteDict
+        kernel, _ = self.make_requests_kernel(request_box_limit=1)
+        channels = kernel.channels
+        outcomes = []
+
+        def open_one():
+            request, targets, local = channels._prepare_request('test.ping', None, SCOPE_ROOT, None, None, True)
+            try:
+                outcomes.append(channels._open_box(request, targets, local))
+            except RequestBoxLimitError:
+                outcomes.append('refused')
+
+        class Tripping(ReadWriteDict):
+            tripped = False
+
+            def _trip(self):
+                if not Tripping.tripped:
+                    Tripping.tripped = True
+                    open_one()                                   # «второй поток» — между проверкой и вставкой
+
+            def size(self):
+                value = super().size()                       # проверка прочитала «есть место» ...
+                self._trip()                                 # ... и тут встал второй
+                return value
+
+            def try_add(self, key, value):
+                self._trip()
+                return super().try_add(key, value)
+
+            def set(self, key, value):
+                self._trip()
+                return super().set(key, value)
+        channels._boxes = Tripping('test.request_boxes')
+        open_one()
+        self.assertEqual(channels._boxes.size(), 1, 'ящиков не больше потолка')
+        self.assertEqual(outcomes.count('refused'), 1)
+        for box in outcomes:
+            if box != 'refused':
+                channels._close_box(box)
+        self.assertEqual(channels._boxes.size(), 0)
+        open_one()
+        self.assertNotEqual(outcomes[-1], 'refused', 'место освободилось вместе с ящиком')
