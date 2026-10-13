@@ -166,10 +166,28 @@ def register_tools(ctx):
 
 # --- сторона ребёнка ---
 
+#: Потолок очереди вверх фикстуры: заведомо больше любого сценария стенда; полна — отказ новому с ошибкой теста.
+OUTBOX_LIMIT = 1992
+
+
+def _overflowed(limit, _evicted):
+    raise AssertionError(f'фикстура: очередь вверх ({limit}) полна — сценарий стенда больше потолка')
+
+
+def _not_sent(message, error):
+    raise AssertionError(f'фикстура: сообщение {message.id.value} не уложилось — {type(error).__name__}: {error}')
+
+
+def _projection():
+    from kernel.channels.projection import OVERFLOW_REFUSE_NEW, FeedProjection, OutboxPolicy, ProjectionReports
+    return FeedProjection('stand_rooms', policy=OutboxPolicy(OUTBOX_LIMIT, OVERFLOW_REFUSE_NEW),
+                          reports=ProjectionReports(overflow=_overflowed, not_sent=_not_sent),
+                          alive=lambda: state.CTX.is_alive, quantum=QUANTUM, deliver=_add_from_channel,
+                          channel=state.HANDLE)
+
+
 def _on_root_feed_added(payload):
-    """Выход проекции: добавленное в ленту корневой — в очередь вверх; положенное перекачкой — не возвращать."""
-    if state.PUMPING.get():
-        return None
+    """Выход проекции: добавленное в ленту корневой — в очередь вверх; положенное входом проекции она не вернёт."""
     for activity_id, message in added_messages(payload):
         if activity_id in (state.ROOM_ID, state.ROOT_ID):
             _enqueue(message)
@@ -179,7 +197,7 @@ def _on_root_feed_added(payload):
 def _enqueue(message):
     if message.id not in state.SENT:
         state.SENT.add(message.id)
-        state.OUTBOX.append(message)
+        state.PROJECTION.offer(message)
 
 
 def _on_tool_finished(payload):
@@ -203,28 +221,20 @@ def _on_room_deleted(payload):
 
 
 async def _shutdown():
-    await _flush()
+    """Выписать очередь вверх (финиш писателя проекции) и остановить процесс."""
+    from sync.errors import WaitExhaustedError
+    writer = state.WRITER
+    if writer is not None:
+        state.PROJECTION.finish()
+        try:
+            await writer.result_async(lambda: not writer.is_done())
+        except WaitExhaustedError:
+            pass                                    # писатель вышел между проверками — ждать нечего
     await state.CTX.kernel_shutdown_async(0)
 
 
-async def _flush():
-    while state.OUTBOX:
-        message = state.OUTBOX.pop(0)
-        await state.HANDLE.send_message_async(message)
-
-
-async def _writer():
-    while not state.SHUTTING_DOWN:
-        await _flush()
-        await asyncio.sleep(QUANTUM)
-
-
 def _add_from_channel(message):
-    token = state.PUMPING.set(True)
-    try:
-        return state.CTX.kernel_add_message_if_absent_atomic(state.ROOM_ID, message)
-    finally:
-        state.PUMPING.reset(token)
+    return state.CTX.kernel_add_message_if_absent_atomic(state.ROOM_ID, message)
 
 
 def _delete_root_room():
@@ -233,14 +243,17 @@ def _delete_root_room():
 
 
 async def _reader():
+    """Вход: сообщение родителя — в ленту под флагом проекции (`pump_in`: наружу не вернётся); реакции фикстуры
+    («стоп» — снос корневой, «привет…» — эхо) — уже вне флага: эхо уходит вверх. Конец потока: родитель ушёл —
+    сирота самоликвидируется."""
     from kernel.transport import TransportClosedError
     while True:
         try:
             message = await state.HANDLE.pop_message_async()
         except TransportClosedError:
-            _delete_root_room()                     # конец потока: родитель ушёл — сирота самоликвидируется
+            _delete_root_room()
             return
-        _add_from_channel(message)
+        state.PROJECTION.pump_in(message)
         texts = [chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text')]
         if texts == ['стоп']:
             _delete_root_room()
@@ -271,6 +284,7 @@ async def on_all_loaded(payload):
     except (TransportClosedError, TransportProtocolError):   # канал умер до заказа (мусор, обрыв): честно выйти с ошибкой
         await ctx.kernel_shutdown_async(1)
         return
+    state.PROJECTION = _projection()                # до подписок: обработчик кладёт в неё с первого события
     for name in ADD_EVENTS:
         ctx.kernel_subscribe_atomic(name, _on_root_feed_added, FORM_SYNC)
     ctx.kernel_subscribe_atomic('after_kernel_delete_activity_atomic', _on_room_deleted, FORM_SYNC)
@@ -278,7 +292,7 @@ async def on_all_loaded(payload):
     state.ROOM_ID, state.ROOT_ID = launch.room_id, launch.root_id
     ctx.kernel_create_launched_room_atomic(launch)
     spawn = state.CTX.kernel_spawn_task_non_atomic
-    spawn(_writer, name='writer')
+    state.WRITER = spawn(state.PROJECTION.writer_async, name='writer')
     spawn(_reader, name='reader')
     spawn(_owner_objects, name='owner_objects')
     return None

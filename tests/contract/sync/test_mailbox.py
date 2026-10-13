@@ -235,3 +235,24 @@ class MailboxQueueTest(SyncAsyncContractCase):
         self.assertEqual(box.try_take(), (False, None))
         for producer in range(PRODUCERS):
             self.assertEqual([i for p, i in received if p == producer], list(range(POSTS)))
+
+    async def test_post_bounded_evicts_or_refuses_atomically_under_many_threads(self):
+        """Потолок держится и при конкурентных посылках: проверка размера и постановка — одна операция (ТЗ 1.15ж,
+        пакет 4.12: очередь вывода проекции ленты)."""
+        limit = 9
+        for evict in (True, False):
+            box = Mailbox('test.box', quantum=QUANTUM)
+            outcomes = []
+            handles = [spawn_thread(lambda p=p: outcomes.extend(box.post_bounded((p, i), limit, evict_oldest=evict)
+                                                                for i in range(POSTS)),
+                                    sanity=deadline_sanity(), name=f'poster-{p}') for p in range(PRODUCERS)]
+            for handle in handles:
+                await handle.result_async(deadline_sanity(), QUANTUM)
+            self.assertEqual(box.size(), limit)
+            accepted = sum(1 for ok, _ in outcomes if ok)
+            evicted = sum(1 for _, old in outcomes if old is not None)
+            if evict:
+                self.assertEqual(accepted, PRODUCERS * POSTS, 'вытеснение — каждая посылка положена')
+                self.assertEqual(evicted, PRODUCERS * POSTS - limit, 'и ровно столько вытеснено, сколько не влезло')
+            else:
+                self.assertEqual((accepted, evicted), (limit, 0), 'отказ — положено ровно до потолка')

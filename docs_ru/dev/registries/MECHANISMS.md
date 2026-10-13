@@ -199,6 +199,7 @@
 | `check_identifier` | `kernel/lib/names.py` | Проверить идентификатор и вернуть его casefold; нарушение — `error_class` с текстом про `what`. |
 | `check_not_kernel_name` | `kernel/lib/names.py` | Гейт «имя не выдаёт себя за ядро» (ТЗ 1.13 §1 п.13): после приведения к нижнему регистру и срезания всех |
 | `PathSanitizeError` | `kernel/lib/paths.py` | Путь опасен или невалиден: отказ с причиной, путь не исправляется. |
+| `is_absolute_path` | `kernel/lib/paths.py` | Абсолютный ли путь — одно определение на всё ядро (ТЗ 1.15ж, пакет 4.14: R-03; было четыре, расходились на |
 | `sanitize_path` | `kernel/lib/paths.py` | Очищенный путь (строка) или `PathSanitizeError`; с якорем — относительный путь отсчитывается от якоря, |
 | `Repetition` | `kernel/lib/repetition.py` | Повтор в конце последовательности: блок, длина блока, число повторов подряд, длина покрытого хвоста. |
 | `find_repetition` | `kernel/lib/repetition.py` | Самый длинный периодический суффикс с периодом ≥ `min_period` и ≥ `min_repeats` полных повторов, или `None`. |

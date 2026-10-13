@@ -14,7 +14,7 @@
 устроены очереди потребителю канала мира и очередь вниз удалённой комнаты — ручной сборки «очередь + событие с
 побудкой из потока» в ядре больше нет.
 
-Это композиция примитивов слоя (`ConcurrentQueue`, `ManualResetEvent`, `AsyncManualResetEvent`), не новый
+Это композиция примитивов слоя (`ReadWriteQueue`, `ManualResetEvent`, `AsyncManualResetEvent`), не новый
 `WaitablePrimitive`: цикл Правила 3 не копируется — ожидание идёт ступенями `try_wait_for(квант)` с проверкой
 `sanity` между ними, как у `AsyncPeriodicTimer`. Состояние счёта (перепись, ожидаемое число) — у владельца:
 ящик только хранит и будит, поэтому гонок по построению нет — разбирает всегда один ждущий.
@@ -23,7 +23,7 @@ import time
 
 from sync.async_floor import AsyncManualResetEvent
 from sync.base import in_loop_thread, resolve_quantum, running_loop_or_none, validate_sanity
-from sync.collections_concurrent import ConcurrentQueue
+from sync.collections_rw import ReadWriteQueue
 from sync.errors import FloorViolationError, WaitExhaustedError
 from sync.settings import DEBUG_OFF, current
 from sync.signals import ManualResetEvent
@@ -45,7 +45,9 @@ class Mailbox:
             raise TypeError(f'имя почтового ящика — непустая строка, получено {name!r}')
         self._name = name
         self._quantum = resolve_quantum(quantum)
-        self._items = ConcurrentQueue(f'{name}.items')
+        # Очередь с замком, не `deque` без замка: постановке с потолком нужна неделимая пара «проверить размер —
+        # добавить» (`post_bounded`, ТЗ 1.15ж, пакет 4.12).
+        self._items = ReadWriteQueue(f'{name}.items')
         self._signal = ManualResetEvent(f'{name}.signal', quantum=self._quantum)
         self._async_signal = AsyncManualResetEvent(f'{name}.async_signal', quantum=self._quantum)
         self._loop = loop
@@ -67,6 +69,15 @@ class Mailbox:
         loop = self._loop
         if loop is not None:
             self._async_signal.set_from_thread(loop)
+
+    def post_bounded(self, item, limit, *, evict_oldest):
+        """Положить с потолком одной операцией очереди: место есть — положить; полон — при `evict_oldest` вытеснить
+        старейшую посылку и положить, иначе отказать. Вернуть `(положено, вытесненная или None)`; положенное будит обе
+        тропы, как `post`. Проверка размера и постановка неделимы: конкурентные посылки не переполняют ящик."""
+        accepted, evicted = self._items.enqueue_bounded(item, limit, evict_oldest=evict_oldest)
+        if accepted:
+            self.wake()
+        return accepted, evicted
 
     def wake(self):
         """Разбудить обе тропы без посылки: условие ожидающего лежит вне ящика (канал закрыт, цепочка опустела) — он

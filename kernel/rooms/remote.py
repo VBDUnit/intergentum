@@ -15,31 +15,21 @@
 - иной код или смерть — `RemoteRoomCrashError` с кодом выхода и хвостом stderr (штатная смерть тула с ошибкой);
 - отмена (снос комнаты, остановка системы) — жнец: `finish` → выход не дольше `transport_kill_timeout` → убить группу.
 """
-import contextvars
 import dataclasses
 
-from kernel import system_acts
 from kernel.action_context import acting_as_kernel_scope
 from kernel.acts.scope import unrestricted_acts_scope
-from kernel.blocks.errors import BlockError
 from kernel.channels.endpoint import ActEndpoint
-from kernel.channels.errors import ChannelOverflowError
 from kernel.channels.kinds import Finish
+from kernel.channels.projection import OVERFLOW_CLOSE_CHANNEL, FeedProjection, OutboxPolicy, ProjectionReports
 from kernel.entities.activity import ISOLATION_CONTAINER
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.rooms.errors import RemoteRoomCrashError
 from kernel.rooms.launch import kernel_spawn_self_process_async
-from kernel.serialization.errors import SerializationError
-from kernel.serialization.structural import StructureError
 from kernel.tasks import spawn_kernel_task
-from kernel.transport import CLOSE_EOF, TransportClosedError, TransportProtocolError
-from sync.errors import WaitExhaustedError
-from sync.mailbox import Mailbox
+from kernel.transport import CLOSE_EOF
 from kernel.snapshots.delivery import prepare_bodies_for_container_async
 
-#: Флаг перекачки: сообщение кладёт в ленту-зеркало сама перекачка — обратно в канал его не отправлять (анти-эхо по
-#: построению, записка §4.3 п.4).
-PUMPING = contextvars.ContextVar('rooms_pumping', default=None)
 #: Причина закрытия канала мира, когда очередь вниз переросла потолок: ребёнок не читает, копить дальше нельзя.
 CLOSE_BACKLOG_OVERFLOW = 'backlog_overflow'
 #: Доли потолка очереди вниз, на переходе через которые — предупреждение о замедлении (вердикт 6.3).
@@ -54,102 +44,64 @@ class RemoteRoom:
         self.room_id = room_id
         self.plan = plan
         self.child = None
-        self.channel = None
         self.exit_code = None
-        # Очередь вниз: кладёт синхронный обработчик под замком ядра (любой поток), разбирает отправитель — ящик слоя
-        # (ТЗ 1.15ж, пакет 4.11: X-24); цикл отправителя ящик приклеивает при первом ожидании.
-        self._outbox = Mailbox(f'rooms.{room_id.value}.outbox')
-        self._backlog_warned = 0          # сколько долей потолка уже отмечено предупреждением (не повторять)
-        self._backlog_overflow = False
+        # Перекачка — проекция ленты комнаты на канал мира (ТЗ 1.15ж, пакет 4.12; вердикт 2.2): очередь вниз копится с
+        # плана комнаты, канал присоединяется в `run_async`; анти-эхо, обратное давление, потолок — у проекции.
+        settings = manager.kernel.settings
+        self.projection = FeedProjection(
+            f'room:{room_id.value}',
+            policy=OutboxPolicy(settings.room_outbox_messages, OVERFLOW_CLOSE_CHANNEL,
+                                lagging_shares=BACKLOG_WARNING_SHARES, close_reason=CLOSE_BACKLOG_OVERFLOW),
+            reports=ProjectionReports(overflow=self._backlog_overflowed, not_sent=self._message_not_sent,
+                                      lagging=self._backlog_lagging),
+            alive=manager.kernel.is_alive, quantum=settings.transport_wait_quantum, deliver=self._pump_up)
+
+    @property
+    def channel(self):
+        """Канал мира комнаты — канал её проекции (`None` до открытия в `run_async`)."""
+        return self.projection.channel
+
+    @channel.setter
+    def channel(self, channel):
+        self.projection.attach(channel)
 
     # --- вниз: от синхронного обработчика добавления к отправителю ---
 
     def offer_down(self, message):
         """Из синхронного обработчика «сообщение добавлено» (под замком): только постановка, отправка — задачей."""
-        if PUMPING.get() == self.room_id:
-            return
-        self._outbox.post(message)
-        self._account_backlog(self._outbox.size())
+        self.projection.offer(message)
 
-    def _account_backlog(self, size):
-        """Очередь вниз против потолка — на каждом добавлении (все добавления — атомарные операции под замком ядра,
-        счётчики не гонятся): переход через долю потолка — WARNING один раз; сверх потолка — ERROR и признак, по
-        которому отправитель закрывает канал с причиной (комната умрёт крахом с ней). Точка перехода видна точно —
-        отправитель мог бы увидеть очередь уже далеко за ней."""
-        limit = self.manager.kernel.settings.room_outbox_messages
-        while (self._backlog_warned < len(BACKLOG_WARNING_SHARES)
-               and size >= limit * BACKLOG_WARNING_SHARES[self._backlog_warned]):
-            self._backlog_warned += 1
-            self.manager._notify(SEVERITY_WARNING, 'rooms.backlog',
-                                 f'комната {self.room_id.value} отстаёт: очередь вниз {size} из {limit}')
-        if size > limit and not self._backlog_overflow:
-            self._backlog_overflow = True
-            self.manager._notify(SEVERITY_ERROR, 'rooms.backlog_overflow',
-                                 f'комната {self.room_id.value}: очередь вниз {size} переросла потолок {limit} — '
-                                 f'ребёнок не читает; канал закрывается, комната умирает')
+    def _backlog_lagging(self, size, limit):
+        self.manager._notify(SEVERITY_WARNING, 'rooms.backlog',
+                             f'комната {self.room_id.value} отстаёт: очередь вниз {size} из {limit}')
+
+    def _backlog_overflowed(self, limit, _evicted):
+        self.manager._notify(SEVERITY_ERROR, 'rooms.backlog_overflow',
+                             f'комната {self.room_id.value}: очередь вниз переросла потолок {limit} — ребёнок не '
+                             f'читает; канал закрывается, комната умирает')
+
+    def _message_not_sent(self, message, error):
+        self.manager._notify(SEVERITY_ERROR, 'rooms.message_not_sent',
+                             f'комната {self.room_id.value}: сообщение {message.id.value} не уложилось — '
+                             f'{type(error).__name__}: {error}; перекачка продолжается')
 
     def outbox_snapshot(self):
         """Очередь вниз на момент (диагностика и тесты)."""
-        return self._outbox.snapshot()
+        return self.projection.outbox_snapshot()
 
     def start_sender(self):
-        """Отправитель вниз — задача ядра с докладом о падении (дверь `kernel/tasks.py`): падение не молчит."""
+        """Отправитель вниз — писатель проекции задачей ядра с докладом о падении (дверь `kernel/tasks.py`)."""
         kernel = self.manager.kernel
-        return spawn_kernel_task(self._sender, name=f'room:{self.room_id.value}.sender', loop=kernel.event_loop,
-                                 kernel=kernel)
-
-    async def _sender(self):
-        channel = self.channel
-        kernel = self.manager.kernel
-        quantum = kernel.settings.transport_wait_quantum
-        pending = None                    # сообщение в голове очереди, не принятое каналом: ждёт места, порядок цел
-        while not channel.is_closed:
-            if self._backlog_overflow:
-                channel.close(CLOSE_BACKLOG_OVERFLOW)                 # закрытие — вне замка, в задаче
-                return
-            if pending is None:
-                found, pending = self._outbox.try_take()
-                if not found:
-                    try:
-                        await self._outbox.wait_async(
-                            lambda box: box.size() > 0 or channel.is_closed or self._backlog_overflow,
-                            kernel.is_alive, quantum)
-                    except WaitExhaustedError:
-                        pass                                          # ядро умерло: круг увидит закрытый канал
-                    continue
-            try:
-                await channel.send_message_async(pending)
-            except ChannelOverflowError:
-                # Очередь записи канала полна — обратное давление: квант (посылки вниз ждущего не будят — предикат
-                # смотрит только на закрытие канала).
-                try:
-                    await self._outbox.wait_async(lambda box: channel.is_closed, kernel.is_alive, quantum)
-                except WaitExhaustedError:
-                    pass                                              # ядро умерло: круг увидит закрытый канал
-                continue
-            except TransportClosedError:
-                return                                                # канал закрылся — штатный выход
-            except (SerializationError, StructureError, BlockError, OSError) as error:
-                self.manager._notify(SEVERITY_ERROR, 'rooms.message_not_sent',
-                                     f'комната {self.room_id.value}: сообщение {pending.id.value} не уложилось — '
-                                     f'{type(error).__name__}: {error}; перекачка продолжается')
-            pending = None
+        return spawn_kernel_task(self.projection.writer_async, name=f'room:{self.room_id.value}.sender',
+                                 loop=kernel.event_loop, kernel=kernel)
 
     # --- вверх ---
 
-    async def _receiver(self):
+    def _pump_up(self, message):
+        """Сообщение ребёнка — в ленту-зеркало «добавить, если нет» (под флагом проекции: вниз не вернётся)."""
         activities = self.manager.kernel.activities
-        while True:
-            try:
-                message = await self.channel.pop_message_async()
-            except (TransportClosedError, TransportProtocolError):
-                return
-            token = PUMPING.set(self.room_id)
-            try:
-                if activities.kernel_activity_exists_atomic(self.room_id):
-                    activities.kernel_add_message_if_absent_atomic(self.room_id, message)
-            finally:
-                PUMPING.reset(token)
+        if activities.kernel_activity_exists_atomic(self.room_id):
+            activities.kernel_add_message_if_absent_atomic(self.room_id, message)
 
     # --- жизнь ---
 
@@ -177,7 +129,7 @@ class RemoteRoom:
             kernel.channels.kernel_send_globals_snapshot_atomic(self.channel)
         sender = self.start_sender()
         try:
-            await self._receiver()                   # до конца потока ребёнка: принятое до него — в ленте
+            await self.projection.reader_async()     # до конца потока ребёнка: принятое до него — в ленте
         finally:
             sender.cancel()
         code = await self.child.terminate_async(kernel.settings.transport_kill_timeout)
@@ -191,7 +143,7 @@ class RemoteRoom:
         tail = self.child.stderr_tail.decode('utf-8', 'replace').strip()
         reason = self.channel.close_reason if self.channel is not None else None
         text = f'процесс комнаты завершился не штатно: код выхода {code}'
-        if self._backlog_overflow:
+        if self.projection.overflowed:
             text += (f' (очередь вниз переполнена: ребёнок не читал, потолок '
                      f'{self.manager.kernel.settings.room_outbox_messages})')
         elif reason not in (None, CLOSE_EOF):

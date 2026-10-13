@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Фикстура стенда процессной комнаты (ТЗ 1.14 §3 п.4, часть А): тулы и комнатный тул стенда — у родителя и у
 ребёнка одни и те же; у ребёнка дополнительно — минимальная сторона канала: захват в `init`, корневая по
-`launch_params`, перекачка «лента корневой ↔ канал», снос по `finish` и концу потока, остановка по смерти корневой.
+`launch_params`, перекачка «лента корневой ↔ канал» проекцией ядра (`FeedProjection`, ТЗ 1.15ж, пакет 4.12), снос по
+`finish` и концу потока, остановка по смерти корневой.
 Это фикстура теста ядра, не двойник бутстрапа: настроек корня, `keep_alive` и автора `stdin` у неё нет."""
 
 
@@ -13,7 +14,7 @@ def init(ctx):
     state.CTX = ctx
     state.ROOM_ID = None
     state.ROOT_ID = None
-    state.OUTBOX.clear()
+    state.PROJECTION = state.WRITER = None
     state.SENT.clear()
     state.SHUTTING_DOWN = False
     flow.register_tools(ctx)
