@@ -21,6 +21,7 @@ from kernel import system_acts
 from kernel.events import FORM_SYNC
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.settings import LEFTOVER_DISCARD, LEFTOVER_POLICIES, LEFTOVER_WARN
+from kernel.tasks import schedule_or_defer_kernel_task
 from kernel.workers.errors import (RemoteLeaseExpiredError, RemoteWorkerError, RemoteWorkerPoolClosedError,
                                    RemoteWorkerStoppedError)
 from kernel.workers.events import (REASON_CLEAR_FAILED, REASON_EXPIRED, REASON_LEAKED, REASON_LEFTOVERS,
@@ -30,7 +31,7 @@ from kernel.workers.worker import MODE_PROCESS, MODES, STOP_EMERGENCY, STOP_HYBR
 from sync.async_floor import AsyncAutoResetEvent, AsyncLock, AsyncSemaphore
 from sync.async_pool import AsyncObjectPool
 from sync.errors import PoolClosedError, WaitExhaustedError
-from sync.tasks import spawn_task
+from sync.tasks import TaskHandle
 
 __all__ = ['RemoteWorkerPool', 'WorkerLease', 'LEFTOVER_DISCARD', 'LEFTOVER_WARN']
 
@@ -396,7 +397,10 @@ class WorkerLease:
         self._activity = AsyncAutoResetEvent(name=f'workers.{worker.name}.lease_activity', quantum=pool._quantum)
         self._watchdog = None
         if pool.lease_idle_timeout is not None:
-            self._watchdog = spawn_task(self._watch, name=f'workers.{worker.name}.lease_watchdog')
+            # Сторож аренды — фоновая задача без ожидающего: дверью ядра с докладом о падении (WP-03).
+            self._watchdog = schedule_or_defer_kernel_task(
+                pool._kernel, TaskHandle(f'workers.{worker.name}.lease_watchdog'), self._watch, (),
+                context=pool._owner_context.copy(), reason=f'аренде воркера «{worker.name}»')
 
     def _alive(self):
         return not self._closed and self._pool._open()

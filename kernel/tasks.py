@@ -23,7 +23,7 @@ import contextvars
 from kernel.action_context import ActionFrame, FRAME_TASK, frame_scope
 from kernel.atomic import detached_context
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
-from sync.tasks import TaskHandle, schedule_task
+from sync.tasks import TaskHandle, schedule_task, spawn_task
 
 
 async def _framed(name, fn, args):
@@ -49,6 +49,21 @@ def report_task_failure(kernel, handle):
             SEVERITY_ERROR, 'kernel.task_failed',
             f'задача ядра «{failed.name}» упала: {type(error).__name__}: {error}', source='kernel')
     return handle.set_failure_handler(on_failed)
+
+
+def awaited_task_handle(name):
+    """Ручка задачи, исход которой разбирает ожидающий (ТЗ 1.15ж, пакет 3.2: WP-02): ошибка уже доставлена ждущему
+    `result`/`result_async` — доклада ядра о «фоновой» задаче нет (канон 080 §2 п.2 — доклад только задачам без явного
+    ожидания)."""
+    handle = TaskHandle(name)
+    handle.set_failure_handler(lambda failed: None)
+    return handle
+
+
+def spawn_task_without_kernel(fn, *args, name):
+    """Задача стороны без ядра (воркер, приёмопередатчик без ядра): докладывать некому, исход разбирает вызывающий.
+    Единственная дверь голой постановки слоя вне `kernel/tasks.py` (правило линтера `kernel_bare_task`)."""
+    return spawn_task(fn, *args, name=name)
 
 
 def spawn_kernel_task(fn, *args, name, loop, on_done=None, context=None, kernel=None):

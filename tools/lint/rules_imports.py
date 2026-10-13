@@ -100,6 +100,7 @@ SRC_006 = 'architecture_006_sync_primitives §6а (голые примитивы
 SRC_041 = 'concept_041_external_acts / discipline_plate п.6 (внешний мир — только актами)'
 SRC_060_TASKS = 'architecture_060_modules §«Фоновые задачи» (задачи модуля — только дверью контекста; голый spawn_task запрещён)'
 SRC_060 = 'architecture_060_modules §«зависимости» (сторонних пакетов не бывает)'
+SRC_080_TASKS = 'architecture_080_errors §2 п.2 (фоновые задачи без ожидающего — с докладом о падении) / ТЗ 1.15ж пакет 3.1'
 SRC_078 = 'discipline_plate п.5 (сериализация одна, своя, бинарная — 078)'
 SRC_PLATE_8 = 'discipline_plate п.8 (оповещения ядра вместо print/логов; логгера в системе нет)'
 SRC_LICENSE = 'CLAUDE.md «Перед сдачей» + tools/license_header.toml'
@@ -154,6 +155,23 @@ def _check_module_bare_task(unit):
         full = dotted(node.func) or (node.func.id if isinstance(node.func, ast.Name) else None)
         if full and full.split('.')[-1] in BARE_TASK_NAMES and not full.startswith('ctx.'):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_MODULE_BARE_TASK, full))
+    return out
+
+
+#: Голую постановку слоя в ядре держит только дверь задач (пакет 3.1 ТЗ 1.15ж).
+KERNEL_TASK_DOOR = 'kernel/tasks.py'
+
+
+def _check_kernel_bare_task(unit):
+    if unit.rel == KERNEL_TASK_DOOR:
+        return []
+    out = []
+    for node in ast.walk(unit.tree):
+        if isinstance(node, ast.ImportFrom) and not node.level and node.module == 'sync.tasks':
+            for alias in node.names:
+                if alias.name in BARE_TASK_NAMES:
+                    out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_KERNEL_BARE_TASK,
+                                         f'from sync.tasks import {alias.name}'))
     return out
 
 
@@ -410,6 +428,11 @@ RULE_MODULE_BARE_TASK = Rule(
     'фоновые задачи модуль рождает только дверью контекста kernel_spawn_task_non_atomic: голая spawn_task слоя '
     'уносит в задачу флаги замка и обработчика постановщика и не даёт ей кадра и доклада о падении',
     _check_module_bare_task)
+RULE_KERNEL_BARE_TASK = Rule(
+    'kernel_bare_task', SRC_080_TASKS, (AREA_KERNEL,),
+    'задачи ядра ставятся только дверью kernel/tasks.py: голая spawn_task слоя не даёт доклада о падении (080 §2 '
+    'п.2), ожидаемые — с признаком «исход разбирает ожидающий», сторона без ядра — spawn_task_without_kernel',
+    _check_kernel_bare_task)
 RULE_WORLD = Rule(
     'outside_world_outside_acts', SRC_041, NO_WORLD_AREAS,
     'всё взаимодействие с внешней средой — только актами внешнего взаимодействия: время, случайность, pid, '
@@ -492,7 +515,7 @@ RULE_LAUNCH_READS = Rule(
     _check_launch_reads)
 
 RULES = [
-    RULE_LAUNCH_READS, RULE_THREADS, RULE_MODULE_BARE_TASK, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES, RULE_THIRD_PARTY,
+    RULE_LAUNCH_READS, RULE_THREADS, RULE_MODULE_BARE_TASK, RULE_KERNEL_BARE_TASK, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES, RULE_THIRD_PARTY,
     RULE_SERIALIZER,
     RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT, RULE_SYNC_WORLD,
 ]

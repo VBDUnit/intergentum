@@ -30,7 +30,7 @@ from kernel.transport.channel import TransportChannel
 from sync.async_floor import AsyncLock, AsyncQueue
 from sync.base import validate_sanity
 from sync.errors import WaitExhaustedError
-from sync.tasks import TaskHandle, spawn_task
+from sync.tasks import TaskHandle
 
 
 def _severities():
@@ -99,7 +99,8 @@ class Transceiver:
             return schedule_or_defer_kernel_task(self._kernel, TaskHandle(task_name), self._read_loop, (),
                                                  context=contextvars.copy_context(),
                                                  reason=f'создании приёмопередатчика «{self._name}»')
-        return spawn_task(self._read_loop, name=task_name)
+        from kernel.tasks import spawn_task_without_kernel
+        return spawn_task_without_kernel(self._read_loop, name=task_name)
 
     def _kernel_alive(self):
         return self._kernel is None or self._kernel.is_alive()

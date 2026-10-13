@@ -20,7 +20,7 @@ import os
 from kernel import system_acts
 from kernel.serialization.structural import (BODY_FILE_REF, DetachedUnpackContext, KernelUnpackContext, PackModes,
                                              RECIPIENT_PROCESS_WITHOUT_KERNEL, StructureError)
-from kernel.tasks import schedule_or_defer_kernel_task
+from kernel.tasks import awaited_task_handle, schedule_or_defer_kernel_task
 from kernel.transport import (KIND_ERROR, ChildProcess, NativeTransportProtocol, Transceiver, TransportClosedError,
                               TransportError)
 from kernel.workers.errors import (RemoteObjectError, RemoteProtocolError, RemoteTaskError, RemoteTaskTimeoutError,
@@ -35,7 +35,6 @@ from kernel.workers.tasks import (CallMethodTask, CallTask, ClearObjectsTask, Cr
 from sync.atomic import Atomic
 from sync.async_floor import AsyncManualResetEvent
 from sync.errors import WaitExhaustedError
-from sync.tasks import TaskHandle, spawn_task
 from sync.threads import run_blocking
 
 MODE_PROCESS = 'process'
@@ -136,8 +135,9 @@ class ProcessWorkerBackend(WorkerBackend):
         return self._kernel.is_alive()
 
     async def _in_owner(self, fn, *args):
-        handle = schedule_or_defer_kernel_task(self._kernel, TaskHandle(f'workers.{self._name}.{fn.__name__}'), fn, args,
-                                               context=self._owner_context, reason=f'работе воркера «{self._name}»')
+        handle = schedule_or_defer_kernel_task(self._kernel, awaited_task_handle(f'workers.{self._name}.{fn.__name__}'),
+                                               fn, args, context=self._owner_context,
+                                               reason=f'работе воркера «{self._name}»')
         try:
             return await handle.result_async(self._kernel_alive, self._quantum)
         except asyncio.CancelledError:
@@ -205,7 +205,9 @@ class ProcessWorkerBackend(WorkerBackend):
         if timeout is None:
             return await link.pop_object_async()
         deadline = system_acts.monotonic() + timeout
-        handle = spawn_task(link.pop_object_async, name=f'workers.{self._name}.reply')
+        handle = schedule_or_defer_kernel_task(self._kernel, awaited_task_handle(f'workers.{self._name}.reply'),
+                                               link.pop_object_async, (), context=contextvars.copy_context(),
+                                               reason=f'ответе воркера «{self._name}»')
         try:
             return await handle.result_async(lambda: system_acts.monotonic() < deadline, self._quantum)
         except WaitExhaustedError:
@@ -336,7 +338,9 @@ class InProcessWorkerBackend(WorkerBackend):
                 reply = await self._execute(copy)
             else:
                 deadline = system_acts.monotonic() + timeout
-                handle = spawn_task(self._execute, copy, name=f'workers.{self._name}.in_process')
+                handle = schedule_or_defer_kernel_task(
+                    self._kernel, awaited_task_handle(f'workers.{self._name}.in_process'), self._execute, (copy,),
+                    context=contextvars.copy_context(), reason=f'задаче воркера «{self._name}» в процессе')
                 try:
                     reply = await handle.result_async(lambda: system_acts.monotonic() < deadline, self._quantum)
                 except WaitExhaustedError:

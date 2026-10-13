@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 46. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
+Правил: 47. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
 
 | Правило | Области | Источник канона | Что запрещает |
 |---|---|---|---|
@@ -33,6 +33,7 @@
 | `globals_segment_outside_acts` | `kernel/`, `modules/` | globals-manager §1 догма 1 / architecture_040_kernel §5.2 (глобальные — только актами global.var.*) | сегмент глобальных переменных мимо актов: разделяемая память — внешняя среда; читать, писать, создавать и удалять переменные — только актами global.var.* (обёртки kernel_global_* зовут их же) |
 | `identity_outside_action_context` | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_040_kernel §2.1 (идентичность — из ActionContext, одно место) + architecture_060 «Имя модуля» | вывод идентичности вызывающего мимо kernel/action_context.py (current_module() or …, литерал «kernel»): владение — только current_identity() и KERNEL_IDENTITY |
 | `json_outside_protocol` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `launch/` | discipline_plate п.5 (сериализация одна, своя, бинарная — 078) | json вне границы чужого протокола: JSON живёт только там, где его требует чужая сторона (конфиги и конверты MCP, HTTP-API провайдеров, текст вызовов тулов от модели); внутри системы — 078 |
+| `kernel_bare_task` | `kernel/` | architecture_080_errors §2 п.2 (фоновые задачи без ожидающего — с докладом о падении) / ТЗ 1.15ж пакет 3.1 | задачи ядра ставятся только дверью kernel/tasks.py: голая spawn_task слоя не даёт доклада о падении (080 §2 п.2), ожидаемые — с признаком «исход разбирает ожидающий», сторона без ядра — spawn_task_without_kernel |
 | `kernel_class_prefix_outside_kernel` | `modules/`, `sync/` | architecture_000_overview §«конвенции имён» (п.1, FIX v10.3) | класс с префиксом Kernel вне ядра: префикс — привилегия ядра, по нему видно критическую подсистему |
 | `kernel_config_door` | `kernel/` | ТЗ 1.15е-0 §3 / architecture_040_kernel §5.4 (настройки ядра извне: одна ручка kernel_config_async) | ручка настроек ядра не на месте или не того класса: семейство kernel_config_* объявляется в подсистеме KernelConfig, на контексте модуля и в его протоколе, классом _async (исключение — kernel_config_pending_atomic) |
 | `kernel_function_postfix` | `kernel/`, `kernel/acts/builtin/` | architecture_000_overview §«постфиксная реформа» | функция ядра без классового постфикса: имя обязано нести _atomic / _long_atomic / _non_atomic / _async |
