@@ -13,7 +13,7 @@
 import itertools
 
 from kernel.entities.chunks import TextChunk
-from kernel.lib.tokens import CharClassTokenEstimator, TextTokenEstimator
+from kernel.lib.tokens import DEFAULT_ESTIMATOR, TextTokenEstimator
 from kernel.lib.type_hints import normalize_type_hint
 from kernel.multimodal.errors import EffectorExecutionError
 
@@ -22,17 +22,12 @@ UNCOUNTED = -1
 CACHE_PREFIX = 'multimodal.tokens'
 
 
-def _estimator_name(estimator):
-    profile = getattr(estimator, 'profile', None)
-    return f'{type(estimator).__qualname__}:{profile.name}' if profile is not None else type(estimator).__qualname__
-
-
 class TokenCounter:
     """Подсчёт токенов менеджера; оценщик по умолчанию — классы символов с эталонным профилем."""
 
     def __init__(self, manager):
         self._manager = manager
-        self._estimator = CharClassTokenEstimator()
+        self._estimator = DEFAULT_ESTIMATOR
 
     @property
     def estimator(self):
@@ -51,7 +46,7 @@ class TokenCounter:
 
     def _key(self, chunk, estimator, upper_bound):
         if isinstance(chunk, TextChunk):
-            return (CACHE_PREFIX, 'text', _estimator_name(estimator), bool(upper_bound))
+            return (CACHE_PREFIX, 'text', estimator.cache_key, bool(upper_bound))
         try:
             # Поколение реестра в ключе (вердикт 4.4, MM-09б): снятый или заменённый анализатор делает число чужим.
             return (CACHE_PREFIX, 'binary', normalize_type_hint(chunk.type_hint), self._manager.generation.get())
@@ -77,7 +72,7 @@ class TokenCounter:
         if isinstance(chunk, TextChunk):
             value = self.estimate_text(chunk.text, estimator=estimator, upper_bound=upper_bound)
         else:
-            analyzer = self._manager._registry.get(f'get_{key[2]}_tokens')
+            analyzer = self._manager.kernel_get_effector_atomic(f'get_{key[2]}_tokens')
             if analyzer is None:
                 return unknown
             ok, structure = analyzer.try_invoke(chunk)   # функции токенов синхронны: отказ попытки — «не посчитано»

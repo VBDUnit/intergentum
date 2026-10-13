@@ -65,6 +65,10 @@ class EffectorRouter:
         if not isinstance(source, str) or not isinstance(target, str) or not source or not target:
             raise EffectorRouteError('маршрут ищется между подсказками типов — непустыми строками')
         source, target = source.casefold(), target.casefold()
+        if source == target:
+            # Вердикт 4.6 (а), ТЗ 1.15ж, пакет 4.13 (MM-12.1): преобразовывать нечего — петля a→b→a маршрутом не
+            # считается, вызывающему — ошибка, а не цепочка.
+            raise EffectorRouteError(f'маршрут {source} → {target}: тип источника и цели один — преобразовывать нечего')
         steps = self._default_steps if max_steps is None else max_steps
         if isinstance(steps, bool) or not isinstance(steps, int) or not 1 <= steps <= MAX_STEPS_LIMIT:
             raise EffectorRouteError(f'максимум звеньев маршрута — 1..{MAX_STEPS_LIMIT}, получено {steps!r}')
@@ -83,10 +87,9 @@ class EffectorRouter:
         return self._chain(names)
 
     def _chain(self, names):
-        registry = self._manager._registry
         links = []
         for name in names:
-            effector = registry.get(name)
+            effector = self._manager.kernel_get_effector_atomic(name)
             if effector is None:
                 raise EffectorRouteError(f'звено маршрута «{name}» снято')
             links.append(effector)
@@ -106,8 +109,8 @@ class EffectorRouter:
         return chain
 
     def _announce(self, source, target, names):
-        registry = self._manager._registry
-        lossy = [name for name in names if registry.get(name) is not None and registry.get(name).lossy]
+        effectors = [self._manager.kernel_get_effector_atomic(name) for name in names]
+        lossy = [effector.name for effector in effectors if effector is not None and effector.lossy]
         text = f'{source} → {target}: {" → ".join(names)}'
         self._manager._notify(SEVERITY_INFO, 'multimodal.route_built', text)
         if lossy:
@@ -123,7 +126,7 @@ class EffectorRouter:
             kinds.add(KIND_ANALYZER)
         if use_generators:
             kinds.add(KIND_GENERATOR)
-        effectors = [e for e in self._manager._registry.values()
+        effectors = [e for e in self._manager.kernel_get_effectors_atomic()
                      if e.routable and e.KIND in kinds and e.name not in self._excluded and e.is_alive
                      and (not synchronous or e.can_run_sync(preferred))]
         analyzers = [e for e in effectors if e.KIND == KIND_ANALYZER]

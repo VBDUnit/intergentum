@@ -20,6 +20,15 @@ class RouterTest(MultimodalAsyncCase):
     def route(self, kernel, source, target, **kwargs):
         return kernel.multimodal.kernel_find_route_non_atomic(source, target, **kwargs)
 
+    async def test_a_route_from_a_type_to_itself_is_an_error(self):
+        """Вердикт 4.6 (а), ТЗ 1.15ж, пакет 4.13 (MM-12.1): маршрут «тип → тот же тип» не ищется — петля a→b→a не
+        «маршрут», а ошибка вызывающего."""
+        kernel = self.make_kernel()
+        self.converter(kernel, 'converter_test_ab', 'test/a', 'test/b')
+        self.converter(kernel, 'converter_test_ba', 'test/b', 'test/a')
+        with self.assertRaises(EffectorRouteError):
+            self.route(kernel, 'test/a', 'TEST/A')
+
     async def test_chain_of_registered_converters(self):
         kernel = self.make_kernel()
         self.converter(kernel, 'converter_test_ab', 'test/a', 'test/b')

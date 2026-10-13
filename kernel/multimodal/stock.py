@@ -8,15 +8,13 @@
 конце, плейсхолдер), обрезка до размера, разрезание. Классы сеансов — уровня модуля (сторона без ядра).
 """
 from kernel.entities.chunks import TextChunk
-from kernel.lib.tokens import CharClassTokenEstimator
+from kernel.lib.tokens import DEFAULT_ESTIMATOR
 from kernel.lib.type_hints import TEXT_PLAIN
 from kernel.multimodal.effectors import Analyzer, Processor
 from kernel.multimodal.schema import Field, Schema
 from kernel.multimodal.session import SingleShotSession
 
 MODES = ('start', 'middle', 'end')
-#: Оценщик токенов стокового анализатора — тот же метод и профиль, что у функций токенов менеджера по умолчанию.
-_ESTIMATOR = CharClassTokenEstimator()
 
 
 def _texts(input):
@@ -74,7 +72,7 @@ class TextLengthSession(SingleShotSession):
 
 class TextTokensSession(SingleShotSession):
     def process(self, input, parameters):
-        return {'value': _ESTIMATOR.estimate(input.text)}
+        return {'value': DEFAULT_ESTIMATOR.estimate(input.text)}
 
 
 class BinarySizeSession(SingleShotSession):

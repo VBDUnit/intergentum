@@ -79,6 +79,41 @@ class TokenFunctionsTest(MultimodalAsyncCase):
         self.assertEqual(multimodal.kernel_get_chunk_tokens_non_atomic(text), plain, 'кеш различает оценщик и режим')
 
 
+class EstimatorIdentityTest(MultimodalAsyncCase):
+    """ТЗ 1.15ж, пакет 4.13 (MM-09а, MM-11): ключ кеша различает оценщика по профилю целиком, не по имени профиля;
+    стоковый анализатор текста и функции токенов менеджера считают одним оценщиком по умолчанию."""
+
+    async def test_two_profiles_with_one_name_do_not_share_the_cache(self):
+        kernel = self.make_kernel()
+        multimodal = kernel.multimodal
+        text = self.text('Проверка ключа кеша: одно имя профиля, разные коэффициенты')
+        light = CharClassTokenEstimator(TokenProfile.derive(O200K, name='o200k', cyrillic=0.1))
+        heavy = CharClassTokenEstimator(TokenProfile.derive(O200K, name='o200k', cyrillic=0.9))
+        first = multimodal.kernel_get_chunk_tokens_non_atomic(text, estimator=light)
+        second = multimodal.kernel_get_chunk_tokens_non_atomic(text, estimator=heavy)
+        self.assertEqual((first, second), (light.estimate(text.text), heavy.estimate(text.text)))
+        self.assertNotEqual(first, second)
+
+    async def test_equal_profiles_share_the_cache(self):
+        kernel = self.make_kernel()
+        multimodal = kernel.multimodal
+        text = self.text('abc')
+        multimodal.kernel_get_chunk_tokens_non_atomic(text, estimator=CharClassTokenEstimator())
+        self.assertEqual(multimodal.cached_chunk_tokens(text), CharClassTokenEstimator().estimate('abc'),
+                         'оценщик по умолчанию и равный ему — один ключ')
+
+    async def test_stock_analyzer_and_manager_count_with_one_default_estimator(self):
+        from kernel.lib.tokens import DEFAULT_ESTIMATOR
+        kernel = self.make_kernel()
+        multimodal = kernel.multimodal
+        self.assertIs(multimodal.tokens.estimator, DEFAULT_ESTIMATOR)
+        text = self.text('Один оценщик на систему: стоковый анализатор и функции токенов')
+        analyzer = multimodal.kernel_get_effector_atomic('analyzer_text_tokens')
+        ok, structure = analyzer.try_invoke(text)
+        self.assertTrue(ok)
+        self.assertEqual(structure['value'], multimodal.kernel_get_chunk_tokens_non_atomic(text))
+
+
 class BinaryCacheGenerationTest(MultimodalAsyncCase):
     """ТЗ 1.15ж, пакет 2.2 (MM-09б, вердикт 4.4): ключ кеша токенов бинарного чанка несёт поколение реестра
     эффекторов — снятие или замена анализатора делает кешированное число недействительным."""

@@ -318,6 +318,13 @@ class KernelMultimodalManager(KernelSubsystem):
     def kernel_get_effectors_atomic(self):
         return tuple(self._registry.values())
 
+    @atomic_operation('multimodal.get_effector')
+    def kernel_get_effector_atomic(self, name):
+        """Эффектор по имени (регистр не важен) или `None` — не зарегистрирован. Дверь и для вспомогательных объектов
+        подсистемы (маршрутизатор, функции токенов): приватный реестр менеджера они не читают (ТЗ 1.15ж, пакет 4.13:
+        MM-12.5)."""
+        return self._registry.get(name.casefold()) if isinstance(name, str) else None
+
     @atomic_operation('multimodal.build_chain')
     def kernel_build_chain_atomic(self, names):
         """Цепочка руками из имён эффекторов — с проверкой совместимости звеньев (как у маршрутизатора)."""
@@ -325,7 +332,7 @@ class KernelMultimodalManager(KernelSubsystem):
             raise EffectorChainError('звенья цепочки — список или кортеж имён эффекторов')
         links = []
         for name in names:
-            effector = self._registry.get(name.casefold()) if isinstance(name, str) else None
+            effector = self.kernel_get_effector_atomic(name)
             if effector is None:
                 raise EffectorChainError(f'звено «{name}» не зарегистрировано')
             links.append(effector)

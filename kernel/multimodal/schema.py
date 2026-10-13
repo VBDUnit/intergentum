@@ -56,7 +56,9 @@ def check_structure(value, *, max_bytes, max_depth):
 
 
 def _walk(value, path, depth, max_depth, budget, active):
-    if isinstance(value, (str, bytes, bytearray)):
+    # Байты — только неизменяемые `bytes`, как в строгом поле схемы (ТЗ 1.15ж, пакет 4.13: MM-12.3): `bytearray`
+    # падает в «вне набора структуры» ниже.
+    if isinstance(value, (str, bytes)):
         budget[0] -= len(value.encode('utf-8')) if isinstance(value, str) else len(value)
         if budget[0] < 0:
             raise StructureError(f'{path}: структура больше потолка размера — бинарщине место в чанке')

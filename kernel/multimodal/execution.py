@@ -200,16 +200,17 @@ class EffectorExecution:
         finally:
             self.leave(effector, held)
 
-    async def invoke_async(self, effector, input, parameters, preferred, lease=None, held=False):
+    async def invoke_async(self, effector, input, parameters, preferred, lease=None, held=False, quiet=False):
         """`lease` — аренда вызывающего (цепочки): пуловое исполнение идёт на ней, своей аренды не берётся;
-        `held` — звено уже удерживается цепочкой."""
+        `held` — звено уже удерживается цепочкой; `quiet` — о месте вопреки желанию уже сообщено (цепочка сообщает
+        один раз на звено при разметке, не на каждый элемент: ТЗ 1.15ж, пакет 4.13, MM-08)."""
         manager = self._manager
         self.enter(effector, held)
         try:
             with self._frame(effector):
                 value = self.check_input(effector, input)
                 params = self.check_parameters(effector, parameters)
-                if self.place_of(effector, preferred) == EXECUTION_POOL_ONLY:
+                if self.place_of(effector, preferred, quiet) == EXECUTION_POOL_ONLY:
                     task = (self.session_path(effector), value, params)
                     try:
                         if lease is not None:
@@ -238,8 +239,8 @@ class EffectorExecution:
         self._require_sync(effector, preferred)
         return SyncSessionHandle(self, effector, input, parameters, held)
 
-    def session_async(self, effector, input, parameters, preferred, lease=None, held=False):
-        return AsyncSessionHandle(self, effector, input, parameters, preferred, lease, held)
+    def session_async(self, effector, input, parameters, preferred, lease=None, held=False, quiet=False):
+        return AsyncSessionHandle(self, effector, input, parameters, preferred, lease, held, quiet)
 
 
 class _HandleBase:
@@ -331,9 +332,10 @@ class AsyncSessionHandle(_HandleBase):
     здесь же; в пуле — удалённый объект на арендованном воркере (ключ лимита — имя эффектора). С арендой вызывающего
     (цепочка) объект создаётся на ней, своей аренды сеанс не берёт и чужую не возвращает."""
 
-    def __init__(self, execution, effector, input, parameters, preferred, lease=None, held=False):
+    def __init__(self, execution, effector, input, parameters, preferred, lease=None, held=False, quiet=False):
         super().__init__(execution, effector, input, parameters, held)
         self._preferred = preferred
+        self._quiet = quiet
         self._in_pool = False
         self._scope = None
         self._lease = lease
@@ -361,7 +363,7 @@ class AsyncSessionHandle(_HandleBase):
             with execution._frame(effector):
                 value = execution.check_input(effector, self._input)
                 params = execution.check_parameters(effector, self._parameters)
-                self._in_pool = execution.place_of(effector, self._preferred) == EXECUTION_POOL_ONLY
+                self._in_pool = execution.place_of(effector, self._preferred, self._quiet) == EXECUTION_POOL_ONLY
                 if self._in_pool and self._lease is None:
                     scope = manager.pool.lease_async(key=effector.name)
                     try:

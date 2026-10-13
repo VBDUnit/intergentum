@@ -32,6 +32,14 @@ class StructureRulesTest(FmaosTestCase):
         shared = {'k': 1}
         check_structure({'a': shared, 'b': shared}, max_bytes=1024, max_depth=8)   # повтор — не цикл
 
+    def test_bytearray_is_one_rule_in_and_out_of_the_schema(self):
+        """ТЗ 1.15ж, пакет 4.13 (MM-12.3): изменяемые байты в структуре — отказ и вне схемы, и в строгом поле `bytes`
+        (структура неизменяема по построению; лояльное приведение входа — отдельный сорт проверки)."""
+        with self.assertRaises(StructureError):
+            check_structure({'value': bytearray(b'\x19\x92')}, max_bytes=1024, max_depth=8)
+        with self.assertRaises(StructureError):
+            Schema((Field('value', 'bytes'),)).check({'value': bytearray(b'\x19\x92')})
+
     def test_lenient_coercion_by_schema(self):
         schema = Schema((Field('width', 'float'), Field('count', 'int'), Field('data', 'bytes'),
                          Field('items', 'list'), Field('note', 'str', default='-')))

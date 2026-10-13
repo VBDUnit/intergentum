@@ -243,7 +243,8 @@ class EffectorChain:
         groups, run = [], []
         execution = self._manager.execution
         for link in self._links:
-            fusible = fuse and execution.place_of(link, preferred, quiet=True) == EXECUTION_POOL_ONLY
+            # Место звена вопреки желанию — одно INFO за исполнение цепочки здесь, звенья дальше молчат (MM-08).
+            fusible = execution.place_of(link, preferred) == EXECUTION_POOL_ONLY and fuse
             if fusible:
                 run.append(link)
                 continue
@@ -302,7 +303,8 @@ class EffectorChain:
         try:
             async with _AsyncClosing(upstream):
                 if link.input_stream:
-                    async with execution.session_async(link, None, parameters, preferred, lease, held=True) as session:
+                    async with execution.session_async(link, None, parameters, preferred, lease, held=True,
+                                                       quiet=True) as session:
                         async for item in upstream:
                             for produced in await session.feed_async(item):
                                 yield produced
@@ -311,12 +313,13 @@ class EffectorChain:
                     return
                 async for item in upstream:
                     if link.output_stream:
-                        async with execution.session_async(link, item, parameters, preferred, lease,
-                                                           held=True) as session:
+                        async with execution.session_async(link, item, parameters, preferred, lease, held=True,
+                                                           quiet=True) as session:
                             async for produced in session:
                                 yield produced
                     else:
-                        yield await execution.invoke_async(link, item, parameters, preferred, lease, held=True)
+                        yield await execution.invoke_async(link, item, parameters, preferred, lease, held=True,
+                                                           quiet=True)
         except Exception as error:
             raise _note(error, link)
 

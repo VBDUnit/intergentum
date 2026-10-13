@@ -10,7 +10,8 @@ import re
 import tempfile
 
 from kernel.events import FORM_SYNC
-from kernel.multimodal import (EXECUTION_POOL_ONLY, Analyzer, Converter, EffectorChainError, EffectorExecutionError,
+from kernel.notifications import SEVERITY_INFO
+from kernel.multimodal import (EXECUTION_POOL_ONLY, PREFER_IN_PROCESS, Analyzer, Converter, EffectorChainError, EffectorExecutionError,
                                Field, Generator, Processor, Schema)
 from kernel.workers import WORKER_ACQUIRED
 from tests.contract.kernel.multimodal_manager import samples
@@ -108,6 +109,30 @@ class ChainTest(MultimodalAsyncCase):
             self.chain(kernel)
         with self.assertRaises(EffectorChainError):
             self.chain(kernel, 'processor_text_ghost')
+
+
+class PlaceInfoTest(MultimodalAsyncCase):
+    """ТЗ 1.15ж, пакет 4.13 (MM-08): «желаемое место проигнорировано» — одно INFO на звено за исполнение цепочки, не
+    на каждый элемент потока; прямой вызов эффектора по-прежнему сообщает сам."""
+
+    async def test_a_stream_through_a_pool_only_link_against_the_wish_gives_one_info(self):
+        kernel = self.make_kernel()
+        self.register(kernel, Processor(name='processor_text_frames', session=samples.Frames, types=TEXT,
+                                        output_stream=True, parameters=(Field('start', 'int', default=0),)))
+        self.register(kernel, Processor(name='processor_text_pid', session=samples.PidText, types=TEXT,
+                                        execution=EXECUTION_POOL_ONLY))
+        chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_frames', 'processor_text_pid'))
+        for fuse in (True, False):
+            before = len(self._infos(kernel))
+            items = [c.text async for c in chain.iterate_async(self.text('19'), preferred_execution=PREFER_IN_PROCESS,
+                                                                 fuse=fuse)]
+            self.assertEqual(len(items), 19)
+            self.assertEqual(len(self._infos(kernel)) - before, 1, f'одно INFO на исполнение (fuse={fuse})')
+
+    @staticmethod
+    def _infos(kernel):
+        return [n for n in kernel.notifications.ring_snapshot()
+                if n.code == 'multimodal.preferred_execution_ignored' and n.severity == SEVERITY_INFO]
 
 
 class FusionTest(MultimodalAsyncCase):

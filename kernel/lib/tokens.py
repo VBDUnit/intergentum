@@ -110,6 +110,13 @@ class TextTokenEstimator:
     def upper_bound(self, text):
         return self.estimate(text)
 
+    @property
+    def cache_key(self):
+        """Чем оценщик различается в ключе кеша токенов чанка (арх 043 §7: «ключ различает оценщика»). По умолчанию —
+        сам экземпляр: два разных оценщика никогда не делят число; оценщик с настройками-значением (профилем)
+        переопределяет ключ, чтобы равные делили кеш (ТЗ 1.15ж, пакет 4.13: MM-09а)."""
+        return self
+
 
 def _script(code):
     if code < 0x250 or 0x1E00 <= code < 0x1F00:
@@ -148,6 +155,12 @@ class CharClassTokenEstimator(TextTokenEstimator):
     @property
     def profile(self):
         return self._profile
+
+    @property
+    def cache_key(self):
+        """Класс и профиль целиком (неизменяемый, хешируемый): одно имя профиля с разными коэффициентами — разные
+        ключи, равные профили — один."""
+        return (type(self), self._profile)
 
     def estimate(self, text):
         return math.ceil(self._total(text))
@@ -235,3 +248,8 @@ class CharClassTokenEstimator(TextTokenEstimator):
         if per_char is not None:
             return len(run) * per_char
         return len(run.encode('utf-8')) * profile.other_per_utf8_byte
+
+
+#: Оценщик токенов текста по умолчанию — один на систему: им считают функции токенов менеджера мультимодальности и
+#: стоковый анализатор `analyzer_text_tokens` (концепт 043: «тем же оценщиком»; ТЗ 1.15ж, пакет 4.13: MM-11).
+DEFAULT_ESTIMATOR = CharClassTokenEstimator()

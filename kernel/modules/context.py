@@ -1017,6 +1017,10 @@ class ModuleContext:
     def kernel_get_effectors_atomic(self):
         return self._invoke(self._kernel.multimodal.kernel_get_effectors_atomic)
 
+    @atomic_door
+    def kernel_get_effector_atomic(self, name):
+        return self._invoke(self._kernel.multimodal.kernel_get_effector_atomic, name)
+
     @non_atomic_door
     def kernel_get_message_tokens_non_atomic(self, message, fallback=None, *, estimator=None, upper_bound=False):
         return self._invoke(self._kernel.multimodal.kernel_get_message_tokens_non_atomic, message, fallback, estimator=estimator, upper_bound=upper_bound)
