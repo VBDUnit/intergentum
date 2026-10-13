@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "176c1c416b31401ffd56d37ac74f7ce7"
+kernel_hash = "b91a655ded6bbfe2c55b1be66cf38364"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -117,12 +117,12 @@ kernel_hash = "176c1c416b31401ffd56d37ac74f7ce7"
 "kernel/lib/wildcards.py" = "77d0820bf4b88f7cda49e6ab914fd217"
 "kernel/lock.py" = "96b71b60f907678dbc6c14a588f2f333"
 "kernel/modules/__init__.py" = "f67f879ca4f9d7ccf5a3fcd4311ad65a"
-"kernel/modules/context.py" = "6de01a57faeb027831e23376bec831e9"
+"kernel/modules/context.py" = "9bb265ae4a9e176423aa06a8c6f23755"
 "kernel/modules/discovery.py" = "a6700bf50609ab7eda75b3a257d71955"
 "kernel/modules/doors.py" = "ea43a18d6f838ac5170b66d6c95972dd"
 "kernel/modules/errors.py" = "9b0b93457d50d97728aeb651a8e7e67f"
 "kernel/modules/loader.py" = "3512a11b09dd1a50223fe30e69ddd882"
-"kernel/modules/manager.py" = "3b8867ed9981b373dca7e1ffb72750c4"
+"kernel/modules/manager.py" = "380df02f55e70cea384e25dea4216476"
 "kernel/modules/model.py" = "04eb81b7d1c4660d9db3060556e5490a"
 "kernel/modules/protocol.py" = "8b5719c544d94412535e25b6fd5cfb1c"
 "kernel/multimodal/__init__.py" = "f01a30d943c2e620fd7be23dbbef76c7"

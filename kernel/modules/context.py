@@ -15,11 +15,15 @@
 любой вызов, включая оповещение, — `ModuleContextDeadError` с именем модуля-зомби. Непередаваем: экземпляр среди
 аргументов публичной функции отвергает менеджер модулей (`ModuleContextTransferError`).
 """
+import functools
+
+from kernel.action_context import identity_of
 from kernel.modules.doors import (async_door, atomic_door, check_context_doors, check_target, long_atomic_door,
                                   non_atomic_door)
-from kernel.modules.errors import ModuleContextDeadError
+from kernel.modules.errors import ModuleContextDeadError, ModuleUnloadingError
 from kernel.rules.model import NOT_PROVIDED
 from kernel.tools.model import RoomToolRootCreateParameters
+from sync.busy_cell import BusyCell
 from sync.collections_rw import ReadWriteList
 
 #: Виды записей журнала регистраций (порядок снятия при выгрузке — обратный журналу).
@@ -35,9 +39,11 @@ JOURNAL_SUBSCRIPTION = 'subscriptions'
 JOURNAL_STDIO_HANDLE = 'stdio_handle'
 #: Контексты захвата снимков (ТЗ 1.15 §1 п.5): ключ — сам контекст; не освобождённый модулем снимает ядро.
 JOURNAL_CAPTURE_CONTEXT = 'capture_contexts'
+#: Жетон блокировки запуска процессов (ТЗ 1.15ж, пакет 2.8: M-04, вердикт 5.2) — снимается за модулем при выгрузке.
+JOURNAL_SPAWN_BLOCK = 'spawn_blocks'
 JOURNAL_KINDS = (JOURNAL_EVENT_KIND, JOURNAL_ACT, JOURNAL_SHADOW, JOURNAL_ASSERTION, JOURNAL_EFFECTOR,
                  JOURNAL_PUBLIC_FUNCTION, JOURNAL_TOOL, JOURNAL_SUBSCRIPTION, JOURNAL_STDIO_HANDLE,
-                 JOURNAL_CAPTURE_CONTEXT)
+                 JOURNAL_CAPTURE_CONTEXT, JOURNAL_SPAWN_BLOCK)
 
 #: Двери ядра, которых у контекста нет по построению: сигнал цикла от `main`, дверь загрузки, швы автоснятия и
 #: внутренние операции менеджеров (ТЗ §1 п.16). Менеджер блоков — скрытая подсистема: наружу только двери без блока.
@@ -84,6 +90,20 @@ CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_set
                                   'kernel_unregister_public_function_atomic', 'kernel_spawn_task_non_atomic'))
 
 
+def _registration(method):
+    """Регистрирующий делегат: операция и запись журнала — внутри ячейки регистраций контекста; модуль выгружается —
+    `ModuleUnloadingError` до операции (ТЗ 1.15ж, пакет 2.8: M-05)."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        if not self._registrations.try_enter():
+            raise ModuleUnloadingError(f'модуль «{self._name}» выгружается: новых регистраций нет')
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            self._registrations.leave()
+    return wrapper
+
+
 class ModuleContext:
     """Пропуск модуля: идентичность, журнал регистраций, делегаты всех дверей ядра."""
 
@@ -95,6 +115,10 @@ class ModuleContext:
         self._name = module_name
         self._alive = True
         self._journal = ReadWriteList(f'modules.journal.{module_name}')
+        #: Ячейка регистраций (ТЗ 1.15ж, пакет 2.8: M-05): регистрирующий делегат входит в неё на время «операция +
+        #: запись журнала»; пометка «выгружается» закрывает её, и менеджер ждёт ушедших в окне, прежде чем снимать
+        #: остатки — ни одной регистрации мимо журнала и ни одной после снятия остатков.
+        self._registrations = BusyCell()
 
     @property
     def module_name(self):
@@ -125,11 +149,28 @@ class ModuleContext:
     async def _invoke_async(self, fn, *args, **kwargs):
         return await check_target(fn)(*args, **kwargs)
 
+    def _close_registrations(self):
+        """Пометка «выгружается»: новых регистраций нет; ушедшие в операцию дописывают журнал (зовёт менеджер)."""
+        self._registrations.retire()
+
+    def _registrations_in_flight(self):
+        return self._registrations.entries
+
+    @staticmethod
+    def _journal_key(key):
+        # Имена — без регистра (M-06): регистрация «Leaky.Probe» и снятие «leaky.probe» — одна запись.
+        return key.casefold() if isinstance(key, str) else key
+
     def _journal_add(self, kind, key):
-        self._journal.append((kind, key))
+        self._journal.append((kind, self._journal_key(key)))
 
     def _journal_drop(self, kind, key):
+        key = self._journal_key(key)
         self._journal.remove_first_where(lambda item: item[0] == kind and item[1] == key)
+
+    def _journal_has(self, kind, key):
+        key = self._journal_key(key)
+        return self._journal.index_where(lambda item: item[0] == kind and item[1] == key) >= 0
 
     def _journal_snapshot(self):
         """Снимок журнала в порядке регистрации (кортеж пар «вид, ключ»)."""
@@ -163,6 +204,7 @@ class ModuleContext:
         return self._invoke(self._manager.kernel_spawn_task_non_atomic, self._name, fn, args, name, awaited)
 
     @atomic_door
+    @_registration
     def kernel_register_public_function_atomic(self, name, function, description, function_class):
         result = self._invoke(self._manager.kernel_register_public_function_atomic, name, function, description,
                               function_class)
@@ -178,6 +220,7 @@ class ModuleContext:
     # --- snapshots (1.15б) ---
 
     @atomic_door
+    @_registration
     def kernel_create_capture_context_atomic(self, settings):
         """Контекст захвата снимков от имени модуля; в журнал регистраций — сам контекст."""
         context = self._invoke(self._kernel.snapshots.kernel_create_capture_context_atomic, settings)
@@ -272,8 +315,11 @@ class ModuleContext:
     # --- kernel ---
 
     @atomic_door
+    @_registration
     def kernel_block_process_spawn_atomic(self):
-        return self._invoke(self._kernel.kernel_block_process_spawn_atomic)
+        token = self._invoke(self._kernel.kernel_block_process_spawn_atomic)
+        self._journal_add(JOURNAL_SPAWN_BLOCK, token)
+        return token
 
     @atomic_door
     def kernel_get_boot_record_atomic(self):
@@ -335,7 +381,9 @@ class ModuleContext:
 
     @atomic_door
     def kernel_unblock_process_spawn_atomic(self, token):
-        return self._invoke(self._kernel.kernel_unblock_process_spawn_atomic, token)
+        result = self._invoke(self._kernel.kernel_unblock_process_spawn_atomic, token)
+        self._journal_drop(JOURNAL_SPAWN_BLOCK, token)
+        return result
 
 
     # --- lock ---
@@ -366,18 +414,24 @@ class ModuleContext:
         return self._invoke(self._kernel.acts.kernel_get_acts_atomic)
 
     @atomic_door
+    @_registration
     def kernel_get_or_register_act_atomic(self, name, body, categories, arguments, sync, description, *, kind='bare', visibility='public', wrapper=None):
         result = self._invoke(self._kernel.acts.kernel_get_or_register_act_atomic, name, body, categories, arguments, sync, description, kind=kind, visibility=visibility, wrapper=wrapper)
-        self._journal_add(JOURNAL_ACT, name)
+        # В журнал — только свой акт, и один раз (M-03): чужой видимый акт модуль не регистрировал, свой существующий
+        # уже записан при первой регистрации.
+        if result.owner == identity_of(self._name) and not self._journal_has(JOURNAL_ACT, name):
+            self._journal_add(JOURNAL_ACT, name)
         return result
 
     @atomic_door
+    @_registration
     def kernel_register_act_atomic(self, name, body, categories, arguments, sync, description, *, kind='bare', visibility='public', wrapper=None):
         result = self._invoke(self._kernel.acts.kernel_register_act_atomic, name, body, categories, arguments, sync, description, kind=kind, visibility=visibility, wrapper=wrapper)
         self._journal_add(JOURNAL_ACT, name)
         return result
 
     @atomic_door
+    @_registration
     def kernel_shadow_act_atomic(self, name, body, *, wrapper=None, kind=None):
         result = self._invoke(self._kernel.acts.kernel_shadow_act_atomic, name, body, wrapper=wrapper, kind=kind)
         self._journal_add(JOURNAL_SHADOW, name)
@@ -424,6 +478,7 @@ class ModuleContext:
         return self._invoke(self._kernel.events.kernel_get_subscriptions_atomic, name)
 
     @atomic_door
+    @_registration
     def kernel_register_event_kind_atomic(self, name, description, scope):
         result = self._invoke(self._kernel.events.kernel_register_event_kind_atomic, name, description, scope)
         self._journal_add(JOURNAL_EVENT_KIND, name)
@@ -436,6 +491,7 @@ class ModuleContext:
         return result
 
     @atomic_door
+    @_registration
     def kernel_subscribe_atomic(self, name, handler, form, priority=0, emits=()):
         result = self._invoke(self._kernel.events.kernel_subscribe_atomic, name, handler, form, priority, emits)
         self._journal_add(JOURNAL_SUBSCRIPTION, result)
@@ -771,6 +827,7 @@ class ModuleContext:
         return self._invoke(self._kernel.channels.kernel_check_stdio_handle_is_captured_atomic)
 
     @atomic_door
+    @_registration
     def kernel_try_capture_stdio_handle_atomic(self):
         result = self._invoke(self._kernel.channels.kernel_try_capture_stdio_handle_atomic)
         if result is not None:
@@ -811,6 +868,7 @@ class ModuleContext:
         return self._invoke(self._kernel.rules.kernel_parse_assertion_tree_non_atomic, source, format, name=name, strict=strict)
 
     @atomic_door
+    @_registration
     def kernel_register_assertion_atomic(self, name, body, schema, sync_allowed, description, *, prose=None, can_run_sync=None, body_async=None, awaits=False, disable_code_protection_because_author_guarantees_safety=False):
         result = self._invoke(self._kernel.rules.kernel_register_assertion_atomic, name, body, schema, sync_allowed, description, prose=prose, can_run_sync=can_run_sync, body_async=body_async, awaits=awaits, disable_code_protection_because_author_guarantees_safety=disable_code_protection_because_author_guarantees_safety)
         self._journal_add(JOURNAL_ASSERTION, name)
@@ -872,24 +930,28 @@ class ModuleContext:
         return self._invoke(self._kernel.tools.kernel_get_tools_in_group_atomic, group)
 
     @atomic_door
+    @_registration
     def kernel_register_agent_room_tool_atomic(self, name, description, arguments, root, *, aliases=(), group=None, meta=(), visible=True, required=True, default_timeout, timeout_text=None):
         result = self._invoke(self._kernel.tools.kernel_register_agent_room_tool_atomic, name, description, arguments, root, aliases=aliases, group=group, meta=meta, visible=visible, required=required, default_timeout=default_timeout, timeout_text=timeout_text)
         self._journal_add(JOURNAL_TOOL, name)
         return result
 
     @atomic_door
+    @_registration
     def kernel_register_simple_tool_atomic(self, name, body, description, arguments, categories, *, external, compress_prompt=None, meta=(), aliases=(), group=None, visible=True, required=True, wraps_next_call=False, default_timeout, timeout_text=None):
         result = self._invoke(self._kernel.tools.kernel_register_simple_tool_atomic, name, body, description, arguments, categories, external=external, compress_prompt=compress_prompt, meta=meta, aliases=aliases, group=group, visible=visible, required=required, wraps_next_call=wraps_next_call, default_timeout=default_timeout, timeout_text=timeout_text)
         self._journal_add(JOURNAL_TOOL, name)
         return result
 
     @atomic_door
+    @_registration
     def kernel_register_tool_atomic(self, name, body, description, arguments=(), *, aliases=(), group=None, external=False, meta=(), visible=True, required=True, wraps_next_call=False, default_timeout, timeout_text=None):
         result = self._invoke(self._kernel.tools.kernel_register_tool_atomic, name, body, description, arguments, aliases=aliases, group=group, external=external, meta=meta, visible=visible, required=required, wraps_next_call=wraps_next_call, default_timeout=default_timeout, timeout_text=timeout_text)
         self._journal_add(JOURNAL_TOOL, name)
         return result
 
     @atomic_door
+    @_registration
     def kernel_register_tool_room_tool_atomic(self, name, description, arguments=(), root=RoomToolRootCreateParameters(), *, aliases=(), group=None, meta=(), visible=True, required=True, default_timeout, timeout_text=None):
         result = self._invoke(self._kernel.tools.kernel_register_tool_room_tool_atomic, name, description, arguments, root, aliases=aliases, group=group, meta=meta, visible=visible, required=required, default_timeout=default_timeout, timeout_text=timeout_text)
         self._journal_add(JOURNAL_TOOL, name)
@@ -963,6 +1025,7 @@ class ModuleContext:
         return self._invoke(self._kernel.multimodal.kernel_normalize_type_hint_atomic, hint)
 
     @atomic_door
+    @_registration
     def kernel_register_effector_atomic(self, effector):
         result = self._invoke(self._kernel.multimodal.kernel_register_effector_atomic, effector)
         self._journal_add(JOURNAL_EFFECTOR, effector.name)

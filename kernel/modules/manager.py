@@ -22,14 +22,16 @@ from kernel import system_acts
 from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_PUBLIC_FUNCTION, FRAME_TASK, current_identity,
                                    frame_scope)
 from kernel.atomic import KernelGateError, atomic_operation, detached_context
+from kernel.acts.errors import ActNotRegisteredError, ActRegistrationError
 from kernel.entities.meta import CARRIER_MODULE, Meta
+from kernel.events.errors import EventKindError, SubscriptionError
 from kernel.lib.names import check_identifier, check_not_kernel_name
 from kernel.lib.toml_update import TomlUpdateError
 from kernel.lib.validation import ValidationError, validate
 from kernel.integrity import IntegrityChecker, digest
 from kernel.modules import discovery, loader
 from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPTURE_CONTEXT, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
-                                    JOURNAL_STDIO_HANDLE,
+                                    JOURNAL_SPAWN_BLOCK, JOURNAL_STDIO_HANDLE,
                                     JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
                                     ModuleContext)
 from kernel.modules.errors import (ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError,
@@ -54,6 +56,7 @@ from sync.atomic import Atomic
 from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle
 from kernel.multimodal.errors import EffectorInUseError, EffectorNotRegisteredError
+from kernel.rules.errors import AssertionRegistrationError
 
 
 class _ModuleRecord:
@@ -424,6 +427,7 @@ class KernelModuleManager(KernelSubsystem):
     @atomic_operation('modules.mark_unloading')
     def _mark_unloading_atomic(self, record):
         record.state = STATE_UNLOADING
+        record.context._close_registrations()          # новых регистраций нет (M-05)
         self._emit(MODULE_UNLOADING, lambda: ModuleEventPayload(module=record.name, state=STATE_UNLOADING))
 
     @atomic_operation('modules.mark_unloaded')
@@ -444,6 +448,9 @@ class KernelModuleManager(KernelSubsystem):
             error_text = self._call_protocol(record, 'unload', record.context)
             if error_text is not None:
                 self._notify(SEVERITY_ERROR, 'modules.unload_failed', f'unload модуля «{name}» упал: {error_text}')
+            # Регистрации, вошедшие до пометки, дописывают журнал (атомарные — микросекунды): снимок журнала — после.
+            await wait_idle_async(self._kernel, self._calls_changed,
+                                  lambda: record.context._registrations_in_flight() > 0, deadline, self._quantum_value())
             self._remove_leftovers(record)
             self._sweep_owner(record)
             self._kernel.acts.kernel_drop_quarantine_atomic(name)
@@ -553,9 +560,14 @@ class KernelModuleManager(KernelSubsystem):
                 return kernel.channels.kernel_release_stdio_handle_of_atomic(record.name)
             if kind == JOURNAL_CAPTURE_CONTEXT:
                 return kernel.snapshots.kernel_release_capture_context_atomic(key)
+            if kind == JOURNAL_SPAWN_BLOCK:
+                return kernel.kernel_unblock_process_spawn_atomic(key)
         except (ToolNotFoundError, EffectorNotRegisteredError, PublicFunctionNotFoundError):
             return False
-        except Exception as error:                       # снятие остатка не должно сорвать выгрузку — громко
+        except (ActRegistrationError, ActNotRegisteredError, SubscriptionError, EventKindError,
+                AssertionRegistrationError) as error:
+            # Ошибки владения и состояния снимаемой записи — громко, выгрузка продолжается; прочее — программная
+            # ошибка ядра, ей не место в строке оповещения: пусть падает (M-10).
             self._notify(SEVERITY_ERROR, 'modules.auto_remove_failed',
                          f'модуль «{record.name}»: не удалось снять {kind} «{key}»: {type(error).__name__}: {error}')
             return False
