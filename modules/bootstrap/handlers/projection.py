@@ -69,17 +69,30 @@ def offer(message):
         state.OUTBOX_SIGNAL.set_from_thread(state.LOOP)
 
 
+#: Пауза писателя при полной очереди записи канала (обратное давление): квант, после которого сообщение — снова.
+OVERFLOW_PAUSE = 0.05
+
+
 async def flush():
-    """Записать всё накопленное в канал (по сообщению; запись целиком — строкочитатели ждут строку немедленно)."""
+    """Записать всё накопленное в канал (по сообщению; запись целиком — строкочитатели ждут строку немедленно).
+    Очередь записи канала полна — сообщение не теряется и писатель не падает: пауза и повтор того же сообщения
+    (ТЗ 1.15ж, пакет 3.1: B-01 — иначе вывод вставал навсегда)."""
+    from kernel.channels.errors import ChannelOverflowError
     from kernel.transport import TransportClosedError
     while True:
         found, message = state.OUTBOX.try_dequeue()
         if not found:
             return
-        try:
-            await state.HANDLE.send_message_async(message)
-        except TransportClosedError:
-            return                                  # собеседник ушёл: писать некуда, конец входа решит судьбу
+        while True:
+            try:
+                await state.HANDLE.send_message_async(message)
+                break
+            except ChannelOverflowError:
+                if state.HANDLE.is_closed:
+                    return
+                await state.OUTBOX_SIGNAL.try_wait_for(OVERFLOW_PAUSE)
+            except TransportClosedError:
+                return                              # собеседник ушёл: писать некуда, конец входа решит судьбу
 
 
 async def writer():
