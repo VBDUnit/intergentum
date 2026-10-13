@@ -12,6 +12,7 @@
 import asyncio
 
 from sync.errors import WaitExhaustedError
+from kernel.activities import ACTIVITY_DELETED_EVENT, MESSAGE_ADDED_EVENTS
 from kernel.notifications import SEVERITY_CRITICAL, SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from modules.bootstrap import schema, state
 from modules.bootstrap.handlers import projection
@@ -236,13 +237,12 @@ async def _apply_role(role):
                                  f'роль «{role}» не установлена: у модуля ролей нет функции {ROLES_SET}')
 
 
-#: Операции, добавляющие сообщение в ленту, — выход проекции (бутстрап §16 `after_message_added`).
-ADD_EVENTS = ('after_kernel_add_message_atomic', 'after_kernel_insert_message_after_atomic',
-              'after_kernel_insert_message_at_atomic', 'after_kernel_add_tool_call_message_atomic',
-              'after_kernel_replace_or_add_message_atomic', 'after_kernel_add_message_if_absent_atomic')
+#: Операции, добавляющие сообщение в ленту, — выход проекции (бутстрап §16 `after_message_added`): перечень ядра, из
+#: объявлений операций, пачка в том числе (ТЗ 1.15ж, пакет 1.5).
+ADD_EVENTS = MESSAGE_ADDED_EVENTS
 #: Финал исполнения тула (финальное сообщение корневой-тула) и удаление активности (смерть корневой комнаты).
 TOOL_FINISHED = 'tool_activity_finished_atomic'
-ACTIVITY_DELETED = 'after_kernel_delete_activity_atomic'
+ACTIVITY_DELETED = ACTIVITY_DELETED_EVENT
 
 
 def _start_projection():

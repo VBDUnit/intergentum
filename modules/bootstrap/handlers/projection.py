@@ -9,6 +9,7 @@
 сообщение с автором `stdin`. Владельческие объекты канала — отдельная задача: `finish` — снос корневой.
 Конец входа: метка `bootstrap.keep_alive` у корневой — читатель гаснет, комната живёт; нет метки — снос корневой.
 """
+from kernel.activities import added_messages
 from kernel.entities.message import Message, ServiceAuthor
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from modules.bootstrap import schema, state
@@ -24,11 +25,13 @@ def _is_root_feed(activity_id):
 # --- выход ---
 
 def on_root_feed_added(payload):
-    """Синхронный обработчик добавления сообщения: в ленту корневой — в очередь вывода (и всё)."""
-    message = payload.message
-    if message is None or not _is_root_feed(payload.activity_id) or state.PUMPING.get():
+    """Синхронный обработчик добавления сообщения: в ленту корневой — в очередь вывода (и всё); одиночное добавление
+    и пачка — одинаково, в порядке операции."""
+    if state.PUMPING.get():
         return None
-    offer(message)
+    for activity_id, message in added_messages(payload):
+        if _is_root_feed(activity_id):
+            offer(message)
     return None
 
 
