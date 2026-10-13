@@ -42,7 +42,8 @@ from kernel.snapshots.model import (CONTAINER_BODIES_REFUSE, CONTAINER_BODIES_ST
                                     MODULE_STATE_LOAD, SNAPSHOT_LOADED, SNAPSHOT_LOADING, TOOL_ACTIVITY_RESTORING,
                                     LoadParamsError, MaterializedConsumedError, SnapshotCollisionError,
                                     SnapshotContainerBodiesError, SnapshotLoadedPayload, SnapshotLoadingPayload,
-                                    SnapshotMergeRulesError, SnapshotRoomSelectionError, ToolRestoringPayload)
+                                    SnapshotMergeRulesError, SnapshotReferenceError, SnapshotRoomSelectionError,
+                                    ToolRestoringPayload)
 from kernel.snapshots.materialize import MaterializedWorld
 from kernel.snapshots.settings import LoadParams
 from kernel.snapshots.transport import ApplySnapshot
@@ -441,9 +442,15 @@ class SnapshotLoader:
                 label, fields = entry.label, entry.fields
                 if label == fr.LABEL_ACTIVITY_CREATED:
                     created = fields[0]
+                    if created.identifier in self._poured_set:
+                        continue                     # корневая локальной комнаты влита парой с комнатой — её запись за ней
                     self._classify((created,), allow_identity=self._params.mode == LOAD_ADD,
                                    free_after_clear=self._params.mode == LOAD_REPLACE)
-                    self._pour_structures((created,) if created.kind != ROOM else self._with_root(created))
+                    if created.kind == ROOM and created.isolation == ISOLATION_LOCAL:
+                        structures = self._with_root(created)
+                    else:                            # оболочка удалённой комнаты — одна, корневая живёт в ребёнке
+                        structures = (created,)
+                    self._pour_structures(structures)
                 elif label == fr.LABEL_ACTIVITY_REMOVED:
                     if self._tail_applies(fields[0]):
                         activities.kernel_finish_activity_atomic(fields[0])
@@ -476,16 +483,15 @@ class SnapshotLoader:
             check_deadline()
 
     def _with_root(self, room):
-        """Комната из хвоста: её корневая рождена той же записью-окном; хвост несёт обе записи — пара собирается при
-        встрече корневой (`_pour_structures` ждёт комнату и корневую в одном списке)."""
-        root = None
+        """Локальная комната из хвоста: её корневая рождена тем же окном, хвост несёт обе записи — пара вливается
+        при встрече комнаты (`_pour_structures` ждёт комнату и корневую в одном списке), запись корневой за ней —
+        пропуск. Корневой нет — невозможное: материализация это отвергла на фазе 1."""
         for frame in self._world.tail:
             for entry in frame:
                 if entry.label == fr.LABEL_ACTIVITY_CREATED and entry.fields[0].identifier == room.root_id:
-                    root = entry.fields[0]
-        if root is None:
-            raise SnapshotCollisionError(f'комната {room.identifier.value} хвоста без корневой {room.root_id}')
-        return (room, root)
+                    return (room, entry.fields[0])
+        raise SnapshotReferenceError(f'локальная комната {room.identifier.value} хвоста без корневой {room.root_id}: '
+                                     f'материализация обязана была это отвергнуть')
 
     def _replay_meta(self, delete, carrier_kind, carrier, area, name, owner, *rest):
         value = rest[0] if rest else None

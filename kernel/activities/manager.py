@@ -301,9 +301,13 @@ class KernelActivityManager(KernelSubsystem):
 
     @staticmethod
     def _feed_address(activity):
-        """Адрес ленты для журнала снимков: `(id владельца ленты, id комнаты)`. Лента комнаты — лента корневой
-        (концепт 030), в кадре она едет один раз, у корневой, — и записи об изменениях адресуют корневую, с какой бы
-        стороны к общей ленте ни обратились (событие ядра при этом несёт id, к которому обратились)."""
+        """Адрес ленты для журнала снимков: `(id владельца ленты, id комнаты)`. Лента локальной комнаты — лента
+        корневой (концепт 030), в кадре она едет один раз, у корневой, — и записи об изменениях адресуют корневую, с
+        какой бы стороны к общей ленте ни обратились (событие ядра при этом несёт id, к которому обратились). Лента
+        оболочки процессной комнаты — её зеркало: корневая живёт в ребёнке и в кадре родителя её нет по построению,
+        записи адресуют саму оболочку (ТЗ 1.15ж, пакет 1.6: snap-01)."""
+        if isinstance(activity, RemoteRoomActivity):
+            return activity.id, activity.room_id
         if isinstance(activity, RoomActivity):
             return activity.root_id, activity.id
         return activity.id, activity.room_id
@@ -968,8 +972,8 @@ class KernelActivityManager(KernelSubsystem):
         """`(id активности, сообщение)` по идентификатору сообщения во всех лентах мира либо `None` — обход реестра
         (переход меты сообщения из хвоста P адресует носитель без ленты); только ядру."""
         for activity in self._registry.values_snapshot():
-            if isinstance(activity, RoomActivity):
-                continue
+            if isinstance(activity, RoomActivity) and not isinstance(activity, RemoteRoomActivity):
+                continue                                     # лента локальной комнаты — у корневой; зеркало оболочки своё
             found, message = activity._feed.try_get(message_id)
             if found:
                 return activity.id, message
@@ -979,7 +983,7 @@ class KernelActivityManager(KernelSubsystem):
     def kernel_find_chunk_anywhere_atomic(self, chunk_id):
         """`(id активности, сообщение, чанк)` по идентификатору чанка во всех лентах мира либо `None`; только ядру."""
         for activity in self._registry.values_snapshot():
-            if isinstance(activity, RoomActivity):
+            if isinstance(activity, RoomActivity) and not isinstance(activity, RemoteRoomActivity):
                 continue
             for message in activity._feed.messages():
                 for chunk in message.chunks_non_atomic():

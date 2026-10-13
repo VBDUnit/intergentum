@@ -250,6 +250,11 @@ class Selection:
     def is_world(self):
         return self._rooms is None
 
+    def lookup(self, activity_id):
+        """Живая активность реестра по идентификатору или `None` (ушла)."""
+        found, activity = self._registry.try_get(activity_id)
+        return activity if found else None
+
     def contains(self, activity_id, room_id):
         """Активность в выборке: сама комната выборки, её жилец или жилец вложенной комнаты (по цепочке комнат)."""
         rooms = self._rooms
@@ -427,6 +432,17 @@ def coalesce(entries, selection, settings, context_id=None):
     messages = {}               # (id активности, id сообщения) → _MessageState
     metas = {}                  # (носитель, область, имя, владелец) → [seq, had, old, keep, new]
     globals_ = {}               # имя → [seq, has_previous, previous, deleted, value]
+    nested_mirrors = {}         # id оболочки → её лента едет вложенным кадром ребёнка (записи о зеркале — лишние)
+
+    def mirror_is_nested(activity_id):
+        """Сквозной контекст с комнатой в выборке: копия ленты оболочки одна — во вложенном кадре ребёнка (ТЗ 1.15
+        §1 п.33), записи журнала о зеркале у родителя в P не идут (ТЗ 1.15ж, пакет 1.6: snap-01)."""
+        nested = nested_mirrors.get(activity_id)
+        if nested is None:
+            activity = selection.lookup(activity_id) if settings.through else None
+            nested = nested_mirrors[activity_id] = activity is not None and feed_is_nested(settings, activity)
+        return nested
+
     for entry in entries:
         kind, data = entry.kind, entry.data
         if kind == ENTRY_ACTIVITY_CREATED:
@@ -443,7 +459,7 @@ def coalesce(entries, selection, settings, context_id=None):
             out.append((entry.seq, Planned(None, fr.activity_removed(activity_id.value, activity_kind, _id_text(room_id)))))
         elif kind in (ENTRY_MESSAGE_ADDED, ENTRY_MESSAGE_INSERTED):
             activity_id, room_id, message, index = data
-            if activity_id in born_activities or not selection.contains(activity_id, room_id):
+            if activity_id in born_activities or not selection.contains(activity_id, room_id) or mirror_is_nested(activity_id):
                 continue
             key = (activity_id, message.id)
             state = messages.get(key)
@@ -452,7 +468,7 @@ def coalesce(entries, selection, settings, context_id=None):
             state.born, state.position, state.message, state.removed_seq = kind, index, message, None
         elif kind == ENTRY_MESSAGE_REMOVED:
             activity_id, room_id, message_id = data
-            if activity_id in born_activities or not selection.contains(activity_id, room_id):
+            if activity_id in born_activities or not selection.contains(activity_id, room_id) or mirror_is_nested(activity_id):
                 continue
             key = (activity_id, message_id)
             state = messages.get(key)
@@ -461,7 +477,7 @@ def coalesce(entries, selection, settings, context_id=None):
             state.removed_seq = entry.seq
         elif kind == ENTRY_MESSAGE_CHANGED:
             activity_id, room_id, message, append_from, meta_changed, extended = data
-            if activity_id in born_activities or not selection.contains(activity_id, room_id):
+            if activity_id in born_activities or not selection.contains(activity_id, room_id) or mirror_is_nested(activity_id):
                 continue
             key = (activity_id, message.id)
             state = messages.get(key)

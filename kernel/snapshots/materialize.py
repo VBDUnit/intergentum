@@ -442,11 +442,14 @@ def _check_references(activities, tail):
             broken.append(f'активность {activity.identifier.value}: комнаты {activity.room_id} в кадре нет')
         prepared.append(activity)
     for index, frame in enumerate(tail, 1):
+        born_rooms = []
         for entry in frame:
             if entry.label == fr.LABEL_ACTIVITY_CREATED:
                 created = entry.fields[0]
                 known[created.identifier] = created
-                if created.kind != ROOM and created.room_id not in known:
+                if created.kind == ROOM:
+                    born_rooms.append(created)
+                elif created.room_id not in known:
                     broken.append(f'хвост №{index}: у рождённой {created.identifier.value} комнаты '
                                   f'{created.room_id} нет')
                 continue
@@ -457,6 +460,17 @@ def _check_references(activities, tail):
                 target = entry.fields[1]
             if target is not None and target not in known:
                 broken.append(f'хвост №{index}: запись 0x{entry.label:04X} адресует активность {target}, которой нет')
+        # Комната, рождённая в окне хвоста (ТЗ 1.15ж, пакет 1.6: snap-06): локальная — парой с корневой из того же
+        # окна (корневая именно этой комнаты), удалённая — одной оболочкой, корневая живёт в ребёнке.
+        for room in born_rooms:
+            root = known.get(room.root_id)
+            if room.isolation == ISOLATION_LOCAL:
+                if root is None or root.room_id != room.identifier:
+                    broken.append(f'хвост №{index}: у рождённой локальной комнаты {room.identifier.value} корневой '
+                                  f'{room.root_id} в том же окне нет')
+            elif root is not None:
+                broken.append(f'хвост №{index}: у рождённой оболочки {room.identifier.value} корневая {room.root_id} '
+                              f'в кадре родителя, а живёт она в ребёнке')
     if broken:
         raise SnapshotReferenceError('внутренние ссылки снимка порваны: ' + '; '.join(broken))
     return tuple(prepared)
