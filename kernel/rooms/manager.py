@@ -9,6 +9,8 @@
 комнаты здесь нет: они у менеджеров активностей и тулов."""
 import dataclasses
 
+from kernel import system_acts
+from kernel.activities import MESSAGE_ADDED_EVENTS, added_messages
 from kernel.activities.errors import IsolationNotSupportedError
 from kernel.atomic import atomic_operation
 from kernel.channels.kinds import LaunchParams
@@ -16,16 +18,16 @@ from kernel.entities.activity import (ISOLATION_CONTAINER, ISOLATION_PROCESS, SH
                                       RemoteRoomActivity)
 from kernel.entities.identifiers import IdentifierError, RoomId
 from kernel.events import FORM_SYNC
-from kernel.notifications import SEVERITY_WARNING
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.rooms.remote import RemoteRoom, remote_room_body_async
 from kernel.subsystem import KernelSubsystem
+from kernel.tasks import spawn_detached_kernel_task
 from sync.collections_rw import ReadWriteDict
 
-#: Операции, добавляющие сообщение в ленту, — их события «после» перекачка вниз отправляет ребёнку (030 §4.2 шаг 7:
-#: «сообщения, добавляемые в ленту комнаты-у-родителя»). Удаления и замены не зеркалируются (ТЗ 1.14 §1 п.13).
-ADD_EVENTS = ('after_kernel_add_message_atomic', 'after_kernel_insert_message_after_atomic',
-              'after_kernel_insert_message_at_atomic', 'after_kernel_add_tool_call_message_atomic',
-              'after_kernel_replace_or_add_message_atomic', 'after_kernel_add_message_if_absent_atomic')
+#: Перекачка вниз подписана на события «после» всех операций, кладущих сообщение в ленту (030 §4.2 шаг 7: «сообщения,
+#: добавляемые в ленту комнаты-у-родителя»), — перечень один у менеджера активностей, из объявлений операций, пачка
+#: в том числе (ТЗ 1.15ж, пакет 1.5). Удаления и замены не зеркалируются (ТЗ 1.14 §1 п.13).
+ADD_EVENTS = MESSAGE_ADDED_EVENTS
 #: Сколько исходов вышедших детей помнить для диагностики (код выхода по комнате): последние 256.
 FINISHED_MEMORY = 256
 
@@ -59,7 +61,6 @@ class KernelRoomManager(KernelSubsystem):
             self.reap(room)
         # Дедлайн жнеца — два шага по `transport_kill_timeout` (вежливо и после убийства) плюс закрытие: ждать дольше
         # нечего, жнец сам добивает группу процесса.
-        from kernel import system_acts
         stop = system_acts.monotonic() + 3 * self._kernel.settings.transport_kill_timeout
         for handle in self._reapers.values_snapshot():
             try:
@@ -121,7 +122,9 @@ class KernelRoomManager(KernelSubsystem):
         found, room = self._plans.try_get(room_id)
         if not found:
             raise RuntimeError(f'комната {room_id.value}: плана заказа нет — тело удалённой комнаты без создания')
-        self._live.set(room_id, room)                # сначала в живые, потом из плана: перекачка находит её всегда
+        # Сначала в живые, потом из плана; перекачка читает в обратном порядке (план, потом живые): записи идут под
+        # замками словарей, и «нет в плане» означает «в живых уже есть» — окна потери между двумя чтениями нет (CH-04).
+        self._live.set(room_id, room)
         self._plans.try_remove(room_id)
         self._mark_connecting_atomic(room_id)
         return room
@@ -179,9 +182,16 @@ class KernelRoomManager(KernelSubsystem):
         self._live.try_remove(room.room_id)
         if self._reapers.contains(room.room_id):
             return
-        from kernel.tasks import spawn_detached_kernel_task
         loop = self._kernel.event_loop
         if loop is None:
+            # Живой комнаты без цикла событий не бывает (тело — задача цикла); если всё же так — процесс убивается
+            # сразу и громко, а не остаётся сиротой за молчаливым возвратом (CH-12).
+            self._notify(SEVERITY_ERROR, 'rooms.reaper_without_loop',
+                         f'комната {room.room_id.value}: жнецу негде работать — цикла событий нет; процесс убит сразу')
+            if room.child is not None:
+                room.child.kill_non_atomic(tree=True)
+            self._remember(room)
+            self._detach(room)
             return
 
         def done(handle):
@@ -201,12 +211,20 @@ class KernelRoomManager(KernelSubsystem):
     # --- перекачка вниз ---
 
     def _on_added(self, payload):
-        found, room = self._live.try_get(payload.activity_id)
-        if not found:
-            found, room = self._plans.try_get(payload.activity_id)     # тело ещё не стартовало — очередь уже есть
-        if found and payload.message is not None:
-            room.offer_down(payload.message)
+        """Синхронный обработчик под замком: одиночное добавление и пачка — одинаково, в порядке операции."""
+        for activity_id, message in added_messages(payload):
+            room = self.remote_room_of(activity_id)
+            if room is not None:
+                room.offer_down(message)
         return None
+
+    def remote_room_of(self, room_id):
+        """Удалённая комната — ещё в плане (тело не стартовало, очередь вниз уже есть) или живая; `None` — нет.
+        Порядок чтения «план, потом живые» — обратный порядку записи `begin` (CH-04)."""
+        found, room = self._plans.try_get(room_id)
+        if not found:
+            found, room = self._live.try_get(room_id)
+        return room if found else None
 
     # --- диагностика (стенд) ---
 

@@ -50,6 +50,18 @@ class MessagesPayload(EventPayload):
     message_ids: tuple = ()
 
 
+def added_messages(payload):
+    """Пары `(activity_id, message)` события добавления в ленту — одиночной операции (`MessagePayload`) и пачки
+    (`MessagesPayload`) одинаково, в порядке операции; событие без сообщения — пусто. Один разбор на всех
+    подписчиков `MESSAGE_ADDED_EVENTS` (ТЗ 1.15ж, пакет 1.5: N-02)."""
+    if isinstance(payload, MessagesPayload):
+        return tuple(payload.items)
+    if isinstance(payload, MessagePayload):
+        return ((payload.activity_id, payload.message),) if payload.message is not None else ()
+    raise TypeError(f'нагрузка события добавления — MessagePayload или MessagesPayload, получено '
+                    f'{type(payload).__name__}')
+
+
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class MessageChangePayload(EventPayload):
     """Нагрузка «перед/после изменением сообщения»: флаги `data_changed`/`meta_changed`, описание изменения."""

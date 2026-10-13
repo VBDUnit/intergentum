@@ -31,6 +31,19 @@ class SettingsRootTest(BootstrapStandCase):
         self.assertEqual(code, 0, stderr)
         self.assertIn('ответ: привет', received, 'ответ корневой — на stdout строкой текстового протокола')
 
+    async def test_a_batch_into_the_root_feed_is_projected_whole_and_in_order(self):
+        """ТЗ 1.15ж, пакет 1.5 (N-02, B-02): пачка сообщений одной операцией в ленту корневой — обе строки на stdout,
+        в порядке пачки, до финала."""
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(**_root_tool('boot_batch'))
+        child = await self.spawn(kernel, modules, settings)
+        received = []
+        await self.lines_until(child, lambda lines: False, received)
+        code, stderr = await self.finish(child)
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual([line for line in received if line in ('пачка 1', 'пачка 2', 'готово')],
+                         ['пачка 1', 'пачка 2', 'готово'])
+
     async def test_projection_carries_input_and_filters_its_echo(self):
         kernel, _ = self.make_channels_kernel()
         modules, settings = self.module_set(**_root_tool('boot_echo'))

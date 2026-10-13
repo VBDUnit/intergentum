@@ -91,6 +91,15 @@ CREATE_LAUNCHED_ROOM = declare_operation_events('kernel_create_launched_room_ato
 DELETE = declare_operation_events('kernel_delete_activity_atomic')
 DELETE_ROOM = declare_operation_events('kernel_delete_room_long_atomic')
 
+#: События «после» операций, кладущих сообщение в ленту, — один перечень на все проекции ленты (перекачка вниз у
+#: процессных комнат, выход бутстрапа): выводится из объявлений, не из литералов, и дополняется вместе с ними
+#: (ТЗ 1.15ж, пакет 1.5: CH-08, B-02, N-02). Замены и удаления — не добавления. Нагрузка одиночных — `MessagePayload`,
+#: пачки — `MessagesPayload`; разбирать их одинаково — `added_messages` из `kernel.activities.model`.
+MESSAGE_ADDED_EVENTS = (ADD[1], ADD_IF_ABSENT[1], ADD_MULTI[1], INSERT_AFTER[1], INSERT_AT[1], REPLACE_OR_ADD[1],
+                        TOOL_CALL[1])
+#: Событие «активность удалена» — для тех, кто ждёт смерти корневой (бутстрап).
+ACTIVITY_DELETED_EVENT = DELETE[1]
+
 #: Дедлайн сноса комнаты: 30 с — снос конечен по построению (дерево), а дольше под замком мир стоять не должен.
 DELETE_ROOM_DEADLINE = 30.0
 #: Порция итеративного поиска по умолчанию — 256 сообщений: между порциями замки коллекций отпускаются.

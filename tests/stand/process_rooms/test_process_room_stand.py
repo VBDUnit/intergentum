@@ -197,3 +197,22 @@ class GlobalsStandTest(ProcessRoomStandCase):
         await self.gone(kernel, room_id)
         self.assertIn('заполнено', log)
         self.assertEqual(kernel.globals.kernel_global_try_get_atomic('fill_11')[0], True)
+
+
+class BatchStandTest(ProcessRoomStandCase):
+    async def test_a_batch_added_to_the_room_feed_reaches_the_child_in_order(self):
+        """ТЗ 1.15ж, пакет 1.5 (CH-15, N-02): пачка сообщений (`kernel_add_multi_messages_atomic`) в ленту процессной
+        комнаты у родителя уходит ребёнку целиком и в порядке пачки — наравне с одиночными добавлениями."""
+        kernel = self.make_parent()
+        logs = self.mirror_log(kernel)
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_agent_room_atomic(None, AgentActivityParams(), 'process')
+            kernel.activities.kernel_add_multi_messages_atomic(((room_id, text('привет пачка 1')), (room_id, text('привет пачка 2'))))
+            kernel.activities.kernel_add_message_atomic(room_id, text('привет одиночное'))
+        self.assertTrue(await wait_until_async(lambda: 'эхо: привет одиночное' in logs[room_id], CHILD_DEADLINE))
+        echoes = [line for line in logs[room_id] if line.startswith('эхо: ')]
+        self.assertEqual(echoes[:3], ['эхо: привет пачка 1', 'эхо: привет пачка 2', 'эхо: привет одиночное'], 'пачка дошла, в порядке пачки')
+        with as_module('tester'):
+            kernel.activities.kernel_add_message_atomic(room_id, text('стоп'))
+        await self.gone(kernel, room_id)
+        self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)

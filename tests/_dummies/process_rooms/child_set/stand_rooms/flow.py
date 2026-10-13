@@ -3,6 +3,7 @@
 """Тулы стенда и сторона ребёнка процессной комнаты (фикстура теста ядра, ТЗ 1.14 §3 п.4)."""
 import asyncio
 
+from kernel.activities import MESSAGE_ADDED_EVENTS, added_messages
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from modules.stand_rooms import state
@@ -12,9 +13,7 @@ DESCRIPTION = {'ru': 'тул стенда', 'en': 'stand tool'}
 LAUNCH_TIMEOUT = 30.0
 #: Квант ожиданий фикстуры.
 QUANTUM = 0.05
-ADD_EVENTS = ('after_kernel_add_message_atomic', 'after_kernel_insert_message_after_atomic',
-              'after_kernel_insert_message_at_atomic', 'after_kernel_add_tool_call_message_atomic',
-              'after_kernel_replace_or_add_message_atomic')
+ADD_EVENTS = MESSAGE_ADDED_EVENTS
 
 
 def _argument(name, optional=False):
@@ -169,9 +168,11 @@ def register_tools(ctx):
 
 def _on_root_feed_added(payload):
     """Выход проекции: добавленное в ленту корневой — в очередь вверх; положенное перекачкой — не возвращать."""
-    if payload.activity_id not in (state.ROOM_ID, state.ROOT_ID) or state.PUMPING.get() or payload.message is None:
+    if state.PUMPING.get():
         return None
-    _enqueue(payload.message)
+    for activity_id, message in added_messages(payload):
+        if activity_id in (state.ROOM_ID, state.ROOT_ID):
+            _enqueue(message)
     return None
 
 

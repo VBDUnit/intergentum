@@ -175,13 +175,17 @@ class ChildProcess:
             self._exit_code = code
         return code
 
-    async def kill_async(self, *, tree=False):
+    def kill_non_atomic(self, *, tree=False):
         """`True` — сигнал послан; `False` — процесс уже завершён. `tree=True` — вместе с потомками (процесс запущен
-        с `new_group`): группа добивается и после выхода лидера, пока его талон не погашен уборкой."""
+        с `new_group`): группа добивается и после выхода лидера, пока его талон не погашен уборкой. Акт `proc.kill`
+        синхронный — цикл событий не нужен (жнец без цикла, ТЗ 1.15ж, пакет 1.5)."""
         try:
             return bool(self._kill_act.run(self._handles.process, tree).value)
         except TalonError:
             return False
+
+    async def kill_async(self, *, tree=False):
+        return self.kill_non_atomic(tree=tree)
 
     # --- закрытие ---
 

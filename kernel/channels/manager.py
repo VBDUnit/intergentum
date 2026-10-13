@@ -16,7 +16,6 @@
 видов запросов — `register_request_handler` (обычные — задачей цикла, поточные — в потоке читателя с отложенным
 ответчиком); идентичность мира — здесь (`world_identity`), лок и кадры берут её отсюда.
 """
-import asyncio
 import collections
 import dataclasses
 
@@ -43,7 +42,7 @@ from kernel.serialization.structural import PackNeedsAsyncError, StructureError,
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
 from sync.async_floor import AsyncManualResetEvent
-from sync.base import resolve_quantum
+from sync.base import in_loop_thread, resolve_quantum
 from sync.collections_concurrent import ConcurrentDict
 from sync.collections_rw import ReadWriteDict
 from sync.tasks import TaskHandle
@@ -221,7 +220,7 @@ class KernelChannelManager(KernelSubsystem):
         иначе ошибка в канале во время «замри» вешала бы его до самоотпуска вместе с «отомри»."""
         if not self._kernel.is_alive():
             return
-        if asyncio._get_running_loop() is not None:
+        if in_loop_thread():
             self._notify(severity, code, text)
             return
         schedule_or_defer_kernel_task(self._kernel, TaskHandle(f'channels.notify:{code}'), self._notify_async,
@@ -595,7 +594,7 @@ class KernelChannelManager(KernelSubsystem):
         """Захват канала вверх модулем (ТЗ 1.14 §1 п.3): только из его `init`; эксклюзивно — занято или канала
         нет: `None`. Владение — до выгрузки модуля (снимает ядро по журналу регистраций)."""
         module = current_module()
-        if module is None or current_identity() != module.casefold() or not self._in_init_of(module):
+        if module is None or not self._in_init_of(module):
             raise StdioCaptureError('захват канала процесса — только из init модуля: владение каналом вверх '
                                     'задаётся при загрузке и держится до выгрузки')
         if self._uplink is None or self._owner is not None:

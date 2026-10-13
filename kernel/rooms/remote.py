@@ -5,25 +5,34 @@
 Ядерный код, действующий от имени ядра (процесс и канал мира принадлежат ядру), под кадром тела комнатного тула:
 запуск системы самой собой → канал мира над пайпами ребёнка → объект `launch_params` (и слепок глобальных
 контейнеру) → перекачка: вверх — сообщения ребёнка в ленту-зеркало операцией «добавить, если нет» под флагом
-перекачки; вниз — добавления в ленту комнаты у родителя (кроме положенных самой перекачкой) отправителем-задачей →
+перекачки; вниз — добавления в ленту комнаты у родителя (кроме положенных самой перекачкой) отправителем-задачей ядра: очередь
+записи канала полна — обратное давление (сообщение ждёт в голове очереди вниз, порядок цел); очередь вниз растёт —
+по ½ и ¾ потолка `room_outbox_messages` WARNING «комната отстаёт», сверх потолка — канал закрыт с причиной
+`backlog_overflow` и комната умирает крахом (вердикт 6.3 ТЗ 1.15ж); ошибка укладки одного сообщения — ERROR с его
+идентификатором, перекачка живёт; закрытый канал — штатный выход отправителя →
 завершение:
 - конец потока и код выхода 0 — штатно, тело возвращает `None`: последним сообщением ленты остаётся ответ корневой;
 - иной код или смерть — `RemoteRoomCrashError` с кодом выхода и хвостом stderr (штатная смерть тула с ошибкой);
 - отмена (снос комнаты, остановка системы) — жнец: `finish` → выход не дольше `transport_kill_timeout` → убить группу.
 """
-import asyncio
 import contextvars
 import dataclasses
 
 from kernel import system_acts
 from kernel.action_context import acting_as_kernel_scope
 from kernel.acts.scope import unrestricted_acts_scope
+from kernel.blocks.errors import BlockError
 from kernel.channels.endpoint import ActEndpoint
+from kernel.channels.errors import ChannelOverflowError
 from kernel.channels.kinds import Finish, GlobalsSnapshot
 from kernel.entities.activity import ISOLATION_CONTAINER
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.rooms.errors import RemoteRoomCrashError
 from kernel.rooms.launch import kernel_spawn_self_process_async
-from kernel.transport import TransportClosedError, TransportProtocolError
+from kernel.serialization.errors import SerializationError
+from kernel.serialization.structural import StructureError
+from kernel.tasks import spawn_kernel_task
+from kernel.transport import CLOSE_EOF, TransportClosedError, TransportProtocolError
 from sync.async_floor import AsyncAutoResetEvent
 from sync.collections_concurrent import ConcurrentQueue
 from sync.errors import WaitExhaustedError
@@ -31,6 +40,10 @@ from sync.errors import WaitExhaustedError
 #: Флаг перекачки: сообщение кладёт в ленту-зеркало сама перекачка — обратно в канал его не отправлять (анти-эхо по
 #: построению, записка §4.3 п.4).
 PUMPING = contextvars.ContextVar('rooms_pumping', default=None)
+#: Причина закрытия канала мира, когда очередь вниз переросла потолок: ребёнок не читает, копить дальше нельзя.
+CLOSE_BACKLOG_OVERFLOW = 'backlog_overflow'
+#: Доли потолка очереди вниз, на переходе через которые — предупреждение о замедлении (вердикт 6.3).
+BACKLOG_WARNING_SHARES = (1 / 2, 3 / 4)
 
 
 class RemoteRoom:
@@ -45,6 +58,8 @@ class RemoteRoom:
         self.exit_code = None
         self._outbox = ConcurrentQueue(f'rooms.{room_id.value}.outbox')
         self._outbox_signal = AsyncAutoResetEvent(f'rooms.{room_id.value}.outbox')
+        self._backlog_warned = 0          # сколько долей потолка уже отмечено предупреждением (не повторять)
+        self._backlog_overflow = False
 
     # --- вниз: от синхронного обработчика добавления к отправителю ---
 
@@ -53,22 +68,68 @@ class RemoteRoom:
         if PUMPING.get() == self.room_id:
             return
         self._outbox.enqueue(message)
+        self._account_backlog(self._outbox.size())
         loop = self.manager.kernel.event_loop
         if loop is not None:
             self._outbox_signal.set_from_thread(loop)
 
+    def _account_backlog(self, size):
+        """Очередь вниз против потолка — на каждом добавлении (все добавления — атомарные операции под замком ядра,
+        счётчики не гонятся): переход через долю потолка — WARNING один раз; сверх потолка — ERROR и признак, по
+        которому отправитель закрывает канал с причиной (комната умрёт крахом с ней). Точка перехода видна точно —
+        отправитель мог бы увидеть очередь уже далеко за ней."""
+        limit = self.manager.kernel.settings.room_outbox_messages
+        while (self._backlog_warned < len(BACKLOG_WARNING_SHARES)
+               and size >= limit * BACKLOG_WARNING_SHARES[self._backlog_warned]):
+            self._backlog_warned += 1
+            self.manager._notify(SEVERITY_WARNING, 'rooms.backlog',
+                                 f'комната {self.room_id.value} отстаёт: очередь вниз {size} из {limit}')
+        if size > limit and not self._backlog_overflow:
+            self._backlog_overflow = True
+            self.manager._notify(SEVERITY_ERROR, 'rooms.backlog_overflow',
+                                 f'комната {self.room_id.value}: очередь вниз {size} переросла потолок {limit} — '
+                                 f'ребёнок не читает; канал закрывается, комната умирает')
+
+    def outbox_snapshot(self):
+        """Очередь вниз на момент (диагностика и тесты)."""
+        return self._outbox.snapshot()
+
+    def start_sender(self):
+        """Отправитель вниз — задача ядра с докладом о падении (дверь `kernel/tasks.py`): падение не молчит."""
+        kernel = self.manager.kernel
+        return spawn_kernel_task(self._sender, name=f'room:{self.room_id.value}.sender', loop=kernel.event_loop,
+                                 kernel=kernel)
+
     async def _sender(self):
         channel = self.channel
+        kernel = self.manager.kernel
+        quantum = kernel.settings.transport_wait_quantum
+        pending = None                    # сообщение в голове очереди, не принятое каналом: ждёт места, порядок цел
         while not channel.is_closed:
-            found, message = self._outbox.try_dequeue()
-            if not found:
-                try:
-                    await self._outbox_signal.wait(lambda: not channel.is_closed and self._outbox.size() == 0,
-                                                   channel._quantum)
-                except WaitExhaustedError:
-                    pass
+            if self._backlog_overflow:
+                channel.close(CLOSE_BACKLOG_OVERFLOW)                 # закрытие — вне замка, в задаче
+                return
+            if pending is None:
+                found, pending = self._outbox.try_dequeue()
+                if not found:
+                    try:
+                        await self._outbox_signal.wait(lambda: not channel.is_closed and self._outbox.size() == 0,
+                                                       quantum)
+                    except WaitExhaustedError:
+                        pass
+                    continue
+            try:
+                await channel.send_message_async(pending)
+            except ChannelOverflowError:
+                await self._outbox_signal.try_wait_for(quantum)      # очередь записи полна — обратное давление
                 continue
-            await channel.send_message_async(message)
+            except TransportClosedError:
+                return                                                # канал закрылся — штатный выход
+            except (SerializationError, StructureError, BlockError, OSError) as error:
+                self.manager._notify(SEVERITY_ERROR, 'rooms.message_not_sent',
+                                     f'комната {self.room_id.value}: сообщение {pending.id.value} не уложилось — '
+                                     f'{type(error).__name__}: {error}; перекачка продолжается')
+            pending = None
 
     # --- вверх ---
 
@@ -110,8 +171,7 @@ class RemoteRoom:
             pairs = kernel.globals.kernel_global_get_pairs_atomic()
             data, _holds = await self.channel.protocol.encode_object_async(GlobalsSnapshot(tuple(pairs)))
             self.channel.enqueue_service(data)
-        from sync.tasks import spawn_task
-        sender = spawn_task(self._sender, name=f'{name}.sender')
+        sender = self.start_sender()
         try:
             await self._receiver()                   # до конца потока ребёнка: принятое до него — в ленте
         finally:
@@ -130,7 +190,10 @@ class RemoteRoom:
         tail = self.child.stderr_tail.decode('utf-8', 'replace').strip()
         reason = self.channel.close_reason if self.channel is not None else None
         text = f'процесс комнаты завершился не штатно: код выхода {code}'
-        if reason not in (None, 'eof'):
+        if self._backlog_overflow:
+            text += (f' (очередь вниз переполнена: ребёнок не читал, потолок '
+                     f'{self.manager.kernel.settings.room_outbox_messages})')
+        elif reason not in (None, CLOSE_EOF):
             text += f' (канал: {reason})'
         return text + (f'; хвост stderr:\n{tail}' if tail else '; stderr пуст')
 
@@ -139,14 +202,13 @@ class RemoteRoom:
         kernel = self.manager.kernel
         timeout = kernel.settings.transport_kill_timeout
         channel, child = self.channel, self.child
+        finish_sent = False
         if channel is not None and not channel.is_closed:
-            try:
-                data, _holds = channel.protocol.encode_object(Finish('снос комнаты у родителя'))
-                channel.enqueue_service(data)
-            except TransportClosedError:
-                pass
+            data, _holds = channel.protocol.encode_object(Finish('снос комнаты у родителя'))
+            finish_sent = channel.enqueue_service(data)
         if child is not None:
-            code = await child.wait_async(timeout)
+            # `finish` не ушёл (канал закрыт) — вежливого выхода не будет: сразу убить, дедлайн не ждать (CH-14).
+            code = await child.wait_async(timeout) if finish_sent else None
             if code is None:
                 await child.kill_async(tree=True)
                 code = await child.wait_async(timeout)
@@ -162,10 +224,7 @@ async def remote_room_body_async(manager, room_id):
     with acting_as_kernel_scope(), unrestricted_acts_scope():
         try:
             result = await room.run_async()
-        except asyncio.CancelledError:
-            manager.reap(room)
-            raise
-        except BaseException:
+        except BaseException:                        # отмена (снос, остановка) и крах — одинаково: жнец, ошибка наверх
             manager.reap(room)
             raise
         manager.finish(room)

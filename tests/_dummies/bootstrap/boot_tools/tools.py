@@ -51,6 +51,14 @@ async def boot_echo():
     return await _echo_loop()
 
 
+async def boot_batch():
+    """Пачка из двух сообщений в свою ленту одной операцией: выход проекции обязан отдать обе (1.15ж, пакет 1.5)."""
+    ctx = state.CTX
+    me = ctx.kernel_get_current_activity_atomic().id
+    ctx.kernel_add_multi_messages_atomic(((me, Message((TextChunk('пачка 1'),))), (me, Message((TextChunk('пачка 2'),)))))
+    return 'готово'
+
+
 async def boot_keeper():
     """Корень, которому есть зачем жить после конца входа: метка `bootstrap.keep_alive` на своей активности."""
     from kernel.entities.meta import AREA_GLOBAL
@@ -93,6 +101,7 @@ def register_tools(ctx):
     ctx.kernel_register_tool_atomic('boot_answer', boot_answer, DESCRIPTION, (_argument('text'),), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_echo', boot_echo, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_keeper', boot_keeper, DESCRIPTION, (), default_timeout=0)
+    ctx.kernel_register_tool_atomic('boot_batch', boot_batch, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_cold_body', boot_cold_body, DESCRIPTION, (_argument('size'),),
                                     default_timeout=0)
 
