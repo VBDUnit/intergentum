@@ -33,13 +33,16 @@ def on_room_deleted(payload):
 
 
 def _shutdown(code):
-    if state.SHUTTING_DOWN:
-        return
-    state.SHUTTING_DOWN = True
-    from sync.tasks import spawn_task
+    """Взять право остановить процесс и поставить задачу остановки в цикл процесса — из любого потока (смерть
+    корневой приходит синхронным обработчиком в потоке снёсшего: ТЗ 1.15ж, пакет 1.13, N-01); вернуть, взято ли
+    право (повтор из другого потока — `False`, задача одна: B-05)."""
+    if state.SHUTTING_DOWN.compare_exchange(0, 1) != 0:
+        return False
     # Задача остановки — не в списке задач проекции: выгрузка модуля (шаг самой остановки) гасит проекцию, а
-    # погасить остановку значило бы оборвать её посреди (канал вверх не дописан).
-    state.STOPPER = spawn_task(lambda: _shutdown_async(code), name='bootstrap.shutdown')
+    # погасить остановку значило бы оборвать её посреди (канал вверх не дописан). Дверью контекста: контекст задачи
+    # отсоединён от флагов обработчика-постановщика — иначе остановка умирала бы на гейте первого акта.
+    state.STOPPER = state.CTX.kernel_spawn_task_non_atomic(_shutdown_async, code, name='shutdown')
+    return True
 
 
 async def _shutdown_async(code):
@@ -246,7 +249,7 @@ ACTIVITY_DELETED = ACTIVITY_DELETED_EVENT
 
 
 def _start_projection():
-    from sync.tasks import spawn_task
-    state.WRITER = spawn_task(projection.writer, name='bootstrap.writer')
-    state.TASKS.extend((state.WRITER, spawn_task(projection.reader, name='bootstrap.reader'),
-                        spawn_task(projection.owner_objects, name='bootstrap.owner_objects')))
+    spawn = state.CTX.kernel_spawn_task_non_atomic
+    state.WRITER = spawn(projection.writer, name='writer')
+    state.TASKS.extend((state.WRITER, spawn(projection.reader, name='reader'),
+                        spawn(projection.owner_objects, name='owner_objects')))

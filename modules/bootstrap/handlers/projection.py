@@ -86,10 +86,10 @@ async def writer():
     from sync.errors import WaitExhaustedError
     while not state.HANDLE.is_closed:
         await flush()
-        if state.SHUTTING_DOWN and state.OUTBOX.size() == 0:
+        if state.SHUTTING_DOWN.get() and state.OUTBOX.size() == 0:
             return
         try:
-            await state.OUTBOX_SIGNAL.wait(lambda: not state.HANDLE.is_closed and not state.SHUTTING_DOWN
+            await state.OUTBOX_SIGNAL.wait(lambda: not state.HANDLE.is_closed and not state.SHUTTING_DOWN.get()
                                            and state.OUTBOX.size() == 0)
         except WaitExhaustedError:
             continue

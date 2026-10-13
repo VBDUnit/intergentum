@@ -25,8 +25,9 @@ STARTUP = True
 OFFERED = None
 #: Флаг перекачки: сообщение кладёт в ленту сама проекция входа — наружу его не отправлять (анти-эхо по построению).
 PUMPING = contextvars.ContextVar('bootstrap_pumping', default=False)
-#: Завершение уже начато (повторы — без эффекта).
-SHUTTING_DOWN = False
+#: Право остановить процесс (одно на процесс, атомарно — ТЗ 1.15ж, пакет 1.13: B-05): 0 — свободно, 1 — взято;
+#: инициируют из разных потоков (смерть корневой — поток снёсшего, отказ корневой — цикл).
+SHUTTING_DOWN = None
 #: Идёт замена корневой снимком от родителя (горячая загрузка, 1.15д): смерть прежней корневой при предочистке
 #: замещения — не повод останавливать процесс.
 REPLACING_ROOT = False
@@ -53,7 +54,7 @@ def reset():
     CTX = HANDLE = SETTINGS = LAUNCH = ROOM_ID = ROOT_ID = LOOP = WRITER = STOPPER = START_ROOT = START_DONE = START_ERROR = None
     OUTBOX = ConcurrentQueue('bootstrap.outbox')
     OUTBOX_SIGNAL = AsyncAutoResetEvent('bootstrap.outbox')
-    SHUTTING_DOWN = False
+    SHUTTING_DOWN = Atomic(0)
     REPLACING_ROOT = False
     TASKS = []
     STARTUP = True
