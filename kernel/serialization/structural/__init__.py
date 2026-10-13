@@ -28,7 +28,7 @@ from kernel.serialization.structural.modes import (BODY_BYTES, BODY_FILE_REF, BO
 from kernel.serialization.structural.registry import (DanglingBodyError, DetachedBodyAbsentError, DetachedBodyChangedError,
                                                       ForeignFileChangedError, ForeignOwnFileError, PackModesError,
                                                       PackNeedsAsyncError, StructureError, StructureKind,
-                                                      StructureRegistryError, StructureVersionError,
+                                                      StructureKindRegistration, StructureRegistryError, StructureVersionError,
                                                       UnknownStructureError, UnsupportedValueError, ValueCycleError,
                                                       kernel_find_structure_kind_non_atomic,
                                                       kernel_register_structure_kind_non_atomic)
@@ -43,7 +43,7 @@ __all__ = [
     'LABEL_META', 'LABEL_TEXT_CHUNK', 'LABEL_BINARY_CHUNK_INLINE', 'LABEL_BINARY_CHUNK_BODY_REF',
     'LABEL_BINARY_CHUNK_FILE', 'LABEL_BODY', 'BODY_VERSION', 'body_token_text', 'LABEL_MESSAGE', 'LABEL_SHARED_OBJECT',
     'LABEL_OBJECT_LINK', 'BODY_PAYLOAD_BYTES', 'BODY_PAYLOAD_FILE', 'BODY_PAYLOAD_KINDS',
-    'StructureKind', 'kernel_register_structure_kind_non_atomic', 'kernel_find_structure_kind_non_atomic',
+    'StructureKind', 'StructureKindRegistration', 'kernel_register_structure_kind_non_atomic', 'kernel_find_structure_kind_non_atomic',
     'StructureError', 'StructureRegistryError', 'UnknownStructureError', 'StructureVersionError', 'DanglingBodyError',
     'DetachedBodyAbsentError', 'BODY_PAYLOAD_DEFERRED', 'DeferredPayload',
     'ForeignOwnFileError', 'ForeignFileChangedError', 'DetachedBodyChangedError', 'PackModesError', 'PackNeedsAsyncError',

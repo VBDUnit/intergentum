@@ -142,7 +142,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_find_messages_iterative_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:1347, kernel/modules/context.py:643, kernel/modules/protocol.py:205 |  |
 | `kernel_find_repetition_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:572, kernel/modules/context.py:368, kernel/modules/protocol.py:95 |  |
 | `kernel_find_route_non_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:1009, kernel/modules/protocol.py:366, kernel/multimodal/manager.py:348 |  |
-| `kernel_find_structure_kind_non_atomic` | docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md | kernel/serialization/structural/registry.py:127 |  |
+| `kernel_find_structure_kind_non_atomic` | docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md | kernel/serialization/structural/registry.py:165 |  |
 | `kernel_find_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/modules/context.py:910, kernel/modules/protocol.py:326, kernel/tools/manager.py:605 |  |
 | `kernel_find_tools_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/modules/context.py:914, kernel/modules/protocol.py:328, kernel/tools/manager.py:629 |  |
 | `kernel_find_top_room_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_autocompress.md | kernel/activities/manager.py:429, kernel/modules/context.py:647, kernel/modules/protocol.py:207 |  |
@@ -251,7 +251,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_register_public_function_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:213, kernel/modules/manager.py:724, kernel/modules/protocol.py:32 |  |
 | `kernel_register_remote_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:482 |  |
 | `kernel_register_simple_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/modules/context.py:950, kernel/modules/protocol.py:344, kernel/tools/manager.py:359 |  |
-| `kernel_register_structure_kind_non_atomic` | docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md | kernel/serialization/structural/registry.py:113 |  |
+| `kernel_register_structure_kind_non_atomic` | docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md | kernel/serialization/structural/registry.py:150 |  |
 | `kernel_register_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/modules/context.py:957, kernel/modules/protocol.py:346, kernel/tools/manager.py:310 |  |
 | `kernel_register_tool_room_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | kernel/modules/context.py:964, kernel/modules/protocol.py:348, kernel/tools/manager.py:337 |  |
 | `kernel_release_all_capture_contexts_of_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/snapshots/manager.py:301 |  |

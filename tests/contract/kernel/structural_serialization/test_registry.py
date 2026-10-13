@@ -95,8 +95,8 @@ class StructureRegistryTest(StructuralContractCase):
             return record.fields[1]
 
         kind = StructureKind(TEST_LABEL, 1, pack, unpack)
-        kernel_register_structure_kind_non_atomic(kind)
-        self.addCleanup(lambda: self._forget(TEST_LABEL))
+        registration = kernel_register_structure_kind_non_atomic(kind)
+        self.addCleanup(registration.close)
         with self.assertRaises(StructureRegistryError):
             kernel_register_structure_kind_non_atomic(StructureKind(TEST_LABEL, 1, pack, unpack))
         with self.assertRaises(StructureRegistryError):
@@ -105,10 +105,30 @@ class StructureRegistryTest(StructuralContractCase):
         context = DetachedUnpackContext()
         self.assertEqual(context.unpack_non_atomic(Record(TEST_LABEL, (1, 'payload'))), 'payload')
 
-    @staticmethod
-    def _forget(label):
+    def test_registration_is_a_handle_that_closes(self):
+        """ТЗ 1.15ж, пакет 6.19 (вердикт 9.4): регистрация вида возвращает ручку с закрытием и формой `with` —
+        снятие вида не «для тестов», а штатная пара регистрации (её же возьмёт выгрузка модуля)."""
         from kernel.serialization.structural import registry
-        registry.forget_for_tests(label)
+
+        def pack(value, context):
+            return Record(TEST_LABEL, (1, value))
+
+        def unpack(record, context):
+            return record.fields[1]
+
+        class Entity:
+            pass
+        with kernel_register_structure_kind_non_atomic(StructureKind(TEST_LABEL, 1, pack, unpack,
+                                                                     entity_types=(Entity,))) as registration:
+            self.assertIsNotNone(kernel_find_structure_kind_non_atomic(TEST_LABEL))
+            self.assertTrue(registration.is_open)
+        self.assertFalse(registration.is_open)
+        self.assertIsNone(kernel_find_structure_kind_non_atomic(TEST_LABEL), 'выход из with снял вид')
+        self.assertIsNone(registry.kind_for_entity(Entity()), 'и класс сущности отпущен')
+        registration.close()                                             # повтор — без эффекта
+        again = kernel_register_structure_kind_non_atomic(StructureKind(TEST_LABEL, 1, pack, unpack))
+        again.close()
+        self.assertFalse(hasattr(registry, 'forget_for_tests'), '«для тестов» в боевом коде нет')
 
     def test_unknown_label_on_read_is_an_error_naming_the_label(self):
         context = DetachedUnpackContext()

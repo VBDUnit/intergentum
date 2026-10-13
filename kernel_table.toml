@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "fc876c122f00f3adc9a6f7725078d504"
+kernel_hash = "3c24a74792ac5fc6d3e6661babc7b42e"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -179,12 +179,12 @@ kernel_hash = "fc876c122f00f3adc9a6f7725078d504"
 "kernel/serialization/format.py" = "68112fb5e77c6dccc5564be890b517a6"
 "kernel/serialization/reader.py" = "a1a2cbcdf7229fcddbbb91569003c9e3"
 "kernel/serialization/record.py" = "76e740fa67e6370548e4bb769b0f3d85"
-"kernel/serialization/structural/__init__.py" = "4700007ecd45f7dc8327093ae6a0a26b"
+"kernel/serialization/structural/__init__.py" = "b93d47afdb7e7e29524be7b4220adc1b"
 "kernel/serialization/structural/context.py" = "46edce151c4d53718b48054ea3bfac4b"
 "kernel/serialization/structural/detached.py" = "0bab3d388ddac62bda82a48164608222"
 "kernel/serialization/structural/kinds.py" = "eccca260e327ab1b82520375bfd8632b"
 "kernel/serialization/structural/modes.py" = "411655153cb9dad2f9b0309793fcd5d2"
-"kernel/serialization/structural/registry.py" = "cb151b2de790b10a7dd023738d4d3792"
+"kernel/serialization/structural/registry.py" = "a6b5afee93634b1fe6c2c1844f0fdb93"
 "kernel/serialization/structural/values.py" = "07595710a60c8d2e2b6ce72428593ceb"
 "kernel/serialization/writer.py" = "32a3d259be3e89f69b20635a7ab32e4f"
 "kernel/settings.py" = "35b706f2ea07fdfaee29e2488962a083"

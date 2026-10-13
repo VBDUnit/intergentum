@@ -9,6 +9,7 @@
 """
 import dataclasses
 
+from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
 
 
@@ -110,8 +111,45 @@ _KINDS = ReadWriteDict('serialization.structural.kinds')
 _ENTITY_KINDS = ReadWriteDict('serialization.structural.entity_kinds')
 
 
+class StructureKindRegistration:
+    """Ручка регистрации вида (ТЗ 1.15ж, пакет 6.19; вердикт 9.4): `close()` снимает вид и отпускает его классы
+    сущностей, повтор — без эффекта; форма `with` — то же на выходе. Канонические виды ядра регистрируются при импорте
+    своих пакетов и живут весь процесс — их ручки никто не закрывает."""
+
+    __slots__ = ('_kind', '_open')
+
+    def __init__(self, kind):
+        self._kind = kind
+        self._open = Atomic(1)
+
+    @property
+    def kind(self):
+        return self._kind
+
+    @property
+    def is_open(self):
+        return self._open.get() == 1
+
+    def close(self):
+        if self._open.compare_exchange(1, 0) != 1:
+            return
+        kind = self._kind
+        # Пока ручка открыта, метка и классы — только её (занятое регистрация отвергает), поэтому снятие по ключу.
+        for entity_type in kind.entity_types:
+            _ENTITY_KINDS.try_remove(entity_type)
+        _KINDS.try_remove(kind.label)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
 def kernel_register_structure_kind_non_atomic(kind):
-    """Зарегистрировать вид; занятая метка — `StructureRegistryError` (вторых правд о раскладке не бывает)."""
+    """Зарегистрировать вид; занятая метка — `StructureRegistryError` (вторых правд о раскладке не бывает). Вернуть
+    ручку регистрации (`StructureKindRegistration`)."""
     if not isinstance(kind, StructureKind):
         raise TypeError(f'вид структуры — StructureKind, получено {type(kind).__name__}')
     for entity_type in kind.entity_types:
@@ -121,7 +159,7 @@ def kernel_register_structure_kind_non_atomic(kind):
         raise StructureRegistryError(f'метка вида 0x{kind.label:04x} уже зарегистрирована')
     for entity_type in kind.entity_types:
         _ENTITY_KINDS.set(entity_type, kind)
-    return kind
+    return StructureKindRegistration(kind)
 
 
 def kernel_find_structure_kind_non_atomic(label):
@@ -149,12 +187,3 @@ def kind_of(record):
         raise StructureVersionError(f'запись вида 0x{record.label:04x}: версия раскладки {got!r}, '
                                     f'зарегистрирована {kind.version} (прежние раскладки не читаются)')
     return kind
-
-
-def forget_for_tests(label):
-    """Снять вид, зарегистрированный тестом; боевой код видов не снимает."""
-    found, kind = _KINDS.try_get(label)
-    if found:
-        for entity_type in kind.entity_types:
-            _ENTITY_KINDS.try_remove(entity_type)
-    _KINDS.try_remove(label)
