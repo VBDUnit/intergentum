@@ -30,7 +30,8 @@ from kernel.atomic import atomic_operation
 from kernel.blocks import policy
 from kernel.blocks.block import ByteBlock, Slot
 from kernel.blocks.hold import BodyHold
-from kernel.blocks.errors import (BlockCategoryError, BlockCorruptedError, BlockLinkedFileError, BlockRangeError,
+from kernel.blocks.errors import (BlockCategoryError, BlockCorruptedError, BlockFingerprintError, BlockLinkedFileError,
+                                  BlockRangeError,
                                   BlockReadError, BlockSourceError, BlockStateError, BlockSwapFileError,
                                   BlockWatchLimitError)
 from kernel.blocks.model import (ALWAYS_COLD, ALWAYS_HOT, CHANGING, COLD, FILE_LINK, FILE_READING, FILE_SWAP,
@@ -356,7 +357,8 @@ class KernelBlockManager(KernelSubsystem):
         if actual is None:
             raise FileNotFoundError(f'файл не найден: {path}')
         if fingerprint is not None and tuple(fingerprint) != actual:
-            raise BlockSourceError(f'{path}: файл не тот, что в записи тела ({self._describe_mismatch(tuple(fingerprint), actual)})')
+            raise BlockFingerprintError(f'{path}: файл не тот, что в записи тела '
+                                        f'({self._describe_mismatch(tuple(fingerprint), actual)})')
         fingerprint = actual
         size = fingerprint[0]
         if size > self._threshold:

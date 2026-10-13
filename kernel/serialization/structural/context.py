@@ -20,7 +20,7 @@
 import collections
 
 from kernel.action_context import current_identity
-from kernel.blocks.errors import BlockSourceError
+from kernel.blocks.errors import BlockFingerprintError, BlockSourceError
 from kernel.blocks.model import PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE, PLACEMENT_REMOTE
 from kernel.entities.chunks import BinaryChunk, DetachedBinaryChunk, TextChunk
 from kernel.entities.message import Message
@@ -376,16 +376,15 @@ class KernelUnpackContext(_UnpackContext):
         if reference.kind == FILE_OWN and self._adopt_own:
             return await self._adopt_own_file_async(reference, hint, extension, identifier, name)
         self._refuse_own(reference, name)
-        chunk = await self._kernel.activities.kernel_create_binary_chunk_from_file_async(
-            reference.path, type_hint=hint, extension=extension, identifier=identifier)
-        location = chunk.body_location_atomic()
-        # Своего отпечатка нет у тела, уместившегося в памяти (файл меньше порога получателя): байты прочитаны
-        # целиком и честно; сверять нечего. У чанка-ссылки отпечаток свой — сверяем с привезённым.
-        if location.fingerprint is not None and location.fingerprint != (reference.size, reference.mtime_ns):
+        # Отпечаток записи сверяется ДО чтения (ТЗ 1.15ж, пакет 4.4: SER-03): и у ссылки, и у файла, который у
+        # получателя меньше порога и читается в память целиком, — подменённое не принимается за настоящее.
+        expected = (reference.size, reference.mtime_ns)
+        try:
+            return await self._kernel.activities.kernel_create_binary_chunk_from_file_async(
+                reference.path, type_hint=hint, extension=extension, identifier=identifier, fingerprint=expected)
+        except BlockFingerprintError as error:
             raise ForeignFileChangedError(f'чанк {name}: файл {reference.path} изменён между укладкой и приёмом — '
-                                          f'отпечаток {location.fingerprint} вместо {(reference.size, reference.mtime_ns)}; '
-                                          f'передача не удалась')
-        return chunk
+                                          f'{error}; передача не удалась') from error
 
     @staticmethod
     def _refuse_own(reference, name):

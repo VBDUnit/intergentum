@@ -3,7 +3,8 @@
 """Менеджер блоков (010 §4–§5, 040 §6.2): одна точка импорта модели, ошибок, блока и менеджера."""
 from kernel.blocks.block import LEVEL_BLOCK, ByteBlock
 from kernel.blocks.hold import BodyHold
-from kernel.blocks.errors import (BlockCategoryError, BlockCorruptedError, BlockError, BlockLinkedFileError,
+from kernel.blocks.errors import (BlockCategoryError, BlockCorruptedError, BlockError, BlockFingerprintError,
+                                  BlockLinkedFileError,
                                   BlockRangeError, BlockReadError, BlockSourceError, BlockStateError,
                                   BlockSwapFileError, BlockWatchLimitError)
 from kernel.blocks.manager import KernelBlockManager, normalize_path
@@ -18,6 +19,6 @@ __all__ = [
     'FileBacking', 'FileUse', 'TemperatureOutcome', 'SwapState', 'CycleReport', 'BodyLocation',
     'PLACEMENT_IN_MEMORY', 'PLACEMENT_OWN_FILE', 'PLACEMENT_FOREIGN_FILE', 'PLACEMENT_REMOTE', 'PLACEMENTS',
     'RemoteSource', 'LEVEL_BLOCK', 'normalize_path',
-    'BlockError', 'BlockRangeError', 'BlockCorruptedError', 'BlockCategoryError', 'BlockSourceError',
+    'BlockError', 'BlockFingerprintError', 'BlockRangeError', 'BlockCorruptedError', 'BlockCategoryError', 'BlockSourceError',
     'BlockStateError', 'BlockReadError', 'BlockSwapFileError', 'BlockLinkedFileError', 'BlockWatchLimitError',
 ]

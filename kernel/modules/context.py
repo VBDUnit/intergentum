@@ -584,8 +584,8 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic, data, type_hint=type_hint, extension=extension, want_cold=want_cold, identifier=identifier)
 
     @async_door
-    async def kernel_create_binary_chunk_from_file_async(self, path, *, type_hint=None, extension='bin', want_cold=False, identifier=None):
-        return await self._invoke_async(self._kernel.activities.kernel_create_binary_chunk_from_file_async, path, type_hint=type_hint, extension=extension, want_cold=want_cold, identifier=identifier)
+    async def kernel_create_binary_chunk_from_file_async(self, path, *, type_hint=None, extension='bin', want_cold=False, identifier=None, fingerprint=None):
+        return await self._invoke_async(self._kernel.activities.kernel_create_binary_chunk_from_file_async, path, type_hint=type_hint, extension=extension, want_cold=want_cold, identifier=identifier, fingerprint=fingerprint)
 
     @atomic_door
     def kernel_create_launched_room_atomic(self, launch_params):

@@ -58,6 +58,34 @@ class ForeignFileReferenceTest(StructuralAsyncContractCase):
         self.assertIn(chunk.visible_name, str(caught.exception))
         self.assertIn(path, str(caught.exception))
 
+    async def test_small_file_changed_between_pack_and_unpack_is_a_transfer_error_before_reading(self):
+        """ТЗ 1.15ж, пакет 4.4 (SER-03): файл, который у получателя меньше порога и был бы прочитан в память целиком,
+        сверяется с отпечатком записи ДО чтения — подменённые байты настоящими не становятся. Пороги у двух систем
+        разные (разные машины, разные настройки): ссылку на файл, малый для получателя, даёт и штатная передача."""
+        from kernel.serialization.record import Record
+        from kernel.serialization.structural.kinds import LABEL_BINARY_CHUNK_FILE
+        kernel = self.make_kernel_for_structures()
+        big = self.link_file(seed=23)
+        chunk = await self.link_chunk(kernel, big)
+        context = PackContext(modes(foreign_file_body=BODY_FILE_REF, dedup_bodies=False), kernel=kernel)
+        record = context.pack_chunk_non_atomic(chunk)
+        context.finish_non_atomic()
+        self.assertEqual(record.label, LABEL_BINARY_CHUNK_FILE)
+        small = self.link_file(name='small.bin', seed=24, size=500)
+        stat = os.stat(small)
+        fields = list(record.fields)
+        fields[4] = 500                                           # размер чанка
+        fields[5:11] = ('foreign', small, 500, stat.st_mtime_ns, None, None)
+        forged = Record(LABEL_BINARY_CHUNK_FILE, tuple(fields))
+        with open(small, 'r+b') as handle:                        # подмена: размер тот же, байты и время — другие
+            handle.write(b'\xff' * 4)
+        os.utime(small, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
+        held = self.swap_state(kernel).held
+        with self.assertRaises(ForeignFileChangedError) as caught:
+            await KernelUnpackContext(kernel).unpack_async(forged)
+        self.assertIn(small, str(caught.exception))
+        self.assertEqual(self.swap_state(kernel).held, held, 'отказ приёма удержаний не оставляет')
+
     async def test_durable_storage_accepts_foreign_file_references(self):
         kernel = self.make_kernel_for_structures()
         path = self.link_file(seed=22)

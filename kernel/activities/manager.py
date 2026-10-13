@@ -318,8 +318,11 @@ class KernelActivityManager(KernelSubsystem):
         return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
 
     async def kernel_create_binary_chunk_from_file_async(self, path, *, type_hint=None, extension='bin', want_cold=False,
-                                                         identifier=None):
-        block = await self._blocks.kernel_create_block_from_file_async(path, want_cold=want_cold)
+                                                         identifier=None, fingerprint=None):
+        """Бинарный чанк из файла (больше порога — ссылка, меньше — копия). `fingerprint=(размер, mtime_ns)` —
+        ожидаемый отпечаток (запись тела по ссылке от другой системы): файл другой — `BlockSourceError` до чтения
+        (ТЗ 1.15ж, пакет 4.4: SER-03), как у `kernel_create_binary_chunk_from_held_file_async`."""
+        block = await self._blocks.kernel_create_block_from_file_async(path, want_cold=want_cold, fingerprint=fingerprint)
         return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
 
     async def kernel_create_binary_chunk_from_held_file_async(self, path, fingerprint, *, type_hint=None, extension='bin',
