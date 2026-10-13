@@ -6,6 +6,9 @@
 с кодом 0; неудача создания корневой — CRITICAL и ненулевой код; таймаут ожидания `launch_params` — ERROR и ненулевой
 код. Настоящие процессы `python -m launch.main`."""
 import asyncio
+import os
+import signal
+import unittest
 
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
 from kernel.tools.model import OUTCOME_VOID
@@ -163,3 +166,31 @@ class ChannelRootTest(BootstrapStandCase):
         kernel.rooms.channel_of(room_id).close_write()
         await self.gone(kernel, room_id)
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'сирота вышел сам, штатно')
+
+
+#: Залп сообщений корня перед сигналом остановки: очередь вывода проекции заведомо не пуста, когда приходит сигнал.
+FLOOD = 509
+#: Прощание фикстуры `boot_tools` на её стадии подготовки к выгрузке (её `tools.FAREWELL`; фикстура импортируема
+#: только у ребёнка): корень-тул умирает вместе с тулом при остановке сущностей модуля — прощаться можно только до неё.
+FAREWELL = 'прощай'
+
+
+class StopSignalTest(BootstrapStandCase):
+    """ТЗ 1.15ж, пакет 1.18 (B-04): сигнал ОС — источник остановки (070 §6); хвост очереди вывода и финальные сообщения
+    умирающих модулей уходят в stdout до выгрузки bootstrap (стадия подготовки к выгрузке, арх 060)."""
+
+    @unittest.skipUnless(os.name == 'posix', 'сигнал процессу — POSIX')
+    async def test_sigterm_with_a_full_output_queue_writes_everything_and_the_farewell_of_a_dying_module(self):
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(**_root_tool('boot_flood', count=str(FLOOD)))
+        child = await self.spawn(kernel, modules, settings)
+        received = []
+        await self.lines_until(child, lambda lines: 'залп 1' in lines, received)
+        os.kill(child.pid, signal.SIGTERM)
+        await self.lines_until(child, lambda lines: FAREWELL in lines, received)
+        code, stderr = await self.finish(child)
+        self.assertEqual(code, 128 + signal.SIGTERM, stderr)
+        self.assertEqual([line for line in received if line.startswith('залп ')],
+                         [f'залп {index}' for index in range(1, FLOOD + 1)], 'очередь вывода дописана целиком')
+        self.assertIn(FAREWELL, received, f'прощание умирающего модуля ушло наружу: писатель жил до выгрузки bootstrap; stderr: {stderr}')
+        self.assertGreater(received.index(FAREWELL), received.index(f'залп {FLOOD}'))

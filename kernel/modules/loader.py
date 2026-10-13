@@ -17,7 +17,8 @@ import inspect
 import os
 import sys
 
-from kernel.modules.model import MAIN_FILE, PACKAGE_ROOT, PROTOCOL_ARITY, PROTOCOL_FUNCTIONS
+from kernel.modules.model import (MAIN_FILE, OPTIONAL_ARITY, OPTIONAL_FUNCTIONS, PACKAGE_ROOT, PROTOCOL_ARITY,
+                                  PROTOCOL_FUNCTIONS)
 
 
 class ModuleImportError(RuntimeError):
@@ -100,9 +101,10 @@ def _accepts(function, count):
 
 
 def protocol_functions(main, name):
-    """Восемь функций протокола из `main` по имени; нет любой, не функция или корутина — ошибка."""
+    """Восемь функций протокола из `main` по имени (нет любой, не функция или корутина — ошибка) плюс необязательные
+    (`OPTIONAL_FUNCTIONS`: есть — обязана быть `async def` нужной арности, нет — стадии у модуля нет)."""
     functions = {}
-    missing, wrong, arity = [], [], []
+    missing, wrong, arity, sync = [], [], [], []
     for function_name in PROTOCOL_FUNCTIONS:
         function = getattr(main, function_name, None)
         if function is None or not callable(function):
@@ -113,12 +115,24 @@ def protocol_functions(main, name):
             arity.append(f'{function_name} (ожидается {PROTOCOL_ARITY[function_name]} аргументов)')
         else:
             functions[function_name] = function
-    if missing or wrong or arity:
+    for function_name in OPTIONAL_FUNCTIONS:
+        function = getattr(main, function_name, None)
+        if function is None:
+            continue
+        if not callable(function) or not inspect.iscoroutinefunction(function):
+            sync.append(function_name)
+        elif not _accepts(function, OPTIONAL_ARITY[function_name]):
+            arity.append(f'{function_name} (ожидается {OPTIONAL_ARITY[function_name]} аргументов)')
+        else:
+            functions[function_name] = function
+    if missing or wrong or arity or sync:
         parts = []
         if missing:
             parts.append('нет функций: ' + ', '.join(missing))
         if wrong:
             parts.append('async def вместо def: ' + ', '.join(wrong))
+        if sync:
+            parts.append('def вместо async def: ' + ', '.join(sync))
         if arity:
             parts.append('арность не по протоколу: ' + ', '.join(arity))
         raise ModuleImportError(f'модуль «{name}»: протокол восьми функций нарушен — ' + '; '.join(parts))

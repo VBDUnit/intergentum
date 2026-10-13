@@ -23,6 +23,18 @@ class EightFunctionsTest(ModulesContractCase):
         self.assertIn('арност', failed['old_arity'])
         self.assertEqual(len(self.notifications(kernel, 'modules.candidate_rejected', SEVERITY_ERROR)), 3)
 
+    def test_optional_prepare_unload_must_be_async_with_one_argument(self):
+        """Необязательная стадия подготовки к выгрузке (арх 060): есть — обязана быть `async def` с одним аргументом;
+        иначе модуль не грузится с понятной причиной (ТЗ 1.15ж, пакет 1.18)."""
+        kernel = self.make_modules_kernel()
+        report = self.load(kernel, 'prepare_unload_bad')
+        self.assertEqual(report.loaded, ())
+        failed = self.failures(kernel)
+        self.assertIn('prepare_unload_async', failed['prep_sync'])
+        self.assertIn('async def', failed['prep_sync'])
+        self.assertIn('prepare_unload_async', failed['prep_arity'])
+        self.assertIn('арност', failed['prep_arity'])
+
     def test_noncritical_init_failure_rolls_back_registrations(self):
         kernel = self.make_modules_kernel()
         report = self.load(kernel, 'init_raises')

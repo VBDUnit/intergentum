@@ -11,6 +11,13 @@ def init(ctx):
     return None
 
 
+async def prepare_unload_async(ctx):
+    """Стадия подготовки к выгрузке (арх 060): прощание — в ленту комнаты корня, пока она жива (корень-тул умирает
+    вместе со своим тулом на остановке сущностей модуля, которая идёт следом за стадией)."""
+    from modules.boot_tools import tools
+    tools.farewell()
+
+
 def unload(ctx):
     return None
 

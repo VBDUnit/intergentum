@@ -7,7 +7,7 @@ import asyncio
 from kernel.entities.activity import ToolLaunchParams
 from kernel.modules import (ALL_MODULES_LOADED, MODULE_LOADED, MODULE_LOADING, MODULE_UNLOADED, MODULE_UNLOADING,
                             STATE_UNLOADED, SYSTEM_SHUTTING_DOWN)
-from kernel.notifications import SEVERITY_WARNING
+from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from tests.contract.kernel.modules_manager._support import (ModulesAsyncContractCase, ModulesContractCase, as_module,
                                                             journal, module_state)
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED
@@ -173,3 +173,29 @@ class UnloadTest(ModulesAsyncContractCase):
         self.load(kernel, 'events')
         kernel.shutdown()
         self.assertEqual(len(self.notifications(kernel, 'modules.shutdown_without_unload', SEVERITY_WARNING)), 1)
+
+
+class PrepareUnloadTest(ModulesAsyncContractCase):
+    """ТЗ 1.15ж, пакет 1.18 (B-04; арх 060 «асинхронная подготовка к выгрузке»): необязательная `prepare_unload_async(ctx)`
+    зовётся задачей модуля после пометки «выгружается» и до остановки сущностей и `unload`; контекст на ней жив; не
+    уложилась в дедлайн выгрузки — отменена с WARNING, выгрузка идёт дальше."""
+
+    async def test_prepare_runs_before_unload_with_a_live_context(self):
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'prepare_unload')
+        await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
+        self.assertEqual(journal.LOADED, ['prep_ok', 'prepare:prep_ok', 'prepared:prep_ok', 'unload:prep_ok'])
+        self.assertEqual(len(self.notifications(kernel, 'prep_ok.preparing', SEVERITY_INFO)), 1,
+                         'контекст модуля жив на стадии подготовки')
+        self.assert_no_warnings(kernel)
+
+    async def test_hanging_prepare_is_cancelled_at_the_deadline_and_unload_still_runs(self):
+        kernel = self.make_modules_kernel(modules_unload_timeout=0.2)
+        self.load(kernel, 'prepare_unload_hang')
+        await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
+        warnings = self.notifications(kernel, 'modules.unload_timeout', SEVERITY_WARNING)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('prepare_unload_async', warnings[0].payload)
+        self.assertTrue(module_state('prep_hang').CANCELLED, 'зависшая подготовка отменена, а не брошена')
+        self.assertEqual(journal.LOADED, ['unload:prep_hang'])
+        self.assertFalse(kernel.is_alive())

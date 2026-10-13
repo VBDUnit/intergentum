@@ -59,6 +59,29 @@ async def boot_batch():
     return 'готово'
 
 
+#: Прощание фикстуры на её стадии подготовки к выгрузке (стенд 1.15ж, пакет 1.18: уходит наружу — писатель бутстрапа жив).
+FAREWELL = 'прощай'
+
+
+async def boot_flood(count):
+    """Корень-залп: `count` сообщений в свою ленту одной пачкой (очередь вывода проекции заведомо не пуста, когда
+    приходит сигнал остановки), дальше — эхо, чтобы корень жил до сигнала."""
+    ctx = state.CTX
+    me = ctx.kernel_get_current_activity_atomic()
+    state.ROOM = me.room_id
+    ctx.kernel_add_multi_messages_atomic(tuple((me.id, Message((TextChunk(f'залп {index}'),)))
+                                               for index in range(1, int(count) + 1)))
+    return await _echo_loop()
+
+
+def farewell():
+    """Со стадии подготовки к выгрузке фикстуры: последнее сообщение умирающего модуля — в ленту комнаты корня,
+    если она ещё жива; писатель бутстрапа к этому моменту ещё работает (бутстрап выгружается последним)."""
+    ctx, room = state.CTX, state.ROOM
+    if room is not None and ctx.kernel_activity_exists_atomic(room):
+        ctx.kernel_add_message_atomic(room, Message((TextChunk(FAREWELL),)))
+
+
 async def boot_keeper():
     """Корень, которому есть зачем жить после конца входа: метка `bootstrap.keep_alive` на своей активности."""
     from kernel.entities.meta import AREA_GLOBAL
@@ -102,6 +125,7 @@ def register_tools(ctx):
     ctx.kernel_register_tool_atomic('boot_echo', boot_echo, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_keeper', boot_keeper, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_batch', boot_batch, DESCRIPTION, (), default_timeout=0)
+    ctx.kernel_register_tool_atomic('boot_flood', boot_flood, DESCRIPTION, (_argument('count'),), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_cold_body', boot_cold_body, DESCRIPTION, (_argument('size'),),
                                     default_timeout=0)
 

@@ -36,7 +36,7 @@ from kernel.modules.errors import (ModuleContextTransferError, ModuleLoadError, 
                                    ModuleSettingsError, ModuleUnloadingError, ModulesAlreadyLoadedError,
                                    PublicFunctionClassError, PublicFunctionNotFoundError,
                                    PublicFunctionRegistrationError)
-from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES,
+from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES, PREPARE_UNLOAD,
                                   FUNCTION_NON_ATOMIC, KERNEL_SECTIONS, MODULE_LOADED, MODULE_LOADING,
                                   MODULE_UNLOADED, MODULE_UNLOADING, SETTINGS_FILE, STATE_DISABLED, STATE_DISCOVERED,
                                   STATE_FAILED, STATE_LOADED, STATE_MISSING, STATE_UNLOADED, STATE_UNLOADING, STATES,
@@ -51,6 +51,7 @@ from kernel.tools.errors import ToolInUseError, ToolNotFoundError
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
+from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle
 from kernel.multimodal.errors import EffectorInUseError, EffectorNotRegisteredError
 
@@ -437,6 +438,7 @@ class KernelModuleManager(KernelSubsystem):
             # Один монотонный дедлайн на три фазы ожидания — тулы, эффекторы, публичные вызовы (ТЗ 1.15ж, пакет 1.12:
             # M-01, M-08; вердикт 5.1): фаза, съевшая дедлайн, не отменяет следующих — они закрывают двери и идут дальше.
             deadline = system_acts.monotonic() + self._unload_timeout
+            await self._prepare_unload(record, deadline)
             await self._drain_entities(record, deadline)
             await self._drain_public_calls(record, deadline)
             error_text = self._call_protocol(record, 'unload', record.context)
@@ -447,6 +449,29 @@ class KernelModuleManager(KernelSubsystem):
             self._kernel.acts.kernel_drop_quarantine_atomic(name)
         record.context._kill()
         self._mark_unloaded_atomic(record)
+
+    async def _prepare_unload(self, record, deadline):
+        """Стадия «асинхронная подготовка к выгрузке» (арх 060; ТЗ 1.15ж, пакет 1.18): `prepare_unload_async(ctx)`
+        модуля, если она есть, — задачей модуля (кадр «задача», отсоединённый контекст; контекст модуля ещё жив, его
+        сущности ещё не остановлены) до общего дедлайна выгрузки; не уложилась — отменена, WARNING
+        `modules.unload_timeout`; упала — ERROR `modules.unload_failed`; выгрузка идёт дальше в обоих случаях."""
+        function = record.functions.get(PREPARE_UNLOAD)
+        if function is None:
+            return
+        name = record.name
+        handle = self._spawn_module_task(name, function, (record.context,), PREPARE_UNLOAD, awaited=True)
+        try:
+            await handle.result_async(lambda: self._kernel.is_alive() and system_acts.monotonic() < deadline,
+                                      self._quantum_value())
+        except WaitExhaustedError:
+            handle.cancel()
+            if self._kernel.is_alive():
+                self._notify(SEVERITY_WARNING, 'modules.unload_timeout',
+                             f'модуль «{name}»: {PREPARE_UNLOAD} не завершилась за {self._unload_timeout} с — '
+                             f'отменена, выгрузка продолжается')
+        except Exception as error:
+            self._notify(SEVERITY_ERROR, 'modules.unload_failed',
+                         f'{PREPARE_UNLOAD} модуля «{name}» упала: {type(error).__name__}: {error}')
 
     async def _drain_entities(self, record, deadline):
         """Тулы: запрет новых, остановка живых с причиной «выгрузка», ожидание; эффекторы: запрет новых, ожидание.
@@ -641,6 +666,11 @@ class KernelModuleManager(KernelSubsystem):
             raise TypeError(f'задача модуля «{module}»: тело — вызываемое (async def), получено {type(fn).__name__}')
         if not isinstance(name, str) or not name:
             raise TypeError(f'задача модуля «{module}»: имя задачи обязательно — по нему она видна в диагностике')
+        return self._spawn_module_task(module, fn, args, name, awaited)
+
+    def _spawn_module_task(self, module, fn, args, name, awaited):
+        """Постановка задачи модуля без проверки состояния (стадия подготовки к выгрузке ставит её модулю,
+        который уже «выгружается»)."""
         handle = TaskHandle(f'{module}:{name}')
         if awaited:
             handle.set_failure_handler(lambda failed: None)        # исход разбирает ожидающий
