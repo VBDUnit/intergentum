@@ -9,6 +9,42 @@ from tests.contract.kernel.acts_manager._support import (ActsAsyncContractCase, 
                                                          KIND_WRAPPED, as_module)
 
 
+class ScanSignatureTest(ActsContractCase):
+    """ТЗ 1.15ж, пакет 4.14 (R-01, N-03): поиск сигнатуры идёт окнами с перекрытием «длина сигнатуры − 1» — файл не
+    читается в память целиком, а вхождение на стыке окон не теряется; обратный поиск без `start` начинает с конца."""
+
+    def setUp(self):
+        super().setUp()
+        from kernel.acts.builtin import fs as fs_acts
+        self.window = fs_acts.CHUNK_SIZE
+        self.path = os.path.join(self.tmp_dir(), 'scan-1992.bin')
+        self.signature = b'\x19\x92\x09\x05'
+        # Вхождения: на стыке первого и второго окна, внутри второго и последнее — у конца файла (больше двух окон).
+        self.hits = [self.window - 2, self.window + 905, 2 * self.window + 1992]
+        data = bytearray(2 * self.window + 1992 + len(self.signature))
+        for hit in self.hits:
+            data[hit:hit + len(self.signature)] = self.signature
+        with open(self.path, 'wb') as file:
+            file.write(bytes(data))
+        self.kernel = self.make_acts_kernel()
+
+    def _scan(self, *args):
+        with as_module('user'):
+            return self.kernel.acts.kernel_get_act_atomic('fs.binary.scan_signature').run(self.path, self.signature,
+                                                                                    *args).value
+
+    def test_forward_finds_every_hit_across_window_borders(self):
+        self.assertEqual(self._scan(9), self.hits)
+        self.assertEqual(self._scan(1, True, self.hits[0] + 1), [self.hits[1]], '`start` — первая позиция поиска')
+
+    def test_backward_without_start_begins_at_the_end(self):
+        self.assertEqual(self._scan(9, False), list(reversed(self.hits)))
+        self.assertEqual(self._scan(1, False, self.hits[1]), [self.hits[1]], 'назад — с `start` включительно')
+
+    def test_mask_matches_across_window_borders(self):
+        self.assertEqual(self._scan(9, True, None, b'\xff\x00\x00\xff'), self.hits)
+
+
 class FsDomainTest(ActsContractCase):
     def setUp(self):
         super().setUp()

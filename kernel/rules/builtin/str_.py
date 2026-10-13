@@ -8,6 +8,7 @@
 принимается как «ноль» (идиома концепта).
 """
 from kernel.lib import wildcards
+from kernel.lib.paths import is_absolute_path
 from kernel.rules import kit, reasons
 from kernel.rules.builtin._base import (CS, P, Why, composite, expect, fold, in_range,
                                         is_str, leaf)
@@ -137,12 +138,6 @@ _FORBIDDEN_PATH_CHARS = frozenset('<>"|?*')
 
 def _drive(path):
     return len(path) >= 2 and path[1] == ':' and path[0].isascii() and path[0].isalpha()
-
-
-def is_absolute_path(path):
-    if path.startswith('/') or path.startswith('\\\\'):
-        return True
-    return _drive(path) and len(path) >= 3 and path[2] in '/\\'
 
 
 def is_valid_path(path):

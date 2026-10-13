@@ -185,6 +185,21 @@ class IncludeCacheTest(RenderAsyncContractCase):
         with self.assertRaises(IncludeNotCachedError):
             self.kernel.kernel_expand_includes_non_atomic('@parts/b.md', self.root, None, cache)
 
+    async def test_a_file_over_the_size_limit_is_refused_and_not_cached(self):
+        """ТЗ 1.15ж, пакет 4.14 (R-03): правило размера одно — у развёртки; отвергнутое кеш не держит, а запись из
+        кеша, собранного с потолком больше, отвергается тем же правилом."""
+        self.file('parts/big.md', 'x' * 1992)
+        cache = IncludeCache()
+        with self.assertRaises(IncludeLimitError):
+            await self.kernel.kernel_expand_includes_async('@parts/big.md', self.root,
+                                                           IncludeOptions(max_include_bytes=905), cache)
+        self.assertIsNone(cache.get(os.path.join(self.root, 'parts', 'big.md')), 'отвергнутое — не в кеше')
+        await self.kernel.kernel_expand_includes_async('@parts/big.md', self.root, None, cache)
+        self.assertIsNotNone(cache.get(os.path.join(self.root, 'parts', 'big.md')))
+        with self.assertRaises(IncludeLimitError):
+            await self.kernel.kernel_expand_includes_async('@parts/big.md', self.root,
+                                                           IncludeOptions(max_include_bytes=905), cache)
+
     async def test_async_expand_reads_what_is_missing_and_fills_the_cache(self):
         cache = await self.kernel.kernel_collect_includes_async('@parts/a.md', base_path=self.root)
         self.assertEqual(len(cache), 1)

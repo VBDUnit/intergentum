@@ -31,6 +31,22 @@ class PathSanitizeError(ValueError):
     """Путь опасен или невалиден: отказ с причиной, путь не исправляется."""
 
 
+def _drive_root(normalized):
+    """Путь (с разделителями `/`) начинается с корня диска Windows: латинская буква, двоеточие, разделитель."""
+    return len(normalized) >= 3 and normalized[1] == ':' and normalized[0] in _LETTERS and normalized[2] == '/'
+
+
+def is_absolute_path(path):
+    """Абсолютный ли путь — одно определение на всё ядро (ТЗ 1.15ж, пакет 4.14: R-03; было четыре, расходились на
+    `C:` и на не-латинской «букве»). Абсолютный — начинается с разделителя (корень POSIX, UNC `\\\\srv\\share`) или с корня
+    диска (`C:/`, `c:\\`); голое `C:` — путь относительно текущего каталога диска, не абсолютный; цифра или не-латинская
+    буква — не диск. Разделители `/` и `\\` равноправны. Чисто текстовая, к диску не ходит."""
+    if not isinstance(path, str):
+        raise TypeError(f'путь — строка, получено {type(path).__name__}')
+    normalized = path.replace('\\', '/')
+    return normalized.startswith('/') or _drive_root(normalized)
+
+
 def _split(path, what):
     """`(корень, компоненты)`: корень — `'/'`, `'C:/'` или `''` (относительный путь)."""
     if not isinstance(path, str):
@@ -39,7 +55,7 @@ def _split(path, what):
         raise PathSanitizeError(f'{what} {path!r}: нулевой байт в пути')
     path = unicodedata.normalize('NFC', path).replace('\\', '/')
     root = ''
-    if len(path) >= 2 and path[1] == ':' and path[0] in _LETTERS and (len(path) == 2 or path[2] == '/'):
+    if _drive_root(path):                        # голое `C:` корнем не считается: двоеточие в компоненте — отказ
         root, path = path[0].upper() + ':/', path[2:]
     elif path.startswith('/'):
         root = '/'
@@ -69,12 +85,6 @@ def _check_component(part, path, what):
         raise PathSanitizeError(f'{what} {path!r}: {part!r} — резервированное имя устройства Windows')
 
 
-def _is_absolute(path):
-    path = path.replace('\\', '/')
-    return path.startswith('/') or (len(path) >= 2 and path[1] == ':' and path[0] in _LETTERS
-                                    and (len(path) == 2 or path[2] == '/'))
-
-
 def _join(root, parts):
     return root + '/'.join(parts) if root else '/'.join(parts)
 
@@ -90,7 +100,7 @@ def sanitize_path(path, anchor=None):
             raise PathSanitizeError(f'якорь {anchor!r} должен быть абсолютным путём')
         if not isinstance(path, str):
             raise TypeError(f'путь — строка, получено {type(path).__name__}')
-        if _is_absolute(path):
+        if is_absolute_path(path):
             root, parts = _split(path, 'путь')
         else:                                    # относительный — от якоря: «..» проверяется уже от его корня
             root, parts = _split(_join(anchor_root, anchor_parts) + '/' + path, 'путь')

@@ -17,7 +17,6 @@ from kernel.render import engine
 from kernel.render.errors import RenderAssertionError, RenderReservedNameError
 from kernel.render.options import DEFAULT, AsyncDecision, TextRenderOptions
 from kernel.render.parser import TextTemplate, parse_template, tree_parse_error
-from kernel.render.serotonin import Serotonin
 from kernel.rules import NOT_PROVIDED, AssertionCheckError, AssertionTreeError, AsyncAssertionInSyncCheckError
 from kernel.rules import CheckContext
 
@@ -101,9 +100,8 @@ class TextRenderer:
         language = options.language or self._kernel.language
         random = IdentifierRandom(seed=options.seed, name='render-random') if options.seed is not None \
             else process_random()
-        serotonin = Serotonin(options.serotonin, lambda: template.position(state.offset))
-        state = engine.RenderState(template, options, serotonin, random, globals_, now, language, NOT_PROVIDED)
-        serotonin.charge(len(template.source))
+        state = engine.RenderState(template, options, random, globals_, now, language, NOT_PROVIDED)
+        state.serotonin.charge(len(template.source))
         return state
 
     def _finish(self, state):

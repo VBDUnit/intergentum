@@ -224,27 +224,77 @@ def binary_hash(path, algorithm='sha256', chunk_size=CHUNK_SIZE):
         raise diag(error, path) from None
 
 
-def binary_scan_signature(path, signature, max_hits=1, forward=True, start=0, mask=None):
-    """Позиции байтовой последовательности; `mask` — bytes той же длины, 0 — безразличный байт."""
+def _matches(window, offset, signature, mask):
+    """Совпадение по маске в позиции окна: 0 в маске — безразличный байт."""
+    return all(m == 0 or window[offset + i] == b for i, (b, m) in enumerate(zip(signature, mask)))
+
+
+def _window_hits(window, first, last, signature, mask, forward):
+    """Позиции начала вхождений внутри окна (смещения от его начала) в диапазоне `first..last`, в порядке поиска.
+    Без маски — `bytes.find`/`rfind` (C), с маской — проверка позиций."""
+    span = len(signature)
+    if mask is None:
+        if forward:
+            index = window.find(signature, first, last + span)
+            while index != -1:
+                yield index
+                index = window.find(signature, index + 1, last + span)
+        else:
+            index = window.rfind(signature, first, last + span)
+            while index != -1:
+                yield index
+                index = window.rfind(signature, first, index + span - 1)
+        return
+    positions = range(first, last + 1) if forward else range(last, first - 1, -1)
+    for offset in positions:
+        if _matches(window, offset, signature, mask):
+            yield offset
+
+
+def binary_scan_signature(path, signature, max_hits=1, forward=True, start=None, mask=None):
+    """Позиции байтовой последовательности; `mask` — bytes той же длины, 0 — безразличный байт. `start` — первая
+    позиция поиска (включительно); `None` — с начала файла вперёд или с конца назад (ТЗ 1.15ж, пакет 4.14: N-03).
+    Файл читается окнами `CHUNK_SIZE` с перекрытием «длина сигнатуры − 1»: целиком в память не поднимается, а
+    вхождение на стыке двух окон видно целиком в одном из них (R-01)."""
     check_bytes(signature)
     if not signature:
         raise ValueError('сигнатура — непустые байты')
     if mask is not None and (not isinstance(mask, bytes) or len(mask) != len(signature)):
         raise ValueError('маска — bytes той же длины, что сигнатура')
-    data = binary_read(path)
-    hits = []
+    if start is not None and (isinstance(start, bool) or not isinstance(start, int) or start < 0):
+        raise ValueError(f'start — целое ≥ 0 или None, получено {start!r}')
     span = len(signature)
-    positions = range(start, len(data) - span + 1) if forward else range(min(start, len(data) - span), -1, -1)
-    for position in positions:
-        window = data[position:position + span]
-        if mask is None:
-            match = window == signature
-        else:
-            match = all(m == 0 or a == b for a, b, m in zip(window, signature, mask))
-        if match:
-            hits.append(position)
-            if len(hits) >= max_hits:
-                break
+    hits = []
+    try:
+        with open(check_path(path), 'rb') as handle:
+            size = os.fstat(handle.fileno()).st_size
+            highest = size - span                    # последняя позиция, где сигнатура помещается целиком
+            if highest < 0:
+                return hits
+            if forward:
+                low = 0 if start is None else start
+                while low <= highest and len(hits) < max_hits:
+                    high = min(highest, low + CHUNK_SIZE - 1)
+                    handle.seek(low)
+                    window = handle.read(high - low + span)
+                    for offset in _window_hits(window, 0, high - low, signature, mask, True):
+                        hits.append(low + offset)
+                        if len(hits) >= max_hits:
+                            break
+                    low = high + 1
+            else:
+                high = highest if start is None else min(start, highest)
+                while high >= 0 and len(hits) < max_hits:
+                    low = max(0, high - CHUNK_SIZE + 1)
+                    handle.seek(low)
+                    window = handle.read(high - low + span)
+                    for offset in _window_hits(window, 0, high - low, signature, mask, False):
+                        hits.append(low + offset)
+                        if len(hits) >= max_hits:
+                            break
+                    high = low - 1
+    except OSError as error:
+        raise diag(error, path) from None
     return hits
 
 
@@ -385,7 +435,7 @@ async def binary_probe_async(path, count=512):
 async def binary_hash_async(path, algorithm='sha256', chunk_size=CHUNK_SIZE):
     return await run_blocking(binary_hash, path, algorithm, chunk_size, sanity=step_sanity(STEP_DEADLINE))
 
-async def binary_scan_signature_async(path, signature, max_hits=1, forward=True, start=0, mask=None):
+async def binary_scan_signature_async(path, signature, max_hits=1, forward=True, start=None, mask=None):
     return await run_blocking(binary_scan_signature, path, signature, max_hits, forward, start, mask, sanity=step_sanity(STEP_DEADLINE))
 
 async def binary_check_filled_async(path, byte_value, chunk_size=CHUNK_SIZE):

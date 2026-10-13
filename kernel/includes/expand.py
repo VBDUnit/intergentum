@@ -19,7 +19,7 @@ import os
 import re
 
 from kernel.includes.errors import IncludeCycleError, IncludeLimitError, IncludeMissingError
-from kernel.lib.paths import sanitize_path
+from kernel.lib.paths import is_absolute_path, sanitize_path
 
 #: Прозаическая директива — отдельной строкой, регистр не важен (статичный шаблон из кода).
 _PROSE = re.compile(r'^[ \t]*#[ \t]*(?:read before|прочитай сначала)[ \t]+(\S.*?)[ \t]*$', re.IGNORECASE)
@@ -97,7 +97,7 @@ def _resolve(state, path, base_dir):
         if home is None:
             raise IncludeMissingError(f'включение {path!r}: домашний каталог неизвестен (нет HOME / USERPROFILE)')
         path = os.path.join(home, path[2:])
-    elif not (os.path.isabs(path) or (len(path) > 2 and path[1] == ':' and path[2] in '/\\')):
+    elif not is_absolute_path(path):
         path = os.path.join(base_dir, path)
     return sanitize_path(path)
 

@@ -181,7 +181,11 @@ def _scan_iif(source, start, head_end):
         elif char == '}':
             if depth == 0 and source.startswith('}}', i):
                 return key, source[newline + 1:i], i + 2
-            depth = max(0, depth - 1)
+            if depth == 0:
+                # Лишняя `}` — ошибка в её месте (ТЗ 1.15ж, пакет 4.14: R-04), а не прощение счётчиком: иначе она
+                # доезжала до разбора TOML на рендере и ошибка указывала на начало тега.
+                raise _syntax(source, i, 'лишняя «}» в дереве {{#iif}}')
+            depth -= 1
         i += 1
     raise _syntax(source, start, 'тег {{#iif}} не закрыт')
 

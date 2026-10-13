@@ -79,6 +79,15 @@ class SubstitutionTest(RenderContractCase):
             self.assertEqual(caught.exception.line, line, template)
             self.assertIsInstance(caught.exception.column, int)
 
+    def test_a_stray_brace_in_an_iif_tree_is_an_error_at_its_place(self):
+        """ТЗ 1.15ж, пакет 4.14 (R-04): лишняя `}` в дереве `{{#iif}}` — ошибка синтаксиса с её позицией, не молчаливое
+        прощение (раньше счётчик скобок просто не уходил ниже нуля)."""
+        template = '{{#iif x\n[tree]\nkind = "any"\n}\n}}да{{/iif}}'
+        with self.assertRaises(TemplateSyntaxError) as caught:
+            self.r(template, {'x': 1})
+        self.assertEqual(caught.exception.line, 4, 'строка лишней скобки')
+        self.assertEqual(caught.exception.column, 1)
+
     def test_nesting_depth_is_bounded(self):
         template = '{{#if x}}' * 300 + 'y' + '{{/if}}' * 300
         with self.assertRaises(TemplateSyntaxError):

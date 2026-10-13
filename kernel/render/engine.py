@@ -12,6 +12,7 @@ import math
 from kernel.render import parser as ast
 from kernel.render.converters import to_text
 from kernel.render.errors import RenderMissingKeyError, RenderValueTypeError
+from kernel.render.serotonin import Serotonin
 
 MISSING = ast.MISSING
 _NOW_FIELDS = frozenset(('date', 'time', 'datetime', 'iso', 'weekday', 'unix'))
@@ -40,10 +41,12 @@ class RenderState:
     __slots__ = ('template', 'options', 'serotonin', 'out', 'random', 'globals', 'now', 'language', 'offset',
                  'not_provided')
 
-    def __init__(self, template, options, serotonin, random, globals_, now, language, not_provided):
+    def __init__(self, template, options, random, globals_, now, language, not_provided):
         self.template = template
         self.options = options
-        self.serotonin = serotonin
+        # Бюджет знает позицию текущей операции через само состояние — оно уже есть (R-04: раньше бюджет рождался
+        # раньше состояния с замыканием на имя, которому значение присваивалось строкой ниже).
+        self.serotonin = Serotonin(options.serotonin, self._where)
         self.out = []
         self.random = random
         self.globals = globals_
@@ -51,6 +54,10 @@ class RenderState:
         self.language = language
         self.offset = 0
         self.not_provided = not_provided
+
+    def _where(self):
+        """`(строка, столбец)` текущей операции — для ошибки исчерпанного бюджета."""
+        return self.template.position(self.offset)
 
 
 def _descend(value, segments):
@@ -102,9 +109,7 @@ def resolve(state, path, scopes):
         return MISSING if frame.index is None else frame.index
     if kind == 'key':
         return MISSING if frame.key is None else frame.key
-    if kind in ('this', 'root'):
-        return _descend(frame.value, path.segments)
-    return _descend(frame.value, path.segments)
+    return _descend(frame.value, path.segments)          # `this`, `root` и имя — один спуск от значения кадра
 
 
 def _emit(state, text, level, value=None):

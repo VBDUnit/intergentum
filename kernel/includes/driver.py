@@ -6,15 +6,14 @@
 и `fs.file.read` (близнецы `_async`) от идентичности вызывающего, и кладёт прочитанное в кеш. Текст файла —
 строгий UTF-8, иначе — распознавание кодировки ядра.
 """
-import os
 
 from kernel.acts import names as act_names
 from kernel.includes import expand as engine
 from kernel.includes.cache import IncludeCache, IncludeEntry
-from kernel.includes.errors import IncludeLimitError, IncludeNotCachedError
+from kernel.includes.errors import IncludeNotCachedError
 from kernel.includes.options import DEFAULT, IncludeOptions
 from kernel.lib.encoding import detect_text_encoding
-from kernel.lib.paths import sanitize_path
+from kernel.lib.paths import is_absolute_path, sanitize_path
 
 
 def _decode(data):
@@ -51,7 +50,7 @@ class Includes:
     def _base(base_path):
         if not isinstance(base_path, str):
             raise TypeError(f'base_path — строка, получено {type(base_path).__name__}')
-        if not (os.path.isabs(base_path) or (len(base_path) > 2 and base_path[1] == ':' and base_path[2] in '/\\')):
+        if not is_absolute_path(base_path):
             raise ValueError(f'base_path {base_path!r} должен быть абсолютным: акты fs.* относительных путей не '
                              f'принимают, рабочий каталог приводит к абсолютному этаж выше')
         return sanitize_path(base_path)
@@ -86,13 +85,20 @@ class Includes:
             request = next(walk)
             while True:
                 entry = cache.get(request.path)
-                if entry is None:
+                fresh = entry is None
+                if fresh:
                     entry = await self._read(request.path)
-                    if entry.exists and entry.size > options.max_include_bytes:
-                        raise IncludeLimitError(f'файл включения {request.path}: {entry.size} байт больше '
-                                                f'max_include_bytes = {options.max_include_bytes}')
+                # Правило размера — одно, у развёртки (ТЗ 1.15ж, пакет 4.14: R-03): она проверяет и записи из кеша.
+                # Прочитанное кладётся в кеш только принятым развёрткой — отвергнутый толстый файл кеш не держит.
+                try:
+                    following = walk.send(entry)
+                except StopIteration:            # развёртка приняла запись и закончилась на ней
+                    if fresh:
+                        cache.put(entry)
+                    raise
+                if fresh:
                     cache.put(entry)
-                request = walk.send(entry)
+                request = following
         except StopIteration as stop:
             return stop.value
 

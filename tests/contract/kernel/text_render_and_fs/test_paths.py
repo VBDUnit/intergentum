@@ -95,3 +95,40 @@ class SanitizePathTest(RenderContractCase):
             self.clean(b'/home')
         with self.assertRaises(TypeError):
             self.clean('/home', anchor=3)
+
+
+#: Пути и единый ответ «абсолютный ли» (ТЗ 1.15ж, пакет 4.14: R-03). Голое `C:` — относительно текущего каталога
+#: диска, не абсолютное; цифра — не буква диска; UNC `\\srv` — абсолютный.
+ABSOLUTE_CASES = (('/x', True), ('C:/x', True), ('c:\\x', True), ('\\\\srv\\share', True), ('//srv/share', True),
+                  ('C:', False), ('1:/x', False), ('Ж:/x', False), ('a/b', False), ('', False))
+
+
+class AbsolutePathTest(RenderContractCase):
+    """Одно определение «абсолютный путь» на всё ядро: либа путей, утверждение `str.is_absolute_path`, включения
+    файлов (база и разрешение относительного) — одинаковый ответ."""
+
+    def test_one_answer_for_every_case(self):
+        from kernel.lib.paths import is_absolute_path
+        for path, expected in ABSOLUTE_CASES:
+            with self.subTest(path=path):
+                self.assertIs(is_absolute_path(path), expected)
+
+    def test_consumers_use_the_library_function(self):
+        import ast
+        import os
+        from kernel.lib import paths
+        from kernel.rules.builtin import str_
+        self.assertIs(str_.is_absolute_path, paths.is_absolute_path)
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))))))
+        for relative in ('kernel/includes/driver.py', 'kernel/includes/expand.py'):
+            with open(os.path.join(root, relative), 'rb') as file:
+                tree = ast.parse(file.read())
+            own = [node.lineno for node in ast.walk(tree)
+                   if isinstance(node, ast.Attribute) and node.attr == 'isabs']
+            self.assertEqual(own, [], f'{relative}: своё определение абсолютного пути')
+
+    def test_bare_drive_is_refused_not_rewritten(self):
+        kernel = self.make_render_kernel()
+        with self.assertRaises(PathSanitizeError):
+            kernel.kernel_sanitize_path_atomic('C:')
