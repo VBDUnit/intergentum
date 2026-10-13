@@ -34,7 +34,10 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         from kernel.blocks import PLACEMENT_OWN_FILE
         from kernel.entities.chunks import BinaryChunk
         from kernel.events import FORM_SYNC
-        kernel = self.make_parent()
+        # Окно копии тела — 1 МиБ, не 1 КиБ опоры контрактных тестов: три окна сохраняют нарезку, а три тысячи окон
+        # (по акту чтения и акту записи на каждое, в отладочном режиме цикла) не укладывались под нагрузкой в
+        # дедлайн удержания отправителя — родитель выбрасывал ответ (ТЗ 1.15ж, найдено прогоном пакета 4.3).
+        kernel = self.make_parent(block_chunk_size=1 << 20)
         from modules.stand_rooms.flow import fat_pattern      # набор загружен родителем: пакет модуля уже в процессе
         size = 3 * 1024 * 1024
         mirrored = []
