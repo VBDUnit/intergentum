@@ -10,6 +10,7 @@
 import ast
 import sys
 
+from tools.lint import outside_world_whitelist as whitelist
 from tools.lint.core import (
     AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_LAUNCH, AREA_MODULES, AREA_SYNC, ALL_AREAS, SYSTEM_AREAS,
     Rule, Violation, dotted,
@@ -56,17 +57,10 @@ OS_PURE = frozenset((
 PROCESS_STREAMS = ('sys.stdin', 'sys.stdout', 'sys.stderr')
 #: Факты процесса и платформы — тоже внешний мир: их дают акты `sys.*` (ТЗ 1.15ж, пакет 4.9: X-23).
 PROCESS_FACTS = ('sys.argv', 'sys.orig_argv', 'sys.executable', 'sys.platform')
-PRE_ACTS_WORLD_FILES = ('kernel/notifications.py', 'kernel/bootlog.py')
-#: Сторона БЕЗ ЯДРА (воркер пула) — белый список концепта 041 («Ключевые правила», п.1): канал байт на сырых
-#: дескрипторах (`DescriptorChannel`, `kernel/transport/channel.py`) существует только у стороны без ядра и сам
-#: отказывает, если в процессе стартовал менеджер актов (`075` §1); исполнитель воркера (`kernel/workers/executor.py`,
-#: `045`) — процесс без ядра, то есть сам внешняя среда. Источник тела чанка в файле у отвязанного чанка
-#: (`detached.py`) читает файл сам по той же причине (`design_structural_serialization.md` §3.7); поимённый
-#: белый список с контрольной суммой — ТЗ 1.15ж, пакет 8.3. Ожидание данных в трубе (`pipe_wait.py`) — один лист
-#: без импортов системы на обе стороны: его зовут канал без ядра и тела актов `stdio.*` (ТЗ 1.15ж, пакет 4.11: TRN-08;
-#: вердикт 3.3 — «строка белого списка поимённо»). Исключение — область «этот файл»; остальные правила на нём действуют.
-KERNELLESS_SIDE_FILES = ('kernel/serialization/structural/detached.py', 'kernel/transport/channel.py',
-                         'kernel/transport/pipe_wait.py', 'kernel/workers/executor.py')
+#: Места мимо актов — поимённо, файл и функция (`tools/lint/outside_world_whitelist.py`, ТЗ 1.15ж, пакет 6.3): сторона
+#: без ядра (канал на дескрипторах, исполнитель воркера, источник тела в файле), ожидание данных в трубе, дубль
+#: агонии и boot-лог до старта актов, поставщик мира слоя примитивов. Категорий и файлов целиком в списке нет
+#: (кроме поставщика мира слоя).
 #: Внешняя среда: файл, сеть, процесс, время, окружение, случайность. Всё это — акты менеджера актов.
 WORLD_PREFIXES = (
     'os.environ', 'os.listdir', 'os.remove', 'os.rename', 'os.mkdir', 'os.makedirs', 'os.stat',
@@ -192,9 +186,7 @@ def _is_world_module(name):
 def _check_outside_world(unit):
     """Четыре слоя одного запрета: импорт модуля внешнего мира; `os` вне чистых функций путей; вызовы-двери и
     встроенные `open`/`input`; потоки процесса. Исключений в диагностике нет — всё внешнее идёт актами; сторона без
-    ядра (`KERNELLESS_SIDE_FILES`) — за пределами ядра, актов там не существует."""
-    if unit.rel in KERNELLESS_SIDE_FILES:
-        return []
+    ядра и прочие места мимо актов — только поимённым белым списком (функция, не файл; `outside_world_whitelist`)."""
     out = []
     for node, name in _imports(unit.tree):
         if _is_world_module(name):
@@ -205,8 +197,7 @@ def _check_outside_world(unit):
         full = dotted(node.func)
         if full and full.startswith(WORLD_PREFIXES):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
-        elif (isinstance(node.func, ast.Name) and node.func.id in WORLD_BUILTINS
-              and not (node.func.id == 'open' and unit.rel in PRE_ACTS_WORLD_FILES)):
+        elif isinstance(node.func, ast.Name) and node.func.id in WORLD_BUILTINS:
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, node.func.id + '()'))
         elif _is_getattr_of_os(node):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD,
@@ -225,11 +216,38 @@ def _check_outside_world(unit):
                 out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
         elif full.startswith('os.path.') and full not in OS_PURE and full.count('.') == 2:
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
-        elif full in PROCESS_STREAMS and unit.rel not in PRE_ACTS_WORLD_FILES:
+        elif full in PROCESS_STREAMS:
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
         elif full in PROCESS_FACTS:
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
-    return out
+    owners = function_spans(unit.tree)
+    return [violation for violation in out if not whitelist.allowed(unit.rel, owner_of(owners, violation.line))]
+
+
+def function_spans(tree):
+    """Функции файла с полными именами внутри файла (`Класс.метод`) и строками начала и конца."""
+    spans = []
+
+    def walk(node, prefix):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                name = prefix + child.name
+                if not isinstance(child, ast.ClassDef):
+                    spans.append((child.lineno, child.end_lineno, name))
+                walk(child, name + '.')
+            else:
+                walk(child, prefix)
+    walk(tree, '')
+    return spans
+
+
+def owner_of(spans, line):
+    """Самая внутренняя функция, содержащая строку, либо `<module>` — уровень файла."""
+    best = None
+    for start, end, name in spans:
+        if start <= line <= end and (best is None or start > best[0]):
+            best = (start, name)
+    return best[1] if best is not None else '<module>'
 
 
 def _is_getattr_of_os(node):
@@ -442,7 +460,7 @@ def _check_globals_segment(unit):
 #: список; физика ожидания (`time.monotonic` для дедлайна кванта, `time.sleep`) и субстрат примитива
 #: (`multiprocessing`, сегмент, байтовый замок файла) — сам примитив, не мир.
 SRC_WORLD = 'architecture_006_sync_primitives «Межпроцессный этаж» / вердикт по вопросу 6 второго ревью (мир — поставщиком)'
-WORLD_PROVIDER_FILES = ('sync/os_world.py', 'sync/processes.py')
+WORLD_PROVIDER_FILES = whitelist.whole_files()
 SYNC_WORLD_CALLS = frozenset(('os.getpid', 'os.getppid', 'os.kill', 'time.time', 'time.time_ns', 'time.localtime',
                               'time.gmtime', 'os.times', 'os.uname'))
 SYNC_WORLD_MODULES = frozenset(('ctypes', 'ctypes.util', 'signal', 'psutil'))
