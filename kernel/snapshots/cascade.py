@@ -10,15 +10,18 @@
   (без замка — `journal.append` потокобезопасен); следующий кадр контекста, который заказал, несёт их записями
   `CHILD_FRAME`. Запрос каскадирует без изменений (п.21): «какой хочешь» — зеркало решает само, «полный» — по явной
   просьбе и по интервалу головного. Родитель детей не ждёт (п.22).
-- **`MirrorContexts`** — сторона ребёнка: команды с канала вверх → задача цикла с отсоединённым контекстом (поток
-  читателя замок не берёт) → обычный `CaptureContext` от имени ядра с идентификатором каскада головного контекста
-  (один на всё дерево: внуки адресуются им же, операция лока «сними I» находит зеркало по нему на любой глубине);
-  кадры — вверх объектами; переполнение очереди
-  записи вверх или кадр больше единицы транспорта — кадр уронен с предупреждением, зеркало теряет базу (следующий
-  его кадр — I по его же контракту).
+- **`MirrorContexts`** — сторона ребёнка: команды с канала вверх → очередь команд, которую разбирает одна задача
+  цикла с отсоединённым контекстом (поток читателя замок не берёт; команды исполняются строго по очереди — две
+  укладки одного зеркала не накладываются, ТЗ 1.15ж пакет 1.7) → обычный `CaptureContext` от имени ядра с
+  идентификатором каскада головного контекста (один на всё дерево: внуки адресуются им же, операция лока «сними I»
+  находит зеркало по нему на любой глубине); кадры — вверх объектами строго по возрастанию номера: кадр старее уже
+  отданного (укладка P, которую обогнало I держателя под замером) уронен с предупреждением
+  `snapshots.stale_frame_dropped`; переполнение очереди записи вверх или кадр больше единицы транспорта — кадр
+  уронен с предупреждением, зеркало теряет базу (следующий его кадр — I по его же контракту).
 
 Команда снизу или кадр сверху — рассинхрон топологии: предупреждение `snapshots.cascade_misrouted`, ничего не делается.
-Упавшая команда у ребёнка — ERROR `snapshots.mirror_failed` (задача цикла без него умерла бы молча), зеркало живёт.
+Упавшая команда у ребёнка — ERROR `snapshots.mirror_failed` (задача цикла без него умерла бы молча), зеркало и
+исполнитель живут.
 """
 import dataclasses
 
@@ -32,7 +35,11 @@ from kernel.snapshots.model import (ACTION_CAPTURE, ACTION_CREATE, ACTION_RELEAS
 from kernel.snapshots.transport import CaptureCommand, ChildFrame
 from kernel.world_lock.model import WorldLockError
 from kernel.tasks import schedule_or_defer_kernel_task
+from sync.async_floor import AsyncAutoResetEvent
+from sync.atomic import Atomic
+from sync.collections_concurrent import ConcurrentDict, ConcurrentQueue
 from sync.collections_rw import ReadWriteDict
+from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle
 
 
@@ -128,12 +135,16 @@ class CaptureCascade:
 class MirrorContexts:
     """Сторона ребёнка: зеркальные контексты по командам родителя."""
 
-    __slots__ = ('_manager', '_mirrors', '_dropping')
+    __slots__ = ('_manager', '_mirrors', '_dropping', '_commands', '_signal', '_executor', '_sent')
 
     def __init__(self, manager):
         self._manager = manager
         self._mirrors = ReadWriteDict('snapshots.mirrors')
         self._dropping = False
+        self._commands = ConcurrentQueue('snapshots.mirror_commands')        # поток читателя кладёт, исполнитель берёт
+        self._signal = AsyncAutoResetEvent('snapshots.mirror_commands')
+        self._executor = Atomic(0)                                           # 1 — задача-исполнитель поставлена
+        self._sent = ConcurrentDict('snapshots.mirror_sent')                 # id зеркала → номер последнего кадра вверх
 
     def get(self, context_id):
         found, context = self._mirrors.try_get(context_id)
@@ -158,14 +169,39 @@ class MirrorContexts:
     def count(self):
         return self._mirrors.size()
 
-    # --- команды (поток читателя → задача цикла) ---
+    # --- команды (поток читателя → очередь → одна задача цикла) ---
 
     def on_command(self, command, channel):
+        """Из потока читателя: команду — в очередь; исполнителя поставить один раз (первый — ставит, остальные —
+        будят). Цикла ещё нет — исполнитель отложен до сигнала и разберёт очередь, когда стартует."""
         kernel = self._manager.kernel
         if not kernel.is_alive():
             return
-        schedule_or_defer_kernel_task(kernel, TaskHandle(f'snapshots.cascade:{command.action}'), self._handle_async,
-                                      (command,), context=detached_context(), reason='команде каскада снимков')
+        self._commands.enqueue(command)
+        if self._executor.compare_exchange(0, 1) == 0:
+            schedule_or_defer_kernel_task(kernel, TaskHandle('snapshots.cascade'), self._run_async, (),
+                                          context=detached_context(), reason='команде каскада снимков')
+            return
+        loop = kernel.event_loop
+        if loop is not None:
+            self._signal.set_from_thread(loop)
+
+    def pending_commands(self):
+        """Команды в очереди исполнителя (диагностика и тесты)."""
+        return self._commands.size()
+
+    async def _run_async(self):
+        """Исполнитель: команды строго по очереди, пока ядро живо; упавшая команда — ERROR, исполнитель живёт."""
+        kernel = self._manager.kernel
+        while kernel.is_alive():
+            found, command = self._commands.try_dequeue()
+            if not found:
+                try:
+                    await self._signal.wait(lambda: kernel.is_alive() and self._commands.size() == 0)
+                except WaitExhaustedError:
+                    pass                                            # ядро умерло либо очередь пополнилась
+                continue
+            await self._handle_async(command)
 
     async def _handle_async(self, command):
         manager = self._manager
@@ -205,17 +241,32 @@ class MirrorContexts:
             context.update_settings(**command.changes)
         elif action == ACTION_RELEASE:
             self._mirrors.try_remove(context_id)
+            self._sent.try_remove(context_id)
             context.release()
 
     # --- кадры вверх ---
 
+    def _is_stale(self, context_id, number):
+        """Номер кадра против последнего отданного вверх по этому зеркалу — одним захватом: `True` — кадр старее
+        (укладку обогнал I держателя под замером), наверх не едет; иначе номер запомнен."""
+        def advance(found, previous):
+            return (not found or number > previous), number
+        found, previous = self._sent.update_or_remove(context_id, advance)
+        return found and number <= previous
+
     def _send_up(self, context_id, context, frame, token=None):
-        """Кадр зеркала — объектом вверх; потолок очереди записи или единицы транспорта → кадр уронен (ТЗ §2.7)."""
+        """Кадр зеркала — объектом вверх строго по возрастанию номера; потолок очереди записи или единицы транспорта
+        → кадр уронен (ТЗ §2.7)."""
         manager = self._manager
         kernel = manager.kernel
         try:
             uplink = kernel.channels.uplink
             if uplink is None or uplink.is_closed:
+                return
+            if self._is_stale(context_id, frame.number):
+                manager.notify(SEVERITY_WARNING, 'snapshots.stale_frame_dropped',
+                               f'кадр {frame.kind} №{frame.number} зеркала {context_id} старее уже отданного вверх '
+                               f'(его укладку обогнал I под замером) — наверх не едет; база зеркала — отданный I')
                 return
             settings = kernel.settings
             reason = None
@@ -242,6 +293,7 @@ class MirrorContexts:
     def release_all(self):
         for context_id, context in self._mirrors.snapshot():
             self._mirrors.try_remove(context_id)
+            self._sent.try_remove(context_id)
             context.release()
 
     # --- операция лока «сними I зеркала» (поток-держатель, под его замком; записка §9.5) ---

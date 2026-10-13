@@ -233,7 +233,7 @@ class KernelSnapshotManager(KernelSubsystem):
         мира (память опроса модулей и множество отданных тел очищены)."""
         for context in self._contexts.values_snapshot():
             context._has_base = False
-            context._known.clear()
+            context._known = set()               # новое поколение: идущая укладка старого мира сюда не допишет
             context._recorder.reset()
 
     def _on_event_loop_attached(self, loop):
@@ -416,7 +416,7 @@ class KernelSnapshotManager(KernelSubsystem):
         plan = tuple(plan)
         self._kernel.events.kernel_emit_atomic(FRAME_COLLECTED, FrameCollectedPayload(
             context_id=context.id, owner=context.owner, kind=FRAME_P, number=number, base=base, plan=plan))
-        return Captured(FRAME_P, number, base, time, header, plan, system_acts.monotonic() - started)
+        return Captured(FRAME_P, number, base, time, header, plan, system_acts.monotonic() - started, context._known)
 
     @atomic_operation('snapshots.capture_p')
     def _capture_p_atomic(self, context):
@@ -430,6 +430,9 @@ class KernelSnapshotManager(KernelSubsystem):
         entries = journal.read_from(context._cursor)
         try:
             return self._build_p(context, entries, started)
+        except BaseException:
+            context._has_base = False            # фаза упала (подписчик «снимки собраны») — кадра не будет, база погибла
+            raise
         finally:
             context._cursor = journal.head
             self._trim()
@@ -498,7 +501,7 @@ class KernelSnapshotManager(KernelSubsystem):
                 started = system_acts.monotonic()
             entries = tuple(entries) + frozen
             settings = context.settings
-            context._known.clear()
+            context._known = set()               # новое поколение отданных тел: I самодостаточен
             context._recorder.reset()
             selection = self._selection(context)
             plan = []
@@ -527,7 +530,11 @@ class KernelSnapshotManager(KernelSubsystem):
             plan = tuple(plan)
             self._kernel.events.kernel_emit_atomic(FRAME_COLLECTED, FrameCollectedPayload(
                 context_id=context.id, owner=context.owner, kind=FRAME_I, number=number, base=None, plan=plan))
-            return tail, Captured(FRAME_I, number, None, time, header, plan, system_acts.monotonic() - started)
+            return tail, Captured(FRAME_I, number, None, time, header, plan, system_acts.monotonic() - started,
+                                  context._known)
+        except BaseException:
+            context._has_base = False            # фаза упала — ни хвоста, ни I не будет, база погибла
+            raise
         finally:
             context._cursor = journal.head
             self._trim()

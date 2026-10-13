@@ -150,16 +150,10 @@ class SnapshotPackContext(PackContext):
         self._async_mode = async_mode
         self._head_size = head_size             # байт шапки у отложенного тела; None — шапку не возить
         self._deferred = []
-        self._embedded = set()
 
     @property
     def deferred(self):
         return tuple(self._deferred)
-
-    @property
-    def embedded_tokens(self):
-        """Знаки тел, уехавших байтами."""
-        return frozenset(self._embedded)
 
     def plan_body(self, chunk):
         token = chunk.body_token
@@ -197,8 +191,6 @@ class SnapshotPackContext(PackContext):
                 plan = BodyPlan(None, payload)
                 keep_hold = True
                 self._deferred.append(DeferredBody(text, location.size, reason, chunk, location))
-            elif plan.reference is None:
-                self._embedded.add(token)
         finally:
             if not keep_hold:
                 hold.release()
@@ -218,14 +210,15 @@ class SnapshotPackContext(PackContext):
 
 
 def make_policy(settings, known):
-    """Политика тел контекста (записка §5.4) как функция `(chunk, location) → None | причина`."""
+    """Политика тел контекста (записка §5.4) как функция `(chunk, location) → None | причина`; `known` — знаки тел
+    (текст, как в записи тела), уже отданных владельцу контекста."""
     policy = settings.bodies
     limit = settings.bodies_limit
 
     def decide(chunk, location):
         if policy == BODIES_SKIP:
             return DEFERRED_POLICY
-        if chunk.body_token in known:
+        if body_token_text(chunk) in known:
             return DEFERRED_KNOWN
         if policy == BODIES_LIMIT and location.size > limit:
             return DEFERRED_POLICY

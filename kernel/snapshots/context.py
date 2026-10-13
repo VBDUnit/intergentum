@@ -7,6 +7,11 @@
 `_capture_i_long_atomic` — операции под `KernelLock`), контекст превращает её итог в байты вне замка: дочитывает
 отложенные на потом тела (асинхронно), сериализует записи, рождает `Frame`, эмитит «кадр отдан».
 
+Состояние контекста меняется только при успехе и с версией (ТЗ 1.15ж, пакет 1.7): исключение любой фазы под замком
+(«снимки собраны», «кадр снят») — база погибла, следующий кадр честный I; отданным считается тело, уцелевшее в кадре
+после подмены «кадр снят», а не уложенное; множество отданных тел — объект-поколение: I заводит новое, укладка P
+дописывает только то поколение, при котором начиналась (P, обогнанный I под замером, в чужое поколение не пишет).
+
 `Frame` держит скоупы отложенных тел (файл не исчезнет, пока владелец читает тело через чанк); закрывает их
 `release()`; забытый кадр закрывает их финализатор с WARNING `snapshots.frame_leaked`.
 """
@@ -23,8 +28,9 @@ from kernel.snapshots.model import FRAME_I, FRAME_P, REQUEST_ANY, REQUEST_FULL, 
 from kernel.snapshots.settings import check_mutable
 
 #: Итог атомарной фазы снятия: вид, номер, база, время, заголовок (`None` — план пуст, кадр вырожденный), план
-#: укладки (кортеж `Planned`), секунды под замком.
-Captured = collections.namedtuple('Captured', 'kind number base time header plan lock_seconds')
+#: укладки (кортеж `Planned`), секунды под замком, поколение отданных тел на момент фазы (множество контекста:
+#: укладка дописывает его, только если контекст всё ещё на нём).
+Captured = collections.namedtuple('Captured', 'kind number base time header plan lock_seconds known')
 
 
 class Frame:
@@ -69,6 +75,12 @@ class Frame:
 
     def __repr__(self):
         return f'Frame({self.kind}, number={self.number}, base={self.base}, bytes={len(self.bytes)}, bodies={len(self.bodies)})'
+
+
+def delivered_body_tokens(records):
+    """Знаки тел, уехавших байтами в записях кадра, как они отданы владельцу (после подмены «кадр снят»)."""
+    return {record.fields[2] for record in records
+            if record.label == fr.LABEL_BODY and record.fields[3] == fr.BODY_PAYLOAD_BYTES}
 
 
 def _release_leaked(holds, notify, kind, number):
@@ -241,16 +253,16 @@ class CaptureContext:
 
     # --- вне замка: укладка, событие «кадр снят», байты, кадр, «кадр отдан» ---
 
-    def _pack(self, async_mode):
+    def _pack(self, async_mode, known):
         kernel = self._manager.kernel
         head = kernel.settings.block_header_size if self._settings.bodies_head else None
-        return SnapshotPackContext(kernel, make_policy(self._settings, self._known), async_mode, head)
+        return SnapshotPackContext(kernel, make_policy(self._settings, known), async_mode, head)
 
     def _finish(self, captured):
         started = system_acts.monotonic()
         if captured.header is None:
             return self._assemble(captured, (), (), (), started)
-        pack = self._pack(False)
+        pack = self._pack(False, captured.known)
         try:
             records = [build_planned(planned, pack) for planned in captured.plan]
         except BaseException:
@@ -262,7 +274,7 @@ class CaptureContext:
         started = system_acts.monotonic()
         if captured.header is None:
             return self._assemble(captured, (), (), (), started)
-        pack = self._pack(True)
+        pack = self._pack(True, captured.known)
         try:
             records = []
             for planned in captured.plan:
@@ -287,10 +299,12 @@ class CaptureContext:
         try:
             full = manager._frame_captured_atomic(self, captured.kind, captured.number, full)
         except BaseException:
+            self._has_base = False               # кадр не отдан — на него опираться нельзя
             for hold in result.holds:
                 hold.release()
             raise
-        self._known.update(pack.embedded_tokens)
+        if self._known is captured.known:        # отданы тела, уцелевшие после подмены «кадр снят», в своём поколении
+            captured.known.update(delivered_body_tokens(full))
         return self._assemble(captured, full, pack.deferred, result.holds, started)
 
     def _assemble(self, captured, records, deferred, holds, started):

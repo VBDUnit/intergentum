@@ -177,7 +177,7 @@ class FreezeInitiatorTest(_FreezeMixin, CascadeContractCase):
             kernel.world_lock.execute_operation(OPERATION_CAPTURE_I, {'context_id': 'capture_nobody', 'wait': 0.0})
 
 
-class FreezeHolderSideTest(_FreezeMixin, CascadeContractCase):
+class _HolderSideMixin(_FreezeMixin):
     """Сторона ребёнка — синхронно: замерший мир стоит вместе со своим циклом событий (задачи цикла ждут замок у
     держателя), поэтому родителя изображает собеседник на канале вверх, читаемый из потока теста; зеркало создаётся
     швом менеджера (команда «создать» — задача цикла, которого здесь нет)."""
@@ -207,6 +207,8 @@ class FreezeHolderSideTest(_FreezeMixin, CascadeContractCase):
     def _frame_header(self, unit):
         return fr.parse_header(self.unpack(unit.value.data)[0])
 
+
+class FreezeHolderSideTest(_HolderSideMixin, CascadeContractCase):
     def test_holder_captures_the_mirror_i_under_its_lock_and_marks_the_frame(self):
         kernel, parent, root_id = self._child()
         self.add(kernel, root_id, 'до замера')
