@@ -23,7 +23,9 @@ import contextvars
 from kernel.blocks.errors import BlockError
 from kernel.entities.message import Message
 from kernel.serialization.structural.registry import StructureError
-from kernel.transport.errors import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR, CLOSE_READER_FAILED,
+from kernel.settings import TRANSPORT_SETTING_SPECS
+from kernel.transport.errors import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_OVERFLOW, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR,
+                                     CLOSE_READER_FAILED,
                                      TransportCapabilityError, TransportClosedError, TransportProtocolError)
 from kernel.transport.protocol import KIND_MESSAGE, TransportProtocol, describe_losses, screen_units
 from kernel.transport.channel import TransportChannel
@@ -39,6 +41,10 @@ from kernel.tasks import spawn_task_without_kernel
 def _severities():
     """Уровни оповещений — константы владельца; импорт ленивый: у стороны без ядра оповещений нет и ядро не грузится."""
     return SEVERITY_INFO, SEVERITY_WARNING
+
+
+#: Предел очереди принятых единиц у стороны без ядра — умолчание настройки `transport_receive_queue_units`.
+RECEIVE_QUEUE_UNITS = TRANSPORT_SETTING_SPECS['transport_receive_queue_units'][0]
 
 
 class Transceiver:
@@ -58,6 +64,9 @@ class Transceiver:
         if quantum is None and kernel is not None:
             quantum = kernel.settings.transport_wait_quantum
         self._quantum = quantum
+        #: Предел каждой очереди принятых единиц; сторона без ядра — умолчание настройки (ТЗ 1.15ж, пакет 6.23).
+        self._queue_limit = (kernel.settings.transport_receive_queue_units if kernel is not None
+                             else RECEIVE_QUEUE_UNITS)
         self._messages = AsyncQueue(f'transport.{name}.messages', quantum=quantum)
         self._objects = AsyncQueue(f'transport.{name}.objects', quantum=quantum)
         self._write_lock = AsyncLock(f'transport.{name}.write', quantum=quantum)
@@ -146,7 +155,14 @@ class Transceiver:
                 self._notify(True, 'transport.unit_dropped',
                              f'приёмопередатчик «{self._name}»: единица выброшена — {type(error).__name__}: {error}')
                 continue
-            (self._messages if unit.kind == KIND_MESSAGE else self._objects).enqueue(value)
+            queue = self._messages if unit.kind == KIND_MESSAGE else self._objects
+            if queue.size() >= self._queue_limit:
+                self._notify(True, 'transport.queue_overflow',
+                             f'приёмопередатчик «{self._name}»: очередь принятых единиц достигла предела '
+                             f'{self._queue_limit} (transport_receive_queue_units) — читатель не успевает; закрыт')
+                await self._close(CLOSE_OVERFLOW)
+                return
+            queue.enqueue(value)
 
     def _unit_dropped(self, text):
         self._notify(True, 'transport.unit_dropped', f'приёмопередатчик «{self._name}»: единица выброшена — {text}')
@@ -240,6 +256,9 @@ class Transceiver:
             if self._closed:
                 raise TransportClosedError(self._close_reason,
                                            f'приёмопередатчик «{self._name}» закрыт ({self._close_reason})') from None
+            # Собеседник мёртв: приёмопередатчик закрывается с причиной, а не только ошибка ожидающему (ТЗ 1.15ж,
+            # пакет 6.23; вердикт 3.6) — следующие операции видят закрытие, канал освобождён.
+            await self._close(CLOSE_PEER_DEAD)
             raise TransportClosedError(CLOSE_PEER_DEAD, f'приёмопередатчик «{self._name}»: собеседник мёртв') from None
 
     async def pop_message_async(self):

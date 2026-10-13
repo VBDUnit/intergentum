@@ -80,7 +80,8 @@ def make_protocol(kernel, kind, *, adopt_failed=None):
                                        unpack_context=context, kernel=kernel,
                                        max_unit_bytes=kernel.settings.transport_max_unit_bytes)
     if kind == PROTOCOL_TEXT:
-        return TextTransportProtocol(unpack_context=KernelUnpackContext(kernel))
+        return TextTransportProtocol(unpack_context=KernelUnpackContext(kernel),
+                                     max_line_bytes=kernel.settings.transport_max_unit_bytes)
     raise ValueError(f'протокол канала — один из {PROTOCOLS}, получено {kind!r}')
 
 

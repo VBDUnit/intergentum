@@ -9,7 +9,9 @@ CLOSE_CLOSED = 'closed'
 CLOSE_PEER_DEAD = 'peer_dead'
 #: Задача (поток) чтения упала не по протоколу — любое исключение вне разбора единиц (арх 075 §2; ТЗ 1.15ж, пакет 1.4).
 CLOSE_READER_FAILED = 'reader_failed'
-CLOSE_REASONS = (CLOSE_EOF, CLOSE_PROTOCOL_ERROR, CLOSE_CLOSED, CLOSE_PEER_DEAD, CLOSE_READER_FAILED)
+#: Очередь принятых единиц переполнена: читатель не успевает, рост без края запрещён (ТЗ 1.15ж, пакет 6.23).
+CLOSE_OVERFLOW = 'overflow'
+CLOSE_REASONS = (CLOSE_EOF, CLOSE_PROTOCOL_ERROR, CLOSE_CLOSED, CLOSE_PEER_DEAD, CLOSE_READER_FAILED, CLOSE_OVERFLOW)
 
 
 class TransportError(RuntimeError):

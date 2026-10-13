@@ -15,6 +15,8 @@ import base64
 
 from kernel.entities.chunks import BinaryChunk, DetachedBinaryChunk, TextChunk
 from kernel.entities.message import Message
+from kernel.serialization import format as fmt
+from kernel.transport.errors import TransportProtocolError
 from kernel.serialization.structural import PackNeedsAsyncError
 from kernel.transport.protocol import (KIND_MESSAGE, DecodedUnit, Diagnostic, TransportCapabilities, TransportDecoder,
                                        TransportProtocol)
@@ -72,13 +74,16 @@ def _join(parts):
 
 
 class TextTransportProtocol(TransportProtocol):
-    def __init__(self, *, unpack_context, inline_binary_limit=-1):
+    def __init__(self, *, unpack_context, inline_binary_limit=-1, max_line_bytes=fmt.DEFAULT_MAX_BLOCK_BYTES):
         if unpack_context is None:
             raise TypeError('TextTransportProtocol: нужен контекст восстановления 11а (с ядром или без)')
         if not isinstance(inline_binary_limit, int) or isinstance(inline_binary_limit, bool):
             raise TypeError(f'inline_binary_limit — целое число байт (-1: всегда заглушка), получено {inline_binary_limit!r}')
+        if not isinstance(max_line_bytes, int) or isinstance(max_line_bytes, bool) or max_line_bytes < 1:
+            raise ValueError(f'max_line_bytes — целое ≥ 1, получено {max_line_bytes!r}')
         self._context = unpack_context
         self._inline_limit = inline_binary_limit
+        self._max_line = max_line_bytes
 
     @property
     def capabilities(self):
@@ -86,7 +91,8 @@ class TextTransportProtocol(TransportProtocol):
 
     @property
     def max_unit_bytes(self):
-        return None
+        """Потолок строки — единицы текстового протокола (ТЗ 1.15ж, пакет 6.23: TRN-09/10)."""
+        return self._max_line
 
     @property
     def inline_binary_limit(self):
@@ -142,12 +148,13 @@ class TextTransportProtocol(TransportProtocol):
         self._refuse_objects()
 
     def decoder(self):
-        return _TextDecoder(self._context)
+        return _TextDecoder(self._context, self._max_line)
 
 
 class _TextDecoder(TransportDecoder):
-    def __init__(self, context):
+    def __init__(self, context, max_line):
         self._context = context
+        self._max_line = max_line
         self._buffer = bytearray()
         self._position = 0
         # Сколько байт буфера уже просмотрено без перевода строки: длинная строка из многих порций не
@@ -177,7 +184,16 @@ class _TextDecoder(TransportDecoder):
             cut = buffer.find(b'\n', max(start, self._scanned))
             if cut < 0:
                 self._scanned = len(buffer)
+                if len(buffer) - start > self._max_line:
+                    # Строка без конца длиннее потолка: буфер не растёт без края (ТЗ 1.15ж, пакет 6.23: TRN-10).
+                    raise TransportProtocolError(f'строка текстового протокола длиннее потолка {self._max_line} байт '
+                                                 f'(transport_max_unit_bytes) без перевода строки',
+                                                 position=self._position, tail=bytes(buffer[start:start + 32]))
                 break
+            if cut - start > self._max_line + 1:
+                raise TransportProtocolError(f'строка текстового протокола {cut - start} байт длиннее потолка '
+                                             f'{self._max_line}', position=self._position,
+                                             tail=bytes(buffer[start:start + 32]))
             end = cut - 1 if cut > start and buffer[cut - 1] == 0x0D else cut
             units.append(self._message(bytes(buffer[start:end])))
             self._position += cut + 1 - start
