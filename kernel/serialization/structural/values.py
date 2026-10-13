@@ -43,10 +43,17 @@ LABEL_SHARED_OBJECT = 0x0010
 LABEL_OBJECT_LINK = 0x0011
 VERSION = 1
 
-#: Контейнеры, которые обход раскрывает (точные типы — как в таблице укладок базового слоя).
-_SEQUENCES = (list, tuple, set, frozenset)
+#: Контейнеры, которые обход раскрывает — точные типы, как в таблице укладок базового слоя: подкласс (namedtuple,
+#: свой список) — чужой тип, `UnsupportedValueError`, а не «не собирается» (ТЗ 1.15ж, пакет 4.5: SER-09).
+_SEQUENCES = frozenset({list, tuple, set, frozenset})
 #: Изменяемые контейнеры: у получателя — заготовка сразу, заполнение отложенно.
-_MUTABLE = (list, dict)
+_MUTABLE = frozenset({list, dict})
+#: Неизменяемые хешируемые контейнеры: в позиции ключа словаря или элемента множества едут телом, без служебной
+#: записи общего объекта (запись ключом быть не может; тождество неизменяемого в этой позиции ненаблюдаемо —
+#: ТЗ 1.15ж, пакет 4.5: SER-01).
+_KEY_CONTAINERS = frozenset({tuple, frozenset})
+#: Множества: их элементы — в позиции ключа.
+_SETS = frozenset({set, frozenset})
 
 #: Отложенное заполнение заготовки: сама заготовка, узел-источник, путь для диагностики.
 _Fill = collections.namedtuple('_Fill', 'placeholder node path')
@@ -79,7 +86,7 @@ class _Trail:
 
 
 def _is_container(value):
-    return isinstance(value, _SEQUENCES) or type(value) is dict or isinstance(value, Record)
+    return type(value) in _SEQUENCES or type(value) is dict or isinstance(value, Record)
 
 
 def _children_of(container):
@@ -162,11 +169,13 @@ class PackWalk:
 
     # -- укладка ----------------------------------------------------------------------------------------------------
 
-    def pack(self, value):
+    def pack(self, value, as_key=False):
         if not self._surveyed:
             self._surveyed = True
             self._survey(value)
             self._trail = _Trail()
+        if as_key and type(value) in _KEY_CONTAINERS:
+            return self._pack_key(value)
         number, first = self._shared_number(value)
         if not first:
             return Record(LABEL_OBJECT_LINK, (VERSION, number))
@@ -175,11 +184,13 @@ class PackWalk:
             return packed
         return Record(LABEL_SHARED_OBJECT, (VERSION, number, packed))
 
-    async def pack_async(self, value):
+    async def pack_async(self, value, as_key=False):
         if not self._surveyed:
             self._surveyed = True
             self._survey(value)
             self._trail = _Trail()
+        if as_key and type(value) in _KEY_CONTAINERS:
+            return self._pack_key(value)
         number, first = self._shared_number(value)
         if not first:
             return Record(LABEL_OBJECT_LINK, (VERSION, number))
@@ -187,6 +198,20 @@ class PackWalk:
         if number is None:
             return packed
         return Record(LABEL_SHARED_OBJECT, (VERSION, number, packed))
+
+    def _pack_key(self, value):
+        """Неизменяемый контейнер в позиции ключа или элемента множества: телом, его элементы — тоже как ключи."""
+        trail = self._trail
+        trail.enter()
+        try:
+            items = []
+            for index, item in enumerate(value):
+                trail.path.append(f'[{index}]')
+                items.append(self.pack(item, as_key=True))
+                trail.path.pop()
+            return _rebuild(value, items, trail)
+        finally:
+            trail.leave()
 
     def _pack_body(self, value):
         trail = self._trail
@@ -222,18 +247,19 @@ class PackWalk:
 
     def _pack_container(self, value, recurse):
         trail = self._trail
-        if isinstance(value, _SEQUENCES):
+        if type(value) in _SEQUENCES:
+            in_set = type(value) in _SETS
             items = []
             for index, item in enumerate(value):
                 trail.path.append(f'[{index}]')
-                items.append(recurse(item))
+                items.append(recurse(item, in_set))
                 trail.path.pop()
             return _rebuild(value, items, trail)
         if type(value) is dict:
             out = {}
             for key, item in value.items():
                 trail.path.append(f'[ключ {key!r}]')
-                new_key = recurse(key)
+                new_key = recurse(key, True)
                 trail.path.pop()
                 trail.path.append(f'[{key!r}]')
                 out[new_key] = recurse(item)
@@ -248,18 +274,19 @@ class PackWalk:
 
     async def _pack_container_async(self, value):
         trail = self._trail
-        if isinstance(value, _SEQUENCES):
+        if type(value) in _SEQUENCES:
+            in_set = type(value) in _SETS
             items = []
             for index, item in enumerate(value):
                 trail.path.append(f'[{index}]')
-                items.append(await self.pack_async(item))
+                items.append(await self.pack_async(item, in_set))
                 trail.path.pop()
             return _rebuild(value, items, trail)
         if type(value) is dict:
             out = {}
             for key, item in value.items():
                 trail.path.append(f'[ключ {key!r}]')
-                new_key = await self.pack_async(key)
+                new_key = await self.pack_async(key, True)
                 trail.path.pop()
                 trail.path.append(f'[{key!r}]')
                 out[new_key] = await self.pack_async(item)
@@ -343,7 +370,7 @@ class UnpackWalk:
         trail = self._trail
         if _service_record(value) is not None:
             return self._resolve(value.fields[1])
-        if isinstance(value, _MUTABLE):
+        if type(value) in _MUTABLE:
             return self._placeholder(None, value)
         if _is_container(value):
             if isinstance(value, Record) and kernel_find_structure_kind_non_atomic(value.label) is not None:
@@ -362,7 +389,7 @@ class UnpackWalk:
         if built is not None or number in self._built:
             return built
         inner = self._definition(number)
-        if isinstance(inner, _MUTABLE):
+        if type(inner) in _MUTABLE:
             return self._placeholder(number, inner)
         if number in self._building:
             raise ValueCycleError(f'{self._trail.where()}: кольцо через общий объект №{number} целиком из неизменяемых '
@@ -377,7 +404,7 @@ class UnpackWalk:
 
     def _build_container(self, value):
         trail = self._trail
-        if isinstance(value, _SEQUENCES):
+        if type(value) in _SEQUENCES:
             items = []
             for index, item in enumerate(value):
                 trail.path.append(f'[{index}]')
@@ -424,7 +451,7 @@ class UnpackWalk:
         trail = self._trail
         if _service_record(value) is not None:
             return await self._resolve_async(value.fields[1])
-        if isinstance(value, _MUTABLE):
+        if type(value) in _MUTABLE:
             return self._placeholder(None, value)
         if _is_container(value):
             if isinstance(value, Record) and kernel_find_structure_kind_non_atomic(value.label) is not None:
@@ -446,7 +473,7 @@ class UnpackWalk:
         if built is not None or number in self._built:
             return built
         inner = self._definition(number)
-        if isinstance(inner, _MUTABLE):
+        if type(inner) in _MUTABLE:
             return self._placeholder(number, inner)
         if number in self._building:
             raise ValueCycleError(f'{self._trail.where()}: кольцо через общий объект №{number} целиком из неизменяемых '
@@ -461,7 +488,7 @@ class UnpackWalk:
 
     async def _build_container_async(self, value):
         trail = self._trail
-        if isinstance(value, _SEQUENCES):
+        if type(value) in _SEQUENCES:
             items = []
             for index, item in enumerate(value):
                 trail.path.append(f'[{index}]')

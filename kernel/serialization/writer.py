@@ -163,7 +163,11 @@ class _Writer:
         self.out += fmt.pack_u16(fmt.T_F64) + fmt.pack_little('<d', value)
 
     def _write_bytes(self, value):
-        """Байты: заголовок — в буфер; крупная нагрузка — сегментом по ссылке (одна копия — при сборке блока)."""
+        """Байты: заголовок — в буфер; крупная нагрузка — сегментом по ссылке (одна копия — при сборке блока).
+        Представление памяти не байтового формата, не одномерное или несмежное — его байтами (`cast('B')`, у
+        несмежного — копия): длина в заголовке — `nbytes`, не число элементов (ТЗ 1.15ж, пакет 4.5: SER-04)."""
+        if type(value) is memoryview and (value.format != 'B' or value.ndim != 1 or not value.c_contiguous):
+            value = value.cast('B') if value.c_contiguous else memoryview(value.tobytes())
         out = self.out
         out += fmt.pack_u16(fmt.T_BYTES)
         fmt.write_vint(len(value), out)

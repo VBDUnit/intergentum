@@ -321,3 +321,59 @@ class ValueAsyncTest(StructuralAsyncContractCase):
         self.assertIs(restored[1]['me'], restored)
         self.assertEqual(bytes(await restored[1]['cold'].read_all_async()), payload(COLD_SIZE, 6))
         self.assert_no_warnings(kernel)
+
+
+class ValueWalkEdgesTest(StructuralAsyncContractCase):
+    """ТЗ 1.15ж, пакет 4.5 (SER-01, SER-04, SER-06, SER-09): общий кортеж или frozenset в позиции ключа словаря и
+    элемента множества едет телом, не служебной записью (запись ключом быть не может); подклассы контейнеров —
+    чужой тип, не «не собирается»; представление памяти не байтового формата — байтами по `nbytes`; слепок
+    глобальных — только кортеж пар."""
+
+    @staticmethod
+    def _round_trip(value):
+        from kernel.serialization.structural import RECIPIENT_PROCESS_WITHOUT_KERNEL
+        context = PackContext(modes(recipient=RECIPIENT_PROCESS_WITHOUT_KERNEL))
+        packed = context.pack_value_non_atomic(value)
+        context.finish_non_atomic()
+        (block,), _ = kernel_deserialize_non_atomic(kernel_serialize_non_atomic((packed,)))
+        return DetachedUnpackContext().unpack_value_non_atomic(block)
+
+    def test_shared_hashable_containers_as_keys_and_set_elements(self):
+        k = ('a', 1)
+        nested = (k, frozenset({k}))
+        for value in ({k: k}, {k: 1, 'x': [k]}, [{k}, k], {(): 1, 'e': ()}, {nested: nested, 'n': [nested]},
+                      {frozenset({k}): k, 'f': frozenset({k})}):
+            with self.subTest(value=value):
+                self.assertEqual(self._round_trip(value), value)
+        back = self._round_trip([k, {k: 'v'}, k])
+        self.assertIs(back[0], back[2], 'вне позиции ключа идентичность общего кортежа сохраняется')
+
+    def test_container_subclasses_are_foreign_types(self):
+        import collections
+        from kernel.serialization.structural import UnsupportedValueError
+        point = collections.namedtuple('Point', 'x y')
+        for value in (point(19, 92), [point(9, 5)], {'p': point(1, 2)}):
+            with self.subTest(value=value):
+                with self.assertRaises(UnsupportedValueError) as caught:
+                    self._round_trip(value)
+                self.assertIn('Point', str(caught.exception))
+
+    def test_memoryview_of_any_format_travels_as_its_bytes(self):
+        import array
+        for count in (10, 20000):
+            with self.subTest(count=count):
+                view = memoryview(array.array('i', range(count)))
+                (back,), _ = kernel_deserialize_non_atomic(kernel_serialize_non_atomic((view,)))
+                self.assertEqual(back, view.tobytes())
+        grid = memoryview(bytes(range(12))).cast('B', (3, 4))
+        (back,), _ = kernel_deserialize_non_atomic(kernel_serialize_non_atomic((grid,)))
+        self.assertEqual(back, bytes(range(12)))
+        strided = memoryview(bytes(range(20)))[::2]
+        (back,), _ = kernel_deserialize_non_atomic(kernel_serialize_non_atomic((strided,)))
+        self.assertEqual(back, bytes(range(0, 20, 2)))
+
+    def test_globals_snapshot_takes_only_a_tuple_of_pairs(self):
+        from kernel.channels.kinds import GlobalsSnapshot
+        self.assertEqual(GlobalsSnapshot((('a', 1),)).pairs, (('a', 1),))
+        with self.assertRaises(TypeError):
+            GlobalsSnapshot([('a', 1)])

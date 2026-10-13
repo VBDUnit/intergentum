@@ -122,6 +122,12 @@ class GlobalsSnapshot:
 
     pairs: tuple = ()
 
+    def __post_init__(self):
+        # Только кортеж (ТЗ 1.15ж, пакет 4.5: SER-06): список при восстановлении — пустая заготовка до конца обхода,
+        # слепок из него вышел бы пустым молча.
+        if type(self.pairs) is not tuple:
+            raise TypeError(f'GlobalsSnapshot: pairs — кортеж пар, получено {type(self.pairs).__name__}')
+
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class WorldRequest:
@@ -412,7 +418,7 @@ def _pack_snapshot(snapshot, context):
 
 def _unpack_snapshot(record, context):
     _version, pairs = _fields(record, 2, 'слепка глобальных')
-    return GlobalsSnapshot(tuple(context.unpack_value_non_atomic(pairs)))
+    return GlobalsSnapshot(context.unpack_value_non_atomic(pairs))      # не кортеж в записи — TypeError, не тишина
 
 
 KINDS = (
