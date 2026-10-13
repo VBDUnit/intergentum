@@ -6,7 +6,7 @@
 from kernel.entities.message import Message, ServiceAuthor
 from kernel.lib.tokens import O200K, CharClassTokenEstimator, TokenProfile
 from tests.contract.kernel.multimodal_manager import samples
-from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase
+from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module
 
 
 class TokenFunctionsTest(MultimodalAsyncCase):
@@ -77,3 +77,21 @@ class TokenFunctionsTest(MultimodalAsyncCase):
         self.assertGreater(multimodal.kernel_get_chunk_tokens_non_atomic(text, estimator=heavy), plain)
         self.assertGreaterEqual(multimodal.kernel_get_chunk_tokens_non_atomic(text, upper_bound=True), plain)
         self.assertEqual(multimodal.kernel_get_chunk_tokens_non_atomic(text), plain, 'кеш различает оценщик и режим')
+
+
+class BinaryCacheGenerationTest(MultimodalAsyncCase):
+    """ТЗ 1.15ж, пакет 2.2 (MM-09б, вердикт 4.4): ключ кеша токенов бинарного чанка несёт поколение реестра
+    эффекторов — снятие или замена анализатора делает кешированное число недействительным."""
+
+    async def test_removed_analyzer_invalidates_the_cached_number(self):
+        kernel = self.make_kernel()
+        multimodal = kernel.multimodal
+        self.register(kernel, self.analyzer('get_test_raw_tokens', session=samples.RawTokens))
+        raw = self.hot_chunk(kernel, b'x' * 100, type_hint='test/raw')
+        self.assertEqual(multimodal.kernel_get_chunk_tokens_non_atomic(raw), 10)
+        with as_module('demo'):
+            multimodal.kernel_delete_effector_atomic('get_test_raw_tokens')
+        self.assertIsNone(multimodal.cached_chunk_tokens(raw))
+        self.assertEqual(multimodal.kernel_get_chunk_tokens_non_atomic(raw), -1, 'анализатора нет — маркер, не кеш')
+        self.register(kernel, self.analyzer('get_test_raw_tokens', session=samples.Tenfold))
+        self.assertEqual(multimodal.kernel_get_chunk_tokens_non_atomic(raw), 1000, 'новый анализатор — новое число')

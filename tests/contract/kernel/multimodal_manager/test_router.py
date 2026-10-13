@@ -159,3 +159,47 @@ class RouterTest(MultimodalAsyncCase):
         self.assertFalse(route.can_run_sync())
         result = await within(route.run_async(self.hot_chunk(kernel, b'abc', type_hint='test/packed')))
         self.assertEqual(bytes(result.try_read_all_atomic()), b'cba')
+
+
+class RegistryGenerationTest(RouterTest):
+    """ТЗ 1.15ж, пакет 2.2 (MM-02): кеш маршрутов хранит поколение реестра, при котором маршрут искали, и отдаёт
+    запись только при совпадении с текущим — регистрация или снятие между поиском и записью в кеш не теряются."""
+
+    async def test_registration_between_search_and_cache_write_is_not_lost(self):
+        kernel = self.make_kernel()
+        router = kernel.multimodal.router
+        self.converter(kernel, 'converter_test_ab', 'test/a', 'test/b', cost=50)
+        original = router._search
+        tripped = []
+
+        def search_then_register(*args):
+            names = original(*args)
+            if not tripped:
+                tripped.append(True)
+                self.converter(kernel, 'converter_test_cheap', 'test/a', 'test/b', cost=1)   # между поиском и записью
+            return names
+        router._search = search_then_register
+        self.assertEqual(self.route(kernel, 'test/a', 'test/b').names, ('converter_test_ab',))
+        self.assertEqual(self.route(kernel, 'test/a', 'test/b').names, ('converter_test_cheap',),
+                         'запись устаревшего поколения не отдаётся: маршрут пересчитан по новому реестру')
+
+    async def test_deletion_between_search_and_cache_write_recomputes_instead_of_a_missing_link(self):
+        kernel = self.make_kernel()
+        router = kernel.multimodal.router
+        self.converter(kernel, 'converter_test_ab', 'test/a', 'test/b', cost=1)
+        self.converter(kernel, 'converter_test_ab2', 'test/a', 'test/b', cost=50)
+        original = router._search
+        tripped = []
+
+        def search_then_delete(*args):
+            names = original(*args)
+            if not tripped:
+                tripped.append(True)
+                with as_module('demo'):
+                    kernel.multimodal.kernel_delete_effector_atomic('converter_test_ab')
+            return names
+        router._search = search_then_delete
+        with self.assertRaises(EffectorRouteError):
+            self.route(kernel, 'test/a', 'test/b')                     # звено снято ровно в этом поиске — честно
+        self.assertEqual(self.route(kernel, 'test/a', 'test/b').names, ('converter_test_ab2',),
+                         'следующий поиск — пересчёт, а не кешированное «звено снято»')

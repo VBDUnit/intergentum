@@ -18,8 +18,9 @@
 
 Закреплённый маршрут (настройка) используется без поиска; невозможен — ошибка, не тихий пересчёт. Исключённые
 эффекторы в автомаршрутах невидимы. Маршрут с потерями — WARNING с маршрутом; построенный — INFO. Кеш маршрутов —
-словарь слоя `sync/`, сбрасывается целиком при любой регистрации и удалении эффектора (дешевле и надёжнее точечной
-инвалидации: изменения реестра редки, поиск — миллисекунды).
+словарь слоя `sync/`; запись хранит поколение реестра, снятое ДО поиска, и отдаётся только при совпадении с текущим
+(ТЗ 1.15ж, пакет 2.2: MM-02): регистрация или снятие между поиском и записью не теряются — устаревшая запись
+безвредна, окна «проверил — записал» нет.
 """
 import heapq
 
@@ -56,6 +57,7 @@ class EffectorRouter:
         self._cache = ConcurrentDict('multimodal.routes')
 
     def reset(self):
+        """Сбросить кеш маршрутов (диагностика и тесты): поиск по текущему реестру и так не видит чужих поколений."""
         self._cache.clear()
 
     def find(self, source, target, *, max_steps=None, use_analyzers=False, use_generators=False, synchronous=False,
@@ -70,10 +72,13 @@ class EffectorRouter:
         if pinned is not None:
             return self._pinned(source, target, pinned, synchronous, preferred_execution)
         key = (source, target, steps, bool(use_analyzers), bool(use_generators), bool(synchronous), preferred_execution)
-        found, names = self._cache.try_get(key)
-        if not found:
+        generation = self._manager.generation.get()
+        found, entry = self._cache.try_get(key)
+        if found and entry[0] == generation:
+            names = entry[1]
+        else:
             names = self._search(source, target, steps, use_analyzers, use_generators, synchronous, preferred_execution)
-            self._cache.set(key, names)
+            self._cache.set(key, (generation, names))
             self._announce(source, target, names)
         return self._chain(names)
 

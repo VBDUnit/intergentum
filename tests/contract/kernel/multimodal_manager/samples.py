@@ -210,6 +210,13 @@ class RawTokens(SingleShotSession):
         return {'value': input.size // 10}
 
 
+class Tenfold(SingleShotSession):
+    """Другой анализатор токенов `test/raw`: размер × 10 — чтобы замену анализатора было видно по числу."""
+
+    def process(self, input, parameters):
+        return {'value': input.size * 10}
+
+
 class HasDigit(SingleShotSession):
     def process(self, input, parameters):
         return {'value': any(char.isdigit() for char in input.text)}

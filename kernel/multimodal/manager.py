@@ -36,6 +36,7 @@ from kernel.subsystem import KernelSubsystem
 from kernel.workers import RemoteWorkerPool
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
+from sync.atomic import Atomic
 from sync.busy_cell import CLOSE_BUSY, BusyCell
 
 BEFORE_REGISTER, AFTER_REGISTER = declare_operation_events('kernel_register_effector_atomic')
@@ -67,6 +68,9 @@ class KernelMultimodalManager(KernelSubsystem):
         self._pool = None
         self.execution = EffectorExecution(self)
         self.router = EffectorRouter(self, settings)
+        #: Поколение реестра эффекторов (ТЗ 1.15ж, пакет 2.2: MM-02, MM-09б): растёт на каждой регистрации и снятии под
+        #: `KernelLock`; кеш маршрутов и бинарный кеш токенов принимают запись только своего поколения.
+        self.generation = Atomic(0)
         self.tokens = TokenCounter(self)
 
     # --- сборка ---
@@ -169,7 +173,7 @@ class KernelMultimodalManager(KernelSubsystem):
         if not self._registry.try_add(key, effector):
             effector._alive = False
             raise EffectorRegistrationError(f'имя эффектора «{key}» занято')
-        self.router.reset()
+        self.generation.increment()
         self._registry_event(AFTER_REGISTER, key, owner, 'регистрация', after=True)
         return effector
 
@@ -190,7 +194,7 @@ class KernelMultimodalManager(KernelSubsystem):
         effector._state.close()                # снятого не впускать, кем бы он ни был снят
         effector._alive = False
         self._registry.try_remove(effector.name)
-        self.router.reset()
+        self.generation.increment()
 
     @atomic_operation('multimodal.mark_deleting')
     def _mark_deleting_atomic(self, name):

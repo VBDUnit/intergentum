@@ -53,7 +53,8 @@ class TokenCounter:
         if isinstance(chunk, TextChunk):
             return (CACHE_PREFIX, 'text', _estimator_name(estimator), bool(upper_bound))
         try:
-            return (CACHE_PREFIX, 'binary', normalize_type_hint(chunk.type_hint))
+            # Поколение реестра в ключе (вердикт 4.4, MM-09б): снятый или заменённый анализатор делает число чужим.
+            return (CACHE_PREFIX, 'binary', normalize_type_hint(chunk.type_hint), self._manager.generation.get())
         except (TypeError, ValueError):
             return None                          # без годной подсказки анализатора не найти — и кешировать нечего
 
