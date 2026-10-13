@@ -225,7 +225,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
     def _apply_mirrored(self, name, value, deleted):
         token = SKIP_MIRROR.set(True)
         try:
-            with acting_as_kernel_scope(), silent_acts_scope():
+            with acting_as_kernel_scope('globals.apply_mirrored'), silent_acts_scope():
                 if deleted:
                     self._act(act_names.GLOBAL_VAR_DELETE_ACT_NAME).run(name)
                 else:

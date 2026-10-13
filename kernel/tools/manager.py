@@ -1127,7 +1127,7 @@ class KernelToolManager(KernelSubsystem):
         found = self._lookup(activity.tool_name) if activity.tool_name is not None else None
         tool = found[0] if found is not None else None
         caller = activity.tool_owner if activity.tool_owner is not None else current_identity()
-        with acting_as_kernel_scope():
+        with acting_as_kernel_scope('tools.restore_execution'):
             if isinstance(activity, RoomActivity):
                 if body is not None and not inspect.iscoroutinefunction(body):
                     raise TypeError('тело воскрешённой удалённой комнаты — функция-корутина с аргументом room_id')

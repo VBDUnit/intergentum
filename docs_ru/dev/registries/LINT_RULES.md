@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 49. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
+Правил: 50. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
 
 | Правило | Области | Источник канона | Что запрещает |
 |---|---|---|---|
@@ -39,6 +39,7 @@
 | `kernel_function_postfix` | `kernel/`, `kernel/acts/builtin/` | architecture_000_overview §«постфиксная реформа» | функция ядра без классового постфикса: имя обязано нести _atomic / _long_atomic / _non_atomic / _async |
 | `kernel_lib_from_modules` | `modules/` | architecture_040_kernel §6.3 (либы ядра модулям напрямую звать нельзя) | модуль импортирует либу ядра (kernel.lib) напрямую: чистые утилиты ядра — для кода ядра; модулю — дверь kernel_*_atomic поверх либы, нет двери — просить её у ядра |
 | `kernel_prefix_outside_kernel` | `modules/`, `sync/` | architecture_000_overview §«конвенции имён» (п.1, FIX v10.3) | префикс kernel_ вне ядра: по нему отличают функции микроядра от тулов и публичных функций |
+| `kernel_scope_outside_kernel` | `modules/` | architecture_041_acts §5 (ядро под чужим кадром — только перечнем мест ядра) | модуль открывает участок «ядро от своего имени» (acting_as_kernel_scope): это подмена идентичности; места ядра перечислены в KERNEL_SCOPE_SITES, модулю такого участка нет |
 | `launch_reads_through_reader` | `launch/` | architecture_070_lifecycle §2 п.3 (запись сборки: чтения мимо актов — поимённо) | точка входа открывает файл мимо маленького читателя: такого чтения нет в записи сборки; читать только launch/small_file_reader.py (SmallFileReader) |
 | `license_header` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `launch/`, `tools/`, `tests/` | CLAUDE.md «Перед сдачей» + tools/license_header.toml | файл кода без заголовка лицензии; дописать: python tools/add_license_headers.py (линтер не чинит) |
 | `meta_raw_door_in_modules` | `modules/` | architecture_011_meta §3 (правило владения без исключений) | модуль зовёт сырую дверь меты (restore_pairs_raw, apply_raw): запись владельцев мимо правила владения — только ядру под его кадром; модулю — set / set_many, владелец из контекста действия |

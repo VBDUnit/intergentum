@@ -150,5 +150,18 @@ class _KernelIdentityScope:
         return False
 
 
-def acting_as_kernel_scope():
+#: Места, где код ядра действует от собственного имени внутри чужого кадра (ТЗ 1.15ж, пакет 6.16; вердикт 2.10) —
+#: перечнем, не категорией: новое место — строка здесь и обоснование в отчёте захода.
+KERNEL_SCOPE_SITES = frozenset((
+    'rooms.remote_body',            # тело удалённой комнаты: процессы и каналы миров принадлежат ядру
+    'tools.restore_execution',      # воскрешение записи исполнения тула из снимка: тело — ядра, владелец — из записи
+    'globals.apply_mirrored',       # волна глобальных от родителя: запись в хранилище от имени ядра, без зеркала назад
+    'serialization.restore_meta',   # разбор структурной записи меты: владельцы — как в записи (пакет 6.13)
+))
+
+
+def acting_as_kernel_scope(site):
+    """`site` — имя места из `KERNEL_SCOPE_SITES`; незнакомое — `ValueError`."""
+    if site not in KERNEL_SCOPE_SITES:
+        raise ValueError(f'участок ядра от своего имени «{site}» не в перечне KERNEL_SCOPE_SITES (kernel/action_context.py)')
     return _KernelIdentityScope()

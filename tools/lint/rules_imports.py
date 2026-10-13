@@ -307,6 +307,18 @@ def _check_meta_raw_doors(unit):
     return out
 
 
+def _check_kernel_scope_outside_kernel(unit):
+    out = []
+    for node in ast.walk(unit.tree):
+        name = node.id if isinstance(node, ast.Name) else (node.attr if isinstance(node, ast.Attribute) else None)
+        if name == 'acting_as_kernel_scope':
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_KERNEL_SCOPE_OUTSIDE_KERNEL, name))
+        elif isinstance(node, ast.ImportFrom) and any(alias.name == 'acting_as_kernel_scope' for alias in node.names):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_KERNEL_SCOPE_OUTSIDE_KERNEL,
+                                 'import acting_as_kernel_scope'))
+    return out
+
+
 def _check_third_party(unit):
     out = []
     stdlib = set(sys.stdlib_module_names)
@@ -492,6 +504,12 @@ RULE_META_RAW_IN_MODULES = Rule(
     'модуль зовёт сырую дверь меты (restore_pairs_raw, apply_raw): запись владельцев мимо правила владения — только '
     'ядру под его кадром; модулю — set / set_many, владелец из контекста действия',
     _check_meta_raw_doors)
+RULE_KERNEL_SCOPE_OUTSIDE_KERNEL = Rule(
+    'kernel_scope_outside_kernel', 'architecture_041_acts §5 (ядро под чужим кадром — только перечнем мест ядра)',
+    (AREA_MODULES,),
+    'модуль открывает участок «ядро от своего имени» (acting_as_kernel_scope): это подмена идентичности; места ядра '
+    'перечислены в KERNEL_SCOPE_SITES, модулю такого участка нет',
+    _check_kernel_scope_outside_kernel)
 RULE_THIRD_PARTY = Rule(
     'third_party_import', SRC_060, ALL_AREAS,
     'сторонний импорт: зависимостей у системы ровно ноль — либа своя или её нет',
@@ -555,7 +573,7 @@ RULE_LAUNCH_READS = Rule(
 
 RULES = [
     RULE_LAUNCH_READS, RULE_THREADS, RULE_MODULE_BARE_TASK, RULE_KERNEL_BARE_TASK, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES,
-    RULE_META_RAW_IN_MODULES, RULE_THIRD_PARTY,
+    RULE_META_RAW_IN_MODULES, RULE_KERNEL_SCOPE_OUTSIDE_KERNEL, RULE_THIRD_PARTY,
     RULE_SERIALIZER,
     RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT, RULE_SYNC_WORLD,
 ]

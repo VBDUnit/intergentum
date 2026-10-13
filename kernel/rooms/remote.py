@@ -173,7 +173,7 @@ class RemoteRoom:
 async def remote_room_body_async(manager, room_id):
     """Тело удалённой комнаты под кадром тела комнатного тула; действует от имени ядра."""
     room = manager.begin(room_id)
-    with acting_as_kernel_scope(), unrestricted_acts_scope():
+    with acting_as_kernel_scope('rooms.remote_body'), unrestricted_acts_scope():
         try:
             result = await room.run_async()
         except BaseException:                        # отмена (снос, остановка) и крах — одинаково: жнец, ошибка наверх
