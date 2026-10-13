@@ -41,7 +41,7 @@ import fractions
 import numbers
 
 from kernel import system_acts
-from kernel.action_context import current_identity
+from kernel.action_context import current_identity, in_kernel_frame
 from kernel.entities import epoch as world_epoch
 from sync.atomic import coerce_to_int
 from sync.base import LEVEL_META
@@ -103,6 +103,13 @@ class MetaKeyError(MetaError, KeyError):
 
 class MetaAccessError(MetaError, PermissionError):
     """Запись в чужой полулокальный или локальный ключ (правило владения — без исключений, арх 011 §3)."""
+
+
+def _require_kernel_frame(door):
+    if not in_kernel_frame():
+        raise MetaAccessError(f'сырая дверь меты «{door}» — только под кадром ядра: модуль пишет мету своими '
+                              f'методами (set, set_many, …), владелец берётся из контекста действия; вызывающий — '
+                              f'«{current_identity()}»')
 
 
 def validate_value(value, _seen=None):
@@ -329,7 +336,9 @@ class Meta(MutableObjectWithSubscribers):
         (копия чанка с хвостом, восстановление из снимка и из структурной записи — заход 1.11а), не для модулей:
         `set`/`set_many` подставляют владельца из контекста действия и чужого положить не могут. `entries` —
         `(область, имя, владелец|None, значение)`; имя и значение проверяются как у обычной записи, у глобальных
-        владельца нет, у остальных он обязателен; существующие записи перезаписываются."""
+        владельца нет, у остальных он обязателен; существующие записи перезаписываются. Только под кадром ядра
+        (ТЗ 1.15ж, пакет 6.13): модулю дверь мимо правила владения недоступна."""
+        _require_kernel_frame('restore_pairs_raw')
         items = []
         for area, name, owner, value in entries:
             name = self._name(area, name)
@@ -359,7 +368,7 @@ class Meta(MutableObjectWithSubscribers):
         host = self._host
         if host is not None:
             return host.apply(mutation)
-        return self.apply_raw(mutation)
+        return self._apply(mutation)
 
     def set(self, area, key, value):
         validate_value(value)
@@ -430,6 +439,12 @@ class Meta(MutableObjectWithSubscribers):
     # --- применение мутаций к хранилищу (под замком меты; зовёт либо сама мета, либо атомарная операция ядра) ---
 
     def apply_raw(self, mutation):
+        """Применить мутацию к хранилищу — дверь атомарных операций ядра (владелец мутации — из её полей, не из
+        контекста); только под кадром ядра (ТЗ 1.15ж, пакет 6.13)."""
+        _require_kernel_frame('apply_raw')
+        return self._apply(mutation)
+
+    def _apply(self, mutation):
         """Применить мутацию к хранилищу публичными методами словаря: каждая операция по ключу — один захват его
         замка, и под этим же захватом сверяется владелец записи (Interlocked по построению, арбитра нет)."""
         op, area, owner = mutation.op, mutation.area, mutation.owner

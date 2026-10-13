@@ -42,6 +42,7 @@ REL_BY_RULE = {
     'dynamic_import': ('kernel/demo.py', 'kernel/demo.py'),
     'act_body_import_outside_acts': ('kernel/demo.py', 'kernel/demo.py'),
     'kernel_lib_from_modules': ('modules/demo/state.py', 'modules/demo/state.py'),
+    'meta_raw_door_in_modules': ('modules/demo/state.py', 'modules/demo/state.py'),
     'third_party_import': ('modules/demo/state.py', 'modules/demo/state.py'),
     'forbidden_serializer': ('modules/demo/state.py', 'modules/demo/state.py'),
     'json_outside_protocol': ('modules/demo/state.py', 'modules/mcp_server/protocol.py'),

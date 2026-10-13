@@ -295,6 +295,18 @@ def _check_kernel_lib_from_modules(unit):
     return out
 
 
+#: Сырые двери меты — запись владельцев «как в записи» мимо правила владения (ТЗ 1.15ж, пакет 6.13; арх 011 §3).
+META_RAW_DOORS = frozenset(('restore_pairs_raw', 'apply_raw'))
+
+
+def _check_meta_raw_doors(unit):
+    out = []
+    for node in ast.walk(unit.tree):
+        if isinstance(node, ast.Attribute) and node.attr in META_RAW_DOORS:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_META_RAW_IN_MODULES, node.attr))
+    return out
+
+
 def _check_third_party(unit):
     out = []
     stdlib = set(sys.stdlib_module_names)
@@ -475,6 +487,11 @@ RULE_KERNEL_LIB_FROM_MODULES = Rule(
     'модуль импортирует либу ядра (kernel.lib) напрямую: чистые утилиты ядра — для кода ядра; модулю — дверь '
     'kernel_*_atomic поверх либы, нет двери — просить её у ядра',
     _check_kernel_lib_from_modules)
+RULE_META_RAW_IN_MODULES = Rule(
+    'meta_raw_door_in_modules', 'architecture_011_meta §3 (правило владения без исключений)', (AREA_MODULES,),
+    'модуль зовёт сырую дверь меты (restore_pairs_raw, apply_raw): запись владельцев мимо правила владения — только '
+    'ядру под его кадром; модулю — set / set_many, владелец из контекста действия',
+    _check_meta_raw_doors)
 RULE_THIRD_PARTY = Rule(
     'third_party_import', SRC_060, ALL_AREAS,
     'сторонний импорт: зависимостей у системы ровно ноль — либа своя или её нет',
@@ -537,7 +554,8 @@ RULE_LAUNCH_READS = Rule(
     _check_launch_reads)
 
 RULES = [
-    RULE_LAUNCH_READS, RULE_THREADS, RULE_MODULE_BARE_TASK, RULE_KERNEL_BARE_TASK, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES, RULE_THIRD_PARTY,
+    RULE_LAUNCH_READS, RULE_THREADS, RULE_MODULE_BARE_TASK, RULE_KERNEL_BARE_TASK, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES,
+    RULE_META_RAW_IN_MODULES, RULE_THIRD_PARTY,
     RULE_SERIALIZER,
     RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT, RULE_SYNC_WORLD,
 ]

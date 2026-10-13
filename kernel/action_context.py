@@ -99,6 +99,19 @@ def current_module():
     return None
 
 
+#: Кадры, под которыми исполняется код самого ядра: атомарная операция и вливание снимка (ТЗ 1.15ж, пакет 6.13).
+_KERNEL_FRAMES = frozenset((FRAME_ATOMIC_OPERATION, FRAME_SNAPSHOT_LOAD))
+
+
+def in_kernel_frame():
+    """Исполняется ли сейчас код ядра от своего имени: стек пуст (само ядро, поток читателя канала), на вершине —
+    атомарная операция или вливание снимка, либо задача ядра, под которой нет модуля (задача модуля — не ядро)."""
+    top = current_frame()
+    if top is None or top.kind in _KERNEL_FRAMES:
+        return True
+    return top.kind == FRAME_TASK and current_module() is None
+
+
 #: Идентичность вызывающего, когда в контексте действия нет модуля: само ядро (владелец его регистраций и ключей).
 KERNEL_IDENTITY = 'kernel'
 

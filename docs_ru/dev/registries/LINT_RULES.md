@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 48. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
+Правил: 49. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
 
 | Правило | Области | Источник канона | Что запрещает |
 |---|---|---|---|
@@ -41,6 +41,7 @@
 | `kernel_prefix_outside_kernel` | `modules/`, `sync/` | architecture_000_overview §«конвенции имён» (п.1, FIX v10.3) | префикс kernel_ вне ядра: по нему отличают функции микроядра от тулов и публичных функций |
 | `launch_reads_through_reader` | `launch/` | architecture_070_lifecycle §2 п.3 (запись сборки: чтения мимо актов — поимённо) | точка входа открывает файл мимо маленького читателя: такого чтения нет в записи сборки; читать только launch/small_file_reader.py (SmallFileReader) |
 | `license_header` | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `launch/`, `tools/`, `tests/` | CLAUDE.md «Перед сдачей» + tools/license_header.toml | файл кода без заголовка лицензии; дописать: python tools/add_license_headers.py (линтер не чинит) |
+| `meta_raw_door_in_modules` | `modules/` | architecture_011_meta §3 (правило владения без исключений) | модуль зовёт сырую дверь меты (restore_pairs_raw, apply_raw): запись владельцев мимо правила владения — только ядру под его кадром; модулю — set / set_many, владелец из контекста действия |
 | `module_bare_task` | `modules/` | architecture_060_modules §«Фоновые задачи» (задачи модуля — только дверью контекста; голый spawn_task запрещён) | фоновые задачи модуль рождает только дверью контекста kernel_spawn_task_non_atomic: голая spawn_task слоя уносит в задачу флаги замка и обработчика постановщика и не даёт ей кадра и доклада о падении |
 | `module_protocol_in_main` | `modules/` | навык modules §4 (восемь функций протокола) | функция протокола вне main.py: ядро ищет восемь функций по имени именно там |
 | `module_registration_in_main` | `modules/` | навык modules §3 (раскладка: main.py — только протокол и регистрации) | регистрация вне main.py: init должен читаться как оглавление модуля, а снятие в unload — быть зеркальным; подпапки держат тела и дескрипторы, сбор их списком — импорт, а шаги init (по шагу на вид сущности) живут в том же main.py |

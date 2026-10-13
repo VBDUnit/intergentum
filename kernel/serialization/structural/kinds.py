@@ -10,6 +10,7 @@
 """
 import collections
 
+from kernel.action_context import acting_as_kernel_scope
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
 from kernel.entities.chunks import BODY_TOKEN_DETACHED, BinaryChunk, Chunk, DetachedBinaryChunk, TextChunk
 from kernel.entities.identifiers import KINDS, ChunkId, IdentifierError, MessageId
@@ -130,7 +131,7 @@ def unpack_meta(record, context):
         checked.append((area, _check_str(name, 'имя ключа меты'), _check_str(owner, 'владелец ключа меты', True), value))
     meta = context.new_meta()
     try:
-        meta.restore_pairs_raw(checked)
+        _restore_pairs(meta, checked)
     except MetaError as error:
         raise StructureError(f'запись меты негодна: {error}') from error
     return meta
@@ -158,7 +159,16 @@ def _restore_meta(entity, meta_record, context):
     if not isinstance(meta_record, Record) or meta_record.label != LABEL_META:
         raise StructureError('мета сущности — запись меты')
     restored = unpack_meta(meta_record, context)
-    entity.meta.restore_pairs_raw((key.area, key.name, key.owner, value) for key, value in restored.all_pairs_raw())
+    _restore_pairs(entity.meta, tuple((key.area, key.name, key.owner, value) for key, value in restored.all_pairs_raw()))
+
+
+def _restore_pairs(meta, pairs):
+    """Записи меты из структурной записи — с владельцами, как в записи (ТЗ 1.15ж, пакет 6.13): это работа ядра от
+    своего имени, даже когда разбор позвал модуль (загрузка снимка, приём кадра): сырая дверь меты закрыта модулям
+    гейтом «только под кадром ядра», поэтому этот шаг — участок ядра от собственного имени. Стек на участке пуст:
+    в нём только запись в свежую, ещё ничью мету — ни актов, ни чужих операций."""
+    with acting_as_kernel_scope():
+        meta.restore_pairs_raw(pairs)
 
 
 # --- бинарный чанк: тело внутри (0x0042) / по ссылке на запись тела (0x0040) / в файле (0x0043) ----------------
