@@ -150,3 +150,95 @@ class KernellessIdentityTest(StructuralAsyncContractCase):
         self.assertEqual(PackContext(modes(recipient=RECIPIENT_PROCESS_WITH_KERNEL)).pack_value_non_atomic(named)
                          .fields[1], identifier, 'уже рождённый идентификатор едет как есть')
         self.assertIsNotNone(kernel)
+
+
+class KernellessNoIdentifierBirthTest(StructuralAsyncContractCase):
+    """ТЗ 1.15ж, пакет 4.3 (SER-02, SER-09; арх 078 §3.4, 075 §3.2): сторона без ядра идентификаторов не рождает
+    нигде — ни в тексте ошибки и чтении тела чанка, ни в конструкторе сообщения, ни в текстовом декодере; ленивый
+    идентификатор у ядра рождается ровно один, сколько бы потоков ни спросили его первыми одновременно."""
+
+    def test_detached_chunk_reads_and_fails_without_identifier(self):
+        from kernel.entities.chunks import DetachedBinaryChunk
+        chunk = DetachedBinaryChunk(bytes(range(100)), type_hint='test/raw', extension='bin')
+        self.assertEqual(bytes(chunk.try_read_atomic(0, 10)), bytes(range(10)))
+        with self.assertRaises(ValueError) as caught:
+            chunk.try_read_atomic(95, 10)
+        self.assertIn('<без id>.bin', str(caught.exception), 'имя для диагностики — без рождения идентификатора')
+        self.assertFalse(chunk.identifier_generated)
+
+    async def test_detached_chunk_over_a_file_reads_without_identifier(self):
+        import os
+        from kernel.entities.chunks import DetachedBinaryChunk
+        from kernel.serialization.structural.detached import FileBody
+        from kernel.serialization.structural.kinds import FILE_FOREIGN, FileReference
+        path = os.path.join(self.tmp_dir(), 'body.bin')
+        with open(path, 'wb') as handle:
+            handle.write(b'\x19\x92\x09\x05' * 25)
+        stat = os.stat(path)
+        chunk = DetachedBinaryChunk(FileBody(FileReference(FILE_FOREIGN, path, 100, stat.st_mtime_ns, None, None),
+                                             sync_reads=True), type_hint=None, extension='bin')
+        self.assertEqual(bytes(chunk.try_read_atomic(0, 4)), b'\x19\x92\x09\x05')
+        self.assertEqual(bytes(await chunk.read_async(96, 4)), b'\x19\x92\x09\x05')
+        self.assertFalse(chunk.identifier_generated)
+
+    def test_message_without_identifier_is_built_packed_and_restored(self):
+        from kernel.entities.chunks import TextChunk
+        from kernel.entities.message import Message
+        from kernel.serialization.structural import RECIPIENT_PROCESS_WITH_KERNEL
+        message = Message((TextChunk('без ядра'),))
+        self.assertFalse(message.identifier_generated, 'конструктор сообщения идентификатор не рождает')
+        record = PackContext(modes(recipient=RECIPIENT_PROCESS_WITH_KERNEL)).pack_value_non_atomic(message)
+        self.assertFalse(message.identifier_generated, 'укладка без ядра идентификатор не рождает')
+        context = PackContext(modes(recipient=RECIPIENT_PROCESS_WITHOUT_KERNEL))
+        packed = context.pack_value_non_atomic(message)
+        context.finish_non_atomic()
+        (block,), _ = kernel_deserialize_non_atomic(kernel_serialize_non_atomic((packed,)))
+        back = DetachedUnpackContext().unpack_value_non_atomic(block)
+        self.assertEqual(back.chunks_non_atomic()[0].text, 'без ядра')
+        self.assertFalse(back.identifier_generated, 'восстановленное без идентификатора — без него')
+        self.assertIsNotNone(record)
+
+    def test_text_decoder_without_kernel(self):
+        from kernel.transport import TextTransportProtocol
+        units = TextTransportProtocol(unpack_context=DetachedUnpackContext()).decoder().feed(b'hello\r\n')
+        self.assertEqual(len(units), 1)
+        message = units[0].value
+        self.assertEqual(message.chunks_non_atomic()[0].text, 'hello')
+        self.assertFalse(message.identifier_generated)
+
+    def test_lazy_identifier_is_born_once_under_a_race(self):
+        """Рождение идентификатора задержано, пока его не начнут все потоки: каждый успел увидеть «нет» — проверка
+        и запись разведены во времени нарочно, гонка детерминирована и под GIL."""
+        from unittest import mock
+        from kernel.entities.chunks import TextChunk
+        from kernel.entities.identifiers import Identifier
+        from kernel.entities.message import Message
+        from sync.atomic import Atomic
+        from sync.errors import WaitExhaustedError
+        from sync.signals import ManualResetEvent
+        from tests._support.gates import race
+        from tests._support.waiting import QUANTUM, deadline_sanity
+        kernel = self.make_kernel_for_structures()
+        self.assertIsNotNone(kernel)
+        threads = 16
+        original = Identifier.generate.__func__
+
+        for attempt in range(9):
+            message, chunk = Message(), TextChunk(f'гонка {attempt}')
+            started, all_started = Atomic(0), ManualResetEvent(name='lazy-id-all')
+
+            def slow_generate(cls):
+                born = original(cls)
+                if started.add(1) + 1 >= 2 * threads:
+                    all_started.set()
+                try:
+                    all_started.wait(deadline_sanity(0.5), QUANTUM)      # не все дошли — значит, им и не нужно
+                except WaitExhaustedError:
+                    pass
+                return born
+
+            with mock.patch.object(Identifier, 'generate', classmethod(slow_generate)):
+                ids = race(threads, lambda index: (message.id, chunk.id), name='lazy-id')
+            self.assertEqual(len({pair[0] for pair in ids}), 1, 'у сообщения — один идентификатор на всех')
+            self.assertEqual(len({pair[1] for pair in ids}), 1, 'у чанка — один идентификатор на всех')
+            self.assertEqual(message.id, ids[0][0])

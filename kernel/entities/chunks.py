@@ -22,6 +22,7 @@ from kernel.blocks.hold import BodyHold
 from kernel.blocks.model import (COLD, HOT, PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE,
                                  BodyLocation, TemperatureOutcome)
 from kernel.entities.identifiers import ChunkId, custom_tail
+from kernel.entities.lazy_id import lazy_identifier
 from kernel.entities.meta import Meta
 from sync.base import LEVEL_META
 from sync.collections_concurrent import ConcurrentDict
@@ -82,11 +83,7 @@ class Chunk(MutableObject):
 
     @property
     def id(self):
-        identifier = self._id
-        if identifier is None:
-            identifier = ChunkId.generate()
-            object.__setattr__(self, '_id', identifier)      # разовый обход заморозки — кеш ленивого поля
-        return identifier
+        return lazy_identifier(self, ChunkId.generate)
 
     @property
     def identifier_generated(self):
@@ -101,6 +98,12 @@ class Chunk(MutableObject):
         """Единая форма «как имя файла»: хвост + расширение либо полный идентификатор + расширение."""
         tail = custom_tail(self.id)
         return f'{tail if tail is not None else self.id.value}.{self._extension}'
+
+    @property
+    def diagnostic_name(self):
+        """Имя для текста ошибок и источников тела: `visible_name`, если идентификатор уже есть, иначе
+        `<без id>.расширение` — диагностика идентификатор не рождает (сторона без ядра, ТЗ 1.15ж, пакет 4.3)."""
+        return self.visible_name if self._id is not None else f'<без id>.{self._extension}'
 
     # --- поля ---
 
@@ -117,7 +120,7 @@ class Chunk(MutableObject):
         return self._meta
 
     def __repr__(self):
-        return f'{type(self).__name__}({self.visible_name if self._id is not None else "<без id>"})'
+        return f'{type(self).__name__}({self.diagnostic_name})'
 
 
 class TextChunk(Chunk):
@@ -194,7 +197,7 @@ class _BodyReading:
         if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
             raise ValueError(f'предел {what} — целое ≥ 0, получено {limit!r}')
         if self.size > limit:
-            raise ValueError(f'чанк {self.visible_name} из {self.size} байт больше предела {what} {limit}: '
+            raise ValueError(f'чанк {self.diagnostic_name} из {self.size} байт больше предела {what} {limit}: '
                              f'читай диапазонами')
 
     def try_read_all_atomic(self, limit=TRY_READ_ALL_LIMIT):
@@ -343,7 +346,7 @@ class DetachedBinaryChunk(_BodyReading, Chunk):
                 or isinstance(size, bool)):
             raise ValueError(f'смещение и размер — целые, получено {offset!r}, {size!r}')
         if offset < 0 or size < 0 or offset + size > self.size:
-            raise ValueError(f'диапазон {offset}+{size} вне чанка {self.visible_name} размером {self.size}')
+            raise ValueError(f'диапазон {offset}+{size} вне чанка {self.diagnostic_name} размером {self.size}')
 
     def try_read_atomic(self, offset, size):
         """Байты из памяти; тело в файле — `None` (как у холодного чанка), а в процессе-воркере пула источник читает
@@ -352,14 +355,14 @@ class DetachedBinaryChunk(_BodyReading, Chunk):
         body = self._body
         if isinstance(body, bytes):
             return memoryview(body)[offset:offset + size]
-        return body.try_read_sync(offset, size, self.visible_name)
+        return body.try_read_sync(offset, size, self.diagnostic_name)
 
     async def read_async(self, offset, size):
         self._check_range(offset, size)
         body = self._body
         if isinstance(body, bytes):
             return memoryview(body)[offset:offset + size]
-        return await body.read_async(offset, size, self.visible_name)
+        return await body.read_async(offset, size, self.diagnostic_name)
 
     def body_location_atomic(self):
         body = self._body

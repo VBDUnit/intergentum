@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "816efb78d357308977c66e79cade1c4f"
+kernel_hash = "7b283d4788ba2296519dacd4b85699a4"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -68,11 +68,12 @@ kernel_hash = "816efb78d357308977c66e79cade1c4f"
 "kernel/entities/__init__.py" = "bae703bf840592ddf6d922e8dcf22f3e"
 "kernel/entities/activity.py" = "87f09761d0ecfd7ccb41e339276d5942"
 "kernel/entities/base.py" = "8c744299a703babb0cd9128bb13ed1c6"
-"kernel/entities/chunks.py" = "ea9c38a851df17917a6e73e15380a28a"
+"kernel/entities/chunks.py" = "d1d6b376f81c96025713f7aa5da1aa3d"
 "kernel/entities/epoch.py" = "67183d0405dd1088806a9878be07649d"
 "kernel/entities/feed.py" = "6269613f3d0bfca08347c860aeddcff9"
 "kernel/entities/identifiers.py" = "4bf8659630494111ec8b76a6b6caa291"
-"kernel/entities/message.py" = "08eed4391402c6af7720527fac73c23a"
+"kernel/entities/lazy_id.py" = "c625db4712c0881945bfd99da9264e4f"
+"kernel/entities/message.py" = "9ec45c1d12f919b92965198194cef41f"
 "kernel/entities/meta.py" = "a5d83565a80b7309e73e0b329b2b19f7"
 "kernel/entities/predicates.py" = "b64cc0f5965304a00438730fe0bca7a0"
 "kernel/entities/random.py" = "6ffa5684ca37af2d3728ebc735bf66af"
@@ -179,7 +180,7 @@ kernel_hash = "816efb78d357308977c66e79cade1c4f"
 "kernel/serialization/structural/__init__.py" = "4700007ecd45f7dc8327093ae6a0a26b"
 "kernel/serialization/structural/context.py" = "06ee2e3c11fd0cb2585b9b029b084774"
 "kernel/serialization/structural/detached.py" = "0bab3d388ddac62bda82a48164608222"
-"kernel/serialization/structural/kinds.py" = "318c53618900d063ef128fd582c58de8"
+"kernel/serialization/structural/kinds.py" = "52f421c5146afaece89942f513f73909"
 "kernel/serialization/structural/modes.py" = "411655153cb9dad2f9b0309793fcd5d2"
 "kernel/serialization/structural/registry.py" = "cb151b2de790b10a7dd023738d4d3792"
 "kernel/serialization/structural/values.py" = "76e4fe9da798ed3d3dac845bd2f90d9a"

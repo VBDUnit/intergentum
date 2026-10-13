@@ -96,7 +96,7 @@ def entity_id_text(entity, context):
     только актом ядра): запись едет без него, получатель родит свой (найдено пулом воркеров, заход 1.11г)."""
     if not context.modes.keep_ids:
         return None
-    if (context.kernel is None or not context.modes.generate_ids) and not getattr(entity, 'identifier_generated', True):
+    if (context.kernel is None or not context.modes.generate_ids) and not entity.identifier_generated:
         return None
     return str(entity.id)
 

@@ -22,6 +22,7 @@ import enum
 from kernel.entities.base import MutableObjectWithSubscribers
 from kernel.entities.chunks import Chunk
 from kernel.entities.identifiers import Identifier, MessageId
+from kernel.entities.lazy_id import lazy_identifier
 from kernel.entities.meta import Meta
 from sync.collections_rw import ReadWriteList
 
@@ -59,15 +60,18 @@ class Message(MutableObjectWithSubscribers):
             raise TypeError(f'идентификатор сообщения — MessageId, получено {type(identifier).__name__}')
         if time is not None and not isinstance(time, datetime.datetime):
             raise TypeError(f'время сообщения — datetime или None, получено {type(time).__name__}')
-        object.__setattr__(self, '_id', identifier if identifier is not None else MessageId.generate())
+        # Идентификатор ленивый (как у чанка): сторона без ядра его не рождает (арх 078 §3.4; ТЗ 1.15ж, пакет 4.3),
+        # у ядра он рождается при первом вопросе — самое позднее при входе в ленту.
+        object.__setattr__(self, '_id', identifier)
         object.__setattr__(self, '_author', check_author(author))
         # Время ставит ядро при укладке в ленту; восстановленное сообщение (снимок, структурная запись — 1.11а)
         # приходит с прежним временем и при укладке в ленту получает новое, как любое другое.
         object.__setattr__(self, '_time', time)
-        meta = Meta(f'message.meta:{self._id.value}')
+        label = identifier.value if identifier is not None else f'@{id(self):x}'     # имя замков — для диагностики
+        meta = Meta(f'message.meta:{label}')
         object.__setattr__(self, '_meta', meta)
         meta.subscribe(self, container=True)          # мутация меты — мутация сообщения: поколение +1
-        chunk_list = ReadWriteList(f'message.chunks:{self._id.value}')
+        chunk_list = ReadWriteList(f'message.chunks:{label}')
         for chunk in chunks:
             chunk_list.append(check_chunk(chunk))
         object.__setattr__(self, '_chunks', chunk_list)
@@ -84,7 +88,16 @@ class Message(MutableObjectWithSubscribers):
 
     @property
     def id(self):
-        return self._id
+        return lazy_identifier(self, MessageId.generate)
+
+    @property
+    def identifier_generated(self):
+        return self._id is not None
+
+    @property
+    def _diagnostic_id(self):
+        """Идентификатор для текста ошибок и `repr` — без рождения (сторона без ядра)."""
+        return self._id.value if self._id is not None else '<без id>'
 
     @property
     def author(self):
@@ -120,47 +133,47 @@ class Message(MutableObjectWithSubscribers):
     def _bound(self):
         binding = self._binding
         if binding is None:
-            raise MessageNotInFeedError(f'сообщение {self._id.value} не лежит в ленте: мутации — только через ленту')
+            raise MessageNotInFeedError(f'сообщение {self._diagnostic_id} не лежит в ленте: мутации — только через ленту')
         return binding
 
     def append_chunk_atomic(self, chunk, *, concatenate=False):
         """Добавить чанк в конец; `concatenate=True` — текстовый чанк вливается в последний текстовый (вердикт 1.15б)."""
         binding = self._bound()
-        return binding.manager.kernel_append_chunk_atomic(binding.activity_id, self._id, chunk, concatenate=concatenate)
+        return binding.manager.kernel_append_chunk_atomic(binding.activity_id, self.id, chunk, concatenate=concatenate)
 
     def concatenate_text_chunks_atomic(self):
         """Склеить соседние текстовые чанки сообщения (`concatenate_text_chunks`); вернуть число ушедших чанков."""
         binding = self._bound()
-        return binding.manager.kernel_concatenate_text_chunks_atomic(binding.activity_id, self._id)
+        return binding.manager.kernel_concatenate_text_chunks_atomic(binding.activity_id, self.id)
 
     def insert_chunk_at_atomic(self, index, chunk):
         binding = self._bound()
-        return binding.manager.kernel_insert_chunk_at_atomic(binding.activity_id, self._id, index, chunk)
+        return binding.manager.kernel_insert_chunk_at_atomic(binding.activity_id, self.id, index, chunk)
 
     def remove_chunk_atomic(self, index):
         binding = self._bound()
-        return binding.manager.kernel_remove_chunk_atomic(binding.activity_id, self._id, index)
+        return binding.manager.kernel_remove_chunk_atomic(binding.activity_id, self.id, index)
 
     def attach_chunk_by_id_atomic(self, chunk_id, position=None):
         binding = self._bound()
-        return binding.manager.kernel_attach_chunk_by_id_atomic(binding.activity_id, self._id, chunk_id, position)
+        return binding.manager.kernel_attach_chunk_by_id_atomic(binding.activity_id, self.id, chunk_id, position)
 
     def replace_content_atomic(self, source_message, meta_mode):
         binding = self._bound()
-        return binding.manager.kernel_replace_message_content_atomic(binding.activity_id, self._id, source_message,
+        return binding.manager.kernel_replace_message_content_atomic(binding.activity_id, self.id, source_message,
                                                                      meta_mode)
 
     def remove_atomic(self):
         """Убрать себя из ленты; объект остаётся живым у держателей с флагом `is_deleted`."""
         binding = self._bound()
-        return binding.manager.kernel_remove_message_atomic(binding.activity_id, self._id)
+        return binding.manager.kernel_remove_message_atomic(binding.activity_id, self.id)
 
     def generation_atomic(self):
         binding = self._bound()
         return binding.manager.kernel_get_generation_atomic(self)
 
     def __repr__(self):
-        return f'Message({self._id.value}, chunks={self._chunks.size()}{", deleted" if self._deleted else ""})'
+        return f'Message({self._diagnostic_id}, chunks={self._chunks.size()}{", deleted" if self._deleted else ""})'
 
     # --- мутации: только менеджер активностей под KernelLock ---
 
@@ -183,13 +196,13 @@ class Message(MutableObjectWithSubscribers):
     def _remove_chunk(self, index):
         found, chunk = self._chunks.try_remove_at(index)
         if not found:
-            raise IndexError(f'в сообщении {self._id.value} нет чанка с индексом {index}')
+            raise IndexError(f'в сообщении {self._diagnostic_id} нет чанка с индексом {index}')
         self.notify_change()
         return chunk
 
     def _replace_chunk_at(self, index, chunk):
         if not self._chunks.try_replace_at(index, check_chunk(chunk)):
-            raise IndexError(f'в сообщении {self._id.value} нет чанка с индексом {index}')
+            raise IndexError(f'в сообщении {self._diagnostic_id} нет чанка с индексом {index}')
 
     def _replace_chunks(self, chunks):
         self._chunks.clear()
