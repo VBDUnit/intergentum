@@ -55,7 +55,10 @@ class RequestsStandTest(_SnapshotsMixin, BootstrapStandCase):
         return [chunk for message in messages for chunk in message.chunks_non_atomic() if isinstance(chunk, BinaryChunk)]
 
     async def test_cold_body_of_a_child_comes_by_file_ref_and_its_frame_body_is_read_remotely(self):
-        kernel = self.parent_kernel(snapshot_facts_period=PERIOD)
+        # Окно копии тела — 1 МиБ, не 1 КиБ опоры контрактных тестов: три окна сохраняют нарезку, а три тысячи окон
+        # (по акту чтения и акту записи на каждое) не укладывались под нагрузкой в дедлайн удержания отправителя —
+        # родитель выбрасывал единицу (тот же механизм, что у стенда толстого ответа процессной комнаты).
+        kernel = self.parent_kernel(snapshot_facts_period=PERIOD, block_chunk_size=1 << 20)
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(
@@ -65,7 +68,8 @@ class RequestsStandTest(_SnapshotsMixin, BootstrapStandCase):
         self.assertTrue(await wait_until_async(lambda: 'тело положено' in log, CHILD_DEADLINE), log)
         # §2.9: зеркало привезло тело ссылкой на файл ребёнка, родитель достроил единицу копией в свой своп.
         chunks = self._binary_chunks(kernel.activities.kernel_get_feed_messages_non_atomic(room_id))
-        self.assertEqual(len(chunks), 1, 'бинарное сообщение ребёнка — в ленте-зеркале')
+        self.assertEqual(len(chunks), 1, f'бинарное сообщение ребёнка — в ленте-зеркале; оповещения: '
+                                         f'{[(n.code, n.payload) for n in kernel.notifications.ring_snapshot()]}')
         mirrored = chunks[0]
         self.assertEqual(mirrored.size, SIZE)
         self.assertFalse(mirrored.is_corrupted, mirrored.corruption_reason)
