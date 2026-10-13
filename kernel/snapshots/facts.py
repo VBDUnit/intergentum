@@ -25,7 +25,7 @@ from kernel.acts import names as act_names
 from kernel.acts.results import ProcessInfo
 from kernel.channels.errors import ReplyError
 from kernel.channels.scopes import SCOPE_TREE
-from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.snapshots.model import (FACT_CPU_COUNT, FACT_MEMORY, PROCESSES_ALL, PROCESSES_CHILD_PROCESSES,
                                     PROCESSES_CHILD_WORLDS, PROCESSES_NONE)
 from kernel.tasks import spawn_detached_kernel_task
@@ -39,6 +39,10 @@ Facts = collections.namedtuple('Facts', 'time memory cpu_count processes')
 WORLD_NAME_PREFIX = 'world:'
 #: Вид запроса перечня процессов сети (ТЗ 1.15е §2.10): обработчик у каждого мира отвечает кортежем `ProcessInfo`.
 PROCESSES_REQUEST = 'processes.list'
+
+
+#: Ключ серии пропусков для миров, недосчитанных переписью (имени у них нет).
+PENDING_WORLDS = '<недосчитанные>'
 
 
 def world_text(world):
@@ -81,6 +85,9 @@ class FactsCollector:
         #: Что собирать — пересчитывается при каждом изменении контекстов; читает такт.
         self._wanted = Atomic(((), frozenset()))        # (имена фактов, режимы процессов)
         self._previous = {}                             # режим → {pid: ProcessInfo} прошлого такта
+        #: Мир → пропусков перечня процессов подряд. Пишет и читает только такт таймера (вызовы не накладываются,
+        #: `AsyncPeriodicTimer`) — разделяемым состоянием не является.
+        self._misses = {}
 
     # --- управление (под KernelLock) ---
 
@@ -172,16 +179,30 @@ class FactsCollector:
         for world, listing in outcome.replies.items():
             text = world_text(world)
             if isinstance(listing, ReplyError):
-                failed.append(f'{text}: {listing}')
+                failed.append((text, str(listing)))
                 continue
             for item in listing:
                 info = ProcessInfo(*item)
                 out[(text, info.pid)] = info._replace(name=f'{WORLD_NAME_PREFIX}{text}/{info.name}')
-        if outcome.missing or outcome.pending or failed:
-            self._notify(SEVERITY_WARNING, 'snapshots.facts_partial',
-                         f'перечень процессов сети неполон: не ответили каналы {list(outcome.missing)}, '
-                         f'недосчитались миров {outcome.pending}, ответили ошибкой {failed}')
+        self._note_misses(outcome, failed)
         return out
+
+    def _note_misses(self, outcome, failed):
+        """Пропуски миров этого такта (ТЗ 1.15ж, пакет 6.25): серия одного мира короче настройки
+        `snapshot_facts_partial_streak` — INFO, длиннее или равна — WARNING; ответивший мир серию обнуляет."""
+        missed = [str(name) for name in outcome.missing] + [text for text, _reason in failed]
+        if outcome.pending:
+            missed.append(PENDING_WORLDS)               # недосчитанные миры безымянны — одна серия на всех
+        self._misses = {name: self._misses.get(name, 0) + 1 for name in missed}
+        if not missed:
+            return
+        streak = self._kernel.settings.snapshot_facts_partial_streak
+        severity = SEVERITY_WARNING if max(self._misses.values()) >= streak else SEVERITY_INFO
+        reasons = [f'{text}: {reason}' for text, reason in failed]
+        self._notify(severity, 'snapshots.facts_partial',
+                     f'перечень процессов сети неполон: не ответили каналы {list(outcome.missing)}, недосчитались '
+                     f'миров {outcome.pending}, ответили ошибкой {reasons}; пропусков подряд {dict(self._misses)} '
+                     f'(WARNING — от {streak})')
 
     async def list_processes_async(self, request, source):
         """Обработчик запроса `processes.list` (ТЗ 1.15е §2.10): процессы своего мира — кортежем записей."""

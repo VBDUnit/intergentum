@@ -43,6 +43,18 @@ class ProcessesRequestTest(CascadeAsyncContractCase):
         self.assertEqual((record.fields[4], record.fields[5], record.fields[6]), (1992, 905, '/opt/child'))
         self.assert_no_warnings(kernel)
 
+    async def test_single_miss_is_info_and_a_streak_is_a_warning(self):
+        """ТЗ 1.15ж, пакет 6.25 (вердикт 9.2, T-16; арх 090): пропуск мира в одном такте — INFO; WARNING — после
+        `snapshot_facts_partial_streak` пропусков подряд одного мира."""
+        kernel, _ = self.make_cascade_kernel(snapshot_facts_period=PERIOD, request_deadline=1.5,
+                                             snapshot_facts_partial_streak=3, **LOCK_SETTINGS)
+        _a, _peer_a = self.world(kernel, 'a')
+        self.context(kernel, processes=PROCESSES_ALL)
+        self.assertTrue(await wait_until_async(lambda: self.notifications(kernel, 'snapshots.facts_partial', 'INFO')))
+        self.assertTrue(await wait_until_async(lambda: self.notifications(kernel, 'snapshots.facts_partial', 'WARNING')))
+        self.assertGreaterEqual(len(self.notifications(kernel, 'snapshots.facts_partial', 'INFO')), 2,
+                                'до серии — INFO на каждый пропуск')
+
     async def test_silent_child_gives_a_partial_listing_with_a_warning(self):
         kernel, _ = self._kernel()
         _a, _peer_a = self.world(kernel, 'a')
