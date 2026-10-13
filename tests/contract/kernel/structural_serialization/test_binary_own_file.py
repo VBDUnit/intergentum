@@ -208,3 +208,23 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
             hold.release()
         self.assertEqual(self.swap_state(kernel).held, 0)
         self.assert_no_warnings(kernel)
+
+
+class AbortTest(StructuralAsyncContractCase):
+    """ТЗ 1.15ж, пакет 1.3 (TRN-03): укладка, которая не состоялась, не оставляет открытых скоупов тел —
+    `abort_non_atomic` закрывает все выданные скоупы и закрывает контекст."""
+
+    async def test_abort_releases_every_hold_and_closes_the_context(self):
+        from kernel.serialization.structural import StructureError
+        kernel = self.make_kernel_for_structures()
+        first, second = await self.cold_chunk(kernel, seed=1), await self.cold_chunk(kernel, seed=2)
+        context = PackContext(modes(recipient=RECIPIENT_PROCESS_WITHOUT_KERNEL, own_file_body=BODY_FILE_REF),
+                              kernel=kernel)
+        context.pack_value_non_atomic([first, second])
+        self.assertEqual(self.swap_state(kernel).held, 2, 'две ссылки — два открытых скоупа')
+        context.abort_non_atomic()
+        self.assertEqual(self.swap_state(kernel).held, 0, 'прерванная укладка не держит ни одного файла')
+        self.assertEqual(context.holds, ())
+        with self.assertRaises(StructureError):
+            context.pack_value_non_atomic(first)
+        context.abort_non_atomic()                      # повтор — не ошибка: закрывать уже нечего

@@ -7,7 +7,11 @@ import asyncio
 from kernel.channels import BROADCAST_ARRIVED, StdioHandleContext
 from kernel.events import FORM_SYNC
 from kernel.serialization.record import Record
+from sync.atomic import Atomic
+from sync.base import SpinWait
+from sync.threads import spawn_thread
 from tests._support.messages import token_bytes
+from tests._support.waiting import QUANTUM, deadline_sanity
 from tests.contract.kernel.process_rooms._support import (DEADLINE, PROTOCOL_TEXT, ChannelsAsyncContractCase, Finish,
                                                           LaunchParams, Peer, Wave, as_module, text,
                                                           wait_until_async)
@@ -125,3 +129,52 @@ class ChaosTest(ChannelsAsyncContractCase):
         with self.assertRaises(TransportClosedError) as caught:
             await asyncio.wait_for(channel.pop_message_async(), DEADLINE)
         self.assertEqual(caught.exception.reason, 'eof')
+
+
+class EofRaceTest(ChannelsAsyncContractCase):
+    """ТЗ 1.15ж, пакет 1.2 (CH-01б, CH-10(3)): последнее сообщение перед концом потока не теряется, когда читатель
+    кладёт его и закрывает канал между выборкой потребителя и проверкой «закрыт»; причина закрытия видна вместе с
+    признаком — по построению (одна атомарная ячейка), не по удаче."""
+
+    async def test_last_message_before_eof_is_never_lost_under_real_threads(self):
+        from kernel.transport import TransportClosedError
+        kernel, _ = self.make_channels_kernel()
+        for index in range(50):
+            channel, peer = self.world(kernel, f'w{index}')
+            data, _ = peer.protocol.encode_message(text(f'последнее {index}'))
+
+            def burst(data=data, peer=peer):
+                peer.send_raw(data)
+                peer.close()                               # EOF вплотную за последним сообщением
+            handle = spawn_thread(burst, sanity=deadline_sanity(), name=f'burst-{index}')
+            message = await asyncio.wait_for(channel.pop_message_async(), DEADLINE)
+            self.assertEqual(message.chunks_non_atomic()[0].text, f'последнее {index}')
+            with self.assertRaises(TransportClosedError) as caught:
+                await asyncio.wait_for(channel.pop_message_async(), DEADLINE)
+            self.assertEqual(caught.exception.reason, 'eof')
+            await handle.result_async(deadline_sanity(), QUANTUM)
+
+    async def test_close_reason_is_visible_together_with_the_closed_flag(self):
+        kernel, _ = self.make_channels_kernel()
+        channel, peer = self.world(kernel)
+        torn = Atomic(0)
+        looked = Atomic(0)
+
+        def watch():
+            spin = SpinWait()
+            sanity = deadline_sanity()
+            while sanity():
+                closed, reason = channel.is_closed, channel.close_reason
+                looked.increment()
+                if closed and reason is None:
+                    torn.increment()
+                if closed:
+                    return
+                spin.spin_once()
+        watchers = [spawn_thread(watch, sanity=deadline_sanity(), name=f'watch-{index}') for index in range(5)]
+        self.assertTrue(await wait_until_async(lambda: looked.get() >= 5))
+        peer.close()
+        for handle in watchers:
+            await handle.result_async(deadline_sanity(), QUANTUM)
+        self.assertEqual(torn.get(), 0, 'признак «закрыт» без причины не виден никому')
+        self.assertEqual(channel.close_reason, 'eof')

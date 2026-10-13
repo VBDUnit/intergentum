@@ -18,7 +18,17 @@
 сообщения и владельческие объекты за ней, разбирает задача цикла в порядке прихода (цепочка `_chain`: пока она не
 пуста, поток читателя кладёт туда и байтовые единицы — иначе сообщение байтами обогнало бы достраиваемое); ядерные
 объекты (запросы, ответы, доклады) цепочку минуют — у отправителя они и так идут впереди сообщений.
+
+«Закрыт» потребитель слышит только после финального опустошения (ТЗ 1.15ж, пакет 1.2): конец потока закрывает
+канал, но достраиваемая единица и всё за ней ещё в цепочке, а последнее сообщение читатель кладёт в очередь за миг
+до закрытия — поэтому `_pop` поднимает закрытие лишь при «закрыт И цепочка пуста и неактивна» (под тем же замком,
+которым решается «в цепочку или напрямую») и только после ещё одной выборки, сделанной уже ПОСЛЕ этой проверки.
+Причина закрытия — одна атомарная ячейка: признак и причина видны вместе, «закрыт (None)» не бывает. Достройка
+одной единицы ограничена дедлайном удержания отправителя (`channel_body_hold_deadline`): дольше ждать нечего —
+файла у владельца уже нет; единица выброшена с WARNING, цепочка идёт дальше.
 """
+import asyncio
+
 from kernel import system_acts
 from kernel.blocks.errors import BlockError
 from kernel.channels.errors import ChannelOverflowError, NoRouteError
@@ -108,9 +118,9 @@ class WorldChannel:
         #: Писатель вышел (дописал при остановке, закрыт или собеседник ушёл): побудка ждущего дописывания.
         self._writer_exited = Atomic(0)
         self._writer_done = AsyncAutoResetEvent(f'channels.{name}.writer_done', quantum=self._quantum)
-        self._closed = Atomic(0)
+        #: Причина закрытия — одна ячейка: `None` — открыт; выставляется `compare_exchange(None, reason)` ровно раз.
+        self._close_cause = Atomic(None)
         self._draining = Atomic(0)
-        self._close_reason = None
         self._error = None
         self._mode = MODE_BUFFER
         self._overflowing = False
@@ -124,15 +134,26 @@ class WorldChannel:
     # --- состояние ---
 
     def _wanted(self):
-        return self._closed.get() == 0 and self._kernel.is_alive()
+        return self._close_cause.get() is None and self._kernel.is_alive()
 
     @property
     def is_closed(self):
-        return self._closed.get() != 0
+        return self._close_cause.get() is not None
 
     @property
     def close_reason(self):
-        return self._close_reason
+        return self._close_cause.get()
+
+    def _drained_after_close(self):
+        """Потребителю больше ничего не придёт: канал закрыт (или ядро умерло) и цепочка достройки пуста и неактивна.
+        Проверка цепочки — под её замком: тем же, под которым `_dispatch` кладёт в неё, а `_resolve_chain_async`
+        гасит активность, — иначе «пусто и неактивна» читалось бы посреди чужого решения."""
+        if not self._kernel.is_alive():
+            return True
+        if not self.is_closed:
+            return False
+        with self._chain_lock.held(self._kernel.is_alive):
+            return not self._chain_active and self._chain.size() == 0
 
     def messages_pending(self):
         return self._messages.size()
@@ -259,16 +280,27 @@ class WorldChannel:
 
     async def _resolve_chain_async(self):
         """Задача цикла: достроить единицы со ссылками на файлы (копия тела в свой своп) и отдать всё из цепочки в
-        порядке прихода; усыновлённое сообщение — доложить отправителю запросом `bodies.adopted`."""
+        порядке прихода; усыновлённое сообщение — доложить отправителю запросом `bodies.adopted`. Цепочка опустела —
+        разбудить ждущих потребителей: на закрытом канале именно это их финальный сигнал."""
+        deadline = self._kernel.settings.channel_body_hold_deadline
         while True:
             with self._chain_lock.held(self._kernel.is_alive):
                 found, unit = self._chain.try_dequeue()
                 if not found:
                     self._chain_active = False
-                    return
+            if not found:
+                self._signal(self._message_signal)
+                self._signal(self._owner_signal)
+                return
             if unit.is_pending:
                 try:
-                    await unit.resolve_async()
+                    await asyncio.wait_for(unit.resolve_async(), deadline)
+                except asyncio.TimeoutError:
+                    self._manager.notify_warning('channels.body_adopt_failed',
+                                                 f'канал «{self.name}»: единица с телом по ссылке на файл не достроена '
+                                                 f'за дедлайн удержания отправителя {deadline} с и выброшена '
+                                                 f'(настройка channel_body_hold_deadline)')
+                    continue
                 except (StructureError, BlockError, OSError) as error:
                     self._manager.notify_warning('channels.body_adopt_failed',
                                                  f'канал «{self.name}»: единица с телом по ссылке на файл не достроена '
@@ -293,10 +325,13 @@ class WorldChannel:
         try:
             await self._manager.kernel_request_async(BODIES_ADOPTED_REQUEST, {KEY_MESSAGE: message.id.value},
                                                      scope=SCOPE_WORLD, target=target, reply=False)
-        except NoRouteError as error:
-            self._manager.notify_warning('channels.body_adopt_failed',
-                                         f'канал «{self.name}»: усыновление тел сообщения {message.id.value} не '
-                                         f'подтверждено — {error}')
+        except (NoRouteError, TransportClosedError) as error:
+            # Сосед ушёл раньше подтверждения (конец потока сразу за единицей — его последнее сообщение): его скоупы
+            # отпустит его же дедлайн, а файл он держал до конца потока. На закрытом канале это штатно (INFO), на
+            # открытом — сосед должен был быть достижим (WARNING).
+            notify = self._manager.notify_info if self.is_closed else self._manager.notify_warning
+            notify('channels.body_adopt_failed', f'канал «{self.name}»: усыновление тел сообщения {message.id.value} не '
+                                                 f'подтверждено — {error}')
 
     def _accept_message(self, message):
         if self._mode == MODE_DISCARD:
@@ -319,18 +354,24 @@ class WorldChannel:
     def _closed_error(self):
         if self._error is not None:
             return self._error
-        return TransportClosedError(self._close_reason or CLOSE_CLOSED,
-                                    f'канал «{self.name}» закрыт ({self._close_reason})')
+        reason = self.close_reason or CLOSE_CLOSED
+        return TransportClosedError(reason, f'канал «{self.name}» закрыт ({reason})')
 
     async def _pop(self, queue, signal):
+        """Следующий элемент очереди; «закрыт» — только когда больше ничего не придёт, и только после выборки,
+        сделанной ПОСЛЕ этой проверки: читатель кладёт последний элемент и закрывает канал в этом порядке, значит
+        выборка после признака закрытия видит всё, что положено до него."""
         while True:
             found, item = queue.try_dequeue()
             if found:
                 return item
-            if self.is_closed:
+            if self._drained_after_close():
+                found, item = queue.try_dequeue()
+                if found:
+                    return item
                 raise self._closed_error()
             try:
-                await signal.wait(lambda: self._wanted() and queue.size() == 0, self._quantum)
+                await signal.wait(lambda: queue.size() == 0 and not self._drained_after_close(), self._quantum)
             except WaitExhaustedError:
                 continue
 
@@ -407,9 +448,8 @@ class WorldChannel:
     # --- закрытие ---
 
     def _close(self, reason):
-        if self._closed.compare_exchange(0, 1) != 0:
+        if self._close_cause.compare_exchange(None, reason) is not None:
             return
-        self._close_reason = reason
         self.endpoint.close()
         self._work.set()
         self._signal(self._message_signal)
@@ -444,7 +484,7 @@ class WorldChannel:
 
     def debug_snapshot(self):
         return {'name': self.name, 'source': self.source, 'protocol': self.protocol_kind, 'closed': self.is_closed,
-                'reason': self._close_reason, 'mode': self._mode, 'messages': self._messages.size(),
+                'reason': self.close_reason, 'mode': self._mode, 'messages': self._messages.size(),
                 'owner_objects': self._owner_objects.size(), 'service': self._service.size(),
                 'outgoing': self._outgoing.size(), 'in_flight': self._in_flight.get(),
                 'chain': self._chain.size(), 'chain_active': self._chain_active,

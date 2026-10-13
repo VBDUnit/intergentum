@@ -28,6 +28,21 @@ async def stand_answer(text):
     return f'ответ: {text}'
 
 
+async def stand_answer_fat(size):
+    """Ответ с бинарным чанком `size` байт, остуженным в своп ребёнка: соседу на той же машине тело не меньше порога
+    уезжает ссылкой на файл, и это последнее сообщение корневой перед концом потока (стенд пакета 1.2 ТЗ 1.15ж)."""
+    from kernel.blocks import PLACEMENT_OWN_FILE
+    chunk = state.CTX.kernel_create_binary_chunk_from_bytes_atomic(fat_pattern(int(size)), extension='bin',
+                                                                   want_cold=True)
+    while chunk.body_location_atomic().placement != PLACEMENT_OWN_FILE:   # остывание — фоновая операция менеджера
+        await asyncio.sleep(QUANTUM)
+    return Message((chunk, TextChunk('толстый ответ')))
+
+
+def fat_pattern(size):
+    return (bytes(range(256)) * (size // 256 + 1))[:size]
+
+
 async def stand_hang():
     """Висит, пока комнату не снесут или процесс не убьют (сценарии сноса и краха)."""
     while True:
@@ -129,6 +144,8 @@ def configure_agent(agent, **arguments):
 def register_tools(ctx):
     from kernel.tools import RoomAgentRootCreateParameters
     ctx.kernel_register_tool_atomic('stand_answer', stand_answer, DESCRIPTION, (_argument('text'),), default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_answer_fat', stand_answer_fat, DESCRIPTION, (_argument('size'),),
+                                    default_timeout=0)
     ctx.kernel_register_tool_atomic('stand_hang', stand_hang, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('stand_wait_wave', stand_wait_wave, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('stand_nest', stand_nest, DESCRIPTION, (), default_timeout=0)

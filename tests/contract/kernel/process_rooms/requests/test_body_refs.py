@@ -16,6 +16,7 @@ from kernel.serialization.structural import (BODY_FILE_REF, KernelUnpackContext,
                                              RECIPIENT_DURABLE_STORAGE, RECIPIENT_PROCESS_WITH_KERNEL)
 from kernel.transport import NativeTransportProtocol
 from tests._support.frames import as_module
+from tests._support.waiting import DEADLINE
 from tests.contract.kernel.block_manager._support import payload
 from tests.contract.kernel.process_rooms._support import memory_endpoint_pair
 from tests.contract.kernel.process_rooms.requests._support import (PROTOCOL_NATIVE, Peer, RequestsAsyncContractCase,
@@ -120,6 +121,43 @@ class SenderTest(_BodyRefsMixin, RequestsAsyncContractCase):
         unit = await up.next_unit_async(Peer.is_message)
         self.assertTrue(unit.is_pending, 'после доклада «та же машина» — ссылкой')
 
+    async def _sent_by_reference_up(self, **overrides):
+        """Ядро с каналом вверх, родитель доложил «та же машина», одно сообщение ушло ссылкой: `(ядро, собеседник, id)`."""
+        kernel, up = self._kernel(uplink=PROTOCOL_NATIVE, **overrides)
+        up.send_object(report(PARENT, same_machine=True))
+        self.assertTrue(await wait_until_async(lambda: kernel.channels.uplink.same_machine))
+        message = await self._cold_message(kernel)
+        await kernel.channels.uplink.send_message_async(message)
+        unit = await up.next_unit_async(Peer.is_message)
+        self.assertTrue(unit.is_pending)
+        self.assertEqual(self._held(kernel), 1)
+        return kernel, up, message.id
+
+    async def test_shutdown_waits_for_the_adoption_of_bodies_sent_by_reference(self):
+        """ТЗ 1.15ж, пакет 1.2: остановка не закрывает канал вверх, пока получатель не подтвердил усыновление тел,
+        уехавших ссылками, — иначе файлы уйдут вместе с процессом посреди копии у получателя."""
+        kernel, up, message_id = await self._sent_by_reference_up(channel_body_hold_deadline=60.0)
+        shutdown = asyncio.ensure_future(kernel.kernel_shutdown_async())
+        self.assertTrue(await wait_until_async(kernel.is_shutting_down))
+        self.assertFalse(await wait_until_async(lambda: kernel.channels.uplink.is_closed, 0.5),
+                         'канал вверх открыт, пока подтверждения нет')
+        up.send_object(request(BODIES_ADOPTED_REQUEST, scope=SCOPE_WORLD, target=kernel.channels.world_identity,
+                               payload={KEY_MESSAGE: message_id.value}, initiator=PARENT))
+        await asyncio.wait_for(shutdown, DEADLINE)
+        self.assertEqual(self.notifications(kernel, 'channels.body_hold_expired'), (), 'скоупы отпустило подтверждение')
+
+    async def test_shutdown_without_confirmation_waits_out_the_hold_deadline(self):
+        kernel, _up, _message_id = await self._sent_by_reference_up()      # HOLD_DEADLINE = 0.4 с
+        await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
+        self.assertTrue(self.notifications(kernel, 'channels.body_hold_expired', 'WARNING'),
+                        'остановка дождалась дедлайна удержания, а не отпустила скоупы молча')
+
+    async def test_shutdown_does_not_wait_when_the_parent_has_already_left(self):
+        kernel, up, _message_id = await self._sent_by_reference_up(channel_body_hold_deadline=60.0)
+        up.close()                                                       # родитель ушёл: подтверждать некому
+        self.assertTrue(await wait_until_async(lambda: kernel.channels.uplink.is_closed))
+        await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)   # 20 с < 60 с дедлайна удержания
+
     async def test_unconfirmed_hold_expires_with_a_warning(self):
         kernel, _ = self._kernel()
         channel, peer_a = self.world(kernel, 'a')
@@ -165,8 +203,8 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
                 handle.write(b'\x19\x92')
         return encoded, message.id
 
-    async def _receiver(self):
-        receiver, up = self._kernel(uplink=PROTOCOL_NATIVE)
+    async def _receiver(self, **overrides):
+        receiver, up = self._kernel(uplink=PROTOCOL_NATIVE, **overrides)
         up.send_object(report(PARENT, same_machine=True))
         self.assertTrue(await wait_until_async(lambda: receiver.channels.uplink.same_machine))
         return receiver, up
@@ -230,6 +268,65 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
                 self.assertFalse(chunk.is_corrupted, chunk.corruption_reason)
                 self.assertEqual(bytes(await chunk.read_async(0, len(body))), body, 'у единицы своё тело')
         self.assert_no_warnings(receiver)
+
+    async def test_pending_unit_right_before_eof_is_delivered_and_only_then_the_channel_is_closed(self):
+        """ТЗ 1.15ж, пакет 1.2 (CH-01, зонд probe_ch01): конец потока сразу за достраиваемой единицей — сообщение
+        дойдёт, «закрыт» потребитель услышит после финального опустошения; подтверждение усыновления некому слать —
+        WARNING, а не упавшая задача."""
+        from kernel.transport import TransportClosedError
+        encoded, message_id = await self._encoded_by_owner()
+        receiver, up = await self._receiver()
+        uplink = receiver.channels.uplink
+        up.send_raw(encoded)
+        up.close()                                             # EOF сразу за достраиваемой единицей
+        received = await asyncio.wait_for(uplink.pop_message_async(), 5.0)
+        self.assertEqual(received.id, message_id, 'достраиваемое сообщение не потеряно за концом потока')
+        self.assertEqual(bytes(await received.chunks_non_atomic()[0].read_async(0, len(BODY))), BODY)
+        with self.assertRaises(TransportClosedError) as caught:
+            await asyncio.wait_for(uplink.pop_message_async(), 5.0)
+        self.assertEqual(caught.exception.reason, 'eof')
+        self.assertEqual(uplink.messages_pending(), 0, 'после «закрыт» в очереди ничего не лежит')
+        self.assertTrue(await wait_until_async(lambda: self.notifications(receiver, 'channels.body_adopt_failed')),
+                        'подтвердить усыновление некому — честное предупреждение')
+        self.assertEqual(self.notifications(receiver, 'kernel.task_failed'), (), 'задача достройки не упала')
+        self.assert_no_warnings(receiver, allowed=('channels.body_adopt_failed',))
+
+    async def test_owner_object_behind_a_pending_unit_survives_eof(self):
+        """Пакет 1.2: владельческий объект, пришедший за достраиваемой единицей, тоже идёт цепочкой — и тоже
+        отдаётся до «закрыт»."""
+        from kernel.channels.kinds import Finish
+        from kernel.transport import TransportClosedError
+        encoded, message_id = await self._encoded_by_owner()
+        receiver, up = await self._receiver()
+        uplink = receiver.channels.uplink
+        up.send_raw(encoded)
+        up.send_object(Finish('после толстого'))
+        up.close()
+        received = await asyncio.wait_for(uplink.pop_message_async(), 5.0)
+        self.assertEqual(received.id, message_id)
+        finish = await asyncio.wait_for(uplink.pop_owner_object_async(), 5.0)
+        self.assertEqual(finish, Finish('после толстого'))
+        for pop in (uplink.pop_message_async, uplink.pop_owner_object_async):
+            with self.assertRaises(TransportClosedError) as caught:
+                await asyncio.wait_for(pop(), 5.0)
+            self.assertEqual(caught.exception.reason, 'eof')
+
+    async def test_resolution_longer_than_the_hold_deadline_drops_the_unit_with_a_warning(self):
+        """Пакет 1.2: достройка не длится дольше дедлайна удержания отправителя — после него файла у владельца всё
+        равно нет; единица выброшена с WARNING, цепочка идёт дальше. Физика: копия 4 МиБ окнами через акты за 1 мс
+        невозможна (это 4 ГБ/с через тысячи вызовов актов)."""
+        fat = payload(4 * 1024 * 1024, seed=1992)
+        encoded, _message_id = await self._encoded_by_owner(fat)
+        receiver, up = await self._receiver(channel_body_hold_deadline=0.001)
+        uplink = receiver.channels.uplink
+        up.send_raw(encoded)
+        up.send_message(Message((TextChunk('после'),)))
+        received = await asyncio.wait_for(uplink.pop_message_async(), 10.0)
+        self.assertEqual(received.chunks_non_atomic()[0].text, 'после', 'цепочка после выброса идёт дальше')
+        warnings = self.notifications(receiver, 'channels.body_adopt_failed', 'WARNING')
+        self.assertTrue(warnings, 'выброс по дедлайну достройки — громкий')
+        self.assertIn('дедлайн', warnings[0].payload)
+        self.assert_no_warnings(receiver, allowed=('channels.body_adopt_failed',))
 
     async def test_order_of_messages_survives_an_asynchronous_resolution(self):
         encoded, message_id = await self._encoded_by_owner()

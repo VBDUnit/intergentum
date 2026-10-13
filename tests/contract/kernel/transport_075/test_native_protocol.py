@@ -14,7 +14,8 @@ from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL
 from kernel.serialization import format as fmt
 from kernel.serialization import kernel_deserialize_non_atomic
 from kernel.serialization.record import Record
-from kernel.serialization.structural import BODY_FILE_REF, LABEL_BODY, LABEL_MESSAGE
+from kernel.serialization.structural import (BODY_FILE_REF, LABEL_BODY, LABEL_MESSAGE, RECIPIENT_PROCESS_WITHOUT_KERNEL,
+                                             DetachedUnpackContext)
 from kernel.transport import UNIT_MESSAGE, UNIT_OBJECT, TransportProtocolError
 from tests.contract.kernel.transport_075._support import (COLD_SIZE, LINK_SIZE, WHEN, TransportAsyncContractCase,
                                                           TransportContractCase, as_module, payload, text_only)
@@ -249,3 +250,47 @@ class UnitStateTest(TransportAsyncContractCase):
         self.feed_all(protocol.decoder(), data)
         with self.assertRaises(DanglingBodyError):
             protocol.unpack_context.body(1, 'probe')
+
+
+class EncodeFailureTest(TransportAsyncContractCase):
+    """ТЗ 1.15ж, пакет 1.3 (TRN-03, TRN-06): укладка единицы, которая не состоялась, — чужой тип посреди значения
+    или единица больше потолка — не оставляет открытых скоупов тел; потолок проверяется по ходу записи, а не после
+    сборки целого блока."""
+
+    def _ref_protocol(self, kernel, **overrides):
+        return self.native_protocol(kernel, detached=True, own_file_body=BODY_FILE_REF, file_ref_threshold=0,
+                                    **overrides)
+
+    async def test_unsupported_value_on_the_third_chunk_releases_the_holds_of_the_first_two(self):
+        from kernel.serialization.structural import UnsupportedValueError
+        kernel = self.make_transport_kernel()
+        first, second = await self.cold_chunk(kernel, seed=1), await self.cold_chunk(kernel, seed=2)
+        protocol = self._ref_protocol(kernel)
+        with self.assertRaises(UnsupportedValueError):
+            await protocol.encode_object_async([first, second, object()])
+        self.assertEqual(self.swap_state(kernel).held, 0, 'скоупы первых двух тел закрыты вместе с отказом')
+        with self.assertRaises(UnsupportedValueError):
+            protocol.encode_object([first, second, object()])
+        self.assertEqual(self.swap_state(kernel).held, 0)
+
+    async def test_oversize_unit_is_refused_while_writing_and_releases_holds(self):
+        from kernel.transport import NativeTransportProtocol
+        from tests.contract.kernel.transport_075._support import modes
+        kernel = self.make_transport_kernel()
+        cold = await self.cold_chunk(kernel, seed=3)
+        ceiling = 1024 * 1024
+        pack = modes(recipient=RECIPIENT_PROCESS_WITHOUT_KERNEL, own_file_body=BODY_FILE_REF, file_ref_threshold=0)
+        protocol = NativeTransportProtocol(pack_modes=pack, unpack_context=DetachedUnpackContext(), kernel=kernel,
+                                           max_unit_bytes=ceiling)
+        fat = b'\x19\x92' * (32 * 1024 * 1024 // 2)
+        tracemalloc.start()
+        try:
+            tracemalloc.reset_peak()
+            before, _ = tracemalloc.get_traced_memory()
+            with self.assertRaises(TransportProtocolError):
+                protocol.encode_object({'c': cold, 'fat': fat})
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(self.swap_state(kernel).held, 0, 'отказ по потолку закрыл скоуп тела')
+        self.assertLess(peak - before, len(fat) // 2, 'блок больше потолка не собирается целиком в памяти')

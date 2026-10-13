@@ -132,7 +132,22 @@ class KernelChannelManager(KernelSubsystem):
     async def _shutdown_async(self):
         uplink = self._uplink
         if uplink is not None and not uplink.is_closed:
+            await self._await_adoptions_async(uplink)
             await uplink.drain_and_close_async(self._kernel.settings.transport_kill_timeout)
+
+    async def _await_adoptions_async(self, uplink):
+        """Перед закрытием канала вверх дождаться подтверждений усыновления тел, уехавших по нему ссылками (ТЗ 1.15ж,
+        пакет 1.2): файлы этих тел уходят вместе с процессом, а получатель мог ещё копировать — последнее сообщение
+        корневой обязано дойти целиком, не только байтами единицы. Предел — дедлайн удержания (его задачи сами
+        отпускают скоупы с WARNING); раньше — если сосед закрыл канал: подтверждать уже некому."""
+        settings = self._kernel.settings
+        stop = system_acts.monotonic() + settings.channel_body_hold_deadline
+        quantum = settings.transport_wait_quantum
+        while not uplink.is_closed and system_acts.monotonic() < stop:
+            pending = [entry for _id, entry in self._body_holds.snapshot() if entry.channel == uplink.name]
+            if not pending:
+                return
+            await pending[0].adopted.try_wait_for(quantum)
 
     def _shutdown(self):
         for channel in self._channels.values_snapshot():

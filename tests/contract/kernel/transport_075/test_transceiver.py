@@ -132,3 +132,20 @@ class TransceiverQueuesTest(TransportAsyncContractCase):
         text = (await within(b.pop_message_async())).chunks_non_atomic()[0].text
         self.assertIn(chunk.visible_name, text)
         self.assertTrue(self.notifications(kernel, 'transport.lossy_encoding', SEVERITY_INFO))
+
+
+class SendFailureHoldsTest(TransportAsyncContractCase):
+    """ТЗ 1.15ж, пакет 1.3 (TRN-03): отправка в закрытый приёмопередатчик не оставляет открытых скоупов тел —
+    укладка состоялась, запись нет, значит скоупы закрывает сам приёмопередатчик, а не сборщик мусора."""
+
+    async def test_send_into_a_closed_transceiver_releases_the_holds(self):
+        from kernel.serialization.structural import BODY_FILE_REF
+        kernel = self.make_transport_kernel()
+        cold = await self.cold_chunk(kernel, seed=7)
+        left, _right = memory_channel_pair()
+        protocol = self.native_protocol(kernel, detached=True, own_file_body=BODY_FILE_REF, file_ref_threshold=0)
+        link = self.transceiver(left, protocol, kernel=kernel, name='closed')
+        await link.close_async()
+        with self.assertRaises(TransportClosedError):
+            await link.send_object_async({'c': cold})
+        self.assertEqual(self.swap_state(kernel).held, 0, 'ни одного скоупа после отказа записи')

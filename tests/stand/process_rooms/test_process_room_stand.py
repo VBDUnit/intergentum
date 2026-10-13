@@ -27,6 +27,37 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
         self.assert_no_warnings(kernel)
 
+    async def test_fat_answer_from_the_child_swap_reaches_the_mirror_right_before_eof(self):
+        """ТЗ 1.15ж, пакет 1.2 (CH-01 на настоящих процессах): ответ корневой ребёнка больше порога ссылки (2 МиБ) лежит
+        в свопе ребёнка и едет ссылкой на файл; это последнее сообщение перед концом потока — родитель достраивает его
+        копией в свой своп и кладёт в зеркало, не теряя за «закрыт»."""
+        from kernel.blocks import PLACEMENT_OWN_FILE
+        from kernel.entities.chunks import BinaryChunk
+        from kernel.events import FORM_SYNC
+        kernel = self.make_parent()
+        from modules.stand_rooms.flow import fat_pattern      # набор загружен родителем: пакет модуля уже в процессе
+        size = 3 * 1024 * 1024
+        mirrored = []
+        with as_module('observer'):
+            kernel.events.kernel_subscribe_atomic('after_kernel_add_message_if_absent_atomic',
+                                                  lambda payload: mirrored.append(payload.message) and None, FORM_SYNC)
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_tool_room_atomic(
+                None, ToolLaunchParams('stand_answer_fat', (('size', str(size)),)), 'process')
+        await self.gone(kernel, room_id)
+        fat = [message for message in mirrored if message is not None
+               and any(isinstance(chunk, BinaryChunk) for chunk in message.chunks_non_atomic())]
+        self.assertEqual(len(fat), 1, 'толстый ответ дошёл до зеркала ровно один раз')
+        chunk = fat[0].chunks_non_atomic()[0]
+        self.assertFalse(chunk.is_corrupted, chunk.corruption_reason)
+        self.assertEqual(chunk.size, size)
+        self.assertEqual(bytes(await chunk.read_async(0, size)), fat_pattern(size))
+        location = chunk.body_location_atomic()
+        self.assertEqual(location.placement, PLACEMENT_OWN_FILE, 'копия в своп родителя, не ссылка на своп ребёнка')
+        self.assertTrue(location.path.startswith(kernel.settings.block_swap_dir))
+        self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
+        self.assert_no_warnings(kernel)
+
     async def test_agent_room_tool_configures_in_the_child_and_mirrors_both_ways_without_echo(self):
         kernel = self.make_parent()
         host_room, host_root = self.room(kernel)
