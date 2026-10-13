@@ -429,16 +429,30 @@ class RemoteWorker:
 
     # --- задачи ---
 
-    async def _run(self, make_task, timeout, post):
-        """Общий ход любой задачи: проверки, одна за раз, исход и хост-постметод — всегда, ровно один раз."""
-        if post is not None and not callable(post):
-            raise TypeError('хост-постметод — вызываемый объект от исхода или None')
+    def _check_task(self, timeout):
+        """Отказы до задачи: плохой таймаут и занятость — отказ вызывающему (воркер цел), остановленный — сломан."""
         if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0):
             raise ValueError(f'таймаут задачи — положительное число секунд или None, получено {timeout!r}')
         if self._stopped:
             raise RemoteWorkerStoppedError(f'воркер «{self._name}» остановлен')
         if self._busy:
             raise RemoteWorkerBusyError(f'воркер «{self._name}» занят задачей: очередь задач — забота пула')
+
+    async def _run(self, make_task, timeout, post):
+        """Общий ход любой задачи: проверки, одна за раз, исход и хост-постметод — всегда, ровно один раз (арх 045 §3):
+        отказ до задачи — тоже исход (ТЗ 1.15ж, пакет 1.10: WP-01), иначе пул не получил бы воркер обратно."""
+        if post is not None and not callable(post):
+            raise TypeError('хост-постметод — вызываемый объект от исхода или None')
+        try:
+            self._check_task(timeout)
+        except RemoteWorkerStoppedError as caught:
+            if post is not None:
+                post(TaskOutcome(OUTCOME_BROKEN, caught))
+            raise
+        except (ValueError, RemoteWorkerBusyError) as caught:
+            if post is not None:
+                post(TaskOutcome(OUTCOME_FAILED, caught))
+            raise
         self._busy = True
         self._idle.clear()
         status, error = OUTCOME_BROKEN, None

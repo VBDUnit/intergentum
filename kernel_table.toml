@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "6b43dc8a69eeab7cd504d7092887fc33"
+kernel_hash = "a12733e641eeef02c2fc475bcf7ed672"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -126,10 +126,10 @@ kernel_hash = "6b43dc8a69eeab7cd504d7092887fc33"
 "kernel/modules/model.py" = "955963873700788bdf127c8e5104f7ff"
 "kernel/modules/protocol.py" = "31adc9f547536bde1170c8694565262e"
 "kernel/multimodal/__init__.py" = "f01a30d943c2e620fd7be23dbbef76c7"
-"kernel/multimodal/chain.py" = "17e1e5b761aee0e79f1f916c5ad43852"
+"kernel/multimodal/chain.py" = "2484bafb7c448965bf81ece0a46c12e7"
 "kernel/multimodal/effectors.py" = "fb61baa8ee4021c0c286d1b7e423c6ec"
 "kernel/multimodal/errors.py" = "dc2cd320dae597ca79a67e64dbb6d587"
-"kernel/multimodal/execution.py" = "87f0768eb7482777355276d4ddae6d21"
+"kernel/multimodal/execution.py" = "4d363b7fa2a7f14a32057cb7fdd805c6"
 "kernel/multimodal/gates.py" = "46f3a5f05b136aeb2d8d4eaf1d22e2bb"
 "kernel/multimodal/manager.py" = "4b4b1e12c18b9aa6b1a6bf1a3c8a5e5b"
 "kernel/multimodal/router.py" = "42ac31fc9be2ca70289da79900d01477"
@@ -223,9 +223,9 @@ kernel_hash = "6b43dc8a69eeab7cd504d7092887fc33"
 "kernel/workers/errors.py" = "a2a0551b67db6ed498375c7b102dd527"
 "kernel/workers/events.py" = "59cb109411f3aa2beabc24ad6c553daf"
 "kernel/workers/executor.py" = "f80f8ab1f410cc693b0c9a9bce2ebc5c"
-"kernel/workers/pool.py" = "45edb89580bc352fd67c388a295b0732"
+"kernel/workers/pool.py" = "cca1c578853982dd2e1a947e1bcf7eb7"
 "kernel/workers/tasks.py" = "b5e4e16cce56ee67711bd989b49e7e8b"
-"kernel/workers/worker.py" = "edecee3fc392afc6c3056c5fe3da5d70"
+"kernel/workers/worker.py" = "8267308cb23ec1b9080de63699574dca"
 "kernel/world_lock/__init__.py" = "372b5a5a3a73798e0990c6c7069477f3"
 "kernel/world_lock/ack_thread.py" = "3e6758290ec2322f0f91af0a41fdf378"
 "kernel/world_lock/arbiter.py" = "220e34b4e6f4a03380b84734daf72000"

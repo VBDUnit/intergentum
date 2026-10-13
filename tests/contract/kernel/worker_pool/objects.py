@@ -103,3 +103,10 @@ class ChunkKeeper:
         data = bytes(await self.chunk.read_async(0, self.chunk.size))
         return {'size': len(data), 'head': data[:16],
                 'by_reference': self.chunk.body_location_atomic().placement != 'in_memory'}
+
+
+class SlowToDelete:
+    """Объект, чьё удаление из таблицы воркера долгое: очистка аренды с таким остатком — окно для отмены."""
+
+    def __del__(self):
+        time.sleep(0.5)

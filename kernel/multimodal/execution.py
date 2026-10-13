@@ -363,8 +363,12 @@ class AsyncSessionHandle(_HandleBase):
                 params = execution.check_parameters(effector, self._parameters)
                 self._in_pool = execution.place_of(effector, self._preferred) == EXECUTION_POOL_ONLY
                 if self._in_pool and self._lease is None:
-                    self._scope = manager.pool.lease_async(key=effector.name)
-                    self._lease = await self._scope.__aenter__()
+                    scope = manager.pool.lease_async(key=effector.name)
+                    try:
+                        self._lease = await scope.__aenter__()
+                    except RemoteWorkerError as error:        # пул закрыт, ожидание места исчерпано — причина наружу
+                        raise execution._pool_error(effector, error) from error
+                    self._scope = scope                       # только после входа: иначе выход из неё — из ничего
                 if self._in_pool:
                     try:
                         self._ref = await self._lease.create_async(execution.session_path(effector))

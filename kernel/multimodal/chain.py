@@ -269,11 +269,19 @@ class EffectorChain:
                     async for item in items:
                         yield item
                 return
-            async with self._manager.pool.lease_async(key=keys) as own:
+            scope = self._manager.pool.lease_async(key=keys)
+            try:
+                own = await scope.__aenter__()
+            except RemoteWorkerError as error:        # пул закрыт — ошибка исполнения с причиной, не ошибка пула
+                link = next(link for link in self._links if link.name == keys[0])
+                raise execution._pool_error(link, error) from error
+            try:
                 # Конвейер закрывается внутри аренды: сеансы звеньев освобождают объекты, пока аренда открыта.
                 async with contextlib.aclosing(self._pipeline(groups, input, parameters, preferred, own)) as items:
                     async for item in items:
                         yield item
+            finally:
+                await scope.__aexit__(None, None, None)
         finally:
             self._release(entered)
 

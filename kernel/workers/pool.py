@@ -41,6 +41,13 @@ def _check_count(label, value, minimum):
     return value
 
 
+def _check_seconds(label, value):
+    """Положительные секунды или `None` (нет предела)."""
+    if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0):
+        raise ValueError(f'{label} — положительные секунды или None, получено {value!r}')
+    return value
+
+
 class _KeyGate:
     """Место по ключу: семафор асинхронного этажа и число держателей и ждущих (запись живёт, пока оно не ноль)."""
 
@@ -65,7 +72,7 @@ class RemoteWorkerPool:
         self._kernel = kernel
         self._name = name
         self._mode = mode
-        self._task_timeout = task_timeout
+        self._task_timeout = _check_seconds('task_timeout', task_timeout)
         self._pack_modes = pack_modes
         self._max_workers = _check_count('max_workers', max_workers if max_workers is not None else max(2, cpus), 1)
         self._max_free = _check_count('max_free', max_free if max_free is not None else min(3, cpus), 0)
@@ -74,10 +81,8 @@ class RemoteWorkerPool:
         if policy not in LEFTOVER_POLICIES:
             raise ValueError(f'реакция на остатки объектов — одна из {LEFTOVER_POLICIES}, получено {policy!r}')
         self._leftover_policy = policy
-        idle = lease_idle_timeout if lease_idle_timeout is not None else settings.workers_lease_idle_timeout
-        if idle is not None and (isinstance(idle, bool) or not isinstance(idle, (int, float)) or idle <= 0):
-            raise ValueError(f'предел простоя аренды — положительные секунды или None, получено {idle!r}')
-        self._lease_idle_timeout = idle
+        self._lease_idle_timeout = _check_seconds('lease_idle_timeout', lease_idle_timeout if lease_idle_timeout is not None
+                                                  else settings.workers_lease_idle_timeout)
         self._max_leases = _check_count('max_leases', max_leases if max_leases is not None
                                         else settings.workers_max_leases_per_worker, 0)
         self._quantum = settings.transport_wait_quantum
@@ -297,6 +302,9 @@ class RemoteWorkerPool:
                 except RemoteWorkerError:
                     self._discard(worker, REASON_CLEAR_FAILED)
                     return
+                except BaseException:                 # отмена посреди очистки: воркер с неизвестной таблицей — списать
+                    self._discard(worker, REASON_CLEAR_FAILED)
+                    raise
                 if report.failed:
                     self._discard(worker, REASON_LEAKED)
                     return
@@ -366,7 +374,8 @@ class _LeaseScope:
 
     async def __aexit__(self, *exc):
         lease, self._lease = self._lease, None
-        await lease.close_async()
+        if lease is not None:                     # вход не состоялся (пул закрыт, отмена ожидания) — закрывать нечего
+            await lease.close_async()
         return False
 
 
