@@ -54,15 +54,17 @@ def offer(message):
     if state.STARTUP and not state.OFFERED.add(message.id):
         return                                      # уже отправил досмотр ленты старта (или обработчик — его)
     limit = state.SETTINGS.stdio.queue_size
-    if state.OUTBOX.size() >= limit:
-        if state.SETTINGS.stdio.overflow_policy == schema.REFUSE_NEW:
-            state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.output_queue_overflow',
-                                           f'очередь вывода ({limit}) полна: новое сообщение не отправлено')
-            return
-        state.OUTBOX.try_dequeue()
+    evict = state.SETTINGS.stdio.overflow_policy != schema.REFUSE_NEW
+    # Проверка потолка и добавление — одной операцией очереди (B-06): `offer` зовут и из обработчика под замком, и из
+    # задачи цикла без замка — порознь вышло бы «две старых выброшено при одной лишней» или очередь сверх потолка.
+    accepted, evicted = state.OUTBOX.enqueue_bounded(message, limit, evict_oldest=evict)
+    if not accepted:
+        state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.output_queue_overflow',
+                                       f'очередь вывода ({limit}) полна: новое сообщение не отправлено')
+        return
+    if evicted is not None:
         state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.output_queue_overflow',
                                        f'очередь вывода ({limit}) полна: старейшее сообщение потеряно')
-    state.OUTBOX.enqueue(message)
     if state.LOOP is not None:
         state.OUTBOX_SIGNAL.set_from_thread(state.LOOP)
 

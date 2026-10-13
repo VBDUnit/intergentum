@@ -3,8 +3,6 @@
 """Состояние модуля старта — свойства ЖИВОГО процесса, не данные мира (бутстрап §4: `get_i_state` — `None`)."""
 import contextvars
 
-from sync.collections_concurrent import ConcurrentQueue
-
 #: Контекст модуля (его идентичность) и захваченный канал процесса вверх (`None` — канала нет).
 CTX = None
 HANDLE = None
@@ -53,9 +51,9 @@ def reset():
     global STARTUP, OFFERED, WRITER, FINISHING, STOPPER, START_CLAIM, START_ROOT, START_DONE, START_ERROR
     from sync.async_floor import AsyncAutoResetEvent
     from sync.atomic import Atomic
-    from sync.collections_rw import ReadWriteSet
+    from sync.collections_rw import ReadWriteQueue, ReadWriteSet
     CTX = HANDLE = SETTINGS = LAUNCH = ROOM_ID = ROOT_ID = LOOP = WRITER = STOPPER = START_ROOT = START_DONE = START_ERROR = None
-    OUTBOX = ConcurrentQueue('bootstrap.outbox')
+    OUTBOX = ReadWriteQueue('bootstrap.outbox')
     OUTBOX_SIGNAL = AsyncAutoResetEvent('bootstrap.outbox')
     SHUTTING_DOWN = Atomic(0)
     FINISHING = Atomic(0)
