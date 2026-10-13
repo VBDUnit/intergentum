@@ -109,7 +109,8 @@ class RemoteShellsInLoadTest(_NestingMixin, CascadeContractCase):
         frame = self.snapshot_i(kernel)
         self.assertEqual(fr.activity_shell_state(self.activity_record(frame, room_id)), SHELL_ORDERED)
         self.assertEqual(self.feed_texts(self.activity_record(frame, room_id)), ['в зеркале'])
-        self.assert_no_warnings(kernel)
+        # Кадр собран строителем без ядра — у чанка зеркала нет id: законное предупреждение пакета 6.8.
+        self.assert_no_warnings(kernel, allowed=('snapshots.chunk_without_id',))
 
     def test_without_a_line_a_tool_rooted_shell_starts_fresh_and_a_bare_one_aborts(self):
         kernel = self.parent()

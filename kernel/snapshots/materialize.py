@@ -419,6 +419,21 @@ def _prepare(record):
                             _identifier(root_id, what), isolation, shell_state)
 
 
+def _warn_chunks_without_id(notify, activities):
+    """Чанк ленты без id в кадре (ТЗ 1.15ж, пакет 6.8; вердикт 7.3(а)): у живого мира id чанка рождается входом в
+    ленту, без id чанк приезжает только со стороны без ядра — WARNING; id ему родит генератор при вливании."""
+    count, where = 0, []
+    for activity in activities:
+        for message in activity.messages or ():
+            orphans = sum(1 for chunk in message.chunks_non_atomic() if not chunk.identifier_generated)
+            if orphans:
+                count += orphans
+                where.append(f'{activity.identifier.value}/{message.id.value}')
+    if count:
+        notify(SEVERITY_WARNING, 'snapshots.chunk_without_id',
+               f'в кадре {count} чанк(ов) ленты без id (сообщения {where[:5]}): id родит генератор при вливании')
+
+
 def _check_references(activities, tail):
     """Комната у не-комнаты — в кадре; у локальной комнаты корневая — в кадре и корневая именно этой комнаты; у
     удалённой (процесс, контейнер) корневой в кадре нет — она живёт в ребёнке (ТЗ 1.15 §1 п.33), есть только её id;
@@ -597,6 +612,7 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
         created_bodies += context.created
         if index > 0:
             tail.append(tuple(entries))
+    _warn_chunks_without_id(notify, activities)
     if missing and policy == MISSING_BODY_REFUSE:
         raise SnapshotBodiesMissingError(f'тел нет ни в кадре, ни в коллекции: {", ".join(sorted(set(missing)))} '
                                          f'(настройка snapshot_missing_body = {MISSING_BODY_REFUSE})')

@@ -252,6 +252,28 @@ class PhaseOneTest(_LoadingMixin, SnapshotsAsyncContractCase):
         self.assertIn(builders.ROOM_ID, str(caught.exception))
         self.assertEqual(world_view(self.snapshot_i(kernel)), before)
 
+    async def test_chunk_without_id_is_warned_and_gets_an_id(self):
+        """ТЗ 1.15ж, пакет 6.8 (вердикт 7.3(а)): кадр, где у чанка ленты нет id (сторона без ядра id не рождает), —
+        WARNING при загрузке, а id чанку рождает генератор при входе в ленту."""
+        from kernel.notifications import SEVERITY_WARNING
+        from kernel.serialization.structural import PackContext
+        kernel = self.make_snapshot_kernel()
+        context = PackContext(builders._modes())
+        message = builders._message(context, builders.MESSAGE_ID, TextChunk('без id 1992'))
+        root = frame_records.activity(builders.ROOT_ID, 'agent', builders.ROOM_ID, builders.ROOM_ID, None, None, (),
+                                      False, builders.WHEN, (), True, builders._meta(),
+                                      frame_records.feed(1, (message,)), None, None)
+        room = frame_records.activity(builders.ROOM_ID, 'room', None, None, None, None, (), False, builders.WHEN, (),
+                                      False, builders._meta(), None, builders.ROOT_ID, 'local')
+        frame = self._crafted(room, root)
+        await self.load_world(kernel, frame, params=LoadParams(mode=LOAD_REPLACE))
+        codes = [n.code for n in kernel.notifications.ring_snapshot() if n.severity == SEVERITY_WARNING]
+        self.assertIn('snapshots.chunk_without_id', codes)
+        from kernel.entities.identifiers import AgentActivityId, MessageId
+        loaded = kernel.activities.kernel_get_message_atomic(AgentActivityId(builders.ROOT_ID),
+                                                             MessageId(builders.MESSAGE_ID))
+        self.assertTrue(loaded.chunks_non_atomic()[0].identifier_generated)
+
     async def test_remote_shell_with_its_root_in_the_parent_frame_is_a_broken_reference(self):
         """1.15д: оболочка процессной комнаты в кадре родителя едет без корневой — та живёт в ребёнке (ТЗ §1 п.33);
         корневая рядом с оболочкой — порванная ссылка, не «неподдерживаемое»."""

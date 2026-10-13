@@ -254,8 +254,10 @@ class KernelActivityManager(KernelSubsystem):
         return copy
 
     def _unique_chunk(self, feed, chunk):
-        """Хвост занят в ленте → чанк-копия по ссылке на то же содержимое с припиской ` (2)`, ` (3)`… (арх 005)."""
-        tail = custom_tail(chunk.id) if chunk.identifier_generated else None      # id ленивый: без хвоста не трогаем
+        """Вход чанка в ленту: id рождается здесь (ТЗ 1.15ж, пакет 6.8; вердикт 7.3(а)) — атомарная операция менеджера,
+        атомарные акты разрешены; репортёр меты под замком ключа читает уже рождённый id (снимок не теряет мету
+        чанка). Хвост занят в ленте → чанк-копия по ссылке на то же содержимое с припиской ` (2)`, ` (3)`… (арх 005)."""
+        tail = custom_tail(chunk.id)
         if tail is None:
             return chunk
         if not feed.tail_taken(tail):
@@ -270,7 +272,7 @@ class KernelActivityManager(KernelSubsystem):
 
     def _ensure_unique_tails(self, feed, message):
         for index, chunk in enumerate(message.chunks_non_atomic()):
-            unique = self._unique_chunk(feed, chunk)           # без хвоста чанк возвращается как есть, id не трогается
+            unique = self._unique_chunk(feed, chunk)           # без хвоста чанк возвращается как есть
             if unique is not chunk:
                 message._replace_chunk_at(index, unique)
 

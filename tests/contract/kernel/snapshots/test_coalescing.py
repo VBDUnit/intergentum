@@ -234,3 +234,27 @@ class CoalescingTest(SnapshotsContractCase):
         self.assertIsNone(frame_records.activity_feed(self.activity_record(whole, room_id)))
         self.assertEqual(self.feed_texts(self.activity_record(whole, root_id)), ['через комнату +'])
 
+
+class ChunkIdInFeedTest(SnapshotsContractCase):
+    """ТЗ 1.15ж, пакет 6.8 (вердикт 7.3(а), snap-20): id чанка рождается при входе чанка в ленту — добавлением
+    сообщения, дописыванием и вставкой чанка; мета чанка ленты, поставленная до первого обращения к id, адресуется в P
+    по этому id, а не теряется."""
+
+    def test_ids_are_born_on_entry_and_chunk_meta_reaches_the_frame(self):
+        kernel = self.make_snapshot_kernel()
+        _room_id, root_id = self.room(kernel)
+        context = self.context(kernel)
+        message_id = self.add(kernel, root_id, '1992')
+        with as_module('tester'):
+            kernel.activities.kernel_append_chunk_atomic(root_id, message_id, TextChunk('09'))
+            kernel.activities.kernel_insert_chunk_at_atomic(root_id, message_id, 0, TextChunk('05'))
+        chunks = kernel.activities.kernel_get_message_atomic(root_id, message_id).chunks_non_atomic()
+        self.assertTrue(all(chunk.identifier_generated for chunk in chunks), 'id рождён входом в ленту')
+        context.capture_frame()
+        with as_module('tester'):
+            chunks[1].meta.set(AREA_SEMILOCAL, 'mark', 905)
+        frame = context.try_capture_p_frame()
+        carriers = [r.fields[2] for r in self.records(frame, frame_records.LABEL_META_SET)]
+        self.assertIn(chunks[1].id.value, carriers, 'мета чанка ленты — в P по его id')
+        self.release(kernel, context)
+
