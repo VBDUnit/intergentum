@@ -7,3 +7,5 @@ CITATION.cff
 docs_ru/dev/registries/*
 # фикстура правила license_header: файл намеренно без заголовка, фиксеру его не дописывать
 tests/lint/license_header/bad.py
+# рабочие копии исполнителей (git worktree) — не файлы репозитория
+.claude/worktrees/**
