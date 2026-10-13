@@ -79,7 +79,7 @@ def _id_text(identifier):
     return identifier.value if identifier is not None else None
 
 
-def capture_activity(activity, nested_feed=False):
+def capture_activity(activity, activities, nested_feed=False):
     """Снимок активности: неизменяемые поля, пары меты, лента снимками сообщений. Лента в снимке — ровно одна копия
     (ТЗ 1.15 §1 п.33): у локальной комнаты с корневой — `None` (лента комнаты есть лента корневой, едет у неё); у
     процессной комнаты — `None`, если её лента едет вложенным кадром ребёнка (`nested_feed`: сквозной контекст,
@@ -98,8 +98,8 @@ def capture_activity(activity, nested_feed=False):
         root_id, isolation, shell_state = _id_text(activity.root_id), activity.isolation, activity.shell_state
     feed = None
     if root_id is None or (shell_state is not None and not nested_feed):
-        live = activity._feed
-        feed = CapturedFeed(live.change_counter, tuple(capture_message(message) for message in live.messages()))
+        counter, messages = activities.kernel_get_feed_state_atomic(activity)
+        feed = CapturedFeed(counter, tuple(capture_message(message) for message in messages))
     return CapturedActivity(activity.id.value, activity.kind, _id_text(activity.emitter_id), _id_text(activity.room_id),
                             tool_name, tool_owner, arguments, launch_checked, activity.created, lineage, activity.is_root,
                             meta_pairs(activity.meta), feed, root_id, isolation, shell_state)
@@ -233,20 +233,25 @@ def make_policy(settings, known):
 class Selection:
     """Принадлежность активностей выборке контекста: весь мир либо комнаты (с содержимым и вложенными)."""
 
-    __slots__ = ('_rooms', '_registry')
+    __slots__ = ('_rooms', '_activities')
 
-    def __init__(self, rooms, registry):
+    def __init__(self, rooms, activities):
+        """`activities` — менеджер активностей: выборка ходит его дверями (`kernel_find_activity_atomic`), не в его
+        приватный реестр (ТЗ 1.15ж, пакет 4.7: X-08, snap-12)."""
         self._rooms = None if rooms is None else frozenset(rooms)
-        self._registry = registry
+        self._activities = activities
+
+    @property
+    def activities(self):
+        return self._activities
 
     @property
     def is_world(self):
         return self._rooms is None
 
     def lookup(self, activity_id):
-        """Живая активность реестра по идентификатору или `None` (ушла)."""
-        found, activity = self._registry.try_get(activity_id)
-        return activity if found else None
+        """Живая активность по идентификатору или `None` (ушла)."""
+        return self._activities.kernel_find_activity_atomic(activity_id)
 
     def contains(self, activity_id, room_id):
         """Активность в выборке: сама комната выборки, её жилец или жилец вложенной комнаты (по цепочке комнат)."""
@@ -261,8 +266,8 @@ class Selection:
             if current in rooms:
                 return True
             seen.add(current)
-            found, room = self._registry.try_get(current)
-            current = room.room_id if found else None
+            room = self._activities.kernel_find_activity_atomic(current)
+            current = room.room_id if room is not None else None
         return False
 
 
@@ -444,7 +449,8 @@ def coalesce(entries, selection, settings, context_id=None):
                 continue
             born_activities.add(activity.id)
             out.append((entry.seq, Planned(fr.LABEL_ACTIVITY_CREATED,
-                                           capture_activity(activity, feed_is_nested(settings, activity)))))
+                                           capture_activity(activity, selection.activities,
+                                                            feed_is_nested(settings, activity)))))
         elif kind == ENTRY_ACTIVITY_REMOVED:
             activity_id, activity_kind, room_id = data
             if not selection.contains(activity_id, room_id):

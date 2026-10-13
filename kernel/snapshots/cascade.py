@@ -67,7 +67,7 @@ class CaptureCascade:
         settings = context.settings
         selection = None
         if settings.rooms is not None:
-            selection = Selection(settings.rooms, self._manager.kernel.activities._registry)
+            selection = Selection(settings.rooms, self._manager.kernel.activities)
         for channel in channels.world_channels():
             if channel is uplink:
                 continue

@@ -40,8 +40,9 @@ from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MER
 from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
                            long_atomic_operation)
 from kernel.entities import epoch as world_epoch
-from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, TOOL, AgentActivity, AgentActivityParams, RemoteRoomActivity, RoomActivity, ToolActivity,
-                                      ToolLaunchParams, check_arguments, check_meta_pairs)
+from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, SHELL_STATES, TOOL,
+                                      Activity, AgentActivity, AgentActivityParams, RemoteRoomActivity, RoomActivity,
+                                      ToolActivity, ToolLaunchParams, check_arguments, check_meta_pairs)
 from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk, concatenate_text_chunks
 from kernel.entities.feed import Feed, FeedSnapshot
 from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
@@ -1205,6 +1206,32 @@ class KernelActivityManager(KernelSubsystem):
         if not found:
             raise MessageNotFoundError(f'в ленте {activity_id.value} нет сообщения с индексом {index}')
         return message
+
+    @atomic_operation('activities.set_room_shell_state')
+    def kernel_set_room_shell_state_atomic(self, room_id, state):
+        """Состояние оболочки процессной комнаты (`SHELL_*`; ТЗ 1.15 §1 п.28) — меняют только менеджеры комнат и
+        каналов, этой дверью (ТЗ 1.15ж, пакет 4.7: X-08, старые-07). `True` — оболочка жива и состояние записано;
+        `False` — её уже нет. Только ядру (`KERNEL_ONLY_DOORS`)."""
+        if state not in SHELL_STATES:
+            raise ValueError(f'состояние оболочки — одно из {SHELL_STATES}, получено {state!r}')
+        found, shell = self._registry.try_get(room_id)
+        if not found:
+            return False
+        if not isinstance(shell, RemoteRoomActivity):
+            raise TypeError(f'{room_id}: состояние оболочки есть только у процессной комнаты, это {type(shell).__name__}')
+        shell._shell_state = state
+        return True
+
+    @atomic_operation('activities.get_feed_state')
+    def kernel_get_feed_state_atomic(self, activity):
+        """`(поколение ленты, кортеж её сообщений)` объекта активности одним взглядом под замком — захвату кадра
+        снимка (ТЗ 1.15ж, пакет 4.7: старые-07 — не приватная лента чужой сущности). Объект, а не id: активность,
+        родившаяся и снятая в одном окне журнала, в реестре уже не найдётся, а её запись о рождении едет с лентой
+        на момент снятия. Только ядру (`KERNEL_ONLY_DOORS`)."""
+        if not isinstance(activity, Activity):
+            raise TypeError(f'активность — объект Activity, получено {type(activity).__name__}')
+        feed = activity._feed
+        return feed.change_counter, feed.messages()
 
     @atomic_operation('activities.get_feed_generations')
     def kernel_get_feed_generations_atomic(self, activity_id):

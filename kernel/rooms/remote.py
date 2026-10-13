@@ -154,8 +154,8 @@ class RemoteRoom:
         name = f'room:{self.room_id.value}'
         in_container = self.plan.isolation == ISOLATION_CONTAINER
         self.child = await kernel_spawn_self_process_async(kernel, name=name, in_container=in_container)
-        handles = self.child._handles
-        endpoint = ActEndpoint(kernel, read_talon=handles.stdout, write_talon=handles.stdin,
+        stdin, stdout = self.child.stdio_talons
+        endpoint = ActEndpoint(kernel, read_talon=stdout, write_talon=stdin,
                                chunk_size=kernel.settings.transport_read_chunk_bytes, owns_talons=False, name=name)
         self.channel = kernel.channels.kernel_open_world_channel_non_atomic(name, endpoint, source=self.room_id.value,
                                                                         same_machine=not in_container)

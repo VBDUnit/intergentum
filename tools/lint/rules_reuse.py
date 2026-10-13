@@ -124,6 +124,10 @@ def _subsystem_fields(tree):
     return fields
 
 
+#: Выражения, обозначающие само ядро: от них к подсистеме — `<ядро>.<подсистема>._x` чужое приватное.
+KERNEL_CHAINS = frozenset({'self._kernel', 'kernel', 'self._manager.kernel', 'manager.kernel', 'self.manager.kernel'})
+
+
 def _private_attr(name):
     return name.startswith('_') and not name.startswith('__')
 
@@ -148,9 +152,13 @@ def _check_foreign_private_access(unit):
             owner = node.value
             # Чужое — подсистема в поле, её псевдоним и само ядро: параметр `kernel` или поле `self._kernel`
             # (второе ревью, R-16: дверь задач ходила в приватное `Kernel`, детектор этого не видел).
+            # И цепочка от ядра к подсистеме: `self._kernel.<подсистема>._x`, `kernel.<подсистема>._x`,
+            # `self._manager.kernel.<подсистема>._x` (ТЗ 1.15ж, пакет 4.7: X-08 — детектор этого не видел).
             foreign = ((isinstance(owner, ast.Attribute) and _is_self(owner.value)
                         and (owner.attr in fields or owner.attr == '_kernel'))
-                       or (isinstance(owner, ast.Name) and (owner.id in aliases or owner.id == 'kernel')))
+                       or (isinstance(owner, ast.Name) and (owner.id in aliases or owner.id == 'kernel'))
+                       or (isinstance(owner, ast.Attribute) and not owner.attr.startswith('_')
+                           and dotted(owner.value) in KERNEL_CHAINS))
             if foreign:
                 out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_FOREIGN_PRIVATE, ast.unparse(node)))
     return out

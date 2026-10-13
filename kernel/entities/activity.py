@@ -533,7 +533,7 @@ class LocalRoomActivity(RoomActivity):
 class RemoteRoomActivity(RoomActivity):
     """Абстрактная оболочка над дочерним процессом — такой же системой; её лента у родителя — зеркало ленты корневой
     ребёнка через stdio (арх 030 §4.2); транспорт — заход 1.14. Состояние оболочки (ТЗ 1.15 §1 п.28) меняют только
-    атомарные операции менеджеров комнат и каналов (`_set_shell_state`)."""
+    атомарные операции менеджеров комнат и каналов — дверью менеджера активностей `kernel_set_room_shell_state_atomic`."""
 
     __slots__ = ('_shell_state',)
 
@@ -544,11 +544,6 @@ class RemoteRoomActivity(RoomActivity):
     @property
     def shell_state(self):
         return self._shell_state
-
-    def _set_shell_state(self, state):
-        if state not in SHELL_STATES:
-            raise ValueError(f'состояние оболочки — одно из {SHELL_STATES}, получено {state!r}')
-        self._shell_state = state
 
 
 class RemoteProcessRoomActivity(RemoteRoomActivity):

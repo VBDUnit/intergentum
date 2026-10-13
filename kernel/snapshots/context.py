@@ -225,7 +225,7 @@ class CaptureContext:
                              'это обычный capture_i_frame()')
         if not isinstance(grant_token, GrantToken):
             raise ValueError(f'grant_token — GrantToken мирового лока, получено {type(grant_token).__name__}')
-        return self._manager._capture_i_frozen_long_atomic(self, grant_token)
+        return self._manager._capture_i_frozen_non_atomic(self, grant_token)
 
     def _capture_p(self):
         if not self._has_base:

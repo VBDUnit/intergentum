@@ -75,6 +75,13 @@ class ChildProcess:
         return self._name
 
     @property
+    def stdio_talons(self):
+        """`(stdin, stdout)` — талоны потоков ребёнка для конечной точки поверх синхронных актов (канал мира, ТЗ
+        1.15ж, пакет 4.7: CH-06): талоны остаются у процесса (`owns_talons=False` у точки), гасит их `close_async`.
+        Асинхронный канал над теми же потоками — `channel()`; одновременно одно из двух."""
+        return self._handles.stdin, self._handles.stdout
+
+    @property
     def exit_code(self):
         return self._exit_code
 

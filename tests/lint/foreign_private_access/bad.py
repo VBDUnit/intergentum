@@ -34,3 +34,18 @@ class Door:
     def defer(self, kernel, handle):
         kernel._defer_task(handle)  # НАРУШЕНИЕ
         return self._kernel._event_loop  # НАРУШЕНИЕ
+
+
+class Chain:
+    """Приватное чужой подсистемы через цепочку от ядра: `self._kernel.<подсистема>._x`, `kernel.<подсистема>._x`,
+    `self._manager.kernel.<подсистема>._x` (ТЗ 1.15ж, пакет 4.7: X-08)."""
+
+    def __init__(self, kernel, manager):
+        self._kernel = kernel
+        self._manager = manager
+
+    def look(self, kernel):
+        first = self._kernel.activities._registry  # НАРУШЕНИЕ
+        second = kernel.world_lock._run_locked  # НАРУШЕНИЕ
+        third = self._manager.kernel.activities._registry  # НАРУШЕНИЕ
+        return first, second, third

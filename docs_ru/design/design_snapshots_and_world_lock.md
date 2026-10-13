@@ -1153,9 +1153,11 @@ snapshot=ApplySnapshot(линия, тел нет, params=замещение))`, 
 ### 9.5 Freeze — строго одновременный снимок (ТЗ §1 п.24)
 
 `capture_i_frame(grant_token=…)` / `capture_i_frame_async(grant_token=…)` у сквозного контекста → носитель
-`KernelSnapshotManager._capture_i_frozen_long_atomic(context, token)` (`snapshots.capture_i_frozen`, потолок
-`CARRIER_DEADLINE_CEILING` лока; дедлайн — из токена) → `world_lock._run_locked(token, OPERATION_CAPTURE_I,
-{context_id}, local=…, abort_on_incomplete=False)`:
+`KernelSnapshotManager._capture_i_frozen_non_atomic(context, token)` → дверь мирового лока
+`kernel_run_under_world_lock_long_atomic(token, OPERATION_CAPTURE_I, {context_id}, local=…, abort_on_incomplete=False)`
+(`world_lock.run_under`, потолок `CARRIER_DEADLINE_CEILING`; дедлайн — из токена). Замок держит дверь лока, носитель
+снимков — неатомарный: разбор итога и «полный» неответившим — вне замка *(ТЗ 1.15ж, пакет 4.7: X-08 — прежде
+носитель был `_long_atomic` и звал приватный `_run_locked`)*:
 
 - Реестр операций лока открывается подсистемам: `KernelWorldLockManager.register_operation(name, fn)` при старте
   подсистемы снимков (она стартует позже лока); реестр по-прежнему закрыт для модулей.
@@ -1209,7 +1211,7 @@ snapshot=ApplySnapshot(линия, тел нет, params=замещение))`, 
   этим токеном в I, остальное — в хвостовой P (I каждого уровня содержит I детей и при хвосте). Тело фазы I вынесено
   из-под декоратора: носитель замера держит замок своей `_long_atomic`-операцией, а вложенный вход в другую
   `_long_atomic` запрещён гейтом З-10; дверь `_capture_i_long_atomic` — тонкая обёртка над тем же телом.
-- Инициатор (`_capture_i_frozen_long_atomic`): пометка `coherence` считается из `missing` фазы и полей `missing`
+- Инициатор (`_capture_i_frozen_non_atomic`): пометка `coherence` считается из `missing` фазы и полей `missing`
   ответов детей (внук без кадра доезжает до головного по имени комнаты); неответившим прямым детям после «отомри» —
   `capture_command(capture, full, coherence=after_timeout)`; WARNING `snapshots.freeze_incomplete`. Держатель
   (`MirrorContexts.capture_frozen`): нет зеркала — `WorldLockError` в «сделано»; кадры укладываются синхронно в его

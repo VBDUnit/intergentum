@@ -139,23 +139,22 @@ class KernelRoomManager(KernelSubsystem):
     @atomic_operation('rooms.connecting')
     def _mark_connecting_atomic(self, room_id):
         """Тело стартовало: процесс запускается, канала ещё нет — оболочка «соединяется с телом»."""
-        shell = self._shell(room_id)
-        if shell is not None:
-            shell._set_shell_state(SHELL_CONNECTING)
+        if self._shell(room_id) is not None:
+            self._kernel.activities.kernel_set_room_shell_state_atomic(room_id, SHELL_CONNECTING)
 
     def world_channel_attached(self, channel):
         """Шов менеджера каналов (под его атомарной операцией): канал мира присоединён — оболочка комнаты `source`
         «тело подключено»; каналы с иным источником (тесты, встраивание) оболочки не имеют."""
         shell = self._shell_of_source(channel.source)
         if shell is not None:
-            shell._set_shell_state(SHELL_ATTACHED)
+            self._kernel.activities.kernel_set_room_shell_state_atomic(shell.id, SHELL_ATTACHED)
 
     def world_channel_detached(self, channel):
         """Шов менеджера каналов: канал исключён из коллекции — оболочка, если ещё жива, снова «соединяется»
         (тело ещё не вышло; снос комнаты снимает запись сам)."""
         shell = self._shell_of_source(channel.source)
         if shell is not None:
-            shell._set_shell_state(SHELL_CONNECTING)
+            self._kernel.activities.kernel_set_room_shell_state_atomic(shell.id, SHELL_CONNECTING)
 
     def _shell_of_source(self, source):
         try:

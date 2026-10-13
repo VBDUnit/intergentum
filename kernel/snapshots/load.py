@@ -74,19 +74,6 @@ class LoadOutcome:
     room_id: object = None
 
 
-class _Lookup:
-    """Реестр для `Selection` (записка §5.3) поверх двери менеджера активностей: `try_get(id) → (найдено, запись)`."""
-
-    __slots__ = ('_activities',)
-
-    def __init__(self, activities):
-        self._activities = activities
-
-    def try_get(self, identifier):
-        found = self._activities.kernel_find_activity_atomic(identifier)
-        return found is not None, found
-
-
 def _aborting_body(text):
     """Спец-корутина ядра: замечание в ленту и штатный финал исходом «ошибка» через `RestoredBodyError`; именованные
     аргументы записи исполнения (`room_id` у оболочки комнаты) ей не нужны."""
@@ -290,7 +277,7 @@ class SnapshotLoader:
         snapshot_ids = {activity.identifier for activity in self._world.activities}
         selection = self._world.header.selection
         rooms = None if selection is None else tuple(RoomId(text) for text in selection)
-        scope = Selection(rooms, _Lookup(self._activities))
+        scope = Selection(rooms, self._activities)
         for activity in self._activities.kernel_get_all_activities_atomic():
             if activity.id in snapshot_ids or not scope.contains(activity.id, activity.room_id):
                 continue

@@ -338,11 +338,11 @@ class KernelSnapshotManager(KernelSubsystem):
                          bodies_policy=settings.bodies, processes=settings.processes, coherence=context._coherence)
 
     def _selection(self, context):
-        return Selection(context.settings.rooms, self._kernel.activities._registry)
+        return Selection(context.settings.rooms, self._kernel.activities)
 
     def _tool_activities(self, selection):
         out = []
-        for activity in self._kernel.activities._registry.values_snapshot():
+        for activity in self._kernel.activities.kernel_get_all_activities_atomic():
             if (isinstance(activity, ToolActivity) and not isinstance(activity, RoomActivity)
                     and selection.contains(activity.id, activity.room_id)):
                 out.append(activity)
@@ -451,12 +451,12 @@ class KernelSnapshotManager(KernelSubsystem):
         детей)."""
         return self._capture_i_under_lock(context, want_tail, token)
 
-    @long_atomic_operation('snapshots.capture_i_frozen', CARRIER_DEADLINE_CEILING)
-    def _capture_i_frozen_long_atomic(self, context, token):
+    def _capture_i_frozen_non_atomic(self, context, token):
         """Носитель операции лока «сними I зеркала контекста X» (ТЗ 1.15 §1 п.24, п.37; записка §9.5): четыре такта
-        по дереву под своим замком, своё I — после сбора «сделано» и до «отомри» (кадры детей уже в журнале, дети ещё
-        стоят); неполный первый такт снимок не отменяет — пометка когерентности несёт перечень миров без кадра,
-        неответившим после «отомри» уходит «полный» с пометкой «после таймаута». Вернуть `(хвост | None, I)`."""
+        по дереву — дверью мирового лока, она и держит замок (ТЗ 1.15ж, пакет 4.7: X-08); своё I — после сбора
+        «сделано» и до «отомри» (кадры детей уже в журнале, дети ещё стоят); неполный первый такт снимок не отменяет —
+        пометка когерентности несёт перечень миров без кадра, неответившим после «отомри» уходит «полный» с пометкой
+        «после таймаута» (вне замка). Вернуть `(хвост | None, I)`."""
         kernel = self._kernel
         channels = kernel.channels
         targets = self._cascade.targets_of(context)
@@ -474,8 +474,8 @@ class KernelSnapshotManager(KernelSubsystem):
                 return self._capture_i_under_lock(context, True, token.value)
             finally:
                 context._coherence = None
-        outcome = kernel.world_lock._run_locked(token, OPERATION_CAPTURE_I, arguments, local=local,
-                                                abort_on_incomplete=False)
+        outcome = kernel.world_lock.kernel_run_under_world_lock_long_atomic(token, OPERATION_CAPTURE_I, arguments,
+                                                                            local=local, abort_on_incomplete=False)
         tail, main = outcome.local_result
         _kind, strict, names = main.header.fields[-1]
         if not strict:
@@ -512,9 +512,10 @@ class KernelSnapshotManager(KernelSubsystem):
             context._recorder.reset()
             selection = self._selection(context)
             plan = []
-            for activity in kernel.activities._registry.values_snapshot():
+            for activity in kernel.activities.kernel_get_all_activities_atomic():
                 if selection.contains(activity.id, activity.room_id):
-                    plan.append(Planned(fr.LABEL_ACTIVITY, capture_activity(activity, feed_is_nested(settings, activity))))
+                    plan.append(Planned(fr.LABEL_ACTIVITY, capture_activity(activity, kernel.activities,
+                                                                            feed_is_nested(settings, activity))))
                     check_deadline()
             plan += self._ready(fr.global_var(name, value) for name, value in kernel.globals.kernel_global_get_pairs_atomic())
             plan += self._ready(self._state_records(context, FRAME_I, selection))

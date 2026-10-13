@@ -295,6 +295,15 @@ class KernelWorldLockManager(KernelSubsystem):
                     found[text] = found.get(text, False) or bool(flag)
         return {item: found[text] for item, text in zip(ids, texts)}
 
+    @long_atomic_operation('world_lock.run_under', CARRIER_DEADLINE_CEILING)
+    def kernel_run_under_world_lock_long_atomic(self, token, operation, arguments, *, local=None,
+                                                abort_on_incomplete=True):
+        """Исполнительная фаза мирового лока для носителя операции другой подсистемы ядра (снимок под замером,
+        ТЗ 1.15ж, пакет 4.7: X-08): четыре такта по дереву под токеном гранта, `LockedOutcome`. `local(done, missing)`
+        — часть инициатора после сбора «сделано» и до «отомри». Только ядру (`KERNEL_ONLY_DOORS`): модуль носит
+        операции через свои двери-носители."""
+        return self._run_locked(token, operation, arguments, local=local, abort_on_incomplete=abort_on_incomplete)
+
     def _exists_many(self, texts, token=None):
         return self._kernel.activities.exists_by_text(tuple(texts))
 
