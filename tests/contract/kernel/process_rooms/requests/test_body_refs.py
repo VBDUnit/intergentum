@@ -190,7 +190,9 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
     удержанием; второго живого ядра в процессе не бывает — обмен двух настоящих миров проверяет стенд на процессах."""
 
     async def _encoded_by_owner(self, data=BODY, tamper=False):
-        owner, _ = self._kernel()
+        # Окно владельца — 1 МиБ, не 1 КиБ опоры: толстое тело (4 МиБ) уходит в своп четырьмя окнами, а не четырьмя
+        # тысячами — под нагрузкой машины ожидание «тело в свопе» не упирается в срок (найдено прогоном пакета 4.11).
+        owner, _ = self._kernel(block_chunk_size=1 << 20)
         message = await self._cold_message(owner, data)
         encoded, holds = await self._file_ref_encoder(owner).encode_message_async(message)
         self.assertEqual(len(holds), 1)
@@ -204,7 +206,11 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
         return encoded, message.id
 
     async def _receiver(self, **overrides):
-        receiver, up = self._kernel(uplink=PROTOCOL_NATIVE, **overrides)
+        # Дедлайн удержания у получателя — общий срок ожидания тестов, не 0,4 с отправительских тестов: владелец
+        # здесь уже остановлен, его файлы лежат, а достройка на холодном нагруженном процессе дольше 0,4 с выбрасывала
+        # единицу, и следующее сообщение приходило вместо неё (найдено прогоном пакета 4.11). Тест дедлайна получателя
+        # задаёт свой.
+        receiver, up = self._kernel(uplink=PROTOCOL_NATIVE, **{'channel_body_hold_deadline': DEADLINE, **overrides})
         up.send_object(report(PARENT, same_machine=True))
         self.assertTrue(await wait_until_async(lambda: receiver.channels.uplink.same_machine))
         return receiver, up
@@ -334,8 +340,8 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
         up.send_raw(encoded)
         up.send_message(Message((TextChunk('после'),)))
         first = await asyncio.wait_for(receiver.channels.uplink.pop_message_async(), 5.0)
-        second = await asyncio.wait_for(receiver.channels.uplink.pop_message_async(), 5.0)
         self.assertEqual(first.id, message_id, 'сообщение байтами не обгоняет достраиваемое')
+        second = await asyncio.wait_for(receiver.channels.uplink.pop_message_async(), 5.0)
         self.assertEqual(second.chunks_non_atomic()[0].text, 'после')
 
     async def test_changed_file_gives_a_corrupted_chunk_not_a_lost_message(self):
