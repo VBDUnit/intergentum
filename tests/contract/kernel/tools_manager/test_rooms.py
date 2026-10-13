@@ -382,3 +382,33 @@ class RoomCreationTest(ToolsAsyncContractCase):
         self.assertFalse(self.acts.kernel_activity_exists_atomic(root_id))
         payload = [p for p in finished if p.activity_id == room_id][0]
         self.assertEqual((payload.outcome, payload.stop_reason), ('stopped', 'timeout'))
+
+
+class RetireRoomRaceTest(ToolsAsyncContractCase):
+    """ТЗ 1.15ж, пакет 2.7 (X-22): выгрузка модуля сносит комнаты его комнатных тулов; комната, снесённая другим
+    потоком между «есть ли она» и сносом, — не ошибка выгрузки: проверка и снос — одна операция под замком."""
+
+    async def test_room_removed_by_someone_else_during_retire_does_not_break_the_unload(self):
+        kernel = self.make_tools_kernel()
+        activities = kernel.activities
+        room_id, root = self.room(kernel)
+        original = activities.kernel_activity_exists_atomic
+        tripped = []
+
+        def exists_then_someone_deletes(activity_id):
+            result = original(activity_id)
+            if activity_id == room_id and not tripped:
+                tripped.append(True)
+                activities.kernel_delete_room_long_atomic(room_id)       # «другой поток» снёс комнату
+            return result
+        activities.kernel_activity_exists_atomic = exists_then_someone_deletes
+        self.addCleanup(lambda: setattr(activities, 'kernel_activity_exists_atomic', original))
+        kernel.tools._retire_tools_of_atomic = lambda module, reason: (room_id,)
+        self.assertTrue(await kernel.tools.kernel_retire_tools_of_async('tester', kernel.tools.STOP_UNLOADED))
+        self.assertFalse(original(room_id))
+
+    async def test_tolerant_room_deletion_reports_whether_it_deleted(self):
+        kernel = self.make_tools_kernel()
+        room_id, _root = self.room(kernel)
+        self.assertTrue(kernel.activities.kernel_delete_room_if_exists_long_atomic(room_id))
+        self.assertFalse(kernel.activities.kernel_delete_room_if_exists_long_atomic(room_id))

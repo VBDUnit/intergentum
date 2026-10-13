@@ -39,17 +39,13 @@ class QuarantineStore(ConcurrentDict):
     def module(self):
         return self._module
 
-    @staticmethod
-    def _identity():
-        return current_identity()          # та же идентичность, под которой менеджер держит сам карантин
-
     def owner_view(self):
         """Тот же карантин для приватных актов владельца: словарь общий, талоны — от имени владельца."""
         return self._owner_view
 
     def issue_talon(self, value, *, as_identity=None):
         """Положить `value` под новый случайный талон, привязанный к идентичности вызывающего; вернуть талон."""
-        identity = as_identity if as_identity is not None else self._identity()
+        identity = as_identity if as_identity is not None else current_identity()
         while True:
             talon = self._entropy(TALON_BYTES).hex()
             if self._talons.try_add(talon, (identity, value)):
@@ -60,7 +56,7 @@ class QuarantineStore(ConcurrentDict):
         if not found:
             raise TalonError(f'талон «{talon}» карантину «{self._module}» неизвестен или погашен')
         identity, value = record
-        if identity != (as_identity if as_identity is not None else self._identity()):
+        if identity != (as_identity if as_identity is not None else current_identity()):
             # Чужой талон: отказ без раскрытия, существует ли он (арх 041 §5, второй пояс).
             raise TalonError(f'талон «{talon}» карантину «{self._module}» неизвестен или погашен')
         return value
@@ -77,7 +73,7 @@ class QuarantineStore(ConcurrentDict):
         — `TalonError` без раскрытия, существует ли он."""
         if not isinstance(talon, str):
             raise TalonError(f'талон — строка, получено {type(talon).__name__}')
-        identity = as_identity if as_identity is not None else self._identity()
+        identity = as_identity if as_identity is not None else current_identity()
 
         def take(found, record):
             if not found or record[0] != identity:

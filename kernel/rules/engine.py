@@ -124,10 +124,6 @@ class KernelRulesEngine(KernelSubsystem):
 
     # --- служебное ---
 
-    @staticmethod
-    def _identity():
-        return current_identity()
-
     def _missing_prose_language(self, name, language):
         """Прозы на языке нет: предупреждение раз на пару «утверждение — язык», откат делает сам тип (арх 042 §3)."""
         if self._prose_warned.try_add((name, language), True):
@@ -191,7 +187,7 @@ class KernelRulesEngine(KernelSubsystem):
                                              f'листьев; составному асинхронные данные даёт kit.fetch при awaits=True')
         if awaits and not composite:
             raise AssertionRegistrationError(f'утверждение «{key}»: awaits=True — только у составного (генератор)')
-        owner = self._identity()
+        owner = current_identity()
         missing = self._missing_prose_language
         if waived:
             self._notify(SEVERITY_INFO, 'rules.code_protection_disabled',
@@ -212,7 +208,7 @@ class KernelRulesEngine(KernelSubsystem):
     @atomic_operation('rules.delete')
     def kernel_delete_assertion_atomic(self, name):
         """Удалить утверждение — только владелец."""
-        identity = self._identity()
+        identity = current_identity()
         key = name.casefold() if isinstance(name, str) else name
         assertion = self._registry.get(key)
         if assertion is None:

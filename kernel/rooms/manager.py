@@ -132,10 +132,7 @@ class KernelRoomManager(KernelSubsystem):
     # --- состояния оболочки (ТЗ 1.15 §1 п.28): переходы — атомарные операции под KernelLock ---
 
     def _shell(self, room_id):
-        activities = self._kernel.activities
-        if not activities.kernel_activity_exists_atomic(room_id):
-            return None
-        room = activities.kernel_get_activity_atomic(room_id)
+        room = self._kernel.activities.kernel_find_activity_atomic(room_id)
         return room if isinstance(room, RemoteRoomActivity) else None
 
     @atomic_operation('rooms.connecting')

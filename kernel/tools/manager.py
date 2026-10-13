@@ -186,10 +186,6 @@ class KernelToolManager(KernelSubsystem):
 
     # --- служебное ---
 
-    @staticmethod
-    def _identity():
-        return current_identity()
-
     def _language(self):
         return self._kernel.language
 
@@ -315,7 +311,7 @@ class KernelToolManager(KernelSubsystem):
                                     external=False, meta=(), visible=True, required=True, wraps_next_call=False,
                                     default_timeout, timeout_text=None):
         """Полная регистрация от имени вызывающего (идентичность из контекста); гейты — `kernel/tools/gates.py`."""
-        owner = self._identity()
+        owner = current_identity()
         tool = self._build(name, body, description, arguments, aliases=aliases, group=group, external=external,
                            meta=meta, visible=visible, required=required, wraps_next_call=wraps_next_call,
                            default_timeout=default_timeout, timeout_text=timeout_text, owner=owner)
@@ -327,7 +323,7 @@ class KernelToolManager(KernelSubsystem):
 
     def _register_room_tool(self, events, name, description, arguments, root, wraps_next_call, aliases, group, meta,
                             visible, required, default_timeout, timeout_text, what):
-        owner = self._identity()
+        owner = current_identity()
         tool = self._build(name, None, description, arguments, aliases=aliases, group=group, external=False, meta=meta,
                            visible=visible, required=required, wraps_next_call=wraps_next_call,
                            default_timeout=default_timeout, timeout_text=timeout_text, owner=owner, room_root=root)
@@ -365,7 +361,7 @@ class KernelToolManager(KernelSubsystem):
                                            required=True, wraps_next_call=False, default_timeout, timeout_text=None):
         """Упрощённая регистрация (арх 044 §5): внутренний — только тул; внешний — приватный акт модуля
         `act_for_tool.<имя>.<суффикс>` с телом автора и тул, чьё тело зовёт этот акт; ключи меты по канону."""
-        owner = self._identity()
+        owner = current_identity()
         key = gates.check_name(name)
         categories = gates.check_categories(key, categories)
         meta = list(gates.check_meta(key, meta))
@@ -424,7 +420,7 @@ class KernelToolManager(KernelSubsystem):
         доживает со старой; имя, алиасы и флаг внешнего взаимодействия изменению не подлежат."""
         if not isinstance(changes, ToolChanges):
             raise ToolRegistrationError(f'изменения тула — ToolChanges, получено {type(changes).__name__}')
-        owner = self._identity()
+        owner = current_identity()
         tool = self._require(name, owner, for_owner=True)
         if tool.is_room_tool != isinstance(changes, RoomToolChanges):
             raise ToolRegistrationError(f'тул «{tool.name}»: {"комнатному тулу — RoomToolChanges" if tool.is_room_tool else "обычному тулу — ToolChanges, не RoomToolChanges"}')
@@ -462,7 +458,7 @@ class KernelToolManager(KernelSubsystem):
     @atomic_operation('tools.delete')
     def kernel_delete_tool_atomic(self, name):
         """Удалить сейчас — только владелец; живые инструментальные активности → ошибка со списком их id."""
-        owner = self._identity()
+        owner = current_identity()
         tool = self._require(name, owner, for_owner=True)
         live = self._live_activity_ids(tool.name)
         if live:
@@ -473,7 +469,7 @@ class KernelToolManager(KernelSubsystem):
 
     @atomic_operation('tools.mark_deleting')
     def _mark_deleting_atomic(self, name, deleting):
-        owner = self._identity()
+        owner = current_identity()
         tool = self._require(name, owner, for_owner=True) if deleting else self._registry.get(name)
         if tool is None:
             return None
@@ -516,7 +512,7 @@ class KernelToolManager(KernelSubsystem):
 
     @atomic_operation('tools.set_enabled')
     def kernel_set_tool_enabled_atomic(self, name, enabled):
-        owner = self._identity()
+        owner = current_identity()
         tool = self._require(name, owner, for_owner=True)
         self._registry_event(SET_ENABLED, 0, tool.name, owner, 'включение' if enabled else 'выключение')
         self._state_of(tool.name).enabled = bool(enabled)
@@ -571,8 +567,7 @@ class KernelToolManager(KernelSubsystem):
         `False`, тулы остаются закрытыми. Тулы остаются в реестре — их снимает `unload` модуля или менеджер модулей."""
         rooms = self._retire_tools_of_atomic(module, reason)
         for room_id in rooms:
-            if self._activities.kernel_activity_exists_atomic(room_id):
-                self._activities.kernel_delete_room_long_atomic(room_id)
+            self._activities.kernel_delete_room_if_exists_long_atomic(room_id)   # снесена другим — не ошибка (X-22)
         identity = identity_of(module)
         return await wait_idle_async(self._kernel, self._changes, lambda: self._owner_busy(identity), deadline,
                                      self._quantum_value())
@@ -581,7 +576,7 @@ class KernelToolManager(KernelSubsystem):
     def kernel_discard_tool_atomic(self, name):
         """Снять тул владельца несмотря на живые исполнения — только при завершении системы, когда ожидание вышло
         за дедлайн (ТЗ 1.13 §1 п.9); тела, которые ещё дорабатывают, финишируют «после удаления» штатно."""
-        owner = self._identity()
+        owner = current_identity()
         tool = self._require(name, owner, for_owner=True)
         self._registry_event(DELETE, 0, tool.name, owner, 'принудительное снятие')
         self._remove(tool)
@@ -609,24 +604,24 @@ class KernelToolManager(KernelSubsystem):
     @atomic_operation('tools.find')
     def kernel_find_tool_atomic(self, text, include_aliases=False):
         found = self._lookup(text, include_aliases)
-        if found is None or not self._reads_visible(found[0], self._identity()):
+        if found is None or not self._reads_visible(found[0], current_identity()):
             return None
         return self._info(found[0]), found[1]
 
     @atomic_operation('tools.exists')
     def kernel_tool_exists_atomic(self, name):
         found = self._lookup(name)
-        return found is not None and self._reads_visible(found[0], self._identity())
+        return found is not None and self._reads_visible(found[0], current_identity())
 
     @atomic_operation('tools.get_all')
     def kernel_get_tools_atomic(self):
-        identity = self._identity()
+        identity = current_identity()
         return tuple(self._info(tool) for key, tool in self._registry.items()
                      if self._reads_visible(tool, identity))
 
     @atomic_operation('tools.get_in_group')
     def kernel_get_tools_in_group_atomic(self, group):
-        identity = self._identity()
+        identity = current_identity()
         return tuple(self._info(tool) for key, tool in self._registry.items()
                      if tool.group == group and self._reads_visible(tool, identity))
 
@@ -637,7 +632,7 @@ class KernelToolManager(KernelSubsystem):
             raise ValueError('шаблон поиска тулов — непустая строка')
         if not isinstance(max_results, int) or max_results < 1:
             raise ValueError('max_results — целое ≥ 1')
-        identity = self._identity()
+        identity = current_identity()
         pattern = pattern.casefold()
         out = []
         for key, tool in self._registry.items():
@@ -650,13 +645,13 @@ class KernelToolManager(KernelSubsystem):
     @atomic_operation('tools.get_info')
     def kernel_get_tool_info_atomic(self, name):
         found = self._lookup(name)
-        if found is None or not self._reads_visible(found[0], self._identity()):
+        if found is None or not self._reads_visible(found[0], current_identity()):
             raise ToolNotFoundError(f'тул «{name}» не зарегистрирован')
         return self._info(found[0])
 
     @atomic_operation('tools.get_group_info')
     def kernel_get_group_info_atomic(self, group):
-        identity = self._identity()
+        identity = current_identity()
         members = [tool for key, tool in self._registry.items()
                    if tool.group == group and self._reads_visible(tool, identity)]
         if not members:
@@ -711,7 +706,7 @@ class KernelToolManager(KernelSubsystem):
     def resolve_for_launch(self, name):
         """Тул для создания инструментальной активности: есть, виден вызывающему, не удаляется, включён."""
         found = self._lookup(name, include_aliases=True)
-        if found is None or not self._visible(found[0], self._identity()):
+        if found is None or not self._visible(found[0], current_identity()):
             raise ToolNotFoundError(f'тул «{name}» не зарегистрирован — инструментальная активность не создаётся')
         tool = found[0]
         state = self._state_of(tool.name)
@@ -1083,8 +1078,7 @@ class KernelToolManager(KernelSubsystem):
         activities = self._activities
         root_id = activities.kernel_get_activity_atomic(room_id).root_id
         await activities.kernel_wait_activity_gone_async(root_id, self._quantum_value())
-        if activities.kernel_activity_exists_atomic(room_id):
-            activities.kernel_delete_room_contents_long_atomic(room_id)
+        activities.kernel_delete_room_contents_long_atomic(room_id)     # комнаты нет — ничего (терпит сама)
         return None
 
     # --- таймауты (арх 044 §7б) ---
@@ -1134,7 +1128,7 @@ class KernelToolManager(KernelSubsystem):
         # финал обвязки ещё впереди) сменяется новой; её финал увидит чужую запись и ничего не сделает.
         found = self._lookup(activity.tool_name) if activity.tool_name is not None else None
         tool = found[0] if found is not None else None
-        caller = activity.tool_owner if activity.tool_owner is not None else self._identity()
+        caller = activity.tool_owner if activity.tool_owner is not None else current_identity()
         with acting_as_kernel_scope():
             if isinstance(activity, RoomActivity):
                 if body is not None and not inspect.iscoroutinefunction(body):

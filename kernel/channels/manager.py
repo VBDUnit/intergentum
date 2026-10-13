@@ -19,7 +19,8 @@
 import collections
 import dataclasses
 
-from kernel.action_context import (FRAME_MODULE_FUNCTION, action_context_snapshot, current_identity, current_module)
+from kernel.action_context import (FRAME_MODULE_FUNCTION, action_context_snapshot, current_identity, current_module,
+                                   identity_of)
 from kernel.atomic import atomic_operation, detached_context
 from kernel.channels.dedup import WaveDedupWindow
 from kernel.channels.endpoint import ActEndpoint
@@ -632,7 +633,7 @@ class KernelChannelManager(KernelSubsystem):
     @atomic_operation('channels.release_stdio_handle_of')
     def kernel_release_stdio_handle_of_atomic(self, module):
         """Шов автоснятия при выгрузке модуля: снять захват канала вверх этим модулем; `False` — не его."""
-        if self._owner is None or self._owner != module.casefold():
+        if self._owner is None or self._owner != identity_of(module):
             return False
         self._context._kill()
         self._context = None

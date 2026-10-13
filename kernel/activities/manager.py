@@ -227,10 +227,6 @@ class KernelActivityManager(KernelSubsystem):
         return emit_registry_after(self._events, pair[1], factory, self._notify, 'activities.veto_ignored')
 
     @staticmethod
-    def _now():
-        return system_acts.local_datetime()
-
-    @staticmethod
     def _default_author():
         for frame in reversed(action_context_snapshot()):
             if frame.activity is not None:
@@ -281,7 +277,8 @@ class KernelActivityManager(KernelSubsystem):
         вливание снимка, 1.15в — вердикт В-4): время сообщения из записи сохраняется, укладка его не перештамповывает."""
         feed = activity._feed
         self._ensure_unique_tails(feed, message)
-        message._stamp(self._default_author(), message.time if keep_time and message.time is not None else self._now())
+        message._stamp(self._default_author(), message.time if keep_time and message.time is not None
+                       else system_acts.local_datetime())
         feed._insert(index, message)
         message._bind(_MessageBinding(self, activity.id, message.id))
         self._mutations.increment()
@@ -1122,7 +1119,21 @@ class KernelActivityManager(KernelSubsystem):
     def kernel_delete_room_long_atomic(self, room_id):
         """Снос комнаты: post-order по дереву детей, на каждой активности — полное событие «перед удалением»;
         вложенные комнаты — тем же обходом."""
-        room = self._activity(room_id)
+        self._delete_room(self._activity(room_id))
+
+    @long_atomic_operation('activities.delete_room_if_exists', DELETE_ROOM_DEADLINE)
+    def kernel_delete_room_if_exists_long_atomic(self, room_id):
+        """Снос комнаты, терпящий её отсутствие (ТЗ 1.15ж, пакет 2.7: X-22): проверка и снос — одна операция под
+        замком, «спросить, потом снести» двумя операциями оставляло окно, в котором комнату сносил другой поток, и
+        снос падал на «нет в реестре». Вернуть, была ли комната снесена этой операцией."""
+        room = self.kernel_find_activity_atomic(room_id)
+        if room is None:
+            return False
+        self._delete_room(room)
+        return True
+
+    def _delete_room(self, room):
+        room_id = room.id
         if not isinstance(room, RoomActivity):
             raise RootActivityError(f'{room_id.value} — не комната')
         self._emit_before(DELETE_ROOM, lambda: ActivityDeletePayload(activity_id=room_id, kind=ROOM,

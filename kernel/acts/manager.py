@@ -151,10 +151,6 @@ class KernelExternalActsManager(KernelSubsystem):
         events = self._live_events()
         return events is not None and events.has_subscribers(event)
 
-    @staticmethod
-    def _identity():
-        return current_identity()
-
     def _quarantine_for(self, module, private=False):
         """Карантин владельца (один на владельца): телам публичных актов — как есть (талоны привязаны к
         вызывающему); телам приватных — представление владельца (талоны от его имени: вызывающий приватного
@@ -281,7 +277,7 @@ class KernelExternalActsManager(KernelSubsystem):
         self._check_passport(name, categories, arguments, sync, description, kind, visibility)
         self._check_kind(name, kind, sync, wrapper)
         self._check_body(name, body, sync)
-        owner = self._identity()
+        owner = current_identity()
         key = name.casefold()
         if self._registry.contains(key):
             raise ActRegistrationError(f'имя акта «{name}» занято')       # без раскрытия чужого приватного
@@ -300,7 +296,7 @@ class KernelExternalActsManager(KernelSubsystem):
     def kernel_get_or_register_act_atomic(self, name, body, categories, arguments, sync, description, *,
                                           kind=KIND_BARE, visibility=PUBLIC, wrapper=None):
         """Видимый акт с таким именем есть — вернуть его; нет — зарегистрировать."""
-        found = self._visible(name.casefold() if isinstance(name, str) else name, self._identity())
+        found = self._visible(name.casefold() if isinstance(name, str) else name, current_identity())
         if found is not None:
             return found
         return self.kernel_register_act_atomic(name, body, categories, arguments, sync, description, kind=kind,
@@ -309,7 +305,7 @@ class KernelExternalActsManager(KernelSubsystem):
     @atomic_operation('acts.delete')
     def kernel_delete_act_atomic(self, name):
         """Удалить акт — только владелец; затенённый акт ядра затенитель не удаляет, а расстеняет."""
-        identity = self._identity()
+        identity = current_identity()
         key = name.casefold()
         act = self._visible(key, identity)
         if act is None:
@@ -336,7 +332,7 @@ class KernelExternalActsManager(KernelSubsystem):
 
     @atomic_operation('acts.exists')
     def kernel_act_exists_atomic(self, name):
-        return self._visible(name.casefold(), self._identity()) is not None
+        return self._visible(name.casefold(), current_identity()) is not None
 
     @atomic_operation('acts.find')
     def kernel_find_acts_atomic(self, pattern, max_results=1):
@@ -345,7 +341,7 @@ class KernelExternalActsManager(KernelSubsystem):
             raise ValueError('шаблон поиска актов — непустая строка')
         if not isinstance(max_results, int) or max_results < 1:
             raise ValueError('max_results — целое ≥ 1')
-        identity = self._identity()
+        identity = current_identity()
         pattern = pattern.casefold()
         out = []
         for key, act in self._registry.items():
@@ -358,14 +354,14 @@ class KernelExternalActsManager(KernelSubsystem):
 
     @atomic_operation('acts.get')
     def kernel_get_act_atomic(self, name):
-        act = self._visible(name.casefold(), self._identity())
+        act = self._visible(name.casefold(), current_identity())
         if act is None:
             raise ActNotRegisteredError(f'акт «{name}» не зарегистрирован — не загружен модуль-поставщик?')
         return act
 
     @atomic_operation('acts.get_all')
     def kernel_get_acts_atomic(self):
-        identity = self._identity()
+        identity = current_identity()
         return tuple(act for key, act in self._registry.items() if act.visible_to(identity))
 
     # --- затенение (арх 041 §3.1) ---
@@ -373,7 +369,7 @@ class KernelExternalActsManager(KernelSubsystem):
     @atomic_operation('acts.shadow')
     def kernel_shadow_act_atomic(self, name, body, *, wrapper=None, kind=None):
         """Заменить тело видимого акта ЯДРА своим; телу подставляется `original` (0 или 1 вызов)."""
-        identity = self._identity()
+        identity = current_identity()
         key = name.casefold() if isinstance(name, str) else name
         act = self._visible(key, identity)
         if act is None:
@@ -403,7 +399,7 @@ class KernelExternalActsManager(KernelSubsystem):
     @atomic_operation('acts.unshadow')
     def kernel_unshadow_act_atomic(self, name):
         """Снять своё затенение: акт ядра возвращается с исходным телом."""
-        identity = self._identity()
+        identity = current_identity()
         key = name.casefold()
         act = self._registry.get(key)
         if act is None or not act.is_shadowed:

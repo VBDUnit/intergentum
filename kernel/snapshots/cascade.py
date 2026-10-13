@@ -81,10 +81,7 @@ class CaptureCascade:
             room_id = RoomId(source)
         except IdentifierError:
             return False
-        activities = self._manager.kernel.activities
-        if not activities.kernel_activity_exists_atomic(room_id):
-            return False
-        room = activities.kernel_get_activity_atomic(room_id)
+        room = self._manager.kernel.activities.kernel_find_activity_atomic(room_id)
         return isinstance(room, RemoteRoomActivity) and selection.contains(room.id, room.room_id)
 
     def targets_of(self, context):
