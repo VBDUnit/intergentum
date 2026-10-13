@@ -14,12 +14,11 @@
 `sanity` при запуске — предикат актуальности потока: «эта работа ещё нужна?»; тело спрашивает его
 через `current_thread_wanted()`, диагностика показывает «поток жив, но не нужен».
 """
-import asyncio
 import contextvars
 import threading
 
 from sync import debug, settings
-from sync.base import LEVEL_DEFAULT, WaitablePrimitive, validate_sanity
+from sync.base import LEVEL_DEFAULT, WaitablePrimitive, running_loop_or_none, validate_sanity
 from sync.locks import Lock
 from sync.queues import BlockingQueue
 from sync.signals import ManualResetEvent
@@ -114,7 +113,7 @@ class ThreadHandle:
         return self._result
 
     def _bind_loop(self):
-        loop = asyncio._get_running_loop()
+        loop = running_loop_or_none()
         if loop is not None:
             from sync.async_floor import AsyncManualResetEvent
             self._loop = loop

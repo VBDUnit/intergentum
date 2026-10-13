@@ -19,7 +19,7 @@ import asyncio
 import contextvars
 
 from sync.async_floor import AsyncManualResetEvent
-from sync.base import call_in_loop, validate_sanity
+from sync.base import call_in_loop, running_loop_or_none, validate_sanity
 from sync.signals import ManualResetEvent
 
 
@@ -157,7 +157,7 @@ def schedule_task(handle, fn, args, loop, context):
     if loop.is_closed():
         raise RuntimeError(f'цикл закрыт: задачу «{handle.name}» ставить некуда')
     own = context.copy()
-    if asyncio._get_running_loop() is loop:
+    if running_loop_or_none() is loop:
         return own.run(_create, handle, fn, args, loop)
     loop.call_soon_threadsafe(_create, handle, fn, args, loop, context=own)
     return None
@@ -166,7 +166,7 @@ def schedule_task(handle, fn, args, loop, context):
 def spawn_task(fn, *args, name, loop=None, on_done=None):
     """Создать ручку и сразу поставить задачу в `loop` (по умолчанию — текущий работающий цикл)."""
     if loop is None:
-        loop = asyncio._get_running_loop()
+        loop = running_loop_or_none()
         if loop is None:
             raise RuntimeError(f'spawn_task «{name}»: работающего цикла нет — некуда ставить задачу')
     handle = TaskHandle(name, on_done)

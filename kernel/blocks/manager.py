@@ -26,7 +26,7 @@ import os
 import weakref
 
 from kernel.acts import names as act_names
-from kernel.atomic import atomic_operation, detached_context
+from kernel.atomic import atomic_operation
 from kernel.blocks import policy
 from kernel.blocks.block import ByteBlock, Slot
 from kernel.blocks.hold import BodyHold
@@ -40,7 +40,7 @@ from kernel.blocks.model import (ALWAYS_COLD, ALWAYS_HOT, CHANGING, COLD, FILE_L
 from kernel.entities.random import process_random_bytes
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
+from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
 from sync.async_floor import AsyncLock
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
@@ -556,8 +556,7 @@ class KernelBlockManager(KernelSubsystem):
             return previous
         op.handle = TaskHandle(f'blocks.{kind}:{block._key}')
         # Цикла ещё нет — дверь ядра копит до сигнала; работает без сигнала — прицепляет и шумит (070 §2 шаг 7).
-        schedule_or_defer_kernel_task(self._kernel, op.handle, self._operate_async, (op,), context=detached_context(),
-                                      reason=f'операции {kind} блока {block._key}')
+        schedule_or_defer_detached_kernel_task(self._kernel, op.handle, self._operate_async, (op,), reason=f'операции {kind} блока {block._key}')
         return op
 
     async def _operate_async(self, op):

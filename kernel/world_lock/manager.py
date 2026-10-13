@@ -13,13 +13,13 @@
 import collections
 
 from kernel import system_acts
-from kernel.atomic import atomic_operation, detached_context, long_atomic_operation
+from kernel.atomic import atomic_operation, long_atomic_operation
 from kernel.channels.errors import ChannelError, ReplyError, error_text
 from kernel.entities.identifiers import Identifier
 from kernel.entities.random import process_random_bytes
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
+from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
 from kernel.world_lock.ack_thread import COMMAND_DO, COMMAND_NOTE, COMMAND_THAW, FreezeHolder
 from kernel.world_lock.arbiter import Arbiter
 from kernel.world_lock.model import (CARRIER_DEADLINE_CEILING, KEY_ARGUMENTS, KEY_DEADLINE, KEY_OPERATION, KEY_SELF_RELEASE, KEY_TOKEN,
@@ -396,7 +396,7 @@ class KernelWorldLockManager(KernelSubsystem):
 
     def _later(self, fn, *args, reason):
         handle = TaskHandle(f'world_lock:{fn.__name__}')
-        schedule_or_defer_kernel_task(self._kernel, handle, fn, args, context=detached_context(), reason=reason)
+        schedule_or_defer_detached_kernel_task(self._kernel, handle, fn, args, reason=reason)
 
     def _on_request(self, request, source, responder):
         if self._arbiter is None:

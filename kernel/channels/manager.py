@@ -21,7 +21,7 @@ import dataclasses
 
 from kernel.action_context import (FRAME_MODULE_FUNCTION, action_context_snapshot, current_identity, current_module,
                                    identity_of)
-from kernel.atomic import atomic_operation, detached_context
+from kernel.atomic import atomic_operation
 from kernel.channels.dedup import WaveDedupWindow
 from kernel.channels.endpoint import ActEndpoint
 from kernel.channels.errors import (BroadcastPayloadError, NoRouteError, RequestBoxLimitError, RequestError,
@@ -42,10 +42,10 @@ from kernel.events.model import SCOPE_UNDER_LOCK
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.serialization.structural import PackNeedsAsyncError, StructureError, UnsupportedValueError
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
+from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
 from sync.async_floor import AsyncManualResetEvent
 from sync.atomic import Atomic
-from sync.base import in_loop_thread, resolve_quantum
+from sync.base import resolve_quantum
 from sync.collections_concurrent import ConcurrentDict
 from sync.collections_rw import ReadWriteDict
 from sync.tasks import TaskHandle
@@ -221,20 +221,8 @@ class KernelChannelManager(KernelSubsystem):
         self._safe_notify(SEVERITY_WARNING, code, text)
 
     def _safe_notify(self, severity, code, text):
-        """Оповещение менеджера каналов из любого потока. Из потоков читателей и писателей каналов — задачей цикла
-        (ТЗ 1.15 §1 п.29): оповещение — атомарная операция под `KernelLock`, а поток читателя замок не берёт никогда,
-        иначе ошибка в канале во время «замри» вешала бы его до самоотпуска вместе с «отомри»."""
-        if not self._kernel.is_alive():
-            return
-        if in_loop_thread():
-            self._notify(severity, code, text)
-            return
-        schedule_or_defer_kernel_task(self._kernel, TaskHandle(f'channels.notify:{code}'), self._notify_async,
-                                      (severity, code, text), context=detached_context(), reason='оповещении канала')
-
-    async def _notify_async(self, severity, code, text):
-        if self._kernel.is_alive():
-            self._notify(severity, code, text)
+        """Оповещение менеджера каналов из любого потока (ТЗ 1.15 §1 п.29) — дверью подсистемы."""
+        self._notify_from_any_thread(severity, code, text)
 
     # --- каналы миров вниз ---
 
@@ -438,9 +426,8 @@ class KernelChannelManager(KernelSubsystem):
         # Локальное событие — задачей цикла, не из потока читателя: эмит берёт `KernelLock`, а при замершем мире
         # (мировой лок) замок у держателя — читатель, вставший на нём, не прочитал бы «отомри» (записка 1.15 §1.2).
         if self._kernel.is_alive():
-            schedule_or_defer_kernel_task(self._kernel, TaskHandle(f'channels.arrived:{wave.kind}'),
-                                          self._arrived_async, (wave, channel.source), context=detached_context(),
-                                          reason='приёме волны')
+            schedule_or_defer_detached_kernel_task(self._kernel, TaskHandle(f'channels.arrived:{wave.kind}'),
+                                          self._arrived_async, (wave, channel.source), reason='приёме волны')
 
     async def _arrived_async(self, wave, source):
         if self._kernel.is_alive():

@@ -152,3 +152,44 @@ class ReaderThreadNeverTakesTheKernelLockTest(ChannelsContractCase):
             kernel.kernel_attach_event_loop_non_atomic()
             return await wait_until_async(lambda: self.notifications(kernel, 'channels.wave_handler_failed', 'ERROR'))
         self.assertTrue(asyncio.run(with_loop()), 'после отпуска замка и старта цикла — пришло')
+
+
+class NotifyFromAnyThreadTest(ChannelsContractCase):
+    """ТЗ 1.15ж, пакет 3.3 (X-13г): одна дверь подсистемы «оповестить из любого потока» — пока `KernelLock` держит
+    чужой поток, вызов из третьего потока возвращается сразу; оповещение приходит, когда замок свободен и цикл есть."""
+
+    def test_notify_from_a_foreign_thread_does_not_wait_for_the_kernel_lock(self):
+        import asyncio
+        import time
+        from kernel.notifications import SEVERITY_WARNING
+        from sync.threads import spawn_thread
+        from sync.signals import ManualResetEvent
+        from tests.contract.sync._support import deadline_sanity
+        kernel, _ = self.make_channels_kernel()
+        release, taken = ManualResetEvent('test.release.3_3'), ManualResetEvent('test.taken.3_3')
+
+        def hold():
+            with kernel.lock.held('test.hold_3_3', kernel.lock.default_sanity, None):
+                taken.set()
+                release.try_wait_for(5.0)
+        holder = spawn_thread(hold, sanity=deadline_sanity(), name='holder-3-3')
+        self.assertTrue(taken.try_wait_for(2.0))
+        elapsed = []
+
+        def notify():
+            started = time.monotonic()
+            kernel.channels._notify_from_any_thread(SEVERITY_WARNING, 'channels.test_1992', 'из чужого потока')
+            elapsed.append(time.monotonic() - started)
+        spawn_thread(notify, sanity=deadline_sanity(), name='notifier-3-3').result(deadline_sanity())
+        self.assertLess(elapsed[0], 0.5, 'вызов не ждал замка')
+        release.set()
+        holder.result(deadline_sanity())
+
+        async def attach_and_wait():
+            kernel.kernel_attach_event_loop_non_atomic()
+            for _ in range(100):
+                if self.notifications(kernel, 'channels.test_1992'):
+                    return True
+                await asyncio.sleep(0.01)
+            return False
+        self.assertTrue(asyncio.run(attach_and_wait()), 'оповещение пришло задачей цикла')

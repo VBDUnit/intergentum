@@ -34,7 +34,7 @@ from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_TOO
 from kernel.acts.errors import ActRegistrationError
 from kernel.acts.model import ASYNC, PRIVATE, ActArgument
 from kernel.acts.scope import allowed_acts_scope, unrestricted_acts_scope
-from kernel.atomic import atomic_operation, detached_context
+from kernel.atomic import atomic_operation
 from kernel.entities.activity import ISOLATIONS, PAYLOAD_ARGUMENT, RoomActivity, ToolActivity, ToolLaunchParams
 from kernel.entities.chunks import Chunk, TextChunk
 from kernel.entities.message import Message
@@ -43,7 +43,7 @@ from kernel.events import EventPayload, declare_operation_events
 from kernel.lib import wildcards
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import schedule_or_defer_kernel_task, spawn_detached_kernel_task
+from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
 from kernel.tools import gates, texts
 from kernel.tools.errors import (ExecutionAliveError, NotInToolBodyError, RestoredBodyError, ToolArgumentsError,
                                  ToolDeletingError, ToolDisabledError, ToolInUseError, ToolNotFoundError,
@@ -849,9 +849,7 @@ class KernelToolManager(KernelSubsystem):
         execution.handle = TaskHandle(f'tools.body:{execution.tool_name}',
                                       lambda handle: self._task_done(execution, handle), handles_failure=True)
         # Цикла ещё нет — дверь ядра копит до сигнала; работает без сигнала — прицепляет и шумит (070 §2 шаг 7).
-        schedule_or_defer_kernel_task(self._kernel, execution.handle, self._run_async, (execution,),
-                                      context=detached_context(),
-                                      reason=f'запуске «{self._display_name(execution, self._language())}»')
+        schedule_or_defer_detached_kernel_task(self._kernel, execution.handle, self._run_async, (execution,), reason=f'запуске «{self._display_name(execution, self._language())}»')
 
     def _task_done(self, execution, handle):
         """Задача-обвязка завершилась, а запись исполнения жива: отмена прилетела до первой строки обвязки (снос

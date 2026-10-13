@@ -12,7 +12,6 @@
 Interlocked-сторожем (`Kernel._alive_flag`, CompareExchange 0→1) — состояние самого класса-синглтона,
 а не глобальный объект уровня модуля; снаружи поле не видно (арх 040 §1.1).
 """
-import asyncio
 
 from kernel.activities.manager import KernelActivityManager
 from kernel.acts import names as act_names
@@ -48,7 +47,7 @@ from kernel.settings import KernelSettings
 from kernel.tasks import schedule_kernel_task
 from sync.atomic import Atomic
 from sync.async_floor import AsyncManualResetEvent
-from sync.base import LEVEL_COLLECTION, LEVEL_KERNEL_LOCK, holders_alive_sanity
+from sync.base import LEVEL_COLLECTION, LEVEL_KERNEL_LOCK, holders_alive_sanity, running_loop_or_none
 from sync.collections_rw import ReadWriteQueue, ReadWriteSet
 from sync.errors import WaitExhaustedError
 from sync.locks import Lock
@@ -538,7 +537,7 @@ class Kernel:
         менеджера событий, по сигналу стравливаются в порядке постановки. Возвращает число поставленных
         при стравливании задач; повтор с тем же циклом — 0; другой цикл — ошибка.
         """
-        loop = asyncio._get_running_loop()
+        loop = running_loop_or_none()
         if loop is None:
             raise RuntimeError('kernel_attach_event_loop_non_atomic: работающего цикла нет — сигнал даётся изнутри цикла')
         return self._attach_event_loop(loop)

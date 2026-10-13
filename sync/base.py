@@ -99,16 +99,22 @@ def holders_alive_sanity(primitive):
     return primitive._holders_alive
 
 
+def running_loop_or_none():
+    """Цикл событий, крутящийся в ЭТОМ потоке, или `None` (ТЗ 1.15ж, пакет 3.3: X-06) — одно место приватного
+    `asyncio._get_running_loop`: публичный `get_running_loop` вне цикла бросает, а слою нужен вопрос без исключения."""
+    return asyncio._get_running_loop()
+
+
 def in_loop_thread():
     """Крутится ли в ЭТОМ потоке event loop (железное правило этажей, арх 006 §3)."""
-    return asyncio._get_running_loop() is not None
+    return running_loop_or_none() is not None
 
 
 def call_in_loop(loop, fn):
     """Исполнить `fn()` в потоке цикла `loop` — единственный переход «поток → цикл» слоя (арх 006 §3): из самого
     потока цикла — сразу; из чужого — `call_soon_threadsafe`. `False` — цикл уже закрыт, исполнять некому (это не
     ошибка вызывающего: будить мёртвый цикл нечем, а решать, что делать дальше, — ему)."""
-    if asyncio._get_running_loop() is loop:
+    if running_loop_or_none() is loop:
         fn()
         return True
     try:

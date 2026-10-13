@@ -21,7 +21,7 @@ from kernel.channels.errors import (NoRouteError, ReplyError, RequestDeadlineErr
 from kernel.channels.kinds import SCOPE_ROOT, SCOPE_TREE, WorldReply
 from kernel.channels.routing import ROUTE_SELF, ROUTE_UP
 from kernel.notifications import SEVERITY_WARNING
-from kernel.tasks import schedule_or_defer_kernel_task, spawn_kernel_task
+from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_kernel_task
 from sync.atomic import Atomic
 from sync.base import resolve_quantum
 from sync.collections_rw import ReadWriteDict
@@ -243,9 +243,8 @@ class RequestDispatcher:
                     self.send_reply(request, channel, error=error_text(error))
             return
         forwarded = self.relay(request, relay_targets)
-        schedule_or_defer_kernel_task(self._kernel, TaskHandle(f'channels.request:{request.kind}'),
-                                      self._run_async, (handler, request, channel, forwarded),
-                                      context=detached_context(), reason='приёме запроса')
+        schedule_or_defer_detached_kernel_task(self._kernel, TaskHandle(f'channels.request:{request.kind}'),
+                                      self._run_async, (handler, request, channel, forwarded), reason='приёме запроса')
 
     async def _run_async(self, handler, request, channel, forwarded):
         kernel = self._kernel

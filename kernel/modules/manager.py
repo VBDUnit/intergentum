@@ -21,7 +21,7 @@ import traceback
 from kernel import system_acts
 from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_PUBLIC_FUNCTION, FRAME_TASK, current_identity,
                                    frame_scope)
-from kernel.atomic import KernelGateError, atomic_operation, detached_context
+from kernel.atomic import KernelGateError, atomic_operation
 from kernel.acts.errors import ActNotRegisteredError, ActRegistrationError
 from kernel.entities.meta import CARRIER_MODULE, Meta
 from kernel.events.errors import EventKindError, SubscriptionError
@@ -47,7 +47,7 @@ from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_A
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.registry import EntityRegistry, wait_idle_async
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import schedule_or_defer_kernel_task
+from kernel.tasks import schedule_or_defer_detached_kernel_task
 from kernel.toml_file import TomlFileUpdater
 from kernel.tools.errors import ToolInUseError, ToolNotFoundError
 from sync import settings as sync_settings
@@ -686,8 +686,7 @@ class KernelModuleManager(KernelSubsystem):
             handle.set_failure_handler(lambda failed: None)        # исход разбирает ожидающий
         else:
             handle.set_failure_handler(lambda failed: self._task_failed(module, name, failed.error))
-        schedule_or_defer_kernel_task(self._kernel, handle, _module_task, (module, name, fn, args),
-                                      context=detached_context(), reason=f'задаче модуля «{module}»')
+        schedule_or_defer_detached_kernel_task(self._kernel, handle, _module_task, (module, name, fn, args), reason=f'задаче модуля «{module}»')
         return handle
 
     def _task_failed(self, module, name, error):

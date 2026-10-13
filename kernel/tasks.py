@@ -17,12 +17,12 @@
 обработчик падения по умолчанию — ERROR `kernel.task_failed` с именем задачи и ошибкой; отмена — штатный финал;
 после остановки ядра оповещений нет (кольцо мёртво).
 """
-import asyncio
 import contextvars
 
 from kernel.action_context import ActionFrame, FRAME_TASK, frame_scope
 from kernel.atomic import detached_context
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
+from sync.base import running_loop_or_none
 from sync.tasks import TaskHandle, schedule_task, spawn_task
 
 
@@ -83,6 +83,13 @@ def spawn_detached_kernel_task(fn, *args, name, loop, on_done=None, kernel=None)
                              kernel=kernel)
 
 
+def schedule_or_defer_detached_kernel_task(kernel, handle, fn, args, *, reason):
+    """`schedule_or_defer_kernel_task` с отсоединённым контекстом (`detached_context`): одна дверь для постановки из
+    потоков читателей каналов, из-под замка и из синхронных обработчиков (ТЗ 1.15ж, пакет 3.3: X-13д) — флаги замка
+    и обработчика постановщика задаче не принадлежат."""
+    return schedule_or_defer_kernel_task(kernel, handle, fn, args, context=detached_context(), reason=reason)
+
+
 def schedule_or_defer_kernel_task(kernel, handle, fn, args, *, context, reason):
     """Поставить `fn(*args)` задачей ядра сейчас, если цикл известен; иначе — прицепиться к работающему циклу
     (страховка встраивания, 070 §2 шаг 7 — с оповещением `kernel.loop_auto_attached`, `reason` — при чём это
@@ -90,7 +97,7 @@ def schedule_or_defer_kernel_task(kernel, handle, fn, args, *, context, reason):
     доклада о падении ставится доклад ядра по умолчанию."""
     report_task_failure(kernel, handle)
     loop = kernel.event_loop
-    if loop is None and asyncio._get_running_loop() is not None:
+    if loop is None and running_loop_or_none() is not None:
         kernel.kernel_attach_event_loop_non_atomic()
         kernel.notifications.kernel_notify_atomic(
             SEVERITY_WARNING, 'kernel.loop_auto_attached',

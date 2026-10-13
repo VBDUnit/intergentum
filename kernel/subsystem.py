@@ -42,6 +42,27 @@ class KernelSubsystem:
         """Оповещение ядра от имени подсистемы (источник подставляется)."""
         self._kernel.notifications.kernel_notify_atomic(severity, code, payload, source=self._name)
 
+    def _notify_from_any_thread(self, severity, code, payload=None):
+        """Оповещение из любого потока, не беря `KernelLock` в чужом потоке (ТЗ 1.15ж, пакет 3.3: X-13г): в потоке
+        цикла ядра — сразу; из потоков читателей и писателей каналов — отсоединённой задачей цикла (поток читателя
+        замок не берёт никогда: во время «замри» он вис бы до самоотпуска). Ядро мертво — молчать некому слушать."""
+        from kernel.tasks import schedule_or_defer_detached_kernel_task
+        from sync.base import running_loop_or_none
+        from sync.tasks import TaskHandle
+        kernel = self._kernel
+        if not kernel.is_alive():
+            return
+        loop = running_loop_or_none()
+        if loop is not None and loop is kernel.event_loop:
+            self._notify(severity, code, payload)
+            return
+        schedule_or_defer_detached_kernel_task(kernel, TaskHandle(f'{self._name}.notify:{code}'), self._notify_later,
+                                               (severity, code, payload), reason=f'оповещении «{code}» из потока')
+
+    async def _notify_later(self, severity, code, payload):
+        if self._kernel.is_alive():
+            self._notify(severity, code, payload)
+
     def debug_snapshot(self):
         """Состояние для отладочной панели; наследники расширяют."""
         return {'name': self._name, 'kind': type(self).__name__}

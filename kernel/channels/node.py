@@ -39,7 +39,7 @@ from kernel.channels.scopes import SCOPE_WORLD
 from kernel.entities.message import Message
 from kernel.serialization.structural import (BODY_FILE_REF, KernelUnpackContext, PackModes,
                                              RECIPIENT_PROCESS_WITH_KERNEL, StructureError)
-from kernel.tasks import schedule_or_defer_kernel_task
+from kernel.tasks import schedule_or_defer_detached_kernel_task
 from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR, KIND_ERROR,
                               KIND_MESSAGE, KIND_OBJECT, NativeTransportProtocol, TextTransportProtocol, TransportClosedError,
                               TransportProtocolError)
@@ -288,9 +288,8 @@ class WorldChannel:
                         self._chain_active = True
                         start = True
             if start:
-                schedule_or_defer_kernel_task(self._kernel, TaskHandle(f'channels.{self.name}.resolve'),
-                                              self._resolve_chain_async, (), context=detached_context(),
-                                              reason='достраивании единицы канала')
+                schedule_or_defer_detached_kernel_task(self._kernel, TaskHandle(f'channels.{self.name}.resolve'),
+                                              self._resolve_chain_async, (), reason='достраивании единицы канала')
             elif not queued:
                 self._deliver(unit)
 

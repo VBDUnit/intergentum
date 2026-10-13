@@ -211,18 +211,8 @@ class KernelSnapshotManager(KernelSubsystem):
         self.notify_from_thread(SEVERITY_WARNING, 'snapshots.cascade_misrouted', text + ' — отвергнуто')
 
     def notify_from_thread(self, severity, code, text):
-        """Оповещение из потока читателя канала (замок там не берут): задачей цикла с отсоединённым контекстом."""
-        from kernel.tasks import schedule_or_defer_kernel_task
-        from kernel.atomic import detached_context
-        from sync.tasks import TaskHandle
-        if self._kernel.is_alive():
-            schedule_or_defer_kernel_task(self._kernel, TaskHandle(f'snapshots.notify:{code}'), self._notify_async,
-                                          (severity, code, text), context=detached_context(),
-                                          reason='оповещении подсистемы снимков из потока читателя')
-
-    async def _notify_async(self, severity, code, text):
-        if self._kernel.is_alive():
-            self._notify(severity, code, text)
+        """Оповещение из потока читателя канала (замок там не берут) — дверью подсистемы."""
+        self._notify_from_any_thread(severity, code, text)
 
     def notify(self, severity, code, payload=None):
         """Оповещение от имени подсистемы — вливателю и материализации (источник — `snapshots`)."""

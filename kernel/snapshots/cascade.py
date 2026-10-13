@@ -25,7 +25,6 @@
 """
 import dataclasses
 
-from kernel.atomic import detached_context
 from kernel.entities.activity import RemoteRoomActivity
 from kernel.entities.identifiers import IdentifierError, RoomId
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
@@ -34,7 +33,7 @@ from kernel.snapshots.model import (ACTION_CAPTURE, ACTION_CREATE, ACTION_RELEAS
                                     COHERENCE_FROZEN, OPERATION_CAPTURE_I, REQUEST_FULL, CaptureVetoedError)
 from kernel.snapshots.transport import CaptureCommand, ChildFrame
 from kernel.world_lock.model import WorldLockError
-from kernel.tasks import schedule_or_defer_kernel_task
+from kernel.tasks import schedule_or_defer_detached_kernel_task
 from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict, ConcurrentQueue
@@ -186,8 +185,7 @@ class MirrorContexts:
             return
         self._commands.enqueue(command)
         if self._executor.compare_exchange(0, 1) == 0:
-            schedule_or_defer_kernel_task(kernel, TaskHandle('snapshots.cascade'), self._run_async, (),
-                                          context=detached_context(), reason='команде каскада снимков')
+            schedule_or_defer_detached_kernel_task(kernel, TaskHandle('snapshots.cascade'), self._run_async, (), reason='команде каскада снимков')
             return
         loop = kernel.event_loop
         if loop is not None:

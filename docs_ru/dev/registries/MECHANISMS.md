@@ -119,6 +119,7 @@
 | `spawn_task_without_kernel` | `kernel/tasks.py` | Задача стороны без ядра (воркер, приёмопередатчик без ядра): докладывать некому, исход разбирает вызывающий. |
 | `spawn_kernel_task` | `kernel/tasks.py` | Создать ручку и поставить задачу ядра; контекст — снимок текущего, если не передан; `kernel` — поставить доклад |
 | `spawn_detached_kernel_task` | `kernel/tasks.py` | Задача ядра с отсоединённым контекстом (`detached_context`): для постановки из-под замка и из таймеров |
+| `schedule_or_defer_detached_kernel_task` | `kernel/tasks.py` | `schedule_or_defer_kernel_task` с отсоединённым контекстом (`detached_context`): одна дверь для постановки из |
 | `schedule_or_defer_kernel_task` | `kernel/tasks.py` | Поставить `fn(*args)` задачей ядра сейчас, если цикл известен; иначе — прицепиться к работающему циклу |
 
 ## Реестры сущностей

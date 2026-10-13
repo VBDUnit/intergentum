@@ -18,7 +18,7 @@
 import asyncio
 import collections
 
-from sync.base import AsyncWaitablePrimitive, _AsyncWaiters, validate_sanity
+from sync.base import AsyncWaitablePrimitive, _AsyncWaiters, running_loop_or_none, validate_sanity
 from sync.errors import FloorViolationError, PoolClosedError
 from sync.tasks import spawn_task
 
@@ -59,7 +59,7 @@ class AsyncObjectPool(AsyncWaitablePrimitive):
     # --- поток цикла ---
 
     def _check_loop(self, what):
-        loop = asyncio._get_running_loop()
+        loop = running_loop_or_none()
         if loop is None:
             raise FloorViolationError(f'{what} пула «{self._name}» не из потока цикла событий: пул — асинхронный этаж, '
                                       f'его зовут только из корутин его цикла (арх 006 §3)')
