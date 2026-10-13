@@ -31,7 +31,7 @@ class ShellStatesTest(ChannelsContractCase):
         kernel_side, peer_side = memory_endpoint_pair('shell')
         self.addCleanup(peer_side.close)
         name = f'room:{room_id.value}'
-        channel = kernel.channels.kernel_attach_world_channel_atomic(name, kernel_side, source=room_id.value)
+        channel = kernel.channels.kernel_open_world_channel_non_atomic(name, kernel_side, source=room_id.value)
         self.assertEqual(room.shell_state, SHELL_ATTACHED)
         self.assertIn(channel, kernel.channels.world_channels(), 'подключённая оболочка — мир в переписи лока')
         detached = kernel.channels.kernel_detach_world_channel_atomic(name)
@@ -61,7 +61,7 @@ class ShellStatesTest(ChannelsContractCase):
         kernel_side, peer_side = Gated('gated-kernel'), MemoryEndpoint('gated-peer')
         kernel_side._peer, peer_side._peer = peer_side, kernel_side
         self.addCleanup(peer_side.close)
-        channel = kernel.channels.kernel_attach_world_channel_atomic('gated', kernel_side, source='gated')
+        channel = kernel.channels.kernel_open_world_channel_non_atomic('gated', kernel_side, source='gated')
         peer = Peer(kernel, peer_side)
         self.addCleanup(peer.close)
         data, _hold = channel.protocol.encode_message(Message((TextChunk('вниз'),)))
@@ -86,11 +86,50 @@ class ShellStatesTest(ChannelsContractCase):
         second_side, second_peer = memory_endpoint_pair('dup-2')
         self.addCleanup(first_peer.close)
         self.addCleanup(second_peer.close)
-        channel = kernel.channels.kernel_attach_world_channel_atomic('dup', first_side, source='dup')
+        channel = kernel.channels.kernel_open_world_channel_non_atomic('dup', first_side, source='dup')
         with self.assertRaises(ValueError):
-            kernel.channels.kernel_attach_world_channel_atomic('dup', second_side, source='dup')
+            kernel.channels.kernel_open_world_channel_non_atomic('dup', second_side, source='dup')
         self.assertTrue(second_side._closed, 'отвергнутая конечная точка закрыта')
         self.assertFalse(channel.is_closed)
+
+    def test_channel_threads_are_born_outside_the_kernel_lock(self):
+        """ТЗ 1.15ж, пакет 2.9 (X-14, вердикт 2.4): канал с потоками строится до замка; под замком — только запись и
+        переходы; потоки стартуют после присоединения."""
+        kernel, _ = self.make_channels_kernel()
+        seen = []
+        original = kernel.channels.kernel_attach_world_channel_atomic
+
+        def spy(channel, report=None):
+            seen.append(channel._reader is None and channel._writer is None)
+            return original(channel, report)
+        kernel.channels.kernel_attach_world_channel_atomic = spy
+        side, peer_side = memory_endpoint_pair('threads')
+        self.addCleanup(peer_side.close)
+        channel = kernel.channels.kernel_open_world_channel_non_atomic('threads', side, source='threads')
+        self.assertEqual(seen, [True], 'под замком у канала ещё нет потоков')
+        self.assertIsNotNone(channel._reader)
+
+    def test_duplicate_name_with_an_act_endpoint_owning_its_talons_is_a_value_error_and_the_talons_are_closed(self):
+        """ТЗ 1.15ж, пакет 2.9 (CH-13): отвергнутую точку, которая закрывается актами (`stdio.close`), закрывают вне
+        замка — `ValueError`, а не ошибка гейта, и талоны погашены."""
+        import sys
+        from kernel.acts import TalonError
+        from kernel.acts import names as act_names
+        from kernel.channels.endpoint import ActEndpoint
+        kernel, _ = self.make_channels_kernel()
+        first_side, first_peer = memory_endpoint_pair('dup-act-1')
+        self.addCleanup(first_peer.close)
+        kernel.channels.kernel_open_world_channel_non_atomic('dup-act', first_side, source='dup-act')
+        get = kernel.acts.kernel_get_act_atomic
+        argv = (sys.executable, '-c', 'import sys; sys.stdin.buffer.read()')
+        handles = get(act_names.PROC_SPAWN_ACT_NAME).run(argv, None, None).value
+        self.addCleanup(lambda: get(act_names.PROC_KILL_ACT_NAME).run(handles.process, False))
+        endpoint = ActEndpoint(kernel, read_talon=handles.stdout, write_talon=handles.stdin, chunk_size=4096,
+                               owns_talons=True, name='dup-act-2')
+        with self.assertRaises(ValueError):
+            kernel.channels.kernel_open_world_channel_non_atomic('dup-act', endpoint, source='dup-act')
+        with self.assertRaises(TalonError):
+            get(act_names.STDIO_WRITE_SYNC_ACT_NAME).run(handles.stdin, b'x')     # талон записи погашен
 
     def test_local_room_has_no_shell_state(self):
         kernel, _ = self.make_channels_kernel()

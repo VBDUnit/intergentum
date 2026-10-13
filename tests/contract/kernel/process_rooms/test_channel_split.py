@@ -79,7 +79,7 @@ class SplitTest(ChannelsAsyncContractCase):
     def world_text(self, kernel):
         from tests.contract.kernel.process_rooms._support import memory_endpoint_pair
         kernel_side, peer_side = memory_endpoint_pair('text')
-        channel = kernel.channels.kernel_attach_world_channel_atomic('text', kernel_side, source='text', protocol=PROTOCOL_TEXT)
+        channel = kernel.channels.kernel_open_world_channel_non_atomic('text', kernel_side, source='text', protocol=PROTOCOL_TEXT)
         peer = Peer(kernel, peer_side, PROTOCOL_TEXT)
         self.addCleanup(peer.close)
         return channel, peer

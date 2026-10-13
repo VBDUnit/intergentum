@@ -96,7 +96,7 @@ class SenderTest(_BodyRefsMixin, RequestsAsyncContractCase):
     async def test_neighbour_on_another_machine_gets_bytes(self):
         kernel, _ = self._kernel()
         kernel_side, peer_side = memory_endpoint_pair('far')
-        channel = kernel.channels.kernel_attach_world_channel_atomic('far', kernel_side, source='far',
+        channel = kernel.channels.kernel_open_world_channel_non_atomic('far', kernel_side, source='far',
                                                                      same_machine=False)
         peer = Peer(kernel, peer_side)
         self.addCleanup(peer.close)

@@ -71,6 +71,7 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_release_all_capture_contexts_of_atomic',
     # Коллекция каналов миров (ТЗ 1.15 §1 п.28): присоединяет и исключает только тело процессной комнаты (ядро).
     'kernel_attach_world_channel_atomic', 'kernel_detach_world_channel_atomic', 'kernel_send_globals_snapshot_atomic',
+    'kernel_open_world_channel_non_atomic',
     'kernel_delete_room_if_exists_long_atomic',
     # Внутренние операции вливания снимка (1.15в; записка §8.7): зовёт только фаза вливания под замком.
     'kernel_pour_room_atomic', 'kernel_pour_activity_atomic', 'kernel_pour_message_atomic',

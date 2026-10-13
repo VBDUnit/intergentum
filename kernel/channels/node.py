@@ -81,7 +81,7 @@ def make_protocol(kernel, kind, *, adopt_failed=None):
 
 
 class WorldChannel:
-    def __init__(self, manager, endpoint, protocol_kind, *, name, source):
+    def __init__(self, manager, endpoint, protocol_kind, *, name, source, start=True):
         kernel = manager.kernel
         settings = kernel.settings
         self._manager = manager
@@ -128,9 +128,19 @@ class WorldChannel:
         self._mode = Atomic(MODE_BUFFER)
         self._overflowing = False
         self._dropped_without_owner = Atomic(0)
-        # Канал рождается под замком ядра (присоединение — атомарная операция, ТЗ 1.15 §1 п.28): потоки получают
-        # контекст без флагов замка — их акты чтения и записи иначе встретили бы гейт З-10 и умерли молча.
+        self._reader = self._writer = None
+        if start:
+            self.start_threads()
+
+    def start_threads(self):
+        """Потоки читателя и писателя. Канал мира рождается ДО замка ядра, потоки стартуют после присоединения
+        (ТЗ 1.15ж, пакет 2.9: X-14, вердикт 2.4); контекст потоков — отсоединённый в любом случае: флаги замка или
+        обработчика того, кто открыл канал, потокам не принадлежат (иначе их акты чтения и записи умирали бы на гейте
+        З-10)."""
+        if self._reader is not None:
+            raise RuntimeError(f'канал «{self.name}»: потоки уже запущены')
         context = detached_context()
+        name = self.name
         self._reader = context.run(spawn_thread, self._read_loop, sanity=self._wanted, name=f'channels.{name}.reader')
         self._writer = context.run(spawn_thread, self._write_loop, sanity=self._wanted, name=f'channels.{name}.writer')
 

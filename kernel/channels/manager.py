@@ -238,24 +238,38 @@ class KernelChannelManager(KernelSubsystem):
 
     # --- каналы миров вниз ---
 
-    @atomic_operation('channels.attach_world')
-    def kernel_attach_world_channel_atomic(self, name, endpoint, *, source, protocol=PROTOCOL_NATIVE, same_machine=True):
-        """Канал к дочернему миру (тело процессной комнаты) — присоединение к коллекции каналов миров под `KernelLock`
-        (ТЗ 1.15 §1 п.28: пока замок у держателя «замри», перепись миров не меняется). Потребитель сообщений — тот,
-        кто открыл канал. Оболочка комнаты `source` переходит в «тело подключено» (менеджер комнат). `same_machine` —
-        ребёнок — процесс на этой машине (из плана заказа; контейнер — ложь): по нему тела едут ссылкой или байтами
-        (ТЗ 1.15е §2.9); ребёнку это сообщает доклад родителя. Внутренняя дверь ядра; модулям не отдаётся. Занятое
-        имя — `ValueError`, конечная точка закрыта."""
-        if self._channels.contains(name):
-            endpoint.close()
-            raise ValueError(f'канал мира «{name}» уже открыт')
-        channel = WorldChannel(self, endpoint, protocol, name=name, source=source)
+    def kernel_open_world_channel_non_atomic(self, name, endpoint, *, source, protocol=PROTOCOL_NATIVE,
+                                             same_machine=True):
+        """Канал к дочернему миру (тело процессной комнаты): канал строится и доклад ребёнку кодируется ДО замка ядра,
+        под замком — только присоединение (`kernel_attach_world_channel_atomic`), потоки читателя и писателя стартуют
+        после него (ТЗ 1.15ж, пакет 2.9: X-14, CH-13; вердикт 2.4). Потребитель сообщений — тот, кто открыл канал.
+        `same_machine` — ребёнок — процесс на этой машине (из плана заказа; контейнер — ложь): по нему тела едут
+        ссылкой или байтами (ТЗ 1.15е §2.9); ребёнку это сообщает доклад родителя. Внутренняя дверь ядра; модулям не
+        отдаётся. Занятое имя — `ValueError`; конечная точка закрыта здесь, вне замка (её закрытие — акты)."""
+        channel = WorldChannel(self, endpoint, protocol, name=name, source=source, start=False)
         channel.same_machine = bool(same_machine)
-        self._channels.set(name, channel)
+        report, _holds = self._encoder.encode_object(
+            SubtreeReport(self._identity, (self._identity,), REPORT_ATTACHED, bool(same_machine)))
+        try:
+            self.kernel_attach_world_channel_atomic(channel, report)
+        except ValueError:
+            endpoint.close()
+            raise
+        channel.start_threads()
+        return channel
+
+    @atomic_operation('channels.attach_world')
+    def kernel_attach_world_channel_atomic(self, channel, report=None):
+        """Присоединить готовый канал (без потоков) к коллекции каналов миров под `KernelLock` (ТЗ 1.15 §1 п.28: пока
+        замок у держателя «замри», перепись миров не меняется): запись в коллекцию, переходы оболочки комнаты
+        (менеджер комнат) и снимков, доклад ребёнку готовыми байтами первой служебной единицей. Занятое имя —
+        `ValueError`, канал не тронут. Строит канал и закрывает отвергнутую точку `kernel_open_world_channel_non_atomic`."""
+        if not self._channels.try_add(channel.name, channel):
+            raise ValueError(f'канал мира «{channel.name}» уже открыт')
+        if report is not None and channel.carries_objects:
+            channel.enqueue_service(report)
         self._kernel.rooms.world_channel_attached(channel)
         self._kernel.snapshots.child_world_attached(channel)
-        self.send_object_to(SubtreeReport(self._identity, (self._identity,), REPORT_ATTACHED, bool(same_machine)),
-                            (channel,))
         return channel
 
     @atomic_operation('channels.globals_snapshot')

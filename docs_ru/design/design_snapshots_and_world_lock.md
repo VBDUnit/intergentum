@@ -1039,9 +1039,10 @@ text, chunks_after)` (`KERNEL_ONLY_DOORS`): чанк `k` обязан быть �
 
 - рождение (`_create_remote_room`, `kernel_pour_room_atomic`) — `ordered`;
 - `KernelRoomManager.begin` → `_mark_connecting_atomic(room)` (`rooms.connecting`) перед спавном;
-- присоединение канала — `KernelChannelManager.kernel_attach_world_channel_atomic(name, endpoint, source)`
-  (`channels.attach_world`): канал создаётся и кладётся в коллекцию под `KernelLock` (конструктор `WorldChannel` —
-  два `spawn_thread`, микросекунды), затем оболочка → `attached` и шов `snapshots.cascade.on_child_world_attached`
+- присоединение канала — `KernelChannelManager.kernel_open_world_channel_non_atomic(name, endpoint, source)`: канал
+  и доклад ребёнку строятся до замка, под замком `kernel_attach_world_channel_atomic(channel, report)` — только
+  запись и переходы, потоки стартуют после (ТЗ 1.15ж, пакет 2.9: X-14, CH-13; вердикт 2.4)
+  (`channels.attach_world`): готовый канал без потоков кладётся в коллекцию под `KernelLock`, затем оболочка → `attached` и шов `snapshots.cascade.on_child_world_attached`
   (постановка команд `create` в очередь — тоже микросекунды); исключение из коллекции —
   `kernel_detach_world_channel_atomic(name)` (`channels.detach_world`), закрытие самого канала — после, вне замка
   (`channel.close()` у вызывающего). Сейчас обе двери — обычные методы; становятся атомарными операциями, их
