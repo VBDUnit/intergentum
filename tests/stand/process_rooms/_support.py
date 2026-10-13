@@ -7,39 +7,28 @@
 обеих сторон (разметку сегмента задаёт корень, ребёнок подключается к ней по имени)."""
 import asyncio
 import os
-import shutil
-import tempfile
 
 from kernel.launch_config import LaunchConfiguration
 from kernel.tools.model import OUTCOME_ERROR
-from tests.contract.kernel.process_rooms._support import (DEADLINE, ChannelsAsyncContractCase, as_module, set_dir,
-                                                          text, wait_until_async)
+from tests._support.fixtures import write_settings
+from tests._support.waiting import CHILD_DEADLINE
+from tests.contract.kernel.process_rooms._support import (ChannelsAsyncContractCase, as_module, set_dir, text,
+                                                          wait_until_async)
 
 __all__ = ('ProcessRoomStandCase', 'as_module', 'text', 'wait_until_async', 'CHILD_DEADLINE', 'OUTCOME_ERROR')
 
-#: Потолок ожиданий настоящих процессов: старт системы-ребёнка — сборка ядра и загрузка модулей.
-CHILD_DEADLINE = DEADLINE * 3
 #: Кластер глобальных в стенде — 64 КиБ: толстая переменная (≈210 КиБ) заведомо в него не влезает.
 CLUSTER = 64 * 1024
 
 
 class ProcessRoomStandCase(ChannelsAsyncContractCase):
-    def _settings_file(self, folder, **values):
-        lines = [f'{key} = {value!r}' if not isinstance(value, bool) else f'{key} = {str(value).lower()}'
-                 for key, value in values.items()]
-        path = os.path.join(folder, 'global_settings.toml')
-        with open(path, 'w', encoding='utf-8') as stream:
-            stream.write('\n'.join(lines).replace("'", '"') + '\n')
-        return path
-
     def make_parent(self, modules_set='child_set', **overrides):
         """Родитель: ядро с конфигурацией запуска (папка модулей и файл настроек ребёнка), модули набора загружены."""
-        folder = tempfile.mkdtemp(prefix='fmaos-rooms-')
-        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        folder = self.tmp_dir(prefix='rooms-')
         swap = os.path.join(folder, 'child_swap')
         os.makedirs(swap)
         child_values = dict(block_swap_dir=swap, kernel_language='en', globals_cluster_bytes=CLUSTER)
-        settings_path = self._settings_file(folder, **child_values)
+        settings_path = write_settings(folder, **child_values)
         modules_dir = set_dir(modules_set)
         launch = LaunchConfiguration.parse([f'--modules={modules_dir}', f'--settings={settings_path}'])
         overrides.setdefault('globals_cluster_bytes', CLUSTER)

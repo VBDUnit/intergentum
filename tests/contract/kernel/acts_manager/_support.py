@@ -7,10 +7,10 @@
 """
 import time
 
-from kernel.action_context import ActionFrame, frame_scope
 from kernel.acts import (ASYNC, KIND_ATOMIC, KIND_BARE, KIND_WRAPPED, PRIVATE, PUBLIC, SYNC, ActArgument)
 from kernel.lock import atomic_operation
 from kernel.subsystem import KernelSubsystem
+from tests._support.frames import as_module
 from tests.contract.kernel.kernel_lock_and_context._support import (KernelAsyncContractCase, KernelContractCase,
                                                                      settings)
 
@@ -25,11 +25,6 @@ SYS_PID = 'sys.pid'
 SYS_MONOTONIC = 'sys.time.monotonic'
 SYS_NOW = 'sys.time.now'
 SYS_RANDOM = 'sys.random.bytes'
-
-
-def as_module(name):
-    """Кадр «функция модуля»: идентичность регистратора и вызывающего берётся из контекста."""
-    return frame_scope(ActionFrame(kind='module_function', module=name))
 
 
 def reset_observations():
@@ -187,14 +182,6 @@ class _ActsMixin:
         return kernel.acts.kernel_register_act_atomic(name, body, categories, arguments, sync, description,
                                                       kind=kind, visibility=visibility, wrapper=wrapper)
 
-    def notifications(self, kernel, code=None, severity=None):
-        ring = kernel.notifications.ring_snapshot()
-        return tuple(n for n in ring if (code is None or n.code == code) and (severity is None or n.severity == severity))
-
-    def assert_no_warnings(self, kernel, allowed=()):
-        loud = [n for n in kernel.notifications.ring_snapshot()
-                if n.severity in ('WARNING', 'ERROR', 'CRITICAL') and n.code not in allowed]
-        self.assertEqual(loud, [], f'неожиданные оповещения: {[(n.code, n.payload) for n in loud]}')
 
 
 class ActsContractCase(_ActsMixin, KernelContractCase):

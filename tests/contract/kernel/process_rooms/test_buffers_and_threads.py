@@ -4,10 +4,10 @@
 ядра обгоняет очередь сообщений; переполнение очереди записи — ошибка отправителю; читатель — поток, живой при
 заблокированном цикле событий."""
 import asyncio
-import os
 
 from kernel.channels import BROADCAST_ARRIVED, ChannelOverflowError
 from kernel.events import FORM_SYNC
+from tests._support.messages import token_bytes
 from tests.contract.kernel.process_rooms._support import (DEADLINE, ChannelsAsyncContractCase, Peer, Wave, as_module,
                                                           text, wait_until, wait_until_async)
 
@@ -22,7 +22,7 @@ class BuffersTest(ChannelsAsyncContractCase):
         channel, peer = self.world(kernel)
         for index in range(10):
             peer.send_message(text(f'№{index}'))
-        peer.send_object(Wave(os.urandom(16), 'test.after_overflow', None))
+        peer.send_object(Wave(token_bytes(), 'test.after_overflow', None))
         self.assertTrue(await wait_until_async(lambda: len(seen) == 1), 'волна после переполнения дошла — чтение не встало')
         self.assertEqual(len(self.notifications(kernel, 'channels.owner_buffer_overflow')), 1,
                          'одно оповещение на серию переполнения')
@@ -67,7 +67,7 @@ class ReaderThreadTest(ChannelsAsyncContractCase):
         kernel, _ = self.make_channels_kernel()
         first, first_peer = self.world(kernel, 'first')
         second, _second_peer = self.world(kernel, 'second')
-        wave = Wave(os.urandom(16), 'test.loop_blocked', {'k': 1})
+        wave = Wave(token_bytes(), 'test.loop_blocked', {'k': 1})
         first_peer.send_object(wave)
         # Поток цикла занят синхронно (как при мировом локе): если бы читатель или пересылка жили в цикле, ничего бы
         # не произошло, пока цикл не освободится.

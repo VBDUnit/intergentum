@@ -31,7 +31,7 @@ class LaunchMainTest(ProcessRoomStandCase):
 
     async def test_config_over_the_ceiling_kills_the_start_with_a_clear_text(self):
         kernel, _ = self.make_channels_kernel()
-        folder = self._tmp_dir()
+        folder = self.tmp_dir()
         path = os.path.join(folder, 'global_settings.toml')
         with open(path, 'wb') as stream:
             stream.truncate(LAUNCH_CONFIG_MAX_BYTES + 1)             # разреженный файл: на диске почти ничего

@@ -8,14 +8,15 @@
 двумя дорогами: по `frame.records` (записи до укладки в байты — то, что видело событие) и по байтам стороной без ядра
 (`DetachedUnpackContext`), чтобы постулат «кадр — снимки, не ссылки» проверялся на том, что реально уехало.
 """
+import functools
 import os
-import sys
 
 from kernel.serialization import kernel_deserialize_non_atomic
 from kernel.serialization.record import Record
 from kernel.serialization.structural import LABEL_BODY, DetachedUnpackContext
 from kernel.snapshots import CaptureSettings, FRAME_I, FRAME_P, LoadParams, MergeRules, records as frame_records
-from tests.base import ROOT
+from tests._support import fixtures
+from tests._support.fixtures import module_state
 from tests.contract.kernel.tools_manager._support import (ToolsAsyncContractCase, ToolsContractCase, as_activity,
                                                           as_module)
 from tests.contract.sync._support import DEADLINE
@@ -24,21 +25,12 @@ __all__ = ('SnapshotsContractCase', 'SnapshotsAsyncContractCase', 'as_module', '
            'module_state', 'FRAME_I', 'FRAME_P', 'CaptureSettings', 'LoadParams', 'MergeRules', 'frame_records',
            'Record', 'SETS_DIR', 'WARNING_THRESHOLD', 'world_view', 'globals_view', 'states_view', 'body_bytes')
 
-SETS_DIR = os.path.join(ROOT, 'tests', '_dummies', 'snapshots')
+GROUP = 'snapshots'
+SETS_DIR = os.path.join(fixtures.DUMMIES_DIR, GROUP)
+#: Набор фикстур этого захода по имени.
+set_dir = functools.partial(fixtures.set_dir, GROUP)
 #: Порог замера функций состояния в тестах: медленная фикстура держит 30 мс, обычная — микросекунды.
 WARNING_THRESHOLD = 0.02
-
-
-def set_dir(name):
-    path = os.path.join(SETS_DIR, name)
-    if not os.path.isdir(path):
-        raise FileNotFoundError(f'набора фикстур {name} нет: {path}')
-    return path
-
-
-def module_state(name):
-    """Модуль `state` фикстуры (`modules.<имя>.state`), уже импортированный её `init`."""
-    return sys.modules[f'modules.{name}.state']
 
 
 # --- вид мира по записям кадра: сравнение «до/после» загрузки без ссылок на живые объекты -------------------------

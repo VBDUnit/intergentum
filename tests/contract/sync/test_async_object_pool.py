@@ -12,6 +12,7 @@ from sync.async_floor import AsyncManualResetEvent
 from sync.async_pool import AsyncObjectPool
 from sync.errors import FloorViolationError, PoolClosedError, WaitExhaustedError
 from sync.threads import run_blocking
+from tests._support.waiting import wait_until_async
 from tests.contract.sync._support import QUANTUM, SyncAsyncContractCase, deadline_sanity
 
 
@@ -56,11 +57,8 @@ class _Factory:
 
 async def _until(predicate):
     """Отдать циклу такты, пока предикат не станет истинным (дедлайн — потолок теста)."""
-    sanity = deadline_sanity()
-    while not predicate():
-        if not sanity():
-            raise AssertionError('условие не наступило до дедлайна теста')
-        await asyncio.sleep(QUANTUM)
+    if not await wait_until_async(predicate):
+        raise AssertionError('условие не наступило до дедлайна теста')
 
 
 class AsyncObjectPoolTest(SyncAsyncContractCase):

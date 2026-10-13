@@ -52,7 +52,7 @@ class _StructuralMixin:
         return chunk
 
     def link_file(self, name='link.bin', seed=2, size=LINK_SIZE):
-        path = os.path.join(self._tmp_dir(), name)
+        path = os.path.join(self.tmp_dir(), name)
         with open(path, 'wb') as f:
             f.write(payload(size, seed))
         return path

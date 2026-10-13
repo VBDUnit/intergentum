@@ -6,22 +6,14 @@
 талоны процесса принадлежат создателю, а задачи можно давать из любого контекста. Уборка — аварийной остановкой,
 чтобы упавший тест не оставлял процессов. Каждое ожидание процесса ограничено `CHILD_DEADLINE`.
 """
-import asyncio
-
 from kernel.workers import MODE_PROCESS, STOP_EMERGENCY, RemoteWorker, RemoteWorkerPool
+from tests._support.waiting import CHILD_DEADLINE, within
 from tests.contract.kernel.transport_075._support import TransportAsyncContractCase, TransportContractCase, as_module
-from tests.contract.sync._support import DEADLINE
 
 __all__ = ['CHILD_DEADLINE', 'SAMPLES', 'LAZY_TARGET', 'within', 'as_module', 'WorkerAsyncCase', 'WorkerCase']
 
-#: Потолок ожидания одного действия с процессом-воркером (запуск интерпретатора на медленной машине CI — секунды).
-CHILD_DEADLINE = DEADLINE * 2
 SAMPLES = 'tests.contract.kernel.worker_pool.samples'
 LAZY_TARGET = 'tests.contract.kernel.worker_pool.lazy_target'
-
-
-async def within(coro, seconds=CHILD_DEADLINE):
-    return await asyncio.wait_for(coro, seconds)
 
 
 class _WorkerMixin:

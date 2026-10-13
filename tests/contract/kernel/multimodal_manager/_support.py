@@ -2,20 +2,13 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Опора contract-тестов менеджера мультимодальности (ТЗ 1.11г §4). Ядро — то же, что у тестов пула воркеров;
 эффекторы регистрирует модуль `demo` (идентичность из контекста). Пул менеджера гасится после каждого теста."""
-import asyncio
-
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Decoder, Processor
+from tests._support.waiting import CHILD_DEADLINE, within
 from tests.contract.kernel.transport_075._support import TransportAsyncContractCase, as_module
-from tests.contract.sync._support import DEADLINE
 
 __all__ = ['MultimodalAsyncCase', 'as_module', 'within', 'SAMPLES', 'CHILD_DEADLINE']
 
-CHILD_DEADLINE = DEADLINE * 2
 SAMPLES = 'tests.contract.kernel.multimodal_manager.samples'
-
-
-async def within(coro, seconds=CHILD_DEADLINE):
-    return await asyncio.wait_for(coro, seconds)
 
 
 class MultimodalAsyncCase(TransportAsyncContractCase):

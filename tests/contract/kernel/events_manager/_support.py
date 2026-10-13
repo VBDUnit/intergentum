@@ -3,10 +3,10 @@
 """Опора contract-тестов менеджера событий: ядро с событиями, «модули» кадрами контекста, критичность."""
 import dataclasses
 
-from kernel.action_context import ActionFrame, frame_scope
 from kernel.events import EventPayload, SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK
 from kernel.lock import atomic_operation
 from kernel.subsystem import KernelSubsystem
+from tests._support.frames import as_module
 from tests.contract.kernel.kernel_lock_and_context._support import (KernelAsyncContractCase, KernelContractCase,
                                                                      settings)
 
@@ -24,11 +24,6 @@ class Note(EventPayload):
     text: str = ''
     fixed: int = 0
     SUBSTITUTABLE = frozenset({'text'})
-
-
-def as_module(name):
-    """Кадр «функция модуля»: идентичность владельца подписки и эмитента берётся из контекста."""
-    return frame_scope(ActionFrame(kind='module_function', module=name))
 
 
 class Emitter(KernelSubsystem):
@@ -72,16 +67,6 @@ class _EventsMixin:
                             (FREE, SCOPE_OUTSIDE_LOCK), (FREE_2, SCOPE_OUTSIDE_LOCK)):
             kernel.events.kernel_register_event_kind_atomic(name, f'тестовый тип {name}', scope)
         return kernel
-
-    def notifications(self, kernel, code=None, severity=None):
-        ring = kernel.notifications.ring_snapshot()
-        return tuple(n for n in ring if (code is None or n.code == code) and (severity is None or n.severity == severity))
-
-    def assert_no_warnings(self, kernel, allowed=()):
-        """§13.5: WARNING+ не было, кроме явно перечисленных кодов."""
-        loud = [n for n in kernel.notifications.ring_snapshot()
-                if n.severity in ('WARNING', 'ERROR', 'CRITICAL') and n.code not in allowed]
-        self.assertEqual(loud, [], f'неожиданные оповещения: {[(n.code, n.payload) for n in loud]}')
 
 
 class EventsContractCase(_EventsMixin, KernelContractCase):

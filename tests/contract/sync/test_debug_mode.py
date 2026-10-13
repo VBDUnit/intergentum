@@ -3,7 +3,6 @@
 """`sync.settings.debug_mode()` — единственный источник режима отладки слоя (ревизия 1.1–1.10, этап 2):
 межпроцессный мьютекс и файловый мьютекс диапазона читают режим оттуда, а не своей копией."""
 import os
-import tempfile
 
 from sync import settings
 from sync.interprocess import InterprocessMutex
@@ -39,7 +38,7 @@ class DebugModeTest(SyncContractCase):
         self._history_appears_only_in_verbose(lambda tag: InterprocessMutex(name=f'ip-{tag}', world=os_world()))
 
     def test_file_range_mutex_takes_mode_from_settings(self):
-        path = os.path.join(tempfile.mkdtemp(prefix='fmaos-debug-mode-'), 'ranges.locks')
+        path = os.path.join(self.tmp_dir(), 'ranges.locks')
         lock_file = LockFile.open(path, create=True)
         self.addCleanup(lock_file.unlink)
         self._history_appears_only_in_verbose(lambda tag: FileRangeMutex(lock_file, 1, name=f'range-{tag}'))

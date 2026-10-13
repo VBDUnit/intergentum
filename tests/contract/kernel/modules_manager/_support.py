@@ -6,32 +6,24 @@
 из наборов фикстур `tests/_dummies/modules_manager/<набор>/` (ТЗ §2.6). Пакет модуля в процессе один —
 `modules.<имя>` — поэтому состояние фикстур читается из `sys.modules`, а журнал порядка сбрасывается перед тестом.
 """
+import functools
 import os
-import sys
 
 from tests._dummies.modules_manager import journal
-from tests.base import ROOT
-from tests.contract.kernel.data_units._support import UnitsAsyncContractCase, UnitsContractCase, as_module
+from tests._support import fixtures
+from tests._support.fixtures import module_state
+from tests._support.frames import as_module
+from tests.contract.kernel.data_units._support import UnitsAsyncContractCase, UnitsContractCase
 
 __all__ = ('ModulesContractCase', 'ModulesAsyncContractCase', 'as_module', 'set_dir', 'module_state', 'journal',
            'DUMMIES_DIR')
 
-#: Папка наборов фикстур и папка дамми-модуля (сам дамми лежит уровнем выше наборов).
-SETS_DIR = os.path.join(ROOT, 'tests', '_dummies', 'modules_manager')
-DUMMIES_DIR = os.path.join(ROOT, 'tests', '_dummies')
-
-
-def set_dir(name):
-    """Абсолютный путь набора фикстур — папка модулей одного сценария."""
-    path = os.path.join(SETS_DIR, name)
-    if not os.path.isdir(path):
-        raise FileNotFoundError(f'набора фикстур {name} нет: {path}')
-    return path
-
-
-def module_state(name):
-    """Модуль `state` фикстуры по внутреннему имени пакета (`modules.<имя>.state`), уже импортированный её `init`."""
-    return sys.modules[f'modules.{name}.state']
+#: Группа наборов фикстур этого захода и папка дамми-модуля (сам дамми лежит уровнем выше наборов).
+GROUP = 'modules_manager'
+SETS_DIR = os.path.join(fixtures.DUMMIES_DIR, GROUP)
+DUMMIES_DIR = fixtures.DUMMIES_DIR
+#: Набор фикстур этого захода по имени.
+set_dir = functools.partial(fixtures.set_dir, GROUP)
 
 
 class _ModulesMixin:

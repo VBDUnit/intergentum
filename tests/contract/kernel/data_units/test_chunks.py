@@ -117,7 +117,7 @@ class BinaryChunkReadingTest(UnitsAsyncContractCase):
     async def test_binary_chunk_from_file_and_shared_block_between_chunks(self):
         kernel = self.make_units_kernel()
         import os
-        path = os.path.join(self._tmp_dir(), 'data.bin')
+        path = os.path.join(self.tmp_dir(), 'data.bin')
         with open(path, 'wb') as f:
             f.write(b'q' * 300)
         chunk = await kernel.activities.kernel_create_binary_chunk_from_file_async(path, type_hint='application/x')

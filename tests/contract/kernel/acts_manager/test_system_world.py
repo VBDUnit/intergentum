@@ -12,9 +12,8 @@ from kernel.acts import names as act_names
 from kernel.events import FORM_SYNC
 from sync.os_world import os_world
 from sync.world import World
+from tests._support.waiting import CHILD_DEADLINE
 from tests.contract.kernel.acts_manager._support import ActsContractCase
-
-CHILD_DEADLINE = 10.0
 
 
 def _dead_child_pid():

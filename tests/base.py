@@ -6,11 +6,12 @@
 (`unittest.IsolatedAsyncioTestCase`, §13.7). Помощники живут в общей примеси `FmaosHelpers`,
 чтобы обе ветки давали один и тот же набор.
 
-Часть помощников — заглушки: они опираются на подсистемы ядра, которых ещё нет. Заглушка бросает
-`NotImplementedError` с адресом захода, который её закрывает; молчаливого «пока вернём True» нет —
-иначе тест, который думает, что проверил тишину, не проверит ничего (§4: молчаливых ошибок не бывает).
+Здесь — помощники, которым ядро не нужно (временный каталог) или приходит аргументом (оповещения); помощники с
+ядром и слоем `sync/` — пакет `tests/_support/` (ТЗ 1.15ж, этап 0.3). Ядро в этот файл не импортируется.
 """
 import os
+import shutil
+import tempfile
 import unittest
 
 #: Корень репозитория: `tests/base.py` -> `tests/` -> корень.
@@ -24,25 +25,24 @@ OUT_DIR = os.path.join(ROOT, 'tests', '_out')
 class FmaosHelpers:
     """Помощники, общие для синхронных и асинхронных тестов системы."""
 
-    def assert_silent(self):
-        """Ассерт по умолчанию (§13.5): оповещений уровня WARNING и выше не было.
+    def tmp_dir(self, prefix='tests-'):
+        """Временный каталог на тест; уборка — в cleanup, повторная уборка и чужое удаление — не ошибка."""
+        path = tempfile.mkdtemp(prefix=prefix)
+        self.addCleanup(shutil.rmtree, path, True)
+        return path
 
-        Реализуется в заходе 1.3 — вместе с `KernelNotifications`: помощник подписывается на
-        оповещения на время теста и падает, если пришло WARNING+, не перечисленное явно.
-        """
-        raise NotImplementedError(
-            'assert_silent ждёт заход 1.3 (KernelNotifications): реестр оповещений ещё не существует'
-        )
+    @staticmethod
+    def notifications(kernel, code=None, severity=None):
+        """Оповещения из кольца ядра, по коду и/или уровню (без фильтра — все)."""
+        ring = kernel.notifications.ring_snapshot()
+        return tuple(n for n in ring if (code is None or n.code == code) and (severity is None or n.severity == severity))
 
-    def dummy_time(self):
-        """Управляемые часы теста (§13.3-2): затенение атомарного акта `sys.time.now` дамми-телом.
-
-        Реализуется в заходе 1.5 — вместе с менеджером актов: до него затенять нечего, а спать
-        и ждать реального времени в тестах запрещено (§13.6).
-        """
-        raise NotImplementedError(
-            'dummy_time ждёт заход 1.5 (менеджер актов): затенять акт sys.time.now пока нечем'
-        )
+    def assert_no_warnings(self, kernel, allowed=()):
+        """Ассерт по умолчанию (§13.5): оповещений уровня WARNING и выше не было, кроме перечисленных кодов `allowed`."""
+        from kernel.notifications import SEVERITY_CRITICAL, SEVERITY_ERROR, SEVERITY_WARNING
+        loud = [n for n in kernel.notifications.ring_snapshot()
+                if n.severity in (SEVERITY_WARNING, SEVERITY_ERROR, SEVERITY_CRITICAL) and n.code not in allowed]
+        self.assertEqual(loud, [], f'неожиданные оповещения: {[(n.code, n.payload) for n in loud]}')
 
     def golden_path(self, name):
         """Путь к эталону `tests/golden/<name>`; отсутствие эталона — диагностируемая ошибка, не `None`."""

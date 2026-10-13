@@ -13,15 +13,10 @@ from kernel.snapshots import records as fr
 from sync.threads import spawn_thread
 from tests.contract.kernel.snapshots._support import _SnapshotsMixin
 from tests.contract.sync._support import deadline_sanity
+from tests._support.processes import process_alive
 from tests.stand.process_rooms._support import CHILD_DEADLINE, ProcessRoomStandCase, as_module, text, wait_until_async
 
 
-def _alive(pid):
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
 
 
 class FreezeStandTest(_SnapshotsMixin, ProcessRoomStandCase):
@@ -84,7 +79,7 @@ class FreezeStandTest(_SnapshotsMixin, ProcessRoomStandCase):
         context = self.context(kernel, notifications=False, through=True)
         await wait_until_async(lambda: False, 0.5)
         os.kill(pid_b, signal.SIGSTOP)
-        self.addCleanup(lambda: os.kill(pid_b, signal.SIGCONT) if _alive(pid_b) else None)
+        self.addCleanup(lambda: os.kill(pid_b, signal.SIGCONT) if process_alive(pid_b, kernel=kernel) else None)
         _tail, main = await self._frozen_i(kernel, context)
         self.assertEqual(fr.parse_header(main.records[0]).coherence, (COHERENCE_FROZEN, False, (room_b.value,)),
                          'снимок собран, остановленный мир назван')

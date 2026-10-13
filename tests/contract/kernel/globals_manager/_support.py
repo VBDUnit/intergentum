@@ -13,8 +13,9 @@ import os
 import threading
 import time
 
-from kernel.action_context import ActionFrame, frame_scope
 from kernel.kernel import Kernel
+from tests._support.frames import as_module
+from tests._support.waiting import CHILD_DEADLINE
 from tests.contract.kernel.kernel_lock_and_context._support import (KernelAsyncContractCase, KernelContractCase,
                                                                      settings)
 
@@ -24,15 +25,8 @@ CLUSTER = 64 * KIB
 #: Настройки глобальных в тестах (и корень, и дети берут одни и те же — раскладка сегмента общая).
 GLOBALS = dict(globals_cluster_bytes=CLUSTER, globals_min_free_clusters=2, globals_max_free_clusters=4,
                globals_max_clusters=64, globals_catalog_capacity=4096, globals_maintenance_period=0.005)
-#: Потолок ожидания дочернего процесса: спавн интерпретатора и сборка ядра — секунды, но конечны.
-CHILD_DEADLINE = 90.0
 #: Событие изменения глобальной переменной (реестр имён, арх 050).
 CHANGED = 'global_var_changed_non_atomic'
-
-
-def as_module(name):
-    """Идентичность модуля в контексте действия — как её поставит `ModuleContext` (заход 1.13)."""
-    return frame_scope(ActionFrame(kind='module_function', module=name))
 
 
 def act(kernel, name, *args):
@@ -252,9 +246,6 @@ class _GlobalsMixin:
 
     def snapshot(self, kernel, store='ordinary'):
         return kernel.globals.debug_snapshot()[store]
-
-    def notifications(self, kernel, code=None):
-        return tuple(n for n in kernel.notifications.ring_snapshot() if code is None or n.code == code)
 
 
 class GlobalsContractCase(_GlobalsMixin, KernelContractCase):

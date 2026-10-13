@@ -3,11 +3,11 @@
 """ТЗ 1.14 §4 п.5 (§1 п.8; 040 §5а): рассылка — волна во все каналы миров, пересылка мимо источника, дедуп по номеру
 волны, окно по числу и возрасту, без каналов — только локальное событие, текстовый канал вверх волну не несёт,
 потолок нагрузки."""
-import os
 
 from kernel.channels import BROADCAST_ARRIVED, BroadcastPayloadError
 from kernel.events import FORM_SYNC
 from kernel.modules.context import ModuleContext
+from tests._support.messages import token_bytes
 from tests.contract.kernel.process_rooms._support import (PROTOCOL_NATIVE, PROTOCOL_TEXT, ChannelsAsyncContractCase,
                                                           ChannelsContractCase, Peer, Wave, as_module, wait_until,
                                                           wait_until_async)
@@ -42,7 +42,7 @@ class BroadcastTest(ChannelsAsyncContractCase):
         seen = self._arrivals(kernel)
         _a, peer_a = self.world(kernel, 'a')
         _b, peer_b = self.world(kernel, 'b')
-        wave = Wave(os.urandom(16), 'test.from_a', 'данные')
+        wave = Wave(token_bytes(), 'test.from_a', 'данные')
         peer_a.send_object(wave)
         self.assertIsNotNone(await up.next_unit_async(lambda unit: Peer.is_wave(unit, 'test.from_a')), 'переслана вверх')
         self.assertIsNotNone(await peer_b.next_unit_async(lambda unit: Peer.is_wave(unit, 'test.from_a')), 'переслана соседу')
@@ -57,7 +57,7 @@ class BroadcastTest(ChannelsAsyncContractCase):
         kernel, _ = self.make_channels_kernel(broadcast_dedup_window_size=3)
         seen = self._arrivals(kernel)
         _a, peer_a = self.world(kernel, 'a')
-        waves = [Wave(os.urandom(16), f'test.w{index}', None) for index in range(4)]
+        waves = [Wave(token_bytes(), f'test.w{index}', None) for index in range(4)]
         for wave in waves:
             peer_a.send_object(wave)
         self.assertTrue(await wait_until_async(lambda: len(seen) == 4))
@@ -69,7 +69,7 @@ class BroadcastTest(ChannelsAsyncContractCase):
         kernel, _ = self.make_channels_kernel(broadcast_dedup_window_age=0.05)
         seen = self._arrivals(kernel)
         _a, peer_a = self.world(kernel, 'a')
-        wave = Wave(os.urandom(16), 'test.aged', None)
+        wave = Wave(token_bytes(), 'test.aged', None)
         peer_a.send_object(wave)
         self.assertTrue(await wait_until_async(lambda: len(seen) == 1))
         self.assertTrue(wait_until(lambda: not kernel.channels.dedup.contains(wave.wave_id)),
@@ -137,8 +137,8 @@ class ReaderThreadNeverTakesTheKernelLockTest(ChannelsContractCase):
         holder = spawn_thread(hold, sanity=deadline_sanity(), name='foreign_holder')
         self.assertTrue(taken.try_wait_for(2.0))
         deferred_before = kernel.deferred_tasks_count()
-        source.send_object(Wave(os.urandom(16), 'test.boom', {'k': 1}))
-        source.send_object(Wave(os.urandom(16), 'test.after', {'k': 2}))
+        source.send_object(Wave(token_bytes(), 'test.boom', {'k': 1}))
+        source.send_object(Wave(token_bytes(), 'test.after', {'k': 2}))
         relayed = peer_a.next_unit(lambda unit: Peer.is_wave(unit, 'test.after'), 1.0)
         self.assertIsNotNone(relayed, 'читатель не встал на замке: следующая волна переслана, пока мир стоит')
         self.assertEqual(kernel.lock.current_operation()[0], 'test.foreign_hold', 'и замок всё ещё у чужого потока')

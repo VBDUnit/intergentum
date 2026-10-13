@@ -2,8 +2,6 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Unit-тесты менеджера блоков: чистая политика такта, модель, настройки, наблюдатели (замысел автора)."""
 import os
-import shutil
-import tempfile
 import zlib
 
 from kernel.acts.builtin.block import watchers
@@ -139,8 +137,7 @@ class SettingsTest(FmaosTestCase):
 class WatchersTest(FmaosTestCase):
     def setUp(self):
         super().setUp()
-        self.dir = tempfile.mkdtemp(prefix='fmaos-watch-')
-        self.addCleanup(lambda: shutil.rmtree(self.dir, ignore_errors=True))
+        self.dir = self.tmp_dir()
 
     def _file(self, name, data=b'x' * 10):
         path = os.path.join(self.dir, name)

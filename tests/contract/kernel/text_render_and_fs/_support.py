@@ -57,11 +57,7 @@ class _FilesMixin:
     """Файлы теста — во временном каталоге, пишутся актом `fs.file.write` (внешний мир и в тестах — актами)."""
 
     def make_dir(self):
-        import shutil
-        import tempfile
-        path = tempfile.mkdtemp(prefix='fmaos-includes-')
-        self.addCleanup(lambda: shutil.rmtree(path, ignore_errors=True))
-        return path
+        return self.tmp_dir()
 
     @staticmethod
     def write(kernel, path, text, encoding='utf-8'):

@@ -13,9 +13,7 @@ from kernel.serialization.structural import (BODY_FILE_REF, RECIPIENT_PROCESS_WI
                                              PackContext)
 from tests.contract.kernel.structural_serialization._support import (COLD_SIZE, LINK_SIZE, StructuralAsyncContractCase,
                                                                      as_module, modes, payload)
-from tests.contract.sync._support import DEADLINE
-
-CHILD_DEADLINE = DEADLINE * 4
+from tests._support.waiting import CHILD_DEADLINE
 
 
 def _child_reads(block, conn):

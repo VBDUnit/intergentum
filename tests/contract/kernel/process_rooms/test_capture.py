@@ -6,6 +6,7 @@ import asyncio
 
 from kernel.channels import BROADCAST_ARRIVED, StdioCaptureError, StdioHandleClosedError, StdioHandleContext
 from kernel.events import FORM_SYNC
+from tests._support.messages import token_bytes
 from tests.contract.kernel.process_rooms._support import (DEADLINE, PROTOCOL_NATIVE, ChannelsAsyncContractCase, Peer,
                                                           Wave, as_module, module_state, set_dir, text, wait_until, wait_until_async)
 
@@ -68,8 +69,7 @@ class CaptureTest(ChannelsAsyncContractCase):
         self._load(kernel, 'nobody')
         for index in range(5):
             peer.send_message(text(f'никому {index}'))
-        import os
-        peer.send_object(Wave(os.urandom(16), 'test.after', None))
+        peer.send_object(Wave(token_bytes(), 'test.after', None))
         self.assertTrue(await wait_until_async(lambda: len(seen) == 1), 'волны ходят и без владельца')
         self.assertTrue(wait_until(lambda: kernel.channels.uplink.messages_pending() == 0))
         self.assertEqual(len(self.notifications(kernel, 'channels.no_owner')), 1, 'одно оповещение на режим')

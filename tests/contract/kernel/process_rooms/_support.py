@@ -8,24 +8,25 @@
 нативным протоколом 075, каким пользуется ядро, и видит каждую единицу отдельно (по ней проверяется разделение
 потоков). Настоящие процессы — в стенде `tests/stand/process_rooms/`.
 """
+import functools
 import os
-import sys
 
 from kernel.channels import PROTOCOL_NATIVE, PROTOCOL_TEXT, ChannelEndpoint, UplinkSpec
 from kernel.channels.kinds import Finish, LaunchParams, Wave
-from kernel.entities.chunks import TextChunk
-from kernel.entities.message import Message
 from kernel.kernel import Kernel
 from kernel.serialization.structural import KernelUnpackContext, PackModes, RECIPIENT_PROCESS_WITH_KERNEL
 from kernel.transport import KIND_ERROR, KIND_MESSAGE, KIND_OBJECT, NativeTransportProtocol, TextTransportProtocol
 from sync.collections_concurrent import ConcurrentQueue
 from sync.errors import WaitExhaustedError
 from sync.signals import AutoResetEvent
-from tests.base import ROOT
-from tests.contract.kernel.data_units._support import HEADER, PERIOD, THRESHOLD, as_module
+from tests._support import fixtures
+from tests._support.fixtures import module_state
+from tests._support.frames import as_module
+from tests._support.messages import text
+from tests._support.waiting import DEADLINE, wait_until, wait_until_async
+from tests.contract.kernel.data_units._support import HEADER, PERIOD, THRESHOLD
 from tests.contract.kernel.kernel_lock_and_context._support import settings
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase, ToolsContractCase, TICK
-from tests.contract.sync._support import DEADLINE, wait_until
 
 __all__ = ('PROTOCOL_NATIVE', 'PROTOCOL_TEXT', 'Finish', 'LaunchParams', 'Wave', 'DEADLINE', 'wait_until',
            'wait_until_async',
@@ -35,35 +36,9 @@ __all__ = ('PROTOCOL_NATIVE', 'PROTOCOL_TEXT', 'Finish', 'LaunchParams', 'Wave',
 #: Шаг ожидания конечной точки в памяти: малый, чтобы потоки канала просыпались быстро.
 STEP = 0.01
 #: Наборы модулей-фикстур этого захода.
-SETS_DIR = os.path.join(ROOT, 'tests', '_dummies', 'process_rooms')
-
-
-async def wait_until_async(predicate, seconds=DEADLINE):
-    """`wait_until` для асинхронного теста: шаг — `asyncio.sleep`, цикл событий живёт (сток, таймеры)."""
-    import asyncio
-    import time
-    stop = time.monotonic() + seconds
-    while not predicate():
-        if time.monotonic() >= stop:
-            return False
-        await asyncio.sleep(STEP)
-    return True
-
-
-def set_dir(name):
-    path = os.path.join(SETS_DIR, name)
-    if not os.path.isdir(path):
-        raise FileNotFoundError(f'набора фикстур {name} нет: {path}')
-    return path
-
-
-def module_state(name):
-    """Модуль `state` фикстуры (`modules.<имя>.state`), уже импортированный её `init`."""
-    return sys.modules[f'modules.{name}.state']
-
-
-def text(*parts, author=None, identifier=None):
-    return Message(tuple(TextChunk(part) for part in parts), author=author, identifier=identifier)
+GROUP = 'process_rooms'
+SETS_DIR = os.path.join(fixtures.DUMMIES_DIR, GROUP)
+set_dir = functools.partial(fixtures.set_dir, GROUP)
 
 
 class MemoryEndpoint(ChannelEndpoint):
@@ -242,7 +217,7 @@ class _ChannelsMixin:
                       block_swap_period=PERIOD, block_swap_start_percent=100, block_swap_start_bytes=1,
                       block_swap_target_percent=100, block_swap_target_bytes=1 << 40,
                       block_swap_hysteresis_percent=100, block_swap_hysteresis_bytes=1 << 30,
-                      block_swap_dir=self._tmp_dir(), tools_timeout_tick=TICK, kernel_language='en')
+                      block_swap_dir=self.tmp_dir(), tools_timeout_tick=TICK, kernel_language='en')
         kernel_args = {key: overrides.pop(key) for key in ('boot_reads', 'bootlog_path') if key in overrides}
         values.update(overrides)
         peer = None

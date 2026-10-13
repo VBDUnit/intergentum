@@ -10,6 +10,7 @@ import unittest
 from kernel import system_acts
 from kernel.entities.activity import ToolLaunchParams
 from kernel.world_lock import WorldLockAbortedError
+from tests._support.processes import process_alive
 from tests.stand.process_rooms._support import (CHILD_DEADLINE, ProcessRoomStandCase, as_module, text,
                                                 wait_until_async)
 
@@ -107,7 +108,7 @@ class WorldLockStandTest(ProcessRoomStandCase):
         room_b, b_root = await self._named_child(kernel, 'b_root_id')
         pid_b = kernel.globals.kernel_global_try_get_atomic('b_root_id_pid')[1]
         os.kill(pid_b, signal.SIGSTOP)
-        self.addCleanup(lambda: os.kill(pid_b, signal.SIGCONT) if _alive(pid_b) else None)
+        self.addCleanup(lambda: os.kill(pid_b, signal.SIGCONT) if process_alive(pid_b, kernel=kernel) else None)
         with as_module('tester'):
             token = await kernel.world_lock.kernel_world_lock_acquire_async(CHILD_DEADLINE)
         from sync.threads import spawn_thread
@@ -130,9 +131,3 @@ class WorldLockStandTest(ProcessRoomStandCase):
         self.assertEqual(kernel.rooms.exit_code_of(room_a), 0, 'мир a после «отомри» жил штатно')
 
 
-def _alive(pid):
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True

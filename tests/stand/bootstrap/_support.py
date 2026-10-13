@@ -8,6 +8,8 @@ import shutil
 import tempfile
 
 from kernel.transport import ChildProcess
+from tests._support.fixtures import toml_value
+from tests._support.processes import process_alive
 from tests.base import ROOT
 from tests.stand.process_rooms._support import CHILD_DEADLINE, ProcessRoomStandCase
 
@@ -31,29 +33,9 @@ def _remove_dead_sets():
     if not os.path.isdir(PARENT_SETS):
         return
     for name in os.listdir(PARENT_SETS):
-        if name.isdigit() and int(name) != os.getpid() and _process_alive(int(name)):
+        if name.isdigit() and int(name) != os.getpid() and process_alive(int(name)):
             continue
         shutil.rmtree(os.path.join(PARENT_SETS, name), ignore_errors=True)
-
-
-def _process_alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def _toml_value(value):
-    if isinstance(value, bool):
-        return 'true' if value else 'false'
-    if isinstance(value, (int, float)):
-        return repr(value)
-    if isinstance(value, dict):
-        return '{ ' + ', '.join(f'{key} = {_toml_value(item)}' for key, item in value.items()) + ' }'
-    return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
 class BootstrapStandCase(ProcessRoomStandCase):
@@ -84,7 +66,7 @@ class BootstrapStandCase(ProcessRoomStandCase):
                 kept.append(line)
         for section, values in sections.items():
             kept.append(f'[{section}]')
-            kept.extend(f'{key} = {_toml_value(value)}' for key, value in values.items())
+            kept.extend(f'{key} = {toml_value(value)}' for key, value in values.items())
         with open(settings, 'w', encoding='utf-8') as stream:
             stream.write('\n'.join(kept) + '\n')
         swap = swap_dir or os.path.join(folder, 'swap')
@@ -92,7 +74,7 @@ class BootstrapStandCase(ProcessRoomStandCase):
             os.makedirs(swap)
         global_settings = os.path.join(folder, 'global_settings.toml')
         with open(global_settings, 'w', encoding='utf-8') as stream:
-            stream.write(f'block_swap_dir = {_toml_value(swap)}\nkernel_language = "en"\n')
+            stream.write(f'block_swap_dir = {toml_value(swap)}\nkernel_language = "en"\n')
         return target, global_settings
 
     def parent_set(self):

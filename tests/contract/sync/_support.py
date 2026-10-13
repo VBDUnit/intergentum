@@ -5,26 +5,15 @@
 Правила `general-coding` §13.3-2: тесты не спят реального времени — ожидания идут примитивами слоя с
 малым квантом и `sanity` по событию или дедлайну теста; отладочный режим слоя — `verbose`.
 """
-import time
-
 from sync import settings as sync_settings
-from sync.base import SpinWait
+from tests._support.waiting import DEADLINE, QUANTUM, deadline_sanity, wait_until
 from tests.base import FmaosAsyncTestCase, FmaosTestCase
 
-#: Квант ожидания в тестах: 5 мс — достаточно мал, чтобы ошибка «не позже одного кванта» была видна
-#: миллисекундами, и достаточно велик, чтобы не превращать ожидание в spin на медленной машине CI.
-QUANTUM = 0.005
+__all__ = ('QUANTUM', 'MASS_QUANTUM', 'DEADLINE', 'deadline_sanity', 'wait_until', 'die_holding', 'expect_exhausted',
+           'SyncContractCase', 'SyncAsyncContractCase')
+
 #: Квант для тестов с тысячей потоков — см. `_configure_mass`.
 MASS_QUANTUM = 0.1
-#: Потолок любого ожидания в тесте: 20 с — на порядок больше самого долгого честного ожидания
-#: (спавн процесса ~1 с), но конечный: зависший тест обязан упасть с диагнозом, а не висеть в CI.
-DEADLINE = 20.0
-
-
-def deadline_sanity(seconds=DEADLINE):
-    """`sanity` теста: ожидание осмысленно, пока не вышел дедлайн (не «вечно»)."""
-    stop_at = time.monotonic() + seconds
-    return lambda: time.monotonic() < stop_at
 
 
 def die_holding(test, acquire, fillers=0):
@@ -70,20 +59,6 @@ def expect_exhausted(test, action, ceiling=1.0):
     handle = spawn_thread(body, sanity=deadline_sanity(), name='waiter')
     test.assertTrue(wait_until(handle.is_done, ceiling), 'ожидающий не получил ошибку за потолок: sanity — константа')
     test.assertIsInstance(outcome[0], WaitExhaustedError, repr(outcome))
-
-
-def wait_until(predicate, seconds=DEADLINE):
-    """Дождаться истинности предиката лестницей `SpinWait` (без сна на фиксированное время).
-
-    Возвращает `True`, если дождались, `False` — если вышел дедлайн; ассерт делает вызывающий.
-    """
-    spin = SpinWait()
-    stop_at = time.monotonic() + seconds
-    while not predicate():
-        if time.monotonic() >= stop_at:
-            return False
-        spin.spin_once()
-    return True
 
 
 class _SyncSettingsMixin:

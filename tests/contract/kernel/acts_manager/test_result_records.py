@@ -6,7 +6,6 @@
 import collections
 import datetime
 import os
-import tempfile
 
 from kernel.acts import ActProtocolError, boundary
 from kernel.acts import names as act_names
@@ -40,8 +39,7 @@ class ResultRecordsTest(ActsContractCase):
     def test_builtin_acts_return_the_records(self):
         kernel = self.make_acts_kernel()
         get = kernel.acts.kernel_get_act_atomic
-        folder = tempfile.mkdtemp(prefix='fmaos-records-')
-        self.addCleanup(lambda: __import__('shutil').rmtree(folder, ignore_errors=True))
+        folder = self.tmp_dir()
         path = os.path.join(folder, 'a.bin')
         get(act_names.FS_FILE_WRITE_ACT_NAME).run(path, b'hello')
         info = get(act_names.FS_FILE_INFO_ACT_NAME).run(path).value

@@ -7,8 +7,7 @@ import tracemalloc
 
 from kernel.transport import ChildProcess, TransportClosedError, TransportProtocolError
 from tests.contract.kernel.transport_075._support import TransportAsyncContractCase, as_module, payload
-from tests.stand.transport.test_child_process import (CHILD_DEADLINE, NATIVE_CHILD, ROOT, _close_as_owner, _env,
-                                                       _within)
+from tests.stand.transport._support import CHILD_DEADLINE, NATIVE_CHILD, ROOT, close_as_owner, env, within
 
 BIG = 16 * 1024 * 1024
 
@@ -16,10 +15,10 @@ BIG = 16 * 1024 * 1024
 class TransportChaosTest(TransportAsyncContractCase):
     async def _spawn(self, kernel):
         with as_module('owner'):
-            child = await ChildProcess.spawn_async(kernel, NATIVE_CHILD, cwd=ROOT, env=_env(), name='chaos-child')
+            child = await ChildProcess.spawn_async(kernel, NATIVE_CHILD, cwd=ROOT, env=env(), name='chaos-child')
             link = self.transceiver(child.channel(), self.native_protocol(kernel), kernel=kernel,
                                     alive=child.alive_non_atomic, name='chaos')
-        self.addAsyncCleanup(_close_as_owner, child, link)
+        self.addAsyncCleanup(close_as_owner, child, link)
         return child, link
 
     async def test_child_dies_mid_unit(self):
@@ -28,8 +27,8 @@ class TransportChaosTest(TransportAsyncContractCase):
         with as_module('owner'):
             await link.send_object_async({'cmd': 'die_mid_unit'})
             with self.assertRaises((TransportProtocolError, TransportClosedError)):
-                await _within(link.pop_object_async())
-            self.assertEqual(await _within(child.wait_async(CHILD_DEADLINE)), 9)
+                await within(link.pop_object_async())
+            self.assertEqual(await within(child.wait_async(CHILD_DEADLINE)), 9)
 
     async def test_garbage_in_channel_closes_link_but_process_stays_manageable(self):
         kernel = self.make_transport_kernel()
@@ -37,12 +36,12 @@ class TransportChaosTest(TransportAsyncContractCase):
         with as_module('owner'):
             await link.send_object_async({'cmd': 'garbage'})
             with self.assertRaises(TransportProtocolError) as caught:
-                await _within(link.pop_object_async())
+                await within(link.pop_object_async())
             self.assertIsNotNone(caught.exception.position)
             self.assertTrue(link.is_closed)
             self.assertTrue(child.alive_non_atomic())
             self.assertTrue(await child.kill_async())
-            self.assertIsNotNone(await _within(child.wait_async(CHILD_DEADLINE)))
+            self.assertIsNotNone(await within(child.wait_async(CHILD_DEADLINE)))
 
     async def test_big_units_both_ways_without_pipe_deadlock(self):
         kernel = self.make_transport_kernel()
@@ -56,7 +55,7 @@ class TransportChaosTest(TransportAsyncContractCase):
                 tracemalloc.reset_peak()
                 before, _ = tracemalloc.get_traced_memory()
                 await link.send_object_async({'cmd': 'big', 'size': BIG})
-                received = await _within(link.pop_object_async(), CHILD_DEADLINE * 4)
+                received = await within(link.pop_object_async(), CHILD_DEADLINE * 4)
                 _, peak_receive = tracemalloc.get_traced_memory()
                 self.assertEqual(received['chunk'].size, BIG)
                 del received
@@ -65,7 +64,7 @@ class TransportChaosTest(TransportAsyncContractCase):
                 tracemalloc.reset_peak()
                 before_send, _ = tracemalloc.get_traced_memory()
                 echoed_task = asyncio.ensure_future(link.send_object_async({'c': chunk}))
-                mirror = await _within(link.pop_object_async(), CHILD_DEADLINE * 4)
+                mirror = await within(link.pop_object_async(), CHILD_DEADLINE * 4)
                 await echoed_task
                 _, peak_send = tracemalloc.get_traced_memory()
             finally:

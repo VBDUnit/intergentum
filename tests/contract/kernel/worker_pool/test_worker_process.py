@@ -4,7 +4,6 @@
 таймаут без повтора, смерть, одна задача за раз, задачи из чужого контекста, три режима остановки."""
 import asyncio
 import os
-import tempfile
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.serialization.structural import BODY_FILE_REF, RECIPIENT_PROCESS_WITHOUT_KERNEL, PackModes
@@ -80,7 +79,7 @@ class ProcessWorkerTest(WorkerAsyncCase):
     async def test_timeout_kills_and_never_repeats(self):
         kernel = self.make_worker_kernel()
         worker = self.worker(kernel)
-        witness = os.path.join(tempfile.mkdtemp(prefix='fmaos-worker-'), 'witness.txt')
+        witness = os.path.join(self.tmp_dir(), 'witness.txt')
         outcomes = []
         with self.assertRaises(RemoteTaskTimeoutError):
             await within(worker.run_async(samples.hang_with_witness, (witness,), timeout=QUANTUM * 50,

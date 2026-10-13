@@ -12,9 +12,8 @@ from sync.interprocess import InterprocessManualResetEvent, InterprocessMutex
 from sync.os_world import os_world
 from sync.processes import LinuxProcessInspector, process_inspector
 from sync.world import ProcessIdentity, World
+from tests._support.waiting import CHILD_DEADLINE
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
-
-CHILD_DEADLINE = 10.0
 
 
 def fake_world(**overrides):

@@ -3,7 +3,6 @@
 """Помощники тел встроенных актов `fs.*` и `block.*` — один модуль (ревизия 1.1–1.10, этап 8, F-09; арх 041 §2:
 тело — функция без замыканий, общий модуль-помощник замыканий не создаёт)."""
 import os
-import tempfile
 
 from kernel.acts.builtin import _shared, block, fs
 from tests.contract.kernel.acts_manager._support import ActsAsyncContractCase, as_module
@@ -14,8 +13,7 @@ SHARED = ('check_path', 'check_bytes', 'diag', 'deadline_sanity', 'open_at', 're
 class BuiltinSharedHelpersTest(ActsAsyncContractCase):
     def setUp(self):
         super().setUp()
-        self.dir = tempfile.mkdtemp(prefix='fmaos-shared-')
-        self.addCleanup(lambda: __import__('shutil').rmtree(self.dir, ignore_errors=True))
+        self.dir = self.tmp_dir()
 
     def test_domains_import_the_same_helpers(self):
         for name in SHARED:

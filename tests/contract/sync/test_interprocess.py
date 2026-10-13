@@ -14,10 +14,8 @@ from sync.errors import WaitExhaustedError
 from sync.interprocess import (InterprocessManualResetEvent, InterprocessMutex,
                                InterprocessReadWriteLock, InterprocessSemaphore)
 from sync.os_world import os_world
+from tests._support.waiting import CHILD_DEADLINE
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
-
-#: Сколько ждать старта дочернего процесса: спавн интерпретатора — секунды на медленном CI, но конечен.
-CHILD_DEADLINE = 60.0
 
 
 def _stay_forever(sanity_seconds):

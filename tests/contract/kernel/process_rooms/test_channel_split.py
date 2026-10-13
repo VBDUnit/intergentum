@@ -7,6 +7,7 @@ import asyncio
 from kernel.channels import BROADCAST_ARRIVED, StdioHandleContext
 from kernel.events import FORM_SYNC
 from kernel.serialization.record import Record
+from tests._support.messages import token_bytes
 from tests.contract.kernel.process_rooms._support import (DEADLINE, PROTOCOL_TEXT, ChannelsAsyncContractCase, Finish,
                                                           LaunchParams, Peer, Wave, as_module, text,
                                                           wait_until_async)
@@ -19,8 +20,7 @@ def _launch():
 
 
 def _wave(kind='test.ping', payload=None):
-    import os
-    return Wave(os.urandom(16), kind, payload)
+    return Wave(token_bytes(), kind, payload)
 
 
 class SplitTest(ChannelsAsyncContractCase):

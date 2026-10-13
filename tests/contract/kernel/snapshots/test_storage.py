@@ -18,7 +18,7 @@ BODY = payload(2500, seed=9)
 
 class StorageTest(_StructuralMixin, SnapshotsAsyncContractCase):
     def _dirs(self):
-        base = self._tmp_dir()
+        base = self.tmp_dir()
         bodies = os.path.join(base, 'bodies')
         return base, bodies
 

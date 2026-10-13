@@ -10,17 +10,9 @@ from kernel.notifications import SEVERITY_INFO
 from kernel.workers import (STOP_EMERGENCY, WORKER_ACQUIRED, WORKER_DIED, WORKER_DISCARDED, WORKER_EVENTS,
                             WORKER_RELEASED, WORKER_STARTED, WORKER_STOPPED, WORKER_TASK_FINISHED,
                             WORKER_TASK_STARTED, RemoteWorkerDiedError)
+from tests._support.processes import process_alive
 from tests.contract.kernel.worker_pool import objects, samples
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, as_module, within
-
-
-def _process_gone(pid):
-    """Процесс завершён: его нет или он зомби (ждёт уборки родителем)."""
-    try:
-        with open(f'/proc/{pid}/stat', encoding='ascii') as stat:
-            return stat.read().rsplit(')', 1)[1].split()[0] == 'Z'
-    except FileNotFoundError:
-        return True
 
 
 class PoolEventsTest(WorkerAsyncCase):
@@ -90,12 +82,12 @@ class ProcessGroupTest(WorkerAsyncCase):
         kernel = self.make_worker_kernel()
         worker = self.worker(kernel)
         grandchild = await within(worker.run_async(objects.spawn_grandchild))
-        self.assertFalse(_process_gone(grandchild))
+        self.assertFalse(not process_alive(grandchild, kernel=kernel))
         await within(worker.stop_async(STOP_EMERGENCY))
         for _ in range(50):
-            if _process_gone(grandchild):
+            if not process_alive(grandchild, kernel=kernel):
                 break
             await asyncio.sleep(0.1)
-        self.assertTrue(_process_gone(grandchild), 'внук воркера убит вместе с группой')
-        if not _process_gone(grandchild):
+        self.assertTrue(not process_alive(grandchild, kernel=kernel), 'внук воркера убит вместе с группой')
+        if not not process_alive(grandchild, kernel=kernel):
             os.kill(grandchild, 9)

@@ -3,10 +3,10 @@
 """ТЗ 1.15 §3 1.15а п.4, 6, 7 (040 §5б поточная тропа; записка §1.2, §1.5): «замри» берёт замок потоком-держателем,
 «залочился» несёт число дочерних миров, «делай X» исполняет держатель, «отомри» отпускает, без «отомри» — самоотпуск;
 читатель канала при замершем мире не блокирован; чужой токен — тишина."""
-import os
 
 from kernel.entities.activity import AgentActivityParams
 from sync.threads import spawn_thread
+from tests._support.messages import token_bytes
 from tests.contract.kernel.world_lock._support import (WAVE_DO, WAVE_DONE, WAVE_EXPIRED, WAVE_FREEZE, WAVE_FROZEN,
                                                        WAVE_THAW, WAVE_THAWED, Peer, Wave, WorldLockContractCase,
                                                        as_module, is_lock_request, token_bytes, wait_until, wave)
@@ -129,7 +129,7 @@ class FreezeHolderTest(WorldLockContractCase):
         """Читатель канала замок ядра не берёт (записка §1.2): волна, пришедшая в замерший мир, пересылается сразу."""
         kernel, _room, peers, source, token, _ = self._frozen_kernel(children=1)
         self.wave_from(peers[0], WAVE_FREEZE)
-        source.send_object(Wave(os.urandom(16), 'test.during_freeze', {'k': 1}))
+        source.send_object(Wave(token_bytes(), 'test.during_freeze', {'k': 1}))
         relayed = self.wave_from(peers[0], 'test.during_freeze', 1.0)
         self.assertIsNotNone(relayed, 'переслана, пока мир стоит')
         self.assertEqual(kernel.lock.current_operation()[0], HOLD, 'и мир всё ещё стоит')

@@ -6,11 +6,11 @@
 или родителя (канал вверх) — видит объекты `WorldRequest` / `WorldReply` / `SubtreeReport` единицами и отвечает ими
 руками. Идентичности изображаемых миров — кортежи той же формы, что у настоящих (сегмент, pid корня, жетон, pid).
 """
-import os
 
 from kernel.channels.kinds import (REPORT_ATTACHED, SCOPE_TREE, SCOPE_WORLD, SubtreeReport, WorldReply,
                                    WorldRequest)
 from kernel.transport import KIND_OBJECT
+from tests._support.messages import token_bytes
 from tests.contract.kernel.process_rooms._support import (DEADLINE, PROTOCOL_NATIVE, ChannelsAsyncContractCase,
                                                           ChannelsContractCase, Peer, as_module, wait_until,
                                                           wait_until_async)
@@ -34,7 +34,7 @@ def identity(pid, root=1):
 def request(kind, *, scope=SCOPE_TREE, target=None, payload=None, initiator=identity(101), deadline=1.0, reply=True,
             request_id=None):
     """Запрос от собеседника: номер случайный, инициатор — изображаемый мир."""
-    return WorldRequest(request_id or os.urandom(16), initiator, scope, target, kind, payload, deadline, reply)
+    return WorldRequest(request_id or token_bytes(), initiator, scope, target, kind, payload, deadline, reply)
 
 
 def reply_to(req, world, *, result=None, error=None, forwarded=0):

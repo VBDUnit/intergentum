@@ -15,7 +15,7 @@ from tests.contract.kernel.process_rooms._support import ChannelsContractCase
 
 class SmallFileReaderTest(ChannelsContractCase):
     def _file(self, name, data):
-        path = os.path.join(self._tmp_dir(), name)
+        path = os.path.join(self.tmp_dir(), name)
         with open(path, 'wb') as stream:
             stream.write(data)
         return path
@@ -39,7 +39,7 @@ class SmallFileReaderTest(ChannelsContractCase):
     def test_missing_file_and_bad_toml_are_diagnosable(self):
         reader = SmallFileReader(max_bytes=1024, trace=io.StringIO())
         with self.assertRaises(SmallFileReaderError):
-            reader.read_bytes(os.path.join(self._tmp_dir(), 'нет.toml'), 'настройки ядра')
+            reader.read_bytes(os.path.join(self.tmp_dir(), 'нет.toml'), 'настройки ядра')
         bad = self._file('bad.toml', b'= = =')
         with self.assertRaises(SmallFileReaderError):
             reader.read_toml(bad, 'настройки ядра')
@@ -48,7 +48,7 @@ class SmallFileReaderTest(ChannelsContractCase):
 class BootRecordTest(ChannelsContractCase):
     def test_kernel_seals_reads_its_bootlog_write_and_lines_until_boot_complete(self):
         reads = (FileRead('/etc/global_settings.toml', b'a = 1\n'),)
-        bootlog = os.path.join(self._tmp_dir(), 'boot.log')
+        bootlog = os.path.join(self.tmp_dir(), 'boot.log')
         kernel, _ = self.make_channels_kernel(attach=False, boot_reads=reads, bootlog_path=bootlog)
         record = kernel.kernel_get_boot_record_atomic()
         self.assertIsInstance(record, BootRecord)

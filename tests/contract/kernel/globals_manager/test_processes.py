@@ -4,8 +4,6 @@
 убийство процесса под нагрузкой — следующий писатель проходит, хранилище цело; пауза — идемпотентна, ребёнок видит
 флаг мгновенно; префикс `kernel_` действует и в ребёнке."""
 import os
-import shutil
-import tempfile
 import time
 
 from tests.contract.kernel.globals_manager._support import CLUSTER, Child, GlobalsContractCase, act
@@ -36,8 +34,7 @@ class ChildEnvironmentTest(GlobalsContractCase):
     def test_child_with_another_tmpdir_still_finds_the_lock_file(self):
         """Путь файла замков ребёнок берёт из шапки сегмента, а не из своего `TMPDIR` (окружения могут различаться)."""
         kernel = self.make_globals_kernel()
-        other = tempfile.mkdtemp(prefix='fmaos-other-tmp-')
-        self.addCleanup(shutil.rmtree, other, True)
+        other = self.tmp_dir()
         saved = os.environ.get('TMPDIR')
         os.environ['TMPDIR'] = other
         try:

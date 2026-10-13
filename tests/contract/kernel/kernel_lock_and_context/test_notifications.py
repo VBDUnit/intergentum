@@ -5,7 +5,6 @@
 (единственная тропа без актов — актов ещё нет), после старта — только актом `fs.file.append` вне замка ядра
 (акт не атомарной ступени из-под `KernelLock` не зовётся — арх 041 §2), строки — в порядке рождения."""
 import os
-import tempfile
 
 from kernel.acts import ACT_RUN_BEFORE
 from kernel.acts import names as act_names
@@ -18,9 +17,7 @@ from tests.contract.sync._support import wait_until
 
 class NotificationsTest(KernelContractCase):
     def _log_path(self):
-        folder = tempfile.mkdtemp(prefix='fmaos-bootlog-')
-        self.addCleanup(lambda: __import__('shutil').rmtree(folder, ignore_errors=True))
-        return os.path.join(folder, 'boot.log')
+        return os.path.join(self.tmp_dir(), 'boot.log')
 
     @staticmethod
     def _text(path):

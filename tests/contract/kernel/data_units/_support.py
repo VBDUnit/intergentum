@@ -8,15 +8,12 @@
 тестах — кадр `module_function` в контексте действия (`as_module`), как это сделает `ModuleContext` (1.13).
 """
 import asyncio
-import shutil
-import tempfile
 
-from kernel.action_context import ActionFrame, frame_scope
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
-from kernel.entities.chunks import TextChunk
-from kernel.entities.message import Message
 from kernel.events import FORM_SYNC
 from kernel.kernel import Kernel
+from tests._support.frames import as_activity, as_module
+from tests._support.messages import text as text_message
 from tests.contract.kernel.kernel_lock_and_context._support import (KernelAsyncContractCase, KernelContractCase,
                                                                      settings)
 
@@ -26,10 +23,6 @@ HEADER = 64
 THRESHOLD = 4096
 #: Период фонового такта — час: за тест таймер сам не сработает.
 PERIOD = 3600.0
-
-
-def as_module(name):
-    return frame_scope(ActionFrame(kind='module_function', module=name))
 
 
 async def _never_returns(**kwargs):
@@ -53,21 +46,7 @@ def _ensure_tool(kernel, name, arguments, module):
                                           default_timeout=0)
 
 
-def as_activity(module, activity_id, room_id=None):
-    """Кадр тела тула: активность и комната в контексте (автор сообщения по умолчанию — отсюда)."""
-    return frame_scope(ActionFrame(kind='tool_body', module=module, activity=activity_id, room=room_id))
-
-
-def text_message(text, author=None):
-    return Message((TextChunk(text),), author=author)
-
-
 class _UnitsMixin:
-    def _tmp_dir(self):
-        path = tempfile.mkdtemp(prefix='fmaos-units-')
-        self.addCleanup(lambda: shutil.rmtree(path, ignore_errors=True))
-        return path
-
     def make_units_kernel(self, attach=True, launch=None, **overrides):
         """Ядро на тест; `attach=False` — без сигнала «цикл запущен» даже под работающим циклом (тесты автоприцепа);
         `launch` — конфигурация запуска (процессные комнаты требуют её)."""
@@ -75,7 +54,7 @@ class _UnitsMixin:
                       block_swap_period=PERIOD, block_swap_start_percent=100, block_swap_start_bytes=1,
                       block_swap_target_percent=100, block_swap_target_bytes=1 << 40,
                       block_swap_hysteresis_percent=100, block_swap_hysteresis_bytes=1 << 30,
-                      block_swap_dir=self._tmp_dir())
+                      block_swap_dir=self.tmp_dir())
         values.update(overrides)
         kernel = Kernel(settings=settings(**values), launch=launch)
         self.addCleanup(lambda: kernel.shutdown() if kernel.is_alive() else None)
@@ -113,20 +92,12 @@ class _UnitsMixin:
     @staticmethod
     def add(kernel, activity_id, text, author=None, module='tester'):
         with as_module(module):
-            return kernel.activities.kernel_add_message_atomic(activity_id, text_message(text, author))
+            return kernel.activities.kernel_add_message_atomic(activity_id, text_message(text, author=author))
 
     def subscribe(self, kernel, event, handler, module='watcher', priority=0):
         with as_module(module):
             return kernel.events.kernel_subscribe_atomic(event, handler, FORM_SYNC, priority)
 
-    def notifications(self, kernel, code=None, severity=None):
-        ring = kernel.notifications.ring_snapshot()
-        return tuple(n for n in ring if (code is None or n.code == code) and (severity is None or n.severity == severity))
-
-    def assert_no_warnings(self, kernel, allowed=()):
-        loud = [n for n in kernel.notifications.ring_snapshot()
-                if n.severity in ('WARNING', 'ERROR', 'CRITICAL') and n.code not in allowed]
-        self.assertEqual(loud, [], f'неожиданные оповещения: {[(n.code, n.payload) for n in loud]}')
 
 
 class UnitsContractCase(_UnitsMixin, KernelContractCase):

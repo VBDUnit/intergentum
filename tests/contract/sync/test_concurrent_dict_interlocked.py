@@ -8,21 +8,11 @@ import decimal
 
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
-from sync.signals import ManualResetEvent
-from sync.threads import spawn_thread
-from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
+from tests._support.gates import race
+from tests.contract.sync._support import SyncContractCase
 
 N_THREADS = 32
 PER_THREAD = 200
-
-
-def _race(body_factory, count=N_THREADS):
-    gate = ManualResetEvent(name='gate')
-    handles = [spawn_thread(body_factory(index, gate), sanity=deadline_sanity(), name=f'racer-{index}')
-               for index in range(count)]
-    gate.set()
-    for handle in handles:
-        handle.result(deadline_sanity(), QUANTUM)
 
 
 class InterlockedTest(SyncContractCase):
@@ -41,13 +31,10 @@ class InterlockedTest(SyncContractCase):
     def test_add_converges_under_race(self):
         store = ConcurrentDict(name='d')
 
-        def factory(index, gate):
-            def body():
-                gate.wait(deadline_sanity(), QUANTUM)
-                for _ in range(PER_THREAD):
-                    store.add('counter', 1)
-            return body
-        _race(factory)
+        def body(index):
+            for _ in range(PER_THREAD):
+                store.add('counter', 1)
+        race(N_THREADS, body)
         self.assertEqual(store.try_get('counter'), (True, N_THREADS * PER_THREAD))
 
     def test_exchange_returns_previous(self):
@@ -60,14 +47,11 @@ class InterlockedTest(SyncContractCase):
         store = ConcurrentDict(name='d')
         winners = Atomic(0)
 
-        def factory(index, gate):
-            def body():
-                gate.wait(deadline_sanity(), QUANTUM)
-                found, previous = store.compare_exchange('slot', None, index)
-                if previous is None:
-                    winners.increment()
-            return body
-        _race(factory)
+        def body(index):
+            found, previous = store.compare_exchange('slot', None, index)
+            if previous is None:
+                winners.increment()
+        race(N_THREADS, body)
         self.assertEqual(winners.get(), 1)
         found, value = store.try_get('slot')
         self.assertTrue(found)
@@ -95,13 +79,10 @@ class InterlockedTest(SyncContractCase):
         self.assertFalse(store.contains('k'))
         self.assertEqual(store.update_or_remove('k', lambda found, old: (False, None)), (False, None))
 
-        def factory(index, gate):
-            def body():
-                gate.wait(deadline_sanity(), QUANTUM)
-                for _ in range(PER_THREAD):
-                    store.update_or_remove('c', lambda found, old: (True, (old if found else 0) + 1))
-            return body
-        _race(factory)
+        def body(index):
+            for _ in range(PER_THREAD):
+                store.update_or_remove('c', lambda found, old: (True, (old if found else 0) + 1))
+        race(N_THREADS, body)
         self.assertEqual(store.try_get('c'), (True, N_THREADS * PER_THREAD))
 
     def test_update_or_remove_many_is_one_capture_and_all_or_nothing(self):
@@ -128,14 +109,11 @@ class InterlockedTest(SyncContractCase):
         def bump(key, found, old):
             return True, (old if found else 0) + 1
 
-        def factory(index, gate):
-            def body():
-                gate.wait(deadline_sanity(), QUANTUM)
-                for _ in range(PER_THREAD):
-                    store.update_or_remove_many(('x', 'y'), bump)
-                    counter.increment()
-            return body
-        _race(factory)
+        def body(index):
+            for _ in range(PER_THREAD):
+                store.update_or_remove_many(('x', 'y'), bump)
+                counter.increment()
+        race(N_THREADS, body)
         self.assertEqual(counter.get(), N_THREADS * PER_THREAD)
         self.assertEqual(dict(store.snapshot())['x'], N_THREADS * PER_THREAD)
         self.assertEqual(dict(store.snapshot())['y'], N_THREADS * PER_THREAD)

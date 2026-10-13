@@ -11,12 +11,10 @@
 """
 import asyncio
 import os
-import shutil
-import tempfile
 
 from kernel.acts import (ACT_RUN_AFTER, ACT_RUN_BEFORE, ASYNC_ACT_RUN_AFTER, ASYNC_ACT_RUN_BEFORE)
-from kernel.action_context import ActionFrame, frame_scope
 from kernel.events import FORM_SYNC
+from tests._support.frames import as_module
 from tests.contract.kernel.kernel_lock_and_context._support import (KernelAsyncContractCase, KernelContractCase,
                                                                      settings)
 
@@ -35,10 +33,6 @@ TARGET = 1 << 40
 HYSTERESIS = 1 << 30
 
 
-def as_module(name):
-    return frame_scope(ActionFrame(kind='module_function', module=name))
-
-
 def payload(size, seed=1):
     """Детерминированные байты заданной длины: содержимое зависит от позиции и зерна."""
     if size <= 0:
@@ -49,11 +43,6 @@ def payload(size, seed=1):
 
 
 class _BlocksMixin:
-    def _tmp_dir(self):
-        path = tempfile.mkdtemp(prefix='fmaos-blocks-')
-        self.addCleanup(lambda: shutil.rmtree(path, ignore_errors=True))
-        return path
-
     def make_blocks_kernel(self, **overrides):
         """Ядро с менеджером блоков; своп — во временном каталоге; цикл прицепляется, если он есть."""
         from kernel.acts import KernelExternalActsManager
@@ -62,8 +51,8 @@ class _BlocksMixin:
         from kernel.kernel import Kernel
         from kernel.lock import KernelLock
         from kernel.notifications import KernelNotifications
-        self.swap_dir = overrides.pop('block_swap_dir', self._tmp_dir())
-        self.files_dir = self._tmp_dir()
+        self.swap_dir = overrides.pop('block_swap_dir', self.tmp_dir())
+        self.files_dir = self.tmp_dir()
         values = dict(block_header_size=HEADER, block_always_cold_threshold=THRESHOLD, block_chunk_size=CHUNK,
                       block_swap_period=PERIOD, block_swap_start_percent=100, block_swap_start_bytes=START,
                       block_swap_target_percent=100, block_swap_target_bytes=TARGET,
@@ -118,17 +107,6 @@ class _BlocksMixin:
             for event in wanted:
                 ids.append(kernel.events.kernel_subscribe_atomic(event, filtered, FORM_SYNC))
         return tuple(ids)
-
-    # --- оповещения ---
-
-    def notifications(self, kernel, code=None, severity=None):
-        ring = kernel.notifications.ring_snapshot()
-        return tuple(n for n in ring if (code is None or n.code == code) and (severity is None or n.severity == severity))
-
-    def assert_no_warnings(self, kernel, allowed=()):
-        loud = [n for n in kernel.notifications.ring_snapshot()
-                if n.severity in ('WARNING', 'ERROR', 'CRITICAL') and n.code not in allowed]
-        self.assertEqual(loud, [], f'неожиданные оповещения: {[(n.code, n.payload) for n in loud]}')
 
 
 class BlocksContractCase(_BlocksMixin, KernelContractCase):

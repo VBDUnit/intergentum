@@ -5,14 +5,10 @@
 import asyncio
 
 from kernel.acts import names
+from tests._support.processes import process_alive
 from kernel.workers import MODE_IN_PROCESS, RemoteTaskError, RemoteWorkerDiedError, RemoteWorkerPoolClosedError
 from tests.contract.kernel.worker_pool import samples
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, as_module, within
-
-
-def _alive(kernel, pid):
-    with as_module('owner'):
-        return kernel.acts.kernel_get_act_atomic(names.PROCESS_ALIVE_ACT_NAME).run(pid).value
 
 
 class RemoteWorkerPoolTest(WorkerAsyncCase):
@@ -52,7 +48,7 @@ class RemoteWorkerPoolTest(WorkerAsyncCase):
         pids = set(await within(asyncio.gather(*(pool.run_async(samples.report_pid_slowly, (0.2,)) for _ in range(2)))))
         await within(pool.close_async())
         for pid in pids:
-            self.assertFalse(_alive(kernel, pid))
+            self.assertFalse(process_alive(pid, kernel=kernel, module='owner'))
         with self.assertRaises(RemoteWorkerPoolClosedError):
             await pool.run_async(samples.add, (1, 1))
 
@@ -63,7 +59,7 @@ class RemoteWorkerPoolTest(WorkerAsyncCase):
         busy = asyncio.ensure_future(pool.run_async(samples.sleep_then, (3600, 'никогда')))
         await asyncio.sleep(0.2)
         await within(pool.close_async(emergency=True))
-        self.assertFalse(_alive(kernel, pid))
+        self.assertFalse(process_alive(pid, kernel=kernel, module='owner'))
         with self.assertRaises(Exception):
             await within(busy)
 

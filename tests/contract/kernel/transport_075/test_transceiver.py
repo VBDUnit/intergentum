@@ -11,11 +11,7 @@ from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PROTOCOL_ERROR, Tra
                               TransportClosedError, TransportProtocolError)
 from tests.contract.kernel.transport_075._support import (QUANTUM, TransportAsyncContractCase, memory_channel_pair,
                                                           payload, text_only)
-from tests.contract.sync._support import DEADLINE
-
-
-async def _within(coro, seconds=DEADLINE):
-    return await asyncio.wait_for(coro, seconds)
+from tests._support.waiting import within
 
 
 class TransceiverQueuesTest(TransportAsyncContractCase):
@@ -33,13 +29,13 @@ class TransceiverQueuesTest(TransportAsyncContractCase):
         await a.send_object_async({'o': 1})
         await a.send_message_async(text_only('m2'))
         await a.send_object_async({'o': 2})
-        self.assertEqual((await _within(b.pop_object_async()))['o'], 1)
-        self.assertEqual((await _within(b.pop_message_async())).chunks_non_atomic()[0].text, 'm1')
-        self.assertEqual((await _within(b.pop_message_async())).chunks_non_atomic()[0].text, 'm2')
-        self.assertEqual((await _within(b.pop_object_async()))['o'], 2)
+        self.assertEqual((await within(b.pop_object_async()))['o'], 1)
+        self.assertEqual((await within(b.pop_message_async())).chunks_non_atomic()[0].text, 'm1')
+        self.assertEqual((await within(b.pop_message_async())).chunks_non_atomic()[0].text, 'm2')
+        self.assertEqual((await within(b.pop_object_async()))['o'], 2)
         # Обратное направление — та же пара.
         await b.send_message_async(text_only('back'))
-        self.assertEqual((await _within(a.pop_message_async())).chunks_non_atomic()[0].text, 'back')
+        self.assertEqual((await within(a.pop_message_async())).chunks_non_atomic()[0].text, 'back')
         self.assertFalse(a.is_closed)
         self.assertIs(a.capabilities, a.protocol.capabilities)
 
@@ -50,7 +46,7 @@ class TransceiverQueuesTest(TransportAsyncContractCase):
         await asyncio.sleep(QUANTUM * 3)
         self.assertFalse(waiter.done(), 'без единицы ожидание продолжается')
         await a.send_message_async(text_only('late'))
-        self.assertEqual((await _within(waiter)).chunks_non_atomic()[0].text, 'late')
+        self.assertEqual((await within(waiter)).chunks_non_atomic()[0].text, 'late')
 
     async def test_dead_peer_with_empty_queue_ends_the_wait(self):
         kernel = self.make_transport_kernel()
@@ -61,7 +57,7 @@ class TransceiverQueuesTest(TransportAsyncContractCase):
         await asyncio.sleep(QUANTUM)
         alive[0] = False
         with self.assertRaises(TransportClosedError):
-            await _within(waiter)
+            await within(waiter)
         # Но единицы, уже лежащие в очереди, отдаются и после смерти собеседника.
         a = self.transceiver(left, self.native_protocol(kernel), kernel=kernel, name='a')
         alive2 = [True]
@@ -69,7 +65,7 @@ class TransceiverQueuesTest(TransportAsyncContractCase):
         await a.send_object_async(7)
         await asyncio.sleep(QUANTUM * 3)
         alive2[0] = False
-        self.assertEqual(await _within(c.pop_object_async()), 7)
+        self.assertEqual(await within(c.pop_object_async()), 7)
 
     async def test_close_wakes_waiters_and_is_idempotent(self):
         kernel = self.make_transport_kernel()
@@ -78,7 +74,7 @@ class TransceiverQueuesTest(TransportAsyncContractCase):
         await asyncio.sleep(QUANTUM)
         await b.close_async()
         with self.assertRaises(TransportClosedError) as caught:
-            await _within(waiter)
+            await within(waiter)
         self.assertEqual(caught.exception.reason, CLOSE_CLOSED)
         self.assertEqual(b.close_reason, CLOSE_CLOSED)
         await b.close_async()
@@ -92,9 +88,9 @@ class TransceiverQueuesTest(TransportAsyncContractCase):
         a, b = await self._pair(kernel)
         await a.send_object_async('last')
         await a.close_async()
-        self.assertEqual(await _within(b.pop_object_async()), 'last')
+        self.assertEqual(await within(b.pop_object_async()), 'last')
         with self.assertRaises(TransportClosedError) as caught:
-            await _within(b.pop_object_async())
+            await within(b.pop_object_async())
         self.assertEqual(caught.exception.reason, CLOSE_EOF)
         self.assertTrue(self.notifications(kernel, 'transport.closed_by_peer', SEVERITY_INFO))
 
@@ -105,7 +101,7 @@ class TransceiverQueuesTest(TransportAsyncContractCase):
         waiter = asyncio.ensure_future(b.pop_message_async())
         await left.push_bytes_async(b'not a block at all\r\n')
         with self.assertRaises(TransportProtocolError):
-            await _within(waiter)
+            await within(waiter)
         self.assertEqual(b.close_reason, CLOSE_PROTOCOL_ERROR)
         with self.assertRaises(TransportProtocolError):
             await b.pop_object_async()
@@ -119,7 +115,7 @@ class TransceiverQueuesTest(TransportAsyncContractCase):
         b = self.transceiver(right, self.native_protocol(kernel), kernel=kernel, name='b')
         big = [self.hot_chunk(kernel, payload(200_000, i)) for i in range(4)]
         await asyncio.gather(*(a.send_object_async({'i': i, 'c': big[i]}) for i in range(4)))
-        seen = sorted([(await _within(b.pop_object_async()))['i'] for _ in range(4)])
+        seen = sorted([(await within(b.pop_object_async()))['i'] for _ in range(4)])
         self.assertEqual(seen, [0, 1, 2, 3])
         self.assertEqual(len(left.written), 4, 'каждая единица — одна запись канала целиком')
 
@@ -133,6 +129,6 @@ class TransceiverQueuesTest(TransportAsyncContractCase):
         self.assertEqual(left.written, [], 'канала не коснулись')
         chunk = self.hot_chunk(kernel, payload(10, 1), extension='png')
         await a.send_message_async(Message((TextChunk('see'), chunk)))
-        text = (await _within(b.pop_message_async())).chunks_non_atomic()[0].text
+        text = (await within(b.pop_message_async())).chunks_non_atomic()[0].text
         self.assertIn(chunk.visible_name, text)
         self.assertTrue(self.notifications(kernel, 'transport.lossy_encoding', SEVERITY_INFO))

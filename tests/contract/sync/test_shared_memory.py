@@ -22,9 +22,8 @@ from sync.os_world import os_world
 from sync.shared_memory import (FileRangeMutex, LockFile, SharedReadWriteLock, SharedRWLockLayout,
                                 SharedSegment)
 from sync.world import World
+from tests._support.waiting import CHILD_DEADLINE
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity, wait_until
-
-CHILD_DEADLINE = 60.0
 LAYOUT = SharedRWLockLayout(readers=8, writers=4)
 
 

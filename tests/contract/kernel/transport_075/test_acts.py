@@ -6,12 +6,12 @@
 import asyncio
 import os
 import sys
-import tempfile
 import time
 
 from kernel.acts import ActNotRegisteredError, ProcessSpawnBlockedError, TalonError
 from kernel.acts import names as act_names
 from kernel.acts.model import KIND_ATOMIC, KIND_BARE, KIND_WRAPPED
+from tests._support.processes import process_alive
 from tests.contract.kernel.transport_075._support import TransportAsyncContractCase, TransportContractCase, as_module
 from tests.contract.sync._support import DEADLINE
 
@@ -23,15 +23,6 @@ ECHO = [sys.executable, '-u', '-c',
 SLEEPER = [sys.executable, '-c', 'import time; time.sleep(60)']
 
 
-def _gone(pid):
-    """Процесс завершён: его нет или он зомби (ждёт уборки родителем)."""
-    try:
-        with open(f'/proc/{pid}/stat', encoding='ascii') as stat:
-            return stat.read().rsplit(')', 1)[1].split()[0] == 'Z'
-    except FileNotFoundError:
-        return True
-
-
 def _exit_with(code):
     return [sys.executable, '-c', f'import sys; sys.exit({code})']
 
@@ -40,7 +31,7 @@ class ProcActsTest(TransportAsyncContractCase):
     async def test_spawn_gate_blocks_until_all_tokens_released(self):
         kernel = self.make_transport_kernel()
         get = kernel.acts.kernel_get_act_atomic
-        witness = os.path.join(tempfile.mkdtemp(prefix='fmaos-proc-'), 'w.txt')
+        witness = os.path.join(self.tmp_dir(), 'w.txt')
         argv = [sys.executable, '-c', f'open({witness!r}, "w").write("x")']
         first = kernel.kernel_block_process_spawn_atomic()
         second = kernel.kernel_block_process_spawn_atomic()
@@ -111,7 +102,7 @@ class ProcActsTest(TransportAsyncContractCase):
         (`new_group`), убийство потомков — явной просьбой `proc.kill(tree=True)` (вердикт архитектора 1.11г)."""
         kernel = self.make_transport_kernel()
         get = kernel.acts.kernel_get_act_atomic
-        witness = os.path.join(tempfile.mkdtemp(prefix='fmaos-tree-'), 'pid.txt')
+        witness = os.path.join(self.tmp_dir(), 'pid.txt')
         parent = [sys.executable, '-c',
                   'import subprocess, sys, time\n'
                   'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
@@ -127,16 +118,16 @@ class ProcActsTest(TransportAsyncContractCase):
                 self.assertTrue(get(act_names.PROC_KILL_ACT_NAME).run(handles.process, False).value)
                 while get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process).value and time.monotonic() < deadline:
                     await asyncio.sleep(0.02)                    # не wait: он погасил бы талон процесса
-                self.assertFalse(_gone(grandchild), 'без tree убит только сам процесс, потомок жив')
+                self.assertFalse(not process_alive(grandchild, kernel=kernel), 'без tree убит только сам процесс, потомок жив')
                 self.assertFalse(get(act_names.PROC_KILL_ACT_NAME).run(handles.process, True).value,
                                  'сам процесс уже завершён')
                 for _ in range(100):
-                    if _gone(grandchild):
+                    if not process_alive(grandchild, kernel=kernel):
                         break
                     await asyncio.sleep(0.05)
-                self.assertTrue(_gone(grandchild), 'tree=True убивает группу и после выхода лидера')
+                self.assertTrue(not process_alive(grandchild, kernel=kernel), 'tree=True убивает группу и после выхода лидера')
             finally:
-                if not _gone(grandchild):
+                if not not process_alive(grandchild, kernel=kernel):
                     os.kill(grandchild, 9)
             await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, DEADLINE)
             plain = get(act_names.PROC_SPAWN_ACT_NAME).run(SLEEPER, None, None).value

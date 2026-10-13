@@ -11,12 +11,11 @@
 Короткие таймауты лока — чтобы протухание и самоотпуск проверялись за доли секунды; инвариант реестра таймаутов
 (`self_release > grant_deadline + ack_deadline + expiry_margin`) при этом соблюдён.
 """
-import os
-
 from kernel.channels.kinds import SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, WorldReply, WorldRequest
 from kernel.transport import KIND_OBJECT
 from kernel.world_lock import (KIND_DO, KIND_EXPIRED, KIND_FREEZE, KIND_RELEASE, KIND_REQUEST, KIND_THAW,
                                KIND_WITHDRAW)
+from tests._support.messages import token_bytes
 from tests.contract.kernel.process_rooms._support import (DEADLINE, ChannelsAsyncContractCase, ChannelsContractCase,
                                                           Peer, Wave, as_module, wait_until, wait_until_async)
 
@@ -48,10 +47,6 @@ _SENT = {}
 _SEEN = {}
 #: Ядро текущего теста: его идентичность — адрес запросов арбитру и инициатору.
 _CURRENT = {'kernel': None}
-
-
-def token_bytes():
-    return os.urandom(16)
 
 
 def register_kernel(kernel):
@@ -94,7 +89,7 @@ def wave(kind, **payload):
         error = payload.get('error')
         result = payload.get('result', True if error is None else None)
         if seen is None:                                     # чужой токен: ответ на неизвестный ядру запрос
-            return WorldReply(os.urandom(16), kernel.channels.world_identity, _world(payload), 0, None, 'unknown')
+            return WorldReply(token_bytes(), kernel.channels.world_identity, _world(payload), 0, None, 'unknown')
         return WorldReply(seen.request_id, seen.initiator, _world(payload), int(payload.get('children', 0)), result,
                           error)
     if kind in TREE_KINDS:
@@ -103,7 +98,7 @@ def wave(kind, **payload):
         scope, target, reply = SCOPE_WORLD, kernel.channels.world_identity, False
     else:
         scope, target, reply = SCOPE_ROOT, None, True
-    request = WorldRequest(os.urandom(16), _world(payload), scope, target, kind, dict(payload), 5.0, reply)
+    request = WorldRequest(token_bytes(), _world(payload), scope, target, kind, dict(payload), 5.0, reply)
     _SENT[request.request_id] = (kind, dict(payload))
     return request
 

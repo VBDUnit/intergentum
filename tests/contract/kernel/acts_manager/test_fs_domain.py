@@ -3,7 +3,6 @@
 """Встроенный домен `fs.*`/`fs.binary.*` (041_builtin): тела через конвейер, сессии и потоки через карантин."""
 import datetime
 import os
-import tempfile
 
 from kernel.acts import ActNotRegisteredError, TalonError
 from tests.contract.kernel.acts_manager._support import (ActsAsyncContractCase, ActsContractCase, KIND_BARE,
@@ -13,8 +12,7 @@ from tests.contract.kernel.acts_manager._support import (ActsAsyncContractCase, 
 class FsDomainTest(ActsContractCase):
     def setUp(self):
         super().setUp()
-        self.dir = tempfile.mkdtemp(prefix='fmaos-fs-')
-        self.addCleanup(lambda: __import__('shutil').rmtree(self.dir, ignore_errors=True))
+        self.dir = self.tmp_dir()
 
     def test_file_dir_and_binary_acts(self):
         kernel = self.make_acts_kernel()
@@ -89,8 +87,7 @@ class FsStreamTest(ActsAsyncContractCase):
         kernel = self.make_acts_kernel()
         kernel.kernel_attach_event_loop_non_atomic()
         get = kernel.acts.kernel_get_act_atomic
-        directory = tempfile.mkdtemp(prefix='fmaos-fs-')
-        self.addCleanup(lambda: __import__('shutil').rmtree(directory, ignore_errors=True))
+        directory = self.tmp_dir()
         path = os.path.join(directory, 'stream.bin')
         with as_module('user'):
             talon = (await get('fs.binary.stream_write.begin').run_async(path, True)).value

@@ -5,12 +5,12 @@
 запись/удаление, эмит вне замков (задачей после акта), на чтениях — нет; зеркалирование — отдельная задача, до
 рассылки (заход 1.14) — одно оповещение «недоступно»; приватные акты модулю не видны."""
 import asyncio
-import time
 
 from kernel.action_context import KERNEL_IDENTITY
 from kernel.acts import KIND_ATOMIC, PRIVATE, PUBLIC
 from kernel.atomic import sync_handler_scope
 from kernel.events import FORM_SYNC
+from tests._support.waiting import wait_until_async
 from tests.contract.kernel.globals_manager._support import (CHANGED, GlobalsAsyncContractCase, GlobalsContractCase,
                                                             act, as_module)
 
@@ -47,14 +47,6 @@ class AtomicStepTest(GlobalsContractCase):
 
 
 class ChangeEventTest(GlobalsAsyncContractCase):
-    async def _drain(self, predicate, seconds=20.0):
-        stop_at = time.monotonic() + seconds
-        while not predicate():
-            if time.monotonic() > stop_at:
-                return False
-            await asyncio.sleep(0.005)
-        return True
-
     async def test_one_event_per_write_or_delete_none_on_reads(self):
         kernel = self.make_globals_kernel()
         seen = []
@@ -78,7 +70,7 @@ class ChangeEventTest(GlobalsAsyncContractCase):
         # Запись `kernel_language` при старте ядра — не часть проверяемой картины: отбрасываем события ядра
         # (инициатор — идентичность ядра; одна сущность «кто», вердикт по второму ревью).
         ours = lambda: [(name, deleted, value, who) for name, deleted, value, who, _ in seen if who != KERNEL_IDENTITY]
-        self.assertTrue(await self._drain(lambda: len(ours()) >= 4))
+        self.assertTrue(await wait_until_async(lambda: len(ours()) >= 4))
         await asyncio.sleep(0.05)
         self.assertEqual(ours(),
                          [('a', False, 1, 'writer'), ('a', False, 2, 'writer'), ('a', False, 3, 'writer'),
@@ -96,7 +88,7 @@ class ChangeEventTest(GlobalsAsyncContractCase):
             quiet.events.kernel_subscribe_atomic(CHANGED, changed.append, FORM_SYNC)
         act(quiet, 'global.var.get', 'r')
         act(quiet, 'global.var.set', 'r', 2)
-        self.assertTrue(await self._drain(lambda: changed), 'сток прошёл после чтения')
+        self.assertTrue(await wait_until_async(lambda: changed), 'сток прошёл после чтения')
         self.assertEqual(heard, [], 'по умолчанию событий чтения нет')
         quiet.shutdown()
         loud = self.make_globals_kernel(globals_read_events=True)
@@ -108,7 +100,7 @@ class ChangeEventTest(GlobalsAsyncContractCase):
             act(loud, 'global.var.get', 'R')
             act(loud, 'global.var.read_batch', ('r', 'missing'))
             act(loud, 'global.var.keys')
-        self.assertTrue(await self._drain(lambda: len(heard) >= 3))
+        self.assertTrue(await wait_until_async(lambda: len(heard) >= 3))
         self.assertEqual([(p.act, p.names, p.initiator) for p in heard],
                          [('global.var.get', ('r',), 'reader'), ('global.var.read_batch', ('r', 'missing'), 'reader'),
                           ('global.var.keys', (), 'reader')])
@@ -124,7 +116,7 @@ class ChangeEventTest(GlobalsAsyncContractCase):
         kernel.globals.kernel_global_set_atomic('k', 1)
         with as_module('writer'):
             act(kernel, 'global.var.set', 'w', 1)
-        self.assertTrue(await self._drain(lambda: {'k', 'w'} <= set(seen)))
+        self.assertTrue(await wait_until_async(lambda: {'k', 'w'} <= set(seen)))
         self.assertEqual((seen['k'], seen['w']), (KERNEL_IDENTITY, 'writer'))
 
     async def test_mirroring_is_a_separate_task_one_wave_per_change(self):
@@ -142,6 +134,6 @@ class ChangeEventTest(GlobalsAsyncContractCase):
         for i in range(10):
             act(kernel, 'global.var.set', f'm{i}', i)
         self.assertEqual(waves, [], 'тело акта волн не рождает — их рождает сток')
-        self.assertTrue(await self._drain(lambda: len(waves) >= 10))
+        self.assertTrue(await wait_until_async(lambda: len(waves) >= 10))
         await asyncio.sleep(0.05)
         self.assertEqual(waves, [f'm{i}' for i in range(10)])

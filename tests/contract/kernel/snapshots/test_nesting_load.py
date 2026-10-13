@@ -200,7 +200,7 @@ class ContainerBodiesPolicyTest(_NestingMixin, CascadeContractCase):
         self.assertTrue(self.notifications(kernel, 'snapshots.container_stubbed', SEVERITY_WARNING))
 
     def test_mount_rewrites_paths_under_the_shared_dir_and_handles_strangers_by_the_overflow_rule(self):
-        folder = self._tmp_dir()
+        folder = self.tmp_dir()
         kernel = self.parent(container_enabled=True, snapshot_container_bodies='mount', container_bodies_dir=folder)
         inside = os.path.join(folder, '1992.body')
         snapshot = ApplySnapshot(b'\x19', (), {'1992': inside, '0905': b'\x09\x05', '0509': '/elsewhere/0509.body'},
@@ -224,7 +224,7 @@ class ContainerBodiesPolicyTest(_NestingMixin, CascadeContractCase):
             self.wait(prepare_bodies_for_container_async(bare, snapshot))                # каталог не задан
 
     def test_inline_reads_files_within_limits(self):
-        folder = self._tmp_dir()
+        folder = self.tmp_dir()
         small = os.path.join(folder, 'small.body')
         big = os.path.join(folder, 'big.body')
         with open(small, 'wb') as stream:

@@ -29,7 +29,7 @@ keep = 1992
 
 class _ConfigMixin:
     def settings_file(self, text=SETTINGS_TEXT):
-        path = os.path.join(self._tmp_dir(), 'global_settings.toml')
+        path = os.path.join(self.tmp_dir(), 'global_settings.toml')
         with open(path, 'w', encoding='utf-8') as f:
             f.write(text)
         return path
@@ -170,7 +170,7 @@ class ConfigClassesTest(_ConfigMixin, ModulesAsyncContractCase):
         kernel.shutdown()
         values = self.read(path)
         values.pop('unrelated')
-        restarted = Kernel(settings=KernelSettings(block_swap_dir=self._tmp_dir(), **values))
+        restarted = Kernel(settings=KernelSettings(block_swap_dir=self.tmp_dir(), **values))
         self.addCleanup(lambda: restarted.shutdown() if restarted.is_alive() else None)
         self.assertEqual(restarted.language, 'en')
         self.assertEqual(restarted.config.kernel_config_pending_atomic(), {}, 'после перезапуска ожидающих нет')

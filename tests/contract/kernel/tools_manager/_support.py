@@ -6,12 +6,11 @@
 (`as_module`), как это сделает `ModuleContext` (1.13). Тела тулов исполняются задачами цикла, поэтому тесты
 исполнения — асинхронные (`ToolsAsyncContractCase`); тесты реестра — синхронные.
 """
-import asyncio
-import time
 
 from kernel.entities.activity import ToolLaunchParams
 from kernel.tools import (SECRET_PLACEHOLDER, RoomAgentRootCreateParameters, RoomToolRootCreateParameters,
                           ToolArgument)
+from tests._support.waiting import wait_until_async
 from tests.contract.kernel.data_units._support import (UnitsAsyncContractCase, UnitsContractCase, as_activity,
                                                        as_module)
 from tests.contract.sync._support import DEADLINE
@@ -89,13 +88,8 @@ class _ToolsMixin:
 
     @staticmethod
     async def wait_for(predicate, seconds=DEADLINE):
-        """Дождаться предиката в тесте (короткие уступки циклу); `False` — вышел дедлайн."""
-        stop_at = time.monotonic() + seconds
-        while not predicate():
-            if time.monotonic() >= stop_at:
-                return False
-            await asyncio.sleep(0.002)
-        return True
+        """Дождаться предиката в тесте; `False` — вышел дедлайн (единый опрос — `tests/_support/waiting.py`)."""
+        return await wait_until_async(predicate, seconds)
 
     async def wait_gone(self, kernel, activity_id, seconds=DEADLINE):
         ok = await self.wait_for(lambda: not kernel.activities.kernel_activity_exists_atomic(activity_id), seconds)
