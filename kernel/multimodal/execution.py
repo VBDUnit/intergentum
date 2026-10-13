@@ -18,8 +18,8 @@ from kernel.action_context import FRAME_EFFECTOR, ActionFrame, current_module, f
 from kernel.entities.chunks import BinaryChunk, Chunk, DetachedBinaryChunk, TextChunk
 from kernel.lib.type_hints import OCTET_STREAM, TEXT_PLAIN
 from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY,
-                                         KIND_ANALYZER, KIND_GENERATOR, PREFER_IN_PROCESS, PREFER_POOL, PREFERENCES,
-                                         ExternalClass)
+                                         KIND_ANALYZER, KIND_GENERATOR, NOT_UNIVERSAL, PREFER_IN_PROCESS, PREFER_POOL,
+                                         PREFERENCES, ExternalClass, accepts_input)
 from kernel.multimodal.errors import (EffectorExecutionError, EffectorRouteError, StructureError, SyncAttemptRefusedError,
                                       cleanup_failed)
 from kernel.multimodal.schema import check_structure
@@ -67,7 +67,7 @@ class EffectorExecution:
         if not isinstance(chunk, Chunk):
             raise EffectorExecutionError(f'эффектор «{effector.name}»: вход — чанк или набор чанков, получено '
                                          f'{type(chunk).__name__}')
-        if not effector.universal and chunk_type(chunk) not in effector.input_types:
+        if not accepts_input(effector, chunk_type(chunk), isinstance(chunk, TextChunk)):
             raise EffectorExecutionError(f'эффектор «{effector.name}»: тип входа «{chunk_type(chunk)}» вне '
                                          f'объявленных {effector.input_types}; эффектор сам не конвертирует — '
                                          f'маршрут строит вызывающий явно (kernel_find_route_non_atomic)')
@@ -118,7 +118,7 @@ class EffectorExecution:
         if not isinstance(chunk, (TextChunk, BinaryChunk)):
             raise EffectorExecutionError(f'эффектор «{effector.name}»: результат — чанк, набор чанков или структура, '
                                          f'получено {type(chunk).__name__}')
-        declared = effector.output_types or (effector.input_types if not effector.universal else ())
+        declared = effector.output_types or (effector.input_types if effector.universality == NOT_UNIVERSAL else ())
         if declared and chunk_type(chunk) not in declared:
             raise EffectorExecutionError(f'эффектор «{effector.name}»: тип результата «{chunk_type(chunk)}» вне '
                                          f'объявленных {declared} — паспорт не должен врать')

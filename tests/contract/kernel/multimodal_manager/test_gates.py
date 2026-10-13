@@ -5,7 +5,7 @@
 from kernel.events import FORM_SYNC
 from kernel.multimodal import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, Analyzer, Converter,
                                Decoder, EffectorNotRegisteredError, EffectorRegistrationError, Encoder, ExternalClass,
-                               Field, Generator, Processor, Schema)
+                               Field, Generator, Processor, Schema, UNIVERSAL_BINARY)
 from tests.contract.kernel.multimodal_manager import samples
 from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module
 
@@ -47,7 +47,7 @@ class EffectorGatesTest(MultimodalAsyncCase):
         self.refused(kernel, self.decoder(routable=True))                       # без lossy
         self.register(kernel, self.decoder(routable=True, lossy=False))
         self.refused(kernel, self.processor('processor_text_shout', routable=True, lossy=False))
-        self.refused(kernel, Analyzer(name='analyzer_any_size', session=samples.SizeAnalyzer, universal=True,
+        self.refused(kernel, Analyzer(name='analyzer_any_size', session=samples.SizeAnalyzer, universality=UNIVERSAL_BINARY,
                                       routable=True, lossy=True))
         self.refused(kernel, self.analyzer('analyzer_test_width', routable=True, lossy=True))   # без схемы
         self.register(kernel, self.analyzer('analyzer_test_height', routable=True, lossy=True,

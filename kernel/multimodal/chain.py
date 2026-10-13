@@ -18,7 +18,7 @@
 """
 import contextlib
 
-from kernel.multimodal.effectors import EXECUTION_POOL_ONLY, KIND_ANALYZER, KIND_GENERATOR
+from kernel.multimodal.effectors import EXECUTION_POOL_ONLY, KIND_ANALYZER, KIND_GENERATOR, NOT_UNIVERSAL
 from kernel.multimodal.errors import EffectorChainError, EffectorExecutionError, SyncAttemptRefusedError, cleanup_failed
 from kernel.multimodal.session import (SEGMENT_END, SEGMENT_ITEM, ChainSession, segment_close_input, segment_pull,
                                       segment_push, session_close, session_open)
@@ -103,7 +103,7 @@ class EffectorChain:
                                              f'«{link.name}» по схемам')
                 continue
             produced = _produced_types(previous)
-            if link.universal or previous.universal or not produced:
+            if link.universality != NOT_UNIVERSAL or previous.universality != NOT_UNIVERSAL or not produced:
                 continue
             if not set(produced) & set(link.input_types):
                 raise EffectorChainError(f'выход «{previous.name}» {produced} не сходится со входом «{link.name}» '

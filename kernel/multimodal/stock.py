@@ -10,7 +10,7 @@
 from kernel.entities.chunks import TextChunk
 from kernel.lib.tokens import DEFAULT_ESTIMATOR
 from kernel.lib.type_hints import TEXT_PLAIN
-from kernel.multimodal.effectors import Analyzer, Processor
+from kernel.multimodal.effectors import UNIVERSAL_BINARY, UNIVERSAL_BINARY_AND_TEXT, Analyzer, Processor
 from kernel.multimodal.schema import Field, Schema
 from kernel.multimodal.session import SingleShotSession
 
@@ -135,19 +135,19 @@ def stock_effectors():
     text = (TEXT_PLAIN,)
     value = Schema((Field('value'),))
     return (
-        Analyzer(name='analyzer_any_constant', session=ConstantSession, universal=True,
+        Analyzer(name='analyzer_any_constant', session=ConstantSession, universality=UNIVERSAL_BINARY_AND_TEXT,
                  parameters=(Field('value', default=None),), output_schema=value, cost=1, lossy=True),
-        Analyzer(name='analyzer_any_has_content', session=HasContentSession, universal=True,
+        Analyzer(name='analyzer_any_has_content', session=HasContentSession, universality=UNIVERSAL_BINARY_AND_TEXT,
                  output_schema=Schema((Field('value', 'bool'),)), cost=1),
-        Analyzer(name='analyzer_any_meta_value', session=MetaValueSession, universal=True,
+        Analyzer(name='analyzer_any_meta_value', session=MetaValueSession, universality=UNIVERSAL_BINARY_AND_TEXT,
                  parameters=(Field('key', 'str'),), output_schema=value, cost=1),
         Analyzer(name='analyzer_text_length', session=TextLengthSession, input_types=text,
                  output_schema=Schema((Field('value', 'int'),)), cost=1),
         Analyzer(name='analyzer_text_tokens', session=TextTokensSession, input_types=text,
                  output_schema=Schema((Field('value', 'int'),)), cost=5),
-        Analyzer(name='analyzer_binary_size', session=BinarySizeSession, universal=True,
+        Analyzer(name='analyzer_binary_size', session=BinarySizeSession, universality=UNIVERSAL_BINARY,
                  output_schema=Schema((Field('value', 'int', unit='bytes'),)), cost=1),
-        Analyzer(name='analyzer_binary_head', session=BinaryHeadSession, universal=True,
+        Analyzer(name='analyzer_binary_head', session=BinaryHeadSession, universality=UNIVERSAL_BINARY,
                  parameters=(Field('count', 'int', default=16),), output_schema=Schema((Field('value', 'bytes'),)),
                  cost=1),
         Processor(name='processor_text_concat', session=ConcatSession, types=text,

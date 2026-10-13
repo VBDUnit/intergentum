@@ -15,8 +15,8 @@ import inspect
 from kernel.lib.names import check_identifier
 from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, EXECUTIONS,
                                          KIND_ANALYZER, KIND_CONVERTER, KIND_DECODER, KIND_ENCODER, KIND_GENERATOR,
-                                         KIND_PROCESSOR, SESSION_BASES, Analyzer, Converter, Effector, Encoder,
-                                         ExternalClass, Generator)
+                                         KIND_PROCESSOR, NOT_UNIVERSAL, SESSION_BASES, UNIVERSALITIES, Analyzer,
+                                         Converter, Effector, Encoder, ExternalClass, Generator)
 from kernel.multimodal.errors import EffectorRegistrationError
 from kernel.multimodal.session import SESSION_METHODS, AsyncEffectorSession, EffectorSession
 from kernel.workers.errors import RemoteCallableError
@@ -83,10 +83,10 @@ def _check_hint_list(name, values, what):
 def _check_types(name, effector):
     _check_hint_list(name, effector.input_types, 'типы входа')
     _check_hint_list(name, effector.output_types, 'типы выхода')
-    if not isinstance(effector.universal, bool):
-        _refuse(name, 'признак универсальности — булево')
+    if not isinstance(effector.universality, str) or effector.universality not in UNIVERSALITIES:
+        _refuse(name, f'универсальность входа — одно из {UNIVERSALITIES}, получено {effector.universality!r}')
     kind = effector.KIND
-    if kind in (KIND_ENCODER, KIND_DECODER, KIND_PROCESSOR, KIND_ANALYZER) and not effector.universal \
+    if kind in (KIND_ENCODER, KIND_DECODER, KIND_PROCESSOR, KIND_ANALYZER) and effector.universality == NOT_UNIVERSAL \
             and not effector.input_types:
         _refuse(name, 'типы входа не объявлены (или эффектор универсальный)')
     if kind in (KIND_ENCODER, KIND_DECODER, KIND_GENERATOR) and not effector.output_types:
@@ -156,7 +156,7 @@ def _check_routing(name, effector):
         return
     if effector.KIND not in ROUTABLE_KINDS:
         _refuse(name, 'обработчик не бывает ребром маршрута (тип в тот же тип): routable=true — отказ')
-    if effector.universal:
+    if effector.universality != NOT_UNIVERSAL:
         _refuse(name, 'универсальный эффектор в маршрутах не участвует: routable=true — отказ')
     if effector.lossy is None:
         _refuse(name, 'маршрутизируемый эффектор обязан объявить lossy (теряет ли он информацию)')

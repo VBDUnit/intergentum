@@ -20,7 +20,8 @@ from kernel.multimodal.session import AsyncEffectorSession, EffectorSession, is_
 
 __all__ = ('EXECUTION_IN_PROCESS_ONLY', 'EXECUTION_POOL_ONLY', 'EXECUTION_BOTH', 'EXECUTIONS', 'PREFER_IN_PROCESS',
            'PREFER_POOL', 'PREFERENCES', 'KIND_ENCODER', 'KIND_DECODER', 'KIND_PROCESSOR', 'KIND_CONVERTER',
-           'KIND_GENERATOR', 'KIND_ANALYZER', 'ExternalClass', 'Effector', 'Encoder', 'Decoder', 'Processor',
+           'KIND_GENERATOR', 'KIND_ANALYZER', 'NOT_UNIVERSAL', 'UNIVERSAL_BINARY', 'UNIVERSAL_BINARY_AND_TEXT',
+           'UNIVERSALITIES', 'accepts_input', 'ExternalClass', 'Effector', 'Encoder', 'Decoder', 'Processor',
            'Converter', 'Generator', 'Analyzer')
 
 EXECUTION_IN_PROCESS_ONLY = 'in_process_only'
@@ -38,6 +39,13 @@ KIND_PROCESSOR = 'processor'
 KIND_CONVERTER = 'converter'
 KIND_GENERATOR = 'generator'
 KIND_ANALYZER = 'analyzer'
+
+#: Универсальность входа (арх 043; ТЗ 1.15ж, пакет 6.5): только объявленные типы / любой бинарный чанк / любой
+#: бинарный и текстовый. Универсальный эффектор в маршрутах не участвует.
+NOT_UNIVERSAL = 'not_universal'
+UNIVERSAL_BINARY = 'universal_binary'
+UNIVERSAL_BINARY_AND_TEXT = 'universal_binary_and_text'
+UNIVERSALITIES = (NOT_UNIVERSAL, UNIVERSAL_BINARY, UNIVERSAL_BINARY_AND_TEXT)
 
 
 class ExternalClass:
@@ -68,18 +76,30 @@ def _hints(values):
     return tuple(value.casefold() if isinstance(value, str) else value for value in (values or ()))
 
 
+def accepts_input(effector, hint, is_text):
+    """Принимает ли эффектор на вход чанк с подсказкой типа `hint` (текстовый — `is_text`) по своей универсальности:
+    не универсальный — только объявленные типы; универсальный бинарный — любой бинарный, текстовый — только
+    объявленный; универсальный бинарный и текстовый — любой."""
+    universality = effector.universality
+    if universality == UNIVERSAL_BINARY_AND_TEXT:
+        return True
+    if universality == UNIVERSAL_BINARY and not is_text:
+        return True
+    return hint in effector.input_types
+
+
 class Effector:
     """Паспорт эффектора (абстрактный; регистрируются подвиды)."""
 
     KIND = None
 
     __slots__ = ('_name', '_session', '_async_session', '_input_types', '_output_types', '_parameters', '_execution', '_input_stream',
-                 '_output_stream', '_routable', '_lossy', '_cost', '_universal', '_prose', '_manager', '_owner',
+                 '_output_stream', '_routable', '_lossy', '_cost', '_universality', '_prose', '_manager', '_owner',
                  '_state', '_deleters', '_alive')
 
     def __init__(self, *, name, session, async_session=None, input_types=(), output_types=(), parameters=(),
                  execution=EXECUTION_IN_PROCESS_ONLY, input_stream=False, output_stream=False, routable=False, lossy=None,
-                 cost=100, universal=False, prose=None):
+                 cost=100, universality=NOT_UNIVERSAL, prose=None):
         """`session` — класс сеанса (синхронный, асинхронный или `ExternalClass`); `async_session` — второй,
         асинхронный комплект тела у эффектора с синхронным `session` (вердикт 1.11г: синхронная попытка идёт
         синхронным телом, асинхронный запуск — асинхронным, без него — синхронным)."""
@@ -97,7 +117,7 @@ class Effector:
         self._routable = routable
         self._lossy = lossy
         self._cost = cost
-        self._universal = universal
+        self._universality = universality
         self._prose = prose
         self._manager = None
         self._owner = None
@@ -173,8 +193,8 @@ class Effector:
         return self._cost
 
     @property
-    def universal(self):
-        return self._universal
+    def universality(self):
+        return self._universality
 
     @property
     def prose(self):
