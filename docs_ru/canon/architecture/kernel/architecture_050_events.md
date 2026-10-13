@@ -28,6 +28,7 @@
 | `kernel_emit_atomic(имя, нагрузка)` | атомарная | эмит события со скоупом «под замком»; берёт `KernelLock` декоратором (из атомарной операции реентерабельно, из неатомарного кода это вход в атомарную операцию ради эмита); принимает только имена с постфиксом `_atomic`/`_long_atomic` |
 | `kernel_delete_event_kind_atomic(имя)` | атомарная | только модуль-владелец типа; подписки на снятый тип снимаются с предупреждением |
 | `kernel_emit_lazy_atomic(имя, фабрика)` | атомарная | то же с ленивой сборкой нагрузки. |
+| `kernel_get_subscriptions_atomic(имя)` | атомарная | чтение подписок вида → кортеж описаний (владелец, форма, приоритет) |
 | `kernel_emit_non_atomic(имя, нагрузка)` | неатомарная | эмит события со скоупом «вне замка», без замка, в потоке или задаче эмитента; принимает только имена с постфиксом `_non_atomic`/`_async`; из-под замка не зовётся. |
 | `kernel_emit_lazy_non_atomic(имя, фабрика)` | неатомарная | то же с ленивой сборкой. |
 
@@ -59,6 +60,7 @@
 `frame_collected_atomic`,
 `frame_captured_atomic`,
 `frame_released_non_atomic`,
+`snapshot_loading_atomic` (начало фазы вливания, без вето),
 `snapshot_loaded_atomic`,
 `broadcast_arrived_atomic`,
 `error_raised_atomic` и `error_raised_non_atomic`,
