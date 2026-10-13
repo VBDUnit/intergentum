@@ -122,9 +122,12 @@ class WorldChannel:
         self._close_cause = Atomic(None)
         self._draining = Atomic(0)
         self._error = None
-        self._mode = MODE_BUFFER
+        #: Режим потребителя и счётчик сброшенного без потребителя — `Atomic` (ТЗ 1.15ж, пакет 2.4: CH-10): пишут поток
+        #: читателя и цикл (`set_mode`); после постановки читатель перепроверяет режим — «проверил, потом положил» не
+        #: оставляет сообщений в очереди режима discard.
+        self._mode = Atomic(MODE_BUFFER)
         self._overflowing = False
-        self._dropped_without_owner = 0
+        self._dropped_without_owner = Atomic(0)
         # Канал рождается под замком ядра (присоединение — атомарная операция, ТЗ 1.15 §1 п.28): потоки получают
         # контекст без флагов замка — их акты чтения и записи иначе встретили бы гейт З-10 и умерли молча.
         context = detached_context()
@@ -175,15 +178,18 @@ class WorldChannel:
 
     def set_mode(self, mode):
         """`buffer` — копить для потребителя; `discard` — никто не взял: накопленное сбросить, новое отбрасывать."""
-        self._mode = mode
+        self._mode.set(mode)
         if mode == MODE_DISCARD:
-            dropped = len(self._messages.drain())
-            if dropped:
-                self._dropped_without_owner += dropped
+            self._drop_buffered()
+
+    def _drop_buffered(self):
+        dropped = len(self._messages.drain())
+        if dropped:
+            self._dropped_without_owner.add(dropped)
 
     @property
     def dropped_without_owner(self):
-        return self._dropped_without_owner
+        return self._dropped_without_owner.get()
 
     # --- чтение (поток) ---
 
@@ -334,8 +340,8 @@ class WorldChannel:
                                                  f'подтверждено — {error}')
 
     def _accept_message(self, message):
-        if self._mode == MODE_DISCARD:
-            self._dropped_without_owner += 1
+        if self._mode.get() == MODE_DISCARD:
+            self._dropped_without_owner.increment()
             return
         if self._messages.size() >= self._owner_limit:
             if not self._overflowing:
@@ -347,6 +353,9 @@ class WorldChannel:
             return
         self._overflowing = False
         self._messages.enqueue(message)
+        if self._mode.get() == MODE_DISCARD:     # режим сменился между проверкой и постановкой: положенное — сбросить
+            self._drop_buffered()
+            return
         self._signal(self._message_signal)
 
     # --- приём (цикл) ---
@@ -491,7 +500,7 @@ class WorldChannel:
 
     def debug_snapshot(self):
         return {'name': self.name, 'source': self.source, 'protocol': self.protocol_kind, 'closed': self.is_closed,
-                'reason': self.close_reason, 'mode': self._mode, 'messages': self._messages.size(),
+                'reason': self.close_reason, 'mode': self._mode.get(), 'messages': self._messages.size(),
                 'owner_objects': self._owner_objects.size(), 'service': self._service.size(),
                 'outgoing': self._outgoing.size(), 'in_flight': self._in_flight.get(),
                 'chain': self._chain.size(), 'chain_active': self._chain_active,
