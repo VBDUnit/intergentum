@@ -152,7 +152,7 @@ class FactsCollector:
             cpu_count = self._kernel.cpu_count
         processes = {}
         if modes:
-            processes = self._list_processes(acts, modes)
+            processes = await self._list_processes_async(acts, modes)
         if PROCESSES_ALL in modes:
             processes[PROCESSES_ALL].update(await self._network_processes_async())
         now = system_acts.local_datetime()
@@ -185,11 +185,17 @@ class FactsCollector:
 
     async def list_processes_async(self, request, source):
         """Обработчик запроса `processes.list` (ТЗ 1.15е §2.10): процессы своего мира — кортежем записей."""
-        acts = self._kernel.acts
-        listing = acts.kernel_get_act_atomic(act_names.PROCESS_LIST_ACT_NAME).run(('parent', 'path')).value
+        listing = await self._machine_processes_async(self._kernel.acts)
         return tuple(tuple(info) for info in listing)
 
-    def _list_processes(self, acts, modes):
+    @staticmethod
+    async def _machine_processes_async(acts):
+        """Процессы машины асинхронным близнецом акта (обход — ввод-вывод; ТЗ 1.15ж, пакет 6.10): атомарно перечень
+        читают из слепка фактов, который кладёт этот такт."""
+        twin = acts.kernel_get_act_atomic(act_names.async_twin(act_names.PROCESS_LIST_ACT_NAME))
+        return (await twin.run_async(('parent', 'path'))).value
+
+    async def _list_processes_async(self, acts, modes):
         out = {}
         if PROCESSES_CHILD_WORLDS in modes:
             own = system_acts.pid()
@@ -199,7 +205,7 @@ class FactsCollector:
                                           own, None)
             out[PROCESSES_CHILD_WORLDS] = worlds
         if PROCESSES_CHILD_PROCESSES in modes or PROCESSES_ALL in modes:
-            listing = acts.kernel_get_act_atomic(act_names.PROCESS_LIST_ACT_NAME).run(('parent', 'path')).value
+            listing = await self._machine_processes_async(acts)
             if PROCESSES_ALL in modes:
                 out[PROCESSES_ALL] = {info.pid: info for info in listing}
             if PROCESSES_CHILD_PROCESSES in modes:

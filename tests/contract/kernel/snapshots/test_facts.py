@@ -9,6 +9,7 @@ import os
 import sys
 
 from kernel.acts import names as act_names
+from kernel.acts.model import KIND_ATOMIC
 from kernel.acts.results import ProcessInfo
 from kernel.snapshots import FACT_CPU_COUNT, FACT_MEMORY, PROCESSES_ALL, PROCESSES_CHILD_PROCESSES, PROCESSES_NONE
 from kernel.transport import ChildProcess
@@ -38,6 +39,16 @@ class ProcessListActTest(SnapshotsContractCase):
         with self.assertRaises(ValueError):
             with as_module('tester'):
                 act.run(('weight',))
+
+    def test_process_list_is_not_an_atomic_act(self):
+        """ТЗ 1.15ж, пакет 6.10 (вердикт 7.5; арх 041_builtin): обход процессов машины — ввод-вывод: акт обычный, с
+        асинхронным близнецом; из атомарной функции и синхронного обработчика его не зовут."""
+        kernel = self.make_snapshot_kernel()
+        self.assertNotEqual(kernel.acts.kernel_get_act_atomic(act_names.PROCESS_LIST_ACT_NAME).kind, KIND_ATOMIC)
+        twin = kernel.acts.kernel_get_act_atomic(act_names.async_twin(act_names.PROCESS_LIST_ACT_NAME))
+        with as_module('tester'):
+            listing = asyncio.run(twin.run_async()).value
+        self.assertTrue(any(item.pid == os.getpid() for item in listing))
 
 
 class FactsAndProcessesTest(SnapshotsAsyncContractCase):

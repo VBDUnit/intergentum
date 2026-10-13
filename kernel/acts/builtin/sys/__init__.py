@@ -15,9 +15,11 @@ import sys
 import time
 
 from kernel.acts import names as act_names
-from kernel.acts.model import ActArgument, KIND_ATOMIC, PUBLIC, SYNC
+from kernel.acts.builtin._shared import step_sanity
+from kernel.acts.model import ASYNC, ActArgument, KIND_ATOMIC, KIND_BARE, PUBLIC, SYNC
 from kernel.acts.results import LocalTime, MachinePassport, MemoryInfo, PlatformInfo, ProcessInfo
 from sync.processes import process_inspector
+from sync.threads import run_blocking
 
 CATEGORIES = ('system', 'local')
 
@@ -193,9 +195,19 @@ def memory_info():
     return _memory_posix()
 
 
-def _spec(name, body, description, arguments=()):
+#: Потолок шага обхода процессов машины в пуле потоков: тысячи процессов читаются за доли секунды; минута —
+#: страховка от зависшей файловой системы /proc, не ожидание.
+PROCESS_LIST_STEP_DEADLINE = 60.0
+
+
+async def process_list_async(fields=()):
+    """Асинхронный близнец `process_list`: то же тело в пуле потоков слоя (ТЗ 1.15ж, пакет 6.10)."""
+    return await run_blocking(process_list, fields, sanity=step_sanity(PROCESS_LIST_STEP_DEADLINE))
+
+
+def _spec(name, body, description, arguments=(), kind=KIND_ATOMIC, sync=SYNC):
     from kernel.acts.builtin.providers import ActSpec
-    return ActSpec(name, body, CATEGORIES, arguments, SYNC, description, KIND_ATOMIC, PUBLIC)
+    return ActSpec(name, body, CATEGORIES, arguments, sync, description, kind, PUBLIC)
 
 
 def _acts(kernel=None):
@@ -210,7 +222,12 @@ def _acts(kernel=None):
         _spec(act_names.PROCESS_START_TOKEN_ACT_NAME, process_start_token, 'жетон старта процесса или None',
               (ActArgument('pid', kind='int'),)),
         _spec(act_names.PROCESS_LIST_ACT_NAME, process_list, 'процессы машины: pid, имя, старт; родитель и путь — по запросу',
-              (ActArgument('fields', kind='tuple', description='кортеж имён полей сверх обязательных; пустой — только pid, имя, старт'),)),
+              (ActArgument('fields', kind='tuple', description='кортеж имён полей сверх обязательных; пустой — только pid, имя, старт'),),
+              # Обход процессов машины — ввод-вывод, не ответ ОС из памяти: акт обычный, с асинхронным близнецом
+              # (ТЗ 1.15ж, пакет 6.10; вердикт 7.5); атомарно перечень читают из слепка потребителя.
+              kind=KIND_BARE),
+        _spec(act_names.async_twin(act_names.PROCESS_LIST_ACT_NAME), process_list_async,
+              'процессы машины (асинхронно)', (ActArgument('fields', kind='tuple'),), kind=KIND_BARE, sync=ASYNC),
         _spec(act_names.HOSTNAME_ACT_NAME, hostname, 'имя хоста'),
         _spec(act_names.ENV_GET_ACT_NAME, env_get, 'переменная окружения или None', (ActArgument('name', kind='str'),)),
         _spec(act_names.LOCALE_ACT_NAME, locale_text, 'текст локали ОС или None'),
