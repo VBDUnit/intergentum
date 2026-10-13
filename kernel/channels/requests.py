@@ -35,10 +35,13 @@ RequestOutcome = collections.namedtuple('RequestOutcome', 'replies missing pendi
 EMPTY_OUTCOME = RequestOutcome({}, (), 0)
 
 
+_Failure = collections.namedtuple('_Failure', 'world text')
+
+
 class RequestBox:
     """Ящик одного запроса инициатора: ответы кладут потоки читателей, разбирает ждущий (одна из двух троп)."""
 
-    __slots__ = ('request', 'replies', 'per_channel', 'expected', 'received', '_box', '_started')
+    __slots__ = ('request', 'replies', 'per_channel', 'expected', 'received', '_box', '_started', '_failed')
 
     def __init__(self, request, sources, loop, quantum):
         self.request = request
@@ -50,18 +53,40 @@ class RequestBox:
         self.received = 0
         self._box = Mailbox(f'channels.request.{request.kind}', loop=loop, quantum=quantum)
         self._started = system_acts.monotonic()
+        #: Миры, за которых ответила ошибкой сторона инициатора (ТЗ 1.15ж, пакет 2.11: WL-04, вердикт 2.5): мир
+        #: доложил, что отпустил себя сам, — его ответа больше не будет; пришедший позже настоящий ответ заменяет
+        #: значение, но не считается вторым.
+        self._failed = set()
 
     def offer(self, reply, source):
         """Из потока читателя (или из цикла при ответе себе): ответ с подходящим номером."""
         self._box.post((reply, source))
 
+    def offer_failure(self, world, source, text):
+        """Ответ-ошибка за мир `world` (из любого потока): мир сообщил, что ответа не будет (самоотпуск держателя
+        во время фазы); уже ответивший мир не трогается."""
+        self._box.post((_Failure(tuple(world), text), source))
+
     def _absorb(self, box):
         for reply, source in box.drain():
+            world = reply.world
+            if isinstance(reply, _Failure):
+                if world in self.replies:
+                    continue                           # мир успел ответить сам — его ответ и есть итог
+                self._failed.add(world)
+                value, forwarded = ReplyError(reply.text), 0
+            else:
+                value = ReplyError(reply.error) if reply.error is not None else reply.result
+                forwarded = reply.forwarded
+                if world in self._failed:
+                    self._failed.discard(world)
+                    self.replies[world] = value        # за него уже засчитано — значение уточнено, счёт тот же
+                    continue
             self.received += 1
-            self.expected += reply.forwarded
+            self.expected += forwarded
             if source in self.per_channel:
                 self.per_channel[source] += 1
-            self.replies[reply.world] = ReplyError(reply.error) if reply.error is not None else reply.result
+            self.replies[world] = value
         return self.received >= self.expected
 
     def remaining(self):

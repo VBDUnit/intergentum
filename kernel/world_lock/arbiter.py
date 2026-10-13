@@ -14,10 +14,11 @@ _Request = collections.namedtuple('_Request', 'token deadline world since')
 
 
 class Arbiter:
-    __slots__ = ('_holder', '_holder_deadline', '_granted_at', '_queue')
+    __slots__ = ('_holder', '_holder_world', '_holder_deadline', '_granted_at', '_queue')
 
     def __init__(self):
         self._holder = None
+        self._holder_world = None
         self._holder_deadline = 0.0
         self._granted_at = 0.0
         self._queue = collections.deque()
@@ -33,11 +34,15 @@ class Arbiter:
     def request(self, token, deadline, world, now):
         """Запрос гранта: свободно → `True` (грант сразу); занято → в очередь, `False`; держатель просит снова →
         `WorldLockNestedError`."""
-        if self._holder == token or any(item.token == token for item in self._queue):
+        # «Уже держишь» — по токену и по миру (WL-07): две корутины одного мира с разными токенами — вложенный захват.
+        world = tuple(world) if world else None
+        if (self._holder == token or any(item.token == token for item in self._queue)
+                or (world is not None and (self._holder_world == world
+                                           or any(item.world == world for item in self._queue)))):
             raise WorldLockNestedError('вложенный захват мирового лока: этот мир уже держит грант или ждёт его '
                                        '(арх 040 §5б: держатель один, вложенные захваты запрещены)')
         if self._holder is None:
-            self._grant(token, deadline, now)
+            self._grant(token, deadline, now, world)
             return True
         self._queue.append(_Request(token, deadline, world, now))
         return False
@@ -47,7 +52,7 @@ class Arbiter:
         токен — `WorldLockTokenError`."""
         if self._holder != token:
             raise WorldLockTokenError('освобождение мирового лока не держателем: токен чужой, протух или уже отдан')
-        self._holder = None
+        self._holder = self._holder_world = None
         return self._next(now)
 
     def withdraw(self, token, now):
@@ -55,7 +60,7 @@ class Arbiter:
         уже ставший держателем, — отпущен, как при `release`: вернуть следующего, кому выдан грант; незнакомый токен —
         `None` (грант мог протухнуть раньше — отзывать нечего)."""
         if self._holder == token:
-            self._holder = None
+            self._holder = self._holder_world = None
             return self._next(now)
         for item in self._queue:
             if item.token == token:
@@ -70,18 +75,19 @@ class Arbiter:
         if self._holder is None or now <= self._granted_at + self._holder_deadline + margin:
             return None, None
         expired = self._holder
-        self._holder = None
+        self._holder = self._holder_world = None
         return expired, self._next(now)
 
     def _next(self, now):
         if not self._queue:
             return None
         item = self._queue.popleft()
-        self._grant(item.token, item.deadline, now)
+        self._grant(item.token, item.deadline, now, item.world)
         return item.token
 
-    def _grant(self, token, deadline, now):
+    def _grant(self, token, deadline, now, world=None):
         self._holder = token
+        self._holder_world = world
         self._holder_deadline = float(deadline)
         self._granted_at = now
 

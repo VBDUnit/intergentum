@@ -597,7 +597,7 @@ class KernelChannelManager(KernelSubsystem):
         return outcome
 
     def request_from_thread(self, kind, payload=None, *, scope, target=None, deadline=None, reply=True,
-                            floor_check=True):
+                            floor_check=True, on_box=None):
         """Поточная тропа того же запроса — для носителей под замком (мировой лок: луп стоит намеренно) и тел актов
         в своих потоках; из потока цикла — нарушение этажей, кроме `floor_check=False`: синхронный акт, который по
         канону ждёт другой процесс в том потоке, где его позвали (заявка глобальных корню), — ответ приносит поток
@@ -608,6 +608,8 @@ class KernelChannelManager(KernelSubsystem):
             self._send_request(request, targets, local)
             return EMPTY_OUTCOME
         try:
+            if on_box is not None:
+                on_box(box)                          # инициатору — ящик такта (ответ-ошибка за мир, WL-04)
             self._send_request(request, targets, local)
             box.wait_from_thread(self._kernel.is_alive, floor_check=floor_check)
         finally:

@@ -84,6 +84,13 @@ class KernelWorldLockManager(KernelSubsystem):
         self._arbiter = None
         self._timer = None
         self._grant = None                                  # GrantToken, который держит этот мир
+        #: Момент получения гранта по своим монотонным часам (ТЗ 1.15ж, пакет 2.11: WL-06, вердикт 2.6): ребёнок
+        #: оценивает протухание сам — операция после «дедлайн с момента гранта» отказывает, не ходя к арбитру.
+        self._granted_at = None
+        #: Захват идёт (между проверкой «уже держу» и гантом есть `await`): вторая корутина мира — вложенный захват.
+        self._acquiring = False
+        #: Ящик текущего такта исполнительной фазы: в него «отмер» мира кладёт ответ-ошибку за этот мир (WL-04).
+        self._tact_box = None
         #: Корень: ответчики просителей, стоящих в очереди арбитра (значение токена → ответчик) — грант отвечает им.
         self._waiting = ReadWriteDict('world_lock.waiting')
         #: FreezeHolder на время «замри»; ставится и снимается CompareExchange — «замри» приходят из потоков
@@ -101,7 +108,7 @@ class KernelWorldLockManager(KernelSubsystem):
                               (KIND_WITHDRAW, self._on_withdraw), (KIND_FREEZE, self._on_freeze),
                               (KIND_DO, self._on_do), (KIND_THAW, self._on_thaw)):
             channels.register_request_handler(kind, handler, threaded=True)
-        channels.register_request_handler(KIND_EXPIRED, self._on_expired_async)
+        channels.register_request_handler(KIND_EXPIRED, self._on_expired, threaded=True)
         if not channels.has_channel_up():
             self._arbiter = Arbiter()
             self._timer = AsyncPeriodicTimer(self._margin / 2, self._expire_tick_async, name='world_lock.expiry',
@@ -228,33 +235,42 @@ class KernelWorldLockManager(KernelSubsystem):
         if deadline is None:
             deadline = self._grant_deadline
         _check_seconds('deadline', deadline, 'дедлайн операции под мировым локом')
-        if self._grant is not None:
-            raise WorldLockNestedError('вложенный захват мирового лока: этот мир уже держит грант '
+        if self._grant is not None or self._acquiring:      # проверка и пометка — без `await` между ними (WL-07)
+            raise WorldLockNestedError('вложенный захват мирового лока: этот мир уже держит грант или ждёт его '
                                        '(арх 040 §5б: вложенные захваты запрещены)')
-        token = GrantToken(process_random_bytes(TOKEN_BYTES), float(deadline))
-        granted = await self._ask_root_async(KIND_REQUEST, {KEY_TOKEN: token.value, KEY_DEADLINE: token.deadline,
-                                                            KEY_WORLD: self.world_identity_value()},
-                                             float(queue_timeout))
-        if not granted:
-            await self._ask_root_async(KIND_WITHDRAW, {KEY_TOKEN: token.value}, self._ack_deadline)
-            raise WorldLockTimeoutError(f'мировой лок: грант не получен за {queue_timeout} с ожидания в очереди '
-                                        f'арбитра — запрос отозван (ТЗ 1.15 §1 п.30)')
-        self._grant = token
-        return token
+        self._acquiring = True
+        try:
+            token = GrantToken(process_random_bytes(TOKEN_BYTES), float(deadline))
+            granted = await self._ask_root_async(KIND_REQUEST, {KEY_TOKEN: token.value, KEY_DEADLINE: token.deadline,
+                                                                KEY_WORLD: self.world_identity_value()},
+                                                 float(queue_timeout))
+            if not granted:
+                await self._ask_root_async(KIND_WITHDRAW, {KEY_TOKEN: token.value}, self._ack_deadline)
+                raise WorldLockTimeoutError(f'мировой лок: грант не получен за {queue_timeout} с ожидания в очереди '
+                                            f'арбитра — запрос отозван (ТЗ 1.15 §1 п.30)')
+            self._grant = token
+            self._granted_at = system_acts.monotonic()
+            return token
+        finally:
+            self._acquiring = False
 
     async def kernel_world_lock_release_async(self, token):
         """Освобождение мирового лока держателем; чужой или уже отданный токен — `WorldLockTokenError`."""
-        self._check_own_token(token)
-        self._grant = None
+        self._check_own_token(token, expiry=False)        # протухший у себя — всё равно отдать арбитру
+        self._grant = self._granted_at = None
         await self._ask_root_async(KIND_RELEASE, {KEY_TOKEN: token.value}, None)
 
-    def _check_own_token(self, token):
+    def _check_own_token(self, token, *, expiry=True):
         if not isinstance(token, GrantToken):
             raise WorldLockTokenError(f'грант-токен — GrantToken, получено {type(token).__name__}')
         if self._grant is None or self._grant.value != token.value:
             raise WorldLockTokenError('токен мирового лока не выдан этому миру, протух или уже отдан')
+        if expiry and self._granted_at is not None and system_acts.monotonic() > self._granted_at + token.deadline:
+            raise WorldLockTokenError(f'грант мирового лока протух по своим часам: дедлайн {token.deadline} с с '
+                                      f'момента гранта вышел (WL-06) — операция под ним невозможна, отдай и захвати '
+                                      f'заново')
         if self._arbiter is not None and self._arbiter.holder != token.value:
-            self._grant = None
+            self._grant = self._granted_at = None
             raise WorldLockTokenError('грант мирового лока протух у арбитра: операция под ним невозможна, '
                                       'захвати заново')
 
@@ -306,10 +322,18 @@ class KernelWorldLockManager(KernelSubsystem):
     # --- исполнительная фаза инициатора (под своим KernelLock, из тела носителя класса _long_atomic) ---
 
     def _tact(self, kind, payload, deadline, reply=True):
-        """Такт исполнительной фазы: запрос дереву поточной тропой (луп стоит намеренно)."""
+        """Такт исполнительной фазы: запрос дереву поточной тропой (луп стоит намеренно); ящик такта — на время такта
+        у менеджера: «отмер» мира кладёт в него ответ-ошибку за этот мир (WL-04, вердикт 2.5)."""
         from kernel.channels.kinds import SCOPE_TREE
-        return self._kernel.channels.request_from_thread(kind, payload, scope=SCOPE_TREE, deadline=max(0.0, deadline),
-                                                         reply=reply)
+        try:
+            return self._kernel.channels.request_from_thread(kind, payload, scope=SCOPE_TREE,
+                                                             deadline=max(0.0, deadline), reply=reply,
+                                                             on_box=self._set_tact_box)
+        finally:
+            self._tact_box = None
+
+    def _set_tact_box(self, box):
+        self._tact_box = box
 
     def _run_locked(self, token, operation, arguments, *, local=None, abort_on_incomplete=True):
         """Четыре такта по дереву; вернуть `LockedOutcome`: ответы миров без своего, перечень миров без «сделано» и
@@ -322,7 +346,7 @@ class KernelWorldLockManager(KernelSubsystem):
             raise WorldLockError('исполнительная фаза мирового лока уже идёт в этом мире')
         if not self._kernel.channels.world_channels():
             return LockedOutcome({}, (), local({}, ()) if local is not None else None)
-        started = system_acts.monotonic()
+        granted_at = self._granted_at if self._granted_at is not None else system_acts.monotonic()
         self._initiating = token.value
         try:
             freeze = self._tact(KIND_FREEZE, {KEY_TOKEN: token.value, KEY_SELF_RELEASE: self._self_release},
@@ -344,7 +368,7 @@ class KernelWorldLockManager(KernelSubsystem):
             if frozen:
                 outcome = self._tact(KIND_DO, {KEY_TOKEN: token.value, KEY_OPERATION: operation,
                                                KEY_ARGUMENTS: arguments},
-                                     started + token.deadline - system_acts.monotonic())
+                                     granted_at + token.deadline - system_acts.monotonic())
                 for world, result in outcome.replies.items():
                     if world in frozen:
                         done[world] = (None, str(result)) if isinstance(result, ReplyError) else (result, None)
@@ -480,12 +504,23 @@ class KernelWorldLockManager(KernelSubsystem):
             self.note(SEVERITY_WARNING, 'world_lock.expired_undelivered',
                       f'«отмер» инициатору не доставлен (токен {token_value.hex()}): {type(error).__name__}: {error}')
 
-    async def _on_expired_async(self, request, source):
-        if self._initiating is not None and self._initiating == request.payload[KEY_TOKEN]:
-            return None                                     # фаза идёт: мир сам отпустил замок — в перечень по итогам
+    def _on_expired(self, request, source, responder):
+        """Поточный обработчик (поток читателя: луп инициатора стоит под фазой): мир отпустил замок сам. Фаза этим
+        токеном идёт — ответ-ошибка за этот мир в ящик текущего такта (WL-04, вердикт 2.5: инициатор не ждёт дедлайн);
+        иначе — INFO задачей цикла (оповещение берёт `KernelLock`, поток читателя его не берёт)."""
+        payload = request.payload
+        world = payload.get(KEY_WORLD)
+        box = self._tact_box
+        if (self._initiating is not None and self._initiating == payload[KEY_TOKEN] and box is not None
+                and world is not None):
+            box.offer_failure(world, source, error_text(NotFrozenError(
+                f'мир отпустил замок сам (самоотпуск держателя) во время фазы: ответа на такт не будет')))
+            return
+        self._later(self._note_expired_async, world, payload[KEY_TOKEN], reason='«отмер» мира')
+
+    async def _note_expired_async(self, world, token_value):
         self.note(SEVERITY_INFO, 'world_lock.child_expired',
-                  f'мир {request.payload.get(KEY_WORLD)} отпустил замок сам (токен {request.payload[KEY_TOKEN].hex()})')
-        return None
+                  f'мир {world} отпустил замок сам (токен {token_value.hex()})')
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()

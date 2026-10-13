@@ -7,8 +7,9 @@ from kernel.entities.activity import AgentActivityParams
 from kernel.world_lock import WorldLockAbortedError
 from sync.threads import spawn_thread
 from tests.contract.kernel.world_lock._support import (LOCK_SETTINGS, QUEUE_TIMEOUT, WAVE_DO, WAVE_DONE, WAVE_FREEZE,
-                                                       WAVE_FROZEN, WAVE_THAW, WAVE_THAWED, WorldLockContractCase,
-                                                       as_module, is_lock_request, token_bytes, wait_until, wave)
+                                                       WAVE_FROZEN, WAVE_THAW, WAVE_THAWED, WorldLockAsyncContractCase,
+                                                       WorldLockContractCase, as_module, is_lock_request, token_bytes,
+                                                       wait_until, wave)
 from tests.contract.sync._support import deadline_sanity
 
 
@@ -155,3 +156,43 @@ class ExecutivePhaseTest(WorldLockContractCase):
                                                                            grant_token=GrantToken(token_bytes(), 1.0))
         self.assertFalse([u for u in peer_a.units(0.2) if is_lock_request(u)], 'ни одного запроса лока')
         self.assertTrue(wait_until(lambda: kernel.lock.current_operation() is None))
+
+
+class ExpiredDuringPhaseTest(WorldLockAsyncContractCase):
+    """ТЗ 1.15ж, пакет 2.11 (WL-04, вердикт 2.5): «отмер» мира во время фазы — ответ-ошибка за этот мир в ящик
+    текущего такта: инициатор не ждёт его до дедлайна; ответ, пришедший позже, не считается вторым."""
+
+    async def test_failure_by_source_counts_once_and_a_late_real_reply_does_not_double_count(self):
+        self.make_lock_kernel()                                    # часы ящика — актами живого ядра
+        from kernel.channels.kinds import SCOPE_TREE, WorldReply, WorldRequest
+        from kernel.channels.requests import RequestBox
+        from kernel.channels.errors import ReplyError
+        initiator, a, b = ('корень', 1, 1), ('мир_а', 2, 2), ('мир_б', 3, 3)
+        request = WorldRequest(token_bytes(), initiator, SCOPE_TREE, None, 'world_lock.do', None, 5.0, True)
+        box = RequestBox(request, ('a', 'b'), None, 0.01)
+        box.offer_failure(a, 'a', 'отпустил сам')
+        box.offer(WorldReply(request.request_id, initiator, a, error='NotFrozenError: поздно'), 'a')
+        self.assertFalse(box._absorb(box._box), 'ответ мира «а» засчитан один раз — ждём «б»')
+        box.offer(WorldReply(request.request_id, initiator, b, result='сделано'), 'b')
+        self.assertTrue(box._absorb(box._box))
+        outcome = box.outcome()
+        self.assertIsInstance(outcome.replies[a], ReplyError)
+        self.assertEqual((outcome.missing, outcome.pending), ((), 0))
+
+    async def test_expired_during_the_phase_goes_into_the_tact_box(self):
+        kernel, _ = self.make_lock_kernel()
+        manager = kernel.world_lock
+        offered = []
+
+        class Box:
+            def offer_failure(self, world, source, text):
+                offered.append((tuple(world), source))
+        token = token_bytes()
+        manager._initiating, manager._tact_box = token, Box()
+        self.addCleanup(lambda: (setattr(manager, '_initiating', None), setattr(manager, '_tact_box', None)))
+        from kernel.channels.kinds import SCOPE_WORLD, WorldRequest
+        from kernel.world_lock.model import KEY_TOKEN, KEY_WORLD, KIND_EXPIRED
+        request = WorldRequest(token_bytes(), ('мир_а', 2, 2), SCOPE_WORLD, ('корень', 1, 1), KIND_EXPIRED,
+                               {KEY_TOKEN: token, KEY_WORLD: ['мир_а', 2, 2]}, 0.0, False)
+        manager._on_expired(request, 'a', None)
+        self.assertEqual(offered, [(('мир_а', 2, 2), 'a')])

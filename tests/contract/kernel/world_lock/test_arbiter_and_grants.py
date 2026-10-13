@@ -239,3 +239,39 @@ class RootDoorsTest(WorldLockAsyncContractCase):
         release = await self.wave_from_async(up, WAVE_RELEASE)
         self.assertEqual(release.value.payload['token'], mine, 'освобождение ушло вверх волной')
         self.assert_no_warnings(kernel)
+
+
+class GrantEdgesTest(WorldLockAsyncContractCase):
+    """ТЗ 1.15ж, пакет 2.11 (WL-06, WL-07; вердикт 2.6): «уже держишь» — по миру, не только по токену (у арбитра и у
+    себя: две корутины одного мира); протухание гранта мир оценивает по своим часам с момента получения."""
+
+    def test_arbiter_refuses_a_second_token_of_the_same_world(self):
+        arbiter = Arbiter()
+        world = ('мир', 1992, 9)
+        self.assertTrue(arbiter.request(token_bytes(), 1.0, world, now=0.0))
+        with self.assertRaises(WorldLockNestedError):
+            arbiter.request(token_bytes(), 1.0, world, now=0.1)          # держит — другой токен того же мира
+        self.assertFalse(arbiter.request(token_bytes(), 1.0, ('другой', 5, 0), now=0.2))
+        with self.assertRaises(WorldLockNestedError):
+            arbiter.request(token_bytes(), 1.0, ('другой', 5, 0), now=0.3)   # ждёт — другой токен того же мира
+
+    async def test_two_coroutines_of_one_world_acquire_and_the_second_is_nested(self):
+        kernel, _ = self.make_lock_kernel()
+        with as_module('tester'):
+            first = asyncio.ensure_future(kernel.world_lock.kernel_world_lock_acquire_async(QUEUE_TIMEOUT))
+            second = asyncio.ensure_future(kernel.world_lock.kernel_world_lock_acquire_async(QUEUE_TIMEOUT))
+            results = await asyncio.gather(first, second, return_exceptions=True)
+        self.assertEqual(sum(isinstance(result, GrantToken) for result in results), 1)
+        self.assertEqual(sum(isinstance(result, WorldLockNestedError) for result in results), 1)
+
+    async def test_a_grant_past_its_deadline_by_own_clock_is_refused_before_the_arbiter_notices(self):
+        kernel, _ = self.make_lock_kernel()
+        with as_module('tester'):
+            token = await kernel.world_lock.kernel_world_lock_acquire_async(QUEUE_TIMEOUT, 0.05)
+        await asyncio.sleep(0.1)                                           # дедлайн гранта вышел, запас арбитра — нет
+        self.assertEqual(kernel.world_lock._arbiter.holder, token.value, 'арбитр ещё считает его держателем')
+        with self.assertRaises(WorldLockTokenError):
+            kernel.world_lock._check_own_token(token)
+        with as_module('tester'):
+            await kernel.world_lock.kernel_world_lock_release_async(token)  # отдать протухший у себя — можно
+        self.assertIsNone(kernel.world_lock._arbiter.holder)
