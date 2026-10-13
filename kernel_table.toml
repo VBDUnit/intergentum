@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "a220d08e8536a442173b2e09a8481207"
+kernel_hash = "17996a13ef64ac83ece68f0a14a4e06b"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -96,7 +96,7 @@ kernel_hash = "a220d08e8536a442173b2e09a8481207"
 "kernel/includes/expand.py" = "1f0738f60c4fbcb531f21d7c9c8b1e75"
 "kernel/includes/options.py" = "c1a59782993a2bcdabbc210523e94a9d"
 "kernel/integrity.py" = "1a41c1707a5315a68a85beb847fe13c6"
-"kernel/kernel.py" = "0c3edcee91a6f59f869cecbfc9012d19"
+"kernel/kernel.py" = "21ff2d00c94f5743356897ceaeb92291"
 "kernel/language.py" = "e5d408dcf634198ce68d58fa9746771e"
 "kernel/launch_config.py" = "56f6e2cd12a2ad20e288ef6aadd60b10"
 "kernel/lib/__init__.py" = "8e0e42bd6d4079c4eca150ba8775f376"
@@ -228,9 +228,9 @@ kernel_hash = "a220d08e8536a442173b2e09a8481207"
 "kernel/workers/tasks.py" = "b5e4e16cce56ee67711bd989b49e7e8b"
 "kernel/workers/worker.py" = "8267308cb23ec1b9080de63699574dca"
 "kernel/world_lock/__init__.py" = "372b5a5a3a73798e0990c6c7069477f3"
-"kernel/world_lock/ack_thread.py" = "3e6758290ec2322f0f91af0a41fdf378"
+"kernel/world_lock/ack_thread.py" = "7b19ed5160f70f4c6145ad35612122a8"
 "kernel/world_lock/arbiter.py" = "220e34b4e6f4a03380b84734daf72000"
-"kernel/world_lock/manager.py" = "2417930675d9310e39f34778a7966d83"
+"kernel/world_lock/manager.py" = "d4a172f28c21621d22b3c136610f55db"
 "kernel/world_lock/model.py" = "f18ab8b380d4d61280f49487c6dad7b9"
 "sync/__init__.py" = "383085e1c5d0b5645952fa989472630f"
 "sync/async_floor.py" = "f2c80cf40bfcea304ea276d39df79cee"

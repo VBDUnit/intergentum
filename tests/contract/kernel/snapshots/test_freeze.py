@@ -108,6 +108,30 @@ class FreezeInitiatorTest(_FreezeMixin, CascadeContractCase):
                          'кадры детей замера не повторяются: курсор сдвинут за них')
         self.assert_no_warnings(kernel)
 
+    def test_a_world_that_refuses_the_freeze_is_named_in_the_coherence_mark(self):
+        """ТЗ 1.15ж, пакет 1.15 (WL-01): ответ-ошибка на «замри» при снимке (отмены нет) — мир в перечне «без кадра»,
+        когерентность не гарантирована, ему — «полный» после «отомри»."""
+        kernel, worlds, context = self._parent()
+        token = self.grant(kernel)
+        carrier = self.carrier(context, token)
+        peer_a, peer_b = worlds['a'], worlds['b']
+        self.assertIsNotNone(self.wave_from(peer_b, WAVE_FREEZE))
+        peer_b.send_object(wave(WAVE_FROZEN, token=token.value, world=['b'], error='WorldLockError: занят (0905)'))
+        self._frozen(peer_a, token, 'a')
+        self._do(peer_a, token, context)
+        peer_a.send_object(ChildFrame(context.id, FRAME_I, 1, None, CHILD_I, token.value))
+        peer_a.send_object(wave(WAVE_DONE, token=token.value, world=['a'], result={'number': 1, 'missing': []}))
+        self.assertIsNotNone(self.wave_from(peer_a, WAVE_THAW))
+        self.assertIsNotNone(self.wave_from(peer_b, WAVE_THAW), '«отомри» уходит всем, и отказавшему тоже')
+        peer_b.send_object(wave(WAVE_THAWED, token=token.value, world=['b'], error='NotFrozenError: не замер'))
+        peer_a.send_object(wave(WAVE_THAWED, token=token.value, world=['a']))
+        _tail, main = carrier.result(deadline_sanity())
+        self.assertEqual(self.header(main).coherence, (COHERENCE_FROZEN, False, ('b',)),
+                         'отказавший на «замри» мир — в перечне, как и молчавший')
+        after = peer_b.next_unit(is_command(ACTION_CAPTURE, context.id))
+        self.assertIsNotNone(after, 'отказавшему после «отомри» — «полный»')
+        self.assertEqual((after.value.request, after.value.coherence), ('full', COHERENCE_AFTER_TIMEOUT))
+
     def test_a_silent_world_does_not_abort_the_snapshot_and_gets_full_after_timeout(self):
         kernel, worlds, context = self._parent()
         token = self.grant(kernel)

@@ -43,7 +43,7 @@ from kernel.integrity import IntegrityChecker, KernelIntegrityError, check_table
 from kernel.lib import module_hash
 from kernel.lock import KernelLock
 from kernel.bootlog import BootLogger
-from kernel.notifications import KernelNotifications, SEVERITY_INFO, SEVERITY_WARNING
+from kernel.notifications import KernelNotifications, SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.settings import KernelSettings
 from kernel.tasks import schedule_kernel_task
 from sync.atomic import Atomic
@@ -490,9 +490,13 @@ class Kernel:
             for name in reversed(self._started):
                 await self._subsystems[name]._shutdown_async()
             self.shutdown()
-        except BaseException:
+        except BaseException as error:
             self._exit_code = exit_code or 1
-            if self._alive:
+            if self._alive:                          # доклад — пока кольцо и stderr-дубль живы: после shutdown() тишина
+                self.notifications.kernel_notify_atomic(
+                    SEVERITY_ERROR, 'kernel.shutdown_failed',
+                    f'штатное завершение упало: {type(error).__name__}: {error}; ядро финализируется, код выхода '
+                    f'{self._exit_code}', source='kernel')
                 self.shutdown()
             raise
         finally:

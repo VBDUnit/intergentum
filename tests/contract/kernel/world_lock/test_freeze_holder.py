@@ -4,6 +4,8 @@
 «залочился» несёт число дочерних миров, «делай X» исполняет держатель, «отомри» отпускает, без «отомри» — самоотпуск;
 читатель канала при замершем мире не блокирован; чужой токен — тишина."""
 
+import threading
+
 from kernel.entities.activity import AgentActivityParams
 from sync.threads import spawn_thread
 from tests._support.messages import token_bytes
@@ -135,3 +137,86 @@ class FreezeHolderTest(WorldLockContractCase):
         self.assertEqual(kernel.lock.current_operation()[0], HOLD, 'и мир всё ещё стоит')
         source.send_object(wave(WAVE_THAW, token=token))
         self.assertIsNotNone(self.wave_from(source, WAVE_THAWED))
+
+
+class HolderAcquisitionTest(WorldLockContractCase):
+    """ТЗ 1.15ж, пакет 1.15 (WL-02, WL-05, WL-09): держатель, не взявший замок, детям «замри» не пересылает и отвечает
+    честным отказом; «отомри», пришедшее раньше захвата, и длительность от момента приёма снимают ожидание захвата;
+    два «замри» из двух потоков — один держатель; недоставленный «отмер» — WARNING."""
+
+    def _busy_kernel(self, children=1):
+        """Ядро с замком, занятым чужим потоком (долгая операция), дочерними мирами и источником «замри»."""
+        kernel, _ = self.make_lock_kernel()
+        peers = [self.world(kernel, name)[1] for name in 'ab'[:children]]
+        _c, source = self.world(kernel, 'source')
+        release, taken = threading.Event(), threading.Event()
+
+        def busy():
+            with kernel.lock.held('test.busy_1992', deadline_sanity()):
+                taken.set()
+                release.wait(10.0)
+        worker = spawn_thread(busy, sanity=deadline_sanity(), name='busy')
+        self.assertTrue(taken.wait(5.0))
+        self.addCleanup(release.set)
+        return kernel, peers, source, release, worker
+
+    def test_thaw_before_the_lock_is_taken_means_no_freeze_for_children_and_an_honest_refusal(self):
+        kernel, peers, source, release, worker = self._busy_kernel()
+        token = token_bytes()
+        source.send_object(wave(WAVE_FREEZE, token=token, self_release=5.0))
+        self.assertIsNone(self.wave_from(source, WAVE_FROZEN, 0.3), 'замок занят — «залочился» нет')
+        source.send_object(wave(WAVE_THAW, token=token))                # инициатор отменил, не дождавшись
+        thawed = self.wave_from(source, WAVE_THAWED, 3.0)
+        self.assertIn('NotFrozenError', thawed.value.payload['error'], 'незамерший мир честно отвечает на «отомри»')
+        frozen = self.wave_from(source, WAVE_FROZEN, 3.0)
+        self.assertIn('error', frozen.value.payload, 'на «замри» — отказ, не «залочился» задним числом')
+        release.set()
+        worker.result(deadline_sanity())
+        self.assertFalse([u for u in peers[0].units(0.3) if is_lock_request(u, WAVE_FREEZE)],
+                         'детям «замри» не переслано: мир так и не замер')
+        self.assertTrue(wait_until(lambda: kernel.lock.current_operation() is None))
+        self.assertEqual(self.notifications(kernel, 'world_lock.self_released', 'WARNING'), ())
+
+    def test_the_duration_counts_from_receipt_so_a_long_busy_lock_is_never_taken(self):
+        kernel, peers, source, release, worker = self._busy_kernel()
+        token = token_bytes()
+        source.send_object(wave(WAVE_FREEZE, token=token, self_release=0.3))
+        frozen = self.wave_from(source, WAVE_FROZEN, 3.0)
+        self.assertIn('error', frozen.value.payload, 'длительность вышла до захвата — отказ')
+        release.set()
+        worker.result(deadline_sanity())
+        self.assertFalse([u for u in peers[0].units(0.3) if is_lock_request(u, WAVE_FREEZE)])
+        self.assertTrue(wait_until(lambda: kernel.lock.current_operation() is None))
+        self.assertTrue(wait_until(lambda: self.notifications(kernel, 'world_lock.freeze_refused', 'WARNING')),
+                        'отказ замереть — WARNING (оповещение рождается под замком, потому после его освобождения)')
+        self.assertEqual(self.notifications(kernel, 'world_lock.self_released', 'WARNING'), ())
+        self.assertIsNone(self.wave_from(source, WAVE_EXPIRED, 0.3), '«отмер» — только у замиравшего мира')
+
+    def test_two_freezes_from_two_channels_make_one_holder(self):
+        kernel, _ = self.make_lock_kernel()
+        _c1, first = self.world(kernel, 'first')
+        _c2, second = self.world(kernel, 'second')
+        for _round in range(10):
+            tokens = (token_bytes(), token_bytes())
+            first.send_object(wave(WAVE_FREEZE, token=tokens[0], self_release=2.0))
+            second.send_object(wave(WAVE_FREEZE, token=tokens[1], self_release=2.0))
+            replies = [self.wave_from(first, WAVE_FROZEN, 3.0, token=tokens[0]),
+                       self.wave_from(second, WAVE_FROZEN, 3.0, token=tokens[1])]
+            winners = [i for i, reply in enumerate(replies) if 'error' not in reply.value.payload]
+            self.assertEqual(len(winners), 1, 'ровно один держатель на раунд')
+            winner = winners[0]
+            (first, second)[winner].send_object(wave(WAVE_THAW, token=tokens[winner]))
+            self.assertIsNotNone(self.wave_from((first, second)[winner], WAVE_THAWED, 3.0, token=tokens[winner]))
+            self.assertTrue(wait_until(lambda: kernel.lock.current_operation() is None))
+
+    def test_an_undeliverable_expired_is_a_warning_not_a_dead_thread(self):
+        kernel, _ = self.make_lock_kernel()
+        _c, source = self.world(kernel, 'source')
+        token = token_bytes()
+        source.send_object(wave(WAVE_FREEZE, token=token, self_release=0.3))
+        self.assertIsNotNone(self.wave_from(source, WAVE_FROZEN))
+        source.close()                                                     # канал инициатора умер до «отмер»
+        self.assertTrue(wait_until(lambda: self.notifications(kernel, 'world_lock.self_released', 'WARNING')))
+        self.assertTrue(wait_until(lambda: kernel.lock.current_operation() is None))
+        self.assertTrue(wait_until(lambda: self.notifications(kernel, 'world_lock.expired_undelivered', 'WARNING')),
+                        'недоставленный «отмер» — WARNING, не молчание')

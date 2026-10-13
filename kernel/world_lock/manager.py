@@ -14,7 +14,7 @@ import collections
 
 from kernel import system_acts
 from kernel.atomic import atomic_operation, detached_context, long_atomic_operation
-from kernel.channels.errors import ReplyError, error_text
+from kernel.channels.errors import ChannelError, ReplyError, error_text
 from kernel.entities.identifiers import Identifier
 from kernel.entities.random import process_random_bytes
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
@@ -27,6 +27,7 @@ from kernel.world_lock.model import (CARRIER_DEADLINE_CEILING, KEY_ARGUMENTS, KE
                                      KIND_THAW, KIND_WITHDRAW, TOKEN_BYTES, GrantToken, NotFrozenError,
                                      WorldLockAbortedError, WorldLockError, WorldLockNestedError,
                                      WorldLockTimeoutError, WorldLockTokenError)
+from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
 from sync.mailbox import Mailbox
 from sync.tasks import TaskHandle
@@ -85,7 +86,9 @@ class KernelWorldLockManager(KernelSubsystem):
         self._grant = None                                  # GrantToken, который держит этот мир
         #: Корень: ответчики просителей, стоящих в очереди арбитра (значение токена → ответчик) — грант отвечает им.
         self._waiting = ReadWriteDict('world_lock.waiting')
-        self._holder = None                                 # FreezeHolder на время «замри»
+        #: FreezeHolder на время «замри»; ставится и снимается CompareExchange — «замри» приходят из потоков
+        #: читателей разных каналов (ТЗ 1.15ж, пакет 1.15: WL-05).
+        self._holder = Atomic(None)
         self._initiating = None                             # значение токена идущей исполнительной фазы инициатора
         #: Закрытый реестр операций «делай X» (записка §1.7): имя → вызываемое над ядром и аргументами.
         self._operations = {OPERATION_EXISTS_MANY: self._exists_many}
@@ -325,13 +328,18 @@ class KernelWorldLockManager(KernelSubsystem):
             freeze = self._tact(KIND_FREEZE, {KEY_TOKEN: token.value, KEY_SELF_RELEASE: self._self_release},
                                 self._ack_deadline)
             frozen = tuple(world for world, result in freeze.replies.items() if not isinstance(result, ReplyError))
-            if (freeze.missing or freeze.pending) and abort_on_incomplete:
+            # Ответ-ошибка на «замри» — не подтверждение (WL-01): отказавший мир — как неответивший, с причиной.
+            refused = {world: str(result) for world, result in freeze.replies.items() if isinstance(result, ReplyError)}
+            if (freeze.missing or freeze.pending or refused) and abort_on_incomplete:
                 self._tact(KIND_THAW, {KEY_TOKEN: token.value}, 0.0, reply=False)
+                refusals = '; '.join(f'{_world_text(world)}: {reason}' for world, reason in refused.items())
                 text = (f'мировой лок: за {self._ack_deadline} с не подтвердили «замри» '
-                        f'{len(freeze.missing) + freeze.pending} мир(ов); каналы без доклада: {list(freeze.missing)}; '
+                        f'{len(freeze.missing) + freeze.pending + len(refused)} мир(ов); каналы без доклада: '
+                        f'{list(freeze.missing)}; отказали: {refusals or "никто"}; '
                         f'операция «{operation}» отменена, подтвердившим послано «отомри»')
                 self.note(SEVERITY_WARNING, 'world_lock.aborted', text)
-                raise WorldLockAbortedError(text, missing=freeze.missing)
+                raise WorldLockAbortedError(text, missing=tuple(freeze.missing)
+                                            + tuple(_world_text(world) for world in refused))
             done = {}
             if frozen:
                 outcome = self._tact(KIND_DO, {KEY_TOKEN: token.value, KEY_OPERATION: operation,
@@ -344,7 +352,7 @@ class KernelWorldLockManager(KernelSubsystem):
                     self.note(SEVERITY_WARNING, 'world_lock.results_incomplete',
                               f'мировой лок: к дедлайну операции ответили {len(done)} из {len(frozen)} миров')
             missing = list(freeze.missing)
-            for world in frozen:
+            for world in tuple(frozen) + tuple(refused):
                 if world not in done and _world_text(world) not in missing:
                     missing.append(_world_text(world))
             missing = tuple(missing)
@@ -417,27 +425,31 @@ class KernelWorldLockManager(KernelSubsystem):
         self._deliver_grant(following)
 
     def _on_freeze(self, request, source, responder):
-        holder = self._holder
-        if holder is not None and not holder.finished:
-            if holder.token != request.payload[KEY_TOKEN]:
-                holder.post(COMMAND_NOTE, (SEVERITY_WARNING, 'world_lock.double_freeze',
-                                           'второе «замри» с другим токеном, пока мир стоит: лок эксклюзивен по '
-                                           'построению — запрос отвергнут (рассинхрон миров)'))
-            responder.reply(error=error_text(WorldLockError('мир уже стоит под другим «замри»')))
+        current = self._holder.get()
+        if current is not None and not current.finished:
+            self._refuse_freeze(current, request, responder)
             return
         holder = FreezeHolder(self, request, responder.channel, responder)
-        self._holder = holder
+        if self._holder.compare_exchange(current, holder) != current:   # второе «замри» из другого потока читателя
+            self._refuse_freeze(self._holder.get(), request, responder)
+            return
         spawn_thread(holder.run, sanity=self._kernel.is_alive, name='world_lock.holder')
 
+    def _refuse_freeze(self, holder, request, responder):
+        if holder is not None and holder.token != request.payload[KEY_TOKEN]:
+            holder.post(COMMAND_NOTE, (SEVERITY_WARNING, 'world_lock.double_freeze',
+                                       'второе «замри» с другим токеном, пока мир стоит: лок эксклюзивен по '
+                                       'построению — запрос отвергнут (рассинхрон миров)'))
+        responder.reply(error=error_text(WorldLockError('мир уже стоит под другим «замри»')))
+
     def holder_finished(self, holder):
-        if self._holder is holder:
-            self._holder = None
+        self._holder.compare_exchange(holder, None)
 
     def _to_holder(self, command, request, responder):
         """«Делай X» / «отомри»: переслать дальше (запрос дереву), отдать держателю с этим токеном или честно отказать —
         незамерший этим токеном мир не молчит (ТЗ 1.15е §2.7), иначе перепись инициатора ждала бы его до дедлайна."""
         forwarded = responder.relay(self._kernel.channels.world_channels())
-        holder = self._holder
+        holder = self._holder.get()
         if holder is not None and not holder.finished and holder.token == request.payload[KEY_TOKEN]:
             holder.post(command, (request, responder, forwarded))
             return
@@ -458,11 +470,15 @@ class KernelWorldLockManager(KernelSubsystem):
         request = WorldRequest(process_random_bytes(REQUEST_ID_BYTES), channels.world_identity, SCOPE_WORLD, initiator,
                                KIND_EXPIRED, {KEY_TOKEN: token_value, KEY_WORLD: channels.world_identity_value()},
                                0.0, False)
-        if channel is not None and not channel.is_closed:
-            channels.send_object_to(request, (channel,))
-        else:
-            channels.request_from_thread(KIND_EXPIRED, request.payload, scope=SCOPE_WORLD, target=initiator,
-                                         reply=False)
+        try:
+            if channel is not None and not channel.is_closed:
+                channels.send_object_to(request, (channel,))
+            else:
+                channels.request_from_thread(KIND_EXPIRED, request.payload, scope=SCOPE_WORLD, target=initiator,
+                                             reply=False)
+        except ChannelError as error:                       # инициатору не доложить (канал умер): громко, не молча (WL-09)
+            self.note(SEVERITY_WARNING, 'world_lock.expired_undelivered',
+                      f'«отмер» инициатору не доставлен (токен {token_value.hex()}): {type(error).__name__}: {error}')
 
     async def _on_expired_async(self, request, source):
         if self._initiating is not None and self._initiating == request.payload[KEY_TOKEN]:
@@ -476,6 +492,6 @@ class KernelWorldLockManager(KernelSubsystem):
         arbiter = self._arbiter.debug_snapshot() if self._arbiter is not None else {'holder': None, 'queue': 0}
         snapshot.update(arbiter)
         snapshot.update(is_arbiter=self._arbiter is not None, grant=self._grant.value if self._grant else None,
-                        frozen=self._holder is not None and not self._holder.finished,
+                        frozen=self._holder.get() is not None and not self._holder.get().finished,
                         initiating=self._initiating is not None, waiting=self._waiting.size())
         return snapshot

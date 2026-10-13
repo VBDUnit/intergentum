@@ -102,6 +102,27 @@ class ExecutivePhaseTest(WorldLockContractCase):
         self.assertEqual(len(aborted), 1)
         self.assertIn('b', str(aborted[0].payload))
 
+    def test_a_world_that_refuses_the_freeze_aborts_the_operation_like_a_silent_one(self):
+        """ТЗ 1.15ж, пакет 1.15 (WL-01): ответ-ошибка на «замри» — не подтверждение: операция отменена, «делай X»
+        никому, подтвердившему — «отомри», отказавший назван вместе с причиной."""
+        kernel, room_id = self._kernel_with_room()
+        _a, peer_a = self.world(kernel, 'a')
+        _b, peer_b = self.world(kernel, 'b')
+        token = self._grant(kernel)
+        carrier = self._run_check(kernel, (room_id,), token)
+        self.wave_from(peer_a, WAVE_FREEZE)
+        self.wave_from(peer_b, WAVE_FREEZE)
+        peer_a.send_object(wave(WAVE_FROZEN, token=token.value, world=['a'], children=0))
+        peer_b.send_object(wave(WAVE_FROZEN, token=token.value, world=['b'], error='WorldLockError: занят (1992)'))
+        self.assertIsNotNone(self.wave_from(peer_a, WAVE_THAW, 2.0), 'подтвердившему — «отомри» сразу, не по дедлайну')
+        self.assertIsNone(self.wave_from(peer_a, WAVE_DO, 0.2), 'X не исполнялся нигде')
+        with self.assertRaises(WorldLockAbortedError) as caught:
+            carrier.result(deadline_sanity())
+        self.assertIn('b', str(caught.exception))
+        self.assertIn('1992', str(caught.exception), 'причина отказа — в тексте')
+        self.assertEqual(caught.exception.missing, ('b',))
+        self.assertEqual(len(self.notifications(kernel, 'world_lock.aborted', 'WARNING')), 1)
+
     def test_frozen_with_a_stale_token_is_not_counted(self):
         kernel, room_id = self._kernel_with_room()
         _a, peer_a = self.world(kernel, 'a')

@@ -196,8 +196,9 @@ def _on_tool_finished(payload):
 def _on_room_deleted(payload):
     if payload.activity_id == state.ROOM_ID and not state.SHUTTING_DOWN:
         state.SHUTTING_DOWN = True
-        from sync.tasks import spawn_task
-        spawn_task(_shutdown, name='stand_rooms.shutdown')
+        # Дверью контекста (арх 060): из синхронного обработчика под замком — отсоединённый контекст задачи, иначе
+        # остановка умирала бы на гейте первого акта (ТЗ 1.15ж, пакет 1.13, N-01).
+        state.CTX.kernel_spawn_task_non_atomic(_shutdown, name='shutdown')
     return None
 
 
@@ -276,8 +277,8 @@ async def on_all_loaded(payload):
     ctx.kernel_subscribe_atomic('tool_activity_finished_atomic', _on_tool_finished, FORM_SYNC)
     state.ROOM_ID, state.ROOT_ID = launch.room_id, launch.root_id
     ctx.kernel_create_launched_room_atomic(launch)
-    from sync.tasks import spawn_task
-    spawn_task(_writer, name='stand_rooms.writer')
-    spawn_task(_reader, name='stand_rooms.reader')
-    spawn_task(_owner_objects, name='stand_rooms.owner_objects')
+    spawn = state.CTX.kernel_spawn_task_non_atomic
+    spawn(_writer, name='writer')
+    spawn(_reader, name='reader')
+    spawn(_owner_objects, name='owner_objects')
     return None
