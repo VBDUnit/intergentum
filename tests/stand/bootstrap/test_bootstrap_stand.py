@@ -52,6 +52,21 @@ class SettingsRootTest(BootstrapStandCase):
         self.assertIn('ответ: тихо', received, 'остальное решил затенённый: ответ ушёл')
         self.assertFalse(any('text: тихо' in line for line in received), f'запись вызова вырезало затенение: {received}')
 
+    async def test_an_override_of_both_sides_changes_the_input_and_sends_the_output_twice(self):
+        """Затенение обеих сторон публичными функциями модуля: асинхронная доставка кладёт в ленту изменённое
+        сообщение (верхний регистр), отправка зовёт затенённую дважды — ответ эха на stdout двумя строками."""
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(extra=('boot_upper',), **_root_tool('boot_echo'))
+        child = await self.spawn(kernel, modules, settings)
+        received = []
+        await self.say(child, 'тише')
+        await self.lines_until(child, lambda lines: lines.count('эхо: ТИШЕ') >= 2, received)
+        await child.channel().close_write_async()
+        code, stderr = await self.finish(child)
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(received.count('эхо: ТИШЕ'), 2, f'вход изменён затенением, ответ ушёл дважды: {received}')
+        self.assertNotIn('эхо: тише', received)
+
     async def test_only_what_the_root_wrote_goes_out(self):
         kernel, _ = self.make_channels_kernel()
         modules, settings = self.module_set(**_root_tool('boot_foreign'))

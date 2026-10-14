@@ -7,15 +7,20 @@
 
 - **Чья лента**: корневая активность главной комнаты процесса (ядро знает её само; канон MCP-сервера — «первая
   корневая комната всего процесса»).
-- **Что уходит наружу**: решение «автор — сама корневая» (одно правило на всех уровнях: у дочернего процесса «stdout» —
-  канал к родителю). Его можно затенить публичной функцией `override_stdio_integration`: затеняющий получает решение,
-  которое затенил, и зовёт его, когда случай не его (цепочка, как override при наследовании).
-- **Вход**: сообщение собеседника — в ленту корневой с автором `stdin`, тот же идентификатор («добавить, если нет»:
-  у ребёнка перекачка родителя дедупится по id).
+- **Что уходит наружу**: то, что написала сама корневая (одно правило на всех уровнях: у дочернего процесса
+  «stdout» — канал к родителю), — отправкой `send`, штатно «поставить в очередь вывода».
+- **Вход**: сообщение собеседника — доставкой `deliver`, штатно «в ленту корневой с автором `stdin`, тот же
+  идентификатор» («добавить, если нет»: у ребёнка перекачка родителя дедупится по id).
+- **Затенение** обеих сторон — публичной функцией `override_stdio_integration(send=, deliver=)`: затеняющий даёт пару
+  «модуль, имя своей публичной функции» на сторону и получает затенённое как `base` — зовёт его 0..n раз, с прежним
+  или изменённым сообщением (цепочка, как override при наследовании). Зовётся через ядро
+  (`kernel_call_module_function_*`) — кадр затеняющего, виновник ошибки — он.
 - **Лента старта и финал тула** кладутся ядром без событий «добавлено» — их отдаёт сам модуль: ленту старта сразу
   после создания корневой (ровно столько сообщений, сколько положено при создании, — дублей с обработчиком нет по
   построению), финал — по событию «тул завершил исполнение».
 """
+import dataclasses
+
 from kernel.activities import added_messages
 from kernel.channels.projection import OVERFLOW_EVICT_OLDEST, OVERFLOW_REFUSE_NEW, OutboxPolicy, ProjectionReports
 from kernel.entities.message import Message, ServiceAuthor
@@ -28,7 +33,7 @@ def make_projection(ctx, settings):
     overflow = OVERFLOW_REFUSE_NEW if settings.stdio.overflow_policy == schema.REFUSE_NEW else OVERFLOW_EVICT_OLDEST
     return ctx.kernel_create_feed_projection_atomic(OutboxPolicy(settings.stdio.queue_size, overflow),
                                                     ProjectionReports(overflow=_overflowed, not_sent=_not_sent),
-                                                    deliver=add_from_channel, on_input_end=_input_ended)
+                                                    deliver=deliver_from_channel, on_input_end=_input_ended)
 
 
 def _overflowed(limit, evicted):
@@ -58,45 +63,84 @@ def _projected_pair():
     return main_room, ctx.kernel_get_activity_atomic(main_room).root_id
 
 
-# --- решение «уходит ли наружу» и его затенение ---
+# --- затенение отправки и доставки ---
 
-def _base_decision(message):
-    """Решение модуля: наружу — то, что написала сама корневая."""
-    return message.author is not None and message.author == projected_root()
-
-
-def decision():
-    """Решение с затенениями: каждое следующее затенение получает предыдущее как `base`."""
-    decide = _base_decision
-    for _number, _owner, override in state.OVERRIDES.get():
-        decide = (lambda outer, inner: lambda message: outer(message, inner))(override, decide)
-    return decide
+@dataclasses.dataclass(frozen=True, slots=True)
+class Shadow:
+    """Затеняющая публичная функция: модуль, имя, класс (`send` — атомарно-быстрая, `deliver` — асинхронная)."""
+    module: str
+    name: str
 
 
-def add_override(owner, decide):
+@dataclasses.dataclass(frozen=True, slots=True)
+class Override:
+    """Одно затенение: номер (для снятия), модули, с выгрузкой которых оно снимается, стороны (`None` — не затенена)."""
+    number: int
+    owners: frozenset
+    send: Shadow | None
+    deliver: Shadow | None
+
+
+def add_override(owners, send, deliver):
     """Поставить затенение поверх прежних; вернуть его номер (для снятия)."""
     number = state.OVERRIDE_NUMBERS.increment()
+    entry = Override(number, frozenset(owners), send, deliver)
     while True:
         current = state.OVERRIDES.get()
-        if state.OVERRIDES.compare_exchange(current, current + ((number, owner, decide),)) == current:
+        if state.OVERRIDES.compare_exchange(current, current + (entry,)) == current:
             return number
 
 
 def remove_overrides(predicate):
-    """Снять затенения, на которых `predicate(номер, владелец)` истинно; вернуть, сколько снято."""
+    """Снять затенения, на которых `predicate(затенение)` истинно; вернуть, сколько снято."""
     while True:
         current = state.OVERRIDES.get()
-        kept = tuple(entry for entry in current if not predicate(entry[0], entry[1]))
+        kept = tuple(entry for entry in current if not predicate(entry))
         if state.OVERRIDES.compare_exchange(current, kept) == current:
             return len(current) - len(kept)
+
+
+def _base_send(message):
+    """Штатная отправка: в очередь вывода проекции (потолок, анти-эхо — у неё)."""
+    state.PROJECTION.offer(message)
+
+
+def _send_chain():
+    """Отправка с затенениями: каждое следующее получает предыдущее как `base`; зовёт ядро под замком — затеняющая
+    функция атомарно-быстрая."""
+    send = _base_send
+    ctx = state.CTX
+    for entry in state.OVERRIDES.get():
+        if entry.send is not None:
+            send = (lambda shadow, base: lambda message: ctx.kernel_call_module_function_atomic(
+                shadow.module, shadow.name, message, base))(entry.send, send)
+    return send
+
+
+def _deliver_chain():
+    """Доставка с затенениями (`None` — не затенена, штатная синхронная): асинхронная цепочка, `base` каждого —
+    асинхронная функция предыдущего."""
+    shadows = [entry.deliver for entry in state.OVERRIDES.get() if entry.deliver is not None]
+    if not shadows:
+        return None
+    ctx = state.CTX
+
+    async def base(message):
+        return add_from_channel(message)
+    deliver = base
+    for shadow in shadows:
+        async def layer(message, shadow=shadow, inner=deliver):
+            return await ctx.kernel_call_module_function_async(shadow.module, shadow.name, message, inner)
+        deliver = layer
+    return deliver
 
 
 # --- выход ---
 
 def offer(message):
-    """Сообщение ленты корневой — наружу, если так решено; очередь, потолок, анти-эхо — у проекции."""
-    if state.PROJECTION is not None and decision()(message):
-        state.PROJECTION.offer(message)
+    """Сообщение ленты корневой — наружу, если его написала сама корневая: отправкой с затенениями."""
+    if state.PROJECTION is not None and message.author is not None and message.author == projected_root():
+        _send_chain()(message)
 
 
 def on_feed_added(payload):
@@ -142,8 +186,17 @@ def _as_stdin(message):
     return Message(tuple(message.chunks_non_atomic()), author=ServiceAuthor.STDIN, identifier=message.id)
 
 
+def deliver_from_channel(message):
+    """Вход проекции (её флаг уже стоит): доставка с затенениями — без затенений штатная сразу, иначе асинхронная
+    цепочка, которую проекция дождётся под своим флагом до следующего сообщения собеседника."""
+    chain = _deliver_chain()
+    if chain is None:
+        return add_from_channel(message)
+    return chain(message)
+
+
 def add_from_channel(message):
-    """Вход проекции (её флаг уже стоит): сообщение собеседника — в ленту корневой, если она есть."""
+    """Штатная доставка: сообщение собеседника — в ленту корневой, если она есть."""
     root = projected_root()
     if root is None or not state.CTX.kernel_activity_exists_atomic(root):
         return None

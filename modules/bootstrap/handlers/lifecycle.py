@@ -221,7 +221,7 @@ async def _apply_role(root_id, role):
                                  f'роль «{role}» не установлена: модуля ролей нет — корневая остаётся голым агентом')
         return
     info = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(ROLES_MODULE)}.get(ROLES_SET)
-    if info is None or _parameter_count(info.signature) != ROLES_SET_PARAMETERS:
+    if info is None or parameter_count(info.signature) != ROLES_SET_PARAMETERS:
         ctx.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.role_unavailable',
                                  f'роль «{role}» не установлена: у модуля ролей нет функции {ROLES_SET}(активность, '
                                  f'роль) — {info.signature if info is not None else "функции нет"}')
@@ -234,7 +234,7 @@ async def _apply_role(root_id, role):
         ctx.kernel_call_module_function_atomic(ROLES_MODULE, ROLES_SET, root_id, role)
 
 
-def _parameter_count(signature):
+def parameter_count(signature):
     """Число параметров по словесной сигнатуре `(a, b, …)` дескриптора публичной функции."""
     inner = signature.strip()
     if inner.startswith('(') and ')' in inner:

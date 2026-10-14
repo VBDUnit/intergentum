@@ -98,6 +98,28 @@ class EmbeddedBootstrapTest(BootstrapStandCase):
                         'встроившая программа получает ошибку, её ядро не гасится')
 
 
+class OverrideProcedureTest(BootstrapStandCase):
+    """Затенение интеграции с каналом — по обязательной процедуре над затеняющей публичной функцией: модуль есть?
+    функция есть? класс? сигнатура (сообщение, base)? Нарушение — ошибка вызывающему, затенение не ставится."""
+
+    def _embedded(self):
+        modules, _settings = self.parent_set()
+        kernel, _ = self.make_channels_kernel()
+        kernel.modules.kernel_load_modules_non_atomic(modules, {})
+        self.addAsyncCleanup(self._stop, kernel)
+        return kernel
+
+    async def test_bad_shadows_are_refused(self):
+        kernel = self._embedded()
+        cases = {'ничего': {}, 'не пара': {'send': 'bootstrap'}, 'нет модуля': {'send': ('no_module_1992', 'f')},
+                 'нет функции': {'send': ('bootstrap', 'no_function_905')},
+                 'не тот класс': {'deliver': ('bootstrap', 'get_root_room')},
+                 'не та сигнатура': {'send': ('bootstrap', 'get_root_room')}}
+        for label, sides in cases.items():
+            with self.subTest(label), self.assertRaises((ValueError, TypeError, LookupError)):
+                kernel.modules.kernel_call_module_function_atomic('bootstrap', 'override_stdio_integration', **sides)
+
+
 class NoChannelTest(BootstrapStandCase):
     """Записка `design_bootstrap_and_run.md` §3.2: конфигурация запуска есть, канала вверх нет — корень из настроек
     создаётся всё равно, просто без проекции."""
