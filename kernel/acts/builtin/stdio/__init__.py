@@ -1,22 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Домен `stdio.*` — байтовые потоки процессов, свои и дочерних (041_builtin «stdio»; ТЗ 1.11б §2.6).
+"""Домен `stdio.*` — байтовые потоки дочерних процессов (041_builtin «stdio»; ТЗ 1.11б §2.6).
 
-Единый дом потоков: талоны потоков даёт `proc.spawn` (пайпы ребёнка) или `stdio.self` (собственные дескрипторы
-0, 1, 2). Чтение — итераторная тройка `stdio.read.begin/next/finish`: `next` ждёт данных не дольше `timeout`
-секунд (общий лист `kernel/transport/pipe_wait.py`: POSIX — `select`, Windows — `PeekNamedPipe`) и возвращает непустые
+Талоны потоков даёт `proc.spawn` (пайпы ребёнка); собственные байты процесса — не здесь, а в домене `environment`
+(параметр запуска ядра `EnvironmentIO`). Чтение — итераторная тройка `stdio.read.begin/next/finish`: `next` ждёт
+данных не дольше `timeout` секунд (общий лист `kernel/transport/pipe_wait.py`: POSIX — `select`, Windows — `PeekNamedPipe`) и возвращает непустые
 байты, пустые байты (данных нет) или `None` (конец потока) — исключений по таймауту нет. Запись — целиком, без
 буферизации Python (сброс не нужен: потоки открыты без буфера). `stdio.close` закрывает поток и гасит талон:
 для stdin ребёнка собеседник получает конец потока. Тела — функции без замыканий; единственное место ядра,
 где `select`/`os.read`/дескрипторы легальны. Категория `local`. Протокол, границы единиц, сообщения — не здесь.
 """
 import functools
-import io
 
 from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import check_bytes, step_sanity
-from kernel.acts.model import ASYNC, KIND_BARE, PRIVATE, PUBLIC, SYNC, ActArgument
-from kernel.acts.results import StdioHandles
+from kernel.acts.model import ASYNC, KIND_BARE, PUBLIC, SYNC, ActArgument
 from kernel.transport.pipe_wait import wait_readable
 from sync.threads import run_blocking
 
@@ -28,21 +26,6 @@ def _check_timeout(timeout, what):
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout < 0:
         raise ValueError(f'{what}: timeout — секунды ≥ 0, получено {timeout!r}')
     return float(timeout)
-
-
-def _check_fd(fd, what):
-    if not isinstance(fd, int) or isinstance(fd, bool) or fd < 0:
-        raise ValueError(f'stdio.self: {what} — номер дескриптора ≥ 0, получено {fd!r}')
-    return fd
-
-
-def self_handles(stdin_fd=0, stdout_fd=1, stderr_fd=2, *, quarantine):
-    """Талоны собственных потоков процесса по явным дескрипторам. Канал процесса вверх идёт по сохранённой копии
-    stdout (точка входа перенаправляет 1 в stderr первым действием, 070 §2 п.1), поэтому дескрипторы — аргументами,
-    а не «0, 1, 2 как есть». Приватный акт: собственный канал процесса держит ядро (ТЗ 1.14 §1 п.4)."""
-    return StdioHandles(quarantine.issue_talon(io.FileIO(_check_fd(stdin_fd, 'stdin_fd'), 'rb', closefd=False)),
-                        quarantine.issue_talon(io.FileIO(_check_fd(stdout_fd, 'stdout_fd'), 'wb', closefd=False)),
-                        quarantine.issue_talon(io.FileIO(_check_fd(stderr_fd, 'stderr_fd'), 'wb', closefd=False)))
 
 
 def _begin(stream_talon, chunk_size, quarantine, what):
@@ -161,13 +144,9 @@ def _acts(kernel=None):
     from kernel.acts.builtin.providers import ActSpec
     T = ActArgument('talon', kind='talon')
 
-    FDS = tuple(ActArgument(name, kind='int') for name in ('stdin_fd', 'stdout_fd', 'stderr_fd'))
-
     def spec(name, body, description, arguments=(), sync=SYNC, visibility=PUBLIC):
         return ActSpec(name, body, CATEGORIES, arguments, sync, description, KIND_BARE, visibility)
     specs = (
-        spec(act_names.STDIO_SELF_ACT_NAME, self_handles, 'талоны собственных stdin/stdout/stderr по дескрипторам',
-             FDS, visibility=PRIVATE),
         spec(act_names.STDIO_READ_BEGIN_ACT_NAME, read_begin, 'начать чтение потока порциями → талон читателя',
              (T, ActArgument('chunk_size', kind='int')), ASYNC),
         spec(act_names.STDIO_READ_NEXT_ACT_NAME, read_next, 'порция: байты, b\'\' (нет данных) или None (конец)',

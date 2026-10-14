@@ -141,9 +141,8 @@ PROC_CONTAINER_KILL_ACT_NAME = 'proc.container.kill'
 PROC_ACT_NAMES = (PROC_SPAWN_ACT_NAME, PROC_ALIVE_ACT_NAME, PROC_WAIT_ACT_NAME, PROC_KILL_ACT_NAME,
                   PROC_CONTAINER_KILL_ACT_NAME)
 
-# --- домен `stdio`: байтовые потоки процессов — свои и детей (потоки — талоны карантина; `stdio.self` — приватный:
-#     собственный канал процесса держит ядро, ТЗ 1.14 §1 п.4) ---
-STDIO_SELF_ACT_NAME = 'stdio.self'
+# --- домен `stdio`: байтовые потоки дочерних процессов (потоки — талоны карантина из `proc.spawn`); собственные
+#     байты процесса — домен `environment` ---
 STDIO_READ_BEGIN_ACT_NAME = 'stdio.read.begin'
 STDIO_READ_NEXT_ACT_NAME = 'stdio.read.next'
 STDIO_READ_FINISH_ACT_NAME = 'stdio.read.finish'
@@ -164,5 +163,5 @@ ENVIRONMENT_ACT_NAMES = (ENVIRONMENT_READ_ACT_NAME, ENVIRONMENT_WRITE_ACT_NAME, 
 #: Ключ пары функций хозяина в карантине ядра: кладёт ядро до постройки канала вверх, берут тела актов `environment.*`.
 ENVIRONMENT_KEY = 'kernel.environment'
 #: Все акты домена `stdio` (без двойников `_async`), порядок регистрации.
-STDIO_ACT_NAMES = (STDIO_SELF_ACT_NAME, STDIO_READ_BEGIN_ACT_NAME, STDIO_READ_NEXT_ACT_NAME,
-                   STDIO_READ_FINISH_ACT_NAME, STDIO_WRITE_ACT_NAME, STDIO_CLOSE_ACT_NAME)
+STDIO_ACT_NAMES = (STDIO_READ_BEGIN_ACT_NAME, STDIO_READ_NEXT_ACT_NAME, STDIO_READ_FINISH_ACT_NAME,
+                   STDIO_WRITE_ACT_NAME, STDIO_CLOSE_ACT_NAME)

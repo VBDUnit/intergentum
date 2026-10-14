@@ -26,6 +26,18 @@ def _exit_with(code):
     return [world.PYTHON, '-c', f'import sys; sys.exit({code})']
 
 
+
+def _own_talons(kernel, read_fd, write_fd):
+    """Талоны на концы пайпа теста — карантином ядра, как их выдал бы `proc.spawn` для пайпов ребёнка (акта на «свои
+    дескрипторы» больше нет: собственные байты процесса — домен `environment`)."""
+    import collections
+    import io
+    quarantine = kernel.acts.quarantine_for_kernel()
+    talons = collections.namedtuple('Talons', 'stdin stdout')
+    return talons(quarantine.issue_talon(io.FileIO(read_fd, 'rb', closefd=False)),
+                  quarantine.issue_talon(io.FileIO(write_fd, 'wb', closefd=False)))
+
+
 class ContainerStopTest(TransportAsyncContractCase):
     """ТЗ 1.15ж, пакет 6.12 (вердикт 2.13, CH-05; арх 030 §4.3): контейнер запускается с именем по id комнаты, а
     остановка после дедлайна — акт `proc.container.kill` (`<runtime> kill <имя>`): `killpg` клиента `docker run`
@@ -223,7 +235,7 @@ class StdioActsTest(TransportAsyncContractCase):
         read_fd, write_fd = world.pipe()
         self.addCleanup(lambda: [world.close_fd(fd) for fd in (read_fd, write_fd) if fd in alive_fds])
         alive_fds = {read_fd, write_fd}
-        own = get(act_names.STDIO_SELF_ACT_NAME).run(read_fd, write_fd, 2).value
+        own = _own_talons(kernel, read_fd, write_fd)
         reader = (await get(act_names.STDIO_READ_BEGIN_ACT_NAME).run_async(own.stdin, 64)).value
         await get(act_names.STDIO_WRITE_ACT_NAME).run_async(own.stdout, b'\x19\x92')
         self.assertEqual((await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader, DEADLINE)).value, b'\x19\x92')
@@ -236,27 +248,16 @@ class StdioActsTest(TransportAsyncContractCase):
                           'после своего закрытия — конец потока, не ошибка')
         await get(act_names.STDIO_READ_FINISH_ACT_NAME).run_async(reader)
         get(act_names.STDIO_CLOSE_ACT_NAME).run(own.stdout)
-        get(act_names.STDIO_CLOSE_ACT_NAME).run(own.stderr)
         # Конец пайпа: собеседник закрыл сторону записи — конец потока.
         read_fd2, write_fd2 = world.pipe()
-        own2 = get(act_names.STDIO_SELF_ACT_NAME).run(read_fd2, write_fd2, 2).value
+        own2 = _own_talons(kernel, read_fd2, write_fd2)
         reader2 = (await get(act_names.STDIO_READ_BEGIN_ACT_NAME).run_async(own2.stdin, 64)).value
         world.close_fd(write_fd2)
         self.assertIsNone((await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader2, DEADLINE)).value)
         await get(act_names.STDIO_READ_FINISH_ACT_NAME).run_async(reader2)
         get(act_names.STDIO_CLOSE_ACT_NAME).run(own2.stdin)
         get(act_names.STDIO_CLOSE_ACT_NAME).run(own2.stdout)
-        get(act_names.STDIO_CLOSE_ACT_NAME).run(own2.stderr)
         world.close_fd(read_fd2)
-
-    async def test_self_handles(self):
-        kernel = self.make_transport_kernel()
-        get = kernel.acts.kernel_get_act_atomic
-        # Приватный акт ядра (ТЗ 1.14 §1 п.4): собственный канал процесса держит ядро — зовёт его ядро.
-        own = get(act_names.STDIO_SELF_ACT_NAME).run(0, 1, 2).value
-        again = get(act_names.STDIO_SELF_ACT_NAME).run(0, 1, 2).value
-        self.assertEqual(len(set(own) | set(again)), 6, 'каждый вызов — новые талоны')
-        self.assertEqual(own._fields, ('stdin', 'stdout', 'stderr'))
 
     def test_registration_shape(self):
         kernel = self.make_transport_kernel()
@@ -267,7 +268,7 @@ class StdioActsTest(TransportAsyncContractCase):
             self.assertNotEqual(act.kind, KIND_ATOMIC, f'{name}: ввод-вывод и процессы атомарными не бывают')
             self.assertIn(act.kind, (KIND_BARE, KIND_WRAPPED))
         self.assertEqual(get(act_names.PROC_ALIVE_ASYNC_ACT_NAME).name, 'proc.alive_async')
-        for name in ('proc.spawn', 'proc.kill', 'stdio.self', 'stdio.close'):
+        for name in ('proc.spawn', 'proc.kill', 'stdio.close'):
             self.assertIsNotNone(get(f'{name}_async'), f'у синхронного {name} есть двойник')
         with self.assertRaises(ActNotRegisteredError):
             get('proc.list')
