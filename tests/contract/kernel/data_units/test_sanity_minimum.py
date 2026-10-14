@@ -6,7 +6,6 @@
 ожидающий получает `WaitExhaustedError` не позже одного-двух квантов, а не висит квант за квантом.
 """
 import os
-import tempfile
 
 from kernel.acts.builtin.block.watchers import PollingWatcher
 from kernel.blocks.block import ByteBlock
@@ -14,6 +13,7 @@ from kernel.blocks.model import ALWAYS_HOT
 from kernel.entities.base import MutableObjectWithSubscribers
 from kernel.entities.random import IdentifierRandom
 from sync.mutable import MutableObject
+from tests._support import world
 from tests.contract.sync._support import SyncContractCase, die_holding, expect_exhausted
 
 #: Потоков-прокладок после смерти держателя (см. `die_holding`).
@@ -41,5 +41,5 @@ class SanityMinimumTest(SyncContractCase):
         watcher = PollingWatcher()
         self.addCleanup(watcher.close)
         die_holding(self, watcher._lock.acquire, fillers=FILLERS)
-        path = os.path.join(tempfile.gettempdir(), 'fmaos-sanity-minimum-probe')
+        path = os.path.join(world.temp_root(), 'fmaos-sanity-minimum-probe')
         expect_exhausted(self, lambda: watcher.add(path))

@@ -2,18 +2,21 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Опора contract-тестов менеджера блоков (ТЗ 1.6 §3; `design_block_manager.md` §6).
 
-Рычаги без единого мока ядра: тесты — оснастка, им можно трогать файлы напрямую; события исполнения актов
+Рычаги без единого мока ядра: файлы тест трогает помощниками `tests/_support/world.py`; события исполнения актов
 `block.*` идут всем подписчикам — синхронный обработчик тестового «модуля» подменяет результат `block.stat`
 или меняет файл между окнами `block.read.next` («моки в тестах» — легальное применение подмены, арх 041 §7).
 Такт зовётся явно (`kernel_run_swap_cycle_async`), время не ждётся; пороги — в байтах (проценты — 100, чтобы
 решала абсолютная величина); своп-каталог — временный. Приватные `block.*` тестовому «модулю» невидимы — все
 проверки идут через функции менеджера.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import asyncio
 import os
 
 from kernel.acts import (ACT_RUN_AFTER, ACT_RUN_BEFORE, ASYNC_ACT_RUN_AFTER, ASYNC_ACT_RUN_BEFORE)
 from kernel.events import FORM_SYNC
+from tests._support import world
 from tests._support.frames import as_module
 from tests.contract.kernel.kernel_lock_and_context._support import (KernelAsyncContractCase, KernelContractCase,
                                                                      settings)
@@ -68,19 +71,18 @@ class _BlocksMixin:
             kernel.kernel_attach_event_loop_non_atomic()
         return kernel
 
-    # --- файлы (оснастка теста: внешний мир напрямую разрешён только тестам и tools/) ---
+    # --- файлы (оснастка теста: через помощников `tests/_support/world.py`) ---
 
     def write_file(self, name, data):
         path = os.path.join(self.files_dir, name)
-        with open(path, 'wb') as f:
-            f.write(data)
+        world.write_bytes(path, data)
         return path
 
     def swap_files(self):
-        return sorted(name for name in os.listdir(self.swap_dir) if not name.endswith('.tmp'))
+        return sorted(name for name in world.listdir(self.swap_dir) if not name.endswith('.tmp'))
 
     def swap_dir_size(self):
-        return sum(os.path.getsize(os.path.join(self.swap_dir, name)) for name in os.listdir(self.swap_dir))
+        return sum(world.getsize(os.path.join(self.swap_dir, name)) for name in world.listdir(self.swap_dir))
 
     @staticmethod
     def swap_path_of(block):

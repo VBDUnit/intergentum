@@ -6,7 +6,6 @@
 материализация кадра чужого мира — чанк с удалённым телом, читается через `Peer`-владельца; владельца нет — политика
 `missing_body`."""
 import asyncio
-import shutil
 
 from kernel.blocks import PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE
 from kernel.blocks.errors import BlockReadError
@@ -16,6 +15,7 @@ from kernel.entities.message import Message
 from kernel.snapshots import MISSING_BODY_CORRUPTED
 from kernel.snapshots.materialize import CHUNK_WINDOW_REQUEST
 from kernel.snapshots.settings import LoadParams
+from tests._support import world
 from tests.contract.kernel.block_manager._support import payload
 from tests.contract.kernel.data_units._support import HEADER
 from tests.contract.kernel.process_rooms.requests._support import (PROTOCOL_NATIVE, identity, is_reply, is_request,
@@ -162,7 +162,7 @@ class MaterializeRemoteTest(_RemoteMixin, CascadeAsyncContractCase):
         owner = first.channels.world_identity
         await asyncio.wait_for(first.kernel_shutdown_async(), 20.0)
         # Своп владельца — как на другой машине: по пути из записи тела второму ядру его не найти.
-        shutil.rmtree(first.settings.block_swap_dir, ignore_errors=True)
+        world.remove_tree(first.settings.block_swap_dir, ignore_errors=True)
         return frame.bytes, owner, chunk_id
 
     async def _poured_chunk(self, kernel, frame, chunk_id, policy=None):

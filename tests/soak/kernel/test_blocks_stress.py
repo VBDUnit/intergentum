@@ -7,12 +7,12 @@
 """
 import asyncio
 import gc
-import time
 
 from kernel.blocks import COLD, HOT
 from sync.atomic import Atomic
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
+from tests._support import world
 from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, HEADER, payload
 from tests.contract.sync._support import QUANTUM, deadline_sanity
 
@@ -51,7 +51,7 @@ class BlocksStressTest(BlocksAsyncContractCase):
                     return
                 reads.increment()
                 n += 1
-                time.sleep(0)               # уступить GIL: читатель системы не крутится без пауз
+                world.sleep(0)               # уступить GIL: читатель системы не крутится без пауз
         threads = [spawn_thread(reader, sanity=deadline_sanity(STRESS_DEADLINE), name=f'reader-{i}', args=(i,))
                    for i in range(THREADS)]
         loads = []

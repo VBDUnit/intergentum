@@ -7,6 +7,7 @@ import os
 
 from kernel.acts import KIND_WRAPPED
 from kernel.blocks import COLD, BlockLinkedFileError, BlockSourceError, BlockSwapFileError
+from tests._support import world
 from tests.contract.kernel.block_manager._support import (BlocksAsyncContractCase, THRESHOLD, as_module, payload)
 
 #: Файловые акты ядра, трогающие содержимое файлов, — обёрнутые (обёртка спрашивает менеджер блоков).
@@ -51,8 +52,8 @@ class FsIntegrationTest(BlocksAsyncContractCase):
                 get('fs.file.delete').run(swap_path)
             # Метаданные — не содержимое: без отказа.
             self.assertTrue(get('fs.file.exists').run(swap_path).value)
-        self.assertTrue(os.path.exists(swap_path))
-        self.assertFalse(os.path.exists(stranger))
+        self.assertTrue(world.exists(swap_path))
+        self.assertFalse(world.exists(stranger))
         self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, 0, 1000)), payload(1000))
         use = kernel.blocks.kernel_is_file_used_by_block_atomic(swap_path)
         self.assertEqual((use.used, use.kind), (True, 'swap'))
@@ -77,7 +78,7 @@ class FsIntegrationTest(BlocksAsyncContractCase):
             self.assertEqual(len(self.notifications(kernel, code='blocks.linked_file_write')), 0)
             get('fs.file.append').run(path, b'tail')
         self.assertEqual(len(self.notifications(kernel, code='blocks.linked_file_write')), 1)
-        self.assertEqual(os.path.getsize(path), len(data) + 4, 'при warn тело зовётся')
+        self.assertEqual(world.getsize(path), len(data) + 4, 'при warn тело зовётся')
         self.assert_no_warnings(kernel, allowed=('blocks.linked_file_write',))
         kernel.shutdown()
         kernel = self.make_blocks_kernel(block_linked_file_write='refuse')
@@ -94,7 +95,7 @@ class FsIntegrationTest(BlocksAsyncContractCase):
             with self.assertRaises(BlockLinkedFileError):
                 get('fs.file.session.open').run(path, 'write')
             self.assertEqual(get('fs.file.session.open').run(path, 'read').value.__class__, str)
-        self.assertEqual(os.path.getsize(path), len(data))
+        self.assertEqual(world.getsize(path), len(data))
         self.assertTrue(block.is_hot is False)
         self.assert_no_warnings(kernel)
 

@@ -6,12 +6,12 @@
 корутины не блокирует луп; результат ожидается по Правилу 3.
 """
 import contextvars
-import time
 
 from sync import debug as sync_debug
 from sync.errors import WaitExhaustedError
 from sync.signals import ManualResetEvent
 from sync.threads import run_blocking, run_blocking_acquire, run_in_pool, spawn_thread
+from tests._support import world
 from tests.contract.sync._support import (QUANTUM, SyncAsyncContractCase, SyncContractCase, deadline_sanity,
                                           wait_until)
 
@@ -104,9 +104,9 @@ class RunBlockingTest(SyncAsyncContractCase):
             return 'done'
 
         task = asyncio.ensure_future(run_blocking(blocking, sanity=deadline_sanity(), quantum=QUANTUM))
-        stop_at = time.monotonic() + 20.0
+        stop_at = world.monotonic() + 20.0
         while not started.is_set():
-            self.assertLess(time.monotonic(), stop_at)
+            self.assertLess(world.monotonic(), stop_at)
             await asyncio.sleep(0)
         # Мы здесь, значит луп не заблокирован, пока fn стоит в потоке; отпускаем.
         gate.set()
@@ -174,9 +174,9 @@ class RunBlockingAcquireTest(SyncAsyncContractCase):
 
     async def _until(self, event):
         import asyncio
-        stop_at = time.monotonic() + 20.0
+        stop_at = world.monotonic() + 20.0
         while not event.is_set():
-            self.assertLess(time.monotonic(), stop_at)
+            self.assertLess(world.monotonic(), stop_at)
             await asyncio.sleep(0)
 
     async def test_resource_is_returned_and_not_released_on_the_normal_path(self):

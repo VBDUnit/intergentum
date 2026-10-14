@@ -6,13 +6,12 @@
 во временный файл рядом и переименованием — упавшее переименование оставляет исходный файл целым."""
 import asyncio
 import os
-import shutil
-import tempfile
 import tomllib
 
 from kernel.acts import ASYNC_ACT_RUN_BEFORE, KIND_WRAPPED
 from kernel.events import FORM_SYNC
 from kernel.modules import ModuleSettingsError
+from tests._support import world
 from tests.contract.kernel.modules_manager._support import (ModulesAsyncContractCase, ModulesContractCase, as_module,
                                                             module_state, set_dir)
 
@@ -65,9 +64,9 @@ class SettingsWriteTest(ModulesAsyncContractCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.folder = tempfile.mkdtemp(prefix='modules-settings-')
-        cls.addClassCleanup(lambda: shutil.rmtree(cls.folder, ignore_errors=True))
-        shutil.copytree(set_dir('settings_write'), cls.folder, dirs_exist_ok=True)
+        cls.folder = world.make_temp_dir(prefix='modules-settings-')
+        cls.addClassCleanup(lambda: world.remove_tree(cls.folder, ignore_errors=True))
+        world.copy_tree(set_dir('settings_write'), cls.folder, dirs_exist_ok=True)
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -76,8 +75,7 @@ class SettingsWriteTest(ModulesAsyncContractCase):
         self.ctx = module_state('settings_writable').CTX
 
     def _text(self):
-        with open(os.path.join(self.folder, 'settings_writable', 'settings.toml'), encoding='utf-8') as f:
-            return f.read()
+        return world.read_text(os.path.join(self.folder, 'settings_writable', 'settings.toml'))
 
     async def test_update_keeps_comments_and_other_lines(self):
         before = self._text()
@@ -127,12 +125,12 @@ class SettingsWriteTest(ModulesAsyncContractCase):
         self.assertEqual(os.path.dirname(written[0]), folder)
         self.assertEqual(self._text(), before, 'исходный файл цел')
         self.assertEqual(self.ctx.kernel_get_module_settings_atomic()['limits']['max_items'], 3, 'кеш не тронут')
-        self.assertFalse(os.path.exists(written[0]), 'временного файла не осталось')
+        self.assertFalse(world.exists(written[0]), 'временного файла не осталось')
         with as_module('disk_watcher'):
             self.kernel.acts.kernel_unshadow_act_atomic('fs.file.rename')
         await self.ctx.kernel_update_module_settings_async({('limits', 'max_items'): 5})
         self.assertEqual(tomllib.loads(self._text())['limits']['max_items'], 5)
-        self.assertFalse(os.path.exists(written[-1]), 'временный файл переименован в целевой')
+        self.assertFalse(world.exists(written[-1]), 'временный файл переименован в целевой')
 
 
 def _never_called(source, target):

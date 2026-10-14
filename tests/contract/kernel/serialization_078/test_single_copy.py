@@ -4,10 +4,10 @@
 Крупная байтовая нагрузка не копируется ни в рабочий буфер, ни при сборке конверта: пик выделений при укладке —
 меньше полутора размеров нагрузки (было больше трёх); свёртка по сегментам равна свёртке целого при любых границах;
 блок с крупной нагрузкой байт-в-байт равен собранному по-старому и читается обратно."""
-import random
 import tracemalloc
 
 from kernel.serialization import format as fmt, kernel_deserialize_non_atomic, kernel_serialize_non_atomic
+from tests._support import world
 from tests.contract.kernel.serialization_078._support import SerializationContractCase, raw_block, u16, vint
 
 PAYLOAD = 16 * 1024 * 1024
@@ -54,7 +54,7 @@ class SingleCopyTest(SerializationContractCase):
         self.assertEqual(kernel_deserialize_non_atomic(compressed)[0], (payload, 7))
 
     def test_fold_checksum_over_segments_equals_fold_over_the_whole(self):
-        rng = random.Random(78)
+        rng = world.seeded_random(78)
         for _ in range(200):
             whole = bytes(rng.randrange(256) for _ in range(rng.randrange(0, 70)))
             cuts = sorted(rng.randrange(0, len(whole) + 1) for _ in range(rng.randrange(0, 5)))

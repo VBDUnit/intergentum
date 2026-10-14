@@ -5,13 +5,13 @@
 (единственная тропа без актов — актов ещё нет), после старта — только актом `fs.file.append` вне замка ядра
 (акт не атомарной ступени из-под `KernelLock` не зовётся — арх 041 §2), строки — в порядке рождения."""
 import os
-import time
 
 from kernel.acts import ACT_RUN_BEFORE, KIND_WRAPPED
 from kernel.acts import names as act_names
 from kernel.events import FORM_SYNC
 from kernel.notifications import SEVERITIES, SEVERITY_WARNING
 from sync.atomic import Atomic
+from tests._support import world
 from tests._support.frames import as_module
 from tests.contract.kernel.kernel_lock_and_context._support import KernelContractCase, settings
 from tests.contract.sync._support import wait_until
@@ -31,8 +31,7 @@ class NotificationsTest(KernelContractCase):
 
     @staticmethod
     def _text(path):
-        with open(path, encoding='utf-8') as f:
-            return f.read()
+        return world.read_text(path)
 
     def test_boot_lines_go_directly_before_acts_and_by_the_act_after(self):
         path = self._log_path()
@@ -84,11 +83,11 @@ class NotificationsTest(KernelContractCase):
         warnings = self.notifications(kernel, 'kernel.bootlog_failed', SEVERITY_WARNING)
         self.assertEqual(len(warnings), 1)
         self.assertIn('1992', warnings[0].payload)
-        started = time.monotonic()
+        started = world.monotonic()
         for index in range(12):
             kernel.notifications.kernel_notify_atomic('INFO', 'kernel.test.after', f'после {index}')
         kernel.shutdown()
-        self.assertLess(time.monotonic() - started, 1.0, 'ни контрольные точки, ни shutdown не ждут мёртвого писаря')
+        self.assertLess(world.monotonic() - started, 1.0, 'ни контрольные точки, ни shutdown не ждут мёртвого писаря')
         self.assertFalse(kernel.is_alive())
         self.assertEqual(len(self.notifications(kernel, 'kernel.bootlog_failed', SEVERITY_WARNING)), 1)
 

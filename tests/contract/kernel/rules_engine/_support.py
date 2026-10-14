@@ -6,6 +6,8 @@
 Ядро «в одиночестве» на тест (движок — подсистема `rules`, стартует последней). Идентичность модуля — кадр
 `module_function` в контексте действия (`as_module`), как это сделает `ModuleContext` (1.13). Деревья в тестах
 строятся из структуры (`format="structure"`), TOML — отдельными тестами загрузки.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 from kernel.rules import AssertionParameter
 from tests.contract.kernel.data_units._support import UnitsAsyncContractCase, UnitsContractCase, as_module

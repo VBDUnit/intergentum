@@ -4,9 +4,9 @@
 вердикт 1.6 п.6): изменение файла-ссылки → WARNING `blocks.file_changed` на такте; по настройке — пометка."""
 import asyncio
 import gc
-import os
 
 from kernel.blocks import COLD, HOT, BlockWatchLimitError
+from tests._support import world
 from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, THRESHOLD, payload
 
 
@@ -14,8 +14,7 @@ class WatchTest(BlocksAsyncContractCase):
     async def _changed(self, kernel, path, expect=True):
         """Изменить файл и брать такты до первого замеченного изменения (лестница наблюдения с дедлайном:
         нативному наблюдателю нужно время потока ОС); `expect=False` — убедиться, что за дедлайн тишина."""
-        with open(path, 'ab') as f:
-            f.write(b'tail')
+        world.append_bytes(path, b'tail')
         stop_at = asyncio.get_running_loop().time() + (5.0 if expect else 0.3)
         report = await kernel.blocks.kernel_run_swap_cycle_async()
         while report.file_changes == 0 and asyncio.get_running_loop().time() < stop_at:
@@ -68,7 +67,7 @@ class WatchTest(BlocksAsyncContractCase):
         self.assertEqual(report.tombstones_cleared, 1)
         report = await self._changed(kernel, path, expect=False)
         self.assertEqual(report.file_changes, 0, 'файл умершего блока больше не наблюдается')
-        self.assertTrue(os.path.exists(path))
+        self.assertTrue(world.exists(path))
         self.assert_no_warnings(kernel)
 
     async def test_watch_limit_links_evict_swap_watches(self):

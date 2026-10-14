@@ -7,6 +7,8 @@
 ней так же, как с актами `stdio.*_sync` над пайпами. Собеседник ядра — `Peer`: он кодирует и декодирует единицы тем же
 нативным протоколом 075, каким пользуется ядро, и видит каждую единицу отдельно (по ней проверяется разделение
 потоков). Настоящие процессы — в стенде `tests/stand/process_rooms/`.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import functools
 import os
@@ -19,6 +21,7 @@ from kernel.transport import KIND_ERROR, KIND_MESSAGE, KIND_OBJECT, NativeTransp
 from sync.collections_concurrent import ConcurrentQueue
 from sync.errors import WaitExhaustedError
 from sync.signals import AutoResetEvent
+from tests._support import world
 from tests._support import fixtures
 from tests._support.fixtures import module_state
 from tests._support.frames import as_module
@@ -62,10 +65,9 @@ class MemoryEndpoint(ChannelEndpoint):
             return data
         if self._closed or self._peer_closed:
             return None
-        import time
-        stop = time.monotonic() + timeout
+        stop = world.monotonic() + timeout
         try:
-            self._signal.wait(lambda: time.monotonic() < stop and not self._closed and not self._peer_closed, STEP)
+            self._signal.wait(lambda: world.monotonic() < stop and not self._closed and not self._peer_closed, STEP)
         except WaitExhaustedError:
             pass
         found, data = self._inbox.try_dequeue()
@@ -144,32 +146,29 @@ class Peer:
 
     def units(self, seconds=0.3):
         """Всё, что ядро прислало за `seconds` (наблюдение, не ожидание освобождения): единицы по порядку."""
-        import time
-        stop = time.monotonic() + seconds
-        while time.monotonic() < stop:
+        stop = world.monotonic() + seconds
+        while world.monotonic() < stop:
             self._pump(STEP)
         out, self._units = self._units, []
         return out
 
     def next_unit(self, predicate=lambda unit: True, seconds=DEADLINE):
         """Первая единица, удовлетворяющая предикату; не дождались — `None` (ассерт у теста)."""
-        import time
-        stop = time.monotonic() + seconds
+        stop = world.monotonic() + seconds
         while True:
             for index, unit in enumerate(self._units):
                 if predicate(unit):
                     del self._units[index]
                     return unit
-            if time.monotonic() >= stop:
+            if world.monotonic() >= stop:
                 return None
             self._pump(STEP)
 
     async def units_async(self, seconds=0.3):
         """`units` для асинхронного теста: поток цикла не блокируется (ждать поточным примитивом в нём нельзя)."""
         import asyncio
-        import time
-        stop = time.monotonic() + seconds
-        while time.monotonic() < stop:
+        stop = world.monotonic() + seconds
+        while world.monotonic() < stop:
             self._pump_nowait()
             await asyncio.sleep(STEP)
         self._pump_nowait()
@@ -179,15 +178,14 @@ class Peer:
     async def next_unit_async(self, predicate=lambda unit: True, seconds=DEADLINE):
         """`next_unit` для асинхронного теста."""
         import asyncio
-        import time
-        stop = time.monotonic() + seconds
+        stop = world.monotonic() + seconds
         while True:
             self._pump_nowait()
             for index, unit in enumerate(self._units):
                 if predicate(unit):
                     del self._units[index]
                     return unit
-            if time.monotonic() >= stop:
+            if world.monotonic() >= stop:
                 return None
             await asyncio.sleep(STEP)
 

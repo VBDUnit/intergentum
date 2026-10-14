@@ -6,6 +6,7 @@
 у локальной комнаты состояния нет."""
 from kernel.entities.activity import SHELL_ATTACHED, SHELL_CONNECTING, SHELL_ORDERED, ToolLaunchParams
 from kernel.launch_config import LaunchConfiguration
+from tests._support import world
 from tests.contract.kernel.process_rooms._support import ChannelsContractCase, as_module, memory_endpoint_pair
 from tests.contract.kernel.tools_manager._support import A
 from tests.contract.kernel.process_rooms._support import wait_until
@@ -113,7 +114,6 @@ class ShellStatesTest(ChannelsContractCase):
     def test_duplicate_name_with_an_act_endpoint_owning_its_talons_is_a_value_error_and_the_talons_are_closed(self):
         """ТЗ 1.15ж, пакет 2.9 (CH-13): отвергнутую точку, которая закрывается актами (`stdio.close`), закрывают вне
         замка — `ValueError`, а не ошибка гейта, и талоны погашены."""
-        import sys
         from kernel.acts import TalonError
         from kernel.acts import names as act_names
         from kernel.channels.endpoint import ActEndpoint
@@ -122,7 +122,7 @@ class ShellStatesTest(ChannelsContractCase):
         self.addCleanup(first_peer.close)
         kernel.channels.kernel_open_world_channel_non_atomic('dup-act', first_side, source='dup-act')
         get = kernel.acts.kernel_get_act_atomic
-        argv = (sys.executable, '-c', 'import sys; sys.stdin.buffer.read()')
+        argv = (world.PYTHON, '-c', 'import sys; sys.stdin.buffer.read()')
         handles = get(act_names.PROC_SPAWN_ACT_NAME).run(argv, None, None).value
         self.addCleanup(lambda: get(act_names.PROC_KILL_ACT_NAME).run(handles.process, False))
         endpoint = ActEndpoint(kernel, read_talon=handles.stdout, write_talon=handles.stdin, chunk_size=4096,

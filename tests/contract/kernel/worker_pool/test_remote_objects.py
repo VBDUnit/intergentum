@@ -3,10 +3,10 @@
 """ТЗ 1.11г §1 п.15, §2.2: удалённые объекты воркера — создать по пути, методы, свойства, освобождение, ссылки в
 аргументах задачи, итерация, очистка таблицы; в процессном и внутрипроцессном режимах одна семантика."""
 import os
-import tempfile
 
 from kernel.workers import (MODE_IN_PROCESS, MODE_PROCESS, CallablePath, ObjectsCleared, RemoteCallableError, RemoteObjectError,
                             RemoteObjectRef, RemoteTaskError, RemoteTaskTimeoutError)
+from tests._support import world
 from tests.contract.kernel.worker_pool import objects
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, within
 
@@ -97,11 +97,11 @@ class ProcessObjectsTest(_ObjectsContract, WorkerAsyncCase):
     async def test_objects_live_in_the_worker_process(self):
         _kernel, worker = self.make()
         ref = await within(worker.create_async(objects.Counter))
-        self.assertNotEqual(await within(worker.call_async(ref, 'pid')), os.getpid())
+        self.assertNotEqual(await within(worker.call_async(ref, 'pid')), world.getpid())
 
     async def test_first_item_arrives_before_the_generator_ends(self):
         _kernel, worker = self.make()
-        with tempfile.TemporaryDirectory() as folder:
+        with world.TemporaryDirectory() as folder:
             witness = os.path.join(folder, 'witness')
             ref = await within(worker.create_async(objects.endless_with_witness, (witness,)))
             self.assertEqual(await within(worker.next_async(ref)), (True, 'первый'))
@@ -115,7 +115,7 @@ class InProcessObjectsTest(_ObjectsContract, WorkerAsyncCase):
     async def test_objects_live_in_this_process(self):
         _kernel, worker = self.make()
         ref = await within(worker.create_async(objects.Counter))
-        self.assertEqual(await within(worker.call_async(ref, 'pid')), os.getpid())
+        self.assertEqual(await within(worker.call_async(ref, 'pid')), world.getpid())
 
 
 class CallablePathTest(WorkerAsyncCase):

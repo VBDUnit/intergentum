@@ -5,12 +5,12 @@
 нет; сам лист не тянет ничего из системы."""
 import ast
 import os
-import time
 
 from kernel.transport import pipe_wait
+from tests._support import world
 from tests.base import FmaosTestCase
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(world.abspath(__file__))))))
 LEAF = os.path.join(ROOT, 'kernel', 'transport', 'pipe_wait.py')
 CALLERS = (os.path.join(ROOT, 'kernel', 'transport', 'channel.py'),
            os.path.join(ROOT, 'kernel', 'acts', 'builtin', 'stdio', '__init__.py'))
@@ -20,34 +20,33 @@ TIMEOUT = 0.0905
 
 
 def _tree(path):
-    with open(path, 'rb') as f:
-        return ast.parse(f.read())
+    return ast.parse(world.read_bytes(path))
 
 
 class PipeWaitTest(FmaosTestCase):
     def setUp(self):
-        self._read, self._write = os.pipe()
+        self._read, self._write = world.pipe()
         self.addCleanup(self._close)
 
     def _close(self):
         for fd in (self._read, self._write):
             if fd is not None:
-                os.close(fd)
+                world.close_fd(fd)
 
     def test_empty_pipe_waits_the_timeout_and_says_no(self):
-        started = time.monotonic()
+        started = world.monotonic()
         self.assertFalse(pipe_wait.wait_readable(self._read, TIMEOUT))
-        self.assertGreaterEqual(time.monotonic() - started, TIMEOUT * 0.9)
+        self.assertGreaterEqual(world.monotonic() - started, TIMEOUT * 0.9)
 
     def test_data_in_pipe_says_yes(self):
-        os.write(self._write, b'\x19\x92')
+        world.write_fd(self._write, b'\x19\x92')
         self.assertTrue(pipe_wait.wait_readable(self._read, TIMEOUT))
 
     def test_closed_writer_says_yes_and_read_gives_end_of_stream(self):
-        os.close(self._write)
+        world.close_fd(self._write)
         self._write = None
         self.assertTrue(pipe_wait.wait_readable(self._read, TIMEOUT))
-        self.assertEqual(os.read(self._read, 1), b'')
+        self.assertEqual(world.read_fd(self._read, 1), b'')
 
     def test_leaf_imports_nothing_of_the_system(self):
         for node in ast.walk(_tree(LEAF)):

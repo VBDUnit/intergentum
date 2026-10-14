@@ -20,6 +20,7 @@ from kernel.serialization.structural import PackContext
 from kernel.snapshots import FRAME_I, FRAME_P, LOAD_REPLACE, LoadParams, SnapshotContainerBodiesError
 from kernel.snapshots import records as fr
 from kernel.snapshots.delivery import CONTAINER_BODIES_ROOT, prepare_bodies_for_container_async
+from tests._support import world
 from tests.contract.kernel.process_rooms._support import memory_endpoint_pair
 from tests.contract.kernel.snapshots._cascade import CascadeContractCase
 from tests.contract.kernel.snapshots._support import as_module, world_view
@@ -251,10 +252,8 @@ class ContainerBodiesPolicyTest(_NestingMixin, CascadeContractCase):
         folder = self.tmp_dir()
         small = os.path.join(folder, 'small.body')
         big = os.path.join(folder, 'big.body')
-        with open(small, 'wb') as stream:
-            stream.write(b'\x05' * 64)
-        with open(big, 'wb') as stream:
-            stream.write(b'\x09' * 4096)
+        world.write_bytes(small, b'\x05' * 64)
+        world.write_bytes(big, b'\x09' * 4096)
         kernel = self.parent(container_enabled=True, snapshot_container_bodies='inline',
                              snapshot_container_inline_chunk_bytes=1024, snapshot_container_inline_total_bytes=8192)
         prepared = self.wait(prepare_bodies_for_container_async(kernel, ApplySnapshot(b'', (), {'s': small, 'b': b'\x19'},

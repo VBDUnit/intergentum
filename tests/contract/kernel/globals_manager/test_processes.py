@@ -3,9 +3,8 @@
 """ТЗ 1.8 §3 п.7, 8, 10: владение (переменная ребёнка переживает его смерть — сегменты выделяет только корень);
 убийство процесса под нагрузкой — следующий писатель проходит, хранилище цело; пауза — идемпотентна, ребёнок видит
 флаг мгновенно; префикс `kernel_` действует и в ребёнке."""
-import os
-import time
 
+from tests._support import world
 from tests.contract.kernel.globals_manager._support import CLUSTER, Child, GlobalsContractCase, act
 
 
@@ -35,15 +34,8 @@ class ChildEnvironmentTest(GlobalsContractCase):
         """Путь файла замков ребёнок берёт из шапки сегмента, а не из своего `TMPDIR` (окружения могут различаться)."""
         kernel = self.make_globals_kernel()
         other = self.tmp_dir()
-        saved = os.environ.get('TMPDIR')
-        os.environ['TMPDIR'] = other
-        try:
+        with world.env_override('TMPDIR', other):
             child = Child(self, kernel.globals.segment_name, 'set_get', 'from_other_tmp', 42).start()
-        finally:
-            if saved is None:
-                os.environ.pop('TMPDIR', None)
-            else:
-                os.environ['TMPDIR'] = saved
         self.assertEqual(child.result(), 42)
         self.assertEqual(act(kernel, 'global.var.get', 'from_other_tmp'), 42)
 
@@ -81,7 +73,7 @@ class PauseTest(GlobalsContractCase):
         watcher.start().wait_ready()
         manager = kernel.globals
         self.assertEqual(act(kernel, 'global.var.try_get', 'kernel_pause'), (True, False), 'флаг есть с порога: снят')
-        set_at = time.monotonic()
+        set_at = world.monotonic()
         manager.kernel_pause_world_atomic()
         manager.kernel_pause_world_atomic()                       # идемпотентна
         self.assertIs(act(kernel, 'global.var.get', 'kernel_pause'), True)

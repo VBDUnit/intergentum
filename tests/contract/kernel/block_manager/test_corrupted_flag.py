@@ -3,10 +3,10 @@
 """ТЗ §3 п.3–5 — флаг «ошибочный»: метода снятия нет; `raise` → исключение у обоих чтений; `warn` → чтение с
 предупреждением; отпечаток до/после (подмена `block.stat`, изменение файла между окнами); переклассификация
 ошибочного при `warn` и размере > порога (концепт 010 «Меры защиты»; арх 010 §4–§5)."""
-import os
 
 from kernel.blocks import ALWAYS_COLD, CHANGING, COLD, HOT, BlockCorruptedError
 from kernel.events import HandlerResult
+from tests._support import world
 from tests.contract.kernel.block_manager._support import (BlocksAsyncContractCase, BlocksContractCase, HEADER,
                                                           THRESHOLD, payload)
 
@@ -104,8 +104,7 @@ class FingerprintTest(BlocksAsyncContractCase):
         def grow_file(event_payload):
             if not touched:
                 touched.append(True)
-                with open(swap_path, 'ab') as f:      # оснастка теста: внешний мир напрямую разрешён тестам
-                    f.write(b'x')
+                world.append_bytes(swap_path, b'x')  # оснастка теста: файл изменён снаружи
             return None
         self.on_act(kernel, 'block.read.next', grow_file, phase='after', sync='async')
         with self.assertRaises(BlockCorruptedError):
@@ -125,8 +124,7 @@ class FingerprintTest(BlocksAsyncContractCase):
         def grow_file(event_payload):
             if not touched:
                 touched.append(True)
-                with open(swap_path, 'ab') as f:
-                    f.write(b'x')
+                world.append_bytes(swap_path, b'x')
             return None
         self.on_act(kernel, 'block.read.next', grow_file, phase='after', sync='async')
         view = await kernel.blocks.kernel_read_block_async(block, 0, 3000)
@@ -138,7 +136,7 @@ class FingerprintTest(BlocksAsyncContractCase):
     async def test_missing_file_marks_corrupted_with_reason(self):
         kernel = self.make_blocks_kernel(block_corrupted_reaction='raise')
         block = await self._cold_block(kernel)
-        os.remove(self.swap_path_of(block))
+        world.remove(self.swap_path_of(block))
         with self.assertRaises(BlockCorruptedError):
             await kernel.blocks.kernel_read_block_async(block, HEADER, 10)
         self.assertTrue(block.is_corrupted)
@@ -151,8 +149,7 @@ class FingerprintTest(BlocksAsyncContractCase):
         block = await kernel.blocks.kernel_create_block_from_file_async(path)
         self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, HEADER, 10)),
                          payload(THRESHOLD + 100)[HEADER:HEADER + 10])
-        with open(path, 'ab') as f:
-            f.write(b'tail')
+        world.append_bytes(path, b'tail')
         with self.assertRaises(BlockCorruptedError):
             await kernel.blocks.kernel_read_block_async(block, HEADER, 10)
         self.assertTrue(block.is_corrupted)
@@ -165,8 +162,7 @@ class ReclassificationTest(BlocksAsyncContractCase):
         block = kernel.blocks.kernel_create_block_from_bytes_atomic(payload(1000))
         await kernel.blocks.kernel_request_temperature_async(block, COLD)
         kernel.blocks.kernel_mark_block_corrupted_atomic(block, 'тест: файл переписан')
-        with open(self.swap_path_of(block), 'ab') as f:
-            f.write(payload(THRESHOLD))          # файл стал больше порога вечной холодности
+        world.append_bytes(self.swap_path_of(block), payload(THRESHOLD))  # файл стал больше порога вечной холодности
         outcome = await kernel.blocks.kernel_request_temperature_async(block, HOT)
         self.assertFalse(outcome.accepted)
         self.assertEqual(block.category, ALWAYS_COLD)
@@ -209,7 +205,7 @@ class ReclassificationTest(BlocksAsyncContractCase):
         swap_path = self.swap_path_of(block)
         kernel.blocks.kernel_mark_block_corrupted_atomic(block, 'тест')
         await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertFalse(os.path.exists(swap_path))
+        self.assertFalse(world.exists(swap_path))
         self.assertEqual(len(self.notifications(kernel, code='blocks.corrupted_swap_dropped')), 1)
         with self.assertRaises(BlockCorruptedError):
             await kernel.blocks.kernel_read_block_async(block, HEADER, 10)
@@ -217,5 +213,5 @@ class ReclassificationTest(BlocksAsyncContractCase):
         link = await kernel.blocks.kernel_create_block_from_file_async(path)
         kernel.blocks.kernel_mark_block_corrupted_atomic(link, 'тест')
         await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertTrue(os.path.exists(path), 'файл под блоком-ссылкой трогать нельзя никогда')
+        self.assertTrue(world.exists(path), 'файл под блоком-ссылкой трогать нельзя никогда')
         self.assert_no_warnings(kernel, allowed=('blocks.corrupted',))

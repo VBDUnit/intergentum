@@ -3,15 +3,15 @@
 """ТЗ 1.15ж, пакет 2.10 (CH-11): талоны конечной точки гасит тот, кто ими пользуется. `close()` — только флаг: запись
 посреди многошагового `write_all` не рвётся закрытием из цикла; талон чтения, взятый между проверкой флага и началом
 чтения, отпускается сразу, а не живёт в карантине навсегда."""
-import sys
 
 from kernel.acts import TalonError
 from kernel.acts import names as act_names
 from kernel.channels.endpoint import ActEndpoint
+from tests._support import world
 from tests.contract.kernel.process_rooms._support import ChannelsContractCase
 
 #: Ребёнок, который читает stdin до конца и молчит: поток записи к нему открыт весь тест.
-SILENT = (sys.executable, '-c', 'import sys; sys.stdin.buffer.read()')
+SILENT = (world.PYTHON, '-c', 'import sys; sys.stdin.buffer.read()')
 
 
 class _Tripped:

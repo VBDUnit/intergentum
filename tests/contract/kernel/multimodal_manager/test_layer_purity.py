@@ -5,9 +5,10 @@
 import ast
 import os
 
+from tests._support import world
 from tests.base import FmaosTestCase
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(world.abspath(__file__))))))
 MULTIMODAL = os.path.join(ROOT, 'kernel', 'multimodal')
 KERNELLESS = ('session.py', 'schema.py', 'errors.py')
 KERNEL_HEAVY = ('kernel.kernel', 'kernel.acts', 'kernel.activities', 'kernel.events', 'kernel.tools', 'kernel.globals',
@@ -17,8 +18,7 @@ FORMAT_WORDS = ('image/', 'audio/', 'video/', "'png'", "'jpeg'", 'modules.')
 
 
 def _imports(path):
-    with open(path, 'rb') as f:
-        tree = ast.parse(f.read())
+    tree = ast.parse(world.read_bytes(path))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             yield from (alias.name for alias in node.names)
@@ -28,10 +28,9 @@ def _imports(path):
 
 class MultimodalLayerPurityTest(FmaosTestCase):
     def test_no_formats_or_module_names_in_the_manager(self):
-        for name in os.listdir(MULTIMODAL):
+        for name in world.listdir(MULTIMODAL):
             if name.endswith('.py'):
-                with open(os.path.join(MULTIMODAL, name), encoding='utf-8') as f:
-                    text = f.read()
+                text = world.read_text(os.path.join(MULTIMODAL, name))
                 for word in FORMAT_WORDS:
                     self.assertNotIn(word, text, f'{name}: менеджер не знает форматов и модулей ({word})')
 
@@ -41,7 +40,7 @@ class MultimodalLayerPurityTest(FmaosTestCase):
                 self.assertFalse(imported.startswith(KERNEL_HEAVY), f'{name}: import {imported}')
 
     def test_manager_does_not_import_the_rules_engine(self):
-        for name in os.listdir(MULTIMODAL):
+        for name in world.listdir(MULTIMODAL):
             if name.endswith('.py'):
                 for imported in _imports(os.path.join(MULTIMODAL, name)):
                     self.assertFalse(imported.startswith('kernel.rules'), f'{name}: движок правил зовёт менеджер, '
@@ -49,7 +48,7 @@ class MultimodalLayerPurityTest(FmaosTestCase):
 
     def test_pool_knows_nothing_about_effectors(self):
         folder = os.path.join(ROOT, 'kernel', 'workers')
-        for name in os.listdir(folder):
+        for name in world.listdir(folder):
             if name.endswith('.py'):
                 for imported in _imports(os.path.join(folder, name)):
                     self.assertFalse(imported.startswith('kernel.multimodal'), f'{name}: {imported}')

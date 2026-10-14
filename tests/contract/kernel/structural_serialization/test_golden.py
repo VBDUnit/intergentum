@@ -4,9 +4,9 @@
 укладывается в одинаковые байты повторно. Случаи строятся без ядра (сущности стороны без ядра с фиксированными
 идентификаторами) — см. `tests/golden/serialization_078/structural/builders.py`."""
 import os
-import tomllib
 
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
+from tests._support import world
 from tests.base import ROOT
 from tests.contract.kernel.structural_serialization._support import StructuralContractCase
 from tests.golden.serialization_078.structural import builders
@@ -15,8 +15,7 @@ GOLDEN_DIR = os.path.join(ROOT, 'tests', 'golden', 'serialization_078', 'structu
 
 
 def golden_cases():
-    with open(os.path.join(GOLDEN_DIR, 'cases.toml'), 'rb') as f:
-        return tomllib.load(f)['case']
+    return world.read_toml(os.path.join(GOLDEN_DIR, 'cases.toml'))['case']
 
 
 class StructuralGoldenTest(StructuralContractCase):
@@ -25,8 +24,7 @@ class StructuralGoldenTest(StructuralContractCase):
         self.assertGreaterEqual(len(cases), 7, 'набор структурных эталонов наполнен этим заходом')
         for case in cases:
             with self.subTest(case=case['name']):
-                with open(os.path.join(GOLDEN_DIR, f'case_{case["name"]}.bin'), 'rb') as f:
-                    expected = f.read()
+                expected = world.read_bytes(os.path.join(GOLDEN_DIR, f'case_{case["name"]}.bin'))
                 records = builders.build(case['name'])
                 produced = kernel_serialize_non_atomic(records)
                 self.assertEqual(produced, expected, f'байты случая {case["name"]} разошлись с эталоном')
@@ -37,6 +35,6 @@ class StructuralGoldenTest(StructuralContractCase):
 
     def test_files_and_table_agree(self):
         names = {case['name'] for case in golden_cases()}
-        files = {name[5:-4] for name in os.listdir(GOLDEN_DIR) if name.startswith('case_') and name.endswith('.bin')}
+        files = {name[5:-4] for name in world.listdir(GOLDEN_DIR) if name.startswith('case_') and name.endswith('.bin')}
         self.assertEqual(names, files)
         self.assertEqual(names, set(builders.CASES), 'каждому случаю таблицы — строитель')

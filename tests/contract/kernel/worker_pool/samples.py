@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Функции-образцы задач воркера (ТЗ 1.11в §4). Модуль импортируется по имени — в воркере это делает исполнитель,
-как с настоящей задачей. Здесь внешний мир трогается напрямую: это код задачи, исполняемый в процессе без ядра."""
+как с настоящей задачей. Внешний мир здесь — только помощниками `tests/_support/world.py` (они не импортируют ядро): это код задачи, исполняемый в процессе без ядра.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
 import asyncio
-import os
 import sys
-import time
 
 from kernel.workers import mark_progress
+from tests._support import world
 
 
 def add(a, b):
@@ -28,16 +30,16 @@ def raise_value(text):
 
 
 def exit_with(code):
-    os._exit(code)
+    world.exit_now(code)
 
 
 def report_pid():
-    return os.getpid()
+    return world.getpid()
 
 
 def report_pid_slowly(seconds):
-    time.sleep(seconds)
-    return os.getpid()
+    world.sleep(seconds)
+    return world.getpid()
 
 
 def is_imported(module):
@@ -46,7 +48,7 @@ def is_imported(module):
 
 def print_and_return(value):
     print('посторонний вывод кода задачи')
-    sys.stdout.flush()
+    world.flush_stdout()
     return value
 
 
@@ -60,20 +62,20 @@ def echo(value):
 
 
 def hang_with_witness(path):
-    with open(path, 'a', encoding='utf-8') as witness:
+    with world.open_file(path, 'a', encoding='utf-8') as witness:
         witness.write('x')
-    time.sleep(3600)
+    world.sleep(3600)
 
 
 def sleep_then(seconds, value):
-    time.sleep(seconds)
+    world.sleep(seconds)
     return value
 
 
 def garbage_into_channel():
     """Записать мусор прямо в канал протокола исполнителя (chaos): дескриптор исполнитель кладёт в свой модуль."""
     fd = sys.modules['__main__'].WORKER_PROTOCOL_FD
-    os.write(fd, b'GARBAGE IN THE WORKER CHANNEL\r\n')
+    world.write_fd(fd, b'GARBAGE IN THE WORKER CHANNEL\r\n')
     return 'мусор записан'
 
 
@@ -81,8 +83,8 @@ def die_mid_reply():
     """Начать запись блока 078 в канал и умереть посреди него (chaos)."""
     from kernel.serialization import format as fmt
     fd = sys.modules['__main__'].WORKER_PROTOCOL_FD
-    os.write(fd, fmt.START_MAGIC + fmt.pack_u32(fmt.VERSION) + fmt.pack_u16(0) + b'\x80\x80\x01' + b'\x00' * 64)
-    os._exit(9)
+    world.write_fd(fd, fmt.START_MAGIC + fmt.pack_u32(fmt.VERSION) + fmt.pack_u16(0) + b'\x80\x80\x01' + b'\x00' * 64)
+    world.exit_now(9)
 
 
 class Holder:
@@ -127,7 +129,7 @@ async def probe_reads(chunk):
     асинхронное чтение."""
     from kernel.workers import is_worker_process
     attempt = chunk.try_read_atomic(0, 16)
-    return {'pid': os.getpid(), 'in_worker': is_worker_process(),
+    return {'pid': world.getpid(), 'in_worker': is_worker_process(),
             'placement': chunk.body_location_atomic().placement,
             'sync_read': None if attempt is None else bytes(attempt),
             'async_read': bytes(await chunk.read_async(0, 16))}
@@ -137,13 +139,13 @@ def mark_then_exit(marks, code):
     """Отметиться каждой меткой по порядку и умереть кодом `code`: последняя метка должна доехать до пула."""
     for mark in marks:
         mark_progress(mark)
-    os._exit(code)
+    world.exit_now(code)
 
 
 def mark_then_hang(marks):
     for mark in marks:
         mark_progress(mark)
-    time.sleep(3600)
+    world.sleep(3600)
 
 
 async def mark_then_hang_async(marks):
@@ -161,5 +163,5 @@ def mark_then_return(marks, value):
 def print_then_exit(code):
     """Обычный вывод — не метка: пул его в хвосте stderr сохраняет, но меткой не считает."""
     print('просто строка в stderr')
-    sys.stdout.flush()
-    os._exit(code)
+    world.flush_stdout()
+    world.exit_now(code)

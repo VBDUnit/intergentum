@@ -7,6 +7,7 @@
 from kernel.channels import BROADCAST_ARRIVED, BroadcastPayloadError
 from kernel.events import FORM_SYNC
 from kernel.modules.context import ModuleContext
+from tests._support import world
 from tests._support.messages import token_bytes
 from tests.contract.kernel.process_rooms._support import (PROTOCOL_NATIVE, PROTOCOL_TEXT, ChannelsAsyncContractCase,
                                                           ChannelsContractCase, Peer, Wave, as_module, wait_until,
@@ -160,7 +161,6 @@ class NotifyFromAnyThreadTest(ChannelsContractCase):
 
     def test_notify_from_a_foreign_thread_does_not_wait_for_the_kernel_lock(self):
         import asyncio
-        import time
         from kernel.notifications import SEVERITY_WARNING
         from sync.threads import spawn_thread
         from sync.signals import ManualResetEvent
@@ -177,9 +177,9 @@ class NotifyFromAnyThreadTest(ChannelsContractCase):
         elapsed = []
 
         def notify():
-            started = time.monotonic()
+            started = world.monotonic()
             kernel.channels._notify_from_any_thread(SEVERITY_WARNING, 'channels.test_1992', 'из чужого потока')
-            elapsed.append(time.monotonic() - started)
+            elapsed.append(world.monotonic() - started)
         spawn_thread(notify, sanity=deadline_sanity(), name='notifier-3-3').result(deadline_sanity())
         self.assertLess(elapsed[0], 0.5, 'вызов не ждал замка')
         release.set()

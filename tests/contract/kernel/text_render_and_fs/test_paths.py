@@ -7,6 +7,7 @@
 каталога».
 """
 from kernel.lib.paths import PathSanitizeError
+from tests._support import world
 from tests.contract.kernel.text_render_and_fs._support import RenderContractCase
 
 
@@ -120,10 +121,9 @@ class AbsolutePathTest(RenderContractCase):
         from kernel.rules.builtin import str_
         self.assertIs(str_.is_absolute_path, paths.is_absolute_path)
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))))))
+            world.abspath(__file__))))))
         for relative in ('kernel/includes/driver.py', 'kernel/includes/expand.py'):
-            with open(os.path.join(root, relative), 'rb') as file:
-                tree = ast.parse(file.read())
+            tree = ast.parse(world.read_bytes(os.path.join(root, relative)))
             own = [node.lineno for node in ast.walk(tree)
                    if isinstance(node, ast.Attribute) and node.attr == 'isabs']
             self.assertEqual(own, [], f'{relative}: своё определение абсолютного пути')

@@ -9,10 +9,9 @@
 именам. «Нет маршрута» — тоже сверяется. Нагрузка: тысячи маршрутизируемых эффекторов и `max_steps` до 256 — поиск
 укладывается в доли секунды (не перебор путей: кратчайший путь по состояниям)."""
 import itertools
-import random
-import time
 
 from kernel.multimodal import Analyzer, Converter, Decoder, EffectorRouteError, Encoder, Field, Generator, Schema
+from tests._support import world
 from tests.contract.kernel.multimodal_manager import samples
 from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module
 
@@ -114,7 +113,7 @@ class RouterMatrixTest(MultimodalAsyncCase):
 
     async def test_router_equals_exhaustive_search_on_random_graphs(self):
         kernel = self.make_kernel()
-        rng = random.Random(4311)
+        rng = world.seeded_random(4311)
         failures, total = [], 0
         for _ in range(150):
             graph = RandomGraph(rng, rng.choice((3, 4, 5, 6)), rng.choice((3, 6, 9, 12)))
@@ -142,7 +141,7 @@ class RouterMatrixTest(MultimodalAsyncCase):
 
     async def test_analyzers_and_generators_equal_exhaustive_search(self):
         kernel = self.make_kernel()
-        rng = random.Random(9071)
+        rng = world.seeded_random(9071)
         failures, total = [], 0
         for _ in range(100):
             graph = RandomGraph(rng, rng.choice((3, 4, 5)), rng.choice((2, 4, 6)), structures=True)
@@ -164,7 +163,7 @@ class RouterMatrixTest(MultimodalAsyncCase):
 
     async def test_thousands_of_routable_effectors_and_deep_steps(self):
         kernel = self.make_kernel()
-        rng = random.Random(77)
+        rng = world.seeded_random(77)
         types = [f'test/t{i}' for i in range(200)]
         for index in range(3000):
             pairs = {rng.choice(types): rng.choice(types) for _ in range(rng.choice((1, 2, 3)))}
@@ -175,11 +174,11 @@ class RouterMatrixTest(MultimodalAsyncCase):
         for steps in (3, 16, 256):
             for source, target in [(rng.choice(types), rng.choice(types)) for _ in range(5)]:
                 kernel.multimodal.router.reset()                 # без кеша: каждый поиск — с нуля
-                started = time.perf_counter()
+                started = world.perf_counter()
                 try:
                     kernel.multimodal.kernel_find_route_non_atomic(source, target, max_steps=steps)
                 except EffectorRouteError:
                     pass
-                timings.append((time.perf_counter() - started, steps))
+                timings.append((world.perf_counter() - started, steps))
         worst, steps = max(timings)
         self.assertLess(worst, 2.0, f'поиск маршрута по 3000 эффекторам (max_steps={steps}) — {worst:.2f} с')

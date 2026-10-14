@@ -10,6 +10,7 @@ import importlib
 from kernel.globals.errors import GlobalVariableNameError, GlobalVariableValueError
 from kernel.globals.values import is_kernel_name, normalize_name, validate_value
 from kernel.settings import KernelSettings
+from tests._support import world
 from tests.base import FmaosTestCase
 
 layout = importlib.import_module('kernel.acts.builtin.global.layout')
@@ -168,22 +169,19 @@ class SegmentReserveTest(FmaosTestCase):
     def test_out_of_shared_memory_is_an_os_error_at_creation_not_a_sigbus_later(self):
         """`/dev/shm` переполнен → `OSError` при создании сегмента, сегмент убран (а не SIGBUS на первом касании)."""
         import errno
-        import os
-        import secrets
         import sync.shared_memory as shared_memory
-        if getattr(os, 'posix_fallocate', None) is None:
+        if world.posix_fallocate_or_none() is None:
             self.skipTest('posix_fallocate на этой ОС нет — выделение ленивое')
-        name = f'fmt{secrets.token_hex(4)}'
+        name = f'fmt{world.token_hex(4)}'
 
         def no_space(fd, offset, length):
             raise OSError(errno.ENOSPC, 'No space left on device')
-        saved = os.posix_fallocate
-        os.posix_fallocate = no_space
+        saved = world.replace_posix_fallocate(no_space)
         try:
             with self.assertRaises(OSError) as caught:
                 shared_memory.SharedSegment.create(name, 1 << 20)
         finally:
-            os.posix_fallocate = saved
+            world.replace_posix_fallocate(saved)
         self.assertEqual(caught.exception.errno, errno.ENOSPC)
         self.assertIn('/dev/shm', str(caught.exception))
         with self.assertRaises(FileNotFoundError):

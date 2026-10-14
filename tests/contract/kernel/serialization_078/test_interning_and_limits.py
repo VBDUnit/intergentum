@@ -8,6 +8,7 @@ import decimal
 from kernel.serialization import (DepthLimitError, IncompatibleValueError, format as fmt, kernel_deserialize_non_atomic,
                                   kernel_deserialize_value_non_atomic, kernel_serialize_non_atomic,
                                   kernel_serialize_value_non_atomic)
+from tests._support import world
 from tests.contract.kernel.serialization_078._support import SerializationContractCase, raw_block, u16, vint
 
 
@@ -67,7 +68,7 @@ class LimitsTest(SerializationContractCase):
         with self.assertRaises(DepthLimitError) as caught:
             kernel_deserialize_value_non_atomic(raw_block(bomb))
         self.assertIsInstance(caught.exception.offset, int)
-        self.assertEqual(kernel_deserialize_value_non_atomic(raw_block(bomb), max_depth=200), eval('[' * 100 + 'None' + ']' * 100))
+        self.assertEqual(kernel_deserialize_value_non_atomic(raw_block(bomb), max_depth=200), world.evaluate('[' * 100 + 'None' + ']' * 100))
 
     def test_rings_are_refused_with_a_path_but_a_shared_branch_is_legal(self):
         ring = {'a': [1]}

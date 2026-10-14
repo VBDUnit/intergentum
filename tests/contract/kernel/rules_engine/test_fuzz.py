@@ -7,10 +7,10 @@
 циклическая глубина, чужие ключи, отрицания, случайные строки с `{{`. Загруженное дерево ещё и проверяется на
 случайном аргументе: исход — `True`, причина или исключение движка/заглушки, не `TypeError` изнутри движка.
 """
-import random
 import tomllib
 
 from kernel.rules import AssertionTreeLimitError, RulesEngineError
+from tests._support import world
 from tests.contract.kernel.rules_engine._support import RulesContractCase
 
 _NAMES = ('bool.all', 'bool.none', 'bool.not', 'bool.at_least_n', 'bool.at_most_n', 'const.true', 'const.false',
@@ -55,7 +55,7 @@ class ParserFuzzTest(RulesContractCase):
     def test_random_structures_never_crash_the_parser(self):
         kernel = self.make_rules_kernel()
         rules = kernel.rules
-        rng = random.Random(20260926)
+        rng = world.seeded_random(20260926)
         loaded = stubbed = 0
         for _ in range(3000):
             spec = _spec(rng)
@@ -77,7 +77,7 @@ class ParserFuzzTest(RulesContractCase):
     def test_random_toml_text_never_crashes_the_parser(self):
         kernel = self.make_rules_kernel()
         rules = kernel.rules
-        rng = random.Random(7)
+        rng = world.seeded_random(7)
         alphabet = 'assert=[]{}"\'.,\n #abc123не_-'
         for _ in range(1500):
             text = ''.join(rng.choice(alphabet) for _ in range(rng.randint(0, 80)))

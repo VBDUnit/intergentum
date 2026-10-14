@@ -10,6 +10,7 @@ from kernel.serialization.structural import LABEL_BODY, DetachedBodyAbsentError
 from kernel.snapshots.settings import CaptureSettings, CaptureSettingsError
 from kernel.snapshots import BODIES_EMBED, BODIES_HOT_ONLY, BODIES_LIMIT, BODIES_SKIP, FRAME_I
 from kernel.snapshots.records import BODY_PAYLOAD_BYTES, BODY_PAYLOAD_DEFERRED, DEFERRED_COLD, DEFERRED_KNOWN, DEFERRED_POLICY
+from tests._support import world
 from tests.contract.kernel.block_manager._support import payload
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase, SnapshotsContractCase, as_module
 from tests.contract.kernel.data_units._support import HEADER
@@ -145,7 +146,6 @@ class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
         потоке, в том числе под внутренним замком); скоупы закрывает и предупреждает менеджер при ближайшей отдаче
         кадра."""
         import gc
-        import time
         from sync.signals import ManualResetEvent
         from sync.threads import spawn_thread
         from tests.contract.sync._support import deadline_sanity
@@ -162,10 +162,10 @@ class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
                 release.try_wait_for(5.0)
         holder = spawn_thread(hold, sanity=deadline_sanity(), name='holder-snap11')
         self.assertTrue(taken.try_wait_for(2.0))
-        started = time.monotonic()
+        started = world.monotonic()
         del frame
         gc.collect()                                          # финализатор — здесь, при замке у чужого потока
-        self.assertLess(time.monotonic() - started, 0.5, 'финализатор не ждал KernelLock')
+        self.assertLess(world.monotonic() - started, 0.5, 'финализатор не ждал KernelLock')
         release.set()
         holder.result(deadline_sanity())
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().held, 1, 'скоуп ещё открыт: закроет менеджер')

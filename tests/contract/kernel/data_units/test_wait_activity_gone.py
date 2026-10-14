@@ -3,10 +3,10 @@
 """Примитив «дождаться смерти активности» у менеджера активностей (вердикт архитектора по F-26 ревизии 1.1–1.10;
 арх 030 §1 ждун комнаты): ожидание по Правилу 3, побудка — удалением у владельца реестра, не квантом."""
 import asyncio
-import time
 
 from kernel.entities.activity import AgentActivityParams
 from sync.threads import spawn_thread
+from tests._support import world
 from tests.contract.kernel.data_units._support import UnitsAsyncContractCase, as_activity, as_module
 from tests.contract.sync._support import DEADLINE, QUANTUM, deadline_sanity
 
@@ -25,11 +25,11 @@ class WaitActivityGoneTest(UnitsAsyncContractCase):
         waiter = asyncio.ensure_future(acts.kernel_wait_activity_gone_async(child, quantum=HUGE_QUANTUM))
         await asyncio.sleep(0.05)
         self.assertFalse(waiter.done())
-        started = time.monotonic()
+        started = world.monotonic()
         with as_module('tester'):
             acts.kernel_delete_activity_atomic(child)
         await asyncio.wait_for(waiter, DEADLINE)
-        self.assertLess(time.monotonic() - started, 1.0, 'побудка удалением, не истечение кванта')
+        self.assertLess(world.monotonic() - started, 1.0, 'побудка удалением, не истечение кванта')
 
     async def test_each_waiter_wakes_on_its_own_death_only(self):
         """Второе ревью, R-05: N ждунов — смерть одной активности будит ровно её ждуна, остальные спят дальше."""
@@ -42,11 +42,11 @@ class WaitActivityGoneTest(UnitsAsyncContractCase):
         waiters = [asyncio.ensure_future(acts.kernel_wait_activity_gone_async(child, quantum=HUGE_QUANTUM))
                    for child in children]
         await asyncio.sleep(0.05)
-        started = time.monotonic()
+        started = world.monotonic()
         with as_module('tester'):
             acts.kernel_delete_activity_atomic(children[1])
         await asyncio.wait_for(waiters[1], DEADLINE)
-        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertLess(world.monotonic() - started, 1.0)
         await asyncio.sleep(0.05)
         self.assertFalse(waiters[0].done())
         self.assertFalse(waiters[2].done())
@@ -68,10 +68,10 @@ class WaitActivityGoneTest(UnitsAsyncContractCase):
         def killer():
             with as_module('tester'):
                 acts.kernel_delete_activity_atomic(child)
-        started = time.monotonic()
+        started = world.monotonic()
         handle = spawn_thread(killer, sanity=deadline_sanity(), name='killer')
         await asyncio.wait_for(waiter, DEADLINE)
-        self.assertLess(time.monotonic() - started, 1.0, 'побудка из чужого потока — не квант')
+        self.assertLess(world.monotonic() - started, 1.0, 'побудка из чужого потока — не квант')
         await handle.result_async(deadline_sanity(), QUANTUM)
 
     async def test_returns_at_once_when_activity_is_already_gone(self):
@@ -92,11 +92,11 @@ class WaitActivityGoneTest(UnitsAsyncContractCase):
         with as_module('tester'):
             child = acts.kernel_create_agent_activity_atomic(room_id, AgentActivityParams())
         await asyncio.sleep(0.05)
-        started = time.monotonic()
+        started = world.monotonic()
         acts.kernel_finish_activity_atomic(root)
         gone = acts.kernel_wait_activity_gone_async(child, quantum=HUGE_QUANTUM)
         await asyncio.wait_for(gone, DEADLINE)
-        self.assertLess(time.monotonic() - started, 2.0, 'снос содержимого — по побудке, не по кванту')
+        self.assertLess(world.monotonic() - started, 2.0, 'снос содержимого — по побудке, не по кванту')
 
 
 class WaitersOfTwoLoopsTest(UnitsAsyncContractCase):
@@ -116,9 +116,9 @@ class WaitersOfTwoLoopsTest(UnitsAsyncContractCase):
 
         def other_loop():
             async def wait():
-                started = time.monotonic()
+                started = world.monotonic()
                 await acts.kernel_wait_activity_gone_async(child, quantum=HUGE_QUANTUM)
-                elapsed.append(time.monotonic() - started)
+                elapsed.append(world.monotonic() - started)
             asyncio.run(wait())
         handle = spawn_thread(other_loop, sanity=deadline_sanity(), name='second-loop-1992')
         await asyncio.sleep(0.2)                                        # второй цикл встал в ждуны

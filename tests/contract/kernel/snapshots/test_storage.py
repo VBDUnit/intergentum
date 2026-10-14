@@ -9,6 +9,7 @@ from kernel.acts import ACT_RUN_BEFORE, ASYNC_ACT_RUN_BEFORE
 from kernel.entities.message import Message
 from kernel.serialization.format import EMPTY_MAGIC
 from kernel.snapshots import BODIES_SKIP, FRAME_I, FRAME_P, SnapshotFrameI, SnapshotFrameP
+from tests._support import world
 from tests.contract.kernel.block_manager._support import payload
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase, as_module, frame_records
 from tests.contract.kernel.structural_serialization._support import _StructuralMixin
@@ -43,9 +44,8 @@ class StorageTest(_StructuralMixin, SnapshotsAsyncContractCase):
         frame = context.capture_frame()
         path = os.path.join(base, 'world.frame')
         await self._write(kernel, frame, path, bodies)
-        self.assertEqual(sorted(os.listdir(base)), ['world.frame'], 'тел нет — каталог тел не создаётся')
-        with open(path, 'rb') as f:
-            self.assertEqual(f.read(), frame.bytes)
+        self.assertEqual(sorted(world.listdir(base)), ['world.frame'], 'тел нет — каталог тел не создаётся')
+        self.assertEqual(world.read_bytes(path), frame.bytes)
         read, found = await self._read(kernel, path, bodies)
         self.assertIsInstance(read, SnapshotFrameI)
         self.assertEqual((read.kind, read.number, read.base), (FRAME_I, 1, None))
@@ -79,19 +79,18 @@ class StorageTest(_StructuralMixin, SnapshotsAsyncContractCase):
         path = os.path.join(base, 'a.frame')
         await self._write(kernel, frame, path, bodies)
         body_file = os.path.join(bodies, f'{token}.body')
-        self.assertTrue(os.path.isfile(body_file))
-        with open(body_file, 'rb') as f:
-            self.assertEqual(f.read(), BODY)
+        self.assertTrue(world.isfile(body_file))
+        self.assertEqual(world.read_bytes(body_file), BODY)
         writes = [args for act, args in order if 'write' in act]
         self.assertTrue(writes and writes[-1] == path, 'кадр пишется последним')
         self.assertTrue(any(args == body_file for args in writes[:-1]), 'тело — раньше кадра')
         frame.release()
-        stamp = os.stat(body_file).st_mtime_ns
+        stamp = world.stat(body_file).st_mtime_ns
         self._post(kernel, root_id, chunk)
         second = context.try_capture_p_frame()
         self.assertEqual(second.bodies[0].token, token)
         await self._write(kernel, second, os.path.join(base, 'b.frame'), bodies)
-        self.assertEqual(os.stat(body_file).st_mtime_ns, stamp, 'тело уже в каталоге — не переписывается')
+        self.assertEqual(world.stat(body_file).st_mtime_ns, stamp, 'тело уже в каталоге — не переписывается')
         second.release()
         read, found = await self._read(kernel, path, bodies)
         self.assertEqual(found, {token: body_file})
@@ -115,8 +114,7 @@ class StorageTest(_StructuralMixin, SnapshotsAsyncContractCase):
                     and p.arguments[0] == swap_path else None, 'sync')
         await self._write(kernel, frame, os.path.join(base, 'cold.frame'), bodies)
         self.assertEqual(reads, [], 'своп-файл публичными актами fs.* не читался')
-        with open(os.path.join(bodies, f'{frame.bodies[0].token}.body'), 'rb') as f:
-            self.assertEqual(f.read(), expected)
+        self.assertEqual(world.read_bytes(os.path.join(bodies, f'{frame.bodies[0].token}.body')), expected)
         self.assertEqual(self.swap_state(kernel).warms, 0)
         frame.release()
         self.assert_no_warnings(kernel)

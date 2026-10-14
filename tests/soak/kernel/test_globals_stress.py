@@ -7,10 +7,9 @@
 ребёнка. Итог: счётчик сходится до последнего инкремента живых, каждое значение читается целиком, замки не
 залипли (следующие операции проходят), после завершения корня сегменты и файл замков убраны.
 """
-import os
-import tempfile
 import threading
 
+from tests._support import world
 from tests.contract.kernel.globals_manager._support import CHILD_DEADLINE, Child, GlobalsContractCase, act
 
 PROCESSES, THREADS, ROUNDS = 8, 8, 400
@@ -48,6 +47,6 @@ class GlobalsStressTest(GlobalsContractCase):
                 self.assertTrue(set(value) <= {'v', 'x'}, f'{name}: порванное значение')
         base = segment
         kernel.shutdown()
-        leftovers = [name for name in os.listdir('/dev/shm') if name.startswith(base)] if os.path.isdir('/dev/shm') else []
+        leftovers = [name for name in world.listdir('/dev/shm') if name.startswith(base)] if world.isdir('/dev/shm') else []
         self.assertEqual(leftovers, [], 'сегменты корня убраны при завершении')
-        self.assertFalse([n for n in os.listdir(tempfile.gettempdir()) if n.startswith(base) and n.endswith('.locks')])
+        self.assertFalse([n for n in world.listdir(world.temp_root()) if n.startswith(base) and n.endswith('.locks')])

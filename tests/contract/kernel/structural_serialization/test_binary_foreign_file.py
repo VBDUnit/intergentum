@@ -3,13 +3,13 @@
 """ТЗ 1.11а §3.6 и §3.7: вечно холодный чанк из чужого файла — ссылкой любому адресату, без удержания; получатель
 с ядром создаёт свой чанк-ссылку и сверяет привезённый отпечаток; файл, изменённый между укладкой и приёмом, —
 диагностируемая ошибка передачи, не байты."""
-import os
 
 from kernel.entities.chunks import PLACEMENT_FOREIGN_FILE, BinaryChunk
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
 from kernel.serialization.structural import (BODY_FILE_REF, FILE_FOREIGN, LABEL_BINARY_CHUNK_FILE,
                                              RECIPIENT_DURABLE_STORAGE, DetachedUnpackContext, ForeignFileChangedError,
                                              KernelUnpackContext, PackContext, PackNeedsAsyncError)
+from tests._support import world
 from tests.contract.kernel.structural_serialization._support import (LINK_SIZE, StructuralAsyncContractCase, modes,
                                                                      payload)
 
@@ -72,14 +72,14 @@ class ForeignFileReferenceTest(StructuralAsyncContractCase):
         context.finish_non_atomic()
         self.assertEqual(record.label, LABEL_BINARY_CHUNK_FILE)
         small = self.link_file(name='small.bin', seed=24, size=500)
-        stat = os.stat(small)
+        stat = world.stat(small)
         fields = list(record.fields)
         fields[4] = 500                                           # размер чанка
         fields[5:11] = ('foreign', small, 500, stat.st_mtime_ns, None, None)
         forged = Record(LABEL_BINARY_CHUNK_FILE, tuple(fields))
-        with open(small, 'r+b') as handle:                        # подмена: размер тот же, байты и время — другие
+        with world.open_file(small, 'r+b') as handle:                        # подмена: размер тот же, байты и время — другие
             handle.write(b'\xff' * 4)
-        os.utime(small, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
+        world.utime(small, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
         held = self.swap_state(kernel).held
         with self.assertRaises(ForeignFileChangedError) as caught:
             await KernelUnpackContext(kernel).unpack_async(forged)
@@ -97,7 +97,7 @@ class ForeignFileReferenceTest(StructuralAsyncContractCase):
         detached = DetachedUnpackContext().unpack_non_atomic(record)
         location = detached.body_location_atomic()
         self.assertEqual(location.placement, PLACEMENT_FOREIGN_FILE)
-        self.assertEqual(location.fingerprint, (os.path.getsize(path), os.stat(path).st_mtime_ns))
+        self.assertEqual(location.fingerprint, (world.getsize(path), world.stat(path).st_mtime_ns))
 
     async def test_bytes_mode_reads_the_foreign_file_through_the_chunk(self):
         kernel = self.make_kernel_for_structures()

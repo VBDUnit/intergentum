@@ -5,13 +5,12 @@
 на ОС — `sync/os_world.py`; heartbeat и метки — монотонные часы поставщика (вердикт по вопросу 3). Дочерние процессы
 — `spawn`."""
 import multiprocessing
-import os
-import time
 
 from sync.interprocess import InterprocessManualResetEvent, InterprocessMutex
 from sync.os_world import os_world
 from sync.processes import LinuxProcessInspector, process_inspector
 from sync.world import ProcessIdentity, World
+from tests._support import world as external
 from tests._support.waiting import CHILD_DEADLINE
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
 
@@ -28,11 +27,11 @@ def fake_world(**overrides):
 def _child_reports_world(mutex, verdict):
     """Тело ребёнка: приехавший примитив несёт мир ОС этого процесса и им же отвечает о себе."""
     world = mutex.world
-    verdict.value = int(world is os_world() and world.pid() == os.getpid() and mutex.holder_pid() == 0)
+    verdict.value = int(world is os_world() and world.pid() == external.getpid() and mutex.holder_pid() == 0)
 
 
 def _dead_child_pid():
-    child = multiprocessing.get_context('spawn').Process(target=os.getpid)
+    child = multiprocessing.get_context('spawn').Process(target=external.getpid)
     child.start()
     child.join(CHILD_DEADLINE)
     return child.pid
@@ -41,23 +40,23 @@ def _dead_child_pid():
 class WorldTest(SyncContractCase):
     def test_world_is_four_callables_and_nothing_else(self):
         with self.assertRaises(TypeError):
-            World(pid=1, monotonic=time.monotonic, process_alive=lambda pid: True, process_start_token=lambda pid: 0)
+            World(pid=1, monotonic=external.monotonic, process_alive=lambda pid: True, process_start_token=lambda pid: 0)
         with self.assertRaises(TypeError):
-            World(pid=os.getpid, monotonic=time.monotonic, process_alive=lambda pid: True)
+            World(pid=external.getpid, monotonic=external.monotonic, process_alive=lambda pid: True)
         world = fake_world()
-        self.assertEqual(world.pid(), os.getpid())
+        self.assertEqual(world.pid(), external.getpid())
         self.assertIsInstance(world.monotonic(), float)
 
     def test_is_same_is_a_proof_of_identity_not_a_guess(self):
         dead = fake_world(process_alive=lambda pid: False)
-        self.assertFalse(dead.is_same(os.getpid(), 0), 'мёртвый pid — не тот процесс, каким бы ни был жетон')
+        self.assertFalse(dead.is_same(external.getpid(), 0), 'мёртвый pid — не тот процесс, каким бы ни был жетон')
         alive = fake_world(process_alive=lambda pid: True, process_start_token=lambda pid: 100)
-        self.assertTrue(alive.is_same(os.getpid(), 0), 'жетон не записан — личность держится на одном pid')
-        self.assertTrue(alive.is_same(os.getpid(), 100))
-        self.assertFalse(alive.is_same(os.getpid(), 101), 'другой жетон старта — переиспользованный pid')
+        self.assertTrue(alive.is_same(external.getpid(), 0), 'жетон не записан — личность держится на одном pid')
+        self.assertTrue(alive.is_same(external.getpid(), 100))
+        self.assertFalse(alive.is_same(external.getpid(), 101), 'другой жетон старта — переиспользованный pid')
         self.assertFalse(alive.is_same(0, 100))
         unknown = fake_world(process_alive=lambda pid: True, process_start_token=lambda pid: None)
-        self.assertTrue(unknown.is_same(os.getpid(), 100), 'ОС жетона не отдала — отбирать замок у живого нельзя')
+        self.assertTrue(unknown.is_same(external.getpid(), 100), 'ОС жетона не отдала — отбирать замок у живого нельзя')
 
     def test_identity_and_current_ask_the_world_once_for_the_token(self):
         asked = []
@@ -77,12 +76,12 @@ class WorldTest(SyncContractCase):
         world = os_world()
         self.assertIs(os_world(), world)
         self.assertIsInstance(world, World)
-        self.assertEqual(world.pid(), os.getpid())
-        self.assertLessEqual(abs(world.monotonic() - time.monotonic()), 1.0)
-        if os.name == 'posix' and os.path.isdir('/proc'):
+        self.assertEqual(world.pid(), external.getpid())
+        self.assertLessEqual(abs(world.monotonic() - external.monotonic()), 1.0)
+        if external.OS_NAME == 'posix' and external.isdir('/proc'):
             self.assertIsInstance(process_inspector(), LinuxProcessInspector)
         me = world.current()
-        self.assertEqual(me.pid, os.getpid())
+        self.assertEqual(me.pid, external.getpid())
         self.assertTrue(world.is_same(me.pid, me.start_token))
         if me.start_token:
             self.assertFalse(world.is_same(me.pid, me.start_token + 1), 'другой жетон — другой процесс')
@@ -119,7 +118,7 @@ class PrimitivesAskTheWorldTest(SyncContractCase):
         mutex.acquire(deadline_sanity(), QUANTUM)
         try:
             self.assertFalse(mutex.holder_alive(), 'поставщик сказал «мёртв» — примитив ОС не переспрашивает')
-            self.assertTrue(InterprocessMutex(name='ip-os', world=os_world()).world.process_alive(os.getpid()))
+            self.assertTrue(InterprocessMutex(name='ip-os', world=os_world()).world.process_alive(external.getpid()))
         finally:
             mutex.release()
 

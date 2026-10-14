@@ -4,11 +4,11 @@
 завершается; проигравший нагрев выбрасывается; ни одного лока на время смены (навык `block-manager` §4,
 «Ошибка 2»; арх 010 §5)."""
 import asyncio
-import time
 
 from kernel.blocks import COLD, HOT
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
+from tests._support import world
 from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, HEADER, payload
 from tests.contract.sync._support import QUANTUM, deadline_sanity
 
@@ -46,7 +46,7 @@ class TemperatureTest(BlocksAsyncContractCase):
 
         def delay_window(event_payload):
             started.set()
-            time.sleep(DELAY)          # оснастка теста: тормозим внешний мир, не ядро
+            world.sleep(DELAY)          # оснастка теста: тормозим внешний мир, не ядро
             return None
         self.on_act(kernel, 'block.write.next', delay_window, phase='before', sync='async')
         latencies = []
@@ -56,16 +56,16 @@ class TemperatureTest(BlocksAsyncContractCase):
         def reader(i):
             started.wait(deadline_sanity(), QUANTUM)
             while not stop.is_set():
-                t0 = time.perf_counter()
+                t0 = world.perf_counter()
                 view = kernel.blocks.kernel_try_read_block_atomic(block, 10, 2000)
-                latencies.append(time.perf_counter() - t0)
+                latencies.append(world.perf_counter() - t0)
                 if view is None:
                     break
                 if bytes(view) != data[10:2010]:
                     errors.append(f'reader {i}: порванное чтение')
                     break
                 reads[0] += 1
-                time.sleep(0)               # уступить GIL: читатель системы не крутится без пауз
+                world.sleep(0)               # уступить GIL: читатель системы не крутится без пауз
         threads = [spawn_thread(reader, sanity=deadline_sanity(), name=f'reader-{i}', args=(i,)) for i in range(READERS)]
         outcome = await kernel.blocks.kernel_request_temperature_async(block, COLD)
         stop.set()

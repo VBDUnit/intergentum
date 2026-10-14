@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Процессы в тестах: жив ли процесс — актом ядра, а без ядра — поставщиком мира слоя `sync/`."""
+"""Процессы в тестах: жив ли процесс — актом ядра, а без ядра — поставщиком мира слоя `sync/`.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
 from kernel.acts import names
 from tests._support.frames import as_module
 

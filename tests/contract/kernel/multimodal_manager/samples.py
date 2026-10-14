@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Образцы сеансов эффекторов для contract-тестов менеджера мультимодальности (ТЗ 1.11г §4). Модуль импортируется
-по имени и в воркере пула; внешний мир здесь трогается напрямую — это код эффекторов."""
+по имени и в воркере пула; внешний мир здесь — только помощниками `tests/_support/world.py` (они не импортируют ядро): это код эффекторов.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
 import asyncio
-import os
-import time
 
 from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
 from kernel.multimodal import (END_OF_STREAM, AsyncEffectorSession, AsyncSingleShotSession, EffectorSession,
                                SingleShotSession)
+from tests._support import world
 
 
 async def _body(chunk):
@@ -33,7 +35,7 @@ class PidAnalyzer(SingleShotSession):
     """Анализатор: где исполнялся (pid) и как приехало тело (из памяти или ссылкой на файл)."""
 
     def process(self, input, parameters):
-        return {'value': os.getpid(), 'by_reference': input.body_location_atomic().placement != 'in_memory'}
+        return {'value': world.getpid(), 'by_reference': input.body_location_atomic().placement != 'in_memory'}
 
 
 class SizeAnalyzer(SingleShotSession):
@@ -55,16 +57,16 @@ class Failing(SingleShotSession):
 
 class Crashing(SingleShotSession):
     def process(self, input, parameters):
-        os._exit(7)
+        world.exit_now(7)
 
 
 class Slow(SingleShotSession):
     """Окно исполнения `(начало, конец)` по монотонным часам машины."""
 
     def process(self, input, parameters):
-        start = time.monotonic()
-        time.sleep(parameters['seconds'])
-        return {'value': [start, time.monotonic()]}
+        start = world.monotonic()
+        world.sleep(parameters['seconds'])
+        return {'value': [start, world.monotonic()]}
 
 
 class Silent(EffectorSession):
@@ -105,7 +107,7 @@ class EndlessWithWitness(EffectorSession):
         self.given += 1
         if self.given == 1:
             return TextChunk('первый', type_hint='text/plain')
-        time.sleep(3600)
+        world.sleep(3600)
         return END_OF_STREAM
 
 
@@ -183,7 +185,7 @@ class PidText(SingleShotSession):
     """Обработчик: дописать pid исполнителя."""
 
     def process(self, input, parameters):
-        return TextChunk(f'{input.text}@{os.getpid()}', type_hint=input.type_hint)
+        return TextChunk(f'{input.text}@{world.getpid()}', type_hint=input.type_hint)
 
 
 class Describe(SingleShotSession):

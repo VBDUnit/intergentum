@@ -4,11 +4,10 @@
 успех асинхронно; отмена асинхронного чтения — исключение отмены; результат — всегда readonly `memoryview`;
 границы диапазона; статистика (арх 010 §5; вердикты 1.6 п.1–2)."""
 import asyncio
-import os
-import time
 
 from kernel.blocks import COLD, BlockRangeError, FullBody
 from kernel.blocks.model import OPERATION_WARM
+from tests._support import world
 from tests.contract.kernel.block_manager._support import (BlocksAsyncContractCase, CHUNK, HEADER, payload)
 
 #: Задержка каждого окна чтения в тесте отмены: 20 мс × 16 окон — чтение заведомо переживёт отмену.
@@ -81,7 +80,7 @@ class ReadingTest(BlocksAsyncContractCase):
 
         def slow_window(event_payload):
             windows.append(1)
-            time.sleep(WINDOW_DELAY)           # оснастка теста: тормозим внешний мир
+            world.sleep(WINDOW_DELAY)           # оснастка теста: тормозим внешний мир
             return None
 
         def note_finish(event_payload):
@@ -165,7 +164,7 @@ class BeginReadTest(BlocksAsyncContractCase):
         self.assertIsNone(view)
         self._warm_by_commit(kernel, block, data)                # нагрев после начала чтения: двойник под скоупом
         self.assertIsNone(kernel.blocks.kernel_detach_block_file_atomic(block), 'двойник закреплён чтением')
-        self.assertTrue(os.path.exists(backing.path))
+        self.assertTrue(world.exists(backing.path))
         self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, 0, CHUNK * 3)), data)
         kernel.blocks.kernel_release_block_file_atomic(hold_id)
         self.assertIs(kernel.blocks.kernel_detach_block_file_atomic(block), backing, 'после закрытия — снять можно')

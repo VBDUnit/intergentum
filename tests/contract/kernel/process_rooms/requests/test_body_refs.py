@@ -15,6 +15,7 @@ from kernel.entities.message import Message
 from kernel.serialization.structural import (BODY_FILE_REF, KernelUnpackContext, PackModes, PackModesError,
                                              RECIPIENT_DURABLE_STORAGE, RECIPIENT_PROCESS_WITH_KERNEL)
 from kernel.transport import NativeTransportProtocol
+from tests._support import world
 from tests._support.frames import as_module
 from tests._support.waiting import DEADLINE
 from tests.contract.kernel.block_manager._support import payload
@@ -201,8 +202,7 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
             hold.release()
         await asyncio.wait_for(owner.kernel_shutdown_async(), 20.0)
         if tamper:
-            with open(path, 'ab') as handle:                # тест: файл владельца подменён у получателя под носом
-                handle.write(b'\x19\x92')
+            world.append_bytes(path, b'\x19\x92')  # тест: файл владельца подменён у получателя под носом
         return encoded, message.id
 
     async def _receiver(self, **overrides):

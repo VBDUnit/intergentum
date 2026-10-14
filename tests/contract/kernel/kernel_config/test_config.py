@@ -5,7 +5,6 @@
 что при старте, вето событием `config_changing_atomic`, запись `global_settings.toml` по месту актами с сохранением
 комментариев, `kernel_config_pending_atomic`, встроенное ядро без файла — `pending` в памяти, двери контекста."""
 import os
-import tomllib
 
 from kernel.acts import ACT_RUN_BEFORE, ASYNC_ACT_RUN_BEFORE
 from kernel.config import (CONFIG_FIXED, CONFIG_LIVE, CONFIG_RESTART, CONFIG_CHANGED, CONFIG_CHANGING, ConfigOutcome,
@@ -16,6 +15,7 @@ from kernel.launch_config import LaunchConfiguration
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.settings import KernelSettings
 from sync.settings import DEBUG_MINIMAL, DEBUG_OFF
+from tests._support import world
 from tests.contract.kernel.modules_manager._support import ModulesAsyncContractCase, as_module, module_state
 
 SETTINGS_TEXT = '''# настройки ядра стенда
@@ -31,8 +31,7 @@ keep = 1992
 class _ConfigMixin:
     def settings_file(self, text=SETTINGS_TEXT):
         path = os.path.join(self.tmp_dir(), 'global_settings.toml')
-        with open(path, 'w', encoding='utf-8') as f:
-            f.write(text)
+        world.write_text(path, text)
         return path
 
     def kernel_with_file(self, path, **overrides):
@@ -42,8 +41,7 @@ class _ConfigMixin:
 
     @staticmethod
     def read(path):
-        with open(path, 'rb') as f:
-            return tomllib.load(f)
+        return world.read_toml(path)
 
 
 class ConfigClassesTest(_ConfigMixin, ModulesAsyncContractCase):
@@ -69,8 +67,7 @@ class ConfigClassesTest(_ConfigMixin, ModulesAsyncContractCase):
                          ((), ('kernel_language',), (), True))
         self.assertEqual(kernel.settings.kernel_language, 'ru', 'живое значение — прежнее до перезапуска')
         self.assertEqual(kernel.config.kernel_config_pending_atomic(), {'kernel_language': 'en'})
-        with open(path, encoding='utf-8') as f:
-            text = f.read()
+        text = world.read_text(path)
         line = next(line for line in text.splitlines() if line.startswith('kernel_language'))
         self.assertTrue(line.startswith('kernel_language = "en"') and line.endswith('# язык'), line)
         self.assertIn('# настройки ядра стенда', text)
@@ -199,7 +196,7 @@ class ConfigThroughContextTest(_ConfigMixin, ModulesAsyncContractCase):
         self.assertNotEqual(temporary, path, 'запись — во временный файл')
         self.assertEqual(os.path.dirname(temporary), os.path.dirname(path))
         self.assertEqual(tuple(by_act['fs.file.rename'][1][:2]), (temporary, path))
-        self.assertFalse(os.path.exists(temporary))
+        self.assertFalse(world.exists(temporary))
         self.assertEqual(self.read(path)['kernel_language'], 'en')
 
     async def test_module_asks_through_its_context_and_is_named_as_the_initiator(self):

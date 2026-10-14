@@ -7,6 +7,7 @@ import os
 
 from kernel.kernel import Kernel
 from kernel.settings import KernelSettings
+from tests._support import world
 from tests.base import ROOT, FmaosTestCase
 from tools.lint import core, rules_imports
 
@@ -35,7 +36,7 @@ class TimeoutRegistryTest(FmaosTestCase):
 class LayoutTest(FmaosTestCase):
     def test_ack_thread_file_exists_and_needs_no_bare_thread_primitives(self):
         path = os.path.join(ROOT, rules_imports.WORLD_LOCK_ACK_THREAD)
-        self.assertTrue(os.path.exists(path), 'поточная тропа — в узаконенном файле')
+        self.assertTrue(world.exists(path), 'поточная тропа — в узаконенном файле')
         as_elsewhere = core.parse(path, 'kernel/lock.py', 'kernel')
         self.assertEqual([v.format() for v in rules_imports.RULE_THREADS.check(as_elsewhere)], [],
                          'тропа написана примитивами слоя sync: исключение линтера ей не нужно')
@@ -46,7 +47,7 @@ class LayoutTest(FmaosTestCase):
         import kernel.world_lock.manager as manager
         for module in (ack_thread, manager):
             self.assertFalse(hasattr(module, 'AckCollector'), 'AckCollector удалён, не продублирован')
-        source = open(manager.__file__, encoding='utf-8').read()
+        source = world.open_file(manager.__file__, encoding='utf-8').read()
         for name in ('_pending', '_collector', 'AckCollector', 'send_wave'):
             self.assertNotIn(name, source, f'{name}: у лока нет своей копии механизма ящика или волн')
 

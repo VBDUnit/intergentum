@@ -7,9 +7,10 @@ import ast
 import os
 
 from kernel.transport.protocol import KIND_ERROR, KIND_MESSAGE, KIND_OBJECT, DecodedUnit, Diagnostic, screen_units
+from tests._support import world
 from tests.base import FmaosTestCase
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(world.abspath(__file__))))))
 CALLERS = (os.path.join(ROOT, 'kernel', 'transport', 'transceiver.py'),
            os.path.join(ROOT, 'kernel', 'channels', 'node.py'))
 
@@ -29,8 +30,7 @@ class ScreenUnitsTest(FmaosTestCase):
 
     def test_callers_have_no_own_error_kind_branch(self):
         for path in CALLERS:
-            with open(path, 'rb') as f:
-                tree = ast.parse(f.read())
+            tree = ast.parse(world.read_bytes(path))
             own = [node.lineno for node in ast.walk(tree)
                    if isinstance(node, ast.Compare) and any(isinstance(c, ast.Name) and c.id == 'KIND_ERROR'
                                                             for c in node.comparators)]

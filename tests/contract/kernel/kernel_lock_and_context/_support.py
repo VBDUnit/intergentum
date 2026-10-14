@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Опора contract-тестов ядра: ядро «в одиночестве» на каждый тест, boot-лог в память, кванты малые."""
+"""Опора contract-тестов ядра: ядро «в одиночестве» на каждый тест, boot-лог в память, кванты малые.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
 
 from kernel.kernel import Kernel
 from kernel.settings import KernelSettings

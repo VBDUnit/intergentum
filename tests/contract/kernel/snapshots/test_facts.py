@@ -5,20 +5,19 @@
 процессы» — настоящий дочерний процесс появляется в P и исчезает в P; новый акт `sys.process.list` — pid и имя
 гарантированы, остальное по запросу и по возможности."""
 import asyncio
-import os
-import sys
 
 from kernel.acts import names as act_names
 from kernel.acts.model import KIND_ATOMIC
 from kernel.acts.results import ProcessInfo
 from kernel.snapshots import FACT_CPU_COUNT, FACT_MEMORY, PROCESSES_ALL, PROCESSES_CHILD_PROCESSES, PROCESSES_NONE
 from kernel.transport import ChildProcess
+from tests._support import world
 from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase, SnapshotsContractCase, as_module, frame_records
 
 #: Период сбора фактов в тестах — быстрый.
 PERIOD = 0.05
-SLEEPER = (sys.executable, '-c', 'import time; time.sleep(60)')
+SLEEPER = (world.PYTHON, '-c', 'import time; time.sleep(60)')
 
 
 class ProcessListActTest(SnapshotsContractCase):
@@ -30,12 +29,12 @@ class ProcessListActTest(SnapshotsContractCase):
             with_parent = act.run(('parent', 'path')).value
         self.assertTrue(listing)
         self.assertTrue(all(isinstance(item, ProcessInfo) for item in listing))
-        me = [item for item in listing if item.pid == os.getpid()]
+        me = [item for item in listing if item.pid == world.getpid()]
         self.assertEqual(len(me), 1)
         self.assertTrue(me[0].name)
         self.assertIsNone(me[0].parent, 'по умолчанию — pid, имя, старт')
-        mine = [item for item in with_parent if item.pid == os.getpid()][0]
-        self.assertEqual(mine.parent, os.getppid())
+        mine = [item for item in with_parent if item.pid == world.getpid()][0]
+        self.assertEqual(mine.parent, world.getppid())
         with self.assertRaises(ValueError):
             with as_module('tester'):
                 act.run(('weight',))
@@ -48,7 +47,7 @@ class ProcessListActTest(SnapshotsContractCase):
         twin = kernel.acts.kernel_get_act_atomic(act_names.async_twin(act_names.PROCESS_LIST_ACT_NAME))
         with as_module('tester'):
             listing = asyncio.run(twin.run_async()).value
-        self.assertTrue(any(item.pid == os.getpid() for item in listing))
+        self.assertTrue(any(item.pid == world.getpid() for item in listing))
 
 
 class FactsAndProcessesTest(SnapshotsAsyncContractCase):
@@ -83,7 +82,7 @@ class FactsAndProcessesTest(SnapshotsAsyncContractCase):
         self.assertTrue(await self.wait_for(lambda: kernel.snapshots.facts_state().collections >= 1))
         frame = loud.capture_frame()
         pids = {r.fields[2] for r in self.records(frame, frame_records.LABEL_PROCESS)}
-        self.assertIn(os.getpid(), pids)
+        self.assertIn(world.getpid(), pids)
         self.assertTrue(all(r.fields[1] == PROCESSES_ALL for r in self.records(frame, frame_records.LABEL_PROCESS)))
 
     async def test_child_process_appears_and_disappears_in_p_frames(self):
@@ -101,7 +100,7 @@ class FactsAndProcessesTest(SnapshotsAsyncContractCase):
             delta = context.try_capture_p_frame()
             appeared = self.records(delta, frame_records.LABEL_PROCESS_APPEARED)
             self.assertEqual([(r.fields[1], r.fields[2]) for r in appeared], [(PROCESSES_CHILD_PROCESSES, pid)])
-            self.assertEqual(appeared[0].fields[5], os.getpid(), 'родитель — мы')
+            self.assertEqual(appeared[0].fields[5], world.getpid(), 'родитель — мы')
         finally:
             with as_module('owner'):
                 await child.close_async()

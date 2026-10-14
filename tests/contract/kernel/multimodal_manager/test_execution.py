@@ -6,12 +6,12 @@
 import asyncio
 import os
 import sys
-import tempfile
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.multimodal import (EXECUTION_BOTH, EXECUTION_POOL_ONLY, PREFER_IN_PROCESS, PREFER_POOL, Analyzer,
                                EffectorExecutionError, ExternalClass, Field, Processor)
 from kernel.notifications import SEVERITY_INFO
+from tests._support import world
 from tests.contract.kernel.multimodal_manager import samples
 from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module, within
 from tests.contract.kernel.transport_075._support import payload
@@ -101,13 +101,13 @@ class PoolExecutionTest(MultimodalAsyncCase):
         where = self.register(kernel, self.analyzer('analyzer_test_pid', session=samples.PidAnalyzer,
                                                     execution=EXECUTION_BOTH))
         raw = self.hot_chunk(kernel, b'x', type_hint='test/raw')
-        self.assertEqual((await within(where.invoke_async(raw)))['value'], os.getpid(), 'умолчание — в процессе')
+        self.assertEqual((await within(where.invoke_async(raw)))['value'], world.getpid(), 'умолчание — в процессе')
         self.assertNotEqual((await within(where.invoke_async(raw, preferred_execution=PREFER_POOL)))['value'],
-                            os.getpid())
+                            world.getpid())
         only = self.register(kernel, self.analyzer('analyzer_test_pidpool', session=samples.PidAnalyzer,
                                                    execution=EXECUTION_POOL_ONLY))
         self.assertNotEqual((await within(only.invoke_async(raw, preferred_execution=PREFER_IN_PROCESS)))['value'],
-                            os.getpid(), 'пуловый — в пуле при любом желании')
+                            world.getpid(), 'пуловый — в пуле при любом желании')
         infos = [n for n in kernel.notifications.ring_snapshot()
                  if n.code == 'multimodal.preferred_execution_ignored' and n.severity == SEVERITY_INFO]
         self.assertEqual(len(infos), 1)
@@ -139,7 +139,7 @@ class PoolExecutionTest(MultimodalAsyncCase):
         raw = self.hot_chunk(kernel, b'x', type_hint='test/raw')
         with self.assertRaises(EffectorExecutionError):
             await within(crashing.invoke_async(raw))
-        self.assertNotEqual((await within(where.invoke_async(raw)))['value'], os.getpid())
+        self.assertNotEqual((await within(where.invoke_async(raw)))['value'], world.getpid())
 
     async def test_per_effector_limit(self):
         kernel = self.make_kernel(multimodal_pool_max_per_effector=1)
@@ -162,7 +162,7 @@ class PoolExecutionTest(MultimodalAsyncCase):
         endless = self.register(kernel, Processor(name='processor_text_endless', session=samples.EndlessWithWitness,
                                                   types=('text/plain',), output_stream=True,
                                                   execution=EXECUTION_POOL_ONLY, max_duration=9.05))
-        with tempfile.TemporaryDirectory() as folder:
+        with world.TemporaryDirectory() as folder:
             async with endless.session_async(self.text(os.path.join(folder, 'w'))) as session:
                 first = await within(session.__anext__())
                 self.assertEqual(first.text, 'первый')
@@ -176,7 +176,7 @@ class PoolExecutionTest(MultimodalAsyncCase):
                                                 max_duration=9.05))
         result = await within(codec.invoke_async(self.text('x')))
         self.assertTrue(result.text.startswith('декодировано в '))
-        self.assertNotEqual(result.text, f'декодировано в {os.getpid()}')
+        self.assertNotEqual(result.text, f'декодировано в {world.getpid()}')
         self.assertNotIn(module, sys.modules, 'код внешней среды процессом системы не импортирован')
 
     async def test_in_process_body_binary_result_becomes_kernel_chunk(self):

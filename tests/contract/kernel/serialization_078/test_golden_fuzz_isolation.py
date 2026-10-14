@@ -7,10 +7,9 @@ import datetime
 import decimal
 import fractions
 import os
-import random
-import tomllib
 
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
+from tests._support import world
 from tests.base import ROOT
 from tests.contract.kernel.serialization_078._support import UTC, SerializationContractCase, same
 
@@ -22,14 +21,13 @@ GOLDEN_NAMESPACE = {'Decimal': decimal.Decimal, 'Fraction': fractions.Fraction, 
 
 
 def golden_cases():
-    with open(os.path.join(GOLDEN_DIR, 'cases.toml'), 'rb') as f:
-        table = tomllib.load(f)
+    table = world.read_toml(os.path.join(GOLDEN_DIR, 'cases.toml'))
     return table['case']
 
 
 def evaluate(expr):
     """Выражение случая → значения блока (кортеж); имена — только из `GOLDEN_NAMESPACE`."""
-    return eval(expr, {'__builtins__': {}}, GOLDEN_NAMESPACE)
+    return world.evaluate(expr, {'__builtins__': {}}, GOLDEN_NAMESPACE)
 
 
 class GoldenTest(SerializationContractCase):
@@ -39,8 +37,7 @@ class GoldenTest(SerializationContractCase):
         for case in cases:
             with self.subTest(case=case['name']):
                 path = os.path.join(GOLDEN_DIR, f'case_{case["name"]}.bin')
-                with open(path, 'rb') as f:
-                    expected = f.read()
+                expected = world.read_bytes(path)
                 values = evaluate(case['values'])
                 options = {key: case[key] for key in ('compress',) if key in case}
                 produced = kernel_serialize_non_atomic(values, **options)
@@ -51,7 +48,7 @@ class GoldenTest(SerializationContractCase):
 
     def test_golden_files_and_table_agree(self):
         names = {case['name'] for case in golden_cases()}
-        files = {name[5:-4] for name in os.listdir(GOLDEN_DIR) if name.startswith('case_') and name.endswith('.bin')}
+        files = {name[5:-4] for name in world.listdir(GOLDEN_DIR) if name.startswith('case_') and name.endswith('.bin')}
         self.assertEqual(names, files, 'каждому случаю — файл, каждому файлу — случай')
 
 
@@ -95,7 +92,7 @@ class FuzzTest(SerializationContractCase):
         return rng.choice((rng.randrange(50), 'k' + str(rng.randrange(20)), True, (1, 'x'), rng.random() < 0.5))
 
     def test_random_structures_round_trip(self):
-        rng = random.Random(0x0509_1992)
+        rng = world.seeded_random(0x0509_1992)
         for round_no in range(self.ROUNDS):
             values = tuple(self._value(rng, 0) for _ in range(rng.randrange(0, 3)))
             block = kernel_serialize_non_atomic(values, compress=rng.random() < 0.05)
@@ -108,11 +105,10 @@ class IsolationTest(SerializationContractCase):
     def test_serialization_package_imports_nothing_from_modules_and_no_foreign_codecs(self):
         package = os.path.join(ROOT, 'kernel', 'serialization')
         forbidden = {'pickle', 'json', 'base64', 'marshal', 'shelve', 'modules'}
-        for name in sorted(os.listdir(package)):
+        for name in sorted(world.listdir(package)):
             if not name.endswith('.py'):
                 continue
-            with open(os.path.join(package, name), encoding='utf-8') as f:
-                tree = ast.parse(f.read(), filename=name)
+            tree = ast.parse(world.read_text(os.path.join(package, name)), filename=name)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     roots = {alias.name.split('.')[0] for alias in node.names}

@@ -7,6 +7,7 @@ from kernel.entities.chunks import BinaryChunk, ChunkFrozenError, TextChunk
 from kernel.entities.identifiers import ChunkId, custom_tail, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
+from tests._support import world
 from tests.contract.kernel.data_units._support import (HEADER, UnitsAsyncContractCase, UnitsContractCase, as_module,
                                                         text_message)
 
@@ -118,8 +119,7 @@ class BinaryChunkReadingTest(UnitsAsyncContractCase):
         kernel = self.make_units_kernel()
         import os
         path = os.path.join(self.tmp_dir(), 'data.bin')
-        with open(path, 'wb') as f:
-            f.write(b'q' * 300)
+        world.write_bytes(path, b'q' * 300)
         chunk = await kernel.activities.kernel_create_binary_chunk_from_file_async(path, type_hint='application/x')
         self.assertEqual(chunk.size, 300)
         self.assertEqual(bytes(await chunk.read_all_async()), b'q' * 300)

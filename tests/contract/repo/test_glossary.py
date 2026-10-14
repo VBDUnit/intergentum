@@ -14,6 +14,7 @@ import os
 import tomllib
 import unittest
 
+from tests._support import world
 from tests.base import ROOT, FmaosTestCase
 
 GLOSSARY_TOML = os.path.join(ROOT, 'docs_ru', 'dev', 'registries', 'glossary.toml')
@@ -30,8 +31,7 @@ FAMILY_MENTIONS = (('kernel_notify', 'kernel_notify_atomic'),
 
 
 def _registry():
-    with open(GLOSSARY_TOML, 'rb') as f:
-        return tomllib.load(f)
+    return world.read_toml(GLOSSARY_TOML)
 
 
 class GlossaryTest(FmaosTestCase):
@@ -39,8 +39,8 @@ class GlossaryTest(FmaosTestCase):
 
     def test_both_outputs_exist(self):
         """Оба выхода на месте: `.md` людям, `.toml` инструментам — их пишет один генератор."""
-        self.assertTrue(os.path.exists(GLOSSARY_MD))
-        self.assertTrue(os.path.exists(GLOSSARY_TOML))
+        self.assertTrue(world.exists(GLOSSARY_MD))
+        self.assertTrue(world.exists(GLOSSARY_TOML))
 
     def test_required_kinds_are_not_empty(self):
         """Ни один несущий вид не пуст: пустота здесь — сломанное извлечение, а не отсутствие имён."""

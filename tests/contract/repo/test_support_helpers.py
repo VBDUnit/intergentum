@@ -11,7 +11,8 @@ import os
 import tomllib
 
 from sync.atomic import Atomic
-from tests import __main__ as runner
+from tests._support import world
+from tests._support import runner
 from tests._support import fixtures, frames, messages, processes, waiting
 from tests._support.gates import race
 from tests.base import FmaosHelpers
@@ -28,11 +29,11 @@ class HelpersWithoutKernelTest(KernelContractCase):
                 self.cleanups.append((fn, args, kwargs))
         probe = Probe()
         path = probe.tmp_dir()
-        self.assertTrue(os.path.isdir(path))
+        self.assertTrue(world.isdir(path))
         self.assertEqual(len(probe.cleanups), 1)
         fn, args, kwargs = probe.cleanups[0]
         fn(*args, **kwargs)
-        self.assertFalse(os.path.exists(path), 'уборка снимает каталог')
+        self.assertFalse(world.exists(path), 'уборка снимает каталог')
         fn(*args, **kwargs)                                                 # повторная уборка — не ошибка
 
     def test_tmp_dir_prefix_is_honoured(self):
@@ -81,14 +82,13 @@ class HelpersWithoutKernelTest(KernelContractCase):
         path = fixtures.write_settings(folder, kernel_language='en', block_swap_start_bytes=1992, flag=True,
                                        ratio=0.5, nested={'a': 9, 'b': 'c"d'})
         self.assertEqual(os.path.basename(path), 'global_settings.toml')
-        with open(path, 'rb') as stream:
-            data = tomllib.load(stream)
+        data = world.read_toml(path)
         self.assertEqual(data, {'kernel_language': 'en', 'block_swap_start_bytes': 1992, 'flag': True,
                                 'ratio': 0.5, 'nested': {'a': 9, 'b': 'c"d'}})
 
     def test_set_dir_requires_existing_group_and_set(self):
         path = fixtures.set_dir('modules_manager', 'zoo')
-        self.assertTrue(os.path.isdir(path))
+        self.assertTrue(world.isdir(path))
         with self.assertRaises(FileNotFoundError):
             fixtures.set_dir('modules_manager', 'no-such-set-1992')
 
@@ -127,10 +127,10 @@ class HelpersWithKernelTest(KernelContractCase):
 
     def test_process_alive_answers_through_kernel_act_and_without_kernel_through_world(self):
         kernel = self.make_kernel()
-        self.assertTrue(processes.process_alive(os.getpid(), kernel=kernel))
-        self.assertTrue(processes.process_alive(os.getpid()))
+        self.assertTrue(processes.process_alive(world.getpid(), kernel=kernel))
+        self.assertTrue(processes.process_alive(world.getpid()))
         with frames.as_module('tester'):
-            self.assertEqual(kernel.acts.kernel_get_act_atomic('sys.process.alive').run(os.getpid()).value, True)
+            self.assertEqual(kernel.acts.kernel_get_act_atomic('sys.process.alive').run(world.getpid()).value, True)
 
     def test_as_module_puts_module_frame_into_context(self):
         from kernel.action_context import current_module

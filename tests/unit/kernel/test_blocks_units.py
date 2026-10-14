@@ -10,6 +10,7 @@ from kernel.blocks.block import Slot
 from kernel.blocks.model import FixedStorage, FullBody, Header
 from kernel.blocks.errors import BlockStateError
 from kernel.settings import KernelSettings
+from tests._support import world
 from tests.base import FmaosTestCase
 from tests.contract.sync._support import wait_until
 
@@ -141,22 +142,19 @@ class WatchersTest(FmaosTestCase):
 
     def _file(self, name, data=b'x' * 10):
         path = os.path.join(self.dir, name)
-        with open(path, 'wb') as f:
-            f.write(data)
+        world.write_bytes(path, data)
         return path
 
     def _check(self, watcher, path):
         self.assertEqual(watcher.drain(), ())
-        with open(path, 'ab') as f:
-            f.write(b'y')
+        world.append_bytes(path, b'y')
         seen = []
         wait_until(lambda: seen.append(watcher.drain()) or bool(seen[-1]), 5.0)
         events = tuple(e for batch in seen for e in batch)
         self.assertIn(path, events)
         self.assertTrue(watcher.remove(path))
         self.assertFalse(watcher.remove(path))
-        with open(path, 'ab') as f:
-            f.write(b'z')
+        world.append_bytes(path, b'z')
         watcher.close()
 
     def test_polling_watcher(self):

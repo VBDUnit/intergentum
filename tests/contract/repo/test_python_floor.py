@@ -15,7 +15,8 @@ import os
 import sys
 import unittest
 
-from tests.__main__ import MIN_PYTHON
+from tests._support import world
+from tests._support.runner import MIN_PYTHON
 from tests.base import ROOT, FmaosTestCase
 
 #: Версия, начиная с которой в стандартной библиотеке есть `tomllib`.
@@ -33,8 +34,7 @@ class PythonFloorTest(FmaosTestCase):
         """`tomllib` на месте и читает наш же конфиг: настройки системы держатся на нём, и только на нём."""
         import tomllib
 
-        with open(os.path.join(ROOT, 'tools', 'license_header.toml'), 'rb') as f:
-            conf = tomllib.load(f)
+        conf = world.read_toml(os.path.join(ROOT, 'tools', 'license_header.toml'))
         self.assertIn('author', conf)
 
     def test_interpreter_satisfies_floor(self):

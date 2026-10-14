@@ -21,6 +21,7 @@ import sys
 import tomllib
 import unittest
 
+from tests._support import world
 from tests.base import ROOT, FmaosTestCase
 from tools.lint.core import FIXTURES_PREFIX
 
@@ -43,7 +44,7 @@ FORBIDDEN_NAMES = ('pytest', 'nose', 'hypothesis', 'mock', 'ruff', 'flake8', 'bl
 def _python_files():
     for area in CODE_AREAS:
         area_dir = os.path.join(ROOT, area)
-        for dirpath, dirnames, filenames in os.walk(area_dir):
+        for dirpath, dirnames, filenames in world.walk(area_dir):
             dirnames[:] = [d for d in dirnames if d != '__pycache__']
             for name in filenames:
                 if not name.endswith('.py'):
@@ -78,8 +79,7 @@ class StdlibOnlyTest(FmaosTestCase):
         stdlib = set(sys.stdlib_module_names)
         offences = []
         for path, rel in _python_files():
-            with open(path, encoding='utf-8') as f:
-                tree = ast.parse(f.read(), filename=rel)
+            tree = ast.parse(world.read_text(path), filename=rel)
             for root in _imported_roots(tree):
                 if root not in stdlib and root not in REPO_PACKAGES:
                     offences.append(f'{rel}: сторонний импорт `{root}`')
@@ -87,16 +87,15 @@ class StdlibOnlyTest(FmaosTestCase):
 
     def test_no_package_manager_files(self):
         """Нет файлов менеджеров пакетов: устанавливать нечего, потому что зависимостей нет."""
-        found = [name for name in FORBIDDEN_FILES if os.path.exists(os.path.join(ROOT, name))]
+        found = [name for name in FORBIDDEN_FILES if world.exists(os.path.join(ROOT, name))]
         self.assertEqual(found, [], 'зависимостей у системы нет — файлам менеджеров пакетов взяться неоткуда')
 
     def test_pyproject_declares_no_dependencies(self):
         """`pyproject.toml`, если он есть, — конфигурация сборки без единой зависимости (доктрина)."""
         path = os.path.join(ROOT, 'pyproject.toml')
-        if not os.path.exists(path):
+        if not world.exists(path):
             return
-        with open(path, 'rb') as f:
-            conf = tomllib.load(f)
+        conf = world.read_toml(path)
         project = conf.get('project', {})
         self.assertEqual(project.get('dependencies', []), [], 'зависимостей у системы нет')
         self.assertEqual(project.get('optional-dependencies', {}), {}, 'опциональных зависимостей тоже нет')
@@ -105,8 +104,7 @@ class StdlibOnlyTest(FmaosTestCase):
         """Ни один файл кода не поминает сторонний раннер или линтер: раннер — `unittest` из stdlib (§13.7)."""
         offences = []
         for path, rel in _python_files():
-            with open(path, encoding='utf-8') as f:
-                tree = ast.parse(f.read(), filename=rel)
+            tree = ast.parse(world.read_text(path), filename=rel)
             for root in _imported_roots(tree):
                 if root in FORBIDDEN_NAMES:
                     offences.append(f'{rel}: `{root}`')

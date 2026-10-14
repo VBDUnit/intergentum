@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Сообщения и жетоны для тестов."""
+"""Сообщения и жетоны для тестов.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
 import os
 
 from kernel.entities.chunks import TextChunk

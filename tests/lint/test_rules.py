@@ -39,6 +39,7 @@ REL_BY_RULE = {
     'module_bare_task': ('modules/demo/state.py', 'modules/demo/state.py'),
     'kernel_bare_task': ('kernel/demo/worker.py', 'kernel/demo/worker.py'),
     'outside_world_outside_acts': ('modules/demo/state.py', 'modules/demo/state.py'),
+    'tests_outside_world': ('tests/contract/demo.py', 'tests/contract/demo.py'),
     'dynamic_import': ('kernel/demo.py', 'kernel/demo.py'),
     'act_body_import_outside_acts': ('kernel/demo.py', 'kernel/demo.py'),
     'kernel_lib_from_modules': ('modules/demo/state.py', 'modules/demo/state.py'),
@@ -159,6 +160,24 @@ class LintExceptionsTest(FmaosTestCase):
 
         elsewhere = core.parse(path, 'kernel/lock.py', 'kernel')
         self.assertTrue(rule.check(elsewhere), 'в любом другом файле ядра тот же код — нарушение')
+
+    def test_direct_world_in_tests_lives_only_in_the_named_folders(self):
+        """Прямой внешний мир в `tests/` разрешён поимённо: `tests/_support/` и стенды `tests/stand/` (и манекены
+        модулей `tests/_dummies/` — данные тестов). Тот же код в любом другом файле `tests/` — нарушение, а список
+        запретов один: правило зовёт проверку `outside_world_outside_acts`."""
+        rule = rules_imports.RULE_TESTS_WORLD
+        path = os.path.join(FIXTURES, 'tests_outside_world', 'bad.py')
+        self.assertEqual([prefix for prefix, _why in rules_imports.TESTS_WORLD_ALLOWED],
+                         ['tests/_support/', 'tests/stand/', 'tests/_dummies/'])
+        for rel in ('tests/_support/world.py', 'tests/stand/demo/test_stand.py', 'tests/_dummies/demo/main.py'):
+            with self.subTest(rel=rel):
+                self.assertEqual([v.format() for v in rule.check(core.parse(path, rel, core.area_of(rel)))], [])
+        for rel in ('tests/contract/kernel/demo/test_x.py', 'tests/unit/test_x.py', 'tests/base.py', 'tests/__main__.py'):
+            with self.subTest(rel=rel):
+                self.assertTrue(rule.check(core.parse(path, rel, core.area_of(rel))))
+        self.assertEqual({v.line for v in rule.check(core.parse(path, 'tests/contract/demo.py', core.AREA_TESTS))},
+                         {v.line for v in rules_imports.RULE_WORLD.check(core.parse(path, 'tests/contract/demo.py',
+                                                                                 core.AREA_TESTS))})
 
     def test_protocol_boundary_rows_name_their_canon_address(self):
         """Каждая строка таблицы границы чужого протокола несёт адрес канона, где этот протокол назван."""

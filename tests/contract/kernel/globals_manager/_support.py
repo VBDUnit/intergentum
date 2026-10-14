@@ -6,14 +6,15 @@
 ИМЕНИ (как комната «в отдельном процессе», арх 030 §4.2): `spawn`, тело — функция уровня модуля, задача — по имени
 из `CHILD_TASKS`. Кластеры в тестах маленькие (64 КиБ), чтобы «кластер заполнился → следующий» и «толстая
 переменная» были видны на килобайтах; фон корня обслуживает пул каждые 5 мс.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import asyncio
 import multiprocessing
-import os
 import threading
-import time
 
 from kernel.kernel import Kernel
+from tests._support import world
 from tests._support.frames import as_module
 from tests._support.waiting import CHILD_DEADLINE
 from tests.contract.kernel.kernel_lock_and_context._support import (KernelAsyncContractCase, KernelContractCase,
@@ -64,7 +65,7 @@ def _task_increment(kernel, name, threads, rounds):
 
 def _task_create_and_die(kernel, name, value):
     act(kernel, 'global.var.set', name, value)
-    os._exit(0)                                   # смерть без финализации: сегмент не наш — переменная обязана жить
+    world.exit_now(0)                                   # смерть без финализации: сегмент не наш — переменная обязана жить
 
 
 def _task_try_set(kernel, name, value):
@@ -104,10 +105,10 @@ def _task_churn_until_killed(kernel, prefix, ready):
 def _task_watch_pause(kernel, ready):
     """Ребёнок видит флаг паузы, поставленный корнем, «мгновенно» — физикой общего сегмента; вернуть момент."""
     ready.set()
-    stop_at = time.monotonic() + CHILD_DEADLINE
-    while time.monotonic() < stop_at:
+    stop_at = world.monotonic() + CHILD_DEADLINE
+    while world.monotonic() < stop_at:
         if act(kernel, 'global.var.try_get', 'kernel_pause') == (True, True):
-            return time.monotonic()
+            return world.monotonic()
     return None
 
 

@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Встроенный домен `sys.*`, затенение поставщика случайности захода 2, профиль (ТЗ §3 п.10–11)."""
-import time
 
 from kernel import system_acts
 from kernel.entities import random as kernel_random
 from kernel.entities.identifiers import MessageId
+from tests._support import world
 from tests.contract.kernel.acts_manager._support import (CALLS, KIND_ATOMIC, PUBLIC, SYS_NOW, SYS_PID, SYS_RANDOM,
                                                          ActsContractCase, as_module, shadow_fixed_bytes)
 
@@ -64,10 +64,10 @@ class ProfileTest(ActsContractCase):
         run = act.run
         for _ in range(1_000):
             run()
-        started = time.perf_counter()
+        started = world.perf_counter()
         for _ in range(PROFILE_CALLS):
             run()
-        per_call = (time.perf_counter() - started) / PROFILE_CALLS
+        per_call = (world.perf_counter() - started) / PROFILE_CALLS
         self.assertLess(per_call, PROFILE_MAX_SECONDS_PER_CALL, f'{per_call * 1e6:.2f} мкс на вызов')
         self.assertEqual(kernel.acts.debug_snapshot()['payloads_built'], 0)
         self.assert_no_warnings(kernel)

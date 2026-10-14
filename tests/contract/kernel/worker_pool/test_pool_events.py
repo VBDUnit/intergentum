@@ -3,13 +3,13 @@
 """ТЗ 1.11г §1 п.17, п.19: события воркера и пула через менеджер событий ядра, оповещения о них по настройке ядра;
 убийство воркера убивает группу процессов целиком."""
 import asyncio
-import os
 
 from kernel.events import FORM_SYNC
 from kernel.notifications import SEVERITY_INFO
 from kernel.workers import (STOP_EMERGENCY, WORKER_ACQUIRED, WORKER_DIED, WORKER_DISCARDED, WORKER_EVENTS,
                             WORKER_RELEASED, WORKER_STARTED, WORKER_STOPPED, WORKER_TASK_FINISHED,
                             WORKER_TASK_STARTED, RemoteWorkerDiedError)
+from tests._support import world
 from tests._support.processes import process_alive
 from tests.contract.kernel.worker_pool import objects, samples
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, as_module, within
@@ -90,4 +90,4 @@ class ProcessGroupTest(WorkerAsyncCase):
             await asyncio.sleep(0.1)
         self.assertTrue(not process_alive(grandchild, kernel=kernel), 'внук воркера убит вместе с группой')
         if not not process_alive(grandchild, kernel=kernel):
-            os.kill(grandchild, 9)
+            world.kill(grandchild, 9)

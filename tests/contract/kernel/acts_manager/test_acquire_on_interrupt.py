@@ -6,11 +6,11 @@
 Открытие задержано воротами: ожидание отменяется, пока поток держит открытие, потом ворота отпускаются."""
 import asyncio
 import os
-import time
 
 from kernel.acts.builtin import block as block_acts
 from kernel.acts.builtin import fs as fs_acts
 from sync.signals import ManualResetEvent
+from tests._support import world
 from tests._support.waiting import deadline_sanity
 from tests.base import FmaosAsyncTestCase
 
@@ -43,9 +43,9 @@ class AcquireOnInterruptTest(FmaosAsyncTestCase):
         setattr(module, name, gated)
         self.addCleanup(setattr, module, name, original)
         task = asyncio.ensure_future(call())
-        stop = time.monotonic() + ENTER_DEADLINE
+        stop = world.monotonic() + ENTER_DEADLINE
         while not entered.is_set():
-            self.assertLess(time.monotonic(), stop, 'поток не вошёл в открытие')
+            self.assertLess(world.monotonic(), stop, 'поток не вошёл в открытие')
             await asyncio.sleep(0.01)
         task.cancel()
         await asyncio.sleep(0)
@@ -60,20 +60,18 @@ class AcquireOnInterruptTest(FmaosAsyncTestCase):
         handle = await self._interrupted(block_acts, '_open_tmp',
                                          lambda: block_acts.write_begin(tmp_path, quarantine=_NoTalons()))
         self.assertTrue(handle.closed, 'временный файл закрыт')
-        self.assertFalse(os.path.exists(tmp_path), 'и удалён — записи по нему не будет')
+        self.assertFalse(world.exists(tmp_path), 'и удалён — записи по нему не будет')
 
     async def test_block_read_begin_closes_the_file(self):
         path = os.path.join(self.tmp_dir(), 'swap-0905.bin')
-        with open(path, 'wb') as file:
-            file.write(b'\x19\x92\x09\x05')
+        world.write_bytes(path, b'\x19\x92\x09\x05')
         handle = await self._interrupted(block_acts, 'open_at',
                                          lambda: block_acts.read_begin(path, 0, 4, 4, quarantine=_NoTalons()))
         self.assertTrue(handle.closed)
 
     async def test_fs_stream_begins_close_the_file(self):
         path = os.path.join(self.tmp_dir(), 'stream-1992.bin')
-        with open(path, 'wb') as file:
-            file.write(b'\x09\x05')
+        world.write_bytes(path, b'\x09\x05')
         reader = await self._interrupted(fs_acts, '_open_for',
                                          lambda: fs_acts.stream_read_begin(path, quarantine=_NoTalons()))
         self.assertTrue(reader.closed)

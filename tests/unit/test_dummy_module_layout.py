@@ -10,6 +10,7 @@ import ast
 import os
 import tomllib
 
+from tests._support import world
 from tests.base import ROOT, FmaosTestCase
 
 MODULE_DIR = os.path.join(ROOT, 'tests', '_dummies', 'dummy_module')
@@ -32,8 +33,7 @@ BODY_DIRS = ('tools', 'acts', 'handlers')
 
 
 def _main_tree():
-    with open(os.path.join(MODULE_DIR, 'main.py'), encoding='utf-8') as f:
-        return ast.parse(f.read())
+    return ast.parse(world.read_text(os.path.join(MODULE_DIR, 'main.py')))
 
 
 class DummyModuleLayoutTest(FmaosTestCase):
@@ -42,9 +42,8 @@ class DummyModuleLayoutTest(FmaosTestCase):
     def test_settings_has_valid_module_section(self):
         """`settings.toml` читается `tomllib` и несёт секцию `[module]` с каноническим именем (060)."""
         path = os.path.join(MODULE_DIR, 'settings.toml')
-        self.assertTrue(os.path.exists(path), 'у модуля нет settings.toml')
-        with open(path, 'rb') as f:
-            conf = tomllib.load(f)
+        self.assertTrue(world.exists(path), 'у модуля нет settings.toml')
+        conf = world.read_toml(path)
         self.assertIn('module', conf, 'в settings.toml нет секции [module]')
         section = conf['module']
         self.assertEqual(section.get('name'), 'dummy')
@@ -78,9 +77,9 @@ class DummyModuleLayoutTest(FmaosTestCase):
         """Подпапки тел сущностей на месте — образец показывает, куда кладутся тела (§3)."""
         for name in BODY_DIRS:
             path = os.path.join(MODULE_DIR, name)
-            self.assertTrue(os.path.isdir(path), f'нет подпапки {name}/')
+            self.assertTrue(world.isdir(path), f'нет подпапки {name}/')
             self.assertTrue(
-                os.path.exists(os.path.join(path, '__init__.py')), f'{name}/ не является пакетом (нет __init__.py)'
+                world.exists(os.path.join(path, '__init__.py')), f'{name}/ не является пакетом (нет __init__.py)'
             )
 
     def test_dummy_does_nothing(self):

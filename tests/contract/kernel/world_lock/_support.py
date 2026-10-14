@@ -10,6 +10,8 @@
 у волны. Имена `WAVE_*` оставлены ради читаемости тестов: это виды тактов лока, не волны рассылки.
 Короткие таймауты лока — чтобы протухание и самоотпуск проверялись за доли секунды; инвариант реестра таймаутов
 (`self_release > grant_deadline + ack_deadline + expiry_margin`) при этом соблюдён.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 from kernel.channels.kinds import SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, WorldReply, WorldRequest
 from kernel.transport import KIND_OBJECT

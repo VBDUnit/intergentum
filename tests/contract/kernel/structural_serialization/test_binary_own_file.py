@@ -5,7 +5,6 @@
 менеджеру блоков удалить этот файл ни при смерти чанка, ни по бюджету двойников, ни у ошибочного под `raise`;
 укладка открывает скоуп на каждую выданную ссылку и отдаёт их вызывающему; валидатор адресата."""
 import gc
-import os
 
 from kernel.blocks.model import HOT
 from kernel.entities.chunks import PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE
@@ -14,6 +13,7 @@ from kernel.serialization.structural import (BODY_BYTES, BODY_FILE_REF, FILE_OWN
                                              RECIPIENT_PROCESS_WITH_KERNEL, RECIPIENT_PROCESS_WITHOUT_KERNEL,
                                              DetachedUnpackContext, ForeignOwnFileError, KernelUnpackContext,
                                              PackContext, PackModes, PackModesError, PackNeedsAsyncError)
+from tests._support import world
 from tests.contract.kernel.structural_serialization._support import (COLD_SIZE, StructuralAsyncContractCase,
                                                                      StructuralContractCase, modes, payload)
 
@@ -73,7 +73,7 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
         self.assertEqual(carried.placement, PLACEMENT_OWN_FILE)
         self.assertEqual(carried.path, location.path)
         self.assertEqual(carried.fingerprint, location.fingerprint, 'хранимый отпечаток, не свежий stat после подмены')
-        self.assertNotEqual(carried.fingerprint[0], os.path.getsize(location.path))
+        self.assertNotEqual(carried.fingerprint[0], world.getsize(location.path))
         self.assertEqual(carried.size, COLD_SIZE)
         self.assertEqual(detached.type_hint, 'application/octet-stream')
         result.holds[0].release()
@@ -138,13 +138,13 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
         await self.cycle(kernel)
         await self.cycle(kernel)
         for path in paths:
-            self.assertTrue(os.path.exists(path), f'под скоупом файл тела живёт: {path}')
+            self.assertTrue(world.exists(path), f'под скоупом файл тела живёт: {path}')
         for hold in holds:
             hold.release()
         await self.cycle(kernel)
         await self.cycle(kernel)
         for path in paths:
-            self.assertFalse(os.path.exists(path), f'после отпускания уборка догнала: {path}')
+            self.assertFalse(world.exists(path), f'после отпускания уборка догнала: {path}')
         self.assert_no_warnings(kernel, allowed=('blocks.corrupted', 'blocks.read_of_corrupted', 'blocks.file_changed'))
 
     async def test_the_body_location_comes_from_the_hold_not_from_a_separate_question(self):

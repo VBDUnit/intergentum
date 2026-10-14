@@ -9,6 +9,7 @@
 import re
 
 from kernel.rules import AssertionRegistrationError, AssertionSchema
+from tests._support.code_gate_bodies import body_with_eval, body_with_exec
 from tests.contract.kernel.rules_engine._support import P, RulesContractCase, as_module, phrase
 
 
@@ -20,24 +21,14 @@ def _body_with_re(argument, pattern):
     return re.fullmatch(pattern, argument) is not None
 
 
-def _body_with_eval(argument):
-    return eval(argument) is True                         # noqa: S307 — именно это гейт обязан поймать
-
-
-def _body_with_exec(argument):
-    namespace = {}
-    exec(argument, namespace)                             # noqa: S102 — именно это гейт обязан поймать
-    return namespace.get('ok') is True
-
-
 def _body_hidden_re(argument):
     def inner(value):
         return re.search('x', value)
     return inner(argument) is None
 
 
-_CODE_CASES = (('mod.with_re', _body_with_re, (P('pattern', 'str'),)), ('mod.with_eval', _body_with_eval, ()),
-               ('mod.with_exec', _body_with_exec, ()), ('mod.hidden_re', _body_hidden_re, ()))
+_CODE_CASES = (('mod.with_re', _body_with_re, (P('pattern', 'str'),)), ('mod.with_eval', body_with_eval, ()),
+               ('mod.with_exec', body_with_exec, ()), ('mod.hidden_re', _body_hidden_re, ()))
 
 
 class RegistrationGatesTest(RulesContractCase):

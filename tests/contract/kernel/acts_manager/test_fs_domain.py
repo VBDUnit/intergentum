@@ -5,6 +5,7 @@ import datetime
 import os
 
 from kernel.acts import ActNotRegisteredError, TalonError
+from tests._support import world
 from tests.contract.kernel.acts_manager._support import (ActsAsyncContractCase, ActsContractCase, KIND_BARE,
                                                          KIND_WRAPPED, as_module)
 
@@ -24,8 +25,7 @@ class ScanSignatureTest(ActsContractCase):
         data = bytearray(2 * self.window + 1992 + len(self.signature))
         for hit in self.hits:
             data[hit:hit + len(self.signature)] = self.signature
-        with open(self.path, 'wb') as file:
-            file.write(bytes(data))
+        world.write_bytes(self.path, bytes(data))
         self.kernel = self.make_acts_kernel()
 
     def _scan(self, *args):

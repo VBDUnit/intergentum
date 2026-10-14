@@ -4,10 +4,9 @@
 своп-файл; скоуп тела держит своп-файл умершего блока до закрытия (концепт 010; `design_block_manager.md` §3.9)."""
 import asyncio
 import gc
-import os
-import time
 
 from kernel.blocks import COLD, BlockStateError
+from tests._support import world
 from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, THRESHOLD, payload
 
 #: Потолок «ничего тяжёлого» сверх эталонной сборки: обратный вызов — один `deque.append`; 50 мс — с запасом на CI.
@@ -15,9 +14,9 @@ LIGHT = 0.05
 
 
 def _collect_seconds():
-    started = time.perf_counter()
+    started = world.perf_counter()
     gc.collect()
-    return time.perf_counter() - started
+    return world.perf_counter() - started
 
 
 class FinalizerTest(BlocksAsyncContractCase):
@@ -35,10 +34,10 @@ class FinalizerTest(BlocksAsyncContractCase):
         self.assertLess(elapsed - baseline, LIGHT, f'сборка с финализатором {elapsed:.4f} с, эталон {baseline:.4f} с')
         state = kernel.blocks.kernel_get_swap_state_atomic()
         self.assertEqual(state.tombstones, 1)
-        self.assertTrue(os.path.exists(swap_path), 'финализатор не трогает диск — это делает такт')
+        self.assertTrue(world.exists(swap_path), 'финализатор не трогает диск — это делает такт')
         report = await kernel.blocks.kernel_run_swap_cycle_async()
         self.assertEqual(report.tombstones_cleared, 1)
-        self.assertFalse(os.path.exists(swap_path))
+        self.assertFalse(world.exists(swap_path))
         state = kernel.blocks.kernel_get_swap_state_atomic()
         self.assertEqual((state.tombstones, state.blocks_total), (0, 0))
         self.assertNotIn(key, [s['key'] for s in kernel.blocks.debug_snapshot()['slots']])
@@ -53,7 +52,7 @@ class FinalizerTest(BlocksAsyncContractCase):
         gc.collect()
         await kernel.blocks.kernel_run_swap_cycle_async()
         self.assertFalse(kernel.blocks.kernel_is_file_used_by_block_atomic(path).used)
-        self.assertTrue(os.path.exists(path), 'файл пользователя не удаляется никогда')
+        self.assertTrue(world.exists(path), 'файл пользователя не удаляется никогда')
         self.assert_no_warnings(kernel)
 
     async def test_hold_keeps_the_swap_file_until_release(self):
@@ -65,11 +64,11 @@ class FinalizerTest(BlocksAsyncContractCase):
         del block
         gc.collect()
         await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertTrue(os.path.exists(swap_path), 'скоуп тела: своп-файл живёт до закрытия')
+        self.assertTrue(world.exists(swap_path), 'скоуп тела: своп-файл живёт до закрытия')
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().held, 1)
         hold.release()
         await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertFalse(os.path.exists(swap_path))
+        self.assertFalse(world.exists(swap_path))
         with self.assertRaises(BlockStateError):
             hold.release()
         self.assert_no_warnings(kernel)
@@ -93,4 +92,4 @@ class FinalizerTest(BlocksAsyncContractCase):
         await kernel.blocks.kernel_request_temperature_async(block, COLD)
         swap_path = self.swap_path_of(block)
         kernel.shutdown()
-        self.assertTrue(os.path.exists(swap_path), 'судьба своп-файлов живых блоков — у снимков (заход 15)')
+        self.assertTrue(world.exists(swap_path), 'судьба своп-файлов живых блоков — у снимков (заход 15)')

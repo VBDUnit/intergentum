@@ -2,11 +2,11 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.11в §1 п.9, §4 п.5: внутрипроцессный режим — те же результаты и исключения, что у процесса; аргументы и
 результат проходят сериализацию туда и обратно (копия); что не уезжает в процесс — не уезжает и здесь."""
-import os
 
 from kernel.serialization.structural import UnsupportedValueError
 from kernel.workers import (MODE_IN_PROCESS, OUTCOME_FAILED, OUTCOME_OK, STOP_GRACEFUL, RemoteCallableError,
                             RemoteTaskError, RemoteTaskTimeoutError, RemoteWorkerStoppedError)
+from tests._support import world
 from tests.contract.kernel.worker_pool import samples
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, within
 from tests.contract.sync._support import QUANTUM
@@ -17,7 +17,7 @@ class InProcessWorkerTest(WorkerAsyncCase):
         kernel = self.make_worker_kernel()
         worker = self.worker(kernel, mode=MODE_IN_PROCESS)
         self.assertEqual(await within(worker.run_async(samples.add, (2, 3))), 5)
-        self.assertEqual(await within(worker.run_async(samples.report_pid)), os.getpid())
+        self.assertEqual(await within(worker.run_async(samples.report_pid)), world.getpid())
         self.assertIsNone(await within(worker.run_async(samples.returns_nothing)))
         self.assertEqual(await within(worker.run_async(samples.async_mul, (6, 7))), 42)
         self.assertEqual(await within(worker.run_async(samples.Holder.static_add, (1, 1))), 2)

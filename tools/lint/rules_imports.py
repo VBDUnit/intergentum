@@ -12,7 +12,7 @@ import sys
 
 from tools.lint import outside_world_whitelist as whitelist
 from tools.lint.core import (
-    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_LAUNCH, AREA_MODULES, AREA_SYNC, ALL_AREAS, SYSTEM_AREAS,
+    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_LAUNCH, AREA_MODULES, AREA_SYNC, AREA_TESTS, ALL_AREAS, SYSTEM_AREAS,
     Rule, Violation, dotted,
 )
 
@@ -105,6 +105,8 @@ SRC_060_TASKS = 'architecture_060_modules §«Фоновые задачи» (з�
 SRC_060 = 'architecture_060_modules §«зависимости» (сторонних пакетов не бывает)'
 SRC_080_TASKS = 'architecture_080_errors §2 п.2 (фоновые задачи без ожидающего — с докладом о падении) / ТЗ 1.15ж пакет 3.1'
 SRC_078 = 'discipline_plate п.5 (сериализация одна, своя, бинарная — 078)'
+SRC_TESTS_WORLD = ('general-coding §13.3 п.3 (внешний мир и в тестах только через акты) / discipline_plate п.6 / '
+                   'ТЗ 1.15ж пакет 6.20')
 SRC_PLATE_8 = 'discipline_plate п.8 (оповещения ядра вместо print/логов; логгера в системе нет)'
 SRC_LICENSE = 'CLAUDE.md «Перед сдачей» + tools/license_header.toml'
 SRC_LAUNCH_READS = 'architecture_070_lifecycle §2 п.3 (запись сборки: чтения мимо актов — поимённо)'
@@ -503,6 +505,30 @@ RULE_WORLD = Rule(
     'окружение, файлы, сеть, процессы и потоки процесса — тоже внешняя среда (концепт 041 правило 1; арх 041_builtin '
     'домен sys; плашка п.6); импорт модуля внешнего мира, обращение к os вне чистых функций путей, open/input — отказ',
     _check_outside_world, world=True)
+#: Где в `tests/` внешний мир трогается напрямую — поимённо, с причиной (ТЗ 1.15ж, пакет 6.20; вердикт 9.5). Тесты
+#: ходят во внешний мир актами ядра или помощниками из `tests/_support/`; остальные места — оснастка, у которой ядра
+#: нет или оно ещё не собрано, и манекены модулей (данные тестов, не тесты).
+TESTS_WORLD_ALLOWED = (
+    ('tests/_support/', 'помощники тестов: единственный дом прямого внешнего мира в тестах (оснастка — не образец)'),
+    ('tests/stand/', 'стенды: живая система в дочерних процессах, оснастка процессов и файлов стенда'),
+    ('tests/_dummies/', 'манекены модулей: данные тестов, а не тесты; грузятся как модули в процессах стенда'),
+)
+
+
+def _check_tests_world(unit):
+    """Тот же запрет внешнего мира (`_check_outside_world` — один список запретов), применённый к тестам вне
+    разрешённых папок `TESTS_WORLD_ALLOWED`; диагностика несёт собственное правило."""
+    if unit.rel.startswith(tuple(prefix for prefix, _why in TESTS_WORLD_ALLOWED)):
+        return []
+    return [Violation(v.rel, v.line, v.col, RULE_TESTS_WORLD, v.detail) for v in _check_outside_world(unit)]
+
+
+RULE_TESTS_WORLD = Rule(
+    'tests_outside_world', SRC_TESTS_WORLD, (AREA_TESTS,),
+    'прямой внешний мир в тесте: файлы, время, pid, окружение, процессы, случайность, сеть — только актами ядра либо '
+    'помощниками из tests/_support/ (прямой внешний мир в tests/ живёт лишь в tests/_support/ и стендах tests/stand/; '
+    'тесты не образец: копировать код из tests/ в ядро и модули запрещено)',
+    _check_tests_world)
 RULE_DYNAMIC_IMPORT = Rule(
     'dynamic_import', SRC_041, NO_WORLD_AREAS,
     'динамический импорт (importlib, __import__) — обход запретов по имени модуля; импорты системы статические',
@@ -590,7 +616,7 @@ RULE_LAUNCH_READS = Rule(
     _check_launch_reads)
 
 RULES = [
-    RULE_LAUNCH_READS, RULE_THREADS, RULE_MODULE_BARE_TASK, RULE_KERNEL_BARE_TASK, RULE_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES,
+    RULE_LAUNCH_READS, RULE_THREADS, RULE_MODULE_BARE_TASK, RULE_KERNEL_BARE_TASK, RULE_WORLD, RULE_TESTS_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES,
     RULE_META_RAW_IN_MODULES, RULE_KERNEL_SCOPE_OUTSIDE_KERNEL, RULE_THIRD_PARTY,
     RULE_SERIALIZER,
     RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT, RULE_SYNC_WORLD,

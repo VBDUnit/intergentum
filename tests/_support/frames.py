@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Кадры контекста действия для тестов: идентичность модуля и тела тула без `ModuleContext`."""
+"""Кадры контекста действия для тестов: идентичность модуля и тела тула без `ModuleContext`.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
 from kernel.action_context import ActionFrame, frame_scope
 
 __all__ = ('as_module', 'as_activity')

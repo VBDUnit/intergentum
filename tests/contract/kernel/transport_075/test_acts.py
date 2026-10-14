@@ -5,26 +5,25 @@
 двойники `_async`; ни один акт не берёт `KernelLock`."""
 import asyncio
 import os
-import sys
-import time
 
 from kernel.acts import ActNotRegisteredError, ProcessSpawnBlockedError, TalonError
 from kernel.acts import names as act_names
 from kernel.acts.model import KIND_ATOMIC, KIND_BARE, KIND_WRAPPED
+from tests._support import world
 from tests._support.processes import process_alive
 from tests.contract.kernel.transport_075._support import TransportAsyncContractCase, TransportContractCase, as_module
 from tests.contract.sync._support import DEADLINE
 
-ECHO = [sys.executable, '-u', '-c',
+ECHO = [world.PYTHON, '-u', '-c',
         'import sys\n'
         'for line in sys.stdin.buffer:\n'
         '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
         'sys.stderr.write("bye\\n"); sys.exit(0)\n']
-SLEEPER = [sys.executable, '-c', 'import time; time.sleep(60)']
+SLEEPER = [world.PYTHON, '-c', 'import time; time.sleep(60)']
 
 
 def _exit_with(code):
-    return [sys.executable, '-c', f'import sys; sys.exit({code})']
+    return [world.PYTHON, '-c', f'import sys; sys.exit({code})']
 
 
 class ContainerStopTest(TransportAsyncContractCase):
@@ -46,7 +45,7 @@ class ContainerStopTest(TransportAsyncContractCase):
         self.assertEqual(act.kind, KIND_BARE)
         with as_module('user'):
             # Вместо docker — интерпретатор: «python kill <имя>» — файла kill нет, код выхода 2; акт его отдаёт.
-            code = (await act.run_async(sys.executable, 'room_1992_0905')).value
+            code = (await act.run_async(world.PYTHON, 'room_1992_0905')).value
         self.assertEqual(code, 2)
 
 
@@ -55,7 +54,7 @@ class ProcActsTest(TransportAsyncContractCase):
         kernel = self.make_transport_kernel()
         get = kernel.acts.kernel_get_act_atomic
         witness = os.path.join(self.tmp_dir(), 'w.txt')
-        argv = [sys.executable, '-c', f'open({witness!r}, "w").write("x")']
+        argv = [world.PYTHON, '-c', f'open({witness!r}, "w").write("x")']
         first = kernel.kernel_block_process_spawn_atomic()
         second = kernel.kernel_block_process_spawn_atomic()
         self.assertEqual(kernel.process_spawn_block_count(), 2)
@@ -66,13 +65,13 @@ class ProcActsTest(TransportAsyncContractCase):
             self.assertTrue(kernel.kernel_unblock_process_spawn_atomic(first))
             with self.assertRaises(ProcessSpawnBlockedError):
                 get(act_names.PROC_SPAWN_ACT_NAME).run(argv, None, None)
-            self.assertFalse(os.path.exists(witness), 'побочных эффектов у отказа нет')
+            self.assertFalse(world.exists(witness), 'побочных эффектов у отказа нет')
             self.assertTrue(kernel.kernel_unblock_process_spawn_atomic(second))
             self.assertFalse(kernel.kernel_unblock_process_spawn_atomic(second), 'повторное снятие — False')
             handles = get(act_names.PROC_SPAWN_ACT_NAME).run(argv, None, None).value
             code = await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, DEADLINE)
             self.assertEqual(code.value, 0)
-        self.assertTrue(os.path.exists(witness))
+        self.assertTrue(world.exists(witness))
         self.assertEqual(get(act_names.PROC_SPAWN_ACT_NAME).kind, KIND_WRAPPED)
         self.assertIn('irreversible', get(act_names.PROC_SPAWN_ACT_NAME).categories)
         self.assertIn('process', get(act_names.PROC_SPAWN_ACT_NAME).categories)
@@ -126,20 +125,20 @@ class ProcActsTest(TransportAsyncContractCase):
         kernel = self.make_transport_kernel()
         get = kernel.acts.kernel_get_act_atomic
         witness = os.path.join(self.tmp_dir(), 'pid.txt')
-        parent = [sys.executable, '-c',
+        parent = [world.PYTHON, '-c',
                   'import subprocess, sys, time\n'
                   'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
                   f'open({witness!r}, "w").write(str(child.pid))\n'
                   'time.sleep(60)\n']
         with as_module('owner'):
             handles = get(act_names.PROC_SPAWN_ACT_NAME).run(parent, None, None, True).value
-            deadline = time.monotonic() + DEADLINE
-            while not (os.path.exists(witness) and open(witness).read()) and time.monotonic() < deadline:
+            deadline = world.monotonic() + DEADLINE
+            while not (world.exists(witness) and world.open_file(witness).read()) and world.monotonic() < deadline:
                 await asyncio.sleep(0.02)
-            grandchild = int(open(witness).read())
+            grandchild = int(world.open_file(witness).read())
             try:
                 self.assertTrue(get(act_names.PROC_KILL_ACT_NAME).run(handles.process, False).value)
-                while get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process).value and time.monotonic() < deadline:
+                while get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process).value and world.monotonic() < deadline:
                     await asyncio.sleep(0.02)                    # не wait: он погасил бы талон процесса
                 self.assertFalse(not process_alive(grandchild, kernel=kernel), 'без tree убит только сам процесс, потомок жив')
                 self.assertFalse(get(act_names.PROC_KILL_ACT_NAME).run(handles.process, True).value,
@@ -151,7 +150,7 @@ class ProcActsTest(TransportAsyncContractCase):
                 self.assertTrue(not process_alive(grandchild, kernel=kernel), 'tree=True убивает группу и после выхода лидера')
             finally:
                 if not not process_alive(grandchild, kernel=kernel):
-                    os.kill(grandchild, 9)
+                    world.kill(grandchild, 9)
             await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, DEADLINE)
             plain = get(act_names.PROC_SPAWN_ACT_NAME).run(SLEEPER, None, None).value
             with self.assertRaises(ValueError):
@@ -167,8 +166,8 @@ class ProcActsTest(TransportAsyncContractCase):
         get = kernel.acts.kernel_get_act_atomic
         with as_module('owner'):
             handles = get(act_names.PROC_SPAWN_ACT_NAME).run(_exit_with(0), None, None).value
-            deadline = time.monotonic() + DEADLINE
-            while get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process).value and time.monotonic() < deadline:
+            deadline = world.monotonic() + DEADLINE
+            while get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process).value and world.monotonic() < deadline:
                 await asyncio.sleep(0.02)
             self.assertFalse(get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process).value)
             self.assertFalse(get(act_names.PROC_KILL_ACT_NAME).run(handles.process).value, 'мёртвого не убить')
@@ -221,14 +220,14 @@ class StdioActsTest(TransportAsyncContractCase):
         дескриптор, закрытый чужими руками, — ошибка наверх, не ложный EOF."""
         kernel = self.make_transport_kernel()
         get = kernel.acts.kernel_get_act_atomic
-        read_fd, write_fd = os.pipe()
-        self.addCleanup(lambda: [os.close(fd) for fd in (read_fd, write_fd) if fd in alive_fds])
+        read_fd, write_fd = world.pipe()
+        self.addCleanup(lambda: [world.close_fd(fd) for fd in (read_fd, write_fd) if fd in alive_fds])
         alive_fds = {read_fd, write_fd}
         own = get(act_names.STDIO_SELF_ACT_NAME).run(read_fd, write_fd, 2).value
         reader = (await get(act_names.STDIO_READ_BEGIN_ACT_NAME).run_async(own.stdin, 64)).value
         await get(act_names.STDIO_WRITE_ACT_NAME).run_async(own.stdout, b'\x19\x92')
         self.assertEqual((await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader, DEADLINE)).value, b'\x19\x92')
-        os.close(read_fd)                                   # чужие руки: дескриптор под потоком закрыт
+        world.close_fd(read_fd)                                   # чужие руки: дескриптор под потоком закрыт
         alive_fds.discard(read_fd)
         with self.assertRaises(OSError):
             await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader, DEADLINE)
@@ -239,16 +238,16 @@ class StdioActsTest(TransportAsyncContractCase):
         get(act_names.STDIO_CLOSE_ACT_NAME).run(own.stdout)
         get(act_names.STDIO_CLOSE_ACT_NAME).run(own.stderr)
         # Конец пайпа: собеседник закрыл сторону записи — конец потока.
-        read_fd2, write_fd2 = os.pipe()
+        read_fd2, write_fd2 = world.pipe()
         own2 = get(act_names.STDIO_SELF_ACT_NAME).run(read_fd2, write_fd2, 2).value
         reader2 = (await get(act_names.STDIO_READ_BEGIN_ACT_NAME).run_async(own2.stdin, 64)).value
-        os.close(write_fd2)
+        world.close_fd(write_fd2)
         self.assertIsNone((await get(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader2, DEADLINE)).value)
         await get(act_names.STDIO_READ_FINISH_ACT_NAME).run_async(reader2)
         get(act_names.STDIO_CLOSE_ACT_NAME).run(own2.stdin)
         get(act_names.STDIO_CLOSE_ACT_NAME).run(own2.stdout)
         get(act_names.STDIO_CLOSE_ACT_NAME).run(own2.stderr)
-        os.close(read_fd2)
+        world.close_fd(read_fd2)
 
     async def test_self_handles(self):
         kernel = self.make_transport_kernel()

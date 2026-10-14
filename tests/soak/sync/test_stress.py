@@ -8,9 +8,7 @@
 `FMAOS_SOAK_SECONDS` — длительность soak (по умолчанию 600 с по ТЗ; локально можно короче).
 """
 import gc
-import os
 import threading
-import time
 import tracemalloc
 
 from sync.atomic import Atomic
@@ -21,6 +19,7 @@ from sync.pool import ObjectPool
 from sync.queues import BlockingQueue
 from sync.signals import AutoResetEvent, ManualResetEvent
 from sync.threads import spawn_thread
+from tests._support import world
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity, wait_until
 
 #: По ТЗ §4 — тысяча потоков.
@@ -33,7 +32,7 @@ GATE_QUANTUM = 0.1
 #: Дедлайн стресс-теста: 120 с — тысяча потоков на медленном CI под GIL.
 STRESS_DEADLINE = 120.0
 #: Soak по ТЗ — 10 минут; переопределяется окружением для локальных прогонов.
-SOAK_SECONDS = float(os.environ.get('FMAOS_SOAK_SECONDS', '600'))
+SOAK_SECONDS = float(world.env_get('FMAOS_SOAK_SECONDS', '600'))
 #: Допустимый рост памяти за soak: 1 МБ — шум аллокатора и фрагментация, а не утечка на миллионы операций.
 SOAK_MEMORY_BUDGET = 1 << 20
 
@@ -224,15 +223,15 @@ class SoakTest(SyncContractCase):
         threads_before = threading.active_count()
         gate.set()
         # Прогрев: первые секунды — аллокатор и кеши; отсчёт памяти — после.
-        warmup_until = time.monotonic() + min(5.0, SOAK_SECONDS / 4)
-        while time.monotonic() < warmup_until:
-            time.sleep(GATE_QUANTUM)
+        warmup_until = world.monotonic() + min(5.0, SOAK_SECONDS / 4)
+        while world.monotonic() < warmup_until:
+            world.sleep(GATE_QUANTUM)
         gc.collect()
         tracemalloc.start()
         baseline, _ = tracemalloc.get_traced_memory()
-        stop_at = time.monotonic() + SOAK_SECONDS
-        while time.monotonic() < stop_at:
-            time.sleep(GATE_QUANTUM)
+        stop_at = world.monotonic() + SOAK_SECONDS
+        while world.monotonic() < stop_at:
+            world.sleep(GATE_QUANTUM)
         gc.collect()
         current, _ = tracemalloc.get_traced_memory()
         tracemalloc.stop()

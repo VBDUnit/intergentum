@@ -7,22 +7,21 @@
 на Windows, и на Linux; тела дочерних процессов — функции уровня модуля (иначе не переедут при спавне).
 """
 import multiprocessing
-import os
-import time
 
 from sync.errors import WaitExhaustedError
 from sync.interprocess import (InterprocessManualResetEvent, InterprocessMutex,
                                InterprocessReadWriteLock, InterprocessSemaphore)
 from sync.os_world import os_world
+from tests._support import world
 from tests._support.waiting import CHILD_DEADLINE
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
 
 
 def _stay_forever(sanity_seconds):
     """Дочерний процесс живёт, пока его не убьют (или пока не выйдет страховочный дедлайн)."""
-    stop_at = time.monotonic() + sanity_seconds
-    while time.monotonic() < stop_at:
-        time.sleep(0.05)
+    stop_at = world.monotonic() + sanity_seconds
+    while world.monotonic() < stop_at:
+        world.sleep(0.05)
 
 
 def _child_holds_mutex(mutex, started):
@@ -56,7 +55,7 @@ def _child_signals_event(event):
 def _child_dies_in_window(mutex, started):
     """Смерть в окне: намерение записано, семафор ОС взят, слот держателя ещё НЕ записан."""
     with mutex._meta:
-        mutex._intent = mutex._intents.claim(os.getpid(), mutex.name)
+        mutex._intent = mutex._intents.claim(world.getpid(), mutex.name)
     mutex._lock.acquire()
     started.set()
     _stay_forever(CHILD_DEADLINE)
@@ -64,7 +63,7 @@ def _child_dies_in_window(mutex, started):
 
 def _child_semaphore_dies_in_window(semaphore, started):
     with semaphore._meta:
-        semaphore._intent = semaphore._intents.claim(os.getpid(), semaphore.name)
+        semaphore._intent = semaphore._intents.claim(world.getpid(), semaphore.name)
     semaphore._semaphore.acquire()
     started.set()
     _stay_forever(CHILD_DEADLINE)
@@ -116,7 +115,7 @@ class InterprocessMutexTest(SyncContractCase):
             mutex.acquire(lambda: True, QUANTUM)
         self.assertIn(str(pid), str(caught.exception), 'ошибка называет мёртвого держателя')
         mutex.acquire(deadline_sanity(), QUANTUM)
-        self.assertEqual(mutex.holder_pid(), os.getpid())
+        self.assertEqual(mutex.holder_pid(), world.getpid())
         mutex.release()
         self.assertEqual(mutex.holder_pid(), 0)
 
@@ -134,7 +133,7 @@ class InterprocessMutexTest(SyncContractCase):
             mutex.acquire(lambda: True, QUANTUM)
         self.assertIn('намерения', str(caught.exception))
         mutex.acquire(deadline_sanity(), QUANTUM)
-        self.assertEqual(mutex.holder_pid(), os.getpid())
+        self.assertEqual(mutex.holder_pid(), world.getpid())
         mutex.release()
 
     def test_dead_holder_of_the_meta_lock_is_released(self):
@@ -155,7 +154,7 @@ class InterprocessMutexTest(SyncContractCase):
         mutex = InterprocessMutex(name='ip-heartbeat', world=os_world())
         mutex.acquire(deadline_sanity(), QUANTUM)
         snapshot = mutex.debug_snapshot()
-        self.assertEqual(snapshot['holder_pid'], os.getpid())
+        self.assertEqual(snapshot['holder_pid'], world.getpid())
         self.assertGreater(snapshot['holder_mark'], 0.0)
         mutex.release()
         self.assertEqual(mutex.holder_pid(), 0)
@@ -173,7 +172,7 @@ class InterprocessSemaphoreTest(SyncContractCase):
         self.assertFalse(semaphore.try_acquire())
         child.kill()
         semaphore.acquire(deadline_sanity(), QUANTUM)
-        self.assertEqual(semaphore.holder_pids(), (os.getpid(),))
+        self.assertEqual(semaphore.holder_pids(), (world.getpid(),))
         semaphore.release()
 
 
@@ -188,7 +187,7 @@ class InterprocessSemaphoreTest(SyncContractCase):
         self.assertFalse(semaphore.try_acquire())
         child.kill()
         semaphore.acquire(deadline_sanity(), QUANTUM)
-        self.assertEqual(semaphore.holder_pids(), (os.getpid(),))
+        self.assertEqual(semaphore.holder_pids(), (world.getpid(),))
         semaphore.release()
 
 

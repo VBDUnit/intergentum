@@ -4,12 +4,12 @@
 замещаются заглушкой в видимой форме чанка (или data-URI до порога); переносы — `\\v` с экраном удвоением;
 приём лоялен к `\\n`, невалидный UTF-8 — символ замены с диагностикой; объектов нет; паспорт честен."""
 import base64
-import random
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.transport import TransportCapabilityError
+from tests._support import world
 from tests.contract.kernel.transport_075._support import (TransportContractCase, as_module, payload, text_only)
 
 
@@ -107,7 +107,7 @@ class TextDecodingTest(TransportContractCase):
         protocol = self.text_protocol(self.make_transport_kernel())
         self.assertEqual(self._texts(self.feed_all(protocol.decoder(), self.STREAM)), expected)
         self.assertEqual(self._texts(self.feed_all(protocol.decoder(), self.STREAM, step=1)), expected)
-        rnd = random.Random(7)
+        rnd = world.seeded_random(7)
         for _ in range(20):
             decoder = protocol.decoder()
             units, position = [], 0

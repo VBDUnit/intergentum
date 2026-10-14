@@ -10,6 +10,7 @@ from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.serialization.structural import BODY_FILE_REF
 from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PROTOCOL_ERROR, CLOSE_READER_FAILED,
                               TransportCapabilityError, TransportClosedError, TransportProtocolError)
+from tests._support import world
 from tests.contract.kernel.transport_075._support import (LINK_SIZE, QUANTUM, MemoryChannel, TransportAsyncContractCase,
                                                           memory_channel_pair, payload, text_only)
 from tests._support.waiting import within
@@ -233,8 +234,7 @@ class ReaderFailureTest(TransportAsyncContractCase):
         chunk = await self.link_chunk(kernel, first)
         data, holds = await a.protocol.encode_object_async({'c': chunk, 'n': 1})
         self.addCleanup(lambda: [hold.release() for hold in holds])
-        with open(first, 'ab') as f:                 # файл подменён между укладкой и приёмом
-            f.write(b'\x19\x92')
+        world.append_bytes(first, b'\x19\x92')  # файл подменён между укладкой и приёмом
         await left.push_bytes_async(data)
         second = await self.link_chunk(kernel, self.link_file('second.bin', seed=2, size=LINK_SIZE))
         holds2 = await a.send_object_async({'c': second, 'n': 2})

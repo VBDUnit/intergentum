@@ -10,14 +10,14 @@ import os
 
 from kernel.boot_record import BootRecord, FileRead, FileWrite
 from launch.small_file_reader import SmallFileReader, SmallFileReaderError
+from tests._support import world
 from tests.contract.kernel.process_rooms._support import ChannelsContractCase
 
 
 class SmallFileReaderTest(ChannelsContractCase):
     def _file(self, name, data):
         path = os.path.join(self.tmp_dir(), name)
-        with open(path, 'wb') as stream:
-            stream.write(data)
+        world.write_bytes(path, data)
         return path
 
     def test_reads_records_and_reports_each_file(self):

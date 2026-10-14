@@ -14,6 +14,7 @@ from kernel.serialization.structural import (LABEL_META, LABEL_MESSAGE, LABEL_TE
                                              StructureRegistryError, UnknownStructureError,
                                              DetachedUnpackContext, kernel_find_structure_kind_non_atomic,
                                              kernel_register_structure_kind_non_atomic)
+from tests._support import world
 from tests.base import ROOT
 from tests.contract.kernel.structural_serialization._support import StructuralContractCase
 
@@ -24,11 +25,10 @@ TEST_LABEL = 0x7F00
 
 
 def _sources(directory):
-    for name in sorted(os.listdir(directory)):
+    for name in sorted(world.listdir(directory)):
         if name.endswith('.py'):
             path = os.path.join(directory, name)
-            with open(path, encoding='utf-8') as f:
-                yield name, f.read()
+            yield name, world.read_text(path)
 
 
 class RecordInBaseLayerTest(StructuralContractCase):

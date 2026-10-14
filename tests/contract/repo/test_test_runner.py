@@ -7,20 +7,16 @@
 выход с кодом 3; имя теста — ещё и в `tests/_out/current_test.txt`. Проверка — подпроцессом: сторож завершает
 процесс, в котором стоит."""
 import os
-import shutil
-import subprocess
-import sys
-import tempfile
 import textwrap
-import time
 import unittest
 
+from tests._support import world
 from tests.base import ROOT, FmaosTestCase
 
 HANGING = textwrap.dedent('''
     import asyncio, sys, unittest
     sys.path.insert(0, {root!r})
-    import tests.__main__ as runner
+    import tests._support.runner as runner
 
     class Hang(unittest.IsolatedAsyncioTestCase):
         async def test_waits_forever(self):
@@ -35,14 +31,14 @@ HANGING = textwrap.dedent('''
 
 class HangWatchdogTest(FmaosTestCase):
     def test_hanging_test_is_stopped_with_all_stacks_and_its_name(self):
-        folder = tempfile.mkdtemp(prefix='runner-watchdog-')
-        self.addCleanup(shutil.rmtree, folder, True)
+        folder = world.make_temp_dir(prefix='runner-watchdog-')
+        self.addCleanup(world.remove_tree, folder, True)
         current = os.path.join(folder, 'current_test.txt')               # свой файл: соседний прогон его не тронет
-        environment = dict(os.environ, FMAOS_CURRENT_TEST=current)
-        started = time.monotonic()
-        done = subprocess.run([sys.executable, '-c', HANGING.format(root=ROOT)], capture_output=True, text=True,
+        environment = world.environ_with(FMAOS_CURRENT_TEST=current)
+        started = world.monotonic()
+        done = world.run_process([world.PYTHON, '-c', HANGING.format(root=ROOT)], capture_output=True, text=True,
                               timeout=60, cwd=ROOT, env=environment)
-        self.assertLess(time.monotonic() - started, 30, 'зависание остановлено за секунды, не за минуты')
+        self.assertLess(world.monotonic() - started, 30, 'зависание остановлено за секунды, не за минуты')
         self.assertNotEqual(done.returncode, 0)
         self.assertNotIn('сторож не сработал', done.stdout)
         self.assertEqual(done.returncode, 3, 'код зависания отличим от обычного красного прогона')
@@ -50,23 +46,17 @@ class HangWatchdogTest(FmaosTestCase):
         self.assertIn('Thread 0x', done.stderr, 'стеки всех потоков')
         self.assertIn('test_waits_forever', done.stderr.split('асинхронные задачи')[-1],
                       'стек асинхронной задачи показывает, где тест ждёт')
-        with open(current, encoding='utf-8') as stream:
-            self.assertIn('test_waits_forever', stream.read())
+        self.assertIn('test_waits_forever', world.read_text(current))
 
     def test_timeout_comes_from_the_environment_and_must_be_positive(self):
-        import tests.__main__ as runner
-        saved = os.environ.get(runner.TIMEOUT_ENV)
-        try:
-            os.environ[runner.TIMEOUT_ENV] = '45'
+        import tests._support.runner as runner
+        with world.env_override(runner.TIMEOUT_ENV, '45'):
             self.assertEqual(runner._timeout(), 45)
-            os.environ[runner.TIMEOUT_ENV] = '0'
+        with world.env_override(runner.TIMEOUT_ENV, '0'):
             with self.assertRaises(ValueError):
                 runner._timeout()
-            del os.environ[runner.TIMEOUT_ENV]
+        with world.env_override(runner.TIMEOUT_ENV, None):
             self.assertEqual(runner._timeout(), runner.DEFAULT_TEST_TIMEOUT)
-        finally:
-            if saved is not None:
-                os.environ[runner.TIMEOUT_ENV] = saved
 
 
 
@@ -83,7 +73,7 @@ class ShardTest(FmaosTestCase):
         return suite
 
     def test_shards_partition_the_suite(self):
-        import tests.__main__ as runner
+        import tests._support.runner as runner
         names = [f'tests.contract.m{i // 7}.T.test_{i}' for i in range(50)]
         shards = [[t.id() for t in runner._shard(self._suite(names), k, 3)] for k in (1, 2, 3)]
         flat = [name for shard in shards for name in shard]
@@ -94,7 +84,7 @@ class ShardTest(FmaosTestCase):
         self.assertTrue(all(len(part) == 1 for part in spread), 'соседние части — в разных шардах')
 
     def test_shard_argument_is_checked(self):
-        import tests.__main__ as runner
+        import tests._support.runner as runner
         self.assertEqual(runner._parse_shard('2/3'), (2, 3))
         for bad in ('0/3', '4/3', '1/0', 'x', '1-3'):
             with self.assertRaises(ValueError):

@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Опора стенда транспорта: эхо-дети на настоящих процессах (`echo_native_child.py`, `echo_text_child.py`),
-окружение с корнем системы в `PYTHONPATH`, закрытие от имени владельца талонов."""
+окружение с корнем системы в `PYTHONPATH`, закрытие от имени владельца талонов.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
 import os
 import sys
 

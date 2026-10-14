@@ -4,7 +4,6 @@
 сообщение едет целиком с метой, идентификаторами, подсказками и расширениями; объект любой формы 11а с памятью
 объектов; поток режется по конверту 078 при любой нарезке; порча — ошибка протокола без ресинхронизации, потолок
 размера — по заголовку до выделения памяти."""
-import random
 import tracemalloc
 
 from kernel.entities.chunks import BinaryChunk, DetachedBinaryChunk, TextChunk
@@ -17,6 +16,7 @@ from kernel.serialization.record import Record
 from kernel.serialization.structural import (BODY_FILE_REF, LABEL_BODY, LABEL_MESSAGE, RECIPIENT_PROCESS_WITHOUT_KERNEL,
                                              DetachedUnpackContext)
 from kernel.transport import UNIT_MESSAGE, UNIT_OBJECT, TransportProtocolError
+from tests._support import world
 from tests.contract.kernel.transport_075._support import (COLD_SIZE, LINK_SIZE, WHEN, TransportAsyncContractCase,
                                                           TransportContractCase, as_module, payload, text_only)
 
@@ -137,7 +137,7 @@ class NativeStreamTest(TransportContractCase):
         expected = [('message', 'один'), ('object', {'k': [1, 2, 3]}), ('message', None)]
         self.assertEqual(self._kinds(self.feed_all(protocol.decoder(), stream)), expected)
         self.assertEqual(self._kinds(self.feed_all(protocol.decoder(), stream, step=1)), expected)
-        rnd = random.Random(11)
+        rnd = world.seeded_random(11)
         for _ in range(20):
             decoder, units, position = protocol.decoder(), [], 0
             while position < len(stream):

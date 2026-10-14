@@ -4,7 +4,6 @@
 эффекторы, публичные вызовы. Тулы не уложились в дедлайн → эффекторы всё равно закрыты (новые запуски отвергнуты),
 WARNING `modules.unload_timeout` один; тул + эффектор + живой публичный вызов → выгрузка не дольше одного дедлайна."""
 import asyncio
-import time
 
 from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.chunks import TextChunk
@@ -12,6 +11,7 @@ from kernel.modules import FUNCTION_ASYNC
 from kernel.multimodal import Analyzer, AsyncSingleShotSession
 from kernel.multimodal.errors import EffectorExecutionError
 from kernel.notifications import SEVERITY_WARNING
+from tests._support import world
 from tests.contract.kernel.modules_manager._support import ModulesAsyncContractCase, as_module, module_state
 from tests.contract.sync._support import DEADLINE
 
@@ -56,9 +56,9 @@ class UnloadDeadlineTest(ModulesAsyncContractCase):
 
     async def test_tools_past_the_deadline_still_retire_the_effectors_with_one_warning(self):
         kernel, effector, run = await self._module_with_hanging_tool_and_effector()
-        started = time.monotonic()
+        started = world.monotonic()
         await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
-        elapsed = time.monotonic() - started
+        elapsed = world.monotonic() - started
         self.assertEqual(len(self.notifications(kernel, 'modules.unload_timeout', SEVERITY_WARNING)), 1,
                          'дедлайн один на фазы — и предупреждение одно')
         self.assertTrue(effector._state.retired, 'эффекторы закрыты и после того, как дедлайн съели тулы')
@@ -80,9 +80,9 @@ class UnloadDeadlineTest(ModulesAsyncContractCase):
         module_state('tooled').CTX.kernel_register_public_function_atomic('wait_gate', wait_gate, 'ждёт', FUNCTION_ASYNC)
         call = asyncio.ensure_future(kernel.modules.kernel_call_module_function_async('tooled', 'wait_gate'))
         await asyncio.wait_for(entered.wait(), DEADLINE)
-        started = time.monotonic()
+        started = world.monotonic()
         await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
-        elapsed = time.monotonic() - started
+        elapsed = world.monotonic() - started
         self.assertLess(elapsed, TIMEOUT * 1.8, 'публичные вызовы не получают второго полного дедлайна')
         self.assertEqual(len(self.notifications(kernel, 'modules.unload_timeout', SEVERITY_WARNING)), 1)
         self.assertEqual(len(self.notifications(kernel, 'modules.unload_busy', SEVERITY_WARNING)), 1)

@@ -3,11 +3,11 @@
 """ТЗ 1.15е §3 п.10 (§2.10; вердикт §8 В4): перечень процессов сети — запрос `processes.list` по дереву из такта
 сборщика фактов; слепок режима `all` несёт процессы ребёнка под именем мира; ребёнок молчит — слепок без него и
 WARNING `snapshots.facts_partial`; получатель отвечает своим перечнем."""
-import os
 
 from kernel.snapshots import PROCESSES_ALL
 from kernel.snapshots import records as frame_records
 from kernel.snapshots.facts import PROCESSES_REQUEST, WORLD_NAME_PREFIX
+from tests._support import world
 from tests.contract.kernel.process_rooms.requests._support import (PROTOCOL_NATIVE, identity, is_request, reply_to,
                                                                    request, is_reply, wait_until_async)
 from tests.contract.kernel.snapshots._cascade import CascadeAsyncContractCase
@@ -36,7 +36,7 @@ class ProcessesRequestTest(CascadeAsyncContractCase):
         self.assertTrue(await wait_until_async(lambda: world_key in kernel.snapshots.facts_state().pids(PROCESSES_ALL)))
         frame = context.capture_frame()
         processes = {r.fields[2]: r for r in self.records(frame, frame_records.LABEL_PROCESS)}
-        self.assertIn(os.getpid(), processes, 'свои процессы — как раньше')
+        self.assertIn(world.getpid(), processes, 'свои процессы — как раньше')
         self.assertIn(4242, processes)
         record = processes[4242]
         self.assertEqual(record.fields[3], f'{WORLD_NAME_PREFIX}{world_key[0]}/child-proc')
@@ -62,7 +62,7 @@ class ProcessesRequestTest(CascadeAsyncContractCase):
         self.assertTrue(await wait_until_async(lambda: self.notifications(kernel, 'snapshots.facts_partial', 'WARNING')))
         frame = context.capture_frame()
         pids = {r.fields[2] for r in self.records(frame, frame_records.LABEL_PROCESS)}
-        self.assertIn(os.getpid(), pids, 'слепок собран без молчавшего')
+        self.assertIn(world.getpid(), pids, 'слепок собран без молчавшего')
         text = self.notifications(kernel, 'snapshots.facts_partial', 'WARNING')[0].payload
         self.assertIn('a', text, 'молчавший назван по источнику канала')
 
@@ -73,5 +73,5 @@ class ProcessesRequestTest(CascadeAsyncContractCase):
         answer = (await up.next_unit_async(lambda unit: is_reply(unit, req.request_id))).value
         self.assertIsNone(answer.error, answer.error)
         pids = {tuple(item)[0] for item in answer.result}
-        self.assertIn(os.getpid(), pids)
+        self.assertIn(world.getpid(), pids)
         self.assertTrue(all(len(tuple(item)) == 5 for item in answer.result), 'записи ProcessInfo целиком')

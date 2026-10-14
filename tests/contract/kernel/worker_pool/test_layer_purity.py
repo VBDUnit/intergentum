@@ -6,9 +6,10 @@
 import ast
 import os
 
+from tests._support import world
 from tests.base import FmaosTestCase
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(world.abspath(__file__))))))
 WORKERS = os.path.join(ROOT, 'kernel', 'workers')
 FORBIDDEN_IN_WORKERS = ('multiprocessing', 'concurrent', 'subprocess', 'threading', 'json', 'pickle', 'marshal', 'base64')
 KERNELLESS_FILES = ('executor.py', 'tasks.py', 'errors.py')
@@ -18,8 +19,7 @@ LAZY_IMPORT_FUNCTION = 'resolve_callable'
 
 
 def _parse(path):
-    with open(path, 'rb') as f:
-        return ast.parse(f.read())
+    return ast.parse(world.read_bytes(path))
 
 
 def _imports(tree):
@@ -32,7 +32,7 @@ def _imports(tree):
 
 
 def _py_files(folder):
-    for name in sorted(os.listdir(folder)):
+    for name in sorted(world.listdir(folder)):
         if name.endswith('.py'):
             yield name, os.path.join(folder, name)
 
@@ -48,8 +48,7 @@ class WorkerLayerPurityTest(FmaosTestCase):
             tree = _parse(path)
             for imported in _imports(tree):
                 self.assertNotIn(imported.split('.')[0], FORBIDDEN_IN_WORKERS, f'{name}: import {imported}')
-            with open(path, encoding='utf-8') as f:
-                self.assertNotIn('эффектор', f.read().lower(), f'{name}: пул не знает об эффекторах')
+            self.assertNotIn('эффектор', world.read_text(path).lower(), f'{name}: пул не знает об эффекторах')
 
     def test_worker_side_does_not_import_the_kernel(self):
         for name in KERNELLESS_FILES:
@@ -72,7 +71,7 @@ class WorkerLayerPurityTest(FmaosTestCase):
 
     def test_serializer_and_transport_do_not_import_workers(self):
         for folder in (os.path.join(ROOT, 'kernel', 'serialization'), os.path.join(ROOT, 'kernel', 'transport')):
-            for dirpath, _dirs, files in os.walk(folder):
+            for dirpath, _dirs, files in world.walk(folder):
                 for name in files:
                     if name.endswith('.py'):
                         for imported in _imports(_parse(os.path.join(dirpath, name))):

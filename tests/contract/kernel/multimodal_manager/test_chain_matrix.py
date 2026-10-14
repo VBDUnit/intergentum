@@ -19,13 +19,13 @@
 настоящих процессах и с телами ссылкой на файл — медленный слой (`tests/soak/kernel/multimodal_manager/`)."""
 import asyncio
 import itertools
-import random
 import re
 
 from kernel.entities.chunks import TextChunk
 from kernel.multimodal import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, Analyzer, Converter, Decoder,
                                EffectorChainError, EffectorExecutionError, Encoder, Field, Generator, Processor,
                                SyncAttemptRefusedError)
+from tests._support import world
 from tests.contract.kernel.multimodal_manager import matrix_model as model
 from tests.contract.kernel.multimodal_manager import matrix_sessions as sessions
 from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module, within
@@ -424,7 +424,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
         """Часть `part` из `LONG_PARTS`: цепочки с номером, попадающим в часть (зерно и число — прежние)."""
         kernel, variants = self.setup_catalog(multimodal_pool_max_workers=1)
         failures, total = [], 0
-        chains = random_chains(variants, random.Random(1011), count=200, lengths=range(3, 11))
+        chains = random_chains(variants, world.seeded_random(1011), count=200, lengths=range(3, 11))
         for index, chain in enumerate(chains):
             if index % LONG_PARTS != part:
                 continue
@@ -449,7 +449,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
     async def real_processes(self, workers, count):
         kernel, variants = self.setup_catalog(multimodal_pool_max_workers=workers, multimodal_pool_mode='process')
         failures, total = [], 0
-        for chain in random_chains(variants, random.Random(workers), count=count, lengths=range(1, 8)):
+        for chain in random_chains(variants, world.seeded_random(workers), count=count, lengths=range(1, 8)):
             value = inputs_for(chain)[-1]
             for form in forms_for(value):
                 total += 1
@@ -470,7 +470,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
         modes = ('x', 'd', 't') if self.real_processes_mode(kernel) else ('x',)
         failing = [v for v in variants if v.failing in modes]
         chunky = [v for v in variants if v.link.role == model.CHUNKS and not v.failing]
-        rng = random.Random(len(overrides) * 31 + count)
+        rng = world.seeded_random(len(overrides) * 31 + count)
         problems = []
         for _ in range(count):
             chain = [rng.choice(chunky) for _ in range(rng.randint(0, 6))]
@@ -548,7 +548,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
         """Параметры звеньев (тег, число элементов потока, в том числе пустой поток) и `preferred_execution`
         для звеньев «где скажет вызывающий» — во всех режимах."""
         kernel, variants = self.setup_catalog(multimodal_pool_max_workers=1)
-        rng = random.Random(2203)
+        rng = world.seeded_random(2203)
         failures, total = [], 0
         for chain in random_chains(variants, rng, count=150, lengths=range(1, 8)):
             parameters = {v.name: {'tag': f'T{index}', 'count': rng.choice((0, 1, 3))}
@@ -636,7 +636,7 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
 
     async def parallel(self, workers, count, **overrides):
         kernel, variants = self.setup_catalog(multimodal_pool_max_workers=workers, **overrides)
-        chains = [c for c in random_chains(variants, random.Random(workers * 7), count=count, lengths=range(1, 7))
+        chains = [c for c in random_chains(variants, world.seeded_random(workers * 7), count=count, lengths=range(1, 7))
                   if model.valid([v.link for v in c])]
         failures = []
         await within(asyncio.gather(*(self.check(kernel, chain, inputs_for(chain)[-1], failures,

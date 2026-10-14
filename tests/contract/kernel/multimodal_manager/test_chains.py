@@ -7,13 +7,13 @@
 import contextlib
 import os
 import re
-import tempfile
 
 from kernel.events import FORM_SYNC
 from kernel.notifications import SEVERITY_INFO
 from kernel.multimodal import (EXECUTION_POOL_ONLY, PREFER_IN_PROCESS, Analyzer, Converter, EffectorChainError, EffectorExecutionError,
                                Field, Generator, Processor, Schema)
 from kernel.workers import WORKER_ACQUIRED
+from tests._support import world
 from tests.contract.kernel.multimodal_manager import samples
 from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module, within
 
@@ -62,7 +62,7 @@ class ChainTest(MultimodalAsyncCase):
                                         types=TEXT, output_stream=True, max_duration=9.05))
         self.upper(kernel)
         chain = self.chain(kernel, 'processor_text_endless', 'processor_text_upper')
-        with tempfile.TemporaryDirectory() as folder:
+        with world.TemporaryDirectory() as folder:
             iterator = chain.iterate_async(self.text(os.path.join(folder, 'w')))
             self.assertEqual((await within(iterator.__anext__())).text, 'ПЕРВЫЙ')
             await iterator.aclose()
@@ -166,7 +166,7 @@ class FusionTest(MultimodalAsyncCase):
         fused_acquisitions = len(seen)
         pids = {text.rsplit('@', 1)[1] for text in fused}
         self.assertEqual(len(pids), 1, 'объединённый сегмент — один воркер')
-        self.assertNotEqual(pids.pop(), str(os.getpid()))
+        self.assertNotEqual(pids.pop(), str(world.getpid()))
         self.assertEqual(fused_acquisitions, 1, 'сегмент — одна аренда')
         unfused = [c.text async for c in chain.iterate_async(self.text('3'), fuse=False)]
         self.assertEqual([t.rsplit('@', 1)[0] for t in fused], [t.rsplit('@', 1)[0] for t in unfused])
@@ -209,7 +209,7 @@ class FusionTest(MultimodalAsyncCase):
         self.assertEqual(len(seen), 1, 'звено, принимающее поток, объединяется с соседями — одна аренда')
         pids = set(re.findall(r'@(\d+)', fused))
         self.assertEqual(len(pids), 1, 'все звенья — в одном воркере')
-        self.assertNotEqual(pids.pop(), str(os.getpid()))
+        self.assertNotEqual(pids.pop(), str(world.getpid()))
         unfused = (await within(chain.run_async(self.text('3'), fuse=False))).text
         self.assertEqual(re.sub(r'@\d+', '', fused), re.sub(r'@\d+', '', unfused))
         self.assertEqual(re.sub(r'@\d+', '', fused), 'кадр 0кадр 1кадр 2')
@@ -234,7 +234,7 @@ class FusionTest(MultimodalAsyncCase):
         self.pooled(kernel, 'processor_text_endless', samples.EndlessWithWitness, output_stream=True)
         self.pooled(kernel, 'processor_text_pid', samples.PidText)
         chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_endless', 'processor_text_pid'))
-        with tempfile.TemporaryDirectory() as folder:
+        with world.TemporaryDirectory() as folder:
             iterator = chain.iterate_async(self.text(os.path.join(folder, 'w')))
             self.assertEqual((await within(iterator.__anext__())).text.rsplit('@', 1)[0], 'первый',
                              'объединённый сегмент тянет следующий результат по запросу')

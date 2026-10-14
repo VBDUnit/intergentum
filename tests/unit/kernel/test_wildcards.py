@@ -3,10 +3,10 @@
 """Сопоставитель шаблонов `*`/`?` — один на ядро: `kernel/lib/wildcards.py` (ревизия 1.1–1.10, этап 8, F-04/F-22;
 арх 044 §7а: без регулярных выражений). Таблица — объединение прежних unit-тестов `wildcard_match` утверждений и
 проверок либы; утверждение `str.matches_wildcard` зовёт либу."""
-import time
 
 from kernel.lib import wildcards
 from kernel.rules.builtin import str_
+from tests._support import world
 from tests.base import FmaosTestCase
 
 #: (текст, шаблон, регистр важен, ожидание)
@@ -49,9 +49,9 @@ class WildcardsTest(FmaosTestCase):
         self.assertFalse(wildcards.matches('a*', 'ABC'))
 
     def test_no_exponential_backtracking(self):
-        started = time.perf_counter()
+        started = world.perf_counter()
         self.assertFalse(wildcards.matches('*a*a*a*a*a*a*a*a*b', 'a' * 20_000))
-        self.assertLess(time.perf_counter() - started, 5.0)
+        self.assertLess(world.perf_counter() - started, 5.0)
 
     def test_assertion_module_has_no_matcher_of_its_own(self):
         self.assertFalse(hasattr(str_, 'wildcard_match'))

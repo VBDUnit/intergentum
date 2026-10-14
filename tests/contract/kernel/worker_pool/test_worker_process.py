@@ -10,6 +10,7 @@ from kernel.serialization.structural import BODY_FILE_REF, RECIPIENT_PROCESS_WIT
 from kernel.workers import (OUTCOME_DIED, OUTCOME_FAILED, OUTCOME_OK, OUTCOME_TIMEOUT, STOP_EMERGENCY, STOP_GRACEFUL,
                             STOP_HYBRID, RemoteTaskError, RemoteTaskTimeoutError, RemoteWorkerBusyError,
                             RemoteWorkerDiedError, RemoteWorkerStoppedError)
+from tests._support import world
 from tests.contract.kernel.worker_pool import lazy_target, samples
 from tests.contract.kernel.worker_pool._support import LAZY_TARGET, WorkerAsyncCase, as_module, within
 from tests.contract.kernel.transport_075._support import payload
@@ -22,7 +23,7 @@ class ProcessWorkerTest(WorkerAsyncCase):
         worker = self.worker(kernel)
         self.assertEqual(await within(worker.run_async(samples.add, (2, 3))), 5)
         pid = await within(worker.run_async(samples.report_pid))
-        self.assertNotEqual(pid, os.getpid())
+        self.assertNotEqual(pid, world.getpid())
         self.assertFalse(await within(worker.run_async(samples.is_imported, (LAZY_TARGET,))),
                          'модуль задачи не импортирован до первой задачи из него')
         self.assertEqual(await within(worker.run_async(lazy_target.import_count)), 1)
@@ -87,8 +88,7 @@ class ProcessWorkerTest(WorkerAsyncCase):
             await within(worker.run_async(samples.hang_with_witness, (witness,), timeout=QUANTUM * 50,
                                           post=outcomes.append))
         self.assertEqual([o.status for o in outcomes], [OUTCOME_TIMEOUT])
-        with open(witness, encoding='utf-8') as f:
-            self.assertEqual(f.read(), 'x', 'задача исполнена ровно один раз')
+        self.assertEqual(world.read_text(witness), 'x', 'задача исполнена ровно один раз')
 
     async def test_last_progress_mark_rides_in_the_death_error(self):
         """Метки хода (заход 1.11г): код задачи отмечается `mark_progress`, пул помнит последнюю метку воркера и

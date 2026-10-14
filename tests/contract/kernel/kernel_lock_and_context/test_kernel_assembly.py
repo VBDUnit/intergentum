@@ -8,6 +8,7 @@ from kernel.kernel import Kernel, KernelAlreadyAliveError, KernelBuildPhaseError
 from kernel.lock import KernelLock
 from kernel.notifications import KernelNotifications
 from kernel.subsystem import KernelSubsystem
+from tests._support import world
 from tests.base import ROOT
 from tests.contract.kernel.kernel_lock_and_context._support import KernelContractCase, settings
 
@@ -103,8 +104,7 @@ class TwoPhaseAssemblyTest(KernelContractCase):
         with self.assertRaises(RuntimeError) as caught:
             Kernel(settings=settings(), bootlog_path=path, subsystems=subsystems)
         self.assertIn('1992', str(caught.exception))
-        with open(path, encoding='utf-8') as stream:
-            text = stream.read()
+        text = world.read_text(path)
         self.assertIn('failing.hello', text, 'очередь писаря дописана актом до гашения менеджера актов')
         self.make_kernel()
 
@@ -134,13 +134,12 @@ class EmbeddingInvariantsTest(KernelContractCase):
         """Инварианты встраивания (070 §8; навык `kernel` §12): ни `asyncio.run`/`run_forever`, ни сигналов в `kernel/`."""
         forbidden_calls = ('asyncio.run', 'run_forever', 'run_until_complete', 'signal.signal', 'sys.excepthook')
         offences = []
-        for dirpath, _, files in os.walk(os.path.join(ROOT, 'kernel')):
+        for dirpath, _, files in world.walk(os.path.join(ROOT, 'kernel')):
             for name in files:
                 if not name.endswith('.py'):
                     continue
                 path = os.path.join(dirpath, name)
-                with open(path, 'rb') as handle:
-                    tree = ast.parse(handle.read(), filename=path)
+                tree = ast.parse(world.read_bytes(path), filename=path)
                 for node in ast.walk(tree):
                     if isinstance(node, ast.Import) and any(a.name == 'signal' for a in node.names):
                         offences.append(f'{name}: import signal')

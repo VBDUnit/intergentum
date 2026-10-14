@@ -11,6 +11,7 @@ from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
 from kernel.serialization.structural import (BODY_FILE_REF, RECIPIENT_PROCESS_WITHOUT_KERNEL, DetachedUnpackContext,
                                              PackContext)
+from tests._support import world
 from tests.contract.kernel.structural_serialization._support import (COLD_SIZE, LINK_SIZE, StructuralAsyncContractCase,
                                                                      as_module, modes, payload)
 from tests._support.waiting import CHILD_DEADLINE
@@ -172,9 +173,8 @@ class KernellessNoIdentifierBirthTest(StructuralAsyncContractCase):
         from kernel.serialization.structural.detached import FileBody
         from kernel.serialization.structural.kinds import FILE_FOREIGN, FileReference
         path = os.path.join(self.tmp_dir(), 'body.bin')
-        with open(path, 'wb') as handle:
-            handle.write(b'\x19\x92\x09\x05' * 25)
-        stat = os.stat(path)
+        world.write_bytes(path, b'\x19\x92\x09\x05' * 25)
+        stat = world.stat(path)
         chunk = DetachedBinaryChunk(FileBody(FileReference(FILE_FOREIGN, path, 100, stat.st_mtime_ns, None, None),
                                              sync_reads=True), type_hint=None, extension='bin')
         self.assertEqual(bytes(chunk.try_read_atomic(0, 4)), b'\x19\x92\x09\x05')

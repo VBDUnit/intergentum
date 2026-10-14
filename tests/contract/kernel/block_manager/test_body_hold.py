@@ -8,10 +8,10 @@
 Собственное асинхронное чтение менеджера держит файл на время чтения само. Скоуп, закрытый сборщиком мусора, а
 не владельцем, — WARNING `blocks.hold_leaked`."""
 import gc
-import os
 
 from kernel.blocks import COLD, HOT, BlockStateError
 from kernel.blocks.model import PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE
+from tests._support import world
 from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, CHUNK, THRESHOLD, payload
 
 #: Размер блока для тестов: несколько окон чтения, заведомо больше шапки.
@@ -37,8 +37,8 @@ class BodyHoldTest(BlocksAsyncContractCase):
         del held_block, other
         gc.collect()
         await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertTrue(os.path.exists(held_path), 'файл под скоупом живёт и после смерти блока')
-        self.assertFalse(os.path.exists(other_path), 'скоуп — на свой файл: чужой своп-файл убран как обычно')
+        self.assertTrue(world.exists(held_path), 'файл под скоупом живёт и после смерти блока')
+        self.assertFalse(world.exists(other_path), 'скоуп — на свой файл: чужой своп-файл убран как обычно')
         use = kernel.blocks.kernel_is_file_used_by_block_atomic(held_path)
         self.assertTrue(use.used and use.kind == 'swap', 'пока файл не удалён, для fs.* он остаётся свопом ядра')
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().tombstones, 1, 'отложенное удаление — надгробие')
@@ -46,7 +46,7 @@ class BodyHoldTest(BlocksAsyncContractCase):
         self.assertFalse(hold.active)
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().held, 0)
         await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertFalse(os.path.exists(held_path), 'после закрытия скоупа уборка догнала')
+        self.assertFalse(world.exists(held_path), 'после закрытия скоупа уборка догнала')
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().tombstones, 0)
         self.assert_no_warnings(kernel)
 
@@ -58,23 +58,22 @@ class BodyHoldTest(BlocksAsyncContractCase):
         corrupt_hold = kernel.blocks.kernel_hold_block_file_atomic(corrupt)
         twin_path, corrupt_path = twin_hold.path, corrupt_hold.path
         self.assertTrue((await kernel.blocks.kernel_request_temperature_async(twin, HOT)).changed)
-        with open(corrupt_path, 'ab') as f:                       # оснастка: файл изменён снаружи
-            f.write(b'!')
-        stat = os.stat(corrupt_path)
-        os.utime(corrupt_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
+        world.append_bytes(corrupt_path, b'!')  # оснастка: файл изменён снаружи
+        stat = world.stat(corrupt_path)
+        world.utime(corrupt_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
         with self.assertRaises(Exception):
             await kernel.blocks.kernel_read_block_async(corrupt, 0, SIZE)
         self.assertTrue(corrupt.is_corrupted)
         for _ in range(2):
             await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertTrue(os.path.exists(twin_path), 'двойник под скоупом не удаляется бюджетом')
-        self.assertTrue(os.path.exists(corrupt_path), 'своп-файл ошибочного под скоупом не выбрасывается')
+        self.assertTrue(world.exists(twin_path), 'двойник под скоупом не удаляется бюджетом')
+        self.assertTrue(world.exists(corrupt_path), 'своп-файл ошибочного под скоупом не выбрасывается')
         twin_hold.release()
         corrupt_hold.release()
         for _ in range(2):
             await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertFalse(os.path.exists(twin_path))
-        self.assertFalse(os.path.exists(corrupt_path))
+        self.assertFalse(world.exists(twin_path))
+        self.assertFalse(world.exists(corrupt_path))
         self.assert_no_warnings(kernel, allowed=('blocks.corrupted', 'blocks.read_of_corrupted', 'blocks.file_changed'))
 
     async def test_hold_on_a_body_in_memory_pins_nothing(self):
@@ -88,7 +87,7 @@ class BodyHoldTest(BlocksAsyncContractCase):
         del block
         gc.collect()
         await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertFalse(os.path.exists(path), 'файл, появившийся после открытия скоупа, скоупом не закреплён')
+        self.assertFalse(world.exists(path), 'файл, появившийся после открытия скоупа, скоупом не закреплён')
         hold.release()
         self.assert_no_warnings(kernel)
 
@@ -98,21 +97,20 @@ class BodyHoldTest(BlocksAsyncContractCase):
         hold = kernel.blocks.kernel_hold_block_file_atomic(block)
         old_path = hold.path
         self.assertTrue((await kernel.blocks.kernel_request_temperature_async(block, HOT)).changed)
-        with open(old_path, 'ab') as f:                           # оснастка: двойник изменён снаружи
-            f.write(b'!')
-        stat = os.stat(old_path)
-        os.utime(old_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
+        world.append_bytes(old_path, b'!')  # оснастка: двойник изменён снаружи
+        stat = world.stat(old_path)
+        world.utime(old_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
         self.assertTrue((await kernel.blocks.kernel_request_temperature_async(block, COLD)).changed)
         new_path = self.swap_path_of(block)
         self.assertNotEqual(new_path, old_path, 'под скоупом изменённый двойник не переписывается на месте')
-        self.assertTrue(os.path.exists(old_path))
+        self.assertTrue(world.exists(old_path))
         self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, 0, SIZE)), payload(SIZE, 6))
         await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertTrue(os.path.exists(old_path), 'старый файл живёт, пока скоуп открыт')
+        self.assertTrue(world.exists(old_path), 'старый файл живёт, пока скоуп открыт')
         hold.release()
         await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertFalse(os.path.exists(old_path), 'старый файл убран после закрытия скоупа')
-        self.assertTrue(os.path.exists(new_path))
+        self.assertFalse(world.exists(old_path), 'старый файл убран после закрытия скоупа')
+        self.assertTrue(world.exists(new_path))
         self.assert_no_warnings(kernel, allowed=('blocks.swap_twin_changed',))
 
     async def test_release_twice_is_an_error_and_with_form_closes(self):
@@ -141,7 +139,7 @@ class BodyHoldTest(BlocksAsyncContractCase):
                          'скоуп закрыл сборщик, а не владелец — ошибки не молчат')
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().held, 0)
         await kernel.blocks.kernel_run_swap_cycle_async()
-        self.assertFalse(os.path.exists(path), 'утёкший скоуп не держит файл вечно')
+        self.assertFalse(world.exists(path), 'утёкший скоуп не держит файл вечно')
         self.assert_no_warnings(kernel, allowed=('blocks.hold_leaked',))
 
     async def test_own_async_read_holds_the_file_while_reading(self):

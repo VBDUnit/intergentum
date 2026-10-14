@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Образцы удалённых объектов воркера (ТЗ 1.11г §2.2): классы, генераторы, функции над несколькими объектами.
-Модуль импортируется по имени в воркере, как настоящий код задачи; внешний мир здесь трогается напрямую."""
+Модуль импортируется по имени в воркере, как настоящий код задачи; внешний мир здесь — только помощниками `tests/_support/world.py` (они не импортируют ядро).
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
 import asyncio
-import os
-import subprocess
-import sys
-import time
+from tests._support import world
 
 #: Сюда «утекает» объект, который держит на себя ссылку вне таблицы воркера.
 LEAKED = []
@@ -26,10 +26,10 @@ class Counter:
         return self.value
 
     def pid(self):
-        return os.getpid()
+        return world.getpid()
 
     def slow(self, seconds):
-        time.sleep(seconds)
+        world.sleep(seconds)
         return self.value
 
 
@@ -53,10 +53,10 @@ async def numbers_async(count):
 
 def endless_with_witness(path):
     """Генератор: первый элемент сразу, второй — никогда (свидетель — файл с числом выданных)."""
-    with open(path, 'a', encoding='utf-8') as witness:
+    with world.open_file(path, 'a', encoding='utf-8') as witness:
         witness.write('1')
     yield 'первый'
-    time.sleep(3600)
+    world.sleep(3600)
     yield 'второй'
 
 
@@ -70,7 +70,7 @@ def counter_type(obj):
 
 def spawn_grandchild():
     """Запустить долгий процесс-внука и вернуть его pid (проверка убийства группы)."""
-    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3600)'])
+    child = world.start_process([world.PYTHON, '-c', 'import time; time.sleep(3600)'])
     return child.pid
 
 
@@ -82,9 +82,9 @@ def make_local_class():
 
 def window(seconds):
     """Окно исполнения `(начало, конец)` по монотонным часам машины (проверка одновременности по ключу)."""
-    start = time.monotonic()
-    time.sleep(seconds)
-    return start, time.monotonic()
+    start = world.monotonic()
+    world.sleep(seconds)
+    return start, world.monotonic()
 
 
 def instantiate_name(factory):
@@ -109,4 +109,4 @@ class SlowToDelete:
     """Объект, чьё удаление из таблицы воркера долгое: очистка аренды с таким остатком — окно для отмены."""
 
     def __del__(self):
-        time.sleep(0.5)
+        world.sleep(0.5)

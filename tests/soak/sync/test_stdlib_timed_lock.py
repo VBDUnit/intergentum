@@ -8,8 +8,8 @@
 стадо потоков только под `--slow`.
 """
 import threading
-import time
 
+from tests._support import world
 from tests.base import FmaosTestCase
 
 #: Потоков и итераций: как в тесте пула — тысяча потоков, по три захвата.
@@ -32,9 +32,9 @@ class StdlibTimedLockTest(FmaosTestCase):
         def body(index):
             gate.wait()
             for _ in range(N_ITER):
-                stop_at = time.monotonic() + DEADLINE
+                stop_at = world.monotonic() + DEADLINE
                 while not lock.acquire(timeout=TIMEOUT):
-                    if time.monotonic() > stop_at:
+                    if world.monotonic() > stop_at:
                         stuck.append(index)
                         return
                 try:

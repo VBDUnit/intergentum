@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Опора contract-тестов менеджера событий: ядро с событиями, «модули» кадрами контекста, критичность."""
+"""Опора contract-тестов менеджера событий: ядро с событиями, «модули» кадрами контекста, критичность.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
 import dataclasses
 
 from kernel.events import EventPayload, SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK

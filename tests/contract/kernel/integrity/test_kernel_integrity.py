@@ -6,7 +6,6 @@
 `kernel_table.toml` в корне репозитория совпадает с перечнем ядра; настройка `kernel_integrity_check`: расхождение
 с таблицей — отказ сборки; таблицы нет / проверка выключена — INFO, хеш считается всё равно."""
 import os
-import tomllib
 
 from kernel.acts import names as act_names
 from kernel.integrity import KERNEL_FOLDERS, IntegrityChecker, KernelIntegrityError, digest, listing_of_kernel
@@ -14,6 +13,7 @@ from kernel.kernel import Kernel
 from kernel.launch_config import LaunchConfiguration
 from kernel.lib import module_hash
 from kernel.notifications import SEVERITY_INFO
+from tests._support import world
 from tests.base import ROOT
 from tests.contract.kernel.modules_manager._support import ModulesContractCase, set_dir
 from tests.contract.kernel.kernel_lock_and_context._support import settings
@@ -51,8 +51,7 @@ class IntegrityCheckerTest(ModulesContractCase):
         self.assertNotEqual(digest(dict(listing, extra='0' * 32)), kernel.code_hash)
 
     def test_table_in_the_repository_matches_the_code(self):
-        with open(TABLE, 'rb') as f:
-            table = tomllib.load(f)
+        table = world.read_toml(TABLE)
         self.assertEqual(table['files'], table_tool.compute(ROOT),
                          'kernel_table.toml отстал от кода: python tools/update_registries.py')
         self.assertIn(module_hash.RULE_KEY, table['files'])

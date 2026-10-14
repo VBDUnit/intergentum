@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Гейты канона `KernelLock` и декораторов (арх 040 §2; навык `kernel-lock` §2–§3, §6; ТЗ §3 п.3–5, п.9)."""
-import time
 
 from kernel.lock import (AtomicPostfixError, OperationDeadlineError, atomic_operation, check_deadline,
                          in_atomic_operation, long_atomic_operation)
@@ -9,6 +8,7 @@ from kernel.subsystem import KernelSubsystem
 from sync.errors import WaitExhaustedError
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
+from tests._support import world
 from tests.contract.kernel.kernel_lock_and_context._support import KernelContractCase, settings
 from tests.contract.sync._support import QUANTUM, deadline_sanity
 
@@ -48,16 +48,16 @@ class Ops(KernelSubsystem):
 
     @long_atomic_operation('ops.slow', deadline=0.001)
     def slow_long_atomic(self):
-        stop_at = time.monotonic() + 0.01
-        while time.monotonic() < stop_at:      # занять процессор дольше дедлайна (тест, не система)
+        stop_at = world.monotonic() + 0.01
+        while world.monotonic() < stop_at:      # занять процессор дольше дедлайна (тест, не система)
             pass
         check_deadline()
         return 'never'
 
     @atomic_operation('ops.busy')
     def busy_atomic(self, seconds):
-        stop_at = time.monotonic() + seconds
-        while time.monotonic() < stop_at:
+        stop_at = world.monotonic() + seconds
+        while world.monotonic() < stop_at:
             pass
         return 'busy'
 

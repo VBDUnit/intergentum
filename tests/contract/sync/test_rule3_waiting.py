@@ -7,13 +7,13 @@
 из сборки; поточный примитив из корутины в потоке лупа — ошибка этажей.
 """
 import sys
-import time
 
 from sync import settings as sync_settings
 from sync.errors import FloorViolationError, WaitExhaustedError
 from sync.locks import Lock, Monitor, ReadWriteLock, RLock, Semaphore
 from sync.signals import AutoResetEvent, ManualResetEvent
 from sync.threads import run_blocking, spawn_thread
+from tests._support import world
 from tests.contract.sync._support import QUANTUM, SyncAsyncContractCase, SyncContractCase, deadline_sanity
 
 
@@ -65,10 +65,10 @@ class SanitySaysNoTest(SyncContractCase):
         released = ManualResetEvent(name='release')
         holder = _hold_in_other_thread(lock, released)
         try:
-            started = time.monotonic()
+            started = world.monotonic()
             with self.assertRaises(WaitExhaustedError) as caught:
                 lock.acquire(lambda: False, QUANTUM)
-            elapsed = time.monotonic() - started
+            elapsed = world.monotonic() - started
             # Не позже одного кванта: щедро — три кванта на планировщик ОС, но не «когда-нибудь».
             self.assertLess(elapsed, QUANTUM * 3 + 0.05)
             text = str(caught.exception)
@@ -116,9 +116,9 @@ class SanitySaysNoTest(SyncContractCase):
         released = ManualResetEvent(name='release')
         holder = _hold_in_other_thread(lock, released)
         try:
-            started = time.monotonic()
+            started = world.monotonic()
             self.assertFalse(lock.try_acquire())
-            self.assertLess(time.monotonic() - started, QUANTUM)
+            self.assertLess(world.monotonic() - started, QUANTUM)
         finally:
             released.set()
             holder.join(deadline_sanity(), QUANTUM)

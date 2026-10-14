@@ -12,24 +12,22 @@
 """
 import multiprocessing
 import os
-import secrets
-import tempfile
 import threading
-import time
 
 from sync.errors import DeadHolderError, LockUpgradeError, WaitExhaustedError
 from sync.os_world import os_world
 from sync.shared_memory import (FileRangeMutex, LockFile, SharedReadWriteLock, SharedRWLockLayout,
                                 SharedSegment)
 from sync.world import World
+from tests._support import world as external
 from tests._support.waiting import CHILD_DEADLINE
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity, wait_until
 LAYOUT = SharedRWLockLayout(readers=8, writers=4)
 
 
 def _names():
-    token = secrets.token_hex(4)
-    return f'fmt{token}', os.path.join(tempfile.gettempdir(), f'fmt{token}.locks')
+    token = external.token_hex(4)
+    return f'fmt{token}', os.path.join(external.temp_root(), f'fmt{token}.locks')
 
 
 def _open_lock(segment_name, lock_path, *, world=None, long_hold=10.0, on_long_hold=None):
@@ -61,9 +59,9 @@ def _recycled_pid_world(target):
 
 
 def _stay(seconds):
-    stop_at = time.monotonic() + seconds
-    while time.monotonic() < stop_at:
-        time.sleep(0.02)
+    stop_at = external.monotonic() + seconds
+    while external.monotonic() < stop_at:
+        external.sleep(0.02)
 
 
 def _child_holds_mutex(lock_path, started):
@@ -84,7 +82,7 @@ def _child_holds_read_and_dies(segment_name, lock_path, started):
     _segment, _file, lock = _open_lock(segment_name, lock_path)
     lock.acquire_read(lambda: True, 0.05)
     started.set()
-    os._exit(0)                      # смерть с read-замком: слот читателя остаётся занятым мертвецом
+    external.exit_now(0)                      # смерть с read-замком: слот читателя остаётся занятым мертвецом
 
 
 def _child_reads_value(segment_name, out):
@@ -231,7 +229,7 @@ class SharedReadWriteLockTest(_SharedCase):
         let_go.set()
         thread.join(CHILD_DEADLINE)
         lock.acquire_write(deadline_sanity(), QUANTUM)
-        self.assertEqual(lock.writer_pid(), os.getpid())
+        self.assertEqual(lock.writer_pid(), external.getpid())
         blocked = []
         thread = threading.Thread(target=lambda: blocked.append(lock.try_acquire_read()))
         thread.start()
@@ -287,7 +285,7 @@ class SharedReadWriteLockTest(_SharedCase):
         self.addCleanup(child.kill)
         reports = []
         # Часы «из будущего»: для этого наблюдателя heartbeat живого держателя давно протух (дамми-время, без сна).
-        _seg, _file, future = _open_lock(name, path, world=_world(monotonic=lambda: time.monotonic() + 1000.0),
+        _seg, _file, future = _open_lock(name, path, world=_world(monotonic=lambda: external.monotonic() + 1000.0),
                                          on_long_hold=lambda role, who, seconds: reports.append((role, who, seconds)))
         self.addCleanup(_seg.close)
         with self.assertRaises(WaitExhaustedError) as caught:

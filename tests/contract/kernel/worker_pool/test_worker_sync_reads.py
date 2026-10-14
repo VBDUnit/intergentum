@@ -4,10 +4,10 @@
 в отдельном процессе нет ни замка ядра, ни цикла, который чтение файла могло бы задушить, поэтому синхронная попытка
 у чанка стороны без ядра там всегда удаётся. Процесс отмечает себя воркером (`is_worker_process`); внутрипроцессный
 режим пула воркером не является — там правила ядра, попытка на файле отвечает «нет»."""
-import os
 
 from kernel.serialization.structural import BODY_FILE_REF, RECIPIENT_PROCESS_WITHOUT_KERNEL, PackModes
 from kernel.workers import MODE_IN_PROCESS, is_worker_process
+from tests._support import world
 from tests.contract.kernel.worker_pool import samples
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, within
 
@@ -26,7 +26,7 @@ class WorkerSyncReadsTest(WorkerAsyncCase):
         self.assertTrue(report['in_worker'], 'процесс-воркер знает, что он воркер')
         self.assertEqual(report['placement'], 'own_file', 'тело приехало ссылкой на файл')
         self.assertEqual(report['sync_read'], bytes(await chunk.read_async(0, 16)), 'попытка синхронно удалась')
-        self.assertEqual(report['pid'] != os.getpid(), True)
+        self.assertEqual(report['pid'] != world.getpid(), True)
         self.assertFalse(is_worker_process(), 'процесс системы воркером не является')
 
     async def test_in_process_worker_keeps_the_kernel_rules(self):

@@ -7,6 +7,7 @@ import gc
 import os
 
 from kernel.blocks import COLD
+from tests._support import world
 from tests.contract.kernel.block_manager._support import BlocksAsyncContractCase, HEADER, payload
 
 #: Размер блока в тестах политики; горячий стоит `SIZE`, холодный — `HEADER`.
@@ -135,8 +136,7 @@ class SwapPolicyTest(BlocksAsyncContractCase):
         swap_path = self.swap_path_of(block)
         from kernel.blocks import HOT
         await kernel.blocks.kernel_request_temperature_async(block, HOT)
-        with open(swap_path, 'ab') as f:
-            f.write(b'junk')
+        world.append_bytes(swap_path, b'junk')
         await kernel.blocks.kernel_request_temperature_async(block, COLD)
         self.assertFalse(block.is_corrupted, 'истина — в ОЗУ: флаг не ставится')
         self.assertEqual(len(self.notifications(kernel, code='blocks.swap_twin_changed')), 1)

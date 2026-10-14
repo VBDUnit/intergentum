@@ -4,8 +4,8 @@
 копируют остаток буфера каждая; текстовый: длинная строка из многих порций не пересматривается с начала на каждой.
 Мера — процессорное время при учетверении входа: линейный рост даёт около ×4, квадратичный — около ×16; порог ×8
 оставляет запас на шум и не пропускает квадрат. Лучшее из трёх замеров — против случайных пауз машины."""
-import time
 
+from tests._support import world
 from tests.contract.kernel.transport_075._support import TransportContractCase
 
 #: Учетверение входа и порог отношения времён: между линейным ×4 и квадратичным ×16.
@@ -17,9 +17,9 @@ REPEATS = 3
 def _best_time(run):
     best = None
     for _ in range(REPEATS):
-        started = time.process_time()
+        started = world.process_time()
         run()
-        spent = time.process_time() - started
+        spent = world.process_time() - started
         best = spent if best is None else min(best, spent)
     return max(best, 1e-6)
 

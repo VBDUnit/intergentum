@@ -2,9 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ §3 п.7 — кусочный хеш: при включении пересчитываются только задетые куски (счётчик); выше потолка
 таблица не ведётся; расхождение куска — флаг (концепт 010 «Проверка хеша файла»; вердикты 1.6 п.4, п.9)."""
-import os
 
 from kernel.blocks import COLD, BlockCorruptedError
+from tests._support import world
 from tests.contract.kernel.block_manager._support import (BlocksAsyncContractCase, CHUNK, THRESHOLD, payload)
 
 
@@ -54,12 +54,12 @@ class ChunkHashTest(BlocksAsyncContractCase):
         path = self.write_file('big.bin', bytes(data))
         link = await kernel.blocks.kernel_create_block_from_file_async(path)
         self.assertEqual(link.debug_snapshot()['hashes'], (THRESHOLD + CHUNK + CHUNK - 1) // CHUNK)
-        stat = os.stat(path)
+        stat = world.stat(path)
         data[CHUNK + 7] ^= 0xFF
-        with open(path, 'r+b') as f:
+        with world.open_file(path, 'r+b') as f:
             f.seek(CHUNK + 7)
             f.write(bytes([data[CHUNK + 7]]))
-        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))     # тот же размер, то же время изменения
+        world.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))     # тот же размер, то же время изменения
         self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(link, 0, CHUNK)), bytes(data[:CHUNK]))
         with self.assertRaises(BlockCorruptedError):
             await kernel.blocks.kernel_read_block_async(link, CHUNK, 10)
@@ -72,11 +72,11 @@ class ChunkHashTest(BlocksAsyncContractCase):
         block = kernel.blocks.kernel_create_block_from_bytes_atomic(payload(CHUNK * 3, seed=5))
         await kernel.blocks.kernel_request_temperature_async(block, COLD)
         swap_path = self.swap_path_of(block)
-        stat = os.stat(swap_path)
-        with open(swap_path, 'r+b') as f:
+        stat = world.stat(swap_path)
+        with world.open_file(swap_path, 'r+b') as f:
             f.seek(CHUNK * 2 + 3)
             f.write(b'\x00\x01\x02')
-        os.utime(swap_path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        world.utime(swap_path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
         from kernel.blocks import HOT
         outcome = await kernel.blocks.kernel_request_temperature_async(block, HOT)
         self.assertFalse(outcome.changed, outcome)

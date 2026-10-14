@@ -17,6 +17,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message, ServiceAuthor
 from kernel.rules import (AssertionCheckError, AssertionRaisedError, AssertionStubError,
                           AsyncAssertionInSyncCheckError, CheckContext, NOT_PROVIDED)
+from tests._support import world
 from tests.contract.kernel.rules_engine._support import RulesContractCase, as_module
 
 CATALOG = os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', 'docs_ru', 'canon', 'architecture',
@@ -454,7 +455,7 @@ CASES = {
 def catalog_names():
     """Имена каталога 042_builtin: первые колонки таблиц, в том числе строки вида `a` / `b` / `c`."""
     names = set()
-    with open(CATALOG, encoding='utf-8') as handle:
+    with world.open_file(CATALOG, encoding='utf-8') as handle:
         for line in handle:
             if not line.startswith('| `') and not line.startswith('| **['):
                 continue

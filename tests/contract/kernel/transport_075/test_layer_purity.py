@@ -5,9 +5,10 @@
 import ast
 import os
 
+from tests._support import world
 from tests.base import FmaosTestCase
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(world.abspath(__file__))))))
 TRANSPORT = os.path.join(ROOT, 'kernel', 'transport')
 STDIO_ACTS = os.path.join(ROOT, 'kernel', 'acts', 'builtin', 'stdio', '__init__.py')
 PROC_ACTS = os.path.join(ROOT, 'kernel', 'acts', 'builtin', 'proc', '__init__.py')
@@ -19,7 +20,7 @@ ACT_BODY_LEAVES = ('kernel.transport.pipe_wait',)
 
 
 def _parse(path):
-    with open(path, 'rb') as f:
+    with world.open_file(path, 'rb') as f:
         return ast.parse(f.read()), f.name
 
 
@@ -34,7 +35,7 @@ def _imports(tree):
 
 class TransportPurityTest(FmaosTestCase):
     def _modules(self):
-        return sorted(os.path.join(TRANSPORT, name) for name in os.listdir(TRANSPORT) if name.endswith('.py'))
+        return sorted(os.path.join(TRANSPORT, name) for name in world.listdir(TRANSPORT) if name.endswith('.py'))
 
     def test_no_outside_world_outside_descriptor_channel(self):
         for path in self._modules():

@@ -16,6 +16,7 @@ from kernel.rules.builtin import str_
 from kernel.rules.errors import AssertionTreeLimitError
 from kernel.rules.model import CheckContext, CompositeAssertion, ConstantAssertion, TreeEnvironment
 from kernel.rules.schema import AssertionParameter, AssertionSchema
+from tests._support.code_gate_bodies import uses_helper
 from tests.base import FmaosTestCase
 
 
@@ -105,18 +106,10 @@ def _uses_nested_closure():
     return body
 
 
-def _helper_with_eval(text):
-    return eval(text)                                    # noqa: S307 — гейт обязан найти через ссылку по имени
-
-
-def _uses_helper(argument):
-    return _helper_with_eval(argument) is True
-
-
 class CodeGateTest(FmaosTestCase):
     def test_finds_regex_and_eval_through_closures_and_helpers(self):
         self.assertTrue(gates.find_code_mechanisms(_uses_nested_closure()))
-        self.assertTrue(gates.find_code_mechanisms(_uses_helper))
+        self.assertTrue(gates.find_code_mechanisms(uses_helper))
         self.assertTrue(gates.find_code_mechanisms(lambda s: re.match('a', s)))
 
     def test_plain_code_is_clean(self):

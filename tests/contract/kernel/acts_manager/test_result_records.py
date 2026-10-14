@@ -4,12 +4,12 @@
 ревью): одна форма записи на каталог 041_builtin, поля по имени, граница типов (арх 041 §4) знает ровно эти
 записи — чужой именованный кортеж за границу не проходит, граница остаётся замкнутой."""
 import collections
-import datetime
 import os
 
 from kernel.acts import ActProtocolError, boundary
 from kernel.acts import names as act_names
 from kernel.acts import results
+from tests._support import world
 from tests.contract.kernel.acts_manager._support import ActsContractCase
 
 Foreign = collections.namedtuple('Foreign', 'a b')
@@ -18,7 +18,7 @@ Foreign = collections.namedtuple('Foreign', 'a b')
 class ResultRecordsTest(ActsContractCase):
     def test_declared_records_cross_the_boundary_as_themselves(self):
         samples = (
-            results.FileInfo(1, datetime.datetime.now().astimezone(), datetime.datetime.now().astimezone(), False, True, 0o644),
+            results.FileInfo(1, world.datetime_now().astimezone(), world.datetime_now().astimezone(), False, True, 0o644),
             results.DirEntry('a', False, True, 3), results.DriveInfo('/', 10, 4, 6),
             results.LocalTime(2026, 1, 2, 3, 4, 5, 6, 0), results.PlatformInfo('Linux', 'r', 'x86_64', '3.11'),
             results.MemoryInfo(8, 4), results.FileStamp(10, 123),

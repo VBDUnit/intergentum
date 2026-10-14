@@ -4,11 +4,10 @@
 элемент → поток, поток → элемент, поток → поток) и роль (чанки, анализатор, генератор), синхронный и асинхронный
 двойник. Тела — чистые функции над текстом из `matrix_model`: эталонная модель считает ровно то же, поэтому любое
 расхождение — в исполнении цепочки, а не в эффекторе. Файл импортирует и воркер пула (сторона без ядра)."""
-import os
-import time
 
 from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
 from kernel.multimodal import END_OF_STREAM, AsyncEffectorSession, EffectorSession, read_all_or_refuse
+from tests._support import world
 from tests.contract.kernel.multimodal_manager import matrix_model as model
 
 TEXT = 'text/plain'
@@ -189,33 +188,33 @@ class SyncDie(SyncLink):
     """Звено, убивающее процесс воркера (только пуловое): смерть воркера посреди цепочки."""
 
     def next(self):
-        os._exit(17)
+        world.exit_now(17)
 
     def feed(self, item):
-        os._exit(17)
+        world.exit_now(17)
 
 
 class AsyncDie(AsyncLink):
     async def next(self):
-        os._exit(17)
+        world.exit_now(17)
 
     async def feed(self, item):
-        os._exit(17)
+        world.exit_now(17)
 
 
 class SyncHang(SyncLink):
     """Звено, зависающее дольше таймаута задачи (только пуловое): воркер убивается по таймауту."""
 
     def next(self):
-        time.sleep(3600)
+        world.sleep(3600)
 
     def feed(self, item):
-        time.sleep(3600)
+        world.sleep(3600)
 
 
 class AsyncHang(AsyncLink):
     async def next(self):
-        time.sleep(3600)
+        world.sleep(3600)
 
     async def feed(self, item):
-        time.sleep(3600)
+        world.sleep(3600)

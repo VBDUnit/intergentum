@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Опора contract-тестов менеджера мультимодальности (ТЗ 1.11г §4). Ядро — то же, что у тестов пула воркеров;
-эффекторы регистрирует модуль `demo` (идентичность из контекста). Пул менеджера гасится после каждого теста."""
+эффекторы регистрирует модуль `demo` (идентичность из контекста). Пул менеджера гасится после каждого теста.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Decoder, Processor
 from tests._support.waiting import CHILD_DEADLINE, within
 from tests.contract.kernel.transport_075._support import TransportAsyncContractCase, as_module

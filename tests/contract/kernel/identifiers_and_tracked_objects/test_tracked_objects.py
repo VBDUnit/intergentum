@@ -8,6 +8,7 @@ from kernel.entities.base import MutableObjectWithSubscribers, SubscriptionError
 from sync.mutable import MutableObject
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
+from tests._support import world
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
 
 #: Гонка инкремента в contract-слое: 32 потока × 1000 тиков; тысяча × тысяча — в `soak` под `--slow`.
@@ -126,13 +127,12 @@ class LayerIsolationTest(SyncContractCase):
         from tests.base import ROOT
         offences = []
         for area, forbidden in (('kernel/entities', ('modules',)), ('sync', ('kernel', 'modules'))):
-            for dirpath, _, files in os.walk(os.path.join(ROOT, area)):
+            for dirpath, _, files in world.walk(os.path.join(ROOT, area)):
                 for name in files:
                     if not name.endswith('.py'):
                         continue
                     path = os.path.join(dirpath, name)
-                    with open(path, 'rb') as handle:
-                        tree = ast.parse(handle.read(), filename=path)
+                    tree = ast.parse(world.read_bytes(path), filename=path)
                     for node in ast.walk(tree):
                         roots = ()
                         if isinstance(node, ast.Import):

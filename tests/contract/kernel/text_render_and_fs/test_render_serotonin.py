@@ -12,9 +12,9 @@ CANON-QUESTION: арх 040 §6.4 просит golden-тест «шаблон, п
 на которую не хватило, не выполнена; это и проверяется ниже. Вопрос — в отчёт захода.
 """
 import dataclasses
-import time
 
 from kernel.render import DEFAULT, RenderBurnoutError
+from tests._support import world
 from tests.contract.kernel.text_render_and_fs._support import RenderContractCase, render
 
 
@@ -55,10 +55,10 @@ class SerotoninTest(RenderContractCase):
 
     def test_nested_each_bomb_burns_out_quickly_with_a_position(self):
         template = '{{#each a}}{{#each ../a}}{{#each ../../a}}x{{/each}}{{/each}}{{/each}}'
-        started = time.monotonic()
+        started = world.monotonic()
         with self.assertRaises(RenderBurnoutError) as caught:
             render(self.kernel, template, {'a': list(range(1000))})
-        self.assertLess(time.monotonic() - started, 30.0)
+        self.assertLess(world.monotonic() - started, 30.0)
         self.assertEqual(caught.exception.line, 1)
         self.assertIsInstance(caught.exception.column, int)
 

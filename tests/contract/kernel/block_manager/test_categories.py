@@ -5,6 +5,7 @@
 import os
 
 from kernel.blocks import (ALWAYS_COLD, ALWAYS_HOT, CHANGING, COLD, HOT, BlockCategoryError, BlockSourceError)
+from tests._support import world
 from tests.contract.kernel.block_manager._support import (BlocksAsyncContractCase, HEADER, THRESHOLD, payload)
 
 
@@ -126,8 +127,7 @@ class CategoriesTest(BlocksAsyncContractCase):
         path = self.write_file('src.bin', data)
 
         def grow_file(_payload):
-            with open(path, 'ab') as f:
-                f.write(b'x')
+            world.append_bytes(path, b'x')
             return None
         self.on_act(kernel, 'block.read.next', grow_file, phase='after', sync='async')
         with self.assertRaises(BlockSourceError):
@@ -142,12 +142,11 @@ class CategoriesTest(BlocksAsyncContractCase):
         block = kernel.blocks.kernel_create_block_from_bytes_atomic(payload(1000))
         await kernel.blocks.kernel_request_temperature_async(block, COLD)
         swap_path = self.swap_path_of(block)
-        self.assertTrue(os.path.isfile(swap_path))
+        self.assertTrue(world.isfile(swap_path))
         with self.assertRaises(BlockSourceError):
             await kernel.blocks.kernel_create_block_from_file_async(swap_path)
         stranger = os.path.join(self.swap_dir, 'stranger.bin')
-        with open(stranger, 'wb') as f:
-            f.write(payload(THRESHOLD + 10))
+        world.write_bytes(stranger, payload(THRESHOLD + 10))
         with self.assertRaises(BlockSourceError):
             await kernel.blocks.kernel_create_block_from_file_async(stranger)
         self.assert_no_warnings(kernel)

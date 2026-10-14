@@ -4,12 +4,11 @@
 (вердикт архитектора, ревизия 1.1–1.10, вопрос 9; арх 006 §2). Поток, умерший с захваченным мьютексом
 состояния, не превращает `try_acquire_*` соседа в вечное ожидание."""
 import os
-import secrets
-import tempfile
 
 from sync.base import holders_alive_sanity
 from sync.os_world import os_world
 from sync.shared_memory import FileRangeMutex, LockFile, SharedReadWriteLock, SharedRWLockLayout, SharedSegment
+from tests._support import world
 from tests.contract.sync._support import QUANTUM, SyncContractCase, die_holding, expect_exhausted
 
 LAYOUT = SharedRWLockLayout(readers=4, writers=2)
@@ -19,8 +18,8 @@ CEILING = 2.0
 
 class SharedMemorySanityTest(SyncContractCase):
     def _lock_file(self):
-        token = secrets.token_hex(4)
-        path = os.path.join(tempfile.gettempdir(), f'fmt{token}.locks')
+        token = world.token_hex(4)
+        path = os.path.join(world.temp_root(), f'fmt{token}.locks')
         lock_file = LockFile.open(path, create=True)
         self.addCleanup(lock_file.unlink)
         return token, lock_file

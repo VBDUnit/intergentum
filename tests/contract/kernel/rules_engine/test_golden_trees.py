@@ -7,9 +7,9 @@
 Эталон — данные: расхождение кода с эталоном — в отчёт захода, не правка эталона (tests/golden/README.md).
 """
 import os
-import tomllib
 
 from kernel.rules import CheckContext
+from tests._support import world
 from tests.contract.kernel.rules_engine._support import RulesContractCase
 
 TREES = ('tool_rights_path', 'schedule_1530', 'nested_negations', 'numbers_in_text', 'words_and_normalizers')
@@ -17,10 +17,8 @@ TREES = ('tool_rights_path', 'schedule_1530', 'nested_negations', 'numbers_in_te
 
 class GoldenTreesTest(RulesContractCase):
     def _load(self, name):
-        with open(self.golden_path(f'rules_engine/{name}.toml'), encoding='utf-8') as handle:
-            source = handle.read()
-        with open(self.golden_path(f'rules_engine/{name}.expect.toml'), 'rb') as handle:
-            expect = tomllib.load(handle)
+        source = world.read_text(self.golden_path(f'rules_engine/{name}.toml'))
+        expect = world.read_toml(self.golden_path(f'rules_engine/{name}.expect.toml'))
         return source, expect
 
     def test_golden_trees(self):
@@ -44,5 +42,5 @@ class GoldenTreesTest(RulesContractCase):
 
     def test_every_golden_tree_is_listed(self):
         folder = os.path.dirname(self.golden_path('rules_engine/tool_rights_path.toml'))
-        found = {entry[:-5] for entry in os.listdir(folder) if entry.endswith('.toml') and '.expect' not in entry}
+        found = {entry[:-5] for entry in world.listdir(folder) if entry.endswith('.toml') and '.expect' not in entry}
         self.assertEqual(found, set(TREES))

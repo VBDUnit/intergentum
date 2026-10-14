@@ -4,6 +4,8 @@
 
 Правила `general-coding` §13.3-2: тесты не спят реального времени — ожидания идут примитивами слоя с
 малым квантом и `sanity` по событию или дедлайну теста; отладочный режим слоя — `verbose`.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 from sync import settings as sync_settings
 from tests._support.waiting import DEADLINE, QUANTUM, deadline_sanity, wait_until

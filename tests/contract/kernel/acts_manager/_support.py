@@ -4,12 +4,14 @@
 
 Тела актов не имеют замыканий (гейт регистрации), поэтому наблюдения из тел идут через модульные
 переменные этого файла (`CALLS`, `SEEN`) — это глобалы модуля, не свободные переменные функции.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
-import time
 
 from kernel.acts import (ASYNC, KIND_ATOMIC, KIND_BARE, KIND_WRAPPED, PRIVATE, PUBLIC, SYNC, ActArgument)
 from kernel.lock import atomic_operation
 from kernel.subsystem import KernelSubsystem
+from tests._support import world
 from tests._support.frames import as_module
 from tests.contract.kernel.kernel_lock_and_context._support import (KernelAsyncContractCase, KernelContractCase,
                                                                      settings)
@@ -112,7 +114,7 @@ def see_secret(login, token):
 
 def slow_body():
     CALLS.append('slow_body')
-    time.sleep(0.003)      # тест области `tests`: имитация акта, который «ничего не ждёт», но ждёт
+    world.sleep(0.003)      # тест области `tests`: имитация акта, который «ничего не ждёт», но ждёт
     return 1
 
 

@@ -3,11 +3,11 @@
 """Образцы сеансов для тестов двух комплектов тел эффектора (вердикт архитектора, заход 1.11г): синхронное тело
 читает тело чанка попыткой и честно отказывает, если его нет в памяти; асинхронное — дочитывает из файла. Модуль
 импортируется по имени и в воркере пула."""
-import os
 
 from kernel.entities.chunks import DetachedBinaryChunk
 from kernel.multimodal import (AsyncSingleShotSession, EffectorSession, SingleShotSession, SyncAttemptRefusedError,
                                read_all_or_refuse)
+from tests._support import world
 
 #: Сколько раз исполнялось каждое тело — по имени класса (проверка, какое тело выбрала среда).
 CALLS = []
@@ -43,7 +43,7 @@ class SyncProbe(SingleShotSession):
     """Анализатор: где исполнялся и удалась ли синхронная попытка прочитать тело целиком."""
 
     def process(self, input, parameters):
-        return {'value': os.getpid(), 'sync_read': input.try_read_all_atomic() is not None,
+        return {'value': world.getpid(), 'sync_read': input.try_read_all_atomic() is not None,
                 'placement': input.body_location_atomic().placement}
 
 

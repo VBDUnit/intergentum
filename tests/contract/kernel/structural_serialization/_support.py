@@ -4,13 +4,16 @@
 
 Ядро — то же, что у тестов единиц информации (шапка 64 байта, порог вечной холодности 4 КиБ, своп во временном
 каталоге): холодный чанк и чанк-ссылка помещаются в тест. Режимы укладки собираются помощником `modes()` с
-безопасными умолчаниями теста; тела по ссылке — только там, где тест просит. Файлы тесты трогают напрямую:
-это оснастка, ей внешний мир разрешён.
+безопасными умолчаниями теста; тела по ссылке — только там, где тест просит. Файлы тест трогает помощниками
+`tests/_support/world.py`.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import os
 
 from kernel.blocks.model import COLD
 from kernel.serialization.structural import (BODY_BYTES, META_ALL, RECIPIENT_PROCESS_WITH_KERNEL, PackModes)
+from tests._support import world
 from tests.contract.kernel.data_units._support import (HEADER, THRESHOLD, UnitsAsyncContractCase, UnitsContractCase,
                                                        as_module, text_message)
 from tests.contract.kernel.block_manager._support import payload
@@ -53,8 +56,7 @@ class _StructuralMixin:
 
     def link_file(self, name='link.bin', seed=2, size=LINK_SIZE):
         path = os.path.join(self.tmp_dir(), name)
-        with open(path, 'wb') as f:
-            f.write(payload(size, seed))
+        world.write_bytes(path, payload(size, seed))
         return path
 
     @staticmethod
@@ -74,10 +76,9 @@ class _StructuralMixin:
     @staticmethod
     def tamper(path, extra=b'!'):
         """Изменить файл снаружи так, чтобы отпечаток (размер и время) точно разошёлся."""
-        with open(path, 'ab') as f:
-            f.write(extra)
-        stat = os.stat(path)
-        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
+        world.append_bytes(path, extra)
+        stat = world.stat(path)
+        world.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
 
 
 class StructuralContractCase(_StructuralMixin, UnitsContractCase):

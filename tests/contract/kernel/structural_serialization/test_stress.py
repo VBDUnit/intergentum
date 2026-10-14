@@ -2,11 +2,11 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.11а §3.11: N потоков укладывают пересекающиеся наборы холодных чанков с дедупликацией и удержаниями —
 ни одной потерянной записи тела, ни одного неотпущенного удержания, тела не читаются, файлы живы до отпускания."""
-import os
 
 from kernel.serialization.structural import (BODY_FILE_REF, LABEL_BINARY_CHUNK_BODY_REF,
                                              RECIPIENT_PROCESS_WITHOUT_KERNEL, DetachedUnpackContext, PackContext)
 from sync.threads import spawn_thread
+from tests._support import world
 from tests.contract.kernel.structural_serialization._support import StructuralAsyncContractCase, modes
 from tests.contract.sync._support import DEADLINE, deadline_sanity
 
@@ -39,7 +39,7 @@ class StressTest(StructuralAsyncContractCase):
         self.assertEqual(errors, [])
         self.assertEqual(self.swap_state(kernel).held, THREADS * CHUNKS, 'каждый контекст держит скоуп на каждый файл')
         for path in paths:
-            self.assertTrue(os.path.exists(path))
+            self.assertTrue(world.exists(path))
         for records, result in results:
             self.assertEqual(len(result.bodies), CHUNKS, 'одно тело на чанк при двух вхождениях')
             self.assertEqual([r.label for r in records], [LABEL_BINARY_CHUNK_BODY_REF] * (2 * CHUNKS))
