@@ -6,30 +6,37 @@
 перезаписи разных размеров с переездами между кластерами, удаления, пачки, снимки); посреди — убийство одного
 ребёнка. Итог: счётчик сходится до последнего инкремента живых, каждое значение читается целиком, замки не
 залипли (следующие операции проходят), после завершения корня сегменты и файл замков убраны.
+
+Объём — под общий потолок теста 120 с (вердикт архитектора к отчёту 1.15ж, вопрос 14): 400 раундов шли 120,7 с без
+нагрузки и обрывали сторожем каждый медленный и ночной прогон (найдено ночным прогоном 1.15з); здесь 150 раундов
+(около 45 с), полный и сверхполный объём — в ночном слое (`tests/nightly/kernel/test_globals_stress_night.py`).
 """
 import threading
 
 from tests._support import world
 from tests.contract.kernel.globals_manager._support import CHILD_DEADLINE, Child, GlobalsContractCase, act
 
-PROCESSES, THREADS, ROUNDS = 8, 8, 400
+PROCESSES, THREADS, ROUNDS = 8, 8, 150
 #: Дедлайн результата ребёнка в стрессе: нагрузка — минуты, но конечна.
 STRESS_DEADLINE = 900.0
 
 
 class GlobalsStressTest(GlobalsContractCase):
     def test_many_processes_and_threads_with_a_kill_in_the_middle(self):
+        self.stress(ROUNDS, STRESS_DEADLINE)
+
+    def stress(self, rounds, deadline):
         kernel = self.make_globals_kernel(globals_cluster_bytes=1024 * 1024, globals_max_clusters=256)
         segment = kernel.globals.segment_name
         act(kernel, 'global.var.set', 'soak_counter', 0)
-        children = [Child(self, segment, 'soak', f'p{i}_', THREADS, ROUNDS).start() for i in range(PROCESSES)]
+        children = [Child(self, segment, 'soak', f'p{i}_', THREADS, rounds).start() for i in range(PROCESSES)]
         victim = Child(self, segment, 'churn', 'victim_', with_ready=True).start()
         victim.wait_ready()
         errors = []
 
         def local():
             try:
-                for _ in range(ROUNDS):
+                for _ in range(rounds):
                     act(kernel, 'global.var.increment', 'soak_counter')
             except BaseException as error:           # поток теста: ошибка — в список
                 errors.append(repr(error))
@@ -38,10 +45,10 @@ class GlobalsStressTest(GlobalsContractCase):
             thread.start()
         victim.kill()
         for thread in threads:
-            thread.join(STRESS_DEADLINE)
-        done = sum(child.result(STRESS_DEADLINE) for child in children)
+            thread.join(deadline)
+        done = sum(child.result(deadline) for child in children)
         self.assertEqual(errors, [])
-        self.assertEqual(act(kernel, 'global.var.get', 'soak_counter'), done + THREADS * ROUNDS)
+        self.assertEqual(act(kernel, 'global.var.get', 'soak_counter'), done + THREADS * rounds)
         for name, value in act(kernel, 'global.var.pairs'):
             if name.startswith(('p', 'victim_')) and isinstance(value, str):
                 self.assertTrue(set(value) <= {'v', 'x'}, f'{name}: порванное значение')
