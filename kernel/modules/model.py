@@ -14,11 +14,13 @@ from kernel.lib.validation import validate
 #: Состояния записи модуля.
 STATE_DISCOVERED = 'discovered'
 STATE_DISABLED = 'disabled'
+#: Модуль грузится: объявлено «грузится», init ещё не закончился (ТЗ 1.15ж, пакет 6.21; вердикт 5.5 а).
+STATE_LOADING = 'loading'
 STATE_FAILED = 'failed'
 STATE_LOADED = 'loaded'
 STATE_UNLOADING = 'unloading'
 STATE_UNLOADED = 'unloaded'
-STATES = (STATE_DISCOVERED, STATE_DISABLED, STATE_FAILED, STATE_LOADED, STATE_UNLOADING, STATE_UNLOADED)
+STATES = (STATE_DISCOVERED, STATE_DISABLED, STATE_LOADING, STATE_FAILED, STATE_LOADED, STATE_UNLOADING, STATE_UNLOADED)
 
 
 class _Missing:

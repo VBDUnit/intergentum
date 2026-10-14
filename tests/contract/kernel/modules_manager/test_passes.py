@@ -51,3 +51,36 @@ class PassesTest(ModulesContractCase):
         kernel = self.make_modules_kernel()
         with self.assertRaises(ModuleLoadError):
             self.load(kernel, 'deps_missing', {'needs_ghost': {'critical': True}})
+
+
+class AllProblemsTest(ModulesContractCase):
+    """ТЗ 1.15ж, пакет 6.21 (вердикт 5.3 а): загрузка собирает ВСЕ проблемы критических модулей и отдаёт их одним
+    списком — первая не обрывает проходы; некритические модули грузятся дальше (выгрузит их завершение ядра)."""
+
+    def test_critical_failures_of_the_passes_come_in_one_list(self):
+        kernel = self.make_modules_kernel()
+        with self.assertRaises(ModuleLoadError) as caught:
+            self.load(kernel, 'deps_missing', {'needs_ghost': {'critical': True}, 'failing_init': {'critical': True}})
+        problems = caught.exception.problems
+        self.assertTrue(any('needs_ghost' in text for text in problems), problems)
+        self.assertTrue(any('failing_init' in text for text in problems), problems)
+
+    def test_a_critical_init_failure_does_not_stop_the_other_modules(self):
+        from kernel.modules import STATE_LOADED
+        kernel = self.make_modules_kernel()
+        with self.assertRaises(ModuleLoadError) as caught:
+            self.load(kernel, 'init_raises', {'partial_then_raise': {'critical': True}})
+        self.assertEqual(len(caught.exception.problems), 1)
+        self.assertEqual(self.info(kernel, 'slow_init').state, STATE_LOADED, 'проходы шли дальше')
+
+    def test_the_entry_point_unloads_the_loaded_modules_after_a_failed_load(self):
+        """Точка входа на отказе загрузки гасит ядро штатно: загруженные модули выгружаются, не бросаются."""
+        import asyncio
+        from kernel.modules import STATE_UNLOADED
+        from launch.main import _unload_after_failed_load
+        kernel = self.make_modules_kernel()
+        with self.assertRaises(ModuleLoadError):
+            self.load(kernel, 'init_raises', {'partial_then_raise': {'critical': True}})
+        asyncio.run(_unload_after_failed_load(kernel))
+        self.assertEqual(self.info(kernel, 'slow_init').state, STATE_UNLOADED)
+        self.assertFalse(kernel.is_alive())

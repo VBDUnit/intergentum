@@ -230,3 +230,18 @@ class JournalEdgesTest(ModulesAsyncContractCase):
         kernel.tools.kernel_delete_tool_atomic = broken
         with self.assertRaises(RuntimeError):
             await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
+
+
+class LoadingStateTest(ModulesContractCase):
+    """ТЗ 1.15ж, пакет 6.21 (вердикт 5.5 а): состояние `loading` — от объявления «грузится» до «загружен» или
+    «упал»; раньше запись в это время числилась «обнаруженной»."""
+
+    def test_the_record_is_loading_while_its_load_is_announced(self):
+        from kernel.modules import STATE_LOADED, STATE_LOADING
+        kernel = self.make_modules_kernel()
+        seen = []
+        self.subscribe(kernel, MODULE_LOADING, lambda payload: seen.append(
+            (payload.module, payload.state, self.info(kernel, payload.module).state)))
+        self.load(kernel, 'events')
+        self.assertEqual(seen, [('ev_first', STATE_LOADING, STATE_LOADING), ('ev_second', STATE_LOADING, STATE_LOADING)])
+        self.assertEqual(self.info(kernel, 'ev_first').state, STATE_LOADED)

@@ -77,6 +77,12 @@ async def _run(kernel):
     return kernel.exit_code if kernel.exit_code is not None else 0
 
 
+async def _unload_after_failed_load(kernel):
+    """Загрузка модулей отказала: цикл на время завершения — выгрузить загруженных и погасить ядро."""
+    kernel.kernel_attach_event_loop_non_atomic()
+    await kernel.kernel_shutdown_async(EXIT_LAUNCH_FAILED)
+
+
 def _attach_stop_signals(kernel):
     import asyncio
     import signal
@@ -120,7 +126,10 @@ def main(argv=None):
         try:
             kernel.modules.kernel_load_modules_non_atomic(config.modules_dir, table)
         except ModuleLoadError as error:
-            kernel.shutdown()
+            # Все проблемы — одним списком; модули, успевшие загрузиться, выгружает штатное завершение ядра в
+            # обратном порядке (ТЗ 1.15ж, пакет 6.21; вердикт 5.3 а), а не голая финализация подсистем.
+            import asyncio
+            asyncio.run(_unload_after_failed_load(kernel))
             return _die(f'модули не загружены: {error}')
     import asyncio
     return asyncio.run(_run(kernel))

@@ -40,7 +40,7 @@ from kernel.modules.errors import (ModuleContextTransferError, ModuleLoadError, 
                                    PublicFunctionRegistrationError)
 from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES, PREPARE_UNLOAD,
                                   FUNCTION_NON_ATOMIC, KERNEL_SECTIONS, MODULE_LOADED, MODULE_LOADING,
-                                  MODULE_UNLOADED, MODULE_UNLOADING, SETTINGS_FILE, STATE_DISABLED, STATE_DISCOVERED,
+                                  MODULE_UNLOADED, MODULE_UNLOADING, SETTINGS_FILE, STATE_DISABLED, STATE_DISCOVERED, STATE_LOADING,
                                   STATE_FAILED, STATE_LOADED, STATE_MISSING, STATE_UNLOADED, STATE_UNLOADING, STATES,
                                   SYSTEM_SHUTTING_DOWN, LoadReport, ModuleEventPayload, ModuleInfo, ModulesPayload,
                                   ModulesTable, PublicFunctionInfo)
@@ -210,7 +210,11 @@ class KernelModuleManager(KernelSubsystem):
         self._check_integrity(records, fatal)
         if fatal:
             raise ModuleLoadError(fatal)
-        report = self._run_passes(records)
+        # Проходы не обрываются на первой критической проблеме (ТЗ 1.15ж, пакет 6.21; вердикт 5.3 а): все проблемы —
+        # одним списком; загруженные к этому моменту модули выгрузит завершение ядра (`kernel_shutdown_async`).
+        report = self._run_passes(records, fatal)
+        if fatal:
+            raise ModuleLoadError(fatal)
         self._finish_loading_atomic()
         return report
 
@@ -251,7 +255,7 @@ class KernelModuleManager(KernelSubsystem):
             if record.critical:
                 fatal.append(text)
 
-    def _run_passes(self, records):
+    def _run_passes(self, records, fatal):
         """Проходы (арх 060 «Порядок загрузки»): грузится первый готовый проход, порядок пересчитывается — упавший
         модуль делает зависящих от него неготовыми; остаток без готовых — цикл или цепная реакция."""
         remaining = {name: record for name, record in records.items() if record.state == STATE_DISCOVERED}
@@ -262,17 +266,17 @@ class KernelModuleManager(KernelSubsystem):
             priority = {name: record.manifest.priority for name, record in remaining.items()}
             passes, stuck = loader.order_passes(tuple(remaining), requires, priority, loaded)
             if not passes:
-                self._fail_stuck(stuck, remaining, records, loaded, failed)
+                self._fail_stuck(stuck, remaining, records, loaded, failed, fatal)
                 break
             for name in passes[0]:
                 record = remaining.pop(name)
-                if self._load_one(record):
+                if self._load_one(record, fatal):
                     loaded.append(name)
                 else:
                     failed[name] = record.failure
         return LoadReport(tuple(loaded), failed)
 
-    def _fail_dependent(self, record, records, unmet, failed):
+    def _fail_dependent(self, record, records, unmet, failed, fatal):
         reasons = []
         for dep in unmet:
             dep_record = records.get(dep)
@@ -287,9 +291,9 @@ class KernelModuleManager(KernelSubsystem):
         self._set_state_atomic(record, STATE_FAILED, text)
         failed[record.name] = text
         if record.critical:
-            raise ModuleLoadError((text,))
+            fatal.append(text)
 
-    def _fail_stuck(self, stuck, remaining, records, loaded, failed):
+    def _fail_stuck(self, stuck, remaining, records, loaded, failed, fatal):
         """Застрявшие: сначала волнами отваливаются те, чья зависимость не грузится (нет, отключена, упала) — с
         корневой причиной по цепочке; что осталось — замкнуто в цикл."""
         pending = {name: remaining.pop(name) for name in stuck}
@@ -300,7 +304,7 @@ class KernelModuleManager(KernelSubsystem):
                 unmet = [dep for dep in record.requires if dep not in loaded and dep not in pending]
                 if unmet:
                     del pending[name]
-                    self._fail_dependent(record, records, unmet, failed)
+                    self._fail_dependent(record, records, unmet, failed, fatal)
                     changed = True
         if pending:
             names = ', '.join(sorted(pending))
@@ -310,12 +314,12 @@ class KernelModuleManager(KernelSubsystem):
                 self._set_state_atomic(record, STATE_FAILED, text)
                 failed[record.name] = text
             if any(record.critical for record in pending.values()):
-                raise ModuleLoadError((text,))
+                fatal.append(text)
 
-    def _load_one(self, record):
-        """Три такта загрузки одного модуля; `True` — загружен."""
+    def _load_one(self, record, fatal):
+        """Три такта загрузки одного модуля; `True` — загружен. Провал критического — в `fatal`, не исключением."""
         name = record.name
-        self._announce_atomic(record, MODULE_LOADING, STATE_DISCOVERED)
+        self._announce_atomic(record, MODULE_LOADING, STATE_LOADING)
         try:
             main = loader.import_main(name, record.path)
             record.functions = loader.protocol_functions(main, name)
@@ -324,7 +328,7 @@ class KernelModuleManager(KernelSubsystem):
             self._notify(SEVERITY_ERROR, 'modules.candidate_rejected', text)
             self._set_state_atomic(record, STATE_FAILED, text)
             if record.critical:
-                raise ModuleLoadError((text,)) from None
+                fatal.append(text)
             return False
         context = ModuleContext(self._kernel, self, name)
         record.context = context
@@ -341,7 +345,7 @@ class KernelModuleManager(KernelSubsystem):
             context._kill()
             self._set_state_atomic(record, STATE_FAILED, text)
             if record.critical:
-                raise ModuleLoadError((text,))
+                fatal.append(text)
             return False
         elapsed = system_acts.monotonic() - started
         if self._init_warning and elapsed > self._init_warning:
@@ -392,6 +396,7 @@ class KernelModuleManager(KernelSubsystem):
 
     @atomic_operation('modules.announce')
     def _announce_atomic(self, record, event, state):
+        record.state = state
         self._emit(event, lambda: ModuleEventPayload(module=record.name, state=state))
 
     @atomic_operation('modules.set_state')
@@ -725,7 +730,7 @@ class KernelModuleManager(KernelSubsystem):
         """Зарегистрировать публичную функцию от имени вызывающего модуля; гейты — ТЗ §2.2."""
         owner = current_identity()
         record = self._registry.get(owner)
-        if record is None or record.state not in (STATE_DISCOVERED, STATE_LOADED):
+        if record is None or record.state not in (STATE_LOADING, STATE_LOADED):
             raise PublicFunctionRegistrationError(f'публичные функции регистрирует загружаемый модуль, а не «{owner}»')
         key = check_identifier(name, PublicFunctionRegistrationError, 'имя публичной функции')
         check_not_kernel_name(key, PublicFunctionRegistrationError, 'имя публичной функции')
