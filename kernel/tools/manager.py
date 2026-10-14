@@ -1081,12 +1081,8 @@ class KernelToolManager(KernelSubsystem):
 
     # --- таймауты (арх 044 §7б) ---
 
-    def _paused(self):
-        found, value = self._kernel.globals.kernel_global_try_get_atomic('kernel_pause')
-        return bool(found and value)
-
     async def _tick_async(self, woken):
-        if self._paused():
+        if self._kernel.globals.kernel_is_world_paused_atomic():
             return
         for execution in self._executions.values_snapshot():
             if execution.timeout == 0 or execution.stop_reason is not None or execution.stage == STAGE_WAITING_LOOP:

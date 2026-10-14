@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро: 1.15ж — голое «C:» (вердикт к отчёту, вопрос 11)
-tz = "TZ_phase1_15zh_entropy_cleanup"             # подэтап 1.15ж (TZ_phase1_15zh_entropy_cleanup.md)
+area = "kernel"                                   # ядро: 1.15з — пауза мира (двери, рабочие часы, удержание, эффекторы)
+tz = "TZ_phase1_15z_pause_revision"               # этап 1.15з (TZ_phase1_15z_pause_revision.md)

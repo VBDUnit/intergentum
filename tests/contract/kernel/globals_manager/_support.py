@@ -112,6 +112,18 @@ def _task_watch_pause(kernel, ready):
     return None
 
 
+def _task_pause_world(kernel):
+    """Ребёнок ставит паузу мира: корень узнаёт о ней только флагом в общем сегменте — события у него нет."""
+    kernel.globals.kernel_pause_world_atomic()
+    return True
+
+
+def _task_resume_world(kernel):
+    """Ребёнок снимает паузу мира (корень событий о чужой записи не получает)."""
+    kernel.globals.kernel_resume_world_atomic()
+    return True
+
+
 def _task_module_writes_kernel_name(kernel):
     with as_module('intruder'):
         try:
@@ -180,6 +192,8 @@ CHILD_TASKS = {
     'write_versions': _task_write_versions,
     'churn': _task_churn_until_killed,
     'watch_pause': _task_watch_pause,
+    'pause_world': _task_pause_world,
+    'resume_world': _task_resume_world,
     'module_writes_kernel_name': _task_module_writes_kernel_name,
 }
 

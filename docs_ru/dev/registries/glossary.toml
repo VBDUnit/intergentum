@@ -189,6 +189,7 @@ kernel_function = [
     "kernel_insert_message_at_atomic",
     "kernel_is_file_used_by_block_atomic",
     "kernel_is_snapshot_loading_atomic",
+    "kernel_is_world_paused_atomic",
     "kernel_load_modules_non_atomic",
     "kernel_mark_block_corrupted_atomic",
     "kernel_mark_chunk_corrupted_atomic",
@@ -1872,7 +1873,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 291
+kernel_function = 292
 kernel_class = 28
 global_variable = 5
 act = 123
@@ -1886,4 +1887,4 @@ meta_key = 70
 setting = 406
 notification = 188
 module = 43
-conflicts = 34
+conflicts = 35

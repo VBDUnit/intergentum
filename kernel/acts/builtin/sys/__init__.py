@@ -18,6 +18,7 @@ from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import step_sanity
 from kernel.acts.model import ASYNC, ActArgument, KIND_ATOMIC, KIND_BARE, PUBLIC, SYNC
 from kernel.acts.results import LocalTime, MachinePassport, MemoryInfo, PlatformInfo, ProcessInfo
+from kernel.globals.values import PAUSE_CLOCK_KEY
 from sync.processes import process_inspector
 from sync.threads import run_blocking
 
@@ -32,6 +33,14 @@ def time_now():
 def time_monotonic():
     """Монотонные секунды процесса — дедлайны, сторожа, длительности."""
     return time.monotonic()
+
+
+def time_work(*, quarantine):
+    """Рабочие секунды процесса: монотонные без времени, проведённого на паузе мира (ТЗ 1.15з §2.2). Часы ведёт
+    менеджер глобальных (карантин ядра); до его старта и после завершения пауз не бывает — монотонные как есть."""
+    now = time.monotonic()
+    found, clock = quarantine.try_get(PAUSE_CLOCK_KEY)
+    return clock.work(now) if found else now
 
 
 def time_local():
@@ -214,6 +223,7 @@ def _acts(kernel=None):
     return (
         _spec(act_names.WALL_CLOCK_ACT_NAME, time_now, 'секунды эпохи по стенным часам'),
         _spec(act_names.CLOCK_ACT_NAME, time_monotonic, 'монотонные секунды процесса'),
+        _spec(act_names.WORK_CLOCK_ACT_NAME, time_work, 'рабочие секунды процесса: монотонные без времени на паузе мира'),
         _spec(act_names.LOCAL_TIME_ACT_NAME, time_local, 'местное время кортежем'),
         _spec(act_names.ENTROPY_ACT_NAME, random_bytes, 'случайные байты', (ActArgument('count', kind='int'),)),
         _spec(act_names.PID_ACT_NAME, pid, 'идентификатор процесса'),

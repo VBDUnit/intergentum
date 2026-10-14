@@ -19,6 +19,12 @@ from kernel.lib.names import KERNEL_PREFIX
 #: Ключ карантина ядра, под которым менеджер глобальных отдаёт телам актов крючки журнала (`GlobalsHooks`): один
 #: контракт менеджера и тела — одно объявление.
 HOOKS_KEY = 'global.var.hooks'
+#: Ключ карантина ядра для рабочих часов процесса (`kernel/globals/pause.py::PauseClock`): их читает тело акта
+#: `sys.time.work`, ведёт менеджер глобальных — владелец флага паузы (ТЗ 1.15з §2.2).
+PAUSE_CLOCK_KEY = 'globals.pause_clock'
+#: Ключ карантина ядра для чтения флага паузы без журнала (функция без аргументов → bool): кладёт тело
+#: `global.var.open`, снимает `global.var.close` — хранилище трогает только код актов `global.var.*`.
+PAUSE_FLAG_KEY = 'global.var.pause_flag'
 # Ядерный префикс `KERNEL_PREFIX` (арх 040 §5.1) — из `kernel/lib/names.py`: писать такие имена может только ядро и
 # `kernel_set_global_variable_atomic`.
 #: Предел длины имени в символах: канон числа не называет; 1024 — с запасом на осмысленные имена, при этом имя

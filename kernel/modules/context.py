@@ -93,10 +93,12 @@ KERNEL_ONLY_DOORS = frozenset((
     # Подмена живого объекта настроек — внутренний шаг `kernel_config_async` (ТЗ 1.15е-0 §3); модуль просит ручкой.
     'kernel_replace_settings_atomic',
 ))
-#: Двери, у которых форма на контексте своя: имя модуля подставляет контекст, источник оповещения — идентичность.
+#: Двери, у которых форма на контексте своя: имя модуля подставляет контекст, источник оповещения — идентичность,
+#: прерывание ожидания снятия паузы — выгрузка самого модуля (ТЗ 1.15з, вердикт 5).
 CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_settings_atomic',
                                   'kernel_update_module_settings_async', 'kernel_register_public_function_atomic',
-                                  'kernel_unregister_public_function_atomic', 'kernel_spawn_task_non_atomic'))
+                                  'kernel_unregister_public_function_atomic', 'kernel_spawn_task_non_atomic',
+                                  'kernel_wait_world_resumed_async'))
 
 
 def _registration(method):
@@ -826,6 +828,22 @@ class ModuleContext:
     @atomic_door
     def kernel_resume_world_atomic(self):
         return self._invoke(self._kernel.globals.kernel_resume_world_atomic)
+
+    @atomic_door
+    def kernel_is_world_paused_atomic(self):
+        return self._invoke(self._kernel.globals.kernel_is_world_paused_atomic)
+
+    @async_door
+    async def kernel_wait_world_resumed_async(self):
+        """Дождаться снятия паузы мира (канон 020: обвязки рождения тулов, границы длинных тел). Выгрузка модуля
+        прерывает ожидание `ModuleUnloadingError`: выгрузка на паузе не ждёт замершую работу (вердикт 5 ТЗ 1.15з)."""
+        return await self._invoke_async(self._kernel.globals.kernel_wait_world_resumed_async,
+                                        abort=self._unloading_error)
+
+    def _unloading_error(self):
+        if self._registrations.retired:
+            return ModuleUnloadingError(f'модуль «{self._name}» выгружается: ожидание снятия паузы мира прервано')
+        return None
 
     # --- channels (заход 1.14) ---
 

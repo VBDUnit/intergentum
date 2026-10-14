@@ -16,6 +16,7 @@
 Имя пакета — `global` (из канона); это ключевое слово Python, поэтому внутри — относительные импорты, а снаружи —
 `importlib.import_module('kernel.acts.builtin.global')`.
 """
+import functools
 import os
 import secrets
 
@@ -24,7 +25,8 @@ from kernel.acts import names as act_names
 from kernel.acts.model import KIND_ATOMIC, KIND_BARE, PRIVATE, PUBLIC, SYNC, ActArgument
 from kernel.globals.errors import (GlobalStoreCorruptedError, GlobalStoreStateError, GlobalVariableAccessError,
                                    GlobalVariableNotFoundError)
-from kernel.globals.values import HOOKS_KEY, KERNEL_PREFIX, is_kernel_name, normalize_name, validate_value
+from kernel.globals.values import (HOOKS_KEY, KERNEL_PREFIX, PAUSE_FLAG_KEY, is_kernel_name, normalize_name,
+                                   validate_value)
 from kernel.serialization import (SerializationError, kernel_deserialize_value_non_atomic,
                                   kernel_serialize_value_non_atomic)
 from sync.atomic import coerce_to_int
@@ -113,6 +115,17 @@ def _decode(folded, blob):
         return kernel_deserialize_value_non_atomic(blob)
     except SerializationError as error:
         raise GlobalStoreCorruptedError(f'байты глобальной переменной «{folded}» не сходятся: {error}') from None
+
+
+def pause_flag(quarantine):
+    """Взведена ли пауза мира в своём хранилище — без журнала чтений: рабочим часам (тело акта `sys.time.work` акт
+    звать не может, а событие чтения раз в период опроса — шторм). Хранилища нет (до открытия, после закрытия) —
+    паузы нет. Отдаётся карантином ядра под `PAUSE_FLAG_KEY` (кладёт `open_stores`)."""
+    found, store = quarantine.try_get(KERNEL_KEY)
+    if not found:
+        return False
+    blob = store.read(PAUSE_NAME)
+    return blob is not None and bool(_decode(PAUSE_NAME, blob))
 
 
 # --- публичные атомарные акты ---
@@ -360,6 +373,7 @@ def open_stores(segment, options, *, quarantine):
         hooks.adopt_stores((ordinary.identity, kernel.identity))
     quarantine.set(ORDINARY_KEY, ordinary)
     quarantine.set(KERNEL_KEY, kernel)
+    quarantine.set(PAUSE_FLAG_KEY, functools.partial(pause_flag, quarantine))
     if segment is None:
         kernel.write(PAUSE_NAME, _encode(False))           # первый ядерный флаг есть с порога: пауза снята
     return (base, ordinary.identity)
@@ -379,6 +393,7 @@ def maintain(*, quarantine):
 
 def close_stores(*, quarantine):
     """Отключиться (корень — снести сегменты и файл замков)."""
+    quarantine.try_remove(PAUSE_FLAG_KEY)
     closed = 0
     for key in (KERNEL_KEY, ORDINARY_KEY):
         found, store = quarantine.try_remove(key)

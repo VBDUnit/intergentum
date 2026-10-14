@@ -149,6 +149,7 @@
 | `is_bound` | `kernel/system_acts.py` | — |
 | `monotonic` | `kernel/system_acts.py` | Монотонные секунды актом `sys.time.monotonic`. |
 | `monotonic_or_none` | `kernel/system_acts.py` | То же, но до привязки — `None` (сторожа, которым до старта актов мерить нечего). |
+| `work` | `kernel/system_acts.py` | Рабочие секунды процесса актом `sys.time.work`: монотонные без времени, проведённого на паузе мира (ТЗ 1.15з |
 | `local_datetime` | `kernel/system_acts.py` | Местное время как `datetime` с поясом (актом `sys.time.local`) — единственное представление времени у |
 | `local_datetime_or_none` | `kernel/system_acts.py` | То же, но до привязки актов — `None` (оповещения и записи фазы сборки). |
 | `wall_clock_text` | `kernel/system_acts.py` | `ЧЧ:ММ:СС.ммм` местного времени — только для строк boot-лога (человеку в файл), не для хранения. |

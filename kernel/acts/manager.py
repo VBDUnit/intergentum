@@ -115,7 +115,8 @@ class KernelExternalActsManager(KernelSubsystem):
         self._clock = self._clock_act.run
         # Дверь ядра к системным актам: с этого момента у ядра есть время и случайность (арх 041_builtin «sys»).
         get = self._registry.get
-        system_acts.bind(self._clock_act, get(act_names.WALL_CLOCK_ACT_NAME), get(act_names.LOCAL_TIME_ACT_NAME),
+        system_acts.bind(self._clock_act, get(act_names.WORK_CLOCK_ACT_NAME), get(act_names.WALL_CLOCK_ACT_NAME),
+                         get(act_names.LOCAL_TIME_ACT_NAME),
                          get(act_names.ENTROPY_ACT_NAME), get(act_names.PID_ACT_NAME),
                          get(act_names.PROCESS_ALIVE_ACT_NAME), get(act_names.PROCESS_START_TOKEN_ACT_NAME))
 

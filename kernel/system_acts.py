@@ -27,10 +27,11 @@ class KernelActsNotReadyError(RuntimeError):
 
 
 class _Bound:
-    __slots__ = ('monotonic', 'now', 'local', 'random', 'pid', 'process_alive', 'process_start_token', 'world')
+    __slots__ = ('monotonic', 'work', 'now', 'local', 'random', 'pid', 'process_alive', 'process_start_token', 'world')
 
-    def __init__(self, monotonic, now, local, random, pid, process_alive, process_start_token):
+    def __init__(self, monotonic, work, now, local, random, pid, process_alive, process_start_token):
         self.monotonic = monotonic
+        self.work = work
         self.now = now
         self.local = local
         self.random = random
@@ -42,10 +43,10 @@ class _Bound:
                            process_start_token=_world_process_start_token)
 
 
-def bind(monotonic, now, local, random, pid, process_alive, process_start_token):
+def bind(monotonic, work, now, local, random, pid, process_alive, process_start_token):
     """Привязать акты (объекты `ExternalAct`) — зовёт менеджер актов в конце своего `_start()`."""
     global _acts
-    _acts = _Bound(monotonic, now, local, random, pid, process_alive, process_start_token)
+    _acts = _Bound(monotonic, work, now, local, random, pid, process_alive, process_start_token)
 
 
 def unbind():
@@ -78,6 +79,13 @@ def monotonic_or_none():
         return None
     with acts_scope.unrestricted_acts_scope():
         return acts.monotonic.run().value
+
+
+def work():
+    """Рабочие секунды процесса актом `sys.time.work`: монотонные без времени, проведённого на паузе мира (ТЗ 1.15з
+    §2.2) — часы сроков работы мира (дедлайн цепочки эффекторов, простой аренды воркера)."""
+    with acts_scope.unrestricted_acts_scope():
+        return _bound('рабочие часы').work.run().value
 
 
 def local_datetime():

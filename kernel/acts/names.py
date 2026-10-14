@@ -19,6 +19,9 @@ def async_twin(name):
 CLOCK_ACT_NAME = 'sys.time.monotonic'
 #: секунды эпохи по стенным часам.
 WALL_CLOCK_ACT_NAME = 'sys.time.now'
+#: рабочие секунды процесса — монотонные без времени, проведённого на паузе мира (ТЗ 1.15з §2.2): ими меряются
+#: сроки работы мира (дедлайн цепочки эффекторов, простой аренды воркера).
+WORK_CLOCK_ACT_NAME = 'sys.time.work'
 #: местное время кортежем — источник `system_acts.local_datetime`.
 LOCAL_TIME_ACT_NAME = 'sys.time.local'
 #: случайные байты — зерно генератора ядра, один раз за жизнь процесса.
