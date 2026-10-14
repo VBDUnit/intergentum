@@ -155,11 +155,17 @@ class ChildFramesTest(CascadeAsyncContractCase):
         self.release(kernel, first)
         peer.send_object(ChildFrame(first.id, FRAME_I, 1, None, b'\x05'))
         peer.send_object(ChildFrame('capture_nobody', FRAME_I, 1, None, b'\x09'))
-        # Шлагбаум вместо сна: кадр живого контекста идёт в том же потоке канала следом; он в журнале — значит, два
-        # чужих кадра перед ним уже разобраны, и если бы они попали хоть в какой-то журнал, то были бы видны.
+        # Шлагбаум вместо сна: кадр живого контекста идёт в том же потоке канала следом. Снимаем P-кадры живого
+        # контекста, пока в них не появится его кадр, и собираем всё вложенное: два чужих кадра разобраны раньше и,
+        # попади они к нему, были бы среди собранного. Счёт записей журнала шлагбаумом не годится — чужие кадры тоже
+        # ложатся в журнал (без адресата), и счёт срабатывает раньше нужного кадра.
         peer.send_object(ChildFrame(second.id, FRAME_I, 1, None, b'\x77'))
-        self.assertTrue(wait_until(lambda: kernel.snapshots.journal_state().entries >= 1))
-        nested = self._nested(second.try_capture_p_frame())
+        nested = []
+
+        def arrived():
+            nested.extend(self._nested(second.try_capture_p_frame()))
+            return any(frame_records.child_frame_bytes(record) == b'\x77' for record in nested)
+        self.assertTrue(wait_until(arrived), 'кадр живого контекста дошёл')
         self.assertEqual([frame_records.child_frame_bytes(record) for record in nested], [b'\x77'],
                          'кадры освобождённому и незнакомому контексту отброшены молча, живому достался только его')
         self.assert_no_warnings(kernel)
