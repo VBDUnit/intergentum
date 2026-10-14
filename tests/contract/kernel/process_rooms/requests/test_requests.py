@@ -71,15 +71,14 @@ class TreeRequestTest(RequestsAsyncContractCase):
         self.assertEqual(outcome.replies, {A: 'a', GRAND_1: 'g1', GRAND_2: 'g2'})
         self.assertEqual((outcome.missing, outcome.pending), ((), 0))
 
-    # ДЕФЕКТ ЯДРА (ТЗ 1.15ж, пакет 5.5; найден стендом трёх уровней): перепись запроса дереву ждёт
-    # `received >= expected`, а `expected` растёт только из `forwarded` ответа ребёнка. Если ответ внука обогнал ответ
-    # ребёнка (внук ответил быстрее, чем обработчик ребёнка дошёл до своего ответа), на этот миг `received == expected
-    # == 1`, ящик считается полным, запрос возвращается с одним ответом внука, а ответ ребёнка (и его `forwarded`)
-    # приходит уже поздним. Исправление — в ядре (`kernel/channels/requests.py`, `RequestBox._absorb`), не здесь.
-    @unittest.expectedFailure
+    # ТЗ 1.15ж, пакет 5.5 (найдено стендом трёх уровней): ответ внука обгоняет ответ ребёнка — ящик ждёт головного
+    # мира канала (того, кто доложил о себе), а не только счёта «пришло ≥ ждём»: иначе запрос закрылся бы раньше, чем
+    # ребёнок сообщит своё `forwarded`.
     async def test_a_grandchild_reply_that_overtakes_the_childs_does_not_close_the_request_early(self):
         kernel, _ = self.make_requests_kernel()
         _a, peer_a = self.world(kernel, 'a')
+        peer_a.send_object(report(A, (A, GRAND_1)))                    # ребёнок докладывает о себе первой единицей
+        self.assertTrue(await wait_until_async(lambda: _a.peer_identity is not None))
         task = asyncio.get_running_loop().create_task(self._request(kernel))
         req = (await peer_a.next_unit_async(lambda unit: is_request(unit, 'test.ping'))).value
         peer_a.send_object(reply_to(req, GRAND_1, result='g1'))      # внук обогнал ребёнка

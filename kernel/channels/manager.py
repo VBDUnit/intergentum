@@ -549,7 +549,10 @@ class KernelChannelManager(KernelSubsystem):
             if slots.compare_exchange(taken, taken + 1) == taken:
                 break
         sources = tuple(channel.source for channel in targets) if not local else (None,)
-        box = RequestBox(request, sources, self._kernel.event_loop, self._quantum)
+        # Головной мир каждого канала — тот, кто доложил о себе первой единицей канала: без его ответа (и его
+        # `forwarded`) перепись не знает, сколько ответов ждать по каналу (ТЗ 1.15ж, пакет 5.5: найдено стендом).
+        heads = {channel.source: channel.peer_identity for channel in targets} if not local else {}
+        box = RequestBox(request, sources, self._kernel.event_loop, self._quantum, heads=heads)
         if not self._boxes.try_add(request.request_id, box):
             slots.decrement()
             raise RequestError(f'запрос {request.request_id!r} уже ждёт ответа: номер запроса повторён')

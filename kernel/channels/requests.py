@@ -43,9 +43,10 @@ _Failure = collections.namedtuple('_Failure', 'world text')
 class RequestBox:
     """Ящик одного запроса инициатора: ответы кладут потоки читателей, разбирает ждущий (одна из двух троп)."""
 
-    __slots__ = ('request', 'replies', 'sources', 'per_channel', 'expected', 'received', '_box', '_started', '_failed')
+    __slots__ = ('request', 'replies', 'sources', 'per_channel', 'expected', 'received', '_box', '_started', '_failed',
+                 '_heads', '_heads_waiting')
 
-    def __init__(self, request, sources, loop, quantum):
+    def __init__(self, request, sources, loop, quantum, heads=None):
         self.request = request
         self.replies = {}
         self.sources = {}
@@ -60,6 +61,11 @@ class RequestBox:
         #: доложил, что отпустил себя сам, — его ответа больше не будет; пришедший позже настоящий ответ заменяет
         #: значение, но не считается вторым.
         self._failed = set()
+        #: Головной мир канала (источник → идентичность, доложенная ребёнком; `None` — ещё не доложился). Ответ внука
+        #: может обогнать ответ ребёнка — без этого счёт «пришло ≥ ждём» закрыл бы ящик до того, как ребёнок сообщит
+        #: своё `forwarded`. Канал с неизвестным головным ждёт по одному счёту, как раньше.
+        self._heads = dict(heads or {})
+        self._heads_waiting = {source for source, world in self._heads.items() if world is not None}
 
     def offer(self, reply, source):
         """Из потока читателя (или из цикла при ответе себе): ответ с подходящим номером."""
@@ -74,6 +80,8 @@ class RequestBox:
         for reply, source in box.drain():
             world = reply.world
             self.sources.setdefault(world, source)
+            if source in self._heads_waiting and world == self._heads[source]:
+                self._heads_waiting.discard(source)
             if isinstance(reply, _Failure):
                 if world in self.replies:
                     continue                           # мир успел ответить сам — его ответ и есть итог
@@ -91,7 +99,7 @@ class RequestBox:
             if source in self.per_channel:
                 self.per_channel[source] += 1
             self.replies[world] = value
-        return self.received >= self.expected
+        return self.received >= self.expected and not self._heads_waiting
 
     def remaining(self):
         return max(0.0, self._started + self.request.deadline - system_acts.monotonic())
