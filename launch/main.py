@@ -11,7 +11,8 @@
    (`launch/small_file_reader.py`): размер сверяется ДО чтения, путь и байты — в запись сборки, строка — в stderr;
    ошибка здесь — смерть с текстом в stderr (логгера и политики ошибок ещё нет);
 4. путь boot-лога — ядру;
-5. `Kernel` с каналом вверх (сохранённый stdout, stdin), конфигурацией запуска и прочитанным мимо актов;
+5. `Kernel` с каналом вверх — байты внешней среды над stdin и сохранённым stdout (`launch/environment.py`; ядро зовёт
+   их только приватными актами `environment.*`), конфигурацией запуска и прочитанным мимо актов;
 6. загрузка модулей — один раз;
 7. цикл событий: первой строкой корутины — сигнал «цикл запущен»; дальше — ожидание завершения ядра (его просят модули,
    обычно bootstrap) и код выхода процесса — код завершения ядра.
@@ -118,8 +119,9 @@ def main(argv=None):
     except (LaunchConfigurationError, LaunchFileError, SmallFileReaderError) as error:
         return _die(str(error))
     from kernel.kernel import Kernel
+    from launch.environment import stdio_environment
     kernel = Kernel(settings, bootlog_path=config.bootlog_path, boot_reads=reader.reads(),
-                    uplink=UplinkSpec(config.stdio_protocol, read_fd=0, write_fd=saved), launch=config,
+                    uplink=UplinkSpec(config.stdio_protocol, environment=stdio_environment(0, saved)), launch=config,
                     kernel_table=kernel_table)
     if config.modules_dir is not None:
         from kernel.modules import ModuleLoadError

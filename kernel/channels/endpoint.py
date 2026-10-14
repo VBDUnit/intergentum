@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Конечная точка канала мира (записка `design_process_rooms.md` §1): байты ↔ внешний мир синхронно, для собственных
-потоков канала. Боевая — `ActEndpoint` над талонами потоков и синхронными актами `stdio.*_sync`; что ходит по
-байтам, она не знает."""
+потоков канала. Боевые: `ActEndpoint` над талонами потоков и синхронными актами `stdio.*_sync` (пайпы дочерних
+процессов) и `EnvironmentEndpoint` над приватными актами `environment.*` (канал вверх — байты среды, данные хозяином;
+записка `design_bootstrap_and_run.md` §2.2). Что ходит по байтам, они не знают."""
 from kernel.acts import TalonError
 from kernel.acts import names as act_names
+from sync.atomic import Atomic
 
 
 class ChannelEndpoint:
@@ -106,3 +108,37 @@ class ActEndpoint(ChannelEndpoint):
         if talon is None:
             return
         self._close_act.run(talon)                   # погашен владельцем процесса раньше — тихий успех акта (X-12)
+
+
+class EnvironmentEndpoint(ChannelEndpoint):
+    """Конечная точка канала вверх над байтами внешней среды: чтение — `environment.read`, запись —
+    `environment.write`, закрытие записи — `environment.close_write`. Пару функций хозяина ядро кладёт в свой
+    карантин до постройки канала; точка зовёт только акты."""
+
+    def __init__(self, kernel, *, chunk_size, name):
+        get = kernel.acts.kernel_get_act_atomic
+        self._read = get(act_names.ENVIRONMENT_READ_ACT_NAME)
+        self._write = get(act_names.ENVIRONMENT_WRITE_ACT_NAME)
+        self._close_write = get(act_names.ENVIRONMENT_CLOSE_WRITE_ACT_NAME)
+        self._chunk = chunk_size
+        self._write_closed = Atomic(0)
+        self._closed = Atomic(0)
+        self.name = name
+
+    def read_step(self, timeout):
+        if self._closed.get():
+            return None
+        return self._read.run(self._chunk, timeout).value
+
+    def write_all(self, data):
+        if self._write_closed.get():
+            raise BrokenPipeError(f'канал {self.name}: сторона записи закрыта')
+        self._write.run(data)
+
+    def close_write(self):
+        if self._write_closed.compare_exchange(0, 1) == 0:
+            self._close_write.run()
+
+    def close(self):
+        self.close_write()
+        self._closed.set(1)

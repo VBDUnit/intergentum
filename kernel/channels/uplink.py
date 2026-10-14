@@ -2,34 +2,54 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Канал процесса вверх и дверь его владельца (ТЗ 1.14 §1 п.3; записка `design_process_rooms.md` §3).
 
-`UplinkSpec` — что дала ядру точка входа: протокол собственных stdin/stdout (`--stdio_protocol`) и дескрипторы
-(чтение — stdin, запись — сохранённая копия stdout); тесты дают готовую конечную точку. Нет спецификации — канала
-вверх нет (встраивание: ядро чужой stdin не трогает, 070 §8).
+`UplinkSpec` — что дал ядру хозяин: протокол (`--stdio_protocol`) и байты внешней среды `EnvironmentIO` — пару
+функций «прочитать до N байт со сроком» и «записать байты» (записка `design_bootstrap_and_run.md` §2.1). Точка
+входа даёт пару над своими stdin и сохранённым stdout, встраивающий — свою, тесты — пару в памяти. Нет спецификации
+— канала вверх нет. Режимов «программа / библиотека» у ядра нет: разница — в том, что хозяин дал параметром.
 
 `StdioHandleContext` — живой объект владельца канала, которого модуль получает захватом из `init`: только сообщения
 протокола туда и обратно и владельческие объекты на приём. Отправки объектов у него нет по построению — волну,
 подтверждение лока или кадр через него не положить. Погашен — любой вызов `StdioHandleClosedError`."""
 import dataclasses
 
-from kernel.channels.endpoint import ChannelEndpoint
 from kernel.channels.errors import StdioHandleClosedError
 from kernel.channels.node import PROTOCOLS
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class EnvironmentIO:
+    """Байты внешней среды — пара функций хозяина (зовут их только приватные акты `environment.*` из потоков канала):
+
+    - `read(max_bytes, timeout)` → непустые байты не длиннее `max_bytes`; `b''` — за `timeout` секунд данных нет;
+      `None` — конец потока. Срок обязателен: вечного ожидания в системе нет, поток канала читает квантами;
+    - `write(data)` — записать байты целиком; собеседник закрыл поток — `BrokenPipeError`;
+    - `close_write()` — по желанию: закрыть сторону записи, собеседнику — конец потока."""
+
+    read: object
+    write: object
+    close_write: object = None
+
+    def __post_init__(self):
+        for name in ('read', 'write'):
+            if not callable(getattr(self, name)):
+                raise TypeError(f'байты внешней среды: {name} — вызываемое, получено '
+                                f'{type(getattr(self, name)).__name__}')
+        if self.close_write is not None and not callable(self.close_write):
+            raise TypeError(f'байты внешней среды: close_write — вызываемое или None, получено '
+                            f'{type(self.close_write).__name__}')
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class UplinkSpec:
     protocol: str
-    read_fd: int | None = None
-    write_fd: int | None = None
-    endpoint: ChannelEndpoint | None = None
+    environment: EnvironmentIO
 
     def __post_init__(self):
         if self.protocol not in PROTOCOLS:
             raise ValueError(f'протокол канала вверх — один из {PROTOCOLS}, получено {self.protocol!r}')
-        if self.endpoint is None and (self.read_fd is None or self.write_fd is None):
-            raise ValueError('канал вверх: нужны дескрипторы чтения и записи либо готовая конечная точка')
-        if self.endpoint is not None and not isinstance(self.endpoint, ChannelEndpoint):
-            raise TypeError(f'конечная точка — ChannelEndpoint, получено {type(self.endpoint).__name__}')
+        if not isinstance(self.environment, EnvironmentIO):
+            raise TypeError(f'канал вверх: байты внешней среды — EnvironmentIO, получено '
+                            f'{type(self.environment).__name__}')
 
 
 class StdioHandleContext:

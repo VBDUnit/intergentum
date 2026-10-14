@@ -7,7 +7,7 @@ import importlib
 
 from kernel.globals import MIRROR_WAVE, mirror_wave_payload
 from tests._support.messages import token_bytes
-from tests.contract.kernel.process_rooms._support import (ChannelsAsyncContractCase, Peer, Wave, as_module,
+from tests.contract.kernel.process_rooms._support import (ChannelsAsyncContractCase, Peer, Wave, as_module, environment_of,
                                                           wait_until_async)
 
 
@@ -90,7 +90,7 @@ class EarlySnapshotTest(ChannelsAsyncContractCase):
         kernel_side, peer_side = memory_endpoint_pair('early')
         peer_side.write_all(data)                                # до сборки ядра — уже в канале
         kernel = Kernel(settings=settings(block_swap_dir=self.tmp_dir()),
-                        uplink=UplinkSpec('native', endpoint=kernel_side))
+                        uplink=UplinkSpec('native', environment=environment_of(kernel_side)))
         self.addCleanup(lambda: kernel.shutdown() if kernel.is_alive() else None)
         self.assertTrue(await wait_until_async(
             lambda: kernel.globals.kernel_global_try_get_atomic('early_bird') == (True, 'успел')))

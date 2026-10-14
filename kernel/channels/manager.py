@@ -23,7 +23,7 @@ from kernel.action_context import (FRAME_MODULE_FUNCTION, action_context_snapsho
                                    identity_of)
 from kernel.atomic import atomic_operation
 from kernel.channels.dedup import WaveDedupWindow
-from kernel.channels.endpoint import ActEndpoint
+from kernel.channels.endpoint import EnvironmentEndpoint
 from kernel.channels.errors import (BroadcastPayloadError, NoRouteError, RequestBoxLimitError, RequestError,
                                     StdioCaptureError)
 from kernel.channels.kinds import (REPORT_ATTACHED, REPORT_DETACHED, REQUEST_ID_BYTES, SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, SCOPES,
@@ -125,12 +125,11 @@ class KernelChannelManager(KernelSubsystem):
         kernel.globals.attach_channels(self)
         spec = kernel.uplink_spec
         if spec is not None:
-            endpoint = spec.endpoint
-            if endpoint is None:
-                handles = kernel.acts.kernel_get_act_atomic(act_names.STDIO_SELF_ACT_NAME).run(
-                    spec.read_fd, spec.write_fd, 2).value
-                endpoint = ActEndpoint(kernel, read_talon=handles.stdin, write_talon=handles.stdout,
-                                       chunk_size=kernel.settings.transport_read_chunk_bytes, name=UPLINK_NAME)
+            # Байты внешней среды — параметр хозяина; ходят только приватными актами `environment.*`, которым пару
+            # функций ядро кладёт в свой карантин (записка `design_bootstrap_and_run.md` §2.2).
+            kernel.acts.quarantine_for_kernel().set(act_names.ENVIRONMENT_KEY, spec.environment)
+            endpoint = EnvironmentEndpoint(kernel, chunk_size=kernel.settings.transport_read_chunk_bytes,
+                                           name=UPLINK_NAME)
             self._uplink = WorldChannel(self, endpoint, spec.protocol, name=UPLINK_NAME, source=SOURCE_UPLINK)
             # Доклад о своём поддереве вверх (ТЗ 1.15е §2.5): на старте поддерево — я один; внуки доложатся сами.
             self.send_object_to(SubtreeReport(self._identity, (self._identity,), REPORT_ATTACHED, None), (self._uplink,))

@@ -155,6 +155,14 @@ STDIO_READ_BEGIN_SYNC_ACT_NAME = 'stdio.read.begin_sync'
 STDIO_READ_NEXT_SYNC_ACT_NAME = 'stdio.read.next_sync'
 STDIO_READ_FINISH_SYNC_ACT_NAME = 'stdio.read.finish_sync'
 STDIO_WRITE_SYNC_ACT_NAME = 'stdio.write_sync'
+# --- домен `environment`: байты внешней среды процесса — пара функций хозяина из параметров запуска ядра (записка
+#     `design_bootstrap_and_run.md` §2.2); приватные: по ним идёт канал ядра вверх ---
+ENVIRONMENT_READ_ACT_NAME = 'environment.read'
+ENVIRONMENT_WRITE_ACT_NAME = 'environment.write'
+ENVIRONMENT_CLOSE_WRITE_ACT_NAME = 'environment.close_write'
+ENVIRONMENT_ACT_NAMES = (ENVIRONMENT_READ_ACT_NAME, ENVIRONMENT_WRITE_ACT_NAME, ENVIRONMENT_CLOSE_WRITE_ACT_NAME)
+#: Ключ пары функций хозяина в карантине ядра: кладёт ядро до постройки канала вверх, берут тела актов `environment.*`.
+ENVIRONMENT_KEY = 'kernel.environment'
 #: Все акты домена `stdio` (без двойников `_async`), порядок регистрации.
 STDIO_ACT_NAMES = (STDIO_SELF_ACT_NAME, STDIO_READ_BEGIN_ACT_NAME, STDIO_READ_NEXT_ACT_NAME,
                    STDIO_READ_FINISH_ACT_NAME, STDIO_WRITE_ACT_NAME, STDIO_CLOSE_ACT_NAME)

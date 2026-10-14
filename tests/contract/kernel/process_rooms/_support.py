@@ -13,7 +13,7 @@
 import functools
 import os
 
-from kernel.channels import PROTOCOL_NATIVE, PROTOCOL_TEXT, ChannelEndpoint, UplinkSpec
+from kernel.channels import EnvironmentIO, PROTOCOL_NATIVE, PROTOCOL_TEXT, ChannelEndpoint, UplinkSpec
 from kernel.channels.kinds import Finish, LaunchParams, Wave
 from kernel.kernel import Kernel
 from kernel.serialization.structural import KernelUnpackContext, PackModes, RECIPIENT_PROCESS_WITH_KERNEL
@@ -82,6 +82,11 @@ class MemoryEndpoint(ChannelEndpoint):
             return data
         return None if (self._closed or self._peer_closed) else b''
 
+    @property
+    def counterpart(self):
+        """Вторая сторона пары (у собеседника — сторона ядра: её ворота записи держит тест)."""
+        return self._peer
+
     def write_all(self, data):
         if self._closed:
             raise BrokenPipeError(f'конечная точка {self.name} закрыта')
@@ -104,6 +109,25 @@ def memory_endpoint_pair(name='pair'):
     left, right = MemoryEndpoint(f'{name}.kernel'), MemoryEndpoint(f'{name}.peer')
     left._peer, right._peer = right, left
     return left, right
+
+
+def environment_of(endpoint):
+    """Байты внешней среды над стороной пары в памяти (параметр запуска ядра, записка `design_bootstrap_and_run.md`
+    §2.1): чтение отдаёт не больше просимого, остаток держит до следующего вызова."""
+    held = []
+
+    def read(max_bytes, timeout):
+        if not held:
+            data = endpoint.read_step(timeout)
+            if not data:
+                return data                    # b'' — нет данных за срок, None — конец потока
+            held.append(data)
+        data = held.pop()
+        if len(data) > max_bytes:
+            held.append(data[max_bytes:])
+            data = data[:max_bytes]
+        return data
+    return EnvironmentIO(read=read, write=endpoint.write_all, close_write=endpoint.close_write)
 
 
 class Peer:
@@ -221,10 +245,10 @@ class _ChannelsMixin:
         peer = None
         spec = None
         if uplink_endpoint is not None:
-            spec = UplinkSpec(uplink or PROTOCOL_NATIVE, endpoint=uplink_endpoint)
+            spec = UplinkSpec(uplink or PROTOCOL_NATIVE, environment=environment_of(uplink_endpoint))
         elif uplink is not None:
             kernel_side, peer_side = memory_endpoint_pair('uplink')
-            spec = UplinkSpec(uplink, endpoint=kernel_side)
+            spec = UplinkSpec(uplink, environment=environment_of(kernel_side))
         kernel = Kernel(settings=settings(**values), uplink=spec, launch=launch, **kernel_args)
         self.addCleanup(lambda: kernel.shutdown() if kernel.is_alive() else None)
         if uplink is not None and uplink_endpoint is None:

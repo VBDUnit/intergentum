@@ -93,14 +93,14 @@ class MirrorContextsTest(CascadeAsyncContractCase):
         parent.send_object(CaptureCommand(CONTEXT, ACTION_CREATE, settings=_settings()))
         parent.send_object(CaptureCommand(CONTEXT, ACTION_CAPTURE, request=REQUEST_ANY))
         await self._frame(parent, FRAME_I)
-        kernel.channels.uplink.endpoint.write_gate = False
+        parent.endpoint.counterpart.write_gate = False
         for index in range(3):
             self.add(kernel, root_id, f'сообщение {index}')
             parent.send_object(CaptureCommand(CONTEXT, ACTION_CAPTURE, request=REQUEST_ANY))
             await wait_until_async(lambda: False, 0.15)
         warnings = self.notifications(kernel, 'snapshots.child_frame_dropped', SEVERITY_WARNING)
         self.assertGreaterEqual(len(warnings), 1, 'очередь записи вверх полна — кадр уронен, об этом сказано')
-        kernel.channels.uplink.endpoint.write_gate = True
+        parent.endpoint.counterpart.write_gate = True
         parent.send_object(CaptureCommand(CONTEXT, ACTION_CAPTURE, request=REQUEST_ANY))
         kinds = []
         while True:
