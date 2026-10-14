@@ -83,7 +83,7 @@ class SessionGuardTest(FmaosTestCase):
                          ['kernel/lock.py', 'sync/primitives.py', 'tools/lint/core.py'])
 
     def test_kernel_session_must_not_touch_modules(self):
-        """Заход ядра не правит модули — кроме дамми-модуля тестов: он испытуемый менеджера модулей."""
+        """Заход ядра не правит модули; дамми-модули тестов лежат в `tests/` — их правит и заход ядра."""
         paths = ['kernel/lock.py', 'modules/files/main.py', 'tests/_dummies/dummy_module/main.py']
         self.assertEqual(canon_guard.forbidden_changes('kernel', paths), ['modules/files/main.py'])
 

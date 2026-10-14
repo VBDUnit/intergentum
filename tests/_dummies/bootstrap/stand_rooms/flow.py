@@ -196,11 +196,11 @@ def configure_agent(agent, **arguments):
     return True
 
 
-# --- имитация агента (вместо инференса): агентная корневая главной комнаты отвечает на вход ---
+# --- имитация отклика (вместо инференса): корневая главной комнаты — агент или тул этого модуля — отвечает на вход ---
 
 def on_feed_added(payload):
-    """Синхронный: сообщение от `stdin` в ленту агентной корневой главной комнаты — реакция задачей («привет…» — эхо
-    от имени корневой, чтобы ушло вверх; «стоп» — снос комнаты)."""
+    """Синхронный: сообщение от `stdin` в ленту корневой главной комнаты (агент или тул этого модуля) — реакция задачей
+    («привет…» — эхо от имени корневой, чтобы ушло вверх; «стоп» — снос комнаты)."""
     from kernel.activities import added_messages
     from kernel.entities.activity import AGENT
     from kernel.entities.message import ServiceAuthor
@@ -209,8 +209,8 @@ def on_feed_added(payload):
     if room_id is None or not ctx.kernel_activity_exists_atomic(room_id):
         return None
     root = ctx.kernel_get_activity_atomic(ctx.kernel_get_activity_atomic(room_id).root_id)
-    if root.kind != AGENT:
-        return None
+    if root.kind != AGENT and getattr(root, 'tool_owner', None) != ctx.module_name:
+        return None                                 # чужой тул-корень (например, boot_echo) отвечает сам
     for activity_id, message in added_messages(payload):
         if activity_id in (room_id, root.id) and message.author is ServiceAuthor.STDIN:
             texts = [chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text')]

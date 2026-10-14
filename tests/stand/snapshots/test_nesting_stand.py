@@ -84,7 +84,7 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
         self.assertTrue(await wait_until_async(lambda: kernel.rooms.exit_code_of(room_id) is not None, CHILD_DEADLINE))
         with as_module('tester'):
             outcome = kernel.snapshots.kernel_set_snapshot_long_atomic(materialized)
-        self.assertEqual(outcome.activities, 1)
+        self.assertEqual(outcome.activities, 3, 'оболочка ребёнка и главный корень родителя (комната и её корневая)')
         shell = kernel.activities.kernel_get_activity_atomic(room_id)
         self.assertEqual(shell.shell_state, SHELL_ORDERED)
         launch = kernel.rooms.planned_launch(room_id)
