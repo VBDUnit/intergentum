@@ -16,16 +16,16 @@
 Имя пакета — `global` (из канона); это ключевое слово Python, поэтому внутри — относительные импорты, а снаружи —
 `importlib.import_module('kernel.acts.builtin.global')`.
 """
-import functools
 import os
 import secrets
+import time
 
 from kernel.action_context import KERNEL_IDENTITY, current_identity
 from kernel.acts import names as act_names
 from kernel.acts.model import KIND_ATOMIC, KIND_BARE, PRIVATE, PUBLIC, SYNC, ActArgument
 from kernel.globals.errors import (GlobalStoreCorruptedError, GlobalStoreStateError, GlobalVariableAccessError,
                                    GlobalVariableNotFoundError)
-from kernel.globals.values import (HOOKS_KEY, KERNEL_PREFIX, PAUSE_FLAG_KEY, is_kernel_name, normalize_name,
+from kernel.globals.values import (HOOKS_KEY, KERNEL_PREFIX, PAUSE_CLOCK_KEY, is_kernel_name, normalize_name,
                                    validate_value)
 from kernel.serialization import (SerializationError, kernel_deserialize_value_non_atomic,
                                   kernel_serialize_value_non_atomic)
@@ -117,15 +117,25 @@ def _decode(folded, blob):
         raise GlobalStoreCorruptedError(f'байты глобальной переменной «{folded}» не сходятся: {error}') from None
 
 
-def pause_flag(quarantine):
-    """Взведена ли пауза мира в своём хранилище — без журнала чтений: рабочим часам (тело акта `sys.time.work` акт
-    звать не может, а событие чтения раз в период опроса — шторм). Хранилища нет (до открытия, после закрытия) —
-    паузы нет. Отдаётся карантином ядра под `PAUSE_FLAG_KEY` (кладёт `open_stores`)."""
+def _pause_flag(quarantine):
+    """Взведена ли пауза мира в своём хранилище — без журнала чтений (событие чтения раз в период опроса — шторм).
+    Хранилища нет (до открытия, после закрытия) — паузы нет."""
     found, store = quarantine.try_get(KERNEL_KEY)
     if not found:
         return False
     blob = store.read(PAUSE_NAME)
     return blob is not None and bool(_decode(PAUSE_NAME, blob))
+
+
+def pause_observe(*, quarantine):
+    """Наблюдение паузы мира (ТЗ 1.15з §2.1–2.2): прочитать флаг своего хранилища и отметить переход в рабочих часах
+    процесса (карантин ядра, `PAUSE_CLOCK_KEY`) → флаг. Момент — монотонные часы ОС, тот же источник, что у тела
+    `sys.time.work`: чтение часов — арифметика, переходы отмечает только это наблюдение."""
+    paused = _pause_flag(quarantine)
+    found, clock = quarantine.try_get(PAUSE_CLOCK_KEY)
+    if found:
+        clock.observe(time.monotonic(), paused)
+    return paused
 
 
 # --- публичные атомарные акты ---
@@ -373,7 +383,6 @@ def open_stores(segment, options, *, quarantine):
         hooks.adopt_stores((ordinary.identity, kernel.identity))
     quarantine.set(ORDINARY_KEY, ordinary)
     quarantine.set(KERNEL_KEY, kernel)
-    quarantine.set(PAUSE_FLAG_KEY, functools.partial(pause_flag, quarantine))
     if segment is None:
         kernel.write(PAUSE_NAME, _encode(False))           # первый ядерный флаг есть с порога: пауза снята
     return (base, ordinary.identity)
@@ -393,7 +402,6 @@ def maintain(*, quarantine):
 
 def close_stores(*, quarantine):
     """Отключиться (корень — снести сегменты и файл замков)."""
-    quarantine.try_remove(PAUSE_FLAG_KEY)
     closed = 0
     for key in (KERNEL_KEY, ORDINARY_KEY):
         found, store = quarantine.try_remove(key)
@@ -451,6 +459,8 @@ def _acts(kernel=None):
               (_NAME, _VALUE, ActArgument('deleted'), ActArgument('origin', kind='list'), ActArgument('generation')),
               visibility=PRIVATE),
         _spec(act_names.GLOBAL_VAR_STATS_ACT_NAME, stats, 'снимок хранилищ для отладочной панели', visibility=PRIVATE),
+        _spec(act_names.GLOBAL_VAR_PAUSE_OBSERVE_ACT_NAME, pause_observe,
+              'флаг паузы мира своего хранилища; переход — в рабочие часы процесса', visibility=PRIVATE),
     )
 
 

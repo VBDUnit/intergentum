@@ -105,8 +105,11 @@ class KernelMultimodalManager(KernelSubsystem):
 
     async def wait_world_resumed_async(self, abort):
         """Граница шага эффектора на паузе мира (ТЗ 1.15з §2.5): дождаться снятия; `abort` прерывает ожидание
-        отказом (эффектор снят)."""
-        await self._kernel.globals.kernel_wait_world_resumed_async(abort=abort)
+        отказом (эффектор снят). Горячий путь — шаг: пауза не замечена — сразу, без чтения общей памяти (пауза соседа
+        видна не позже периода опроса — гранулярность «ближайшей границы»)."""
+        globals_ = self._kernel.globals
+        if globals_.pause_seen:
+            await globals_.kernel_wait_world_resumed_async(abort=abort)
 
     def chain_deadline(self, links):
         """Дедлайн цепочки из звеньев `links`, секунды от старта (арх 043 «Предел времени»; ТЗ 1.15ж, пакет 6.4):

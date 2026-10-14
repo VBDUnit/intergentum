@@ -20,8 +20,13 @@
   - `abort()`, вернувший исключение, прерывает ожидание им.
 - Рабочие часы процесса `PauseClock` (`kernel/globals/pause.py`), атомарный акт `sys.time.work`, дверь
   `system_acts.work()`. Монотонное время минус время, простоянное этим процессом. Переходы флага процесс замечает сам:
-  при каждом чтении часов и таймером-наблюдателем `globals.pause`. Флаг для часов читает функция, которую кладёт тело
-  `global.var.open`: хранилище по-прежнему трогает только код актов.
+  приватный акт `global.var.pause_observe` читает флаг и отмечает переход; его зовут таймер-наблюдатель
+  `globals.pause`, свои постановка и снятие паузы и точное чтение флага. Хранилище по-прежнему трогает только код
+  актов.
+- Цена (замер в тестовых настройках): чтение флага из общей памяти — около 260 мкс. Поэтому чтение часов — только
+  арифметика без замка (около 40 мкс — цена конвейера акта, у монотонных 5 мкс). Граница шага эффектора смотрит
+  замеченное состояние (`globals.pause_seen`, доли микросекунды) и к точному флагу идёт, только если пауза замечена.
+  Пауза соседа видна шагу не позже периода опроса — это гранулярность «ближайшей границы».
 - Обе двери — в `ModuleContext`. У контекста ожидание прерывается выгрузкой своего модуля (`ModuleUnloadingError`).
 
 **Шаг 3. Запуск тела на паузе** (`9b3616c`; Н-2, Н-11; вердикты 3, 8).
@@ -110,8 +115,8 @@
 `kernel_is_world_paused_atomic`, `kernel_wait_world_resumed_async(abort=None)` (имя было в каноне, кода не было);
 `ModuleContext.kernel_is_world_paused_atomic`, `ModuleContext.kernel_wait_world_resumed_async` (дверь своей формы,
 в `CONTEXT_SHAPED_DOORS`); акт `sys.time.work` (`WORK_CLOCK_ACT_NAME`), `system_acts.work()`; `PauseClock`,
-`read_pause_flag` (`kernel/globals/pause.py`), ключи карантина `PAUSE_CLOCK_KEY`, `PAUSE_FLAG_KEY`, функция тела
-`global.var.pause_flag`; таймер `globals.pause`; настройка `globals_pause_poll_period`; оповещение
+ключ карантина `PAUSE_CLOCK_KEY`, приватный акт `global.var.pause_observe` (`GLOBAL_VAR_PAUSE_OBSERVE_ACT_NAME`),
+свойство `KernelGlobalVariablesManager.pause_seen`; таймер `globals.pause`; настройка `globals_pause_poll_period`; оповещение
 `globals.pause_watch_failed`; стадия `STAGE_WAITING_RESUME` (`waiting_resume`); `Execution.kernel_body`,
 `Execution.holds_on_pause`; параметр `kernel_restore_execution_atomic(..., kernel_body=False)`;
 `EffectorExecution.step_boundary_async`, `KernelMultimodalManager.wait_world_resumed_async`; параметр и свойство пула

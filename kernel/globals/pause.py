@@ -6,60 +6,62 @@
 события о чужой записи не получает, контейнер — с лагом зеркала; поэтому каждый процесс сам замечает переходы флага и
 копит своё «стояли»: часы честны тому, кто по ним меряет (контейнер стоит с того момента, как узнал о паузе).
 
-Своих часов и своего чтения флага у класса нет: момент даёт вызывающий (тело акта `sys.time.work` — монотонные часы
-ОС), флаг — функция чтения из карантина ядра (её кладёт тело `global.var.open`; без журнала чтений: акт звать акт
-не может). Переход замечается при каждом чтении часов; наблюдатель менеджера читает их раз в период опроса,
-поэтому погрешность — не больше периода. На переходе «стояли → идём» — обратный вызов `on_resumed` (будит ждущих
-снятия; зовётся из любого потока, после отпуска замка).
+Своих часов и своего чтения флага у класса нет. Переходы отмечает `observe(момент, флаг)` — тело приватного акта
+`global.var.pause_observe` (прочитало флаг из хранилища, момент — монотонные часы ОС); его зовут наблюдатель менеджера
+раз в период опроса, свои постановка и снятие паузы, точное чтение флага `kernel_is_world_paused_atomic`. Чтение часов
+`work(момент)` — тело акта `sys.time.work` — только арифметика: чтение флага из общей памяти стоит сотни микросекунд, а
+часы читают на каждом сроке. Погрешность — не больше периода опроса. На переходе «стояли → идём» — обратный вызов
+`on_resumed` (будит ждущих снятия; зовётся из любого потока, после отпуска замка).
 
 Наблюдения из разных потоков могут прийти не по порядку (поток A прочитал момент раньше, флаг — позже потока B):
 применяется только наблюдение не старше последнего применённого — порядок переходов не ломается гонкой.
 """
-from kernel.globals.values import PAUSE_FLAG_KEY
 from sync.base import LEVEL_META, holders_alive_sanity
 from sync.locks import Lock
 
 
-def read_pause_flag(quarantine):
-    """Флаг паузы своего хранилища функцией, которую положило тело `global.var.open` (хранилище трогает только код
-    актов `global.var.*`); хранилища нет — паузы нет."""
-    found, reader = quarantine.try_get(PAUSE_FLAG_KEY)
-    return bool(reader()) if found else False
-
-
 class PauseClock:
-    """Накопитель простоя процесса: `work(now)` — рабочие секунды на момент `now` монотонных часов."""
+    """Накопитель простоя процесса: `observe` — переход флага, `work` — рабочие секунды, `paused` — замеченное."""
 
-    __slots__ = ('_read_flag', '_on_resumed', '_lock', '_sanity', '_last', '_since', '_stood')
+    __slots__ = ('_on_resumed', '_lock', '_sanity', '_last', '_state')
 
-    def __init__(self, read_flag, on_resumed):
-        self._read_flag = read_flag
+    def __init__(self, on_resumed):
         self._on_resumed = on_resumed
-        #: Замок самого внутреннего уровня: под ним — сравнения и сложения, чужих замков нет (флаг читается до него).
+        #: Замок самого внутреннего уровня — только у наблюдений (порядок переходов); чтение часов без замка.
         self._lock = Lock('globals.pause_clock', level=LEVEL_META, floor_check=False)
         self._sanity = holders_alive_sanity(self._lock)
         self._last = None          # момент последнего применённого наблюдения
-        self._since = None         # начало текущей паузы (стоим) или None (идём)
-        self._stood = 0.0          # сколько процесс простоял за прошлые паузы
+        #: `(начало текущей паузы или None, простой за прошлые паузы)` — один неизменяемый кортеж: наблюдение
+        #: подменяет его целиком, чтение берёт одну ссылку — порванного «начало от одной паузы, простой от другой» нет.
+        self._state = (None, 0.0)
 
-    def work(self, now):
-        paused = bool(self._read_flag())
+    @property
+    def paused(self):
+        """Замеченное состояние (одно чтение ссылки, без замка): горячий путь — граница шага эффектора — смотрит сюда
+        и идёт к точному чтению флага, только если пауза замечена. Опаздывает на паузу соседа не больше периода."""
+        return self._state[0] is not None
+
+    def observe(self, now, paused):
+        """Наблюдение `(момент, флаг)`: переход — отметка начала паузы или прибавка простоя; старое — без эффекта."""
         resumed = False
         with self._lock.held(self._sanity):
-            if self._last is None or now >= self._last:
-                self._last = now
-                if paused and self._since is None:
-                    self._since = now
-                elif not paused and self._since is not None:
-                    self._stood += now - self._since
-                    self._since = None
-                    resumed = True
-            standing = now - self._since if self._since is not None and now > self._since else 0.0
-            value = now - self._stood - standing
+            if self._last is not None and now < self._last:
+                return
+            self._last = now
+            since, stood = self._state
+            if paused and since is None:
+                self._state = (now, stood)
+            elif not paused and since is not None:
+                self._state = (None, stood + now - since)
+                resumed = True
         if resumed:
             self._on_resumed()
-        return value
+
+    def work(self, now):
+        since, stood = self._state
+        standing = now - since if since is not None and now > since else 0.0
+        return now - stood - standing
 
     def debug_snapshot(self):
-        with self._lock.held(self._sanity):
-            return {'paused': self._since is not None, 'stood': self._stood}
+        since, stood = self._state
+        return {'paused': since is not None, 'stood': stood}
