@@ -67,7 +67,7 @@ from sync import settings as sync_settings
 from sync.async_floor import AsyncManualResetEvent
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
-from sync.collections_rw import ReadWriteDict
+from sync.collections_rw import ReadWriteDict, ReadWriteSet
 
 #: Производные события операций (арх 050 §2): имя выводится из операции, скоуп — из постфикса.
 ADD = declare_operation_events('kernel_add_message_atomic')
@@ -158,6 +158,8 @@ class KernelActivityManager(KernelSubsystem):
         self._main_room = None
         self._had_main = False
         self._run_holds = ReadWriteDict('activities.run_holds')
+        #: Живые комнаты без эмиттера верхнего уровня — для политики завершения «все корневые» (концепт 030).
+        self._root_rooms = ReadWriteSet('activities.root_rooms')
         self._hold_numbers = Atomic(0)
         self._run_ending = Atomic(0)
 
@@ -471,10 +473,11 @@ class KernelActivityManager(KernelSubsystem):
 
     def _register(self, activity):
         self._registry.set(activity.id, activity)
-        if (self._main_room is None and isinstance(activity, RoomActivity) and activity.emitter_id is None
-                and activity.room_id is None):
-            self._main_room = activity.id               # первая комната без эмиттера — главная (как главный поток ОС)
-            self._had_main = True
+        if isinstance(activity, RoomActivity) and activity.emitter_id is None and activity.room_id is None:
+            self._root_rooms.add(activity.id)
+            if self._main_room is None:
+                self._main_room = activity.id           # первая комната без эмиттера — главная (как главный поток ОС)
+                self._had_main = True
         if activity.emitter_id is not None:
             self._children.add_or_update(activity.emitter_id, (activity.id,), lambda ids: ids + (activity.id,))
         self._created.increment()
@@ -494,8 +497,9 @@ class KernelActivityManager(KernelSubsystem):
                 else:
                     self._children.try_remove(activity.emitter_id)
         self._deleted.increment()
-        if activity.id == self._main_room:
-            self._main_room = None
+        if self._root_rooms.try_remove(activity.id):
+            if activity.id == self._main_room:
+                self._main_room = None
             self._end_run_if_due()
 
     @staticmethod
@@ -1126,9 +1130,15 @@ class KernelActivityManager(KernelSubsystem):
         return tuple(number for number, (_reason, who) in self._run_holds.snapshot() if who == identity)
 
     def _end_run_if_due(self):
-        """Под замком ядра: главной нет (а была), удержаний нет — Run кончается: остановка ядра с кодом 0 задачей
-        (из-под замка не ждут). Один раз."""
-        if self._main_room is not None or not self._had_main or self._run_holds.size():
+        """Под замком ядра: по политике завершения (`run_end_policy`, концепт 030) нет главной — или нет ни одной
+        комнаты без эмиттера, — а была; удержаний нет — Run кончается: остановка ядра с кодом 0 задачей (из-под замка
+        не ждут). Один раз."""
+        if not self._had_main or self._run_holds.size():
+            return
+        if self._kernel.settings.run_end_policy == 'all_root_rooms':
+            if self._root_rooms.size():
+                return
+        elif self._main_room is not None:
             return
         if self._run_ending.compare_exchange(0, 1) != 0:
             return
