@@ -184,6 +184,6 @@ child_set/stand_rooms` заменяется маленьким тестовым 
 070 §2/§6 (Run ядра и главная корневая, удержание, байты среды параметром), 040 (`kernel_get_main_room_atomic`,
 `kernel_hold_run_atomic`, `kernel_create_feed_projection_atomic`, акты `environment.*`), 041_builtin (`environment.*`
 вместо `stdio.self`), 030 §4.2 (проекция — `FeedProjection` дверью; правило «только сообщения корневой»), 090
-(главная комната в заголовке кадра), концепт и архитектура bootstrap (без master/slave; без обработчика смерти и
+(загрузка снимка — под удержанием Run; главная — первая влитая корневая, поля в кадре нет), концепт и архитектура bootstrap (без master/slave; без обработчика смерти и
 `keep_alive`; реакция на EOF; §14а — `apply_snapshot_failed`, `message_not_sent`, `channel_closed`), 060
 (`kernel_spawn_task_non_atomic`), навык modules (параллельные корневые — после главной).
