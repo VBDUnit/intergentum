@@ -93,3 +93,24 @@ class ShardTest(FmaosTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LayersTest(FmaosTestCase):
+    """ТЗ 1.15ж, пакет 5.4 (вердикт 9.3): chaos — быстрый слой, замер с порогами — в медленном."""
+
+    def test_chaos_runs_in_the_fast_run_and_the_layers_do_not_overlap(self):
+        from tests._support import runner
+        self.assertIn('chaos', runner.FAST_LAYERS)
+        self.assertNotIn('chaos', runner.SLOW_LAYERS)
+        self.assertEqual(set(runner.FAST_LAYERS) & set(runner.SLOW_LAYERS), set())
+        for layer in runner.FAST_LAYERS + runner.SLOW_LAYERS:
+            self.assertTrue(world.isdir(os.path.join(runner.TESTS_DIR, layer)), f'слой tests/{layer} существует')
+
+    def test_threshold_measurement_lives_in_the_slow_layer_and_the_fast_one_has_the_functional_version(self):
+        from tests._support import runner
+        self.assertTrue(world.isfile(os.path.join(runner.TESTS_DIR, 'soak', 'kernel', 'snapshots', 'test_capture_perf.py')),
+                        'замер с порогами в миллисекундах — медленный слой')
+        self.assertFalse(world.exists(os.path.join(runner.TESTS_DIR, 'stand', 'snapshots', 'test_capture_stand.py')),
+                         'в быстром слое замера с порогами нет')
+        self.assertTrue(world.isfile(os.path.join(runner.TESTS_DIR, 'stand', 'snapshots', 'test_journal_stand.py')),
+                        'в быстром слое — короткая функциональная версия «журнал не копится»')
