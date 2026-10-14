@@ -11,11 +11,12 @@ import shutil
 import subprocess
 import tempfile
 
+from kernel.entities.activity import SHELL_ATTACHED
 from kernel.transport import ChildProcess
 from tests._support.fixtures import toml_value
 from tests._support.processes import process_alive
 from tests.base import ROOT
-from tests.stand.process_rooms._support import CHILD_DEADLINE, ProcessRoomStandCase
+from tests.stand.process_rooms._support import CHILD_DEADLINE, ProcessRoomStandCase, wait_until_async
 
 __all__ = ('BootstrapStandCase', 'CHILD_DEADLINE', 'PARENT_SETS', 'docker_reason')
 
@@ -35,8 +36,11 @@ def docker_reason():
 
 #: Набор родителя — внутри корня системы, вне git: его видит и процесс-ребёнок, и контейнер (примонтирован корень).
 PARENT_SETS = os.path.join(ROOT, 'tests', '_out', 'bootstrap_sets')
-#: Своп ребёнка набора родителя: в контейнере корень только на чтение, `/tmp` есть всегда.
+#: Основа свопа набора родителя: в контейнере корень только на чтение, `/tmp` есть всегда. Своп процесса тестов — его
+#: подкаталог `boot-swap-<pid>` (каталог создаёт акт записи блока), убирается вместе с набором: сырой `/tmp` копил
+#: своп-файлы после каждого прогона (T-12).
 PARENT_SWAP = '/tmp'
+PARENT_SWAP_PREFIX = 'boot-swap-'
 #: Набор родителя — один на процесс тестов: пакет `modules.bootstrap` грузится в процесс теста один раз (одна папка
 #: на процесс — правило менеджера модулей); детям каждый раз свежий интерпретатор.
 _PARENT_SET = []
@@ -54,6 +58,16 @@ def _remove_dead_sets():
         if name.isdigit() and int(name) != os.getpid() and process_alive(int(name)):
             continue
         shutil.rmtree(os.path.join(PARENT_SETS, name), ignore_errors=True)
+
+
+def _remove_dead_swaps():
+    """Убрать своп-каталоги процессов тестов, которых уже нет (прогон, убитый без `atexit`)."""
+    if not os.path.isdir(PARENT_SWAP):
+        return
+    for name in os.listdir(PARENT_SWAP):
+        pid = name[len(PARENT_SWAP_PREFIX):]
+        if name.startswith(PARENT_SWAP_PREFIX) and pid.isdigit() and int(pid) != os.getpid() and not process_alive(int(pid)):
+            shutil.rmtree(os.path.join(PARENT_SWAP, name), ignore_errors=True)
 
 
 class BootstrapStandCase(ProcessRoomStandCase):
@@ -95,6 +109,14 @@ class BootstrapStandCase(ProcessRoomStandCase):
             stream.write(f'block_swap_dir = {toml_value(swap)}\nkernel_language = "en"\n')
         return target, global_settings
 
+    async def wait_shell_attached(self, kernel, room_id):
+        """Дождаться, пока оболочка комнаты станет «тело подключено» (канал мира присоединён). Это ещё не «корневая
+        поднята»: заказ корневой может быть в пути — признак поднятой корневой тест берёт у самого ребёнка."""
+        self.assertTrue(await wait_until_async(
+            lambda: kernel.activities.kernel_activity_exists_atomic(room_id)
+            and kernel.activities.kernel_get_activity_atomic(room_id).shell_state == SHELL_ATTACHED, CHILD_DEADLINE),
+            'тело ребёнка подключилось')
+
     def parent_set(self):
         if not _PARENT_SET:
             import atexit
@@ -102,7 +124,10 @@ class BootstrapStandCase(ProcessRoomStandCase):
             own = os.path.join(PARENT_SETS, str(os.getpid()))         # свой каталог: прогоны идут параллельно
             os.makedirs(own, exist_ok=True)
             atexit.register(shutil.rmtree, own, True)                 # набор живёт до конца процесса тестов
-            _PARENT_SET.append(self.module_set(base=own, swap_dir=PARENT_SWAP, keep=True))
+            _remove_dead_swaps()
+            swap = os.path.join(PARENT_SWAP, f'{PARENT_SWAP_PREFIX}{os.getpid()}')
+            atexit.register(shutil.rmtree, swap, True)                # своп набора — туда же, до конца процесса
+            _PARENT_SET.append(self.module_set(base=own, swap_dir=swap, keep=True))
         return _PARENT_SET[0]
 
     def parent_kernel(self, **overrides):

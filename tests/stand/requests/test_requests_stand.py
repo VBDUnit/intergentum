@@ -6,12 +6,10 @@
 материализует его и читает тело у ребёнка окнами по запросам `chunks.read_window` (§2.8, снятие п.34); перечень
 процессов сети в слепке режима `all` — с процессами ребёнка под именем мира (§2.10); толстая переменная ребёнка —
 заявка корню запросом (§2.11) — стенд `tests/stand/process_rooms/`."""
-import asyncio
 import os
-import time
 
 from kernel.blocks import PLACEMENT_OWN_FILE, PLACEMENT_REMOTE
-from kernel.entities.activity import SHELL_ATTACHED, ToolLaunchParams
+from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.chunks import BinaryChunk
 from kernel.snapshots import BODIES_HOT_ONLY, PROCESSES_ALL, LoadParams
 from kernel.snapshots import records as frame_records
@@ -22,7 +20,6 @@ from tests.stand.process_rooms._support import as_module, text, wait_until_async
 
 #: Тело больше порога ссылки по умолчанию (`channel_body_file_ref_threshold`, 2 МиБ) — зеркалом едет ссылкой.
 SIZE = 3 * 1024 * 1024 + 1992
-PERIOD = 0.1
 
 
 def _expected():
@@ -31,25 +28,6 @@ def _expected():
 
 
 class RequestsStandTest(_SnapshotsMixin, BootstrapStandCase):
-    async def _attached(self, kernel, room_id):
-        self.assertTrue(await wait_until_async(
-            lambda: kernel.activities.kernel_activity_exists_atomic(room_id)
-            and kernel.activities.kernel_get_activity_atomic(room_id).shell_state == SHELL_ATTACHED, CHILD_DEADLINE),
-            'тело ребёнка подключилось')
-
-    async def _p_frames_until_child_frame(self, context):
-        """P-кадры до того, в котором приехал кадр ребёнка (журнал пополняют и факты процессов — ждать «записей ≥ 1»
-        мало)."""
-        frames = []
-        stop = time.monotonic() + CHILD_DEADLINE
-        while time.monotonic() < stop:
-            frame = context.try_capture_p_frame()
-            frames.append(frame)
-            if any(record.label == frame_records.LABEL_CHILD_FRAME for record in frame.records):
-                return frames
-            await asyncio.sleep(0.05)
-        self.fail('кадр зеркала ребёнка не пришёл')
-
     @staticmethod
     def _binary_chunks(messages):
         return [chunk for message in messages for chunk in message.chunks_non_atomic() if isinstance(chunk, BinaryChunk)]
@@ -58,12 +36,12 @@ class RequestsStandTest(_SnapshotsMixin, BootstrapStandCase):
         # Окно копии тела — 1 МиБ, не 1 КиБ опоры контрактных тестов: три окна сохраняют нарезку, а три тысячи окон
         # (по акту чтения и акту записи на каждое) не укладывались под нагрузкой в дедлайн удержания отправителя —
         # родитель выбрасывал единицу (тот же механизм, что у стенда толстого ответа процессной комнаты).
-        kernel = self.parent_kernel(snapshot_facts_period=PERIOD, block_chunk_size=1 << 20)
+        kernel = self.parent_kernel(block_chunk_size=1 << 20)
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(
                 None, ToolLaunchParams('boot_cold_body', (('size', str(SIZE)),)), 'process')
-        await self._attached(kernel, room_id)
+        await self.wait_shell_attached(kernel, room_id)
         log = logs[room_id]
         self.assertTrue(await wait_until_async(lambda: 'тело положено' in log, CHILD_DEADLINE), log)
         # §2.9: зеркало привезло тело ссылкой на файл ребёнка, родитель достроил единицу копией в свой своп.
@@ -81,7 +59,7 @@ class RequestsStandTest(_SnapshotsMixin, BootstrapStandCase):
         context = self.context(kernel, notifications=False, through=True, bodies=BODIES_HOT_ONLY, bodies_head=True,
                                processes=PROCESSES_ALL)
         i_frame = context.capture_frame()
-        p_frames = await self._p_frames_until_child_frame(context)
+        p_frames = await self.p_frames_until_child_frames(context)
         with as_module('tester'):
             parent_world = await kernel.snapshots.kernel_materialize_snapshot_async(
                 i_frame.bytes, tuple(frame.bytes for frame in p_frames), None, LoadParams())
@@ -113,4 +91,8 @@ class RequestsStandTest(_SnapshotsMixin, BootstrapStandCase):
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
         # Снимок материализуется в том же мире, где комната ещё жива: её id занят — переименование с WARNING на
         # каждое (ТЗ 1.15ж, пакет 6.9; вердикт 7.4), это и есть штатный исход.
-        self.assert_no_warnings(kernel, allowed=('snapshots.id_renamed',))
+        # Неполный такт сбора перечня — штатное наблюдение по канону 090 (мир, не ответивший к дедлайну, — слепок без него
+        # и `snapshots.facts_partial`): период сбора — по умолчанию, дедлайн запроса — не короче секунд, но под нагрузкой
+        # полного прогона межпроцессный ответ может не уложиться и в него. Полноту проверяет ожидание ребёнка в перечне
+        # выше: ребёнок, который не отвечает никогда, по-прежнему красный.
+        self.assert_no_warnings(kernel, allowed=('snapshots.id_renamed', 'snapshots.facts_partial'))

@@ -107,20 +107,16 @@ class UnloadTest(ModulesAsyncContractCase):
             self.assertEqual([m.state for m in kernel.modules.kernel_get_modules_atomic() if m.name == name],
                              [STATE_UNLOADED])
 
-    async def test_pool_and_async_hooks_are_closed_in_reverse_order(self):
+    async def test_pool_and_subsystems_are_closed_in_reverse_order_of_start(self):
+        """Порядок остановки подсистем наблюдается штатно: `shutdown_order()` — обратный `start_order()`; асинхронная
+        фаза идёт по тому же `reversed(start_order)` (`kernel_shutdown_async`), отдельного признака у неё нет."""
         kernel = self.make_modules_kernel()
         self.load(kernel, 'no_main')
-        closed = []
-        for name in kernel.subsystem_names():
-            subsystem = kernel.subsystem(name)
-            original = subsystem._shutdown_async
-
-            async def hook(name=name, original=original):
-                closed.append(name)
-                await original()
-            subsystem._shutdown_async = hook
+        started = kernel.start_order()
+        self.assertTrue(started)
+        self.assertEqual(kernel.shutdown_order(), (), 'до остановки порядок остановки пуст')
         await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
-        self.assertEqual(closed, list(reversed(kernel.subsystem_names())))
+        self.assertEqual(kernel.shutdown_order(), tuple(reversed(started)))
         self.assertTrue(kernel.multimodal.pool.is_closed)
 
     async def test_a_failing_async_hook_still_finalizes_the_kernel_and_the_waiting_caller_gets_code_1(self):

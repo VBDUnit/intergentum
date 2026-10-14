@@ -5,7 +5,7 @@
 с идентификатором заказа, перекачка после восстановления не дублирует зеркало; загрузка мира с удалённой комнатой —
 оболочка «заказана», ребёнок воскрешён из своей линии вложенных кадров сквозного контекста; горячая загрузка живому
 ребёнку — его мир замещён, процесс не остановлен, корневая — из снимка."""
-from kernel.entities.activity import SHELL_ATTACHED, SHELL_ORDERED, ToolLaunchParams
+from kernel.entities.activity import SHELL_ORDERED, ToolLaunchParams
 from kernel.snapshots import LoadParams
 from tests.contract.kernel.snapshots._support import _SnapshotsMixin
 from tests.stand.bootstrap._support import CHILD_DEADLINE, BootstrapStandCase
@@ -17,12 +17,6 @@ DONOR_DELETED = ('tools.body_finished_after_delete',)
 
 
 class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
-    async def _attached(self, kernel, room_id):
-        self.assertTrue(await wait_until_async(
-            lambda: kernel.activities.kernel_activity_exists_atomic(room_id)
-            and kernel.activities.kernel_get_activity_atomic(room_id).shell_state == SHELL_ATTACHED, CHILD_DEADLINE),
-            'тело ребёнка подключилось')
-
     async def _echoes(self, kernel, room_id, log, phrase):
         with as_module('neighbour'):
             kernel.activities.kernel_add_message_atomic(room_id, text(phrase))
@@ -55,7 +49,7 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
         self.assertEqual(created, room_id)
         shell = kernel.activities.kernel_get_activity_atomic(room_id)
         self.assertEqual((shell.isolation, shell.root_id, shell.shell_state), ('process', root_id, SHELL_ORDERED))
-        await self._attached(kernel, room_id)
+        await self.wait_shell_attached(kernel, room_id)
         log = logs[room_id]
         await self._echoes(kernel, room_id, log, 'после восстановления')
         feed = [message.chunks_non_atomic()[0].text
@@ -73,7 +67,7 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'process')
-        await self._attached(kernel, room_id)
+        await self.wait_shell_attached(kernel, room_id)
         await self._echoes(kernel, room_id, logs[room_id], 'до снимка')
         context = self.context(kernel, notifications=False, through=True)
         i_frame = context.capture_frame()
@@ -95,7 +89,7 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
         self.assertEqual(shell.shell_state, SHELL_ORDERED)
         launch = kernel.rooms.planned_launch(room_id)
         self.assertIsNotNone(launch.snapshot, 'ребёнок заказан своим же снимком')
-        await self._attached(kernel, room_id)
+        await self.wait_shell_attached(kernel, room_id)
         await self._echoes(kernel, room_id, logs[room_id], 'после воскрешения')
         with as_module('neighbour'):
             kernel.activities.kernel_add_message_atomic(room_id, text('стоп'))
@@ -112,7 +106,7 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
         with as_module('tester'):
             kernel.activities.kernel_delete_room_long_atomic(donor)
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'process')
-        await self._attached(kernel, room_id)
+        await self.wait_shell_attached(kernel, room_id)
         log = logs[room_id]
         await self._echoes(kernel, room_id, log, 'до замены')
         with as_module('tester'):

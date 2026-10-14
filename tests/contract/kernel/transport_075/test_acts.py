@@ -133,9 +133,9 @@ class ProcActsTest(TransportAsyncContractCase):
         with as_module('owner'):
             handles = get(act_names.PROC_SPAWN_ACT_NAME).run(parent, None, None, True).value
             deadline = world.monotonic() + DEADLINE
-            while not (world.exists(witness) and world.open_file(witness).read()) and world.monotonic() < deadline:
+            while not (world.exists(witness) and world.read_text(witness)) and world.monotonic() < deadline:
                 await asyncio.sleep(0.02)
-            grandchild = int(world.open_file(witness).read())
+            grandchild = int(world.read_text(witness))
             try:
                 self.assertTrue(get(act_names.PROC_KILL_ACT_NAME).run(handles.process, False).value)
                 while get(act_names.PROC_ALIVE_ACT_NAME).run(handles.process).value and world.monotonic() < deadline:

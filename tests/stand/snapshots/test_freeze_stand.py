@@ -54,7 +54,8 @@ class FreezeStandTest(_SnapshotsMixin, ProcessRoomStandCase):
         room_a, _ = await self._named_child(kernel, 'fa')
         room_b, _ = await self._named_child(kernel, 'fb')
         context = self.context(kernel, notifications=False, through=True)
-        await wait_until_async(lambda: False, 0.5)                       # «создать» дошло до зеркал детей
+        context.capture_frame()
+        await self.p_frames_until_child_frames(context, (room_a.value, room_b.value))     # «создать» дошло до зеркал детей
         _tail, main = await self._frozen_i(kernel, context)
         self.assertEqual(main.kind, FRAME_I)
         self.assertEqual(fr.parse_header(main.records[0]).coherence, (COHERENCE_FROZEN, True, ()))
@@ -77,7 +78,8 @@ class FreezeStandTest(_SnapshotsMixin, ProcessRoomStandCase):
         room_a, _ = await self._named_child(kernel, 'sa')
         room_b, pid_b = await self._named_child(kernel, 'sb')
         context = self.context(kernel, notifications=False, through=True)
-        await wait_until_async(lambda: False, 0.5)
+        context.capture_frame()
+        await self.p_frames_until_child_frames(context, (room_a.value, room_b.value))
         os.kill(pid_b, signal.SIGSTOP)
         self.addCleanup(lambda: os.kill(pid_b, signal.SIGCONT) if process_alive(pid_b, kernel=kernel) else None)
         _tail, main = await self._frozen_i(kernel, context)

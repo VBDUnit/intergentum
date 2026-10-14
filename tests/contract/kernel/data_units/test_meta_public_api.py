@@ -2,34 +2,18 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """`Meta` стоит на `ConcurrentDict` только публичными методами (вердикт архитектора по F-02 ревизии 1.1–1.10;
 арх 006 §5): словарь — потокобезопасная работа с ключами и значениями, мета — области видимости, владение,
-скоупы; хранилище наружу не отдаётся. Хранилище подменяется прокси, который бросает на любом приватном имени."""
+скоупы; хранилище наружу не отдаётся. Что мета не лезет в приватные поля хранилища (`_lock`, `_items`…), стережёт не
+тест, а правило линтера `sync_private_access` (ТЗ 1.15ж, пакет 5.1, T-04); подмены приватного поля в тестах нет."""
 from kernel.activities import REPLACE_ALL
 from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, Meta, MetaAccessError
 from sync.collections_concurrent import ConcurrentDict
 from tests.contract.kernel.data_units._support import UnitsContractCase, as_module, text_message
 
 
-class _PublicOnly:
-    """Прокси хранилища: публичные методы делегируются, приватные имена — ошибка теста."""
-
-    def __init__(self, inner):
-        object.__setattr__(self, '_inner', inner)
-
-    def __getattr__(self, name):
-        if name.startswith('_'):
-            raise AssertionError(f'мета обратилась к приватному имени хранилища: {name}')
-        return getattr(object.__getattribute__(self, '_inner'), name)
-
-
-def _guard(meta):
-    meta._store = _PublicOnly(meta._store)
-    return meta
-
-
 class MetaPublicApiTest(UnitsContractCase):
-    def test_every_operation_goes_through_public_methods(self):
+    def test_every_public_operation_works_over_the_store(self):
         kernel = self.make_units_kernel()
-        meta = _guard(Meta())
+        meta = Meta()
         with as_module('a'):
             meta.set(AREA_GLOBAL, 'g', 1)
             meta.set_many(AREA_LOCAL, (('l1', 1), ('l2', 2)))
@@ -72,7 +56,6 @@ class MetaPublicApiTest(UnitsContractCase):
             message.meta.set(AREA_SEMILOCAL, 'owner_state', 1)
             message_id = acts.kernel_add_message_atomic(root, message)
             stored = acts.kernel_get_message_atomic(root, message_id)
-            _guard(stored.meta)
             source = text_message('new')
             source.meta.set(AREA_GLOBAL, 'kind', 'memo')
             acts.kernel_replace_message_content_atomic(root, message_id, source, REPLACE_ALL)
@@ -81,11 +64,12 @@ class MetaPublicApiTest(UnitsContractCase):
             stored.meta.set(AREA_SEMILOCAL, 'owner_state', 2)         # имя освободилось вместе с ключом
             self.assertEqual(stored.meta.get(AREA_SEMILOCAL, 'owner_state'), 2)
 
-    def test_semilocal_name_race_has_one_holder(self):
-        """Два владельца одновременно заводят полулокальный ключ с одним именем: имя достаётся одному, второй
-        получает отказ владения, а не пишет под своим префиксом рядом."""
+    def test_semilocal_name_taken_by_the_first_owner_is_refused_to_the_second(self):
+        """Два владельца ПО ОЧЕРЕДИ заводят полулокальный ключ с одним именем: имя достаётся первому, второй получает
+        отказ владения, а не пишет под своим префиксом рядом. Тест последовательный; настоящая гонка потоков за имя —
+        `test_meta_ownership.py::test_new_name_goes_to_exactly_one_owner_under_race`."""
         self.make_units_kernel()
-        meta = _guard(Meta())
+        meta = Meta()
         with as_module('a'):
             meta.set(AREA_SEMILOCAL, 'flag', 1)
         with as_module('b'):

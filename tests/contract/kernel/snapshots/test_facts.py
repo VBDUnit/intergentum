@@ -63,7 +63,8 @@ class FactsAndProcessesTest(SnapshotsAsyncContractCase):
         collected_at = facts[FACT_MEMORY][0]
         self.assertIsNotNone(collected_at)
         self.assertLessEqual((frame.time - collected_at).total_seconds(), PERIOD * 20, 'слепок не старше периода с запасом')
-        self.assertTrue(context.try_capture_p_frame().is_degenerate or True)
+        # «P сразу после I вырожден» здесь не проверяется: таймер фактов (PERIOD) может тикнуть между кадрами, и P честно
+        # получит новый слепок. Вырожденный P без фактов проверяется там, где таймера нет: `test_frames.py`.
         before = kernel.snapshots.facts_state().collections
         self.assertTrue(await self.wait_for(lambda: kernel.snapshots.facts_state().collections > before))
         delta = context.try_capture_p_frame()

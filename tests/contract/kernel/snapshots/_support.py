@@ -19,6 +19,7 @@ from kernel.serialization.structural import LABEL_BODY, DetachedUnpackContext
 from kernel.snapshots import CaptureSettings, FRAME_I, FRAME_P, LoadParams, MergeRules, records as frame_records
 from tests._support import fixtures
 from tests._support.fixtures import module_state
+from tests._support.waiting import CHILD_DEADLINE, wait_until_async
 from tests.contract.kernel.tools_manager._support import (ToolsAsyncContractCase, ToolsContractCase, as_activity,
                                                           as_module)
 from tests.contract.sync._support import DEADLINE
@@ -118,6 +119,24 @@ class _SnapshotsMixin:
     def release(kernel, context, module='tester'):
         with as_module(module):
             kernel.snapshots.kernel_release_capture_context_atomic(context)
+
+    async def p_frames_until_child_frames(self, context, rooms=(), seconds=CHILD_DEADLINE):
+        """P-кадры сквозного контекста, пока в них не приехали вложенные кадры детей: всех миров `rooms` (значения
+        идентификаторов комнат) либо, если `rooms` пусто, хотя бы одного. Вложенный кадр ребёнка — признак, что у
+        ребёнка завёлся зеркальный контекст и «создать» до него дошло; журнал пополняют и факты процессов, поэтому
+        ждать «записей ≥ 1» мало. Первый I контекста вызывающий снимает до этого."""
+        frames, seen = [], set()
+        wanted = set(rooms)
+
+        def captured():
+            frame = context.try_capture_p_frame()
+            frames.append(frame)
+            seen.update(frame_records.child_frame_room(record) for record in frame.records
+                        if record.label == frame_records.LABEL_CHILD_FRAME)
+            return wanted <= seen if wanted else bool(seen)
+        if not await wait_until_async(captured, seconds):
+            self.fail(f'кадры зеркал детей не пришли за {seconds} с: ждали {sorted(wanted) or "любого"}, пришли {sorted(seen)}')
+        return frames
 
     # --- разбор кадра ---
 

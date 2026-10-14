@@ -5,7 +5,6 @@
 `keep_alive` — снос корневой и выход; с `keep_alive` — комната живёт; `finish` — снос; смерть корневой — остановка
 с кодом 0; неудача создания корневой — CRITICAL и ненулевой код; таймаут ожидания `launch_params` — ERROR и ненулевой
 код. Настоящие процессы `python -m launch.main`."""
-import asyncio
 import os
 import signal
 import unittest
@@ -148,10 +147,16 @@ class ChannelRootTest(BootstrapStandCase):
 
     async def test_delete_from_outside_sends_finish_and_the_child_exits(self):
         kernel = self.parent_kernel()
+        logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'process')
-        self.assertTrue(await wait_until_async(lambda: kernel.rooms.channel_of(room_id) is not None, CHILD_DEADLINE))
-        await asyncio.sleep(0.5)                                         # ребёнок успел поднять корневую
+        await self.wait_shell_attached(kernel, room_id)
+        # «Подключено» — канал открыт, но заказ корневой ещё может быть в пути (снос раньше заказа — другой сценарий,
+        # ребёнок выходит с 0, не дойдя до корневой). Эхо пробы доказывает: корневая поднята и читает вход.
+        with as_module('neighbour'):
+            kernel.activities.kernel_add_message_atomic(room_id, text('проба-905'))
+        self.assertTrue(await wait_until_async(lambda: 'эхо: проба-905' in logs[room_id], CHILD_DEADLINE),
+                        'корневая ребёнка поднята и слушает вход')
         with as_module('tester'):
             kernel.activities.kernel_delete_room_long_atomic(room_id)
         self.assertTrue(await wait_until_async(lambda: kernel.rooms.exit_code_of(room_id) is not None, CHILD_DEADLINE))
@@ -159,15 +164,22 @@ class ChannelRootTest(BootstrapStandCase):
 
     async def test_orphan_on_the_real_bootstrap_destroys_itself(self):
         kernel = self.parent_kernel()
+        logs = self.mirror_log(kernel)
         with as_module('tester'):
-            room_id = kernel.activities.kernel_create_agent_room_atomic(None, AgentActivityParams(), 'process')
-        self.assertTrue(await wait_until_async(lambda: kernel.rooms.channel_of(room_id) is not None, CHILD_DEADLINE))
-        await asyncio.sleep(0.5)
+            room_id = kernel.activities.kernel_create_agent_room_atomic(
+                None, AgentActivityParams(start_messages=(text(RAISED_MARK),)), 'process')
+        await self.wait_shell_attached(kernel, room_id)
+        # Закрытие записи раньше заказа корневой — другой исход (канал закрылся до `launch_params`, код не ноль). Стартовое
+        # сообщение корневой ребёнок проецирует наверх, как только она создана: его возврат — признак «корневая поднята».
+        self.assertTrue(await wait_until_async(lambda: RAISED_MARK in logs[room_id], CHILD_DEADLINE),
+                        'корневая ребёнка поднята и проецирует ленту')
         kernel.rooms.channel_of(room_id).close_write()
         await self.gone(kernel, room_id)
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'сирота вышел сам, штатно')
 
 
+#: Стартовое сообщение агентной корневой: ребёнок проецирует его наверх сразу после создания корневой.
+RAISED_MARK = 'корневая поднята-905'
 #: Залп сообщений корня перед сигналом остановки: очередь вывода проекции заведомо не пуста, когда приходит сигнал.
 FLOOD = 509
 #: Прощание фикстуры `boot_tools` на её стадии подготовки к выгрузке (её `tools.FAREWELL`; фикстура импортируема

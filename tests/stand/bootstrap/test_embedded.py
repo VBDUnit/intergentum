@@ -9,6 +9,7 @@ import asyncio
 import sys
 import threading
 
+from sync.tasks import spawn_task
 from sync.threads import spawn_thread
 from tests._support.waiting import DEADLINE
 from tests.contract.sync._support import deadline_sanity
@@ -59,11 +60,33 @@ class EmbeddedBootstrapTest(BootstrapStandCase):
             await self._call(kernel, 'start_root_room', {'kind': 'tool', 'name': 'boot_keeper'})
         self.assertIn('корнев', str(caught.exception))
 
-    async def test_concurrent_kicks_make_one_room(self):
+    async def test_kicks_queued_in_one_loop_make_one_room(self):
+        """Пять пинков корутинами одного цикла: они чередуются на `await`, но не идут одновременно — это проверка
+        очереди ожидающих исхода первого, а не гонки; гонка из разных потоков — следующий тест."""
         kernel = self._embedded()
         await wait_until_async(lambda: self.notifications(kernel, 'bootstrap.embedded'))
         results = await asyncio.gather(*(self._call(kernel, 'start_root_room', ECHO_ROOT) for _ in range(5)))
         self.assertEqual(len(set(results)), 1)
+
+    async def test_kicks_from_different_threads_through_a_gate_make_one_room(self):
+        """Пинки уходят из пяти потоков разом: ворота (барьер) держат всех, пока не соберутся все пятеро, затем
+        каждый ставит задачу пинка в цикл ядра. Право поднять корневую — атомарное (`START_CLAIM`), поэтому комната
+        одна, остальные получают её идентификатор."""
+        kernel = self._embedded()
+        await wait_until_async(lambda: self.notifications(kernel, 'bootstrap.embedded'))
+        loop = asyncio.get_running_loop()
+        count = 5
+        gate = threading.Barrier(count)
+
+        def kick(index):
+            gate.wait(DEADLINE)
+            return spawn_task(lambda: self._call(kernel, 'start_root_room', ECHO_ROOT), name=f'kick-{index}-905', loop=loop)
+        threads = [spawn_thread(lambda index=index: kick(index), sanity=deadline_sanity(), name=f'kicker-{index}-905')
+                   for index in range(count)]
+        handles = [await thread.result_async(deadline_sanity()) for thread in threads]
+        results = [await handle.result_async(deadline_sanity()) for handle in handles]
+        self.assertEqual(len(set(results)), 1, 'одна комната на пять пинков из пяти потоков')
+        self.assertEqual(kernel.modules.kernel_call_module_function_atomic('bootstrap', 'get_root_room'), results[0])
 
     async def test_kick_with_a_missing_tool_raises_and_does_not_stop_the_host(self):
         kernel = self._embedded()

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.11г §1 п.26: удаление эффектора во время работы — атомарное отказывает «занят», асинхронное сразу запрещает
 новые запуски, дожидается работающих (открытый сеанс, задача в пуле) и снимает; удаление себя изнутри — отказ;
-гонка «вход против удаления» без проскока."""
+порядок «вход против удаления» без проскока (чередование корутин; детерминированная гонка — ячейка с подножкой)."""
 import asyncio
 
 from kernel.multimodal import (EXECUTION_POOL_ONLY, EffectorExecutionError, EffectorInUseError,
@@ -53,7 +53,10 @@ class EffectorDeleteTest(MultimodalAsyncCase):
                     with self.assertRaises(EffectorRegistrationError):
                         await within(kernel.multimodal.kernel_delete_effector_async('processor_text_frames'))
 
-    async def test_race_between_entry_and_deletion(self):
+    async def test_no_run_slips_through_after_the_deletion_in_a_coroutine_interleaving(self):
+        """Корутины одного цикла чередуются на `await`: удаление встаёт между запусками. Это проверка порядка «после
+        удаления ни одного входа», а не гонка потоков; детерминированная гонка «вход против удаления» — в
+        `BusyCellProtocolTest` (ячейка с подножкой)."""
         kernel = self.make_kernel()
         upper = self.register(kernel, self.processor())
         outcomes = []

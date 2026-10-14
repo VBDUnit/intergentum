@@ -12,6 +12,7 @@ from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.message import Message
 from kernel.events import FORM_SYNC
 from kernel.transport import ChildProcess, TransportClosedError
+from tests._support import world
 from tests._support.processes import process_alive
 from tests.contract.kernel.transport_075._support import (QUANTUM, TransportAsyncContractCase, as_module, payload,
                                                           text_only)
@@ -243,10 +244,10 @@ class TerminateTest(TransportAsyncContractCase):
             child = await ChildProcess.spawn_async(kernel, _tree_child(pid_file), new_group=True, name='tree')
         self.addAsyncCleanup(close_as_owner_without_link, child)
         deadline = asyncio.get_running_loop().time() + CHILD_DEADLINE
-        while not os.path.exists(pid_file) or not open(pid_file).read():
+        while not os.path.exists(pid_file) or not world.read_text(pid_file):
             self.assertLess(asyncio.get_running_loop().time(), deadline, 'внук не родился')
             await asyncio.sleep(QUANTUM)
-        grandchild = int(open(pid_file).read())
+        grandchild = int(world.read_text(pid_file))
         with as_module('owner'):
             code = await within(child.terminate_async(QUANTUM * 2))
         self.assertIsNotNone(code, 'убитый процесс отдаёт код выхода')
