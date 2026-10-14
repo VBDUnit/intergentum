@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "a6458e116b840476edc678d76284cd4d"
+kernel_hash = "d215962860f590dfafee25e6383438d0"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -63,7 +63,7 @@ kernel_hash = "a6458e116b840476edc678d76284cd4d"
 "kernel/channels/kinds.py" = "45cc05359a2489c8b839bf043080ad61"
 "kernel/channels/manager.py" = "bccc8a42c4b6c79a63118205ea77e716"
 "kernel/channels/node.py" = "5da32eda1d2eaa02316b94979be20b7b"
-"kernel/channels/projection.py" = "76d7905796a09f168dfe34ce765726e8"
+"kernel/channels/projection.py" = "4e4abea2d6362c8bb5019a3aa380d4ee"
 "kernel/channels/requests.py" = "04241840610d774a7218256c1dc15a43"
 "kernel/channels/routing.py" = "b8fbc93be2708f47496d0ada07e270f4"
 "kernel/channels/scopes.py" = "65fd4646b251de91a37f2ebbceb34270"

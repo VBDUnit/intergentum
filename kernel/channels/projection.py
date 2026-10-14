@@ -18,7 +18,8 @@
 - **Политика потолка** (`OutboxPolicy`): вытеснить старейшее, отказать новому — или (собеседник не читает) закрыть
   канал с причиной; доли потолка, на переходе через которые — доклад «отстаёт», по одному на долю.
 - **Вход.** Читатель-задача (`reader_async`) снимает сообщения собеседника и отдаёт их `deliver` владельца под флагом
-  проекции; конец потока — `on_input_end` владельца.
+  проекции; `deliver` может быть асинхронным — читатель ждёт его там же, под флагом, и следующее сообщение не читает,
+  пока прежнее не доставлено (порядок входа); конец потока — `on_input_end` владельца.
 - **Финиш.** `finish()` — писатель выписывает накопленное и выходит (подготовка модуля к выгрузке).
 
 Доклады — вызываемые владельца (`ProjectionReports`): коды и тексты оповещений у владельца (у ядра — `rooms.*`, у
@@ -29,6 +30,7 @@ import asyncio
 import contextlib
 import contextvars
 import dataclasses
+import inspect
 from typing import Callable, Optional
 
 from kernel.blocks.errors import BlockError
@@ -237,11 +239,6 @@ class FeedProjection:
         finally:
             _PUMPING.reset(token)
 
-    def pump_in(self, message):
-        """Сообщение собеседника — владельцу под флагом проекции: его обработчик «добавлено» не вернёт его в канал."""
-        with self.pumping_scope():
-            return self._deliver(message)
-
     async def reader_async(self):
         """Читатель до конца входа: сообщения собеседника — `deliver` владельца; конец потока — `on_input_end`."""
         if self._deliver is None:
@@ -256,7 +253,10 @@ class FeedProjection:
                 return
             except StdioHandleClosedError:
                 return                           # владелец выгружен: вход не кончился, его просто некому читать
-            self.pump_in(message)
+            with self.pumping_scope():
+                result = self._deliver(message)
+                if inspect.isawaitable(result):
+                    await result
 
     def debug_snapshot(self):
         return {'name': self.name, 'outbox': self._outbox.size(), 'limit': self.policy.limit,
