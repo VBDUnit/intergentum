@@ -110,6 +110,8 @@ GLOBAL_VAR_OPEN_ACT_NAME = 'global.var.open'
 GLOBAL_VAR_CLOSE_ACT_NAME = 'global.var.close'
 GLOBAL_VAR_MAINTAIN_ACT_NAME = 'global.var.maintain'
 GLOBAL_VAR_STATS_ACT_NAME = 'global.var.stats'
+#: Слепок для зеркала: пары и поколение одним захватом (ТЗ 1.15ж, пакет 6.6).
+GLOBAL_VAR_MIRROR_SNAPSHOT_ACT_NAME = 'global.var.mirror_snapshot'
 GLOBAL_VAR_KERNEL_SET_ACT_NAME = 'global.var.kernel_set'
 GLOBAL_VAR_GET_ACT_NAME = 'global.var.get'
 GLOBAL_VAR_TRY_GET_ACT_NAME = 'global.var.try_get'

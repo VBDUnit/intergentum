@@ -271,10 +271,10 @@ class KernelChannelManager(KernelSubsystem):
         единица присоединения одной атомарной операцией (ТЗ 1.15ж, пакет 1.17): пары, кодирование и постановка в
         очередь канала под `KernelLock`. Сток журнала глобальных зеркалирует записи волнами под тем же замком, поэтому
         волна о записи, сделанной до слепка, не встаёт в очередь раньше слепка со старым значением. Пересылку чужих
-        волн из потоков читателей замок не упорядочивает — это поколение хранилища (пакет 6.6). Вернуть длину
-        единицы в байтах."""
-        pairs = self._kernel.globals.kernel_global_get_pairs_atomic()
-        return self.send_object_to(GlobalsSnapshot(tuple(pairs)), (channel,))
+        волн из потоков читателей замок не упорядочивает: слепок несёт поколение зеркала, снятое одним захватом с
+        парами, и ребёнок применяет только волны новее (пакет 6.6). Вернуть длину единицы в байтах."""
+        store, generation, pairs = self._kernel.globals.mirror_snapshot()
+        return self.send_object_to(GlobalsSnapshot(tuple(pairs), tuple(store), generation), (channel,))
 
     @atomic_operation('channels.detach_world')
     def kernel_detach_world_channel_atomic(self, name):

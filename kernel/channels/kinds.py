@@ -110,15 +110,24 @@ class Finish:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class GlobalsSnapshot:
-    """Начальный слепок глобальных контейнерному ребёнку одним объектом (бутстрап §18): пары «имя — значение»."""
+    """Начальный слепок глобальных контейнерному ребёнку одним объектом (бутстрап §18): пары «имя — значение»,
+    идентичность пары хранилищ-источника и её поколение зеркала на момент слепка (ТЗ 1.15ж, пакет 6.6) — пары и
+    поколение сняты одним захватом."""
 
     pairs: tuple = ()
+    store: tuple = ()
+    generation: int = 0
 
     def __post_init__(self):
         # Только кортеж (ТЗ 1.15ж, пакет 4.5: SER-06): список при восстановлении — пустая заготовка до конца обхода,
         # слепок из него вышел бы пустым молча.
         if type(self.pairs) is not tuple:
             raise TypeError(f'GlobalsSnapshot: pairs — кортеж пар, получено {type(self.pairs).__name__}')
+        if type(self.store) is not tuple:
+            raise TypeError(f'GlobalsSnapshot: store — кортеж идентичности хранилища, получено '
+                            f'{type(self.store).__name__}')
+        if isinstance(self.generation, bool) or not isinstance(self.generation, int) or self.generation < 0:
+            raise TypeError(f'GlobalsSnapshot: generation — неотрицательное целое, получено {self.generation!r:.40}')
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -407,12 +416,14 @@ def _unpack_finish(record, context):
 
 
 def _pack_snapshot(snapshot, context):
-    return Record(LABEL_GLOBALS_SNAPSHOT, (VERSION, context.pack_value_non_atomic(snapshot.pairs)))
+    return Record(LABEL_GLOBALS_SNAPSHOT, (VERSION, context.pack_value_non_atomic(snapshot.pairs),
+                                           context.pack_value_non_atomic(snapshot.store), snapshot.generation))
 
 
 def _unpack_snapshot(record, context):
-    _version, pairs = _fields(record, 2, 'слепка глобальных')
-    return GlobalsSnapshot(context.unpack_value_non_atomic(pairs))      # не кортеж в записи — TypeError, не тишина
+    _version, pairs, store, generation = _fields(record, 4, 'слепка глобальных')
+    # Не кортеж в записи — TypeError, не тишина.
+    return GlobalsSnapshot(context.unpack_value_non_atomic(pairs), context.unpack_value_non_atomic(store), generation)
 
 
 KINDS = (
@@ -422,7 +433,7 @@ KINDS = (
                   entity_types=(LaunchParams,)),
     StructureKind(LABEL_FINISH, VERSION, _pack_finish, _unpack_finish, entity_types=(Finish,)),
     StructureKind(LABEL_GLOBALS_SNAPSHOT, VERSION, _pack_snapshot, _unpack_snapshot, entity_types=(GlobalsSnapshot,),
-                  children=lambda snapshot: (snapshot.pairs,)),
+                  children=lambda snapshot: (snapshot.pairs, snapshot.store)),
     StructureKind(LABEL_APPLY_SNAPSHOT, VERSION, _pack_apply, _unpack_apply, entity_types=(ApplySnapshot,)),
     StructureKind(LABEL_CAPTURE_COMMAND, VERSION, _pack_command, _unpack_command, entity_types=(CaptureCommand,)),
     StructureKind(LABEL_CHILD_FRAME_OBJECT, VERSION, _pack_child_frame, _unpack_child_frame, entity_types=(ChildFrame,)),

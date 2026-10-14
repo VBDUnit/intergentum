@@ -43,6 +43,14 @@ MIRROR_WAVE = 'global_var_changed'
 #: (его идентичность вычислима из идентичности хранилища: pid корня — её часть), поточный обработчик у корня с
 #: отложенным ответчиком, ответ — статус слота доски после обслуживания; сама доска — в сегменте, как и была.
 FAT_REQUEST = 'globals.fat'
+#: Запрос слепка зеркала у корня хранилища-источника (ТЗ 1.15ж, пакет 6.6): дыра в нумерации волн, не закрывшаяся за
+#: срок `globals_mirror_gap_timeout`, и страховка контейнера после старта. Нагрузка — `{store, since}` (`since` —
+#: последнее поколение, которое получатель уже покрыл, или `None`); ответ — `{store, generation, pairs}`, где `pairs`
+#: — `None`, если у источника с `since` ничего нового.
+GLOBALS_SNAPSHOT_REQUEST = 'globals.snapshot'
+KEY_SINCE = 'since'
+KEY_GENERATION = 'generation'
+KEY_PAIRS = 'pairs'
 KEY_STORE = 'store'
 KEY_PID = 'pid'
 KEY_TOKEN = 'token'
@@ -54,10 +62,19 @@ FAT_ANSWER_REFUSED = 'refused'
 FAT_ANSWER_PENDING = 'pending'
 
 
-def mirror_wave_payload(store, name, value=None, deleted=False):
+def mirror_wave_payload(store, name, value=None, deleted=False, *, generation):
     """Нагрузка волны зеркалирования: идентичность хранилища-источника `(имя, pid корня, жетон)`, имя (casefold),
-    значение или признак удаления."""
-    return {'store': tuple(store), 'name': name, 'value': None if deleted else value, 'deleted': bool(deleted)}
+    значение или признак удаления, поколение зеркала источника после изменения (ТЗ 1.15ж, пакет 6.6)."""
+    check_generation(generation, 'поколение волны зеркала')
+    return {'store': tuple(store), 'name': name, 'value': None if deleted else value, 'deleted': bool(deleted),
+            'generation': generation}
+
+
+def check_generation(value, what):
+    """Поколение зеркала — неотрицательное целое (не `bool`); иное — `TypeError` с именем поля."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise TypeError(f'{what} — неотрицательное целое, получено {value!r:.40}')
+    return value
 
 
 def store_root_identity(store):

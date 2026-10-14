@@ -83,3 +83,20 @@ class PauseTest(GlobalsContractCase):
         manager.kernel_resume_world_atomic()
         manager.kernel_resume_world_atomic()
         self.assertIs(act(kernel, 'global.var.get', 'kernel_pause'), False)
+
+
+class MirrorGenerationAcrossProcessesTest(GlobalsContractCase):
+    """ТЗ 1.15ж, пакет 6.6: поколение зеркала — в сегменте, не в процессе: писатели двух процессов растят один
+    счётчик межпроцессным замком, без потерь и повторов (каждое изменение — ровно +1)."""
+
+    def test_writers_of_two_processes_share_one_counter_without_losses(self):
+        """Ребёнок пишет обычное хранилище, корень — ядерное: замки переменных у них разные, общий у них только
+        замок поколения — без него прибавления терялись бы."""
+        kernel = self.make_globals_kernel()
+        before = kernel.globals.mirror_snapshot()[1]
+        child = Child(self, kernel.globals.segment_name, 'increment', 'gen_shared', 4, 500).start()
+        for value in range(2000):
+            act(kernel, 'global.var.kernel_set', 'kernel_gen_root', value)
+        self.assertEqual(child.result(), 2000)
+        self.assertEqual(act(kernel, 'global.var.get', 'gen_shared'), 2000)
+        self.assertEqual(kernel.globals.mirror_snapshot()[1] - before, 4000, 'каждое изменение — ровно одно поколение')

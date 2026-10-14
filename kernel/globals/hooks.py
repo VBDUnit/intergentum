@@ -17,6 +17,7 @@
 import contextvars
 import dataclasses
 
+from kernel.globals.values import is_store_local_name
 from sync.collections_concurrent import ConcurrentQueue
 
 #: Изменение, которое сейчас пишется, не зеркалировать: оно применено из волны зеркалирования (анти-эхо по построению —
@@ -41,6 +42,8 @@ class GlobalChange:
     has_previous: bool = False
     #: Не зеркалировать (применено из волны или факт процесса) — в событие идёт, в рассылку нет.
     mirrored: bool = False
+    #: Поколение зеркала пары хранилищ после изменения (ТЗ 1.15ж, пакет 6.6); `None` — волной не едет.
+    generation: int | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -83,10 +86,16 @@ class GlobalsHooks:
     def drain_reads(self):
         return self._reads.drain()
 
-    def note_change(self, name, value, deleted, initiator, previous=None, has_previous=False):
+    @staticmethod
+    def mirrors(name):
+        """Уйдёт ли изменение имени волной зеркала: не применено из волны, не факт процесса, не значение хранилища.
+        Тело акта спрашивает ДО изменения — по ответу хранилище растит поколение зеркала (ТЗ 1.15ж, пакет 6.6)."""
+        return not SKIP_MIRROR.get() and not is_store_local_name(name)
+
+    def note_change(self, name, value, deleted, initiator, previous=None, has_previous=False, *, generation=None):
         """Запись об изменении — под воротами хранилища (замков не берёт, не ждёт); побудка стока — `wake()` снаружи."""
         self._changes.enqueue(GlobalChange(name, value, deleted, initiator, previous, has_previous,
-                                           SKIP_MIRROR.get()))
+                                           SKIP_MIRROR.get(), generation))
         hooks = self.snapshot_hooks
         if hooks is not None:
             hooks.note_global_change(name, value, deleted, has_previous, previous)

@@ -31,7 +31,7 @@ class MirroringTest(ChannelsAsyncContractCase):
         kernel, _ = self.make_channels_kernel()
         _first, first_peer = self.world(kernel, 'first')
         _second, second_peer = self.world(kernel, 'second')
-        wave = Wave(token_bytes(), MIRROR_WAVE, mirror_wave_payload(_foreign_store(), 'from_container', 'привет'))
+        wave = Wave(token_bytes(), MIRROR_WAVE, mirror_wave_payload(_foreign_store(), 'from_container', 'привет', generation=1))
         first_peer.send_object(wave)
         self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_try_get_atomic('from_container')
                                    == (True, 'привет')), 'чужое хранилище — применено')
@@ -42,14 +42,14 @@ class MirroringTest(ChannelsAsyncContractCase):
     async def test_kernel_names_ride_the_mirror_too(self):
         kernel, _ = self.make_channels_kernel()
         _child, peer = self.world(kernel)
-        peer.send_object(Wave(token_bytes(), MIRROR_WAVE, mirror_wave_payload(_foreign_store(), 'kernel_pause', True)))
+        peer.send_object(Wave(token_bytes(), MIRROR_WAVE, mirror_wave_payload(_foreign_store(), 'kernel_pause', True, generation=1)))
         self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_try_get_atomic('kernel_pause') == (True, True)),
                         'пауза доезжает в мир с другим хранилищем зеркалом')
 
     async def test_own_store_wave_is_not_applied(self):
         kernel, _ = self.make_channels_kernel()
         _child, peer = self.world(kernel)
-        own = mirror_wave_payload(kernel.globals.store_identity, 'same_store_value', 'не применять')
+        own = mirror_wave_payload(kernel.globals.store_identity, 'same_store_value', 'не применять', generation=1)
         peer.send_object(Wave(token_bytes(), MIRROR_WAVE, own))
         self.assertTrue(await wait_until_async(lambda: kernel.channels.dedup.size() >= 1))
         self.assertEqual(kernel.globals.kernel_global_try_get_atomic('same_store_value'), (False, None),
@@ -61,7 +61,7 @@ class MirroringTest(ChannelsAsyncContractCase):
             kernel.globals.kernel_global_set_atomic('doomed', 1)
         _child, peer = self.world(kernel)
         peer.send_object(Wave(token_bytes(), MIRROR_WAVE,
-                              mirror_wave_payload(_foreign_store(), 'doomed', deleted=True)))
+                              mirror_wave_payload(_foreign_store(), 'doomed', deleted=True, generation=1)))
         self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_try_get_atomic('doomed') == (False, None)))
 
 
@@ -86,7 +86,7 @@ class EarlySnapshotTest(ChannelsAsyncContractCase):
         from tests.contract.kernel.process_rooms._support import memory_endpoint_pair, settings
         protocol = NativeTransportProtocol(pack_modes=PackModes(recipient=RECIPIENT_PROCESS_WITH_KERNEL),
                                            unpack_context=DetachedUnpackContext())
-        data, _holds = protocol.encode_object(GlobalsSnapshot((('early_bird', 'успел'),)))
+        data, _holds = protocol.encode_object(GlobalsSnapshot((('early_bird', 'успел'),), store=('fm_parent_early', 1992, 5), generation=9))
         kernel_side, peer_side = memory_endpoint_pair('early')
         peer_side.write_all(data)                                # до сборки ядра — уже в канале
         kernel = Kernel(settings=settings(block_swap_dir=self.tmp_dir()),
@@ -126,6 +126,6 @@ class StoreLocalNamesTest(ChannelsAsyncContractCase):
     async def test_foreign_wave_with_a_local_name_is_not_applied(self):
         kernel, _ = self.make_channels_kernel()
         _child, peer = self.world(kernel)
-        peer.send_object(Wave(token_bytes(), MIRROR_WAVE, mirror_wave_payload(_foreign_store(), 'local_path', '/x')))
+        peer.send_object(Wave(token_bytes(), MIRROR_WAVE, mirror_wave_payload(_foreign_store(), 'local_path', '/x', generation=1)))
         self.assertTrue(await wait_until_async(lambda: kernel.channels.dedup.size() >= 1))
         self.assertEqual(kernel.globals.kernel_global_try_get_atomic('local_path'), (False, None))

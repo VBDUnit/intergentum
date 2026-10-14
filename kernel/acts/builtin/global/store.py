@@ -28,7 +28,7 @@ from sync.shared_memory import FileRangeMutex, LockFile, SharedReadWriteLock, Sh
 
 from .catalog import Catalog, name_hash, pack_place, unpack_place
 from .cluster import ClusterView
-from .layout import (BLOCK_HEADER, CATALOG_MUTEX_INDEX, CLUSTER_MAGIC, CLUSTER_MUTEX_BASE, CONTROL_MAGIC, F64,
+from .layout import (BLOCK_HEADER, CATALOG_MUTEX_INDEX, GENERATION_MUTEX_INDEX, H_MIRROR_GENERATION, WORD, CLUSTER_MAGIC, CLUSTER_MUTEX_BASE, CONTROL_MAGIC, F64,
                      FLAG_CLOSING, H_CATALOG_CAPACITY, H_CLUSTER_BYTES, H_FLAGS, H_LONG_HOLD, H_KIND,
                      H_LOCK_PATH_LENGTH, H_MAGIC, H_MAX_CLUSTERS, H_MAX_FREE, H_MIN_FREE, H_READER_SLOTS,
                      H_ROOT_HEARTBEAT, H_ROOT_PID, H_ROOT_TOKEN, HEADER_BYTES, PATH_AREA,
@@ -54,6 +54,9 @@ LEVEL_POOL = 100_002
 LEVEL_STATE = 100_003
 #: Полоса уровней ядерного хранилища — выше обычного: согласованная пачка из обоих хранилищ берёт обычное первым.
 LEVEL_BAND = {KIND_ORDINARY: 0, KIND_KERNEL: 10}
+#: Замок поколения зеркала — лист над листьями обеих полос: его берут, держа замок изменяемой переменной (кластер или
+#: каталог любого из двух хранилищ), на время чтения-прибавления-записи одного слова.
+LEVEL_GENERATION = 100_020
 #: Ворота процесса — внешние ко всем замкам хранилищ (пачка из двух хранилищ берёт ворота обоих ДО их замков).
 LEVEL_GATE = {KIND_ORDINARY: 99_990, KIND_KERNEL: 99_991}
 
@@ -70,6 +73,51 @@ def encode_payload(folded, blob):
 def decode_payload(payload):
     length = int.from_bytes(payload[:2], 'little')
     return payload[2:2 + length].decode('utf-8'), payload[2 + length:]
+
+
+class MirrorGeneration:
+    """Поколение зеркала пары хранилищ (ТЗ 1.15ж, пакет 6.6): слово в шапке обычного хранилища и межпроцессный
+    замок на него. Писателей много (процессы одной машины), поэтому счётчик — в сегменте, не в процессе.
+
+    `advance` зовут ВНУТРИ критической секции изменения — пока держится замок изменяемой переменной (кластер на месте,
+    каталог при переезде и удалении): два изменения одного имени получают поколения в порядке самих изменений, а
+    согласованный слепок (замки на чтение всех кластеров и каталога) видит слово, которое не растёт под ним."""
+
+    __slots__ = ('_buf', '_mutex')
+
+    def __init__(self, control, lock_file, name):
+        self._buf = control.buf
+        self._mutex = FileRangeMutex(lock_file, GENERATION_MUTEX_INDEX, name=f'{name}.generation',
+                                     level=LEVEL_GENERATION)
+
+    def advance(self, sanity):
+        """+1 под замком поколения; вернуть новое значение."""
+        with self._mutex.held(sanity):
+            value = WORD.unpack_from(self._buf, H_MIRROR_GENERATION)[0] + 1
+            WORD.pack_into(self._buf, H_MIRROR_GENERATION, value)
+        return value
+
+    def current(self):
+        """Текущее значение — одно выровненное слово (запись целиком, см. шапку раскладки)."""
+        return WORD.unpack_from(self._buf, H_MIRROR_GENERATION)[0]
+
+
+class _Commit:
+    """Отметка одной мутации: растить ли поколение зеркала и что получилось — по вызову, не полем хранилища (ворота
+    процесса отпускаются посреди переезда, пока ребёнок ждёт кусок, и соседний поток успел бы переписать поле)."""
+
+    __slots__ = ('_store', '_advance', 'generation')
+
+    def __init__(self, store, advance):
+        self._store = store
+        self._advance = advance
+        self.generation = None
+
+    def done(self):
+        """Изменение легло в память — под замком изменяемой переменной."""
+        if self._advance:
+            store = self._store
+            self.generation = store.generation.advance(store.sanity)
 
 
 class GlobalStore:
@@ -107,7 +155,13 @@ class GlobalStore:
         self._gate = Lock(f'{name}.gate', level=LEVEL_GATE[kind], floor_check=False)
         self._gate_holders_alive = holders_alive_sanity(self._gate)
         self.hooks = None
+        #: Поколение зеркала пары: своё у обычного хранилища, ядерное получает ссылку на него (`share_generation`).
+        self.generation = MirrorGeneration(control, lock_file, name) if kind == KIND_ORDINARY else None
         self._closed = False
+
+    def share_generation(self, owner):
+        """Ядерное хранилище считает поколение счётчиком обычного: волна несёт идентичность пары."""
+        self.generation = owner.generation
 
     # --- рождение и подключение ---
 
@@ -384,46 +438,53 @@ class GlobalStore:
     # порядок записей там равен порядку изменений по построению. Ворота — лист иерархии замков: `after` не берёт
     # замков коллекций и не ждёт (неблокирующие очереди — можно).
 
-    def write(self, folded, blob, after=None):
+    # `advance=True` — изменение уходит волной зеркала: поколение пары растёт внутри критической секции изменения, а
+    # `after` получает вторым аргументом новое поколение (`None` — не росло: ничего не изменилось или не просили).
+
+    def write(self, folded, blob, after=None, advance=False):
         """Записать блоб 078 значения."""
         with self._gate.held(self.sanity):
-            result = self._write_unguarded(folded, blob)
+            commit = _Commit(self, advance)
+            result = self._write_unguarded(folded, blob, commit)
             if after is not None:
-                after(result)
+                after(result, commit.generation)
             return result
 
-    def remove(self, folded, after=None):
+    def remove(self, folded, after=None, advance=False):
         """Удалить → было ли."""
         with self._gate.held(self.sanity):
-            removed = self._remove_unguarded(folded)
+            commit = _Commit(self, advance)
+            removed = self._remove_unguarded(folded, commit)
             if after is not None:
-                after(removed)
+                after(removed, commit.generation)
             return removed
 
-    def update(self, folded, compute, after=None):
+    def update(self, folded, compute, after=None, advance=False):
         """Interlocked над одной переменной → результат `compute` (он может быть позван дважды — быстрый путь и путь
         через каталог; `after` — ровно один раз, с итогом)."""
         with self._gate.held(self.sanity):
-            result = self._update_unguarded(folded, compute)
+            commit = _Commit(self, advance)
+            result = self._update_unguarded(folded, compute, commit)
             if after is not None:
-                after(result)
+                after(result, commit.generation)
             return result
 
-    def _write_unguarded(self, folded, blob):
+    def _write_unguarded(self, folded, blob, commit=None):
         """Записать блоб 078 значения: на месте (copy-on-write в том же кластере) или создать/переселить."""
         self._check_open()
+        commit = commit if commit is not None else _Commit(self, False)
         payload = encode_payload(folded, blob)
         hashed = name_hash(folded)
-        if self._replace_in_place(folded, hashed, payload):
+        if self._replace_in_place(folded, hashed, payload, commit):
             return
-        self._place(folded, hashed, lambda _found, _old: payload)
+        self._place(folded, hashed, lambda _found, _old: payload, commit)
 
     def _need(self, payload):
         need = align8(BLOCK_HEADER + len(payload))
         fat = need > self.cluster_bytes - ClusterView.overhead(False, self.cluster_bytes)
         return need, fat
 
-    def _replace_in_place(self, folded, hashed, payload):
+    def _replace_in_place(self, folded, hashed, payload, commit):
         self._catalog(False)
         try:
             found = self._locate(folded, hashed, True)
@@ -436,6 +497,7 @@ class GlobalStore:
                 view = self.pool.view(index)
                 if view.replace(handle, payload):
                     self.pool.note_usage(view)
+                    commit.done()
                     return True
                 return False
             finally:
@@ -443,7 +505,7 @@ class GlobalStore:
         finally:
             self._release_catalog(False)
 
-    def _place(self, folded, hashed, make_payload):
+    def _place(self, folded, hashed, make_payload, commit):
         """Под write-замком каталога: создать или переселить. `make_payload(found, old_blob)` → нагрузка | `None`
         (не писать). Место под нагрузку заказывается у пула ДО замков; не хватило — повтор."""
         need, fat = None, False
@@ -467,6 +529,7 @@ class GlobalStore:
                 index, handle = target
                 if found is None:
                     self.catalog.insert(hashed, pack_place(index, handle))
+                    commit.done()
                     return None
                 slot, old_index, old_handle, _old, _lock = found
                 if (index, handle) != (old_index, old_handle):
@@ -476,6 +539,7 @@ class GlobalStore:
                     self.pool.note_usage(old)
                     if old.live_count() == 0:
                         self.pool.release(old_index)
+                commit.done()
                 return None
             finally:
                 for lock in reversed(held):
@@ -523,9 +587,10 @@ class GlobalStore:
                                        f'({len(payload)} байт) — рассогласование расчёта размера')
         return index, handle
 
-    def _remove_unguarded(self, folded):
+    def _remove_unguarded(self, folded, commit=None):
         """Удалить → было ли. Сначала ручка, потом надгробие каталога (§4 записки)."""
         self._check_open()
+        commit = commit if commit is not None else _Commit(self, False)
         hashed = name_hash(folded)
         self._catalog(True)
         try:
@@ -543,16 +608,18 @@ class GlobalStore:
             self.catalog.remove(slot)
             if empty:
                 self.pool.release(index)
+            commit.done()                                  # write-замок каталога ещё держится
             return True
         finally:
             self._release_catalog(True)
 
-    def _update_unguarded(self, folded, compute):
+    def _update_unguarded(self, folded, compute, commit=None):
         """Interlocked: `compute(есть, старый_блоб) → (новый_блоб | None, результат)` под write-замком кластера.
 
         Быстрый путь — на месте; не влезло или переменной нет — через write-замок каталога (там `compute`
         зовётся снова по текущему значению — оно могло измениться между отпуском и захватом)."""
         self._check_open()
+        commit = commit if commit is not None else _Commit(self, False)
         hashed = name_hash(folded)
         self._catalog(False)
         try:
@@ -566,6 +633,7 @@ class GlobalStore:
                     view = self.pool.view(index)
                     if view.replace(handle, encode_payload(folded, blob)):
                         self.pool.note_usage(view)
+                        commit.done()
                         return result
                 finally:
                     self._release(lock, True)
@@ -577,7 +645,7 @@ class GlobalStore:
             blob, result = compute(exists, old)
             outcome[:] = [result]
             return None if blob is None else encode_payload(folded, blob)
-        self._place(folded, hashed, make_payload)
+        self._place(folded, hashed, make_payload, commit)
         return outcome[0]
 
     def snapshot(self, names=None):
@@ -646,9 +714,11 @@ class GlobalStore:
                 'catalog_capacity': self.layout.catalog_capacity, 'cluster_bytes': self.cluster_bytes}
 
 
-def snapshot_stores(requests):
+def snapshot_stores(requests, generation=None):
     """Согласованный снимок нескольких хранилищ разом: `requests` — `((хранилище, имена | None), …)` в порядке
-    иерархии (обычное, затем ядерное). Все замки всех хранилищ держатся одновременно — снимок одного мгновения."""
+    иерархии (обычное, затем ядерное). Все замки всех хранилищ держатся одновременно — снимок одного мгновения.
+
+    `generation` — список-приёмник: в него кладётся поколение зеркала, прочитанное под теми же замками (пакет 6.6)."""
     gates = []
     taken = []
     try:
@@ -657,6 +727,8 @@ def snapshot_stores(requests):
             gates.append(store._gate)
         for store, names in requests:
             taken.append((store, names) + store._snapshot_lock(names))
+        if generation is not None:
+            generation.append(requests[0][0].generation.current())
         return tuple(store._snapshot_read(names, wanted) for store, names, _held, wanted in taken)
     finally:
         for store, _names, held, _wanted in reversed(taken):

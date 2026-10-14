@@ -71,9 +71,10 @@ def _hooks(quarantine):
     return hooks if found else None
 
 
-def _note(hooks, folded, value, deleted, previous=(False, None)):
-    """Под воротами хранилища (`after` мутации): запись в журналы крючков."""
-    hooks.note_change(folded, value, deleted, _caller(), previous[1], previous[0])
+def _note(hooks, folded, value, deleted, generation, previous=(False, None)):
+    """Под воротами хранилища (`after` мутации): запись в журналы крючков; `generation` — поколение зеркала после
+    изменения (`None` — изменение волной не едет)."""
+    hooks.note_change(folded, value, deleted, _caller(), previous[1], previous[0], generation=generation)
 
 
 def _read_noted(quarantine, act, names):
@@ -92,11 +93,14 @@ def _write(quarantine, folded, value):
     if hooks is None:
         store.write(folded, blob)
         return
+    advance = hooks.mirrors(folded)
     if hooks.want_previous:
         store.update(folded, lambda found, old: (blob, (found, _decode(folded, old) if found else None)),
-                     after=lambda previous: _note(hooks, folded, value, False, previous))
+                     after=lambda previous, generation: _note(hooks, folded, value, False, generation, previous),
+                     advance=advance)
     else:
-        store.write(folded, blob, after=lambda _result: _note(hooks, folded, value, False))
+        store.write(folded, blob, after=lambda _result, generation: _note(hooks, folded, value, False, generation),
+                    advance=advance)
     hooks.wake()
 
 
@@ -158,7 +162,9 @@ def delete(name, *, quarantine):
     if hooks.want_previous:
         blob = store.read(folded)                          # по настройке: лишнее чтение (арх 040 §5.3)
         previous = (blob is not None, None if blob is None else _decode(folded, blob))
-    removed = store.remove(folded, after=lambda was: was and _note(hooks, folded, None, True, previous))
+    removed = store.remove(folded, after=lambda was, generation: was and _note(hooks, folded, None, True, generation,
+                                                                                previous),
+                           advance=hooks.mirrors(folded))
     if removed:
         hooks.wake()
     return removed
@@ -182,6 +188,17 @@ def pairs(*, quarantine):
     parts = snapshot_stores(((ordinary, None), (kernel, None)))
     _read_noted(quarantine, act_names.GLOBAL_VAR_PAIRS_ACT_NAME, ())
     return tuple((name, _decode(name, blob)) for part in parts for name, blob in part)
+
+
+def mirror_snapshot(*, quarantine):
+    """Слепок для зеркала (ТЗ 1.15ж, пакет 6.6): `(идентичность пары, поколение, пары)` одним захватом обоих хранилищ —
+    поколение прочитано под теми же замками, что и пары. Значения хранилища (`local_…`) — в парах: отбрасывает
+    получатель (у него своё)."""
+    ordinary, kernel = _both(quarantine)
+    generation = []
+    parts = snapshot_stores(((ordinary, None), (kernel, None)), generation)
+    return (ordinary.identity, generation[0],
+            tuple((name, _decode(name, blob)) for part in parts for name, blob in part))
 
 
 def read_batch(names, *, quarantine):
@@ -220,10 +237,11 @@ def _interlocked(name, quarantine, compute):
         written[:] = [new, found]
         return _encode(new), old
 
-    def noted(previous):
+    def noted(previous, generation):
         if written:
-            _note(hooks, folded, written[0], False, (written[1], previous))
-    previous = _route(quarantine, folded).update(folded, step, after=noted if hooks is not None else None)
+            _note(hooks, folded, written[0], False, generation, (written[1], previous))
+    previous = _route(quarantine, folded).update(folded, step, after=noted if hooks is not None else None,
+                                                 advance=hooks is not None and hooks.mirrors(folded))
     if written and hooks is not None:
         hooks.wake()
     return previous
@@ -296,6 +314,7 @@ def open_stores(segment, options, *, quarantine):
         except BaseException:
             ordinary.close()
             raise
+    kernel.share_generation(ordinary)
     if found:
         ordinary.hooks = kernel.hooks = hooks
         hooks.adopt_stores((ordinary.identity, kernel.identity))
@@ -370,6 +389,8 @@ def _acts(kernel=None):
               visibility=PRIVATE),
         _spec(act_names.GLOBAL_VAR_CLOSE_ACT_NAME, close_stores, 'отключить хранилища (корень — снести)', kind=KIND_BARE,
               visibility=PRIVATE),
+        _spec(act_names.GLOBAL_VAR_MIRROR_SNAPSHOT_ACT_NAME, mirror_snapshot,
+              'слепок для зеркала: (хранилище, поколение, пары) одним захватом', visibility=PRIVATE),
         _spec(act_names.GLOBAL_VAR_STATS_ACT_NAME, stats, 'снимок хранилищ для отладочной панели', visibility=PRIVATE),
     )
 
