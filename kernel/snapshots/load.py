@@ -136,7 +136,7 @@ class SnapshotLoader:
             self._classify(world.activities, allow_identity=True)
         else:
             self._classify(world.activities, allow_identity=False, free_after_clear=True)
-        main_room = self._named_main_room() if replace else None
+        main_room = self._main_room_after_load() if replace else None
         self._emit_loading()
         if replace:
             self._activities.kernel_clear_world_long_atomic()
@@ -203,8 +203,8 @@ class SnapshotLoader:
 
     def run_mirror(self, shell_id):
         """Зеркало оболочки по снимку, который её ребёнок применил (вердикт 1(в) разбора bootstrap; записка
-        `design_bootstrap_and_run.md` §3): лента-зеркало целиком заменяется лентой главной комнаты снимка — запись
-        I и накат хвоста P тем же кодом, что у вливания; главной в снимке нет — зеркало пусто (у ребёнка её тоже нет).
+        `design_bootstrap_and_run.md` §3): лента-зеркало целиком заменяется лентой главной комнаты снимка (по правилу
+        замещения) — запись I и накат хвоста P тем же кодом, что у вливания; комнат без эмиттера нет — зеркало пусто.
         Мир родителя, кроме этой ленты, не трогается; живые сообщения материализации ложатся в зеркало — второй раз
         мир не вливается."""
         self._check_common()
@@ -215,21 +215,18 @@ class SnapshotLoader:
         self._world.consume()
 
     def _main_feed(self):
-        """Чья лента в снимке — лента главной комнаты (корневой у локальной, самой оболочки у удалённой) и её
-        сообщения в I (`()`, если её запись родится в хвосте); главной нет — `(None, ())`."""
-        named = self._world.main_room
-        if named is None:
+        """Чья лента в снимке — лента главной комнаты по правилу замещения (`_main_room_after_load`; корневой у
+        локальной, самой оболочки у удалённой) и её сообщения в I (`()`, если её запись родится в хвосте); комнат без
+        эмиттера нет — `(None, ())`."""
+        main = self._main_room_after_load()
+        if main is None:
             return None, ()
         records = {activity.identifier: activity for activity in self._world.activities}
         for frame in self._world.tail:
             for entry in frame:
                 if entry.label == fr.LABEL_ACTIVITY_CREATED:
                     records.setdefault(entry.fields[0].identifier, entry.fields[0])
-        room = next((record for identifier, record in records.items()
-                     if identifier.value == named and record.kind == ROOM), None)
-        if room is None:
-            raise SnapshotReferenceError(f'ребёнок применил снимок, но главной комнаты {named} среди его комнат нет: '
-                                         f'загрузка у ребёнка обязана была это отвергнуть')
+        room = records[main]
         owner = room.root_id if room.isolation == ISOLATION_LOCAL else room.identifier
         record = next((activity for activity in self._world.activities if activity.identifier == owner), None)
         return owner, tuple(record.messages or ()) if record is not None else ()
@@ -267,13 +264,12 @@ class SnapshotLoader:
 
     # --- проверки до первой записи ---------------------------------------------------------------------------------
 
-    def _named_main_room(self):
-        """Главная комната, которую назвал кадр (записка `design_bootstrap_and_run.md` §2.3), — до первой мутации: она
-        обязана быть среди комнат без эмиттера, которые останутся после вливания и наката хвоста; иначе отказ.
-        Вернуть её идентификатор или `None` (главной в мире снимка нет)."""
-        named = self._world.main_room
-        if named is None:
-            return None
+    def _main_room_after_load(self):
+        """Главная комната после замещения (записка `design_bootstrap_and_run.md` §2.3; вердикт к разбору 4(а)) — до
+        первой мутации, по комнатам без эмиттера, которые останутся после вливания и наката хвоста: названная кадром,
+        если она среди них; иначе (кадр снят с выборкой без главной, главной в мире снимка не было) — первая из них.
+        Совпадения id с чужой комнатой при замещении не бывает: мир очищен, все комнаты — из одного мира-источника,
+        где идентификаторы уникальны. Комнат нет — `None` (удержание закроется — Run кончится)."""
         rooms = {activity.identifier.value: activity.identifier for activity in self._world.activities
                  if activity.kind == ROOM and activity.emitter_id is None and activity.room_id is None}
         for frame in self._world.tail:
@@ -285,10 +281,10 @@ class SnapshotLoader:
                 elif entry.label == fr.LABEL_ACTIVITY_REMOVED:
                     removed = entry.fields[0]
                     rooms.pop(removed if isinstance(removed, str) else removed.value, None)
-        if named not in rooms:
-            raise SnapshotReferenceError(f'кадр называет главной комнату {named}, а среди комнат без эмиттера после '
-                                         f'вливания её нет')
-        return rooms[named]
+        named = self._world.main_room
+        if named in rooms:
+            return rooms[named]
+        return next(iter(rooms.values()), None)
 
     def _check_common(self):
         if self._world.consumed:

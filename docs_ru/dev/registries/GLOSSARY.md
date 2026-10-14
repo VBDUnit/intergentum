@@ -46,7 +46,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_adopt_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:389 |  |
 | `kernel_advance_world_epoch_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:208 |  |
 | `kernel_append_chunk_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:1574, kernel/modules/context.py:583, kernel/modules/protocol.py:167 |  |
-| `kernel_apply_snapshot_to_room_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:269, kernel/modules/protocol.py:51, kernel/snapshots/manager.py:655 |  |
+| `kernel_apply_snapshot_to_room_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:269, kernel/modules/protocol.py:51, kernel/snapshots/manager.py:654 |  |
 | `kernel_assertion_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | kernel/modules/context.py:877, kernel/modules/protocol.py:310, kernel/rules/engine.py:235 |  |
 | `kernel_assertion_tree_has_async_nodes_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | kernel/modules/context.py:881, kernel/modules/protocol.py:312, kernel/rules/engine.py:263 |  |
 | `kernel_assertion_tree_replace_async_nodes_non_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/modules/context.py:885, kernel/modules/protocol.py:314, kernel/rules/engine.py:268 |  |
@@ -89,7 +89,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_create_feed_projection_atomic` | — | kernel/channels/manager.py:671, kernel/modules/context.py:868, kernel/modules/protocol.py:298 |  |
 | `kernel_create_launched_room_atomic` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | kernel/activities/manager.py:747, kernel/modules/context.py:620, kernel/modules/protocol.py:306 |  |
 | `kernel_create_room_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md | — |  |
-| `kernel_create_room_from_snapshot_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:263, kernel/modules/protocol.py:48, kernel/snapshots/manager.py:645 |  |
+| `kernel_create_room_from_snapshot_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:263, kernel/modules/protocol.py:48, kernel/snapshots/manager.py:644 |  |
 | `kernel_create_tool_activity_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:570, kernel/modules/context.py:624, kernel/modules/protocol.py:185 |  |
 | `kernel_create_tool_room_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | kernel/activities/manager.py:783, kernel/modules/context.py:628, kernel/modules/protocol.py:187 |  |
 | `kernel_decide_temperature_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:592 |  |
@@ -221,11 +221,11 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_insert_message_after_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_hints.md | kernel/activities/manager.py:1502, kernel/modules/context.py:728, kernel/modules/protocol.py:237 |  |
 | `kernel_insert_message_at_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:1506, kernel/modules/context.py:732, kernel/modules/protocol.py:239 |  |
 | `kernel_is_file_used_by_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:1058, kernel/modules/context.py:535, kernel/modules/protocol.py:155 |  |
-| `kernel_is_snapshot_loading_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_idle_guard.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/modules/context.py:274, kernel/modules/protocol.py:53, kernel/snapshots/manager.py:716 |  |
+| `kernel_is_snapshot_loading_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_idle_guard.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/modules/context.py:274, kernel/modules/protocol.py:53, kernel/snapshots/manager.py:715 |  |
 | `kernel_load_modules_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/manager.py:172 |  |
 | `kernel_mark_block_corrupted_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:787 |  |
 | `kernel_mark_chunk_corrupted_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:368 |  |
-| `kernel_materialize_snapshot_async` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:254, kernel/modules/protocol.py:44, kernel/snapshots/manager.py:626 |  |
+| `kernel_materialize_snapshot_async` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:254, kernel/modules/protocol.py:44, kernel/snapshots/manager.py:625 |  |
 | `kernel_module_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:292, kernel/modules/manager.py:649, kernel/modules/protocol.py:61 |  |
 | `kernel_normalize_type_hint_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_043_multimodal.md, docs_ru/canon/architecture/modules/architecture_module_archives.md, docs_ru/canon/architecture/modules/architecture_module_documents.md, docs_ru/canon/architecture/modules/architecture_module_gui.md, docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md, docs_ru/canon/architecture/modules/architecture_module_universal_access.md | kernel/modules/context.py:1064, kernel/modules/protocol.py:388, kernel/multimodal/manager.py:381 |  |
 | `kernel_notify_atomic` | docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | kernel/modules/context.py:191, kernel/modules/protocol.py:24, kernel/notifications.py:68 |  |
@@ -242,9 +242,9 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_pour_room_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:830 |  |
 | `kernel_pour_text_extension_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:961 |  |
 | `kernel_read_block_async` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:860 |  |
-| `kernel_read_frame_passport_hash_non_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:278, kernel/modules/protocol.py:55, kernel/snapshots/manager.py:723 |  |
-| `kernel_read_snapshot_async` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:250, kernel/modules/protocol.py:42, kernel/snapshots/manager.py:738 |  |
-| `kernel_rebuild_room_mirror_long_atomic` | — | kernel/snapshots/manager.py:707 |  |
+| `kernel_read_frame_passport_hash_non_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:278, kernel/modules/protocol.py:55, kernel/snapshots/manager.py:722 |  |
+| `kernel_read_snapshot_async` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:250, kernel/modules/protocol.py:42, kernel/snapshots/manager.py:737 |  |
+| `kernel_rebuild_room_mirror_long_atomic` | — | kernel/snapshots/manager.py:706 |  |
 | `kernel_reclassify_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:800 |  |
 | `kernel_register_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/dev/events_catalog_scopes.md | kernel/acts/manager.py:274, kernel/modules/context.py:441, kernel/modules/protocol.py:121 |  |
 | `kernel_register_agent_room_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_roles.md | kernel/modules/context.py:970, kernel/modules/protocol.py:350, kernel/tools/manager.py:348 |  |
@@ -296,7 +296,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_set_global_variable_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/concept/kernel/concept_040_kernel.md | kernel/globals/manager.py:466 |  |
 | `kernel_set_main_room_atomic` | — | kernel/activities/manager.py:1094 |  |
 | `kernel_set_room_shell_state_atomic` | — | kernel/activities/manager.py:1324 |  |
-| `kernel_set_snapshot_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:259, kernel/modules/protocol.py:46, kernel/snapshots/manager.py:632 |  |
+| `kernel_set_snapshot_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:259, kernel/modules/protocol.py:46, kernel/snapshots/manager.py:631 |  |
 | `kernel_set_tool_enabled_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/modules/context.py:997, kernel/modules/protocol.py:358, kernel/tools/manager.py:514 |  |
 | `kernel_shadow_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:370, kernel/modules/context.py:448, kernel/modules/protocol.py:123 |  |
 | `kernel_shutdown_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/kernel/architecture_080_errors.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | kernel/kernel.py:461, kernel/modules/context.py:325, kernel/modules/protocol.py:77 |  |
@@ -326,7 +326,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_wait_world_resumed_async` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_world_lock_acquire_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_interroom.md | kernel/modules/context.py:839, kernel/modules/protocol.py:288, kernel/world_lock/manager.py:240 |  |
 | `kernel_world_lock_release_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/modules/context.py:844, kernel/modules/protocol.py:289, kernel/world_lock/manager.py:268 |  |
-| `kernel_write_snapshot_async` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:246, kernel/modules/protocol.py:40, kernel/snapshots/manager.py:734 |  |
+| `kernel_write_snapshot_async` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:246, kernel/modules/protocol.py:40, kernel/snapshots/manager.py:733 |  |
 
 ## Классы ядра
 
@@ -1957,7 +1957,7 @@ _канонические имена по именам арх-доков_
 - `kernel_global_try_get_atomic` — есть в коде (kernel/globals/manager.py:418, kernel/modules/context.py:819, kernel/modules/protocol.py:281), нет в доках
 - `kernel_hold_run_atomic` — есть в коде (kernel/activities/manager.py:1108, kernel/modules/context.py:551, kernel/modules/protocol.py:302), нет в доках
 - `kernel_open_world_channel_non_atomic` — есть в коде (kernel/channels/manager.py:235), нет в доках
-- `kernel_rebuild_room_mirror_long_atomic` — есть в коде (kernel/snapshots/manager.py:707), нет в доках
+- `kernel_rebuild_room_mirror_long_atomic` — есть в коде (kernel/snapshots/manager.py:706), нет в доках
 - `kernel_release_run_hold_atomic` — есть в коде (kernel/activities/manager.py:1119, kernel/modules/context.py:557, kernel/modules/protocol.py:304), нет в доках
 - `kernel_replace_mirror_feed_atomic` — есть в коде (kernel/activities/manager.py:1797), нет в доках
 - `kernel_retire_tools_of_async` — есть в коде (kernel/tools/manager.py:563), нет в доках
