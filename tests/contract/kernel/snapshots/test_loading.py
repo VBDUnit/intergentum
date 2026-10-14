@@ -22,6 +22,7 @@ from tests.contract.kernel.snapshots._support import (DEADLINE, SnapshotsAsyncCo
                                                        world_view)
 from tests.contract.kernel.structural_serialization._support import _StructuralMixin
 from tests.golden.snapshots import builders
+from tests._support.waiting import SILENCE, wait_until_async
 
 SET = 'restore'
 
@@ -84,6 +85,24 @@ class RoundTripTest(_LoadingMixin, SnapshotsAsyncContractCase):
         self.assertNotEqual(kernel.activities.world_epoch, epoch_before, 'замещение сдвигает эпоху мира')
         self.assert_same_world(empty, self.snapshot_i(kernel))
         self.assert_no_warnings(kernel)
+        # Записка `design_bootstrap_and_run.md` §2.4: пустой мир без корневой — главной нет, удержание загрузки закрыто,
+        # Run кончается сам с кодом 0.
+        self.assertIsNone(kernel.activities.kernel_get_main_room_atomic())
+        self.assertTrue(await wait_until_async(lambda: not kernel.is_alive()), 'главной нет — Run кончился')
+        self.assertEqual(kernel.exit_code, 0)
+
+    async def test_replacing_the_world_hands_the_main_room_to_the_first_poured_root(self):
+        kernel = self.make_snapshot_kernel()
+        saved_room, _root = self.room(kernel)
+        self.room(kernel)
+        saved = self.snapshot_i(kernel)
+        kernel.activities.kernel_delete_room_long_atomic(self.room(kernel)[0])
+        outcome = await self.load_world(kernel, saved)
+        self.assertEqual(outcome.mode, LOAD_REPLACE)
+        self.assertEqual(kernel.activities.kernel_get_main_room_atomic(), saved_room,
+                         'главная — первая корневая, влитая под удержанием загрузки')
+        self.assertFalse(await wait_until_async(lambda: not kernel.is_alive(), seconds=SILENCE),
+                         'замещение не кончает Run')
 
     async def test_rich_world_round_trip_in_a_fresh_kernel(self):
         kernel = self.make_snapshot_kernel()

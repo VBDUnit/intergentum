@@ -625,7 +625,11 @@ class KernelSnapshotManager(KernelSubsystem):
         материализации, по умолчанию её); дедлайн — из параметров. Вернуть `LoadOutcome`."""
         loader = SnapshotLoader(self, materialized, params)
         tighten_deadline(loader.params.deadline)
-        with frame_scope(ActionFrame(kind=FRAME_SNAPSHOT_LOAD)):
+        # Удержание Run (записка `design_bootstrap_and_run.md` §2.4): замещение сносит главную корневую, её место
+        # занимает первая корневая из снимка; на это время исчезновение главной Run не заканчивает, а сбой посреди
+        # вливания удержание всё равно закрывает.
+        with self._kernel.activities.kernel_hold_run_atomic('загрузка снимка'), \
+                frame_scope(ActionFrame(kind=FRAME_SNAPSHOT_LOAD)):
             return loader.run_world()
 
     @long_atomic_operation('snapshots.create_room_from_snapshot', SET_SNAPSHOT_DEADLINE)

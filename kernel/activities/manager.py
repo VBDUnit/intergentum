@@ -29,7 +29,8 @@ import asyncio
 import dataclasses
 
 from kernel import system_acts
-from kernel.action_context import FRAME_TOOL_BODY, KERNEL_IDENTITY, action_context_snapshot, current_identity
+from kernel.action_context import (FRAME_TOOL_BODY, KERNEL_IDENTITY, action_context_snapshot, current_identity,
+                                   identity_of)
 from kernel.activities.errors import (ActivityNotFoundError, ActivityParamsError, ChunkNotFoundError, FeedRangeError,
                                       IsolationNotSupportedError, MessageNotFoundError, MetaModeError,
                                       RootActivityError)
@@ -58,7 +59,10 @@ from kernel.events.errors import EventVetoedError
 from kernel.lib.names import KERNEL_PREFIX
 from kernel.notifications import SEVERITY_WARNING
 from kernel.registry import emit_registry_after, emit_registry_before
+from kernel.activities.run import RunHold
 from kernel.subsystem import KernelSubsystem
+from kernel.tasks import schedule_or_defer_detached_kernel_task
+from sync.tasks import TaskHandle
 from sync import settings as sync_settings
 from sync.async_floor import AsyncManualResetEvent
 from sync.atomic import Atomic
@@ -148,6 +152,14 @@ class KernelActivityManager(KernelSubsystem):
         #: Крючок журнала снимков (1.15б): ставит подсистема снимков при старте (`attach_snapshot_hooks`); до неё и
         #: после останова — `None`, менеджер ничего не пишет.
         self._snapshot_hooks = None
+        # Жизнь Run (записка `design_bootstrap_and_run.md` §2.3–§2.4): главная корневая — первая созданная комната без
+        # эмиттера; удержания «не завершай Run». Поля меняются только под замком ядра (атомарные операции), поэтому
+        # решение «конец Run» и смена главной не расходятся.
+        self._main_room = None
+        self._had_main = False
+        self._run_holds = ReadWriteDict('activities.run_holds')
+        self._hold_numbers = Atomic(0)
+        self._run_ending = Atomic(0)
 
     def attach_snapshot_hooks(self, hooks):
         """Подсистема снимков подключает (объект) или отключает (`None`) крючок журнала изменений."""
@@ -459,6 +471,10 @@ class KernelActivityManager(KernelSubsystem):
 
     def _register(self, activity):
         self._registry.set(activity.id, activity)
+        if (self._main_room is None and isinstance(activity, RoomActivity) and activity.emitter_id is None
+                and activity.room_id is None):
+            self._main_room = activity.id               # первая комната без эмиттера — главная (как главный поток ОС)
+            self._had_main = True
         if activity.emitter_id is not None:
             self._children.add_or_update(activity.emitter_id, (activity.id,), lambda ids: ids + (activity.id,))
         self._created.increment()
@@ -478,6 +494,9 @@ class KernelActivityManager(KernelSubsystem):
                 else:
                     self._children.try_remove(activity.emitter_id)
         self._deleted.increment()
+        if activity.id == self._main_room:
+            self._main_room = None
+            self._end_run_if_due()
 
     @staticmethod
     def _apply_meta_pairs(meta, pairs):
@@ -1058,6 +1077,50 @@ class KernelActivityManager(KernelSubsystem):
         self._events.kernel_emit_lazy_atomic(DELETE[1], lambda: ActivityDeletePayload(
             activity_id=activity.id, kind=activity.kind, emitter_id=activity.emitter_id, room_id=activity.room_id,
             last_message=last_message, is_root=activity.is_root))
+
+    # --- жизнь Run: главная корневая и удержания (записка `design_bootstrap_and_run.md` §2.3–§2.4) ---
+
+    @atomic_operation('activities.get_main_room')
+    def kernel_get_main_room_atomic(self):
+        """Идентификатор главной корневой комнаты процесса — первой созданной комнаты без эмиттера — или `None`."""
+        return self._main_room
+
+    @atomic_operation('activities.hold_run')
+    def kernel_hold_run_atomic(self, reason):
+        """Открыть удержание «не завершай Run»: пока открыто хотя бы одно, исчезновение главной корневой Run не
+        заканчивает; комната без эмиттера, созданная под удержанием, когда главной нет, становится главной (замена
+        корневой загрузкой снимка). Вернуть `RunHold` (`release()` или `with`)."""
+        if not isinstance(reason, str) or not reason:
+            raise ValueError('удержание Run: причина — непустая строка (видна в диагностике)')
+        number = self._hold_numbers.increment()
+        self._run_holds.set(number, (reason, current_identity()))
+        return RunHold(self.kernel_release_run_hold_atomic, number, reason)
+
+    @atomic_operation('activities.release_run_hold')
+    def kernel_release_run_hold_atomic(self, hold_id):
+        """Закрыть удержание по номеру (зовёт `RunHold.release`); не было — `False`. Закрылось последнее, а главной нет
+        — Run кончается."""
+        found, _entry = self._run_holds.try_remove(hold_id)
+        if found:
+            self._end_run_if_due()
+        return found
+
+    @atomic_operation('activities.run_holds_of')
+    def kernel_run_holds_of_atomic(self, owner):
+        """Номера удержаний, открытых модулем `owner` (имя; снятие остатков модуля при выгрузке)."""
+        identity = identity_of(owner)
+        return tuple(number for number, (_reason, who) in self._run_holds.snapshot() if who == identity)
+
+    def _end_run_if_due(self):
+        """Под замком ядра: главной нет (а была), удержаний нет — Run кончается: остановка ядра с кодом 0 задачей
+        (из-под замка не ждут). Один раз."""
+        if self._main_room is not None or not self._had_main or self._run_holds.size():
+            return
+        if self._run_ending.compare_exchange(0, 1) != 0:
+            return
+        kernel = self._kernel
+        schedule_or_defer_detached_kernel_task(kernel, TaskHandle('activities.run_ended'), kernel.kernel_shutdown_async,
+                                               (0,), reason='исчезновении главной корневой комнаты')
 
     @atomic_operation('activities.delete')
     def kernel_delete_activity_atomic(self, activity_id):

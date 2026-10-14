@@ -30,7 +30,7 @@ import dataclasses
 from typing import Callable, Optional
 
 from kernel.blocks.errors import BlockError
-from kernel.channels.errors import ChannelOverflowError
+from kernel.channels.errors import ChannelOverflowError, StdioHandleClosedError
 from kernel.serialization.errors import SerializationError
 from kernel.serialization.structural import StructureError
 from kernel.transport import TransportClosedError, TransportProtocolError
@@ -206,8 +206,8 @@ class FeedProjection:
                 except WaitExhaustedError:
                     return
                 continue
-            except TransportClosedError:
-                return                           # собеседник ушёл — штатный выход
+            except (TransportClosedError, StdioHandleClosedError):
+                return                           # собеседник ушёл или владелец выгружен — штатный выход
             except (SerializationError, StructureError, BlockError, OSError) as error:
                 self._reports.not_sent(pending, error)
             pending = None
@@ -234,6 +234,8 @@ class FeedProjection:
                 if self._on_input_end is not None:
                     self._on_input_end()
                 return
+            except StdioHandleClosedError:
+                return                           # владелец выгружен: вход не кончился, его просто некому читать
             self.pump_in(message)
 
     def debug_snapshot(self):

@@ -33,6 +33,7 @@ from kernel.channels.node import (BODIES_ADOPTED_REQUEST, KEY_MESSAGE, MODE_BUFF
                                   WorldChannel, make_protocol)
 from kernel.channels.requests import EMPTY_OUTCOME, RequestBox, RequestDispatcher
 from kernel.channels.routing import ROUTE_SELF, ROUTE_UP, SubtreeTable
+from kernel.channels.projection import FeedProjection
 from kernel.channels.uplink import StdioHandleContext
 from kernel import system_acts
 from kernel.acts import names as act_names
@@ -88,6 +89,9 @@ class KernelChannelManager(KernelSubsystem):
         self._uplink = None
         self._owner = None
         self._context = None
+        #: Проекция ленты владельца на канал вверх (записка `design_bootstrap_and_run.md` §2.5): одна на канал — писатель
+        #: в канал один; снимается вместе с захватом.
+        self._projection = None
         self._sealed = False
         self._encoder = None
         self._subscription = None
@@ -642,11 +646,34 @@ class KernelChannelManager(KernelSubsystem):
         self._uplink.set_mode(MODE_BUFFER)
         return self._context
 
+    @atomic_operation('channels.create_feed_projection')
+    def kernel_create_feed_projection_atomic(self, policy, reports, deliver=None, on_input_end=None):
+        """Проекция ленты на канал вверх у модуля, захватившего канал (записка `design_bootstrap_and_run.md` §2.5):
+        очередь вывода по `policy`, доклады `reports`, вход — `deliver(сообщение)`, конец входа — `on_input_end()`.
+        Одна на канал; канала нет или он не у вызывающего — `StdioCaptureError`. Задачи писателя и читателя ставит
+        владелец своей дверью; при выгрузке владельца проекция финиширует вместе со снятием захвата."""
+        context = self._context
+        if context is None or self._owner != current_identity():
+            raise StdioCaptureError('проекция на канал процесса — только у модуля, захватившего канал вверх в init')
+        if self._projection is not None:
+            raise StdioCaptureError(f'проекция на канал процесса уже есть («{self._projection.name}»): писатель в канал '
+                                    f'один')
+        kernel = self._kernel
+        self._projection = FeedProjection(
+            f'{context.module}.uplink', policy=policy, reports=reports,
+            alive=lambda: kernel.is_alive() and not context.is_closed,
+            quantum=kernel.settings.transport_wait_quantum, deliver=deliver, on_input_end=on_input_end,
+            channel=context)
+        return self._projection
+
     @atomic_operation('channels.release_stdio_handle_of')
     def kernel_release_stdio_handle_of_atomic(self, module):
         """Шов автоснятия при выгрузке модуля: снять захват канала вверх этим модулем; `False` — не его."""
         if self._owner is None or self._owner != identity_of(module):
             return False
+        if self._projection is not None:
+            self._projection.finish()                # писатель выписывает хвост и выходит
+            self._projection = None
         self._context._kill()
         self._context = None
         self._owner = None

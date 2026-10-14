@@ -41,9 +41,12 @@ JOURNAL_STDIO_HANDLE = 'stdio_handle'
 JOURNAL_CAPTURE_CONTEXT = 'capture_contexts'
 #: Жетон блокировки запуска процессов (ТЗ 1.15ж, пакет 2.8: M-04, вердикт 5.2) — снимается за модулем при выгрузке.
 JOURNAL_SPAWN_BLOCK = 'spawn_blocks'
+#: Удержание «не завершай Run» (записка `design_bootstrap_and_run.md` §2.4): ключ — номер удержания; не закрытое
+#: модулем к выгрузке закрывает ядро.
+JOURNAL_RUN_HOLD = 'run_holds'
 JOURNAL_KINDS = (JOURNAL_EVENT_KIND, JOURNAL_ACT, JOURNAL_SHADOW, JOURNAL_ASSERTION, JOURNAL_EFFECTOR,
                  JOURNAL_PUBLIC_FUNCTION, JOURNAL_TOOL, JOURNAL_SUBSCRIPTION, JOURNAL_STDIO_HANDLE,
-                 JOURNAL_CAPTURE_CONTEXT, JOURNAL_SPAWN_BLOCK)
+                 JOURNAL_CAPTURE_CONTEXT, JOURNAL_SPAWN_BLOCK, JOURNAL_RUN_HOLD)
 
 #: Двери ядра, которых у контекста нет по построению: сигнал цикла от `main`, дверь загрузки, швы автоснятия и
 #: внутренние операции менеджеров (ТЗ §1 п.16). Менеджер блоков — скрытая подсистема: наружу только двери без блока.
@@ -68,7 +71,7 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_create_block_from_remote_async', 'kernel_register_remote_block_atomic',
     'kernel_create_binary_chunk_from_remote_async', 'kernel_create_binary_chunk_from_held_file_async',
     'kernel_broadcast_received_atomic', 'kernel_release_stdio_handle_of_atomic', 'kernel_request_async',
-    'kernel_release_all_capture_contexts_of_atomic',
+    'kernel_release_all_capture_contexts_of_atomic', 'kernel_run_holds_of_atomic',
     # Коллекция каналов миров (ТЗ 1.15 §1 п.28): присоединяет и исключает только тело процессной комнаты (ядро).
     'kernel_attach_world_channel_atomic', 'kernel_detach_world_channel_atomic', 'kernel_send_globals_snapshot_atomic',
     'kernel_open_world_channel_non_atomic',
@@ -539,6 +542,23 @@ class ModuleContext:
     # --- activities ---
 
     @atomic_door
+    def kernel_get_main_room_atomic(self):
+        return self._invoke(self._kernel.activities.kernel_get_main_room_atomic)
+
+    @atomic_door
+    @_registration
+    def kernel_hold_run_atomic(self, reason):
+        result = self._invoke(self._kernel.activities.kernel_hold_run_atomic, reason)
+        self._journal_add(JOURNAL_RUN_HOLD, result.hold_id)
+        return result
+
+    @atomic_door
+    def kernel_release_run_hold_atomic(self, hold_id):
+        result = self._invoke(self._kernel.activities.kernel_release_run_hold_atomic, hold_id)
+        self._journal_drop(JOURNAL_RUN_HOLD, hold_id)
+        return result
+
+    @atomic_door
     def kernel_activity_exists_atomic(self, activity_id):
         return self._invoke(self._kernel.activities.kernel_activity_exists_atomic, activity_id)
 
@@ -842,6 +862,12 @@ class ModuleContext:
         if result is not None:
             self._journal_add(JOURNAL_STDIO_HANDLE, 'uplink')
         return result
+
+    @atomic_door
+    def kernel_create_feed_projection_atomic(self, policy, reports, deliver=None, on_input_end=None):
+        # Журнала нет: проекция живёт на захвате канала и снимается вместе с ним.
+        return self._invoke(self._kernel.channels.kernel_create_feed_projection_atomic, policy, reports, deliver,
+                            on_input_end)
 
 
     # --- rules ---
