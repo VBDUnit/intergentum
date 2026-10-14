@@ -94,11 +94,15 @@ class MaterializedWorld:
     """Итог фазы 1 (неизменяемый снаружи; `consumed` взводит фаза 2 — живые сообщения и мета второй раз не лягут)."""
 
     __slots__ = ('header', 'params', 'activities', 'globals', 'module_states', 'tool_states', 'timeout_ticks',
-                 'tail', 'renames', 'bodies', 'missing_bodies', 'frames', 'bodies_collection', 'child_lines', '_consumed')
+                 'tail', 'renames', 'bodies', 'missing_bodies', 'frames', 'bodies_collection', 'child_lines', 'main_room',
+                 '_consumed')
 
     def __init__(self, header, params, activities, globals_, module_states, tool_states, timeout_ticks, tail, renames,
-                 bodies, missing_bodies, frames=(), bodies_collection=None, child_lines=None):
+                 bodies, missing_bodies, frames=(), bodies_collection=None, child_lines=None, main_room=None):
         self.header = header
+        #: Главная комната мира по заголовку последнего кадра цепочки (id текстом с учётом переименований; `None` —
+        #: главной нет или она вне выборки): её ставит главной загрузка с замещением.
+        self.main_room = main_room
         self.params = params
         #: Исходные байты кадров (I, затем хвост P) и коллекция тел как даны: ими заказывается ребёнок (записка §9.4).
         self.frames = tuple(frames)
@@ -630,11 +634,18 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
                     _concatenate((entry.fields[1],))
                 elif entry.label == fr.LABEL_MESSAGE_INSERTED:
                     _concatenate((entry.fields[2],))
+    main_room = None
+    for header, _values in parsed:
+        if header is not None:                       # вырожденный P главную не меняет
+            main_room = header.main_room
+    if main_room is not None:
+        main_room = mapping.get(main_room, main_room)
     return MaterializedWorld(parsed[0][0], params, activities, globals_,
                              {name: (i_state, tuple(p_states)) for name, (i_state, p_states) in module_states.items()},
                              {text: (owner, i_state, tuple(p_states))
                               for text, (owner, i_state, p_states) in tool_states.items()},
-                             timeout_ticks, tail, renames, created_bodies, missing, frames, bodies, child_lines)
+                             timeout_ticks, tail, renames, created_bodies, missing, frames, bodies, child_lines,
+                             main_room)
 
 
 __all__ = ['MaterializedWorld', 'PreparedActivity', 'TailEntry', 'SnapshotUnpackContext', 'materialize_async']

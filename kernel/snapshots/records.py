@@ -29,7 +29,7 @@ from kernel.snapshots.model import DEFERRED_COLD, DEFERRED_KNOWN, DEFERRED_POLIC
 
 #: Версия раскладки записей кадра (первое поле каждой записи) и версия формата кадра (поле заголовка).
 VERSION = 1
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 #: Структуры мира (арх 078 §3.5) и записи кадра (зона 0x0200). Имя → метка → состав полей после версии.
 LABEL_FEED = 0x0101
@@ -75,7 +75,8 @@ RECORDS = (
     ('FRAME_HEADER', LABEL_FRAME_HEADER, 'I, P (первая запись)',
      'версия формата кадра, вид (I/P), номер, номер базы, время, pid, идентичность мира, эпоха мира, хеш ядра, среда, '
      'хеши модулей (кортеж пар), id контекста, выборка (None | кортеж id комнат), политика тел, режим процессов, флаги '
-     'когерентности (None; 1.15д)'),
+     'когерентности (None; 1.15д), хеш паспорта машины, id главной комнаты мира на момент кадра (None — главной нет '
+     'или она вне выборки; формат 2)'),
     ('TOOL_STATE', LABEL_TOOL_STATE, 'I, P', 'id активности, вид (i/p), значение, модуль-владелец'),
     ('NOTIFICATION', LABEL_NOTIFICATION, 'I, P',
      'время, уровень, код, источник, нагрузка (значение 078 либо текст), контекст действия (кортеж текстов кадров)'),
@@ -107,9 +108,10 @@ FRAME_LABELS = frozenset(label for _name, label, _where, _fields in RECORDS) | {
 #: Заголовок кадра полями.
 FrameHeader = collections.namedtuple('FrameHeader', 'kind number base time pid world epoch kernel_hash environment '
                                                     'module_hashes context_id selection bodies_policy processes coherence '
-                                                    'machine_passport_hash')
-#: Полей заголовка с версией записи (хеш паспорта машины — восемнадцатое, ТЗ 1.15ж, пакет 6.1).
-HEADER_FIELDS = 18
+                                                    'machine_passport_hash main_room')
+#: Полей заголовка с версией записи (хеш паспорта машины — восемнадцатое, ТЗ 1.15ж, пакет 6.1; главная комната —
+#: девятнадцатое, формат 2: записка `design_bootstrap_and_run.md` §2.3).
+HEADER_FIELDS = 19
 
 
 def labels():
@@ -120,13 +122,13 @@ def labels():
 # --- заголовок ---------------------------------------------------------------------------------------------------
 
 def header(*, kind, number, base, time, pid, world, epoch, kernel_hash, environment, module_hashes, context_id,
-           selection, bodies_policy, processes, coherence=None, machine_passport_hash=None):
+           selection, bodies_policy, processes, coherence=None, machine_passport_hash=None, main_room=None):
     if kind not in FRAME_KINDS:
         raise ValueError(f'вид кадра — одно из {FRAME_KINDS}, получено {kind!r}')
     return Record(LABEL_FRAME_HEADER, (VERSION, FORMAT_VERSION, kind, number, base, time, pid, tuple(world), epoch,
                                        kernel_hash, tuple(environment), tuple(module_hashes), context_id,
                                        None if selection is None else tuple(selection), bodies_policy, processes,
-                                       coherence, machine_passport_hash))
+                                       coherence, machine_passport_hash, main_room))
 
 
 def parse_header(record):

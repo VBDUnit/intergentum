@@ -71,7 +71,7 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_create_block_from_remote_async', 'kernel_register_remote_block_atomic',
     'kernel_create_binary_chunk_from_remote_async', 'kernel_create_binary_chunk_from_held_file_async',
     'kernel_broadcast_received_atomic', 'kernel_release_stdio_handle_of_atomic', 'kernel_request_async',
-    'kernel_release_all_capture_contexts_of_atomic', 'kernel_run_holds_of_atomic',
+    'kernel_release_all_capture_contexts_of_atomic', 'kernel_run_holds_of_atomic', 'kernel_set_main_room_atomic',
     # Коллекция каналов миров (ТЗ 1.15 §1 п.28): присоединяет и исключает только тело процессной комнаты (ядро).
     'kernel_attach_world_channel_atomic', 'kernel_detach_world_channel_atomic', 'kernel_send_globals_snapshot_atomic',
     'kernel_open_world_channel_non_atomic',

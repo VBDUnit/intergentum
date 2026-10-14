@@ -1085,6 +1085,20 @@ class KernelActivityManager(KernelSubsystem):
         """Идентификатор главной корневой комнаты процесса — первой созданной комнаты без эмиттера — или `None`."""
         return self._main_room
 
+    @atomic_operation('activities.set_main_room')
+    def kernel_set_main_room_atomic(self, room_id):
+        """Назначить главную комнату (загрузка снимка с замещением — главной становится названная кадром, записка
+        `design_bootstrap_and_run.md` §2.3): комната без эмиттера на верхнем уровне или `None` (главной нет — конец Run
+        решит закрытие последнего удержания). Только ядру (`KERNEL_ONLY_DOORS`)."""
+        if room_id is not None:
+            room = self._activity(room_id)
+            if not isinstance(room, RoomActivity) or room.emitter_id is not None or room.room_id is not None:
+                raise ActivityParamsError(f'главной может быть только комната без эмиттера на верхнем уровне, '
+                                          f'{room_id.value} — не такая')
+            self._had_main = True
+        self._main_room = room_id
+        self._end_run_if_due()
+
     @atomic_operation('activities.hold_run')
     def kernel_hold_run_atomic(self, reason):
         """Открыть удержание «не завершай Run»: пока открыто хотя бы одно, исчезновение главной корневой Run не

@@ -347,7 +347,14 @@ class KernelSnapshotManager(KernelSubsystem):
                          context_id=context.id,
                          selection=None if settings.rooms is None else tuple(room.value for room in settings.rooms),
                          bodies_policy=settings.bodies, processes=settings.processes, coherence=context._coherence,
-                         machine_passport_hash=self._machine_passport_hash)
+                         machine_passport_hash=self._machine_passport_hash, main_room=self._main_room_of(settings))
+
+    def _main_room_of(self, settings):
+        """Главная комната мира для заголовка (под замком ядра): её id, если она в выборке кадра; иначе `None`."""
+        main = self._kernel.activities.kernel_get_main_room_atomic()
+        if main is None or (settings.rooms is not None and main not in settings.rooms):
+            return None
+        return main.value
 
     def _child_wait_arguments(self, arguments):
         """Аргументы «сними I» для детей этого мира (решение архитектора к отчёту 1.15ж, вопрос 1): срок ожидания

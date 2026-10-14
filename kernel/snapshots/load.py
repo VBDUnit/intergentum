@@ -135,6 +135,7 @@ class SnapshotLoader:
             self._classify(world.activities, allow_identity=True)
         else:
             self._classify(world.activities, allow_identity=False, free_after_clear=True)
+        main_room = self._named_main_room() if replace else None
         self._emit_loading()
         if replace:
             self._activities.kernel_clear_world_long_atomic()
@@ -148,6 +149,8 @@ class SnapshotLoader:
         check_deadline()
         self._replay_tail()
         check_deadline()
+        if replace:
+            self._activities.kernel_set_main_room_atomic(main_room)
         self._resurrect()
         if replace:
             epoch = self._activities.kernel_advance_world_epoch_atomic()
@@ -201,6 +204,29 @@ class SnapshotLoader:
         return dataclasses.replace(self._params, mode=LOAD_REPLACE, merge=None)
 
     # --- проверки до первой записи ---------------------------------------------------------------------------------
+
+    def _named_main_room(self):
+        """Главная комната, которую назвал кадр (записка `design_bootstrap_and_run.md` §2.3), — до первой мутации: она
+        обязана быть среди комнат без эмиттера, которые останутся после вливания и наката хвоста; иначе отказ.
+        Вернуть её идентификатор или `None` (главной в мире снимка нет)."""
+        named = self._world.main_room
+        if named is None:
+            return None
+        rooms = {activity.identifier.value: activity.identifier for activity in self._world.activities
+                 if activity.kind == ROOM and activity.emitter_id is None and activity.room_id is None}
+        for frame in self._world.tail:
+            for entry in frame:
+                if entry.label == fr.LABEL_ACTIVITY_CREATED:
+                    created = entry.fields[0]
+                    if created.kind == ROOM and created.emitter_id is None and created.room_id is None:
+                        rooms[created.identifier.value] = created.identifier
+                elif entry.label == fr.LABEL_ACTIVITY_REMOVED:
+                    removed = entry.fields[0]
+                    rooms.pop(removed if isinstance(removed, str) else removed.value, None)
+        if named not in rooms:
+            raise SnapshotReferenceError(f'кадр называет главной комнату {named}, а среди комнат без эмиттера после '
+                                         f'вливания её нет')
+        return rooms[named]
 
     def _check_common(self):
         if self._world.consumed:
