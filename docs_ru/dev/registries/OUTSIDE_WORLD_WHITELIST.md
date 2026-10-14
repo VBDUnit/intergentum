@@ -1,6 +1,6 @@
 # Белый список «мимо актов» (генерируется `tools/registries/outside_world_whitelist.py`; руками не править)
 
-Контрольная сумма: `35c6967c8c6a7151deaa298ddd7ee2737b6d2b799e40858991935a9020f661e3`
+Контрольная сумма: `35e36ec44f0f431aa9ddeaeca4cff31078b35ece48b7f0381f3aeb4b5b63f255`
 
 | Файл | Функция | Зачем мимо актов | Основание |
 |---|---|---|---|
@@ -17,6 +17,8 @@
 | `kernel/workers/executor.py` | `WorkerExecutor.__init__` | исполнитель воркера — процесс без ядра: pid родителя | 045 |
 | `kernel/workers/executor.py` | `WorkerExecutor._parent_alive` | исполнитель воркера: жив ли родитель | 045 |
 | `kernel/workers/executor.py` | `mark_progress` | метка хода в stderr воркера | 045; ТЗ 1.11г |
+| `kernel/workers/executor.py` | `bind_to_parent_death` | воркер просит ОС убить его вместе с родителем (prctl PR_SET_PDEATHSIG) | ТЗ 1.15ж, пакет 6.22; вердикт 4.2 |
+| `kernel/workers/executor.py` | `_orphan_exit` | выход воркера-сироты без финализации | ТЗ 1.15ж, пакет 6.22 |
 | `sync/os_world.py` | `*` | поставщик мира слоя примитивов на ОС | 006 «Мир — поставщиком» |
 | `sync/processes.py` | `*` | ответы ОС о процессах для поставщика мира | 006 «Мир — поставщиком» |
 | `sync/shared_memory.py` | `LockFile.open` | файл замков сегмента — субстрат межпроцессного примитива | 006 «Межпроцессный этаж» |

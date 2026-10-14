@@ -31,6 +31,8 @@ from kernel.transport.native_protocol import NativeTransportProtocol
 from kernel.transport.transceiver import Transceiver
 from kernel.workers.errors import RemoteObjectError
 from kernel.workers.tasks import CallablePath, RemoteObjectRef, TaskFailure, TaskResult, WorkerTask
+from sync.signals import ManualResetEvent
+from sync.threads import spawn_thread
 
 #: Этот процесс — процесс-воркер пула (ставит исполнитель первым действием). Процесс системы и внутрипроцессный
 #: режим пула воркером не являются: там правила ядра.
@@ -207,6 +209,55 @@ def result_pack_modes():
     return PackModes(recipient=RECIPIENT_PROCESS_WITH_KERNEL)
 
 
+#: Код выхода воркера-сироты: родитель умер, ответ отдать некому (ТЗ 1.15ж, пакет 6.22).
+EXIT_ORPHAN = 92
+#: Период сторожа родителя: смена родителя видна за полсекунды и во время долгой задачи; чаще — пустая работа.
+PARENT_WATCH_PERIOD = 0.5
+#: `prctl`: сигнал процессу при смерти родителя (Linux, `<sys/prctl.h>`).
+_PR_SET_PDEATHSIG = 1
+
+
+def bind_to_parent_death():
+    """Попросить ОС убить воркер вместе с родителем (Linux: `PR_SET_PDEATHSIG` = SIGKILL). Где механизма нет (macOS;
+    Windows — это объект задания у родителя при запуске), привязка — без эффекта: остаётся сторож `ParentWatch`."""
+    if not sys.platform.startswith('linux'):
+        return
+    import ctypes
+    import signal
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(_PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), 'prctl(PR_SET_PDEATHSIG) не удался: воркер не привязан к родителю')
+
+
+class ParentWatch:
+    """Сторож родителя (поток слоя примитивов): `parent_alive` перестал быть истиной — `on_orphan`. Канал замечает
+    смерть родителя, только пока его ждут; долгая задача канал не ждёт — сторож замечает и её."""
+
+    def __init__(self, parent_alive, *, on_orphan, period=PARENT_WATCH_PERIOD):
+        self._parent_alive = parent_alive
+        self._on_orphan = on_orphan
+        self._period = period
+        self._stop = ManualResetEvent('workers.parent_watch.stop')
+        self._thread = None
+
+    def start(self):
+        self._thread = spawn_thread(self._run, sanity=lambda: not self._stop.is_set(), name='worker-parent-watch')
+
+    def stop(self):
+        self._stop.set()
+
+    def _run(self):
+        while not self._stop.try_wait_for(self._period):
+            if not self._parent_alive():
+                self._on_orphan()
+                return
+
+
+def _orphan_exit():
+    """Родителя нет — ответ отдать некому, ресурсы держать незачем: выход сразу, без финализации задачи."""
+    os._exit(EXIT_ORPHAN)
+
+
 class WorkerExecutor:
     def __init__(self, read_fd, write_fd, *, name='worker-executor'):
         self._parent = os.getppid()
@@ -240,6 +291,11 @@ class WorkerExecutor:
         Первым действием процесс отмечает себя воркером: тела по ссылке на файл здесь читаются и синхронно."""
         global _WORKER_PROCESS, _task_serial
         _WORKER_PROCESS = True
+        bind_to_parent_death()
+        if not self._parent_alive():           # родитель умер до привязки — сигнала уже не будет
+            _orphan_exit()
+        watch = ParentWatch(self._parent_alive, on_orphan=_orphan_exit)
+        watch.start()
         channel = DescriptorChannel(read_fd=self._read_fd, write_fd=self._write_fd)
         protocol = NativeTransportProtocol(pack_modes=result_pack_modes(),
                                            unpack_context=DetachedUnpackContext(sync_file_reads=True))
@@ -255,5 +311,6 @@ class WorkerExecutor:
         except TransportClosedError:
             pass                               # родитель закрыл канал или умер — выходим
         finally:
+            watch.stop()
             await self._link.close_async()
         return 0
