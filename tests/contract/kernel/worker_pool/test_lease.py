@@ -28,7 +28,7 @@ class LeaseTest(WorkerAsyncCase):
                          pack_modes=PackModes(recipient=RECIPIENT_PROCESS_WITHOUT_KERNEL, own_file_body=BODY_FILE_REF,
                                               foreign_file_body=BODY_FILE_REF, file_ref_threshold=0))
         chunk = await self.cold_chunk(kernel, seed=21)
-        path = chunk.body_location_atomic().path
+        path = chunk.body_location().path
         async with pool.lease_async() as lease:
             ref = await within(lease.create_async(objects.ChunkKeeper, (chunk,)))
             self.assertEqual(self.swap_state(kernel).held, 1, 'скоуп живёт после ответа на задачу создания')

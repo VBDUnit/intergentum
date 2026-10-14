@@ -44,7 +44,7 @@ class SyncProbe(SingleShotSession):
 
     def process(self, input, parameters):
         return {'value': world.getpid(), 'sync_read': input.try_read_all() is not None,
-                'placement': input.body_location_atomic().placement}
+                'placement': input.body_location().placement}
 
 
 class SyncRawTokens(SingleShotSession):

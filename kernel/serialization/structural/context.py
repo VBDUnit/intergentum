@@ -170,7 +170,7 @@ class PackContext:
         token = chunk.body_token
         if self._modes.dedup_bodies and token in self._plans:
             return self._plans[token]
-        hold = chunk.hold_body_atomic()
+        hold = chunk.hold_body()
         plan = BodyPlan(None)
         try:
             location = hold.location

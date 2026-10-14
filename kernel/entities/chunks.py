@@ -269,11 +269,11 @@ class BinaryChunk(_BodyReading, Chunk):
 
     # --- расположение тела (заход 1.11а): где лежит тело — в чанковых словах, решает менеджер ---
 
-    def body_location_atomic(self):
+    def body_location(self):
         """`BodyLocation`: в памяти / в собственном файле системы / в чужом файле; у файла — хранимый отпечаток."""
         return self._blocks.kernel_get_block_body_location_atomic(self._block)
 
-    def hold_body_atomic(self):
+    def hold_body(self):
         """Скоуп использования тела (концепт 010; `kernel/blocks/hold.py`): пока открыт, файл, в котором тело лежит
         сейчас, не удаляется и не переписывается — для тех, кто пользуется телом там, где менеджер этого не видит
         (путь уехал в другой процесс, тело читается по шагам). Чтение чанка внутри процесса скоупа не требует.
@@ -288,6 +288,6 @@ class BinaryChunk(_BodyReading, Chunk):
     async def request_warm_async(self):
         return await self._blocks.kernel_request_temperature_async(self._block, HOT)
 
-    def debug_snapshot_non_atomic(self):
+    def debug_snapshot(self):
         return {'id': str(self._id) if self._id is not None else None, 'extension': self._extension,
                 'type_hint': self._type_hint, 'block': self._block.debug_snapshot()}

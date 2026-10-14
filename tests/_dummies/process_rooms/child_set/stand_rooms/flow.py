@@ -33,7 +33,7 @@ async def stand_answer_fat(size):
     from kernel.blocks import PLACEMENT_OWN_FILE
     chunk = state.CTX.kernel_create_binary_chunk_from_bytes_atomic(fat_pattern(int(size)), extension='bin',
                                                                    want_cold=True)
-    while chunk.body_location_atomic().placement != PLACEMENT_OWN_FILE:   # остывание — фоновая операция менеджера
+    while chunk.body_location().placement != PLACEMENT_OWN_FILE:   # остывание — фоновая операция менеджера
         await asyncio.sleep(QUANTUM)
     return Message((chunk, TextChunk('толстый ответ')))
 

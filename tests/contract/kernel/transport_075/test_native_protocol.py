@@ -102,7 +102,7 @@ class NativeRoundTripTest(TransportAsyncContractCase):
         protocol = self.native_protocol(kernel, detached=True, own_file_body=BODY_FILE_REF, file_ref_threshold=0)
         data, holds = await protocol.encode_object_async({'c': cold})
         self.assertEqual(len(holds), 1, 'ссылка на собственный файл — под скоупом тела')
-        self.assertEqual(holds[0].path, cold.body_location_atomic().path)
+        self.assertEqual(holds[0].path, cold.body_location().path)
         for hold in holds:
             hold.release()
         receiver = self.native_protocol(None, detached=True)

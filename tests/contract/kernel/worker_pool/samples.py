@@ -121,7 +121,7 @@ async def read_chunk(chunk):
     """Прочитать тело чанка стороны без ядра (из памяти или по ссылке на файл) и сказать, откуда."""
     data = bytes(await chunk.read_async(0, chunk.size))
     return {'size': len(data), 'head': data[:16],
-            'by_reference': chunk.body_location_atomic().placement != 'in_memory'}
+            'by_reference': chunk.body_location().placement != 'in_memory'}
 
 
 async def probe_reads(chunk):
@@ -130,7 +130,7 @@ async def probe_reads(chunk):
     from kernel.workers import is_worker_process
     attempt = chunk.try_read(0, 16)
     return {'pid': world.getpid(), 'in_worker': is_worker_process(),
-            'placement': chunk.body_location_atomic().placement,
+            'placement': chunk.body_location().placement,
             'sync_read': None if attempt is None else bytes(attempt),
             'async_read': bytes(await chunk.read_async(0, 16))}
 

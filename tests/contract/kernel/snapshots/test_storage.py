@@ -101,7 +101,7 @@ class StorageTest(_StructuralMixin, SnapshotsAsyncContractCase):
         room_id, root_id = self.room(kernel)
         cold = await self.cold_chunk(kernel, seed=4, size=3000, extension='bin')
         expected = bytes(await cold.read_all_async())
-        swap_path = cold.body_location_atomic().path
+        swap_path = cold.body_location().path
         self._post(kernel, root_id, cold)
         base, bodies = self._dirs()
         context = self.context(kernel, bodies=BODIES_SKIP)

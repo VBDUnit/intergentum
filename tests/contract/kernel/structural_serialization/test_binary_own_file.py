@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.11а §3.5 и §3.7: холодный чанк (тело в собственном файле системы) — ссылкой только получателю без ядра,
-с хранимым отпечатком, без чтения тела и под скоупом тела (`chunk.hold_body_atomic()`, концепт 010): скоуп не даёт
+с хранимым отпечатком, без чтения тела и под скоупом тела (`chunk.hold_body()`, концепт 010): скоуп не даёт
 менеджеру блоков удалить этот файл ни при смерти чанка, ни по бюджету двойников, ни у ошибочного под `raise`;
 укладка открывает скоуп на каждую выданную ссылку и отдаёт их вызывающему; валидатор адресата."""
 import gc
@@ -56,7 +56,7 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
     async def test_reference_carries_stored_fingerprint_reads_nothing_and_holds(self):
         kernel = self.make_kernel_for_structures()
         chunk = await self.cold_chunk(kernel, seed=6, type_hint='application/octet-stream')
-        location = chunk.body_location_atomic()
+        location = chunk.body_location()
         self.assertEqual(location.placement, PLACEMENT_OWN_FILE)
         self.tamper(location.path)                      # система ещё не заметила: отпечаток у чанка прежний
         reads_before = self.swap_state(kernel).cold_reads
@@ -69,7 +69,7 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
         self.assertEqual(result.holds[0].path, location.path)
         self.assertEqual(self.swap_state(kernel).held, 1)
         detached = DetachedUnpackContext().unpack_non_atomic(record)
-        carried = detached.body_location_atomic()
+        carried = detached.body_location()
         self.assertEqual(carried.placement, PLACEMENT_OWN_FILE)
         self.assertEqual(carried.path, location.path)
         self.assertEqual(carried.fingerprint, location.fingerprint, 'хранимый отпечаток, не свежий stat после подмены')
@@ -108,7 +108,7 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
         chunk = await self.cold_chunk(kernel, seed=9)
         self.assertTrue((await chunk.request_warm_async()).changed)
         self.assertEqual(chunk.temperature, HOT)
-        self.assertEqual(chunk.body_location_atomic().placement, PLACEMENT_IN_MEMORY)
+        self.assertEqual(chunk.body_location().placement, PLACEMENT_IN_MEMORY)
         context = PackContext(worker_modes(), kernel=kernel)
         record = context.pack_chunk_non_atomic(chunk)
         self.assertEqual(record.label, LABEL_BINARY_CHUNK_INLINE)
@@ -122,7 +122,7 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
         corrupt = await self.cold_chunk(kernel, seed=12)
         context = PackContext(worker_modes(), kernel=kernel)
         paths = [context.pack_chunk_non_atomic(c) for c in (dying, twin, corrupt)]
-        paths = [DetachedUnpackContext().unpack_non_atomic(r).body_location_atomic().path for r in paths]
+        paths = [DetachedUnpackContext().unpack_non_atomic(r).body_location().path for r in paths]
         holds = context.finish_non_atomic().holds
         self.assertEqual([h.path for h in holds], paths, 'скоуп на каждый файл, в порядке укладки')
         # Смерть чанка: надгробие под скоупом ждёт.
@@ -154,18 +154,18 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
         kernel = self.make_kernel_for_structures()
         chunk = await self.cold_chunk(kernel, seed=13)
         observed = []
-        original = type(chunk).body_location_atomic
+        original = type(chunk).body_location
 
         def spy(self_chunk):
             observed.append(kernel.blocks.kernel_get_swap_state_atomic().held)
             return original(self_chunk)
-        type(chunk).body_location_atomic = spy
+        type(chunk).body_location = spy
         try:
             context = PackContext(worker_modes(), kernel=kernel)
             context.pack_chunk_non_atomic(chunk)
             holds = context.finish_non_atomic().holds
         finally:
-            type(chunk).body_location_atomic = original
+            type(chunk).body_location = original
         self.assertEqual(observed, [], 'отдельного вопроса о расположении нет: оно у скоупа')
         self.assertEqual(len(holds), 1)
         self.assertEqual(holds[0].location.path, holds[0].path)
@@ -192,19 +192,19 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
         kernel = self.make_kernel_for_structures()
         cold = await self.cold_chunk(kernel, seed=15)
         hot = self.hot_chunk(kernel, payload(300, 16))
-        with cold.hold_body_atomic() as hold:
-            self.assertEqual(hold.path, cold.body_location_atomic().path)
+        with cold.hold_body() as hold:
+            self.assertEqual(hold.path, cold.body_location().path)
             self.assertEqual(self.swap_state(kernel).held, 1)
         self.assertFalse(hold.active)
-        with hot.hold_body_atomic() as hold:
+        with hot.hold_body() as hold:
             self.assertIsNone(hold.path)
         context = PackContext(worker_modes(), kernel=kernel)
         record = context.pack_chunk_non_atomic(cold)
         detached = DetachedUnpackContext().unpack_non_atomic(record)
-        with detached.hold_body_atomic() as hold:
+        with detached.hold_body() as hold:
             self.assertFalse(hold.active, 'сторона без ядра: держать некому')
         self.assertEqual(self.swap_state(kernel).held, 1, 'скоуп укладки живёт, пока его не закроет вызывающий')
-        surface = {'hold_body_atomic', 'try_read', 'read_async', 'try_read_all', 'read_all_async'}
+        surface = {'hold_body', 'try_read', 'read_async', 'try_read_all', 'read_all_async'}
         self.assertEqual(surface - set(dir(type(cold))), set())
         self.assertEqual(surface - set(dir(type(detached))), set(), 'та же поверхность у чанка стороны без ядра')
         for hold in context.finish_non_atomic().holds:

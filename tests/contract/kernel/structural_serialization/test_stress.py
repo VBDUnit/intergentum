@@ -18,7 +18,7 @@ class StressTest(StructuralAsyncContractCase):
     async def test_many_threads_pack_overlapping_chunks_by_reference(self):
         kernel = self.make_kernel_for_structures()
         chunks = [await self.cold_chunk(kernel, seed=50 + i) for i in range(CHUNKS)]
-        paths = [chunk.body_location_atomic().path for chunk in chunks]
+        paths = [chunk.body_location().path for chunk in chunks]
         reads_before = self.swap_state(kernel).cold_reads
         results = [None] * THREADS
         errors = []
@@ -47,7 +47,7 @@ class StressTest(StructuralAsyncContractCase):
             for body in result.bodies:
                 unpack.feed_body_non_atomic(body)
             restored = [unpack.unpack_non_atomic(r) for r in records]
-            self.assertEqual({c.body_location_atomic().path for c in restored}, set(paths))
+            self.assertEqual({c.body_location().path for c in restored}, set(paths))
             for hold in result.holds:
                 hold.release()
         self.assertEqual(self.swap_state(kernel).held, 0, 'все скоупы закрыты')

@@ -36,7 +36,7 @@ class PidAnalyzer(SingleShotSession):
     """Анализатор: где исполнялся (pid) и как приехало тело (из памяти или ссылкой на файл)."""
 
     def process(self, input, parameters):
-        return {'value': world.getpid(), 'by_reference': input.body_location_atomic().placement != 'in_memory'}
+        return {'value': world.getpid(), 'by_reference': input.body_location().placement != 'in_memory'}
 
 
 class SizeAnalyzer(SingleShotSession):

@@ -51,7 +51,7 @@ class RequestsStandTest(_SnapshotsMixin, BootstrapStandCase):
         mirrored = chunks[0]
         self.assertEqual(mirrored.size, SIZE)
         self.assertFalse(mirrored.is_corrupted, mirrored.corruption_reason)
-        location = mirrored.body_location_atomic()
+        location = mirrored.body_location()
         self.assertEqual(location.placement, PLACEMENT_OWN_FILE, 'копия в своём свопе, не ссылка на своп ребёнка')
         self.assertEqual(os.path.dirname(location.path), kernel.settings.block_swap_dir)
         self.assertEqual(bytes(await mirrored.read_all_async(limit=SIZE)), _expected())
@@ -70,7 +70,7 @@ class RequestsStandTest(_SnapshotsMixin, BootstrapStandCase):
         remote = self._binary_chunks(message for activity in child_world.activities for message in (activity.messages or ()))
         self.assertEqual(len(remote), 1, 'холодное тело ребёнка — чанк с телом у владельца')
         chunk = remote[0]
-        self.assertEqual(chunk.body_location_atomic().placement, PLACEMENT_REMOTE)
+        self.assertEqual(chunk.body_location().placement, PLACEMENT_REMOTE)
         self.assertEqual(bytes(chunk.try_read(0, kernel.settings.block_header_size)),
                          _expected()[:kernel.settings.block_header_size], 'шапка из записи — мгновенно')
         self.assertEqual(bytes(await chunk.read_all_async(limit=SIZE)), _expected(), 'тело окнами у ребёнка')

@@ -46,6 +46,7 @@ REL_BY_RULE = {
     'kernel_lib_from_modules': ('modules/demo/state.py', 'modules/demo/state.py'),
     'meta_raw_door_in_modules': ('modules/demo/state.py', 'modules/demo/state.py'),
     'detached_chunk_vacuum': ('kernel/serialization/structural/detached_chunk.py', 'kernel/serialization/structural/detached_chunk.py'),
+    'detached_chunk_where_allowed': ('kernel/demo.py', 'kernel/serialization/structural/kinds.py'),
     'kernel_scope_outside_kernel': ('modules/demo/state.py', 'modules/demo/state.py'),
     'third_party_import': ('modules/demo/state.py', 'modules/demo/state.py'),
     'forbidden_serializer': ('modules/demo/state.py', 'modules/demo/state.py'),

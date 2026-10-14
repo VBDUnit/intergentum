@@ -108,7 +108,7 @@ class DetachedReceiverTest(StructuralAsyncContractCase):
             own_meta = [PackContext(modes()).pack_meta_non_atomic(chunk.meta) for chunk in (text, hot, cold, link)]
             self.assertEqual(report['repacked_meta'], own_meta, 'мета вернулась нетронутой')
             # Подмена обоих файлов между чтениями ребёнка.
-            cold_path = cold.body_location_atomic().path
+            cold_path = cold.body_location().path
             self.tamper(cold_path)
             self.tamper(path)
             parent_conn.send('tampered')

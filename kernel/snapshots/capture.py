@@ -160,7 +160,7 @@ class SnapshotPackContext(PackContext):
         plan = self._plans.get(token)
         if plan is not None:
             return plan
-        hold = chunk.hold_body_atomic()
+        hold = chunk.hold_body()
         keep_hold = False
         try:
             location = hold.location                     # той же операции, что скоуп: охлаждение между ними не разводит

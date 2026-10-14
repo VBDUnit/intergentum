@@ -197,7 +197,7 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
         message = await self._cold_message(owner, data)
         encoded, holds = await self._file_ref_encoder(owner).encode_message_async(message)
         self.assertEqual(len(holds), 1)
-        path = message.chunks_non_atomic()[0].body_location_atomic().path
+        path = message.chunks_non_atomic()[0].body_location().path
         for hold in holds:
             hold.release()
         await asyncio.wait_for(owner.kernel_shutdown_async(), 20.0)
@@ -225,7 +225,7 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
         self.assertIsInstance(chunk, BinaryChunk)
         self.assertFalse(chunk.is_corrupted, chunk.corruption_reason)
         self.assertEqual(bytes(await chunk.read_async(0, len(BODY))), BODY)
-        location = chunk.body_location_atomic()
+        location = chunk.body_location()
         self.assertEqual(location.placement, PLACEMENT_OWN_FILE, 'копия в свой своп, не ссылка на чужой')
         self.assertTrue(location.path.startswith(receiver.settings.block_swap_dir))
         adopted = (await up.next_unit_async(lambda u: is_request(u, BODIES_ADOPTED_REQUEST))).value

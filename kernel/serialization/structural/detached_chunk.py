@@ -88,15 +88,15 @@ class DetachedBinaryChunk(_BodyReading, Chunk):
             return memoryview(body)[offset:offset + size]
         return await body.read_async(offset, size, self.diagnostic_name)
 
-    def body_location_atomic(self):
+    def body_location(self):
         body = self._body
         if isinstance(body, bytes):
             return BodyLocation(PLACEMENT_IN_MEMORY, len(body), None, None, None, None)
         return body.location
 
-    def hold_body_atomic(self):
+    def hold_body(self):
         """Та же поверхность, что у чанка ядра; держать файл на стороне без ядра некому — скоуп без действия."""
-        return BodyHold.inert(self.body_location_atomic())
+        return BodyHold.inert(self.body_location())
 
     async def request_cool_async(self):
         return TemperatureOutcome(False, False, 'чанк стороны без ядра: температурой управлять некому')
@@ -104,6 +104,6 @@ class DetachedBinaryChunk(_BodyReading, Chunk):
     async def request_warm_async(self):
         return TemperatureOutcome(False, False, 'чанк стороны без ядра: температурой управлять некому')
 
-    def debug_snapshot_non_atomic(self):
+    def debug_snapshot(self):
         return {'id': str(self._id) if self._id is not None else None, 'extension': self._extension,
-                'type_hint': self._type_hint, 'placement': self.body_location_atomic().placement, 'size': self.size}
+                'type_hint': self._type_hint, 'placement': self.body_location().placement, 'size': self.size}

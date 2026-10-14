@@ -55,7 +55,7 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         self.assertFalse(chunk.is_corrupted, chunk.corruption_reason)
         self.assertEqual(chunk.size, size)
         self.assertEqual(bytes(await chunk.read_async(0, size)), fat_pattern(size))
-        location = chunk.body_location_atomic()
+        location = chunk.body_location()
         self.assertEqual(location.placement, PLACEMENT_OWN_FILE, 'копия в своп родителя, не ссылка на своп ребёнка')
         self.assertTrue(location.path.startswith(kernel.settings.block_swap_dir))
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)

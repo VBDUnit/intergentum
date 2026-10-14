@@ -606,6 +606,34 @@ RULE_DETACHED_VACUUM = Rule(
     'на стороне без ядра (отвязанный чанк) — акт, замок ядра или дверь kernel_*: там ядра нет, чанк читает своё тело '
     'сам',
     _check_detached_vacuum)
+#: Места ядра, которые обязаны узнавать отвязанный чанк (решение архитектора к отчёту 1.15ж, вопрос 5): структурный
+#: слой его рождает и разбирает, протоколы транспорта кладут его тело на провод, исполнение эффекторов отдаёт его
+#: телу в пуле и превращает результат воркера в чанк ядра. Всем прочим он незачем: в мире с ядром чанк — чанк ядра.
+DETACHED_ALLOWED_FILES = (
+    'kernel/serialization/structural/detached_chunk.py', 'kernel/serialization/structural/context.py',
+    'kernel/serialization/structural/kinds.py', 'kernel/transport/protocol.py', 'kernel/transport/text_protocol.py',
+    'kernel/multimodal/execution.py', 'kernel/multimodal/manager.py',
+)
+DETACHED_CLASS = 'DetachedBinaryChunk'
+DETACHED_MODULE = 'kernel.serialization.structural.detached_chunk'
+
+
+def _check_detached_where_allowed(unit):
+    if unit.rel in DETACHED_ALLOWED_FILES or unit.rel.startswith('tests/'):
+        return []
+    out = []
+    for node, names in import_nodes(unit.tree):
+        if any(full == DETACHED_MODULE or full.startswith(DETACHED_MODULE + '.') for full in names):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DETACHED_WHERE_ALLOWED,
+                                 f'import {names[0]}'))
+    return out
+
+
+RULE_DETACHED_WHERE_ALLOWED = Rule(
+    'detached_chunk_where_allowed', 'ТЗ 1.15ж пакет 6.11 (вердикт 8.4; решение к отчёту 1.15ж, вопрос 5)', (AREA_KERNEL,),
+    'отвязанный чанк вне поимённого перечня мест ядра (DETACHED_ALLOWED_FILES): в мире с ядром чанк — чанк ядра; '
+    'место, которому он правда нужен, вносится в перечень вердиктом',
+    _check_detached_where_allowed)
 RULE_THIRD_PARTY = Rule(
     'third_party_import', SRC_060, ALL_AREAS,
     'сторонний импорт: зависимостей у системы ровно ноль — либа своя или её нет',
@@ -669,7 +697,7 @@ RULE_LAUNCH_READS = Rule(
 
 RULES = [
     RULE_LAUNCH_READS, RULE_THREADS, RULE_MODULE_BARE_TASK, RULE_KERNEL_BARE_TASK, RULE_WORLD, RULE_TESTS_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES,
-    RULE_META_RAW_IN_MODULES, RULE_KERNEL_SCOPE_OUTSIDE_KERNEL, RULE_DETACHED_VACUUM, RULE_THIRD_PARTY,
+    RULE_META_RAW_IN_MODULES, RULE_KERNEL_SCOPE_OUTSIDE_KERNEL, RULE_DETACHED_VACUUM, RULE_DETACHED_WHERE_ALLOWED, RULE_THIRD_PARTY,
     RULE_SERIALIZER,
     RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT, RULE_SYNC_WORLD,
 ]
