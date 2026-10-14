@@ -3,7 +3,7 @@
 """Код внешней среды: внешний мир напрямую и лёгкие классы стороны без ядра — можно."""
 import subprocess
 
-from kernel.entities.chunks import DetachedBinaryChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 
 
 def encode(path):

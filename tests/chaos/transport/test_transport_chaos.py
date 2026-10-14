@@ -69,7 +69,7 @@ class TransportChaosTest(TransportAsyncContractCase):
                 _, peak_send = tracemalloc.get_traced_memory()
             finally:
                 tracemalloc.stop()
-            self.assertEqual(bytes(mirror['c'].try_read_all_atomic())[:256], payload(BIG, 1)[:256])
+            self.assertEqual(bytes(mirror['c'].try_read_all())[:256], payload(BIG, 1)[:256])
             self.assertLess(peak_receive - before, 3 * BIG + 16 * 1024 * 1024,
                             'пик приёма: склейка, граница актов, чанк — не больше трёх тел')
             self.assertLess(peak_send - before_send, 4 * BIG + 16 * 1024 * 1024,

@@ -160,9 +160,18 @@ def _entity_methods(unit):
             yield node, member
 
 
+#: Поимённое исключение (ТЗ 1.15ж, пакет 6.11; вердикт 8.4): поверхность чтения чанка — `try_read`, `try_read_all`.
+#: Чанк — сущность, которую читают тела эффекторов и на стороне без ядра; обещание замка живёт на дверях `kernel_*`,
+#: куда чанк ходит, а не на имени метода чанка (у отвязанного чанка замка нет вовсе).
+ENTITY_METHODS_WITHOUT_POSTFIX = {'try_read': 'чтение диапазона чанка (вердикт 8.4)',
+                                  'try_read_all': 'чтение чанка целиком (вердикт 8.4)'}
+
+
 def _check_entity_method_postfix(unit):
     out = []
     for cls, method in _entity_methods(unit):
+        if method.name in ENTITY_METHODS_WITHOUT_POSTFIX:
+            continue
         if postfix_of(method.name) is None:
             out.append(Violation(unit.rel, method.lineno, method.col_offset, RULE_ENTITY_METHOD_POSTFIX,
                                  f'{cls.name}.{method.name}'))

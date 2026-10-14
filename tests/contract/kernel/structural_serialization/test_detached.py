@@ -20,7 +20,8 @@ from tests._support.waiting import CHILD_DEADLINE
 def _child_reads(block, conn):
     """Сторона без ядра: ядра нет; записи → чанки; чтение всеми методами; по сигналу родителя — повторное чтение."""
     from kernel.kernel import Kernel
-    from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
+    from kernel.entities.chunks import TextChunk
+    from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
     from kernel.serialization.structural import DetachedBodyChangedError
     report = {'kernel_alive': Kernel._alive_kernel is not None}
     values, _ = kernel_deserialize_non_atomic(block)
@@ -31,7 +32,7 @@ def _child_reads(block, conn):
         chunks.append(chunk)
     report['types'] = [type(chunk).__name__ for chunk in chunks]
     report['is_detached'] = [isinstance(chunk, DetachedBinaryChunk) for chunk in chunks if not isinstance(chunk, TextChunk)]
-    report['sync_reads'] = [None if chunk.try_read_atomic(0, 8) is None else bytes(chunk.try_read_atomic(0, 8))
+    report['sync_reads'] = [None if chunk.try_read(0, 8) is None else bytes(chunk.try_read(0, 8))
                             for chunk in chunks if not isinstance(chunk, TextChunk)]
 
     async def read_all():
@@ -136,7 +137,8 @@ class KernellessIdentityTest(StructuralAsyncContractCase):
     ещё без идентификатора, едет без него — получатель родит свой (найдено пулом воркеров, заход 1.11г)."""
 
     async def test_fresh_chunks_travel_without_identifier(self):
-        from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
+        from kernel.entities.chunks import TextChunk
+        from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
         from kernel.serialization.structural import RECIPIENT_PROCESS_WITH_KERNEL
         text = TextChunk('создан в воркере')
         binary = DetachedBinaryChunk(b'bytes', type_hint='test/raw')
@@ -159,17 +161,17 @@ class KernellessNoIdentifierBirthTest(StructuralAsyncContractCase):
     идентификатор у ядра рождается ровно один, сколько бы потоков ни спросили его первыми одновременно."""
 
     def test_detached_chunk_reads_and_fails_without_identifier(self):
-        from kernel.entities.chunks import DetachedBinaryChunk
+        from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
         chunk = DetachedBinaryChunk(bytes(range(100)), type_hint='test/raw', extension='bin')
-        self.assertEqual(bytes(chunk.try_read_atomic(0, 10)), bytes(range(10)))
+        self.assertEqual(bytes(chunk.try_read(0, 10)), bytes(range(10)))
         with self.assertRaises(ValueError) as caught:
-            chunk.try_read_atomic(95, 10)
+            chunk.try_read(95, 10)
         self.assertIn('<без id>.bin', str(caught.exception), 'имя для диагностики — без рождения идентификатора')
         self.assertFalse(chunk.identifier_generated)
 
     async def test_detached_chunk_over_a_file_reads_without_identifier(self):
         import os
-        from kernel.entities.chunks import DetachedBinaryChunk
+        from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
         from kernel.serialization.structural.detached import FileBody
         from kernel.serialization.structural.kinds import FILE_FOREIGN, FileReference
         path = os.path.join(self.tmp_dir(), 'body.bin')
@@ -177,7 +179,7 @@ class KernellessNoIdentifierBirthTest(StructuralAsyncContractCase):
         stat = world.stat(path)
         chunk = DetachedBinaryChunk(FileBody(FileReference(FILE_FOREIGN, path, 100, stat.st_mtime_ns, None, None),
                                              sync_reads=True), type_hint=None, extension='bin')
-        self.assertEqual(bytes(chunk.try_read_atomic(0, 4)), b'\x19\x92\x09\x05')
+        self.assertEqual(bytes(chunk.try_read(0, 4)), b'\x19\x92\x09\x05')
         self.assertEqual(bytes(await chunk.read_async(96, 4)), b'\x19\x92\x09\x05')
         self.assertFalse(chunk.identifier_generated)
 

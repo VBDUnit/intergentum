@@ -205,7 +205,7 @@ class SnapshotPackContext(PackContext):
         синхронное и без нагрева; `None` — опция выключена либо байтов в ОЗУ не оказалось (шапка блока меньше заказанной)."""
         if self._head_size is None:
             return None
-        view = chunk.try_read_atomic(0, min(size, self._head_size))
+        view = chunk.try_read(0, min(size, self._head_size))
         return None if view is None else bytes(view)
 
 

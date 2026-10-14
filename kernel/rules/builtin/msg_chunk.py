@@ -3,7 +3,7 @@
 """Встроенные `msg.*` и `chunk.*` (каталог 042_builtin §5–§6; навык `assertions` §7а).
 
 Сообщение и чанк — живые объекты ядра; утверждения их только читают. Бинарный чанк: всё, что хватает шапки
-(магические байты, размер), — синхронно (`try_read_atomic` над резидентной шапкой); всё, что требует тела целиком
+(магические байты, размер), — синхронно (`try_read` над резидентной шапкой); всё, что требует тела целиком
 (`chunk.equals_bytes`, `chunk.binary_asserts`, `chunk.content_asserts`), — асинхронный вид: мгновенный ответ, только
 если тело в памяти (горячий блок), иначе чтение с диска асинхронно. Мета читается с фильтром областей по
 идентичности вызывающего (арх 011). Возраст сообщения — от «сейчас» из контекста проверки.
@@ -44,7 +44,7 @@ def _head(chunk, size):
     if is_text_chunk(chunk):
         return chunk.text.encode('utf-8')[:size]
     size = min(size, chunk.size)
-    data = chunk.try_read_atomic(0, size)
+    data = chunk.try_read(0, size)
     if data is None:
         raise AssertionCheckError(f'чанк {chunk.visible_name}: первые {size} байт не в памяти — магические байты '
                                   f'длиннее резидентной шапки блока')
@@ -380,7 +380,7 @@ chunk_has_magic_or_hint = _chunk_leaf(
 def _try_body(chunk):
     """Тело бинарного чанка из памяти или NOT_READY (холодное, слишком большое для синхронного чтения)."""
     try:
-        data = chunk.try_read_all_atomic()
+        data = chunk.try_read_all()
     except ValueError:
         return NOT_READY
     return NOT_READY if data is None else bytes(data)

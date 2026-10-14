@@ -204,7 +204,7 @@ class OwnFileReferenceTest(StructuralAsyncContractCase):
         with detached.hold_body_atomic() as hold:
             self.assertFalse(hold.active, 'сторона без ядра: держать некому')
         self.assertEqual(self.swap_state(kernel).held, 1, 'скоуп укладки живёт, пока его не закроет вызывающий')
-        surface = {'hold_body_atomic', 'try_read_atomic', 'read_async', 'try_read_all_atomic', 'read_all_async'}
+        surface = {'hold_body_atomic', 'try_read', 'read_async', 'try_read_all', 'read_all_async'}
         self.assertEqual(surface - set(dir(type(cold))), set())
         self.assertEqual(surface - set(dir(type(detached))), set(), 'та же поверхность у чанка стороны без ядра')
         for hold in context.finish_non_atomic().holds:

@@ -41,7 +41,7 @@ class ProcessWorkerTest(WorkerAsyncCase):
             chunk = self.hot_chunk(kernel, body, type_hint='image/png', extension='png')
         back = await within(worker.run_async(samples.echo, ({'chunk': chunk, 'text': TextChunk('т')},)))
         self.assertIsInstance(back['chunk'], BinaryChunk, 'чанк стороны без ядра стал чанком ядра у родителя')
-        self.assertEqual(bytes(back['chunk'].try_read_all_atomic()), body)
+        self.assertEqual(bytes(back['chunk'].try_read_all()), body)
         self.assertEqual(back['text'].text, 'т')
 
     async def test_cold_chunk_travels_by_reference_and_hold_is_released(self):

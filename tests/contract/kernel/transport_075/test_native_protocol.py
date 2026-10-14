@@ -6,7 +6,8 @@
 размера — по заголовку до выделения памяти."""
 import tracemalloc
 
-from kernel.entities.chunks import BinaryChunk, DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.identifiers import MessageId
 from kernel.entities.message import Message, ServiceAuthor
 from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL
@@ -61,7 +62,7 @@ class NativeRoundTripTest(TransportAsyncContractCase):
         self.assertEqual((chunks[0].type_hint, chunks[0].extension), ('text/markdown', 'md'))
         self.assertEqual((chunks[1].type_hint, chunks[1].extension), ('image/png', 'png'))
         self.assertEqual(_meta_pairs(chunks[1]), _meta_pairs(hot))
-        self.assertEqual(bytes(chunks[1].try_read_all_atomic()), payload(300, 1))
+        self.assertEqual(bytes(chunks[1].try_read_all()), payload(300, 1))
         self.assertEqual(bytes(await chunks[2].read_all_async()), payload(COLD_SIZE, 2))
 
     async def test_object_of_any_shape_with_identity(self):

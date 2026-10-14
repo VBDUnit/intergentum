@@ -318,7 +318,7 @@ def _chunk_record(chunk):
     identifier = str(chunk.id) if chunk.identifier_generated else None
     if isinstance(chunk, TextChunk):
         return Record(LABEL_TEXT_CHUNK, (_kinds.VERSION, identifier, chunk.type_hint, chunk.extension, chunk.text, meta))
-    data = chunk.try_read_all_atomic(limit=chunk.size)
+    data = chunk.try_read_all(limit=chunk.size)
     if data is None:
         raise ValueError(f'чанк {chunk.visible_name}: тело не в памяти — записью не выражается, читай чанк')
     return Record(LABEL_BINARY_CHUNK_INLINE, (_kinds.VERSION, identifier, chunk.type_hint, chunk.extension, chunk.size,

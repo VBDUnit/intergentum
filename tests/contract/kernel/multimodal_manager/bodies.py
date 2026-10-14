@@ -4,7 +4,7 @@
 читает тело чанка попыткой и честно отказывает, если его нет в памяти; асинхронное — дочитывает из файла. Модуль
 импортируется по имени и в воркере пула."""
 
-from kernel.entities.chunks import DetachedBinaryChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.multimodal import (AsyncSingleShotSession, EffectorSession, SingleShotSession, SyncAttemptRefusedError,
                                read_all_or_refuse)
 from tests._support import world
@@ -43,7 +43,7 @@ class SyncProbe(SingleShotSession):
     """Анализатор: где исполнялся и удалась ли синхронная попытка прочитать тело целиком."""
 
     def process(self, input, parameters):
-        return {'value': world.getpid(), 'sync_read': input.try_read_all_atomic() is not None,
+        return {'value': world.getpid(), 'sync_read': input.try_read_all() is not None,
                 'placement': input.body_location_atomic().placement}
 
 

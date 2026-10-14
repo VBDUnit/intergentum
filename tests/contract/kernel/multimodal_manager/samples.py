@@ -7,7 +7,8 @@
 """
 import asyncio
 
-from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import TextChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.multimodal import (END_OF_STREAM, AsyncEffectorSession, AsyncSingleShotSession, EffectorSession,
                                SingleShotSession)
 from tests._support import world

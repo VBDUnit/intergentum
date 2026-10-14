@@ -22,7 +22,8 @@ import collections
 from kernel.action_context import current_identity
 from kernel.blocks.errors import BlockFingerprintError, BlockSourceError
 from kernel.blocks.model import PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE, PLACEMENT_REMOTE
-from kernel.entities.chunks import BinaryChunk, DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import Meta
 from kernel.serialization.record import Record

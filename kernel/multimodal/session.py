@@ -133,7 +133,7 @@ def read_all_or_refuse(chunk, limit=None):
     процессе-воркере файл читается синхронно), иначе `SyncAttemptRefusedError` — синхронная попытка не удалась."""
     if isinstance(chunk, TextChunk):
         return chunk.text
-    data = chunk.try_read_all_atomic() if limit is None else chunk.try_read_all_atomic(limit)
+    data = chunk.try_read_all() if limit is None else chunk.try_read_all(limit)
     if data is None:
         raise SyncAttemptRefusedError(f'тело чанка {chunk.visible_name} не в памяти: синхронному телу его не прочитать '
                                       f'— нужна асинхронная попытка или асинхронное тело эффектора')

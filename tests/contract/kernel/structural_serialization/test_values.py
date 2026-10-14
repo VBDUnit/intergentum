@@ -9,7 +9,8 @@
 import datetime
 import decimal
 
-from kernel.entities.chunks import BinaryChunk, DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL, Meta
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
@@ -70,7 +71,7 @@ class ValueShapesTest(StructuralContractCase):
         self.assertIs(type(restored), dict)
         self.assertEqual(restored['quality'], 90)
         self.assertEqual([type(c) for c in restored['frames']], [BinaryChunk, BinaryChunk])
-        self.assertEqual(bytes(restored['frames'][0].try_read_all_atomic(limit=300)), payload(300, 1))
+        self.assertEqual(bytes(restored['frames'][0].try_read_all(limit=300)), payload(300, 1))
         self.assertEqual(restored['frames'][0].type_hint, 'image/png')
         self.assertEqual(restored['frames'][0].id, first.id)
         self.assertIs(type(restored['tags']), tuple)
@@ -111,7 +112,7 @@ class ValueShapesTest(StructuralContractCase):
         self.assertEqual([c.text for c in restored[1][1].chunks_non_atomic()], ['два'])
         self.assertIs(restored[2]['reply_to'], restored[1][0], 'одно сообщение — один объект')
         self.assertEqual(restored[1][0].id, messages[0].id)
-        self.assertEqual(bytes(restored[1][0].chunks_non_atomic()[1].try_read_all_atomic(limit=100)), payload(100, 3))
+        self.assertEqual(bytes(restored[1][0].chunks_non_atomic()[1].try_read_all(limit=100)), payload(100, 3))
 
     def test_detached_receiver_restores_the_same_shape(self):
         kernel = self.make_kernel_for_structures()
@@ -125,7 +126,7 @@ class ValueShapesTest(StructuralContractCase):
         restored = unpack.unpack_value_non_atomic(packed)
         self.assertEqual(restored['n'], (1, 2))
         self.assertEqual([type(c) for c in restored['frames']], [DetachedBinaryChunk, DetachedBinaryChunk])
-        self.assertEqual(bytes(restored['frames'][1].try_read_all_atomic(limit=64)), payload(64, 4))
+        self.assertEqual(bytes(restored['frames'][1].try_read_all(limit=64)), payload(64, 4))
 
 
 class ValueIdentityAndCyclesTest(StructuralContractCase):
@@ -222,7 +223,7 @@ class ValueIdentityAndCyclesTest(StructuralContractCase):
         self.assertIs(restored['msg'], restored['msg2'])
         self.assertIs(restored['msg'].chunks_non_atomic()[0], restored['solo'], 'один чанк — один объект, один id')
         self.assertEqual(restored['solo'].id, chunk.id)
-        self.assertEqual(bytes(restored['again'][1][0][0].try_read_all_atomic(limit=80)), payload(80, 5))
+        self.assertEqual(bytes(restored['again'][1][0][0].try_read_all(limit=80)), payload(80, 5))
         self.assert_no_warnings(kernel)
 
     def test_value_without_repeats_packs_as_before_and_deterministically(self):

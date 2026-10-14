@@ -87,7 +87,7 @@ class BinaryHeadSession(SingleShotSession):
     def process(self, input, parameters):
         chunk = _binary(input)
         count = min(parameters['count'], chunk.size)
-        head = chunk.try_read_atomic(0, count)
+        head = chunk.try_read(0, count)
         if head is None:
             raise ValueError(f'первые {count} байт не в памяти: синхронно читается только шапка чанка')
         return {'value': bytes(head)}

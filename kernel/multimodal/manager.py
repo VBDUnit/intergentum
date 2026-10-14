@@ -18,7 +18,7 @@ import dataclasses
 
 from kernel.action_context import FRAME_EFFECTOR, action_context_snapshot, current_identity, identity_of
 from kernel.atomic import atomic_operation
-from kernel.entities.chunks import DetachedBinaryChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.events import EventPayload, declare_operation_events
 from kernel.lib import wildcards
 from kernel.lib.type_hints import normalize_type_hint
@@ -116,7 +116,7 @@ class KernelMultimodalManager(KernelSubsystem):
         """Бинарный чанк стороны без ядра (тело — байты) → чанк ядра с теми же подсказкой и расширением."""
         if not isinstance(detached, DetachedBinaryChunk):
             raise TypeError(f'ожидается чанк стороны без ядра, получено {type(detached).__name__}')
-        data = bytes(detached.try_read_atomic(0, detached.size))
+        data = bytes(detached.try_read(0, detached.size))
         return self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
             data, type_hint=detached.type_hint, extension=detached.extension)
 

@@ -74,7 +74,7 @@ class ChunkImmutabilityTest(UnitsContractCase):
 
     def test_text_chunk_has_no_body_reading_methods(self):
         chunk = TextChunk('t')
-        for name in ('try_read_atomic', 'read_async', 'try_read_all_atomic', 'read_all_async', 'size', 'temperature', 'is_corrupted'):
+        for name in ('try_read', 'read_async', 'try_read_all', 'read_all_async', 'size', 'temperature', 'is_corrupted'):
             self.assertFalse(hasattr(chunk, name), f'у текстового чанка нет {name}')
 
     def test_binary_chunk_is_created_only_by_the_kernel(self):
@@ -101,19 +101,19 @@ class BinaryChunkReadingTest(UnitsAsyncContractCase):
         self.assertTrue(outcome.accepted or chunk.temperature == COLD)
         self.assertEqual(chunk.temperature, COLD)
         # Шапка — синхронно у любого блока; за шапкой — только асинхронно.
-        self.assertEqual(bytes(chunk.try_read_atomic(0, HEADER)), body[:HEADER])
-        self.assertIsNone(chunk.try_read_atomic(0, HEADER + 1))
-        self.assertIsNone(chunk.try_read_all_atomic())
+        self.assertEqual(bytes(chunk.try_read(0, HEADER)), body[:HEADER])
+        self.assertIsNone(chunk.try_read(0, HEADER + 1))
+        self.assertIsNone(chunk.try_read_all())
         self.assertEqual(bytes(await chunk.read_async(HEADER, 100)), body[HEADER:HEADER + 100])
         self.assertEqual(bytes(await chunk.read_all_async()), body)
         with self.assertRaises(ValueError):
             await chunk.read_all_async(limit=10)      # весь чанк больше X — отказ, не усечение
         with self.assertRaises(ValueError):
-            chunk.try_read_all_atomic(limit=10)
+            chunk.try_read_all(limit=10)
         warmed = await chunk.request_warm_async()
         self.assertTrue(warmed.accepted)
         self.assertEqual(chunk.temperature, HOT)
-        self.assertEqual(bytes(chunk.try_read_all_atomic()), body)
+        self.assertEqual(bytes(chunk.try_read_all()), body)
 
     async def test_binary_chunk_from_file_and_shared_block_between_chunks(self):
         kernel = self.make_units_kernel()

@@ -31,7 +31,7 @@ class BodyRecordTest(StructuralAsyncContractCase):
         receiver.feed_body_non_atomic(back_body)
         self.assertEqual(receiver.body_token(1), token)
         restored = receiver.unpack_non_atomic(back_reference)
-        self.assertEqual(bytes(restored.try_read_all_atomic()), payload(300, 5))
+        self.assertEqual(bytes(restored.try_read_all()), payload(300, 5))
 
     def test_version_one_body_record_is_refused_and_no_kind_accepts_older_versions(self):
         import dataclasses

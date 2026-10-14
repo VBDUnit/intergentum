@@ -40,7 +40,7 @@ class _BodiesMixin(_StructuralMixin):
         return record.fields[2]
 
     def _chunks_of(self, values):
-        from kernel.entities.chunks import DetachedBinaryChunk
+        from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
         out = []
         stack = list(values)
         while stack:
@@ -71,7 +71,7 @@ class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
         unpacked = self.unpack(frame.bytes)
         chunks = [c for c in self._chunks_of(unpacked)]
         self.assertEqual(len(chunks), 2)
-        self.assertEqual({bytes(c.try_read_all_atomic()) for c in chunks}, {BODY}, 'оба чанка читаются с одного тела')
+        self.assertEqual({bytes(c.try_read_all()) for c in chunks}, {BODY}, 'оба чанка читаются с одного тела')
         self.assertEqual(frame.bodies, (), 'отложенных тел нет')
 
     def test_skip_gives_a_description_and_the_body_is_read_through_the_chunk(self):
@@ -91,7 +91,7 @@ class BodyPolicyTest(_BodiesMixin, SnapshotsContractCase):
         self.assertEqual(len(frame.bodies), 1)
         deferred = frame.bodies[0]
         self.assertEqual((deferred.token, deferred.size, deferred.reason), (token, len(BODY), DEFERRED_POLICY))
-        self.assertEqual(bytes(deferred.chunk.try_read_all_atomic()), BODY, 'владелец читает тело через чанк')
+        self.assertEqual(bytes(deferred.chunk.try_read_all()), BODY, 'владелец читает тело через чанк')
         self.assertLess(len(frame.bytes), len(BODY), 'тела в байтах кадра нет')
         frame.release()
         self.assert_no_warnings(kernel)
@@ -238,11 +238,11 @@ class BodyHeadTest(_BodiesMixin, SnapshotsAsyncContractCase):
                          'шапка — первые байты тела в размер шапки блока; тело меньше шапки — целиком')
         self.assertEqual(kernel.blocks.kernel_get_swap_state_atomic().warms, warms, 'шапка холодного читается без нагрева')
         chunks = {c.size: c for c in self._chunks_of(self.unpack(frame.bytes))}
-        self.assertEqual(bytes(chunks[len(BODY)].try_read_atomic(0, 16)), BODY[:16], 'сторона без ядра читает шапку')
-        self.assertIsNone(chunks[len(BODY)].try_read_atomic(HEADER - 8, 16), 'за шапкой байтов нет — «не в ОЗУ»')
+        self.assertEqual(bytes(chunks[len(BODY)].try_read(0, 16)), BODY[:16], 'сторона без ядра читает шапку')
+        self.assertIsNone(chunks[len(BODY)].try_read(HEADER - 8, 16), 'за шапкой байтов нет — «не в ОЗУ»')
         with self.assertRaises(DetachedBodyAbsentError):
             await chunks[len(BODY)].read_async(HEADER - 8, 16)
-        self.assertEqual(bytes(chunks[len(small_data)].try_read_all_atomic()), small_data, 'тело в шапке — читается целиком')
+        self.assertEqual(bytes(chunks[len(small_data)].try_read_all()), small_data, 'тело в шапке — читается целиком')
         frame.release()
         plain = self.context(kernel, bodies=BODIES_SKIP)
         bare = plain.capture_frame()

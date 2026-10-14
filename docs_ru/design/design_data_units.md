@@ -49,7 +49,7 @@
    `add_message_atomic`, `messages_non_atomic`, `feed_snapshot_non_atomic`, `children_atomic`, `delete_atomic`,
    у комнаты `root_activity_atomic`, `create_agent_activity_atomic`, `delete_room_long_atomic`; у сообщения
    `append_chunk_atomic`, `replace_content_atomic`, `remove_atomic`, `chunks_non_atomic`; у бинарного чанка
-   `try_read_atomic`, `read_async`, `try_read_all_atomic`, `read_all_async`, `request_cool_async` / `_warm_async`.
+   `try_read`, `read_async`, `try_read_all`, `read_all_async` (до 1.15ж — с постфиксом `_atomic` у синхронных), `request_cool_async` / `_warm_async`.
    Каждый метод — однострочный делегат через приватную привязку к менеджеру; реализация операции одна, в
    менеджере, под декоратором и с событиями — копипасты и второй точки правды нет. **Правило имён**: публичные
    методы живых сущностей носят класс операции постфиксом, как функции ядра (`entity_method_postfix` — новое

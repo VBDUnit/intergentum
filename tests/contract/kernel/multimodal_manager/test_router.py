@@ -168,7 +168,7 @@ class RouterTest(MultimodalAsyncCase):
         route = self.route(kernel, 'test/packed', 'test/raw')
         self.assertFalse(route.can_run_sync())
         result = await within(route.run_async(self.hot_chunk(kernel, b'abc', type_hint='test/packed')))
-        self.assertEqual(bytes(result.try_read_all_atomic()), b'cba')
+        self.assertEqual(bytes(result.try_read_all()), b'cba')
 
 
 class RegistryGenerationTest(RouterTest):

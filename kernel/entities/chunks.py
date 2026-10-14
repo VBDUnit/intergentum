@@ -13,14 +13,13 @@
 Служебная обвязка (ленивые кеши вычислимых свойств) — у текстового при чанке, у бинарного при блоке
 (шарится между чанками одного блока); в снимки не входит.
 
-`BinaryChunk` держит блок (internal, наружу не отдаётся) и менеджер блоков; методы носят класс операции постфиксом (`try_read_atomic`, `read_async`, …), чтения неизменяемых полей — свойства; рождается только функциями ядра
+`BinaryChunk` держит блок (internal, наружу не отдаётся) и менеджер блоков; методы носят класс операции постфиксом (`try_read`, `read_async`, …), чтения неизменяемых полей — свойства; рождается только функциями ядра
 `kernel_create_binary_chunk_from_bytes_atomic` / `..._from_file_async` — конструктор принимает лишь готовый
 `ByteBlock`, байтами его не позвать.
 """
 from kernel.blocks.block import ByteBlock
-from kernel.blocks.hold import BodyHold
 from kernel.blocks.model import (COLD, HOT, PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE,
-                                 BodyLocation, TemperatureOutcome)
+                                 BodyLocation)
 from kernel.entities.identifiers import ChunkId, custom_tail
 from kernel.entities.lazy_id import lazy_identifier
 from kernel.entities.meta import Meta
@@ -192,7 +191,7 @@ def concatenate_text_chunks(chunks):
 
 class _BodyReading:
     """Общая часть чтения тела у бинарных чанков обоих видов: оба «весь» зовут «диапазон» с `0, размер`
-    (арх 010 §5), предел — проверкой до чтения. Наследник даёт `size`, `try_read_atomic`, `read_async`."""
+    (арх 010 §5), предел — проверкой до чтения. Наследник даёт `size`, `try_read`, `read_async`."""
 
     __slots__ = ()
 
@@ -203,9 +202,9 @@ class _BodyReading:
             raise ValueError(f'чанк {self.diagnostic_name} из {self.size} байт больше предела {what} {limit}: '
                              f'читай диапазонами')
 
-    def try_read_all_atomic(self, limit=TRY_READ_ALL_LIMIT):
+    def try_read_all(self, limit=TRY_READ_ALL_LIMIT):
         self._check_limit(limit, 'синхронного чтения целиком')
-        return self.try_read_atomic(0, self.size)
+        return self.try_read(0, self.size)
 
     async def read_all_async(self, limit=READ_ALL_LIMIT):
         self._check_limit(limit, 'асинхронного чтения целиком')
@@ -261,7 +260,7 @@ class BinaryChunk(_BodyReading, Chunk):
 
     # --- четыре метода чтения (арх 010 §5); имена — с классом операции, как у функций ядра (вердикт 1.7) ---
 
-    def try_read_atomic(self, offset, size):
+    def try_read(self, offset, size):
         """Синхронная попытка: байты (шапка у любого, тело у горячего) либо `None` — в ОЗУ их нет; ошибки — по канону."""
         return self._blocks.kernel_try_read_block_atomic(self._block, offset, size)
 
@@ -292,97 +291,3 @@ class BinaryChunk(_BodyReading, Chunk):
     def debug_snapshot_non_atomic(self):
         return {'id': str(self._id) if self._id is not None else None, 'extension': self._extension,
                 'type_hint': self._type_hint, 'block': self._block.debug_snapshot()}
-
-
-class DetachedBinaryChunk(_BodyReading, Chunk):
-    """Бинарный чанк СТОРОНЫ БЕЗ ЯДРА (воркер пула; заход 1.11а, `design_structural_serialization.md` §3.7):
-    та же поверхность, что у `BinaryChunk`, но менеджера блоков нет. Тело — либо байты в памяти (чанк «горячий»,
-    синхронное чтение отдаёт срез), либо источник в файле (объект с `size`, `location`, `try_read_sync(offset, size,
-    name)` и `read_async(offset, size, name)`; чанк «холодный»: синхронная попытка — `None`, как у холодного, но в
-    процессе-воркере пула источник читает файл и синхронно; чтение — асинхронно с проверкой отпечатка). Флага «ошибочный» у него нет: флаг принадлежит менеджеру блоков родителя — сторона без ядра
-    возвращает ошибку чтения, а не ставит флаг. Температурой управлять некому — просьбы честно отказывают."""
-
-    __slots__ = ('_body', '_caches')
-
-    def __init__(self, body, *, type_hint=None, extension=BINARY_EXTENSION, identifier=None):
-        if isinstance(body, (bytearray, memoryview)):
-            body = bytes(body)
-        elif not isinstance(body, bytes) and not (hasattr(body, 'size') and hasattr(body, 'location') and hasattr(body, 'try_read_sync')
-                                                  and hasattr(body, 'read_async')):
-            raise TypeError('тело чанка стороны без ядра — bytes либо источник тела в файле '
-                            '(size, location, try_read_sync, read_async)')
-        object.__setattr__(self, '_body', body)
-        object.__setattr__(self, '_caches', None)
-        super().__init__(type_hint=type_hint, extension=extension, identifier=identifier)
-
-    @property
-    def size(self):
-        body = self._body
-        return len(body) if isinstance(body, bytes) else body.size
-
-    @property
-    def temperature(self):
-        return HOT if isinstance(self._body, bytes) else COLD
-
-    @property
-    def is_corrupted(self):
-        return False
-
-    @property
-    def corruption_reason(self):
-        return None
-
-    @property
-    def body_token(self):
-        return (BODY_TOKEN_DETACHED, id(self._body))
-
-    @property
-    def caches(self):
-        caches = self._caches
-        if caches is None:
-            caches = ConcurrentDict(f'chunk-caches@{id(self):x}', level=LEVEL_META)
-            object.__setattr__(self, '_caches', caches)
-        return caches
-
-    def _check_range(self, offset, size):
-        if (not isinstance(offset, int) or not isinstance(size, int) or isinstance(offset, bool)
-                or isinstance(size, bool)):
-            raise ValueError(f'смещение и размер — целые, получено {offset!r}, {size!r}')
-        if offset < 0 or size < 0 or offset + size > self.size:
-            raise ValueError(f'диапазон {offset}+{size} вне чанка {self.diagnostic_name} размером {self.size}')
-
-    def try_read_atomic(self, offset, size):
-        """Байты из памяти; тело в файле — `None` (как у холодного чанка), а в процессе-воркере пула источник читает
-        файл и синхронно (вердикт 1.11г): там попытка удаётся всегда."""
-        self._check_range(offset, size)
-        body = self._body
-        if isinstance(body, bytes):
-            return memoryview(body)[offset:offset + size]
-        return body.try_read_sync(offset, size, self.diagnostic_name)
-
-    async def read_async(self, offset, size):
-        self._check_range(offset, size)
-        body = self._body
-        if isinstance(body, bytes):
-            return memoryview(body)[offset:offset + size]
-        return await body.read_async(offset, size, self.diagnostic_name)
-
-    def body_location_atomic(self):
-        body = self._body
-        if isinstance(body, bytes):
-            return BodyLocation(PLACEMENT_IN_MEMORY, len(body), None, None, None, None)
-        return body.location
-
-    def hold_body_atomic(self):
-        """Та же поверхность, что у чанка ядра; держать файл на стороне без ядра некому — скоуп без действия."""
-        return BodyHold.inert(self.body_location_atomic())
-
-    async def request_cool_async(self):
-        return TemperatureOutcome(False, False, 'чанк стороны без ядра: температурой управлять некому')
-
-    async def request_warm_async(self):
-        return TemperatureOutcome(False, False, 'чанк стороны без ядра: температурой управлять некому')
-
-    def debug_snapshot_non_atomic(self):
-        return {'id': str(self._id) if self._id is not None else None, 'extension': self._extension,
-                'type_hint': self._type_hint, 'placement': self.body_location_atomic().placement, 'size': self.size}

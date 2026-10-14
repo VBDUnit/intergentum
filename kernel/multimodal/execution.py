@@ -15,7 +15,8 @@
 с текстом из воркера; повтора в процессе нет никогда.
 """
 from kernel.action_context import FRAME_EFFECTOR, ActionFrame, current_module, frame_scope
-from kernel.entities.chunks import BinaryChunk, Chunk, DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.lib.type_hints import OCTET_STREAM, TEXT_PLAIN
 from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY,
                                          KIND_ANALYZER, KIND_GENERATOR, NOT_UNIVERSAL, PREFER_IN_PROCESS, PREFER_POOL,

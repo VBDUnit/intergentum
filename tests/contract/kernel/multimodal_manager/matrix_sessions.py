@@ -5,7 +5,8 @@
 двойник. Тела — чистые функции над текстом из `matrix_model`: эталонная модель считает ровно то же, поэтому любое
 расхождение — в исполнении цепочки, а не в эффекторе. Файл импортирует и воркер пула (сторона без ядра)."""
 
-from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import TextChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.multimodal import END_OF_STREAM, AsyncEffectorSession, EffectorSession, read_all_or_refuse
 from tests._support import world
 from tests.contract.kernel.multimodal_manager import matrix_model as model

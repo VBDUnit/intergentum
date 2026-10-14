@@ -23,11 +23,11 @@ class HotBinaryChunkTest(StructuralAsyncContractCase):
         restored = KernelUnpackContext(kernel).unpack_non_atomic(back)
         self.assertIsInstance(restored, BinaryChunk)
         self.assertEqual(restored.size, 300)
-        self.assertEqual(bytes(restored.try_read_all_atomic()), payload(300, 3))
+        self.assertEqual(bytes(restored.try_read_all()), payload(300, 3))
         self.assertEqual(restored.type_hint, 'image/png')
         self.assertEqual(restored.extension, 'png')
         self.assertEqual(restored.id, chunk.id)
-        self.assertEqual(bytes(chunk.try_read_all_atomic()), payload(300, 3), 'исходный чанк прежний')
+        self.assertEqual(bytes(chunk.try_read_all()), payload(300, 3), 'исходный чанк прежний')
         self.assert_no_warnings(kernel)
 
     async def test_dedup_writes_the_body_once_and_references_it_afterwards(self):
@@ -47,8 +47,8 @@ class HotBinaryChunkTest(StructuralAsyncContractCase):
         unpack.feed_body_non_atomic(values[0])
         a = unpack.unpack_non_atomic(values[1])
         b = unpack.unpack_non_atomic(values[2])
-        self.assertEqual(bytes(a.try_read_all_atomic()), payload(500, 4))
-        self.assertEqual(bytes(b.try_read_all_atomic()), payload(500, 4))
+        self.assertEqual(bytes(a.try_read_all()), payload(500, 4))
+        self.assertEqual(bytes(b.try_read_all()), payload(500, 4))
         self.assertEqual(a.id, b.id, 'оба вхождения — один чанк по идентификатору')
 
     async def test_reference_without_a_body_is_a_dangling_reference(self):

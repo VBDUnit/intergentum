@@ -35,3 +35,13 @@ class Message:
     @staticmethod
     def check(value):
         return value
+
+
+class Chunk:
+    """Поверхность чтения чанка — поимённое исключение (ТЗ 1.15ж, пакет 6.11; вердикт 8.4)."""
+
+    def try_read(self, offset, size):
+        return None
+
+    def try_read_all(self, limit=0):
+        return None

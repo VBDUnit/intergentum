@@ -5,7 +5,8 @@
 блока (заголовок, тела, записи). Один и тот же случай строится в одни и те же байты."""
 import datetime
 
-from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import TextChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.identifiers import ChunkId, MessageId
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL

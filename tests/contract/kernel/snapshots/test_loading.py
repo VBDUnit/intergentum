@@ -416,11 +416,11 @@ class MissingBodyTest(_LoadingMixin, SnapshotsAsyncContractCase):
         kernel = self.make_snapshot_kernel()
         frame, root_id, message_id = await self._skipped_frame(kernel)
         body = frame.bodies[0]
-        data = bytes(body.chunk.try_read_all_atomic())
+        data = bytes(body.chunk.try_read_all())
         await self.load_world(kernel, frame, bodies={body.token: data})
         frame.release()
         chunk = kernel.activities.kernel_get_message_atomic(root_id, message_id).chunks_non_atomic()[0]
-        self.assertEqual(bytes(chunk.try_read_all_atomic()), data)
+        self.assertEqual(bytes(chunk.try_read_all()), data)
 
     async def test_corrupted_policy_gives_a_marked_text_block(self):
         kernel = self.make_snapshot_kernel(snapshot_missing_body='corrupted')
@@ -431,7 +431,7 @@ class MissingBodyTest(_LoadingMixin, SnapshotsAsyncContractCase):
         chunk = kernel.activities.kernel_get_message_atomic(root_id, message_id).chunks_non_atomic()[0]
         self.assertTrue(chunk.is_corrupted)
         self.assertLessEqual(chunk.size, kernel.settings.block_header_size)
-        text = bytes(chunk.try_read_all_atomic()).decode('utf-8')
+        text = bytes(chunk.try_read_all()).decode('utf-8')
         self.assertIn(token, text)
         self.assertIn(str(size), text)
         self.assertIn(token, chunk.corruption_reason)

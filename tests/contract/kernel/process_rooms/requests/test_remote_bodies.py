@@ -194,7 +194,7 @@ class MaterializeRemoteTest(_RemoteMixin, CascadeAsyncContractCase):
         chunk = await self._poured_chunk(kernel, frame, chunk_id)
         self.assertIsInstance(chunk, BinaryChunk)
         self.assertEqual(chunk.body_location_atomic().placement, PLACEMENT_REMOTE)
-        self.assertEqual(bytes(chunk.try_read_atomic(0, HEADER)), BODY[:HEADER], 'шапка из записи тела')
+        self.assertEqual(bytes(chunk.try_read(0, HEADER)), BODY[:HEADER], 'шапка из записи тела')
         server = asyncio.get_running_loop().create_task(self._serve(peer_a))
         try:
             data = await chunk.read_async(0, len(BODY))

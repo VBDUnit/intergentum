@@ -19,7 +19,7 @@ PROTOCOL_FD = os.dup(1)
 os.dup2(2, 1)
 sys.stdout = sys.stderr
 
-from kernel.entities.chunks import DetachedBinaryChunk  # noqa: E402
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk  # noqa: E402
 from kernel.entities.identifiers import ChunkId  # noqa: E402
 from kernel.serialization import format as fmt  # noqa: E402
 from kernel.serialization.structural import (DetachedUnpackContext, PackModes,  # noqa: E402

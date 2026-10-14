@@ -133,7 +133,8 @@ def describe_losses(message, capabilities):
     `None` — потерь нет. Одна правда для всех, кто отправляет протоколом с потерями (приёмопередатчик, канал мира)."""
     if not capabilities.lossy:
         return None
-    from kernel.entities.chunks import BinaryChunk, DetachedBinaryChunk
+    from kernel.entities.chunks import BinaryChunk
+    from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
     lost = [chunk.visible_name for chunk in message.chunks_non_atomic()
             if isinstance(chunk, (BinaryChunk, DetachedBinaryChunk))]
     has_meta = bool(tuple(message.meta.all_pairs_raw()))

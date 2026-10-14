@@ -7,7 +7,8 @@ import datetime
 import decimal
 import fractions
 
-from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import TextChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.identifiers import ChunkId, MessageId
 from kernel.entities.message import Message, ServiceAuthor
 from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, Meta

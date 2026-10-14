@@ -7,7 +7,8 @@ import os
 import sys
 
 from kernel.acts import ACT_RUN_BEFORE, ASYNC_ACT_RUN_BEFORE
-from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import TextChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.message import Message
 from kernel.events import FORM_SYNC
 from kernel.transport import ChildProcess, TransportClosedError
@@ -38,7 +39,7 @@ class NativeChildTest(TransportAsyncContractCase):
             chunks = back.chunks_non_atomic()
             self.assertEqual(chunks[0].text, 'привет')
             self.assertEqual(chunks[1].id, chunk.id)
-            self.assertEqual(bytes(chunks[1].try_read_all_atomic()), payload(5000, 1))
+            self.assertEqual(bytes(chunks[1].try_read_all()), payload(5000, 1))
             await link.send_object_async({'k': (1, 2), 'inner': text_only('внутри')})
             value = await within(link.pop_object_async())
             self.assertEqual(value['k'], (1, 2))

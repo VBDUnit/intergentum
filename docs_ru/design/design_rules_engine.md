@@ -306,7 +306,7 @@ schema, sync_allowed, description, prose[, can_run_sync, body_async])`. Приё
   «функция токенов недоступна»;
 - бинарные чанки: утверждения, которым хватает шапки (`chunk.has_magic`, `msg.has_binary_chunk_with_magic`, …),
   — синхронные; которым нужно тело целиком (`chunk.equals_bytes`, `chunk.binary_asserts`) — асинхронный вид с
-  `can_run_sync` по `try_read_atomic` (горячий чанк — да).
+  `can_run_sync` по `try_read` (горячий чанк — да).
 - утверждения с полным проходом по большому аргументу (`str.has_repeating_pattern`, `list.median_asserts` и
   т. п.) — честно `sync_allowed = False`: мгновенны не при любом входе.
 

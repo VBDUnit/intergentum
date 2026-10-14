@@ -12,7 +12,8 @@ import collections
 
 from kernel.action_context import acting_as_kernel_scope
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
-from kernel.entities.chunks import BODY_TOKEN_DETACHED, BinaryChunk, Chunk, DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import BODY_TOKEN_DETACHED, BinaryChunk, Chunk, TextChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.identifiers import KINDS, ChunkId, IdentifierError, MessageId
 from kernel.entities.message import Message, ServiceAuthor
 from kernel.entities.meta import AREAS, Meta, MetaError
@@ -227,7 +228,7 @@ def pack_binary_chunk(chunk, context, meta_record=None):
         if context.modes.dedup_bodies and context.body_known(chunk.body_token):
             data = b''                                 # тело уже уехало записью: читать повторно незачем
         else:
-            data = chunk.try_read_all_atomic(limit=chunk.size)      # представление памяти тела: без копии
+            data = chunk.try_read_all(limit=chunk.size)      # представление памяти тела: без копии
             if data is None:
                 raise PackNeedsAsyncError(f'тело чанка {chunk.visible_name} не в памяти: укладка байтами — '
                                           f'асинхронно (pack_chunk_async)')

@@ -6,7 +6,8 @@
 
 Эталоны — данные канона: правка строителя меняет байты и требует вердикта архитектора.
 """
-from kernel.entities.chunks import DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import TextChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.identifiers import ChunkId, MessageId
 from kernel.entities.message import Message, ServiceAuthor
 from kernel.entities.meta import AREA_SEMILOCAL

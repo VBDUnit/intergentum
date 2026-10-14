@@ -93,7 +93,7 @@ class RequestsStandTest(_SnapshotsMixin, BootstrapStandCase):
         self.assertEqual(len(remote), 1, 'холодное тело ребёнка — чанк с телом у владельца')
         chunk = remote[0]
         self.assertEqual(chunk.body_location_atomic().placement, PLACEMENT_REMOTE)
-        self.assertEqual(bytes(chunk.try_read_atomic(0, kernel.settings.block_header_size)),
+        self.assertEqual(bytes(chunk.try_read(0, kernel.settings.block_header_size)),
                          _expected()[:kernel.settings.block_header_size], 'шапка из записи — мгновенно')
         self.assertEqual(bytes(await chunk.read_all_async(limit=SIZE)), _expected(), 'тело окнами у ребёнка')
         self.assertFalse(chunk.is_corrupted)

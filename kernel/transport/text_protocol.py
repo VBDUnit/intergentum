@@ -13,7 +13,8 @@ data-URI, если тело не больше `inline_binary_limit` (по умо
 """
 import base64
 
-from kernel.entities.chunks import BinaryChunk, DetachedBinaryChunk, TextChunk
+from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.message import Message
 from kernel.serialization import format as fmt
 from kernel.transport.errors import TransportProtocolError
@@ -126,7 +127,7 @@ class TextTransportProtocol(TransportProtocol):
         bodies = {}
         for chunk in message.chunks_non_atomic():
             if self._wants_inline(chunk):
-                body = chunk.try_read_all_atomic(limit=chunk.size)
+                body = chunk.try_read_all(limit=chunk.size)
                 if body is None:
                     raise PackNeedsAsyncError(f'чанк {chunk.visible_name}: тело холодное — кодируй асинхронно')
                 bodies[id(chunk)] = body

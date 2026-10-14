@@ -128,7 +128,7 @@ async def probe_reads(chunk):
     """Где исполняемся и как читается тело по ссылке: синхронная попытка (в процессе-воркере удаётся всегда) и
     асинхронное чтение."""
     from kernel.workers import is_worker_process
-    attempt = chunk.try_read_atomic(0, 16)
+    attempt = chunk.try_read(0, 16)
     return {'pid': world.getpid(), 'in_worker': is_worker_process(),
             'placement': chunk.body_location_atomic().placement,
             'sync_read': None if attempt is None else bytes(attempt),

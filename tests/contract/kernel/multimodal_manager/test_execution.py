@@ -92,9 +92,9 @@ class PoolExecutionTest(MultimodalAsyncCase):
         source = self.packed(kernel, b'hello')
         result = await within(decoder.invoke_async(source))
         self.assertIsInstance(result, BinaryChunk, 'результат — чанк ядра')
-        self.assertEqual(bytes(result.try_read_all_atomic()), b'olleh')
+        self.assertEqual(bytes(result.try_read_all()), b'olleh')
         self.assertEqual(result.type_hint, 'test/raw')
-        self.assertEqual(bytes(source.try_read_all_atomic()), b'hello', 'вход байт-в-байт прежний')
+        self.assertEqual(bytes(source.try_read_all()), b'hello', 'вход байт-в-байт прежний')
 
     async def test_both_follows_preference_and_only_ignores_it_with_info(self):
         kernel = self.make_kernel()
@@ -195,4 +195,4 @@ class PoolExecutionTest(MultimodalAsyncCase):
                                                types=('test/packed',), max_duration=9.05))
         result = await within(flip.invoke_async(self.hot_chunk(kernel, b'abc', type_hint='test/packed')))
         self.assertIsInstance(result, BinaryChunk, 'бинарный чанк стороны без ядра стал чанком ядра')
-        self.assertEqual(bytes(result.try_read_all_atomic()), b'cba')
+        self.assertEqual(bytes(result.try_read_all()), b'cba')

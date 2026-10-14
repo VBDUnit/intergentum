@@ -554,6 +554,34 @@ RULE_KERNEL_SCOPE_OUTSIDE_KERNEL = Rule(
     'модуль открывает участок «ядро от своего имени» (acting_as_kernel_scope): это подмена идентичности; места ядра '
     'перечислены в KERNEL_SCOPE_SITES, модулю такого участка нет',
     _check_kernel_scope_outside_kernel)
+#: Модули стороны без ядра (ТЗ 1.15ж, пакет 6.11; вердикт 8.4): отвязанный чанк и источник его тела — вещь вакуума.
+DETACHED_SIDE_FILES = ('kernel/serialization/structural/detached_chunk.py',)
+#: Чего на стороне без ядра нет: актов, замка ядра и декораторов операций, дверей ядра.
+DETACHED_FORBIDDEN_IMPORTS = ('kernel.acts', 'kernel.system_acts', 'kernel.atomic', 'kernel.lock', 'kernel.kernel')
+
+
+def _check_detached_vacuum(unit):
+    if unit.rel not in DETACHED_SIDE_FILES:
+        return []
+    out = []
+    for node, name in _imports(unit.tree):
+        # `from kernel import system_acts` — имя модуля в алиасе: сверяется и «модуль.алиас».
+        names = [name] + ([f'{name}.{alias.name}' for alias in node.names] if isinstance(node, ast.ImportFrom) else [])
+        if any(full == banned or full.startswith(banned + '.') for full in names for banned in DETACHED_FORBIDDEN_IMPORTS):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DETACHED_VACUUM, f'import {name}'))
+    for node in _calls(unit.tree):
+        name = node.func.id if isinstance(node.func, ast.Name) else (
+            node.func.attr if isinstance(node.func, ast.Attribute) else '')
+        if name.startswith('kernel_') or name in ('atomic_operation', 'long_atomic_operation'):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DETACHED_VACUUM, name))
+    return out
+
+
+RULE_DETACHED_VACUUM = Rule(
+    'detached_chunk_vacuum', 'ТЗ 1.15ж пакет 6.11 (вердикт 8.4: отвязанный чанк — вещь вакуума)', (AREA_KERNEL,),
+    'на стороне без ядра (отвязанный чанк) — акт, замок ядра или дверь kernel_*: там ядра нет, чанк читает своё тело '
+    'сам',
+    _check_detached_vacuum)
 RULE_THIRD_PARTY = Rule(
     'third_party_import', SRC_060, ALL_AREAS,
     'сторонний импорт: зависимостей у системы ровно ноль — либа своя или её нет',
@@ -617,7 +645,7 @@ RULE_LAUNCH_READS = Rule(
 
 RULES = [
     RULE_LAUNCH_READS, RULE_THREADS, RULE_MODULE_BARE_TASK, RULE_KERNEL_BARE_TASK, RULE_WORLD, RULE_TESTS_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES,
-    RULE_META_RAW_IN_MODULES, RULE_KERNEL_SCOPE_OUTSIDE_KERNEL, RULE_THIRD_PARTY,
+    RULE_META_RAW_IN_MODULES, RULE_KERNEL_SCOPE_OUTSIDE_KERNEL, RULE_DETACHED_VACUUM, RULE_THIRD_PARTY,
     RULE_SERIALIZER,
     RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT, RULE_SYNC_WORLD,
 ]

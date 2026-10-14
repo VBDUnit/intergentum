@@ -33,5 +33,5 @@ class SingleCopyTest(StructuralContractCase):
         self.assertLess(extra, BODY * 1.5, f'пик {extra / BODY:.2f} размера тела: тело копируется больше одного раза')
         values, _ = kernel_deserialize_non_atomic(block)
         restored = KernelUnpackContext(kernel).unpack_value_non_atomic(values[0])
-        self.assertEqual(bytes(restored['frame'].try_read_all_atomic(limit=BODY)), bytes(BODY))
+        self.assertEqual(bytes(restored['frame'].try_read_all(limit=BODY)), bytes(BODY))
         self.assert_no_warnings(kernel)

@@ -55,7 +55,7 @@ class TwoBodiesTest(MultimodalAsyncCase):
         hot = self.hot_chunk(kernel, b'abc', type_hint='test/raw')
         ok, result = reverse.try_invoke(hot)
         self.assertTrue(ok)
-        self.assertEqual(bytes(result.try_read_all_atomic()), b'cba')
+        self.assertEqual(bytes(result.try_read_all()), b'cba')
         cold = await self.cold(kernel)
         ok, result = reverse.try_invoke(cold)
         self.assertEqual((ok, result), (False, None), 'тела нет в памяти — честное «не удалось», не исключение')
@@ -82,7 +82,7 @@ class TwoBodiesTest(MultimodalAsyncCase):
                                                  session=bodies.SyncRefusingStream, max_duration=9.05))
         hot = self.hot_chunk(kernel, b'abc', type_hint='test/raw')
         with stream.session(hot) as session:
-            self.assertEqual(bytes(next(session).try_read_all_atomic()), b'first')
+            self.assertEqual(bytes(next(session).try_read_all()), b'first')
             with self.assertRaises(SyncAttemptRefusedError):
                 next(session)
         self.assertFalse(kernel.multimodal._running(stream))
@@ -97,7 +97,7 @@ class TwoBodiesTest(MultimodalAsyncCase):
         result = await within(both.invoke_async(cold))
         self.assertEqual(bytes(await result.read_all_async()), payload(cold.size)[::-1])
         hot = self.hot_chunk(kernel, b'abc', type_hint='test/raw')
-        self.assertEqual(bytes((await within(only_sync.invoke_async(hot))).try_read_all_atomic()), b'cba')
+        self.assertEqual(bytes((await within(only_sync.invoke_async(hot))).try_read_all()), b'cba')
         self.assertEqual(bodies.CALLS, ['AsyncReverse', 'SyncReverse'])
 
     async def test_async_run_of_a_sync_only_body_on_a_cold_chunk_is_an_error_with_advice(self):
