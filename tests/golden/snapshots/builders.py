@@ -39,11 +39,12 @@ def _modes():
     return PackModes(recipient=RECIPIENT_DURABLE_STORAGE, dedup_bodies=True, file_ref_threshold=0)
 
 
-def _header(kind, number, base, selection=None, bodies=BODIES_EMBED, processes=PROCESSES_NONE, module_hashes=()):
+def _header(kind, number, base, selection=None, bodies=BODIES_EMBED, processes=PROCESSES_NONE, module_hashes=(),
+            main_room=None):
     return fr.header(kind=kind, number=number, base=base, time=WHEN, pid=1992, world=WORLD, epoch=EPOCH,
                      kernel_hash=KERNEL_HASH, environment=ENVIRONMENT, module_hashes=module_hashes,
                      context_id=CONTEXT_ID, selection=selection, bodies_policy=bodies, processes=processes,
-                     machine_passport_hash=MACHINE_PASSPORT_HASH)
+                     machine_passport_hash=MACHINE_PASSPORT_HASH, main_room=main_room)
 
 
 def _message(context, identifier, *chunks):

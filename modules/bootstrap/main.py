@@ -37,9 +37,10 @@ def _public_functions(ctx):
 
 
 def _on_module_unloading(payload):
-    """Синхронный: выгружается модуль — его затенения решения проекции снимаются (дальше его функции звать нельзя)."""
+    """Синхронный: выгружается модуль — затенения с его функциями (или поставленные им) снимаются: дальше его функции
+    звать нельзя."""
     from modules.bootstrap.handlers import projection
-    projection.remove_overrides(lambda _number, owner: owner is not None and owner == payload.module)
+    projection.remove_overrides(lambda entry: payload.module in entry.owners)
     return None
 
 

@@ -211,6 +211,7 @@ kernel_function = [
     "kernel_read_block_async",
     "kernel_read_frame_passport_hash_non_atomic",
     "kernel_read_snapshot_async",
+    "kernel_rebuild_room_mirror_long_atomic",
     "kernel_reclassify_block_atomic",
     "kernel_register_act_atomic",
     "kernel_register_agent_room_tool_atomic",
@@ -240,6 +241,7 @@ kernel_function = [
     "kernel_replace_message_content_atomic",
     "kernel_replace_messages_by_indexes_atomic",
     "kernel_replace_messages_by_meta_atomic",
+    "kernel_replace_mirror_feed_atomic",
     "kernel_replace_or_add_message_atomic",
     "kernel_replace_settings_atomic",
     "kernel_report_error_atomic",
@@ -259,6 +261,7 @@ kernel_function = [
     "kernel_serialize_non_atomic",
     "kernel_serialize_value_non_atomic",
     "kernel_set_global_variable_atomic",
+    "kernel_set_main_room_atomic",
     "kernel_set_room_shell_state_atomic",
     "kernel_set_snapshot_long_atomic",
     "kernel_set_tool_enabled_atomic",
@@ -1837,7 +1840,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 289
+kernel_function = 292
 kernel_class = 28
 global_variable = 5
 act = 120
@@ -1851,4 +1854,4 @@ meta_key = 70
 setting = 400
 notification = 182
 module = 43
-conflicts = 40
+conflicts = 43

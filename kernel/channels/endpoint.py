@@ -36,7 +36,7 @@ class ChannelEndpoint:
 
 
 class ActEndpoint(ChannelEndpoint):
-    """Конечная точка над талонами потоков (`stdio.self` или пайпы `ChildProcess`): чтение — `stdio.read.*_sync`,
+    """Конечная точка над талонами потоков (пайпы `ChildProcess`): чтение — `stdio.read.*_sync`,
     запись — `stdio.write_sync`. Талоны выданы идентичности создателя — потоки канала наследуют её контекстом.
     `owns_talons=False` — талоны гасит их владелец (`ChildProcess.close_async`), точка только завершает чтение.
 

@@ -17,7 +17,7 @@
 import dataclasses
 
 from kernel.channels.identity import WorldIdentity, check_world_identity
-from kernel.channels.scopes import SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, SCOPES
+from kernel.channels.scopes import REQUEST_ID_BYTES, SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, SCOPES
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
 from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, ToolActivityId
 from kernel.serialization.record import Record
@@ -46,9 +46,8 @@ WAVE_ID_BYTES = 16
 #: Виды заказа корневой у ребёнка: корень-тул (или комнатный тул) — параметры запуска тула; корень-агент.
 REQUEST_TOOL = 'tool'
 REQUEST_AGENT = 'agent'
-#: Номер запроса: 16 случайных байт инициатора, как номер волны и жетон лока.
-REQUEST_ID_BYTES = 16
-#: Охваты запроса (`SCOPE_*`) — в `scopes.py`: подсистема снимков берёт их оттуда, через этот модуль — кольцо импортов.
+#: Охваты запроса (`SCOPE_*`) и длина номера запроса (`REQUEST_ID_BYTES`) — в `scopes.py`: подсистема снимков берёт
+#: их оттуда, через этот модуль — кольцо импортов.
 #: События доклада о поддереве.
 REPORT_ATTACHED = 'attached'
 REPORT_DETACHED = 'detached'
@@ -327,18 +326,19 @@ def _params_from(fields):
 
 def _pack_apply(snapshot, context):
     bodies = None if snapshot.bodies is None else dict(snapshot.bodies)
+    initiator = None if snapshot.initiator is None else snapshot.initiator.text
     return Record(LABEL_APPLY_SNAPSHOT, (VERSION, snapshot.i_frame, tuple(snapshot.p_frames), bodies,
-                                         _params_fields(snapshot.params)))
+                                         _params_fields(snapshot.params), snapshot.request_id, initiator))
 
 
 def _unpack_apply(record, context):
-    _version, i_frame, p_frames, bodies, params = _fields(record, 5, 'снимка ребёнку')
+    _version, i_frame, p_frames, bodies, params, request_id, initiator = _fields(record, 7, 'снимка ребёнку')
     try:
         return ApplySnapshot(bytes(i_frame), tuple(bytes(frame) for frame in p_frames),
                              None if bodies is None else {token: (bytes(value) if not isinstance(value, str) else value)
                                                           for token, value in dict(bodies).items()},
-                             _params_from(params))
-    except TypeError as error:
+                             _params_from(params), None if request_id is None else bytes(request_id), initiator)
+    except (TypeError, ValueError) as error:
         raise StructureError(f'снимок ребёнку не по форме: {error}') from None
 
 

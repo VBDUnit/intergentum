@@ -189,26 +189,44 @@ async def _root_from_channel():
 
 async def load_world_from_parent(snapshot, room_id):
     """Мир из снимка родителя: фаза 1 вне замка, фаза 2 под замком внутри удержания Run (замещение сносит прежнюю
-    главную — Run на это время не кончается). Корневая — единственная комната без эмиттера, её идентификатор обязан
-    совпасть с заказом (`room_id`; при горячей загрузке — `None`). Вернуть идентификатор корневой активности; отказ —
-    исключение вызывающему, мир не тронут (фаза 1) либо остановлен на первой ошибке фазы 2."""
-    from kernel.entities.activity import ROOM
+    главную — Run на это время не кончается). Корневых комнат в снимке может быть несколько: главной ядро ставит
+    названную кадром, если она влита, иначе первую влитую (записка `design_bootstrap_and_run.md` §2.3); корневая
+    процесса — главная. Заказанная родителем комната (`room_id`; при горячей загрузке — `None`) обязана быть среди
+    корневых комнат снимка — проверка до вливания. Вернуть идентификатор корневой активности главной комнаты; отказ —
+    исключение вызывающему, мир не тронут (фаза 1 и проверки) либо остановлен на первой ошибке фазы 2."""
     ctx = state.CTX
     materialized = await ctx.kernel_materialize_snapshot_async(snapshot.i_frame, snapshot.p_frames, snapshot.bodies,
                                                               snapshot.params)
-    roots = [activity for activity in materialized.activities if activity.room_id is None and activity.emitter_id is None]
-    if len(roots) != 1 or roots[0].kind != ROOM:
-        kinds = ', '.join(f'{activity.kind} {activity.identifier.value}' for activity in roots) or 'ничего'
-        raise schema.RootStartError(f'в снимке от родителя должна быть ровно одна комната без эмиттера (корневая '
-                                    f'процесса), на верхнем уровне — {kinds}')
-    root_room = roots[0]
-    if room_id is not None and root_room.identifier != room_id:
-        raise schema.RootStartError(f'корневая комната снимка {root_room.identifier.value} не совпадает с заказом '
-                                    f'родителя {room_id.value}')
+    roots = _root_rooms(materialized)
+    if not roots:
+        raise schema.RootStartError('в снимке от родителя нет ни одной комнаты без эмиттера — корневой процессу '
+                                    'взяться неоткуда')
+    if room_id is not None and room_id not in roots:
+        raise schema.RootStartError(f'заказанной родителем комнаты {room_id.value} нет среди корневых комнат снимка '
+                                    f'({", ".join(room.value for room in roots)})')
     with ctx.kernel_hold_run_atomic('загрузка снимка от родителя'):
         ctx.kernel_set_snapshot_long_atomic(materialized)
-    state.ROOM_ID = root_room.identifier
-    return root_room.root_id
+    main_room = ctx.kernel_get_main_room_atomic()
+    state.ROOM_ID = main_room
+    return ctx.kernel_get_activity_atomic(main_room).root_id
+
+
+def _root_rooms(materialized):
+    """Комнаты без эмиттера на верхнем уровне, которые останутся после вливания: из записей I и рождённые хвостом P,
+    без снесённых хвостом."""
+    from kernel.entities.activity import ROOM
+    from kernel.snapshots import records as frame_records
+
+    def is_root(activity):
+        return activity.kind == ROOM and activity.room_id is None and activity.emitter_id is None
+    roots = [activity.identifier for activity in materialized.activities if is_root(activity)]
+    for frame in materialized.tail:
+        for entry in frame:
+            if entry.label == frame_records.LABEL_ACTIVITY_CREATED and is_root(entry.fields[0]):
+                roots.append(entry.fields[0].identifier)
+            elif entry.label == frame_records.LABEL_ACTIVITY_REMOVED and entry.fields[0] in roots:
+                roots.remove(entry.fields[0])
+    return roots
 
 
 async def _apply_role(root_id, role):
@@ -221,7 +239,7 @@ async def _apply_role(root_id, role):
                                  f'роль «{role}» не установлена: модуля ролей нет — корневая остаётся голым агентом')
         return
     info = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(ROLES_MODULE)}.get(ROLES_SET)
-    if info is None or _parameter_count(info.signature) != ROLES_SET_PARAMETERS:
+    if info is None or parameter_count(info.signature) != ROLES_SET_PARAMETERS:
         ctx.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.role_unavailable',
                                  f'роль «{role}» не установлена: у модуля ролей нет функции {ROLES_SET}(активность, '
                                  f'роль) — {info.signature if info is not None else "функции нет"}')
@@ -234,7 +252,7 @@ async def _apply_role(root_id, role):
         ctx.kernel_call_module_function_atomic(ROLES_MODULE, ROLES_SET, root_id, role)
 
 
-def _parameter_count(signature):
+def parameter_count(signature):
     """Число параметров по словесной сигнатуре `(a, b, …)` дескриптора публичной функции."""
     inner = signature.strip()
     if inner.startswith('(') and ')' in inner:
@@ -311,17 +329,18 @@ async def owner_objects():
 
 
 async def apply_snapshot(snapshot):
-    """Горячая загрузка от родителя: мир замещается снимком под удержанием Run. Отказ любой природы — ERROR
-    `bootstrap.apply_snapshot_failed`, мир живёт как жил. Лента новой корневой — вверх целиком (сверка зеркала)."""
+    """Горячая загрузка от родителя: мир замещается снимком под удержанием Run; исход — ответ родителю (вердикт 1(в)
+    разбора: «применил» либо отказ с причиной — у родителя исключение, зеркало он перестраивает сам из того же
+    снимка). Отказ любой природы — ещё и ERROR `bootstrap.apply_snapshot_failed`, мир живёт как жил."""
     ctx = state.CTX
     try:
-        root_id = await load_world_from_parent(snapshot, None)
-    except Exception as error:                      # любой отказ загрузки — громко, задача владельческих объектов жива
+        await load_world_from_parent(snapshot, None)
+    except Exception as error:                      # любой отказ загрузки — громко и родителю, задача объектов жива
         ctx.kernel_notify_atomic(SEVERITY_ERROR, 'bootstrap.apply_snapshot_failed',
                                  f'снимок от родителя не применён: {type(error).__name__}: {error}')
+        state.HANDLE.reply_to_owner_object(snapshot, error)
         return
-    if ctx.kernel_activity_exists_atomic(root_id):
-        projection.resync_feed(root_id)
+    state.HANDLE.reply_to_owner_object(snapshot)
 
 
 async def prepare_unload_async():

@@ -61,3 +61,30 @@ class RunLifetimeTest(ChannelsAsyncContractCase):
             kernel.activities.kernel_hold_run_atomic('ничего').release()
         self.assertFalse(await wait_until_async(lambda: not kernel.is_alive(), seconds=SILENCE),
                          'корневую никто не создал — останавливает хозяин')
+
+
+class RunEndPolicyTest(ChannelsAsyncContractCase):
+    """Концепт 030, строка 94: политика завершения — настройка ядра `run_end_policy`. По умолчанию `main_room` — Run
+    кончается с главной комнатой, обрубая остальные корневые; `all_root_rooms` — ждать завершения всех корневых."""
+
+    async def test_by_default_the_main_room_ends_run_even_with_other_roots_alive(self):
+        kernel, _ = self.make_channels_kernel()
+        self.assertEqual(kernel.settings.run_end_policy, 'main_room')
+        main = _root(kernel)
+        _root(kernel)
+        kernel.activities.kernel_delete_room_long_atomic(main)
+        self.assertTrue(await wait_until_async(lambda: not kernel.is_alive()), 'главная исчезла — Run кончился')
+
+    async def test_all_root_rooms_waits_for_the_last_root_room(self):
+        kernel, _ = self.make_channels_kernel(run_end_policy='all_root_rooms')
+        main = _root(kernel)
+        other = _root(kernel)
+        kernel.activities.kernel_delete_room_long_atomic(main)
+        self.assertFalse(await wait_until_async(lambda: not kernel.is_alive(), seconds=SILENCE),
+                         'главной нет, но корневая жива — Run живёт')
+        with as_module('loader'):
+            with kernel.activities.kernel_hold_run_atomic('удержание'):
+                kernel.activities.kernel_delete_room_long_atomic(other)
+                self.assertTrue(kernel.is_alive(), 'удержание откладывает конец и при этой политике')
+        self.assertTrue(await wait_until_async(lambda: not kernel.is_alive()), 'последняя корневая исчезла — конец Run')
+        self.assertEqual(kernel.exit_code, 0)

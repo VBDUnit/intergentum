@@ -8,11 +8,13 @@
 — канала вверх нет. Режимов «программа / библиотека» у ядра нет: разница — в том, что хозяин дал параметром.
 
 `StdioHandleContext` — живой объект владельца канала, которого модуль получает захватом из `init`: только сообщения
-протокола туда и обратно и владельческие объекты на приём. Отправки объектов у него нет по построению — волну,
-подтверждение лока или кадр через него не положить. Погашен — любой вызов `StdioHandleClosedError`."""
+протокола туда и обратно, владельческие объекты на приём и ответ на тот из них, что ждёт ответа (горячая загрузка —
+`ApplySnapshot` с номером запроса, вердикт 1(в) разбора bootstrap). Произвольной отправки объектов у него нет по
+построению — волну, подтверждение лока или кадр через него не положить. Погашен — любой вызов
+`StdioHandleClosedError`."""
 import dataclasses
 
-from kernel.channels.errors import StdioHandleClosedError
+from kernel.channels.errors import StdioHandleClosedError, error_text
 from kernel.channels.node import PROTOCOLS
 
 
@@ -55,11 +57,12 @@ class UplinkSpec:
 class StdioHandleContext:
     """Дверь владельца канала процесса (модуль, захвативший его в `init`)."""
 
-    __slots__ = ('_channel', '_module', '_dead')
+    __slots__ = ('_channel', '_module', '_reply', '_dead')
 
-    def __init__(self, channel, module):
+    def __init__(self, channel, module, reply):
         self._channel = channel
         self._module = module
+        self._reply = reply
         self._dead = False
 
     def _check(self):
@@ -91,6 +94,17 @@ class StdioHandleContext:
         """Следующий владельческий объект: `LaunchParams` (заказ комнаты) или `Finish` (просьба завершиться)."""
         self._check()
         return await self._channel.pop_owner_object_async()
+
+    def reply_to_owner_object(self, item, error=None):
+        """Ответ родителю на владельческий объект, ждущий ответа (`ApplySnapshot` горячей загрузки): `error=None` —
+        «применил», иначе отказ — текст или исключение (уйдёт классом и причиной). Объект без номера запроса (снимок
+        при старте) ответа не ждёт — `ValueError`."""
+        self._check()
+        if getattr(item, 'request_id', None) is None:
+            raise ValueError(f'владельческий объект {type(item).__name__} ответа не ждёт: номера запроса у него нет')
+        if isinstance(error, BaseException):
+            error = error_text(error)
+        self._reply(item.request_id, item.initiator, error)
 
     def _kill(self):
         self._dead = True

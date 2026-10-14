@@ -132,6 +132,25 @@ class FeedProjectionTest(FmaosAsyncTestCase):
         await replies[0].result_async(deadline_sanity())
         self.assertEqual(projection.outbox_snapshot(), ('ответ на вопрос',), 'ответ задачей уходит наружу, вход — нет')
 
+    async def test_an_async_deliver_is_awaited_under_the_flag_and_keeps_the_input_order(self):
+        """Вход владельца может быть асинхронным (затенение входа модулем, записка `design_bootstrap_and_run.md` §3.3):
+        читатель ждёт его под флагом проекции — положенное им наружу не возвращается, — и следующее сообщение
+        собеседника не читается, пока прежнее не доставлено."""
+        channel = _Channel()
+        log = []
+
+        async def deliver(message):
+            log.append(f'начало {message}')
+            await asyncio.sleep(QUANTUM)
+            projection.offer(message)                 # всё ещё запись входа: эхо, наружу не идёт
+            log.append(f'конец {message}')
+        projection = self._projection(OutboxPolicy(9, OVERFLOW_REFUSE_NEW), channel, deliver=deliver)
+        for item in ('m1', 'm2', None):
+            await channel.incoming.put(item)
+        await asyncio.wait_for(projection.reader_async(), DEADLINE)
+        self.assertEqual(log, ['начало m1', 'конец m1', 'начало m2', 'конец m2'])
+        self.assertEqual(projection.outbox_snapshot(), (), 'положенное асинхронным входом наружу не вернулось')
+
     async def test_backpressure_keeps_order_and_a_failed_message_does_not_stop_the_writer(self):
         channel = _Channel()
         channel.stalls = STALLS

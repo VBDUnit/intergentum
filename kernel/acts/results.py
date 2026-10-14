@@ -30,9 +30,7 @@ FileStamp = collections.namedtuple('FileStamp', 'size mtime_ns')
 ProcessHandles = collections.namedtuple('ProcessHandles', 'process stdin stdout stderr pid', defaults=(None,))
 #: `sys.process.list`: процесс машины — pid и имя всегда, жетон старта, родитель и путь — по запросу и по возможности.
 ProcessInfo = collections.namedtuple('ProcessInfo', 'pid name start parent path')
-#: `stdio.self`: талоны собственных потоков процесса.
-StdioHandles = collections.namedtuple('StdioHandles', 'stdin stdout stderr')
 
 #: Все записи, которые граница типов пропускает и клонирует как записи (замкнутый перечень).
 RECORDS = frozenset((FileInfo, DirEntry, DriveInfo, LocalTime, PlatformInfo, MemoryInfo, FileStamp, ProcessHandles,
-                     StdioHandles, ProcessInfo, MachinePassport))
+                     ProcessInfo, MachinePassport))

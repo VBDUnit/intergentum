@@ -67,7 +67,7 @@ from sync import settings as sync_settings
 from sync.async_floor import AsyncManualResetEvent
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
-from sync.collections_rw import ReadWriteDict
+from sync.collections_rw import ReadWriteDict, ReadWriteSet
 
 #: Производные события операций (арх 050 §2): имя выводится из операции, скоуп — из постфикса.
 ADD = declare_operation_events('kernel_add_message_atomic')
@@ -80,6 +80,7 @@ REPLACE_OR_ADD = declare_operation_events('kernel_replace_or_add_message_atomic'
 REPLACE_RANGE = declare_operation_events('kernel_replace_feed_range_atomic')
 REPLACE_BY_META = declare_operation_events('kernel_replace_messages_by_meta_atomic')
 REPLACE_BY_INDEXES = declare_operation_events('kernel_replace_messages_by_indexes_atomic')
+REPLACE_MIRROR = declare_operation_events('kernel_replace_mirror_feed_atomic')
 REMOVE = declare_operation_events('kernel_remove_message_atomic')
 APPEND_CHUNK = declare_operation_events('kernel_append_chunk_atomic')
 INSERT_CHUNK = declare_operation_events('kernel_insert_chunk_at_atomic')
@@ -158,6 +159,8 @@ class KernelActivityManager(KernelSubsystem):
         self._main_room = None
         self._had_main = False
         self._run_holds = ReadWriteDict('activities.run_holds')
+        #: Живые комнаты без эмиттера верхнего уровня — для политики завершения «все корневые» (концепт 030).
+        self._root_rooms = ReadWriteSet('activities.root_rooms')
         self._hold_numbers = Atomic(0)
         self._run_ending = Atomic(0)
 
@@ -471,10 +474,11 @@ class KernelActivityManager(KernelSubsystem):
 
     def _register(self, activity):
         self._registry.set(activity.id, activity)
-        if (self._main_room is None and isinstance(activity, RoomActivity) and activity.emitter_id is None
-                and activity.room_id is None):
-            self._main_room = activity.id               # первая комната без эмиттера — главная (как главный поток ОС)
-            self._had_main = True
+        if isinstance(activity, RoomActivity) and activity.emitter_id is None and activity.room_id is None:
+            self._root_rooms.add(activity.id)
+            if self._main_room is None:
+                self._main_room = activity.id           # первая комната без эмиттера — главная (как главный поток ОС)
+                self._had_main = True
         if activity.emitter_id is not None:
             self._children.add_or_update(activity.emitter_id, (activity.id,), lambda ids: ids + (activity.id,))
         self._created.increment()
@@ -494,8 +498,9 @@ class KernelActivityManager(KernelSubsystem):
                 else:
                     self._children.try_remove(activity.emitter_id)
         self._deleted.increment()
-        if activity.id == self._main_room:
-            self._main_room = None
+        if self._root_rooms.try_remove(activity.id):
+            if activity.id == self._main_room:
+                self._main_room = None
             self._end_run_if_due()
 
     @staticmethod
@@ -1085,6 +1090,20 @@ class KernelActivityManager(KernelSubsystem):
         """Идентификатор главной корневой комнаты процесса — первой созданной комнаты без эмиттера — или `None`."""
         return self._main_room
 
+    @atomic_operation('activities.set_main_room')
+    def kernel_set_main_room_atomic(self, room_id):
+        """Назначить главную комнату (загрузка снимка с замещением — главной становится названная кадром, записка
+        `design_bootstrap_and_run.md` §2.3): комната без эмиттера на верхнем уровне или `None` (главной нет — конец Run
+        решит закрытие последнего удержания). Только ядру (`KERNEL_ONLY_DOORS`)."""
+        if room_id is not None:
+            room = self._activity(room_id)
+            if not isinstance(room, RoomActivity) or room.emitter_id is not None or room.room_id is not None:
+                raise ActivityParamsError(f'главной может быть только комната без эмиттера на верхнем уровне, '
+                                          f'{room_id.value} — не такая')
+            self._had_main = True
+        self._main_room = room_id
+        self._end_run_if_due()
+
     @atomic_operation('activities.hold_run')
     def kernel_hold_run_atomic(self, reason):
         """Открыть удержание «не завершай Run»: пока открыто хотя бы одно, исчезновение главной корневой Run не
@@ -1112,9 +1131,15 @@ class KernelActivityManager(KernelSubsystem):
         return tuple(number for number, (_reason, who) in self._run_holds.snapshot() if who == identity)
 
     def _end_run_if_due(self):
-        """Под замком ядра: главной нет (а была), удержаний нет — Run кончается: остановка ядра с кодом 0 задачей
-        (из-под замка не ждут). Один раз."""
-        if self._main_room is not None or not self._had_main or self._run_holds.size():
+        """Под замком ядра: по политике завершения (`run_end_policy`, концепт 030) нет главной — или нет ни одной
+        комнаты без эмиттера, — а была; удержаний нет — Run кончается: остановка ядра с кодом 0 задачей (из-под замка
+        не ждут). Один раз."""
+        if not self._had_main or self._run_holds.size():
+            return
+        if self._kernel.settings.run_end_policy == 'all_root_rooms':
+            if self._root_rooms.size():
+                return
+        elif self._main_room is not None:
             return
         if self._run_ending.compare_exchange(0, 1) != 0:
             return
@@ -1766,6 +1791,29 @@ class KernelActivityManager(KernelSubsystem):
         self._mutations.increment()
         self._emit_after(pair, lambda: MessagesPayload(activity_id=activity.id, items=tuple((activity.id, m) for m in new_messages),
                                                        message_ids=new_ids))
+        return new_ids
+
+    @atomic_operation('activities.replace_mirror_feed')
+    def kernel_replace_mirror_feed_atomic(self, room_id, messages):
+        """Лента-зеркало оболочки удалённой комнаты целиком заменяется сообщениями из снимка, который её ребёнок
+        применил (вердикт 1(в) разбора bootstrap; записка `design_bootstrap_and_run.md` §3): время сообщений из записи
+        сохраняется; одна пара событий замены — не «добавлено», поэтому ни одна проекция ленты её не повторяет. Только
+        ядру (подсистема снимков), только оболочке — у локальной комнаты лента своя, не зеркало. Вернуть новые id."""
+        activity = self._activity(room_id)
+        if not isinstance(activity, RemoteRoomActivity):
+            raise ActivityParamsError(f'{room_id.value} — не оболочка удалённой комнаты: заменять зеркалом нечего')
+        messages = tuple(self._check_message(message) for message in messages)
+        old_ids = tuple(message.id for message in activity._feed.messages())
+        self._emit_before(REPLACE_MIRROR, lambda: MessagesPayload(activity_id=activity.id, message_ids=old_ids,
+                                                                  items=tuple((activity.id, m) for m in messages)))
+        for message_id in old_ids:
+            self._take_out(activity, message_id)
+        for message in messages:
+            self._place(activity, message, None, keep_time=True)
+        new_ids = tuple(message.id for message in messages)
+        self._mutations.increment()
+        self._emit_after(REPLACE_MIRROR, lambda: MessagesPayload(activity_id=activity.id, message_ids=new_ids,
+                                                                 items=tuple((activity.id, m) for m in messages)))
         return new_ids
 
     @atomic_operation('activities.replace_feed_range')

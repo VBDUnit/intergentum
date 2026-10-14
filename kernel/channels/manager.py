@@ -25,7 +25,7 @@ from kernel.atomic import atomic_operation
 from kernel.channels.dedup import WaveDedupWindow
 from kernel.channels.endpoint import EnvironmentEndpoint
 from kernel.channels.errors import (BroadcastPayloadError, NoRouteError, RequestBoxLimitError, RequestError,
-                                    StdioCaptureError)
+                                    StdioCaptureError, StdioHandleClosedError)
 from kernel.channels.kinds import (REPORT_ATTACHED, REPORT_DETACHED, REQUEST_ID_BYTES, SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, SCOPES,
                                    GlobalsSnapshot, SubtreeReport, Wave, WAVE_ID_BYTES, WorldReply, WorldRequest,
                                    check_world_identity)
@@ -577,6 +577,27 @@ class KernelChannelManager(KernelSubsystem):
             self._box_slots.decrement()
         return box.outcome()
 
+    def _reply_to_owner_object(self, request_id, initiator, error):
+        """Ответ владельца канала вверх на владельческий объект с номером запроса (горячая загрузка): `WorldReply` —
+        по каналу вверх, родитель кладёт его в свой ящик штатным путём."""
+        uplink = self._uplink
+        if uplink is None or uplink.is_closed:
+            raise StdioHandleClosedError('канал процесса вверх закрыт: ответ родителю некуда отправить')
+        self.send_object_to(WorldReply(request_id, initiator, self._identity, 0, None, error), (uplink,))
+
+    def open_object_reply_box(self, kind, channel, deadline):
+        """Ящик ответа на свой объект, который едет в канал не запросом `WorldRequest`, а объектом своей подсистемы
+        с номером запроса (горячая загрузка — `ApplySnapshot`, вердикт 1(в) разбора bootstrap): номер, инициатор,
+        перепись по каналу и дедлайн — те же, что у запроса; ответ ребёнка `WorldReply` идёт в ящик штатным путём.
+        Вернуть ящик (`box.request` несёт номер и инициатора); закрыть — `close_object_reply_box` в `finally`."""
+        request = WorldRequest(process_random_bytes(REQUEST_ID_BYTES), self._identity, SCOPE_TREE, None, kind, None,
+                               deadline, True)
+        return self._open_box(request, (channel,), False)
+
+    def close_object_reply_box(self, box):
+        """Снять ящик своего объекта; вернуть итог `RequestOutcome`."""
+        return self._close_box(box)
+
     async def kernel_request_async(self, kind, payload=None, *, scope, target=None, deadline=None, reply=True):
         """Запрос с ответами (ТЗ 1.15е §2.2): охват `tree` — во все стороны, перепись по `forwarded`; `world` — адресно
         по таблице (`NoRouteError` сразу, если маршрута нет). Ждать — до переписи или дедлайна (длительность в
@@ -642,7 +663,7 @@ class KernelChannelManager(KernelSubsystem):
         if self._uplink is None or self._owner is not None:
             return None
         self._owner = current_identity()
-        self._context = StdioHandleContext(self._uplink, self._owner)
+        self._context = StdioHandleContext(self._uplink, self._owner, self._reply_to_owner_object)
         self._uplink.set_mode(MODE_BUFFER)
         return self._context
 
