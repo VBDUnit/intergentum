@@ -112,6 +112,65 @@ async def stand_hang_named(name):
         await asyncio.sleep(QUANTUM)
 
 
+async def _wait_flag_async(flag):
+    """Ждать, пока тест (родитель) заведёт глобальную переменную `flag`: условие вместо сна."""
+    ctx = state.CTX
+    while not ctx.kernel_global_exists_atomic(flag):
+        await asyncio.sleep(QUANTUM)
+
+
+async def stand_lock_hold_until(flag):
+    """Взять мировой лок (очередь арбитра корня), отметить «granted» и держать, пока родитель не заведёт переменную
+    `flag`; затем отпустить (стенд очереди и FIFO мирового лока)."""
+    ctx = state.CTX
+    me = ctx.kernel_get_current_activity_atomic()
+    token = await ctx.kernel_world_lock_acquire_async(LAUNCH_TIMEOUT)
+    me.add_message_atomic(Message((TextChunk('granted'),)))
+    await _wait_flag_async(flag)
+    await ctx.kernel_world_lock_release_async(token)
+    return 'released'
+
+
+async def stand_lock_queue_timeout(seconds):
+    """Встать в очередь арбитра с коротким таймаутом ожидания гранта: не дождался — отзыв запроса вверх и исход
+    «timeout» (стенд отзыва); грант пришёл — отпустить его и доложить «granted»."""
+    from kernel.world_lock import WorldLockTimeoutError
+    ctx = state.CTX
+    try:
+        token = await ctx.kernel_world_lock_acquire_async(float(seconds))
+    except WorldLockTimeoutError:
+        return 'timeout'
+    await ctx.kernel_world_lock_release_async(token)
+    return 'granted'
+
+
+async def stand_lock_hold_unreleased(flag, deadline):
+    """Взять мировой лок с коротким дедлайном операции и не отпускать, пока родитель не заведёт переменную `flag`;
+    потом отпустить протухший грант — отказ арбитра (чужой токен) доложить исходом «stale» (стенд протухания)."""
+    from kernel.world_lock import WorldLockTokenError
+    ctx = state.CTX
+    me = ctx.kernel_get_current_activity_atomic()
+    token = await ctx.kernel_world_lock_acquire_async(LAUNCH_TIMEOUT, float(deadline))
+    me.add_message_atomic(Message((TextChunk('granted'),)))
+    await _wait_flag_async(flag)
+    try:
+        await ctx.kernel_world_lock_release_async(token)
+    except WorldLockTokenError:
+        return 'stale'
+    return 'released'
+
+
+async def stand_beat(name):
+    """Пульс мира: переменная `name` растёт каждый квант, пока цикл ребёнка жив. Мир стоит под «замри» — пульс
+    стоит вместе с ним (пишет атомарная операция, ей нужен замок), и сдвинулся он ровно тогда, когда мир оттаял."""
+    ctx = state.CTX
+    count = 0
+    while True:
+        count += 1
+        ctx.kernel_global_set_atomic(name, count)
+        await asyncio.sleep(QUANTUM)
+
+
 async def stand_nest_named():
     """Корень ребёнка, заводящий процессную комнату-внука с корнем `stand_hang_named('grand_root_id')` и ждущий
     волну `stand.ping`, чтобы снести её (стенд мирового лока на дереве из трёх миров)."""
@@ -157,6 +216,13 @@ def register_tools(ctx):
     ctx.kernel_register_tool_atomic('stand_hang_named', stand_hang_named, DESCRIPTION, (_argument('name'),),
                                     external=True, default_timeout=0)   # `sys.pid` — акт: нужен флаг (арх 044 §3)
     ctx.kernel_register_tool_atomic('stand_nest_named', stand_nest_named, DESCRIPTION, (), default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_lock_hold_until', stand_lock_hold_until, DESCRIPTION, (_argument('flag'),),
+                                    default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_lock_queue_timeout', stand_lock_queue_timeout, DESCRIPTION,
+                                    (_argument('seconds'),), default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_lock_hold_unreleased', stand_lock_hold_unreleased, DESCRIPTION,
+                                    (_argument('flag'), _argument('deadline')), default_timeout=0)
+    ctx.kernel_register_tool_atomic('stand_beat', stand_beat, DESCRIPTION, (_argument('name'),), default_timeout=0)
     root = RoomAgentRootCreateParameters(configure_agent, isolation_argument='isolation', allow_local=True,
                                          allow_process=True)
     ctx.kernel_register_agent_room_tool_atomic('stand_agent_room', DESCRIPTION,
