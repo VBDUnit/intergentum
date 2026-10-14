@@ -135,16 +135,6 @@ def offer_start_feed(root_id, count):
         offer(ctx.kernel_get_message_at_atomic(root_id, index))
 
 
-def resync_feed(root_id):
-    """Сверка зеркала после горячей загрузки снимка: лента новой корневой — вверх целиком, мимо решения (у родителя
-    зеркало дедупит по идентификаторам; это не вывод корневой, а замена мира, которую родитель сам заказал)."""
-    ctx = state.CTX
-    if state.PROJECTION is None:
-        return
-    for index in range(ctx.kernel_get_feed_length_atomic(root_id)):
-        state.PROJECTION.offer(ctx.kernel_get_message_at_atomic(root_id, index))
-
-
 # --- вход ---
 
 def _as_stdin(message):

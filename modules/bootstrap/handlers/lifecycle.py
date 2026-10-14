@@ -311,17 +311,18 @@ async def owner_objects():
 
 
 async def apply_snapshot(snapshot):
-    """Горячая загрузка от родителя: мир замещается снимком под удержанием Run. Отказ любой природы — ERROR
-    `bootstrap.apply_snapshot_failed`, мир живёт как жил. Лента новой корневой — вверх целиком (сверка зеркала)."""
+    """Горячая загрузка от родителя: мир замещается снимком под удержанием Run; исход — ответ родителю (вердикт 1(в)
+    разбора: «применил» либо отказ с причиной — у родителя исключение, зеркало он перестраивает сам из того же
+    снимка). Отказ любой природы — ещё и ERROR `bootstrap.apply_snapshot_failed`, мир живёт как жил."""
     ctx = state.CTX
     try:
-        root_id = await load_world_from_parent(snapshot, None)
-    except Exception as error:                      # любой отказ загрузки — громко, задача владельческих объектов жива
+        await load_world_from_parent(snapshot, None)
+    except Exception as error:                      # любой отказ загрузки — громко и родителю, задача объектов жива
         ctx.kernel_notify_atomic(SEVERITY_ERROR, 'bootstrap.apply_snapshot_failed',
                                  f'снимок от родителя не применён: {type(error).__name__}: {error}')
+        state.HANDLE.reply_to_owner_object(snapshot, error)
         return
-    if ctx.kernel_activity_exists_atomic(root_id):
-        projection.resync_feed(root_id)
+    state.HANDLE.reply_to_owner_object(snapshot)
 
 
 async def prepare_unload_async():
