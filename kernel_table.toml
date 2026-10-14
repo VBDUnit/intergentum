@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "8b2f0bae756c211f323dfe9ac1f9c853"
+kernel_hash = "671310fc3f6f2d6f77e2da6baf39b4de"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -133,12 +133,12 @@ kernel_hash = "8b2f0bae756c211f323dfe9ac1f9c853"
 "kernel/modules/model.py" = "15a7ffdf73ff73756d6bb7d70d2a2144"
 "kernel/modules/protocol.py" = "23e017adcff567871b64dd527e6ece18"
 "kernel/multimodal/__init__.py" = "e509512d8a51bf46ff24f0f0402662af"
-"kernel/multimodal/chain.py" = "ee849d11e6641419179adc6cec9209fb"
+"kernel/multimodal/chain.py" = "ac4eca07c7822d20a89f70236896d1ff"
 "kernel/multimodal/effectors.py" = "438e66eb0ed810f270475572061fdce1"
 "kernel/multimodal/errors.py" = "dc2cd320dae597ca79a67e64dbb6d587"
-"kernel/multimodal/execution.py" = "724861b29d68d2873ce41c0d9b72fb07"
+"kernel/multimodal/execution.py" = "f758ee5948935ccf324c27e380fd3293"
 "kernel/multimodal/gates.py" = "24b153d008fda8a5427bb5b4679fb2d0"
-"kernel/multimodal/manager.py" = "611b1e12ec7c4dbc94f4f139b5fe0b76"
+"kernel/multimodal/manager.py" = "6cac438a2f500bd0e304c223c37c3054"
 "kernel/multimodal/router.py" = "e8cca82b806cabe32ec3fc30fe89b916"
 "kernel/multimodal/schema.py" = "8ecfd8897423c3f077a87001eebd9e0f"
 "kernel/multimodal/session.py" = "a15fde4d3fd152f73159958a32944f66"
@@ -233,7 +233,7 @@ kernel_hash = "8b2f0bae756c211f323dfe9ac1f9c853"
 "kernel/workers/errors.py" = "2ed288840eaff9691d59d3e1284d9633"
 "kernel/workers/events.py" = "59cb109411f3aa2beabc24ad6c553daf"
 "kernel/workers/executor.py" = "5bcb50fedf5cef7ea6a7a24cf71c432f"
-"kernel/workers/pool.py" = "0037ee9326d778941a3cf8778c22cb1f"
+"kernel/workers/pool.py" = "9e49ada260e0b5319fba82ba16ef2028"
 "kernel/workers/tasks.py" = "b5e4e16cce56ee67711bd989b49e7e8b"
 "kernel/workers/worker.py" = "eef786bf7eca351af182d11bb5024dd0"
 "kernel/world_lock/__init__.py" = "372b5a5a3a73798e0990c6c7069477f3"

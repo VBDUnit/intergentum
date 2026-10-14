@@ -14,6 +14,8 @@
 аренда воркера и удалённый объект. Отказы пула (исключение в теле, смерть воркера, таймаут) — `EffectorExecutionError`
 с текстом из воркера; повтора в процессе нет никогда.
 """
+import functools
+
 from kernel.action_context import FRAME_EFFECTOR, ActionFrame, current_module, frame_scope
 from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
@@ -29,6 +31,15 @@ from kernel.multimodal.session import (drive, invoke_session, session_close, ses
 from kernel.notifications import SEVERITY_INFO
 from kernel.workers.errors import RemoteWorkerError
 from kernel.workers.tasks import CallablePath
+
+
+def _closed(effectors):
+    """Отказ шагу, ждущему снятия паузы, если эффектор закрыт для новых запусков; иначе `None` — ждать дальше."""
+    for effector in effectors:
+        if effector._state is not None and effector._state.closed:
+            return EffectorExecutionError(f'эффектор «{effector.name}» удаляется или снят: шаг, ждавший снятия паузы '
+                                          f'мира, не начнётся')
+    return None
 
 
 def chunk_type(chunk):
@@ -171,6 +182,15 @@ class EffectorExecution:
             raise EffectorExecutionError(f'эффектор «{effector.name}» синхронно не исполняется (синхронного тела нет или '
                                          f'исполнение в пуле): только асинхронно')
 
+    # --- граница шага на паузе мира ---
+
+    async def step_boundary_async(self, *effectors):
+        """Граница шага (ТЗ 1.15з §2.5; вердикт 4): на паузе мира новый шаг асинхронной работы эффектора — разовый
+        запуск, открытие и шаг сеанса, шаг объединённого сегмента — не начинается до снятия; идущий доедает сам.
+        Ожидание прерывается снятием любого из `effectors` (удаление, выгрузка владельца) — отказом «эффектор
+        снят» (вердикт 5): выгрузка на паузе не ждёт замершую работу. Закрытие сеанса и уборка эту дверь не зовут."""
+        await self._manager.wait_world_resumed_async(functools.partial(_closed, effectors))
+
     # --- разовый вызов ---
 
     def enter(self, effector, held):
@@ -208,6 +228,7 @@ class EffectorExecution:
         manager = self._manager
         self.enter(effector, held)
         try:
+            await self.step_boundary_async(effector)
             with self._frame(effector):
                 value = self.check_input(effector, input)
                 params = self.check_parameters(effector, parameters)
@@ -361,6 +382,7 @@ class AsyncSessionHandle(_HandleBase):
         manager = execution._manager
         execution.enter(effector, self._held)
         try:
+            await execution.step_boundary_async(effector)
             with execution._frame(effector):
                 value = execution.check_input(effector, self._input)
                 params = execution.check_parameters(effector, self._parameters)
@@ -398,6 +420,7 @@ class AsyncSessionHandle(_HandleBase):
 
     async def __anext__(self):
         self._check_open()
+        await self._execution.step_boundary_async(self._effector)
         has, value = await self._run(session_step)
         if not has:
             raise StopAsyncIteration
@@ -405,14 +428,17 @@ class AsyncSessionHandle(_HandleBase):
 
     async def setup_async(self, parameters):
         self._check_open()
+        await self._execution.step_boundary_async(self._effector)
         await self._run(session_setup, self._execution.check_parameters(self._effector, parameters))
 
     async def feed_async(self, item):
         self._check_open()
+        await self._execution.step_boundary_async(self._effector)
         return self._outputs(await self._run(session_feed, self._item(item)))
 
     async def finish_async(self):
         self._check_open()
+        await self._execution.step_boundary_async(self._effector)
         return self._outputs(await self._run(session_finish))
 
     async def close_async(self):

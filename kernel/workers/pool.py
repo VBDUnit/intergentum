@@ -62,7 +62,8 @@ class _KeyGate:
 
 class RemoteWorkerPool:
     def __init__(self, kernel, *, max_workers=None, max_free=None, mode=MODE_PROCESS, name, task_timeout=None,
-                 pack_modes=None, max_per_key=0, leftover_policy=None, lease_idle_timeout=None, max_leases=None):
+                 pack_modes=None, max_per_key=0, leftover_policy=None, lease_idle_timeout=None, max_leases=None,
+                 clock=None):
         if kernel is None:
             raise TypeError('RemoteWorkerPool: нужно ядро')
         if mode not in MODES:
@@ -88,6 +89,12 @@ class RemoteWorkerPool:
         self._max_leases = _check_count('max_leases', max_leases if max_leases is not None
                                         else settings.workers_max_leases_per_worker, 0)
         self._quantum = settings.transport_wait_quantum
+        #: Часы сроков аренды — дедлайна и простоя (ТЗ 1.15з §2.5): дал создатель; мультимодальность — рабочие часы
+        #: (`sys.time.work`: на паузе мира цепочка стоит на границе шага, и её аренда не стареет); по умолчанию —
+        #: монотонные. Таймаут одного вызова воркера — всегда монотонный: идущий шаг работает по-настоящему.
+        if clock is not None and not callable(clock):
+            raise TypeError('часы пула — вызываемый без аргументов, возвращающий секунды, или None')
+        self._clock = clock if clock is not None else system_acts.monotonic
         self._owner_context = contextvars.copy_context()
         self._serial = 0
         self._closed = False
@@ -267,12 +274,17 @@ class RemoteWorkerPool:
         finally:
             self._leave_key(key, gate)
 
+    @property
+    def clock(self):
+        """Часы сроков аренды (дедлайн и простой): их момент — `deadline` в `lease_async`."""
+        return self._clock
+
     def lease_async(self, key=None, deadline=None):
         """Аренда воркера: `async with pool.lease_async() as lease:` — объекты и задачи на одном воркере.
-        `deadline` — момент по монотонным часам ядра, до которого аренда живёт (ТЗ 1.15ж, пакет 6.4): вызов, не
+        `deadline` — момент по часам пула (`clock`), до которого аренда живёт (ТЗ 1.15ж, пакет 6.4): вызов, не
         уложившийся в остаток, пул обрывает убийством воркера; после момента вызовы отвергаются, воркер списывается."""
         if deadline is not None and (isinstance(deadline, bool) or not isinstance(deadline, (int, float))):
-            raise TypeError(f'дедлайн аренды — момент монотонных часов (число) или None, получено {deadline!r}')
+            raise TypeError(f'дедлайн аренды — момент часов пула (число) или None, получено {deadline!r}')
         return _LeaseScope(self, key, deadline)
 
     async def _open_lease(self, key, deadline):
@@ -419,20 +431,30 @@ class WorkerLease:
             self.broken = outcome.status
 
     async def _watch(self):
-        """Сторож простоя: каждый вызов будит; не разбудили за предел и вызова нет — аренда истекла."""
+        """Сторож простоя: каждый вызов будит; не разбудили за предел и вызова нет — аренда истекла. Простой меряют
+        часы пула (у мультимодальности — рабочие: на паузе мира аренда не стареет). Ждём остаток и перепроверяем:
+        рабочие часы идут не быстрее монотонных, поэтому сон на остаток не проскакивает предел, а на паузе после
+        него остаток ещё есть — ждём дальше."""
+        clock, limit = self._pool.clock, self._pool.lease_idle_timeout
+        since = clock()
         while not self._closed and not self.expired:
-            woke = await self._activity.try_wait_for(self._pool.lease_idle_timeout)
-            if woke or self._closed or self._in_call:
-                continue
-            self.expired = True
-            await self._pool._expire_lease(self)
+            left = since + limit - clock()
+            if left <= 0:
+                if self._in_call:                     # идущий вызов — не простой: окно с начала
+                    since = clock()
+                    continue
+                self.expired = True
+                await self._pool._expire_lease(self)
+                return
+            if await self._activity.try_wait_for(left):
+                since = clock()
 
     def check_deadline(self):
         """Дедлайн аренды прошёл — аренда истекла (вызовы отвергаются, воркер при закрытии списывается); вернуть
         остаток секунд до дедлайна (`None` — дедлайна нет)."""
         if self._deadline is None:
             return None
-        left = self._deadline - system_acts.monotonic()
+        left = self._deadline - self._pool.clock()
         if left <= 0 and not self.expired:
             self.expired = True
             self._expired_why = 'истекла: дедлайн аренды прошёл'

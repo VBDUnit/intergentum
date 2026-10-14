@@ -16,6 +16,7 @@
 import asyncio
 import dataclasses
 
+from kernel import system_acts
 from kernel.action_context import FRAME_EFFECTOR, action_context_snapshot, current_identity, identity_of
 from kernel.atomic import atomic_operation
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
@@ -82,7 +83,8 @@ class KernelMultimodalManager(KernelSubsystem):
                                       max_workers=settings.multimodal_pool_max_workers,
                                       max_free=settings.multimodal_pool_max_free,
                                       task_timeout=settings.multimodal_pool_task_timeout,
-                                      max_per_key=settings.multimodal_pool_max_per_effector)
+                                      max_per_key=settings.multimodal_pool_max_per_effector,
+                                      clock=system_acts.work)
         for effector in stock_effectors():
             self.kernel_register_effector_atomic(effector)
 
@@ -100,6 +102,11 @@ class KernelMultimodalManager(KernelSubsystem):
     @property
     def pool(self):
         return self._pool
+
+    async def wait_world_resumed_async(self, abort):
+        """Граница шага эффектора на паузе мира (ТЗ 1.15з §2.5): дождаться снятия; `abort` прерывает ожидание
+        отказом (эффектор снят)."""
+        await self._kernel.globals.kernel_wait_world_resumed_async(abort=abort)
 
     def chain_deadline(self, links):
         """Дедлайн цепочки из звеньев `links`, секунды от старта (арх 043 «Предел времени»; ТЗ 1.15ж, пакет 6.4):

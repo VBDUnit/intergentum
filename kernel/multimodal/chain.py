@@ -17,6 +17,7 @@
 исключения сохранён).
 """
 import contextlib
+import functools
 
 from kernel import system_acts
 from kernel.multimodal.effectors import EXECUTION_POOL_ONLY, KIND_ANALYZER, KIND_GENERATOR, NOT_UNIVERSAL
@@ -265,7 +266,9 @@ class EffectorChain:
         """Одна аренда на всё исполнение цепочки: все пуловые звенья — объединённые и нет — работают на ней.
         Аренда на звено держала бы по воркеру на каждый открытый сеанс потокового звена, и при потолке воркеров
         меньше их числа цепочка ждала бы сама себя (захват с ожиданием). Ключи лимита — всех пуловых звеньев."""
-        started = system_acts.monotonic()          # ленивая цепочка — тот же дедлайн от старта, не от первого элемента
+        # Ленивая цепочка — тот же дедлайн от старта, не от первого элемента; часы — рабочие: стоять на паузе на
+        # границе шага цепочка может сколько угодно, дедлайн меряет её работу (ТЗ 1.15з §2.3).
+        started = system_acts.work()
         groups = self._segments(preferred, fuse)
         execution = self._manager.execution
         keys = tuple(dict.fromkeys(link.name for group in groups for link in group
@@ -343,22 +346,29 @@ class EffectorChain:
                       link.output_stream) for link in links]
             first, last = links[0], links[-1]
             ref = None
+            # Граница шага на паузе мира — перед каждым шагом сегмента (ТЗ 1.15з §2.5; вердикт 4).
+            boundary = functools.partial(execution.step_boundary_async, *links)
             try:
+                await boundary()
                 ref = await lease.create_async(CallablePath.of(ChainSession), (*classes, specs))
                 await lease.run_async(session_open, (ref, None, None))
                 ended = False
                 async for item in upstream:
+                    await boundary()
                     state, value = await lease.run_async(segment_push, (ref, execution.check_element(first, item)))
                     while state == SEGMENT_ITEM:
                         yield execution.finish_result(last, value)
+                        await boundary()
                         state, value = await lease.run_async(segment_pull, (ref,))
                     if state == SEGMENT_END:
                         ended = True
                         break
                 if not ended:
+                    await boundary()
                     state, value = await lease.run_async(segment_close_input, (ref,))
                     while state == SEGMENT_ITEM:
                         yield execution.finish_result(last, value)
+                        await boundary()
                         state, value = await lease.run_async(segment_pull, (ref,))
             except RemoteWorkerError as error:
                 failed = await self._failed_link(lease, ref, links)
