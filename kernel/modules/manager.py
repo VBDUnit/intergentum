@@ -479,6 +479,10 @@ class KernelModuleManager(KernelSubsystem):
                                       self._quantum_value())
         except WaitExhaustedError:
             handle.cancel()
+            # Отмена лишь просьба: доходит до задачи на её следующем `await`. Пока она не закончилась, подготовка идёт
+            # параллельно с `unload` — дождаться её конца (отмена — один шаг цикла, уборка модуля — его дело; срок —
+            # квант, вечного ожидания нет). Найдено на 3.13: после отмены выгрузка не отдавала цикл ни разу.
+            await self._settle_cancelled(handle, name)
             if self._kernel.is_alive():
                 self._notify(SEVERITY_WARNING, 'modules.unload_timeout',
                              f'модуль «{name}»: {PREPARE_UNLOAD} не завершилась за {self._unload_timeout} с — '
@@ -486,6 +490,20 @@ class KernelModuleManager(KernelSubsystem):
         except Exception as error:
             self._notify(SEVERITY_ERROR, 'modules.unload_failed',
                          f'{PREPARE_UNLOAD} модуля «{name}» упала: {type(error).__name__}: {error}')
+
+    async def _settle_cancelled(self, handle, name):
+        """Дождаться конца отменённой задачи подготовки не дольше кванта; задача, глотающая отмену, — ERROR и дальше."""
+        try:
+            await handle.result_within_async(self._quantum_value(), system_acts.monotonic, alive=self._kernel.is_alive)
+        except WaitExhaustedError:
+            if self._kernel.is_alive():
+                self._notify(SEVERITY_ERROR, 'modules.unload_failed',
+                             f'{PREPARE_UNLOAD} модуля «{name}» не закончилась и после отмены — выгрузка продолжается '
+                             f'рядом с ней')
+        except BaseException:
+            if not handle.is_done():
+                raise                                      # отменяют саму выгрузку — не наша задача
+            # Исход отменённой задачи (её CancelledError или ошибка уборки) уже разобран выше по смыслу: отменена.
 
     async def _drain_entities(self, record, deadline):
         """Тулы: запрет новых, остановка живых с причиной «выгрузка», ожидание; эффекторы: запрет новых, ожидание.
