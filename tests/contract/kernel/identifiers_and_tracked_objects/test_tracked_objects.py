@@ -8,7 +8,6 @@ from kernel.entities.base import MutableObjectWithSubscribers, SubscriptionError
 from sync.mutable import MutableObject
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
-from tests._support import world
 from tests.contract.sync._support import QUANTUM, SyncContractCase, deadline_sanity
 
 #: Гонка инкремента в contract-слое: 32 потока × 1000 тиков; тысяча × тысяча — в `soak` под `--slow`.
@@ -118,28 +117,3 @@ class SubscribersTest(SyncContractCase):
         self.assertEqual(node.change_counter, 1001)
         #: Порог — 4 КБ: сам `tracemalloc` и снимки шумят на сотни байт; тысяча аллокаций дала бы десятки КБ.
         self.assertLess(growth, 4096, f'аллокации на горячем пути: {growth} байт за 1000 тиков')
-
-
-class LayerIsolationTest(SyncContractCase):
-    def test_kernel_entities_do_not_import_modules_and_sync_does_not_import_kernel(self):
-        import ast
-        import os
-        from tests.base import ROOT
-        offences = []
-        for area, forbidden in (('kernel/entities', ('modules',)), ('sync', ('kernel', 'modules'))):
-            for dirpath, _, files in world.walk(os.path.join(ROOT, area)):
-                for name in files:
-                    if not name.endswith('.py'):
-                        continue
-                    path = os.path.join(dirpath, name)
-                    tree = ast.parse(world.read_bytes(path), filename=path)
-                    for node in ast.walk(tree):
-                        roots = ()
-                        if isinstance(node, ast.Import):
-                            roots = tuple(alias.name.split('.')[0] for alias in node.names)
-                        elif isinstance(node, ast.ImportFrom) and not node.level:
-                            roots = ((node.module or '').split('.')[0],)
-                        for root in roots:
-                            if root in forbidden:
-                                offences.append(f'{os.path.relpath(path, ROOT)}: import {root}')
-        self.assertEqual(offences, [])

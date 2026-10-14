@@ -74,11 +74,9 @@ class ShellStatesTest(ChannelsContractCase):
         self.assertFalse(channel.is_closed)
         self.assert_no_warnings(kernel)
 
-    def test_attach_and_detach_are_atomic_operations_and_the_only_doors(self):
+    def test_attach_and_detach_are_the_only_doors(self):
+        """Класс операции дверей (`@atomic_operation` при постфиксе `_atomic`) стережёт правило `postfix_decorator_match`."""
         from kernel.channels.manager import KernelChannelManager
-        for door in (KernelChannelManager.kernel_attach_world_channel_atomic,
-                     KernelChannelManager.kernel_detach_world_channel_atomic):
-            self.assertEqual(getattr(door, '__fmaos_operation__', None), 'atomic', door.__name__)
         self.assertFalse(hasattr(KernelChannelManager, 'attach_world_channel'))
         self.assertFalse(hasattr(KernelChannelManager, 'detach_world_channel'))
 

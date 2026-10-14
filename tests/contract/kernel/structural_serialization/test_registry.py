@@ -1,34 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""ТЗ 1.11а §3.1 и §3.12: реестры обоих слоёв и чистота структурного слоя.
+"""ТЗ 1.11а §3.1: реестры обоих слоёв.
 
 Базовый слой получает одну элементарную структуру — запись (помеченный кортеж); о структурах системы он не знает,
 а его таблица укладок — данные модулей, не API. Структурный слой — реестр видов: занятая метка — отказ,
-незнакомая метка на чтении — ошибка с меткой; в именах и ошибках слоя слова «блок» нет."""
-import ast
-import os
-
+незнакомая метка на чтении — ошибка с меткой."""
 from kernel.serialization import (IncompatibleValueError, Record, format as fmt, kernel_deserialize_non_atomic,
                                   kernel_serialize_non_atomic)
 from kernel.serialization.structural import (LABEL_META, LABEL_MESSAGE, LABEL_TEXT_CHUNK, StructureKind,
                                              StructureRegistryError, UnknownStructureError,
                                              DetachedUnpackContext, kernel_find_structure_kind_non_atomic,
                                              kernel_register_structure_kind_non_atomic)
-from tests._support import world
-from tests.base import ROOT
 from tests.contract.kernel.structural_serialization._support import StructuralContractCase
 
-STRUCTURAL_DIR = os.path.join(ROOT, 'kernel', 'serialization', 'structural')
-BASE_DIR = os.path.join(ROOT, 'kernel', 'serialization')
 #: Метка вида для тестов — вне зон канона (0x0030–0x0044, 0x0100+, 0x0200+).
 TEST_LABEL = 0x7F00
-
-
-def _sources(directory):
-    for name in sorted(world.listdir(directory)):
-        if name.endswith('.py'):
-            path = os.path.join(directory, name)
-            yield name, world.read_text(path)
 
 
 class RecordInBaseLayerTest(StructuralContractCase):
@@ -69,12 +55,7 @@ class RecordInBaseLayerTest(StructuralContractCase):
             kernel_serialize_non_atomic((Record(TEST_LABEL, (object(),)),))
 
     def test_base_layer_tables_are_data_not_a_registration_api(self):
-        """Набор базового слоя замкнут (арх 078 §5): публичной функции регистрации типов нет ни в модулях, ни в пакете."""
-        for name, source in _sources(BASE_DIR):
-            tree = ast.parse(source)
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith('_'):
-                    self.assertNotIn('register', node.name, f'{name}: {node.name} — регистрация типов базового слоя снаружи запрещена')
+        """Набор базового слоя замкнут (арх 078 §5): публичной функции регистрации типов пакет не экспортирует."""
         import kernel.serialization as package
         self.assertFalse([n for n in package.__all__ if 'register' in n], 'пакет базового слоя не экспортирует регистрацию')
 
@@ -144,37 +125,3 @@ class StructureRegistryTest(StructuralContractCase):
             StructureKind(TEST_LABEL, 0, lambda v, c: v, lambda r, c: r)
         with self.assertRaises((TypeError, ValueError)):
             StructureKind(TEST_LABEL, 1, None, lambda r, c: r)
-
-
-class StructuralLayerPurityTest(StructuralContractCase):
-    FORBIDDEN_IMPORTS = ('pickle', 'json', 'base64', 'marshal', 'shelve')
-
-    def test_no_modules_import_no_foreign_serializers(self):
-        for name, source in _sources(STRUCTURAL_DIR):
-            tree = ast.parse(source)
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    names = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    names = [node.module or '']
-                else:
-                    continue
-                for imported in names:
-                    root = imported.split('.')[0]
-                    self.assertNotEqual(root, 'modules', f'{name}: ядро не зависит от модулей')
-                    self.assertNotIn(root, self.FORBIDDEN_IMPORTS, f'{name}: чужая сериализация {imported}')
-
-    def test_the_word_block_does_not_leak_into_names_or_errors(self):
-        """Снаружи менеджера блоков есть только чанк: ни публичных имён, ни текстов ошибок со словом «блок»."""
-        for name, source in _sources(STRUCTURAL_DIR):
-            tree = ast.parse(source)
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and not node.name.startswith('_'):
-                    self.assertNotIn('block', node.name.lower(), f'{name}: публичное имя {node.name}')
-                if isinstance(node, ast.Call):
-                    for arg in node.args:
-                        for inner in ast.walk(arg):
-                            if isinstance(inner, ast.Constant) and isinstance(inner.value, str):
-                                text = inner.value.casefold()
-                                self.assertNotIn('блок', text, f'{name}: текст «{inner.value}»')
-                                self.assertNotIn('block', text, f'{name}: текст «{inner.value}»')

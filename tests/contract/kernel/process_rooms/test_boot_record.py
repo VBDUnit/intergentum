@@ -64,7 +64,3 @@ class BootRecordTest(ChannelsContractCase):
         kernel, _ = self.make_channels_kernel(attach=False)
         record = kernel.kernel_get_boot_record_atomic()
         self.assertEqual((record.reads, record.writes, record.bootlog_lines), ((), (), ()))
-
-    def test_module_context_has_the_door(self):
-        from kernel.modules.context import ModuleContext
-        self.assertTrue(hasattr(ModuleContext, 'kernel_get_boot_record_atomic'))

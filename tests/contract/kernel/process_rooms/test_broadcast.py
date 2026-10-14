@@ -6,7 +6,6 @@
 
 from kernel.channels import BROADCAST_ARRIVED, BroadcastPayloadError
 from kernel.events import FORM_SYNC
-from kernel.modules.context import ModuleContext
 from tests._support import world
 from tests._support.messages import token_bytes
 from tests.contract.kernel.process_rooms._support import (PROTOCOL_NATIVE, PROTOCOL_TEXT, ChannelsAsyncContractCase,
@@ -99,14 +98,6 @@ class BroadcastTest(ChannelsAsyncContractCase):
             kernel.channels.kernel_broadcast_atomic('test.fat', 'ж' * 5000)
         self.assertEqual(seen, [])
         self.assertEqual([unit for unit in await peer_a.units_async() if Peer.is_wave(unit)], [])
-
-    def test_module_door_exists(self):
-        for name in ('kernel_broadcast_atomic', 'kernel_try_capture_stdio_handle_atomic',
-                     'kernel_check_stdio_handle_is_captured_atomic', 'kernel_has_stdio_handle_atomic',
-                     'kernel_add_message_if_absent_atomic', 'kernel_create_launched_room_atomic'):
-            self.assertTrue(hasattr(ModuleContext, name), name)
-        self.assertFalse(hasattr(ModuleContext, 'kernel_set_global_variable_atomic'),
-                         'запись в обход префикса модулям не отдаётся (ТЗ 1.14 §1 п.17)')
 
 
 class ReaderThreadNeverTakesTheKernelLockTest(ChannelsContractCase):

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.7а §3.6–3.8: golden-набор канона байт-в-байт (детерминизм); fuzz 10 000 случайных структур замкнутого набора
-— round-trip равен исходному; `kernel/serialization/` не импортирует модули и не использует pickle/json/base64."""
-import ast
+— round-trip равен исходному. Чистоту пакета (нет модулей, pickle, json, base64) стережёт линтер (правила
+`cross_module_import`, `forbidden_serializer`, `json_outside_protocol`, `base64_outside_protocol`)."""
 import datetime
 import decimal
 import fractions
@@ -99,21 +99,3 @@ class FuzzTest(SerializationContractCase):
             back, offset = kernel_deserialize_non_atomic(block)
             self.assertEqual(offset, len(block))
             self.assertTrue(same(values, back), f'раунд {round_no}: {values!r} → {back!r}')
-
-
-class IsolationTest(SerializationContractCase):
-    def test_serialization_package_imports_nothing_from_modules_and_no_foreign_codecs(self):
-        package = os.path.join(ROOT, 'kernel', 'serialization')
-        forbidden = {'pickle', 'json', 'base64', 'marshal', 'shelve', 'modules'}
-        for name in sorted(world.listdir(package)):
-            if not name.endswith('.py'):
-                continue
-            tree = ast.parse(world.read_text(os.path.join(package, name)), filename=name)
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    roots = {alias.name.split('.')[0] for alias in node.names}
-                elif isinstance(node, ast.ImportFrom):
-                    roots = {(node.module or '').split('.')[0]}
-                else:
-                    continue
-                self.assertFalse(roots & forbidden, f'{name}: импорт {roots & forbidden}')

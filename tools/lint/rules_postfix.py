@@ -10,7 +10,7 @@ import ast
 
 from tools.lint.core import (
     AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_SYNC,
-    Rule, Violation, call_name, decorator_names, module_functions, own_nodes, param_names, postfix_of,
+    Rule, Violation, call_name, decorator_names, dotted, module_functions, own_nodes, param_names, postfix_of,
 )
 
 KERNEL_AREAS = (AREA_KERNEL, AREA_KERNEL_ACT_BODIES)
@@ -43,13 +43,33 @@ def _check_postfix_present(unit):
     return out
 
 
+#: Двери контекста модуля (`kernel/modules/doors.py`) — своё семейство декораторов: класс двери там проверяет
+#: правило `context_door_match`, а не это.
+CONTEXT_DOOR_DECORATORS = frozenset(('atomic_door', 'long_atomic_door', 'non_atomic_door', 'async_door'))
+
+
+def _decorated_functions(unit):
+    """Функции уровня модуля и методы классов, у которых постфикс и декоратор обязаны сойтись. Методы описаний
+    протокола (`Protocol`) — подписи без тел и без замка, методы с дверью контекста — вотчина `context_door_match`."""
+    yield from module_functions(unit)
+    for cls in ast.walk(unit.tree):
+        if not isinstance(cls, ast.ClassDef) or any(dotted(base) == 'Protocol' or getattr(base, 'id', None) == 'Protocol'
+                                                      for base in cls.bases):
+            continue
+        for member in cls.body:
+            if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and not CONTEXT_DOOR_DECORATORS & set(decorator_names(member)):
+                yield member
+
+
 def _check_decorator_matches(unit):
     out = []
-    for func in module_functions(unit):
-        postfix = postfix_of(func.name) if func.name.startswith('kernel_') else None
+    for func in _decorated_functions(unit):
+        postfix = postfix_of(func.name)
         decorators = decorator_names(func)
         wanted = DECORATOR_BY_POSTFIX.get(postfix)
-        if wanted and wanted not in decorators:
+        # Приватные функции без декоратора — правило `private_atomic_decorator`; здесь двери `kernel_*`.
+        if wanted and func.name.startswith('kernel_') and wanted not in decorators:
             out.append(Violation(unit.rel, func.lineno, func.col_offset, RULE_DECORATOR_MATCH,
                                  f'{func.name}: нет @{wanted}'))
             continue

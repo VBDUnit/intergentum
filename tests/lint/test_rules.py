@@ -11,11 +11,12 @@
 вообще действует. Сами фикстуры линтер в прогоне по репозиторию не видит (`core.area_of`): это данные
 тестов, а не код системы.
 """
+import ast
 import os
 import unittest
 
 from tests.base import ROOT, FmaosTestCase
-from tools.lint import core, rules_imports, run
+from tools.lint import core, rules_imports, rules_layers, run
 
 #: Пометка нарушения в фикстуре: правило обязано сработать на этой строке и ни на какой другой.
 MARKER = '# НАРУШЕНИЕ'
@@ -77,6 +78,10 @@ REL_BY_RULE = {
     'external_class_reference': ('modules/demo/state.py', 'modules/demo/state.py'),
     'context_door_match': ('kernel/modules/context.py', 'kernel/modules/context.py'),
     'kernel_config_door': ('kernel/demo.py', 'kernel/config.py'),
+    'kernelless_side_no_kernel': ('kernel/workers/executor.py', 'kernel/workers/executor.py'),
+    'kernel_layer_direction': ('kernel/multimodal/demo.py', 'kernel/multimodal/demo.py'),
+    'no_splitlines_in_transport': ('kernel/transport/demo.py', 'kernel/transport/demo.py'),
+    'descriptor_channel_no_open': ('kernel/transport/channel.py', 'kernel/transport/channel.py'),
 }
 
 
@@ -179,6 +184,54 @@ class LintExceptionsTest(FmaosTestCase):
         self.assertEqual({v.line for v in rule.check(core.parse(path, 'tests/contract/demo.py', core.AREA_TESTS))},
                          {v.line for v in rules_imports.RULE_WORLD.check(core.parse(path, 'tests/contract/demo.py',
                                                                                  core.AREA_TESTS))})
+
+    def test_dynamic_import_in_the_worker_executor_lives_in_one_function(self):
+        """Исполнитель воркера: импорт по строке разрешён функции `resolve_callable`, а не файлу целиком (арх 045 §2).
+        Тот же код в других функциях, на уровне файла, псевдонимом и голым именем — нарушение; в любом другом файле
+        ядра нарушение и сам `import importlib`."""
+        rule = rules_imports.RULE_DYNAMIC_IMPORT
+        path = os.path.join(FIXTURES, 'dynamic_import', 'lazy_function.py')
+        self.assertEqual(rules_imports.DYNAMIC_IMPORT_FUNCTIONS, {'kernel/workers/executor.py': ('resolve_callable',)})
+        unit = core.parse(path, 'kernel/workers/executor.py', 'kernel')
+        self.assertTrue(_marked_lines(unit))
+        self.assertEqual({v.line for v in rule.check(unit)}, _marked_lines(unit))
+        elsewhere = core.parse(path, 'kernel/demo.py', 'kernel')
+        import_line = unit.lines.index('import importlib') + 1
+        self.assertIn(import_line, {v.line for v in rule.check(elsewhere)})
+
+    def test_layer_tables_name_real_places(self):
+        """Строка таблицы, указывающая на несуществующий файл или каталог, молча ничего не стережёт."""
+        missing = [rel for rel in rules_layers.KERNELLESS_SIDE_FILES if not os.path.isfile(os.path.join(ROOT, rel))]
+        missing += [prefix for prefix, _mode, _names, _why in rules_layers.LAYER_RULES
+                    if not os.path.exists(os.path.join(ROOT, prefix))]
+        missing += [prefix for prefix in rules_layers.SPLITLINES_FORBIDDEN_IN
+                    if not os.path.exists(os.path.join(ROOT, prefix))]
+        self.assertEqual(missing, [])
+
+    def test_every_layer_row_fires_and_lets_the_allowed_through(self):
+        """Строка таблицы направления слоёв доказывает себя сама: запрещённый импорт в её каталоге — нарушение
+        (и обычный, и через `from пакет import подмодуль`), разрешённый — молчание. Основная фикстура правила
+        покрывает одну строку, остальные — здесь."""
+        rule = rules_layers.RULE_LAYER_DIRECTION
+
+        def violations(rel, text):
+            return rule.check(core.FileUnit(rel, rel, core.area_of(rel), text, ast.parse(text)))
+
+        for prefix, mode, names, _why in rules_layers.LAYER_RULES:
+            rel = prefix + 'demo.py' if prefix.endswith('/') else prefix
+            with self.subTest(prefix=prefix):
+                if mode == rules_layers.FORBID:
+                    for name in names:
+                        head, _, tail = name.rpartition('.')
+                        self.assertEqual(len(violations(rel, f'import {name}.some_module\n')), 1, name)
+                        self.assertEqual(len(violations(rel, f'from {head or name} import {tail or "x"}\n')), 1, name)
+                    self.assertEqual(violations(rel, 'import os\n'), [])
+                else:
+                    self.assertEqual(len(violations(rel, 'from kernel.entities.chunks import BinaryChunk\n')), 1)
+                    self.assertEqual(len(violations(rel, 'from kernel import entities\n')), 1)
+                    for name in names:
+                        self.assertEqual(violations(rel, f'import {name}\n'), [], name)
+                        self.assertEqual(violations(rel, f'from {name} import x\n'), [], name)
 
     def test_protocol_boundary_rows_name_their_canon_address(self):
         """Каждая строка таблицы границы чужого протокола несёт адрес канона, где этот протокол назван."""

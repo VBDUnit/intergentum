@@ -15,7 +15,7 @@
   `timedelta`, `timezone`, `UTC`, `inf`, `nan`, `set`, `frozenset`, `bytes`, `range`), необязательный `compress = true`.
 - `case_<name>.bin` — эталонные байты блока для каждого случая.
 
-Тест ядра (`tests/contract/kernel/serialization_078/test_golden_fuzz_isolation.py`) сверяет байты сериализации
+Тест ядра (`tests/contract/kernel/serialization_078/test_golden_fuzz.py`) сверяет байты сериализации
 байт-в-байт с эталоном и читает эталон обратно; каждому случаю — файл, каждому файлу — случай.
 
 ## Генератор

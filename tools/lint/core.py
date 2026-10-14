@@ -332,3 +332,22 @@ def decorator_names(func):
 def module_functions(unit):
     """Функции уровня модуля (не методы классов)."""
     return [n for n in unit.tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
+def import_nodes(tree):
+    """Узлы импорта файла с полными именами: `[(узел, [имя, …])]`. `import a.b` → `a.b`; `from m import x` → `m` и
+    `m.x` (имя может быть подмодулем: `from kernel import system_acts` — это `kernel.system_acts`). Относительные
+    импорты — свои, пакетные, сюда не входят."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.append((node, [alias.name for alias in node.names]))
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            base = node.module or ''
+            found.append((node, [base] + [f'{base}.{alias.name}' for alias in node.names if alias.name != '*']))
+    return found
+
+
+def is_under(name, prefix):
+    """Имя модуля равно префиксу или лежит под ним: `kernel.acts.x` под `kernel.acts`, а `kernel.actsy` — нет."""
+    return name == prefix or name.startswith(prefix + '.')

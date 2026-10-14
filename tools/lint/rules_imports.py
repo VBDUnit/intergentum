@@ -13,7 +13,7 @@ import sys
 from tools.lint import outside_world_whitelist as whitelist
 from tools.lint.core import (
     AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_LAUNCH, AREA_MODULES, AREA_SYNC, AREA_TESTS, ALL_AREAS, SYSTEM_AREAS,
-    Rule, Violation, dotted,
+    Rule, Violation, dotted, import_nodes, is_under,
 )
 
 #: Области, где код системы живёт по полным правилам: без голых потоков и без двери наружу мимо актов.
@@ -262,18 +262,43 @@ def _is_getattr_of_os(node):
 
 #: Динамический импорт обходит любой запрет по имени модуля. Единственное место, где он нужен ядру, — ленивая
 #: выдача собственных имён пакета `kernel.acts` (PEP 562, разрыв цикла импортов); тела актов — своя область.
-#: Второе — ленивый импорт функции задачи в исполнителе воркера по пути (арх 045 «Путь»; концепт 041 «Ключевые
-#: правила», п.1): задача едет путём, модуль импортируется по имени; внутри файла импорт по строке живёт в одной
-#: функции `resolve_callable` — это
-#: стережёт AST-тест `tests/contract/kernel/worker_pool/test_layer_purity.py`.
-DYNAMIC_IMPORT_FILES = ('kernel/acts/__init__.py', 'kernel/workers/executor.py', 'kernel/modules/loader.py')
+#: Второе — ленивый импорт функции задачи в исполнителе воркера по пути (арх 045 §2 «Функция задачи едет путём»;
+#: концепт 041 «Ключевые правила», п.1): задача едет путём, модуль импортируется по имени. Исполнителю разрешена
+#: ОДНА функция (`DYNAMIC_IMPORT_FUNCTIONS`), а не файл целиком: в любой другой функции исполнителя и на уровне
+#: файла вызов `importlib.import_module` / `__import__` и обращение к ним — нарушение.
+DYNAMIC_IMPORT_FILES = ('kernel/acts/__init__.py', 'kernel/modules/loader.py')
+DYNAMIC_IMPORT_FUNCTIONS = {'kernel/workers/executor.py': ('resolve_callable',)}
 DYNAMIC_IMPORT_CALLS = ('importlib.import_module', '__import__', 'importlib.util.module_from_spec',
                         'importlib.util.spec_from_file_location')
+
+
+def _check_dynamic_import_in_functions(unit, allowed_functions):
+    """Файл, которому динамический импорт разрешён только в названных функциях: `import importlib` сам по себе
+    безвреден; нарушение — любое обращение к `importlib.import_module` и родне (вызов, псевдоним, значение) вне этих
+    функций и импорт имён `importlib` голыми (`from importlib import import_module` прячет вызов за именем)."""
+    out = []
+    owners = function_spans(unit.tree)
+    for node, name in _imports(unit.tree):
+        if isinstance(node, ast.ImportFrom) and name.split('.')[0] == 'importlib':
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DYNAMIC_IMPORT, f'from {name} import …'))
+    for node in ast.walk(unit.tree):
+        if isinstance(node, ast.Attribute):
+            full = dotted(node)
+        elif isinstance(node, ast.Name) and node.id == '__import__':
+            full = node.id
+        else:
+            continue
+        if full in DYNAMIC_IMPORT_CALLS and owner_of(owners, node.lineno) not in allowed_functions:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DYNAMIC_IMPORT,
+                                 f'{full} вне {", ".join(allowed_functions)}'))
+    return out
 
 
 def _check_dynamic_import(unit):
     if unit.rel in DYNAMIC_IMPORT_FILES:
         return []
+    if unit.rel in DYNAMIC_IMPORT_FUNCTIONS:
+        return _check_dynamic_import_in_functions(unit, DYNAMIC_IMPORT_FUNCTIONS[unit.rel])
     out = []
     for node, name in _imports(unit.tree):
         if name.split('.')[0] == 'importlib':
@@ -564,11 +589,10 @@ def _check_detached_vacuum(unit):
     if unit.rel not in DETACHED_SIDE_FILES:
         return []
     out = []
-    for node, name in _imports(unit.tree):
+    for node, names in import_nodes(unit.tree):
         # `from kernel import system_acts` — имя модуля в алиасе: сверяется и «модуль.алиас».
-        names = [name] + ([f'{name}.{alias.name}' for alias in node.names] if isinstance(node, ast.ImportFrom) else [])
-        if any(full == banned or full.startswith(banned + '.') for full in names for banned in DETACHED_FORBIDDEN_IMPORTS):
-            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DETACHED_VACUUM, f'import {name}'))
+        if any(is_under(full, banned) for full in names for banned in DETACHED_FORBIDDEN_IMPORTS):
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DETACHED_VACUUM, f'import {names[0]}'))
     for node in _calls(unit.tree):
         name = node.func.id if isinstance(node.func, ast.Name) else (
             node.func.attr if isinstance(node.func, ast.Attribute) else '')
