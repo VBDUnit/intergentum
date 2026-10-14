@@ -3,6 +3,8 @@
 """Встроенный домен `sys.*`, затенение поставщика случайности захода 2, профиль (ТЗ §3 п.10–11)."""
 
 from kernel import system_acts
+from kernel.acts import names as act_names
+from kernel.acts.model import KIND_BARE
 from kernel.entities import random as kernel_random
 from kernel.entities.identifiers import MessageId
 from tests._support import world
@@ -22,8 +24,12 @@ class SysDomainTest(ActsContractCase):
         for name in ('sys.time.now', 'sys.time.monotonic', 'sys.pid', 'sys.hostname', 'sys.env.get',
                      'sys.cpu_count', 'sys.random.bytes'):
             self.assertIn(name, names)
+        # Обход процессов машины — ввод-вывод, акт обычный с асинхронным близнецом (ТЗ 1.15ж, пакет 6.10).
+        bare = {act_names.PROCESS_LIST_ACT_NAME, act_names.async_twin(act_names.PROCESS_LIST_ACT_NAME)}
         for act in kernel.acts.kernel_find_acts_atomic('sys.*', max_results=100):
-            self.assertEqual((act.kind, act.visibility, act.is_kernel_act), (KIND_ATOMIC, PUBLIC, True), act.name)
+            kind = KIND_BARE if act.name in bare else KIND_ATOMIC
+            self.assertEqual((act.kind, act.visibility, act.is_kernel_act), (kind, PUBLIC, True), act.name)
+        self.assertTrue(bare <= names, names)
         self.assertIsInstance(kernel.acts.kernel_get_act_atomic(SYS_NOW).run().value, float)
         self.assertEqual(kernel.acts.kernel_get_act_atomic(SYS_RANDOM).run(16).value.__len__(), 16)
         self.assertNotEqual(kernel.acts.kernel_get_act_atomic(SYS_RANDOM).run(16).value,

@@ -31,9 +31,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 PYTHON = sys.executable
 #: Имя семейства ОС (`posix` / `nt`).
 OS_NAME = os.name
+#: Платформа интерпретатора (`linux` / `win32` / `darwin`).
+PLATFORM = sys.platform
 
 __all__ = (
-    'ROOT', 'PYTHON', 'OS_NAME',
+    'ROOT', 'PYTHON', 'OS_NAME', 'PLATFORM',
     'monotonic', 'perf_counter', 'process_time', 'sleep', 'datetime_now',
     'getpid', 'getppid', 'kill', 'exit_now',
     'env_get', 'env_override', 'environ_with',
