@@ -124,10 +124,10 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'смерть новой корневой — штатный выход')
         self.assert_no_warnings(kernel, allowed=DONOR_DELETED)
 
-    async def test_failed_apply_snapshot_leaves_the_child_alive_and_finish_still_works(self):
-        """Записка `design_bootstrap_and_run.md` §3.5: снимок, который ребёнок не может применить (две комнаты без
-        эмиттера — корневая неоднозначна), — ERROR у ребёнка и отказ с причиной родителю (исключение у вызывающего),
-        мир ребёнка живёт как жил, зеркало не тронуто; задача владельческих объектов жива — `finish` после сбоя разбирается и ребёнок выходит штатно."""
+    async def test_apply_snapshot_with_two_root_rooms_works_and_the_mirror_follows_the_main(self):
+        """Записка `design_bootstrap_and_run.md` §2.3: снимок с двумя корневыми комнатами применяется целиком; главной
+        ребёнок ставит названную кадром, а её нет среди влитых (главная родителя вне выборки) — первую влитую;
+        зеркало у родителя — лента этой главной."""
         kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         first = self._local_echo_room(kernel, 'первая')
@@ -140,11 +140,39 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'process')
         await self.wait_shell_attached(kernel, room_id)
         log = logs[room_id]
+        await self._echoes(kernel, room_id, log, 'до замены')
+        with as_module('tester'):
+            await kernel.snapshots.kernel_apply_snapshot_to_room_async(room_id, materialized)
+        mirror = [message.chunks_non_atomic()[0].text
+                  for message in kernel.activities.kernel_get_feed_messages_non_atomic(room_id)]
+        self.assertEqual(mirror[-1], 'первая', 'зеркало — лента главной ребёнка: первой влитой корневой')
+        await self._echoes(kernel, room_id, log, 'после замены')
+        self.assertIsNone(kernel.rooms.exit_code_of(room_id), 'ребёнок жив с двумя корневыми')
+        with as_module('tester'):
+            kernel.activities.kernel_delete_room_long_atomic(room_id)
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.exit_code_of(room_id) is not None, CHILD_DEADLINE))
+
+    async def test_failed_apply_snapshot_leaves_the_child_alive_and_finish_still_works(self):
+        """Записка `design_bootstrap_and_run.md` §3.5: снимок, который ребёнок не может применить (байты кадра битые —
+        материализация отказывает), — ERROR у ребёнка и отказ с причиной родителю (исключение у вызывающего), мир
+        ребёнка живёт как жил, зеркало не тронуто; задача владельческих объектов жива — `finish` после сбоя
+        разбирается и ребёнок выходит штатно."""
+        kernel = await self.parent_kernel()
+        logs = self.mirror_log(kernel)
+        donor = self._local_echo_room(kernel, 'донор')
+        frame = self.snapshot_i(kernel, rooms=(donor,), notifications=False)
+        materialized = await self._materialize(kernel, frame)
+        materialized.frames = (b'\x19\x92\x09\x05 not a frame',)        # ребёнку уходят битые байты кадра
+        with as_module('tester'):
+            kernel.activities.kernel_delete_room_long_atomic(donor)
+            room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'process')
+        await self.wait_shell_attached(kernel, room_id)
+        log = logs[room_id]
         await self._echoes(kernel, room_id, log, 'до сбоя')
         before = [message.id for message in kernel.activities.kernel_get_feed_messages_non_atomic(room_id)]
         with as_module('tester'), self.assertRaises(SnapshotApplyRefusedError) as caught:
             await kernel.snapshots.kernel_apply_snapshot_to_room_async(room_id, materialized)
-        self.assertIn('ровно одна комната без эмиттера', str(caught.exception), 'причина отказа — от ребёнка')
+        self.assertRegex(str(caught.exception), r'отказала — \w+Error: ', 'причина отказа — класс и текст ошибки ребёнка')
         self.assertEqual([message.id for message in kernel.activities.kernel_get_feed_messages_non_atomic(room_id)],
                          before, 'отказ — зеркало не тронуто')
         await self._echoes(kernel, room_id, log, 'после сбоя')
