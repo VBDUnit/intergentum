@@ -62,3 +62,52 @@ class MechanismsRegistryTest(FmaosTestCase):
                           ('unrestricted_acts_scope', 'kernel/acts/scope.py'), ('Mailbox', 'sync/mailbox.py')):
             self.assertIn(f'| `{name}` | `{rel}` |', text, name)
         self.assertNotIn('| `Mailbox` | `sync/mailbox.py` | — |', text, 'у механизма есть описание')
+
+
+class CheckModeTest(FmaosTestCase):
+    """Режим сравнения генераторов (ТЗ 1.15ж, пакет 5.5; T-02.7–8): сверка файла с кодом не пишет на диск и видит
+    устаревший файл. Проверяется на временном дереве с известным кодом — раннер перегенерирует реестры репозитория до
+    discovery, и сверка репозитория в полном прогоне не умеет показать устаревший файл сама."""
+
+    def _tree(self):
+        root = world.make_temp_dir(prefix='registry-check-')
+        self.addCleanup(lambda: __import__('shutil').rmtree(root, ignore_errors=True))
+        world.makedirs(os.path.join(root, 'kernel'))
+        world.makedirs(os.path.join(root, 'sync'))
+        world.write_text(os.path.join(root, 'kernel', 'one.py'), 'VALUE = 1992\n')
+        world.write_text(os.path.join(root, 'sync', 'two.py'), 'VALUE = 905\n')
+        return root
+
+    def test_kernel_table_check_sees_a_stale_file_and_does_not_write(self):
+        from tools import kernel_table
+        root = self._tree()
+        self.assertFalse(kernel_table.check(root), 'таблицы нет — расхождение')
+        self.assertFalse(world.exists(kernel_table.table_path(root)), 'сверка не создала файл')
+        kernel_table.update(root)
+        self.assertTrue(kernel_table.check(root))
+        stale = world.read_text(kernel_table.table_path(root))
+        world.write_text(os.path.join(root, 'kernel', 'one.py'), 'VALUE = 1993\n')
+        self.assertFalse(kernel_table.check(root), 'код изменился, таблица осталась старой — сверка это видит')
+        self.assertEqual(world.read_text(kernel_table.table_path(root)), stale, 'сверка файл не переписала')
+        kernel_table.update(root)
+        self.assertTrue(kernel_table.check(root))
+
+    def test_snapshot_records_check_sees_a_stale_file_and_does_not_write(self):
+        from tools.registries import snapshot_records
+        root = world.make_temp_dir(prefix='registry-records-')
+        self.addCleanup(lambda: __import__('shutil').rmtree(root, ignore_errors=True))
+        path = os.path.join(root, 'SNAPSHOT_RECORDS.md')
+        fresh = snapshot_records.render((('FEED', 0x0101, 'I', 'поколение'),), 1, 1)
+        self.assertIn('| `FEED` | 0x0101 | I | поколение |', fresh)
+        self.assertFalse(snapshot_records.is_current(path, fresh), 'файла нет — расхождение')
+        world.write_text(path, fresh)
+        self.assertTrue(snapshot_records.is_current(path, fresh))
+        newer = snapshot_records.render((('FEED', 0x0101, 'I', 'поколение'), ('FACT', 0x0204, 'I, P', 'имя')), 1, 1)
+        self.assertFalse(snapshot_records.is_current(path, newer), 'запись добавлена в код, реестр остался прежним')
+        self.assertEqual(world.read_text(path), fresh, 'сверка файл не переписала')
+
+    def test_repository_registries_pass_the_check_mode(self):
+        from tools import kernel_table
+        from tools.registries import snapshot_records
+        self.assertTrue(kernel_table.check(ROOT))
+        self.assertTrue(snapshot_records.check(ROOT))

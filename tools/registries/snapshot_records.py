@@ -21,11 +21,33 @@ def render(records, version, format_version):
     return '\n'.join(lines) + '\n'
 
 
-def update(root: str) -> str:
+def path_of(root: str) -> str:
+    return os.path.join(root, 'docs_ru', 'dev', 'registries', 'SNAPSHOT_RECORDS.md')
+
+
+def render_current(root: str) -> str:
+    """Текст реестра по фактическому коду `root` — без записи на диск."""
     if root not in sys.path:
         sys.path.insert(0, root)
     from kernel.snapshots import records
-    path = os.path.join(root, 'docs_ru', 'dev', 'registries', 'SNAPSHOT_RECORDS.md')
+    return render(records.RECORDS, records.VERSION, records.FORMAT_VERSION)
+
+
+def is_current(path: str, text: str) -> bool:
+    """Файл `path` есть и совпадает с `text` байт в байт."""
+    if not os.path.isfile(path):
+        return False
+    with open(path, 'r', encoding='utf-8', newline='') as f:
+        return f.read() == text
+
+
+def check(root: str) -> bool:
+    """Режим сравнения: реестр на диске совпадает с тем, что сгенерировал бы код сейчас; файл не пишется."""
+    return is_current(path_of(root), render_current(root))
+
+
+def update(root: str) -> str:
+    path = path_of(root)
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
-        f.write(render(records.RECORDS, records.VERSION, records.FORMAT_VERSION))
+        f.write(render_current(root))
     return path

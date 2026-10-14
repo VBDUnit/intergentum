@@ -11,9 +11,9 @@ from kernel.snapshots import records as frame_records
 from tests._support import world
 from tests.base import ROOT, FmaosTestCase
 from tests.golden.snapshots import builders
+from tools.registries import snapshot_records
 
 GOLDEN_DIR = os.path.join(ROOT, 'tests', 'golden', 'snapshots')
-REGISTRY = os.path.join(ROOT, 'docs_ru', 'dev', 'registries', 'SNAPSHOT_RECORDS.md')
 
 
 def golden_cases():
@@ -51,9 +51,21 @@ class SnapshotGoldenTest(FmaosTestCase):
         self.assertEqual(names, set(builders.CASES))
 
     def test_registry_of_frame_records_matches_the_code(self):
-        text = world.read_text(REGISTRY)
+        # Режим сравнения генератора (ТЗ 1.15ж, пакет 5.5; T-02.7): реестр на диске сверяется с тем, что код породил бы
+        # сейчас, без записи на диск. Раннер перегенерирует реестры до discovery, поэтому в полном прогоне эта сверка
+        # проверяет работу генератора; устаревший файл виден при одиночном запуске и в разности рабочего дерева после
+        # раннера.
+        self.assertTrue(snapshot_records.check(ROOT), 'реестр отстал от кода: python tools/update_registries.py')
+        text = snapshot_records.render_current(ROOT)
         for name, label in frame_records.labels().items():
             self.assertIn(f'`{name}`', text, f'метка {name} не описана в реестре')
             self.assertIn(f'0x{label:04X}', text)
         self.assertEqual(len(set(frame_records.labels().values())), len(frame_records.labels()), 'метки уникальны')
         self.assertTrue(all(0x0100 <= label <= 0x02FF for label in frame_records.labels().values()))
+
+    def test_every_frame_label_constant_is_in_the_table_the_registry_is_made_of(self):
+        """Независимый источник правды — константы `LABEL_*` модуля записей: запись, заведённая константой, но не
+        внесённая в таблицу `RECORDS`, в реестр не попадёт, и сверка реестра с самой таблицей этого не увидит."""
+        constants = {name.removeprefix('LABEL_'): value for name, value in vars(frame_records).items()
+                     if name.startswith('LABEL_') and type(value) is int and 0x0100 < value <= 0x02FF}
+        self.assertEqual(constants, frame_records.labels())

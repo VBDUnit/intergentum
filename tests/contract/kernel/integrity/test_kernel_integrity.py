@@ -51,9 +51,14 @@ class IntegrityCheckerTest(ModulesContractCase):
         self.assertNotEqual(digest(dict(listing, extra='0' * 32)), kernel.code_hash)
 
     def test_table_in_the_repository_matches_the_code(self):
+        # Режим сравнения генератора (ТЗ 1.15ж, пакет 5.5; T-02.8): таблица на диске сверяется с той, что код породил бы
+        # сейчас, — и по перечню (`check`), и по тексту файла целиком (шапка с хешем ядра тоже). Раннер перегенерирует
+        # таблицу до discovery, поэтому устаревший файл виден при одиночном запуске и в разности рабочего дерева после
+        # раннера; независимая от генератора сверка — внутренняя согласованность файла (хеш в шапке — дайджест перечня).
         table = world.read_toml(TABLE)
-        self.assertEqual(table['files'], table_tool.compute(ROOT),
-                         'kernel_table.toml отстал от кода: python tools/update_registries.py')
+        self.assertTrue(table_tool.check(ROOT), 'kernel_table.toml отстал от кода: python tools/update_registries.py')
+        self.assertEqual(world.read_bytes(TABLE).decode('utf-8'), table_tool.render(table_tool.compute(ROOT)))
+        self.assertEqual(table['kernel_hash'], digest(table['files']), 'хеш ядра в шапке — дайджест перечня файла')
         self.assertIn(module_hash.RULE_KEY, table['files'])
 
     def test_environment_comes_from_the_platform_act(self):
