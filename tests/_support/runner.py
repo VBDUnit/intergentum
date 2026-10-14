@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Раннер тестов системы: `python -m tests [--slow] [-v] [--shard K/N]` (`reglament_dev_00_general` §13.7).
+"""Раннер тестов системы: `python -m tests [--slow|--nightly] [-v] [--shard K/N]` (`reglament_dev_00_general` §13.7).
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.** Раннер живёт в
 > `tests/_support/` (прямой внешний мир в тестах — аргументы командной строки, окружение, часы сторожа, выход процесса —
@@ -19,6 +19,11 @@
    вердикт 9.3): это короткие проверки поведения «система деградирует честно», а не нагрузка; под `--slow` они не
    исполнялись ни в CI, ни перед вливанием. Замеры со строгими порогами в миллисекундах — измерение шума общей машины, а
    не поведение, — живут в медленном слое (`tests/soak/`), в быстром от них остаётся функциональная короткая версия.
+   **Ночной слой** (`tests/nightly/`, вердикт архитектора к отчёту 1.15ж, вопрос 14) — сверхтяжёлые прогоны на ночь:
+   по флагу `--nightly` или `FMAOS_TESTS_NIGHTLY=1` идут все слои и он; потолок одного ночного теста —
+   `NIGHTLY_TEST_TIMEOUT`, остальные живут под общим. В soak от ночного прогона остаётся облегчённая версия,
+   укладывающаяся в общий потолок. Ночным потолком не злоупотреблять: тест туда — только если он по своей сути
+   часовой, а не потому что не уложился.
 
 **Сторож зависания.** Каждый тест идёт под сторожем: не уложился в потолок (`FMAOS_TEST_TIMEOUT`, по умолчанию
 `DEFAULT_TEST_TIMEOUT` секунд) — в stderr печатаются имя теста, стеки всех потоков и стек каждой асинхронной
@@ -57,8 +62,11 @@ TESTS_DIR = os.path.join(ROOT, 'tests')
 FAST_LAYERS = ('contract', 'unit', 'integration', 'stand', 'lint', 'golden', 'chaos')
 #: Медленные слои — только по флагу: сутки soak, замеры с порогами и e2e в обычном прогоне не нужны (§13.4).
 SLOW_LAYERS = ('e2e', 'soak')
+#: Ночной слой — только по флагу `--nightly` (вердикт к отчёту 1.15ж, вопрос 14): поверх всех остальных.
+NIGHTLY_LAYERS = ('nightly',)
 #: Переменная окружения — вход для CI, где флаг командной строки задать некуда.
 SLOW_ENV = 'FMAOS_TESTS_SLOW'
+NIGHTLY_ENV = 'FMAOS_TESTS_NIGHTLY'
 #: Минимальная версия Python — 3.11, и это жёсткий пол по физике, а не по вкусу: настройки, паспорта либ
 #: и конфигурация заголовков лицензии читаются `tomllib`, а он появился ровно в 3.11; сторонний `tomli`
 #: запрещён доктриной нуля зависимостей, то есть на 3.10 система не может прочитать свои настройки.
@@ -72,6 +80,11 @@ MIN_PYTHON = (3, 11)
 #: свободно-поточную сборку CI. Тест дольше — зависание, а не «медленный тест».
 DEFAULT_TEST_TIMEOUT = 120
 TIMEOUT_ENV = 'FMAOS_TEST_TIMEOUT'
+#: Потолок одного ночного теста, секунды: ночь — восемь-десять часов, и один тест не должен съедать её целиком —
+#: зависший ночной тест обрывает весь прогон, а к утру должно успеть остальное. Четыре часа с хвостом.
+NIGHTLY_TEST_TIMEOUT = 4 * 3600 + 9 * 60 + 5
+#: Префикс идентификатора ночного теста: по нему сторож выбирает потолок.
+NIGHTLY_PREFIX = 'tests.nightly.'
 #: Страховка поверх сторожа, секунды после потолка: `faulthandler` печатает стеки и завершает процесс сам.
 HANG_BACKSTOP = 30
 #: Код выхода процесса тестов при зависании (не 1 — чтобы отличать от обычного красного прогона).
@@ -83,7 +96,7 @@ CURRENT_TEST = os.environ.get(CURRENT_TEST_ENV) or os.path.join(TESTS_DIR, '_out
 #: Сколько самых медленных тестов показать в конце прогона.
 SLOWEST_SHOWN = 10
 
-USAGE = 'использование: python -m tests [--slow] [-v|--verbose] [--shard K/N] [-h|--help]'
+USAGE = 'использование: python -m tests [--slow|--nightly] [-v|--verbose] [--shard K/N] [-h|--help]'
 
 
 def _load_tool(name):
@@ -270,7 +283,7 @@ class _WatchedResult(unittest.TextTestResult):
     def startTest(self, test):
         with open(CURRENT_TEST, 'w', encoding='utf-8') as stream:
             stream.write(f'{test.id()}\n')
-        self.watchdog.arm(test, self.timeout)
+        self.watchdog.arm(test, timeout_for(test.id(), self.timeout))
         self._started = time.monotonic()
         super().startTest(test)
 
@@ -288,6 +301,18 @@ def _timeout():
     if value <= 0:
         raise ValueError(f'{TIMEOUT_ENV}={raw!r}: потолок теста — положительное число секунд')
     return value
+
+
+def timeout_for(test_id, common):
+    """Потолок теста: ночному — ночной, остальным — общий (`common`, из окружения или по умолчанию)."""
+    return NIGHTLY_TEST_TIMEOUT if test_id.startswith(NIGHTLY_PREFIX) else common
+
+
+def layers_for(slow, nightly):
+    """Слои прогона: быстрые всегда; медленные — по `--slow`; ночь — все и ночной."""
+    if nightly:
+        return FAST_LAYERS + SLOW_LAYERS + NIGHTLY_LAYERS
+    return FAST_LAYERS + (SLOW_LAYERS if slow else ())
 
 
 def _print_slowest(result):
@@ -312,8 +337,9 @@ def main(argv=None):
         shard = _parse_shard(argv[at + 1])
         del argv[at:at + 2]
     slow = '--slow' in argv
+    nightly = '--nightly' in argv
     verbose = '-v' in argv or '--verbose' in argv
-    unknown = [a for a in argv if a not in ('--slow', '-v', '--verbose')]
+    unknown = [a for a in argv if a not in ('--slow', '--nightly', '-v', '--verbose')]
     if unknown:
         print('неизвестные аргументы:', ' '.join(unknown), flush=True)
         print(USAGE, flush=True)
@@ -324,12 +350,14 @@ def main(argv=None):
     # написании линтеров получит эту область исключением наравне с `print`.
     if os.environ.get(SLOW_ENV) == '1':
         slow = True
+    if os.environ.get(NIGHTLY_ENV) == '1':
+        nightly = True
 
     code = _zero_layer()
     if code:
         return code
 
-    layers = FAST_LAYERS + (SLOW_LAYERS if slow else ())
+    layers = layers_for(slow, nightly)
     print('=== слои:', ' '.join(layers), '===', flush=True)
     suite = _discover(layers)
     if shard is not None:

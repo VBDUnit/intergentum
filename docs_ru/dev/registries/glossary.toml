@@ -268,7 +268,6 @@ kernel_function = [
     "kernel_shadow_act_atomic",
     "kernel_shutdown_async",
     "kernel_spawn_self_process_async",
-    "kernel_spawn_task_async",
     "kernel_spawn_task_non_atomic",
     "kernel_stop_tool_executions_of_atomic",
     "kernel_subscribe_atomic",
@@ -353,6 +352,9 @@ act = [
     "db.schema.describe_table",
     "db.schema.list_tables",
     "design_tracing_and_replay.md",
+    "environment.close_write",
+    "environment.read",
+    "environment.write",
     "fs.dir.create",
     "fs.dir.delete",
     "fs.dir.list",
@@ -718,6 +720,7 @@ tool = [
     "assign_role",
     "calculate",
     "calculate_file_hash",
+    "cancel_wait",
     "capture_camera",
     "chat_mirror",
     "check_binary_filled",
@@ -831,6 +834,7 @@ tool = [
     "libreoffice",
     "list_db_connections",
     "list_db_tables",
+    "list_descendants",
     "list_devices",
     "list_directories",
     "list_engines",
@@ -915,6 +919,8 @@ tool = [
     "search_recording",
     "send_email",
     "send_message",
+    "send_to_descendant",
+    "send_to_parent",
     "set_affinity",
     "set_priority",
     "set_role",
@@ -994,6 +1000,7 @@ event_derived = [
     "after_kernel_create_block_from_file_async",
     "after_kernel_create_block_from_remote_async",
     "after_kernel_create_capture_context_atomic",
+    "after_kernel_create_feed_projection_atomic",
     "after_kernel_create_launched_room_atomic",
     "after_kernel_create_room_async",
     "after_kernel_create_room_from_snapshot_long_atomic",
@@ -1037,9 +1044,11 @@ event_derived = [
     "after_kernel_replace_message_content_atomic",
     "after_kernel_replace_messages_by_indexes_atomic",
     "after_kernel_replace_messages_by_meta_atomic",
+    "after_kernel_replace_mirror_feed_atomic",
     "after_kernel_replace_or_add_message_atomic",
     "after_kernel_replace_settings_atomic",
     "after_kernel_set_global_variable_atomic",
+    "after_kernel_set_main_room_atomic",
     "after_kernel_set_snapshot_long_atomic",
     "after_kernel_set_tool_enabled_atomic",
     "after_kernel_shadow_act_atomic",
@@ -1067,6 +1076,7 @@ event_derived = [
     "before_kernel_create_block_from_file_async",
     "before_kernel_create_block_from_remote_async",
     "before_kernel_create_capture_context_atomic",
+    "before_kernel_create_feed_projection_atomic",
     "before_kernel_create_launched_room_atomic",
     "before_kernel_create_room_async",
     "before_kernel_create_room_from_snapshot_long_atomic",
@@ -1108,9 +1118,11 @@ event_derived = [
     "before_kernel_replace_message_content_atomic",
     "before_kernel_replace_messages_by_indexes_atomic",
     "before_kernel_replace_messages_by_meta_atomic",
+    "before_kernel_replace_mirror_feed_atomic",
     "before_kernel_replace_or_add_message_atomic",
     "before_kernel_replace_settings_atomic",
     "before_kernel_set_global_variable_atomic",
+    "before_kernel_set_main_room_atomic",
     "before_kernel_set_snapshot_long_atomic",
     "before_kernel_set_tool_enabled_atomic",
     "before_kernel_shadow_act_atomic",
@@ -1124,10 +1136,18 @@ event_derived = [
 ]
 
 event_module = [
+    "after_kernel_add_message_atomic",
+    "after_kernel_add_message_if_absent_atomic",
+    "after_kernel_add_multi_messages_atomic",
+    "after_kernel_add_tool_call_message_atomic",
     "after_kernel_global_set_atomic",
+    "after_kernel_insert_message_after_atomic",
+    "after_kernel_insert_message_at_atomic",
     "after_kernel_load_module_async",
+    "after_kernel_replace_or_add_message_atomic",
     "after_kernel_unload_module_async",
     "all_modules_loaded_atomic",
+    "module_unloading_atomic",
     "snapshot_environment_changed_non_atomic",
     "tool_activity_finished_atomic",
 ]
@@ -1281,6 +1301,11 @@ setting = [
     "engines.enabled",
     "engines.pin.<вид>",
     "engines.storage_root",
+    "eof.cancel_timeout",
+    "eof.cancel_tool",
+    "eof.demolish_after_cancel",
+    "eof.demolish_immediately",
+    "eof.finish_agent",
     "events.poll_seconds",
     "extract.default_overwrite",
     "extract.max_chunks_per_call",
@@ -1531,6 +1556,7 @@ setting = [
     "softcap.phrases",
     "softcap.soft",
     "stamps.enabled_for_open",
+    "stdio.overflow_policy",
     "stdio.queue_size",
     "stream.ring_size",
     "stream.session_buffer_max",
@@ -1615,13 +1641,19 @@ notification = [
     "archives.unsafe_member_rejected",
     "autocompress.compress_failed",
     "autocompress.no_compress_module",
+    "bootstrap.apply_snapshot_failed",
+    "bootstrap.channel_closed",
     "bootstrap.embedded",
     "bootstrap.launch_params_timeout",
-    "bootstrap.no_channel",
+    "bootstrap.message_not_sent",
     "bootstrap.output_queue_overflow",
     "bootstrap.role_unavailable",
+    "bootstrap.root_already_started",
+    "bootstrap.root_cancel_timeout",
     "bootstrap.root_create_failed",
     "bootstrap.target_model_ignored",
+    "bootstrap.unknown_owner_object",
+    "bootstrap.writer_failed",
     "budget.config_invalid",
     "budget.dead_article",
     "budget.provider_mapping_dead",
@@ -1840,18 +1872,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 292
+kernel_function = 291
 kernel_class = 28
 global_variable = 5
-act = 120
+act = 123
 assertion = 202
 effector = 37
-tool = 228
+tool = 232
 event_semantic = 39
-event_derived = 144
-event_module = 6
+event_derived = 150
+event_module = 14
 meta_key = 70
-setting = 400
-notification = 182
+setting = 406
+notification = 188
 module = 43
-conflicts = 43
+conflicts = 34

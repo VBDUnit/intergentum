@@ -23,8 +23,15 @@ def quiet_send(message, base):
 
 
 def _override(_payload):
+    """Все модули загружены: затенение по обязательной процедуре — модуль есть? функция есть? класс тот?"""
+    from kernel.modules import FUNCTION_ATOMIC
     from modules.boot_quiet import state
     ctx = state.CTX
+    if not ctx.kernel_module_exists_atomic(BOOTSTRAP):
+        raise RuntimeError('фикстура затенения: модуля bootstrap нет')
+    info = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(BOOTSTRAP)}.get(OVERRIDE)
+    if info is None or info.function_class != FUNCTION_ATOMIC or 'send' not in info.signature:
+        raise RuntimeError(f'фикстура затенения: у bootstrap нет {OVERRIDE}(send, deliver) класса atomic: {info}')
     ctx.kernel_call_module_function_atomic(BOOTSTRAP, OVERRIDE, send=(ctx.module_name, QUIET_SEND))
     return None
 
@@ -34,16 +41,10 @@ def init(ctx):
     from kernel.modules import ALL_MODULES_LOADED, FUNCTION_ATOMIC
     from modules.boot_quiet import state
     state.CTX = ctx
-    if not ctx.kernel_module_exists_atomic(BOOTSTRAP):
-        raise RuntimeError('фикстура затенения: модуля bootstrap нет')
-    functions = {info.name: info for info in ctx.kernel_get_module_public_functions_atomic(BOOTSTRAP)}
-    info = functions.get(OVERRIDE)
-    if info is None or info.function_class != FUNCTION_ATOMIC or 'send' not in info.signature:
-        raise RuntimeError(f'фикстура затенения: у bootstrap нет {OVERRIDE}(send, deliver) класса atomic: {info}')
     ctx.kernel_register_public_function_atomic(QUIET_SEND, quiet_send, 'Отправка наружу без записи вызова корня.',
                                                FUNCTION_ATOMIC)
-    # Затенение — когда загружены все модули: в своём init модуль ещё не загружен, и обязательная процедура bootstrap
-    # («модуль есть?») честно ответила бы «нет». Синхронно — раньше, чем bootstrap поднимет корневую задачей.
+    # В init система ещё не работает: с bootstrap говорим, когда загружены все модули (навык modules §5 шаг 13, арх 060).
+    # Синхронно — раньше, чем bootstrap поднимет корневую задачей.
     ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, _override, FORM_SYNC)
     return None
 

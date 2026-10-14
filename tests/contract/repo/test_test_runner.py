@@ -114,3 +114,30 @@ class LayersTest(FmaosTestCase):
                          'в быстром слое замера с порогами нет')
         self.assertTrue(world.isfile(os.path.join(runner.TESTS_DIR, 'stand', 'snapshots', 'test_journal_stand.py')),
                         'в быстром слое — короткая функциональная версия «журнал не копится»')
+
+
+class NightlyLayerTest(FmaosTestCase):
+    """Вердикт архитектора к отчёту 1.15ж, вопрос 14: ночной слой — сверхтяжёлые прогоны на ночь (`--nightly`) со своим
+    потолком одного теста; обычные слои — прежний потолок, медленный soak — облегчённые версии, укладывающиеся в него."""
+
+    def test_nightly_is_its_own_layer_and_runs_only_by_its_flag_on_top_of_everything(self):
+        from tests._support import runner
+        self.assertEqual(runner.NIGHTLY_LAYERS, ('nightly',))
+        self.assertEqual(set(runner.NIGHTLY_LAYERS) & set(runner.FAST_LAYERS + runner.SLOW_LAYERS), set())
+        self.assertTrue(world.isdir(os.path.join(runner.TESTS_DIR, 'nightly')))
+        self.assertEqual(runner.layers_for(slow=False, nightly=False), runner.FAST_LAYERS)
+        self.assertEqual(runner.layers_for(slow=True, nightly=False), runner.FAST_LAYERS + runner.SLOW_LAYERS)
+        self.assertEqual(runner.layers_for(slow=False, nightly=True),
+                         runner.FAST_LAYERS + runner.SLOW_LAYERS + runner.NIGHTLY_LAYERS, 'ночь — это всё и ещё ночной')
+
+    def test_a_nightly_test_gets_the_nightly_ceiling_the_rest_the_common_one(self):
+        from tests._support import runner
+        self.assertGreater(runner.NIGHTLY_TEST_TIMEOUT, runner.DEFAULT_TEST_TIMEOUT)
+        self.assertEqual(runner.timeout_for('tests.nightly.kernel.x.Test.test_y', 120), runner.NIGHTLY_TEST_TIMEOUT)
+        self.assertEqual(runner.timeout_for('tests.soak.kernel.x.Test.test_y', 120), 120)
+        self.assertEqual(runner.timeout_for('tests.contract.kernel.x.Test.test_y', 45), 45)
+
+    def test_nightly_flag_and_environment(self):
+        from tests._support import runner
+        self.assertIn('--nightly', runner.USAGE)
+        self.assertEqual(runner.NIGHTLY_ENV, 'FMAOS_TESTS_NIGHTLY')
