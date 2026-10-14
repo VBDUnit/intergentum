@@ -109,7 +109,8 @@ class KernelSnapshotManager(KernelSubsystem):
         kernel.channels.register_object_handler(ChildFrame, self._on_child_frame)
         kernel.channels.register_request_handler(PROCESSES_REQUEST, self._facts.list_processes_async)
         kernel.channels.register_request_handler(CHUNK_WINDOW_REQUEST, self._read_chunk_window_async)
-        kernel.world_lock.register_operation(OPERATION_CAPTURE_I, self._mirrors.capture_frozen)
+        kernel.world_lock.register_operation(OPERATION_CAPTURE_I, self._mirrors.capture_frozen,
+                                             children=self._child_wait_arguments)
         # Паспорт машины — один раз на жизнь ядра (ТЗ 1.15ж, пакет 6.1; концепт 090 «Паспорт машины»): в каждый I- и
         # P-кадр вшивается только его хеш; решений по нему ядро не принимает.
         self._machine_passport_hash = kernel.acts.kernel_get_act_atomic(
@@ -347,6 +348,17 @@ class KernelSnapshotManager(KernelSubsystem):
                          selection=None if settings.rooms is None else tuple(room.value for room in settings.rooms),
                          bodies_policy=settings.bodies, processes=settings.processes, coherence=context._coherence,
                          machine_passport_hash=self._machine_passport_hash)
+
+    def _child_wait_arguments(self, arguments):
+        """Аргументы «сними I» для детей этого мира (решение архитектора к отчёту 1.15ж, вопрос 1): срок ожидания
+        кадров внуков — `max(W − floor, 0) × factor + floor` от своего `W`. Глубину знать не нужно; на глубине срок
+        сходится к `floor`, и самый глубокий мир кадр снять успевает."""
+        if not isinstance(arguments, dict):
+            return arguments
+        settings = self._kernel.settings
+        floor = settings.snapshot_child_wait_floor
+        wait = arguments.get('wait') or 0.0
+        return dict(arguments, wait=max(wait - floor, 0.0) * settings.snapshot_child_wait_factor + floor)
 
     def _selection(self, context):
         return Selection(context.settings.rooms, self._kernel.activities)

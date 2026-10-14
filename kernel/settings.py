@@ -297,6 +297,12 @@ SNAPSHOT_SETTING_SPECS = {
     # три подряд одного мира — WARNING `snapshots.facts_partial`: полтора десятка секунд молчания при периоде 5 с —
     # уже не дрожание (ТЗ 1.15ж, пакет 6.25; арх 090).
     'snapshot_facts_partial_streak': (3, 'positive_int'),
+    # Ожидание кадров детей при строгом снимке (решение архитектора к отчёту 1.15ж, вопрос 1): каждый мир, пересылая
+    # «сними I» вниз, даёт детям `max(W − floor, 0) × factor + floor` от своего срока W — без знания глубины.
+    # Доля 0,75 оставляет миру четверть срока сверх минимума на свой кадр и ответ; минимум 0,905 с — кадр зеркала
+    # снимается под замком за миллисекунды, остальное — доставка по каналу; на глубине срок к нему и сходится.
+    'snapshot_child_wait_factor': (0.75, 'open_fraction'),
+    'snapshot_child_wait_floor': (0.905, 'positive_seconds'),
     # Тела нет ни в кадре, ни в коллекции тел при загрузке (ТЗ 1.15 §1 п.3): `refuse` — отказ фазы 1 с перечнем
     # знаков, мир не тронут; `corrupted` — блок не больше шапки с текстом о проблеме, помеченный ошибочным.
     'snapshot_missing_body': ('refuse', ('refuse', 'corrupted')),
@@ -382,6 +388,10 @@ def _check_block_value(name, value, rule):
     if rule == 'positive_number':
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value < float('inf'):
             raise ValueError(f'{name} — конечное число > 0, получено {value!r}')
+        return float(value)
+    if rule == 'open_fraction':
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value < 1:
+            raise ValueError(f'{name} — доля строго между 0 и 1, получено {value!r}')
         return float(value)
     if rule == 'non_negative_number':
         if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:

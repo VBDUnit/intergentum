@@ -12,6 +12,7 @@
 """
 import asyncio
 import collections
+import dataclasses
 
 from kernel import system_acts
 from kernel.atomic import atomic_operation, long_atomic_operation
@@ -108,6 +109,8 @@ class KernelWorldLockManager(KernelSubsystem):
         self._initiating = None                             # значение токена идущей исполнительной фазы инициатора
         #: Закрытый реестр операций «делай X» (записка §1.7): имя → вызываемое над ядром и аргументами.
         self._operations = {OPERATION_EXISTS_MANY: self._exists_many}
+        #: Имя операции → `children(arguments)`: аргументы «делай X» для пересылки детям (заполняется при старте подсистем).
+        self._children_arguments = {}
 
     # --- жизнь ---
 
@@ -315,16 +318,22 @@ class KernelWorldLockManager(KernelSubsystem):
     def _exists_many(self, texts, token=None):
         return self._kernel.activities.kernel_activities_exist_by_text_atomic(tuple(texts))
 
-    def register_operation(self, name, operation):
+    def register_operation(self, name, operation, *, children=None):
         """Операция «делай X» другой подсистемы ядра (записка §9.5: снимок под freeze) — `operation(arguments, token)`
-        исполняется потоком-держателем под его замком; реестр закрыт для модулей, имя занято — ошибка."""
+        исполняется потоком-держателем под его замком; реестр закрыт для модулей, имя занято — ошибка. `children` —
+        `children(arguments) → arguments` для пересылки детям: что мир передаёт ниже, решает операция (снимок
+        укорачивает срок ожидания кадров на каждом уровне); без неё «делай X» уходит вниз как пришло."""
         if not isinstance(name, str) or not name:
             raise ValueError('имя операции мирового лока — непустая строка')
         if not callable(operation):
             raise TypeError(f'операция «{name}» мирового лока — вызываемое (аргументы, токен)')
+        if children is not None and not callable(children):
+            raise TypeError(f'аргументы детям операции «{name}» — вызываемое (аргументы) → аргументы')
         if name in self._operations:
             raise ValueError(f'операция «{name}» мирового лока уже зарегистрирована')
         self._operations[name] = operation
+        if children is not None:
+            self._children_arguments[name] = children
 
     def execute_operation(self, name, arguments, token=None):
         """Операция «делай X» по имени из закрытого реестра (записка §1.7); чужое имя — отказ с оповещением.
@@ -491,13 +500,25 @@ class KernelWorldLockManager(KernelSubsystem):
     def _to_holder(self, command, request, responder):
         """«Делай X» / «отомри»: переслать дальше (запрос дереву), отдать держателю с этим токеном или честно отказать —
         незамерший этим токеном мир не молчит (ТЗ 1.15е §2.7), иначе перепись инициатора ждала бы его до дедлайна."""
-        forwarded = responder.relay(self._kernel.channels.world_channels())
+        forwarded = responder.relay(self._kernel.channels.world_channels(), request=self._for_children(command, request))
         holder = self._holder.get()
         if holder is not None and not holder.finished and holder.token == request.payload[KEY_TOKEN]:
             holder.post(command, (request, responder, forwarded))
             return
         responder.reply(error=error_text(NotFrozenError('мир не замер этим токеном: «делай X» и «отомри» не к нему')),
                         forwarded=forwarded)
+
+    def _for_children(self, command, request):
+        """Запрос «делай X» для пересылки вниз: аргументы — через `children` операции, если она её дала; иначе как
+        пришёл. Номер запроса тот же — ответы внуков идут инициатору как прежде."""
+        if command != COMMAND_DO or not isinstance(request.payload, dict):
+            return request
+        children = self._children_arguments.get(request.payload.get(KEY_OPERATION))
+        if children is None:
+            return request
+        payload = dict(request.payload)
+        payload[KEY_ARGUMENTS] = children(payload.get(KEY_ARGUMENTS))
+        return dataclasses.replace(request, payload=payload)
 
     def _on_do(self, request, source, responder):
         self._to_holder(COMMAND_DO, request, responder)

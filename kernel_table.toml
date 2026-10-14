@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "d9ab2c71e9baec43080834ac5300eeb9"
+kernel_hash = "b29b1c1b542cadb52eb0d679d1ffcf09"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -189,7 +189,7 @@ kernel_hash = "d9ab2c71e9baec43080834ac5300eeb9"
 "kernel/serialization/structural/registry.py" = "a6b5afee93634b1fe6c2c1844f0fdb93"
 "kernel/serialization/structural/values.py" = "07595710a60c8d2e2b6ce72428593ceb"
 "kernel/serialization/writer.py" = "32a3d259be3e89f69b20635a7ab32e4f"
-"kernel/settings.py" = "e0f2612956228fb09f628b0903f30680"
+"kernel/settings.py" = "5fbfb30ff4f5b3ee5e2f70653d71acbe"
 "kernel/snapshots/__init__.py" = "7e0ac999905f3e7125bb8e06a04945cd"
 "kernel/snapshots/capture.py" = "60798af5bf4c4b13369bbf15791d3b14"
 "kernel/snapshots/cascade.py" = "1912ecd73d83eacafcd09622489f9b07"
@@ -199,7 +199,7 @@ kernel_hash = "d9ab2c71e9baec43080834ac5300eeb9"
 "kernel/snapshots/hooks.py" = "fbfe182331c7698bc37129c804c9fe85"
 "kernel/snapshots/journal.py" = "210eba994ce60945a36b853a1da619ea"
 "kernel/snapshots/load.py" = "ce58e12d9a5b874e3b6b52fbc756ff84"
-"kernel/snapshots/manager.py" = "cdf5cf73b003f932acaa280fc1fe535f"
+"kernel/snapshots/manager.py" = "1c373e22759ae08cada9157a095f8595"
 "kernel/snapshots/materialize.py" = "605f23c1e07a9c78bde5da4158c0d495"
 "kernel/snapshots/model.py" = "c41e5555b71a82134351d8d32a3426a6"
 "kernel/snapshots/records.py" = "283613018bfe02de8539b262ae2ae77f"

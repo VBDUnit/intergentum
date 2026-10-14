@@ -137,9 +137,14 @@ class Responder:
         """Канал, откуда пришёл запрос (`None` — запрос себе): обратный путь для адресного без ответа («отмер»)."""
         return self._channel
 
-    def relay(self, channels):
-        """Переслать запрос в перечисленные каналы (кроме источника); вернуть число пересылок для `forwarded`."""
-        return self._dispatcher.relay(self.request, channels, except_channel=self._channel)
+    def relay(self, channels, *, request=None):
+        """Переслать запрос в перечисленные каналы (кроме источника); вернуть число пересылок для `forwarded`.
+        `request` — тот же запрос с другой нагрузкой для детей (номер обязан совпасть: по нему идут ответы)."""
+        if request is None:
+            request = self.request
+        elif request.request_id != self.request.request_id:
+            raise RequestError('пересылка вниз — тот же запрос: номер запроса менять нельзя')
+        return self._dispatcher.relay(request, channels, except_channel=self._channel)
 
     def reply(self, result=None, *, error=None, forwarded=0):
         if self._replied.compare_exchange(0, 1) != 0:

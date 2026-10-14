@@ -281,6 +281,29 @@ class FreezeHolderSideTest(_HolderSideMixin, CascadeContractCase):
         self._thaw(parent, token)
         self.assert_no_warnings(kernel)
 
+    def test_relayed_do_tells_the_grandchild_a_shorter_wait_by_the_recursive_formula(self):
+        """Решение архитектора к отчёту 1.15ж, вопрос 1 (вердикт 1.9, пакет 6.2): срок ожидания кадров детей
+        пересчитывается на каждой пересылке вниз — `max(W − floor, 0) × factor + floor` от срока родителя; глубины
+        знать не нужно, и на глубине срок не падает ниже `floor` (дети не голодают)."""
+        kernel, parent, root_id = self._child(snapshot_child_wait_floor=0.905, snapshot_child_wait_factor=0.75)
+        _down, grandchild = self.world(kernel, 'down')
+        token = token_bytes()
+        self._frozen(parent, token, wait=5.0)
+        do = self.wave_from(grandchild, WAVE_DO)
+        self.assertIsNotNone(do, '«делай X» переслано внуку')
+        self.assertAlmostEqual(do.value.payload['arguments']['wait'], (5.0 - 0.905) * 0.75 + 0.905)
+        self.assertEqual(do.value.payload['arguments']['context_id'], CONTEXT, 'прочие аргументы — как есть')
+        self._thaw(parent, token)
+
+    def test_the_wait_never_drops_below_the_floor(self):
+        kernel, parent, root_id = self._child(snapshot_child_wait_floor=0.905, snapshot_child_wait_factor=0.75)
+        _down, grandchild = self.world(kernel, 'down')
+        token = token_bytes()
+        self._frozen(parent, token, wait=0.5)
+        do = self.wave_from(grandchild, WAVE_DO)
+        self.assertAlmostEqual(do.value.payload['arguments']['wait'], 0.905)
+        self._thaw(parent, token)
+
     def test_unknown_mirror_is_an_error_in_done(self):
         kernel, parent, root_id = self._child()
         token = token_bytes()
