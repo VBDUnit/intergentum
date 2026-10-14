@@ -23,6 +23,7 @@
 телом-обрывом и WARNING `snapshots.container_stubbed`. Комната из снимка в режиме процесса/контейнера — оболочка с
 id из снимка под живым эмиттером и заказ со всем снимком (байты кадров и коллекция тел материализации).
 """
+import contextlib
 import dataclasses
 import inspect
 
@@ -44,7 +45,7 @@ from kernel.snapshots.model import (CONTAINER_BODIES_REFUSE, CONTAINER_BODIES_ST
                                     SnapshotContainerBodiesError, SnapshotLoadedPayload, SnapshotLoadingPayload,
                                     SnapshotMergeRulesError, SnapshotReferenceError, SnapshotRoomSelectionError,
                                     ToolRestoringPayload)
-from kernel.snapshots.materialize import MaterializedWorld
+from kernel.snapshots.materialize import TAIL_MESSAGE_LABELS, MaterializedWorld
 from kernel.snapshots.settings import LoadParams
 from kernel.snapshots.transport import ApplySnapshot
 from kernel.tools import texts
@@ -195,9 +196,70 @@ class SnapshotLoader:
                                             self._child_params()))
         self._activities.kernel_pour_room_atomic(shell, root, emitter_id=emitter.id, launch=launch)
         self._note_poured(shell.identifier)
+        self._replay_mirror_tail(shell.identifier, root.identifier)
         check_deadline()
         self._resurrect()
         return self._finish(self._activities.world_epoch, shell.identifier)
+
+    def run_mirror(self, shell_id):
+        """Зеркало оболочки по снимку, который её ребёнок применил (вердикт 1(в) разбора bootstrap; записка
+        `design_bootstrap_and_run.md` §3): лента-зеркало целиком заменяется лентой главной комнаты снимка — запись
+        I и накат хвоста P тем же кодом, что у вливания; главной в снимке нет — зеркало пусто (у ребёнка её тоже нет).
+        Мир родителя, кроме этой ленты, не трогается; живые сообщения материализации ложатся в зеркало — второй раз
+        мир не вливается."""
+        self._check_common()
+        owner, messages = self._main_feed()
+        self._activities.kernel_replace_mirror_feed_atomic(shell_id, messages)
+        if owner is not None:
+            self._replay_mirror_tail(shell_id, owner)
+        self._world.consume()
+
+    def _main_feed(self):
+        """Чья лента в снимке — лента главной комнаты (корневой у локальной, самой оболочки у удалённой) и её
+        сообщения в I (`()`, если её запись родится в хвосте); главной нет — `(None, ())`."""
+        named = self._world.main_room
+        if named is None:
+            return None, ()
+        records = {activity.identifier: activity for activity in self._world.activities}
+        for frame in self._world.tail:
+            for entry in frame:
+                if entry.label == fr.LABEL_ACTIVITY_CREATED:
+                    records.setdefault(entry.fields[0].identifier, entry.fields[0])
+        room = next((record for identifier, record in records.items()
+                     if identifier.value == named and record.kind == ROOM), None)
+        if room is None:
+            raise SnapshotReferenceError(f'ребёнок применил снимок, но главной комнаты {named} среди его комнат нет: '
+                                         f'загрузка у ребёнка обязана была это отвергнуть')
+        owner = room.root_id if room.isolation == ISOLATION_LOCAL else room.identifier
+        record = next((activity for activity in self._world.activities if activity.identifier == owner), None)
+        return owner, tuple(record.messages or ()) if record is not None else ()
+
+    def _replay_mirror_tail(self, shell_id, owner):
+        """Хвост P ленты `owner` — на ленту-зеркало оболочки: запись о рождении владельца ленты в хвосте даёт её
+        начало, записи о сообщениях и мете сообщений и чанков этой ленты — те же операции, что у вливания. Под флагом
+        проекции оболочки: ребёнок эти сообщения уже имеет — вниз они не уходят."""
+        room = self._kernel.rooms.remote_room_of(shell_id)
+        with room.projection.pumping_scope() if room is not None else contextlib.nullcontext():
+            self._replay_feed_tail(shell_id, owner)
+
+    def _replay_feed_tail(self, shell_id, owner):
+        activities = self._activities
+
+        def in_mirror(activity_id):
+            return activity_id == shell_id
+        for frame in self._world.tail:
+            for entry in frame:
+                label, fields = entry.label, entry.fields
+                if label == fr.LABEL_ACTIVITY_CREATED:
+                    if fields[0].identifier == owner:
+                        activities.kernel_replace_mirror_feed_atomic(shell_id, tuple(fields[0].messages or ()))
+                elif label in TAIL_MESSAGE_LABELS:
+                    if fields[0] == owner:
+                        self._replay_message(shell_id, label, fields)
+                elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED) and fields[0] in (CARRIER_MESSAGE,
+                                                                                         CARRIER_CHUNK):
+                    self._replay_meta(label == fr.LABEL_META_DELETED, *fields, applies=in_mirror)
+            check_deadline()
 
     def _child_params(self):
         """Параметры загрузки ребёнку: его мир пуст — замещение без правил слияния, остальное — как у родителя."""
@@ -467,26 +529,9 @@ class SnapshotLoader:
                 elif label == fr.LABEL_ACTIVITY_REMOVED:
                     if self._tail_applies(fields[0]):
                         activities.kernel_finish_activity_atomic(fields[0])
-                elif label == fr.LABEL_MESSAGE_ADDED:
+                elif label in TAIL_MESSAGE_LABELS:
                     if self._tail_applies(fields[0]):
-                        activities.kernel_pour_message_atomic(fields[0], fields[1])
-                elif label == fr.LABEL_MESSAGE_INSERTED:
-                    if self._tail_applies(fields[0]):
-                        activities.kernel_pour_message_atomic(fields[0], fields[2], fields[1])
-                elif label == fr.LABEL_MESSAGE_REMOVED:
-                    if self._tail_applies(fields[0]):
-                        activities.kernel_remove_message_atomic(fields[0], fields[1])
-                elif label == fr.LABEL_MESSAGE_CHANGED:
-                    if self._tail_applies(fields[0]):
-                        activities.kernel_pour_message_content_atomic(fields[0], fields[1])
-                elif label == fr.LABEL_MESSAGE_APPENDED:
-                    if self._tail_applies(fields[0]):
-                        for chunk in fields[2]:
-                            activities.kernel_append_chunk_atomic(fields[0], fields[1], chunk)
-                elif label == fr.LABEL_MESSAGE_TEXT_EXTENDED:
-                    if self._tail_applies(fields[0]):
-                        activities.kernel_pour_text_extension_atomic(fields[0], fields[1], fields[2], fields[3], fields[4],
-                                                                     fields[6])
+                        self._replay_message(fields[0], label, fields)
                 elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
                     self._replay_meta(label == fr.LABEL_META_DELETED, *fields)
                 elif label == fr.LABEL_GLOBAL_SET:
@@ -494,6 +539,24 @@ class SnapshotLoader:
                 elif label == fr.LABEL_GLOBAL_DELETED:
                     self._pour_global(fields[0], None, delete=True)
             check_deadline()
+
+    def _replay_message(self, target_id, label, fields):
+        """Запись хвоста о сообщениях ленты (`fields[0]` — чья лента в снимке) — штатной операцией над лентой
+        `target_id`: при вливании это та же активность, при перестройке зеркала — оболочка, чей ребёнок применил снимок."""
+        activities = self._activities
+        if label == fr.LABEL_MESSAGE_ADDED:
+            activities.kernel_pour_message_atomic(target_id, fields[1])
+        elif label == fr.LABEL_MESSAGE_INSERTED:
+            activities.kernel_pour_message_atomic(target_id, fields[2], fields[1])
+        elif label == fr.LABEL_MESSAGE_REMOVED:
+            activities.kernel_remove_message_atomic(target_id, fields[1])
+        elif label == fr.LABEL_MESSAGE_CHANGED:
+            activities.kernel_pour_message_content_atomic(target_id, fields[1])
+        elif label == fr.LABEL_MESSAGE_APPENDED:
+            for chunk in fields[2]:
+                activities.kernel_append_chunk_atomic(target_id, fields[1], chunk)
+        elif label == fr.LABEL_MESSAGE_TEXT_EXTENDED:
+            activities.kernel_pour_text_extension_atomic(target_id, fields[1], fields[2], fields[3], fields[4], fields[6])
 
     def _with_root(self, room):
         """Локальная комната из хвоста: её корневая рождена тем же окном, хвост несёт обе записи — пара вливается
@@ -506,19 +569,23 @@ class SnapshotLoader:
         raise SnapshotReferenceError(f'локальная комната {room.identifier.value} хвоста без корневой {room.root_id}: '
                                      f'материализация обязана была это отвергнуть')
 
-    def _replay_meta(self, delete, carrier_kind, carrier, area, name, owner, *rest):
+    def _replay_meta(self, delete, carrier_kind, carrier, area, name, owner, *rest, applies=None):
+        """Переход меты из хвоста; `applies(id активности)` — касается ли запись того, во что вливаем (по умолчанию —
+        ось «изменённые» при добавлении; у перестройки зеркала — лента оболочки)."""
         value = rest[0] if rest else None
         activities = self._activities
+        if applies is None:
+            applies = self._tail_applies
         if carrier_kind == CARRIER_ACTIVITY:
-            if self._tail_applies(carrier) and activities.kernel_activity_exists_atomic(carrier):
+            if applies(carrier) and activities.kernel_activity_exists_atomic(carrier):
                 activities.kernel_pour_meta_atomic(carrier, None, area, name, owner, value, delete=delete)
         elif carrier_kind == CARRIER_MESSAGE:
             found = activities.kernel_find_message_anywhere_long_atomic(carrier)
-            if found is not None and self._tail_applies(found[0]):
+            if found is not None and applies(found[0]):
                 activities.kernel_pour_meta_atomic(found[0], carrier, area, name, owner, value, delete=delete)
         elif carrier_kind == CARRIER_CHUNK:
             found = activities.kernel_find_chunk_anywhere_long_atomic(carrier)
-            if found is not None and self._tail_applies(found[0]):
+            if found is not None and applies(found[0]):
                 meta = found[2].meta
                 if delete:
                     meta.apply_raw(MetaMutation(OP_TRY_DELETE, area, name, owner))

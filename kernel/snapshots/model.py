@@ -302,6 +302,15 @@ class MaterializedConsumedError(SnapshotLoadError):
     """Материализованный мир уже влит: его живые объекты второй раз не уложить."""
 
 
+class SnapshotApplyRefusedError(SnapshotLoadError):
+    """Горячая загрузка: ребёнок ответил отказом (причина — его текст); его мир и зеркало у родителя не тронуты."""
+
+
+class SnapshotApplyTimeoutError(SnapshotLoadError):
+    """Горячая загрузка: ответа ребёнка нет к дедлайну (дедлайн вливания плюс `snapshot_apply_delivery_allowance`) —
+    исход у ребёнка неизвестен, зеркало у родителя не тронуто."""
+
+
 class ChunkNotFoundError(SnapshotError, LookupError):
     """Запрос окна тела (ТЗ 1.15е §2.8): чанка с таким идентификатором в этом мире нет — мир пожил, сообщение
     удалено; читатель делает своё тело ошибочным."""
@@ -335,4 +344,4 @@ __all__ = ['ACTION_CREATE', 'ACTION_CAPTURE', 'ACTION_UPDATE', 'ACTION_RELEASE',
            'SnapshotLoadError', 'LoadParamsError', 'SnapshotVersionError', 'SnapshotChainError',
            'SnapshotReferenceError', 'SnapshotUnsupportedError', 'SnapshotBodiesMissingError',
            'SnapshotCollisionError', 'SnapshotMergeRulesError', 'SnapshotRoomSelectionError',
-           'MaterializedConsumedError']
+           'MaterializedConsumedError', 'SnapshotApplyRefusedError', 'SnapshotApplyTimeoutError']

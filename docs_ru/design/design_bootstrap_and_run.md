@@ -84,6 +84,24 @@ bytes` (`b''` — конец потока), `write(data) → None` (собесе
 удержанию — `kernel_hold_run_atomic` / `kernel_release_run_hold_atomic` с записью журнала `run_holds`;
 `kernel_get_main_room_atomic` — чтение.
 
+### 2.6 Горячая загрузка с ответом (вердикт 1(в) разбора)
+
+- `ApplySnapshot` горячей загрузки несёт номер запроса и инициатора (`request_id`, `initiator`; у снимка при старте
+  их нет). Родитель открывает ящик ответа своим объектом (`open_object_reply_box` менеджера каналов — тот же ящик,
+  перепись и дедлайн, что у запроса) и ждёт не дольше дедлайна вливания плюс настройку
+  `snapshot_apply_delivery_allowance` (90,5 с: доставка и материализация у ребёнка).
+- Ребёнок отвечает дверью ручки канала `reply_to_owner_object(item, error=None)` — `WorldReply` вверх: «применил»
+  или отказ текстом (исключение уходит классом и причиной).
+- «Применил» — ядро родителя само перестраивает зеркало: `kernel_rebuild_room_mirror_long_atomic` (только ядру)
+  заменяет ленту оболочки лентой главной комнаты снимка операцией `kernel_replace_mirror_feed_atomic` (только ядру;
+  пара событий замены, не «добавлено» — проекции её не повторяют) и накатывает хвост P этой ленты тем же кодом, что
+  вливание (`SnapshotLoader._replay_message`), под флагом проекции оболочки (`pumping_scope`) — ребёнку ничего не
+  уходит, у него снимок целиком. Главной в снимке нет — зеркало пусто. Живые сообщения материализации ложатся в
+  зеркало: материализованный мир считается влитым.
+- Отказ — `SnapshotApplyRefusedError` с причиной ребёнка; молчание — `SnapshotApplyTimeoutError`; зеркало не тронуто.
+- Тот же накат хвоста — у комнаты из снимка в режиме процесса или контейнера: прежде зеркало оболочки бралось только
+  из записи I, сообщения хвоста P в него не попадали (найдено тестом этого шага).
+
 ## 3. Модуль bootstrap: что остаётся
 
 Модуль — поставщик корневой и проекции; больше ничего.
@@ -212,7 +230,9 @@ child_set/stand_rooms` заменяется маленьким тестовым 
 ## 8. Правки канона (перечень; тексты «было → стало» — в чат)
 
 070 §2/§6 (Run ядра и главная корневая, удержание, байты среды параметром), 040 (`kernel_get_main_room_atomic`,
-`kernel_hold_run_atomic`, `kernel_create_feed_projection_atomic`, акты `environment.*`), 041_builtin (`environment.*`
+`kernel_hold_run_atomic`, `kernel_create_feed_projection_atomic`, акты `environment.*`; горячая загрузка с
+ответом и перестройкой зеркала — §2.6, `kernel_replace_mirror_feed_atomic`, `kernel_rebuild_room_mirror_long_atomic`,
+`snapshot_apply_delivery_allowance`), 041_builtin (`environment.*`
 вместо `stdio.self`), 030 §4.2 (проекция — `FeedProjection` дверью; правило «только сообщения корневой»), 090
 (загрузка снимка — под удержанием Run; главная — первая влитая корневая, поля в кадре нет), концепт и архитектура bootstrap (без master/slave; без обработчика смерти и
 `keep_alive`; реакция на EOF; §14а — `apply_snapshot_failed`, `message_not_sent`, `channel_closed`), 060

@@ -193,9 +193,14 @@ class RemoteShellsInLoadTest(_NestingMixin, CascadeContractCase):
         with as_module('tester'), self.assertRaises(ActivityParamsError):
             self.wait(kernel.snapshots.kernel_apply_snapshot_to_room_async(room_id, materialized))  # локальная комната
         _channel, peer = self.world(kernel, shell.value, shell)
-        with as_module('tester'):
-            self.wait(kernel.snapshots.kernel_apply_snapshot_to_room_async(shell, materialized))
-        unit = peer.next_unit(lambda u: isinstance(u.value, ApplySnapshot))
+
+        async def apply_unanswered():
+            with as_module('tester'):
+                task = asyncio.ensure_future(kernel.snapshots.kernel_apply_snapshot_to_room_async(shell, materialized))
+            unit = await peer.next_unit_async(lambda u: isinstance(u.value, ApplySnapshot))
+            task.cancel()                                     # ответ и зеркало — `test_hot_apply_reply.py`
+            return unit
+        unit = self.wait(apply_unanswered())
         self.assertIsNotNone(unit)
         self.assertEqual(unit.value.i_frame, frame.bytes)
         self.assertEqual(unit.value.params.mode, LOAD_REPLACE)

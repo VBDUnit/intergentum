@@ -26,6 +26,7 @@
 модуль — `kernel_spawn_task_non_atomic` контекста): сущность о них не знает.
 """
 import asyncio
+import contextlib
 import contextvars
 import dataclasses
 from typing import Callable, Optional
@@ -226,13 +227,20 @@ class FeedProjection:
 
     # --- вход ---
 
-    def pump_in(self, message):
-        """Сообщение собеседника — владельцу под флагом проекции: его обработчик «добавлено» не вернёт его в канал."""
+    @contextlib.contextmanager
+    def pumping_scope(self):
+        """Запись в ленту от имени собеседника: всё, что кладётся в ленту внутри, обратно в канал не уходит — вход
+        проекции и перестройка зеркала по снимку, который собеседник уже применил (вердикт 1(в) разбора bootstrap)."""
         token = _PUMPING.set((self, _current_flow()))
         try:
-            return self._deliver(message)
+            yield
         finally:
             _PUMPING.reset(token)
+
+    def pump_in(self, message):
+        """Сообщение собеседника — владельцу под флагом проекции: его обработчик «добавлено» не вернёт его в канал."""
+        with self.pumping_scope():
+            return self._deliver(message)
 
     async def reader_async(self):
         """Читатель до конца входа: сообщения собеседника — `deliver` владельца; конец потока — `on_input_end`."""

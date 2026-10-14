@@ -55,9 +55,10 @@ KEY_CHUNK = 'chunk'
 KEY_OFFSET = 'offset'
 KEY_SIZE = 'size'
 
-#: Метки хвоста, адресующие активность первым полем после версии (id → проверка ссылок и переименование).
-_TAIL_BY_ACTIVITY = frozenset((fr.LABEL_MESSAGE_ADDED, fr.LABEL_MESSAGE_INSERTED, fr.LABEL_MESSAGE_REMOVED,
-                               fr.LABEL_MESSAGE_CHANGED, fr.LABEL_MESSAGE_APPENDED, fr.LABEL_MESSAGE_TEXT_EXTENDED))
+#: Метки хвоста о сообщениях ленты: адресуют активность первым полем после версии (id → проверка ссылок и
+#: переименование; накат — `SnapshotLoader._replay_message`).
+TAIL_MESSAGE_LABELS = frozenset((fr.LABEL_MESSAGE_ADDED, fr.LABEL_MESSAGE_INSERTED, fr.LABEL_MESSAGE_REMOVED,
+                                 fr.LABEL_MESSAGE_CHANGED, fr.LABEL_MESSAGE_APPENDED, fr.LABEL_MESSAGE_TEXT_EXTENDED))
 #: Записи кадра, которые не состояние мира: в материализацию не входят (оповещения, процессы, факты).
 _SKIPPED_LABELS = frozenset((fr.LABEL_NOTIFICATION, fr.LABEL_PROCESS, fr.LABEL_FACT, fr.LABEL_PROCESS_APPEARED,
                              fr.LABEL_PROCESS_DISAPPEARED))
@@ -370,7 +371,7 @@ def _renamed(value, mapping):
     elif label == fr.LABEL_ACTIVITY_REMOVED:
         swap(1)
         swap(3)
-    elif label in _TAIL_BY_ACTIVITY:
+    elif label in TAIL_MESSAGE_LABELS:
         swap(1)
         fields[2:] = [_renamed(item, mapping) for item in fields[2:]]
     elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
@@ -478,7 +479,7 @@ def _check_references(activities, tail):
                                   f'{created.room_id} нет')
                 continue
             target = None
-            if entry.label in _TAIL_BY_ACTIVITY or entry.label == fr.LABEL_ACTIVITY_REMOVED:
+            if entry.label in TAIL_MESSAGE_LABELS or entry.label == fr.LABEL_ACTIVITY_REMOVED:
                 target = entry.fields[0]
             elif entry.label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED) and entry.fields[0] == CARRIER_ACTIVITY:
                 target = entry.fields[1]
@@ -518,7 +519,7 @@ def _tail_entry(record):
         return TailEntry(label, (_prepare(fields[0]),))
     if label == fr.LABEL_ACTIVITY_REMOVED:
         return TailEntry(label, (_identifier(fields[0], what), fields[1], _identifier(fields[2], what)))
-    if label in _TAIL_BY_ACTIVITY:
+    if label in TAIL_MESSAGE_LABELS:
         head = (_identifier(fields[0], what),)
         rest = tuple(fields[1:])
         if label == fr.LABEL_MESSAGE_REMOVED:
@@ -648,4 +649,4 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
                              main_room)
 
 
-__all__ = ['MaterializedWorld', 'PreparedActivity', 'TailEntry', 'SnapshotUnpackContext', 'materialize_async']
+__all__ = ['MaterializedWorld', 'PreparedActivity', 'TAIL_MESSAGE_LABELS', 'TailEntry', 'SnapshotUnpackContext', 'materialize_async']

@@ -80,6 +80,7 @@ REPLACE_OR_ADD = declare_operation_events('kernel_replace_or_add_message_atomic'
 REPLACE_RANGE = declare_operation_events('kernel_replace_feed_range_atomic')
 REPLACE_BY_META = declare_operation_events('kernel_replace_messages_by_meta_atomic')
 REPLACE_BY_INDEXES = declare_operation_events('kernel_replace_messages_by_indexes_atomic')
+REPLACE_MIRROR = declare_operation_events('kernel_replace_mirror_feed_atomic')
 REMOVE = declare_operation_events('kernel_remove_message_atomic')
 APPEND_CHUNK = declare_operation_events('kernel_append_chunk_atomic')
 INSERT_CHUNK = declare_operation_events('kernel_insert_chunk_at_atomic')
@@ -1790,6 +1791,29 @@ class KernelActivityManager(KernelSubsystem):
         self._mutations.increment()
         self._emit_after(pair, lambda: MessagesPayload(activity_id=activity.id, items=tuple((activity.id, m) for m in new_messages),
                                                        message_ids=new_ids))
+        return new_ids
+
+    @atomic_operation('activities.replace_mirror_feed')
+    def kernel_replace_mirror_feed_atomic(self, room_id, messages):
+        """Лента-зеркало оболочки удалённой комнаты целиком заменяется сообщениями из снимка, который её ребёнок
+        применил (вердикт 1(в) разбора bootstrap; записка `design_bootstrap_and_run.md` §3): время сообщений из записи
+        сохраняется; одна пара событий замены — не «добавлено», поэтому ни одна проекция ленты её не повторяет. Только
+        ядру (подсистема снимков), только оболочке — у локальной комнаты лента своя, не зеркало. Вернуть новые id."""
+        activity = self._activity(room_id)
+        if not isinstance(activity, RemoteRoomActivity):
+            raise ActivityParamsError(f'{room_id.value} — не оболочка удалённой комнаты: заменять зеркалом нечего')
+        messages = tuple(self._check_message(message) for message in messages)
+        old_ids = tuple(message.id for message in activity._feed.messages())
+        self._emit_before(REPLACE_MIRROR, lambda: MessagesPayload(activity_id=activity.id, message_ids=old_ids,
+                                                                  items=tuple((activity.id, m) for m in messages)))
+        for message_id in old_ids:
+            self._take_out(activity, message_id)
+        for message in messages:
+            self._place(activity, message, None, keep_time=True)
+        new_ids = tuple(message.id for message in messages)
+        self._mutations.increment()
+        self._emit_after(REPLACE_MIRROR, lambda: MessagesPayload(activity_id=activity.id, message_ids=new_ids,
+                                                                 items=tuple((activity.id, m) for m in messages)))
         return new_ids
 
     @atomic_operation('activities.replace_feed_range')

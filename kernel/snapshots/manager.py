@@ -47,16 +47,18 @@ from kernel.snapshots.model import (ACTION_CAPTURE, CAPTURE_CONTEXT_CREATING, CO
                                     FRAME_CAPTURED, FRAME_COLLECTED, FRAME_I, FRAME_P, FRAME_RELEASED, OPERATION_CAPTURE_I,
                                     PROCESSES_NONE, REQUEST_FULL, CaptureContextPayload, CaptureVetoedError,
                                     ChunkNotFoundError, FrameCollectedPayload, FramePayload, FrameReleasedPayload,
-                                    FrameSubstitutionError, WindowTooLargeError)
+                                    FrameSubstitutionError, MaterializedConsumedError, SnapshotApplyRefusedError,
+                                    SnapshotApplyTimeoutError, WindowTooLargeError)
 from kernel.snapshots.settings import CaptureSettings, LoadParams
 from kernel.snapshots.storage import SnapshotReader, SnapshotWriter
-from kernel.snapshots.transport import ApplySnapshot, CaptureCommand, ChildFrame
+from kernel.snapshots.transport import APPLY_SNAPSHOT_REPLY, ApplySnapshot, CaptureCommand, ChildFrame
 from kernel.world_lock.model import CARRIER_DEADLINE_CEILING
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
 from sync.mailbox import Mailbox
 from kernel.snapshots.context import release_leaked_frame
 from kernel.activities.errors import ActivityParamsError
+from kernel.channels.errors import ReplyError
 
 #: Потолок операции обхода мира (`_long_atomic`): физика — I на сотнях активностей с тысячами сообщений — секунды;
 #: минута — страховка от бесконечности, не ожидание.
@@ -651,10 +653,14 @@ class KernelSnapshotManager(KernelSubsystem):
             return loader.run_room(emitter_activity_id, isolation).room_id
 
     async def kernel_apply_snapshot_to_room_async(self, room_id, materialized, params=None):
-        """Горячая загрузка живому ребёнку (ТЗ 1.15 §2.7; записка §9.4): комната обязана быть удалённой и с
-        подключённым телом (иначе `ActivityParamsError`), объект `apply_snapshot` с байтами кадров и коллекцией тел
-        материализации — в канал комнаты (контейнеру тела — по настройке `snapshot_container_bodies`); возврат после
-        постановки, мир родителя не тронут; исход у ребёнка родитель видит по ленте-зеркалу и оповещениям ребёнка."""
+        """Горячая загрузка живому ребёнку (ТЗ 1.15 §2.7; записка §9.4; ответ — вердикт 1(в) разбора bootstrap,
+        записка `design_bootstrap_and_run.md` §3): комната обязана быть удалённой и с подключённым телом (иначе
+        `ActivityParamsError`); объект `apply_snapshot` с байтами кадров, коллекцией тел (контейнеру — по настройке
+        `snapshot_container_bodies`), номером запроса и инициатором — в канал комнаты; ждать ответа ребёнка не дольше
+        дедлайна вливания плюс `snapshot_apply_delivery_allowance`. «Применил» — лента-зеркало оболочки заменяется
+        лентой главной комнаты из того же снимка (живые объекты материализации ложатся в неё); отказ —
+        `SnapshotApplyRefusedError` с причиной ребёнка; молчания — `SnapshotApplyTimeoutError`; в обоих случаях зеркало
+        не тронуто. Вернуть `None`."""
         from kernel.snapshots.delivery import prepare_bodies_for_container_async
         if not isinstance(materialized, MaterializedWorld):
             raise TypeError(f'ребёнку отправляется MaterializedWorld, получено {type(materialized).__name__}')
@@ -662,6 +668,9 @@ class KernelSnapshotManager(KernelSubsystem):
             params = materialized.params
         if not isinstance(params, LoadParams):
             raise TypeError(f'параметры загрузки — LoadParams, получено {type(params).__name__}')
+        if materialized.consumed:
+            raise MaterializedConsumedError('этот материализованный мир уже влит: зеркало из него не построить — '
+                                            'материализуй кадры заново')
         kernel = self._kernel
         room = kernel.activities.kernel_find_activity_atomic(room_id)
         if not isinstance(room, RemoteRoomActivity):
@@ -671,14 +680,37 @@ class KernelSnapshotManager(KernelSubsystem):
         if room.shell_state != SHELL_ATTACHED or channel is None:
             raise ActivityParamsError(f'горячая загрузка снимка: тело комнаты {room.id.value} не подключено '
                                       f'(состояние оболочки «{room.shell_state}») — снимок некому доставить')
-        snapshot = ApplySnapshot(materialized.frames[0], materialized.frames[1:], materialized.bodies_collection, params)
-        if room.isolation == ISOLATION_CONTAINER:
-            snapshot = await prepare_bodies_for_container_async(kernel, snapshot)
-        data, _holds = await channel.protocol.encode_object_async(snapshot)
-        if not channel.enqueue_service(data):                # канал закрылся за время укладки (snap-22) — не молча
-            raise ActivityParamsError(f'горячая загрузка снимка: тело комнаты {room.id.value} отключилось до '
-                                      f'доставки снимка (канал «{channel.name}» закрыт: {channel.close_reason})')
+        deadline = params.deadline + kernel.settings.snapshot_apply_delivery_allowance
+        box = kernel.channels.open_object_reply_box(APPLY_SNAPSHOT_REPLY, channel, deadline)
+        try:
+            snapshot = ApplySnapshot(materialized.frames[0], materialized.frames[1:], materialized.bodies_collection,
+                                     params, box.request.request_id, box.request.initiator)
+            if room.isolation == ISOLATION_CONTAINER:
+                snapshot = await prepare_bodies_for_container_async(kernel, snapshot)
+            data, _holds = await channel.protocol.encode_object_async(snapshot)
+            if not channel.enqueue_service(data):            # канал закрылся за время укладки (snap-22) — не молча
+                raise ActivityParamsError(f'горячая загрузка снимка: тело комнаты {room.id.value} отключилось до '
+                                          f'доставки снимка (канал «{channel.name}» закрыт: {channel.close_reason})')
+            await box.wait_async(kernel.is_alive)
+        finally:
+            outcome = kernel.channels.close_object_reply_box(box)
+        if not outcome.replies:
+            raise SnapshotApplyTimeoutError(f'горячая загрузка снимка: комната {room.id.value} не ответила за '
+                                            f'{deadline:g} с — исход у ребёнка неизвестен, зеркало не тронуто')
+        for answer in outcome.replies.values():
+            if isinstance(answer, ReplyError):
+                raise SnapshotApplyRefusedError(f'горячая загрузка снимка: комната {room.id.value} отказала — {answer}')
+        self.kernel_rebuild_room_mirror_long_atomic(room.id, materialized, params)
         return None
+
+    @long_atomic_operation('snapshots.rebuild_room_mirror', SET_SNAPSHOT_DEADLINE)
+    def kernel_rebuild_room_mirror_long_atomic(self, room_id, materialized, params=None):
+        """Лента-зеркало оболочки — по снимку, который её ребёнок применил: замена целиком лентой главной комнаты
+        снимка и накат её хвоста P (код вливания); дедлайн — из параметров. Только ядру: зовёт горячая загрузка."""
+        loader = SnapshotLoader(self, materialized, params)
+        tighten_deadline(loader.params.deadline)
+        with frame_scope(ActionFrame(kind=FRAME_SNAPSHOT_LOAD)):
+            loader.run_mirror(room_id)
 
     @atomic_operation('snapshots.is_loading')
     def kernel_is_snapshot_loading_atomic(self):

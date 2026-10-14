@@ -9,10 +9,14 @@
 """
 import dataclasses
 
+from kernel.channels.identity import WorldIdentity, check_world_identity
+from kernel.channels.scopes import REQUEST_ID_BYTES
 from kernel.snapshots.model import (ACTION_CAPTURE, ACTION_CREATE, ACTION_RELEASE, ACTION_UPDATE, ACTIONS,
                                     COHERENCE_AFTER_TIMEOUT, FRAME_I, FRAME_KINDS, REQUEST_ANY, REQUEST_FULL, REQUESTS)
 from kernel.snapshots.settings import CaptureSettings, LoadParams
 
+#: Вид ящика ответа на горячую загрузку (номер запроса едет в самом `ApplySnapshot`, ответ ребёнка — `WorldReply`).
+APPLY_SNAPSHOT_REPLY = 'snapshots.apply_snapshot'
 #: Длина пометки замера (токен мирового лока) у кадра ребёнка под freeze.
 FREEZE_TOKEN_BYTES = 16
 
@@ -21,12 +25,16 @@ FREEZE_TOKEN_BYTES = 16
 class ApplySnapshot:
     """Снимок ребёнку (записка §9.4): в поле заказа — «снимок при старте» (бутстрап вместо создания корневой зовёт
     загрузку), сам по себе — горячая загрузка живому миру. Байты I-кадра, байты хвоста P, коллекция тел «знак → байты |
-    путь» (`None` — тела вложены), параметры загрузки."""
+    путь» (`None` — тела вложены), параметры загрузки. Горячая загрузка — запрос с ответом (записка
+    `design_bootstrap_and_run.md` §3, вердикт 1(в)): номер запроса и инициатор, по ним ребёнок отвечает `WorldReply`
+    «применил» или «отказ: причина»; у снимка при старте их нет — исход старта виден по самому ребёнку."""
 
     i_frame: bytes
     p_frames: tuple = ()
     bodies: dict | None = None
     params: LoadParams = dataclasses.field(default_factory=LoadParams)
+    request_id: bytes | None = None
+    initiator: WorldIdentity | None = None
 
     def __post_init__(self):
         if type(self.i_frame) is not bytes:
@@ -39,6 +47,17 @@ class ApplySnapshot:
             raise TypeError('коллекция тел — словарь «знак (текст) → байты | путь к файлу» либо None')
         if not isinstance(self.params, LoadParams):
             raise TypeError(f'параметры загрузки — LoadParams, получено {type(self.params).__name__}')
+        if (self.request_id is None) != (self.initiator is None):
+            raise ValueError('номер запроса и инициатор горячей загрузки — оба или ни одного')
+        if self.request_id is not None:
+            if type(self.request_id) is not bytes or len(self.request_id) != REQUEST_ID_BYTES:
+                raise ValueError(f'номер запроса — {REQUEST_ID_BYTES} байт, получено {self.request_id!r:.40}')
+            object.__setattr__(self, 'initiator', check_world_identity(self.initiator, 'инициатор горячей загрузки'))
+
+    @property
+    def awaits_reply(self):
+        """Горячая загрузка, ждущая ответа (у снимка при старте номера нет)."""
+        return self.request_id is not None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -105,6 +124,6 @@ class ChildFrame:
         if self.token is not None and (type(self.token) is not bytes or len(self.token) != FREEZE_TOKEN_BYTES):
             raise ValueError(f'пометка замера — {FREEZE_TOKEN_BYTES} байт токена либо None')
 
-__all__ = ['ApplySnapshot', 'CaptureCommand', 'ChildFrame', 'FREEZE_TOKEN_BYTES', 'ACTION_CREATE', 'ACTION_CAPTURE',
+__all__ = ['APPLY_SNAPSHOT_REPLY', 'ApplySnapshot', 'CaptureCommand', 'ChildFrame', 'FREEZE_TOKEN_BYTES', 'ACTION_CREATE', 'ACTION_CAPTURE',
            'ACTION_UPDATE', 'ACTION_RELEASE', 'ACTIONS', 'REQUEST_ANY', 'REQUEST_FULL', 'REQUESTS',
            'COHERENCE_AFTER_TIMEOUT']
