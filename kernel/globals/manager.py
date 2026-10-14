@@ -575,7 +575,9 @@ class KernelGlobalVariablesManager(KernelSubsystem):
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
-        snapshot.update(segment=self._segment, is_root=self.is_root, pending=self._hooks.pending())
+        snapshot.update(segment=self._segment, is_root=self.is_root, pending=self._hooks.pending(),
+                        pause=self._pause_clock.debug_snapshot() if self._pause_clock is not None else None,
+                        pause_waiters=self._pause_waiters.size())
         if self._acts is not None:
             with silent_acts_scope():
                 snapshot.update(self._acts[act_names.GLOBAL_VAR_STATS_ACT_NAME].run().value)
