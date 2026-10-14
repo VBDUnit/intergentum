@@ -6,6 +6,7 @@
 import asyncio
 
 from kernel.multimodal import EXECUTION_POOL_ONLY, EffectorExecutionError
+from tests._support.waiting import wait_until_async
 from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, within
 
 
@@ -41,7 +42,8 @@ class LeaseEntryTest(MultimodalAsyncCase):
         async with upper.session_async(self.text('a')) as first:
             self.assertEqual([c.text async for c in first], ['A'])
             waiter = asyncio.ensure_future(upper.session_async(self.text('b')).__aenter__())
-            await asyncio.sleep(0.2)
+            self.assertTrue(await wait_until_async(lambda: kernel.multimodal._running(upper) == 2),
+                            'второй сеанс вошёл в ячейку занятости и встал в ожидание места по ключу')
             waiter.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await waiter

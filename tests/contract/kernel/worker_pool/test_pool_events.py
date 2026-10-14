@@ -2,7 +2,6 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.11г §1 п.17, п.19: события воркера и пула через менеджер событий ядра, оповещения о них по настройке ядра;
 убийство воркера убивает группу процессов целиком."""
-import asyncio
 
 from kernel.events import FORM_SYNC
 from kernel.notifications import SEVERITY_INFO
@@ -11,6 +10,7 @@ from kernel.workers import (STOP_EMERGENCY, WORKER_ACQUIRED, WORKER_DIED, WORKER
                             WORKER_TASK_STARTED, RemoteWorkerDiedError)
 from tests._support import world
 from tests._support.processes import process_alive
+from tests._support.waiting import wait_until_async
 from tests.contract.kernel.worker_pool import objects, samples
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, as_module, within
 
@@ -84,10 +84,7 @@ class ProcessGroupTest(WorkerAsyncCase):
         grandchild = await within(worker.run_async(objects.spawn_grandchild))
         self.assertFalse(not process_alive(grandchild, kernel=kernel))
         await within(worker.stop_async(STOP_EMERGENCY))
-        for _ in range(50):
-            if not process_alive(grandchild, kernel=kernel):
-                break
-            await asyncio.sleep(0.1)
-        self.assertTrue(not process_alive(grandchild, kernel=kernel), 'внук воркера убит вместе с группой')
+        self.assertTrue(await wait_until_async(lambda: not process_alive(grandchild, kernel=kernel)),
+                        'внук воркера убит вместе с группой')
         if not not process_alive(grandchild, kernel=kernel):
             world.kill(grandchild, 9)

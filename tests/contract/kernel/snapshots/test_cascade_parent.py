@@ -5,7 +5,6 @@
 изменений — «какой хочешь» остаётся «какой хочешь», что бы родитель ни снял сам, «полный» — по явной просьбе и по
 интервалу головного; кадры детей ложатся записями «вложенный кадр» в следующий кадр **того** контекста, который
 их заказал; родитель детей не ждёт; новая процессная комната получает «создать» при присоединении канала."""
-import asyncio
 
 from kernel.channels.kinds import (ACTION_CAPTURE, ACTION_CREATE, ACTION_RELEASE, ACTION_UPDATE, REQUEST_ANY, REQUEST_FULL,
                                    ChildFrame)
@@ -156,6 +155,11 @@ class ChildFramesTest(CascadeAsyncContractCase):
         self.release(kernel, first)
         peer.send_object(ChildFrame(first.id, FRAME_I, 1, None, b'\x05'))
         peer.send_object(ChildFrame('capture_nobody', FRAME_I, 1, None, b'\x09'))
-        await asyncio.sleep(0.2)
-        self.assertTrue(second.try_capture_p_frame().is_degenerate)
+        # Шлагбаум вместо сна: кадр живого контекста идёт в том же потоке канала следом; он в журнале — значит, два
+        # чужих кадра перед ним уже разобраны, и если бы они попали хоть в какой-то журнал, то были бы видны.
+        peer.send_object(ChildFrame(second.id, FRAME_I, 1, None, b'\x77'))
+        self.assertTrue(wait_until(lambda: kernel.snapshots.journal_state().entries >= 1))
+        nested = self._nested(second.try_capture_p_frame())
+        self.assertEqual([frame_records.child_frame_bytes(record) for record in nested], [b'\x77'],
+                         'кадры освобождённому и незнакомому контексту отброшены молча, живому достался только его')
         self.assert_no_warnings(kernel)

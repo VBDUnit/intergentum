@@ -5,6 +5,7 @@
 import asyncio
 
 from kernel.acts import names
+from tests._support import worker_gates
 from tests._support.processes import process_alive
 from kernel.workers import MODE_IN_PROCESS, RemoteTaskError, RemoteWorkerDiedError, RemoteWorkerPoolClosedError
 from tests.contract.kernel.worker_pool import samples
@@ -56,8 +57,10 @@ class RemoteWorkerPoolTest(WorkerAsyncCase):
         kernel = self.make_worker_kernel()
         pool = self.pool(kernel, max_workers=1, max_free=1)
         pid = await within(pool.run_async(samples.report_pid))
-        busy = asyncio.ensure_future(pool.run_async(samples.sleep_then, (3600, 'никогда')))
-        await asyncio.sleep(0.2)
+        folder = self.tmp_dir()
+        busy = asyncio.ensure_future(pool.run_async(worker_gates.hold, (folder, 'busy')))     # ворота не открываются
+        self.assertTrue(await worker_gates.wait_entered_async(folder, 'busy'),
+                        'задача дошла до воркера: убивается именно занятый, а не простаивающий')
         await within(pool.close_async(emergency=True))
         self.assertFalse(process_alive(pid, kernel=kernel, module='owner'))
         with self.assertRaises(Exception):

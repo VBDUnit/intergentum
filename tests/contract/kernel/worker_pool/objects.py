@@ -6,7 +6,7 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import asyncio
-from tests._support import world
+from tests._support import world, worker_gates
 
 #: Сюда «утекает» объект, который держит на себя ссылку вне таблицы воркера.
 LEAKED = []
@@ -80,13 +80,6 @@ def make_local_class():
     return Local
 
 
-def window(seconds):
-    """Окно исполнения `(начало, конец)` по монотонным часам машины (проверка одновременности по ключу)."""
-    start = world.monotonic()
-    world.sleep(seconds)
-    return start, world.monotonic()
-
-
 def instantiate_name(factory):
     """Получить вызываемое аргументом (путь превращён в воркере в сам класс) и вернуть имя типа созданного."""
     return type(factory()).__name__
@@ -106,7 +99,11 @@ class ChunkKeeper:
 
 
 class SlowToDelete:
-    """Объект, чьё удаление из таблицы воркера долгое: очистка аренды с таким остатком — окно для отмены."""
+    """Объект, чьё удаление из таблицы воркера долгое: очистка аренды с таким остатком — окно для отмены. Окно — не
+    время, а ворота: удаление отмечает «вошёл» и держится, пока тест не откроет «cleanup» (или не убьёт воркер)."""
+
+    def __init__(self, directory):
+        self.directory = directory
 
     def __del__(self):
-        world.sleep(0.5)
+        worker_gates.hold_quiet(self.directory, 'cleanup')

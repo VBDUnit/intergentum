@@ -5,7 +5,7 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
-from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Decoder, Processor
+from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Decoder, Field, Processor
 from tests._support.waiting import CHILD_DEADLINE, within
 from tests.contract.kernel.transport_075._support import TransportAsyncContractCase, as_module
 
@@ -45,6 +45,17 @@ class MultimodalAsyncCase(TransportAsyncContractCase):
         kwargs.setdefault('input_types', ('test/raw',))
         kwargs.setdefault('max_duration', 9.05)
         return Analyzer(name=name, session=session or samples.SizeAnalyzer, **kwargs)
+
+    def gated_analyzer(self, name='analyzer_test_gated', **kwargs):
+        """Анализатор, который в пуле держится на воротах теста (`samples.Gated`): параметры — каталог и тег ворот."""
+        from tests.contract.kernel.multimodal_manager import samples
+        return self.analyzer(name, session=samples.Gated, execution=EXECUTION_POOL_ONLY,
+                             parameters=(Field('directory', 'str'), Field('tag', 'str')), **kwargs)
+
+    @staticmethod
+    def gate(directory, tag):
+        """Параметры запуска `samples.Gated` с воротами `tag`."""
+        return {'directory': directory, 'tag': tag}
 
     def processor(self, name='processor_text_upper', session=None, **kwargs):
         from tests.contract.kernel.multimodal_manager import samples

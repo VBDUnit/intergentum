@@ -11,7 +11,8 @@ from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.multimodal import (EXECUTION_BOTH, EXECUTION_POOL_ONLY, PREFER_IN_PROCESS, PREFER_POOL, Analyzer,
                                EffectorExecutionError, ExternalClass, Field, Processor)
 from kernel.notifications import SEVERITY_INFO
-from tests._support import world
+from tests._support import world, worker_gates
+from tests._support.waiting import wait_until_async
 from tests.contract.kernel.multimodal_manager import samples
 from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module, within
 from tests.contract.kernel.transport_075._support import payload
@@ -142,20 +143,31 @@ class PoolExecutionTest(MultimodalAsyncCase):
         self.assertNotEqual((await within(where.invoke_async(raw)))['value'], world.getpid())
 
     async def test_per_effector_limit(self):
+        """Ворота вместо окон по времени (как в `KeyLimitTest`): «один эффектор — последовательно» — журнал порядка;
+        «другой эффектор — независимо» — его метка «вошёл» стоит, пока первый ещё держит ворота."""
         kernel = self.make_kernel(multimodal_pool_max_per_effector=1)
-        slow = self.register(kernel, self.analyzer('analyzer_test_slow', session=samples.Slow,
-                                                   execution=EXECUTION_POOL_ONLY,
-                                                   parameters=(Field('seconds', 'float'),)))
-        other = self.register(kernel, self.analyzer('analyzer_test_slower', session=samples.Slow,
-                                                    execution=EXECUTION_POOL_ONLY,
-                                                    parameters=(Field('seconds', 'float'),)))
+        slow = self.register(kernel, self.gated_analyzer('analyzer_test_slow'))
+        other = self.register(kernel, self.gated_analyzer('analyzer_test_slower'))
         raw = self.hot_chunk(kernel, b'x', type_hint='test/raw')
-        results = await within(asyncio.gather(slow.invoke_async(raw, {'seconds': 0.4}),
-                                              slow.invoke_async(raw, {'seconds': 0.4}),
-                                              other.invoke_async(raw, {'seconds': 0.4})))
-        first, second = sorted(r['value'] for r in results[:2])
-        self.assertLessEqual(first[1], second[0], 'один эффектор — последовательно')
-        self.assertLess(results[2]['value'][0], max(first[1], second[1]), 'другой эффектор — независимо')
+        folder = self.tmp_dir()
+        runs = [asyncio.ensure_future(effector.invoke_async(raw, self.gate(folder, tag)))
+                for effector, tag in ((slow, 's1'), (slow, 's2'), (other, 'o'))]
+        self.assertTrue(await worker_gates.wait_entered_async(folder, 'o'))
+        self.assertTrue(await wait_until_async(lambda: worker_gates.is_marked(folder, 's1.in')
+                                               or worker_gates.is_marked(folder, 's2.in')), 'кто-то из первого вошёл')
+        entered = [tag for tag in ('s1', 's2') if worker_gates.is_marked(folder, f'{tag}.in')]
+        self.assertEqual(len(entered), 1, 'второму запуску того же эффектора места нет, пока первый держит ворота')
+        self.assertFalse(worker_gates.is_marked(folder, f'{entered[0]}.out'))
+        self.assertFalse(worker_gates.is_marked(folder, 'o.out'), 'другой эффектор вошёл, пока первый держит: независимо')
+        first = entered[0]
+        second = 's2' if first == 's1' else 's1'
+        for tag in ('o', first, second):
+            worker_gates.open_gate(folder, tag)
+        results = await within(asyncio.gather(*runs))
+        self.assertEqual(sorted(r['value'] for r in results), ['o', 's1', 's2'])
+        order = [line for line in worker_gates.journal(folder) if line.startswith(('s1', 's2'))]
+        self.assertEqual(order, [f'{first}:in', f'{first}:out', f'{second}:in', f'{second}:out'],
+                         'один эффектор — последовательно')
 
     async def test_iterating_pool_session_gives_first_item_before_the_end(self):
         kernel = self.make_kernel()

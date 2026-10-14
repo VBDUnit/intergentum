@@ -4,12 +4,14 @@
 списание по остаткам, потолок аренд, простой аренды, лимит по ключу."""
 import asyncio
 
+from kernel.events import FORM_SYNC
 from kernel.notifications import SEVERITY_WARNING
 from kernel.serialization.structural import BODY_FILE_REF, RECIPIENT_PROCESS_WITHOUT_KERNEL, PackModes
-from kernel.workers import (LEFTOVER_DISCARD, LEFTOVER_WARN, MODE_IN_PROCESS, RemoteLeaseExpiredError)
-from tests._support import world
+from kernel.workers import (LEFTOVER_DISCARD, LEFTOVER_WARN, MODE_IN_PROCESS, WORKER_STOPPED, RemoteLeaseExpiredError)
+from tests._support import world, worker_gates
+from tests._support.waiting import wait_until_async
 from tests.contract.kernel.worker_pool import objects
-from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, within
+from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, as_module, within
 
 
 def _warnings(kernel, code):
@@ -111,10 +113,16 @@ class LeaseTest(WorkerAsyncCase):
     async def test_idle_lease_expires(self):
         kernel = self.make_worker_kernel()
         pool = self.pool(kernel, max_workers=1, max_free=1, lease_idle_timeout=0.3)
+        stopped = []
+        with as_module('observer'):
+            kernel.events.kernel_subscribe_atomic(WORKER_STOPPED, stopped.append, FORM_SYNC)
+        pid = await within(pool.run_async(_pid_of_new_counter))        # единственный воркер пула: его же и арендуем
         async with pool.lease_async() as lease:
             ref = await within(lease.create_async(objects.Counter))
-            pid = await within(lease.call_async(ref, 'pid'))
-            await asyncio.sleep(1.2)
+            self.assertTrue(await wait_until_async(lambda: lease.expired), 'простаивающая аренда истекла по таймеру')
+            # Сторож ставит «истекла» до убийства воркера: выход из аренды раньше конца убийства дал бы вторую
+            # остановку того же воркера. Тест ждёт событие «остановлен» — убийство закончено, порядок не от времени.
+            self.assertTrue(await wait_until_async(lambda: len(stopped) == 1), 'воркер истёкшей аренды убит')
             with self.assertRaises(RemoteLeaseExpiredError):
                 await within(lease.call_async(ref, 'add'))
         self.assertEqual(len(_warnings(kernel, 'workers.lease_expired')), 1)
@@ -175,44 +183,74 @@ class LeaseTest(WorkerAsyncCase):
 
 class KeyLimitTest(WorkerAsyncCase):
     async def test_one_key_is_serialized_other_keys_are_independent(self):
+        """Ворота вместо окон по времени: каждая задача отмечает «вошёл» и держится, пока тест не откроет ей ворота.
+        «Другой ключ шёл одновременно» — обе метки «вошёл» стоят при закрытых воротах (ни один не вышел); «один ключ
+        последовательно» — в журнале порядка вход второго задачи ключа `a` строго после выхода первой."""
         kernel = self.make_worker_kernel()
         pool = self.pool(kernel, max_workers=3, max_free=3, max_per_key=1)
-        windows = await within(asyncio.gather(
-            pool.run_async(objects.window, (0.4,), key='a'),
-            pool.run_async(objects.window, (0.4,), key='a'),
-            pool.run_async(objects.window, (0.4,), key='b')))
-        (a1, a2, b) = windows
-        first, second = sorted((a1, a2))
-        self.assertLessEqual(first[1], second[0], 'задачи одного ключа не перекрываются')
-        self.assertTrue(b[0] < max(a1[1], a2[1]), 'другой ключ шёл одновременно')
+        folder = self.tmp_dir()
+        runs = {tag: asyncio.ensure_future(pool.run_async(worker_gates.hold, (folder, tag, tag), key=key))
+                for tag, key in (('a1', 'a'), ('a2', 'a'), ('b', 'b'))}
+        self.assertTrue(await worker_gates.wait_entered_async(folder, 'b'))
+        self.assertTrue(await wait_until_async(lambda: worker_gates.is_marked(folder, 'a1.in')
+                                               or worker_gates.is_marked(folder, 'a2.in')), 'кто-то из ключа a вошёл')
+        entered = [tag for tag in ('a1', 'a2') if worker_gates.is_marked(folder, f'{tag}.in')]
+        self.assertEqual(len(entered), 1, 'второй задаче ключа a места нет, пока первая держит ворота')
+        self.assertFalse(worker_gates.is_marked(folder, f'{entered[0]}.out'))
+        self.assertFalse(worker_gates.is_marked(folder, 'b.out'), 'ключ b вошёл, пока a держит: шли одновременно')
+        first = entered[0]
+        second = 'a2' if first == 'a1' else 'a1'
+        worker_gates.open_gate(folder, 'b')
+        worker_gates.open_gate(folder, first)
+        worker_gates.open_gate(folder, second)
+        self.assertEqual(sorted(await within(asyncio.gather(*runs.values()))), ['a1', 'a2', 'b'])
+        order = [line for line in worker_gates.journal(folder) if line.startswith(('a1', 'a2'))]
+        self.assertEqual(order, [f'{first}:in', f'{first}:out', f'{second}:in', f'{second}:out'],
+                         'задачи одного ключа не перекрываются')
         self.assertEqual(pool.key_count(), 0, 'учёт ключей не растёт')
 
     async def test_key_limit_applies_to_leases(self):
+        """Первая аренда держится на воротах: вторая обязана ждать ключ, пока ворота закрыты, — окно задано сигналом
+        теста, а не длительностью работы."""
         kernel = self.make_worker_kernel()
         pool = self.pool(kernel, max_workers=2, max_free=2, max_per_key=1)
+        folder = self.tmp_dir()
         order = []
 
         async def leased(tag):
             async with pool.lease_async(key='k') as lease:
                 order.append(('in', tag))
-                await within(lease.run_async(objects.window, (0.3,)))
+                await within(lease.run_async(worker_gates.hold, (folder, tag, tag)))
                 order.append(('out', tag))
 
-        await within(asyncio.gather(leased(1), leased(2)))
+        runs = [asyncio.ensure_future(leased(tag)) for tag in ('first', 'second')]
+        self.assertTrue(await wait_until_async(lambda: worker_gates.is_marked(folder, 'first.in')
+                                               or worker_gates.is_marked(folder, 'second.in')), 'кто-то из аренд вошёл')
+        entered = [tag for tag in ('first', 'second') if worker_gates.is_marked(folder, f'{tag}.in')]
+        self.assertEqual(len(entered), 1, 'вторая аренда ключа ждёт, пока первая держит ворота')
+        self.assertEqual(order, [('in', entered[0])])
+        for tag in ('first', 'second'):
+            worker_gates.open_gate(folder, tag)
+        await within(asyncio.gather(*runs))
         self.assertEqual([kind for kind, _ in order], ['in', 'out', 'in', 'out'])
         self.assertEqual(pool.key_count(), 0)
+
 
     async def test_cancelled_waiter_does_not_leak_key(self):
         kernel = self.make_worker_kernel()
         pool = self.pool(kernel, max_workers=2, max_free=2, max_per_key=1)
-        busy = asyncio.ensure_future(pool.run_async(objects.window, (0.6,), key='k'))
-        await asyncio.sleep(0.1)
-        waiter = asyncio.ensure_future(pool.run_async(objects.window, (0.1,), key='k'))
-        await asyncio.sleep(0.1)
+        folder = self.tmp_dir()
+        busy = asyncio.ensure_future(pool.run_async(worker_gates.hold, (folder, 'busy'), key='k'))
+        self.assertTrue(await worker_gates.wait_entered_async(folder, 'busy'), 'ключ k занят работающей задачей')
+        waiter = asyncio.ensure_future(pool.run_async(worker_gates.hold, (folder, 'waiter'), key='k'))
+        for _ in range(3):
+            await asyncio.sleep(0)                  # даём ждущему встать в очередь по ключу; отмена верна в любой точке
         waiter.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await waiter
+        worker_gates.open_gate(folder, 'busy')
         await within(busy)
+        self.assertFalse(worker_gates.is_marked(folder, 'waiter.in'), 'ждущий по ключу в тело не входил')
         self.assertEqual(pool.key_count(), 0)
 
 

@@ -11,7 +11,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.multimodal import (END_OF_STREAM, AsyncEffectorSession, AsyncSingleShotSession, EffectorSession,
                                SingleShotSession)
-from tests._support import world
+from tests._support import world, worker_gates
 
 
 async def _body(chunk):
@@ -68,6 +68,14 @@ class Slow(SingleShotSession):
         start = world.monotonic()
         world.sleep(parameters['seconds'])
         return {'value': [start, world.monotonic()]}
+
+
+class Gated(SingleShotSession):
+    """Работает, пока тест не откроет ворота `tag` в каталоге `directory`: окно исполнения — не время, а сигнал теста
+    (`tests/_support/worker_gates.py`). Результат — тег."""
+
+    def process(self, input, parameters):
+        return {'value': worker_gates.hold(parameters['directory'], parameters['tag'], parameters['tag'])}
 
 
 class Silent(EffectorSession):

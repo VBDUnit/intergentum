@@ -10,7 +10,7 @@ from kernel.serialization.structural import BODY_FILE_REF, RECIPIENT_PROCESS_WIT
 from kernel.workers import (OUTCOME_DIED, OUTCOME_FAILED, OUTCOME_OK, OUTCOME_TIMEOUT, STOP_EMERGENCY, STOP_GRACEFUL,
                             STOP_HYBRID, RemoteTaskError, RemoteTaskTimeoutError, RemoteWorkerBusyError,
                             RemoteWorkerDiedError, RemoteWorkerStoppedError)
-from tests._support import world
+from tests._support import world, worker_gates
 from tests.contract.kernel.worker_pool import lazy_target, samples
 from tests.contract.kernel.worker_pool._support import LAZY_TARGET, WorkerAsyncCase, as_module, within
 from tests.contract.kernel.transport_075._support import payload
@@ -18,6 +18,12 @@ from tests.contract.sync._support import QUANTUM, deadline_sanity
 
 
 class ProcessWorkerTest(WorkerAsyncCase):
+    @staticmethod
+    async def _warm_up(worker):
+        """Первая задача воркера платит за запуск процесса и импорт модуля образцов; таймаут задачи отсчитывается от
+        отправки, поэтому тесты «убит по таймауту» сначала прогревают воркер, а не ставят таймаут на импорт."""
+        await within(worker.run_async(samples.add, (1, 1)))
+
     async def test_result_lives_in_another_process_and_import_is_lazy(self):
         kernel = self.make_worker_kernel()
         worker = self.worker(kernel)
@@ -82,6 +88,7 @@ class ProcessWorkerTest(WorkerAsyncCase):
     async def test_timeout_kills_and_never_repeats(self):
         kernel = self.make_worker_kernel()
         worker = self.worker(kernel)
+        await self._warm_up(worker)
         witness = os.path.join(self.tmp_dir(), 'witness.txt')
         outcomes = []
         with self.assertRaises(RemoteTaskTimeoutError):
@@ -113,18 +120,23 @@ class ProcessWorkerTest(WorkerAsyncCase):
     async def test_last_progress_mark_rides_in_the_timeout_error(self):
         kernel = self.make_worker_kernel()
         worker = self.worker(kernel)
+        await self._warm_up(worker)
         with self.assertRaises(RemoteTaskTimeoutError) as caught:
             await within(worker.run_async(samples.mark_then_hang, (['шаг 1', 'шаг 2'],), timeout=QUANTUM * 50))
         self.assertEqual(caught.exception.last_mark, 'шаг 2')
         self.assertIn('шаг 2', str(caught.exception))
 
     async def test_one_task_at_a_time(self):
+        """Первая задача держится на воротах и отмечает «вошёл»: «воркер занят» проверяется, когда она заведомо внутри,
+        а не через пять миллисекунд после старта."""
         kernel = self.make_worker_kernel()
         worker = self.worker(kernel)
-        first = asyncio.ensure_future(worker.run_async(samples.sleep_then, (0.5, 'первая')))
-        await asyncio.sleep(QUANTUM)
+        folder = self.tmp_dir()
+        first = asyncio.ensure_future(worker.run_async(worker_gates.hold, (folder, 'first', 'первая')))
+        self.assertTrue(await worker_gates.wait_entered_async(folder, 'first'), 'первая задача вошла в воркер')
         with self.assertRaises(RemoteWorkerBusyError):
             await worker.run_async(samples.add, (1, 1))
+        worker_gates.open_gate(folder, 'first')
         await within(worker.wait_idle_async(deadline_sanity(), QUANTUM))
         self.assertEqual(await first, 'первая')
         await within(worker.wait_idle_async(deadline_sanity(), QUANTUM))   # без задачи — сразу
@@ -166,8 +178,9 @@ class ProcessWorkerStopTest(WorkerAsyncCase):
         kernel = self.make_worker_kernel()
         worker = self.worker(kernel)
         pid = await within(worker.run_async(samples.report_pid))
-        hung = asyncio.ensure_future(worker.run_async(samples.sleep_then, (3600, 'никогда')))
-        await asyncio.sleep(QUANTUM * 5)
+        folder = self.tmp_dir()
+        hung = asyncio.ensure_future(worker.run_async(worker_gates.hold, (folder, 'hung', 'никогда')))   # ворота не открываются
+        self.assertTrue(await worker_gates.wait_entered_async(folder, 'hung'), 'задача внутри воркера и не кончится')
         code = await within(worker.stop_async(STOP_HYBRID, timeout=QUANTUM * 25))
         self.assertNotEqual(code, 0)
         self.assertFalse(self._alive(kernel, pid))

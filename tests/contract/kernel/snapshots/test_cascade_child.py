@@ -43,7 +43,10 @@ class MirrorContextsTest(CascadeAsyncContractCase):
         parent.send_object(CaptureCommand(CONTEXT, ACTION_CREATE, settings=_settings()))
         self.assertTrue(await wait_until_async(lambda: kernel.snapshots.contexts_count() == 1))
         parent.send_object(CaptureCommand(CONTEXT, ACTION_CREATE, settings=_settings()))
-        await asyncio.sleep(0.2)
+        # Команды зеркала исполняются строго по очереди одним исполнителем: «обновить», разобранное после повтора
+        # «создать», доказывает, что повтор уже разобран (шлагбаум вместо сна на 0,2 с).
+        parent.send_object(CaptureCommand(CONTEXT, ACTION_UPDATE, changes={'facts_period': 0.25}))
+        self.assertTrue(await wait_until_async(lambda: kernel.snapshots.mirror_context(CONTEXT).settings.facts_period == 0.25))
         self.assertEqual(kernel.snapshots.contexts_count(), 1, 'повтор «создать» — тишина')
         mirror = kernel.snapshots.mirror_context(CONTEXT)
         self.assertEqual(mirror.owner, 'kernel')
@@ -77,8 +80,11 @@ class MirrorContextsTest(CascadeAsyncContractCase):
         parent.send_object(CaptureCommand(CONTEXT, ACTION_UPDATE, changes={'facts_period': 0.25}))
         self.assertTrue(await wait_until_async(lambda: kernel.snapshots.mirror_context(CONTEXT).settings.facts_period == 0.25))
         parent.send_object(CaptureCommand('capture_nobody', ACTION_CAPTURE, request=REQUEST_ANY))
-        await asyncio.sleep(0.2)
-        self.assertEqual([u for u in await parent.units_async(0.1) if is_child_frame()(u)], [],
+        # Шлагбаум: «снять» для известного зеркала идёт в той же очереди после команды незнакомому; кадр известного
+        # пришёл — значит, незнакомая разобрана, и всё, что она могла отправить, уже стоит в потоке перед ним.
+        parent.send_object(CaptureCommand(CONTEXT, ACTION_CAPTURE, request=REQUEST_ANY))
+        await self._frame(parent, FRAME_P, )
+        self.assertEqual([u for u in await parent.units_async(0) if is_child_frame()(u)], [],
                          'команда незнакомому зеркалу — тишина')
         self.assert_no_warnings(kernel)
 

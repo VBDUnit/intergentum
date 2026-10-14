@@ -26,6 +26,7 @@ from kernel.multimodal import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUT
                                EffectorChainError, EffectorExecutionError, Encoder, Field, Generator, Processor,
                                SyncAttemptRefusedError)
 from tests._support import world
+from tests._support.waiting import wait_until_async
 from tests.contract.kernel.multimodal_manager import matrix_model as model
 from tests.contract.kernel.multimodal_manager import matrix_sessions as sessions
 from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module, within
@@ -590,7 +591,10 @@ class ChainMatrixTest(ChainMatrixCase, ResidueCheck):
         await within(iterator.__anext__())
         with as_module('demo'):
             deleting = asyncio.ensure_future(kernel.multimodal.kernel_delete_effector_async(target.name))
-        await asyncio.sleep(0.2)
+        # Ожидание удаления — предикат состояния, не сон: ячейка звена закрыта, значит удаление уже встало на ожидание.
+        # Цепочка держит звено до конца итерации ниже, поэтому «удаление не завершилось» верно при любых таймингах.
+        self.assertTrue(await wait_until_async(lambda: kernel.multimodal.kernel_get_effector_atomic(target.name)._state.closed),
+                        'удаление закрыло ячейку занятости звена')
         problems = []
         if deleting.done():
             problems.append('удаление завершилось, пока цепочка держит звено')

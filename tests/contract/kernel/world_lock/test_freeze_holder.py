@@ -9,6 +9,7 @@ import threading
 from kernel.entities.activity import AgentActivityParams
 from sync.threads import spawn_thread
 from tests._support.messages import token_bytes
+from tests._support.waiting import SILENCE
 from tests.contract.kernel.world_lock._support import (WAVE_DO, WAVE_DONE, WAVE_EXPIRED, WAVE_FREEZE, WAVE_FROZEN,
                                                        WAVE_THAW, WAVE_THAWED, Peer, Wave, WorldLockContractCase,
                                                        as_module, is_lock_request, token_bytes, wait_until, wave)
@@ -49,11 +50,11 @@ class FreezeHolderTest(WorldLockContractCase):
             relayed = self.wave_from(peer, WAVE_FREEZE)
             self.assertIsNotNone(relayed, '«замри» переслал держатель каждому дочернему миру')
             self.assertEqual(relayed.value.payload['token'], token)
-        self.assertFalse([u for u in source.units(0.2) if is_lock_request(u, WAVE_FREEZE)], 'источнику не возвращается')
+        self.assertFalse([u for u in source.units(SILENCE) if is_lock_request(u, WAVE_FREEZE)], 'источнику не возвращается')
         name, _held = kernel.lock.current_operation()
         self.assertEqual(name, HOLD, 'замок держит операция держателя')
         probe = self._atomic_from_thread(kernel)
-        self.assertFalse(wait_until(lambda: probe.is_done(), 0.3), 'атомарная операция ждёт: мир стоит')
+        self.assertFalse(wait_until(lambda: probe.is_done(), SILENCE), 'атомарная операция ждёт: мир стоит')
         source.send_object(wave(WAVE_THAW, token=token))
         thawed = self.wave_from(source, WAVE_THAWED)
         self.assertEqual(thawed.value.payload['token'], token)
@@ -119,7 +120,7 @@ class FreezeHolderTest(WorldLockContractCase):
             with as_module('tester'):
                 return kernel.activities.kernel_create_agent_room_atomic(None, AgentActivityParams())
         creation = spawn_thread(create, sanity=deadline_sanity(), name='late_room')
-        self.assertFalse(wait_until(lambda: creation.is_done(), 0.3), 'создание комнаты ждёт: мир стоит')
+        self.assertFalse(wait_until(lambda: creation.is_done(), SILENCE), 'создание комнаты ждёт: мир стоит')
         self.assertEqual(kernel.lock.current_operation()[0], HOLD)
         source.send_object(wave(WAVE_THAW, token=token))
         self.assertIsNotNone(self.wave_from(source, WAVE_THAWED))
@@ -164,7 +165,7 @@ class HolderAcquisitionTest(WorldLockContractCase):
         kernel, peers, source, release, worker = self._busy_kernel()
         token = token_bytes()
         source.send_object(wave(WAVE_FREEZE, token=token, self_release=5.0))
-        self.assertIsNone(self.wave_from(source, WAVE_FROZEN, 0.3), 'замок занят — «залочился» нет')
+        self.assertIsNone(self.wave_from(source, WAVE_FROZEN, SILENCE), 'замок занят — «залочился» нет')
         source.send_object(wave(WAVE_THAW, token=token))                # инициатор отменил, не дождавшись
         thawed = self.wave_from(source, WAVE_THAWED, 3.0)
         self.assertIn('NotFrozenError', thawed.value.payload['error'], 'незамерший мир честно отвечает на «отомри»')
@@ -172,7 +173,7 @@ class HolderAcquisitionTest(WorldLockContractCase):
         self.assertIn('error', frozen.value.payload, 'на «замри» — отказ, не «залочился» задним числом')
         release.set()
         worker.result(deadline_sanity())
-        self.assertFalse([u for u in peers[0].units(0.3) if is_lock_request(u, WAVE_FREEZE)],
+        self.assertFalse([u for u in peers[0].units(SILENCE) if is_lock_request(u, WAVE_FREEZE)],
                          'детям «замри» не переслано: мир так и не замер')
         self.assertTrue(wait_until(lambda: kernel.lock.current_operation() is None))
         self.assertEqual(self.notifications(kernel, 'world_lock.self_released', 'WARNING'), ())
@@ -185,12 +186,12 @@ class HolderAcquisitionTest(WorldLockContractCase):
         self.assertIn('error', frozen.value.payload, 'длительность вышла до захвата — отказ')
         release.set()
         worker.result(deadline_sanity())
-        self.assertFalse([u for u in peers[0].units(0.3) if is_lock_request(u, WAVE_FREEZE)])
+        self.assertFalse([u for u in peers[0].units(SILENCE) if is_lock_request(u, WAVE_FREEZE)])
         self.assertTrue(wait_until(lambda: kernel.lock.current_operation() is None))
         self.assertTrue(wait_until(lambda: self.notifications(kernel, 'world_lock.freeze_refused', 'WARNING')),
                         'отказ замереть — WARNING (оповещение рождается под замком, потому после его освобождения)')
         self.assertEqual(self.notifications(kernel, 'world_lock.self_released', 'WARNING'), ())
-        self.assertIsNone(self.wave_from(source, WAVE_EXPIRED, 0.3), '«отмер» — только у замиравшего мира')
+        self.assertIsNone(self.wave_from(source, WAVE_EXPIRED, SILENCE), '«отмер» — только у замиравшего мира')
 
     def test_two_freezes_from_two_channels_make_one_holder(self):
         kernel, _ = self.make_lock_kernel()

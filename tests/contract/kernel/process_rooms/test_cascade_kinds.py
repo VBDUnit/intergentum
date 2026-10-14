@@ -144,9 +144,10 @@ class CascadeKindsSplitTest(ChannelsAsyncContractCase):
         peer.send_object(_apply())
         peer.send_object(ChildFrame('capture_1', FRAME_I, 1, None, b'\x19'))
         peer.send_object(CaptureCommand('capture_1', ACTION_RELEASE))
+        peer.send_object(_apply())                  # шлагбаум: владельцу дойдёт и второй, значит, ядерные уже разобраны
         got = await asyncio.wait_for(channel.pop_owner_object_async(), DEADLINE)
         self.assertIsInstance(got, ApplySnapshot)
         self.assertEqual(got, _apply())
-        await asyncio.sleep(0.2)
+        self.assertEqual(await asyncio.wait_for(channel.pop_owner_object_async(), DEADLINE), _apply())
         self.assertEqual(channel.owner_objects_pending(), 0, 'ядерные объекты каскада к владельцу не попадают')
         self.assertEqual(channel.messages_pending(), 0)

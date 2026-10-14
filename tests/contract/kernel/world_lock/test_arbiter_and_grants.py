@@ -6,6 +6,7 @@ import asyncio
 
 from kernel.world_lock import (Arbiter, GrantToken, WorldLockNestedError, WorldLockTimeoutError,
                                WorldLockTokenError)
+from tests._support import world
 from tests.contract.kernel.world_lock._support import (LOCK_SETTINGS, QUEUE_TIMEOUT, WAVE_FREEZE, WAVE_FROZEN,
                                                        WAVE_GRANT, WAVE_RELEASE, WAVE_REQUEST, WAVE_THAW, WAVE_THAWED,
                                                        WAVE_WITHDRAW, WorldLockAsyncContractCase,
@@ -197,7 +198,11 @@ class RootDoorsTest(WorldLockAsyncContractCase):
         withdraw = await self.wave_from_async(up, WAVE_WITHDRAW, token=mine)
         self.assertIsNotNone(withdraw, 'отзыв ушёл вверх с тем же токеном')
         up.send_object(wave(WAVE_GRANT, token=mine))                    # запоздалый грант
-        await asyncio.sleep(0.1)
+        # Шлагбаум вместо сна: запрос «отомри» с чужим токеном идёт за грантом в том же потоке канала, и ответ на него
+        # (мир не замирал — честная ошибка) доказывает, что грант уже разобран.
+        barrier = token_bytes()
+        up.send_object(wave(WAVE_THAW, token=barrier))
+        self.assertIsNotNone(await self.wave_from_async(up, WAVE_THAWED, token=barrier), 'запоздалый грант разобран')
         self.assertIsNone(kernel.world_lock.debug_snapshot()['grant'], 'запоздалый грант не принят')
         with self.assertRaises(WorldLockTokenError):
             with as_module('tester'):
@@ -265,10 +270,13 @@ class GrantEdgesTest(WorldLockAsyncContractCase):
         self.assertEqual(sum(isinstance(result, WorldLockNestedError) for result in results), 1)
 
     async def test_a_grant_past_its_deadline_by_own_clock_is_refused_before_the_arbiter_notices(self):
-        kernel, _ = self.make_lock_kernel()
+        # Запас арбитра велик (5 с), дедлайн гранта мал: «свой дедлайн вышел, у арбитра — нет» верно при любых таймингах,
+        # окна между двумя малыми числами нет.
+        kernel, _ = self.make_lock_kernel(world_lock_expiry_margin=5.0, world_lock_self_release=8.0)
+        asked_at = world.monotonic()
         with as_module('tester'):
             token = await kernel.world_lock.kernel_world_lock_acquire_async(QUEUE_TIMEOUT, 0.05)
-        await asyncio.sleep(0.1)                                           # дедлайн гранта вышел, запас арбитра — нет
+        self.assertTrue(await wait_until_async(lambda: world.monotonic() > asked_at + 0.05), 'дедлайн гранта вышел')
         self.assertEqual(kernel.world_lock._arbiter.holder, token.value, 'арбитр ещё считает его держателем')
         with self.assertRaises(WorldLockTokenError):
             kernel.world_lock._check_own_token(token)

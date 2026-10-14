@@ -7,6 +7,7 @@
 import asyncio
 
 from kernel.workers import RemoteWorkerStoppedError, STOP_EMERGENCY
+from tests._support import worker_gates
 from tests.contract.kernel.worker_pool import objects, samples
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, within
 
@@ -41,9 +42,11 @@ class PostAlwaysTest(WorkerAsyncCase):
         pool = self.pool(kernel, max_workers=1, max_free=1, leftover_policy='warn')
         scope = pool.lease_async()
         lease = await within(scope.__aenter__())
-        await within(lease.create_async(objects.SlowToDelete))             # остаток: очистка аренды будет долгой
+        folder = self.tmp_dir()
+        await within(lease.create_async(objects.SlowToDelete, (folder,)))   # остаток: очистка аренды будет долгой
         closing = asyncio.ensure_future(scope.__aexit__(None, None, None))
-        await asyncio.sleep(0.15)
+        self.assertTrue(await worker_gates.wait_entered_async(folder, 'cleanup'),
+                        'очистка дошла до удаления остатка и держится на воротах: отмена придёт строго посреди неё')
         closing.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await closing
