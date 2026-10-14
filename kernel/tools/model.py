@@ -36,6 +36,8 @@ STOP_UNLOADED = 'unloaded'
 STOP_SHUTDOWN = 'shutdown'
 #: Стадии записи исполнения (арх 020 §3).
 STAGE_WAITING_LOOP = 'waiting_loop'
+#: Тул родился на паузе мира: запуск тела модуля (и функции-проверки) ждёт снятия (ТЗ 1.15з §2.4; вердикт 3).
+STAGE_WAITING_RESUME = 'waiting_resume'
 STAGE_CHECKING = 'checking'
 STAGE_RUNNING = 'running'
 STAGE_FINISHING = 'finishing'

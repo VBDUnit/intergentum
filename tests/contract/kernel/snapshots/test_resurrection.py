@@ -180,6 +180,27 @@ class ResurrectionTest(_ResurrectionMixin, SnapshotsAsyncContractCase):
         self.assertEqual(state.RESTORE_CALLS[-1][1], ({'delta': 2}, {'delta': 1}))
         self.assertEqual(state.COUNT, 4)
 
+    async def test_resurrected_module_bodies_wait_for_the_resume(self):
+        """Загрузка — движок, идёт под паузой; воскрешённые тела модулей и их функции-проверки — мир: на паузе не
+        начинаются, после снятия идут (ТЗ 1.15з §2.4; вердикт 3)."""
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        await self.world_with_tools(kernel)
+        frame = self.snapshot_i(kernel)
+        state.BODY_RUNS.clear()
+        checks = len(state.CHECK_CALLS)
+        kernel.globals.kernel_pause_world_atomic()
+        try:
+            outcome = await self.load_world(kernel, frame)
+            self.assertEqual(outcome.bodies, 3, 'загрузка на паузе прошла целиком')
+            await asyncio.sleep(0.4)
+            self.assertEqual(state.BODY_RUNS, [], 'на паузе воскрешённые тела не начинаются')
+            self.assertEqual(len(state.CHECK_CALLS), checks, 'и функции-проверки тоже')
+        finally:
+            kernel.globals.kernel_resume_world_atomic()
+        self.assertTrue(await self.wait_for(lambda: len(state.BODY_RUNS) >= 3), 'после снятия тела пошли')
+
     async def test_timeout_counters_are_restored(self):
         kernel = self.make_snapshot_kernel()
         self.load(kernel, SET)

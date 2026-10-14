@@ -50,7 +50,7 @@ from kernel.tools.errors import (ExecutionAliveError, NotInToolBodyError, Restor
                                  ToolRegistrationError)
 from kernel.tools.model import (ABSENT, ADDITIONAL_TOOLS_DESCRIPTION, ADDITIONAL_TOOLS_GROUP, CHUNKS, OUTCOME_ERROR,
                                 OUTCOME_RESULT, OUTCOME_STOPPED, OUTCOME_VOID, STAGE_CHECKING, STAGE_FINISHING,
-                                STAGE_RUNNING, STAGE_WAITING_LOOP, STOP_CANCELLED, STOP_DELETED, STOP_SHUTDOWN,
+                                STAGE_RUNNING, STAGE_WAITING_LOOP, STAGE_WAITING_RESUME, STOP_CANCELLED, STOP_DELETED, STOP_SHUTDOWN,
                                 STOP_TIMEOUT, STOP_UNLOADED, TEXT, TOOL_BODY_FINISHED_AFTER_DELETE, TOOL_FINISHED,
                                 GroupInfo, RoomAgentRootCreateParameters, RoomToolChanges, RoomToolInfo,
                                 RoomToolRootCreateParameters, RunningTool, SimpleToolRegistration, Tool, ToolChanges,
@@ -110,10 +110,10 @@ class Execution:
 
     __slots__ = ('activity_id', 'tool', 'tool_name', 'owner', 'room_id', 'caller', 'launch_check', 'body',
                  'real_arguments', 'external', 'timeout', 'elapsed_ticks', 'handle', 'stage', 'stop_reason', 'started',
-                 'is_waiter', 'deferred_configure')
+                 'is_waiter', 'kernel_body', 'deferred_configure')
 
     def __init__(self, activity_id, tool, tool_name, owner, room_id, caller, launch_check, body, real_arguments,
-                 external, timeout, is_waiter=False):
+                 external, timeout, is_waiter=False, kernel_body=False):
         self.activity_id = activity_id
         self.tool = tool
         self.tool_name = tool_name
@@ -131,9 +131,17 @@ class Execution:
         self.stop_reason = None
         self.started = None
         self.is_waiter = is_waiter
+        #: Тело ставит ядро (ждун и тело удалённой комнаты, обрыв воскрешения): на паузе его запуск не держится —
+        #: это движок, не работа агентов (вердикт 8 ТЗ 1.15з); функция-проверка модуля держится всегда.
+        self.kernel_body = kernel_body or is_waiter
         #: У ждуна комнаты с корнем-агентом и функцией-проверкой: `(комнатный тул, аргументы вызова)` — настройка
         #: корневой отложена до успеха проверки (приложение §4а); иначе `None`.
         self.deferred_configure = None
+
+    @property
+    def holds_on_pause(self):
+        """Запуск ждёт снятия паузы: тело модуля или функция-проверка модуля (ТЗ 1.15з §2.4)."""
+        return not self.kernel_body or self.launch_check is not None
 
     def snapshot(self):
         return RunningTool(self.activity_id, self.tool_name, self.owner, self.room_id, self.started, self.stage,
@@ -923,6 +931,11 @@ class KernelToolManager(KernelSubsystem):
         language = self._language()
         name = self._display_name(execution, language)
         try:
+            if execution.holds_on_pause and self._kernel.globals.kernel_is_world_paused_atomic():
+                # Строгая пауза (арх 020; вердикт 3 ТЗ 1.15з): тул, родившийся на паузе, не начинает работать до
+                # снятия; ожидание отменяемо — снос и отмена проходят сквозь паузу штатным финалом «остановлен».
+                execution.stage = STAGE_WAITING_RESUME
+                await self._kernel.globals.kernel_wait_world_resumed_async()
             with frame_scope(frame), allowed_acts_scope(('*',) if execution.external else ()):
                 allowed = True
                 if execution.launch_check is not None:
@@ -1085,7 +1098,8 @@ class KernelToolManager(KernelSubsystem):
         if self._kernel.globals.kernel_is_world_paused_atomic():
             return
         for execution in self._executions.values_snapshot():
-            if execution.timeout == 0 or execution.stop_reason is not None or execution.stage == STAGE_WAITING_LOOP:
+            if (execution.timeout == 0 or execution.stop_reason is not None
+                    or execution.stage in (STAGE_WAITING_LOOP, STAGE_WAITING_RESUME)):
                 continue
             execution.elapsed_ticks += 1
             # Счётчик — в тактах тикера; дедлайн — таймаут в секундах, переведённый в такты (1 Гц: такт = секунда).
@@ -1105,14 +1119,15 @@ class KernelToolManager(KernelSubsystem):
                      if execution.timeout)
 
     @atomic_operation('tools.restore_execution')
-    def kernel_restore_execution_atomic(self, activity, body, launch_check, elapsed_ticks):
+    def kernel_restore_execution_atomic(self, activity, body, launch_check, elapsed_ticks, kernel_body=False):
         """Воскрешение исполнения влитой из снимка инструментальной активности (1.15в; записка §8.4; арх 090 §3) —
         только ядру (`KERNEL_ONLY_DOORS`): запись исполнения под именем и владельцем из записи активности (тул может
         быть не зарегистрирован — тогда без тула, без флага внешнего взаимодействия и с вечным таймаутом), тело —
         готовая функция-корутина без аргументов (у комнаты — `None`: ждун ядра; у удалённой оболочки — тело удалённой
         комнаты подсистемы комнат либо обрыв, 1.15д, с именованным аргументом `room_id`), функция-проверка —
         возвращённая событием, счётчик таймаута — из состояния ядра в кадре. Задача-обвязка ставится из
-        отсоединённого контекста без кадра вливания — внутри тела `kernel_is_snapshot_loading_atomic()` ложь."""
+        отсоединённого контекста без кадра вливания — внутри тела `kernel_is_snapshot_loading_atomic()` ложь.
+        `kernel_body` — тело дало ядро (обрыв воскрешения): на паузе его запуск не держится (ТЗ 1.15з, вердикт 8)."""
         if not isinstance(activity, ToolActivity):
             raise TypeError(f'воскрешается инструментальная активность, получено {type(activity).__name__}')
         found, current = self._executions.try_get(activity.id)
@@ -1133,7 +1148,7 @@ class KernelToolManager(KernelSubsystem):
                     raise TypeError('тело воскрешённой активности — функция-корутина без аргументов')
                 execution = Execution(activity.id, tool, activity.tool_name, activity.tool_owner, activity.room_id,
                                       caller, launch_check, body, {}, tool.external if tool is not None else False,
-                                      self._effective_timeout(tool) if tool is not None else 0)
+                                      self._effective_timeout(tool) if tool is not None else 0, kernel_body=kernel_body)
                 self._register_execution(execution)
         found, execution = self._executions.try_get(activity.id)
         execution.elapsed_ticks = int(elapsed_ticks)

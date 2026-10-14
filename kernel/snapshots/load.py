@@ -615,13 +615,14 @@ class SnapshotLoader:
         return None, False
 
     def _body_for(self, activity, index):
-        """Тело воскрешения: пер-туловая тройка владельца либо спец-корутина ядра."""
+        """Тело воскрешения `(тело, функция-проверка, тело ли ядра)`: пер-туловая тройка владельца либо спец-корутина
+        ядра (обрыв — тело ядра: на паузе мира его запуск не держится, ТЗ 1.15з, вердикт 8)."""
         language = self._kernel.language
         name = activity.tool_name
         owner = activity.tool_owner
         check, allowed = self._launch_check_for(activity)
         if not allowed:
-            return _aborting_body(texts.pick(texts.RESTORE_CHECK_MISSING, language).format(name=name)), None
+            return _aborting_body(texts.pick(texts.RESTORE_CHECK_MISSING, language).format(name=name)), None, True
         modules = self._kernel.modules
         _owner, i_state, p_states = self._world.tool_states.get(activity.id.value, (owner, None, ()))
         outcome = modules.call_state(owner, 'restore_tool_state', activity, i_state, tuple(p_states), self._params) \
@@ -630,7 +631,8 @@ class SnapshotLoader:
             self._notify(SEVERITY_WARNING, 'snapshots.restore_owner_missing',
                          f'тул «{name}» (активность {activity.id.value}) принадлежал модулю «{owner}»; модуль '
                          f'«{owner}» не загружен — исполнение завершается с ошибкой')
-            return _aborting_body(texts.pick(texts.RESTORE_OWNER_MISSING, language).format(name=name, owner=owner)), check
+            return (_aborting_body(texts.pick(texts.RESTORE_OWNER_MISSING, language).format(name=name, owner=owner)),
+                    check, True)
         body, seconds, error = outcome
         self._manager.report_state_call('тул', f'{owner}:{name}', seconds, error)
         if body is STATE_MISSING or not inspect.iscoroutinefunction(body):
@@ -639,8 +641,8 @@ class SnapshotLoader:
                          f'модуль «{owner}» не дал тела для восстановления тула «{name}» (активность '
                          f'{activity.id.value}): {detail}')
             return _aborting_body(texts.pick(texts.RESTORE_BODY_INVALID, language).format(
-                name=name, owner=owner, error=detail)), check
-        return body, check
+                name=name, owner=owner, error=detail)), check, True
+        return body, check, False
 
     def _resurrect(self):
         params = self._params
@@ -659,11 +661,11 @@ class SnapshotLoader:
                 body = self._shell_body(activity) if isinstance(activity, RemoteRoomActivity) else None
                 tools.kernel_restore_execution_atomic(activity, body, check, ticks)
                 continue
-            body, check = self._body_for(activity, index)
+            body, check, kernel_body = self._body_for(activity, index)
             if index >= threshold and factor > 0:
                 share = int.from_bytes(process_random_bytes(_RANDOM_BYTES), 'big') / _RANDOM_SPAN
                 body = _jittered_body(body, share * factor * index)
-            tools.kernel_restore_execution_atomic(activity, body, check, ticks)
+            tools.kernel_restore_execution_atomic(activity, body, check, ticks, kernel_body=kernel_body)
             self._bodies += 1
             index += 1
 
