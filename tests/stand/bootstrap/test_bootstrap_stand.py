@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""ТЗ 1.14 §4 п.14 (бутстрап §4, §13–§16; концепт «Связь с внешним миром», «Конец входа», «Завершение»): захват
-канала в `init`; корень из настроек (тул / агент) и из `launch_params`; проекция с фильтром эха; конец входа без
-`keep_alive` — снос корневой и выход; с `keep_alive` — комната живёт; `finish` — снос; смерть корневой — остановка
-с кодом 0; неудача создания корневой — CRITICAL и ненулевой код; таймаут ожидания `launch_params` — ERROR и ненулевой
-код. Настоящие процессы `python -m launch.main`."""
+"""ТЗ 1.14 §4 п.14 и записка `design_bootstrap_and_run.md` §3, §5: захват канала в `init`; корень из настроек (тул /
+агент) и из `launch_params`; наружу — только сообщения, написанные корневой (запись вызова тула — тоже, пока её не
+затенили `override_stdio_integration`); фильтр эха; конец входа — по настройкам `[eof]` (агент кончается, тул
+отменяется, не послушался — снос по таймауту; без отмены — комната живёт); у дочернего процесса конец входа — всегда
+отмена и снос по таймауту; `finish` — снос; Run кончается вместе с главной комнатой; неудача создания корневой —
+CRITICAL и ненулевой код; таймаут ожидания `launch_params` и закрытие канала до него — ERROR и ненулевой код. Настоящие
+процессы `python -m launch.main`."""
 import os
 import signal
 import unittest
@@ -12,6 +14,9 @@ import unittest
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
 from kernel.tools.model import OUTCOME_VOID
 from tests.stand.bootstrap._support import CHILD_DEADLINE, BootstrapStandCase
+
+#: Таймаут отмены корня в стенде: упрямец не слушает отмену, процесс обязан выйти через столько секунд сносом комнаты.
+CANCEL_TIMEOUT = 1
 from tests.stand.process_rooms._support import as_module, text, wait_until_async
 
 
@@ -32,6 +37,32 @@ class SettingsRootTest(BootstrapStandCase):
         code, stderr = await self.finish(child)
         self.assertEqual(code, 0, stderr)
         self.assertIn('ответ: привет', received, 'ответ корневой — на stdout строкой текстового протокола')
+        # Многострочное сообщение текстовый протокол несёт одной строкой (переводы строк — `\v`, 075).
+        self.assertTrue(any('text: привет' in line for line in received),
+                        f'запись вызова тула написана корневой — по умолчанию уходит наружу: {received}')
+
+    async def test_an_override_drops_the_call_record_and_delegates_the_rest_to_base(self):
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(extra=('boot_quiet',), **_root_tool('boot_answer', text='тихо'))
+        child = await self.spawn(kernel, modules, settings)
+        received = []
+        await self.lines_until(child, lambda lines: False, received)
+        code, stderr = await self.finish(child)
+        self.assertEqual(code, 0, stderr)
+        self.assertIn('ответ: тихо', received, 'остальное решил затенённый: ответ ушёл')
+        self.assertFalse(any('text: тихо' in line for line in received), f'запись вызова вырезало затенение: {received}')
+
+    async def test_only_what_the_root_wrote_goes_out(self):
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(**_root_tool('boot_foreign'))
+        child = await self.spawn(kernel, modules, settings)
+        received = []
+        await self.lines_until(child, lambda lines: 'своё-0905' in lines, received)
+        await self.say(child, 'стоп')
+        await self.lines_until(child, lambda lines: False, received)
+        code, stderr = await self.finish(child)
+        self.assertEqual(code, 0, stderr)
+        self.assertNotIn('чужое-1992', received, 'сообщение чужого автора в ленте корневой наружу не уходит')
 
     async def test_a_batch_into_the_root_feed_is_projected_whole_and_in_order(self):
         """ТЗ 1.15ж, пакет 1.5 (N-02, B-02): пачка сообщений одной операцией в ленту корневой — обе строки на stdout,
@@ -62,7 +93,7 @@ class SettingsRootTest(BootstrapStandCase):
         self.assertNotIn('второе', received, 'вход от stdin обратно не проецируется')
         self.assertNotIn('первое', received, 'стартовое сообщение (хвост argv) — тоже от stdin')
 
-    async def test_end_of_input_without_keep_alive_removes_the_root_and_exits_zero(self):
+    async def test_end_of_input_cancels_the_tool_root_and_exits_zero(self):
         kernel, _ = self.make_channels_kernel()
         modules, settings = self.module_set(**_root_tool('boot_echo'))
         child = await self.spawn(kernel, modules, settings)
@@ -73,15 +104,26 @@ class SettingsRootTest(BootstrapStandCase):
         code, stderr = await self.finish(child)
         self.assertEqual(code, 0, stderr)
 
-    async def test_keep_alive_root_outlives_the_end_of_input(self):
+    async def test_a_tool_root_deaf_to_cancel_is_demolished_after_the_timeout(self):
         kernel, _ = self.make_channels_kernel()
-        modules, settings = self.module_set(**_root_tool('boot_keeper'))
+        modules, settings = self.module_set(eof={'cancel_timeout': CANCEL_TIMEOUT}, **_root_tool('boot_stubborn'))
+        child = await self.spawn(kernel, modules, settings)
+        received = []
+        await self.say(child, 'слышишь')
+        await self.lines_until(child, lambda lines: 'эхо: слышишь' in lines, received)
+        await child.channel().close_write_async()
+        code, stderr = await self.finish(child)
+        self.assertEqual(code, 0, f'снос комнаты по таймауту отмены — штатный конец Run: {stderr}')
+
+    async def test_without_cancel_on_end_of_input_the_tool_root_lives_on(self):
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(eof={'cancel_tool': False}, **_root_tool('boot_echo'))
         child = await self.spawn(kernel, modules, settings)
         received = []
         await self.say(child, 'держись')
-        await self.lines_until(child, lambda lines: 'эхо: держись' in lines, received)  # метка уже стоит
+        await self.lines_until(child, lambda lines: 'эхо: держись' in lines, received)
         await child.channel().close_write_async()
-        self.assertIsNone(await child.wait_async(1.0), 'вход иссяк, но корневой есть зачем жить')
+        self.assertIsNone(await child.wait_async(1.0), 'вход иссяк, отмена выключена — корневая живёт')
         await child.kill_async(tree=True)
 
     async def test_agent_root_from_settings_gets_its_task_and_ends_with_the_input(self):
@@ -113,8 +155,18 @@ class ChannelRootTest(BootstrapStandCase):
         self.assertNotEqual(code, 0)
         self.assertIn('bootstrap.launch_params_timeout', stderr)
 
+    async def test_channel_closed_before_launch_params_is_an_error_and_a_nonzero_exit(self):
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set()
+        child = await self.spawn(kernel, modules, settings, '--stdio_protocol=native', '--root_room=channel')
+        await child.channel().close_write_async()
+        code, stderr = await self.finish(child)
+        self.assertNotEqual(code, 0)
+        self.assertIn('bootstrap.channel_closed', stderr)
+        self.assertNotIn('bootstrap.launch_params_timeout', stderr, 'закрытие канала — не таймаут')
+
     async def test_process_room_on_the_real_bootstrap_answers_and_ends_like_any_tool(self):
-        kernel = self.parent_kernel()
+        kernel = await self.parent_kernel()
         outcomes = self.finished(kernel)
         logs = self.mirror_log(kernel)
         with as_module('tester'):
@@ -127,7 +179,7 @@ class ChannelRootTest(BootstrapStandCase):
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
 
     async def test_neighbour_message_reaches_the_child_as_stdin_and_does_not_come_back(self):
-        kernel = self.parent_kernel()
+        kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'process')
@@ -146,7 +198,7 @@ class ChannelRootTest(BootstrapStandCase):
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
 
     async def test_delete_from_outside_sends_finish_and_the_child_exits(self):
-        kernel = self.parent_kernel()
+        kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'process')
@@ -163,7 +215,7 @@ class ChannelRootTest(BootstrapStandCase):
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'finish — штатный выход, не убийство по дедлайну')
 
     async def test_orphan_on_the_real_bootstrap_destroys_itself(self):
-        kernel = self.parent_kernel()
+        kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_agent_room_atomic(

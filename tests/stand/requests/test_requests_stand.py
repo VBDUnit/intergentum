@@ -36,7 +36,7 @@ class RequestsStandTest(_SnapshotsMixin, BootstrapStandCase):
         # Окно копии тела — 1 МиБ, не 1 КиБ опоры контрактных тестов: три окна сохраняют нарезку, а три тысячи окон
         # (по акту чтения и акту записи на каждое) не укладывались под нагрузкой в дедлайн удержания отправителя —
         # родитель выбрасывал единицу (тот же механизм, что у стенда толстого ответа процессной комнаты).
-        kernel = self.parent_kernel(block_chunk_size=1 << 20)
+        kernel = await self.parent_kernel(block_chunk_size=1 << 20)
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(

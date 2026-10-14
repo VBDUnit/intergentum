@@ -19,15 +19,15 @@ class ContainerTrialTest(BootstrapStandCase):
         if reason is not None:
             self.skipTest(reason)
 
-    def _parent(self):
-        return self.parent_kernel(container_enabled=True)
+    async def _parent(self):
+        return await self.parent_kernel(container_enabled=True)
 
     def _room(self, kernel, params):
         with as_module('tester'):
             return kernel.activities.kernel_create_tool_room_atomic(None, params, 'container')
 
     async def test_tool_root_inside_a_container_answers_like_a_process(self):
-        kernel = self._parent()
+        kernel = await self._parent()
         outcomes = self.finished(kernel)
         logs = self.mirror_log(kernel)
         room_id = self._room(kernel, ToolLaunchParams('boot_answer', (('text', 'из контейнера'),)))
@@ -38,7 +38,7 @@ class ContainerTrialTest(BootstrapStandCase):
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
 
     async def test_initial_snapshot_reaches_the_container_store(self):
-        kernel = self._parent()
+        kernel = await self._parent()
         with as_module('tester'):
             kernel.globals.kernel_global_set_atomic('before_container', 'есть')
         logs = self.mirror_log(kernel)
@@ -48,7 +48,7 @@ class ContainerTrialTest(BootstrapStandCase):
         self.assertIn('глобальная: есть', log, 'начальный слепок применён в своём хранилище контейнера')
 
     async def test_mirror_waves_cross_the_container_wall_both_ways(self):
-        kernel = self._parent()
+        kernel = await self._parent()
         logs = self.mirror_log(kernel)
         room_id = self._room(kernel, ToolLaunchParams('boot_wait_global', (('name', 'after_start'),)))
         log = logs[room_id]

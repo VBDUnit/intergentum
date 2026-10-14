@@ -15,7 +15,7 @@ class ChildWorldsStandTest(ProcessRoomStandCase):
         return tuple(record for record in frame.records if record.label == label)
 
     async def test_process_room_is_a_child_world_in_frames(self):
-        kernel = self.make_parent(snapshot_facts_period=PERIOD)
+        kernel = await self.parent_kernel(snapshot_facts_period=PERIOD)
         with as_module('tester'):
             from kernel.snapshots import CaptureSettings
             context = kernel.snapshots.kernel_create_capture_context_atomic(

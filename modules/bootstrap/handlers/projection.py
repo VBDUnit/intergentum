@@ -1,35 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Проекция корневой ленты на канал процесса (бутстрап §16 и справочный блок «Проекция»).
+"""Проекция ленты корневой на канал процесса (записка `design_bootstrap_and_run.md` §3.3).
 
-Механика проекции — сущность ядра `FeedProjection` (ТЗ 1.15ж, пакет 4.12; вердикт 2.2: одна на тело удалённой
-комнаты и на модуль старта): очередь вывода по политике `[stdio]`, задача-писатель с обратным давлением,
-задача-читатель, анти-эхо по построению (положенное входом проекции наружу не возвращается). Здесь — то, что у
-модуля своё: какая лента (корневая), вход — с автором `stdin` (у ребёнка-комнаты — с тем же идентификатором, «добавить,
-если нет»: перекачка родителя дедупится по id), наружу не идёт сообщение с автором `stdin`, досмотр ленты старта,
-финал корневой-тула, владельческие объекты канала (`finish` — снос корневой, `apply_snapshot` — горячая загрузка),
-конец входа: метка `bootstrap.keep_alive` у корневой — читатель гаснет, комната живёт; нет метки — снос корневой.
+Механика — сущность ядра `FeedProjection`, полученная дверью контекста над захваченным каналом: очередь вывода,
+писатель с обратным давлением, читатель, анти-эхо. Здесь — то, что у модуля своё:
+
+- **Чья лента**: корневая активность главной комнаты процесса (ядро знает её само; канон MCP-сервера — «первая
+  корневая комната всего процесса»).
+- **Что уходит наружу**: решение «автор — сама корневая» (одно правило на всех уровнях: у дочернего процесса «stdout» —
+  канал к родителю). Его можно затенить публичной функцией `override_stdio_integration`: затеняющий получает решение,
+  которое затенил, и зовёт его, когда случай не его (цепочка, как override при наследовании).
+- **Вход**: сообщение собеседника — в ленту корневой с автором `stdin`, тот же идентификатор («добавить, если нет»:
+  у ребёнка перекачка родителя дедупится по id).
+- **Лента старта и финал тула** кладутся ядром без событий «добавлено» — их отдаёт сам модуль: ленту старта сразу
+  после создания корневой (ровно столько сообщений, сколько положено при создании, — дублей с обработчиком нет по
+  построению), финал — по событию «тул завершил исполнение».
 """
 from kernel.activities import added_messages
-from kernel.channels.projection import (OVERFLOW_EVICT_OLDEST, OVERFLOW_REFUSE_NEW, FeedProjection, OutboxPolicy,
-                                        ProjectionReports)
+from kernel.channels.projection import OVERFLOW_EVICT_OLDEST, OVERFLOW_REFUSE_NEW, OutboxPolicy, ProjectionReports
 from kernel.entities.message import Message, ServiceAuthor
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from modules.bootstrap import schema, state
 
-#: Метка у корневой активности, по которой конец входа не сносит комнату (бутстрап §15; область — глобальная).
-KEEP_ALIVE = 'bootstrap.keep_alive'
-#: Квант писателя: пауза при полной очереди записи канала (обратное давление) и шаг ожидания очереди вывода.
-QUANTUM = 0.05
 
-
-def make_projection(ctx, handle, settings):
-    """Проекция над захваченным каналом процесса по настройкам `[stdio]`."""
+def make_projection(ctx, settings):
+    """Проекция над захваченным каналом по настройкам `[stdio]` — дверью ядра."""
     overflow = OVERFLOW_REFUSE_NEW if settings.stdio.overflow_policy == schema.REFUSE_NEW else OVERFLOW_EVICT_OLDEST
-    return FeedProjection('bootstrap.stdio', policy=OutboxPolicy(settings.stdio.queue_size, overflow),
-                          reports=ProjectionReports(overflow=_overflowed, not_sent=_not_sent),
-                          alive=lambda: ctx.is_alive, quantum=QUANTUM, deliver=add_from_channel,
-                          on_input_end=_input_ended, channel=handle)
+    return ctx.kernel_create_feed_projection_atomic(OutboxPolicy(settings.stdio.queue_size, overflow),
+                                                    ProjectionReports(overflow=_overflowed, not_sent=_not_sent),
+                                                    deliver=add_from_channel, on_input_end=_input_ended)
 
 
 def _overflowed(limit, evicted):
@@ -44,52 +43,106 @@ def _not_sent(message, error):
                                    f'{type(error).__name__}: {error}; вывод продолжается')
 
 
-def _is_root_feed(activity_id):
-    return activity_id is not None and activity_id in (state.ROOM_ID, state.ROOT_ID)
+def projected_root():
+    """Корневая активность главной комнаты процесса — чья лента идёт наружу; главной нет — `None`."""
+    pair = _projected_pair()
+    return pair[1] if pair is not None else None
+
+
+def _projected_pair():
+    """`(главная комната, её корневая)` или `None`: лента у них одна (арх 030 §1), в неё пишут по любому из двух id."""
+    ctx = state.CTX
+    main_room = ctx.kernel_get_main_room_atomic()
+    if main_room is None or not ctx.kernel_activity_exists_atomic(main_room):
+        return None
+    return main_room, ctx.kernel_get_activity_atomic(main_room).root_id
+
+
+# --- решение «уходит ли наружу» и его затенение ---
+
+def _base_decision(message):
+    """Решение модуля: наружу — то, что написала сама корневая."""
+    return message.author is not None and message.author == projected_root()
+
+
+def decision():
+    """Решение с затенениями: каждое следующее затенение получает предыдущее как `base`."""
+    decide = _base_decision
+    for _number, _owner, override in state.OVERRIDES.get():
+        decide = (lambda outer, inner: lambda message: outer(message, inner))(override, decide)
+    return decide
+
+
+def add_override(owner, decide):
+    """Поставить затенение поверх прежних; вернуть его номер (для снятия)."""
+    number = state.OVERRIDE_NUMBERS.increment()
+    while True:
+        current = state.OVERRIDES.get()
+        if state.OVERRIDES.compare_exchange(current, current + ((number, owner, decide),)) == current:
+            return number
+
+
+def remove_overrides(predicate):
+    """Снять затенения, на которых `predicate(номер, владелец)` истинно; вернуть, сколько снято."""
+    while True:
+        current = state.OVERRIDES.get()
+        kept = tuple(entry for entry in current if not predicate(entry[0], entry[1]))
+        if state.OVERRIDES.compare_exchange(current, kept) == current:
+            return len(current) - len(kept)
 
 
 # --- выход ---
 
-def on_root_feed_added(payload):
-    """Синхронный обработчик добавления сообщения: в ленту корневой — в очередь вывода (и всё); одиночное добавление
-    и пачка — одинаково, в порядке операции."""
+def offer(message):
+    """Сообщение ленты корневой — наружу, если так решено; очередь, потолок, анти-эхо — у проекции."""
+    if state.PROJECTION is not None and decision()(message):
+        state.PROJECTION.offer(message)
+
+
+def on_feed_added(payload):
+    """Синхронный обработчик добавления сообщения (одиночное и пачка — одинаково, в порядке операции): в ленту
+    корневой главной комнаты — к решению."""
+    if state.PROJECTION is None:
+        return None
+    pair = _projected_pair()
+    if pair is None:
+        return None
     for activity_id, message in added_messages(payload):
-        if _is_root_feed(activity_id):
+        if activity_id in pair:
             offer(message)
     return None
 
 
-def on_root_tool_finished(payload):
+def on_tool_finished(payload):
     """Финал корневой-тула кладётся без событий «добавлено» (арх 020 §2 шаг 3): его берёт «завершила исполнение» —
     последнее сообщение ленты корневой; у исхода «void» финального сообщения нет."""
     from kernel.tools.model import OUTCOME_ERROR, OUTCOME_RESULT
-    if payload.activity_id != state.ROOT_ID or payload.outcome not in (OUTCOME_RESULT, OUTCOME_ERROR):
+    if state.PROJECTION is None or payload.outcome not in (OUTCOME_RESULT, OUTCOME_ERROR):
+        return None
+    if payload.activity_id != projected_root():
         return None
     ctx = state.CTX
-    length = ctx.kernel_get_feed_length_atomic(state.ROOT_ID)
+    length = ctx.kernel_get_feed_length_atomic(payload.activity_id)
     if length:
-        offer(ctx.kernel_get_message_at_atomic(state.ROOT_ID, length - 1))
+        offer(ctx.kernel_get_message_at_atomic(payload.activity_id, length - 1))
     return None
 
 
-def offer(message):
-    """Сообщение корневой ленты — наружу: кроме автора `stdin` и уже отправленного досмотром старта; очередь, потолок,
-    анти-эхо — у проекции."""
-    if message.author is ServiceAuthor.STDIN or state.PROJECTION is None:
-        return
-    if state.STARTUP and not state.OFFERED.add(message.id):
-        return                                      # уже отправил досмотр ленты старта (или обработчик — его)
-    state.PROJECTION.offer(message)
-
-
-def offer_startup_feed():
-    """Досмотр ленты корневой сразу после создания: сообщения старта (задача агента, хвост argv) легли в ленту до того,
-    как обработчик узнал идентификаторы корневой. Дубли с обработчиком исключает отметка id «кто первым»."""
+def offer_start_feed(root_id, count):
+    """Лента старта корневой — первые `count` сообщений, положенные ядром при создании без событий «добавлено»."""
     ctx = state.CTX
-    for index in range(ctx.kernel_get_feed_length_atomic(state.ROOT_ID)):
-        offer(ctx.kernel_get_message_at_atomic(state.ROOT_ID, index))
-    state.STARTUP = False
-    state.OFFERED.clear()
+    for index in range(min(count, ctx.kernel_get_feed_length_atomic(root_id))):
+        offer(ctx.kernel_get_message_at_atomic(root_id, index))
+
+
+def resync_feed(root_id):
+    """Сверка зеркала после горячей загрузки снимка: лента новой корневой — вверх целиком, мимо решения (у родителя
+    зеркало дедупит по идентификаторам; это не вывод корневой, а замена мира, которую родитель сам заказал)."""
+    ctx = state.CTX
+    if state.PROJECTION is None:
+        return
+    for index in range(ctx.kernel_get_feed_length_atomic(root_id)):
+        state.PROJECTION.offer(ctx.kernel_get_message_at_atomic(root_id, index))
 
 
 # --- вход ---
@@ -100,65 +153,14 @@ def _as_stdin(message):
 
 
 def add_from_channel(message):
-    """Вход проекции (её флаг уже стоит): сообщение собеседника — в ленту корневой, если корневая жива."""
-    if state.ROOT_ID is None or not state.CTX.kernel_activity_exists_atomic(state.ROOT_ID):
+    """Вход проекции (её флаг уже стоит): сообщение собеседника — в ленту корневой, если она есть."""
+    root = projected_root()
+    if root is None or not state.CTX.kernel_activity_exists_atomic(root):
         return None
-    return state.CTX.kernel_add_message_if_absent_atomic(state.ROOT_ID, _as_stdin(message))
-
-
-def delete_root_room():
-    ctx = state.CTX
-    if state.ROOM_ID is not None and ctx.kernel_activity_exists_atomic(state.ROOM_ID):
-        ctx.kernel_delete_room_long_atomic(state.ROOM_ID)
-
-
-def _keep_alive():
-    from kernel.entities.meta import AREA_GLOBAL
-    ctx = state.CTX
-    if state.ROOT_ID is None or not ctx.kernel_activity_exists_atomic(state.ROOT_ID):
-        return False
-    found, value = ctx.kernel_get_activity_meta_atomic(state.ROOT_ID).try_get(AREA_GLOBAL, KEEP_ALIVE)
-    return found and value is True
+    return state.CTX.kernel_add_message_if_absent_atomic(root, _as_stdin(message))
 
 
 def _input_ended():
-    """Конец входа: метки `keep_alive` нет — снос корневой (поведение unix-фильтра; у ребёнка — самоликвидация сироты)."""
-    if not _keep_alive():
-        delete_root_room()
-
-
-async def owner_objects():
-    from kernel.channels.kinds import ApplySnapshot, Finish
-    from kernel.transport import TransportClosedError, TransportProtocolError
-    while True:
-        try:
-            item = await state.HANDLE.pop_owner_object_async()
-        except (TransportClosedError, TransportProtocolError):
-            return
-        if isinstance(item, Finish):
-            delete_root_room()
-            return
-        if isinstance(item, ApplySnapshot):
-            await apply_snapshot(item)
-
-
-async def apply_snapshot(snapshot):
-    """Горячая загрузка от родителя (1.15д; записка снимков §9.4): мир замещается снимком, корневая — корневая комната
-    восстановленного мира; прежняя корневая снесена предочисткой — процесс при этом не останавливается. Отказ —
-    ERROR `bootstrap.apply_snapshot_failed`, мир живёт как жил (фаза 1 ничего не трогает). Лента новой корневой —
-    вверх целиком: у родителя зеркало дедупит по идентификаторам."""
-    from kernel.snapshots import SnapshotLoadError
+    """Конец входа — реакция по настройкам `[eof]` задачей модуля (из читателя проекции ждать нельзя)."""
     from modules.bootstrap.handlers import lifecycle
-    ctx = state.CTX
-    state.REPLACING_ROOT = True
-    try:
-        await lifecycle.load_world_from_parent(snapshot, None)
-    except (SnapshotLoadError, schema.RootStartError) as error:
-        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'bootstrap.apply_snapshot_failed',
-                                 f'снимок от родителя не применён: {type(error).__name__}: {error}')
-        return
-    finally:
-        state.REPLACING_ROOT = False
-    if state.ROOT_ID is not None and ctx.kernel_activity_exists_atomic(state.ROOT_ID):
-        for index in range(ctx.kernel_get_feed_length_atomic(state.ROOT_ID)):
-            offer(ctx.kernel_get_message_at_atomic(state.ROOT_ID, index))
+    lifecycle.spawn(lifecycle.on_end_of_input_async, name='end_of_input')

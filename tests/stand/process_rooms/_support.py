@@ -1,21 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Опора стенда процессной комнаты: родитель — ядро теста с конфигурацией запуска; ребёнок — настоящий процесс
-`python -m launch.main` с набором модулей `tests/_dummies/process_rooms/child_set/` (фикстура `stand_rooms`).
+`python -m launch.main` с общим набором модулей стендов (настоящий bootstrap + фикстуры `boot_tools`, `stand_rooms`).
 
-Настройки ребёнка — файл `global_settings.toml` во временной папке теста; маленькие кластеры глобальных — общие для
-обеих сторон (разметку сегмента задаёт корень, ребёнок подключается к ней по имени).
+Настройки ребёнка — `global_settings.toml` набора; маленькие кластеры глобальных — общие для обеих сторон (разметку
+сегмента задаёт корень, ребёнок подключается к ней по имени).
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import asyncio
-import os
 
 from kernel.launch_config import LaunchConfiguration
 from kernel.tools.model import OUTCOME_ERROR
-from tests._support.fixtures import write_settings
 from tests._support.waiting import CHILD_DEADLINE
-from tests.contract.kernel.process_rooms._support import (ChannelsAsyncContractCase, as_module, set_dir, text,
+from tests.contract.kernel.process_rooms._support import (ChannelsAsyncContractCase, as_module, text,
                                                           wait_until_async)
 
 __all__ = ('ProcessRoomStandCase', 'as_module', 'text', 'wait_until_async', 'CHILD_DEADLINE', 'OUTCOME_ERROR')
@@ -25,19 +23,21 @@ CLUSTER = 64 * 1024
 
 
 class ProcessRoomStandCase(ChannelsAsyncContractCase):
-    def make_parent(self, modules_set='child_set', **overrides):
-        """Родитель: ядро с конфигурацией запуска (папка модулей и файл настроек ребёнка), модули набора загружены."""
-        folder = self.tmp_dir(prefix='rooms-')
-        swap = os.path.join(folder, 'child_swap')
-        os.makedirs(swap)
-        child_values = dict(block_swap_dir=swap, kernel_language='en', globals_cluster_bytes=CLUSTER)
-        settings_path = write_settings(folder, **child_values)
-        modules_dir = set_dir(modules_set)
-        launch = LaunchConfiguration.parse([f'--modules={modules_dir}', f'--settings={settings_path}'])
+    async def parent_kernel(self, **overrides):
+        """Родитель процессной (контейнерной) комнаты: конфигурация запуска на общий набор (настоящий bootstrap +
+        фикстуры стендов, `tests/stand/bootstrap/_support.py`), модули загружены, главный корень поднят. Ждать корень
+        обязательно: bootstrap поднимает его задачей по «все модули загружены», и комната теста без эмиттера,
+        созданная раньше, стала бы главной — её смерть закончила бы Run родителя посреди теста."""
+        from tests.stand.bootstrap._support import shared_parent_set
+        modules, settings = shared_parent_set(self)
+        launch = LaunchConfiguration.parse([f'--modules={modules}', f'--settings={settings}'])
         overrides.setdefault('globals_cluster_bytes', CLUSTER)
         kernel, _ = self.make_channels_kernel(launch=launch, **overrides)
-        kernel.modules.kernel_load_modules_non_atomic(modules_dir, {})
+        kernel.modules.kernel_load_modules_non_atomic(modules, {})
         self.addAsyncCleanup(self._stop, kernel)
+        self.assertTrue(await wait_until_async(
+            lambda: kernel.modules.kernel_call_module_function_atomic('bootstrap', 'get_root_room') is not None,
+            CHILD_DEADLINE), 'корень родителя поднят')
         return kernel
 
     @staticmethod

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.15е §3 п.12 на трёх уровнях настоящих процессов (слой запросов, арх 040 §5а): корень — родитель-ядро теста,
-ребёнок и внук — процессные комнаты набора `child_set` (ребёнок заводит внука сам). Доклады поддерева дошли до корня
+ребёнок и внук — процессные комнаты общего набора стендов (ребёнок заводит внука сам). Доклады поддерева дошли до корня
 (внук есть в таблице маршрутов, путь к нему идёт через ребёнка); адресный запрос внуку и ответ обратно по тому же пути;
 запрос всему дереву собран с обоими; внук остановлен сигналом `SIGSTOP` — ответ не приходит к дедлайну, клиент
 получает честный исход (ответившие названы, неответившие — число и разность с перечнем поддерева), а не зависание, и
@@ -50,7 +50,7 @@ class RequestsTreeStandTest(ProcessRoomStandCase):
         await self.gone(kernel, room_id)
 
     async def test_subtree_reports_reach_the_root_and_a_request_goes_to_the_grandchild_and_back(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         room_id, child_pid, grand_pid = await self._three_levels(kernel)
         child, grand = await self._grand_reported(kernel, child_pid, grand_pid)
         own = kernel.channels.world_identity
@@ -72,7 +72,7 @@ class RequestsTreeStandTest(ProcessRoomStandCase):
         self.assert_no_warnings(kernel)
 
     async def test_a_tree_request_reaches_the_grandchild_through_the_child_and_its_answer_comes_back_the_same_way(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         room_id, child_pid, grand_pid = await self._three_levels(kernel)
         child, grand = await self._grand_reported(kernel, child_pid, grand_pid)
         outcome = await kernel.channels.kernel_request_async(PROCESSES_REQUEST, scope=SCOPE_TREE,
@@ -94,7 +94,7 @@ class RequestsTreeStandTest(ProcessRoomStandCase):
 
     @unittest.skipUnless(hasattr(signal, 'SIGSTOP'), 'остановка процесса сигналом — только POSIX')
     async def test_a_stopped_grandchild_gives_an_honest_outcome_at_the_deadline_and_answers_again_after_the_wake(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         room_id, child_pid, grand_pid = await self._three_levels(kernel)
         child, grand = await self._grand_reported(kernel, child_pid, grand_pid)
         os.kill(grand_pid, signal.SIGSTOP)
@@ -124,7 +124,7 @@ class RequestsTreeStandTest(ProcessRoomStandCase):
         self.assert_no_warnings(kernel)
 
     async def test_a_request_to_a_world_that_never_reported_has_no_route_at_once(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         room_id, child_pid, grand_pid = await self._three_levels(kernel)
         child, grand = await self._grand_reported(kernel, child_pid, grand_pid)
         stranger = grand._replace(pid=grand_pid + 1992)

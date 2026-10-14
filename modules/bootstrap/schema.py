@@ -11,6 +11,9 @@ REFUSE_NEW = 'refuse_new'
 OVERFLOW_POLICIES = (DROP_OLD, REFUSE_NEW)
 #: Пределы ожидания `launch_params` (бутстрап §13: 1–3600 секунд).
 LAUNCH_TIMEOUT_RANGE = (1, 3600)
+#: Пределы таймаута отмены корня на конце входа (записка `design_bootstrap_and_run.md` §3.4): те же, что у ожидания
+#: заказа — секунда как нижняя граница осмысленного «дать телу выйти», час как верхняя.
+CANCEL_TIMEOUT_RANGE = (1, 3600)
 
 
 @dataclasses.dataclass
@@ -35,10 +38,21 @@ class StdioSettings:
 
 
 @dataclasses.dataclass
+class EofSettings:
+    """Реакция на конец входа у корня из настроек (записка §3.4); у дочернего процесса реакция не настраивается."""
+    demolish_immediately: bool = False
+    finish_agent: bool = True
+    cancel_tool: bool = True
+    demolish_after_cancel: bool = True
+    cancel_timeout: int = 10
+
+
+@dataclasses.dataclass
 class BootstrapSettings:
     root: RootSettings = dataclasses.field(default_factory=RootSettings)
     channel: ChannelSettings = dataclasses.field(default_factory=ChannelSettings)
     stdio: StdioSettings = dataclasses.field(default_factory=StdioSettings)
+    eof: EofSettings = dataclasses.field(default_factory=EofSettings)
 
 
 class RootStartError(RuntimeError):
@@ -75,6 +89,9 @@ def check(settings):
                          f'{settings.channel.launch_params_timeout_sec}')
     if settings.stdio.queue_size < 1:
         raise ValueError(f'[stdio].queue_size — не меньше 1, получено {settings.stdio.queue_size}')
+    low, high = CANCEL_TIMEOUT_RANGE
+    if not low <= settings.eof.cancel_timeout <= high:
+        raise ValueError(f'[eof].cancel_timeout — от {low} до {high} секунд, получено {settings.eof.cancel_timeout}')
     if settings.stdio.overflow_policy not in OVERFLOW_POLICIES:
         raise ValueError(f'[stdio].overflow_policy — одно из {OVERFLOW_POLICIES}, получено '
                          f'{settings.stdio.overflow_policy!r}')

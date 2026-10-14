@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.15 §3 1.15а п.2, 3, 6, 12 на настоящих процессах (040 §5б; записка §1.3–§1.5): корень — арбитр грантов, просители
-и замиравшие миры — процессные комнаты набора `child_set`. Очередь двух просителей в разных процессах идёт в порядке
+и замиравшие миры — процессные комнаты общего набора стендов. Очередь двух просителей в разных процессах идёт в порядке
 запросов (FIFO); проситель, не дождавшийся гранта, отзывает запрос и не оставляет в очереди призрака; грант держателя,
 не отпустившего его к «дедлайн + запас», протухает и уходит следующему, а запоздалое освобождение старым токеном
 отвергнуто и нового держателя не трогает; замиравший мир, не дождавшийся «отомри», отпускает замок сам и докладывает
@@ -64,7 +64,7 @@ class WorldLockArbiterStandTest(ProcessRoomStandCase):
             await self.gone(kernel, room)
 
     async def test_two_processes_queue_up_and_get_the_grant_in_the_order_of_asking(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         seen = self._watch(kernel)
         with as_module('tester'):
             token = await kernel.world_lock.kernel_world_lock_acquire_async(CHILD_DEADLINE, HOLD)
@@ -95,7 +95,7 @@ class WorldLockArbiterStandTest(ProcessRoomStandCase):
         self.assert_no_warnings(kernel)
 
     async def test_a_waiter_that_gave_up_withdraws_its_request_and_leaves_no_ghost_in_the_queue(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         seen = self._watch(kernel)
         with as_module('tester'):
             token = await kernel.world_lock.kernel_world_lock_acquire_async(CHILD_DEADLINE, HOLD)
@@ -119,7 +119,7 @@ class WorldLockArbiterStandTest(ProcessRoomStandCase):
         self.assert_no_warnings(kernel)
 
     async def test_a_grant_that_was_not_released_in_time_expires_and_goes_to_the_next(self):
-        kernel = self.make_parent(**LOCK_TIMES)
+        kernel = await self.parent_kernel(**LOCK_TIMES)
         seen = self._watch(kernel)
         room = self._room(kernel, 'stand_lock_hold_unreleased', flag='expiry_release', deadline='0.5')
         self.assertTrue(await wait_until_async(lambda: (room, 'granted') in seen, CHILD_DEADLINE),
@@ -146,7 +146,7 @@ class WorldLockArbiterStandTest(ProcessRoomStandCase):
         тест — шлёт ребёнку «замри» запросом и не шлёт «отомри», а цикл родителя при этом живёт и принимает «отмер»
         (в настоящей исполнительной фазе «отмер» может прийти и в такт, и между тактами — оба пути покрыты contract-
         тестами; стенду нужен путь вне такта)."""
-        kernel = self.make_parent(**LOCK_TIMES)
+        kernel = await self.parent_kernel(**LOCK_TIMES)
         beat_room = self._room(kernel, 'stand_beat', name='beat')
         self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_try_get_atomic('beat')[0],
                                                CHILD_DEADLINE), 'пульс ребёнка пошёл')

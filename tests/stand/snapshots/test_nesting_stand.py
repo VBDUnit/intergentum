@@ -35,7 +35,7 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
         return room_id
 
     async def test_room_from_snapshot_in_process_mode_starts_the_child_from_the_snapshot(self):
-        kernel = self.parent_kernel()
+        kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         room_id = self._local_echo_room(kernel, 'было до снимка')
         root_id = kernel.activities.kernel_get_activity_atomic(room_id).root_id
@@ -63,7 +63,7 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
         self.assert_no_warnings(kernel, allowed=DONOR_DELETED)
 
     async def test_world_with_a_remote_room_is_restored_from_the_child_line(self):
-        kernel = self.parent_kernel()
+        kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'process')
@@ -98,7 +98,7 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
         self.assert_no_warnings(kernel)
 
     async def test_apply_snapshot_replaces_the_world_of_a_live_child(self):
-        kernel = self.parent_kernel()
+        kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         donor = self._local_echo_room(kernel, 'из донора')
         frame = self.snapshot_i(kernel, rooms=(donor,), notifications=False)
@@ -121,3 +121,29 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
         await self.gone(kernel, room_id)
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'смерть новой корневой — штатный выход')
         self.assert_no_warnings(kernel, allowed=DONOR_DELETED)
+
+    async def test_failed_apply_snapshot_leaves_the_child_alive_and_finish_still_works(self):
+        """Записка `design_bootstrap_and_run.md` §3.5: снимок, который ребёнок не может применить (две комнаты без
+        эмиттера — корневая неоднозначна), — ERROR у ребёнка, мир ребёнка живёт как жил; задача владельческих объектов
+        жива — `finish` после сбоя разбирается и ребёнок выходит штатно."""
+        kernel = await self.parent_kernel()
+        logs = self.mirror_log(kernel)
+        first = self._local_echo_room(kernel, 'первая')
+        second = self._local_echo_room(kernel, 'вторая')
+        frame = self.snapshot_i(kernel, rooms=(first, second), notifications=False)
+        materialized = await self._materialize(kernel, frame)
+        with as_module('tester'):
+            kernel.activities.kernel_delete_room_long_atomic(first)
+            kernel.activities.kernel_delete_room_long_atomic(second)
+            room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'process')
+        await self.wait_shell_attached(kernel, room_id)
+        log = logs[room_id]
+        await self._echoes(kernel, room_id, log, 'до сбоя')
+        with as_module('tester'):
+            await kernel.snapshots.kernel_apply_snapshot_to_room_async(room_id, materialized)
+        await self._echoes(kernel, room_id, log, 'после сбоя')
+        self.assertIsNone(kernel.rooms.exit_code_of(room_id), 'ребёнок пережил несостоявшуюся замену')
+        with as_module('tester'):
+            kernel.activities.kernel_delete_room_long_atomic(room_id)
+        self.assertTrue(await wait_until_async(lambda: kernel.rooms.exit_code_of(room_id) is not None, CHILD_DEADLINE))
+        self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'finish после сбоя — штатный выход')

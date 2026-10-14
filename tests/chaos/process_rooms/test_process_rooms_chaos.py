@@ -20,7 +20,7 @@ class ProcessRoomChaosTest(ProcessRoomStandCase):
         return room_id
 
     async def test_garbage_into_the_child_closes_its_channel_and_the_room_dies_honestly(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         outcomes = self.finished(kernel)
         room_id = await self._hanging_room(kernel)
         kernel.rooms.channel_of(room_id).endpoint.write_all(b'\x00\xffnot a frame at all\xfe' * 64)
@@ -30,7 +30,7 @@ class ProcessRoomChaosTest(ProcessRoomStandCase):
         self.assertIsNotNone(kernel.rooms.exit_code_of(room_id), 'процесс ребёнка вышел и подобран')
 
     async def test_crash_during_downstream_flood_is_an_error_and_the_parent_lives_on(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         outcomes = self.finished(kernel)
         room_id = await self._hanging_room(kernel)
         child = kernel.rooms.child_process_of(room_id)

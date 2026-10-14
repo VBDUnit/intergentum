@@ -21,7 +21,7 @@ class RequestsContainerStandTest(BootstrapStandCase):
             self.skipTest(reason)
 
     async def test_a_request_to_the_world_inside_a_container_crosses_the_wall_and_back(self):
-        kernel = self.parent_kernel(container_enabled=True)
+        kernel = await self.parent_kernel(container_enabled=True)
         own = kernel.channels.world_identity
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'container')

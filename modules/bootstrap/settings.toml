@@ -25,3 +25,13 @@ launch_params_timeout_sec = 30
 [stdio]
 queue_size = 1024
 overflow_policy = "drop_old"
+
+# Конец входа у корня из настроек: снести комнату сразу (demolish_immediately); иначе агент кончается (finish_agent),
+# тулу — отмена (cancel_tool), не вышел за cancel_timeout секунд (1–3600) — снос комнаты (demolish_after_cancel).
+# У дочернего процесса (корень по каналу) конец входа — всегда отмена и снос по таймауту: защита от сирот.
+[eof]
+demolish_immediately = false
+finish_agent = true
+cancel_tool = true
+demolish_after_cancel = true
+cancel_timeout = 10

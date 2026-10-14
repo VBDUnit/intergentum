@@ -10,7 +10,7 @@ from tests.stand.process_rooms._support import (CHILD_DEADLINE, OUTCOME_ERROR, P
 
 class ProcessRoomStandTest(ProcessRoomStandCase):
     async def test_tool_root_answers_and_the_room_ends_like_any_tool(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         outcomes = self.finished(kernel)
         logs = self.mirror_log(kernel)
         with as_module('tester'):
@@ -37,7 +37,7 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         # Окно копии тела — 1 МиБ, не 1 КиБ опоры контрактных тестов: три окна сохраняют нарезку, а три тысячи окон
         # (по акту чтения и акту записи на каждое, в отладочном режиме цикла) не укладывались под нагрузкой в
         # дедлайн удержания отправителя — родитель выбрасывал ответ (ТЗ 1.15ж, найдено прогоном пакета 4.3).
-        kernel = self.make_parent(block_chunk_size=1 << 20)
+        kernel = await self.parent_kernel(block_chunk_size=1 << 20)
         from modules.stand_rooms.flow import fat_pattern      # набор загружен родителем: пакет модуля уже в процессе
         size = 3 * 1024 * 1024
         mirrored = []
@@ -62,7 +62,7 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         self.assert_no_warnings(kernel)
 
     async def test_agent_room_tool_configures_in_the_child_and_mirrors_both_ways_without_echo(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         host_room, host_root = self.room(kernel)
         logs = self.mirror_log(kernel)
         with as_module('caller'):
@@ -84,7 +84,7 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
 
     async def test_delete_from_outside_removes_the_record_now_and_the_child_follows(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('stand_hang'), 'process')
         self.assertTrue(await wait_until_async(lambda: kernel.rooms.child_process_of(room_id) is not None, CHILD_DEADLINE))
@@ -96,7 +96,7 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         self.assertEqual(kernel.rooms.reapers_pending(), 0)
 
     async def test_crash_of_the_child_is_an_error_with_its_last_words(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         outcomes = self.finished(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('stand_hang'), 'process')
@@ -109,7 +109,7 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         self.assertTrue(self.notifications(kernel, 'tools.body_error'))
 
     async def test_orphan_child_destroys_itself_on_end_of_input(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_agent_room_atomic(None, AgentActivityParams(), 'process')
@@ -130,7 +130,7 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         """Вердикт к 1.14: сообщение, добавленное в процессную комнату сразу после создания (и даже обработчиком
         события «комната создана»), — до того, как заработало её тело, — доходит до ребёнка после заказа, в порядке
         ленты; молча не теряется."""
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         early = []
 
@@ -159,7 +159,7 @@ class TreeStandTest(ProcessRoomStandCase):
     async def test_waves_cross_two_process_hops_both_ways(self):
         from kernel.channels import BROADCAST_ARRIVED
         from kernel.events import FORM_SYNC
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         ready = []
         with as_module('observer'):
             kernel.events.kernel_subscribe_atomic(
@@ -178,7 +178,7 @@ class TreeStandTest(ProcessRoomStandCase):
 
 class GlobalsStandTest(ProcessRoomStandCase):
     async def test_fat_variable_from_a_room_child_is_served_by_the_root_over_the_wave(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(
@@ -191,7 +191,7 @@ class GlobalsStandTest(ProcessRoomStandCase):
         self.assertEqual(len(value), 7)
 
     async def test_many_variables_from_a_room_child_refill_the_pool(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(
@@ -206,7 +206,7 @@ class BatchStandTest(ProcessRoomStandCase):
     async def test_a_batch_added_to_the_room_feed_reaches_the_child_in_order(self):
         """ТЗ 1.15ж, пакет 1.5 (CH-15, N-02): пачка сообщений (`kernel_add_multi_messages_atomic`) в ленту процессной
         комнаты у родителя уходит ребёнку целиком и в порядке пачки — наравне с одиночными добавлениями."""
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_agent_room_atomic(None, AgentActivityParams(), 'process')

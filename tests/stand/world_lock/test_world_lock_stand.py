@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ТЗ 1.15 §3 1.15а п.2, 4, 5, 6, 10 на настоящих процессах (040 §5б; записка §1, §3): родитель — корень и арбитр,
-ребёнок и внук — процессные комнаты набора `child_set`. Грант ребёнку по волне, четыре такта по дереву из трёх миров,
+ребёнок и внук — процессные комнаты общего набора стендов. Грант ребёнку по волне, четыре такта по дереву из трёх миров,
 глобальный чек существования активностей через границу процессов, остановленный процесс — отмена и «отомри»."""
 import os
 import signal
@@ -31,7 +31,7 @@ class WorldLockStandTest(ProcessRoomStandCase):
         return room_id, kernel.globals.kernel_global_try_get_atomic(name)[1]
 
     async def test_child_gets_the_grant_by_wave_and_the_root_sees_the_holder(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(
@@ -45,7 +45,7 @@ class WorldLockStandTest(ProcessRoomStandCase):
         self.assert_no_warnings(kernel)
 
     async def test_global_existence_check_crosses_two_process_hops(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         room_id, child_root = await self._named_child(kernel, 'child_root_id')
         with as_module('tester'):
             local = kernel.world_lock.kernel_check_activities_exist_long_atomic((child_root,))
@@ -72,7 +72,7 @@ class WorldLockStandTest(ProcessRoomStandCase):
         self.assert_no_warnings(kernel)
 
     async def test_grandchild_is_frozen_and_counted_through_the_child(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('stand_nest_named'), 'process')
         self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_try_get_atomic('grand_root_id')[0],
@@ -103,7 +103,7 @@ class WorldLockStandTest(ProcessRoomStandCase):
 
     @unittest.skipUnless(hasattr(signal, 'SIGSTOP'), 'остановка процесса сигналом — только POSIX')
     async def test_a_stopped_child_aborts_the_operation_and_the_rest_are_thawed(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         room_a, _ = await self._named_child(kernel, 'a_root_id')
         room_b, b_root = await self._named_child(kernel, 'b_root_id')
         pid_b = kernel.globals.kernel_global_try_get_atomic('b_root_id_pid')[1]

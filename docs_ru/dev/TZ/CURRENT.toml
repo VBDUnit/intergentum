@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро: 1.15ж — анти-эхо проекции не наследуется задачами (находка bootstrap с нуля)
+area = "modules"                                  # модули: 1.15ж — bootstrap с нуля (записка design_bootstrap_and_run.md §3–§4)
 tz = "TZ_phase1_15zh_entropy_cleanup"             # подэтап 1.15ж (TZ_phase1_15zh_entropy_cleanup.md)

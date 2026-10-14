@@ -1,178 +1,197 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Жизненный цикл корневой комнаты процесса (бутстрап §16; концепт «Два режима», «Завершение»).
+"""Корневая комната процесса и конец входа (записка `design_bootstrap_and_run.md` §3.2, §3.4, §3.5).
 
 «Все модули загружены» → корневая: `--root_room=settings` — по `[root]` (тул или голый агент с задачей; роль —
-публичной функцией модуля ролей, если он есть), стартовое сообщение — хвост argv от `stdin`; `--root_room=channel` —
-по объекту `launch_params` из канала (таймаут — `[channel].launch_params_timeout_sec`); заказ со снимком (1.15д;
-записка снимков §9.4) — мир поднимается из снимка загрузкой, корневая — комната без эмиттера с идентификатором заказа.
-Неудача — оповещение и аварийное завершение с ненулевым кодом. Смерть корневой комнаты — штатное завершение процесса
-с кодом 0 — кроме замены корневой горячей загрузкой снимка (`apply_snapshot` от родителя, `handlers/projection.py`).
-"""
-import asyncio
+публичной функцией модуля ролей, если он есть), стартовое сообщение — хвост argv от `stdin`; канала может и не быть —
+корневая создаётся всё равно. `--root_room=channel` — по объекту `launch_params` из канала (дедлайн —
+`[channel].launch_params_timeout_sec`); заказ со снимком — мир из снимка под удержанием Run. Встроенное ядро
+(конфигурации запуска нет) корневую само не создаёт — её поднимает пинок `start_root_room` хозяина.
 
-from sync.errors import WaitExhaustedError
-from kernel.activities import ACTIVITY_DELETED_EVENT, MESSAGE_ADDED_EVENTS
+Конца Run здесь нет: Run кончается вместе с главной комнатой (ядро). Модуль останавливает процесс сам только при
+отказе — корневую поднять не удалось, — с ненулевым кодом.
+"""
+from kernel.acts.names import CLOCK_ACT_NAME
+from kernel.entities.activity import AGENT
 from kernel.notifications import SEVERITY_CRITICAL, SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from modules.bootstrap import schema, state
 from modules.bootstrap.handlers import projection
+from sync.errors import WaitExhaustedError
 
-#: Код выхода процесса, когда корневую поднять не удалось (настройки, таймаут заказа, канал умер до заказа).
+#: Код выхода процесса, когда корневую поднять не удалось (настройки, заказ не пришёл, канал умер до заказа).
 EXIT_ROOT_FAILED = 1
-#: Модуль ролей и его публичная функция установки роли (мягкая зависимость, бутстрап §3; арх модуля ролей §8).
+#: Модуль ролей и его публичная функция установки роли (мягкая зависимость; арх модуля ролей §8): `(активность, роль)`.
 ROLES_MODULE = 'roles'
 ROLES_SET = 'roles_set'
+ROLES_SET_PARAMETERS = 2
 
 
-def on_room_deleted(payload):
-    """Синхронный: удалена корневая комната — штатное завершение (повторы — без эффекта); обработчик мгновенен.
-    Во время замены корневой снимком (предочистка замещения сносит прежнюю) — не повод."""
-    if payload.activity_id == state.ROOM_ID and state.ROOM_ID is not None and not state.REPLACING_ROOT:
-        _shutdown(0)
-    return None
+def spawn(fn, *args, name):
+    """Задача модуля дверью контекста; гасится при выгрузке."""
+    handle = state.CTX.kernel_spawn_task_non_atomic(fn, *args, name=name)
+    state.TASKS.append(handle)
+    return handle
 
 
-def _shutdown(code):
-    """Взять право остановить процесс и поставить задачу остановки в цикл процесса — из любого потока (смерть
-    корневой приходит синхронным обработчиком в потоке снёсшего: ТЗ 1.15ж, пакет 1.13, N-01); вернуть, взято ли
-    право (повтор из другого потока — `False`, задача одна: B-05)."""
-    if state.SHUTTING_DOWN.compare_exchange(0, 1) != 0:
-        return False
-    # Задача остановки — не в списке задач проекции: выгрузка модуля (шаг самой остановки) гасит проекцию, а
-    # погасить остановку значило бы оборвать её посреди (канал вверх не дописан). Дверью контекста: контекст задачи
-    # отсоединён от флагов обработчика-постановщика — иначе остановка умирала бы на гейте первого акта.
-    state.STOPPER = state.CTX.kernel_spawn_task_non_atomic(_shutdown_async, code, name='shutdown')
-    return True
+def _clock():
+    """Монотонные секунды — атомарным актом (время — внешний мир)."""
+    return state.CTX.kernel_get_act_atomic(CLOCK_ACT_NAME).run().value
 
 
-async def _shutdown_async(code):
-    """Штатная остановка ядра; последние сообщения корневой уходят наружу на стадии подготовки к выгрузке модуля —
-    она у bootstrap последняя, после чужих модулей (`prepare_unload_async`)."""
-    await state.CTX.kernel_shutdown_async(code)
+def _alive():
+    return state.CTX is not None and state.CTX.is_alive
 
 
-async def prepare_unload_async():
-    """Стадия «асинхронная подготовка к выгрузке» (арх 060; ТЗ 1.15ж, пакет 1.18: B-04): при любом источнике остановки
-    (сигнал ОС у точки входа, смерть корневой, отказ корневой) писатель дописывает очередь вывода и выходит; ядро ждёт
-    стадию до дедлайна выгрузки. Чужие модули к этому моменту уже выгружены — их финальные сообщения в очереди."""
-    writer = state.WRITER
-    if writer is None:
-        return
-    state.PROJECTION.finish()
-    try:
-        await writer.result_async(lambda: not writer.is_done())
-    except WaitExhaustedError:
-        pass                                        # писатель вышел между проверками — ждать нечего
+def _fail(code, message, severity=SEVERITY_CRITICAL):
+    """Корневой не будет: оповещение и остановка процесса с ненулевым кодом (Run без главной комнаты сам не кончится)."""
+    state.CTX.kernel_notify_atomic(severity, code, message)
+    spawn(state.CTX.kernel_shutdown_async, EXIT_ROOT_FAILED, name='root_failed')
 
+
+# --- создание корневой ---
 
 async def on_all_loaded(payload):
-    """Асинхронный: мир собран — поднять корневую и включить проекцию. Ядро встроено («dll»: конфигурации запуска нет)
-    — молчать: корневую поднимет встроившая программа пинком `start_root_room`, если ей нужно."""
+    """Асинхронный: мир собран — поднять корневую. Встроенное ядро — молчать: корневую поднимет пинок хозяина."""
+    from kernel.launch_config import ROOT_ROOM_CHANNEL
     ctx = state.CTX
     if state.LAUNCH is None:
         ctx.kernel_notify_atomic(SEVERITY_INFO, 'bootstrap.embedded',
                                  'ядро встроено в программу: корневая сама не создаётся — её поднимает программа '
                                  'публичной функцией start_root_room')
         return
-    if state.HANDLE is None:
-        ctx.kernel_notify_atomic(SEVERITY_INFO, 'bootstrap.no_channel',
-                                 'у процесса нет канала вверх: корневая не создаётся, проекции нет')
-        return
-    from kernel.launch_config import ROOT_ROOM_CHANNEL
     if state.LAUNCH.root_room == ROOT_ROOM_CHANNEL:
-        if await _root_from_channel():
-            _after_root_created()
+        await _root_from_channel()
         return
     try:
-        await _start(state.SETTINGS.root, from_settings=True)
+        await start(state.SETTINGS.root, from_settings=True)
     except schema.RootStartError:
         return                                      # отказ уже оповещён CRITICAL, остановка поставлена
 
 
 async def start_root_room(root=None):
     """Пинок встроившей программы: поднять корневую идемпотентно (вердикт по вопросу 1 отчёта 1.14)."""
-    return await _start(schema.root_from(root) if root is not None else None, from_settings=False)
+    return await start(schema.root_from(root) if root is not None else None, from_settings=False)
 
 
-async def _start(root, *, from_settings):
+async def start(root, *, from_settings):
     """Одно право поднять корневую на процесс: первый создаёт, остальные ждут его исхода; другой корень при живой
-    корневой — ошибка. Цикл событий один — между захватом права и записью попытки нет `await`."""
+    корневой — ошибка."""
     from sync.async_floor import AsyncManualResetEvent
-    if state.START_CLAIM.compare_exchange(0, 1) != 0:
-        done = state.START_DONE
-        await done.wait(lambda: not done.try_wait() and state.CTX is not None)
+    mine = AsyncManualResetEvent('bootstrap.start_done')
+    winner = state.START.compare_exchange(None, mine)
+    if winner is not None:
+        await winner.wait(_alive)
         if state.START_ERROR is not None:
             raise schema.RootStartError(f'корневую не удалось создать: {state.START_ERROR}')
         if root is not None and state.START_ROOT is not None and root != state.START_ROOT:
             raise schema.RootStartError(f'корневая уже есть ({state.ROOM_ID.value}), поднята с другим корнем: '
                                         f'{state.START_ROOT}')
         return state.ROOM_ID
-    done = state.START_DONE = AsyncManualResetEvent('bootstrap.start_done')
     state.START_ERROR = None
     state.START_ROOT = root if root is not None else state.SETTINGS.root
     try:
         await _root_from(state.START_ROOT)
     except Exception as error:                      # отказ создания любой природы — честно вызывающему
         state.START_ERROR = f'{type(error).__name__}: {error}'
-        state.ROOM_ID = state.ROOT_ID = state.START_ROOT = None
-        state.START_CLAIM.set(0)                    # право свободно: следующий пинок может попробовать снова
-        done.set()
+        state.ROOM_ID = state.START_ROOT = None
+        state.START.set(None)                       # право свободно: следующий пинок может попробовать снова
+        mine.set()
         if from_settings:
-            _root_failed(error)                     # процесс без корневой — CRITICAL и аварийный выход
+            _fail('bootstrap.root_create_failed', f'корневую комнату не удалось создать: {state.START_ERROR}')
         raise schema.RootStartError(f'корневую не удалось создать: {state.START_ERROR}') from error
-    _after_root_created()
-    done.set()
+    mine.set()
     return state.ROOM_ID
 
 
-def _after_root_created():
-    """Корневая есть: досмотр ленты старта и проекция (если у процесса есть канал)."""
-    if state.HANDLE is not None:
-        projection.offer_startup_feed()
-        _start_projection()
+async def _root_from(root):
+    """Корневая по описанию корня `RootSettings` (настройки `[root]` или пинок); отказ — исключение вызывающему."""
+    from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
+    from kernel.entities.chunks import TextChunk
+    from kernel.entities.message import Message, ServiceAuthor
+    ctx = state.CTX
+    start_text = state.LAUNCH.start_message if state.LAUNCH is not None else ''
+    start_messages = (Message((TextChunk(start_text),), author=ServiceAuthor.STDIN),) if start_text else ()
+    if root.kind == schema.ROOT_TOOL:
+        params = ToolLaunchParams(root.name, tuple(root.args.items()), start_messages=start_messages)
+        room_id = ctx.kernel_create_tool_room_atomic(None, params, 'local')
+        placed = 1 + len(start_messages)            # запись вызова + стартовые
+    else:
+        task = (Message((TextChunk(root.task),)),) if root.task else ()
+        # CANON-QUESTION: селектор модели корневого агента (`[root].target_model`) не применяется — доделать вместе с
+        # модулем инференса (у него не модели, а провайдеры: модель + подключение). Вердикт по вопросу 3 отчёта 1.14.
+        params = AgentActivityParams((), start_messages=task + start_messages)
+        room_id = ctx.kernel_create_agent_room_atomic(None, params, 'local')
+        placed = len(task) + len(start_messages)
+    state.ROOM_ID = room_id
+    root_id = ctx.kernel_get_activity_atomic(room_id).root_id
+    _project(root_id, placed)
+    if root.kind == schema.ROOT_AGENT and root.target_model:
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.target_model_ignored',
+                                 'селектор корневого агента ([root].target_model) пока не применяется — будет доделан '
+                                 'вместе с модулем инференса (провайдеры)')
+    if root.kind == schema.ROOT_AGENT and root.role:
+        await _apply_role(root_id, root.role)
+
+
+def _project(root_id, placed):
+    """Корневая есть: лента старта наружу и задачи проекции (если у процесса есть канал)."""
+    if state.PROJECTION is None:
+        return
+    projection.offer_start_feed(root_id, placed)
+    state.WRITER = spawn(state.PROJECTION.writer_async, name='writer')
+    spawn(state.PROJECTION.reader_async, name='reader')
+    spawn(owner_objects, name='owner_objects')
 
 
 async def _root_from_channel():
+    """Корень по заказу родителя: `launch_params` из канала до дедлайна; канала нет — корню неоткуда прийти."""
     from kernel.channels.kinds import Finish
     from kernel.transport import TransportClosedError, TransportProtocolError
     ctx = state.CTX
+    if state.HANDLE is None:
+        _fail('bootstrap.channel_closed', 'корень по каналу, а канала вверх у процесса нет — корню неоткуда прийти',
+              SEVERITY_ERROR)
+        return
     timeout = state.SETTINGS.channel.launch_params_timeout_sec
+    waiter = spawn(state.HANDLE.pop_owner_object_async, name='launch_params')
     try:
-        item = await asyncio.wait_for(state.HANDLE.pop_owner_object_async(), timeout)
-    except asyncio.TimeoutError:
-        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'bootstrap.launch_params_timeout',
-                                 f'объект launch_params не пришёл по каналу за {timeout} с — процесс без корневой '
-                                 f'завершается')
-        _shutdown(EXIT_ROOT_FAILED)
-        return False
+        item = await waiter.result_within_async(timeout, _clock, alive=_alive)
+    except WaitExhaustedError:
+        waiter.cancel()
+        _fail('bootstrap.launch_params_timeout', f'объект launch_params не пришёл по каналу за {timeout} с — процесс '
+                                                 f'без корневой завершается', SEVERITY_ERROR)
+        return
     except (TransportClosedError, TransportProtocolError) as error:
-        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'bootstrap.launch_params_timeout',
-                                 f'канал закрылся до объекта launch_params ({type(error).__name__}) — процесс без '
-                                 f'корневой завершается')
-        _shutdown(EXIT_ROOT_FAILED)
-        return False
+        _fail('bootstrap.channel_closed', f'канал закрылся до объекта launch_params ({type(error).__name__}) — процесс '
+                                          f'без корневой завершается', SEVERITY_ERROR)
+        return
     if isinstance(item, Finish):
-        _shutdown(0)                                # снесли раньше, чем заказали: штатно, корневой не было
-        return False
-    if state.START_CLAIM.compare_exchange(0, 1) != 0:
-        return False                                # корневая уже поднята (быть не может: пинка у ребёнка нет)
+        spawn(ctx.kernel_shutdown_async, 0, name='finished_before_order')   # снесли раньше заказа: корневой не было
+        return
+    if state.START.compare_exchange(None, True) is not None:
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.root_already_started',
+                                 'заказ корневой пришёл, а корневая уже поднята — заказ не исполнен')
+        return
     try:
-        state.ROOM_ID, state.ROOT_ID = item.room_id, item.root_id
         if item.snapshot is not None:
-            await load_world_from_parent(item.snapshot, item.room_id)
+            root_id = await load_world_from_parent(item.snapshot, item.room_id)
+            placed = 0                               # мир из снимка: лента у родителя уже есть
         else:
-            ctx.kernel_create_launched_room_atomic(item)
-    except Exception as error:                     # отказ создания любой природы — CRITICAL и аварийный выход
-        _root_failed(error)
-        return False
-    return True
+            state.ROOM_ID = ctx.kernel_create_launched_room_atomic(item)
+            root_id = ctx.kernel_get_activity_atomic(state.ROOM_ID).root_id
+            placed = ctx.kernel_get_feed_length_atomic(root_id)
+    except Exception as error:                      # отказ создания любой природы — CRITICAL и аварийный выход
+        state.ROOM_ID = None
+        _fail('bootstrap.root_create_failed', f'корневую комнату не удалось создать: {type(error).__name__}: {error}')
+        return
+    _project(root_id, placed)
 
 
 async def load_world_from_parent(snapshot, room_id):
-    """Мир из снимка родителя (`ApplySnapshot`; записка снимков §9.4): фаза 1 вне замка, фаза 2 под замком; корневая —
-    комната без эмиттера, её идентификатор обязан совпасть с заказом (`room_id`; при горячей загрузке — с корневой
-    комнатой восстановленного мира, `None`). Отказ любой природы — исключение вызывающему, мир не тронут (фаза 1) либо
-    остановлен на первой ошибке фазы 2 — как у любой загрузки снимка."""
+    """Мир из снимка родителя: фаза 1 вне замка, фаза 2 под замком внутри удержания Run (замещение сносит прежнюю
+    главную — Run на это время не кончается). Корневая — единственная комната без эмиттера, её идентификатор обязан
+    совпасть с заказом (`room_id`; при горячей загрузке — `None`). Вернуть идентификатор корневой активности; отказ —
+    исключение вызывающему, мир не тронут (фаза 1) либо остановлен на первой ошибке фазы 2."""
     from kernel.entities.activity import ROOM
     ctx = state.CTX
     materialized = await ctx.kernel_materialize_snapshot_async(snapshot.i_frame, snapshot.p_frames, snapshot.bodies,
@@ -186,77 +205,136 @@ async def load_world_from_parent(snapshot, room_id):
     if room_id is not None and root_room.identifier != room_id:
         raise schema.RootStartError(f'корневая комната снимка {root_room.identifier.value} не совпадает с заказом '
                                     f'родителя {room_id.value}')
-    ctx.kernel_set_snapshot_long_atomic(materialized)
+    with ctx.kernel_hold_run_atomic('загрузка снимка от родителя'):
+        ctx.kernel_set_snapshot_long_atomic(materialized)
     state.ROOM_ID = root_room.identifier
-    state.ROOT_ID = root_room.root_id
+    return root_room.root_id
 
 
-async def _root_from(root):
-    """Корневая по описанию корня `RootSettings` (настройки `[root]` или пинок); отказ — исключение вызывающему."""
-    from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
-    from kernel.entities.chunks import TextChunk
-    from kernel.entities.message import Message, ServiceAuthor
-    ctx = state.CTX
-    start = state.LAUNCH.start_message if state.LAUNCH is not None else ''
-    start_messages = (Message((TextChunk(start),), author=ServiceAuthor.STDIN),) if start else ()
-    if root.kind == schema.ROOT_TOOL:
-        params = ToolLaunchParams(root.name, tuple(root.args.items()), start_messages=start_messages)
-        state.ROOM_ID = ctx.kernel_create_tool_room_atomic(None, params, 'local')
-    else:
-        task = (Message((TextChunk(root.task),)),) if root.task else ()
-        # CANON-QUESTION: селектор модели корневого агента (`[root].target_model`) не применяется — доделать вместе с
-        # модулем инференса (у него не модели, а провайдеры: модель + подключение; настройки агента, возможно,
-        # переедут из меты в служебное сообщение ленты агента). Вердикт архитектора по вопросу 3 отчёта 1.14.
-        params = AgentActivityParams((), start_messages=task + start_messages)
-        state.ROOM_ID = ctx.kernel_create_agent_room_atomic(None, params, 'local')
-    state.ROOT_ID = ctx.kernel_get_activity_atomic(state.ROOM_ID).root_id
-    if root.kind == schema.ROOT_AGENT and root.target_model:
-        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.target_model_ignored',
-                                 'селектор корневого агента ([root].target_model) пока не применяется — будет доделан '
-                                 'вместе с модулем инференса (провайдеры)')
-    if root.kind == schema.ROOT_AGENT and root.role:
-        await _apply_role(root.role)
-
-
-def _root_failed(error):
-    state.CTX.kernel_notify_atomic(SEVERITY_CRITICAL, 'bootstrap.root_create_failed',
-                                   f'корневую комнату не удалось создать: {type(error).__name__}: {error}')
-    state.ROOM_ID = state.ROOT_ID = None
-    _shutdown(EXIT_ROOT_FAILED)
-
-
-async def _apply_role(role):
-    """Роль голому агенту — публичной функцией модуля ролей по обязательной процедуре; нет модуля — голый агент."""
+async def _apply_role(root_id, role):
+    """Роль голому агенту — публичной функцией модуля ролей по обязательной процедуре: модуль есть? функция есть?
+    класс? сигнатура (два параметра: активность и роль)? Нет — голый агент с предупреждением."""
     from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
     ctx = state.CTX
     if not ctx.kernel_module_exists_atomic(ROLES_MODULE):
         ctx.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.role_unavailable',
                                  f'роль «{role}» не установлена: модуля ролей нет — корневая остаётся голым агентом')
         return
-    functions = {info.name: info.function_class
-                 for info in ctx.kernel_get_module_public_functions_atomic(ROLES_MODULE)}
-    kind = functions.get(ROLES_SET)
-    if kind == FUNCTION_ASYNC:
-        await ctx.kernel_call_module_function_async(ROLES_MODULE, ROLES_SET, state.ROOT_ID, role)
-    elif kind == FUNCTION_NON_ATOMIC:
-        ctx.kernel_call_module_function_non_atomic(ROLES_MODULE, ROLES_SET, state.ROOT_ID, role)
-    elif kind == FUNCTION_ATOMIC:
-        ctx.kernel_call_module_function_atomic(ROLES_MODULE, ROLES_SET, state.ROOT_ID, role)
-    else:
+    info = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(ROLES_MODULE)}.get(ROLES_SET)
+    if info is None or _parameter_count(info.signature) != ROLES_SET_PARAMETERS:
         ctx.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.role_unavailable',
-                                 f'роль «{role}» не установлена: у модуля ролей нет функции {ROLES_SET}')
+                                 f'роль «{role}» не установлена: у модуля ролей нет функции {ROLES_SET}(активность, '
+                                 f'роль) — {info.signature if info is not None else "функции нет"}')
+        return
+    if info.function_class == FUNCTION_ASYNC:
+        await ctx.kernel_call_module_function_async(ROLES_MODULE, ROLES_SET, root_id, role)
+    elif info.function_class == FUNCTION_NON_ATOMIC:
+        ctx.kernel_call_module_function_non_atomic(ROLES_MODULE, ROLES_SET, root_id, role)
+    elif info.function_class == FUNCTION_ATOMIC:
+        ctx.kernel_call_module_function_atomic(ROLES_MODULE, ROLES_SET, root_id, role)
 
 
-#: Операции, добавляющие сообщение в ленту, — выход проекции (бутстрап §16 `after_message_added`): перечень ядра, из
-#: объявлений операций, пачка в том числе (ТЗ 1.15ж, пакет 1.5).
-ADD_EVENTS = MESSAGE_ADDED_EVENTS
-#: Финал исполнения тула (финальное сообщение корневой-тула) и удаление активности (смерть корневой комнаты).
-TOOL_FINISHED = 'tool_activity_finished_atomic'
-ACTIVITY_DELETED = ACTIVITY_DELETED_EVENT
+def _parameter_count(signature):
+    """Число параметров по словесной сигнатуре `(a, b, …)` дескриптора публичной функции."""
+    inner = signature.strip()
+    if inner.startswith('(') and ')' in inner:
+        inner = inner[1:inner.index(')')]
+    return len([part for part in inner.split(',') if part.strip()])
 
 
-def _start_projection():
-    spawn = state.CTX.kernel_spawn_task_non_atomic
-    state.WRITER = spawn(state.PROJECTION.writer_async, name='writer')
-    state.TASKS.extend((state.WRITER, spawn(state.PROJECTION.reader_async, name='reader'),
-                        spawn(projection.owner_objects, name='owner_objects')))
+# --- конец входа ---
+
+async def on_end_of_input_async():
+    """Конец входа (записка §3.4): у дочернего процесса — всегда отмена или окончание и снос по таймауту (защита от
+    сирот); у корня из настроек — по `[eof]`. Комната умирает вместе с корневой, Run — вместе с главной комнатой."""
+    from kernel.launch_config import ROOT_ROOM_CHANNEL
+    ctx = state.CTX
+    room_id = ctx.kernel_get_main_room_atomic()
+    if room_id is None or not ctx.kernel_activity_exists_atomic(room_id):
+        return
+    root = ctx.kernel_get_activity_atomic(ctx.kernel_get_activity_atomic(room_id).root_id)
+    eof = state.SETTINGS.eof
+    child = state.LAUNCH is not None and state.LAUNCH.root_room == ROOT_ROOM_CHANNEL
+    if not child and eof.demolish_immediately:
+        _demolish(room_id)
+        return
+    if root.kind == AGENT:
+        if child or eof.finish_agent:
+            _demolish(room_id)                      # корневую напрямую удалить ядро не даёт — эффект тот же
+        return
+    if child or eof.cancel_tool:
+        await _cancel_then_demolish(room_id, root.id, eof.cancel_timeout, demolish=child or eof.demolish_after_cancel)
+
+
+async def _cancel_then_demolish(room_id, root_id, timeout, *, demolish):
+    """Отмена тела корня; не вышел за `timeout` секунд — снос комнаты (если `demolish`)."""
+    canceller = spawn(state.CTX.kernel_delete_activity_async, root_id, True, name='cancel_root')
+    try:
+        await canceller.result_within_async(timeout, _clock, alive=_alive)
+    except WaitExhaustedError:
+        if demolish:
+            state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.root_cancel_timeout',
+                                           f'корень не вышел за {timeout} с после отмены на конце входа — снос комнаты')
+            _demolish(room_id)
+
+
+def _demolish(room_id):
+    ctx = state.CTX
+    if ctx.kernel_activity_exists_atomic(room_id):
+        ctx.kernel_delete_room_long_atomic(room_id)
+
+
+# --- владельческие объекты канала ---
+
+async def owner_objects():
+    """Владельческие объекты родителя: `finish` — снос корневой комнаты; `apply_snapshot` — горячая загрузка;
+    неизвестное — WARNING. Ошибка разбора одного объекта — оповещение, задача живёт дальше (иначе `finish` после сбоя
+    некому было бы разобрать)."""
+    from kernel.channels.kinds import ApplySnapshot, Finish
+    from kernel.transport import TransportClosedError, TransportProtocolError
+    ctx = state.CTX
+    while True:
+        try:
+            item = await state.HANDLE.pop_owner_object_async()
+        except (TransportClosedError, TransportProtocolError):
+            return
+        if isinstance(item, Finish):
+            room_id = ctx.kernel_get_main_room_atomic()
+            if room_id is not None:
+                _demolish(room_id)
+            return
+        if isinstance(item, ApplySnapshot):
+            await apply_snapshot(item)
+            continue
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.unknown_owner_object',
+                                 f'владельческий объект неизвестного вида {type(item).__name__} — пропущен')
+
+
+async def apply_snapshot(snapshot):
+    """Горячая загрузка от родителя: мир замещается снимком под удержанием Run. Отказ любой природы — ERROR
+    `bootstrap.apply_snapshot_failed`, мир живёт как жил. Лента новой корневой — вверх целиком (сверка зеркала)."""
+    ctx = state.CTX
+    try:
+        root_id = await load_world_from_parent(snapshot, None)
+    except Exception as error:                      # любой отказ загрузки — громко, задача владельческих объектов жива
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'bootstrap.apply_snapshot_failed',
+                                 f'снимок от родителя не применён: {type(error).__name__}: {error}')
+        return
+    if ctx.kernel_activity_exists_atomic(root_id):
+        projection.resync_feed(root_id)
+
+
+async def prepare_unload_async():
+    """Подготовка к выгрузке (арх 060): писатель проекции дописывает очередь вывода и выходит; ядро ждёт стадию до
+    дедлайна выгрузки. Падение писателя — оповещение, не проброс: выгрузка идёт дальше."""
+    writer = state.WRITER
+    if writer is None:
+        return
+    state.PROJECTION.finish()
+    try:
+        await writer.result_async(lambda: not writer.is_done())
+    except WaitExhaustedError:
+        pass                                        # писатель вышел между проверками — ждать нечего
+    except Exception as error:                      # писатель упал — громко, выгрузка продолжается
+        state.CTX.kernel_notify_atomic(SEVERITY_ERROR, 'bootstrap.writer_failed',
+                                       f'писатель проекции упал: {type(error).__name__}: {error}')

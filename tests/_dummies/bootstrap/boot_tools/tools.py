@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тулы-корни стенда бутстрапа: ответ, эхо входа (проекция и фильтр эха), эхо с меткой `bootstrap.keep_alive`."""
+"""Тулы-корни стенда бутстрапа: ответ, эхо входа (проекция и фильтр эха), упрямец (не слушает отмену), автор чужих
+сообщений (наружу уходит только написанное корневой)."""
 import asyncio
 
 from kernel.entities.chunks import TextChunk
@@ -10,8 +11,6 @@ from modules.boot_tools import state
 DESCRIPTION = {'ru': 'тул стенда бутстрапа', 'en': 'bootstrap stand tool'}
 #: Квант опроса ленты (фикстура).
 QUANTUM = 0.02
-#: Ключ меты, по которому бутстрап решает судьбу корневой на конце входа (бутстрап §15; область — глобальная).
-KEEP_ALIVE = 'bootstrap.keep_alive'
 
 
 def _argument(name):
@@ -75,17 +74,37 @@ async def boot_flood(count):
 
 
 def farewell():
-    """Со стадии подготовки к выгрузке фикстуры: последнее сообщение умирающего модуля — в ленту комнаты корня,
-    если она ещё жива; писатель бутстрапа к этому моменту ещё работает (бутстрап выгружается последним)."""
+    """Со стадии подготовки к выгрузке фикстуры: последнее сообщение умирающего модуля — в ленту комнаты корня от
+    имени корневой (наружу уходит только написанное ею), если комната ещё жива; писатель бутстрапа к этому моменту
+    ещё работает (бутстрап выгружается последним)."""
     ctx, room = state.CTX, state.ROOM
     if room is not None and ctx.kernel_activity_exists_atomic(room):
-        ctx.kernel_add_message_atomic(room, Message((TextChunk(FAREWELL),)))
+        root = ctx.kernel_get_activity_atomic(room).root_id
+        ctx.kernel_add_message_atomic(room, Message((TextChunk(FAREWELL),), author=root))
 
 
-async def boot_keeper():
-    """Корень, которому есть зачем жить после конца входа: метка `bootstrap.keep_alive` на своей активности."""
-    from kernel.entities.meta import AREA_GLOBAL
-    state.CTX.kernel_get_current_activity_atomic().meta.set(AREA_GLOBAL, KEEP_ALIVE, True)
+async def boot_stubborn():
+    """Корень, который не слушает отмену: эхо до «стоп», отмена — проглатывается (только фикстура: снос комнаты
+    по таймауту отмены — единственный выход)."""
+    while True:
+        try:
+            return await _echo_loop()
+        except asyncio.CancelledError:
+            continue
+
+
+#: Сообщение чужого автора в ленте корневой: наружу не уходит.
+FOREIGN = 'чужое-1992'
+#: Сообщение самой корневой следом: уходит — шлагбаум, после которого «чужого» уже не будет.
+OWN = 'своё-0905'
+
+
+async def boot_foreign():
+    """В свою ленту — сообщение от имени комнаты (чужой автор), затем своё; дальше эхо до «стоп»."""
+    ctx = state.CTX
+    me = ctx.kernel_get_current_activity_atomic()
+    ctx.kernel_add_message_atomic(me.id, Message((TextChunk(FOREIGN),), author=me.room_id))
+    ctx.kernel_add_message_atomic(me.id, Message((TextChunk(OWN),)))
     return await _echo_loop()
 
 
@@ -96,7 +115,7 @@ async def _resumed_echo():
 def restore_body(tool_name):
     """Тело продолжения после загрузки снимка по имени тула (`None` — продолжения нет): эхо слушает ленту с места
     восстановления."""
-    if tool_name in ('boot_echo', 'boot_keeper'):
+    if tool_name in ('boot_echo', 'boot_stubborn'):
         return _resumed_echo
     return None
 
@@ -123,7 +142,8 @@ async def boot_cold_body(size):
 def register_tools(ctx):
     ctx.kernel_register_tool_atomic('boot_answer', boot_answer, DESCRIPTION, (_argument('text'),), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_echo', boot_echo, DESCRIPTION, (), default_timeout=0)
-    ctx.kernel_register_tool_atomic('boot_keeper', boot_keeper, DESCRIPTION, (), default_timeout=0)
+    ctx.kernel_register_tool_atomic('boot_stubborn', boot_stubborn, DESCRIPTION, (), default_timeout=0)
+    ctx.kernel_register_tool_atomic('boot_foreign', boot_foreign, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_batch', boot_batch, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_flood', boot_flood, DESCRIPTION, (_argument('count'),), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_cold_body', boot_cold_body, DESCRIPTION, (_argument('size'),),

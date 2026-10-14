@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Модуль старта и завершения работы — `bootstrap` (концепт и архитектура модуля; ТЗ 1.14 §1 п.19).
+"""Модуль старта — `bootstrap` (записка `design_bootstrap_and_run.md` §3): поставщик корневой комнаты и проекции её
+ленты на канал процесса; больше ничего. Run кончается вместе с главной комнатой — это ядро.
 
-Восемь функций протокола, стадия подготовки к выгрузке и регистрации. `init`: состояние → настройки и конфигурация
-запуска → захват канала процесса вверх (только отсюда — ядро держит захват до выгрузки) → публичная функция →
-подписки. Корневая комната — по «все модули загружены» (`handlers/lifecycle.py`); проекция канала —
-`handlers/projection.py`; `prepare_unload_async` — хвост вывода наружу до выгрузки. Состояние — свойства живого
-процесса, не данные мира: в снимок не идёт (бутстрап §4).
+`init`: состояние → настройки и конфигурация запуска → захват канала вверх (только отсюда) и проекция дверью ядра →
+публичные функции → подписки последними. Корневая — по «все модули загружены» (`handlers/lifecycle.py`); проекция —
+`handlers/projection.py`; `prepare_unload_async` — хвост вывода наружу до выгрузки. Своего состояния в кадре снимка
+нет: функции состояния — `None`.
 """
 from modules.bootstrap import schema, state
 
@@ -16,6 +16,13 @@ def _settings(ctx):
     state.LAUNCH = ctx.kernel_get_launch_configuration_atomic()
 
 
+def _channel(ctx):
+    state.HANDLE = ctx.kernel_try_capture_stdio_handle_atomic()
+    if state.HANDLE is not None:
+        from modules.bootstrap.handlers import projection
+        state.PROJECTION = projection.make_projection(ctx, state.SETTINGS)
+
+
 def _public_functions(ctx):
     from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
     from modules.bootstrap.public import api
@@ -23,16 +30,30 @@ def _public_functions(ctx):
                                                FUNCTION_ATOMIC)
     ctx.kernel_register_public_function_atomic(api.START_ROOT_ROOM, api.start_root_room,
                                                api.START_ROOT_ROOM_DESCRIPTION, FUNCTION_ASYNC)
+    ctx.kernel_register_public_function_atomic(api.OVERRIDE_STDIO_INTEGRATION, api.override_stdio_integration,
+                                               api.OVERRIDE_STDIO_INTEGRATION_DESCRIPTION, FUNCTION_ATOMIC)
+    ctx.kernel_register_public_function_atomic(api.RESTORE_STDIO_INTEGRATION, api.restore_stdio_integration,
+                                               api.RESTORE_STDIO_INTEGRATION_DESCRIPTION, FUNCTION_ATOMIC)
+
+
+def _on_module_unloading(payload):
+    """Синхронный: выгружается модуль — его затенения решения проекции снимаются (дальше его функции звать нельзя)."""
+    from modules.bootstrap.handlers import projection
+    projection.remove_overrides(lambda _number, owner: owner is not None and owner == payload.module)
+    return None
 
 
 def _subscriptions(ctx):
+    from kernel.activities import MESSAGE_ADDED_EVENTS
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
-    from kernel.modules import ALL_MODULES_LOADED
+    from kernel.modules import ALL_MODULES_LOADED, MODULE_UNLOADING
+    from kernel.tools.model import TOOL_FINISHED
     from modules.bootstrap.handlers import lifecycle, projection
-    for name in lifecycle.ADD_EVENTS:
-        ctx.kernel_subscribe_atomic(name, projection.on_root_feed_added, FORM_SYNC)
-    ctx.kernel_subscribe_atomic(lifecycle.TOOL_FINISHED, projection.on_root_tool_finished, FORM_SYNC)
-    ctx.kernel_subscribe_atomic(lifecycle.ACTIVITY_DELETED, lifecycle.on_room_deleted, FORM_SYNC)
+    if state.PROJECTION is not None:
+        for name in MESSAGE_ADDED_EVENTS:
+            ctx.kernel_subscribe_atomic(name, projection.on_feed_added, FORM_SYNC)
+        ctx.kernel_subscribe_atomic(TOOL_FINISHED, projection.on_tool_finished, FORM_SYNC)
+    ctx.kernel_subscribe_atomic(MODULE_UNLOADING, _on_module_unloading, FORM_SYNC)
     ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_loaded, FORM_ASYNC_TASK)
 
 
@@ -40,10 +61,7 @@ def init(ctx):
     state.reset()
     state.CTX = ctx
     _settings(ctx)
-    state.HANDLE = ctx.kernel_try_capture_stdio_handle_atomic()
-    if state.HANDLE is not None:
-        from modules.bootstrap.handlers import projection
-        state.PROJECTION = projection.make_projection(ctx, state.HANDLE, state.SETTINGS)
+    _channel(ctx)
     _public_functions(ctx)
     _subscriptions(ctx)
     return None
@@ -56,8 +74,8 @@ async def prepare_unload_async(ctx):
 
 
 def unload(ctx):
-    """Последним из модулей: задачи проекции гасятся (писатель уже вышел на стадии подготовки); подписки, функция и
-    захват канала — снимает ядро по журналу."""
+    """Последним из модулей: задачи модуля гасятся (писатель уже вышел на стадии подготовки); подписки, функции,
+    захват канала и проекцию снимает ядро по журналу."""
     for task in state.TASKS:
         task.cancel()
     state.reset()

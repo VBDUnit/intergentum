@@ -50,7 +50,7 @@ class FreezeStandTest(_SnapshotsMixin, ProcessRoomStandCase):
         return {fr.child_frame_room(r): r for r in frame.records if r.label == fr.LABEL_CHILD_FRAME}
 
     async def test_frozen_i_holds_the_i_of_every_child_with_a_strict_mark(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         room_a, _ = await self._named_child(kernel, 'fa')
         room_b, _ = await self._named_child(kernel, 'fb')
         context = self.context(kernel, notifications=False, through=True)
@@ -74,7 +74,7 @@ class FreezeStandTest(_SnapshotsMixin, ProcessRoomStandCase):
 
     @unittest.skipUnless(hasattr(signal, 'SIGSTOP'), 'остановка процесса сигналом — только POSIX')
     async def test_a_stopped_child_does_not_abort_the_snapshot_and_is_named(self):
-        kernel = self.make_parent()
+        kernel = await self.parent_kernel()
         room_a, _ = await self._named_child(kernel, 'sa')
         room_b, pid_b = await self._named_child(kernel, 'sb')
         context = self.context(kernel, notifications=False, through=True)

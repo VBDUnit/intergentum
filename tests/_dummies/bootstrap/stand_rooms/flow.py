@@ -1,27 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тулы стенда и сторона ребёнка процессной комнаты (фикстура теста ядра, ТЗ 1.14 §3 п.4)."""
+"""Тулы стенда процессных комнат (фикстура теста ядра, ТЗ 1.14 §3 п.4): одни и те же у родителя и у ребёнка; сторону
+канала у ребёнка держит настоящий bootstrap (записка `design_bootstrap_and_run.md` §4)."""
 import asyncio
 
-from kernel.activities import MESSAGE_ADDED_EVENTS, added_messages
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from modules.stand_rooms import state
 
 DESCRIPTION = {'ru': 'тул стенда', 'en': 'stand tool'}
-#: Сколько ждать объект `launch_params` от родителя (фикстура; у бутстрапа — его настройка).
-LAUNCH_TIMEOUT = 30.0
+#: Сколько тул стенда стоит в очереди за мировым локом (фикстура): на порядок больше честного ожидания в стенде.
+LOCK_QUEUE_TIMEOUT = 30.0
 #: Квант ожиданий фикстуры.
 QUANTUM = 0.05
-ADD_EVENTS = MESSAGE_ADDED_EVENTS
 
 
 def _argument(name, optional=False):
     from kernel.tools import ToolArgument
     return ToolArgument(name, 'text', {'ru': f'аргумент {name}', 'en': f'argument {name}'}, optional=optional)
 
-
-# --- тулы стенда (одни и те же у родителя и у ребёнка) ---
 
 async def stand_answer(text):
     return f'ответ: {text}'
@@ -94,7 +91,7 @@ async def stand_hold_lock(seconds):
     """Взять мировой лок (грант у арбитра корня по волне), подержать, отпустить; вехи — в ленту (стенд 1.15а)."""
     ctx = state.CTX
     me = ctx.kernel_get_current_activity_atomic()
-    token = await ctx.kernel_world_lock_acquire_async(LAUNCH_TIMEOUT)
+    token = await ctx.kernel_world_lock_acquire_async(LOCK_QUEUE_TIMEOUT)
     me.add_message_atomic(Message((TextChunk('granted'),)))
     await asyncio.sleep(float(seconds))
     await ctx.kernel_world_lock_release_async(token)
@@ -124,7 +121,7 @@ async def stand_lock_hold_until(flag):
     `flag`; затем отпустить (стенд очереди и FIFO мирового лока)."""
     ctx = state.CTX
     me = ctx.kernel_get_current_activity_atomic()
-    token = await ctx.kernel_world_lock_acquire_async(LAUNCH_TIMEOUT)
+    token = await ctx.kernel_world_lock_acquire_async(LOCK_QUEUE_TIMEOUT)
     me.add_message_atomic(Message((TextChunk('granted'),)))
     await _wait_flag_async(flag)
     await ctx.kernel_world_lock_release_async(token)
@@ -150,7 +147,7 @@ async def stand_lock_hold_unreleased(flag, deadline):
     from kernel.world_lock import WorldLockTokenError
     ctx = state.CTX
     me = ctx.kernel_get_current_activity_atomic()
-    token = await ctx.kernel_world_lock_acquire_async(LAUNCH_TIMEOUT, float(deadline))
+    token = await ctx.kernel_world_lock_acquire_async(LOCK_QUEUE_TIMEOUT, float(deadline))
     me.add_message_atomic(Message((TextChunk('granted'),)))
     await _wait_flag_async(flag)
     try:
@@ -195,8 +192,41 @@ async def stand_nest_named():
 
 
 def configure_agent(agent, **arguments):
-    agent.add_message_atomic(Message((TextChunk(f'задача: {arguments["task"]}'),)))
+    agent.add_message_atomic(Message((TextChunk(f'задача: {arguments["task"]}'),), author=agent.id))
     return True
+
+
+# --- имитация агента (вместо инференса): агентная корневая главной комнаты отвечает на вход ---
+
+def on_feed_added(payload):
+    """Синхронный: сообщение от `stdin` в ленту агентной корневой главной комнаты — реакция задачей («привет…» — эхо
+    от имени корневой, чтобы ушло вверх; «стоп» — снос комнаты)."""
+    from kernel.activities import added_messages
+    from kernel.entities.activity import AGENT
+    from kernel.entities.message import ServiceAuthor
+    ctx = state.CTX
+    room_id = ctx.kernel_get_main_room_atomic()
+    if room_id is None or not ctx.kernel_activity_exists_atomic(room_id):
+        return None
+    root = ctx.kernel_get_activity_atomic(ctx.kernel_get_activity_atomic(room_id).root_id)
+    if root.kind != AGENT:
+        return None
+    for activity_id, message in added_messages(payload):
+        if activity_id in (room_id, root.id) and message.author is ServiceAuthor.STDIN:
+            texts = [chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text')]
+            if texts:
+                ctx.kernel_spawn_task_non_atomic(_answer, room_id, root.id, texts[0], name='agent_answer')
+    return None
+
+
+async def _answer(room_id, root_id, text):
+    ctx = state.CTX
+    if not ctx.kernel_activity_exists_atomic(room_id):
+        return
+    if text == 'стоп':
+        ctx.kernel_delete_room_long_atomic(room_id)
+    elif text.startswith('привет'):
+        ctx.kernel_add_message_atomic(root_id, Message((TextChunk(f'эхо: {text}'),), author=root_id))
 
 
 def register_tools(ctx):
@@ -228,137 +258,3 @@ def register_tools(ctx):
     ctx.kernel_register_agent_room_tool_atomic('stand_agent_room', DESCRIPTION,
                                                (_argument('isolation', True), _argument('task')), root,
                                                default_timeout=0)
-
-
-# --- сторона ребёнка ---
-
-#: Потолок очереди вверх фикстуры: заведомо больше любого сценария стенда; полна — отказ новому с ошибкой теста.
-OUTBOX_LIMIT = 1992
-
-
-def _overflowed(limit, _evicted):
-    raise AssertionError(f'фикстура: очередь вверх ({limit}) полна — сценарий стенда больше потолка')
-
-
-def _not_sent(message, error):
-    raise AssertionError(f'фикстура: сообщение {message.id.value} не уложилось — {type(error).__name__}: {error}')
-
-
-def _projection():
-    from kernel.channels.projection import OVERFLOW_REFUSE_NEW, FeedProjection, OutboxPolicy, ProjectionReports
-    return FeedProjection('stand_rooms', policy=OutboxPolicy(OUTBOX_LIMIT, OVERFLOW_REFUSE_NEW),
-                          reports=ProjectionReports(overflow=_overflowed, not_sent=_not_sent),
-                          alive=lambda: state.CTX.is_alive, quantum=QUANTUM, deliver=_add_from_channel,
-                          channel=state.HANDLE)
-
-
-def _on_root_feed_added(payload):
-    """Выход проекции: добавленное в ленту корневой — в очередь вверх; положенное входом проекции она не вернёт."""
-    for activity_id, message in added_messages(payload):
-        if activity_id in (state.ROOM_ID, state.ROOT_ID):
-            _enqueue(message)
-    return None
-
-
-def _enqueue(message):
-    if message.id not in state.SENT:
-        state.SENT.add(message.id)
-        state.PROJECTION.offer(message)
-
-
-def _on_tool_finished(payload):
-    """Финальное сообщение тула кладётся без событий «добавлено» (арх 020 §2 шаг 3): у корневой-тула его берёт
-    событие «завершила исполнение» — последнее сообщение общей ленты."""
-    if payload.activity_id != state.ROOT_ID:
-        return None
-    length = state.CTX.kernel_get_feed_length_atomic(state.ROOM_ID)
-    if length:
-        _enqueue(state.CTX.kernel_get_message_at_atomic(state.ROOM_ID, length - 1))
-    return None
-
-
-def _on_room_deleted(payload):
-    if payload.activity_id == state.ROOM_ID and not state.SHUTTING_DOWN:
-        state.SHUTTING_DOWN = True
-        # Дверью контекста (арх 060): из синхронного обработчика под замком — отсоединённый контекст задачи, иначе
-        # остановка умирала бы на гейте первого акта (ТЗ 1.15ж, пакет 1.13, N-01).
-        state.CTX.kernel_spawn_task_non_atomic(_shutdown, name='shutdown')
-    return None
-
-
-async def _shutdown():
-    """Выписать очередь вверх (финиш писателя проекции) и остановить процесс."""
-    from sync.errors import WaitExhaustedError
-    writer = state.WRITER
-    if writer is not None:
-        state.PROJECTION.finish()
-        try:
-            await writer.result_async(lambda: not writer.is_done())
-        except WaitExhaustedError:
-            pass                                    # писатель вышел между проверками — ждать нечего
-    await state.CTX.kernel_shutdown_async(0)
-
-
-def _add_from_channel(message):
-    return state.CTX.kernel_add_message_if_absent_atomic(state.ROOM_ID, message)
-
-
-def _delete_root_room():
-    if state.ROOM_ID is not None and state.CTX.kernel_activity_exists_atomic(state.ROOM_ID):
-        state.CTX.kernel_delete_room_long_atomic(state.ROOM_ID)
-
-
-async def _reader():
-    """Вход: сообщение родителя — в ленту под флагом проекции (`pump_in`: наружу не вернётся); реакции фикстуры
-    («стоп» — снос корневой, «привет…» — эхо) — уже вне флага: эхо уходит вверх. Конец потока: родитель ушёл —
-    сирота самоликвидируется."""
-    from kernel.transport import TransportClosedError
-    while True:
-        try:
-            message = await state.HANDLE.pop_message_async()
-        except TransportClosedError:
-            _delete_root_room()
-            return
-        state.PROJECTION.pump_in(message)
-        texts = [chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text')]
-        if texts == ['стоп']:
-            _delete_root_room()
-            return
-        if texts and texts[0].startswith('привет'):
-            state.CTX.kernel_add_message_atomic(state.ROOM_ID, Message((TextChunk(f'эхо: {texts[0]}'),)))
-
-
-async def _owner_objects():
-    from kernel.channels.kinds import Finish
-    from kernel.transport import TransportClosedError
-    while True:
-        try:
-            item = await state.HANDLE.pop_owner_object_async()
-        except TransportClosedError:
-            return
-        if isinstance(item, Finish):
-            _delete_root_room()
-            return
-
-
-async def on_all_loaded(payload):
-    from kernel.events import FORM_SYNC
-    ctx = state.CTX
-    from kernel.transport import TransportClosedError, TransportProtocolError
-    try:
-        launch = await asyncio.wait_for(state.HANDLE.pop_owner_object_async(), LAUNCH_TIMEOUT)
-    except (TransportClosedError, TransportProtocolError):   # канал умер до заказа (мусор, обрыв): честно выйти с ошибкой
-        await ctx.kernel_shutdown_async(1)
-        return
-    state.PROJECTION = _projection()                # до подписок: обработчик кладёт в неё с первого события
-    for name in ADD_EVENTS:
-        ctx.kernel_subscribe_atomic(name, _on_root_feed_added, FORM_SYNC)
-    ctx.kernel_subscribe_atomic('after_kernel_delete_activity_atomic', _on_room_deleted, FORM_SYNC)
-    ctx.kernel_subscribe_atomic('tool_activity_finished_atomic', _on_tool_finished, FORM_SYNC)
-    state.ROOM_ID, state.ROOT_ID = launch.room_id, launch.root_id
-    ctx.kernel_create_launched_room_atomic(launch)
-    spawn = state.CTX.kernel_spawn_task_non_atomic
-    state.WRITER = spawn(state.PROJECTION.writer_async, name='writer')
-    spawn(_reader, name='reader')
-    spawn(_owner_objects, name='owner_objects')
-    return None

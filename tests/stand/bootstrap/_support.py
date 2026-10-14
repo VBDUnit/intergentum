@@ -16,7 +16,7 @@ from kernel.transport import ChildProcess
 from tests._support.fixtures import toml_value
 from tests._support.processes import process_alive
 from tests.base import ROOT
-from tests.stand.process_rooms._support import CHILD_DEADLINE, ProcessRoomStandCase, wait_until_async
+from tests.stand.process_rooms._support import CLUSTER, CHILD_DEADLINE, ProcessRoomStandCase, wait_until_async
 
 __all__ = ('BootstrapStandCase', 'CHILD_DEADLINE', 'PARENT_SETS', 'docker_reason')
 
@@ -47,6 +47,10 @@ _PARENT_SET = []
 
 BOOTSTRAP_DIR = os.path.join(ROOT, 'modules', 'bootstrap')
 TOOLS_DIR = os.path.join(ROOT, 'tests', '_dummies', 'bootstrap', 'boot_tools')
+FIXTURES_DIR = os.path.join(ROOT, 'tests', '_dummies', 'bootstrap')
+#: Корень набора родителя: корень из настроек создаётся и без канала (записка `design_bootstrap_and_run.md` §3.2), а
+#: родитель стенда — обычный процесс со своим главным корнем; эхо живёт, пока его не попросят «стоп».
+PARENT_ROOT = {'kind': 'tool', 'name': 'boot_echo'}
 
 
 def _remove_dead_sets():
@@ -70,9 +74,29 @@ def _remove_dead_swaps():
             shutil.rmtree(os.path.join(PARENT_SWAP, name), ignore_errors=True)
 
 
+def shared_parent_set(case):
+    """Набор модулей родителя стендов — один на процесс тестов (пакет `modules.bootstrap` грузится в процесс один раз:
+    одна папка на процесс — правило менеджера модулей): bootstrap с корнем `PARENT_ROOT` + фикстуры `boot_tools` и
+    `stand_rooms`; детям каждый раз свежий интерпретатор."""
+    if not _PARENT_SET:
+        import atexit
+        _remove_dead_sets()                                       # остатки прошлых прогонов
+        own = os.path.join(PARENT_SETS, str(os.getpid()))         # свой каталог: прогоны идут параллельно
+        os.makedirs(own, exist_ok=True)
+        atexit.register(shutil.rmtree, own, True)                 # набор живёт до конца процесса тестов
+        _remove_dead_swaps()
+        swap = os.path.join(PARENT_SWAP, f'{PARENT_SWAP_PREFIX}{os.getpid()}')
+        atexit.register(shutil.rmtree, swap, True)                # своп набора — туда же, до конца процесса
+        _PARENT_SET.append(BootstrapStandCase.module_set(case, base=own, swap_dir=swap, keep=True, extra=('stand_rooms',),
+                                                         settings_extra={'globals_cluster_bytes': CLUSTER},
+                                                         root=PARENT_ROOT))
+    return _PARENT_SET[0]
+
+
 class BootstrapStandCase(ProcessRoomStandCase):
-    def module_set(self, base=None, swap_dir=None, keep=False, **sections):
-        """Папка набора модулей: копия бутстрапа с настройками `sections` ({секция: {ключ: значение}}) + фикстура.
+    def module_set(self, base=None, swap_dir=None, keep=False, extra=(), settings_extra=None, **sections):
+        """Папка набора модулей: копия бутстрапа с настройками `sections` ({секция: {ключ: значение}}) + фикстура
+        `boot_tools` + фикстуры `extra` (имена папок в `tests/_dummies/bootstrap/`).
         `base` — где создать (контейнеру — внутри корня системы: он видит только примонтированный корень);
         `swap_dir` — каталог свопа ребёнка (в контейнере корень только на чтение); `keep` — папку убирает вызывающий
         (набор родителя — один на класс)."""
@@ -85,6 +109,8 @@ class BootstrapStandCase(ProcessRoomStandCase):
         target = os.path.join(folder, 'modules')
         shutil.copytree(BOOTSTRAP_DIR, os.path.join(target, 'bootstrap'), ignore=ignore)
         shutil.copytree(TOOLS_DIR, os.path.join(target, 'boot_tools'), ignore=ignore)
+        for name in extra:
+            shutil.copytree(os.path.join(FIXTURES_DIR, name), os.path.join(target, name), ignore=ignore)
         settings = os.path.join(target, 'bootstrap', 'settings.toml')
         with open(settings, encoding='utf-8') as stream:
             lines = stream.read().splitlines()
@@ -107,6 +133,8 @@ class BootstrapStandCase(ProcessRoomStandCase):
         global_settings = os.path.join(folder, 'global_settings.toml')
         with open(global_settings, 'w', encoding='utf-8') as stream:
             stream.write(f'block_swap_dir = {toml_value(swap)}\nkernel_language = "en"\n')
+            for key, value in (settings_extra or {}).items():
+                stream.write(f'{key} = {toml_value(value)}\n')
         return target, global_settings
 
     async def wait_shell_attached(self, kernel, room_id):
@@ -118,27 +146,7 @@ class BootstrapStandCase(ProcessRoomStandCase):
             'тело ребёнка подключилось')
 
     def parent_set(self):
-        if not _PARENT_SET:
-            import atexit
-            _remove_dead_sets()                                       # остатки прошлых прогонов
-            own = os.path.join(PARENT_SETS, str(os.getpid()))         # свой каталог: прогоны идут параллельно
-            os.makedirs(own, exist_ok=True)
-            atexit.register(shutil.rmtree, own, True)                 # набор живёт до конца процесса тестов
-            _remove_dead_swaps()
-            swap = os.path.join(PARENT_SWAP, f'{PARENT_SWAP_PREFIX}{os.getpid()}')
-            atexit.register(shutil.rmtree, swap, True)                # своп набора — туда же, до конца процесса
-            _PARENT_SET.append(self.module_set(base=own, swap_dir=swap, keep=True))
-        return _PARENT_SET[0]
-
-    def parent_kernel(self, **overrides):
-        """Родитель процессной (контейнерной) комнаты: конфигурация запуска на общий набор, модули загружены."""
-        from kernel.launch_config import LaunchConfiguration
-        modules, settings = self.parent_set()
-        launch = LaunchConfiguration.parse([f'--modules={modules}', f'--settings={settings}'])
-        kernel, _ = self.make_channels_kernel(launch=launch, **overrides)
-        kernel.modules.kernel_load_modules_non_atomic(modules, {})
-        self.addAsyncCleanup(self._stop, kernel)
-        return kernel
+        return shared_parent_set(self)
 
     async def spawn(self, kernel, modules_dir, settings_path, *extra):
         child = await ChildProcess.spawn_async(
