@@ -109,7 +109,7 @@
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "9b39278d4e2d76e1622948e1ac516eaf"
-"docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "efafe4ace4f97c2e98e609f3a1c26740"
+"docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "47d70a48dfc0c6370777389dad5d59f5"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "d9eef2cbd076401ac1b53eda13285dbd"
 "docs_ru/canon/concept/modules/concept_module_budget_control.md" = "285d87871e1af6448dc30bf62f0ffe33"
 "docs_ru/canon/concept/modules/concept_module_clipboard.md" = "aeb8eac6aed8250dad6eae55638950fd"
@@ -379,4 +379,9 @@ files = 151
 [[history]]
 date = "2026-10-13"
 verdict = "Большая правка после код ревью после этапов 1.10-1.15 тз - канон приведен в соответствие с фактическим состоянием системы"
+files = 151
+
+[[history]]
+date = "2026-10-14"
+verdict = "+ отдельные базовые тулы для общения родителей и потомков"
 files = 151
