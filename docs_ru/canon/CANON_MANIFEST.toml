@@ -43,7 +43,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "4e978f423c3e205555aab83b706e8d88"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "ac7c77e45c008207101bfa1f74f62055"
-"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "201a8d9b6c1a7dc693d4a44078212c3c"
+"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "60cf71c6a461a04759f640f14896eded"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "98f5c95a15bebd7d0043a9b6cf5d744e"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "7e666c20fd04d846e4e8898636c2cea6"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "0710dd8422e7e72a47a95435d60abb9c"
@@ -109,7 +109,7 @@
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "9b39278d4e2d76e1622948e1ac516eaf"
-"docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "9977ec942a9353b8d090d251109b34e7"
+"docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "02bb3cdabadfc59f9a680b50c53a9ad2"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "d9eef2cbd076401ac1b53eda13285dbd"
 "docs_ru/canon/concept/modules/concept_module_budget_control.md" = "285d87871e1af6448dc30bf62f0ffe33"
 "docs_ru/canon/concept/modules/concept_module_clipboard.md" = "aeb8eac6aed8250dad6eae55638950fd"
@@ -389,4 +389,9 @@ files = 151
 [[history]]
 date = "2026-10-14"
 verdict = "basic_tools: иерархические тулы send_to_parent/send_to_parent_agent/send_to_parent_tool, list_descendants, send_to_descendant; tool_room в концепте (вердикт 1); cancel_wait и ключ operator (вердикт 2, реестр 120); meta_key у search_feed снят (вердикт 4); граница комнаты у send_message конструкцией тула (вердикт 5); 110 §13 эскалация вопросов к человеку"
+files = 151
+
+[[history]]
+date = "2026-10-14"
+verdict = "basic_tools: вердикт 3 (б) — edit_message/delete_message отказывают конструкцией на защищённых сообщениях (системные ключи меты и слот ответа), проверка вето в событии «перед» под тем же локом; абзац о паре в концепте"
 files = 151
