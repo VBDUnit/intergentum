@@ -32,14 +32,23 @@ class PathSanitizeError(ValueError):
 
 
 def _drive_root(normalized):
-    """Путь (с разделителями `/`) начинается с корня диска Windows: латинская буква, двоеточие, разделитель."""
-    return len(normalized) >= 3 and normalized[1] == ':' and normalized[0] in _LETTERS and normalized[2] == '/'
+    """Путь (с разделителями `/`) начинается с корня диска Windows: латинская буква, двоеточие и разделитель — либо
+    голое `C:` целиком (вердикт к отчёту 1.15ж, вопрос 11: это может значить только диск C, его корень; «текущего
+    каталога диска» в системе нет)."""
+    if len(normalized) < 2 or normalized[1] != ':' or normalized[0] not in _LETTERS:
+        return False
+    return len(normalized) == 2 or normalized[2] == '/'
+
+
+def _drive_with_name(normalized):
+    """`C:папка` — буква, двоеточие и сразу имя: двусмысленно (в Windows — «папка в текущем каталоге диска»), отказ."""
+    return len(normalized) > 2 and normalized[1] == ':' and normalized[0] in _LETTERS and normalized[2] != '/'
 
 
 def is_absolute_path(path):
     """Абсолютный ли путь — одно определение на всё ядро (ТЗ 1.15ж, пакет 4.14: R-03; было четыре, расходились на
     `C:` и на не-латинской «букве»). Абсолютный — начинается с разделителя (корень POSIX, UNC `\\\\srv\\share`) или с корня
-    диска (`C:/`, `c:\\`); голое `C:` — путь относительно текущего каталога диска, не абсолютный; цифра или не-латинская
+    диска (`C:/`, `c:\\`, голое `C:` — корень диска); `C:папка` — не абсолютный; цифра или не-латинская
     буква — не диск. Разделители `/` и `\\` равноправны. Чисто текстовая, к диску не ходит."""
     if not isinstance(path, str):
         raise TypeError(f'путь — строка, получено {type(path).__name__}')
@@ -55,7 +64,10 @@ def _split(path, what):
         raise PathSanitizeError(f'{what} {path!r}: нулевой байт в пути')
     path = unicodedata.normalize('NFC', path).replace('\\', '/')
     root = ''
-    if _drive_root(path):                        # голое `C:` корнем не считается: двоеточие в компоненте — отказ
+    if _drive_with_name(path):
+        raise PathSanitizeError(f'{what} {path!r}: диск без разделителя перед именем двусмыслен — имелось в виду '
+                                f'{path[0].upper()}:/{path[2:]}?')
+    if _drive_root(path):                        # голое `C:` — корень диска
         root, path = path[0].upper() + ':/', path[2:]
     elif path.startswith('/'):
         root = '/'

@@ -98,10 +98,11 @@ class SanitizePathTest(RenderContractCase):
             self.clean('/home', anchor=3)
 
 
-#: Пути и единый ответ «абсолютный ли» (ТЗ 1.15ж, пакет 4.14: R-03). Голое `C:` — относительно текущего каталога
-#: диска, не абсолютное; цифра — не буква диска; UNC `\\srv` — абсолютный.
+#: Пути и единый ответ «абсолютный ли» (ТЗ 1.15ж, пакет 4.14: R-03). Голое `C:` — корень диска (вердикт к отчёту 1.15ж,
+#: вопрос 11: текущего каталога диска в системе нет, иначе его не прочесть); `C:папка` — не абсолютный; цифра — не буква
+#: диска; UNC `\\srv` — абсолютный.
 ABSOLUTE_CASES = (('/x', True), ('C:/x', True), ('c:\\x', True), ('\\\\srv\\share', True), ('//srv/share', True),
-                  ('C:', False), ('1:/x', False), ('Ж:/x', False), ('a/b', False), ('', False))
+                  ('C:', True), ('C:x', False), ('1:/x', False), ('Ж:/x', False), ('a/b', False), ('', False))
 
 
 class AbsolutePathTest(RenderContractCase):
@@ -128,7 +129,12 @@ class AbsolutePathTest(RenderContractCase):
                    if isinstance(node, ast.Attribute) and node.attr == 'isabs']
             self.assertEqual(own, [], f'{relative}: своё определение абсолютного пути')
 
-    def test_bare_drive_is_refused_not_rewritten(self):
+    def test_bare_drive_is_the_drive_root_and_a_drive_with_a_name_is_refused_with_a_hint(self):
+        """Вердикт к отчёту 1.15ж, вопрос 11: голое «C:» значит только диск C — его корень; «C:папка» двусмысленно —
+        отказ с подсказкой, как написать."""
         kernel = self.make_render_kernel()
-        with self.assertRaises(PathSanitizeError):
-            kernel.kernel_sanitize_path_atomic('C:')
+        self.assertEqual(kernel.kernel_sanitize_path_atomic('C:'), 'C:/')
+        self.assertEqual(kernel.kernel_sanitize_path_atomic('c:'), 'C:/')
+        with self.assertRaises(PathSanitizeError) as caught:
+            kernel.kernel_sanitize_path_atomic('C:папка')
+        self.assertIn('C:/папка', str(caught.exception))
