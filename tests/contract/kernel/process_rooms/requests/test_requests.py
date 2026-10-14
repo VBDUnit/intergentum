@@ -4,6 +4,7 @@
 поздний ответ — INFO, адресный запрос по таблице, «нет маршрута» у инициатора без ожидания, потолок ящиков, запрос
 без ответа, поточная тропа, настройки и инвариант."""
 import asyncio
+import unittest
 
 from kernel.channels.errors import NoRouteError, RequestBoxLimitError
 from kernel.channels.kinds import SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD
@@ -68,6 +69,25 @@ class TreeRequestTest(RequestsAsyncContractCase):
         peer_a.send_object(reply_to(req, GRAND_2, result='g2'))
         outcome = await task
         self.assertEqual(outcome.replies, {A: 'a', GRAND_1: 'g1', GRAND_2: 'g2'})
+        self.assertEqual((outcome.missing, outcome.pending), ((), 0))
+
+    # ДЕФЕКТ ЯДРА (ТЗ 1.15ж, пакет 5.5; найден стендом трёх уровней): перепись запроса дереву ждёт
+    # `received >= expected`, а `expected` растёт только из `forwarded` ответа ребёнка. Если ответ внука обогнал ответ
+    # ребёнка (внук ответил быстрее, чем обработчик ребёнка дошёл до своего ответа), на этот миг `received == expected
+    # == 1`, ящик считается полным, запрос возвращается с одним ответом внука, а ответ ребёнка (и его `forwarded`)
+    # приходит уже поздним. Исправление — в ядре (`kernel/channels/requests.py`, `RequestBox._absorb`), не здесь.
+    @unittest.expectedFailure
+    async def test_a_grandchild_reply_that_overtakes_the_childs_does_not_close_the_request_early(self):
+        kernel, _ = self.make_requests_kernel()
+        _a, peer_a = self.world(kernel, 'a')
+        task = asyncio.get_running_loop().create_task(self._request(kernel))
+        req = (await peer_a.next_unit_async(lambda unit: is_request(unit, 'test.ping'))).value
+        peer_a.send_object(reply_to(req, GRAND_1, result='g1'))      # внук обогнал ребёнка
+        closed_early = await wait_until_async(task.done, 1.0)
+        self.assertFalse(closed_early, 'ответа ребёнка ещё нет: перепись не знает, сколько ответов ждать')
+        peer_a.send_object(reply_to(req, A, result='a', forwarded=1))
+        outcome = await task
+        self.assertEqual(outcome.replies, {A: 'a', GRAND_1: 'g1'})
         self.assertEqual((outcome.missing, outcome.pending), ((), 0))
 
     async def test_missing_grandchild_leaves_pending_count(self):

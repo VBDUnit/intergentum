@@ -5,34 +5,17 @@
 хранилище глобальных: начальный слепок применён, изменение доезжает волной в обе стороны. Для пользователей режим
 `container` выключен настройкой (`container_enabled`) — стенд включает его у себя. Демона нет — пропуск с причиной.
 Наборы модулей — внутри корня системы (`tests/_out/`): контейнер видит только примонтированный корень."""
-import subprocess
-
 from kernel.entities.activity import ToolLaunchParams
 from kernel.launch_config import LaunchConfiguration
 from kernel.tools.model import OUTCOME_VOID
-from tests.stand.bootstrap._support import CHILD_DEADLINE, BootstrapStandCase
+from tests.stand.bootstrap._support import CHILD_DEADLINE, BootstrapStandCase, docker_reason
 from tests.stand.process_rooms._support import as_module, wait_until_async
-
-
-
-def _docker_reason():
-    """`None` — демон отвечает и образ есть; иначе — причина пропуска."""
-    try:
-        info = subprocess.run(('docker', 'info'), capture_output=True, timeout=20)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return f'docker недоступен: {error}'
-    if info.returncode != 0:
-        return 'демон docker не отвечает (docker info)'
-    image = subprocess.run(('docker', 'image', 'inspect', 'python:3.13-slim'), capture_output=True, timeout=20)
-    if image.returncode != 0:
-        return 'нет образа python:3.13-slim (docker pull python:3.13-slim)'
-    return None
 
 
 class ContainerTrialTest(BootstrapStandCase):
     def setUp(self):
         super().setUp()
-        reason = _docker_reason()
+        reason = docker_reason()
         if reason is not None:
             self.skipTest(reason)
 

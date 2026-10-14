@@ -8,6 +8,7 @@
 """
 import os
 import shutil
+import subprocess
 import tempfile
 
 from kernel.transport import ChildProcess
@@ -16,7 +17,21 @@ from tests._support.processes import process_alive
 from tests.base import ROOT
 from tests.stand.process_rooms._support import CHILD_DEADLINE, ProcessRoomStandCase
 
-__all__ = ('BootstrapStandCase', 'CHILD_DEADLINE', 'PARENT_SETS')
+__all__ = ('BootstrapStandCase', 'CHILD_DEADLINE', 'PARENT_SETS', 'docker_reason')
+
+
+def docker_reason():
+    """Для стендов контейнерной комнаты: `None` — демон отвечает и образ есть; иначе — причина пропуска."""
+    try:
+        info = subprocess.run(('docker', 'info'), capture_output=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f'docker недоступен: {error}'
+    if info.returncode != 0:
+        return 'демон docker не отвечает (docker info)'
+    image = subprocess.run(('docker', 'image', 'inspect', 'python:3.13-slim'), capture_output=True, timeout=20)
+    if image.returncode != 0:
+        return 'нет образа python:3.13-slim (docker pull python:3.13-slim)'
+    return None
 
 #: Набор родителя — внутри корня системы, вне git: его видит и процесс-ребёнок, и контейнер (примонтирован корень).
 PARENT_SETS = os.path.join(ROOT, 'tests', '_out', 'bootstrap_sets')
