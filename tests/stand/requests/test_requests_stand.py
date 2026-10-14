@@ -111,4 +111,6 @@ class RequestsStandTest(_SnapshotsMixin, BootstrapStandCase):
             kernel.activities.kernel_add_message_atomic(room_id, text('стоп'))
         await self.gone(kernel, room_id)
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
-        self.assert_no_warnings(kernel)
+        # Снимок материализуется в том же мире, где комната ещё жива: её id занят — переименование с WARNING на
+        # каждое (ТЗ 1.15ж, пакет 6.9; вердикт 7.4), это и есть штатный исход.
+        self.assert_no_warnings(kernel, allowed=('snapshots.id_renamed',))
