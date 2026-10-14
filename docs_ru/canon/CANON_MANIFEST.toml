@@ -13,8 +13,8 @@
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "2ea726203bff5ebcf36f7029f1da86cb"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "25c61376218f84c1b6a6254a48ef3c3b"
 "docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "0a4fad18599d191fc409fa73e0bd6864"
-"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "41bffd3c3ae9b49e8dcb5b6176792af0"
-"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "d889d217c898477172e92a9e6c34c742"
+"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "0305869cef7c0244fa3bfedbbb0bfb85"
+"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "ff5bf4f441aec2932ed433ad43545e87"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "667ce3bd9f1db3bfdb4a32312b2c0720"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "8bbd9d7761e21c690284c7b5498e0c9a"
@@ -399,4 +399,9 @@ files = 151
 [[history]]
 date = "2026-10-14"
 verdict = "1.15ж, bootstrap с нуля: главная корневая комната и конец Run — механика ядра (run_end_policy, удержания); байты среды — параметр запуска EnvironmentIO, акты environment.* приватные, stdio.self удалён; проекция ленты — FeedProjection ядра; bootstrap без master/slave и keep_alive, конец входа по [eof], затенение отправки/доставки; главная комната в кадре, горячая загрузка с ответом, перестройка зеркала; снято обещание функций stdin/stdout в концепте 040; init — подготовка, не работа (вопрос 13: а; вопрос 12: а); терминология родительский/дочерний процесс"
+files = 151
+
+[[history]]
+date = "2026-10-14"
+verdict = "Вопросы 4 и 10 отчёта 1.15ж: (а), (а) — слепок перечня процессов на такте сборщика фактов (snapshot_facts_period, отдельного таймера нет); белый список «мимо актов» §9а приведён к реестру по коду, расхождение правится в каноне"
 files = 151
