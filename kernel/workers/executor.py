@@ -215,6 +215,9 @@ EXIT_ORPHAN = 92
 PARENT_WATCH_PERIOD = 0.5
 #: `prctl`: сигнал процессу при смерти родителя (Linux, `<sys/prctl.h>`).
 _PR_SET_PDEATHSIG = 1
+#: Номер SIGKILL на Linux (`<asm/signal.h>`; POSIX закрепляет 9). Модуль `signal` ядру не импортируется: ядро не
+#: владеет сигналами процесса (070 §8) — здесь нужно только число для ОС, не обработчик.
+_SIGKILL = 9
 
 
 def bind_to_parent_death():
@@ -223,9 +226,8 @@ def bind_to_parent_death():
     if not sys.platform.startswith('linux'):
         return
     import ctypes
-    import signal
     libc = ctypes.CDLL(None, use_errno=True)
-    if libc.prctl(_PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
+    if libc.prctl(_PR_SET_PDEATHSIG, _SIGKILL, 0, 0, 0) != 0:
         raise OSError(ctypes.get_errno(), 'prctl(PR_SET_PDEATHSIG) не удался: воркер не привязан к родителю')
 
 
