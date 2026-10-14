@@ -205,12 +205,12 @@ class Kernel:
                 Kernel._release_alive(self)
             raise
 
-    def _bootlog_failed(self, error):
-        """Доклад писаря boot-лога (из его потока): акт записи отказал, лог погашен — одно WARNING."""
+    def _bootlog_failed(self, error, path):
+        """Доклад писаря boot-лога (из его потока): акт записи отказал, лог `path` погашен — одно WARNING."""
         if self._alive:
             self.notifications.kernel_notify_atomic(
                 SEVERITY_WARNING, 'kernel.bootlog_failed',
-                f'boot-лог {self._bootlog.path!r} погашен: акт fs.file.append отказал: {type(error).__name__}: {error}',
+                f'boot-лог {path!r} погашен: акт fs.file.append отказал: {type(error).__name__}: {error}',
                 source='kernel')
 
     # --- доступ к подсистемам ---

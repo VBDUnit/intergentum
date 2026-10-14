@@ -79,10 +79,14 @@ class NotificationsTest(KernelContractCase):
             kernel.acts.kernel_shadow_act_atomic(act_names.FS_FILE_APPEND_ACT_NAME, _never, kind=KIND_WRAPPED,
                                                  wrapper=_disk_gone)
         kernel.notifications.kernel_notify_atomic('INFO', 'kernel.test.doomed', 'эта строка не ляжет')
-        self.assertTrue(wait_until(lambda: kernel.bootlog_path is None), 'лог закрыт после отказа акта')
+        # Доклад рождается в потоке писаря после того, как лог погашен: ждать надо доклада, а не закрытия.
+        self.assertTrue(wait_until(lambda: self.notifications(kernel, 'kernel.bootlog_failed', SEVERITY_WARNING)),
+                        'отказ акта доложен')
+        self.assertIsNone(kernel.bootlog_path, 'лог закрыт после отказа акта')
         warnings = self.notifications(kernel, 'kernel.bootlog_failed', SEVERITY_WARNING)
         self.assertEqual(len(warnings), 1)
         self.assertIn('1992', warnings[0].payload)
+        self.assertIn(f'boot-лог {path!r} погашен', warnings[0].payload, 'в докладе — путь погашенного лога, а не None')
         started = world.monotonic()
         for index in range(12):
             kernel.notifications.kernel_notify_atomic('INFO', 'kernel.test.after', f'после {index}')

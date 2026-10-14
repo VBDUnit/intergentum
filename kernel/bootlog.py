@@ -14,7 +14,7 @@
 
 Один писарь — один потребитель очереди: порядок строк — порядок рождения. Закрытый или не заданный лог — тихо
 ничего (это дубль, не летопись). Акт записи отказал (ТЗ 1.15ж, пакет 1.14: BL-01) — писарь не умирает молча: лог
-гаснет (сток — «никуда», очередь выброшена), ядро получает один доклад `on_failure(error)` (WARNING
+гаснет (сток — «никуда», очередь выброшена), ядро получает один доклад `on_failure(error, path)` (WARNING
 `kernel.bootlog_failed`), контрольные точки и `shutdown` дальше ничего не ждут. Контрольная точка ждёт писаря на
 событии «очередь пуста» по Правилу 3 (BL-02), не спином.
 """
@@ -102,7 +102,7 @@ class BootLogger:
 
     def rebind_to_acts(self, append_act, on_failure=None):
         """Менеджер актов стартовал: под замком закрыть прямой файл, поднять писаря и переключить запись на очередь.
-        `on_failure(error)` — доклад ядру об отказе акта записи (один раз; лог к этому моменту уже погашен)."""
+        `on_failure(error, path)` — доклад ядру об отказе акта записи (один раз; лог к этому моменту уже погашен, его путь — `path`)."""
         if self._closed:
             return
         with self._lock.held(self._sanity):
@@ -171,6 +171,7 @@ class BootLogger:
         """Отказ акта записи: под замком погасить лог (сток — «никуда», очередь и счётчик — в ноль, писаря больше нет),
         затем — один доклад ядру вне замка (доклад рождает оповещение под замком ядра, оно сюда уже не пишется)."""
         with self._lock.held(self._sanity):
+            path = self._path                      # доклад называет погашенный лог: после гашения `path` — None
             self._sink = self._write_nothing
             self._closed = True
             self._append = None
@@ -180,7 +181,7 @@ class BootLogger:
             self._idle.set()
             on_failure, self._on_failure = self._on_failure, None
         if on_failure is not None:
-            on_failure(error)
+            on_failure(error, path)
 
     def _append_by_act(self, line):
         with acts_scope.unrestricted_acts_scope():
