@@ -137,7 +137,7 @@ class SnapshotLoader:
             self._classify(world.activities, allow_identity=False, free_after_clear=True)
         self._emit_loading()
         if replace:
-            self._activities.kernel_clear_world_atomic()
+            self._activities.kernel_clear_world_long_atomic()
         else:
             self._delete_removed()
         check_deadline()
@@ -487,11 +487,11 @@ class SnapshotLoader:
             if self._tail_applies(carrier) and activities.kernel_activity_exists_atomic(carrier):
                 activities.kernel_pour_meta_atomic(carrier, None, area, name, owner, value, delete=delete)
         elif carrier_kind == CARRIER_MESSAGE:
-            found = activities.kernel_find_message_anywhere_atomic(carrier)
+            found = activities.kernel_find_message_anywhere_long_atomic(carrier)
             if found is not None and self._tail_applies(found[0]):
                 activities.kernel_pour_meta_atomic(found[0], carrier, area, name, owner, value, delete=delete)
         elif carrier_kind == CARRIER_CHUNK:
-            found = activities.kernel_find_chunk_anywhere_atomic(carrier)
+            found = activities.kernel_find_chunk_anywhere_long_atomic(carrier)
             if found is not None and self._tail_applies(found[0]):
                 meta = found[2].meta
                 if delete:

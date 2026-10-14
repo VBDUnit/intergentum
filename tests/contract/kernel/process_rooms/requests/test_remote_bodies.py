@@ -171,7 +171,7 @@ class MaterializeRemoteTest(_RemoteMixin, CascadeAsyncContractCase):
         with self.as_module('tester'):
             kernel.snapshots.kernel_set_snapshot_long_atomic(materialized)
         from kernel.entities.identifiers import ChunkId
-        found = kernel.activities.kernel_find_chunk_anywhere_atomic(ChunkId(chunk_id))
+        found = kernel.activities.kernel_find_chunk_anywhere_long_atomic(ChunkId(chunk_id))
         self.assertIsNotNone(found, 'чанк влит с тем же идентификатором')
         return found[2]
 

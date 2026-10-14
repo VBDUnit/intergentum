@@ -245,10 +245,19 @@ class _OperationScope:
             _in_atomic.set(True),
             _operation_name.set(self._name),
             sync_context.current_operation.set(self._name),
-            _deadline.set(system_acts.monotonic() + self._deadline if self._deadline is not None else None),
+            _deadline.set(self._own_deadline()),
         )
         self._frame.__enter__()
         return self
+
+    def _own_deadline(self):
+        """Момент истечения: у `_atomic` его нет; `_long_atomic` внутри `_long_atomic` живёт по меньшему из своего
+        срока и остатка внешней (вложение не переживает внешнюю операцию)."""
+        if self._deadline is None:
+            return None
+        own = system_acts.monotonic() + self._deadline
+        outer = _deadline.get()
+        return own if outer is None else min(own, outer)
 
     def __exit__(self, *exc):
         self._frame.__exit__(*exc)
@@ -261,10 +270,17 @@ class _OperationScope:
         return False
 
 
+def _nested_in_long_operation():
+    """Единственное разрешённое вложение `_long_atomic` (решение архитектора к отчёту 1.15ж, вопрос 2): ближайшая
+    охватывающая операция — `_long_atomic` (у неё есть дедлайн; у `_atomic` внутри неё его нет), и не из синхронного
+    обработчика. Из `_atomic` и из обработчика — по-прежнему гейт З-10."""
+    return _in_atomic.get() and not _in_sync_handler.get() and _deadline.get() is not None
+
+
 def _wrap(fn, name, marker, deadline):
     @functools.wraps(fn)
     def wrapper(self, *args, **kwargs):
-        if marker == LONG_ATOMIC_MARKER:
+        if marker == LONG_ATOMIC_MARKER and not _nested_in_long_operation():
             assert_allowed_here(GATE_LONG_ATOMIC)
         lock = _lock_of(self)
         with lock.held(name, lock.default_sanity, None) as held:

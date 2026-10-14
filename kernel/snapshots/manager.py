@@ -132,7 +132,7 @@ class KernelSnapshotManager(KernelSubsystem):
             chunk_id = ChunkId(payload[KEY_CHUNK])
         except IdentifierError as error:            # идентификатор чужого мира не по форме — такого чанка здесь нет
             raise ChunkNotFoundError(f'идентификатор чанка в запросе окна не по форме: {error}') from error
-        found = kernel.activities.kernel_find_chunk_anywhere_atomic(chunk_id)
+        found = kernel.activities.kernel_find_chunk_anywhere_long_atomic(chunk_id)
         if found is None:
             raise ChunkNotFoundError(f'чанка {chunk_id.value} в этом мире нет: тело недоступно')
         chunk = found[2]

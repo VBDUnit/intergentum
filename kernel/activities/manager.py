@@ -38,7 +38,7 @@ from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MER
                                      MessageChangePayload, MessagePayload, MessagesPayload, MetaMergeReport,
                                      first_message_parts, format_tool_call)
 from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
-                           long_atomic_operation)
+                           long_atomic_operation, tighten_deadline)
 from kernel.entities import epoch as world_epoch
 from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, SHELL_STATES, TOOL,
                                       Activity, AgentActivity, AgentActivityParams, RemoteRoomActivity, RoomActivity,
@@ -103,6 +103,8 @@ ACTIVITY_DELETED_EVENT = DELETE[1]
 
 #: Дедлайн сноса комнаты: 30 с — снос конечен по построению (дерево), а дольше под замком мир стоять не должен.
 DELETE_ROOM_DEADLINE = 30.0
+#: Потолок операций масштаба мира; рабочий срок — настройка `activities_world_scan_deadline` (подтягивается в теле).
+WORLD_SCAN_DEADLINE = 60.0
 #: Порция итеративного поиска по умолчанию — 256 сообщений: между порциями замки коллекций отпускаются.
 ITERATIVE_BATCH = 256
 
@@ -985,11 +987,13 @@ class KernelActivityManager(KernelSubsystem):
         только ядру (`KERNEL_ONLY_DOORS`): модулю мир целиком не отдаётся."""
         return self._registry.values_snapshot()
 
-    @atomic_operation('activities.find_message_anywhere')
-    def kernel_find_message_anywhere_atomic(self, message_id):
+    @long_atomic_operation('activities.find_message_anywhere', WORLD_SCAN_DEADLINE)
+    def kernel_find_message_anywhere_long_atomic(self, message_id):
         """`(id активности, сообщение)` по идентификатору сообщения во всех лентах мира либо `None` — обход реестра
         (переход меты сообщения из хвоста P адресует носитель без ленты); только ядру."""
+        tighten_deadline(self._kernel.settings.activities_world_scan_deadline)
         for activity in self._registry.values_snapshot():
+            check_deadline()
             if isinstance(activity, RoomActivity) and not isinstance(activity, RemoteRoomActivity):
                 continue                                     # лента локальной комнаты — у корневой; зеркало оболочки своё
             found, message = activity._feed.try_get(message_id)
@@ -997,25 +1001,29 @@ class KernelActivityManager(KernelSubsystem):
                 return activity.id, message
         return None
 
-    @atomic_operation('activities.find_chunk_anywhere')
-    def kernel_find_chunk_anywhere_atomic(self, chunk_id):
+    @long_atomic_operation('activities.find_chunk_anywhere', WORLD_SCAN_DEADLINE)
+    def kernel_find_chunk_anywhere_long_atomic(self, chunk_id):
         """`(id активности, сообщение, чанк)` по идентификатору чанка во всех лентах мира либо `None`; только ядру."""
+        tighten_deadline(self._kernel.settings.activities_world_scan_deadline)
         for activity in self._registry.values_snapshot():
             if isinstance(activity, RoomActivity) and not isinstance(activity, RemoteRoomActivity):
                 continue
             for message in activity._feed.messages():
+                check_deadline()
                 for chunk in message.chunks_non_atomic():
                     if chunk.identifier_generated and chunk.id == chunk_id:
                         return activity.id, message, chunk
         return None
 
-    @atomic_operation('activities.clear_world')
-    def kernel_clear_world_atomic(self):
+    @long_atomic_operation('activities.clear_world', WORLD_SCAN_DEADLINE)
+    def kernel_clear_world_long_atomic(self):
         """Предочистка при замещении мира снимком (арх 090 §6 шаг 3): снос всех активностей верхнего уровня (комнаты —
-        поддеревом, без дедлайна: вызывается из долгой операции вливания) с штатными событиями удаления. Вернуть
-        число снесённых активностей."""
+        поддеревом; срок — меньший из настройки и остатка охватывающей долгой операции вливания) с штатными событиями
+        удаления. Вернуть число снесённых активностей."""
+        tighten_deadline(self._kernel.settings.activities_world_scan_deadline)
         before = self._deleted.get()
         for activity in self._registry.values_snapshot():
+            check_deadline()
             if activity.room_id is not None or not self._registry.contains(activity.id):
                 continue
             if isinstance(activity, RoomActivity):

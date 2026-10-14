@@ -130,6 +130,14 @@ RULES_SETTING_SPECS = {
     'rules_reasons_show_templates': (True, 'bool'),
 }
 #: Язык системы и менеджер тулов (заход 1.10; приложение к ТЗ 1.10 §7, §8).
+#: Настройки менеджера активностей (арх 040 §3; ТЗ 1.15ж, пакет 6.14).
+ACTIVITIES_SETTING_SPECS = {
+    # Срок операций масштаба мира (снос мира, поиск сообщения и чанка во всех лентах): обход всех лент под замком
+    # ядра не укладывается в микросекунды. 19,92 с — с запасом на мир в сотни тысяч сообщений; вложенная в
+    # долгую операцию (загрузка снимка) живёт по меньшему из сроков.
+    'activities_world_scan_deadline': (19.92, 'positive_seconds'),
+}
+
 TOOL_SETTING_SPECS = {
     # Язык системы: `ru` / `en` / `auto` (язык ОС актом `sys.locale`, нет среди поддерживаемых — английский).
     # Фактический язык — в глобальной переменной `kernel_language`; умолчание всех функций с параметром языка.
@@ -334,7 +342,7 @@ REQUEST_SETTING_SPECS = {
     'channel_body_hold_deadline': (19.92, 'positive_seconds'),
 }
 
-EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
+EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **ACTIVITIES_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,
                        **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS, **CHANNELS_SETTING_SPECS,
                        **WORLD_LOCK_SETTING_SPECS, **SNAPSHOT_SETTING_SPECS, **REQUEST_SETTING_SPECS}

@@ -110,9 +110,9 @@ class MirrorJournalTest(_ShellMixin, SnapshotsContractCase):
             chunk.meta.set(AREA_GLOBAL, 'chunk_mark', 905)
         p_frame = context.try_capture_p_frame()
         self.release(kernel, context)
-        self.assertEqual(kernel.activities.kernel_find_message_anywhere_atomic(message_id)[0], room_id,
+        self.assertEqual(kernel.activities.kernel_find_message_anywhere_long_atomic(message_id)[0], room_id,
                          'зеркало оболочки — своя лента, поиск по миру её видит')
-        self.assertEqual(kernel.activities.kernel_find_chunk_anywhere_atomic(chunk.id)[0], room_id)
+        self.assertEqual(kernel.activities.kernel_find_chunk_anywhere_long_atomic(chunk.id)[0], room_id)
         fresh = self.another(kernel)
         self.set_snapshot(fresh, self.wait(self.materialize(fresh, i_frame, (p_frame,))))
         restored = fresh.activities.kernel_get_message_atomic(room_id, message_id)
@@ -130,7 +130,7 @@ class MirrorJournalTest(_ShellMixin, SnapshotsContractCase):
         self.release(kernel, context)
         self.assertEqual([r.fields[1] for r in self.records(p_frame, frame_records.LABEL_MESSAGE_ADDED)], [root_id.value])
         message_id = self.add(kernel, root_id, 'в корневую')
-        self.assertEqual(kernel.activities.kernel_find_message_anywhere_atomic(message_id)[0], root_id,
+        self.assertEqual(kernel.activities.kernel_find_message_anywhere_long_atomic(message_id)[0], root_id,
                          'у локальной комнаты лента общая с корневой: находится у корневой, не дважды')
 
 

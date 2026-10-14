@@ -98,6 +98,7 @@ kernel_function = [
     "kernel_find_activity_atomic",
     "kernel_find_acts_atomic",
     "kernel_find_chunk_anywhere_atomic",
+    "kernel_find_chunk_anywhere_long_atomic",
     "kernel_find_current_tool_atomic",
     "kernel_find_effectors_atomic",
     "kernel_find_in_lineage_atomic",
@@ -1831,7 +1832,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 283
+kernel_function = 284
 kernel_class = 28
 global_variable = 5
 act = 120
@@ -1845,4 +1846,4 @@ meta_key = 70
 setting = 400
 notification = 182
 module = 43
-conflicts = 34
+conflicts = 35
