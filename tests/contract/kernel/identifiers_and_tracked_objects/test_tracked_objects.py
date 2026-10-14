@@ -113,7 +113,12 @@ class SubscribersTest(SyncContractCase):
             node.notify_change()
         after = tracemalloc.take_snapshot()
         tracemalloc.stop()
-        growth = sum(stat.size_diff for stat in after.compare_to(before, 'filename') if stat.size_diff > 0)
+        # Только файлы горячего пути: `tracemalloc` считает весь процесс, а на сборке без GIL фоновые потоки прошлых
+        # тестов ещё дорабатывают и аллоцируют своё (найдено на 3.13t: 4192 байт чужого шума).
+        hot = [tracemalloc.Filter(True, f'*{name}') for name in ('kernel/entities/base.py', 'sync/mutable.py',
+                                                                  'sync/atomic.py', __file__.rsplit('/', 1)[-1])]
+        growth = sum(stat.size_diff for stat in after.filter_traces(hot).compare_to(before.filter_traces(hot), 'filename')
+                     if stat.size_diff > 0)
         self.assertEqual(node.change_counter, 1001)
         #: Порог — 4 КБ: сам `tracemalloc` и снимки шумят на сотни байт; тысяча аллокаций дала бы десятки КБ.
         self.assertLess(growth, 4096, f'аллокации на горячем пути: {growth} байт за 1000 тиков')
