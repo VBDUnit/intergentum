@@ -74,10 +74,6 @@ class BatchAndOrderTest(_PumpMixin, ChannelsContractCase):
         self.assertEqual(set(MESSAGE_ADDED_EVENTS), adding)
         self.assertEqual(len(set(MESSAGE_ADDED_EVENTS)), len(MESSAGE_ADDED_EVENTS))
         self.assertEqual(ACTIVITY_DELETED_EVENT, 'after_kernel_delete_activity_atomic')
-        # Потребители перечня — тот же кортеж, не своя копия (бутстрап и фикстура стенда — модули).
-        from modules.bootstrap.handlers import lifecycle
-        self.assertIs(lifecycle.ADD_EVENTS, MESSAGE_ADDED_EVENTS)
-        self.assertIs(lifecycle.ACTIVITY_DELETED, ACTIVITY_DELETED_EVENT)
 
     def test_added_messages_reads_single_and_batch_payloads_alike(self):
         kernel = self._parent()

@@ -25,6 +25,7 @@
 модуля — свои), проекция сообщает только факты. Задачи ставит владелец своей дверью (ядро — `spawn_kernel_task`,
 модуль — `kernel_spawn_task_non_atomic` контекста): сущность о них не знает.
 """
+import asyncio
 import contextvars
 import dataclasses
 from typing import Callable, Optional
@@ -48,8 +49,18 @@ OVERFLOW_CLOSE_CHANNEL = 'close_channel'
 OVERFLOWS = (OVERFLOW_EVICT_OLDEST, OVERFLOW_REFUSE_NEW, OVERFLOW_CLOSE_CHANNEL)
 
 #: Чья проекция сейчас кладёт вход в ленту: обработчик «добавлено», сработавший внутри этой записи, обратно в канал
-#: не отправляет (анти-эхо по построению, записка комнат §4.3 п.4). Значение — сама проекция: у процесса их много.
+#: не отправляет (анти-эхо по построению, записка комнат §4.3 п.4). Значение — пара «проекция, задача записи»: у
+#: процесса проекций много, а задача, порождённая во время записи, наследует копию контекста вместе с флагом — её
+#: ответ уже не запись входа и эхом не считается (сверка по задаче, а не только по значению переменной).
 _PUMPING = contextvars.ContextVar('feed_projection_pumping', default=None)
+
+
+def _current_flow():
+    """Задача цикла, в которой идёт код; вне цикла — `None` (синхронный вызов: одна и та же «задача» на всё время)."""
+    try:
+        return asyncio.current_task()
+    except RuntimeError:
+        return None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -124,7 +135,8 @@ class FeedProjection:
 
     def is_pumping(self):
         """Текущий контекст — запись входа этой проекции в ленту."""
-        return _PUMPING.get() is self
+        pumping = _PUMPING.get()
+        return pumping is not None and pumping[0] is self and pumping[1] is _current_flow()
 
     def offer(self, message):
         """Сообщение ленты — в очередь вывода по политике потолка (из обработчика под замком, из любого потока).
@@ -216,7 +228,7 @@ class FeedProjection:
 
     def pump_in(self, message):
         """Сообщение собеседника — владельцу под флагом проекции: его обработчик «добавлено» не вернёт его в канал."""
-        token = _PUMPING.set(self)
+        token = _PUMPING.set((self, _current_flow()))
         try:
             return self._deliver(message)
         finally:

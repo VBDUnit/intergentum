@@ -112,6 +112,26 @@ class FeedProjectionTest(FmaosAsyncTestCase):
         projection.offer('своё')
         self.assertEqual(projection.outbox_snapshot(), ('своё',), 'вне записи входа — наружу')
 
+    async def test_a_task_spawned_while_delivering_input_is_not_an_echo(self):
+        """Ответ на вход, написанный задачей, которую породили во время записи входа, — не эхо: задача наследует копию
+        контекста вместе с флагом проекции, но пишет уже не запись входа (находка bootstrap с нуля: имитация агента в
+        стенде и, по построению, модуль инференса отвечают задачей)."""
+        from sync.tasks import spawn_task
+        channel = _Channel()
+        replies = []
+
+        async def reply(message):
+            projection.offer(f'ответ на {message}')
+        def deliver(message):
+            projection.offer(message)                 # внутри записи входа — эхо, наружу не идёт
+            replies.append(spawn_task(reply, message, name='reply-1992'))
+        projection = self._projection(OutboxPolicy(9, OVERFLOW_REFUSE_NEW), channel, deliver=deliver)
+        await channel.incoming.put('вопрос')
+        await channel.incoming.put(None)
+        await asyncio.wait_for(projection.reader_async(), DEADLINE)
+        await replies[0].result_async(deadline_sanity())
+        self.assertEqual(projection.outbox_snapshot(), ('ответ на вопрос',), 'ответ задачей уходит наружу, вход — нет')
+
     async def test_backpressure_keeps_order_and_a_failed_message_does_not_stop_the_writer(self):
         channel = _Channel()
         channel.stalls = STALLS
