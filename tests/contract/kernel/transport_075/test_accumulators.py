@@ -70,9 +70,14 @@ class AccumulatorGrowthTest(TransportContractCase):
                 self.assertEqual(len(decoder.feed(b'\n')), 1)
             return run
 
-        small = _best_time(decode(4000))                 # 4 МиБ: миллисекунды меньшего замера тонули бы в шуме
-        large = _best_time(decode(4000 * GROWTH))
-        self.assertLess(large / small, RATIO_LIMIT, f'рост ×{large / small:.1f} при входе ×{GROWTH}: квадратичность')
+        # 4 МиБ: миллисекунды меньшего замера тонули бы в шуме. Строка в мегабайты уже не помещается в кеш процессора:
+        # склейка и декодирование 16 МиБ дороже на байт, чем 4 МиБ, и линейный рост ×4 выглядит как ×6–×10 — у порога
+        # ×8. Поэтому рост входа здесь ×8 и порог — середина между линейным (×8) и квадратичным (×64) на логарифмической
+        # шкале, ×8^1,5 ≈ 22,6 (ТЗ 1.15ж: найдено полным прогоном).
+        growth = 2 * GROWTH
+        small = _best_time(decode(4000))
+        large = _best_time(decode(4000 * growth))
+        self.assertLess(large / small, growth ** 1.5, f'рост ×{large / small:.1f} при входе ×{growth}: квадратичность')
 
     def test_text_many_lines_in_one_portion_are_linear(self):
         protocol = self.text_protocol()
