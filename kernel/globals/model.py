@@ -52,6 +52,8 @@ KEY_SINCE = 'since'
 KEY_GENERATION = 'generation'
 KEY_PAIRS = 'pairs'
 KEY_STORE = 'store'
+#: Что отвечающий уже применил от чужих источников: `((хранилище, поколение), …)` (решение к отчёту 1.15ж, вопрос 3).
+KEY_FRONTIERS = 'frontiers'
 KEY_PID = 'pid'
 KEY_TOKEN = 'token'
 KEY_NEED = 'need'

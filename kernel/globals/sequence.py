@@ -31,11 +31,14 @@ from sync.locks import Lock
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class MirrorChange:
-    """Решение «применить»: имя, значение или удаление."""
+    """Решение «применить»: имя, значение или удаление; источник (идентичность хранилища-автора) и номер изменения у
+    него — они лягут в запись имени, а слепок этого мира понесёт их дальше (решение к отчёту 1.15ж, вопрос 3)."""
 
     name: str
     value: object
     deleted: bool
+    source: tuple = ()
+    generation: int = 0
 
 
 class _Source:
@@ -92,8 +95,12 @@ class MirrorSequencer:
     """Упорядочиватель волн зеркала одного мира. `apply(change)` — применить решение (внутренний путь менеджера);
     `awaiting_since` — мир ждёт начальный слепок от родителя (контейнер) с этого момента: до слепка волны копятся."""
 
-    def __init__(self, apply, *, awaiting_since=None):
+    def __init__(self, apply, *, awaiting_since=None, own=None):
         self._apply = apply
+        #: Своё хранилище: свои записи в чужом слепке не применяются — о своём этот мир знает лучше (сбой А).
+        self._own = None if own is None else tuple(own)
+        #: Решено, но ещё не применено: источник → {поколение: сколько} — вектор слепка не обещает непримененного.
+        self._pending = {}
         self._lock = Lock('globals.mirror_order')
         self._sanity = holders_alive_sanity(self._lock)
         self._sources = {}
@@ -141,11 +148,51 @@ class MirrorSequencer:
         if generation <= source.last.get(name, -1):
             return                                         # новее этого уже применено
         source.last[name] = generation
-        self._queue.append(MirrorChange(name, value, deleted))
+        self._enqueue(MirrorChange(name, value, deleted, store, generation))
 
-    def on_snapshot(self, store, generation, pairs):
+    def _enqueue(self, change):
+        """Под замком упорядочивателя: решение в очередь и в учёт непримененного."""
+        held = self._pending.setdefault(change.source, {})
+        held[change.generation] = held.get(change.generation, 0) + 1
+        self._queue.append(change)
+
+    def _applied(self, change):
+        with self._lock.held(self._sanity):
+            held = self._pending.get(change.source)
+            if held is None:
+                return
+            left = held.get(change.generation, 0) - 1
+            if left > 0:
+                held[change.generation] = left
+            else:
+                held.pop(change.generation, None)
+                if not held:
+                    del self._pending[change.source]
+
+    def covered(self):
+        """`((источник, поколение), …)`: волны каждого чужого источника не новее поколения уже лежат в хранилище этого
+        мира. Читается ДО слепка хранилища — слепок видит всё обещанное (и, может быть, больше)."""
+        out = []
+        with self._lock.held(self._sanity):
+            for store, source in self._sources.items():
+                if source.frontier is None or store == self._own:
+                    continue
+                frontier = source.frontier
+                held = self._pending.get(store)
+                if held:
+                    frontier = min(frontier, min(held) - 1)
+                if frontier >= 0:
+                    out.append((store, frontier))
+        return tuple(out)
+
+    def on_snapshot(self, store, generation, pairs, frontiers=()):
         """Слепок источника (`pairs=None` — у источника с запрошенного поколения ничего нового). Вернуть, применён ли
-        слепок (старый и пустой ответ — нет)."""
+        слепок (старый и пустой ответ — нет).
+
+        Запись — `(имя, значение)` (автор — сам источник, номер — поколение слепка) либо `(имя, значение, автор,
+        номер)`: имя применяется по порядку своего автора; записи этого мира не применяются (сбой А). Покрытие —
+        источник слепка до его поколения плюс `frontiers` (что отправитель уже применил от чужих): имя каждого
+        покрытого источника, которого в слепке нет, удаляется — его удаление могло потеряться (сбой Б)."""
         store = tuple(store)
         with self._lock.held(self._sanity):
             source = self._source(store)
@@ -154,20 +201,33 @@ class MirrorSequencer:
                 self._awaiting_asked = False
             if pairs is None or (source.baseline is not None and generation <= source.baseline):
                 return False
+            coverage = {store: generation}
+            for covered, frontier in frontiers:
+                covered = tuple(covered)
+                if covered != self._own:
+                    coverage[covered] = max(coverage.get(covered, -1), frontier)
             present = set()
-            for name, value in pairs:
+            for entry in pairs:
+                name, value = entry[0], entry[1]
+                origin, written = (entry[2], entry[3]) if len(entry) == 4 else (None, generation)
                 if is_store_local_name(name):
                     continue                               # значения хранилища родителя получателю не принадлежат
                 present.add(name)
-                if source.last.get(name, -1) < generation:
-                    source.last[name] = generation
-                    self._queue.append(MirrorChange(name, value, False))
-            for name, last in tuple(source.last.items()):
-                if name not in present and last < generation:
-                    source.last[name] = generation
-                    self._queue.append(MirrorChange(name, None, True))
-            source.baseline = generation
-            source.cover(generation)
+                author = store if origin is None else tuple(origin)
+                if author == self._own:
+                    continue
+                known = self._source(author)
+                if known.last.get(name, -1) < written:
+                    known.last[name] = written
+                    self._enqueue(MirrorChange(name, value, False, author, written))
+            for author, frontier in coverage.items():
+                known = self._source(author)
+                for name, last in tuple(known.last.items()):
+                    if name not in present and last <= frontier:
+                        known.last[name] = frontier
+                        self._enqueue(MirrorChange(name, None, True, author, frontier))
+                known.baseline = frontier if known.baseline is None else max(known.baseline, frontier)
+                known.cover(frontier)
             if self._awaiting_since is not None:              # первый слепок — от родителя
                 self._awaiting_since = None
                 buffered, self._buffered = self._buffered, []
@@ -226,6 +286,9 @@ class MirrorSequencer:
                         change = queue.popleft()
                     except IndexError:
                         break
-                    self._apply(change)
+                    try:
+                        self._apply(change)
+                    finally:
+                        self._applied(change)
             finally:
                 self._applying.set(0)

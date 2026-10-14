@@ -11,7 +11,7 @@ Little-endian для полей; СЛОВА ПУБЛИКАЦИИ (ручка к�
 import struct
 
 #: Версия раскладки: растёт при любом изменении байт; чужая версия — отказ подключения.
-LAYOUT_VERSION = 4
+LAYOUT_VERSION = 5
 
 U64 = struct.Struct('<Q')
 I64 = struct.Struct('<q')

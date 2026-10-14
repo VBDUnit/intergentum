@@ -30,7 +30,7 @@ from kernel.globals.errors import GlobalStoreStateError, GlobalVariableError
 from kernel.globals.hooks import SKIP_MIRROR, FatRequest, GlobalsHooks
 from kernel.globals.values import HOOKS_KEY, is_store_local_name
 from kernel.globals.model import (FAT_REQUEST, GLOBAL_VAR_CHANGED, GLOBAL_VAR_READ, GLOBALS_SNAPSHOT_REQUEST,
-                                  KEY_GENERATION, KEY_NEED, KEY_PAIRS, KEY_PID, KEY_SINCE, KEY_STORE, KEY_TOKEN,
+                                  KEY_FRONTIERS, KEY_GENERATION, KEY_NEED, KEY_PAIRS, KEY_PID, KEY_SINCE, KEY_STORE, KEY_TOKEN,
                                   MIRROR_WAVE, GlobalVarChangedPayload, GlobalVarReadPayload, check_generation,
                                   mirror_wave_payload, store_root_identity)
 from kernel.globals.sequence import PARENT, MirrorSequencer
@@ -60,7 +60,7 @@ ACT_NAMES = (act_names.GLOBAL_VAR_GET_ACT_NAME, act_names.GLOBAL_VAR_TRY_GET_ACT
              act_names.GLOBAL_VAR_KEYS_ACT_NAME, act_names.GLOBAL_VAR_PAIRS_ACT_NAME, act_names.GLOBAL_VAR_INCREMENT_ACT_NAME, act_names.GLOBAL_VAR_DECREMENT_ACT_NAME, act_names.GLOBAL_VAR_ADD_ACT_NAME,
              act_names.GLOBAL_VAR_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_COMPARE_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_READ_BATCH_ACT_NAME, act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME,
              act_names.GLOBAL_VAR_OPEN_ACT_NAME, act_names.GLOBAL_VAR_MAINTAIN_ACT_NAME, act_names.GLOBAL_VAR_CLOSE_ACT_NAME, act_names.GLOBAL_VAR_STATS_ACT_NAME,
-             act_names.GLOBAL_VAR_MIRROR_SNAPSHOT_ACT_NAME)
+             act_names.GLOBAL_VAR_MIRROR_SNAPSHOT_ACT_NAME, act_names.GLOBAL_VAR_MIRROR_APPLY_ACT_NAME)
 #: Запасной период стока журнала: сток будится записью; раз в секунду — на случай пропущенной побудки.
 DRAIN_PERIOD = 1.0
 #: Предел ожидания остановки фонового потока корня при завершении: такт — миллисекунды.
@@ -124,7 +124,8 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         # Порядок волн зеркала (ТЗ 1.15ж, пакет 6.6). Контейнерный ребёнок — корень своего хранилища, чья корневая
         # комната едет по каналу: начальный слепок пришлёт родитель сразу за заказом, до него волны копятся.
         self._sequencer = MirrorSequencer(self._apply_change,
-                                          awaiting_since=system_acts.monotonic() if self._awaits_snapshot() else None)
+                                          awaiting_since=system_acts.monotonic() if self._awaits_snapshot() else None,
+                                          own=self._identity)
         self._timer = AsyncPeriodicTimer(DRAIN_PERIOD, self._drain_tick, name='globals.changes',
                                          sanity=self._kernel.is_alive, on_error=self._drain_failed)
         if self.is_root:
@@ -259,15 +260,24 @@ class KernelGlobalVariablesManager(KernelSubsystem):
     def _on_snapshot(self, snapshot, channel):
         """Начальный слепок глобальных контейнерному ребёнку (у него своё хранилище) — сразу после заказа комнаты."""
         if self._acts is not None:
-            self._sequencer.on_snapshot(snapshot.store, snapshot.generation, snapshot.pairs)
+            self._sequencer.on_snapshot(snapshot.store, snapshot.generation, snapshot.pairs, snapshot.frontiers)
 
     def _apply_change(self, change):
-        self._apply_mirrored(change.name, change.value, change.deleted)
+        token = SKIP_MIRROR.set(True)
+        try:
+            with acting_as_kernel_scope('globals.apply_mirrored'), silent_acts_scope():
+                self._act(act_names.GLOBAL_VAR_MIRROR_APPLY_ACT_NAME).run(change.name, change.value, change.deleted,
+                                                                          list(change.source), change.generation)
+        finally:
+            SKIP_MIRROR.reset(token)
 
     def mirror_snapshot(self):
-        """`(идентичность пары хранилищ, поколение зеркала, пары)` одним захватом — слепок контейнеру и ответ на
-        запрос слепка (пакет 6.6). Внутренний путь ядра (акт приватный)."""
-        return self._act(act_names.GLOBAL_VAR_MIRROR_SNAPSHOT_ACT_NAME).run().value
+        """`(идентичность пары хранилищ, поколение зеркала, записи с автором, покрытие)` — слепок контейнеру и ответ на
+        запрос слепка (пакет 6.6; решение к отчёту 1.15ж, вопрос 3). Покрытие (что этот мир уже применил от чужих
+        источников) читается ДО захвата хранилищ: записи видят всё обещанное. Внутренний путь ядра (акт приватный)."""
+        frontiers = self._sequencer.covered()
+        identity, generation, pairs = self._act(act_names.GLOBAL_VAR_MIRROR_SNAPSHOT_ACT_NAME).run().value
+        return identity, generation, pairs, frontiers
 
     async def _on_snapshot_request(self, request, _source):
         """Корень хранилища: слепок зеркала по запросу получателя с дырой (или страховка контейнера). `since` — что
@@ -280,10 +290,10 @@ class KernelGlobalVariablesManager(KernelSubsystem):
             raise GlobalStoreStateError(f'запрос слепка зеркала хранилища «{store[0] if store else store}»: этот мир '
                                         f'(pid {system_acts.pid()}) — корень другого хранилища')
         since = payload.get(KEY_SINCE)
-        identity, generation, pairs = self.mirror_snapshot()
+        identity, generation, pairs, frontiers = self.mirror_snapshot()
         if since is not None and generation <= check_generation(since, 'since запроса слепка'):
             pairs = None
-        return {KEY_STORE: tuple(identity), KEY_GENERATION: generation, KEY_PAIRS: pairs}
+        return {KEY_STORE: tuple(identity), KEY_GENERATION: generation, KEY_PAIRS: pairs, KEY_FRONTIERS: frontiers}
 
     async def _ask_snapshot_async(self, store, since, gap):
         """Запросить слепок у корня источника (`PARENT` — хранилище родителя по его докладу) и отдать ответ
@@ -318,18 +328,8 @@ class KernelGlobalVariablesManager(KernelSubsystem):
             self._notify(SEVERITY_WARNING, 'globals.mirror_snapshot_failed',
                          f'корень хранилища «{store[0]}» не дал слепок зеркала: {answer or "нет ответа к дедлайну"}')
             return
-        self._sequencer.on_snapshot(answer[KEY_STORE], answer[KEY_GENERATION], answer[KEY_PAIRS])
-
-    def _apply_mirrored(self, name, value, deleted):
-        token = SKIP_MIRROR.set(True)
-        try:
-            with acting_as_kernel_scope('globals.apply_mirrored'), silent_acts_scope():
-                if deleted:
-                    self._act(act_names.GLOBAL_VAR_DELETE_ACT_NAME).run(name)
-                else:
-                    self._act(act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME).run(name, value)
-        finally:
-            SKIP_MIRROR.reset(token)
+        self._sequencer.on_snapshot(answer[KEY_STORE], answer[KEY_GENERATION], answer[KEY_PAIRS],
+                                    answer.get(KEY_FRONTIERS) or ())
 
     def _act(self, name):
         acts = self._acts

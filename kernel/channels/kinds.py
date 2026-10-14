@@ -110,13 +110,18 @@ class Finish:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class GlobalsSnapshot:
-    """Начальный слепок глобальных контейнерному ребёнку одним объектом (бутстрап §18): пары «имя — значение»,
-    идентичность пары хранилищ-источника и её поколение зеркала на момент слепка (ТЗ 1.15ж, пакет 6.6) — пары и
-    поколение сняты одним захватом."""
+    """Начальный слепок глобальных контейнерному ребёнку одним объектом (бутстрап §18): записи, идентичность пары
+    хранилищ-источника и её поколение зеркала на момент слепка (ТЗ 1.15ж, пакет 6.6) — записи и поколение сняты
+    одним захватом. Запись — `(имя, значение)` либо `(имя, значение, автор, поколение)`: автор — хранилище, чьё
+    изменение легло в запись (`None` — само хранилище-источник), поколение — номер того изменения у автора.
+    `frontiers` — `((хранилище, поколение), …)`: волны каких чужих источников до какого номера отправитель уже
+    применил к своему хранилищу до слепка (решение к отчёту 1.15ж, вопрос 3) — по ним получатель удаляет имена этих
+    источников, которых в слепке нет, и не ждёт уже покрытого."""
 
     pairs: tuple = ()
     store: tuple = ()
     generation: int = 0
+    frontiers: tuple = ()
 
     def __post_init__(self):
         # Только кортеж (ТЗ 1.15ж, пакет 4.5: SER-06): список при восстановлении — пустая заготовка до конца обхода,
@@ -128,6 +133,9 @@ class GlobalsSnapshot:
                             f'{type(self.store).__name__}')
         if isinstance(self.generation, bool) or not isinstance(self.generation, int) or self.generation < 0:
             raise TypeError(f'GlobalsSnapshot: generation — неотрицательное целое, получено {self.generation!r:.40}')
+        if type(self.frontiers) is not tuple:
+            raise TypeError(f'GlobalsSnapshot: frontiers — кортеж пар (хранилище, поколение), получено '
+                            f'{type(self.frontiers).__name__}')
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -417,13 +425,15 @@ def _unpack_finish(record, context):
 
 def _pack_snapshot(snapshot, context):
     return Record(LABEL_GLOBALS_SNAPSHOT, (VERSION, context.pack_value_non_atomic(snapshot.pairs),
-                                           context.pack_value_non_atomic(snapshot.store), snapshot.generation))
+                                           context.pack_value_non_atomic(snapshot.store), snapshot.generation,
+                                           context.pack_value_non_atomic(snapshot.frontiers)))
 
 
 def _unpack_snapshot(record, context):
-    _version, pairs, store, generation = _fields(record, 4, 'слепка глобальных')
+    _version, pairs, store, generation, frontiers = _fields(record, 5, 'слепка глобальных')
     # Не кортеж в записи — TypeError, не тишина.
-    return GlobalsSnapshot(context.unpack_value_non_atomic(pairs), context.unpack_value_non_atomic(store), generation)
+    return GlobalsSnapshot(context.unpack_value_non_atomic(pairs), context.unpack_value_non_atomic(store), generation,
+                           context.unpack_value_non_atomic(frontiers))
 
 
 KINDS = (
@@ -433,7 +443,7 @@ KINDS = (
                   entity_types=(LaunchParams,)),
     StructureKind(LABEL_FINISH, VERSION, _pack_finish, _unpack_finish, entity_types=(Finish,)),
     StructureKind(LABEL_GLOBALS_SNAPSHOT, VERSION, _pack_snapshot, _unpack_snapshot, entity_types=(GlobalsSnapshot,),
-                  children=lambda snapshot: (snapshot.pairs, snapshot.store)),
+                  children=lambda snapshot: (snapshot.pairs, snapshot.store, snapshot.frontiers)),
     StructureKind(LABEL_APPLY_SNAPSHOT, VERSION, _pack_apply, _unpack_apply, entity_types=(ApplySnapshot,)),
     StructureKind(LABEL_CAPTURE_COMMAND, VERSION, _pack_command, _unpack_command, entity_types=(CaptureCommand,)),
     StructureKind(LABEL_CHILD_FRAME_OBJECT, VERSION, _pack_child_frame, _unpack_child_frame, entity_types=(ChildFrame,)),

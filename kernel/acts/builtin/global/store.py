@@ -65,14 +65,41 @@ def _lock_path(name):
     return os.path.join(tempfile.gettempdir(), f'{name}.locks')
 
 
-def encode_payload(folded, blob):
+#: Запись имени (раскладка 5; ТЗ 1.15ж, пакет 6.6, решение к отчёту — вопрос 3): длина имени (2 байта), имя UTF-8,
+#: поколение зеркала изменения (8 байт), длина автора (2 байта), автор, блоб 078 значения. Автор — идентичность
+#: хранилища-источника в байтах 078 для значения, пришедшего волной или слепком; пусто — своя запись этого хранилища.
+#: Поколение своей записи вписывается под замком переменной в момент, когда оно присвоено (до того — 0: изменение
+#: волной не едет или процесс умер между записью и вписыванием — «старее всего»).
+_NAME_LENGTH = 2
+_ORIGIN_LENGTH = 2
+
+
+def encode_payload(folded, blob, generation=0, origin=b''):
     raw = folded.encode('utf-8')
-    return len(raw).to_bytes(2, 'little') + raw + blob
+    return (len(raw).to_bytes(_NAME_LENGTH, 'little') + raw + U64.pack(generation)
+            + len(origin).to_bytes(_ORIGIN_LENGTH, 'little') + origin + blob)
+
+
+def decode_attributed(payload):
+    """`(имя, поколение, автор, блоб)` записи имени."""
+    length = int.from_bytes(payload[:_NAME_LENGTH], 'little')
+    at = _NAME_LENGTH + length
+    name = payload[_NAME_LENGTH:at].decode('utf-8')
+    generation = U64.unpack_from(payload, at)[0]
+    at += U64.size
+    origin_length = int.from_bytes(payload[at:at + _ORIGIN_LENGTH], 'little')
+    at += _ORIGIN_LENGTH
+    return name, generation, payload[at:at + origin_length], payload[at + origin_length:]
 
 
 def decode_payload(payload):
-    length = int.from_bytes(payload[:2], 'little')
-    return payload[2:2 + length].decode('utf-8'), payload[2 + length:]
+    name, _generation, _origin, blob = decode_attributed(payload)
+    return name, blob
+
+
+def generation_offset(folded):
+    """Смещение поколения в записи имени `folded`."""
+    return _NAME_LENGTH + len(folded.encode('utf-8'))
 
 
 class MirrorGeneration:
@@ -113,11 +140,15 @@ class _Commit:
         self._advance = advance
         self.generation = None
 
-    def done(self):
-        """Изменение легло в память — под замком изменяемой переменной."""
+    def done(self, view=None, handle=None, folded=None):
+        """Изменение легло в память — под замком изменяемой переменной. `view`/`handle` — где лежит записанная
+        запись имени `folded` (у удаления — нет): присвоенное поколение вписывается в неё под тем же замком, так что
+        поколение в записи и поколение волны — одно число."""
         if self._advance:
             store = self._store
             self.generation = store.generation.advance(store.sanity)
+            if view is not None:
+                view.patch(handle, generation_offset(folded), U64.pack(self.generation))
 
 
 class GlobalStore:
@@ -441,11 +472,14 @@ class GlobalStore:
     # `advance=True` — изменение уходит волной зеркала: поколение пары растёт внутри критической секции изменения, а
     # `after` получает вторым аргументом новое поколение (`None` — не росло: ничего не изменилось или не просили).
 
-    def write(self, folded, blob, after=None, advance=False):
-        """Записать блоб 078 значения."""
+    def write(self, folded, blob, after=None, advance=False, origin=b'', origin_generation=0):
+        """Записать блоб 078 значения. `origin`/`origin_generation` — автор и поколение значения, пришедшего волной
+        или слепком (своё поколение тогда не растёт: применённое волной обратно не едет)."""
+        if origin and advance:
+            raise ValueError('значение чужого источника своё поколение не двигает: origin и advance — вместе нельзя')
         with self._gate.held(self.sanity):
             commit = _Commit(self, advance)
-            result = self._write_unguarded(folded, blob, commit)
+            result = self._write_unguarded(folded, blob, commit, origin, origin_generation)
             if after is not None:
                 after(result, commit.generation)
             return result
@@ -469,11 +503,11 @@ class GlobalStore:
                 after(result, commit.generation)
             return result
 
-    def _write_unguarded(self, folded, blob, commit=None):
+    def _write_unguarded(self, folded, blob, commit=None, origin=b'', origin_generation=0):
         """Записать блоб 078 значения: на месте (copy-on-write в том же кластере) или создать/переселить."""
         self._check_open()
         commit = commit if commit is not None else _Commit(self, False)
-        payload = encode_payload(folded, blob)
+        payload = encode_payload(folded, blob, origin_generation, origin)
         hashed = name_hash(folded)
         if self._replace_in_place(folded, hashed, payload, commit):
             return
@@ -497,7 +531,7 @@ class GlobalStore:
                 view = self.pool.view(index)
                 if view.replace(handle, payload):
                     self.pool.note_usage(view)
-                    commit.done()
+                    commit.done(view, handle, folded)
                     return True
                 return False
             finally:
@@ -529,7 +563,7 @@ class GlobalStore:
                 index, handle = target
                 if found is None:
                     self.catalog.insert(hashed, pack_place(index, handle))
-                    commit.done()
+                    commit.done(self.pool.view(index), handle, folded)
                     return None
                 slot, old_index, old_handle, _old, _lock = found
                 if (index, handle) != (old_index, old_handle):
@@ -539,7 +573,7 @@ class GlobalStore:
                     self.pool.note_usage(old)
                     if old.live_count() == 0:
                         self.pool.release(old_index)
-                commit.done()
+                commit.done(self.pool.view(index), handle, folded)
                 return None
             finally:
                 for lock in reversed(held):
@@ -633,7 +667,7 @@ class GlobalStore:
                     view = self.pool.view(index)
                     if view.replace(handle, encode_payload(folded, blob)):
                         self.pool.note_usage(view)
-                        commit.done()
+                        commit.done(view, handle, folded)
                         return result
                 finally:
                     self._release(lock, True)
@@ -670,20 +704,21 @@ class GlobalStore:
             raise
         return held, wanted
 
-    def _snapshot_read(self, names, wanted):
-        """Фаза 2 (замки взяты): копии нагрузок, сверка имён."""
+    def _snapshot_read(self, names, wanted, attributed=False):
+        """Фаза 2 (замки взяты): копии нагрузок, сверка имён. `attributed` — вместо блоба `(блоб, поколение,
+        автор)` записи имени (слепок зеркала)."""
         got = {}
         order = []
         for folded, (index, handle) in wanted:
             payload = self.pool.view(index).read(handle)
             if payload is None:
                 continue
-            name, blob = decode_payload(payload)
+            name, generation, origin, blob = decode_attributed(payload)
             if folded is not None and name != folded:
                 continue
             if name not in got:
                 order.append(name)
-            got[name] = blob
+            got[name] = (blob, generation, origin) if attributed else blob
         if names is None:
             return tuple((name, got[name]) for name in order)
         return tuple((folded, got.get(folded)) for folded in names)
@@ -714,11 +749,12 @@ class GlobalStore:
                 'catalog_capacity': self.layout.catalog_capacity, 'cluster_bytes': self.cluster_bytes}
 
 
-def snapshot_stores(requests, generation=None):
+def snapshot_stores(requests, generation=None, attributed=False):
     """Согласованный снимок нескольких хранилищ разом: `requests` — `((хранилище, имена | None), …)` в порядке
     иерархии (обычное, затем ядерное). Все замки всех хранилищ держатся одновременно — снимок одного мгновения.
 
-    `generation` — список-приёмник: в него кладётся поколение зеркала, прочитанное под теми же замками (пакет 6.6)."""
+    `generation` — список-приёмник: в него кладётся поколение зеркала, прочитанное под теми же замками (пакет 6.6);
+    `attributed` — пары несут автора и поколение каждой записи (слепок зеркала)."""
     gates = []
     taken = []
     try:
@@ -729,7 +765,7 @@ def snapshot_stores(requests, generation=None):
             taken.append((store, names) + store._snapshot_lock(names))
         if generation is not None:
             generation.append(requests[0][0].generation.current())
-        return tuple(store._snapshot_read(names, wanted) for store, names, _held, wanted in taken)
+        return tuple(store._snapshot_read(names, wanted, attributed) for store, names, _held, wanted in taken)
     finally:
         for store, _names, held, _wanted in reversed(taken):
             store._snapshot_release(held)

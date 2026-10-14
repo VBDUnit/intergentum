@@ -273,8 +273,9 @@ class KernelChannelManager(KernelSubsystem):
         волна о записи, сделанной до слепка, не встаёт в очередь раньше слепка со старым значением. Пересылку чужих
         волн из потоков читателей замок не упорядочивает: слепок несёт поколение зеркала, снятое одним захватом с
         парами, и ребёнок применяет только волны новее (пакет 6.6). Вернуть длину единицы в байтах."""
-        store, generation, pairs = self._kernel.globals.mirror_snapshot()
-        return self.send_object_to(GlobalsSnapshot(tuple(pairs), tuple(store), generation), (channel,))
+        store, generation, pairs, frontiers = self._kernel.globals.mirror_snapshot()
+        return self.send_object_to(GlobalsSnapshot(tuple(pairs), tuple(store), generation, tuple(frontiers)),
+                                   (channel,))
 
     @atomic_operation('channels.detach_world')
     def kernel_detach_world_channel_atomic(self, name):

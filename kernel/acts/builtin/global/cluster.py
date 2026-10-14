@@ -95,6 +95,18 @@ class ClusterView:
         begin = at + BLOCK_HEADER
         return bytes(self._buf[begin:begin + length])
 
+    def patch(self, handle, offset, data):
+        """Вписать `data` в нагрузку живой ручки со смещения `offset` — только под write-замком переменной (номер
+        поколения в записи имени, ТЗ 1.15ж, пакет 6.6): длина и место блока не меняются."""
+        at = self._word(self._handle_at(handle))
+        if not at:
+            raise ValueError(f'ручка {handle} кластера {self.index} свободна: вписывать некуда')
+        length = U64.unpack_from(self._buf, at + B_LENGTH)[0]
+        if offset < 0 or offset + len(data) > length:
+            raise ValueError(f'вписывание [{offset}, {offset + len(data)}) за нагрузкой длиной {length}')
+        begin = at + BLOCK_HEADER + offset
+        self._buf[begin:begin + len(data)] = data
+
     def handles(self):
         """Живые ручки кластера (для пересборки и проверок)."""
         return tuple(h for h in range(self.capacity) if self._word(self._handle_at(h)))

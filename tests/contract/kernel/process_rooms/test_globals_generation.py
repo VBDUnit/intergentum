@@ -79,7 +79,7 @@ class SenderGenerationTest(ChannelsAsyncContractCase):
         snapshot = await peer.next_unit_async(lambda unit: isinstance(unit.value, GlobalsSnapshot))
         self.assertEqual(snapshot.value.store, kernel.globals.store_identity)
         self.assertEqual(snapshot.value.generation, wave.value.payload['generation'])
-        self.assertEqual(dict(snapshot.value.pairs)['gen_snap'], 'x')
+        self.assertEqual({entry[0]: entry[1] for entry in snapshot.value.pairs}['gen_snap'], 'x')
 
     async def test_the_store_root_answers_a_snapshot_request(self):
         kernel, _ = self.make_channels_kernel()
@@ -101,7 +101,7 @@ class SenderGenerationTest(ChannelsAsyncContractCase):
             result = reply.value.result
             self.assertEqual((tuple(result['store']), result['generation']), (kernel.globals.store_identity, current))
             if full:
-                self.assertEqual(dict(result['pairs'])['gen_answer'], 1992)
+                self.assertEqual({entry[0]: entry[1] for entry in result['pairs']}['gen_answer'], 1992)
             else:
                 self.assertIsNone(result['pairs'], 'нового с since нет — только поколение')
 
@@ -213,3 +213,69 @@ class ContainerSnapshotTest(ChannelsAsyncContractCase):
         request = await peer.next_unit_async(_is_request)
         self.assertIsNotNone(request, 'страховка ушла после доклада родителя')
         self.assertEqual(tuple(request.value.target), store_root_identity(parent))
+
+
+class SnapshotAttributionTest(ChannelsAsyncContractCase):
+    """Решение архитектора к отчёту 1.15ж, вопрос 3: слепок родителя не должен затирать свежую запись контейнера
+    (сбой А) и обязан нести, кто и под каким номером писал каждое имя, чтобы потерянное удаление соседа доходило
+    (сбой Б)."""
+
+    def _container(self, **overrides):
+        launch = LaunchConfiguration(root_room=ROOT_ROOM_CHANNEL)
+        return self.make_channels_kernel(uplink='native', launch=launch, **overrides)
+
+    async def test_a_parent_snapshot_does_not_overwrite_the_containers_newer_own_write(self):
+        """Сбой А: контейнер записал X=2 (волна ушла к родителю), родитель снял слепок до неё — X=1 в слепке. Слепок
+        не должен вернуть контейнеру X=1: родитель свою копию X=2 получит волной, а обратно её не пошлёт."""
+        kernel, peer = self._container()
+        parent = _announce_parent(peer)
+        peer.send_object(GlobalsSnapshot((), store=parent, generation=1))
+        self.assertTrue(await wait_until_async(lambda: not kernel.globals._sequencer.awaiting))
+        with as_module('writer'):
+            kernel.globals.kernel_global_set_atomic('echo_x', 2)
+        wave = await peer.next_unit_async(lambda unit: Peer.is_wave(unit, MIRROR_WAVE))
+        self.assertIsNotNone(wave, 'своя запись ушла волной вверх')
+        own = tuple(kernel.globals.store_identity)
+        # У родителя запись X — прежняя запись этого контейнера (её волна легла раньше): автор — контейнер.
+        peer.send_object(GlobalsSnapshot((('echo_x', 1, own, wave.value.payload['generation'] - 1),), store=parent,
+                                         generation=2))
+        await peer.units_async(0.3)
+        self.assertEqual(kernel.globals.kernel_global_get_atomic('echo_x'), 2, 'слепок не затёр свежую свою запись')
+
+    async def test_b_a_covered_source_name_missing_from_the_snapshot_is_deleted(self):
+        """Сбой Б: X пришёл волной от соседа (третьего хранилища); его удаление контейнер пропустил. Слепок родителя
+        без X, покрывающий соседа до номера удаления, удаляет X; не покрывающий — не трогает (удаление ещё в пути)."""
+        kernel, peer = self._container()
+        parent = _announce_parent(peer)
+        peer.send_object(GlobalsSnapshot((), store=parent, generation=1))
+        self.assertTrue(await wait_until_async(lambda: not kernel.globals._sequencer.awaiting))
+        peer.send_object(_wave(FOREIGN, 'nb_x', 'соседское', generation=3))
+        self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_try_get_atomic('nb_x')
+                                               == (True, 'соседское')))
+        peer.send_object(GlobalsSnapshot((), store=parent, generation=2, frontiers=((FOREIGN, 2),)))
+        await peer.units_async(0.3)
+        self.assertEqual(kernel.globals.kernel_global_get_atomic('nb_x'), 'соседское', 'сосед покрыт до 2 — X не тронут')
+        peer.send_object(GlobalsSnapshot((), store=parent, generation=3, frontiers=((FOREIGN, 4),)))
+        self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_try_get_atomic('nb_x')
+                                               == (False, None)), 'сосед покрыт до 4, X в слепке нет — удалено')
+
+    async def test_the_senders_snapshot_carries_authors_and_coverage(self):
+        """Отправитель: запись, пришедшая волной от чужого источника, несёт в слепке автора и его номер; своя запись —
+        автора `None` и номер своей волны; покрытие называет чужой источник до применённого номера."""
+        kernel, _ = self.make_channels_kernel()
+        channel, peer = self.world(kernel)
+        peer.send_object(_wave(FOREIGN, 'au_far', 'издалека', generation=7))
+        self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_try_get_atomic('au_far')
+                                               == (True, 'издалека')))
+        with as_module('writer'):
+            kernel.globals.kernel_global_set_atomic('au_mine', 'своё')
+        mine = await peer.next_unit_async(lambda unit: Peer.is_wave(unit, MIRROR_WAVE)
+                                          and unit.value.payload['name'] == 'au_mine')
+        kernel.channels.kernel_send_globals_snapshot_atomic(channel)
+        snapshot = await peer.next_unit_async(lambda unit: isinstance(unit.value, GlobalsSnapshot))
+        entries = {entry[0]: entry for entry in snapshot.value.pairs}
+        self.assertEqual(tuple(entries['au_far'][2]), FOREIGN)
+        self.assertEqual(entries['au_far'][3], 7)
+        self.assertIsNone(entries['au_mine'][2])
+        self.assertEqual(entries['au_mine'][3], mine.value.payload['generation'], 'номер записи — номер её волны')
+        self.assertIn((FOREIGN, 7), tuple((tuple(store), number) for store, number in snapshot.value.frontiers))

@@ -24,7 +24,7 @@ class GlobalsSnapshotOrderTest(ChannelsAsyncContractCase):
         state = {}
         for unit in units:
             if _is_snapshot(unit):
-                state.update(dict(unit.value.pairs))
+                state.update({entry[0]: entry[1] for entry in unit.value.pairs})
             elif Peer.is_wave(unit, MIRROR_WAVE):
                 payload = unit.value.payload
                 if payload['deleted']:
@@ -46,7 +46,7 @@ class GlobalsSnapshotOrderTest(ChannelsAsyncContractCase):
         units = [unit for unit in await peer.units_async(0.5) if _is_snapshot(unit) or Peer.is_wave(unit, MIRROR_WAVE)]
         self.assertEqual([_is_snapshot(unit) for unit in units], [True, False],
                          'слепок встал в очередь раньше волны о записи, сделанной до него')
-        self.assertEqual(dict(units[0].value.pairs)[NAME], 'second', 'слепок несёт значение на момент постановки')
+        self.assertEqual({entry[0]: entry[1] for entry in units[0].value.pairs}[NAME], 'second', 'слепок несёт значение на момент постановки')
         self.assertEqual(self._replay(units)[NAME], kernel.globals.kernel_global_get_atomic(NAME))
         self.assert_no_warnings(kernel)
 
@@ -57,7 +57,7 @@ class GlobalsSnapshotOrderTest(ChannelsAsyncContractCase):
             kernel.globals.kernel_global_set_atomic(NAME, 'value')
         kernel.channels.kernel_send_globals_snapshot_atomic(channel)
         snapshot = await peer.next_unit_async(_is_snapshot)
-        pairs = dict(snapshot.value.pairs)
+        pairs = {entry[0]: entry[1] for entry in snapshot.value.pairs}
         self.assertEqual(pairs[NAME], 'value')
         self.assertEqual(pairs, dict(kernel.globals.kernel_global_get_pairs_atomic()), 'все пары, как у менеджера')
         self.assert_no_warnings(kernel)

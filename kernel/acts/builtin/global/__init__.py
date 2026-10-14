@@ -191,14 +191,54 @@ def pairs(*, quarantine):
 
 
 def mirror_snapshot(*, quarantine):
-    """Слепок для зеркала (ТЗ 1.15ж, пакет 6.6): `(идентичность пары, поколение, пары)` одним захватом обоих хранилищ —
-    поколение прочитано под теми же замками, что и пары. Значения хранилища (`local_…`) — в парах: отбрасывает
-    получатель (у него своё)."""
+    """Слепок для зеркала (ТЗ 1.15ж, пакет 6.6; решение к отчёту — вопрос 3): `(идентичность пары, поколение,
+    записи)` одним захватом обоих хранилищ — поколение прочитано под теми же замками, что и записи. Запись —
+    `(имя, значение, автор, поколение)`: автор — идентичность хранилища-источника значения, пришедшего волной или
+    слепком, `None` — своя запись этого хранилища. Значения хранилища (`local_…`) — в записях: отбрасывает получатель
+    (у него своё)."""
     ordinary, kernel = _both(quarantine)
     generation = []
-    parts = snapshot_stores(((ordinary, None), (kernel, None)), generation)
+    parts = snapshot_stores(((ordinary, None), (kernel, None)), generation, attributed=True)
     return (ordinary.identity, generation[0],
-            tuple((name, _decode(name, blob)) for part in parts for name, blob in part))
+            tuple((name, _decode(name, blob), _origin(origin), written)
+                  for part in parts for name, (blob, written, origin) in part))
+
+
+def _origin(raw):
+    if not raw:
+        return None
+    try:
+        return tuple(kernel_deserialize_value_non_atomic(raw))
+    except SerializationError as error:
+        raise GlobalStoreCorruptedError(f'автор записи глобальной переменной не сходится: {error}') from None
+
+
+def mirror_apply(name, value, deleted, origin, generation, *, quarantine):
+    """Применить изменение из волны или слепка (внутренний путь менеджера; решение к отчёту 1.15ж — вопрос 3): запись
+    несёт автора — хранилище-источник — и его поколение, своё поколение не растёт (применённое обратно не едет).
+    Удаление записи не оставляет: порядок удалений помнит упорядочиватель получателя."""
+    folded = normalize_name(name)
+    if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
+        raise TypeError(f'поколение изменения «{folded}» — неотрицательное целое, получено {generation!r:.40}')
+    origin = kernel_serialize_value_non_atomic(tuple(origin))
+    store = _route(quarantine, folded)
+    hooks = _hooks(quarantine)
+    previous = (False, None)
+    if hooks is not None and hooks.want_previous:
+        blob = store.read(folded)
+        previous = (blob is not None, None if blob is None else _decode(folded, blob))
+    if deleted:
+        removed = store.remove(folded, after=None if hooks is None else
+                               lambda was, _generation: was and _note(hooks, folded, None, True, None, previous))
+        if removed and hooks is not None:
+            hooks.wake()
+        return removed
+    store.write(folded, _encode(value), after=None if hooks is None else
+                lambda _result, _generation: _note(hooks, folded, value, False, None, previous),
+                origin=origin, origin_generation=generation)
+    if hooks is not None:
+        hooks.wake()
+    return True
 
 
 def read_batch(names, *, quarantine):
@@ -390,7 +430,11 @@ def _acts(kernel=None):
         _spec(act_names.GLOBAL_VAR_CLOSE_ACT_NAME, close_stores, 'отключить хранилища (корень — снести)', kind=KIND_BARE,
               visibility=PRIVATE),
         _spec(act_names.GLOBAL_VAR_MIRROR_SNAPSHOT_ACT_NAME, mirror_snapshot,
-              'слепок для зеркала: (хранилище, поколение, пары) одним захватом', visibility=PRIVATE),
+              'слепок для зеркала: (хранилище, поколение, записи с автором) одним захватом', visibility=PRIVATE),
+        _spec(act_names.GLOBAL_VAR_MIRROR_APPLY_ACT_NAME, mirror_apply,
+              'применить изменение из волны или слепка: с автором и его поколением',
+              (_NAME, _VALUE, ActArgument('deleted'), ActArgument('origin', kind='list'), ActArgument('generation')),
+              visibility=PRIVATE),
         _spec(act_names.GLOBAL_VAR_STATS_ACT_NAME, stats, 'снимок хранилищ для отладочной панели', visibility=PRIVATE),
     )
 
