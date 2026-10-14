@@ -38,6 +38,7 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel import language as language_module
 from kernel.tasks import spawn_detached_kernel_task
+from sync.atomic import Atomic
 from sync.base import deadline_sanity, in_loop_thread
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
@@ -93,6 +94,8 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         self._identity = None
         self._hooks = GlobalsHooks(self._wake_drain, self._want_previous, settings.globals_read_events)
         self._timer = None
+        #: Страховка контейнера ещё не ушла (1): уходит тактом, когда мир родителя известен по его докладу.
+        self._insurance_due = Atomic(0)
         self._stop = ManualResetEvent('globals.maintenance.stop')
         self._maintenance = None
         self._orphan_maintenance = None
@@ -151,11 +154,24 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         self._timer.start(loop, spawn=spawn_detached_kernel_task)
         if self._sequencer is not None and self._sequencer.awaiting:
             # Страховка (пакет 6.6): после старта контейнер сам спрашивает корень хранилища родителя о поколении —
-            # слепок, обогнанный волной или потерянный, догоняется ответом.
-            self._sequencer.mark_asked(PARENT)
-            spawn_detached_kernel_task(self._ask_snapshot_async, PARENT, None, False, name='globals.mirror_insurance',
-                                       loop=loop, kernel=self._kernel)
+            # слепок, обогнанный волной или потерянный, догоняется ответом. Доклад родителя может прийти позже
+            # приклейки цикла: тогда спросить некого, и страховка ждёт такта, на котором мир родителя известен.
+            self._insurance_due.set(1)
+            self._timer.poke()
         return 0
+
+    def _try_insure(self):
+        """Отправить страховку контейнера, если она ещё не ушла и мир родителя уже известен; ровно один раз."""
+        if self._insurance_due.get() == 0:
+            return
+        uplink = self._kernel.channels.uplink
+        if uplink is None or uplink.peer_identity is None:
+            return
+        if self._insurance_due.compare_exchange(1, 0) != 1:
+            return
+        self._sequencer.mark_asked(PARENT)
+        spawn_detached_kernel_task(self._ask_snapshot_async, PARENT, None, False, name='globals.mirror_insurance',
+                                   loop=self._kernel.event_loop, kernel=self._kernel)
 
     def _awaits_snapshot(self):
         """Контейнерный ребёнок: хранилище своё (сегмента не дали), корневая комната — по каналу от родителя."""
@@ -350,6 +366,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
             timer.poke()
 
     async def _drain_tick(self, woken):
+        self._try_insure()
         for store, since in self._sequencer.due_requests(system_acts.monotonic(), self._gap_timeout):
             spawn_detached_kernel_task(self._ask_snapshot_async, store, since, store is not PARENT,
                                        name='globals.mirror_snapshot', loop=self._kernel.event_loop, kernel=self._kernel)

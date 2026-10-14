@@ -202,3 +202,14 @@ class ContainerSnapshotTest(ChannelsAsyncContractCase):
         self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_try_get_atomic('ins_b')
                                                == (True, 3)), 'у корня новее — слепок применён')
         self.assertEqual(kernel.globals.kernel_global_get_atomic('ins_a'), 2)
+
+    async def test_the_insurance_waits_for_the_parent_report_when_the_loop_starts_first(self):
+        """Цикл приклеился раньше, чем пришёл доклад родителя: страховка не теряется, а уходит, как только мир
+        родителя стал известен (найдено на 3.13t — запрос падал «родитель неизвестен», а слепок потом снимал ожидание)."""
+        kernel, peer = self._container()
+        self.assertIsNone(await peer.next_unit_async(_is_request, seconds=0.3), 'родитель неизвестен — спросить некого')
+        parent = _announce_parent(peer)
+        peer.send_object(GlobalsSnapshot((('late_a', 1),), store=parent, generation=5))
+        request = await peer.next_unit_async(_is_request)
+        self.assertIsNotNone(request, 'страховка ушла после доклада родителя')
+        self.assertEqual(tuple(request.value.target), store_root_identity(parent))
