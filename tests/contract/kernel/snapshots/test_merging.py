@@ -8,7 +8,7 @@ from kernel.entities.message import Message
 from kernel.notifications import SEVERITY_WARNING
 from kernel.serialization import kernel_serialize_non_atomic
 from kernel.serialization.structural import PackContext
-from kernel.snapshots import LOAD_ADD, LoadParams, MergeRules, SnapshotRoomSelectionError
+from kernel.snapshots import LOAD_ADD, LOAD_REPLACE, LoadParams, MergeRules, SnapshotRoomSelectionError
 from tests.contract.kernel.snapshots._support import (SnapshotsAsyncContractCase, as_activity, as_module, frame_records,
                                                        world_view)
 from kernel.entities.chunks import TextChunk
@@ -109,6 +109,18 @@ class RenameMapTest(_MergeMixin, SnapshotsAsyncContractCase):
         room = frame_records.activity(room_id.value, 'room', None, None, None, None, (), False, builders.WHEN, (),
                                       False, builders._meta(), None, root_id.value, 'local')
         return kernel_serialize_non_atomic((builders._header('I', 1, None), room, root, agent))
+
+    async def test_rename_map_is_built_whatever_the_mode(self):
+        """ТЗ 1.15ж, пакет 6.9 (вердикт 7.4, snap-18; арх 090): карта переименования при занятом идентификаторе
+        строится всегда, не только в режиме «добавление»: материализация не знает, в какую дверь пойдёт мир (комната
+        из снимка тоже вливает в живой мир); каждое переименование — WARNING."""
+        kernel = self.make_snapshot_kernel()
+        room_id, root_id = self.room(kernel)
+        agent_id = self.agent(kernel, room_id)
+        materialized = await self.materialize(kernel, self._foreign_frame(room_id, root_id, agent_id),
+                                              params=LoadParams(mode=LOAD_REPLACE))
+        self.assertEqual(set(materialized.renames), {room_id.value, root_id.value, agent_id.value})
+        self.assertEqual(len(self.notifications(kernel, 'snapshots.id_renamed', SEVERITY_WARNING)), 3)
 
     async def test_collisions_are_renamed_consistently(self):
         kernel = self.make_snapshot_kernel()

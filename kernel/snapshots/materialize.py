@@ -564,7 +564,9 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
                                                   for index, frame in enumerate(p_frames, 1)]
     parsed = [_parse_frame(data, 'I-кадр' if index == 0 else f'кадр P №{index}') for index, data in enumerate(frames)]
     _check_chain(parsed)
-    renames = _rename_map(kernel, notify, parsed) if params.mode == LOAD_ADD else {}
+    # Карта переименования при занятом id — всегда, в любом режиме (ТЗ 1.15ж, пакет 6.9; вердикт 7.4; арх 090): дверь,
+    # в которую пойдёт мир (вливание, комната из снимка), фазе 1 неизвестна; тождественный id не переименовывается.
+    renames = _rename_map(kernel, notify, parsed)
     mapping = {old: fresh.value for old, fresh in renames.items()}
     child_lines = _child_lines(_renamed(tuple(values for _header, values in parsed), mapping))
     policy = params.missing_body if params.missing_body is not None else kernel.settings.snapshot_missing_body

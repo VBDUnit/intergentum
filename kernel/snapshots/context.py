@@ -204,11 +204,19 @@ class CaptureContext:
     # --- атомарная фаза и команда детям (одна и та же для синхронной и асинхронной укладки) ---
 
     def _capture_any(self):
+        had_frames = self._number > 0
         decision, by_interval = self._decide()
         captured = self._manager._capture_p_atomic(self) if decision == FRAME_P else None
-        if captured is None:                      # базы нет (или потеряна между решением и замком) — I
+        took_i = captured is None
+        if took_i:                                # базы нет (или потеряна между решением и замком) — I
             captured = self._manager._capture_i_long_atomic(self, False)[1]
-        self._manager.cascade.on_capture(self, REQUEST_FULL if by_interval else REQUEST_ANY)
+        # База потеряна (кадры уже были, а вместо P пришлось снять I) — детям «полный»: их P-линии могли опираться на
+        # кадры из отрезанного хвоста (ТЗ 1.15ж, пакет 6.9; вердикт 7.2, snap-10б). Первый кадр — «какой хочешь».
+        base_lost = took_i and had_frames and not by_interval
+        if base_lost:
+            self._manager.notify(SEVERITY_WARNING, 'snapshots.base_lost',
+                                 f'контекст {self._id}: база потеряна — снят I, дочерним мирам послан «полный»')
+        self._manager.cascade.on_capture(self, REQUEST_FULL if by_interval or base_lost else REQUEST_ANY)
         return captured
 
     def _capture_full(self):

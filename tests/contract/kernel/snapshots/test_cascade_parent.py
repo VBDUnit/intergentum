@@ -17,6 +17,24 @@ from tests.contract.kernel.snapshots._support import as_module, frame_records
 from tests.contract.kernel.process_rooms._support import wait_until
 
 
+class BaseLossTest(CascadeContractCase):
+    def test_lost_base_sends_full_to_children_with_a_warning(self):
+        """ТЗ 1.15ж, пакет 6.9 (вердикт 7.2, snap-10б): база головного потеряна (журнал переполнен) — сам он снимает I,
+        а детям — «полный» с WARNING: их P-линии могли опираться на кадры, ушедшие в отрезанный хвост."""
+        from kernel.notifications import SEVERITY_WARNING
+        kernel, _ = self.make_cascade_kernel(snapshot_journal_max_bytes=4096)
+        _channel, peer = self.world(kernel, 'a')
+        _room_id, root_id = self.room(kernel)
+        context = self.context(kernel, notifications=False, through=True)
+        context.capture_frame()
+        self.commands(peer)
+        for index in range(40):
+            self.add(kernel, root_id, f'сообщение {index} ' + 'x' * 190)
+        self.assertEqual(context.capture_frame().kind, FRAME_I, 'база потеряна — I')
+        self.assertEqual([c.request for c in self.commands(peer)], [REQUEST_FULL], 'детям — «полный»')
+        self.assertTrue(self.notifications(kernel, 'snapshots.base_lost', SEVERITY_WARNING))
+
+
 class CascadeCommandsTest(CascadeContractCase):
     def test_through_context_mirrors_in_every_child_world_and_cascades_the_request(self):
         kernel, _ = self.make_cascade_kernel()
