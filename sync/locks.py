@@ -80,8 +80,11 @@ class Lock(WaitablePrimitive):
         return acquired
 
     def _holders_alive(self):
+        # Ссылка на держателя читается раньше вопроса о живости: в этом окне держатель может отпустить замок и
+        # завершиться, а замок — перейти к живому потоку. Мёртвый поток отпустить замок не может, поэтому «мёртв»
+        # — правда, только если он и сейчас записан держателем (находка 3.13t отчёта 1.15з).
         thread = self._owner_thread
-        return thread is None or thread.is_alive()
+        return thread is None or thread.is_alive() or self._owner_thread is not thread
 
     def _holder_info(self):
         owner = self._owner
@@ -153,8 +156,11 @@ class RLock(WaitablePrimitive):
         return acquired
 
     def _holders_alive(self):
+        # Ссылка на держателя читается раньше вопроса о живости: в этом окне держатель может отпустить замок и
+        # завершиться, а замок — перейти к живому потоку. Мёртвый поток отпустить замок не может, поэтому «мёртв»
+        # — правда, только если он и сейчас записан держателем (находка 3.13t отчёта 1.15з).
         thread = self._owner_thread
-        return thread is None or thread.is_alive()
+        return thread is None or thread.is_alive() or self._owner_thread is not thread
 
     def _holder_info(self):
         owner = self._owner
@@ -350,12 +356,15 @@ class ReadWriteLock(WaitablePrimitive):
         with self._condition:
             writer = self._writer_thread
             readers = tuple(self._reader_threads.values())
-        if writer is not None and not writer.is_alive():
-            return False
-        for thread in readers:
-            if not thread.is_alive():
-                return False
-        return True
+        dead = [thread for thread in (writer, *readers) if thread is not None and not thread.is_alive()]
+        if not dead:
+            return True
+        # Между снимком и вопросом о живости держатель мог отпустить замок и завершиться. Мёртвый поток отпустить
+        # замок не может, поэтому «мёртв» — правда, только если он и сейчас записан держателем (находка 3.13t
+        # отчёта 1.15з).
+        with self._condition:
+            holders = (self._writer_thread, *self._reader_threads.values())
+        return not any(thread is holder for thread in dead for holder in holders)
 
     def _try_read_once(self, timeout):
         me = _get_ident()
