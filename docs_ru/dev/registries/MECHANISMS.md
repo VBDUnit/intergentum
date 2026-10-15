@@ -31,7 +31,7 @@
 | `MutableObject` | `sync/mutable.py` | Мутабельная сущность: счётчик изменений по праву рождения. |
 | `PoolClosedError` | `sync/errors.py` | Пул объектов закрыт: новые выдачи отвергаются, ожидавшие выдачи будятся этой ошибкой (`AsyncObjectPool`). |
 | `RLock` | `sync/locks.py` | Реентерабельный замок: тот же поток входит повторно; отвечает «взят ли мною» (нужно `KernelLock`). |
-| `ReadWriteLock` | `sync/locks.py` | Много читателей / один писатель; предпочтение писателя; без upgrade; реентерабелен по потоку. |
+| `ReadWriteLock` | `sync/locks.py` | Много читателей / один писатель; предпочтение писателя по фазам; без upgrade; реентерабелен по потоку. |
 | `Semaphore` | `sync/locks.py` | Bounded-семафор: `release` сверх начального счётчика — `SemaphoreOverflowError`. |
 | `SemaphoreOverflowError` | `sync/errors.py` | `Semaphore.release` сверх начального счётчика — баг парности (арх 006 §3: bounded). |
 | `SpinWait` | `sync/base.py` | Лестница ожидания как `SpinWait` в C#: чистый повтор → уступить процессор → `sleep(0)` → `sleep(1 мс)`. |

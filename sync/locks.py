@@ -312,9 +312,15 @@ class Monitor(RLock):
 
 
 class ReadWriteLock(WaitablePrimitive):
-    """Много читателей / один писатель; предпочтение писателя; без upgrade; реентерабелен по потоку.
+    """Много читателей / один писатель; предпочтение писателя по фазам; без upgrade; реентерабелен по потоку.
 
     Писатель может входить в read (он и так один); читатель, просящий write, — `LockUpgradeError`.
+
+    Порядок фазовый (вердикт архитектора к находке гейта 1.16): новый читатель при ждущем писателе ждёт — поток
+    читателей не морит писателя голодом; читатели, ждавшие во время записи, впускаются все разом сразу за ней — даже если
+    за это время пришёл писатель, — и писатель ждёт, пока впущенная фаза выйдет. Так ни писатели не морят читателей, ни
+    проснувшиеся читатели не засыпают обратно из-за писателя, пришедшего после их пробуждения (стадо: 65 пробуждений на
+    операцию при 1000 потоках на 3.13t).
     """
 
     kind = 'ReadWriteLock'
@@ -334,26 +340,25 @@ class ReadWriteLock(WaitablePrimitive):
         self._readers = {}          # ident → глубина
         self._reader_threads = {}   # ident → объект потока (живость держателя за O(1))
         self._writers_waiting = 0
+        self._readers_waiting = set()   # читатели, стоящие в ожидании
+        self._admitted = set()          # впущенная фаза: ждали во время записи, ещё не вошли
 
     # --- состояние (под self._condition) ---
 
     def _can_read(self, me):
-        return me in self._readers or me == self._writer or (self._writer == 0 and self._writers_waiting == 0)
+        return (me in self._readers or me == self._writer
+                or (self._writer == 0 and (me in self._admitted or self._writers_waiting == 0)))
 
     def _can_write(self, me):
-        return me == self._writer or (self._writer == 0 and not self._readers)
+        return me == self._writer or (self._writer == 0 and not self._readers and not self._admitted)
 
-    def _wake_locked(self):
-        """Под `_condition`: замок мог стать доступным — разбудить тех, кто может войти. Ждут писатели — одного из них
-        (предпочтение писателя: читатели при ждущем писателе всё равно не войдут); не ждут — всех читателей. Писатель,
-        разбуженный, но опоздавший (замок уже снова взят), перепроверит условие на своём кванте — ожидание по
-        Правилу 3 не теряет пробуждение навсегда."""
-        if self._writers_waiting:
+    def _offer_to_writer_locked(self):
+        """Под `_condition`: замок свободен от читателей и впущенной фазы — войти может один ждущий писатель."""
+        if self._writers_waiting and self._writer == 0 and not self._readers and not self._admitted:
             self._writer_turn.notify()
-        else:
-            self._condition.notify_all()
 
     def _enter_read(self, me):
+        self._admitted.discard(me)
         depth = self._readers.get(me, 0)
         if not depth:
             self._reader_threads[me] = threading.current_thread()
@@ -421,8 +426,23 @@ class ReadWriteLock(WaitablePrimitive):
         validate_sanity(sanity)
         mode = settings.current().debug
         self._before_acquire(mode)
-        if not self._try_read_once(0):
+        me = _get_ident()
+        with self._condition:
+            if self._can_read(me):
+                self._enter_read(me)
+                self._on_acquired(mode)
+                return
+            self._readers_waiting.add(me)
+        try:
             self._wait(sanity, quantum, self._try_read_once, what='захват на чтение', undo=self.release_read)
+        finally:
+            with self._condition:
+                self._readers_waiting.discard(me)
+                if me in self._admitted:
+                    # Впущенный, но так и не вошедший (ожидание исчерпано, отравлено): его место в фазе снято, иначе
+                    # писатель ждал бы призрака вечно.
+                    self._admitted.discard(me)
+                    self._offer_to_writer_locked()
         self._on_acquired(mode)
 
     def try_acquire_read(self):
@@ -442,8 +462,7 @@ class ReadWriteLock(WaitablePrimitive):
             if depth == 1:
                 del self._readers[me]
                 self._reader_threads.pop(me, None)
-                if not self._readers and self._writers_waiting:
-                    self._writer_turn.notify()          # последний читатель вышел — войти может один писатель
+                self._offer_to_writer_locked()          # вышел последний читатель фазы — войти может один писатель
             else:
                 self._readers[me] = depth - 1
         self._on_released()
@@ -476,10 +495,14 @@ class ReadWriteLock(WaitablePrimitive):
         finally:
             with self._condition:
                 self._writers_waiting -= 1
-                if self._writer != me:
-                    # Писатель не вошёл (ожидание исчерпано, отравлено): его место в очереди снято — читатели, которых
-                    # держало предпочтение писателя, или следующий писатель могут войти. Вошедшему будить некого.
-                    self._wake_locked()
+                if self._writer == 0:
+                    # Писатель не вошёл (ожидание исчерпано, отравлено), и замок не у писателя: его место в очереди
+                    # снято — читатели, которых держало предпочтение писателя, или следующий писатель могут войти.
+                    # Вошедшему (и при чужом писателе) будить некого.
+                    if not self._writers_waiting and self._readers_waiting:
+                        self._condition.notify_all()
+                    else:
+                        self._offer_to_writer_locked()
         self._on_acquired(mode)
 
     def try_acquire_write(self):
@@ -504,7 +527,13 @@ class ReadWriteLock(WaitablePrimitive):
             if self._write_depth == 0:
                 self._writer = 0
                 self._writer_thread = None
-                self._wake_locked()
+                if self._readers_waiting:
+                    # Конец записи — фаза читателей: все, кто ждал, впускаются разом, пришедший за это время писатель
+                    # ждёт их выхода.
+                    self._admitted.update(self._readers_waiting)
+                    self._condition.notify_all()
+                else:
+                    self._offer_to_writer_locked()
         self._on_released()
 
     def write_held(self, sanity, quantum=None):
@@ -524,6 +553,7 @@ class ReadWriteLock(WaitablePrimitive):
         snapshot['writer'] = _label_of(writer) if writer else None
         snapshot['readers'] = len(self._readers)
         snapshot['writers_waiting'] = self._writers_waiting
+        snapshot['readers_waiting'] = len(self._readers_waiting)
         return snapshot
 
 
