@@ -24,6 +24,12 @@ def timed_out_act_body():
     raise TimeoutError('сеть не ответила за срок')
 
 
+def refused_act_body():
+    """Намеренный отказ тела ядра: аргумент не по форме."""
+    from kernel.acts.errors import ActRefusedValueError
+    raise ActRefusedValueError('аргумент не по форме: 0x7c8')
+
+
 def echo_act_body(value):
     return value
 
@@ -65,6 +71,33 @@ class ActBoundaryTest(ErrorsContractCase):
         with as_module('caller'), self.assertRaises(Exception):
             act.run(object())                                  # тип вне замкнутого набора границы акта
         self.assertEqual(self.reports, [])
+
+    def test_kernel_act_refusal_and_world_answer_are_silent_and_breakage_is_internal(self):
+        """Вердикт к вопросу 1 отчёта 1.16 — (б): у тел актов ядра намеренный отказ — `ActRefusedError` (и его
+        наследники с прежними типами), ответ мира — `OSError`, собственные классы ошибок ядра — тоже отказы; всё прочее
+        — поломка ядра, доклад `internal_kernel_error` с виновником `kernel`."""
+        from kernel.acts.errors import ActRefusedError, ActRefusedValueError
+        kernel = self.make_errors_kernel(strict=True, error_policies={'kinds': {
+            'internal_kernel_error': {'critical': 'log'}}})
+        self.assertTrue(issubclass(ActRefusedValueError, ValueError) and issubclass(ActRefusedValueError,
+                                                                                     ActRefusedError))
+        refused = kernel.acts.kernel_register_act_atomic('kernel_test.refused.read', refused_act_body, ('local',), (),
+                                                         SYNC, 'отказ ядра')
+        missing = kernel.acts.kernel_register_act_atomic('kernel_test.missing.read', missing_file_act_body, ('local',),
+                                                         (), SYNC, 'ответ мира')
+        broken = kernel.acts.kernel_register_act_atomic('kernel_test.broken.read', broken_act_body, ('local',), (),
+                                                        SYNC, 'поломка ядра')
+        with as_module('caller'):
+            with self.assertRaises(ValueError):
+                refused.run()
+            with self.assertRaises(FileNotFoundError):
+                missing.run()
+            self.assertEqual(self.reports, [])
+            with self.assertRaises(KeyError):
+                broken.run()
+        report = self.one_report(ErrorKind.INTERNAL_KERNEL_ERROR)
+        self.assertEqual((report.culprit, report.critical), ('kernel', True))
+        self.assertIn('kernel_test.broken.read', report.where)
 
     def test_kernel_act_breakage_is_internal_kernel_error(self):
         """Встроенный акт ядра: файла нет — штатно; поломка его тела — внутренняя ошибка ядра (критическая всегда)."""
