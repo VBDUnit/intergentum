@@ -49,7 +49,7 @@ from sync.atomic import Atomic
 from sync.base import deadline_sanity, in_loop_thread
 from sync.collections_concurrent import ConcurrentDict
 from sync.signals import ManualResetEvent
-from sync.threads import spawn_thread
+from sync.threads import run_blocking, spawn_thread
 from sync.timers import AsyncPeriodicTimer
 
 #: Ключ крючков в карантине ядра (тот же, что у тел актов).
@@ -194,9 +194,19 @@ class KernelGlobalVariablesManager(KernelSubsystem):
             return
         if self._insurance_due.compare_exchange(1, 0) != 1:
             return
-        self._sequencer.mark_asked(PARENT)
-        spawn_detached_kernel_task(self._ask_snapshot_async, PARENT, None, False, name='globals.mirror_insurance',
-                                   loop=self._kernel.event_loop, kernel=self._kernel)
+        spawn_detached_kernel_task(self._insure_async, name='globals.mirror_insurance', loop=self._kernel.event_loop,
+                                   kernel=self._kernel)
+
+    async def _insure_async(self):
+        """Страховка: пометка «спрошено» — в пуле потоков (замок упорядочивателя держит и поток читателя канала, поток
+        цикла его не ждёт — вердикт (б) к находке 1.15з), затем сам запрос."""
+        await self._sequenced(self._sequencer.mark_asked, PARENT)
+        await self._ask_snapshot_async(PARENT, None, False)
+
+    async def _sequenced(self, fn, *args):
+        """Дверь упорядочивателя из корутины: в пуле потоков, не в потоке цикла (его поточный замок держит и читатель
+        канала; ждать его в цикле — нарушение этажей слоя, находка 3.13t отчёта 1.15з)."""
+        return await run_blocking(fn, *args, sanity=self._kernel.is_alive)
 
     def _awaits_snapshot(self):
         """Контейнерный ребёнок: хранилище своё (сегмента не дали), корневая комната — по каналу от родителя."""
@@ -329,7 +339,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
             uplink = channels.uplink
             parent = None if uplink is None else uplink.peer_identity
             if parent is None:
-                self._sequencer.request_failed(PARENT)
+                await self._sequenced(self._sequencer.request_failed, PARENT)
                 return
             store = tuple(parent)[:3]
         store = tuple(store)
@@ -342,18 +352,18 @@ class KernelGlobalVariablesManager(KernelSubsystem):
             outcome = await channels.kernel_request_async(GLOBALS_SNAPSHOT_REQUEST, {KEY_STORE: store, KEY_SINCE: since},
                                                           scope=SCOPE_WORLD, target=root)
         except NoRouteError as error:
-            self._sequencer.request_failed(asked)
+            await self._sequenced(self._sequencer.request_failed, asked)
             self._notify(SEVERITY_WARNING, 'globals.mirror_snapshot_failed',
                          f'слепок зеркала хранилища «{store[0]}» запросить некому: {error}')
             return
         answer = outcome.replies.get(root)
         if answer is None or isinstance(answer, ReplyError):
-            self._sequencer.request_failed(asked)
+            await self._sequenced(self._sequencer.request_failed, asked)
             self._notify(SEVERITY_WARNING, 'globals.mirror_snapshot_failed',
                          f'корень хранилища «{store[0]}» не дал слепок зеркала: {answer or "нет ответа к дедлайну"}')
             return
-        self._sequencer.on_snapshot(answer[KEY_STORE], answer[KEY_GENERATION], answer[KEY_PAIRS],
-                                    answer.get(KEY_FRONTIERS) or ())
+        await self._sequenced(self._sequencer.on_snapshot, answer[KEY_STORE], answer[KEY_GENERATION], answer[KEY_PAIRS],
+                              answer.get(KEY_FRONTIERS) or ())
 
     def _act(self, name):
         acts = self._acts
@@ -391,7 +401,8 @@ class KernelGlobalVariablesManager(KernelSubsystem):
 
     async def _drain_tick(self, woken):
         self._try_insure()
-        for store, since in self._sequencer.due_requests(system_acts.monotonic(), self._gap_timeout):
+        due = await self._sequenced(self._sequencer.due_requests, system_acts.monotonic(), self._gap_timeout)
+        for store, since in due:
             spawn_detached_kernel_task(self._ask_snapshot_async, store, since, store is not PARENT,
                                        name='globals.mirror_snapshot', loop=self._kernel.event_loop, kernel=self._kernel)
         for code, text in self._hooks.drain_incidents():

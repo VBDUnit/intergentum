@@ -19,7 +19,13 @@
 Решения принимаются под замком упорядочивателя, применение — вне его: решения в порядке очереди применяет один
 поток за раз (кто первым взял флаг применения — тот и разбирает очередь), так что порядок применения равен порядку
 решений, а замки актов и хранилища под замком упорядочивателя не берутся. Состояние источников — простые словари и
-множества, но трогают их только под этим замком (как поля структуры под мьютексом)."""
+множества, но трогают их только под этим замком (как поля структуры под мьютексом).
+
+Поток цикла событий этот поточный замок не ждёт (находка 3.13t отчёта 1.15з; вердикт архитектора — (б)): замок держит и
+поток читателя канала, и ждать его в цикле — нарушение этажей слоя. Поэтому покрытие (`covered`) и признак «ждёт
+начальный слепок» (`awaiting`) публикуются неизменяемыми значениями в конце каждого участка под замком и читаются
+без него; устаревшее покрытие — не больше нового (оно обещает меньше, а не лишнее), поэтому чтение без замка
+безопасно. Остальные двери менеджер зовёт из цикла только через пул потоков (`run_blocking`)."""
 import collections
 import dataclasses
 
@@ -109,12 +115,30 @@ class MirrorSequencer:
         self._buffered = []
         self._queue = collections.deque()
         self._applying = Atomic(0)
+        #: Опубликованное (под замком, в конце участка) — читается без него: покрытие и «ждёт слепок».
+        self._covered = ()
+        self._awaiting_published = awaiting_since is not None
 
     @property
     def awaiting(self):
-        """Ждёт ли мир начальный слепок."""
-        with self._lock.held(self._sanity):
-            return self._awaiting_since is not None
+        """Ждёт ли мир начальный слепок — опубликованное значение, без замка (читается и из потока цикла)."""
+        return self._awaiting_published
+
+    def _publish(self):
+        """Под замком упорядочивателя, в конце участка: опубликовать покрытие и «ждёт слепок» неизменяемыми значениями
+        (присваивание ссылки — одна операция; читатель видит старое или новое целиком)."""
+        out = []
+        for store, source in self._sources.items():
+            if source.frontier is None or store == self._own:
+                continue
+            frontier = source.frontier
+            held = self._pending.get(store)
+            if held:
+                frontier = min(frontier, min(held) - 1)
+            if frontier >= 0:
+                out.append((store, frontier))
+        self._covered = tuple(out)
+        self._awaiting_published = self._awaiting_since is not None
 
     def _source(self, store):
         source = self._sources.get(store)
@@ -138,6 +162,7 @@ class MirrorSequencer:
                 self._buffered.append((store, name, value, deleted, generation, now))
                 return
             self._decide_wave(store, name, value, deleted, generation, now)
+            self._publish()
         self._drain()
 
     def _decide_wave(self, store, name, value, deleted, generation, now):
@@ -168,22 +193,13 @@ class MirrorSequencer:
                 held.pop(change.generation, None)
                 if not held:
                     del self._pending[change.source]
+            self._publish()
 
     def covered(self):
         """`((источник, поколение), …)`: волны каждого чужого источника не новее поколения уже лежат в хранилище этого
-        мира. Читается ДО слепка хранилища — слепок видит всё обещанное (и, может быть, больше)."""
-        out = []
-        with self._lock.held(self._sanity):
-            for store, source in self._sources.items():
-                if source.frontier is None or store == self._own:
-                    continue
-                frontier = source.frontier
-                held = self._pending.get(store)
-                if held:
-                    frontier = min(frontier, min(held) - 1)
-                if frontier >= 0:
-                    out.append((store, frontier))
-        return tuple(out)
+        мира. Читается ДО слепка хранилища — слепок видит всё обещанное (и, может быть, больше). Опубликованное
+        значение, без замка: зовут его и из потока цикла, и из-под замка ядра."""
+        return self._covered
 
     def on_snapshot(self, store, generation, pairs, frontiers=()):
         """Слепок источника (`pairs=None` — у источника с запрошенного поколения ничего нового). Вернуть, применён ли
@@ -233,6 +249,7 @@ class MirrorSequencer:
                 buffered, self._buffered = self._buffered, []
                 for wave in buffered:
                     self._decide_wave(*wave)
+            self._publish()
         self._drain()
         return True
 
@@ -262,6 +279,7 @@ class MirrorSequencer:
                 source.asked = True
                 source.hole_since = now                    # следующий срок — от запроса
                 out.append((store, source.frontier))
+            self._publish()
         return tuple(out)
 
     def mark_asked(self, store):
