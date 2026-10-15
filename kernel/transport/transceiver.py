@@ -47,6 +47,17 @@ def _severities():
 RECEIVE_QUEUE_UNITS = TRANSPORT_SETTING_SPECS['transport_receive_queue_units'][0]
 
 
+def _without_reader_frame(error):
+    """Отказ, пойманный задачей чтения, — без её собственного кадра в голове трассы (находка гейта 1.16).
+
+    Голова трассы пойманного исключения — кадр, где его поймали, то есть живая корутина чтения (после поимки она ещё
+    закрывает приёмопередатчик). Отказ уходит вызывающим из других задач; их разбор трассы (`traceback.clear_frames`
+    у `assertRaises` и подобных) очищал бы этот кадр, а очистка кадра приостановленной корутины её закрывает —
+    посреди закрытия, в чужом контексте. Дальше по трассе — завершённые кадры места отказа, они остаются."""
+    head = error.__traceback__
+    return error.with_traceback(head.tb_next if head is not None else None)
+
+
 class Transceiver:
     def __init__(self, channel, protocol, *, alive, kernel=None, quantum=None, name):
         if not isinstance(channel, TransportChannel):
@@ -129,7 +140,7 @@ class Transceiver:
                     continue
                 await self._dispatch(decoder.feed(data))
         except TransportProtocolError as error:
-            self._error = error
+            self._error = _without_reader_frame(error)
             self._notify(True, 'transport.protocol_error',
                          f'приёмопередатчик «{self._name}»: {error}; хвост {error.tail[:32].hex(" ")}')
             await self._close(CLOSE_PROTOCOL_ERROR)
@@ -138,10 +149,17 @@ class Transceiver:
         except Exception as error:               # задача чтения умерла не по протоколу: закрыть громко, не спать вечно
             await self._reader_failed(error)
 
+    def _raise_error(self):
+        # Каждому вызывающему — свой экземпляр отказа: подъём исключения дописывает к его трассе кадры поднявшего, и
+        # общий объект склеивал бы трассы всех ждущих — разбор у одного (`traceback.clear_frames`) чистил бы живые
+        # кадры другого. Трасса и причина — от хранимого отказа: в них только завершённые кадры.
+        stored = self._error
+        raise stored.again().with_traceback(stored.__traceback__) from stored.__cause__
+
     async def _reader_failed(self, error):
         self._error = TransportClosedError(CLOSE_READER_FAILED, f'приёмопередатчик «{self._name}»: задача чтения '
                                                                 f'упала — {type(error).__name__}: {error}')
-        self._error.__cause__ = error
+        self._error.__cause__ = _without_reader_frame(error)
         self._notify(True, 'transport.reader_failed', f'{self._error}; приёмопередатчик закрыт')
         await self._close(CLOSE_READER_FAILED)
 
@@ -180,7 +198,7 @@ class Transceiver:
 
     def _check_open(self):
         if self._error is not None:
-            raise self._error
+            self._raise_error()
         if self._closed:
             raise TransportClosedError(self._close_reason or CLOSE_CLOSED,
                                        f'приёмопередатчик «{self._name}» закрыт ({self._close_reason})')
@@ -242,7 +260,7 @@ class Transceiver:
         if found:
             return value
         if self._error is not None:
-            raise self._error
+            self._raise_error()
         if self._closed:
             raise TransportClosedError(self._close_reason, f'приёмопередатчик «{self._name}» закрыт ({self._close_reason})')
         try:
@@ -252,7 +270,7 @@ class Transceiver:
             if found:
                 return value
             if self._error is not None:
-                raise self._error from self._error.__cause__      # контекст ожидания — шум; причина — своя
+                self._raise_error()                               # контекст ожидания — шум; причина — своя
             if self._closed:
                 raise TransportClosedError(self._close_reason,
                                            f'приёмопередатчик «{self._name}» закрыт ({self._close_reason})') from None

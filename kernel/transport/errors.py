@@ -27,6 +27,10 @@ class TransportProtocolError(TransportError):
         self.position = position
         self.tail = bytes(tail)
 
+    def again(self):
+        """Тот же отказ свежим экземпляром — для очередного вызывающего (свой объект — своя трасса)."""
+        return type(self)(self.args[0], position=self.position, tail=self.tail)
+
 
 class TransportClosedError(TransportError):
     """Операция на закрытом приёмопередатчике или канале; `reason` — одна из `CLOSE_REASONS`."""
@@ -34,6 +38,10 @@ class TransportClosedError(TransportError):
     def __init__(self, reason, message=None):
         self.reason = reason
         super().__init__(message or f'транспорт закрыт ({reason})')
+
+    def again(self):
+        """Тот же отказ свежим экземпляром — для очередного вызывающего (свой объект — своя трасса)."""
+        return type(self)(self.reason, self.args[0])
 
 
 class TransportCapabilityError(TransportError, TypeError):

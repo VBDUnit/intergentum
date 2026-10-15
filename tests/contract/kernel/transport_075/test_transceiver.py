@@ -266,3 +266,59 @@ class ReaderFailureTest(TransportAsyncContractCase):
         left.gate_open = True
         with self.assertRaises(TransportClosedError):
             await within(holder, QUANTUM * 50)
+
+
+def _frames_of(error):
+    """Имена функций всех кадров трассы исключения и цепочки его причин."""
+    names, seen = [], set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        tb = error.__traceback__
+        while tb is not None:
+            names.append(tb.tb_frame.f_code.co_name)
+            tb = tb.tb_next
+        error = error.__cause__ or error.__context__
+    return names
+
+
+class SharedErrorTest(TransportAsyncContractCase):
+    """Ошибка приёмопередатчика каждому вызывающему — свой экземпляр, без кадра задачи чтения в трассе (находка
+    гейта 1.16). Один объект исключения на всех ждущих склеивал их трассы, а трасса держала кадр живой задачи чтения:
+    `assertRaises` (и любой разбор с `traceback.clear_frames`) у вызывающего очищал этот кадр и тем закрывал
+    корутину чтения посреди закрытия — в чужом контексте."""
+
+    async def _two_errors(self, b, expected):
+        caught = []
+        for pop in (b.pop_message_async, b.pop_object_async):
+            try:
+                await within(pop())
+            except expected as error:
+                caught.append(error)
+        self.assertEqual(len(caught), 2)
+        return caught
+
+    async def test_protocol_error_is_a_fresh_instance_per_caller_without_the_reader_frame(self):
+        kernel = self.make_transport_kernel()
+        left, right = memory_channel_pair()
+        b = self.transceiver(right, self.native_protocol(kernel), kernel=kernel, name='b')
+        await left.push_bytes_async(b'not a block at all\r\n')
+        first, second = await self._two_errors(b, TransportProtocolError)
+        self.assertIsNot(first, second, 'один объект исключения на двух вызывающих')
+        self.assertEqual((str(first), first.position, first.tail), (str(second), second.position, second.tail))
+        for error in (first, second):
+            self.assertNotIn('_read_loop', _frames_of(error), 'в трассе вызывающего — кадр задачи чтения')
+
+    async def test_reader_failure_is_a_fresh_instance_per_caller_without_the_reader_frame(self):
+        kernel = self.make_transport_kernel()
+        left, right = MemoryChannel('left'), _FailingChannel('right')
+        left._bind(right)
+        right._bind(left)
+        b = self.transceiver(right, self.native_protocol(kernel), kernel=kernel, name='b')
+        right.fail_with = OSError(9, 'дескриптор закрыт чужими руками')
+        await left.push_bytes_async(b'x')
+        first, second = await self._two_errors(b, TransportClosedError)
+        self.assertIsNot(first, second, 'один объект исключения на двух вызывающих')
+        self.assertEqual((first.reason, str(first)), (second.reason, str(second)))
+        self.assertIsInstance(first.__cause__, OSError, 'причина падения — в ошибке вызывающему')
+        for error in (first, second):
+            self.assertNotIn('_read_loop', _frames_of(error), 'в трассе вызывающего — кадр задачи чтения')
