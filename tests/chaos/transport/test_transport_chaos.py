@@ -43,34 +43,50 @@ class TransportChaosTest(TransportAsyncContractCase):
             self.assertTrue(await child.kill_async())
             self.assertIsNotNone(await within(child.wait_async(CHILD_DEADLINE)))
 
-    async def test_big_units_both_ways_without_pipe_deadlock(self):
+    async def big_units_both_ways(self, *, measure):
+        """Большая единица от ребёнка, затем большая единица ребёнку с одновременным приёмом её зеркала; вернуть пики
+        памяти приёма и отправки (`measure=False` — без `tracemalloc`, пики `None`).
+
+        Замер пиков `tracemalloc` считает каждое выделение памяти и стоит дороже самой передачи: на свободно-поточной
+        сборке 112 с против 3,5 с без него (замер гейта 1.16). Поэтому хаос-слой проверяет здесь только отсутствие
+        взаимной блокировки пайпов, а пики — ночной слой (`tests/nightly/kernel/test_transport_memory_night.py`;
+        вердикт архитектора к находке гейта 1.16)."""
         kernel = self.make_transport_kernel()
         child, link = await self._spawn(kernel)
+        peak_receive = peak_send = None
         with as_module('owner'):
             chunk = self.hot_chunk(kernel, payload(BIG, 1))
-            tracemalloc.start()
+            if measure:
+                tracemalloc.start()
             try:
                 # Приём большой единицы: склейка порций (1 тело) + копии границы актов порциями (мимолётные) +
                 # чанк ядра из байт; пик — не больше трёх тел.
-                tracemalloc.reset_peak()
-                before, _ = tracemalloc.get_traced_memory()
+                if measure:
+                    tracemalloc.reset_peak()
+                    before, _ = tracemalloc.get_traced_memory()
                 await link.send_object_async({'cmd': 'big', 'size': BIG})
                 received = await within(link.pop_object_async(), CHILD_DEADLINE * 4)
-                _, peak_receive = tracemalloc.get_traced_memory()
+                if measure:
+                    _, peak = tracemalloc.get_traced_memory()
+                    peak_receive = peak - before
                 self.assertEqual(received['chunk'].size, BIG)
                 del received
                 # Отправка большой единицы с одновременным приёмом её зеркала: укладка (1) + граница актов (1)
                 # на выходе и склейка (1) + граница (1) на входе — не больше четырёх тел разом.
-                tracemalloc.reset_peak()
-                before_send, _ = tracemalloc.get_traced_memory()
+                if measure:
+                    tracemalloc.reset_peak()
+                    before_send, _ = tracemalloc.get_traced_memory()
                 echoed_task = asyncio.ensure_future(link.send_object_async({'c': chunk}))
                 mirror = await within(link.pop_object_async(), CHILD_DEADLINE * 4)
                 await echoed_task
-                _, peak_send = tracemalloc.get_traced_memory()
+                if measure:
+                    _, peak = tracemalloc.get_traced_memory()
+                    peak_send = peak - before_send
             finally:
-                tracemalloc.stop()
+                if measure:
+                    tracemalloc.stop()
             self.assertEqual(bytes(mirror['c'].try_read_all())[:256], payload(BIG, 1)[:256])
-            self.assertLess(peak_receive - before, 3 * BIG + 16 * 1024 * 1024,
-                            'пик приёма: склейка, граница актов, чанк — не больше трёх тел')
-            self.assertLess(peak_send - before_send, 4 * BIG + 16 * 1024 * 1024,
-                            'пик отправки с одновременным приёмом зеркала — не больше четырёх тел')
+        return peak_receive, peak_send
+
+    async def test_big_units_both_ways_without_pipe_deadlock(self):
+        await self.big_units_both_ways(measure=False)
