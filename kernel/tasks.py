@@ -14,13 +14,14 @@
 до обхода подсистем. Менеджеры своих очередей и страховок не держат; дверь говорит с `Kernel` только публично.
 
 Упавшая задача не молчит (ТЗ 1.15е-0 §1; плашка п.8): ручке без своего доклада (`handles_failure`) дверь ставит
-обработчик падения по умолчанию — ERROR `kernel.task_failed` с именем задачи и ошибкой; отмена — штатный финал;
+обработчик падения по умолчанию — доклад воронкой классом `internal_kernel_error` (заход 1.16; у ядра без воронки —
+ERROR `kernel.task_failed`) с именем задачи и ошибкой; отмена — штатный финал;
 после остановки ядра оповещений нет (кольцо мёртво).
 """
 #: MECHANISM: Потоки и задачи
 import contextvars
 
-from kernel.action_context import ActionFrame, FRAME_TASK, frame_scope
+from kernel.action_context import KERNEL_IDENTITY, ActionFrame, FRAME_TASK, frame_scope
 from kernel.atomic import detached_context
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from sync.base import running_loop_or_none
@@ -46,9 +47,16 @@ def report_task_failure(kernel, handle):
         if not kernel.is_alive():
             return
         error = failed.error
-        kernel.notifications.kernel_notify_atomic(
-            SEVERITY_ERROR, 'kernel.task_failed',
-            f'задача ядра «{failed.name}» упала: {type(error).__name__}: {error}', source='kernel')
+        if kernel.errors_or_none is None:              # ядро без воронки (тесты подсистем) — оповещение, как до неё
+            kernel.notifications.kernel_notify_atomic(
+                SEVERITY_ERROR, 'kernel.task_failed',
+                f'задача ядра «{failed.name}» упала: {type(error).__name__}: {error}', source='kernel')
+            return
+        # Задача ядра без своего разбора упала (080 §2 п.2): упало само ядро — `internal_kernel_error`, виновник `kernel`.
+        from kernel.errors.boundary import report_boundary
+        from kernel.errors.kinds import ErrorKind
+        report_boundary(kernel, error, ErrorKind.INTERNAL_KERNEL_ERROR, culprit=KERNEL_IDENTITY,
+                        where=f'задача ядра «{failed.name}»')
     return handle.set_failure_handler(on_failed)
 
 

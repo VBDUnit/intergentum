@@ -13,7 +13,7 @@ from kernel.launch_config import LaunchConfiguration
 from kernel.settings import KernelSettings
 from tests.base import ROOT
 from tests._support import world
-from tests.contract.kernel.errors_and_guards._support import ErrorsAsyncContractCase, ErrorsContractCase, as_module
+from tests.contract.kernel.errors_and_guards._support import ErrorsAsyncContractCase, ErrorsContractCase
 from tests.contract.sync._support import DEADLINE
 from tests._support.waiting import wait_until_async
 
@@ -71,7 +71,8 @@ class MainHooksTest(ErrorsAsyncContractCase):
 
         def stray():
             raise BufferError('сырой обратный вызов цикла')
-        with as_module('stray_owner'):
-            loop.call_soon(stray)
-        self.assertTrue(await wait_until_async(lambda: self.reports_of(ErrorKind.BACKGROUND_TASK_ERROR), DEADLINE))
-        self.assertEqual(self.one_report(ErrorKind.BACKGROUND_TASK_ERROR).culprit, 'stray_owner')
+        # Сырой обратный вызов цикла — не дверь модуля: контекста задачи у него нет, виновник — ядро.
+        loop.call_soon(stray)
+        self.assertTrue(await wait_until_async(
+            lambda: [r for r in self.reports_of(ErrorKind.INTERNAL_KERNEL_ERROR) if r.error_type == 'BufferError'],
+            DEADLINE))

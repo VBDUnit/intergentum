@@ -36,33 +36,34 @@ class EightFunctionsTest(ModulesContractCase):
         self.assertIn('арност', failed['prep_arity'])
 
     def test_noncritical_init_failure_rolls_back_registrations(self):
-        kernel = self.make_modules_kernel()
+        kernel = self.make_modules_kernel(strict_errors=False)
         report = self.load(kernel, 'init_raises')
         self.assertEqual(report.loaded, ('slow_init',))
         self.assertEqual(self.info(kernel, 'partial_then_raise').state, STATE_FAILED)
         self.assertEqual(journal.LOADED, ['partial_then_raise:registered'], 'регистрация до падения состоялась')
         with as_module('nobody'):
             self.assertFalse(kernel.tools.kernel_tool_exists_atomic('partial_noop'), 'частичная регистрация снята')
-        failed = self.notifications(kernel, 'modules.init_failed', SEVERITY_ERROR)
-        self.assertEqual(len(failed), 1)
-        self.assertIn('init упал после регистрации', str(failed[0].payload))
-        self.assertIn('Traceback', str(failed[0].payload), 'трасса — в оповещении')
+        failed = [n for n in self.notifications(kernel, 'errors.reported', SEVERITY_ERROR)
+                  if n.payload['kind'] == 'module_init_error']
+        self.assertEqual(len(failed), 1, 'init — доклад воронки 080 (заход 1.16), init обычного режима не перебрасывается')
+        self.assertIn('init упал после регистрации', failed[0].payload['error_text'])
+        self.assertIn('Traceback', failed[0].payload['trace'], 'трасса — в оповещении')
         self.assertTrue(self.notifications(kernel, 'modules.registration_auto_removed', SEVERITY_WARNING))
 
     def test_critical_init_failure_is_fatal(self):
-        kernel = self.make_modules_kernel()
+        kernel = self.make_modules_kernel(strict_errors=False)
         with self.assertRaises(ModuleLoadError) as caught:
             self.load(kernel, 'init_raises', {'partial_then_raise': {'critical': True}})
         self.assertIn('partial_then_raise', str(caught.exception))
 
     def test_slow_init_is_reported_when_the_threshold_is_set(self):
-        kernel = self.make_modules_kernel(modules_init_warning=0.01)
+        kernel = self.make_modules_kernel(modules_init_warning=0.01, strict_errors=False)
         self.load(kernel, 'init_raises')
         slow = self.notifications(kernel, 'modules.slow_init', SEVERITY_WARNING)
         self.assertEqual([n for n in slow if 'slow_init' in str(n.payload)] != [], True, slow)
 
     def test_slow_init_is_silent_by_default(self):
-        kernel = self.make_modules_kernel()
+        kernel = self.make_modules_kernel(strict_errors=False)
         self.load(kernel, 'init_raises')
         self.assertEqual(self.notifications(kernel, 'modules.slow_init'), ())
 

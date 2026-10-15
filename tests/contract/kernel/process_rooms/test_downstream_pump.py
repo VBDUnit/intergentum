@@ -191,7 +191,7 @@ class SenderTest(_LoopPumpMixin, ChannelsAsyncContractCase):
             got.append(unit.value.chunks_non_atomic()[0].text)
         self.assertEqual(got, [f'№{index}' for index in range(10)])
         self.assertFalse(handle.is_done())
-        self.assertFalse(self.notifications(kernel, 'kernel.task_failed'))
+        self.assertFalse((self.notifications(kernel, 'kernel.task_failed') + self.notifications(kernel, 'errors.reported')))
         self.assertFalse(self.notifications(kernel, 'rooms.backlog'), 'очередь вниз далека от потолка')
 
     async def test_a_closed_channel_ends_the_sender_quietly(self):
@@ -203,7 +203,7 @@ class SenderTest(_LoopPumpMixin, ChannelsAsyncContractCase):
         room.channel.close()
         self._add(kernel, room_id, 'после закрытия')
         await handle.result_async(kernel.is_alive)
-        self.assertFalse(self.notifications(kernel, 'kernel.task_failed'))
+        self.assertFalse((self.notifications(kernel, 'kernel.task_failed') + self.notifications(kernel, 'errors.reported')))
         self.assert_no_warnings(kernel)
 
     async def test_an_encoding_failure_of_one_message_is_an_error_and_the_next_one_goes(self):

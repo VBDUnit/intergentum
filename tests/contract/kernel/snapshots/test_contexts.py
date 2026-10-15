@@ -114,7 +114,7 @@ class IndependentContextsTest(SnapshotsContractCase):
         self.assert_no_warnings(kernel)
 
     def test_room_selection_leaves_out_other_rooms_but_keeps_module_state(self):
-        kernel = self.make_snapshot_kernel()
+        kernel = self.make_snapshot_kernel(strict_errors=False)  # модуль snap_broken набора падает в get_i_state нарочно: обычный режим ошибок (080 §2)
         self.load(kernel, 'stateful')
         mine, mine_root = self.room(kernel)
         other, other_root = self.room(kernel)

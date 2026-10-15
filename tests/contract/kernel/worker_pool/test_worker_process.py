@@ -82,7 +82,7 @@ class ProcessWorkerTest(WorkerAsyncCase):
         self.assertFalse(outcomes[2].worker_usable)
         with self.assertRaises(RemoteWorkerDiedError):
             await within(worker.run_async(samples.report_pid))
-        self.assertEqual(self.notifications(kernel, 'kernel.task_failed'), (),
+        self.assertEqual((self.notifications(kernel, 'kernel.task_failed') + self.notifications(kernel, 'errors.reported')), (),
                          'ожидаемые задачи воркера не докладываются как упавшие фоновые (ТЗ 1.15ж, пакет 3.2: WP-02)')
 
     async def test_timeout_kills_and_never_repeats(self):

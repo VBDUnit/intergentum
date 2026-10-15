@@ -14,6 +14,7 @@
 аренда воркера и удалённый объект. Отказы пула (исключение в теле, смерть воркера, таймаут) — `EffectorExecutionError`
 с текстом из воркера; повтора в процессе нет никогда.
 """
+import contextlib
 import functools
 
 from kernel.action_context import FRAME_EFFECTOR, ActionFrame, current_module, frame_scope
@@ -28,6 +29,8 @@ from kernel.multimodal.errors import (EffectorExecutionError, EffectorRouteError
 from kernel.multimodal.schema import check_structure
 from kernel.multimodal.session import (drive, invoke_session, session_close, session_feed, session_finish,
                                        session_open, session_setup, session_step)
+from kernel.errors.boundary import report_boundary
+from kernel.errors.kinds import ErrorKind
 from kernel.notifications import SEVERITY_INFO
 from kernel.workers.errors import RemoteWorkerError
 from kernel.workers.tasks import CallablePath
@@ -164,6 +167,20 @@ class EffectorExecution:
     def _frame(effector):
         return frame_scope(ActionFrame(kind=FRAME_EFFECTOR, module=current_module(), entity=effector.name))
 
+    @contextlib.contextmanager
+    def body_errors(self, effector):
+        """Граница тела эффектора (080 §2 п.1; вердикт 3 открытия 1.16): исключение тела — в процессе или в пуле —
+        доклад `effector_error` с владельцем эффектора и дальше вызывающему как есть. Отказ синхронной попытки — не
+        поломка (штатное «не удалось»), он не докладывается."""
+        try:
+            yield
+        except SyncAttemptRefusedError:
+            raise
+        except Exception as error:
+            report_boundary(self._manager._kernel, error, ErrorKind.EFFECTOR_ERROR, culprit=effector.owner,
+                            where=f'эффектор «{effector.name}»')
+            raise
+
     def _pool_error(self, effector, error):
         if getattr(error, 'type_name', None) == SyncAttemptRefusedError.__name__:
             return self._refused_async(effector, error)
@@ -214,7 +231,8 @@ class EffectorExecution:
                 value = self.check_input(effector, input)
                 params = self.check_parameters(effector, parameters)
                 try:
-                    has, result = drive(invoke_session(effector.sync_session_class, value, params))
+                    with self.body_errors(effector):
+                        has, result = drive(invoke_session(effector.sync_session_class, value, params))
                 except SyncAttemptRefusedError:
                     return False, None
                 return True, self._single(effector, has, result)
@@ -234,18 +252,20 @@ class EffectorExecution:
                 params = self.check_parameters(effector, parameters)
                 if self.place_of(effector, preferred, quiet) == EXECUTION_POOL_ONLY:
                     task = (self.session_path(effector), value, params)
-                    try:
-                        if lease is not None:
-                            has, result = await lease.run_async(invoke_session, task)
-                        else:
-                            has, result = await manager.pool.run_async(invoke_session, task, key=effector.name)
-                    except RemoteWorkerError as error:
-                        raise self._pool_error(effector, error) from error
+                    with self.body_errors(effector):
+                        try:
+                            if lease is not None:
+                                has, result = await lease.run_async(invoke_session, task)
+                            else:
+                                has, result = await manager.pool.run_async(invoke_session, task, key=effector.name)
+                        except RemoteWorkerError as error:
+                            raise self._pool_error(effector, error) from error
                 else:
-                    try:
-                        has, result = await invoke_session(effector.async_body_class, value, params)
-                    except SyncAttemptRefusedError as error:
-                        raise self._refused_async(effector, error) from error
+                    with self.body_errors(effector):
+                        try:
+                            has, result = await invoke_session(effector.async_body_class, value, params)
+                        except SyncAttemptRefusedError as error:
+                            raise self._refused_async(effector, error) from error
                 return self._single(effector, has, result)
         finally:
             self.leave(effector, held)
@@ -297,7 +317,8 @@ class SyncSessionHandle(_HandleBase):
                 value = execution.check_input(effector, self._input)
                 params = execution.check_parameters(effector, self._parameters)
                 self._session = effector.sync_session_class()
-                drive(session_open(self._session, value, params))
+                with execution.body_errors(effector):
+                    drive(session_open(self._session, value, params))
         except BaseException:
             execution.leave(effector, self._held)
             raise
@@ -316,7 +337,7 @@ class SyncSessionHandle(_HandleBase):
 
     def __next__(self):
         self._check_open()
-        with self._execution._frame(self._effector):
+        with self._execution._frame(self._effector), self._execution.body_errors(self._effector):
             has, value = drive(session_step(self._session))
         if not has:
             raise StopIteration
@@ -325,25 +346,28 @@ class SyncSessionHandle(_HandleBase):
     def setup(self, parameters):
         self._check_open()
         params = self._execution.check_parameters(self._effector, parameters)
-        with self._execution._frame(self._effector):
+        with self._execution._frame(self._effector), self._execution.body_errors(self._effector):
             drive(session_setup(self._session, params))
 
     def feed(self, item):
         self._check_open()
-        with self._execution._frame(self._effector):
-            return self._outputs(drive(session_feed(self._session, self._item(item))))
+        item = self._item(item)
+        with self._execution._frame(self._effector), self._execution.body_errors(self._effector):
+            outputs = drive(session_feed(self._session, item))
+        return self._outputs(outputs)
 
     def finish(self):
         self._check_open()
-        with self._execution._frame(self._effector):
-            return self._outputs(drive(session_finish(self._session)))
+        with self._execution._frame(self._effector), self._execution.body_errors(self._effector):
+            outputs = drive(session_finish(self._session))
+        return self._outputs(outputs)
 
     def close(self):
         if not self._opened or self._closed:
             return
         self._closed = True
         try:
-            with self._execution._frame(self._effector):
+            with self._execution._frame(self._effector), self._execution.body_errors(self._effector):
                 drive(session_close(self._session))
         finally:
             self._execution.leave(self._effector, self._held)
@@ -366,7 +390,7 @@ class AsyncSessionHandle(_HandleBase):
 
     async def _run(self, function, *args):
         """Функция исполнения сеанса: в процессе — прямо, в пуле — задачей арендованного воркера."""
-        with self._execution._frame(self._effector):
+        with self._execution._frame(self._effector), self._execution.body_errors(self._effector):
             if not self._in_pool:
                 try:
                     return await function(self._session, *args)

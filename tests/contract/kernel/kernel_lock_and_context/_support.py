@@ -24,8 +24,9 @@ def settings(**overrides):
     любую микросекундную операцию — замер 1.15б: регистрация встроенного утверждения при сборке ядра идёт 0,3 мс
     (p99 < 1 мс), а сторож ловил её на 158–207 мс в трёх тестах разных пакетов на 3.13 и 3.13t. Порог в 1 с выше любой
     измеренной паузы (стенд на куче в сотню тысяч объектов — до 633 мс) и ниже любого честного зависания; время под
-    замком стенды меряют сами. Тесты самого сторожа задают свой порог явно (`long_hold_threshold=`)."""
-    values = dict(lock_quantum=QUANTUM, long_hold_threshold=TEST_LONG_HOLD_THRESHOLD)
+    замком стенды меряют сами. Тесты самого сторожа задают свой порог явно (`long_hold_threshold=`). Строгий режим ошибок включён: тесты
+    исполняются в нём (арх 080 §2), обычный режим тест просит явно (`strict_errors=False`)."""
+    values = dict(lock_quantum=QUANTUM, long_hold_threshold=TEST_LONG_HOLD_THRESHOLD, strict_errors=True)
     values.update(overrides)
     return KernelSettings(**values)
 

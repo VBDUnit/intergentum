@@ -28,6 +28,7 @@ from kernel.action_context import (ActionFrame, FRAME_HANDLER, KERNEL_IDENTITY, 
                                    current_identity, frame_scope, identity_of)
 from kernel.atomic import (atomic_operation, current_operation_name, detached_context, in_act_body,
                            in_atomic_operation, sync_handler_scope)
+from kernel.errors.names import ERROR_EVENT_NAMES
 from kernel.events.cascade import cascade_step, find_cascade_ring
 from kernel.events.declared import declared_event_kinds, declared_operation_events
 from kernel.events.errors import (EventCascadeError, EventKindError, EventScopeError, PayloadSubstitutionError,
@@ -369,19 +370,20 @@ class KernelEventManager(KernelSubsystem):
         payload = dataclasses.replace(payload, event=name, initiator=current_identity(), time=system_acts.local_datetime())
         # Шаг 2 — каскад: глубина и хвост в контексте, порог и детектор повторений; `finally` внутри `with`.
         with cascade_step(name) as step:
-            if step.depth > self._limit:
+            # «Ошибка доложена» детектор не рвёт: доклад рождается и на обрыве каскада (глубже порога он уже), а его
+            # обработчик, упав, не получит событие снова — анти-эхо (050), поэтому кольца у него нет по построению.
+            exempt = name in ERROR_EVENT_NAMES
+            if step.depth > self._limit and not exempt:
                 self._cascades_cut.increment()
                 text = (f'каскад событий глубже порога {self._limit}: глубина {step.depth}, цепочка '
                         f'{" → ".join(step.tail)}')
-                self._notify(SEVERITY_ERROR, 'events.cascade_exceeded', text)
-                raise EventCascadeError(text, step.depth, step.tail)
-            ring = find_cascade_ring(step.tail)
+                self._cascade_cut(name, EventCascadeError(text, step.depth, step.tail))
+            ring = None if exempt else find_cascade_ring(step.tail)
             if ring is not None:
                 self._cascades_cut.increment()
                 text = (f'повтор в цепочке событий: блок {" → ".join(ring.pattern)} повторился {ring.repeats} раза '
                         f'на глубине {step.depth}: {" → ".join(step.tail)} — кольцо разорвано раньше порога {self._limit}')
-                self._notify(SEVERITY_ERROR, 'events.cascade_exceeded', text)
-                raise EventCascadeError(text, step.depth, step.tail)
+                self._cascade_cut(name, EventCascadeError(text, step.depth, step.tail))
             # Шаги 3–5 — синхронная фаза.
             payload, delivered, vetoes, stopped_by, substitutions, echoes = self._sync_phase(state, name, payload)
         # Шаг 6 — асинхронная фаза: задачи со снимком контекста момента эмита (вне синхронной фазы каскада).
@@ -408,16 +410,32 @@ class KernelEventManager(KernelSubsystem):
                 self._echoes.increment()
                 continue
             frame = ActionFrame(kind=FRAME_HANDLER, module=sub.owner, entity=name)
-            with frame_scope(frame), sync_handler_scope(f'{sub.owner}:{getattr(sub.handler, "__name__", "?")}'):
-                result = sub.handler(payload)            # исключение не глотается: летит эмитировавшей операции
+            handler_name = f'{sub.owner}:{getattr(sub.handler, "__name__", "?")}'
+            with frame_scope(frame), sync_handler_scope(handler_name):
+                try:
+                    result = sub.handler(payload)
+                    if result is not None and not isinstance(result, HandlerResult):
+                        raise TypeError(f'синхронный обработчик «{sub.owner}» события «{name}» вернул '
+                                        f'{type(result).__name__}: допустимы None или HandlerResult')
+                    substituted = (self._substitute(payload, sub, name, result.substitutions)
+                                   if result is not None and result.substitutions else None)
+                except EventCascadeError:
+                    raise                                 # детектор рвёт цепочку и докладывает сам — эмитенту всегда
+                except Exception as error:
+                    # Общее правило 080 §2: обработчик упал или нарушил протокол ответа — доклад с владельцем подписки,
+                    # в обычном режиме он «не ответил» (без вето и подмены), событие идёт остальным; в строгом —
+                    # исключение эмитенту.
+                    from kernel.errors.boundary import report_boundary
+                    from kernel.errors.kinds import ErrorKind
+                    if report_boundary(self._kernel, error, ErrorKind.EVENT_HANDLER_ERROR, culprit=sub.owner,
+                                       where=f'синхронный обработчик «{handler_name}» события «{name}»'):
+                        continue
+                    raise
             delivered.append(sub.owner)
             if result is None:
                 continue
-            if not isinstance(result, HandlerResult):
-                raise TypeError(f'синхронный обработчик «{sub.owner}» события «{name}» вернул {type(result).__name__}: '
-                                f'допустимы None или HandlerResult')
-            if result.substitutions:
-                payload = self._substitute(payload, sub, name, result.substitutions)
+            if substituted is not None:
+                payload = substituted
                 substitutions.append((sub.owner, tuple(result.substitutions)))
                 self._substitutions.increment()
             if result.veto_reason is not None:
@@ -474,12 +492,31 @@ class KernelEventManager(KernelSubsystem):
 
     def _make_done_callback(self, sub, name):
         def on_done(handle):
-            # Перехват ошибки фоновой задачи (080 слой 2): виновник — владелец подписки; `ErrorKind` — заход 16.
-            if handle.error is not None:
+            # Перехват ошибки фоновой задачи (080 слой 2): виновник — владелец подписки; вызывающего у задачи нет —
+            # доклад и всё. Ядро без воронки (тесты подсистемы) — оповещение, как до неё.
+            if handle.error is None:
+                return
+            from kernel.errors.boundary import report_boundary
+            from kernel.errors.kinds import ErrorKind
+            where = f'асинхронный обработчик «{handle.name}» события «{name}»'
+            if self._kernel.errors_or_none is None:
                 self._notify(SEVERITY_ERROR, 'events.handler_failed',
-                             f'асинхронный обработчик «{sub.owner}» события «{name}» упал: '
-                             f'{type(handle.error).__name__}: {handle.error}')
+                             f'{where} упал: {type(handle.error).__name__}: {handle.error}')
+                return
+            report_boundary(self._kernel, handle.error, ErrorKind.EVENT_HANDLER_ERROR, culprit=sub.owner, where=where)
         return on_done
+
+    def _cascade_cut(self, name, error):
+        """Обрыв каскада (050 §5): доклад классом `event_recursion` (виновник — модуль на вершине контекста) и
+        исключение эмитенту всегда — политика решает лишь, жить ли дальше (080 §4); ядро без воронки — оповещение,
+        как до неё."""
+        from kernel.errors.boundary import report_boundary
+        from kernel.errors.kinds import ErrorKind
+        if self._kernel.errors_or_none is None:
+            self._notify(SEVERITY_ERROR, 'events.cascade_exceeded', str(error))
+        else:
+            report_boundary(self._kernel, error, ErrorKind.EVENT_RECURSION, where=f'эмит события «{name}»')
+        raise error
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()

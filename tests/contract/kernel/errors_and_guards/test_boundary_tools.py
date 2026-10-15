@@ -42,6 +42,8 @@ class ToolBoundariesTest(ErrorsAsyncContractCase):
                 kernel.shutdown()
 
     async def test_launch_check_error_is_its_own_kind(self):
+        """Проверку перед запуском даёт модуль, создающий активность тула (`launch` от имени `tester`), — он и виновник,
+        не владелец тула."""
         kernel, root = self.kernel_and_root(strict=True)
         self.register(kernel, 'guarded', _good_body, module='guard_owner')
 
@@ -50,7 +52,7 @@ class ToolBoundariesTest(ErrorsAsyncContractCase):
         payload = await self.run_tool(kernel, root, 'guarded', launch_check=failing_check)
         self.assertEqual(payload.outcome, 'error')
         report = self.one_report(ErrorKind.TOOL_LAUNCH_CHECK_ERROR)
-        self.assertEqual(report.culprit, 'guard_owner')
+        self.assertEqual(report.culprit, 'tester')
         self.assertEqual(report.error_type, 'RuntimeError')
 
     async def test_room_configure_error_ends_the_room_and_is_reported(self):

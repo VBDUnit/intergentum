@@ -16,6 +16,8 @@ from kernel.action_context import (ActionFrame, FRAME_ACT, FRAME_TOOL_BODY, KERN
 from kernel.acts import scope as acts_scope
 from kernel.acts.errors import ActNotAllowedError, ActNotRegisteredError, ActProtocolError
 from kernel.acts.model import (ASYNC, KIND_ATOMIC, KIND_WRAPPED, PRIVATE, PUBLIC, SECRET_MASK, SYNC, ActOutcome)
+from kernel.errors.boundary import report_boundary
+from kernel.errors.kinds import ErrorKind
 from kernel.atomic import GATE_ACT, KernelGateError, act_body_scope, assert_allowed_here, in_atomic_operation
 
 #: Типы результата, для которых граница выхода — одна проверка типа: числа и `None` не клонируются (граница §4).
@@ -212,20 +214,24 @@ class ExternalAct:
             # Шаг 6 — обёртка/тело; в отладочных режимах — под замером сторожа честности (акт монотонных тиков
             # через тот же конвейер; сам он не замеряется).
             measure = manager._measure and self._measured
-            if measure:
-                started = manager._tick()
-                value, touched = self._invoke(args)
-                elapsed = manager._tick() - started
-                if kind == KIND_ATOMIC:
-                    manager._guard.record(self, elapsed, started + elapsed)
-            else:
-                elapsed = 0.0
-                if self._simple:
-                    with act_body_scope(self.name):
-                        value = self._body(*args)
-                    touched = True
-                else:
+            try:
+                if measure:
+                    started = manager._tick()
                     value, touched = self._invoke(args)
+                    elapsed = manager._tick() - started
+                    if kind == KIND_ATOMIC:
+                        manager._guard.record(self, elapsed, started + elapsed)
+                else:
+                    elapsed = 0.0
+                    if self._simple:
+                        with act_body_scope(self.name):
+                            value = self._body(*args)
+                        touched = True
+                    else:
+                        value, touched = self._invoke(args)
+            except Exception as error:
+                self._body_failed(error)
+                raise
             # Шаг 7 — граница выхода (числа и None — только проверка типа).
             if type(value) not in _TRIVIAL_RESULTS:
                 value = manager._boundary(self, value, 'output', caller)
@@ -264,6 +270,9 @@ class ExternalAct:
             except asyncio.CancelledError:
                 manager._cancelled(self, hints, caller)
                 raise
+            except Exception as error:
+                self._body_failed(error)
+                raise
             elapsed = manager._tick() - started if measure else 0.0
             if type(value) not in _TRIVIAL_RESULTS:
                 value = manager._boundary(self, value, 'output', caller)
@@ -274,6 +283,19 @@ class ExternalAct:
                 tasks += tasks_after
             manager._calls.increment()
             return ActOutcome(value, touched, substituted, elapsed, tasks)
+
+    def _body_failed(self, error):
+        """Шаг 6 упал (вердикты 2 и 3 открытия 1.16): вызывающему исключение летит всегда. Ответ внешнего мира
+        (`OSError`, включая таймауты) — штатный исход, не доклад. Поломка кода тела или обёртки акта модуля — доклад
+        `act_error` с владельцем акта (у затенённого — затеняющим). Акты самого ядра в воронку не идут: их тела
+        отказывают намеренно и типами общего вида (`ValueError`, `TypeError`), поломку от отказа там не отличить по
+        типу (вопрос архитектору в отчёте 1.16)."""
+        if isinstance(error, OSError):
+            return
+        owner = self.owner
+        if owner == KERNEL_IDENTITY:
+            return
+        report_boundary(self._manager._kernel, error, ErrorKind.ACT_ERROR, culprit=owner, where=f'акт «{self.name}»')
 
     def _check_scope(self):
         """Шаг 1а: действует ограничение и имя не подходит — отказ до кадра, событий и тела."""

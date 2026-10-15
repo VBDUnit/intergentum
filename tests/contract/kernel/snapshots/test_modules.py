@@ -13,7 +13,7 @@ from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase,
 
 class ModuleStateTest(SnapshotsAsyncContractCase):
     async def _world(self, set_name='stateful'):
-        kernel = self.make_snapshot_kernel()
+        kernel = self.make_snapshot_kernel(strict_errors=False)  # модуль snap_broken набора падает в get_i_state нарочно: обычный режим ошибок (080 §2)
         self.load(kernel, set_name)
         room_id, root_id = self.room(kernel)
         return kernel, room_id, root_id
@@ -40,7 +40,7 @@ class ModuleStateTest(SnapshotsAsyncContractCase):
         self.assertEqual(self._states(delta)['snap_counter'], ('p', {'count': 5}))
         self.assertTrue(context.try_capture_p_frame().is_degenerate, 'ничего не изменилось → None → записи нет')
         self.assertEqual(state.P_CALLS[-1][1], ({'count': 5},), 'prev_p_list растёт только отданными записями')
-        self.assert_no_warnings(kernel, allowed=('snapshots.slow_module_state', 'snapshots.module_state_failed'))
+        self.assert_no_warnings(kernel, allowed=('snapshots.slow_module_state', 'errors.reported'))
 
     async def test_recorder_is_per_context(self):
         kernel, room_id, root_id = await self._world()
@@ -65,8 +65,9 @@ class ModuleStateTest(SnapshotsAsyncContractCase):
         self.assertNotIn('snap_broken', states, 'упавший модуль — без записи, кадр отдан')
         slow = self.notifications(kernel, 'snapshots.slow_module_state', SEVERITY_WARNING)
         self.assertTrue(slow and all('snap_slow' in str(n.payload) for n in slow))
-        failed = self.notifications(kernel, 'snapshots.module_state_failed', SEVERITY_ERROR)
-        self.assertTrue(failed and all('snap_broken' in str(n.payload) for n in failed))
+        failed = [n for n in self.notifications(kernel, 'errors.reported', SEVERITY_ERROR)
+                  if n.payload['kind'] == 'module_state_error']                  # доклад воронки 080 (заход 1.16)
+        self.assertTrue(failed and all(n.payload['culprit'] == 'snap_broken' for n in failed))
         module_state('snap_counter').COUNT = 1
         delta = context.try_capture_p_frame()
         self.assertEqual(set(self._states(delta)), {'snap_counter'}, 'медленный отдал None, упавший — без записи')
@@ -133,7 +134,7 @@ class CaptureInfoTest(SnapshotsAsyncContractCase):
     настройками; описание — неизменяемый снимок полей, без живых объектов."""
 
     async def test_state_functions_see_which_context_calls_them(self):
-        kernel = self.make_snapshot_kernel()
+        kernel = self.make_snapshot_kernel(strict_errors=False)  # модуль snap_broken набора падает в get_i_state нарочно: обычный режим ошибок (080 §2)
         self.load(kernel, 'stateful')
         room_id, root_id = self.room(kernel)
         state = module_state('snap_counter')
@@ -163,7 +164,7 @@ class CaptureInfoTest(SnapshotsAsyncContractCase):
             self.assertIsInstance(value, (str, int, bool, tuple, type(None)), 'снимок полей, не живые объекты')
 
     async def test_tool_pair_gets_the_same_capture_info(self):
-        kernel = self.make_snapshot_kernel()
+        kernel = self.make_snapshot_kernel(strict_errors=False)  # модуль snap_broken набора падает в get_i_state нарочно: обычный режим ошибок (080 §2)
         self.load(kernel, 'stateful')
         room_id, root_id = self.room(kernel)
         state = module_state('snap_counter')

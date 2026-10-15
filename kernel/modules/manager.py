@@ -53,6 +53,8 @@ from kernel.tools.errors import ToolInUseError, ToolNotFoundError
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
+from kernel.errors.boundary import report_boundary
+from kernel.errors.kinds import ErrorKind
 from sync.base import deadline_sanity
 from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle
@@ -107,13 +109,15 @@ class _PublicFunction:
     function: object
     description: str
     function_class: str
+    catch_errors: bool = False
 
     def info(self):
         try:
             signature = str(inspect.signature(self.function))
         except (TypeError, ValueError):
             signature = '(…)'
-        return PublicFunctionInfo(self.module, self.name, self.description, self.function_class, signature)
+        return PublicFunctionInfo(self.module, self.name, self.description, self.function_class, signature,
+                                  self.catch_errors)
 
 
 async def _module_task(module, name, fn, args):
@@ -146,6 +150,9 @@ class KernelModuleManager(KernelSubsystem):
 
     def _start(self):
         self._kernel.events.set_owner_criticality_resolver(self._is_critical)
+        errors = self._kernel.errors_or_none
+        if errors is not None:
+            errors.set_owner_criticality_resolver(self._is_critical)
 
     def _shutdown(self):
         loaded = [record.name for record in self._registry.values() if record.state == STATE_LOADED]
@@ -335,10 +342,11 @@ class KernelModuleManager(KernelSubsystem):
         if record.tool_timeouts:
             self._kernel.tools.set_module_timeout_overrides(name, record.tool_timeouts)
         started = system_acts.monotonic()
-        error_text = self._call_protocol(record, 'init', context)
+        error_text, error, carry_on = self._call_protocol(record, 'init', ErrorKind.MODULE_INIT_ERROR, context)
         if error_text is not None:
             text = f'init модуля «{name}» упал: {error_text}'
-            self._notify(SEVERITY_ERROR, 'modules.init_failed', text)
+            if self._kernel.errors_or_none is None:
+                self._notify(SEVERITY_ERROR, 'modules.init_failed', text)
             with frame_scope(ActionFrame(kind=FRAME_MODULE_FUNCTION, module=name, entity='rollback')):
                 self._remove_leftovers(record)
                 self._sweep_owner(record)
@@ -346,6 +354,8 @@ class KernelModuleManager(KernelSubsystem):
             self._set_state_atomic(record, STATE_FAILED, text)
             if record.critical:
                 fatal.append(text)
+            if not carry_on:
+                raise error                     # строгий режим: откат сделан — исключение загрузке (080 §2)
             return False
         elapsed = system_acts.monotonic() - started
         if self._init_warning and elapsed > self._init_warning:
@@ -368,6 +378,11 @@ class KernelModuleManager(KernelSubsystem):
             try:
                 result = function(record.context, *args)
             except Exception as error:
+                # Функция состояния «не ответила» (080 §2): доклад; строгий режим — исключение снятию кадра.
+                if not report_boundary(self._kernel, error, ErrorKind.MODULE_STATE_ERROR, culprit=record.name,
+                                       where=f'{function_name} модуля «{record.name}»'):
+                    if self._kernel.errors_or_none is not None:
+                        raise
                 return STATE_MISSING, system_acts.monotonic() - started, f'{type(error).__name__}: {error}'
         return result, system_acts.monotonic() - started, None
 
@@ -384,15 +399,23 @@ class KernelModuleManager(KernelSubsystem):
                 out.append((record.name,) + outcome)
         return tuple(out)
 
-    def _call_protocol(self, record, function_name, *args):
-        """Вызов одной из восьми функций под кадром и перехватом (080 слой 1); вернуть текст ошибки или `None`."""
+    def _call_protocol(self, record, function_name, kind, *args):
+        """Вызов одной из восьми функций под кадром и перехватом (080 слой 1) → `(текст ошибки, исключение, продолжать)`
+        или `(None, None, True)`. Доклад — воронкой с классом `kind` и модулем-виновником; «продолжать» — нет в строгом
+        режиме: вызывающая операция сначала доводит свою уборку, потом перебрасывает исключение (080 §2). Ядро без
+        воронки — продолжать, оповещение даёт вызывающий."""
         function = record.functions[function_name]
         with frame_scope(ActionFrame(kind=FRAME_MODULE_FUNCTION, module=record.name, entity=function_name)):
             try:
                 function(*args)
             except Exception as error:
-                return f'{type(error).__name__}: {error}\n{traceback.format_exc()}'
-        return None
+                text = f'{type(error).__name__}: {error}\n{traceback.format_exc()}'
+                if self._kernel.errors_or_none is None:
+                    return text, error, True
+                carry_on = report_boundary(self._kernel, error, kind, culprit=record.name,
+                                           where=f'{function_name} модуля «{record.name}»')
+                return text, error, carry_on
+        return None, None, True
 
     @atomic_operation('modules.announce')
     def _announce_atomic(self, record, event, state):
@@ -451,8 +474,9 @@ class KernelModuleManager(KernelSubsystem):
             await self._prepare_unload(record, deadline)
             await self._drain_entities(record, deadline)
             await self._drain_public_calls(record, deadline)
-            error_text = self._call_protocol(record, 'unload', record.context)
-            if error_text is not None:
+            error_text, error, carry_on = self._call_protocol(record, 'unload', ErrorKind.MODULE_UNLOAD_ERROR,
+                                                              record.context)
+            if error_text is not None and self._kernel.errors_or_none is None:
                 self._notify(SEVERITY_ERROR, 'modules.unload_failed', f'unload модуля «{name}» упал: {error_text}')
             # Регистрации, вошедшие до пометки, дописывают журнал (атомарные — микросекунды): снимок журнала — после.
             await wait_idle_async(self._kernel, self._calls_changed,
@@ -462,6 +486,8 @@ class KernelModuleManager(KernelSubsystem):
             self._kernel.acts.kernel_drop_quarantine_atomic(name)
         record.context._kill()
         self._mark_unloaded_atomic(record)
+        if not carry_on:
+            raise error                         # строгий режим: уборка доведена — исключение завершению (080 §2)
 
     async def _prepare_unload(self, record, deadline):
         """Стадия «асинхронная подготовка к выгрузке» (арх 060; ТЗ 1.15ж, пакет 1.18): `prepare_unload_async(ctx)`
@@ -488,8 +514,14 @@ class KernelModuleManager(KernelSubsystem):
                              f'модуль «{name}»: {PREPARE_UNLOAD} не завершилась за {self._unload_timeout} с — '
                              f'отменена, выгрузка продолжается')
         except Exception as error:
-            self._notify(SEVERITY_ERROR, 'modules.unload_failed',
-                         f'{PREPARE_UNLOAD} модуля «{name}» упала: {type(error).__name__}: {error}')
+            # Подготовка — задача модуля, ожидание её — выгрузка: доклад и дальше по фазам (перебрасывать на середине
+            # выгрузки значит бросить остальные фазы недоделанными).
+            if self._kernel.errors_or_none is None:
+                self._notify(SEVERITY_ERROR, 'modules.unload_failed',
+                             f'{PREPARE_UNLOAD} модуля «{name}» упала: {type(error).__name__}: {error}')
+            else:
+                report_boundary(self._kernel, error, ErrorKind.MODULE_UNLOAD_ERROR, culprit=name,
+                                where=f'{PREPARE_UNLOAD} модуля «{name}»')
 
     async def _settle_cancelled(self, handle, name):
         """Дождаться конца отменённой задачи подготовки не дольше кванта; задача, глотающая отмену, — ERROR и дальше."""
@@ -719,9 +751,16 @@ class KernelModuleManager(KernelSubsystem):
         return handle
 
     def _task_failed(self, module, name, error):
-        if self._kernel.is_alive():
+        """Задача модуля без своего разбора упала (080 §2 п.2): `background_task_error` с модулем-виновником;
+        вызывающего у задачи нет — доклад и всё. Ядро без воронки — оповещение, как до неё."""
+        if not self._kernel.is_alive():
+            return
+        if self._kernel.errors_or_none is None:
             self._notify(SEVERITY_ERROR, 'modules.task_failed',
                          f'задача «{name}» модуля «{module}» упала: {type(error).__name__}: {error}')
+            return
+        report_boundary(self._kernel, error, ErrorKind.BACKGROUND_TASK_ERROR, culprit=module,
+                        where=f'задача «{name}» модуля «{module}»')
 
     async def kernel_update_module_settings_async(self, name, changes):
         """Заменить значения `settings.toml` модуля по месту (ТЗ §1 п.7) актами от имени вызывающего
@@ -748,8 +787,11 @@ class KernelModuleManager(KernelSubsystem):
     # --- публичные функции (арх 060 «Публичные функции модуля») ---
 
     @atomic_operation('modules.register_public_function')
-    def kernel_register_public_function_atomic(self, name, function, description, function_class):
-        """Зарегистрировать публичную функцию от имени вызывающего модуля; гейты — ТЗ §2.2."""
+    def kernel_register_public_function_atomic(self, name, function, description, function_class, *,
+                                               catch_errors=False):
+        """Зарегистрировать публичную функцию от имени вызывающего модуля; гейты — ТЗ §2.2. `catch_errors` — ловить ли
+        её ошибки воронкой (вердикт 1 открытия 1.16; по умолчанию — нет: межмодульный вызов — питон как есть, 080 §2
+        п.4); пойманная ошибка всё равно летит вызывающему."""
         owner = current_identity()
         record = self._registry.get(owner)
         if record is None or record.state not in (STATE_LOADING, STATE_LOADED):
@@ -767,7 +809,9 @@ class KernelModuleManager(KernelSubsystem):
                                                   f'не совпадает с классом {function_class}')
         if not isinstance(description, str) or not description.strip():
             raise PublicFunctionRegistrationError(f'описание функции «{name}» — непустая строка')
-        entry = _PublicFunction(owner, key, function, description, function_class)
+        if not isinstance(catch_errors, bool):
+            raise PublicFunctionRegistrationError(f'catch_errors функции «{name}» — булево')
+        entry = _PublicFunction(owner, key, function, description, function_class, catch_errors)
         if not self._functions.try_add((owner, key), entry):
             raise PublicFunctionRegistrationError(f'публичная функция «{key}» у модуля «{owner}» уже есть')
         return entry.info()
@@ -857,6 +901,9 @@ class KernelModuleManager(KernelSubsystem):
         try:
             with self._frame(entry):
                 result = entry.function(*args, **kwargs)
+        except Exception as error:
+            self._public_function_failed(entry, error)
+            raise
         finally:
             self._leave_call(record)
         if inspect.isawaitable(result):
@@ -872,6 +919,9 @@ class KernelModuleManager(KernelSubsystem):
         try:
             with self._frame(entry):
                 return entry.function(*args, **kwargs)
+        except Exception as error:
+            self._public_function_failed(entry, error)
+            raise
         finally:
             self._leave_call(record)
 
@@ -881,8 +931,18 @@ class KernelModuleManager(KernelSubsystem):
         try:
             with self._frame(entry):
                 return await entry.function(*args, **kwargs)
+        except Exception as error:
+            self._public_function_failed(entry, error)
+            raise
         finally:
             self._leave_call(record)
+
+    def _public_function_failed(self, entry, error):
+        """Функция с перехватом упала: доклад с владельцем функции (вызывающему исключение летит всё равно —
+        вердикты 1 и 3 открытия 1.16); без перехвата — ничего, питон как есть."""
+        if entry.catch_errors:
+            report_boundary(self._kernel, error, ErrorKind.PUBLIC_FUNCTION_ERROR, culprit=entry.module,
+                            where=f'публичная функция «{entry.module}.{entry.name}»')
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()

@@ -294,7 +294,7 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
         self.assertEqual(uplink.messages_pending(), 0, 'после «закрыт» в очереди ничего не лежит')
         self.assertTrue(await wait_until_async(lambda: self.notifications(receiver, 'channels.body_adopt_failed')),
                         'подтвердить усыновление некому — честное предупреждение')
-        self.assertEqual(self.notifications(receiver, 'kernel.task_failed'), (), 'задача достройки не упала')
+        self.assertEqual((self.notifications(receiver, 'kernel.task_failed') + self.notifications(receiver, 'errors.reported')), (), 'задача достройки не упала')
         self.assert_no_warnings(receiver, allowed=('channels.body_adopt_failed',))
 
     async def test_owner_object_behind_a_pending_unit_survives_eof(self):

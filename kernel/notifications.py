@@ -49,6 +49,14 @@ class Notification:
     context: tuple
 
 
+def payload_text(payload):
+    """Текст оповещения для людей (stderr, boot-лог): у нагрузки-словаря с полем `text` — оно (поля — для машин и
+    кадров снимков, заход 1.16), у прочих — `str`."""
+    if isinstance(payload, dict) and isinstance(payload.get('text'), str):
+        return payload['text']
+    return str(payload)
+
+
 def redact(payload):
     """Заглушка-интерфейс Redaction: модуль безопасности (фаза 3) подменит; сейчас — нагрузка как есть."""
     return payload
@@ -80,9 +88,10 @@ class KernelNotifications(KernelSubsystem):
         hooks = self._snapshot_hooks
         if hooks is not None:
             hooks.note_notification(entry)
-        self._kernel.bootlog_writer.write(source, severity, code, str(payload))
+        text = payload_text(payload)
+        self._kernel.bootlog_writer.write(source, severity, code, text)
         if SEVERITIES.index(severity) >= SEVERITIES.index(STDERR_FROM):
-            sys.stderr.write(f'[{severity}] {source} {code}: {payload}\n')
+            sys.stderr.write(f'[{severity}] {source} {code}: {text}\n')
         return entry
 
     def ring_snapshot(self):

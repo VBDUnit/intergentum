@@ -22,6 +22,7 @@ from kernel.boot_record import BootRecord, FileWrite
 from kernel.action_context import action_context_snapshot
 from kernel.events import KernelEventManager
 from kernel.config import KernelConfig
+from kernel.errors import ErrorPolicies, KernelErrorManager
 from kernel.globals.manager import KernelGlobalVariablesManager
 from kernel.launch_config import LaunchConfiguration, system_root
 from kernel.channels.manager import KernelChannelManager
@@ -86,8 +87,11 @@ class Kernel:
     #: Каналы миров — после глобальных (зеркалирование и заявки корню — их клиенты внутренними обработчиками волн) и до
     #: движка правил; процессные комнаты — после тулов (тело комнаты — исполнение тула-комнаты; заход 1.14).
     #: Изменение настроек извне (`config`) — после событий: ему нужны акты записи файла и событие с вето (ТЗ 1.15е-0 §3).
+    #: Воронка ошибок (`errors`) — сразу за ними: ей нужны оповещения и события, а доклады идут от всех, кто стартует
+    #: позже (заход 1.16).
     SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('notifications', KernelNotifications),
-                  ('events', KernelEventManager), ('config', KernelConfig), ('blocks', KernelBlockManager),
+                  ('events', KernelEventManager), ('config', KernelConfig), ('errors', KernelErrorManager),
+                  ('blocks', KernelBlockManager),
                   ('activities', KernelActivityManager),
                   ('globals', KernelGlobalVariablesManager), ('channels', KernelChannelManager),
                   ('rooms', KernelRoomManager), ('world_lock', KernelWorldLockManager), ('rules', KernelRulesEngine),
@@ -100,10 +104,13 @@ class Kernel:
     _alive_flag = Atomic(0)
 
     def __init__(self, settings=None, bootlog_path=None, subsystems=None, uplink=None, launch=None, boot_reads=(),
-                 kernel_table=None):
+                 kernel_table=None, error_policies=None):
         self._settings = settings if settings is not None else KernelSettings()
         if not isinstance(self._settings, KernelSettings):
             raise TypeError('settings — KernelSettings')
+        #: Политики ошибок от хозяина (`error_processing.toml` после `tomllib`, 080 §4): форма — сразу, до сборки;
+        #: `None` — умолчания (встроенное ядро).
+        self._error_policies = ErrorPolicies.from_raw(error_policies)
         if uplink is not None and not isinstance(uplink, UplinkSpec):
             raise TypeError(f'uplink — UplinkSpec (канал процесса вверх от точки входа), получено {type(uplink).__name__}')
         if launch is not None and not isinstance(launch, LaunchConfiguration):
@@ -240,6 +247,23 @@ class Kernel:
     @property
     def config(self):
         return self._subsystem_for('config')
+
+    @property
+    def errors(self):
+        return self._subsystem_for('errors')
+
+    @property
+    def errors_or_none(self):
+        """Воронка ошибок или `None` — ядро, собранное без неё (тесты отдельных подсистем): точки перехвата тогда
+        ведут себя строго — исключение летит вызывающему, как до воронки."""
+        if self._phase == 'constructing':
+            return None
+        return self._subsystems.get('errors')
+
+    @property
+    def error_policies(self):
+        """Разобранные политики ошибок, данные хозяином (воронка берёт их в конструкторе)."""
+        return self._error_policies
 
     @property
     def acts(self):

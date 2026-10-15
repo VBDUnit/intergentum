@@ -361,10 +361,18 @@ REQUEST_SETTING_SPECS = {
     'channel_body_hold_deadline': (19.92, 'positive_seconds'),
 }
 
+#: Обработка ошибок (арх 080 §2 «Общее правило перехвата и строгий режим»; заход 1.16): строгий режим — после доклада
+#: воронкой исключение модульного кода перебрасывается вызвавшей операции ядра; по умолчанию выключен (операция
+#: продолжается, вызов «не ответил»); тесты собирают ядро со строгим режимом. Отдельно от `debug` слоя примитивов.
+ERRORS_SETTING_SPECS = {
+    'strict_errors': (False, 'bool'),
+}
+
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **ACTIVITIES_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,
                        **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS, **CHANNELS_SETTING_SPECS,
-                       **WORLD_LOCK_SETTING_SPECS, **SNAPSHOT_SETTING_SPECS, **REQUEST_SETTING_SPECS}
+                       **WORLD_LOCK_SETTING_SPECS, **SNAPSHOT_SETTING_SPECS, **REQUEST_SETTING_SPECS,
+                       **ERRORS_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 #: Класс изменяемости настройки, если он не `restart` (умолчание: чтение один раз при старте — норма всех настроек).

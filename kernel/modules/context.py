@@ -92,13 +92,17 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_set_global_variable_atomic',
     # Подмена живого объекта настроек — внутренний шаг `kernel_config_async` (ТЗ 1.15е-0 §3); модуль просит ручкой.
     'kernel_replace_settings_atomic',
+    # Приёмники ловушек процесса — их вешает до-ядерный `main` (080 §2 п.3; заход 1.16), модулю не отдаются.
+    'kernel_handle_uncaught_exception_non_atomic', 'kernel_handle_loop_exception_non_atomic',
 ))
 #: Двери, у которых форма на контексте своя: имя модуля подставляет контекст, источник оповещения — идентичность,
-#: прерывание ожидания снятия паузы — выгрузка самого модуля (ТЗ 1.15з, вердикт 5).
+#: прерывание ожидания снятия паузы — выгрузка самого модуля (ТЗ 1.15з, вердикт 5); доклад об ошибке — без виновника в
+#: аргументах: виновник — сам модуль (080 §1: «поймал чужое исключение, доложил, продолжил»; заход 1.16).
 CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_settings_atomic',
                                   'kernel_update_module_settings_async', 'kernel_register_public_function_atomic',
                                   'kernel_unregister_public_function_atomic', 'kernel_spawn_task_non_atomic',
-                                  'kernel_wait_world_resumed_async'))
+                                  'kernel_wait_world_resumed_async', 'kernel_report_error_atomic',
+                                  'kernel_report_error_non_atomic'))
 
 
 def _registration(method):
@@ -190,6 +194,20 @@ class ModuleContext:
     # --- своя форма: оповещения, настройки, публичные функции ---
 
     @atomic_door
+    def kernel_report_error_atomic(self, error, kind, where=None):
+        """Доклад об ошибке, пойманной модулем самим (080 §1), из-под замка: виновник — этот модуль, не аргумент."""
+        return self._invoke(self._kernel.errors.kernel_report_error_atomic, error, kind, self._name, where)
+
+    @non_atomic_door
+    def kernel_report_error_non_atomic(self, error, kind, where=None):
+        """Доклад об ошибке, пойманной модулем самим (080 §1), вне замка: виновник — этот модуль."""
+        return self._invoke(self._kernel.errors.kernel_report_error_non_atomic, error, kind, self._name, where)
+
+    @atomic_door
+    def kernel_get_error_counters_atomic(self):
+        return self._invoke(self._kernel.errors.kernel_get_error_counters_atomic)
+
+    @atomic_door
     def kernel_notify_atomic(self, severity, code, payload=None):
         """Оповещение ядра от имени модуля: источник — идентичность; код начинается с имени модуля (ТЗ §1 п.15)."""
         if not isinstance(code, str) or code.split('.', 1)[0].casefold() != self._name:
@@ -216,9 +234,10 @@ class ModuleContext:
 
     @atomic_door
     @_registration
-    def kernel_register_public_function_atomic(self, name, function, description, function_class):
+    def kernel_register_public_function_atomic(self, name, function, description, function_class, *,
+                                               catch_errors=False):
         result = self._invoke(self._manager.kernel_register_public_function_atomic, name, function, description,
-                              function_class)
+                              function_class, catch_errors=catch_errors)
         self._journal_add(JOURNAL_PUBLIC_FUNCTION, result.name)
         return result
 

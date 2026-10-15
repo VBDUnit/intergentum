@@ -52,3 +52,32 @@ class NotificationsInFramesTest(SnapshotsContractCase):
         self.assertEqual(self._codes(context.capture_frame()), [])
         self._say(kernel, 'talker.silent2')
         self.assertTrue(context.try_capture_p_frame().is_degenerate)
+
+
+class ErrorReportsInFramesTest(SnapshotsContractCase):
+    def test_reported_error_lands_in_the_frame_with_its_fields(self):
+        """Доклад воронки (080; заход 1.16) едет в кадр полями, а не строкой: класс, виновник, критичность, где, класс и
+        текст исключения, контекст, действие, трасса и строка для людей — читатель кадра разбирать текст не обязан."""
+        from kernel.errors import ErrorKind
+        kernel = self.make_snapshot_kernel(strict_errors=False)
+        self.room(kernel)
+        context = self.context(kernel)
+        context.capture_frame()
+        try:
+            raise ValueError('ошибка в кадр 0x7c8')
+        except ValueError as error:
+            with as_module('talker'):
+                report = kernel.errors.kernel_report_error_non_atomic(error, ErrorKind.TOOL_BODY_ERROR,
+                                                                      where='тул «gizmo»')
+        frame = context.try_capture_p_frame()
+        # Поля переживают сериализацию 078: запись читается из байтов кадра стороной без ядра.
+        records = [r for r in self.unpacked(frame, frame_records.LABEL_NOTIFICATION) if r.fields[3] == 'errors.reported']
+        self.assertEqual(len(records), 1)
+        payload = records[0].fields[5]
+        self.assertEqual({key: payload[key] for key in ('kind', 'culprit', 'critical', 'where', 'error_type',
+                                                         'error_text', 'action')},
+                         {'kind': 'tool_body_error', 'culprit': 'talker', 'critical': False, 'where': 'тул «gizmo»',
+                          'error_type': 'ValueError', 'error_text': 'ошибка в кадр 0x7c8', 'action': 'log'})
+        self.assertEqual(payload['text'], report.describe())
+        self.assertEqual(list(payload['context']), list(report.context))
+        self.assertIn('Traceback', payload['trace'])

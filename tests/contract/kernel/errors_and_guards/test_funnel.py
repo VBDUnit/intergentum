@@ -86,7 +86,8 @@ class FunnelTest(ErrorsContractCase):
                                                                   where='тул «gizmo»')
         loud = self.notifications(kernel, 'errors.reported', SEVERITY_ERROR)
         self.assertEqual(len(loud), 1)
-        self.assertEqual(str(loud[0].payload), report.describe())
+        self.assertEqual(loud[0].payload['text'], report.describe())
+        self.assertEqual(loud[0].payload['kind'], 'tool_body_error', 'поля доклада — для машин и кадров снимков')
         self.assertEqual(loud[0].source, 'gadget', 'источник оповещения — виновник')
 
     def test_diagnostic_line_format(self):

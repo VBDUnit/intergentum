@@ -81,11 +81,12 @@ class HarnessTest(ToolsAsyncContractCase):
         self.assertEqual(payload.outcome, 'error')
         self.assertIn('file not found: /x', payload.error_text)
         self.assertIn('file not found: /x', texts['feed'][-1])
-        notes = self.notifications(self.kernel, code='tools.body_error')
+        notes = self.notifications(self.kernel, code='errors.reported')       # доклад воронки 080 (заход 1.16)
         self.assertEqual(len(notes), 1)
         self.assertEqual(notes[0].severity, 'ERROR')
-        self.assertIn('broken', notes[0].payload)
-        self.assertIn('files', notes[0].payload)
+        self.assertEqual(notes[0].payload['kind'], 'tool_body_error')
+        self.assertIn('broken', notes[0].payload['where'])
+        self.assertEqual(notes[0].payload['culprit'], 'files')
 
     async def test_result_forms(self):
         chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(

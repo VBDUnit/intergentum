@@ -15,8 +15,8 @@ class AssemblyTest(BlocksContractCase):
     def test_start_order_and_subsystem(self):
         from kernel.blocks import KernelBlockManager
         from kernel.kernel import Kernel
-        self.assertEqual(tuple(name for name, _ in Kernel.SUBSYSTEMS)[:6],
-                         ('lock', 'acts', 'notifications', 'events', 'config', 'blocks'))
+        self.assertEqual(tuple(name for name, _ in Kernel.SUBSYSTEMS)[:7],
+                         ('lock', 'acts', 'notifications', 'events', 'config', 'errors', 'blocks'))
         kernel = self.make_blocks_kernel()
         self.assertEqual(kernel.start_order(), ('lock', 'acts', 'notifications', 'events', 'blocks'))
         self.assertIsInstance(kernel.blocks, KernelBlockManager)

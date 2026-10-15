@@ -106,7 +106,7 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         outcome, error_text = outcomes[room_id]
         self.assertEqual(outcome, OUTCOME_ERROR)
         self.assertIn('код выхода', error_text)
-        self.assertTrue(self.notifications(kernel, 'tools.body_error'))
+        self.assertTrue([n for n in self.notifications(kernel, 'errors.reported') if n.payload['kind'] == 'tool_body_error'])
 
     async def test_orphan_child_destroys_itself_on_end_of_input(self):
         kernel = await self.parent_kernel()

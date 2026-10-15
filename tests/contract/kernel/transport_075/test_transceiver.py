@@ -218,7 +218,7 @@ class ReaderFailureTest(TransportAsyncContractCase):
         notes = self.notifications(kernel, 'transport.reader_failed', SEVERITY_WARNING)
         self.assertEqual(len(notes), 1)
         self.assertIn('чужими руками', str(notes[0].payload))
-        self.assertFalse(self.notifications(kernel, 'kernel.task_failed'), 'падение разобрано самим приёмопередатчиком')
+        self.assertFalse((self.notifications(kernel, 'kernel.task_failed') + self.notifications(kernel, 'errors.reported')), 'падение разобрано самим приёмопередатчиком')
 
     async def test_the_same_without_a_kernel(self):
         right, a, b = self._failing_pair(None, detached=True)

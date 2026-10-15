@@ -144,7 +144,7 @@ class MirrorContextsTest(CascadeAsyncContractCase):
         self.assertEqual(kernel.snapshots.contexts_count(), 1, 'зеркало живёт дальше')
 
     async def test_mirror_capture_info_carries_the_cascade_id_and_the_kernel_as_owner(self):
-        kernel, parent, room_id, root_id = await self._child()
+        kernel, parent, room_id, root_id = await self._child(strict_errors=False)   # snap_broken набора падает нарочно
         self.load(kernel, 'stateful')
         state = module_state('snap_counter')
         parent.send_object(CaptureCommand(CONTEXT, ACTION_CREATE, settings=_settings(module_state=True)))

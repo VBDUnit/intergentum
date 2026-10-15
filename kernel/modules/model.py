@@ -168,13 +168,15 @@ class ModuleInfo:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class PublicFunctionInfo:
-    """Дескриптор публичной функции: модуль, имя, описание прозой, класс, словесная сигнатура."""
+    """Дескриптор публичной функции: модуль, имя, описание прозой, класс, словесная сигнатура, ловит ли ядро её
+    ошибки (вердикт 1 открытия 1.16)."""
 
     module: str
     name: str
     description: str
     function_class: str
     signature: str
+    catch_errors: bool = False
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

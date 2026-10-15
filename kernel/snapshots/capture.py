@@ -296,15 +296,19 @@ class StateCollector:
     """Опрос функций состояния модулей и тулов под замком: замер, ошибки, записи; проверка значения — при укладке."""
 
     def __init__(self, kernel, notify, warning_seconds):
+        self._kernel = kernel
         self._modules = kernel.modules
         self._notify = notify
         self._warning = warning_seconds
 
     def report(self, what, name, seconds, error):
-        """Итог вызова функции состояния (снятие и восстановление): падение — ERROR `snapshots.module_state_failed`,
-        медленно — WARNING `snapshots.slow_module_state`; вернуть, удалось ли."""
+        """Итог вызова функции состояния (снятие и восстановление): падение уже доложено воронкой ошибок классом
+        `module_state_error` (080; заход 1.16) — у ядра без воронки ERROR `snapshots.module_state_failed`; медленно —
+        WARNING `snapshots.slow_module_state`; вернуть, удалось ли."""
         if error is not None:
-            self._notify(SEVERITY_ERROR, 'snapshots.module_state_failed', f'{what} «{name}»: функция состояния упала: {error}')
+            if self._kernel.errors_or_none is None:
+                self._notify(SEVERITY_ERROR, 'snapshots.module_state_failed',
+                             f'{what} «{name}»: функция состояния упала: {error}')
             return False
         if self._warning and seconds > self._warning:
             self._notify(SEVERITY_WARNING, 'snapshots.slow_module_state',

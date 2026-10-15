@@ -20,6 +20,8 @@ import contextlib
 import functools
 
 from kernel import system_acts
+from kernel.errors.boundary import report_boundary
+from kernel.errors.kinds import ErrorKind
 from kernel.multimodal.effectors import EXECUTION_POOL_ONLY, KIND_ANALYZER, KIND_GENERATOR, NOT_UNIVERSAL
 from kernel.multimodal.errors import EffectorChainError, EffectorExecutionError, SyncAttemptRefusedError, cleanup_failed
 from kernel.multimodal.session import (SEGMENT_END, SEGMENT_ITEM, ChainSession, segment_close_input, segment_pull,
@@ -381,6 +383,11 @@ class EffectorChain:
                                                      f'в пуле не удалось — {error}')
                 if failed is not None:
                     _note(failure, failed)
+                # Граница тела эффектора в объединённом сегменте (080 §2 п.1; заход 1.16): виновник — упавшее звено,
+                # если его удалось назвать, иначе первое звено сегмента (воркер умер, не дойдя до метки звена).
+                culprit = failed if failed is not None else links[0]
+                report_boundary(self._manager._kernel, failure, ErrorKind.EFFECTOR_ERROR, culprit=culprit.owner,
+                                where=f'эффектор «{culprit.name}» в сегменте цепочки {tuple(link.name for link in links)}')
                 await self._close_segment(lease, ref, failure)
                 raise failure from error
             except BaseException as error:

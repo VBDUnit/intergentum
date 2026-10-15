@@ -10,8 +10,6 @@ from tests.contract.kernel.errors_and_guards._support import ErrorsAsyncContract
 from tests.contract.sync._support import DEADLINE
 
 KIND = 'test_errors_poked_atomic'
-PING = 'test_errors_ping_atomic'
-PONG = 'test_errors_pong_atomic'
 
 
 def _falls(payload):
@@ -21,7 +19,7 @@ def _falls(payload):
 class _EventsBase:
     def kernel_with_kind(self, strict):
         kernel = self.make_errors_kernel(strict=strict)
-        for name in (KIND, PING, PONG):
+        for name in (KIND,):
             kernel.events.kernel_register_event_kind_atomic(name, f'тестовый тип {name}', SCOPE_UNDER_LOCK)
         return kernel
 
@@ -76,20 +74,21 @@ class SyncHandlerTest(_EventsBase, ErrorsContractCase):
         self.assertEqual(result.vetoes, ())
 
     def test_cascade_is_event_recursion_and_still_cut(self):
-        """Пинг-понг двух модулей: детектор рвёт кольцо (эмитенту — `EventCascadeError` всегда), разрыв доложен классом
-        `event_recursion` (080 §3, §5)."""
+        """Двадцать модулей, каждый на событие отвечает тем же событием: анти-эхо не пускает модуль к себе же, но
+        цепочка растёт через соседей — детектор рвёт её (эмитенту — `EventCascadeError` всегда), разрыв доложен
+        классом `event_recursion` (080 §3, §5)."""
         kernel = self.kernel_with_kind(strict=False)
 
-        def ping(payload):
-            kernel.events.kernel_emit_atomic(PONG, EventPayload())
-
-        def pong(payload):
-            kernel.events.kernel_emit_atomic(PING, EventPayload())
-        self.subscribe_as(kernel, 'left', ping, event=PING)
-        self.subscribe_as(kernel, 'right', pong, event=PONG)
+        def again_factory():
+            def again(payload):
+                kernel.events.kernel_emit_atomic(KIND, EventPayload())
+            return again
+        for index in range(20):
+            self.subscribe_as(kernel, f'echo_{index}', again_factory())
         with as_module('emitter'), self.assertRaises(EventCascadeError):
-            kernel.events.kernel_emit_atomic(PING, EventPayload())
+            kernel.events.kernel_emit_atomic(KIND, EventPayload())
         self.assertTrue(self.reports_of(ErrorKind.EVENT_RECURSION))
+        self.assertEqual(self.reports_of(ErrorKind.EVENT_HANDLER_ERROR), [], 'обрыв — не поломка обработчика')
         self.assertTrue(kernel.is_alive())
 
 

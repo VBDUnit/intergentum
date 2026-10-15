@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Арх 060 «Фоновые задачи»; ТЗ 1.15ж, пакет 1.13 (N-01): задача модуля рождается только дверью контекста
 `kernel_spawn_task_non_atomic(fn, *args, name=…, awaited=False)` — кадр «задача» с идентичностью модуля, отсоединённый
-контекст (из синхронного обработчика под замком задача всё равно зовёт акты), ERROR `modules.task_failed` при падении
+контекст (из синхронного обработчика под замком задача всё равно зовёт акты), доклад `background_task_error` при падении
 (при `awaited` — тишина, исход у ожидающего), задача до сигнала «цикл запущен» ждёт его."""
 import asyncio
 
@@ -58,16 +58,20 @@ class ModuleTasksTest(ModulesAsyncContractCase):
         handle = self.ctx.kernel_spawn_task_non_atomic(boom, name='boom')
         with self.assertRaises(RuntimeError):
             await asyncio.wait_for(handle.result_async(self.kernel.is_alive), DEADLINE)
-        errors = self.notifications(self.kernel, 'modules.task_failed', SEVERITY_ERROR)
+        errors = self._task_reports()
         self.assertEqual(len(errors), 1)
-        self.assertIn('«boom»', errors[0].payload)
-        self.assertIn('«leaky»', errors[0].payload)
-        self.assertEqual(self.notifications(self.kernel, 'kernel.task_failed'), (), 'доклад один — модульный')
+        self.assertIn('«boom»', errors[0].payload['where'])
+        self.assertEqual(errors[0].payload['culprit'], 'leaky')
+        self.assertEqual(len(self.notifications(self.kernel, 'errors.reported')), 1, 'доклад один — модульный')
         awaited = self.ctx.kernel_spawn_task_non_atomic(boom, name='boom_awaited', awaited=True)
         with self.assertRaises(RuntimeError):
             await asyncio.wait_for(awaited.result_async(self.kernel.is_alive), DEADLINE)
-        self.assertEqual(len(self.notifications(self.kernel, 'modules.task_failed', SEVERITY_ERROR)), 1,
-                         'ожидаемая задача не докладывает: исход у ожидающего')
+        self.assertEqual(len(self._task_reports()), 1, 'ожидаемая задача не докладывает: исход у ожидающего')
+
+    def _task_reports(self):
+        """Доклады воронки о задачах модуля (`background_task_error`; заход 1.16 — вместо `modules.task_failed`)."""
+        return [n for n in self.notifications(self.kernel, 'errors.reported', SEVERITY_ERROR)
+                if n.payload['kind'] == 'background_task_error']
 
     async def test_bad_arguments_and_dead_context_are_refused(self):
         with self.assertRaises(TypeError):

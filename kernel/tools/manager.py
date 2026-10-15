@@ -33,6 +33,8 @@ from kernel import system_acts
 from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_TOOL_BODY, acting_as_kernel_scope,
                                    action_context_snapshot, current_identity, frame_scope, identity_of)
 from kernel.acts.errors import ActRegistrationError
+from kernel.errors.boundary import report_boundary
+from kernel.errors.kinds import ErrorKind
 from kernel.acts.model import ASYNC, PRIVATE, ActArgument
 from kernel.acts.scope import allowed_acts_scope, unrestricted_acts_scope
 from kernel.atomic import atomic_operation
@@ -836,9 +838,9 @@ class KernelToolManager(KernelSubsystem):
                 accepted = bool(spawner.room_root.configure(root, **arguments))
             except Exception as error:
                 error_text = f'{type(error).__name__}: {error}'
-                self._notify(SEVERITY_ERROR, 'tools.room_configure_error',
-                             f'функция настройки корневой комнатного тула «{name}» (модуль «{spawner.owner}», '
-                             f'комната {room.id.value}) упала: {error_text}')
+                self._report(error, ErrorKind.ROOM_CONFIGURE_ERROR, spawner.owner,
+                             f'функция настройки корневой комнатного тула «{name}» (комната {room.id.value})',
+                             'tools.room_configure_error')
                 return self._room_note(texts.ROOM_CONFIGURE_ERROR, language, room, name=name, error=error_text), error_text
         if not self._activities.kernel_activity_exists_atomic(root.id):
             return (self._room_note(texts.ROOM_ROOT_DELETED, language, room, name=name),
@@ -852,6 +854,14 @@ class KernelToolManager(KernelSubsystem):
         """Комната, не пережившая настройку корневой в операции своего создания (§4а): замечание в ленту, событие
         «завершила исполнение» с исходом «ошибка», снос — записи исполнения у неё не было и не будет."""
         self._finish_live(room, room.tool_name, room.room_id, None, OUTCOME_ERROR, message, error_text)
+
+    def _report(self, error, kind, culprit, where, fallback_code):
+        """Доклад ошибки кода модуля воронкой (080 §2 п.1): исход тула и так «ошибка» — продолжать или нет, здесь
+        не решается (вызывающего у обвязки нет). Ядро без воронки — оповещение `fallback_code`, как до неё."""
+        if self._kernel.errors_or_none is not None:
+            report_boundary(self._kernel, error, kind, culprit=culprit, where=where)
+        elif fallback_code is not None:
+            self._notify(SEVERITY_ERROR, fallback_code, f'{where}, модуль «{culprit}»: {type(error).__name__}: {error}')
 
     @staticmethod
     def _room_note(bank, language, room, **values):
@@ -958,6 +968,9 @@ class KernelToolManager(KernelSubsystem):
                             error_text = f'{type(error).__name__}: {error}'
                             message = self._note(texts.LAUNCH_CHECK_ERROR, language, execution,
                                                  name=name, error=error_text)
+                            self._report(error, ErrorKind.TOOL_LAUNCH_CHECK_ERROR, execution.caller,
+                                         f'проверка перед запуском тула «{name}» (активность '
+                                         f'{execution.activity_id.value})', None)
                     if not allowed and message is None:
                         message = self._note(texts.LAUNCH_REFUSED, language, execution, name=name)
                         error_text = 'launch refused by the pre-launch check'
@@ -982,9 +995,9 @@ class KernelToolManager(KernelSubsystem):
                         outcome = OUTCOME_ERROR
                         error_text = f'{type(error).__name__}: {error}'
                         message = self._note(texts.BODY_ERROR, language, execution, name=name, error=error_text)
-                        self._notify(SEVERITY_ERROR, 'tools.body_error',
-                                     f'тело тула «{name}» (модуль «{execution.owner}», активность '
-                                     f'{execution.activity_id.value}) упало: {error_text}')
+                        self._report(error, ErrorKind.TOOL_BODY_ERROR, execution.owner,
+                                     f'тело тула «{name}» (активность {execution.activity_id.value})',
+                                     'tools.body_error')
                     else:
                         outcome, message, error_text = self._result(execution, result, language)
                 else:
@@ -1087,17 +1100,14 @@ class KernelToolManager(KernelSubsystem):
         if message is not None:
             activities.kernel_place_message_atomic(activity.id, message)
         try:
+            # Сбой обработчика — общее правило 080 §2 у менеджера событий (доклад; в строгом режиме исключение летит
+            # сюда); активность завершается в любом случае — бессмертной она не остаётся.
             self._events.kernel_emit_lazy_atomic(TOOL_FINISHED, lambda: ToolFinishedPayload(
                 activity_id=activity.id, tool_name=tool_name, room_id=room_id, outcome=outcome,
                 stop_reason=stop_reason, error_text=error_text))
-        except Exception as error:
-            # Нарушение протокола обработчиком (событийный менеджер бросает эмитенту) не должно оставить
-            # активность бессмертной: финал доводится до удаления, а поломка — громко в оповещение.
-            self._notify(SEVERITY_ERROR, 'tools.finish_event_failed',
-                         f'событие «{TOOL_FINISHED}» для «{tool_name}» ({activity.id.value}) сорвано: '
-                         f'{type(error).__name__}: {error}; активность всё равно завершается')
-        activities.kernel_finish_activity_atomic(activity.id)
-        self._poke()
+        finally:
+            activities.kernel_finish_activity_atomic(activity.id)
+            self._poke()
 
     async def _room_waiter_async(self, room_id):
         """Тело-ждун комнаты (арх 030 §1): ждать смерти корневой по Правилу 3, добрать содержимое сносом, вернуть void."""

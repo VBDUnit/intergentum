@@ -33,7 +33,7 @@ class PassesTest(ModulesContractCase):
             self.load(kernel, 'deps_cycle', {'cyc_a': {'critical': True}})
 
     def test_unmet_dependency_fails_with_the_root_cause(self):
-        kernel = self.make_modules_kernel()
+        kernel = self.make_modules_kernel(strict_errors=False)  # init падает нарочно: обычный режим (080 §2)
         report = self.load(kernel, 'deps_missing')
         self.assertEqual(report.loaded, ())
         failed = self.failures(kernel)
@@ -48,7 +48,7 @@ class PassesTest(ModulesContractCase):
         self.assertEqual(len(unmet), 4)
 
     def test_critical_dependent_of_a_missing_module_is_fatal(self):
-        kernel = self.make_modules_kernel()
+        kernel = self.make_modules_kernel(strict_errors=False)  # init падает нарочно: обычный режим (080 §2)
         with self.assertRaises(ModuleLoadError):
             self.load(kernel, 'deps_missing', {'needs_ghost': {'critical': True}})
 
@@ -58,7 +58,7 @@ class AllProblemsTest(ModulesContractCase):
     списком — первая не обрывает проходы; некритические модули грузятся дальше (выгрузит их завершение ядра)."""
 
     def test_critical_failures_of_the_passes_come_in_one_list(self):
-        kernel = self.make_modules_kernel()
+        kernel = self.make_modules_kernel(strict_errors=False)  # init падает нарочно: обычный режим (080 §2)
         with self.assertRaises(ModuleLoadError) as caught:
             self.load(kernel, 'deps_missing', {'needs_ghost': {'critical': True}, 'failing_init': {'critical': True}})
         problems = caught.exception.problems
@@ -67,7 +67,7 @@ class AllProblemsTest(ModulesContractCase):
 
     def test_a_critical_init_failure_does_not_stop_the_other_modules(self):
         from kernel.modules import STATE_LOADED
-        kernel = self.make_modules_kernel()
+        kernel = self.make_modules_kernel(strict_errors=False)  # init падает нарочно: обычный режим (080 §2)
         with self.assertRaises(ModuleLoadError) as caught:
             self.load(kernel, 'init_raises', {'partial_then_raise': {'critical': True}})
         self.assertEqual(len(caught.exception.problems), 1)
@@ -78,7 +78,7 @@ class AllProblemsTest(ModulesContractCase):
         import asyncio
         from kernel.modules import STATE_UNLOADED
         from launch.main import _unload_after_failed_load
-        kernel = self.make_modules_kernel()
+        kernel = self.make_modules_kernel(strict_errors=False)  # init падает нарочно: обычный режим (080 §2)
         with self.assertRaises(ModuleLoadError):
             self.load(kernel, 'init_raises', {'partial_then_raise': {'critical': True}})
         asyncio.run(_unload_after_failed_load(kernel))

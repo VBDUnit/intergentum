@@ -46,6 +46,7 @@ class ZooStandTest(ToolsAsyncContractCase):
 
     def _kernel(self, **overrides):
         overrides.setdefault('kernel_language', 'en')
+        overrides.setdefault('strict_errors', False)   # хрупкий модуль зоопарка падает в init нарочно: обычный режим
         return self.make_tools_kernel(**overrides)
 
     def _load(self, kernel, table=None):
@@ -67,10 +68,11 @@ class ZooStandTest(ToolsAsyncContractCase):
         self.assertEqual(set(report.failed), {FRAGILE})
         self.assertIn('хрупкий', report.failed[FRAGILE])
         self.assertEqual(self._state(kernel, FRAGILE), STATE_FAILED)
-        self.assertEqual(len(self.notifications(kernel, 'modules.init_failed', SEVERITY_ERROR)), 1)
+        self.assertEqual(len([n for n in self.notifications(kernel, 'errors.reported', SEVERITY_ERROR)
+                              if n.payload['kind'] == 'module_init_error']), 1)
         self.assertFalse(kernel.modules.kernel_module_exists_atomic(FRAGILE))
         await self._shutdown(kernel)
-        self.assert_no_warnings(kernel, allowed=('modules.registration_auto_removed', 'modules.init_failed'))
+        self.assert_no_warnings(kernel, allowed=('modules.registration_auto_removed', 'errors.reported'))
 
     async def test_critical_fragile_kills_the_load(self):
         kernel = self._kernel()
@@ -203,7 +205,7 @@ class ZooStandTest(ToolsAsyncContractCase):
                           for n in auto}, LAZY_LEFTOVERS)
         self.assertTrue(all(f'«{TOOLS}»' in n.payload for n in auto), 'все предупреждения — о ленивом')
         self.assertEqual(self.notifications(kernel, 'modules.journal_gap'), ())
-        self.assert_no_warnings(kernel, allowed=('modules.registration_auto_removed', 'modules.init_failed'))
+        self.assert_no_warnings(kernel, allowed=('modules.registration_auto_removed', 'errors.reported'))
         self.assertEqual(kernel.modules.kernel_get_module_names_atomic(), ())
         self.assertEqual([t for t in kernel.tools.kernel_get_tools_atomic() if t.owner == TOOLS], [])
         self.assertEqual([a for a in kernel.acts.kernel_get_acts_atomic() if a.owner in (ACTS, TOOLS)], [])

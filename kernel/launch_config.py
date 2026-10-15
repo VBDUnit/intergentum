@@ -51,6 +51,8 @@ class LaunchConfiguration:
     settings_path: str | None = None
     modules_table_path: str | None = None
     kernel_table_path: str | None = None
+    #: Политики ошибок (`error_processing.toml`, 080 §4; заход 1.16) — читает точка входа, как настройки ядра.
+    error_processing_path: str | None = None
     stdio_protocol: str = 'text'
     root_room: str = ROOT_ROOM_SETTINGS
     globals_segment: str | None = None
@@ -65,6 +67,7 @@ class LaunchConfiguration:
         parser.add_argument('--settings', dest='settings_path')
         parser.add_argument('--modules_table', dest='modules_table_path')
         parser.add_argument('--kernel_table', dest='kernel_table_path')
+        parser.add_argument('--error_processing', dest='error_processing_path')
         parser.add_argument('--stdio_protocol', choices=STDIO_PROTOCOLS, default='text')
         parser.add_argument('--root_room', choices=ROOT_ROOMS, default=ROOT_ROOM_SETTINGS)
         parser.add_argument('--globals_segment')
@@ -74,7 +77,7 @@ class LaunchConfiguration:
         args = parser.parse_args(list(argv))
         return cls(modules_dir=args.modules_dir, settings_path=args.settings_path,
                    modules_table_path=args.modules_table_path, kernel_table_path=args.kernel_table_path,
-                   stdio_protocol=args.stdio_protocol,
+                   error_processing_path=args.error_processing_path, stdio_protocol=args.stdio_protocol,
                    root_room=args.root_room, globals_segment=args.globals_segment,
                    kernel_language=args.kernel_language, bootlog_path=args.bootlog,
                    start_message=' '.join(args.start))
@@ -91,6 +94,8 @@ class LaunchConfiguration:
             out.append(f'--modules_table={self.modules_table_path}')
         if self.kernel_table_path is not None:
             out.append(f'--kernel_table={self.kernel_table_path}')
+        if self.error_processing_path is not None:
+            out.append(f'--error_processing={self.error_processing_path}')
         if globals_segment is not None:
             out.append(f'--globals_segment={globals_segment}')
         if kernel_language is not None:

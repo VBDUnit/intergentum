@@ -16,7 +16,10 @@
 6. загрузка модулей — один раз;
 7. цикл событий: первой строкой корутины — сигнал «цикл запущен»; дальше — ожидание завершения ядра (его просят модули,
    обычно bootstrap) и код выхода процесса — код завершения ядра.
-Файла политик ошибок (`error_processing.toml`) пока нет: политик в ядре ещё нет (ТЗ 1.14 §6).
+Политики ошибок (`error_processing.toml`, 080 §4) — по аргументу `--error_processing`, тем же маленьким читателем;
+не по форме — смерть с текстом. Слой 3 перехвата (080 §2 п.3) — здесь, не в ядре (070 §8): `sys.excepthook` и
+обработчик исключений цикла ведут в воронку ядра, пока оно живо, и в голый stderr — когда уже нет (заход 1.16,
+вердикт 6 открытия — разрешение архитектора на правку до-ядерного кода).
 """
 import os
 import sys
@@ -58,6 +61,34 @@ def _settings(config, reader):
         raise LaunchFileError(f'настройки ядра не по форме: {error}') from None
 
 
+def _error_policies(config, reader):
+    from kernel.errors import ErrorPolicies, ErrorPoliciesError
+    if not config.error_processing_path:
+        return None
+    raw = reader.read_toml(config.error_processing_path, os.path.basename(config.error_processing_path))
+    try:
+        return ErrorPolicies.from_raw(raw)
+    except ErrorPoliciesError as error:
+        raise LaunchFileError(f'политики ошибок не по форме: {error}') from None
+
+
+def install_error_hooks(kernel, loop):
+    """Слой 3 (080 §2 п.3): ловушки процесса — в воронку ядра, пока оно живо; иначе — штатный вывод в stderr."""
+    def excepthook(error_type, error, trace):
+        if kernel.is_alive():
+            kernel.errors.kernel_handle_uncaught_exception_non_atomic(error_type, error, trace)
+        else:
+            sys.__excepthook__(error_type, error, trace)
+
+    def loop_handler(failed_loop, context):
+        if kernel.is_alive():
+            kernel.errors.kernel_handle_loop_exception_non_atomic(failed_loop, context)
+        else:
+            failed_loop.default_exception_handler(context)
+    sys.excepthook = excepthook
+    loop.set_exception_handler(loop_handler)
+
+
 def _die(text):
     sys.stderr.write(f'launch.main: {text}\n')
     sys.stderr.flush()
@@ -67,6 +98,8 @@ def _die(text):
 async def _run(kernel):
     """Шаг 7: сигнал «цикл запущен», сигналы ОС → просьба завершиться, ожидание завершения ядра → код выхода."""
     kernel.kernel_attach_event_loop_non_atomic()
+    import asyncio
+    install_error_hooks(kernel, asyncio.get_running_loop())
     _attach_stop_signals(kernel)
     from sync.errors import WaitExhaustedError
     completed = kernel.shutdown_completed
@@ -113,6 +146,7 @@ def main(argv=None):
     try:
         config = LaunchConfiguration.parse(sys.argv[1:] if argv is None else argv)
         settings = _settings(config, reader)
+        policies = _error_policies(config, reader)
         table = reader.read_toml(config.modules_table_path, 'табель модулей') if config.modules_table_path else None
         kernel_table = (reader.read_toml(config.kernel_table_path, 'таблица хешей ядра')
                         if config.kernel_table_path else None)
@@ -122,7 +156,7 @@ def main(argv=None):
     from launch.environment import stdio_environment
     kernel = Kernel(settings, bootlog_path=config.bootlog_path, boot_reads=reader.reads(),
                     uplink=UplinkSpec(config.stdio_protocol, environment=stdio_environment(0, saved)), launch=config,
-                    kernel_table=kernel_table)
+                    kernel_table=kernel_table, error_policies=policies)
     if config.modules_dir is not None:
         from kernel.modules import ModuleLoadError
         try:

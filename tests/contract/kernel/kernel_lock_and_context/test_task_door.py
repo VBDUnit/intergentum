@@ -201,14 +201,21 @@ class SignalRaceTest(UnitsContractCase):
 
 
 class FailureReportTest(UnitsAsyncContractCase):
-    """ТЗ 1.15е-0 §1: упавшая фоновая задача ядра без своего обработчика не молчит — ERROR `kernel.task_failed`
-    из единственной двери постановки; отмена — штатный финал; место со своим докладом (`handles_failure`) не
+    """ТЗ 1.15е-0 §1: упавшая фоновая задача ядра без своего обработчика не молчит — с захода 1.16 это доклад воронки
+    `internal_kernel_error` (оповещение `errors.reported`) из единственной двери постановки; отмена — штатный финал; место со своим докладом (`handles_failure`) не
     дублируется; `on_done`, который ошибку не разбирает, доклада не отменяет."""
 
-    CODE = 'kernel.task_failed'
+    CODE = 'errors.reported'
+    #: Ядро — критический виновник всегда, умолчание для него — остановка; тесту нужен доклад, а не остановка.
+    POLICIES = {'kinds': {'internal_kernel_error': {'critical': 'log'}}}
+
+    def make_units_kernel(self, **overrides):
+        overrides.setdefault('error_policies', self.POLICIES)
+        return super().make_units_kernel(**overrides)
 
     def _errors(self, kernel):
-        return self.notifications(kernel, code=self.CODE, severity='ERROR')
+        return tuple(n for n in self.notifications(kernel, code=self.CODE, severity='ERROR')
+                     if n.payload['kind'] == 'internal_kernel_error')
 
     async def _boom(self):
         raise RuntimeError('задача упала нарочно 0905')
@@ -221,7 +228,7 @@ class FailureReportTest(UnitsAsyncContractCase):
             await handle.result_async(deadline_sanity(), QUANTUM)
         errors = self._errors(kernel)
         self.assertEqual(len(errors), 1)
-        text = str(errors[0].payload)
+        text = errors[0].payload['text']
         self.assertIn('probe.boom', text)
         self.assertIn('RuntimeError', text)
         self.assertIn('0905', text)
@@ -271,7 +278,7 @@ class FailureReportTest(UnitsAsyncContractCase):
         with self.assertRaises(RuntimeError):
             await handle.result_async(deadline_sanity(), QUANTUM)
         self.assertEqual(len(self._errors(kernel)), 1)
-        self.assertIn('probe.detached', str(self._errors(kernel)[0].payload))
+        self.assertIn('probe.detached', self._errors(kernel)[0].payload['text'])
 
     async def test_success_and_a_task_after_shutdown_are_silent(self):
         kernel = self.make_units_kernel()

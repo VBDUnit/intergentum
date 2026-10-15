@@ -61,7 +61,7 @@ class ActBoundaryTest(ErrorsContractCase):
         from kernel.acts import ActArgument
         kernel = self.make_errors_kernel(strict=True)
         act = self.register_act(kernel, 'acty.echo.read', echo_act_body,
-                                arguments=(ActArgument('value', 'значение'),))
+                                arguments=(ActArgument('value', description='значение'),))
         with as_module('caller'), self.assertRaises(Exception):
             act.run(object())                                  # тип вне замкнутого набора границы акта
         self.assertEqual(self.reports, [])
@@ -83,8 +83,8 @@ class EffectorBoundaryTest(ErrorsAsyncContractCase):
                 name='analyzer_test_failing', session=samples.Failing, input_types=('text/plain',),
                 execution=EXECUTION_IN_PROCESS_ONLY, max_duration=9.05))
         from kernel.entities.chunks import TextChunk
-        with as_module('caller'), self.assertRaises(Exception):
-            failing.invoke(TextChunk('x', type_hint='text/plain'))
+        with as_module('caller'), self.assertRaises(ValueError):
+            await failing.invoke_async(TextChunk('x', type_hint='text/plain'))
         report = self.one_report(ErrorKind.EFFECTOR_ERROR)
         self.assertEqual(report.culprit, 'content')
         self.assertIn('analyzer_test_failing', report.where)
