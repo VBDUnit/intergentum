@@ -14,7 +14,7 @@ import asyncio
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
 from tests._support.waiting import wait_until_async
-from tests.contract.kernel.globals_manager._support import GlobalsAsyncContractCase
+from tests.contract.kernel.globals_manager._support import GlobalsAsyncContractCase, act
 from tests.contract.sync._support import QUANTUM, deadline_sanity
 
 #: Сколько поток-держатель не отпускает замок: заметно дольше кванта цикла и короче срока теста.
@@ -54,3 +54,34 @@ class MirrorOrderFloorTest(GlobalsAsyncContractCase):
         finally:
             await handle.result_async(deadline_sanity(5.0), QUANTUM)
         self.assertEqual(self.notifications(kernel, 'globals.drain_failed'), ())
+
+
+class DrainTickAcrossShutdownTest(GlobalsAsyncContractCase):
+    """Такт стока, ждущий упорядочиватель в пуле, не переживает ядро (находка гейта 1.16 — `globals.drain_failed`
+    в стенде зоопарка). Пока такт стоял на замке упорядочивателя, ядро завершилось и сняло акты; проснувшись, такт шёл
+    дальше к часам и рассылке мёртвого ядра. До пула у такта не было ни одной точки приостановки, и завершение не могло
+    вклиниться в его середину; теперь такт после приостановки сверяется: ядро мертво — такту делать нечего."""
+
+    async def test_tick_waiting_for_the_sequencer_ends_quietly_when_the_kernel_dies_meanwhile(self):
+        kernel = self.make_globals_kernel()
+        timer = kernel.globals._timer
+        timer.stop()                                 # собственный такт таймера не должен забрать изменение раньше
+        self.assertTrue(await wait_until_async(lambda: not timer.is_running(), 5.0), 'таймер стока не остановился')
+        act(kernel, 'global.var.set', 'plain', 0x1992)   # такту есть что рассылать после пробуждения
+        sequencer = kernel.globals._sequencer
+        lock = sequencer._lock
+        release = ManualResetEvent(name='release-order-lock')
+
+        def holder():
+            with lock.held(deadline_sanity(10.0), QUANTUM):
+                release.wait(deadline_sanity(10.0), QUANTUM)
+
+        handle = spawn_thread(holder, sanity=deadline_sanity(10.0), name='reader-like-holder')
+        self.assertTrue(await wait_until_async(lock.is_held, 5.0), 'держатель не взял замок')
+        tick = asyncio.ensure_future(kernel.globals._drain_tick(False))
+        await asyncio.sleep(0)
+        self.assertFalse(tick.done(), 'такт должен стоять на замке упорядочивателя')
+        kernel.shutdown()
+        release.set()
+        await handle.result_async(deadline_sanity(5.0), QUANTUM)
+        await asyncio.wait_for(tick, 5.0)            # без исключения: ни ожидания мёртвого ядра, ни его актов

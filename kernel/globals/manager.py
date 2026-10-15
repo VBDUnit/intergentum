@@ -48,6 +48,7 @@ from sync.async_floor import AsyncManualResetEvent
 from sync.atomic import Atomic
 from sync.base import deadline_sanity, in_loop_thread
 from sync.collections_concurrent import ConcurrentDict
+from sync.errors import WaitExhaustedError
 from sync.signals import ManualResetEvent
 from sync.threads import run_blocking, spawn_thread
 from sync.timers import AsyncPeriodicTimer
@@ -401,7 +402,17 @@ class KernelGlobalVariablesManager(KernelSubsystem):
 
     async def _drain_tick(self, woken):
         self._try_insure()
-        due = await self._sequenced(self._sequencer.due_requests, system_acts.monotonic(), self._gap_timeout)
+        try:
+            due = await self._sequenced(self._sequencer.due_requests, system_acts.monotonic(), self._gap_timeout)
+        except WaitExhaustedError:
+            if self._kernel.is_alive():
+                raise
+            return
+        # Точка приостановки: пока такт ждал упорядочиватель в пуле, ядро могло завершиться и снять акты (находка
+        # гейта 1.16). Мёртвому ядру такту рассылать и докладывать нечего; дальше по такту приостановок нет — проверка
+        # в потоке цикла неделима с остатком такта.
+        if not self._kernel.is_alive():
+            return
         for store, since in due:
             spawn_detached_kernel_task(self._ask_snapshot_async, store, since, store is not PARENT,
                                        name='globals.mirror_snapshot', loop=self._kernel.event_loop, kernel=self._kernel)
