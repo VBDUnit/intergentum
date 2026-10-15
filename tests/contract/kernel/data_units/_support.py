@@ -49,16 +49,17 @@ def _ensure_tool(kernel, name, arguments, module):
 
 
 class _UnitsMixin:
-    def make_units_kernel(self, attach=True, launch=None, **overrides):
+    def make_units_kernel(self, attach=True, launch=None, error_policies=None, **overrides):
         """Ядро на тест; `attach=False` — без сигнала «цикл запущен» даже под работающим циклом (тесты автоприцепа);
-        `launch` — конфигурация запуска (процессные комнаты требуют её)."""
+        `launch` — конфигурация запуска (процессные комнаты требуют её); `error_policies` — политики ошибок от хозяина
+        (как после `tomllib`; `None` — умолчания 080)."""
         values = dict(block_header_size=HEADER, block_always_cold_threshold=THRESHOLD, block_chunk_size=1024,
                       block_swap_period=PERIOD, block_swap_start_percent=100, block_swap_start_bytes=1,
                       block_swap_target_percent=100, block_swap_target_bytes=1 << 40,
                       block_swap_hysteresis_percent=100, block_swap_hysteresis_bytes=1 << 30,
                       block_swap_dir=self.tmp_dir())
         values.update(overrides)
-        kernel = Kernel(settings=settings(**values), launch=launch)
+        kernel = Kernel(settings=settings(**values), launch=launch, error_policies=error_policies)
         self.addCleanup(lambda: kernel.shutdown() if kernel.is_alive() else None)
         if attach and asyncio._get_running_loop() is not None:
             kernel.kernel_attach_event_loop_non_atomic()
