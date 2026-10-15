@@ -273,10 +273,12 @@ class GrantEdgesTest(WorldLockAsyncContractCase):
         # Запас арбитра велик (5 с), дедлайн гранта мал: «свой дедлайн вышел, у арбитра — нет» верно при любых таймингах,
         # окна между двумя малыми числами нет.
         kernel, _ = self.make_lock_kernel(world_lock_expiry_margin=5.0, world_lock_self_release=8.0)
-        asked_at = world.monotonic()
         with as_module('tester'):
             token = await kernel.world_lock.kernel_world_lock_acquire_async(QUEUE_TIMEOUT, 0.05)
-        self.assertTrue(await wait_until_async(lambda: world.monotonic() > asked_at + 0.05), 'дедлайн гранта вышел')
+        # Дедлайн отсчитывается от момента гранта, не от просьбы: мерить от просьбы — гонка (грант позже просьбы, и
+        # «вышел у теста» на 3.13 бывал раньше, чем «вышел у мира»).
+        granted_at = kernel.world_lock._granted_at
+        self.assertTrue(await wait_until_async(lambda: world.monotonic() > granted_at + 0.05), 'дедлайн гранта вышел')
         self.assertEqual(kernel.world_lock._arbiter.holder, token.value, 'арбитр ещё считает его держателем')
         with self.assertRaises(WorldLockTokenError):
             kernel.world_lock._check_own_token(token)
