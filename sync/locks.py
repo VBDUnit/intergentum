@@ -322,7 +322,12 @@ class ReadWriteLock(WaitablePrimitive):
 
     def __init__(self, name=None, *, level=LEVEL_DEFAULT, spin=None, quantum=None, floor_check=True):
         super().__init__(name, level=level, spin=spin, quantum=quantum, floor_check=floor_check)
-        self._condition = threading.Condition(threading.Lock())
+        # Один внутренний замок состояния и два условия на нём: читатели ждут на `_condition`, писатели — на своём
+        # `_writer_turn`. Отпускание будит тех, кто может войти, а не всё стадо (находка гейта 1.16 на 3.13t: с одним
+        # условием и `notify_all` — 60 пробуждений на операцию при 100 писателях).
+        state = threading.Lock()
+        self._condition = threading.Condition(state)
+        self._writer_turn = threading.Condition(state)
         self._writer = 0
         self._writer_thread = None
         self._write_depth = 0
@@ -337,6 +342,16 @@ class ReadWriteLock(WaitablePrimitive):
 
     def _can_write(self, me):
         return me == self._writer or (self._writer == 0 and not self._readers)
+
+    def _wake_locked(self):
+        """Под `_condition`: замок мог стать доступным — разбудить тех, кто может войти. Ждут писатели — одного из них
+        (предпочтение писателя: читатели при ждущем писателе всё равно не войдут); не ждут — всех читателей. Писатель,
+        разбуженный, но опоздавший (замок уже снова взят), перепроверит условие на своём кванте — ожидание по
+        Правилу 3 не теряет пробуждение навсегда."""
+        if self._writers_waiting:
+            self._writer_turn.notify()
+        else:
+            self._condition.notify_all()
 
     def _enter_read(self, me):
         depth = self._readers.get(me, 0)
@@ -377,7 +392,7 @@ class ReadWriteLock(WaitablePrimitive):
     def _try_write_once(self, timeout):
         me = _get_ident()
         with self._condition:
-            if _wait_condition(self._condition, lambda: self._can_write(me), timeout):
+            if _wait_condition(self._writer_turn, lambda: self._can_write(me), timeout):
                 self._enter_write(me)
                 return True
             return False
@@ -427,9 +442,10 @@ class ReadWriteLock(WaitablePrimitive):
             if depth == 1:
                 del self._readers[me]
                 self._reader_threads.pop(me, None)
+                if not self._readers and self._writers_waiting:
+                    self._writer_turn.notify()          # последний читатель вышел — войти может один писатель
             else:
                 self._readers[me] = depth - 1
-            self._condition.notify_all()
         self._on_released()
 
     def read_held(self, sanity, quantum=None):
@@ -460,7 +476,10 @@ class ReadWriteLock(WaitablePrimitive):
         finally:
             with self._condition:
                 self._writers_waiting -= 1
-                self._condition.notify_all()
+                if self._writer != me:
+                    # Писатель не вошёл (ожидание исчерпано, отравлено): его место в очереди снято — читатели, которых
+                    # держало предпочтение писателя, или следующий писатель могут войти. Вошедшему будить некого.
+                    self._wake_locked()
         self._on_acquired(mode)
 
     def try_acquire_write(self):
@@ -485,7 +504,7 @@ class ReadWriteLock(WaitablePrimitive):
             if self._write_depth == 0:
                 self._writer = 0
                 self._writer_thread = None
-            self._condition.notify_all()
+                self._wake_locked()
         self._on_released()
 
     def write_held(self, sanity, quantum=None):
