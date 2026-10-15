@@ -5,7 +5,8 @@
 память не растёт, потоки не текут. Обе сборки Python — матрица CI.
 
 Оснастка тестов читает переменную окружения (вердикт фазы 0: `tests/` — оснастка, не система):
-`FMAOS_SOAK_SECONDS` — длительность soak (по умолчанию 600 с по ТЗ; локально можно короче).
+`FMAOS_SOAK_SECONDS` — длительность soak медленного слоя (по умолчанию 90 с — под общий потолок теста 120 с); полный
+десятиминутный soak по ТЗ 1.1 — ночью (`tests/nightly/sync/test_soak_night.py`; вердикт к отчёту 1.15з, вопрос 6).
 """
 import gc
 import threading
@@ -31,8 +32,9 @@ N_OPS = 20
 GATE_QUANTUM = 0.1
 #: Дедлайн стресс-теста: 120 с — тысяча потоков на медленном CI под GIL.
 STRESS_DEADLINE = 120.0
-#: Soak по ТЗ — 10 минут; переопределяется окружением для локальных прогонов.
-SOAK_SECONDS = float(world.env_get('FMAOS_SOAK_SECONDS', '600'))
+#: Soak медленного слоя: 90 с — ровная нагрузка заметна, а с прогревом и уборкой тест под потолком раннера 120 с;
+#: переопределяется окружением для локальных прогонов. Десять минут по ТЗ 1.1 — ночной слой.
+SOAK_SECONDS = float(world.env_get('FMAOS_SOAK_SECONDS', '90'))
 #: Допустимый рост памяти за soak: 1 МБ — шум аллокатора и фрагментация, а не утечка на миллионы операций.
 SOAK_MEMORY_BUDGET = 1 << 20
 
@@ -193,6 +195,10 @@ class LocksStressTest(SyncContractCase):
 class SoakTest(SyncContractCase):
     def test_minutes_under_load_memory_and_threads_are_flat(self):
         """Под нагрузкой SOAK_SECONDS секунд: память не растёт, потоки не текут."""
+        self.soak(SOAK_SECONDS)
+
+    def soak(self, seconds):
+        """Ровная нагрузка `seconds` секунд: память не растёт, потоки не текут."""
         registry = ReadWriteDict(name='soak-dict')
         counters = ConcurrentDict(name='soak-counters')
         lock = Lock(name='soak-lock')
@@ -218,18 +224,18 @@ class SoakTest(SyncContractCase):
 
         #: Потоков в soak — 16: не шторм, а долгая ровная нагрузка; рост памяти виден и на ней.
         gate = ManualResetEvent(name='gate')
-        handles = [spawn_thread(worker, args=(i, gate), sanity=deadline_sanity(STRESS_DEADLINE + SOAK_SECONDS),
+        handles = [spawn_thread(worker, args=(i, gate), sanity=deadline_sanity(STRESS_DEADLINE + seconds),
                                 name=f'soak-{i}') for i in range(16)]
         threads_before = threading.active_count()
         gate.set()
         # Прогрев: первые секунды — аллокатор и кеши; отсчёт памяти — после.
-        warmup_until = world.monotonic() + min(5.0, SOAK_SECONDS / 4)
+        warmup_until = world.monotonic() + min(5.0, seconds / 4)
         while world.monotonic() < warmup_until:
             world.sleep(GATE_QUANTUM)
         gc.collect()
         tracemalloc.start()
         baseline, _ = tracemalloc.get_traced_memory()
-        stop_at = world.monotonic() + SOAK_SECONDS
+        stop_at = world.monotonic() + seconds
         while world.monotonic() < stop_at:
             world.sleep(GATE_QUANTUM)
         gc.collect()
@@ -240,5 +246,5 @@ class SoakTest(SyncContractCase):
             handle.result(deadline_sanity(STRESS_DEADLINE), GATE_QUANTUM)
         self.assertGreater(operations.get(), 0)
         self.assertLessEqual(current - baseline, SOAK_MEMORY_BUDGET,
-                             f'память выросла на {current - baseline} байт за {SOAK_SECONDS} с')
+                             f'память выросла на {current - baseline} байт за {seconds} с')
         self.assertLessEqual(threading.active_count(), threads_before + 1, 'потоки текут')
