@@ -26,6 +26,7 @@
 """
 import asyncio
 import dataclasses
+import functools
 import inspect
 
 from kernel import system_acts
@@ -103,6 +104,11 @@ class _ToolState:
     @property
     def deleting(self):
         return self.gate.closed
+
+
+class _HeldToolClosed(Exception):
+    """Тул удаляют с ожиданием (или снимают выгрузкой владельца), пока его тело удержано до снятия паузы: тело не
+    начиналось — ждать его нечего, обвязка кончает его финалом «остановлен» (вердикт к разбору дедлоков паузы, п.2)."""
 
 
 class Execution:
@@ -935,7 +941,8 @@ class KernelToolManager(KernelSubsystem):
                 # Строгая пауза (арх 020; вердикт 3 ТЗ 1.15з): тул, родившийся на паузе, не начинает работать до
                 # снятия; ожидание отменяемо — снос и отмена проходят сквозь паузу штатным финалом «остановлен».
                 execution.stage = STAGE_WAITING_RESUME
-                await self._kernel.globals.kernel_wait_world_resumed_async()
+                await self._kernel.globals.kernel_wait_world_resumed_async(
+                    functools.partial(self._closed_while_held, execution))
             with frame_scope(frame), allowed_acts_scope(('*',) if execution.external else ()):
                 allowed = True
                 if execution.launch_check is not None:
@@ -982,7 +989,7 @@ class KernelToolManager(KernelSubsystem):
                         outcome, message, error_text = self._result(execution, result, language)
                 else:
                     outcome = OUTCOME_ERROR
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, _HeldToolClosed):
             outcome = OUTCOME_STOPPED
             reason = execution.stop_reason or STOP_CANCELLED
             execution.stop_reason = reason
@@ -994,6 +1001,14 @@ class KernelToolManager(KernelSubsystem):
         finally:
             execution.stage = STAGE_FINISHING
         self._finish_atomic(execution, outcome, message, error_text)
+
+    def _closed_while_held(self, execution):
+        """Прерыватель ожидания снятия у удержанного тела: дверь тула закрыта (удаление с ожиданием, выгрузка) —
+        отказ; иначе `None` — ждать дальше. Проверяется на входе и каждый период опроса паузы."""
+        state = self._state_of(execution.tool_name) if execution.tool_name is not None else None
+        if state is not None and state.gate.closed:
+            return _HeldToolClosed(f'тул «{execution.tool_name}» удаляется, пока его тело ждёт снятия паузы')
+        return None
 
     @staticmethod
     def _display_name(execution, language):

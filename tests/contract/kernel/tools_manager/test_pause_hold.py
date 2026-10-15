@@ -2,8 +2,10 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Запуск тела на паузе мира (ТЗ 1.15з §2.4; вердикты 3 и 8; канон 020 «строгая пауза»): тул, родившийся на паузе,
 не начинает работать до снятия — ни функция-проверка, ни тело; стадия записи — «ждёт снятия паузы», таймаут не идёт.
-Отмена и снос во время удержания проходят сквозь паузу: финал «остановлен», тело так и не начиналось. Держатся только
-тела модулей: тело ядра (ждун комнаты) идёт сразу."""
+Отмена и снос во время удержания проходят сквозь паузу: финал «остановлен», тело так и не начиналось. Удаление тула
+с ожиданием на паузе снимает его удержанные, ещё не начавшие работу тела и не ждёт снятия (вердикт к пункту 2 разбора
+дедлоков: одно правило с шагом эффектора, ждущим снятия). Держатся только тела модулей: тело ядра (ждун комнаты) идёт
+сразу."""
 import asyncio
 
 from kernel.tools import OUTCOME_STOPPED
@@ -78,6 +80,22 @@ class PauseHoldTest(ToolsAsyncContractCase):
             self.assertEqual([p.outcome for p in finished if p.activity_id == activity_id], [OUTCOME_STOPPED])
             self.assertEqual(self.started, [], 'тело так и не начиналось')
             self.assertTrue(self.kernel.globals.kernel_is_world_paused_atomic(), 'снос паузу не снимает')
+        finally:
+            self.kernel.globals.kernel_resume_world_atomic()
+
+    async def test_deleting_the_tool_on_pause_stops_its_held_bodies_without_waiting_for_resume(self):
+        self.register(self.kernel, 'held', self.body)
+        finished = self.collect(self.kernel, TOOL_FINISHED)
+        self.kernel.globals.kernel_pause_world_atomic()
+        try:
+            activity_id = self.launch(self.kernel, self.root, 'held')
+            await self.wait_for(lambda: self.stage_of(activity_id) == STAGE_WAITING_RESUME)
+            with as_module('tester'):
+                await asyncio.wait_for(self.kernel.tools.kernel_delete_tool_async('held'), 2.0)
+            self.assertFalse(self.kernel.tools.kernel_tool_exists_atomic('held'), 'удаление дошло на паузе')
+            self.assertEqual([p.outcome for p in finished if p.activity_id == activity_id], [OUTCOME_STOPPED])
+            self.assertEqual((self.started, self.checked), ([], []), 'тело так и не начиналось')
+            self.assertTrue(self.kernel.globals.kernel_is_world_paused_atomic(), 'удаление паузу не снимает')
         finally:
             self.kernel.globals.kernel_resume_world_atomic()
 
