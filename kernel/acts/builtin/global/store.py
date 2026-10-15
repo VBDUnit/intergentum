@@ -15,6 +15,7 @@ write-замком кластера). Полезная нагрузка блок
 (каталог — «пересчитать») → захват повторяется → следующий писатель пересобирает кластер по ручкам; происшествие —
 в журнал крючков (менеджер превратит его в оповещение).
 """
+from kernel.acts.errors import ActRefusedRuntimeError, ActRefusedTypeError, ActRefusedValueError
 import contextlib
 import os
 import sys
@@ -156,7 +157,7 @@ class GlobalStore:
 
     def __init__(self, name, kind, control, lock_file, params, is_root, world):
         if not isinstance(world, World):
-            raise TypeError(f'world — World (поставщик сведений о мире), получено {type(world).__name__}')
+            raise ActRefusedTypeError(f'world — World (поставщик сведений о мире), получено {type(world).__name__}')
         self.name = name
         self.kind = kind
         self.control = control
@@ -200,12 +201,12 @@ class GlobalStore:
     def create(cls, base, kind, params, world):
         """Корень: создать управляющий сегмент и файл замков, разметить шапку, наполнить пул."""
         if sys.byteorder != 'little':
-            raise RuntimeError('хранилище глобальных переменных рассчитано на little-endian машину')
+            raise ActRefusedRuntimeError('хранилище глобальных переменных рассчитано на little-endian машину')
         name = base + _KIND_LETTER[kind]
         lock_path = _lock_path(name)
         encoded_path = lock_path.encode('utf-8')
         if len(encoded_path) > PATH_AREA:
-            raise RuntimeError(f'путь файла замков длиннее {PATH_AREA} байт: {lock_path}')
+            raise ActRefusedRuntimeError(f'путь файла замков длиннее {PATH_AREA} байт: {lock_path}')
         lock_file = LockFile.open(lock_path, create=True)
         lock_layout = SharedRWLockLayout(readers=params['reader_slots'], writers=params['writer_slots'])
         layout = ControlLayout(params['max_clusters'], params['catalog_capacity'], lock_layout.size)
@@ -476,7 +477,7 @@ class GlobalStore:
         """Записать блоб 078 значения. `origin`/`origin_generation` — автор и поколение значения, пришедшего волной
         или слепком (своё поколение тогда не растёт: применённое волной обратно не едет)."""
         if origin and advance:
-            raise ValueError('значение чужого источника своё поколение не двигает: origin и advance — вместе нельзя')
+            raise ActRefusedValueError('значение чужого источника своё поколение не двигает: origin и advance — вместе нельзя')
         with self._gate.held(self.sanity):
             commit = _Commit(self, advance)
             result = self._write_unguarded(folded, blob, commit, origin, origin_generation)

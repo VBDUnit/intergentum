@@ -12,6 +12,7 @@
 после мёртвого писателя. Все методы — под замком кластера (read — `read`; остальное — write), кроме `format`
 (кусок ещё никому не выдан).
 """
+from kernel.acts.errors import ActRefusedValueError
 from sync.shared_memory import as_memory
 
 from .layout import (B_LENGTH, B_OWNER, B_SIZE, BLOCK_HEADER, CLUSTER_HEADER, CLUSTER_MAGIC, HANDLE, K_FLAGS,
@@ -28,7 +29,7 @@ class ClusterView:
         self._memory = as_memory(memory)
         buf = self._memory.buf
         if U64.unpack_from(buf, K_MAGIC)[0] != CLUSTER_MAGIC:
-            raise ValueError(f'кластер №{index}: магии нет — сегмент не размечен или чужой')
+            raise ActRefusedValueError(f'кластер №{index}: магии нет — сегмент не размечен или чужой')
         self.index = index
         self.generation = generation
         self.size = U64.unpack_from(buf, K_SIZE)[0]
@@ -100,10 +101,10 @@ class ClusterView:
         поколения в записи имени, ТЗ 1.15ж, пакет 6.6): длина и место блока не меняются."""
         at = self._word(self._handle_at(handle))
         if not at:
-            raise ValueError(f'ручка {handle} кластера {self.index} свободна: вписывать некуда')
+            raise ActRefusedValueError(f'ручка {handle} кластера {self.index} свободна: вписывать некуда')
         length = U64.unpack_from(self._buf, at + B_LENGTH)[0]
         if offset < 0 or offset + len(data) > length:
-            raise ValueError(f'вписывание [{offset}, {offset + len(data)}) за нагрузкой длиной {length}')
+            raise ActRefusedValueError(f'вписывание [{offset}, {offset + len(data)}) за нагрузкой длиной {length}')
         begin = at + BLOCK_HEADER + offset
         self._buf[begin:begin + len(data)] = data
 

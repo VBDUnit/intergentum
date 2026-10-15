@@ -5,6 +5,7 @@
 Все акты — атомарные (ничего не ждут, спрашивают ОС/процесс из памяти), публичные, категории `system` +
 `local`. Тела — обычные функции без замыканий; единственное место ядра, где `time`/`os`/`secrets` легальны.
 """
+from kernel.acts.errors import ActRefusedValueError
 import hashlib
 import locale
 import os
@@ -55,7 +56,7 @@ def time_local():
 def random_bytes(count):
     """`count` криптографически случайных байт."""
     if not isinstance(count, int) or count < 0:
-        raise ValueError(f'sys.random.bytes: число байт — целое ≥ 0, получено {count!r}')
+        raise ActRefusedValueError(f'sys.random.bytes: число байт — целое ≥ 0, получено {count!r}')
     return secrets.token_bytes(count)
 
 
@@ -66,14 +67,14 @@ def pid():
 def process_alive(pid):
     """Существует ли процесс `pid` (зомби — мёртв); ответ платформы — `sync/processes.py`."""
     if not isinstance(pid, int) or isinstance(pid, bool):
-        raise ValueError(f'sys.process.alive: pid — целое, получено {pid!r}')
+        raise ActRefusedValueError(f'sys.process.alive: pid — целое, получено {pid!r}')
     return bool(process_inspector().is_alive(pid))
 
 
 def process_start_token(pid):
     """Жетон старта процесса `pid` (целое в единицах ОС) или `None`: процесса нет или ОС жетона не отдаёт."""
     if not isinstance(pid, int) or isinstance(pid, bool):
-        raise ValueError(f'sys.process.start_token: pid — целое, получено {pid!r}')
+        raise ActRefusedValueError(f'sys.process.start_token: pid — целое, получено {pid!r}')
     return process_inspector().start_token(pid) if pid > 0 else None
 
 
@@ -84,10 +85,10 @@ PROCESS_LIST_FIELDS = ('parent', 'path')
 def process_list(fields=()):
     """Процессы машины: записи `ProcessInfo`; недоступное на платформе — `None`, не ошибка."""
     if isinstance(fields, str) or not isinstance(fields, (tuple, list)):
-        raise ValueError(f'sys.process.list: поля — кортеж имён из {PROCESS_LIST_FIELDS}, получено {fields!r}')
+        raise ActRefusedValueError(f'sys.process.list: поля — кортеж имён из {PROCESS_LIST_FIELDS}, получено {fields!r}')
     unknown = [name for name in fields if name not in PROCESS_LIST_FIELDS]
     if unknown:
-        raise ValueError(f'sys.process.list: полей {unknown} не существует; допустимые: {PROCESS_LIST_FIELDS}')
+        raise ActRefusedValueError(f'sys.process.list: полей {unknown} не существует; допустимые: {PROCESS_LIST_FIELDS}')
     wanted = frozenset(fields)
     return tuple(ProcessInfo(*item) for item in process_inspector().list_processes('parent' in wanted, 'path' in wanted))
 

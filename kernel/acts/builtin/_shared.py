@@ -8,6 +8,7 @@
 (вместе с доменами `fs`, `block`, `sys`), где `open`/`os`/`time` легальны.
 """
 #: MECHANISM: Помощники тел актов
+from kernel.acts.errors import ActRefusedTypeError, ActRefusedValueError
 import time
 
 from sync.base import deadline_sanity
@@ -15,13 +16,13 @@ from sync.base import deadline_sanity
 
 def check_path(path):
     if not isinstance(path, str) or not path:
-        raise ValueError('путь — непустая строка')
+        raise ActRefusedValueError('путь — непустая строка')
     return path
 
 
 def check_bytes(data):
     if not isinstance(data, bytes):
-        raise TypeError(f'данные — bytes, получено {type(data).__name__}')
+        raise ActRefusedTypeError(f'данные — bytes, получено {type(data).__name__}')
     return data
 
 

@@ -40,3 +40,21 @@ class TalonError(KeyError):
 
 class ProcessSpawnBlockedError(PermissionError):
     """Запуск процессов заблокирован: набор живых блокировок ядра непуст (арх 040 §3.1; гейт `proc.spawn`)."""
+
+
+class ActRefusedError(Exception):
+    """Намеренный отказ тела встроенного акта ядра: аргумент или состояние не по форме (вердикт (б) к вопросу 1 отчёта
+    1.16). Отказ — честный ответ вызывающему, не поломка ядра: воронка ошибок его не докладывает. Тела ядра бросают
+    наследников с прежним типом — вызывающий, ловивший `ValueError` или `TypeError`, работает как раньше."""
+
+
+class ActRefusedValueError(ActRefusedError, ValueError):
+    """Отказ тела акта ядра: значение не по форме."""
+
+
+class ActRefusedTypeError(ActRefusedError, TypeError):
+    """Отказ тела акта ядра: тип не тот."""
+
+
+class ActRefusedRuntimeError(ActRefusedError, RuntimeError):
+    """Отказ тела акта ядра: состояние среды не позволяет (нет байтов среды, чужая платформа)."""

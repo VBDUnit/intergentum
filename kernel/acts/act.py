@@ -14,7 +14,7 @@ import inspect
 from kernel.action_context import (ActionFrame, FRAME_ACT, FRAME_TOOL_BODY, KERNEL_IDENTITY,
                                    action_context_snapshot, current_identity, frame_scope)
 from kernel.acts import scope as acts_scope
-from kernel.acts.errors import ActNotAllowedError, ActNotRegisteredError, ActProtocolError
+from kernel.acts.errors import ActNotAllowedError, ActNotRegisteredError, ActProtocolError, ActRefusedError
 from kernel.acts.model import (ASYNC, KIND_ATOMIC, KIND_WRAPPED, PRIVATE, PUBLIC, SECRET_MASK, SYNC, ActOutcome)
 from kernel.errors.boundary import report_boundary
 from kernel.errors.kinds import ErrorKind
@@ -33,6 +33,12 @@ def wants_parameter(fn, name):
     code = fn.__code__
     return name in code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]
 
+
+
+def _kernel_defined(error):
+    """Класс исключения объявлен в ядре или слое примитивов — это их диагностируемый отказ (хранилище глобальных
+    полно, запуск процессов заблокирован…), а не поломка: так их пишут нарочно."""
+    return type(error).__module__.split('.', 1)[0] in ('kernel', 'sync')
 
 class _Shadow:
     """Слой затенения: чьё тело стоит поверх оригинала и что ему подставлять."""
@@ -287,13 +293,17 @@ class ExternalAct:
     def _body_failed(self, error):
         """Шаг 6 упал (вердикты 2 и 3 открытия 1.16): вызывающему исключение летит всегда. Ответ внешнего мира
         (`OSError`, включая таймауты) — штатный исход, не доклад. Поломка кода тела или обёртки акта модуля — доклад
-        `act_error` с владельцем акта (у затенённого — затеняющим). Акты самого ядра в воронку не идут: их тела
-        отказывают намеренно и типами общего вида (`ValueError`, `TypeError`), поломку от отказа там не отличить по
-        типу (вопрос архитектору в отчёте 1.16)."""
+        `act_error` с владельцем акта (у затенённого — затеняющим). У актов самого ядра (вердикт (б) к вопросу 1
+        отчёта 1.16) намеренный отказ — `ActRefusedError` или собственный класс ошибки ядра; прочее — поломка ядра,
+        `internal_kernel_error`."""
         if isinstance(error, OSError):
             return
         owner = self.owner
         if owner == KERNEL_IDENTITY:
+            if isinstance(error, ActRefusedError) or _kernel_defined(error):
+                return                  # намеренный отказ тела ядра — честный ответ вызывающему
+            report_boundary(self._manager._kernel, error, ErrorKind.INTERNAL_KERNEL_ERROR, culprit=KERNEL_IDENTITY,
+                            where=f'акт ядра «{self.name}»')
             return
         report_boundary(self._manager._kernel, error, ErrorKind.ACT_ERROR, culprit=owner, where=f'акт «{self.name}»')
 

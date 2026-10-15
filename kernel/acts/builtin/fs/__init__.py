@@ -7,6 +7,7 @@
 `local`, у мутирующих — `irreversible`. Классы синхронности: одноразовые и сессионные — синхронные (как
 `fs.binary.*` по арх 041 §11), потоковые тройки — асинхронные (блокирующий шаг — в пуле слоя 006).
 """
+from kernel.acts.errors import ActRefusedValueError
 import datetime
 import functools
 import hashlib
@@ -95,7 +96,7 @@ def file_exists(path):
 
 def session_open(path, mode='read', *, quarantine):
     if mode not in _MODES:
-        raise ValueError(f'режим сессии — одно из {sorted(_MODES)}, получено {mode!r}')
+        raise ActRefusedValueError(f'режим сессии — одно из {sorted(_MODES)}, получено {mode!r}')
     try:
         handle = open(check_path(path), _MODES[mode])
     except OSError as error:
@@ -212,7 +213,7 @@ def binary_hash(path, algorithm='sha256', chunk_size=CHUNK_SIZE):
     try:
         digest = hashlib.new(algorithm)
     except ValueError:
-        raise ValueError(f'неизвестный алгоритм хеша: {algorithm}') from None
+        raise ActRefusedValueError(f'неизвестный алгоритм хеша: {algorithm}') from None
     try:
         with open(check_path(path), 'rb') as f:
             while True:
@@ -258,11 +259,11 @@ def binary_scan_signature(path, signature, max_hits=1, forward=True, start=None,
     вхождение на стыке двух окон видно целиком в одном из них (R-01)."""
     check_bytes(signature)
     if not signature:
-        raise ValueError('сигнатура — непустые байты')
+        raise ActRefusedValueError('сигнатура — непустые байты')
     if mask is not None and (not isinstance(mask, bytes) or len(mask) != len(signature)):
-        raise ValueError('маска — bytes той же длины, что сигнатура')
+        raise ActRefusedValueError('маска — bytes той же длины, что сигнатура')
     if start is not None and (isinstance(start, bool) or not isinstance(start, int) or start < 0):
-        raise ValueError(f'start — целое ≥ 0 или None, получено {start!r}')
+        raise ActRefusedValueError(f'start — целое ≥ 0 или None, получено {start!r}')
     span = len(signature)
     hits = []
     try:
@@ -300,7 +301,7 @@ def binary_scan_signature(path, signature, max_hits=1, forward=True, start=None,
 
 def binary_check_filled(path, byte_value, chunk_size=CHUNK_SIZE):
     if not isinstance(byte_value, int) or not 0 <= byte_value <= 255:
-        raise ValueError('значение байта — целое 0..255')
+        raise ActRefusedValueError('значение байта — целое 0..255')
     try:
         with open(check_path(path), 'rb') as f:
             while True:

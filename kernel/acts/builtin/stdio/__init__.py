@@ -10,6 +10,7 @@
 для stdin ребёнка собеседник получает конец потока. Тела — функции без замыканий; единственное место ядра,
 где `select`/`os.read`/дескрипторы легальны. Категория `local`. Протокол, границы единиц, сообщения — не здесь.
 """
+from kernel.acts.errors import ActRefusedValueError
 import functools
 
 from kernel.acts import names as act_names
@@ -24,13 +25,13 @@ STEP_DEADLINE = 60.0
 
 def _check_timeout(timeout, what):
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout < 0:
-        raise ValueError(f'{what}: timeout — секунды ≥ 0, получено {timeout!r}')
+        raise ActRefusedValueError(f'{what}: timeout — секунды ≥ 0, получено {timeout!r}')
     return float(timeout)
 
 
 def _begin(stream_talon, chunk_size, quarantine, what):
     if not isinstance(chunk_size, int) or isinstance(chunk_size, bool) or chunk_size < 1:
-        raise ValueError(f'{what}: chunk_size — целое ≥ 1, получено {chunk_size!r}')
+        raise ActRefusedValueError(f'{what}: chunk_size — целое ≥ 1, получено {chunk_size!r}')
     stream = quarantine.by_talon(stream_talon)
     return quarantine.issue_talon((stream, chunk_size))
 

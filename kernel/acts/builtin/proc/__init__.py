@@ -9,6 +9,7 @@
 процесса (зомби убран, ручка больше не нужна; владелец помнит код сам). Тела — функции без замыканий;
 единственное место ядра, где `subprocess` легален. Категории: `process`, `local`, у `spawn`/`kill` — `irreversible`.
 """
+from kernel.acts.errors import ActRefusedValueError
 import functools
 import os
 import subprocess
@@ -31,10 +32,10 @@ SIGKILL = 9
 
 def _check_argv(argv):
     if isinstance(argv, str) or not isinstance(argv, (list, tuple)) or not argv:
-        raise ValueError('proc.spawn: argv — непустой список строк')
+        raise ActRefusedValueError('proc.spawn: argv — непустой список строк')
     for item in argv:
         if not isinstance(item, str) or not item:
-            raise ValueError(f'proc.spawn: элемент argv — непустая строка, получено {item!r}')
+            raise ActRefusedValueError(f'proc.spawn: элемент argv — непустая строка, получено {item!r}')
     return list(argv)
 
 
@@ -42,7 +43,7 @@ def _check_env(env):
     if env is None:
         return None
     if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
-        raise ValueError('proc.spawn: env — словарь строк или None')
+        raise ActRefusedValueError('proc.spawn: env — словарь строк или None')
     return dict(env)
 
 
@@ -53,10 +54,10 @@ def spawn(argv, cwd=None, env=None, new_group=False, *, quarantine):
     переиспользуются) — поэтому группа назначается при запуске."""
     argv = _check_argv(argv)
     if cwd is not None and (not isinstance(cwd, str) or not cwd):
-        raise ValueError('proc.spawn: cwd — непустая строка или None')
+        raise ActRefusedValueError('proc.spawn: cwd — непустая строка или None')
     env = _check_env(env)
     if not isinstance(new_group, bool):
-        raise ValueError(f'proc.spawn: new_group — булево, получено {new_group!r}')
+        raise ActRefusedValueError(f'proc.spawn: new_group — булево, получено {new_group!r}')
     try:
         process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    cwd=cwd, env=env, bufsize=0, start_new_session=new_group)
@@ -83,7 +84,7 @@ def _wait_step(process, timeout):
 async def wait(talon, timeout, *, quarantine):
     """Дождаться завершения не дольше `timeout` секунд: код выхода (талон погашен) или `None`."""
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout < 0:
-        raise ValueError(f'proc.wait: timeout — секунды ≥ 0, получено {timeout!r}')
+        raise ActRefusedValueError(f'proc.wait: timeout — секунды ≥ 0, получено {timeout!r}')
     process = quarantine.by_talon(talon)
     code = await run_blocking(_wait_step, process, float(timeout), sanity=step_sanity(timeout + STEP_DEADLINE))
     if code is not None:
@@ -97,12 +98,12 @@ def kill(talon, tree=False, *, quarantine):
     запущенный без своей группы (`proc.spawn(new_group=True)`), деревом не убивается — ошибка, не тихое убийство
     одного процесса."""
     if not isinstance(tree, bool):
-        raise ValueError(f'proc.kill: tree — булево, получено {tree!r}')
+        raise ActRefusedValueError(f'proc.kill: tree — булево, получено {tree!r}')
     process = quarantine.by_talon(talon)
     exited = process.poll() is not None
     if tree:
         if not getattr(process, 'own_group', False):
-            raise ValueError('proc.kill: tree=True — только для процесса, запущенного в своей группе '
+            raise ActRefusedValueError('proc.kill: tree=True — только для процесса, запущенного в своей группе '
                              '(proc.spawn с new_group=True): потомков без группы надёжно не найти')
         try:
             os.killpg(process.pid, SIGKILL)
@@ -131,7 +132,7 @@ async def container_kill(runtime, name):
     клиента и его группы контейнер у демона не останавливает (арх 030 §4.3; ТЗ 1.15ж, пакет 6.12)."""
     for what, value in (('runtime', runtime), ('name', name)):
         if not isinstance(value, str) or not value:
-            raise ValueError(f'proc.container.kill: {what} — непустая строка, получено {value!r}')
+            raise ActRefusedValueError(f'proc.container.kill: {what} — непустая строка, получено {value!r}')
     return await run_blocking(_container_kill_step, runtime, name, sanity=step_sanity(CONTAINER_KILL_DEADLINE))
 
 

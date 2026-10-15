@@ -7,6 +7,7 @@
 канал ядра вверх с объектами самого ядра, модулю их не найти и не затенить. Тела без замыканий: пару функций ядро
 кладёт в свой карантин под `ENVIRONMENT_KEY`, тело берёт её оттуда. Голые синхронные — зовутся из потоков канала.
 """
+from kernel.acts.errors import ActRefusedRuntimeError, ActRefusedTypeError, ActRefusedValueError
 from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import check_bytes
 from kernel.acts.model import KIND_BARE, PRIVATE, SYNC, ActArgument
@@ -18,23 +19,23 @@ ENVIRONMENT_KEY = act_names.ENVIRONMENT_KEY
 def _io(quarantine):
     found, environment = quarantine.try_get(ENVIRONMENT_KEY)
     if not found:
-        raise RuntimeError('байтов внешней среды нет: хозяин ядра не дал их параметром запуска')
+        raise ActRefusedRuntimeError('байтов внешней среды нет: хозяин ядра не дал их параметром запуска')
     return environment
 
 
 def read(max_bytes, timeout, *, quarantine):
     """Порция: непустые байты не длиннее `max_bytes`; `b''` — за `timeout` данных нет; `None` — конец потока."""
     if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes < 1:
-        raise ValueError(f'environment.read: max_bytes — целое ≥ 1, получено {max_bytes!r}')
+        raise ActRefusedValueError(f'environment.read: max_bytes — целое ≥ 1, получено {max_bytes!r}')
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout < 0:
-        raise ValueError(f'environment.read: timeout — секунды ≥ 0, получено {timeout!r}')
+        raise ActRefusedValueError(f'environment.read: timeout — секунды ≥ 0, получено {timeout!r}')
     data = _io(quarantine).read(max_bytes, float(timeout))
     if data is None:
         return None
     if not isinstance(data, bytes):
-        raise TypeError(f'environment.read: функция хозяина вернула {type(data).__name__}, ждали bytes или None')
+        raise ActRefusedTypeError(f'environment.read: функция хозяина вернула {type(data).__name__}, ждали bytes или None')
     if len(data) > max_bytes:
-        raise ValueError(f'environment.read: функция хозяина вернула {len(data)} байт при просьбе не больше '
+        raise ActRefusedValueError(f'environment.read: функция хозяина вернула {len(data)} байт при просьбе не больше '
                          f'{max_bytes}')
     return data
 

@@ -16,6 +16,7 @@
 Имя пакета — `global` (из канона); это ключевое слово Python, поэтому внутри — относительные импорты, а снаружи —
 `importlib.import_module('kernel.acts.builtin.global')`.
 """
+from kernel.acts.errors import ActRefusedTypeError
 import os
 import secrets
 import time
@@ -242,7 +243,7 @@ def mirror_apply(name, value, deleted, origin, generation, *, quarantine):
     Удаление записи не оставляет: порядок удалений помнит упорядочиватель получателя."""
     folded = normalize_name(name)
     if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
-        raise TypeError(f'поколение изменения «{folded}» — неотрицательное целое, получено {generation!r:.40}')
+        raise ActRefusedTypeError(f'поколение изменения «{folded}» — неотрицательное целое, получено {generation!r:.40}')
     origin = kernel_serialize_value_non_atomic(tuple(origin))
     store = _route(quarantine, folded)
     hooks = _hooks(quarantine)
@@ -267,7 +268,7 @@ def mirror_apply(name, value, deleted, origin, generation, *, quarantine):
 def read_batch(names, *, quarantine):
     """Согласованный снимок `((есть, значение), …)` по именам: замки кластеров — по возрастанию номеров."""
     if not isinstance(names, (list, tuple)):
-        raise TypeError(f'read_batch ждёт список или кортеж имён, получено {type(names).__name__}')
+        raise ActRefusedTypeError(f'read_batch ждёт список или кортеж имён, получено {type(names).__name__}')
     folded = tuple(normalize_name(name) for name in names)
     ordinary, kernel = _both(quarantine)
     plain = tuple(dict.fromkeys(name for name in folded if not is_kernel_name(name)))

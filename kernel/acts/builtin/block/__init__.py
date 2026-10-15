@@ -9,6 +9,7 @@
 место ядра (вместе с `fs` и `sys`), где `open`/`os` легальны. Категории: `filesystem`, `local`, у пишущих —
 `irreversible`; `block.stat` — атомарный акт (только спрашивает ОС из памяти).
 """
+from kernel.acts.errors import ActRefusedTypeError, ActRefusedValueError
 import functools
 import os
 import sys
@@ -44,9 +45,9 @@ async def read_begin(path, offset, length, window, *, quarantine):
     """Открыть файл на чтение `length` байт со смещения `offset` окнами по `window` → талон."""
     for label, value in (('offset', offset), ('length', length), ('window', window)):
         if not isinstance(value, int) or value < 0:
-            raise ValueError(f'block.read.begin: {label} — целое ≥ 0, получено {value!r}')
+            raise ActRefusedValueError(f'block.read.begin: {label} — целое ≥ 0, получено {value!r}')
     if window == 0:
-        raise ValueError('block.read.begin: окно — целое ≥ 1')
+        raise ActRefusedValueError('block.read.begin: окно — целое ≥ 1')
     handle = await run_blocking_acquire(open_at, path, offset, release=close_handle, sanity=step_sanity(STEP_DEADLINE),
                                         release_sanity=step_sanity(STEP_DEADLINE))
     # Состояние сессии — список (изменяемый): [дескриптор, осталось байт, окно].
@@ -106,7 +107,7 @@ async def write_begin(tmp_path, *, quarantine):
 async def write_next(talon, data, *, quarantine):
     """Записать окно; вернуть число байт."""
     if not isinstance(data, bytes):
-        raise TypeError(f'block.write.next: данные — bytes, получено {type(data).__name__}')
+        raise ActRefusedTypeError(f'block.write.next: данные — bytes, получено {type(data).__name__}')
     handle, _ = quarantine.by_talon(talon)
     return await run_blocking(handle.write, data, sanity=step_sanity(STEP_DEADLINE))
 
@@ -139,7 +140,7 @@ async def warm(path, offset, length):
     """Прочитать окно `offset+length` файла (последовательное копирование из свопа в ОЗУ)."""
     for label, value in (('offset', offset), ('length', length)):
         if not isinstance(value, int) or value < 0:
-            raise ValueError(f'block.warm: {label} — целое ≥ 0, получено {value!r}')
+            raise ActRefusedValueError(f'block.warm: {label} — целое ≥ 0, получено {value!r}')
     return await run_blocking(read_window, path, offset, length, sanity=step_sanity(STEP_DEADLINE))
 
 
@@ -215,7 +216,7 @@ def delete(path):
 def watch_begin(paths, *, quarantine):
     """Создать платформенный наблюдатель за путями → талон."""
     if not isinstance(paths, (tuple, list)):
-        raise TypeError('block.watch.begin: пути — кортеж строк')
+        raise ActRefusedTypeError('block.watch.begin: пути — кортеж строк')
     watcher = watchers.create(tuple(check_path(p) for p in paths))
     return quarantine.issue_talon(watcher)
 
