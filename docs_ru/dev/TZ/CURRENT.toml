@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро: 1.15з — пауза мира (двери, рабочие часы, удержание, эффекторы)
-tz = "TZ_phase1_15z_pause_revision"               # этап 1.15з (TZ_phase1_15z_pause_revision.md)
+area = "kernel"                                   # ядро: 1.16 — обработка ошибок (080) и реестр сторожей
+tz = "TZ_phase1_16_errors_and_guards"             # заход 1.16 (TZ_phase1_16_errors_and_guards.md)
