@@ -185,27 +185,29 @@ def _label_of_key(key):
 
 def _find_cycle(start, primitive):
     """Обход «поток ждёт примитив → примитив держат потоки → они ждут…» до возврата в `start`."""
+    # Обход в глубину своим стеком, без вложенной функции, рекурсивно зовущей саму себя: такая функция — цикл ссылок
+    # (функция → ячейка замыкания → функция) вместе с путём и посещёнными, и каждое ожидание в режиме `verbose`
+    # оставляло мусор на циклический сборщик (находка гейта 1.16 на 3.13t). Стек — итераторы держателей по уровням.
     path = [(start, primitive)]
     visited = {start}
-
-    def walk(current_primitive):
-        for holder in current_primitive._holder_threads():
-            if holder == start:
-                return True
-            if holder in visited:
-                continue
-            next_primitive = _waiting.get(holder)
-            if next_primitive is None:
-                continue
-            visited.add(holder)
-            path.append((holder, next_primitive))
-            if walk(next_primitive):
-                return True
-            path.pop()
-        return False
-
-    if walk(primitive):
-        return tuple((_label_of_key(key), prim.name) for key, prim in path), path
+    stack = [iter(primitive._holder_threads())]
+    while stack:
+        holder = next(stack[-1], None)
+        if holder is None:
+            stack.pop()
+            if len(path) > 1:
+                path.pop()
+            continue
+        if holder == start:
+            return tuple((_label_of_key(key), prim.name) for key, prim in path), path
+        if holder in visited:
+            continue
+        next_primitive = _waiting.get(holder)
+        if next_primitive is None:
+            continue
+        visited.add(holder)
+        path.append((holder, next_primitive))
+        stack.append(iter(next_primitive._holder_threads()))
     return None
 
 

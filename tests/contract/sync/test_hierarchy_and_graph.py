@@ -146,3 +146,24 @@ class WaitGraphTest(SyncContractCase):
                 outcomes.append(error)
         self.assertTrue(any(isinstance(o, WaitExhaustedError) for o in outcomes),
                         'хотя бы одна сторона исчерпала ожидание по sanity; циклов в minimal никто не ищет')
+
+
+class WaitGraphGarbageTest(SyncContractCase):
+    """Поиск цикла в графе ожидания не оставляет циклического мусора (находка гейта 1.16 на 3.13t).
+
+    Обход был вложенной функцией, рекурсивно зовущей саму себя через замыкание: функция → ячейка → функция — цикл
+    ссылок, и с ним путь и множество посещённых. В отладочном режиме `verbose` поиск идёт на каждом ожидании, и каждый
+    вызов оставлял мусор, который убирает только циклический сборщик, — когда соберётся. Тест длительной нагрузки слоя
+    видел это как рост памяти, зависящий от момента сборки."""
+
+    def test_registering_a_wait_leaves_no_cyclic_garbage(self):
+        import gc
+        from sync import debug
+        lock = Lock(name='graph-garbage')
+        gc.collect()
+        gc.disable()
+        self.addCleanup(gc.enable)
+        for _ in range(0x1992):
+            debug.graph_register_wait(lock)
+            debug.graph_unregister_wait()
+        self.assertEqual(gc.collect(), 0, 'поиск цикла оставил недостижимые объекты')
