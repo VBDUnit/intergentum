@@ -36,12 +36,27 @@
 - **Доклад в кадрах снимков полями** (просьба архитектора в ходе захода): нагрузка `errors.reported` — словарь полей
   и `text`; stderr и boot-лог печатают `text` (`kernel/notifications.py::payload_text`). Дубль
   `snapshots.module_state_failed` при живой воронке снят.
+- **Акты ядра (вердикт (б) к вопросу 1):** намеренный отказ тел встроенных актов — `ActRefusedError` и наследники
+  прежних типов (`ActRefusedValueError`, `ActRefusedTypeError`, `ActRefusedRuntimeError`; 43 места в
+  `kernel/acts/builtin/`); всё прочее, кроме `OSError` и исключений слоёв ядра, — `internal_kernel_error`.
 - **Реестр сторожей** `kernel/guards.py` — 10 записей (имя, где, что ловит, contract-тест по месту).
+- **Пакеты под гейт (вердикт 9):**
+  - *страховка контейнера* (вердикт (б) к находке 1.15з): поток цикла больше не ждёт замок упорядочивателя волн
+    зеркала глобальных — покрытие и признак «ждёт слепок» публикуются неизменяемыми значениями без замка; такт стока,
+    страховка, пометка неудачного запроса, применение слепка и выбор просроченных запросов уходят в пул потоков;
+  - *живость держателя*: проверка «держатель жив» у `Lock`, `RLock`, `ReadWriteLock` читала ссылку на поток-держатель
+    раньше вопроса о живости; в этом окне держатель отпускал замок и завершался, замок брал живой поток, и проверка
+    отвечала «ждать нечего» — ожидание падало с ошибкой, называвшей держателем живой поток (текст находки 1.15з).
+    Теперь «мёртв» — только если поток и сейчас записан держателем (мёртвый поток отпустить замок не может);
+  - *тест тиков*: 300 потоков с сигналом остановки в быстром слое soak, 1000 × 1000 — в ночном;
+  - *soak слоя примитивов*: 90 с в слое soak, 10 минут — в ночном.
 - Навыки: `kernel` (§2, §3, §11), `modules` §12, `events-manager` §4, `tools`, `acts-manager` §5, `multimodal-manager`.
 
 ## Не сделано
 
-- (дописывается: пакеты под гейт, гейт «ядро в одиночестве»)
+- **Маркер краша** (080 §6) — отложен до модуля снимков (вердикт 8).
+- **Убийство группы процессов** (вопрос 4 отчёта 1.15з) — не в этом заходе.
+- **Правки канона** — не мои: список «было → стало» отдан архитектору в чат (раздел «Что нашёл в канонах»).
 
 ## Вопросы архитектору
 
@@ -71,7 +86,25 @@
 
 ## Новые имена
 
-(дописывается)
+Существующие сущности задачу не покрывали: воронки ошибок, политики и классы в ядре не было вовсе (были разрозненные
+оповещения точек перехвата — они сняты, не продублированы).
+
+- Пакет `kernel/errors/`: `ErrorKind`, `ErrorAction`, `EXIT_CODE_ERROR_POLICY`, `ErrorPolicies`, `ErrorPoliciesError`,
+  `ErrorReport`, `KernelErrorManager`, `ErrorReportedPayload`, `ErrorDoorError`, `report_boundary`,
+  `ERROR_REPORTED_ATOMIC` / `ERROR_REPORTED_NON_ATOMIC`, `ERROR_EVENTS`, `ERROR_EVENT_NAMES`.
+- Функции ядра: `kernel_report_error_atomic`, `kernel_report_error_non_atomic`, `kernel_get_error_counters_atomic`,
+  `kernel_handle_uncaught_exception_non_atomic`, `kernel_handle_loop_exception_non_atomic` (две последние — только
+  для `main`, в `KERNEL_ONLY_DOORS`).
+- События: `error_reported_atomic`, `error_reported_non_atomic`; оповещение `errors.reported`.
+- Настройка ядра `strict_errors`; аргумент запуска `--error_processing`; поле `LaunchConfig.error_processing_path`;
+  параметр `Kernel(error_policies=)`; свойства `Kernel.errors`, `errors_or_none`, `error_policies`.
+- Регистрация публичной функции: `catch_errors=` (`PublicFunctionInfo.catch_errors`).
+- Акты: `ActRefusedError`, `ActRefusedValueError`, `ActRefusedTypeError`, `ActRefusedRuntimeError`
+  (`kernel/acts/errors.py`).
+- Эффекторы: контекстный менеджер `body_errors` (`kernel/multimodal/execution.py`).
+- Оповещения: `payload_text` (`kernel/notifications.py`) — строка нагрузки-словаря для stderr и boot-лога.
+- `launch/main.py`: `install_error_hooks`, `_error_policies`.
+- Реестр сторожей: `kernel/guards.py` — `Guard`, `GUARDS`.
 
 ## Тесты
 
