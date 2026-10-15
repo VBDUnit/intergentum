@@ -94,7 +94,7 @@ action = "stub"
 
 **Своего сжатия не пишем** — `compress_chunks`.
 
-### `.frontend_viewers` — просмотрщик: ТОЛЬКО ДЕРЕВО
+### `.gui/viewers` — просмотрщик: ТОЛЬКО ДЕРЕВО
 
 ⚠ **Показывает структуру, но НЕ содержимое файлов внутри — вердикт архитектора.**
 
@@ -103,7 +103,7 @@ action = "stub"
 **Дерева достаточно:** оно отвечает на «что там внутри», а это главный вопрос к архиву.
 
 ```
-archives/.frontend_viewers/archive_viewer/
+archives/.gui/viewers/archive_viewer/
   viewer.toml   name; types = ["application/zip","application/x-tar", …]
                 options: interactive=true, wants_wheel=false
   index.html    фронт-часть, обязателен
