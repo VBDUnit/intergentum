@@ -42,9 +42,13 @@ class TransportCapabilities:
 
 class DecodedUnit:
     """Готовая единица из потока: `kind`, `value`, `diagnostics`. Значение, требующее асинхронного довосстановления
-    (тело чанка в чужом файле), дорешивается `resolve_async()`; у остальных он возвращает `value` сразу."""
+    (тело чанка в чужом файле), дорешивается `resolve_async()`; у остальных он возвращает `value` сразу.
 
-    __slots__ = ('kind', 'value', 'diagnostics', '_resolver')
+    Достройка исполняется один раз (ТЗ 1.15и §2.1 п.2): резолвер снимается до первого `await`, исход запоминается —
+    повторный вызов после ошибки не повторяет ввод-вывод, а поднимает тот же исход. Взятое резолвером (недостроенный
+    блок, окна чтения и записи) отпускает менеджер блоков в своём `finally`; своего удержания у единицы нет."""
+
+    __slots__ = ('kind', 'value', 'diagnostics', '_resolver', '_failure')
 
     def __init__(self, kind, value, diagnostics=(), resolver=None):
         if kind not in KINDS:
@@ -53,16 +57,23 @@ class DecodedUnit:
         self.value = value
         self.diagnostics = tuple(diagnostics)
         self._resolver = resolver
+        self._failure = None
 
     @property
     def is_pending(self):
         return self._resolver is not None
 
     async def resolve_async(self):
-        resolver = self._resolver
-        if resolver is not None:
+        resolver, self._resolver = self._resolver, None
+        if resolver is None:
+            if self._failure is not None:
+                raise self._failure
+            return self.value
+        try:
             self.value = await resolver()
-            self._resolver = None
+        except BaseException as error:
+            self._failure = error
+            raise
         return self.value
 
     def __repr__(self):

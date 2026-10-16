@@ -39,6 +39,7 @@ REL_BY_RULE = {
     'bare_thread_primitives': ('modules/demo/state.py', 'modules/demo/state.py'),
     'module_bare_task': ('modules/demo/state.py', 'modules/demo/state.py'),
     'kernel_bare_task': ('kernel/demo/worker.py', 'kernel/demo/worker.py'),
+    'no_asyncio_wait_for': ('kernel/demo/worker.py', 'kernel/demo/worker.py'),
     'outside_world_outside_acts': ('modules/demo/state.py', 'modules/demo/state.py'),
     'tests_outside_world': ('tests/contract/demo.py', 'tests/contract/demo.py'),
     'dynamic_import': ('kernel/demo.py', 'kernel/demo.py'),

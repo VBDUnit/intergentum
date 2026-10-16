@@ -8,7 +8,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.serialization.structural import BODY_FILE_REF
-from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PROTOCOL_ERROR, CLOSE_READER_FAILED,
+from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR, CLOSE_READER_FAILED,
                               TransportCapabilityError, TransportClosedError, TransportProtocolError)
 from tests._support import world
 from tests.contract.kernel.transport_075._support import (LINK_SIZE, QUANTUM, MemoryChannel, TransportAsyncContractCase,
@@ -322,3 +322,81 @@ class SharedErrorTest(TransportAsyncContractCase):
         self.assertIsInstance(first.__cause__, OSError, 'причина падения — в ошибке вызывающему')
         for error in (first, second):
             self.assertNotIn('_read_loop', _frames_of(error), 'в трассе вызывающего — кадр задачи чтения')
+
+
+class _HeldReadChannel(MemoryChannel):
+    """Сторона пары, чьё чтение стоит у ворот: задача чтения приёмопередатчика «ещё не дошла» до байтов в трубе."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.gate_open = False
+
+    async def pop_bytes_async(self):
+        while not self.gate_open:
+            await asyncio.sleep(QUANTUM)
+        return await super().pop_bytes_async()
+
+
+class PeerDeathAfterLastWordsTest(TransportAsyncContractCase):
+    """ТЗ 1.15и §2.2: смерть собеседника — не причина закрыть приём, пока его поток не дочитан. «Собеседник мёртв»
+    объявляется, только когда читатель стоит в ожидании байтов и не получает ни одного дольше срока
+    `transport_peer_dead_grace` (внук держит трубу — конца потока не будет); конец потока, пришедший раньше, —
+    закрытие `eof` после выдачи всего прочитанного."""
+
+    GRACE = 0.5
+
+    def _held_pair(self, kernel, alive):
+        left, right = MemoryChannel('left'), _HeldReadChannel('right')
+        left._bind(right)
+        right._bind(left)
+        a = self.transceiver(left, self.native_protocol(kernel), kernel=kernel, name='a')
+        b = self.transceiver(right, self.native_protocol(kernel), kernel=kernel, alive=alive, name='b')
+        return left, right, a, b
+
+    async def test_last_words_written_before_death_arrive_even_if_the_reader_was_late(self):
+        """Ворота: собеседник пишет прощальное сообщение и конец потока и умирает; задача чтения придержана, пока
+        `alive()` уже ложь, — сообщение доходит, затем закрытие `eof`, а не `peer_dead`."""
+        kernel = self.make_transport_kernel(transport_peer_dead_grace=self.GRACE)
+        alive = [True]
+        left, right, a, b = self._held_pair(kernel, lambda: alive[0])
+        waiter = asyncio.ensure_future(b.pop_message_async())
+        await a.send_message_async(text_only('последние слова'))
+        await left.close_write_async()
+        alive[0] = False
+        await asyncio.sleep(QUANTUM * 5)                 # тест: несколько квантов ожидания при мёртвом собеседнике
+        self.assertFalse(waiter.done(), 'приём не закрыт, пока читатель не дочитал поток')
+        right.gate_open = True
+        self.assertEqual((await within(waiter)).chunks_non_atomic()[0].text, 'последние слова')
+        with self.assertRaises(TransportClosedError) as caught:
+            await within(b.pop_message_async())
+        self.assertEqual(caught.exception.reason, CLOSE_EOF)
+
+    async def test_dead_peer_whose_pipe_stays_open_is_declared_dead_after_the_quiet_grace(self):
+        """Внук держит трубу: собеседник мёртв, конца потока нет, байтов нет — `peer_dead` через срок тишины, не
+        раньше."""
+        kernel = self.make_transport_kernel(transport_peer_dead_grace=self.GRACE)
+        left, right = memory_channel_pair()
+        alive = [True]
+        b = self.transceiver(right, self.native_protocol(kernel), kernel=kernel, alive=lambda: alive[0], name='b')
+        waiter = asyncio.ensure_future(b.pop_object_async())
+        await asyncio.sleep(QUANTUM)
+        alive[0] = False
+        await asyncio.sleep(self.GRACE / 2)
+        self.assertFalse(waiter.done(), 'срок тишины после смерти собеседника ещё не вышел')
+        with self.assertRaises(TransportClosedError) as caught:
+            await within(waiter)
+        self.assertEqual(caught.exception.reason, CLOSE_PEER_DEAD)
+        self.assertTrue(b.is_closed)
+
+    async def test_bytes_arriving_after_death_restart_the_quiet_grace(self):
+        """Дочитывание после смерти идёт, пока идут байты: каждая порция — новый отсчёт тишины."""
+        kernel = self.make_transport_kernel(transport_peer_dead_grace=self.GRACE)
+        left, right = memory_channel_pair()
+        alive = [False]
+        a = self.transceiver(left, self.native_protocol(kernel), kernel=kernel, name='a')
+        b = self.transceiver(right, self.native_protocol(kernel), kernel=kernel, alive=lambda: alive[0], name='b')
+        for index in range(4):
+            await asyncio.sleep(self.GRACE / 2)
+            await a.send_object_async(1992 + index)
+            self.assertEqual(await within(b.pop_object_async()), 1992 + index)
+        self.assertFalse(b.is_closed)

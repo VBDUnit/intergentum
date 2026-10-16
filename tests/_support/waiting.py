@@ -73,5 +73,6 @@ async def wait_until_async(predicate, seconds=DEADLINE):
 
 async def within(awaitable, seconds=CHILD_DEADLINE):
     """Дождаться `awaitable` не дольше `seconds` (по умолчанию — ступень одного процесса): `asyncio.TimeoutError`
-    вместо зависшего теста."""
+    вместо зависшего теста. Оснастка — не образец (вердикт 6.20 ТЗ 1.15ж): `asyncio.wait_for` в коде системы
+    запрещён правилом линтера `no_asyncio_wait_for` — там срок квантами (`TaskHandle.result_within_async`)."""
     return await asyncio.wait_for(awaitable, seconds)

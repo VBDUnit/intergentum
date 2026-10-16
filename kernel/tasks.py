@@ -40,24 +40,28 @@ def schedule_kernel_task(handle, fn, args, loop, context):
     return schedule_task(handle, _framed, (handle.name, fn, args), loop, context)
 
 
+def report_failed_task(kernel, handle):
+    """Доклад ядра о задаче, упавшей без своего разбора (080 §2 п.2): упало само ядро — `internal_kernel_error`,
+    виновник `kernel`; у ядра без воронки (тесты подсистем) — ERROR `kernel.task_failed`, как до неё. Его зовёт доклад
+    по умолчанию и ручка, чей `on_done` разбирает исход сам, — на исход, которого она не знает."""
+    if not kernel.is_alive():
+        return
+    error = handle.error
+    if kernel.errors_or_none is None:
+        kernel.notifications.kernel_notify_atomic(
+            SEVERITY_ERROR, 'kernel.task_failed',
+            f'задача ядра «{handle.name}» упала: {type(error).__name__}: {error}', source='kernel')
+        return
+    from kernel.errors.boundary import report_boundary
+    from kernel.errors.kinds import ErrorKind
+    report_boundary(kernel, error, ErrorKind.INTERNAL_KERNEL_ERROR, culprit=KERNEL_IDENTITY,
+                    where=f'задача ядра «{handle.name}»')
+
+
 def report_task_failure(kernel, handle):
-    """Поставить ручке доклад о падении по умолчанию: ERROR `kernel.task_failed` (имя задачи, класс и текст ошибки).
-    Ручка, чей `on_done` докладывает сам (`handles_failure=True`), остаётся без него — иначе доклад был бы двойным."""
-    def on_failed(failed):
-        if not kernel.is_alive():
-            return
-        error = failed.error
-        if kernel.errors_or_none is None:              # ядро без воронки (тесты подсистем) — оповещение, как до неё
-            kernel.notifications.kernel_notify_atomic(
-                SEVERITY_ERROR, 'kernel.task_failed',
-                f'задача ядра «{failed.name}» упала: {type(error).__name__}: {error}', source='kernel')
-            return
-        # Задача ядра без своего разбора упала (080 §2 п.2): упало само ядро — `internal_kernel_error`, виновник `kernel`.
-        from kernel.errors.boundary import report_boundary
-        from kernel.errors.kinds import ErrorKind
-        report_boundary(kernel, error, ErrorKind.INTERNAL_KERNEL_ERROR, culprit=KERNEL_IDENTITY,
-                        where=f'задача ядра «{failed.name}»')
-    return handle.set_failure_handler(on_failed)
+    """Поставить ручке доклад о падении по умолчанию (`report_failed_task`). Ручка, чей `on_done` докладывает сам
+    (`handles_failure=True`), остаётся без него — иначе доклад был бы двойным."""
+    return handle.set_failure_handler(lambda failed: report_failed_task(kernel, failed))
 
 
 def awaited_task_handle(name):

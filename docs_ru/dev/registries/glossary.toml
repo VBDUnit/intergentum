@@ -967,6 +967,8 @@ event_semantic = [
     "config_changing_atomic",
     "error_raised_atomic",
     "error_raised_non_atomic",
+    "error_reported_atomic",
+    "error_reported_non_atomic",
     "frame_captured_atomic",
     "frame_collected_atomic",
     "frame_released_non_atomic",
@@ -1904,11 +1906,11 @@ act = 123
 assertion = 202
 effector = 37
 tool = 236
-event_semantic = 39
+event_semantic = 41
 event_derived = 152
 event_module = 14
 meta_key = 71
 setting = 415
 notification = 191
 module = 43
-conflicts = 38
+conflicts = 37

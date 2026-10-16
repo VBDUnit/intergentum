@@ -7,6 +7,7 @@
 копией в свой своп, владельцу уходит `bodies.adopted`; файл изменился — чанк ошибочный с WARNING, сообщение не
 теряется. Режимы укладки: ссылка на собственный файл адресату с ядром — только под удержанием с подтверждением."""
 import asyncio
+from unittest import mock
 
 from kernel.blocks import PLACEMENT_OWN_FILE
 from kernel.channels.node import BODIES_ADOPTED_REQUEST, KEY_MESSAGE
@@ -332,6 +333,71 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
         warnings = self.notifications(receiver, 'channels.body_adopt_failed', 'WARNING')
         self.assertTrue(warnings, 'выброс по дедлайну достройки — громкий')
         self.assertIn('дедлайн', warnings[0].payload)
+        self.assert_no_warnings(receiver, allowed=('channels.body_adopt_failed',))
+
+    async def _gated_resolution(self, finale):
+        """Достройка, придержанная воротами теста до их открытия, затем `finale(исход оригинала)` — что вернуть или
+        поднять. Дедлайн получателя короче любого ожидания ворот: единица выброшена по нему, а сама достройка —
+        задача ядра — обязана дожить до ворот (ТЗ 1.15и §2.1, вердикт (а) к вопросу 2: без отмены)."""
+        gate = asyncio.Event()
+        fate = []
+        original = KernelUnpackContext.unpack_async
+
+        depth = [0]
+
+        async def gated(context, record):
+            # Сообщение восстанавливает свои чанки тем же `unpack_async` — ворота и учёт только у внешнего вызова.
+            depth[0] += 1
+            try:
+                if depth[0] > 1:
+                    return await original(context, record)
+                try:
+                    await gate.wait()
+                    outcome = await original(context, record)
+                except asyncio.CancelledError:
+                    fate.append('cancelled')
+                    raise
+                fate.append('finished')
+                return finale(outcome)
+            finally:
+                depth[0] -= 1
+
+        encoded, _message_id = await self._encoded_by_owner()
+        receiver, up = await self._receiver(channel_body_hold_deadline=0.05)
+        uplink = receiver.channels.uplink
+        patcher = mock.patch.object(KernelUnpackContext, 'unpack_async', gated)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        up.send_raw(encoded)
+        up.send_message(Message((TextChunk('после'),)))
+        received = await asyncio.wait_for(uplink.pop_message_async(), 10.0)
+        self.assertEqual(received.chunks_non_atomic()[0].text, 'после', 'цепочка после выброса идёт дальше')
+        self.assertIn('дедлайн', self.notifications(receiver, 'channels.body_adopt_failed', 'WARNING')[0].payload)
+        self.assertEqual(fate, [], 'достройка ещё у ворот — выброс единицы её не отменил')
+        gate.set()
+        self.assertTrue(await wait_until_async(lambda: fate), 'достройка дожила до ворот')
+        self.assertEqual(fate, ['finished'], 'задача достройки не отменена')
+        return receiver, uplink
+
+    async def test_resolution_past_the_deadline_is_not_cancelled_and_its_late_result_is_dropped(self):
+        receiver, uplink = await self._gated_resolution(lambda message: message)
+        await asyncio.sleep(0)                          # тест: один оборот цикла — поздний исход разобран
+        self.assertEqual(uplink.messages_pending(), 0, 'поздно достроенная единица уже выброшена и не отдаётся')
+        self.assertEqual(self.notifications(receiver, 'kernel.task_failed') + self.notifications(receiver, 'errors.reported'),
+                         (), 'поздний удачный исход — не падение')
+        self.assert_no_warnings(receiver, allowed=('channels.body_adopt_failed',))
+
+    async def test_late_failure_of_an_abandoned_resolution_is_reported_not_silent(self):
+        from kernel.serialization.structural import StructureError
+
+        def fail(_message):
+            raise StructureError('тело не восстановилось после ворот')
+
+        receiver, _uplink = await self._gated_resolution(fail)
+        self.assertTrue(await wait_until_async(lambda: any(
+            'после дедлайна' in note.payload
+            for note in self.notifications(receiver, 'channels.body_adopt_failed', 'WARNING'))),
+            'поздняя ошибка выброшенной единицы — громкая, не молчаливая')
         self.assert_no_warnings(receiver, allowed=('channels.body_adopt_failed',))
 
     async def test_order_of_messages_survives_an_asynchronous_resolution(self):
