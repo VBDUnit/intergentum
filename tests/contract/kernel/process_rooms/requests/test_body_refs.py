@@ -410,6 +410,21 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
         second = await asyncio.wait_for(receiver.channels.uplink.pop_message_async(), 5.0)
         self.assertEqual(second.chunks_non_atomic()[0].text, 'после')
 
+    async def test_an_edit_right_behind_a_pending_unit_waits_for_it_in_the_chain(self):
+        """ТЗ 1.15и §1.3: «добавить A (тело по ссылке, в достройке)» → «изменить A» — изменение ленты стоит в цепочке
+        за достраиваемой единицей и отдаётся после неё, а не обгоняет её."""
+        from kernel.activities.model import FEED_EDITED, FeedChange
+        encoded, message_id = await self._encoded_by_owner()
+        receiver, up = await self._receiver()
+        uplink = receiver.channels.uplink
+        up.send_raw(encoded)
+        up.send_object(FeedChange(FEED_EDITED, message_id, Message((TextChunk('правка вслед'),), identifier=message_id)))
+        first = await asyncio.wait_for(uplink.pop_feed_unit_async(), 5.0)
+        self.assertIsInstance(first, Message, 'первым — достроенное сообщение')
+        self.assertEqual(first.id, message_id)
+        second = await asyncio.wait_for(uplink.pop_feed_unit_async(), 5.0)
+        self.assertEqual((type(second), second.kind, second.message_id), (FeedChange, FEED_EDITED, message_id))
+
     async def test_changed_file_gives_a_corrupted_chunk_not_a_lost_message(self):
         encoded, message_id = await self._encoded_by_owner(tamper=True)
         receiver, up = await self._receiver()
