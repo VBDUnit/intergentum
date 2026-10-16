@@ -7,14 +7,14 @@
 "docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "267a2b72e216dc3b21c6c0ea007e5165"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "25ec4eb33711d735e295274ae33959af"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "30321f5380d02070e94cb745f6e82ac9"
-"docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "83b3aa8f7e3ac8cfa81e81af8ed0fa28"
+"docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "c8c2520a71ef928eecf71c0372a3e92a"
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "ce7120659b1bb3632cd646c91ffbf06e"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "30f8fa8aa2ab567cf7ef9538628e0678"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "2ea726203bff5ebcf36f7029f1da86cb"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "25c61376218f84c1b6a6254a48ef3c3b"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "fb1461dcfe1d236fa1d744c8dbcd213c"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "d63816df132c94a8c82607ef908cc671"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "0305869cef7c0244fa3bfedbbb0bfb85"
-"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "ff5bf4f441aec2932ed433ad43545e87"
+"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "5b8efc603b7dda89dc3154addf1da552"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "667ce3bd9f1db3bfdb4a32312b2c0720"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "8bbd9d7761e21c690284c7b5498e0c9a"
@@ -22,10 +22,10 @@
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "9dcb4244c10296febd54e60cec027ad7"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "15cb74c0424158bbdfeb572df8134cae"
-"docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "914a431ae562ed1929f65236e5ac9dc6"
-"docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "4fc6ae3a7482fc10def1a761dfd25969"
+"docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
+"docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "dd047a49ef6cb10ca6f1523eadb220e8"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "ee96d0854e8b3b3dde8c2551bde8bd10"
-"docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "697b18d8c9c982488516dbf9aaca07b4"
+"docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "bbb5f259054b1b7f79802e68d17f2ca5"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
 "docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "2a056482ed6f87b365ce913c6dd65f67"
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "a73c582450e2d29d60dc49f9525a3740"
@@ -409,4 +409,9 @@ files = 151
 [[history]]
 date = "2026-10-15"
 verdict = "Пакет правок GUI от фронтенда (К-1…К-14, К-Ф1…К-Ф5, К-Г1…К-Г8) и решения архитектора 15.10: папка .gui и договор вкладок настроек и меню активности; ask_user по ролям; настраиваемые списки защищённых сообщений у базовых и межкомнатных тулов; grants_changed по правовым меткам; канал фронтенд–бекенд в 078; change_language, read_settings, change_settings с прямым правом; связи на графе (смысл тулов, direction и allow_cross_room_connection у graph_add_edge, пробный прогон ролей, цели распознавателя); expect и stamp у модуля файлов, файлы настроек закрыты для файловых тулов; разметка #@; создание агента без задачи и размер нод"
+files = 151
+
+[[history]]
+date = "2026-10-16"
+verdict = "1.16: обработка ошибок — две воронки (kernel_report_error_atomic / _non_atomic, события error_reported_*, нагрузка ErrorReportedPayload полями), акты (ответ мира — исход, ActRefusedError — намеренный отказ без доклада, act_error / internal_kernel_error), исключение всегда вызывающему, catch_errors и public_function_error, новые классы, формат error_processing.toml, код выхода 92; находки гейта: фазовый ReadWriteLock, проверка актуальности после await, свежий экземпляр отказа транспорта"
 files = 151
