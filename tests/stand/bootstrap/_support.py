@@ -180,6 +180,15 @@ class BootstrapStandCase(ProcessRoomStandCase):
 
     @staticmethod
     async def finish(child):
+        """Дождаться выхода ребёнка и дочитать его stdout до конца потока: тест читает stdout сам и бросает чтение,
+        когда нужная строка пришла, а закрытие процесса (075 §5) ждёт конца идущего чтения — без дочитывания уборка
+        простаивала бы весь срок `kill_timeout` (упор 60 с, найден в ТЗ 1.15и §2.3)."""
+        import asyncio
         code = await child.wait_async(CHILD_DEADLINE)
         await child.wait_stderr_async(CHILD_DEADLINE)
+
+        async def drain():
+            while await child.channel().pop_bytes_async() is not None:
+                pass
+        await asyncio.wait_for(drain(), CHILD_DEADLINE)
         return code, child.stderr_tail.decode('utf-8', 'replace')

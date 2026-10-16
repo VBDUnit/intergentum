@@ -15,13 +15,18 @@
   «модуль, имя своей публичной функции» на сторону и получает затенённое как `base` — зовёт его 0..n раз, с прежним
   или изменённым сообщением (цепочка, как override при наследовании). Зовётся через ядро
   (`kernel_call_module_function_*`) — кадр затеняющего, виновник ошибки — он.
+- **Второй уровень** (ТЗ 1.15и, пакет А): правки, удаления, вставки и пачечные замены ленты корневой — изменениями
+  ленты ядра (`feed_changes` над `MESSAGE_CHANGED_EVENTS`) в ту же проекцию `offer_change`, тем же правилом автора
+  (правка и вставка — только сообщений самой корневой; удаление — любого: у собеседника чужого нет — тишина); вход —
+  дверью ядра `kernel_apply_feed_change_atomic` в ленту корневой, вставка — от `stdin`, как добавление. Своей механики
+  нет: анти-эхо, порядок, потолок и схлопывание — у проекции.
 - **Лента старта и финал тула** кладутся ядром без событий «добавлено» — их отдаёт сам модуль: ленту старта сразу
   после создания корневой (ровно столько сообщений, сколько положено при создании, — дублей с обработчиком нет по
   построению), финал — по событию «тул завершил исполнение».
 """
 import dataclasses
 
-from kernel.activities import added_messages
+from kernel.activities import FEED_EDITED, FEED_REMOVED, added_messages, feed_changes
 from kernel.channels.projection import OVERFLOW_EVICT_OLDEST, OVERFLOW_REFUSE_NEW, OutboxPolicy, ProjectionReports
 from kernel.entities.message import Message, ServiceAuthor
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
@@ -33,7 +38,8 @@ def make_projection(ctx, settings):
     overflow = OVERFLOW_REFUSE_NEW if settings.stdio.overflow_policy == schema.REFUSE_NEW else OVERFLOW_EVICT_OLDEST
     return ctx.kernel_create_feed_projection_atomic(OutboxPolicy(settings.stdio.queue_size, overflow),
                                                     ProjectionReports(overflow=_overflowed, not_sent=_not_sent),
-                                                    deliver=deliver_from_channel, on_input_end=_input_ended)
+                                                    deliver=deliver_from_channel, on_input_end=_input_ended,
+                                                    deliver_change=deliver_change_from_channel)
 
 
 def _overflowed(limit, evicted):
@@ -157,6 +163,24 @@ def on_feed_added(payload):
     return None
 
 
+def on_feed_changed(payload):
+    """Синхронный обработчик изменения ленты: изменения ленты корневой главной комнаты — наружу вторым уровнем по
+    правилу автора; удаление — без проверки автора (у удалённого по пачке автора не узнать, а лишнее удаление у
+    собеседника — тишина)."""
+    if state.PROJECTION is None:
+        return None
+    pair = _projected_pair()
+    if pair is None:
+        return None
+    root = pair[1]
+    for activity_id, change in feed_changes(payload):
+        if activity_id not in pair:
+            continue
+        if change.kind == FEED_REMOVED or change.message.author == root:
+            state.PROJECTION.offer_change(change)
+    return None
+
+
 def on_tool_finished(payload):
     """Финал корневой-тула кладётся без событий «добавлено» (арх 020 §2 шаг 3): его берёт «завершила исполнение» —
     последнее сообщение ленты корневой; у исхода «void» финального сообщения нет."""
@@ -201,6 +225,18 @@ def add_from_channel(message):
     if root is None or not state.CTX.kernel_activity_exists_atomic(root):
         return None
     return state.CTX.kernel_add_message_if_absent_atomic(root, _as_stdin(message))
+
+
+def deliver_change_from_channel(change):
+    """Вход второго уровня (флаг проекции уже стоит): изменение ленты собеседника — в ленту корневой дверью ядра;
+    вставленное сообщение — от `stdin`, как добавленное (`_as_stdin`)."""
+    root = projected_root()
+    ctx = state.CTX
+    if root is None or not ctx.kernel_activity_exists_atomic(root):
+        return None
+    if change.message is not None and change.kind != FEED_EDITED:
+        change = dataclasses.replace(change, message=_as_stdin(change.message))
+    return ctx.kernel_apply_feed_change_atomic(root, change)
 
 
 def _input_ended():
