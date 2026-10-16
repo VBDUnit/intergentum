@@ -39,6 +39,9 @@ class MessagePayload(EventPayload):
     message_id: Identifier | None = None
     message: Message | None = None
     position: int | None = None
+    #: У добавления и вставки — id сообщения, после которого легло новое (`None` — оно первое в ленте): якорь вставки
+    #: для зеркала (номера позиций у ленты и её зеркала не совпадают; ТЗ 1.15и, вердикт по вставкам).
+    anchor_id: Identifier | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
@@ -48,6 +51,10 @@ class MessagesPayload(EventPayload):
     items: tuple = ()
     activity_id: Identifier | None = None
     message_ids: tuple = ()
+    #: У пачечной замены во «после»: id удалённых сообщений и id сообщения перед заменённым куском (`None` — кусок был
+    #: в начале ленты); ТЗ 1.15и, вердикт по пачкам — зеркалу нужно знать, что убрать и куда класть новые.
+    removed_ids: tuple = ()
+    anchor_id: Identifier | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
@@ -63,16 +70,63 @@ class MessageChangePayload(EventPayload):
 
 
 def added_messages(payload):
-    """Пары `(activity_id, message)` события добавления в ленту — одиночной операции (`MessagePayload`; у
-    «заменить или добавить» ветка замены несёт `MessageChangePayload` с тем же сообщением) и пачки (`MessagesPayload`)
-    одинаково, в порядке операции; событие без сообщения — пусто. Один разбор на всех подписчиков
-    `MESSAGE_ADDED_EVENTS` (ТЗ 1.15ж, пакет 1.5: N-02)."""
+    """Пары `(activity_id, message)` события добавления в ленту — одиночной операции (`MessagePayload`) и пачки
+    (`MessagesPayload`) одинаково, в порядке операции; событие без сообщения — пусто. Один разбор на всех подписчиков
+    `MESSAGE_ADDED_EVENTS` (ТЗ 1.15ж, пакет 1.5: N-02). Ветка замены у «заменить или добавить» несёт
+    `MessageChangePayload` — это правка, не добавление (ТЗ 1.15и): здесь пусто, её разбирает `feed_changes`."""
     if isinstance(payload, MessagesPayload):
         return tuple(payload.items)
-    if isinstance(payload, (MessagePayload, MessageChangePayload)):
+    if isinstance(payload, MessagePayload):
         return ((payload.activity_id, payload.message),) if payload.message is not None else ()
+    if isinstance(payload, MessageChangePayload):
+        return ()
     raise TypeError(f'нагрузка события добавления — MessagePayload, MessageChangePayload или MessagesPayload, '
                     f'получено {type(payload).__name__}')
+
+
+#: Виды изменения ленты для зеркала (ТЗ 1.15и, пакет А): правка — конечный вид сообщения; удаление — по id;
+#: вставка — сообщение и якорь (id, после которого оно легло; `None` — в начало).
+FEED_EDITED = 'edited'
+FEED_REMOVED = 'removed'
+FEED_INSERTED = 'inserted'
+FEED_CHANGE_KINDS = (FEED_EDITED, FEED_REMOVED, FEED_INSERTED)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class FeedChange:
+    """Изменение ленты, кроме добавления в конец, — второй уровень канала между мирами (объект 0x040A,
+    `kernel/channels/kinds.py`). Чья лента — не поле: получатель адресует свою (как при накате хвоста в зеркало).
+    `message` у правки — живое сообщение ленты отправителя: конечный вид укладывается при отправке, поэтому несколько
+    правок подряд, ещё лежащих в очереди, сходятся в одну (схлопывание хвоста очереди)."""
+
+    kind: str
+    message_id: Identifier
+    message: Message | None = None
+    anchor_id: Identifier | None = None
+
+    def __post_init__(self):
+        if self.kind not in FEED_CHANGE_KINDS:
+            raise ValueError(f'вид изменения ленты — один из {FEED_CHANGE_KINDS}, получено {self.kind!r}')
+        if not isinstance(self.message_id, Identifier):
+            raise TypeError(f'id сообщения изменения — Identifier, получено {type(self.message_id).__name__}')
+        if (self.message is None) != (self.kind == FEED_REMOVED):
+            raise ValueError(f'изменение «{self.kind}»: сообщение есть у правки и вставки и только у них')
+        if self.message is not None and self.message.id != self.message_id:
+            raise ValueError(f'изменение «{self.kind}»: id {self.message_id.value} не совпадает с id сообщения '
+                             f'{self.message.id.value}')
+        if self.anchor_id is not None and (self.kind != FEED_INSERTED or not isinstance(self.anchor_id, Identifier)):
+            raise ValueError('якорь — Identifier и только у вставки')
+
+    @property
+    def id(self):
+        """Id сообщения, которого касается изменение: по нему изменение видно в докладах, как сообщение."""
+        return self.message_id
+
+    def absorbs(self, newer):
+        """Более поздняя правка того же живого сообщения ничего не добавляет к этой, ещё не отправленной: конечный вид
+        уложится при отправке (схлопывание правок при стриминге, ТЗ 1.15и)."""
+        return (self.kind == FEED_EDITED and isinstance(newer, FeedChange) and newer.kind == FEED_EDITED
+                and newer.message is self.message)
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)

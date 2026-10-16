@@ -13,6 +13,7 @@ kernel_function = [
     "kernel_adopt_block_atomic",
     "kernel_advance_world_epoch_atomic",
     "kernel_append_chunk_atomic",
+    "kernel_apply_feed_change_atomic",
     "kernel_apply_snapshot_to_room_async",
     "kernel_assertion_exists_atomic",
     "kernel_assertion_tree_has_async_nodes_atomic",
@@ -1899,7 +1900,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 297
+kernel_function = 298
 kernel_class = 28
 global_variable = 5
 act = 123
@@ -1913,4 +1914,4 @@ meta_key = 71
 setting = 415
 notification = 191
 module = 43
-conflicts = 37
+conflicts = 38

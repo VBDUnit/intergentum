@@ -34,7 +34,8 @@ from kernel.acts.errors import TalonError
 from kernel.blocks.errors import BlockError
 from kernel.channels.errors import ChannelOverflowError, NoRouteError
 from kernel.atomic import detached_context
-from kernel.channels.kinds import KERNEL_KINDS, OWNER_KINDS
+from kernel.activities.model import FeedChange
+from kernel.channels.kinds import FEED_KINDS, KERNEL_KINDS, OWNER_KINDS
 from kernel.channels.scopes import SCOPE_WORLD
 from kernel.entities.identifiers import RoomId
 from kernel.entities.message import Message
@@ -43,7 +44,7 @@ from kernel.serialization.structural import (BODY_FILE_REF, KernelUnpackContext,
 from kernel.tasks import report_failed_task, schedule_or_defer_detached_kernel_task
 from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR,
                               KIND_MESSAGE, KIND_OBJECT, NativeTransportProtocol, TextTransportProtocol, TransportClosedError,
-                              TransportProtocolError)
+                              TransportCapabilityError, TransportProtocolError)
 from kernel.transport.protocol import describe_losses, screen_units
 from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
@@ -312,8 +313,8 @@ class WorldChannel:
         self._manager.notify_warning('channels.decode_diagnostic', f'канал «{self.name}»: {text}')
 
     def _deliver(self, unit):
-        if unit.kind == KIND_MESSAGE:
-            self._accept_message(unit.value)
+        if unit.kind == KIND_MESSAGE or isinstance(unit.value, FEED_KINDS):
+            self._accept_message(unit.value)        # изменение ленты — в ящик сообщений: порядок с ними один
         elif isinstance(unit.value, KERNEL_KINDS):
             self._manager.on_kernel_object(self, unit.value)
         elif isinstance(unit.value, OWNER_KINDS):
@@ -468,7 +469,20 @@ class WorldChannel:
                 continue                             # ядро умерло между квантами: следующий круг поднимет «закрыт»
 
     async def pop_message_async(self):
-        """Следующее сообщение собеседника; принятое до конца потока отдаётся, затем — `TransportClosedError`."""
+        """Следующее сообщение собеседника; принятое до конца потока отдаётся, затем — `TransportClosedError`.
+        Изменение ленты (`FeedChange`), пришедшее потребителю, который читает только сообщения, — WARNING и мимо:
+        его разбирает проекция ленты (`pop_feed_unit_async`)."""
+        while True:
+            item = await self._pop(self._messages)
+            if not isinstance(item, FeedChange):
+                return item
+            self._manager.notify_warning('channels.unknown_object',
+                                         f'канал «{self.name}»: изменение ленты «{item.kind}» сообщения '
+                                         f'{item.message_id.value} у потребителя одних сообщений — выброшено')
+
+    async def pop_feed_unit_async(self):
+        """Следующая единица ленты собеседника в порядке прихода — сообщение или изменение ленты (`FeedChange`);
+        принятое до конца потока отдаётся, затем — `TransportClosedError`."""
         return await self._pop(self._messages)
 
     async def pop_owner_object_async(self):
@@ -503,6 +517,30 @@ class WorldChannel:
             for hold in holds:
                 hold.release()
             raise
+        self._outgoing.enqueue(data)
+        self._work.set()
+
+    async def send_feed_change_async(self, change):
+        """Уложить изменение ленты объектом протокола и поставить в очередь писателя вслед за сообщениями (порядок с
+        ними один); тела — режимами протокола (байтами), без ссылок на файлы. Протокол без объектов —
+        `TransportCapabilityError`; очередь полна — `ChannelOverflowError`, как у сообщений."""
+        if not isinstance(change, FeedChange):
+            raise TypeError(f'изменение ленты — FeedChange, получено {type(change).__name__}')
+        if self.is_closed:
+            raise self._closed_error()
+        if not self.carries_objects:
+            raise TransportCapabilityError(f'канал «{self.name}»: протокол {self.protocol_kind} объектов не везёт — '
+                                           f'изменения ленты ему не отправить')
+        if self._outgoing.size() >= self._write_limit:
+            self._manager.notify_warning('channels.write_queue_overflow',
+                                         f'канал «{self.name}»: очередь записи {self._write_limit} сообщений полна — '
+                                         f'собеседник не успевает читать')
+            raise ChannelOverflowError(f'канал «{self.name}»: очередь записи полна ({self._write_limit} сообщений)')
+        data, holds = await self.protocol.encode_object_async(change)
+        for hold in holds:                           # режимы протокола — байты: держать нечего (страховка)
+            hold.release()
+        if self.is_closed:
+            raise self._closed_error()
         self._outgoing.enqueue(data)
         self._work.set()
 

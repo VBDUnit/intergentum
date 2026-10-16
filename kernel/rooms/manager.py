@@ -10,7 +10,7 @@
 import dataclasses
 
 from kernel import system_acts
-from kernel.activities import MESSAGE_ADDED_EVENTS, added_messages
+from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS, added_messages, feed_changes
 from kernel.activities.errors import ActivityParamsError, IsolationNotSupportedError
 from kernel.atomic import atomic_operation
 from kernel.channels.kinds import LaunchParams
@@ -26,8 +26,10 @@ from sync.collections_rw import ReadWriteDict
 
 #: Перекачка вниз подписана на события «после» всех операций, кладущих сообщение в ленту (030 §4.2 шаг 7: «сообщения,
 #: добавляемые в ленту комнаты-у-родителя»), — перечень один у менеджера активностей, из объявлений операций, пачка
-#: в том числе (ТЗ 1.15ж, пакет 1.5). Удаления и замены не зеркалируются (ТЗ 1.14 §1 п.13).
+#: в том числе (ТЗ 1.15ж, пакет 1.5). Прочие изменения ленты оболочки (правки, удаления, вставки, пачечные замены) —
+#: вторым уровнем, объектом `FeedChange` (ТЗ 1.15и, пакет А; было — не зеркалились, ТЗ 1.14 §1 п.13).
 ADD_EVENTS = MESSAGE_ADDED_EVENTS
+CHANGE_EVENTS = MESSAGE_CHANGED_EVENTS
 #: Сколько исходов вышедших детей помнить для диагностики (код выхода по комнате): последние 256.
 FINISHED_MEMORY = 256
 
@@ -54,8 +56,10 @@ class KernelRoomManager(KernelSubsystem):
     def _start(self):
         self._kernel.activities.attach_remote_rooms(self)      # вердикт 2.9: удалённую комнату оркеструют комнаты
         events = self._kernel.events
-        self._subscriptions = tuple(events.kernel_subscribe_atomic(name, self._on_added, FORM_SYNC)
-                                    for name in ADD_EVENTS)
+        self._subscriptions = (tuple(events.kernel_subscribe_atomic(name, self._on_added, FORM_SYNC)
+                                     for name in ADD_EVENTS)
+                               + tuple(events.kernel_subscribe_atomic(name, self._on_changed, FORM_SYNC)
+                                       for name in CHANGE_EVENTS))
 
     def _shutdown(self):
         self._kernel.activities.attach_remote_rooms(None)      # комнат больше нет — оболочки строить некому
@@ -220,6 +224,14 @@ class KernelRoomManager(KernelSubsystem):
             room = self.remote_room_of(activity_id)
             if room is not None:
                 room.offer_down(message)
+        return None
+
+    def _on_changed(self, payload):
+        """Синхронный обработчик под замком: изменения ленты оболочки — вниз вторым уровнем, в порядке операции."""
+        for activity_id, change in feed_changes(payload):
+            room = self.remote_room_of(activity_id)
+            if room is not None:
+                room.offer_change(change)
         return None
 
     def remote_room_of(self, room_id):

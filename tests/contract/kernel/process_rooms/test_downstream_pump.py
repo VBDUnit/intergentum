@@ -10,7 +10,8 @@
 import asyncio
 
 from kernel.activities import ACTIVITY_DELETED_EVENT, MESSAGE_ADDED_EVENTS, added_messages
-from kernel.activities.model import MessageChangePayload, MessagePayload, MessagesPayload
+from kernel.activities.model import FEED_EDITED, FeedChange, MessageChangePayload, MessagePayload, MessagesPayload
+from kernel.entities.message import Message
 from kernel.entities.activity import ToolLaunchParams
 from kernel.launch_config import LaunchConfiguration
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
@@ -67,10 +68,11 @@ class BatchAndOrderTest(_PumpMixin, ChannelsContractCase):
 
     def test_the_kernel_tuple_of_adding_events_covers_every_declared_adding_operation(self):
         from kernel.events.declared import declared_operation_events
+        # Вставки в середину — не добавления: они едут вторым уровнем с якорем (ТЗ 1.15и; test_feed_changes.py).
         adding = {f'after_{operation}' for name, _scope, operation in declared_operation_events()
                   if name.startswith('after_') and any(part in operation for part in
-                                                       ('add_message', 'add_multi', 'insert_message',
-                                                        'replace_or_add', 'tool_call_message'))}
+                                                       ('add_message', 'add_multi', 'replace_or_add',
+                                                        'tool_call_message'))}
         self.assertEqual(set(MESSAGE_ADDED_EVENTS), adding)
         self.assertEqual(len(set(MESSAGE_ADDED_EVENTS)), len(MESSAGE_ADDED_EVENTS))
         self.assertEqual(ACTIVITY_DELETED_EVENT, 'after_kernel_delete_activity_atomic')
@@ -83,17 +85,19 @@ class BatchAndOrderTest(_PumpMixin, ChannelsContractCase):
         self.assertEqual(added_messages(MessagePayload(activity_id=room_id, message=None)), ())
         self.assertEqual(added_messages(MessagesPayload(items=((room_id, one), (room_id, two)))),
                          ((room_id, one), (room_id, two)))
-        # «Заменить или добавить» в ветке замены — нагрузка изменения с тем же сообщением: уходит ребёнку, как раньше.
+        # «Заменить или добавить» в ветке замены — правка, не добавление (ТЗ 1.15и): ребёнку она едет вторым уровнем,
+        # иначе получатель отбросил бы её по уже известному id и стороны молча разошлись бы.
         self.assertEqual(added_messages(MessageChangePayload(activity_id=room_id, message_id=one.id, message=one,
-                                                             data_changed=True, change='replace or add')),
-                         ((room_id, one),))
+                                                             data_changed=True, change='replace or add')), ())
         with as_module('tester'):
             replaced = text('замена')
             kernel.activities.kernel_add_message_atomic(room_id, one)
             kernel.activities.kernel_replace_or_add_message_atomic(room_id, one.id, replaced)
         queued = kernel.rooms.remote_room_of(room_id).outbox_snapshot()
         self.assertEqual([m.id for m in queued], [one.id, one.id], 'замена сохраняет id: ребёнку едет то же сообщение')
-        self.assertEqual(queued[1].chunks_non_atomic()[0].text, 'замена')
+        self.assertIsInstance(queued[0], Message)
+        self.assertEqual((type(queued[1]), queued[1].kind), (FeedChange, FEED_EDITED), 'вторым — правка, не сообщение')
+        self.assertEqual(queued[1].message.chunks_non_atomic()[0].text, 'замена')
 
     def test_a_thread_adding_under_the_lock_while_the_loop_calls_begin_loses_nothing(self):
         """Поток А добавляет сообщения под `KernelLock` (каждое добавление — атомарная операция), поток теста в это

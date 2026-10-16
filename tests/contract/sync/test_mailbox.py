@@ -236,6 +236,25 @@ class MailboxQueueTest(SyncAsyncContractCase):
         for producer in range(PRODUCERS):
             self.assertEqual([i for p, i in received if p == producer], list(range(POSTS)))
 
+    def test_post_bounded_absorbs_into_the_last_item_only(self):
+        """ТЗ 1.15и (вердикт по стримингу): посылку поглощает последняя лежащая, если та о том же
+        (`absorbed_by(последняя)`) — порядок не меняется, поглощать можно только хвост."""
+        box = Mailbox('test.box', quantum=QUANTUM)
+        same = lambda item: lambda last: last == item
+        for item in ('a', 'a', 'b', 'a', 'a'):
+            self.assertEqual(box.post_bounded(item, 92, evict_oldest=False, absorbed_by=same(item)), (True, None))
+        self.assertEqual(box.snapshot(), ('a', 'b', 'a'))
+
+    async def test_absorption_is_atomic_under_many_threads(self):
+        """Проверка хвоста и постановка — одна операция: конкурентные одинаковые посылки оставляют одну."""
+        box = Mailbox('test.box', quantum=QUANTUM)
+        handles = [spawn_thread(lambda: [box.post_bounded('x', 1992, evict_oldest=False,
+                                                          absorbed_by=lambda last: last == 'x') for _ in range(POSTS)],
+                                sanity=deadline_sanity(), name=f'poster-{p}') for p in range(PRODUCERS)]
+        for handle in handles:
+            await handle.result_async(deadline_sanity(), QUANTUM)
+        self.assertEqual(box.snapshot(), ('x',))
+
     async def test_post_bounded_evicts_or_refuses_atomically_under_many_threads(self):
         """Потолок держится и при конкурентных посылках: проверка размера и постановка — одна операция (ТЗ 1.15ж,
         пакет 4.12: очередь вывода проекции ленты)."""

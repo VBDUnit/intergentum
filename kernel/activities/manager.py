@@ -36,8 +36,9 @@ from kernel.activities.errors import (ActivityNotFoundError, ActivityParamsError
                                       RootActivityError)
 from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MERGE_SILENT, MERGE_STRICT, META_MODES,
                                      PUBLIC_REPLACE_REST_MERGE, REPLACE_ALL, ActivityDeletePayload, ActivityPayload,
-                                     MessageChangePayload, MessagePayload, MessagesPayload, MetaMergeReport,
-                                     first_message_parts, format_tool_call)
+                                     FEED_EDITED, FEED_INSERTED, FEED_REMOVED, FeedChange, MessageChangePayload,
+                                     MessagePayload, MessagesPayload, MetaMergeReport, first_message_parts,
+                                     format_tool_call)
 from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
                            long_atomic_operation, tighten_deadline)
 from kernel.entities import epoch as world_epoch
@@ -101,8 +102,44 @@ DELETE_ROOM = declare_operation_events('kernel_delete_room_long_atomic')
 #: процессных комнат, выход бутстрапа): выводится из объявлений, не из литералов, и дополняется вместе с ними
 #: (ТЗ 1.15ж, пакет 1.5: CH-08, B-02, N-02). Замены и удаления — не добавления. Нагрузка одиночных — `MessagePayload`,
 #: пачки — `MessagesPayload`; разбирать их одинаково — `added_messages` из `kernel.activities.model`.
-MESSAGE_ADDED_EVENTS = (ADD[1], ADD_IF_ABSENT[1], ADD_MULTI[1], INSERT_AFTER[1], INSERT_AT[1], REPLACE_OR_ADD[1],
-                        TOOL_CALL[1])
+MESSAGE_ADDED_EVENTS = (ADD[1], ADD_IF_ABSENT[1], ADD_MULTI[1], REPLACE_OR_ADD[1], TOOL_CALL[1])
+#: События «после» всех прочих операций, меняющих ленту или сообщение (ТЗ 1.15и, пакет А): правки, удаления, вставки в
+#: середину (позиция у ленты и зеркала разная — вставка едет вторым уровнем с якорем), пачечные замены. Разбор нагрузок —
+#: `feed_changes`. «Заменить или добавить» — в обоих перечнях: ветка добавления — добавление, ветка замены — правка (по
+#: виду нагрузки). Замена зеркала целиком — не здесь: её применил собеседник, обратно она не едет.
+MESSAGE_CHANGED_EVENTS = (INSERT_AFTER[1], INSERT_AT[1], REPLACE_CONTENT[1], REPLACE_OR_ADD[1], REPLACE_RANGE[1],
+                          REPLACE_BY_META[1], REPLACE_BY_INDEXES[1], REMOVE[1], APPEND_CHUNK[1], INSERT_CHUNK[1],
+                          REMOVE_CHUNK[1], ATTACH_CHUNK[1], CHANGE_META[1], CONCATENATE[1])
+def feed_changes(payload):
+    """Пары `(activity_id, FeedChange)` события из `MESSAGE_CHANGED_EVENTS`, в порядке операции. Один разбор на всех
+    подписчиков: правка сообщения (нагрузка изменения) — конечный вид; удаление и вставка (нагрузка сообщения) — по
+    имени события; пачечная замена — удаления по id, затем вставки цепочкой якорей от сообщения перед куском."""
+    if isinstance(payload, MessageChangePayload):
+        if payload.message is None:
+            return ()
+        return ((payload.activity_id, FeedChange(FEED_EDITED, payload.message.id, payload.message)),)
+    if isinstance(payload, MessagePayload):
+        if payload.event == REMOVE[1]:
+            return ((payload.activity_id, FeedChange(FEED_REMOVED, payload.message_id)),)
+        if payload.event == REPLACE_OR_ADD[1]:
+            return ()                                  # ветка добавления — первым уровнем (`added_messages`)
+        if payload.event in (INSERT_AFTER[1], INSERT_AT[1]):
+            message = payload.message
+            return ((payload.activity_id, FeedChange(FEED_INSERTED, message.id, message, payload.anchor_id)),)
+        raise TypeError(f'событие {payload.event!r} — не изменение ленты: нагрузку сообщения разбирают удаление и '
+                        f'вставки')
+    if isinstance(payload, MessagesPayload):
+        activity_id = payload.activity_id
+        out = [(activity_id, FeedChange(FEED_REMOVED, removed)) for removed in payload.removed_ids]
+        anchor = payload.anchor_id
+        for item_activity, message in payload.items:
+            out.append((item_activity, FeedChange(FEED_INSERTED, message.id, message, anchor)))
+            anchor = message.id
+        return tuple(out)
+    raise TypeError(f'нагрузка события изменения ленты — MessageChangePayload, MessagePayload или MessagesPayload, '
+                    f'получено {type(payload).__name__}')
+
+
 #: Событие «активность удалена» — для тех, кто ждёт смерти корневой (бутстрап).
 ACTIVITY_DELETED_EVENT = DELETE[1]
 
@@ -1005,6 +1042,63 @@ class KernelActivityManager(KernelSubsystem):
                      data=False, meta=True)
         return None
 
+    @atomic_operation('activities.apply_feed_change')
+    def kernel_apply_feed_change_atomic(self, activity_id, change):
+        """Изменение ленты от собеседника по каналу между мирами (`FeedChange`, ТЗ 1.15и, пакет А) — штатными
+        операциями ленты, теми же, что у наката хвоста снимка в зеркало (правка — `kernel_pour_message_content_atomic`,
+        удаление — `kernel_remove_message_atomic`), со своими парами событий. Вернуть, применено ли.
+
+        Правка того, чего нет (сообщение пришло мимо канала или уже удалено), — WARNING `activities.feed_change_orphan`
+        и мимо; удаление того, чего нет, — тишина (удаление идемпотентно); вставка уже лежащего — мимо (сверка по id,
+        как у «добавить, если нет»); якоря вставки нет — в конец с тем же WARNING. Время сообщения из канала
+        сохраняется (у зеркала время собеседника). Лента — только главной комнаты процесса (или её корневой) либо
+        оболочки удалённой комнаты: это ленты, которые зеркалят друг друга по каналу."""
+        if not isinstance(change, FeedChange):
+            raise TypeError(f'изменение ленты — FeedChange, получено {type(change).__name__}')
+        activity = self._activity(activity_id)
+        if not self._mirrors_a_channel(activity):
+            raise ActivityParamsError(f'{activity_id.value}: изменения по каналу применяются только к ленте главной '
+                                      f'комнаты процесса и к оболочке удалённой комнаты')
+        present = activity._feed.index_of(change.message_id) is not None
+        if change.kind == FEED_REMOVED:
+            if present:
+                self.kernel_remove_message_atomic(activity_id, change.message_id)
+            return present
+        if change.kind == FEED_EDITED:
+            if not present:
+                self._feed_change_orphan(activity_id, change, f'правка сообщения {change.message_id.value}, которого '
+                                                              f'в ленте нет')
+                return False
+            self.kernel_pour_message_content_atomic(activity_id, change.message)
+            return True
+        if present:
+            return False
+        anchor = change.anchor_id
+        if anchor is None:
+            self._add(INSERT_AT, activity_id, change.message, 0, keep_time=True)
+        elif activity._feed.index_of(anchor) is not None:
+            self._add(INSERT_AFTER, activity_id, change.message, None, anchor=anchor, keep_time=True)
+        else:
+            self._feed_change_orphan(activity_id, change, f'вставка {change.message_id.value} после {anchor.value}, '
+                                                          f'которого в ленте нет — легла в конец')
+            self._add(INSERT_AT, activity_id, change.message, activity._feed.length(), keep_time=True)
+        return True
+
+    def _mirrors_a_channel(self, activity):
+        if isinstance(activity, RemoteRoomActivity):
+            return True
+        main = self._main_room
+        if main is None:
+            return False
+        if activity.id == main:
+            return True
+        found, room = self._registry.try_get(main)
+        return found and room.root_id == activity.id
+
+    def _feed_change_orphan(self, activity_id, change, what):
+        self._notify(SEVERITY_WARNING, 'activities.feed_change_orphan',
+                     f'лента {activity_id.value}: изменение по каналу «{change.kind}» не нашло адресата — {what}')
+
     @atomic_operation('activities.get_all')
     def kernel_get_all_activities_atomic(self):
         """Кортеж всех живых активностей на момент (снимок реестра) — вливанию снимка для осей слияния и предочистки;
@@ -1478,8 +1572,16 @@ class KernelActivityManager(KernelSubsystem):
                                                        position=position))
         self._place(activity, message, index, keep_time=keep_time)
         self._emit_after(pair, lambda: MessagePayload(activity_id=activity_id, message_id=message.id, message=message,
-                                                      position=position))
+                                                      position=position, anchor_id=self._id_before(activity, position)))
         return message.id
+
+    @staticmethod
+    def _id_before(activity, position):
+        """Id сообщения перед позицией `position` ленты (`None` — позиция первая): якорь для зеркала."""
+        if position <= 0:
+            return None
+        found, message = activity._feed.try_get_at(position - 1)
+        return message.id if found else None
 
     @atomic_operation('activities.add_message')
     def kernel_add_message_atomic(self, activity_id, message):
@@ -1790,7 +1892,8 @@ class KernelActivityManager(KernelSubsystem):
         new_ids = tuple(message.id for message in new_messages)
         self._mutations.increment()
         self._emit_after(pair, lambda: MessagesPayload(activity_id=activity.id, items=tuple((activity.id, m) for m in new_messages),
-                                                       message_ids=new_ids))
+                                                       message_ids=new_ids, removed_ids=old_ids,
+                                                       anchor_id=self._id_before(activity, start)))
         return new_ids
 
     @atomic_operation('activities.replace_mirror_feed')
@@ -1855,7 +1958,9 @@ class KernelActivityManager(KernelSubsystem):
         new_ids = tuple(message.id for message in new_messages)
         self._mutations.increment()
         self._emit_after(REPLACE_BY_META, lambda: MessagesPayload(activity_id=activity_id, message_ids=new_ids,
-                                                                  items=tuple((activity_id, m) for m in new_messages)))
+                                                                  items=tuple((activity_id, m) for m in new_messages),
+                                                                  removed_ids=matched_ids,
+                                                                  anchor_id=self._id_before(activity, first)))
         return new_ids
 
     @atomic_operation('activities.replace_messages_by_indexes')

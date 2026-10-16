@@ -593,6 +593,10 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_add_message_if_absent_atomic, activity_id, message)
 
     @atomic_door
+    def kernel_apply_feed_change_atomic(self, activity_id, change):
+        return self._invoke(self._kernel.activities.kernel_apply_feed_change_atomic, activity_id, change)
+
+    @atomic_door
     def kernel_add_multi_messages_atomic(self, pairs):
         return self._invoke(self._kernel.activities.kernel_add_multi_messages_atomic, pairs)
 
@@ -902,10 +906,11 @@ class ModuleContext:
         return result
 
     @atomic_door
-    def kernel_create_feed_projection_atomic(self, policy, reports, deliver=None, on_input_end=None):
+    def kernel_create_feed_projection_atomic(self, policy, reports, deliver=None, on_input_end=None,
+                                             deliver_change=None):
         # Журнала нет: проекция живёт на захвате канала и снимается вместе с ним.
         return self._invoke(self._kernel.channels.kernel_create_feed_projection_atomic, policy, reports, deliver,
-                            on_input_end)
+                            on_input_end, deliver_change)
 
 
     # --- rules ---

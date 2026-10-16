@@ -90,6 +90,20 @@ class StdioHandleContext:
         self._check()
         await self._channel.send_message_async(message)
 
+    @property
+    def carries_objects(self):
+        """Протокол канала везёт объекты — а с ними и изменения ленты (второй уровень зеркала, ТЗ 1.15и)."""
+        return self._channel.carries_objects
+
+    async def pop_feed_unit_async(self):
+        """Следующая единица ленты собеседника — сообщение или изменение ленты (`FeedChange`) в порядке прихода."""
+        self._check()
+        return await self._channel.pop_feed_unit_async()
+
+    async def send_feed_change_async(self, change):
+        self._check()
+        await self._channel.send_feed_change_async(change)
+
     async def pop_owner_object_async(self):
         """Следующий владельческий объект: `LaunchParams` (заказ комнаты) или `Finish` (просьба завершиться)."""
         self._check()
