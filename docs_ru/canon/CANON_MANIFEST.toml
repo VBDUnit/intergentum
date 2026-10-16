@@ -7,7 +7,7 @@
 "docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "267a2b72e216dc3b21c6c0ea007e5165"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "25ec4eb33711d735e295274ae33959af"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "30321f5380d02070e94cb745f6e82ac9"
-"docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "a58585bc71cbecffea63f6cb3592b268"
+"docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "ce7120659b1bb3632cd646c91ffbf06e"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "b2af7a90c90f1e77adbb63ad2ba15959"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "2ea726203bff5ebcf36f7029f1da86cb"
@@ -419,4 +419,9 @@ files = 151
 [[history]]
 date = "2026-10-16"
 verdict = "Канон 1.15и: зеркало ленты вторым уровнем (FeedChange 0x040A, offer_change/deliver_change, kernel_apply_feed_change_atomic), двери метасловарей и пара событий меты, журнал меты подписчиком, peer_dead после тишины чтения, запрет asyncio.wait_for, absorbed_by — по поручению архитектора 16.10"
+files = 151
+
+[[history]]
+date = "2026-10-16"
+verdict = "006 §3: имя ограниченной постановки очереди — по коду (ReadWriteQueue.enqueue_bounded); несуществующий ConcurrentDict.add_with_ceiling снят — по поручению архитектора 16.10"
 files = 151
