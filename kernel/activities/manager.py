@@ -27,6 +27,7 @@ RW-структуры лент.
 
 import asyncio
 import dataclasses
+import weakref
 
 from kernel import system_acts
 from kernel.action_context import (FRAME_TOOL_BODY, KERNEL_IDENTITY, action_context_snapshot, current_identity,
@@ -115,7 +116,7 @@ MESSAGE_ADDED_EVENTS = (ADD[1], ADD_IF_ABSENT[1], ADD_MULTI[1], REPLACE_OR_ADD[1
 #: виду нагрузки). Замена зеркала целиком — не здесь: её применил собеседник, обратно она не едет.
 MESSAGE_CHANGED_EVENTS = (INSERT_AFTER[1], INSERT_AT[1], REPLACE_CONTENT[1], REPLACE_OR_ADD[1], REPLACE_RANGE[1],
                           REPLACE_BY_META[1], REPLACE_BY_INDEXES[1], REMOVE[1], APPEND_CHUNK[1], INSERT_CHUNK[1],
-                          REMOVE_CHUNK[1], ATTACH_CHUNK[1], CHANGE_META[1], CONCATENATE[1])
+                          REMOVE_CHUNK[1], ATTACH_CHUNK[1], CHANGE_META[1], CONCATENATE[1], CHANGE_CHUNK_META[1])
 def feed_changes(payload):
     """Пары `(activity_id, FeedChange)` события из `MESSAGE_CHANGED_EVENTS`, в порядке операции. Один разбор на всех
     подписчиков: правка сообщения (нагрузка изменения) — конечный вид; удаление и вставка (нагрузка сообщения) — по
@@ -124,6 +125,9 @@ def feed_changes(payload):
         if payload.message is None:
             return ()
         return ((payload.activity_id, FeedChange(FEED_EDITED, payload.message.id, payload.message)),)
+    if isinstance(payload, MetaChangePayload):           # мета чанка — правка каждого сообщения, где он лежит
+        return tuple((activity_id, FeedChange(FEED_EDITED, message.id, message))
+                     for activity_id, message in payload.placements)
     if isinstance(payload, MessagePayload):
         if payload.event == REMOVE[1]:
             return ((payload.activity_id, FeedChange(FEED_REMOVED, payload.message_id)),)
@@ -160,6 +164,19 @@ ITERATIVE_BATCH = 256
 _identity = current_identity
 
 
+def _with_place(found, entry, chunk, place):
+    if found and entry[0]() is chunk:
+        return True, (entry[0], entry[1] | {place})
+    return True, (weakref.ref(chunk), frozenset((place,)))
+
+
+def _without_place(found, entry, chunk, place):
+    if not found or entry[0]() is not chunk:
+        return found, entry
+    rest = entry[1] - {place}
+    return bool(rest), ((entry[0], rest) if rest else None)
+
+
 class _MessageBinding:
     """Привязка сообщения (и его меты) к ленте: методы-операции объекта и мутации меты уходят в операции менеджера."""
 
@@ -177,6 +194,12 @@ class KernelActivityManager(KernelSubsystem):
     def __init__(self, kernel):
         super().__init__(kernel, 'activities')
         self._registry = ReadWriteDict('activities.registry')
+        #: Где лежит каждый чанк лент (вердикт (а) к мете чанка, ТЗ 1.15и): `id(чанк) → (слабая ссылка, места)`, место —
+        #: `(id активности, id сообщения)`. Ведут укладка, вынимание и правка сообщения — три точки, через которые проходит
+        #: любое изменение ленты, — и снятие активности с реестра (её места уходят разом); правка меты чанка по нему —
+        #: правка каждого сообщения, где чанк лежит. Ссылка на чанк слабая: индекс чанков не держит, а запись чужого
+        #: объекта с тем же `id` отличается по ссылке.
+        self._chunk_places = ConcurrentDict('activities.chunk_places')
         self._children = ReadWriteDict('activities.children')
         self._remote_rooms = None                     # оркестратор удалённых комнат — подсистема комнат (`attach_remote_rooms`)
         self._events = None
@@ -235,6 +258,36 @@ class KernelActivityManager(KernelSubsystem):
         return ((CARRIER_ACTIVITY, self.kernel_change_activity_meta_atomic),
                 (CARRIER_MESSAGE, self._route_message_meta), (CARRIER_CHUNK, self.kernel_change_chunk_meta_atomic))
 
+    def _place_chunks(self, activity_id, message_id, added, removed):
+        """Учесть места чанков сообщения: `added` легли в сообщение, `removed` его покинули (по тождеству объекта —
+        равные по значению чанки разные)."""
+        place = (activity_id, message_id)
+        kept = {id(chunk) for chunk in added}
+        for chunk in removed:
+            if id(chunk) not in kept:
+                self._chunk_places.update_or_remove(id(chunk), lambda found, entry, chunk=chunk: _without_place(
+                    found, entry, chunk, place))
+        gone = {id(chunk) for chunk in removed}
+        for chunk in added:
+            if id(chunk) not in gone:
+                self._chunk_places.update_or_remove(id(chunk), lambda found, entry, chunk=chunk: _with_place(
+                    found, entry, chunk, place))
+
+    def _messages_holding(self, chunk):
+        """`((id активности, сообщение), …)` — где сейчас лежит чанк (живые ленты, сообщение и правда держит его)."""
+        found, entry = self._chunk_places.try_get(id(chunk))
+        if not found or entry[0]() is not chunk:
+            return ()
+        out = []
+        for activity_id, message_id in entry[1]:
+            alive, activity = self._registry.try_get(activity_id)
+            if not alive:
+                continue
+            present, message = activity._feed.try_get(message_id)
+            if present and any(held is chunk for held in message.chunks_non_atomic()):
+                out.append((activity_id, message))
+        return tuple(out)
+
     def _route_message_meta(self, meta, mutation):
         """Дверь меты сообщения: в ленте — изменение сообщения ленты (его пара событий); вне ленты — своя пара."""
         binding = meta.binding
@@ -242,17 +295,18 @@ class KernelActivityManager(KernelSubsystem):
             return self.kernel_change_message_meta_atomic(binding.activity_id, binding.message_id, mutation)
         return self.kernel_change_free_message_meta_atomic(meta, mutation)
 
-    def _change_meta(self, pair, carrier, meta, mutation):
+    def _change_meta(self, pair, carrier, meta, mutation, placements=()):
         """Изменение словаря носителя: «перед» (вето) → мутация под замком словаря со сбором «было → стало» → замок
         словаря отпущен → «после» с изменениями; всё под замком ядра (операция атомарная)."""
         if not isinstance(mutation, MetaMutation):
             raise TypeError('мутация меты — MetaMutation')
         description = mutation.description
-        self._emit_before(pair, lambda: MetaChangePayload(carrier=carrier, meta=meta, change=description))
+        self._emit_before(pair, lambda: MetaChangePayload(carrier=carrier, meta=meta, change=description,
+                                                          placements=placements))
         changes = []
         result = meta.apply_to_store(mutation, changes)
         self._emit_after(pair, lambda: MetaChangePayload(carrier=carrier, meta=meta, change=description,
-                                                         changes=tuple(changes)))
+                                                         changes=tuple(changes), placements=placements))
         return result
 
     @atomic_operation('activities.change_activity_meta')
@@ -269,9 +323,11 @@ class KernelActivityManager(KernelSubsystem):
 
     @atomic_operation('activities.change_chunk_meta')
     def kernel_change_chunk_meta_atomic(self, meta, mutation):
-        """Дверь меты чанка — и вне ленты, и в ней (чанк один на несколько сообщений: носитель — сам чанк). Только
-        ядру."""
-        return self._change_meta(CHANGE_CHUNK_META, meta.container(), meta, mutation)
+        """Дверь меты чанка — и вне ленты, и в ней (чанк один на несколько сообщений: носитель — сам чанк); места
+        чанка в лентах — в нагрузке (`placements`): правка его меты — правка каждого такого сообщения. Только ядру."""
+        chunk = meta.container()
+        placements = self._messages_holding(chunk) if chunk is not None else ()
+        return self._change_meta(CHANGE_CHUNK_META, chunk, meta, mutation, placements)
 
     def _report_scope_leak(self, text):
         self._notify(SEVERITY_WARNING, 'activities.meta_scope_leaked', text)
@@ -389,6 +445,7 @@ class KernelActivityManager(KernelSubsystem):
                        else system_acts.local_datetime())
         feed._insert(index, message)
         message._bind(_MessageBinding(self, activity.id, message.id))
+        self._place_chunks(activity.id, message.id, message.chunks_non_atomic(), ())
         self._mutations.increment()
         hooks = self._snapshot_hooks
         if hooks is not None:
@@ -397,6 +454,7 @@ class KernelActivityManager(KernelSubsystem):
     def _take_out(self, activity, message_id):
         message = activity._feed._remove(message_id)
         if message is not None:
+            self._place_chunks(activity.id, message_id, (), message.chunks_non_atomic())
             message._unbind()
             message._mark_deleted()
             hooks = self._snapshot_hooks
@@ -575,6 +633,10 @@ class KernelActivityManager(KernelSubsystem):
 
     def _unregister(self, activity):
         self._registry.try_remove(activity.id)
+        feed = activity._feed
+        if feed is not None:
+            for message in feed.messages():
+                self._place_chunks(activity.id, message.id, (), message.chunks_non_atomic())
         self._children.try_remove(activity.id)
         if activity.emitter_id is not None:
             found, ids = self._children.try_get(activity.emitter_id)
@@ -1696,7 +1758,11 @@ class KernelActivityManager(KernelSubsystem):
         self._emit_before(pair, payload)
         hooks = self._snapshot_hooks
         before = message.chunk_count_non_atomic() if hooks is not None and append else None
+        chunks_before = message.chunks_non_atomic()
         result = apply()
+        chunks_after = message.chunks_non_atomic()
+        if chunks_after != chunks_before:
+            self._place_chunks(activity.id, message.id, chunks_after, chunks_before)
         self._mutations.increment()
         if hooks is not None:
             hooks.note_message_changed(*self._feed_address(activity), message, before, meta, extend)

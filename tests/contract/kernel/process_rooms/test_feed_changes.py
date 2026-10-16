@@ -19,6 +19,7 @@ from kernel.activities.errors import ActivityParamsError
 from kernel.activities.model import FEED_EDITED, FEED_INSERTED, FEED_REMOVED, FeedChange
 from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.message import Message
 from kernel.events import FORM_SYNC
 from kernel.launch_config import LaunchConfiguration
@@ -35,9 +36,8 @@ NOT_FEED_CHANGES = frozenset(('kernel_create_agent_activity_atomic', 'kernel_cre
                               'kernel_create_launched_room_atomic', 'kernel_delete_activity_atomic',
                               'kernel_delete_room_long_atomic', 'kernel_replace_mirror_feed_atomic',
                               # Двери метасловарей вне ленты (пакет В): мета активности и сообщения вне ленты ленту не
-                              # меняют; мета чанка — открытый вопрос отчёта (чанк один на несколько сообщений).
-                              'kernel_change_activity_meta_atomic', 'kernel_change_free_message_meta_atomic',
-                              'kernel_change_chunk_meta_atomic'))
+                              # меняют. Мета чанка — меняет (каждое сообщение лент, где он лежит), она в кортеже.
+                              'kernel_change_activity_meta_atomic', 'kernel_change_free_message_meta_atomic'))
 APPENDING = frozenset(('kernel_add_message_atomic', 'kernel_add_message_if_absent_atomic',
                        'kernel_add_multi_messages_atomic', 'kernel_replace_or_add_message_atomic',
                        'kernel_add_tool_call_message_atomic'))
@@ -152,6 +152,48 @@ class FeedChangesOfPayloadsTest(_FeedMixin, ChannelsContractCase):
                          [(FEED_REMOVED, messages[1].id, None), (FEED_REMOVED, messages[2].id, None),
                           (FEED_REMOVED, messages[3].id, None),
                           (FEED_INSERTED, new[0].id, messages[0].id), (FEED_INSERTED, new[1].id, new[0].id)])
+
+
+class ChunkMetaInTheMirrorTest(_FeedMixin, ChannelsContractCase):
+    """Вердикт (а) к мете чанка: менеджер лент знает, где лежит каждый чанк (укладка, вынимание, правка сообщения);
+    правка меты чанка — правка каждого сообщения лент, где он лежит, и только их."""
+
+    def test_chunk_meta_edit_is_an_edit_of_every_message_holding_it(self):
+        kernel = self._parent()
+        shell = self._shell(kernel)
+        shared = TextChunk('общий')
+        one, two = Message((shared,)), Message((shared, TextChunk('второй')))
+        with as_module('tester'):
+            kernel.activities.kernel_add_message_atomic(shell, one)
+            kernel.activities.kernel_add_message_atomic(shell, two)
+        seen = self._captured(kernel)
+        held = kernel.activities.kernel_get_message_atomic(shell, one.id).chunks_non_atomic()[0]
+        with as_module('tester'):
+            held.meta.set(AREA_GLOBAL, 'mark', 1992)
+        self.assertEqual(sorted((change.kind, change.message_id.value) for _activity, change in seen),
+                         sorted([(FEED_EDITED, one.id.value), (FEED_EDITED, two.id.value)]))
+
+    def test_a_chunk_taken_out_of_the_feed_no_longer_edits_it(self):
+        kernel = self._parent()
+        shell = self._shell(kernel)
+        message = text('один')
+        with as_module('tester'):
+            kernel.activities.kernel_add_message_atomic(shell, message)
+        chunk = kernel.activities.kernel_get_message_atomic(shell, message.id).chunks_non_atomic()[0]
+        with as_module('tester'):
+            kernel.activities.kernel_append_chunk_atomic(shell, message.id, TextChunk(' хвост'))
+            kernel.activities.kernel_remove_chunk_atomic(shell, message.id, 0)
+        seen = self._captured(kernel)
+        with as_module('tester'):
+            chunk.meta.set(AREA_GLOBAL, 'mark', 905)
+        self.assertEqual(seen, [], 'чанк вынут из сообщения — правка его меты ленту не меняет')
+        tail = kernel.activities.kernel_get_message_atomic(shell, message.id).chunks_non_atomic()[0]
+        with as_module('tester'):
+            kernel.activities.kernel_remove_message_atomic(shell, message.id)
+        seen.clear()
+        with as_module('tester'):
+            tail.meta.set(AREA_GLOBAL, 'mark', 509)
+        self.assertEqual(seen, [], 'сообщение удалено — его чанки больше ни в какой ленте')
 
 
 class StreamingCollapseTest(_FeedMixin, ChannelsContractCase):

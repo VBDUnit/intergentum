@@ -81,6 +81,8 @@ class MetaChangePayload(EventPayload):
     meta: object = None
     change: str = ''
     changes: tuple = ()
+    #: У меты чанка — где он лежит в лентах: `((id активности, сообщение), …)` (вердикт (а), ТЗ 1.15и).
+    placements: tuple = ()
 
 
 def added_messages(payload):
