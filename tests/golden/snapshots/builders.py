@@ -128,6 +128,20 @@ def p_with_every_record():
     return records[:1] + bodies + records[1:]
 
 
+def p_with_mirror_changes():
+    """Хвост оболочки процессной комнаты (ТЗ 1.15и §1.4): записи о зеркале адресуют оболочку — добавление первым
+    уровнем канала, правка (конечный вид) и удаление вторым; вид записей тот же, что у ленты своей активности."""
+    context = PackContext(_modes())
+    added = _message(context, MESSAGE_ID_2, TextChunk('в зеркале'))
+    changed = _message(context, MESSAGE_ID, TextChunk('правка у ребёнка 0x7C8'))
+    records = (_header(FRAME_P, 3, 1),
+               fr.message_added(ROOM_ID, added),
+               fr.message_changed(ROOM_ID, changed),
+               fr.message_removed(ROOM_ID, MESSAGE_ID_2))
+    bodies = context.finish_non_atomic().bodies
+    return records[:1] + bodies + records[1:]
+
+
 def degenerate_p():
     return ()
 
@@ -159,6 +173,7 @@ CASES = {
     'world_with_module_i': (world_with_module_i, FRAME_I),
     'p_with_every_record': (p_with_every_record, FRAME_P),
     'degenerate_p': (degenerate_p, FRAME_P),
+    'p_with_mirror_changes': (p_with_mirror_changes, FRAME_P),
     'frame_with_deferred_bodies': (frame_with_deferred_bodies, FRAME_I),
     'frame_with_body_heads': (frame_with_body_heads, FRAME_I),
 }
