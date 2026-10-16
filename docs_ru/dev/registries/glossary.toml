@@ -213,6 +213,7 @@ kernel_function = [
     "kernel_pour_text_extension_atomic",
     "kernel_read_block_async",
     "kernel_read_frame_passport_hash_non_atomic",
+    "kernel_read_settings_text_async",
     "kernel_read_snapshot_async",
     "kernel_rebuild_room_mirror_long_atomic",
     "kernel_reclassify_block_atomic",
@@ -290,6 +291,7 @@ kernel_function = [
     "kernel_unsubscribe_all_of_atomic",
     "kernel_unsubscribe_atomic",
     "kernel_update_module_settings_async",
+    "kernel_update_module_settings_of_async",
     "kernel_update_tool_async",
     "kernel_update_tool_atomic",
     "kernel_wait_activity_gone_async",
@@ -721,11 +723,14 @@ tool = [
     "archive_extract",
     "archive_list",
     "archive_tree",
+    "ask_user",
     "assign_role",
     "calculate",
     "calculate_file_hash",
     "cancel_wait",
     "capture_camera",
+    "change_language",
+    "change_settings",
     "chat_mirror",
     "check_binary_filled",
     "check_engine_update",
@@ -900,6 +905,7 @@ tool = [
     "read_multiple_files",
     "read_qr",
     "read_query",
+    "read_settings",
     "recording_info",
     "recording_start",
     "remove_role",
@@ -1061,6 +1067,7 @@ event_derived = [
     "after_kernel_unshadow_act_atomic",
     "after_kernel_unshadow_all_of_atomic",
     "after_kernel_update_module_settings_async",
+    "after_kernel_update_module_settings_of_async",
     "after_kernel_update_tool_async",
     "after_kernel_update_tool_atomic",
     "before_kernel_add_message_atomic",
@@ -1135,6 +1142,7 @@ event_derived = [
     "before_kernel_unshadow_act_atomic",
     "before_kernel_unshadow_all_of_atomic",
     "before_kernel_update_module_settings_async",
+    "before_kernel_update_module_settings_of_async",
     "before_kernel_update_tool_async",
     "before_kernel_update_tool_atomic",
 ]
@@ -1174,6 +1182,7 @@ meta_key = [
     "documents.source_page",
     "forwarding.chunk_not_found",
     "gui.color",
+    "gui.detached",
     "gui.link_to_emitter",
     "hint.by",
     "hint.declaration",
@@ -1271,6 +1280,8 @@ setting = [
     "connections.<имя>.provider",
     "create.default_compression",
     "create.default_type",
+    "create_agent.empty_max",
+    "create_agent.empty_task",
     "db.busy_timeout_ms",
     "db.default_file",
     "db.wal",
@@ -1293,6 +1304,7 @@ setting = [
     "dirs.trust_project_skills",
     "encoding.auto_detect_append",
     "encoding.auto_detect_modify",
+    "encoding.auto_detect_overwrite",
     "encoding.auto_detect_read",
     "encoding.newline_new",
     "encoding.sample_size",
@@ -1336,6 +1348,7 @@ setting = [
     "generation.watchdog_timeout",
     "gost.default_style",
     "grant.skill_folder_auto",
+    "grants_changed.markers",
     "grouping.overflow",
     "grouping.token_budget",
     "guid_check.enabled",
@@ -1431,6 +1444,7 @@ setting = [
     "list.max_rows",
     "lod.budget_fraction",
     "log.calibration",
+    "menu.state_timeout_s",
     "metrics.averager_count",
     "metrics.economy_default_cloud",
     "metrics.enabled",
@@ -1457,6 +1471,8 @@ setting = [
     "multimodal.policy",
     "multimodal.policy.extensible",
     "multimodal.policy.max_passes",
+    "nodes.agent_w",
+    "nodes.tool_w",
     "operator.allow_globals_edit",
     "operator.allow_meta_edit",
     "plot.default_format",
@@ -1479,6 +1495,8 @@ setting = [
     "progress.min_percent",
     "progress.min_seconds",
     "prompt.inline_limit_tokens",
+    "protected.extra_meta_keys",
+    "protected.meta_keys",
     "protocol.name",
     "providers.<имя>.*",
     "providers.<имя>.sampling.*",
@@ -1694,7 +1712,10 @@ notification = [
     "gui.ask_answered",
     "gui.ask_timeout",
     "gui.chunk_upload_rejected",
+    "gui.empty_task_invalid",
+    "gui.gui_file_invalid",
     "gui.insecure_bind",
+    "gui.menu_click_failed",
     "gui.session_connected",
     "gui.session_dropped",
     "gui.settings_saved",
@@ -1876,18 +1897,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 295
+kernel_function = 297
 kernel_class = 28
 global_variable = 5
 act = 123
 assertion = 202
 effector = 37
-tool = 232
+tool = 236
 event_semantic = 39
-event_derived = 150
+event_derived = 152
 event_module = 14
-meta_key = 70
-setting = 406
-notification = 188
+meta_key = 71
+setting = 415
+notification = 191
 module = 43
 conflicts = 38
