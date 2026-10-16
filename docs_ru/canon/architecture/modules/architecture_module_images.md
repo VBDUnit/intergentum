@@ -119,12 +119,12 @@ action = "convert_direct(encoder_image_png)"
 
 Фаза 3 (потеря, DELETE) — наследуется от политики, своего вклада нет.
 
-### `.frontend_viewers` — просмотрщик, ЧИСТО ФРОНТОВЫЙ
+### `.gui/viewers` — просмотрщик, ЧИСТО ФРОНТОВЫЙ
 
 ⚠ **Картинки — единственный тип БЕЗ бекендной части.** Браузер png/jpeg/svg показывает сам; поля `backend` в манифесте нет.
 
 ```
-images/.frontend_viewers/image_viewer/
+images/.gui/viewers/image_viewer/
   viewer.toml   name; types = ["image/png","image/jpeg","image/svg+xml", …]
                 options: interactive=true, wants_wheel=true
   index.html    обязателен — точка входа

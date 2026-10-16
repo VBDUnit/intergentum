@@ -96,12 +96,12 @@ action = "stub"
 
 **Своего сжатия не пишем** — `compress_chunks` (§7 `read_document`).
 
-### `.frontend_viewers` — просмотрщик С БЕКЕНДНОЙ ЧАСТЬЮ
+### `.gui/viewers` — просмотрщик С БЕКЕНДНОЙ ЧАСТЬЮ
 
 ⚠ **Показательный случай пары бекенд+фронтенд** (канон v26.53-fe/ff): браузер pdf не отрисует, а рендерер в js мы не потащим — **страницы рисует питон, во фронт улетают png**.
 
 ```
-documents/.frontend_viewers/document_viewer/
+documents/.gui/viewers/document_viewer/
   viewer.toml   name; types = ["application/pdf", …office по готовности]
                 options: interactive=true, wants_wheel=true
   index.html    фронт-часть, обязателен
