@@ -12,7 +12,7 @@ import decimal
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.message import Message
-from kernel.entities.meta import AREA_SEMILOCAL, Meta
+from kernel.entities.meta import DOOR_DETACHED, AREA_SEMILOCAL, Meta
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
 from kernel.serialization.record import Record
 from kernel.serialization.structural import (LABEL_BINARY_CHUNK_BODY_REF, LABEL_BINARY_CHUNK_INLINE, LABEL_MESSAGE,
@@ -37,7 +37,7 @@ class ValueShapesTest(StructuralContractCase):
         first = self.hot_chunk(kernel, payload(300, 1), type_hint='image/png')
         second = self.hot_chunk(kernel, payload(200, 2))
         text = TextChunk('подпись')
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('mod_x'):
             meta.set(AREA_SEMILOCAL, 'mod_x.tag', 'v')
         value = {'quality': 90, 'frames': [first, second], 'tags': ('a', text), 'meta': meta,

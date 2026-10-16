@@ -29,7 +29,11 @@ kernel_function = [
     "kernel_call_module_function_async",
     "kernel_call_module_function_atomic",
     "kernel_call_module_function_non_atomic",
+    "kernel_change_activity_meta_atomic",
+    "kernel_change_chunk_meta_atomic",
+    "kernel_change_free_message_meta_atomic",
     "kernel_change_message_meta_atomic",
+    "kernel_change_module_meta_atomic",
     "kernel_check_activities_exist_long_atomic",
     "kernel_check_assertion_tree_async",
     "kernel_check_file_access_atomic",
@@ -1900,7 +1904,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 298
+kernel_function = 302
 kernel_class = 28
 global_variable = 5
 act = 123
@@ -1914,4 +1918,4 @@ meta_key = 71
 setting = 415
 notification = 191
 module = 43
-conflicts = 38
+conflicts = 42

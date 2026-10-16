@@ -6,7 +6,7 @@
 владелец» держится одним захватом замка: ни арбитра, ни окна между двумя захватами."""
 import threading
 
-from kernel.entities.meta import (AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, OP_REPLACE_OWN, OP_SET, Meta,
+from kernel.entities.meta import (DOOR_DETACHED, AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, OP_REPLACE_OWN, OP_SET, Meta,
                                   MetaAccessError, MetaKey, MetaMutation, MetaRecord)
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
@@ -24,7 +24,7 @@ def _semilocal_names(meta):
 class MetaRecordLayoutTest(UnitsContractCase):
     def test_storage_key_is_area_and_name_owner_lives_in_the_record(self):
         self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             meta.set(AREA_SEMILOCAL, 'flag', 1)
             meta.set(AREA_LOCAL, 'kitchen', 2)
@@ -41,7 +41,7 @@ class MetaRecordLayoutTest(UnitsContractCase):
 
     def test_deleting_the_key_frees_the_name_and_the_next_writer_owns_it(self):
         self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             meta.set(AREA_SEMILOCAL, 'flag', 1)
         with as_module('b'):
@@ -60,7 +60,7 @@ class MetaRecordLayoutTest(UnitsContractCase):
 
     def test_mutation_carries_visible_names_not_storage_keys(self):
         self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         meta.apply_raw(MetaMutation(OP_SET, AREA_SEMILOCAL, 'flag', 'a', value=1))
         self.assertEqual(_semilocal_names(meta), ['*a/flag'])
         self.assertEqual(MetaMutation(OP_SET, AREA_SEMILOCAL, 'flag', 'a', value=1).description, 'set semilocal:flag')
@@ -102,7 +102,7 @@ class MetaOwnershipRaceTest(UnitsContractCase):
 
     def test_new_name_goes_to_exactly_one_owner_under_race(self):
         self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         wins = {'a': 0, 'b': 0}
         counter_lock = threading.Lock()                        # оснастка теста: счётчик побед
 
@@ -124,7 +124,7 @@ class MetaOwnershipRaceTest(UnitsContractCase):
         """Владелец `a` в нескольких потоках ставит и снимает ключ, `b` пытается занять имя: в любой момент имя у одного;
         как только `b` занял — все дальнейшие записи `a` отвергаются, пока `b` держит."""
         self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         taken_by_b = ManualResetEvent(name='taken-by-b')
         a_wrote_after_b = []
         observed = []

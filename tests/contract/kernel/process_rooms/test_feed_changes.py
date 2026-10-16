@@ -33,7 +33,11 @@ from tests.contract.kernel.tools_manager._support import A
 NOT_FEED_CHANGES = frozenset(('kernel_create_agent_activity_atomic', 'kernel_create_tool_activity_atomic',
                               'kernel_create_tool_room_atomic', 'kernel_create_agent_room_atomic',
                               'kernel_create_launched_room_atomic', 'kernel_delete_activity_atomic',
-                              'kernel_delete_room_long_atomic', 'kernel_replace_mirror_feed_atomic'))
+                              'kernel_delete_room_long_atomic', 'kernel_replace_mirror_feed_atomic',
+                              # Двери метасловарей вне ленты (пакет В): мета активности и сообщения вне ленты ленту не
+                              # меняют; мета чанка — открытый вопрос отчёта (чанк один на несколько сообщений).
+                              'kernel_change_activity_meta_atomic', 'kernel_change_free_message_meta_atomic',
+                              'kernel_change_chunk_meta_atomic'))
 APPENDING = frozenset(('kernel_add_message_atomic', 'kernel_add_message_if_absent_atomic',
                        'kernel_add_multi_messages_atomic', 'kernel_replace_or_add_message_atomic',
                        'kernel_add_tool_call_message_atomic'))

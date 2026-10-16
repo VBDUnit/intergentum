@@ -59,7 +59,8 @@ class MessagesPayload(EventPayload):
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class MessageChangePayload(EventPayload):
-    """Нагрузка «перед/после изменением сообщения»: флаги `data_changed`/`meta_changed`, описание изменения."""
+    """Нагрузка «перед/после изменением сообщения»: флаги `data_changed`/`meta_changed`, описание изменения; у правки
+    меты во «после» — что изменилось в словаре (`meta_changes`: `MetaChange`; ТЗ 1.15и, пакет В)."""
 
     activity_id: Identifier | None = None
     message_id: Identifier | None = None
@@ -67,6 +68,19 @@ class MessageChangePayload(EventPayload):
     data_changed: bool = False
     meta_changed: bool = False
     change: str = ''
+    meta_changes: tuple = ()
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class MetaChangePayload(EventPayload):
+    """Нагрузка «перед/после» изменением метасловаря носителя (ТЗ 1.15и, пакет В: для любого словаря — событие ядра):
+    носитель (живая активность, чанк, сообщение вне ленты; у модуля — `('module', имя)`), сам словарь, описание
+    мутации; во «после» — что изменилось (`MetaChange`: ключ, было → стало)."""
+
+    carrier: object = None
+    meta: object = None
+    change: str = ''
+    changes: tuple = ()
 
 
 def added_messages(payload):

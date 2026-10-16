@@ -22,11 +22,16 @@
 отвергается на разборе имени.
 
 Замок меты — самый внутренний уровень иерархии (`LEVEL_META`): под ним ничего не берётся и наружу ничего не
-зовётся. Мутация меты сущности, лежащей в ленте, есть изменение сущности (арх 011 «Мета и события»): такая
-мета несёт привязку (`_host`), и её мутирующие методы уходят в атомарную операцию ядра, которая берёт замок
-ядра, рождает события «перед/после» и уже внутри применяет мутацию к хранилищу под замком меты — порядок
-захвата «ядро снаружи, мета внутри» соблюдён по построению. Мета без привязки (чанк, активность, тул,
-сообщение вне ленты) применяет мутацию сразу.
+зовётся. Дверь носителя (ТЗ 1.15и, пакет В; вердикт архитектора «для любого словаря есть событие ядра»): мета
+рождается только с дверью своего носителя (`DOOR_ACTIVITY`, `DOOR_MESSAGE`, `DOOR_CHUNK`, `DOOR_MODULE`; словарь-
+значение вне сущностей объявляет себя `DOOR_DETACHED` — без события), и любое изменение идёт через неё в атомарную
+операцию ядра носителя: замок ядра → событие «перед» (вето) → мутация под замком меты со сбором «было → стало»
+(`MetaChange`) → замок меты отпущен → событие «после» с этим описанием, всё ещё под замком ядра. Порядок захвата
+«ядро снаружи, мета внутри» соблюдён по построению, а событие рождается не под замком меты: обработчик вправе брать
+замки лент, пока соседний поток читает мету под замком ленты. Маршрут двери в ядро ставит подсистема-владелец
+носителя при старте (`set_meta_route`); в процессе без ядра (воркер пула) маршрута нет — мутация применяется сразу.
+Наполнение свежего словаря рождающейся сущности (`initialize_raw`: распаковка, копия чанка) — инициализация, не
+изменение: без замка ядра и без события.
 
 `Value` — замкнутый набор (арх 011 §1): `int`, `float`, `bool`, `str`, `None`, `Decimal`, `Fraction`,
 `datetime`, `timedelta`, `list`, `tuple`, `set`, `dict`; `bytes` отсутствует намеренно — байты живут в блоке.
@@ -34,6 +39,7 @@
 Циклы отвергаются здесь (иначе бесконечная рекурсия проверки); лимиты глубины и длины строк принуждает
 сериализация (078), не мета.
 """
+import collections
 import dataclasses
 import datetime
 import decimal
@@ -41,7 +47,7 @@ import fractions
 import numbers
 
 from kernel import system_acts
-from kernel.action_context import current_identity, in_kernel_frame
+from kernel.action_context import KERNEL_IDENTITY, current_identity, in_kernel_frame
 from kernel.entities import epoch as world_epoch
 from sync.atomic import coerce_to_int
 from sync.base import LEVEL_META
@@ -82,8 +88,44 @@ OP_SCOPE_ENTER = 'scope_enter'
 OP_SCOPE_EXIT = 'scope_exit'
 OP_REPLACE_OWN = 'replace_own'
 OP_CLEAN = 'clean'
+#: Записи с владельцами как в записи — сырая дверь ядра (`restore_pairs_raw`): снимок, накат хвоста.
+OP_RESTORE = 'restore'
 OPERATIONS = frozenset((OP_SET, OP_SET_MANY, OP_DELETE, OP_TRY_DELETE, OP_ADD, OP_EXCHANGE, OP_COMPARE_EXCHANGE,
-                        OP_SCOPE_ENTER, OP_SCOPE_EXIT, OP_REPLACE_OWN, OP_CLEAN))
+                        OP_SCOPE_ENTER, OP_SCOPE_EXIT, OP_REPLACE_OWN, OP_CLEAN, OP_RESTORE))
+
+#: Одно изменение ключа в событии «после»: область, имя, владелец записи (новой при записи, прежней при удалении; у
+#: глобальных `None`), было ли и прежнее значение, осталось ли и новое (`keep=False` — удаление).
+MetaChange = collections.namedtuple('MetaChange', 'area name owner found old keep new')
+
+
+class MetaDoor:
+    """Дверь носителя меты: куда уходит каждое изменение словаря. Вид — носитель (`CARRIER_*`); у словаря-значения
+    вне сущностей вида нет (`DOOR_DETACHED`: без события — объявлено при рождении, а не забыто)."""
+
+    __slots__ = ('kind',)
+
+    def __init__(self, kind):
+        self.kind = kind
+
+    def apply(self, meta, mutation):
+        route = _routes.get(self.kind) if self.kind is not None else None
+        if route is None:
+            return meta._apply(mutation, None)
+        return route(meta, mutation)
+
+    def __repr__(self):
+        return f'MetaDoor({self.kind})'
+
+
+DOOR_ACTIVITY = MetaDoor(CARRIER_ACTIVITY)
+DOOR_MESSAGE = MetaDoor(CARRIER_MESSAGE)
+DOOR_CHUNK = MetaDoor(CARRIER_CHUNK)
+DOOR_MODULE = MetaDoor(CARRIER_MODULE)
+DOOR_DETACHED = MetaDoor(None)
+DOORS = (DOOR_ACTIVITY, DOOR_MESSAGE, DOOR_CHUNK, DOOR_MODULE, DOOR_DETACHED)
+#: Маршруты дверей в ядро по виду носителя: `route(meta, mutation)` — атомарная операция носителя. Ставит и снимает
+#: подсистема-владелец при старте и остановке (один процесс — одно ядро); читаются без замка (замена значения целиком).
+_routes = {}
 
 
 class MetaError(ValueError):
@@ -233,10 +275,15 @@ def _record_alive(record, epoch):
 class Meta(MutableObjectWithSubscribers):
     """Дополнительная информация сущности; поведение одинаково у сообщения, чанка, активности, тула, модуля."""
 
-    __slots__ = ('_store', '_host', '_carrier')
+    __slots__ = ('_store', '_host', '_carrier', '_door')
 
-    def __init__(self, name=None, *, carrier=None):
+    def __init__(self, door, name=None, *, carrier=None):
+        if not isinstance(door, MetaDoor):
+            raise TypeError(f'метасловарь рождается с дверью своего носителя (DOOR_ACTIVITY, DOOR_MESSAGE, DOOR_CHUNK, '
+                            f'DOOR_MODULE или DOOR_DETACHED) — получено {type(door).__name__}: словаря без события '
+                            f'ядра не бывает')
         MutableObjectWithSubscribers.__init__(self)
+        self._door = door
         self._store = ConcurrentDict(name if name is not None else f'meta@{id(self):x}', level=LEVEL_META)
         self._host = None
         #: Носитель меты без контейнерного ребра (модуль: `('module', имя)`) — для репортёра изменений (1.15б); у
@@ -246,6 +293,15 @@ class Meta(MutableObjectWithSubscribers):
     @property
     def carrier(self):
         return self._carrier
+
+    @property
+    def door(self):
+        return self._door
+
+    @property
+    def binding(self):
+        """Привязка к ленте (ставит менеджер активностей у сообщения в ленте) или `None`."""
+        return self._host
 
     # --- привязка к сущности в ленте (ставит менеджер активностей) ---
 
@@ -339,6 +395,23 @@ class Meta(MutableObjectWithSubscribers):
         владельца нет, у остальных он обязателен; существующие записи перезаписываются. Только под кадром ядра
         (ТЗ 1.15ж, пакет 6.13): модулю дверь мимо правила владения недоступна."""
         _require_kernel_frame('restore_pairs_raw')
+        items = self._prepared_records(entries)
+        if not items:
+            return
+        self._door.apply(self, MetaMutation(OP_RESTORE, None, None, KERNEL_IDENTITY, pairs=tuple(items)))
+
+    def initialize_raw(self, entries):
+        """Наполнить СВЕЖИЙ словарь рождающейся сущности записями с владельцами, как в записи (распаковка, копия
+        чанка): инициализация, не изменение — без двери, без замка ядра, без события (сущность ещё ничья: её
+        рождение и есть событие). Словарь, который уже менялся, — отказ: дальше только изменения через дверь."""
+        if self.change_counter != 0 or not self._store.is_empty_hint():
+            raise MetaError('инициализация — только свежего словаря: он уже менялся, изменения идут через дверь')
+        _require_kernel_frame('initialize_raw')
+        items = self._prepared_records(entries)
+        if items:
+            self._apply(MetaMutation(OP_RESTORE, None, None, KERNEL_IDENTITY, pairs=tuple(items)), None)
+
+    def _prepared_records(self, entries):
         items = []
         for area, name, owner, value in entries:
             name = self._name(area, name)
@@ -348,27 +421,12 @@ class Meta(MutableObjectWithSubscribers):
             elif not isinstance(owner, str) or not owner:
                 raise MetaKeyError(f'у ключа «{name}» области {area} владелец обязателен, получено {owner!r}')
             items.append((storage_key(area, name, owner), MetaRecord(owner, value)))
-        if not items:
-            return
-        by_slot = dict(items)
-
-        reporter = _change_reporter
-
-        def decide(slot, found, record):
-            new = by_slot[slot]
-            if reporter is not None:
-                reporter(self, slot[0], slot[2], new.owner, found, record.value if found else None, True, new.value)
-            return True, new
-        self._store.update_or_remove_many(tuple(by_slot), decide)
-        self._tick()
+        return items
 
     # --- мутации ---
 
     def _run(self, mutation):
-        host = self._host
-        if host is not None:
-            return host.apply(mutation)
-        return self._apply(mutation)
+        return self._door.apply(self, mutation)
 
     def set(self, area, key, value):
         validate_value(value)
@@ -439,49 +497,68 @@ class Meta(MutableObjectWithSubscribers):
     # --- применение мутаций к хранилищу (под замком меты; зовёт либо сама мета, либо атомарная операция ядра) ---
 
     def apply_raw(self, mutation):
-        """Применить мутацию к хранилищу — дверь атомарных операций ядра (владелец мутации — из её полей, не из
-        контекста); только под кадром ядра (ТЗ 1.15ж, пакет 6.13)."""
+        """Мутация от имени ядра (владелец — из полей мутации, не из контекста): через дверь носителя, как любая
+        другая; только под кадром ядра (ТЗ 1.15ж, пакет 6.13)."""
         _require_kernel_frame('apply_raw')
-        return self._apply(mutation)
+        return self._door.apply(self, mutation)
 
-    def _apply(self, mutation):
+    def apply_to_store(self, mutation, changes):
+        """Шаг атомарной операции носителя (её дверь): применить мутацию к хранилищу и сложить «было → стало» в
+        `changes`. Только под кадром ядра: мимо двери — без события, а этого не бывает."""
+        _require_kernel_frame('apply_to_store')
+        return self._apply(mutation, changes)
+
+    def _apply(self, mutation, changes):
         """Применить мутацию к хранилищу публичными методами словаря: каждая операция по ключу — один захват его
-        замка, и под этим же захватом сверяется владелец записи (Interlocked по построению, арбитра нет)."""
+        замка, и под этим же захватом сверяется владелец записи (Interlocked по построению, арбитра нет); каждое
+        изменение ключа — в `changes` (`MetaChange`), если список дан."""
         op, area, owner = mutation.op, mutation.area, mutation.owner
+        if op == OP_RESTORE:
+            by_slot = dict(mutation.pairs)
+
+            def restored(slot, found, record):
+                new = by_slot[slot]
+                if changes is not None:
+                    changes.append(MetaChange(slot[0], slot[2], new.owner, found, record.value if found else None,
+                                              True, new.value))
+                return True, new
+            self._store.update_or_remove_many(tuple(by_slot), restored)
+            self._tick()
+            return None
         if op == OP_SET:
-            self._mutate(area, mutation.name, owner, lambda found, old: (True, mutation.value))
+            self._mutate(changes, area, mutation.name, owner, lambda found, old: (True, mutation.value))
             self._tick()
             return None
         if op == OP_SET_MANY:
             if mutation.pairs:
-                self._mutate_many(tuple((key, lambda found, old, value=value: (True, value))
-                                        for key, value in mutation.pairs), owner)
+                self._mutate_many(changes, tuple((key, lambda found, old, value=value: (True, value))
+                                                 for key, value in mutation.pairs), owner)
                 self._tick()
             return None
         if op == OP_DELETE:
-            found, value = self._mutate(area, mutation.name, owner, lambda found, old: (False, None))
+            found, value = self._mutate(changes, area, mutation.name, owner, lambda found, old: (False, None))
             if not found:
                 raise MetaKeyError(f'ключа «{mutation.name}» нет: удалять нечего')
             self._tick()
             return value
         if op == OP_TRY_DELETE:
-            found, value = self._mutate(area, mutation.name, owner, lambda found, old: (False, None))
+            found, value = self._mutate(changes, area, mutation.name, owner, lambda found, old: (False, None))
             if found:
                 self._tick()
             return found, value
         if op == OP_ADD:
             delta = mutation.delta
-            found, previous = self._mutate(area, mutation.name, owner,
+            found, previous = self._mutate(changes, area, mutation.name, owner,
                                            lambda found, old: (True, _add_to(old if found else None, delta)))
             self._tick()
             return previous
         if op == OP_EXCHANGE:
-            found, previous = self._mutate(area, mutation.name, owner, lambda found, old: (True, mutation.value))
+            found, previous = self._mutate(changes, area, mutation.name, owner, lambda found, old: (True, mutation.value))
             self._tick()
             return previous
         if op == OP_COMPARE_EXCHANGE:
             comparand, value = mutation.comparand, mutation.value
-            found, previous = self._mutate(area, mutation.name, owner,
+            found, previous = self._mutate(changes, area, mutation.name, owner,
                                            lambda found, old: (True, value) if (old if found else None) == comparand
                                            else (found, old))
             if previous == comparand:
@@ -489,20 +566,20 @@ class Meta(MutableObjectWithSubscribers):
             return previous
         if op == OP_SCOPE_ENTER:
             record = mutation.record
-            self._mutate(area, mutation.name, owner, lambda found, old: (True, _with_record(old if found else None, record)))
+            self._mutate(changes, area, mutation.name, owner, lambda found, old: (True, _with_record(old if found else None, record)))
             self._tick()
             return None
         if op == OP_SCOPE_EXIT:
             outcome = []
             record = mutation.record
-            self._mutate(area, mutation.name, owner, lambda found, old: _without_record(found, old, record, outcome))
+            self._mutate(changes, area, mutation.name, owner, lambda found, old: _without_record(found, old, record, outcome))
             if outcome:
                 self._tick()
             return bool(outcome)
         if op == OP_CLEAN:
             epoch = mutation.value
             changed = []
-            self._mutate(area, mutation.name, owner, lambda found, old: _without_dead(found, old, epoch, changed))
+            self._mutate(changes, area, mutation.name, owner, lambda found, old: _without_dead(found, old, epoch, changed))
             if changed:
                 self._tick()
             return None
@@ -514,18 +591,16 @@ class Meta(MutableObjectWithSubscribers):
                               if slot not in incoming and _writable(slot, record, owner)
                               and (area is None or slot[0] == area))
 
-            reporter = _change_reporter
-
             def decide(slot, found, record):
                 if slot in incoming:
                     _check_owner(slot, found, record, owner)
-                    if reporter is not None:
-                        reporter(self, slot[0], slot[2], _record_owner(slot, owner), found,
-                                 record.value if found else None, True, incoming[slot])
+                    if changes is not None:
+                        changes.append(MetaChange(slot[0], slot[2], _record_owner(slot, owner), found,
+                                                  record.value if found else None, True, incoming[slot]))
                     return True, MetaRecord(_record_owner(slot, owner), incoming[slot])
                 if found and _writable(slot, record, owner):
-                    if reporter is not None:
-                        reporter(self, slot[0], slot[2], record.owner, True, record.value, False, None)
+                    if changes is not None:
+                        changes.append(MetaChange(slot[0], slot[2], record.owner, True, record.value, False, None))
                     return False, None
                 return found, record
             self._store.update_or_remove_many(removable + tuple(incoming), decide)
@@ -533,35 +608,33 @@ class Meta(MutableObjectWithSubscribers):
             return None
         raise MetaError(f'операция меты {op!r} не существует')
 
-    def _mutate(self, area, name, owner, fn):
+    def _mutate(self, changes, area, name, owner, fn):
         """Одна операция по ключу под одним захватом: сверка владельца записи, затем `fn(найдено, прежнее значение)
         → (оставить, новое значение)`. Вернуть `(найдено, прежнее значение)`."""
         slot = storage_key(area, name, owner)
-        reporter = _change_reporter
 
         def step(found, record):
             _check_owner(slot, found, record, owner)
             old = record.value if found else None
             keep, value = fn(found, old)
-            if reporter is not None and (keep or found):
-                reporter(self, area, name, _record_owner(slot, owner) if keep else record.owner, found, old, keep,
-                         value if keep else None)
+            if changes is not None and (keep or found):
+                changes.append(MetaChange(area, name, _record_owner(slot, owner) if keep else record.owner, found, old,
+                                          keep, value if keep else None))
             return keep, (MetaRecord(_record_owner(slot, owner), value) if keep else None)
         found, record = self._store.update_or_remove(slot, step)
         return found, (record.value if found else None)
 
-    def _mutate_many(self, items, owner):
+    def _mutate_many(self, changes, items, owner):
         """`items` — `((MetaKey, fn), …)`: та же сверка владельца у каждого ключа, всё под одним захватом, всё или ничего."""
         by_slot = {storage_key(key.area, key.name, key.owner): fn for key, fn in items}
-        reporter = _change_reporter
 
         def decide(slot, found, record):
             _check_owner(slot, found, record, owner)
             old = record.value if found else None
             keep, value = by_slot[slot](found, old)
-            if reporter is not None and (keep or found):
-                reporter(self, slot[0], slot[2], _record_owner(slot, owner) if keep else record.owner, found, old, keep,
-                         value if keep else None)
+            if changes is not None and (keep or found):
+                changes.append(MetaChange(slot[0], slot[2], _record_owner(slot, owner) if keep else record.owner, found,
+                                          old, keep, value if keep else None))
             return keep, (MetaRecord(_record_owner(slot, owner), value) if keep else None)
         return self._store.update_or_remove_many(tuple(by_slot), decide)
 
@@ -703,12 +776,6 @@ class _KeyScope:
 
 
 _leak_reporter = None
-#: Репортёр изменений меты (заход 1.15б; ставит подсистема снимков): `reporter(meta, area, name, owner, found, old,
-#: keep, new)` зовётся под замком ключа — изменение и его запись в журнал неразделимы, порядок записей равен порядку
-#: изменений. `owner` — владелец записи (новой при записи, прежней при удалении; у глобальных `None`), `found`/`old` —
-#: было ли и прежнее, `keep`/`new` — осталось ли и новое (`keep=False` — удаление). Репортёр обязан быть мгновенным и
-#: не брать замков (очередь без замка).
-_change_reporter = None
 
 
 def set_leak_reporter(reporter):
@@ -717,7 +784,17 @@ def set_leak_reporter(reporter):
     _leak_reporter = reporter
 
 
-def set_change_reporter(reporter):
-    """Репортёр изменений меты для журнала снимков (один на процесс); `None` — снять."""
-    global _change_reporter
-    _change_reporter = reporter
+def set_meta_route(kind, route):
+    """Поставить маршрут двери носителя `kind` в ядро (`route(meta, mutation)` — атомарная операция носителя);
+    `None` — снять. Ставит подсистема-владелец носителя при старте, снимает при остановке."""
+    if kind not in CARRIERS:
+        raise ValueError(f'вид носителя меты — один из {CARRIERS}, получено {kind!r}')
+    if route is None:
+        _routes.pop(kind, None)
+    else:
+        _routes[kind] = route
+
+
+def meta_route(kind):
+    """Текущий маршрут двери носителя `kind` (`None` — нет): подсистема снимает только свой."""
+    return _routes.get(kind)

@@ -4,7 +4,7 @@
 тысячей инкрементов сходится. Тысяча потоков — только под `--slow` (soak); здесь — десятки."""
 import traceback
 
-from kernel.entities.meta import AREA_GLOBAL, Meta
+from kernel.entities.meta import DOOR_DETACHED, AREA_GLOBAL, Meta
 from sync.threads import spawn_thread
 from tests.contract.kernel.data_units._support import UnitsContractCase, as_module, text_message
 from tests.contract.sync._support import deadline_sanity
@@ -53,7 +53,7 @@ class FeedStressTest(UnitsContractCase):
 
     def test_meta_converges_under_a_thousand_increments(self):
         kernel = self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         per_thread = 1000 // THREADS + 1
 
         def bump():

@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модуль bootstrap: 1.15и, §1.6 — второй уровень зеркала ленты
+area = "kernel"                                   # ядро: 1.15и — зеркало ленты вторым уровнем, мета с событиями
 tz = "TZ_phase1_15i_mirror_changes_and_transport_waits"   # заход 1.15и (TZ_phase1_15i_mirror_changes_and_transport_waits.md)

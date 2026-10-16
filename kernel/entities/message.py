@@ -23,7 +23,7 @@ from kernel.entities.base import MutableObjectWithSubscribers
 from kernel.entities.chunks import Chunk
 from kernel.entities.identifiers import Identifier, MessageId
 from kernel.entities.lazy_id import lazy_identifier
-from kernel.entities.meta import Meta
+from kernel.entities.meta import DOOR_MESSAGE, Meta
 from sync.collections_rw import ReadWriteList
 
 
@@ -68,7 +68,7 @@ class Message(MutableObjectWithSubscribers):
         # приходит с прежним временем и при укладке в ленту получает новое, как любое другое.
         object.__setattr__(self, '_time', time)
         label = identifier.value if identifier is not None else f'@{id(self):x}'     # имя замков — для диагностики
-        meta = Meta(f'message.meta:{label}')
+        meta = Meta(DOOR_MESSAGE, f'message.meta:{label}')
         object.__setattr__(self, '_meta', meta)
         meta.subscribe(self, container=True)          # мутация меты — мутация сообщения: поколение +1
         chunk_list = ReadWriteList(f'message.chunks:{label}')

@@ -6,7 +6,7 @@
 строка: каноническое имя модуля в casefold, вне кадров — константа `KERNEL_IDENTITY` из `kernel.action_context`.
 """
 from kernel.acts import KIND_BARE, PUBLIC, SYNC
-from kernel.entities.meta import AREA_LOCAL, Meta
+from kernel.entities.meta import DOOR_DETACHED, AREA_LOCAL, Meta
 from kernel.events import FORM_SYNC
 from kernel.rules import AssertionParameter
 from kernel.tools import ToolArgument
@@ -39,7 +39,7 @@ class IdentityTest(UnitsContractCase):
 
     def _owners(self, kernel, module):
         """Зарегистрировать по одной сущности каждого вида из кадра `module` и вернуть владельцев пятёрки."""
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         scope = as_module(module) if module is not None else _NoFrame()
         with scope:
             sub_id = kernel.events.kernel_subscribe_atomic(EVENT, _handler, FORM_SYNC)

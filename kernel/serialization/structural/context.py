@@ -25,7 +25,7 @@ from kernel.blocks.model import PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLA
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.message import Message
-from kernel.entities.meta import Meta
+from kernel.entities.meta import DOOR_DETACHED, Meta
 from kernel.serialization.record import Record
 from kernel.serialization.structural import kinds, values
 from kernel.serialization.structural.detached import AbsentBody, FileBody
@@ -295,7 +295,7 @@ class _UnpackContext:
 
     @staticmethod
     def new_meta():
-        return Meta()
+        return Meta(DOOR_DETACHED)        # словарь-значение разбора: вне сущностей, без события
 
     @staticmethod
     def make_text_chunk(text, hint, extension, identifier):

@@ -37,6 +37,7 @@ from kernel.activities.errors import (ActivityNotFoundError, ActivityParamsError
 from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MERGE_SILENT, MERGE_STRICT, META_MODES,
                                      PUBLIC_REPLACE_REST_MERGE, REPLACE_ALL, ActivityDeletePayload, ActivityPayload,
                                      FEED_EDITED, FEED_INSERTED, FEED_REMOVED, FeedChange, MessageChangePayload,
+                                     MetaChangePayload,
                                      MessagePayload, MessagesPayload, MetaMergeReport, first_message_parts,
                                      format_tool_call)
 from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
@@ -50,8 +51,9 @@ from kernel.entities.feed import Feed, FeedSnapshot
 from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
                                          ToolActivityId, custom_tail, new_identifier_with_custom_tail)
 from kernel.entities.message import ChunkStub, Message, MessageSnapshot
-from kernel.entities.meta import (AREA_GLOBAL, OP_REPLACE_OWN, OP_SET, OP_TRY_DELETE, Meta, MetaMutation,
-                                  set_leak_reporter)
+from kernel.entities.meta import (AREA_GLOBAL, CARRIER_ACTIVITY, CARRIER_CHUNK, CARRIER_MESSAGE, OP_REPLACE_OWN,
+                                  OP_SET, OP_TRY_DELETE, Meta, MetaMutation, meta_route, set_leak_reporter,
+                                  set_meta_route)
 from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, MessagePredicate, SearchOptions,
                                          check_predicate)
 from kernel.entities.random import process_random_bytes
@@ -89,6 +91,10 @@ REMOVE_CHUNK = declare_operation_events('kernel_remove_chunk_atomic')
 ATTACH_CHUNK = declare_operation_events('kernel_attach_chunk_by_id_atomic')
 TOOL_CALL = declare_operation_events('kernel_add_tool_call_message_atomic')
 CHANGE_META = declare_operation_events('kernel_change_message_meta_atomic')
+#: Метасловари носителей вне лент (ТЗ 1.15и, пакет В): у каждого словаря — своё событие ядра.
+CHANGE_ACTIVITY_META = declare_operation_events('kernel_change_activity_meta_atomic')
+CHANGE_FREE_MESSAGE_META = declare_operation_events('kernel_change_free_message_meta_atomic')
+CHANGE_CHUNK_META = declare_operation_events('kernel_change_chunk_meta_atomic')
 CONCATENATE = declare_operation_events('kernel_concatenate_text_chunks_atomic')
 CREATE_AGENT = declare_operation_events('kernel_create_agent_activity_atomic')
 CREATE_TOOL = declare_operation_events('kernel_create_tool_activity_atomic')
@@ -164,9 +170,6 @@ class _MessageBinding:
         self.activity_id = activity_id
         self.message_id = message_id
 
-    def apply(self, mutation):
-        return self.manager.kernel_change_message_meta_atomic(self.activity_id, self.message_id, mutation)
-
 
 class KernelActivityManager(KernelSubsystem):
     """Подсистема активностей и лент; наружу — операции, живые объекты, живые выборки и снимки."""
@@ -218,10 +221,57 @@ class KernelActivityManager(KernelSubsystem):
         self._epoch = self._new_epoch()
         world_epoch.bind(self._epoch)
         set_leak_reporter(self._report_scope_leak)
+        for kind, route in self._meta_routes():
+            set_meta_route(kind, route)
 
     def _shutdown(self):
+        for kind, route in self._meta_routes():
+            if meta_route(kind) == route:              # снимается только свой маршрут
+                set_meta_route(kind, None)
         set_leak_reporter(None)
         world_epoch.unbind()
+
+    def _meta_routes(self):
+        return ((CARRIER_ACTIVITY, self.kernel_change_activity_meta_atomic),
+                (CARRIER_MESSAGE, self._route_message_meta), (CARRIER_CHUNK, self.kernel_change_chunk_meta_atomic))
+
+    def _route_message_meta(self, meta, mutation):
+        """Дверь меты сообщения: в ленте — изменение сообщения ленты (его пара событий); вне ленты — своя пара."""
+        binding = meta.binding
+        if binding is not None:
+            return self.kernel_change_message_meta_atomic(binding.activity_id, binding.message_id, mutation)
+        return self.kernel_change_free_message_meta_atomic(meta, mutation)
+
+    def _change_meta(self, pair, carrier, meta, mutation):
+        """Изменение словаря носителя: «перед» (вето) → мутация под замком словаря со сбором «было → стало» → замок
+        словаря отпущен → «после» с изменениями; всё под замком ядра (операция атомарная)."""
+        if not isinstance(mutation, MetaMutation):
+            raise TypeError('мутация меты — MetaMutation')
+        description = mutation.description
+        self._emit_before(pair, lambda: MetaChangePayload(carrier=carrier, meta=meta, change=description))
+        changes = []
+        result = meta.apply_to_store(mutation, changes)
+        self._emit_after(pair, lambda: MetaChangePayload(carrier=carrier, meta=meta, change=description,
+                                                         changes=tuple(changes)))
+        return result
+
+    @atomic_operation('activities.change_activity_meta')
+    def kernel_change_activity_meta_atomic(self, meta, mutation):
+        """Дверь меты активности: пара событий изменения словаря, носитель — сама активность. Только ядру
+        (`KERNEL_ONLY_DOORS`): модуль меняет мету её методами."""
+        return self._change_meta(CHANGE_ACTIVITY_META, meta.container(), meta, mutation)
+
+    @atomic_operation('activities.change_free_message_meta')
+    def kernel_change_free_message_meta_atomic(self, meta, mutation):
+        """Дверь меты сообщения вне ленты (ещё не положенного или уже вынутого): своя пара событий — правка меты
+        сообщения ленты идёт через `kernel_change_message_meta_atomic`. Только ядру."""
+        return self._change_meta(CHANGE_FREE_MESSAGE_META, meta.container(), meta, mutation)
+
+    @atomic_operation('activities.change_chunk_meta')
+    def kernel_change_chunk_meta_atomic(self, meta, mutation):
+        """Дверь меты чанка — и вне ленты, и в ней (чанк один на несколько сообщений: носитель — сам чанк). Только
+        ядру."""
+        return self._change_meta(CHANGE_CHUNK_META, meta.container(), meta, mutation)
 
     def _report_scope_leak(self, text):
         self._notify(SEVERITY_WARNING, 'activities.meta_scope_leaked', text)
@@ -304,7 +354,7 @@ class KernelActivityManager(KernelSubsystem):
                                identifier=identifier)
         else:
             copy = TextChunk(chunk.text, type_hint=chunk.type_hint, extension=chunk.extension, identifier=identifier)
-        copy.meta.restore_pairs_raw((key.area, key.name, key.owner, value) for key, value in chunk.meta.all_pairs_raw())
+        copy.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in chunk.meta.all_pairs_raw()))
         return copy
 
     def _unique_chunk(self, feed, chunk):
@@ -1011,7 +1061,7 @@ class KernelActivityManager(KernelSubsystem):
         merged = TextChunk(old.text + text, type_hint=old.type_hint, extension=old.extension, identifier=chunk_id)
         pairs = old.meta.all_pairs_raw()
         if pairs:
-            merged.meta.restore_pairs_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
+            merged.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
 
         def apply():
             message._replace_chunk_at(position, self._unique_chunk(activity._feed, merged))
@@ -1025,21 +1075,14 @@ class KernelActivityManager(KernelSubsystem):
     def kernel_pour_meta_atomic(self, activity_id, message_id, area, name, owner, value=None, *, delete=False):
         """Переход меты носителя из хвоста P (`META_SET` / `META_DELETED`): активности (`message_id is None`) либо
         сообщения её ленты; запись кладётся с владельцем из записи, снятие — тем же владельцем, отсутствие
-        снимаемого — тишина. У сообщения — пара событий изменения с `meta_changed=True`."""
+        снимаемого — тишина. События — двери носителя (ТЗ 1.15и, пакет В): у сообщения ленты — пара изменения
+        сообщения с `meta_changed=True`, у активности — пара изменения её словаря."""
         activity = self._activity(activity_id)
         meta = activity.meta if message_id is None else self._message(activity, message_id).meta
-
-        def apply():
-            if delete:
-                meta.apply_raw(MetaMutation(OP_TRY_DELETE, area, name, owner))
-            else:
-                meta.restore_pairs_raw(((area, name, owner, value),))
-        if message_id is None:
-            apply()
-            return None
-        message = self._message(activity, message_id)
-        self._change(CHANGE_META, activity, message, f'{"delete" if delete else "set"} {area}:{name} (snapshot)', apply,
-                     data=False, meta=True)
+        if delete:
+            meta.apply_raw(MetaMutation(OP_TRY_DELETE, area, name, owner))
+        else:
+            meta.restore_pairs_raw(((area, name, owner, value),))
         return None
 
     @atomic_operation('activities.apply_feed_change')
@@ -1639,7 +1682,7 @@ class KernelActivityManager(KernelSubsystem):
         self._emit_after(REMOVE, lambda: MessagePayload(activity_id=activity_id, message_id=message_id, message=message))
 
     def _change(self, pair, activity, message, description, apply, *, data=True, meta=False, append=False,
-                extend=None):
+                extend=None, meta_changes=None):
         """Изменение сообщения: события «перед/после» с флагами, между ними — `apply()` (внутренний код ядра).
         `description` — текст либо вызываемое: вычисляется только при сборке нагрузки (есть подписчики), чтобы
         описание не рождало побочных эффектов вроде ленивого идентификатора чанка (второе ревью, R-09).
@@ -1648,7 +1691,8 @@ class KernelActivityManager(KernelSubsystem):
         def payload():
             change = description() if callable(description) else description
             return MessageChangePayload(activity_id=activity.id, message_id=message.id, message=message,
-                                        data_changed=data, meta_changed=meta, change=change)
+                                        data_changed=data, meta_changed=meta, change=change,
+                                        meta_changes=tuple(meta_changes) if meta_changes else ())
         self._emit_before(pair, payload)
         hooks = self._snapshot_hooks
         before = message.chunk_count_non_atomic() if hooks is not None and append else None
@@ -1667,10 +1711,12 @@ class KernelActivityManager(KernelSubsystem):
         found, activity = self._registry.try_get(activity_id)
         message = activity._feed.try_get(message_id)[1] if found else None
         if message is None:
-            # Ленты или сообщения уже нет (удалено между вызовом и замком): мета живёт дальше без событий.
+            # Ленты или сообщения уже нет (удалено между вызовом и замком) — отказ вызывающему, правка не применена.
             raise MessageNotFoundError(f'сообщения {message_id.value} в ленте {activity_id.value} больше нет')
-        return self._change(CHANGE_META, activity, message, mutation.description, lambda: message.meta.apply_raw(mutation),
-                            data=False, meta=True)
+        changes = []
+        return self._change(CHANGE_META, activity, message, mutation.description,
+                            lambda: message.meta.apply_to_store(mutation, changes), data=False, meta=True,
+                            meta_changes=changes)
 
     @atomic_operation('activities.append_chunk')
     def kernel_append_chunk_atomic(self, activity_id, message_id, chunk, *, concatenate=False):

@@ -11,7 +11,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.identifiers import ChunkId, MessageId
 from kernel.entities.message import Message, ServiceAuthor
-from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, Meta
+from kernel.entities.meta import DOOR_DETACHED, AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, Meta
 from kernel.serialization.structural import (BODY_FILE_REF, FILE_FOREIGN, FILE_OWN, RECIPIENT_PROCESS_WITH_KERNEL,
                                              RECIPIENT_PROCESS_WITHOUT_KERNEL, FileBody, FileReference, PackContext,
                                              PackModes)
@@ -35,7 +35,7 @@ def _modes(**overrides):
 
 
 def _meta():
-    meta = Meta()
+    meta = Meta(DOOR_DETACHED)
     meta.restore_pairs_raw(((AREA_GLOBAL, 'g', None, 1), (AREA_SEMILOCAL, 's', 'mod_a', 'from_a'),
                             (AREA_LOCAL, 'l', 'mod_a', 'local_a'), (AREA_LOCAL, 'l', 'mod_b', 'local_b'),
                             (AREA_SEMILOCAL, 'rich', 'mod_b', RICH), (AREA_SEMILOCAL, 'k', 'kernel', 'kernel_owned')))
