@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода: фаза 1, заход 7 — единицы информации (010/011/020/040 §3; реестровая часть комнат 030)
 
-ТЗ: `docs_ru/dev/TZ/TZ_phase1_07_data_units.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_07_data_units"`.
+ТЗ: `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_07_data_units.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_07_data_units"`.
 Порядок работы: §0 прочитан в указанном порядке; по требованию ТЗ до кода обсуждены активности (базовый класс,
 инструментальная и агентная) и комнаты — вердикты собраны в `docs_ru/design/design_data_units.md` §1; по вердикту
 перетасован состав заходов 1.7 / 1.10 / 1.14 (`master_plan.md` и три ТЗ, с пометками); contract-тесты §3 (семь

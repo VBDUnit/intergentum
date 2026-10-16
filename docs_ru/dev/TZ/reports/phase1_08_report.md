@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода: фаза 1, заход 8 — менеджер глобальных переменных (040 §5)
 
-ТЗ: `docs_ru/dev/TZ/TZ_phase1_08_globals_manager.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_08_globals_manager"`.
+ТЗ: `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_08_globals_manager.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_08_globals_manager"`.
 Порядок работы: §0 прочитан (концепт 040 «Менеджер глобальных переменных», арх 040 §5, §5а, §5б, арх 006
 «Межпроцессный этаж», арх 041 §2, §4, навыки `globals-manager`, `acts-manager`, `kernel`); опытом проверены несущие
 допущения (байтовые замки файла, подключение к сегменту по имени); установка архитектора при открытии захода —

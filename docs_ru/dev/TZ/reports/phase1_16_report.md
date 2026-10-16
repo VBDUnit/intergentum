@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.16 — обработка ошибок (080) и реестр сторожей ядра
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_16_errors_and_guards.md` (с §0а «Вердикты архитектора при открытии»); устройство —
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_16_errors_and_guards.md` (с §0а «Вердикты архитектора при открытии»); устройство —
 > `docs_ru/design/design_errors.md`. Формат — `general-coding` §11.
 
 ## Сделано

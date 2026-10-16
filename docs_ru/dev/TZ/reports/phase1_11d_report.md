@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода: фаза 1, заход 11г — менеджер мультимодального контента и допил пула воркеров
 
-> ТЗ: `docs_ru/dev/TZ/TZ_phase1_11d_multimodal_manager.md` (первоисточник по §1 до правки канона). Записка:
+> ТЗ: `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_11d_multimodal_manager.md` (первоисточник по §1 до правки канона). Записка:
 > `docs_ru/design/design_multimodal_manager.md`. Маркер `CURRENT.toml`: `tz = "TZ_phase1_11d_multimodal_manager"`.
 > Исследование оценки токенов текста: `docs_ru/dev/research/token_estimation_research.md`.
 

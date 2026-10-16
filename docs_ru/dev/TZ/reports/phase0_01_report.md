@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода: фаза 0, заход 01 — скелет репозитория и тест-каркас
 
-Исполнитель: Claude Opus (Claude Code). ТЗ-пакет: `docs_ru/dev/TZ/TZ_phase0_01_skeleton_and_tests.md`.
+Исполнитель: Claude Opus (Claude Code). ТЗ-пакет: `docs_ru/dev/TZ/TZ_phase1/TZ_phase0_01_skeleton_and_tests.md`.
 Формат отчёта — `reglament_dev_00_general` §11.
 
 ## Сделано
@@ -38,7 +38,7 @@
   областях кода — stdlib или пакет репозитория (по AST); нет файлов менеджеров пакетов; `pyproject.toml`,
   если появится, — без зависимостей; нет сторонних раннеров; нет `conftest.py`. Это гейт §4 п.5 ТЗ,
   оформленный тестом (§13.2: автор добавляет contract-тест, если нашёл гейт, которого в пакете нет).
-- **ТЗ-пакет** положен в репозиторий: `docs_ru/dev/TZ/TZ_phase0_01_skeleton_and_tests.md`.
+- **ТЗ-пакет** положен в репозиторий: `docs_ru/dev/TZ/TZ_phase1/TZ_phase0_01_skeleton_and_tests.md`.
 
 ## Не сделано
 

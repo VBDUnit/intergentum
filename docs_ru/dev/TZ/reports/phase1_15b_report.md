@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.15б — снятие снимков в одном процессе, целостность ядра
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_15_snapshots_and_world_lock.md` (§1 п.1–15, п.31; §2.3–§2.4, §2.6, §2.8–§2.10;
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_15_snapshots_and_world_lock.md` (§1 п.1–15, п.31; §2.3–§2.4, §2.6, §2.8–§2.10;
 > §3 «1.15б»); записка — `docs_ru/design/design_snapshots_and_world_lock.md` §4–§7; спецификация кадра —
 > `docs_ru/design/design_snapshot_frame_format.md` (новая). Маркер `CURRENT.toml`: `area = "kernel"`,
 > `tz = "TZ_phase1_15_snapshots_and_world_lock"`. Правки канона — списком в чат; архитектор делает их скопом после

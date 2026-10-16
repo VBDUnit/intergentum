@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.15и — зеркало ленты вторым уровнем канала, честные ожидания в транспорте, двери метасловарей
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_15i_mirror_changes_and_transport_waits.md`. Пакеты: Б — честные ожидания; А — второй
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_15i_mirror_changes_and_transport_waits.md`. Пакеты: Б — честные ожидания; А — второй
 > уровень зеркала ленты (`FeedChange`); В — у каждого метасловаря дверь носителя и событие ядра (добавлен
 > архитектором по ходу захода). Формат — `general-coding` §11.
 

@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода: фаза 1, заход 7а — сериализация 078 (формат ядра)
 
-ТЗ: `docs_ru/dev/TZ/TZ_phase1_07a_serialization_078.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_07a_serialization_078"`.
+ТЗ: `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_07a_serialization_078.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_07a_serialization_078"`.
 Порядок работы: §0 прочитан в указанном порядке (концепт и архитектура 078 целиком, грабли safe_shell, 090 §1.1,
 075 §2, навыки); из safe_shell читался ТОЛЬКО экстракт сериализатора (`binserial.py`, `binframe.py`, их тесты,
 README) — архитектура, концепт и контент safe_shell/Typhon не открывались; константа B выбрана по слову архитектора

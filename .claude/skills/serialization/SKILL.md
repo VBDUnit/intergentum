@@ -7,7 +7,7 @@ description: Как пользоваться сериализацией сист
 
 # Как пользоваться сериализацией — и почему не писать свою
 
-> Навык для исполнителя-модели без контекста документации. Предполагает `general-coding`; для кода ядра — `kernel`. Канон: концепт `docs_ru/canon/concept/kernel/concept_078_binary_serialization.md` и архитектура `docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md`, записка `docs_ru/design/design_structural_serialization.md`, ТЗ `docs_ru/dev/TZ/TZ_phase1_11a_structural_serialization.md`. Код: `kernel/serialization/` (базовый слой), `kernel/serialization/structural/` (структурный слой). Имена — только из этих файлов; «кажется, помню» — не основание.
+> Навык для исполнителя-модели без контекста документации. Предполагает `general-coding`; для кода ядра — `kernel`. Канон: концепт `docs_ru/canon/concept/kernel/concept_078_binary_serialization.md` и архитектура `docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md`, записка `docs_ru/design/design_structural_serialization.md`, ТЗ `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_11a_structural_serialization.md`. Код: `kernel/serialization/` (базовый слой), `kernel/serialization/structural/` (структурный слой). Имена — только из этих файлов; «кажется, помню» — не основание.
 
 > **Статус: определяющая версия** (заход 1.11а; решение архитектора: навык-указатель против велосипедов — сериализатор нужен «много где», и каждое место соблазняет написать свой).
 

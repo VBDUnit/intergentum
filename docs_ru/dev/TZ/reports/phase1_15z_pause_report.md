@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт этапа 1.15з — пауза мира
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_15z_pause_revision.md` (дух паузы §0а, устройство §2, вердикты §5).
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_15z_pause_revision.md` (дух паузы §0а, устройство §2, вердикты §5).
 > Ревизия — `docs_ru/dev/TZ/reports/phase1_15z_pause_revision_report.md` (находки Н-1…Н-11).
 > Формат — `general-coding` §11. Шаги шли по ТЗ §4: тесты до кода, правка, зелёные затронутые наборы, свой коммит.
 > Тексты правок канона «было → стало» — в чат отдельным файлом, здесь только перечень мест.

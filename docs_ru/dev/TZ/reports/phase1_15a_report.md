@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.15а — мировой лок
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_15_snapshots_and_world_lock.md` (§1 п.23–24, §2.2, §3 «1.15а»); записка —
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_15_snapshots_and_world_lock.md` (§1 п.23–24, §2.2, §3 «1.15а»); записка —
 > `docs_ru/design/design_snapshots_and_world_lock.md` §1–§3. Маркер `CURRENT.toml`: `area = "kernel"`,
 > `tz = "TZ_phase1_15_snapshots_and_world_lock"`. Подэтапы б/в/д — отдельными заходами и отчётами.
 

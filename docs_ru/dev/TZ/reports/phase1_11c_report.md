@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода: фаза 1, заход 11в — универсальный воркер и пул воркеров
 
-> ТЗ: `docs_ru/dev/TZ/TZ_phase1_11c_worker_pool.md` (первоисточник по пулу до правки канона). Записка:
+> ТЗ: `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_11c_worker_pool.md` (первоисточник по пулу до правки канона). Записка:
 > `docs_ru/design/design_worker_pool.md`. Маркер `CURRENT.toml`: `area = "kernel"`, `tz = "TZ_phase1_11c_worker_pool"`.
 
 ## Сделано

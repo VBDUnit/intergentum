@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.15е — слой запросов поверх рассылок
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_15e_requests_layer.md` (переписано под вердикты §8 и утверждено 12.10.2026; части А–З
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_15e_requests_layer.md` (переписано под вердикты §8 и утверждено 12.10.2026; части А–З
 > §9). Записка — `docs_ru/design/design_snapshots_and_world_lock.md` §10 (10.1–10.7). Маркер `CURRENT.toml` —
 > `area = "kernel"` весь заход. Правки канона — только в чат архитектору, дословно «было → стало» (в репозиторий не
 > кладутся; вносит архитектор руками). Имя файла отчёта — с суффиксом `requests_layer`: `phase1_15e_report.md` занят

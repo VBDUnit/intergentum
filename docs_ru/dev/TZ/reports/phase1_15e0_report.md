@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.15е-0 — допилы ядра: `kernel.task_failed`, описание захвата, `kernel_config_async`
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_15e0_kernel_polish.md` (утверждено 12.10.2026). Маркер `CURRENT.toml` —
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_15e0_kernel_polish.md` (утверждено 12.10.2026). Маркер `CURRENT.toml` —
 > `area = "kernel"`; правки модуля `bootstrap` (новые сигнатуры функций состояния) закоммичены отдельно под
 > `area = "modules"` (`0ebe308`), после чего маркер возвращён (`6c41ac3`). Три части: А — упавшая задача ядра без
 > своего доклада; Б — описание захвата вторым аргументом функций состояния модулей; В — изменение настроек ядра

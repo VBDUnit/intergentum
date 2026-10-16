@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода: фаза 1, заход 11б — транспорт между процессами
 
-ТЗ: `docs_ru/dev/TZ/TZ_phase1_11b_transport_protocol.md` (переписано архитектором и исполнителем при открытии захода;
+ТЗ: `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_11b_transport_protocol.md` (переписано архитектором и исполнителем при открытии захода;
 по вопросам транспорта — временный первоисточник до правки канона 075). Маркер: `area = "kernel"`,
 `tz = "TZ_phase1_11b_transport_protocol"`. Порядок работы: ТЗ переписано по решениям архитектора (`4ae6e50`) →
 открытие (маркер, записка `docs_ru/design/design_transport.md`, пометка истории в `design_stdio_transport.md` §11;

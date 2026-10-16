@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.13 — менеджер модулей, `ModuleContext`, остановка системы
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_13_modules_manager.md` (переписано целиком под 17 решений обсуждения с архитектором);
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_13_modules_manager.md` (переписано целиком под 17 решений обсуждения с архитектором);
 > записка — `docs_ru/design/design_modules_manager.md`. Маркер `CURRENT.toml`: `area = "kernel"`,
 > `tz = "TZ_phase1_13_modules_manager"`.
 

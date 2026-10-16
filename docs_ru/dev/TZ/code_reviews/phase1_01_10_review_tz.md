@@ -21,7 +21,7 @@
 10. `docs_ru/canon/architecture/kernel/architecture_005_primitives.md` — §«Базовые классы всех сущностей» (`MutableObjectWithSubscribers`, пул наборов посещённых).
 11. `docs_ru/canon/architecture/kernel/architecture_011_meta.md` — §2–§4 (области, владение, скоупы).
 12. `docs_ru/canon/architecture/kernel/architecture_060_modules.md` — §«Имя модуля» (casefold при сравнении).
-12а. `docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md` — §2 (регистрация: имя, описание на языках), §7а (сопоставление шаблонов без регулярок), §7б (таймауты); арх 030 §1 (комнаты: корневая, ждун, снос); `docs_ru/dev/TZ/TZ_phase1_10_tools_manager.md` и `TZ_phase1_10_appendix_verdicts.md` — вердикты по комнатам (§4а) и языку (§7): ревизия не вправе их менять.
+12а. `docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md` — §2 (регистрация: имя, описание на языках), §7а (сопоставление шаблонов без регулярок), §7б (таймауты); арх 030 §1 (комнаты: корневая, ждун, снос); `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_10_tools_manager.md` и `TZ_phase1_10_appendix_verdicts.md` — вердикты по комнатам (§4а) и языку (§7): ревизия не вправе их менять.
 13. `docs_ru/canon/architecture/kernel/architecture_041_external_acts.md` §2 (тело акта без замыканий) и `architecture_041_builtin_acts.md` (домены `fs.*`, `block.*`).
 
 **Уровень 3 — код, который ты будешь менять (читать ЦЕЛИКОМ перед правкой этапа, не только затронутые строки):**

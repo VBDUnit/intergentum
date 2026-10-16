@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.15в — загрузка снимка в одном процессе
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_15_snapshots_and_world_lock.md` (§1 п.16–20, §2.5, §2.9–§2.10, §3 «1.15в»);
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_15_snapshots_and_world_lock.md` (§1 п.16–20, §2.5, §2.9–§2.10, §3 «1.15в»);
 > записка — `docs_ru/design/design_snapshots_and_world_lock.md` §8 (устройство, вердикты В-1…В-8 в §8.10, уточнения по
 > коду в §8.11); спецификация кадра — `docs_ru/design/design_snapshot_frame_format.md` (без изменений формата: добавлены
 > виды структур 0x0107/0x0108 структурного слоя). Маркер `CURRENT.toml`: `area = "kernel"`,

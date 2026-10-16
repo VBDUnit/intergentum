@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода: фаза 0, заход 03 — глоссарий имён и хеш-охрана канона со сторожем ядра
 
-Исполнитель: Claude Opus (Claude Code). ТЗ-пакет: `docs_ru/dev/TZ/TZ_phase0_03_glossary_and_canon_guard.md`.
+Исполнитель: Claude Opus (Claude Code). ТЗ-пакет: `docs_ru/dev/TZ/TZ_phase1/TZ_phase0_03_glossary_and_canon_guard.md`.
 Формат отчёта — `reglament_dev_00_general` §11.
 
 ## Сделано

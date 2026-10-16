@@ -729,7 +729,7 @@ False (POSIX).
 
 ## 8. Порядок работ и конвенции захода (для продолжения после сжатия контекста)
 
-Чтение перед кодом (обязательно, заново): ТЗ `docs_ru/dev/TZ/TZ_phase1_06_block_manager.md` (§0 — порядок
+Чтение перед кодом (обязательно, заново): ТЗ `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_06_block_manager.md` (§0 — порядок
 чтения канона); `docs_ru/canon/concept/kernel/concept_041_external_acts.md`,
 `docs_ru/canon/architecture/kernel/architecture_041_external_acts.md`,
 `docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md` (обёрнутые акты, приватные акты, граница

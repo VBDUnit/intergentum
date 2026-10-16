@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода: фаза 1, заход 6 — менеджер блоков (010 §4–§5, 040 §6.2, 041_builtin «block»)
 
-ТЗ: `docs_ru/dev/TZ/TZ_phase1_06_block_manager.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_06_block_manager"`.
+ТЗ: `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_06_block_manager.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_06_block_manager"`.
 Порядок работы — по ТЗ: §0 прочитан в указанном порядке (плюс исследование `design/research_block_manager_memory_management.md`
 и материалы «чистой комнаты» — пересказы лицензированных источников, ни строки чужого кода); перед кодом написана и
 согласована с архитектором проектная записка `docs_ru/design/design_block_manager.md` (двенадцать вопросов → вердикты в

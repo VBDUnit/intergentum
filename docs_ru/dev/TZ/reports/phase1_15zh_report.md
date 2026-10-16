@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.15ж — снятие энтропии 1.11а–1.15е по третьему ревью
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_15zh_entropy_cleanup.md`; триаж — `docs_ru/dev/TZ/code_reviews/phase1_11_15_triage/`.
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_15zh_entropy_cleanup.md`; триаж — `docs_ru/dev/TZ/code_reviews/phase1_11_15_triage/`.
 > Формат — `general-coding` §11. Пакеты шли так: падающий тест, правка, зелёные затронутые тесты и стенды, свой
 > коммит. Тексты правок канона «было → стало» по договорённости идут в чат, здесь — только перечень мест.
 

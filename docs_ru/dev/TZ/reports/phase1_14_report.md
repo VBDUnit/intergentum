@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.14 — канал процесса, рассылка, процессная и контейнерная комната, `bootstrap`
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_14_process_rooms_and_broadcast.md` (переписано под 19 решений обсуждения);
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_14_process_rooms_and_broadcast.md` (переписано под 19 решений обсуждения);
 > записка — `docs_ru/design/design_process_rooms.md`. Маркер `CURRENT.toml`: часть А — `area = "kernel"`, часть Б —
 > `area = "modules"`; довески по вердиктам — снова `kernel`, затем `modules`; починка CI — `tools`.
 

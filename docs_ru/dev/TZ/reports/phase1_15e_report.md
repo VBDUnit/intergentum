@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.15д — матрёшка: сквозные контексты, снимок при старте, горячая загрузка, freeze
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_15_snapshots_and_world_lock.md` (§1 п.21–24, 28, вердикты п.32–38; §2.7; §3 «1.15д»);
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_15_snapshots_and_world_lock.md` (§1 п.21–24, 28, вердикты п.32–38; §2.7; §3 «1.15д»);
 > записка — `docs_ru/design/design_snapshots_and_world_lock.md` §9 (§9.4 и §9.5 дополнены «что уточнилось в коде»);
 > спецификация кадра — `docs_ru/design/design_snapshot_frame_format.md` §2 (пометка когерентности), §3–§4 (поле
 > состояния оболочки, запись `CHILD_FRAME`), §6 п.7. Маркер `CURRENT.toml` — `area = "kernel"`; правки модуля

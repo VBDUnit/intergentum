@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.15г — стриминг в P-кадре и знак тела
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_15_snapshots_and_world_lock.md` (§2.5а, §3 «1.15г»); записка —
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_15_snapshots_and_world_lock.md` (§2.5а, §3 «1.15г»); записка —
 > `docs_ru/design/design_snapshots_and_world_lock.md` §8а; спецификация кадра — `docs_ru/design/design_snapshot_frame_format.md`
 > §4 (строка 0x021D) и §5 (запись тела версии 2); записка структурного слоя — `docs_ru/design/design_structural_serialization.md`
 > (строка о записи тела). Повод — записка сессии GUI: инференс дописывает последний текстовый чанк порциями по 16 токенов, и

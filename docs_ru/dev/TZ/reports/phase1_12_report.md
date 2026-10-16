@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода 1.12 — рендер текста, включения файлов, файловые утилиты ядра
 
-> ТЗ — `docs_ru/dev/TZ/TZ_phase1_12_text_render_and_fs.md` (переписано целиком под решения обсуждения с архитектором);
+> ТЗ — `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_12_text_render_and_fs.md` (переписано целиком под решения обсуждения с архитектором);
 > записка — `docs_ru/design/design_text_render.md`. Маркер `CURRENT.toml`: `area = "kernel"`,
 > `tz = "TZ_phase1_12_text_render_and_fs"`.
 

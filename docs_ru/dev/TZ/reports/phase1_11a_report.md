@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода: фаза 1, заход 11а — структурный слой сериализации
 
-ТЗ: `docs_ru/dev/TZ/TZ_phase1_11a_structural_serialization.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_11a_structural_serialization"`.
+ТЗ: `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_11a_structural_serialization.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_11a_structural_serialization"`.
 Порядок работы: §0 прочитан в указанном порядке (концепт и арх 078 §3.3–§3.6, §4–§5; записка 078 §1–§3, §5; арх 010
 §4–§6 и 011; навыки `data-units` §4–§6 и `block-manager` §3–§7; арх 090 §1.1 и записка реформы снимков §3.1, §3.5,
 §3.8; арх 043 §8а; код базового слоя, сущностей и менеджера блоков); записка проекта

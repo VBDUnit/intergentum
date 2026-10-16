@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Отчёт захода: фаза 1, заход 4 — менеджер событий (050)
 
-ТЗ: `docs_ru/dev/TZ/TZ_phase1_04_events_manager.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_04_events_manager"`.
+ТЗ: `docs_ru/dev/TZ/TZ_phase1/TZ_phase1_04_events_manager.md`. Маркер: `area = "kernel"`, `tz = "TZ_phase1_04_events_manager"`.
 Порядок работы — по ТЗ: §0 прочитан целиком в указанном порядке; contract-тесты §3 написаны и закоммичены ДО кода
 (коммит «Фаза 1, заход 4: contract-тесты менеджера событий (до кода)»), затем код, unit- и стресс-тесты.
 
