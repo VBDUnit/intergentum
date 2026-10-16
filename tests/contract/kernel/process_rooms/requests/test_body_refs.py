@@ -15,7 +15,7 @@ from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.message import Message
 from kernel.serialization.structural import (BODY_FILE_REF, KernelUnpackContext, PackModes, PackModesError,
                                              RECIPIENT_DURABLE_STORAGE, RECIPIENT_PROCESS_WITH_KERNEL)
-from kernel.transport import NativeTransportProtocol
+from kernel.transport import NativeTransportProtocol, TransportClosedError
 from tests._support import world
 from tests._support.frames import as_module
 from tests._support.waiting import DEADLINE
@@ -437,3 +437,32 @@ class ReceiverTest(_BodyRefsMixin, RequestsAsyncContractCase):
         self.assertTrue(self.notifications(receiver, 'channels.body_adopt_failed', 'WARNING'))
         adopted = (await up.next_unit_async(lambda u: is_request(u, BODIES_ADOPTED_REQUEST))).value
         self.assertEqual(adopted.payload[KEY_MESSAGE], message_id.value, 'владельцу отвечают и при неудаче')
+
+    async def test_an_unexpected_resolution_error_is_an_internal_kernel_error_not_a_frozen_chain(self):
+        """Незнакомая ошибка достройки (не структура, не блок, не ОС) — ошибка кода ядра: её не глотает ни цепочка, ни
+        задача достройки; ядро докладывает её внутренней ошибкой ядра, политика для критического виновника — останов,
+        и канал закрывается — потребитель получает «закрыт», а не ждёт цепочку, которая больше не пойдёт."""
+        original = KernelUnpackContext.unpack_async
+        depth = [0]
+
+        async def broken(context, record):
+            depth[0] += 1
+            try:
+                if depth[0] > 1:
+                    return await original(context, record)
+                raise RuntimeError('ошибка, которой достройка не ждёт')
+            finally:
+                depth[0] -= 1
+
+        encoded, _ = await self._encoded_by_owner()
+        receiver, up = await self._receiver()
+        patcher = mock.patch.object(KernelUnpackContext, 'unpack_async', broken)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        up.send_raw(encoded)
+        up.send_message(Message((TextChunk('после'),)))
+        with self.assertRaises(TransportClosedError):
+            await asyncio.wait_for(receiver.channels.uplink.pop_message_async(), 10.0)
+        reported = [note.payload for note in self.notifications(receiver, 'errors.reported')]
+        self.assertEqual([(p['kind'], p['error_type'], p['action']) for p in reported],
+                         [('internal_kernel_error', 'RuntimeError', 'shutdown')])
