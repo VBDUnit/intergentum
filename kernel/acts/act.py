@@ -295,12 +295,13 @@ class ExternalAct:
         (`OSError`, включая таймауты) — штатный исход, не доклад. Поломка кода тела или обёртки акта модуля — доклад
         `act_error` с владельцем акта (у затенённого — затеняющим). У актов самого ядра (вердикт (б) к вопросу 1
         отчёта 1.16) намеренный отказ — `ActRefusedError` или собственный класс ошибки ядра; прочее — поломка ядра,
-        `internal_kernel_error`."""
-        if isinstance(error, OSError):
+        `internal_kernel_error`. Намеренный отказ акта модуля — тот же `ActRefusedError` (вердикт (б) к вопросу 2
+        отчёта 1.16): отказ по делу, не поломка."""
+        if isinstance(error, (OSError, ActRefusedError)):
             return
         owner = self.owner
         if owner == KERNEL_IDENTITY:
-            if isinstance(error, ActRefusedError) or _kernel_defined(error):
+            if _kernel_defined(error):
                 return                  # намеренный отказ тела ядра — честный ответ вызывающему
             report_boundary(self._manager._kernel, error, ErrorKind.INTERNAL_KERNEL_ERROR, culprit=KERNEL_IDENTITY,
                             where=f'акт ядра «{self.name}»')

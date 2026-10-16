@@ -72,6 +72,20 @@ class ActBoundaryTest(ErrorsContractCase):
             act.run(object())                                  # тип вне замкнутого набора границы акта
         self.assertEqual(self.reports, [])
 
+    def test_module_act_refusal_is_the_callers_answer_not_reported(self):
+        """Вердикт (б) к вопросу 2 отчёта 1.16: намеренный отказ акта модуля по смыслу аргументов — тот же
+        `ActRefusedError`, что у актов ядра; вызывающему — исключение (с прежним типом наследника), доклада нет."""
+        from kernel.acts.errors import ActRefusedError
+        for strict in (False, True):
+            with self.subTest(strict=strict):
+                kernel = self.make_errors_kernel(strict=strict)
+                act = self.register_act(kernel, 'acty.refuse.read', refused_act_body)
+                with as_module('caller'), self.assertRaises(ValueError) as caught:
+                    act.run()
+                self.assertIsInstance(caught.exception, ActRefusedError)
+                self.assertEqual(self.reports_of(ErrorKind.ACT_ERROR), [], 'отказ по делу — не поломка акта модуля')
+                kernel.shutdown()
+
     def test_kernel_act_refusal_and_world_answer_are_silent_and_breakage_is_internal(self):
         """Вердикт к вопросу 1 отчёта 1.16 — (б): у тел актов ядра намеренный отказ — `ActRefusedError` (и его
         наследники с прежними типами), ответ мира — `OSError`, собственные классы ошибок ядра — тоже отказы; всё прочее
