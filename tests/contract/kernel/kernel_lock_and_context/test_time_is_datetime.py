@@ -7,7 +7,7 @@ import datetime
 
 from kernel import system_acts
 from kernel.entities.activity import ToolLaunchParams
-from kernel.entities.meta import AREA_GLOBAL, Meta
+from kernel.entities.meta import DOOR_DETACHED, AREA_GLOBAL, Meta
 from kernel.events import FORM_SYNC
 from kernel.tools import ToolArgument
 from tests.contract.kernel.data_units._support import UnitsAsyncContractCase, UnitsContractCase, as_module
@@ -36,7 +36,7 @@ class TimeIsDatetimeTest(UnitsContractCase):
             from kernel.events import EventPayload
             kernel.events.kernel_emit_non_atomic(EVENT, EventPayload())
         self.assertTrue(_aware(seen[0].time), seen[0].time)
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             with meta.scope(AREA_GLOBAL, 'busy'):
                 record = meta.get(AREA_GLOBAL, 'busy')[0]

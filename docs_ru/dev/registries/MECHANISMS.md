@@ -165,7 +165,8 @@
 | Имя | Файл | Что это |
 |---|---|---|
 | `schedule_kernel_task` | `kernel/tasks.py` | Поставить `fn(*args)` задачей ядра в `loop` с контекстом `context`; внутри задачи — кадр «задача». |
-| `report_task_failure` | `kernel/tasks.py` | Поставить ручке доклад о падении по умолчанию: ERROR `kernel.task_failed` (имя задачи, класс и текст ошибки). |
+| `report_failed_task` | `kernel/tasks.py` | Доклад ядра о задаче, упавшей без своего разбора (080 §2 п.2): упало само ядро — `internal_kernel_error`, |
+| `report_task_failure` | `kernel/tasks.py` | Поставить ручке доклад о падении по умолчанию (`report_failed_task`). Ручка, чей `on_done` докладывает сам |
 | `awaited_task_handle` | `kernel/tasks.py` | Ручка задачи, исход которой разбирает ожидающий (ТЗ 1.15ж, пакет 3.2: WP-02): ошибка уже доставлена ждущему |
 | `spawn_task_without_kernel` | `kernel/tasks.py` | Задача стороны без ядра (воркер, приёмопередатчик без ядра): докладывать некому, исход разбирает вызывающий. |
 | `spawn_kernel_task` | `kernel/tasks.py` | Создать ручку и поставить задачу ядра; контекст — снимок текущего, если не передан; `kernel` — поставить доклад |

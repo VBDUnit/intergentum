@@ -20,6 +20,10 @@ name = "degenerate_p"
 kind = "P"
 
 [[case]]
+name = "p_with_mirror_changes"
+kind = "P"
+
+[[case]]
 name = "frame_with_deferred_bodies"
 kind = "I"
 

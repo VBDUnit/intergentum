@@ -668,9 +668,11 @@ class KernelChannelManager(KernelSubsystem):
         return self._context
 
     @atomic_operation('channels.create_feed_projection')
-    def kernel_create_feed_projection_atomic(self, policy, reports, deliver=None, on_input_end=None):
+    def kernel_create_feed_projection_atomic(self, policy, reports, deliver=None, on_input_end=None,
+                                             deliver_change=None):
         """Проекция ленты на канал вверх у модуля, захватившего канал (записка `design_bootstrap_and_run.md` §2.5):
-        очередь вывода по `policy`, доклады `reports`, вход — `deliver(сообщение)`, конец входа — `on_input_end()`.
+        очередь вывода по `policy`, доклады `reports`, вход — `deliver(сообщение)` и `deliver_change(изменение ленты)`
+        (второй уровень, ТЗ 1.15и), конец входа — `on_input_end()`.
         Одна на канал; канала нет или он не у вызывающего — `StdioCaptureError`. Задачи писателя и читателя ставит
         владелец своей дверью; при выгрузке владельца проекция финиширует вместе со снятием захвата."""
         context = self._context
@@ -684,7 +686,7 @@ class KernelChannelManager(KernelSubsystem):
             f'{context.module}.uplink', policy=policy, reports=reports,
             alive=lambda: kernel.is_alive() and not context.is_closed,
             quantum=kernel.settings.transport_wait_quantum, deliver=deliver, on_input_end=on_input_end,
-            channel=context)
+            channel=context, deliver_change=deliver_change)
         return self._projection
 
     @atomic_operation('channels.release_stdio_handle_of')

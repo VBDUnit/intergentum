@@ -108,6 +108,43 @@ async def boot_foreign():
     return await _echo_loop()
 
 
+#: Правки корня у ребёнка (ТЗ 1.15и, пакет А): черновик правится в чистовик, временное удаляется — родитель видит итог.
+DRAFT = 'черновик-1992'
+CLEAN = 'чистовик-0905'
+TEMPORARY = 'временное-905'
+#: Команда входа: корень сообщает тексты входа (от `stdin`) в порядке ленты — так родитель видит свои правки у ребёнка.
+SHOW = 'покажи'
+SHOWN = 'видно: '
+
+
+async def boot_edits():
+    """Черновик → правка в чистовик; временное → удалено; дальше эхо, а на «покажи» — тексты входа одной строкой."""
+    ctx = state.CTX
+    me = ctx.kernel_get_current_activity_atomic().id
+    draft = Message((TextChunk(DRAFT),))
+    ctx.kernel_add_message_atomic(me, draft)
+    ctx.kernel_replace_or_add_message_atomic(me, draft.id, Message((TextChunk(CLEAN),)))
+    temporary = Message((TextChunk(TEMPORARY),))
+    ctx.kernel_add_message_atomic(me, temporary)
+    ctx.kernel_remove_message_atomic(me, temporary.id)
+    answered = set()
+    while True:
+        for message in ctx.kernel_get_feed_messages_non_atomic(me):
+            if message.author is not ServiceAuthor.STDIN or message.id in answered:
+                continue
+            answered.add(message.id)
+            text = _text(message)
+            if text == 'стоп':
+                return 'пока'
+            if text == SHOW:
+                inputs = [_text(m) for m in ctx.kernel_get_feed_messages_non_atomic(me)
+                          if m.author is ServiceAuthor.STDIN]
+                ctx.kernel_add_message_atomic(me, Message((TextChunk(SHOWN + '|'.join(inputs)),)))
+            else:
+                ctx.kernel_add_message_atomic(me, Message((TextChunk(f'эхо: {text}'),)))
+        await asyncio.sleep(QUANTUM)
+
+
 async def _resumed_echo():
     return await _echo_loop(skip_existing=True)
 
@@ -145,6 +182,7 @@ def register_tools(ctx):
     ctx.kernel_register_tool_atomic('boot_stubborn', boot_stubborn, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_foreign', boot_foreign, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_batch', boot_batch, DESCRIPTION, (), default_timeout=0)
+    ctx.kernel_register_tool_atomic('boot_edits', boot_edits, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_flood', boot_flood, DESCRIPTION, (_argument('count'),), default_timeout=0)
     ctx.kernel_register_tool_atomic('boot_cold_body', boot_cold_body, DESCRIPTION, (_argument('size'),),
                                     default_timeout=0)

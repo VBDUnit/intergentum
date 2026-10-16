@@ -22,7 +22,7 @@ from kernel.blocks.model import (COLD, HOT, PLACEMENT_FOREIGN_FILE, PLACEMENT_IN
                                  BodyLocation)
 from kernel.entities.identifiers import ChunkId, custom_tail
 from kernel.entities.lazy_id import lazy_identifier
-from kernel.entities.meta import Meta
+from kernel.entities.meta import DOOR_CHUNK, Meta
 from sync.base import LEVEL_META
 from sync.collections_concurrent import ConcurrentDict
 from sync.mutable import MutableObject
@@ -66,7 +66,7 @@ class Chunk(MutableObject):
         object.__setattr__(self, '_id', identifier)
         object.__setattr__(self, '_type_hint', type_hint)
         object.__setattr__(self, '_extension', _check_extension(extension))
-        object.__setattr__(self, '_meta', Meta())
+        object.__setattr__(self, '_meta', Meta(DOOR_CHUNK))
         self._meta.subscribe(self, container=True)        # мутация меты тикает поколение чанка
         object.__setattr__(self, '_frozen', True)
 
@@ -173,7 +173,7 @@ def concatenate_text_chunks(chunks):
                                identifier=first.id if first.identifier_generated else None)
             pairs = first.meta.all_pairs_raw()
             if pairs:
-                merged.meta.restore_pairs_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
+                merged.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
             out.append(merged)
         run.clear()
     for chunk in chunks:

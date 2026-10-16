@@ -120,6 +120,38 @@ class MirrorJournalTest(_ShellMixin, SnapshotsContractCase):
             self.assertEqual(restored.meta.get(AREA_GLOBAL, 'mark'), 1992)
             self.assertEqual(restored.chunks_non_atomic()[-1].meta.get(AREA_GLOBAL, 'chunk_mark'), 905)
 
+    def test_edits_of_the_mirror_are_change_records_of_the_shell_and_adds_alone_stay_adds(self):
+        """ТЗ 1.15и §1.4: правка и удаление в зеркале (второй уровень канала кладёт их дверью ядра) пишутся в хвост
+        записями правки и удаления по адресу оболочки и вливаются; хвост, где в зеркало только добавляли, — как
+        раньше, одни добавления (регрессии набора записей нет)."""
+        kernel = self.parent()
+        room_id = self.remote_room(kernel)
+        kept = self.add(kernel, room_id, 'останется')
+        context = self.context(kernel, notifications=False)
+        i_frame = context.capture_frame()
+        gone = self.add(kernel, room_id, 'уйдёт')
+        only_adds = context.try_capture_p_frame()
+        self.assertEqual([self.records(only_adds, label) for label in (frame_records.LABEL_MESSAGE_CHANGED,
+                                                                       frame_records.LABEL_MESSAGE_REMOVED)], [(), ()])
+        self.assertEqual(len(self.records(only_adds, frame_records.LABEL_MESSAGE_ADDED)), 1)
+        with as_module('tester'):
+            kernel.activities.kernel_replace_or_add_message_atomic(
+                room_id, kept, Message((TextChunk('осталась правка 1992'),), identifier=kept))
+            kernel.activities.kernel_remove_message_atomic(room_id, gone)
+        p_frame = context.try_capture_p_frame()
+        self.release(kernel, context)
+        changed = self.records(p_frame, frame_records.LABEL_MESSAGE_CHANGED)
+        removed = self.records(p_frame, frame_records.LABEL_MESSAGE_REMOVED)
+        self.assertEqual(([r.fields[1] for r in changed], [r.fields[1:] for r in removed]),
+                         ([room_id.value], [(room_id.value, gone.value)]), 'правка и удаление — по адресу оболочки')
+        self.assertEqual(self.records(p_frame, frame_records.LABEL_MESSAGE_ADDED), ())
+        fresh = self.another(kernel)
+        self.set_snapshot(fresh, self.wait(self.materialize(fresh, i_frame, (only_adds, p_frame))))
+        length = fresh.activities.kernel_get_feed_length_atomic(room_id)
+        texts = [''.join(c.text for c in fresh.activities.kernel_get_message_at_atomic(room_id, i).chunks_non_atomic())
+                 for i in range(length)]
+        self.assertEqual(texts, ['осталась правка 1992'])
+
     def test_a_local_room_is_still_addressed_to_its_root(self):
         kernel = self.parent()
         room_id, root_id = self.local_room(kernel)

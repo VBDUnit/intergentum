@@ -25,7 +25,6 @@ from kernel.entities.activity import (ISOLATION_CONTAINER, ISOLATION_LOCAL, SHEL
                                       ToolActivity)
 from kernel.entities.chunks import BinaryChunk
 from kernel.entities.identifiers import ChunkId, IdentifierError
-from kernel.entities.meta import set_change_reporter
 from kernel.notifications import SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.serialization import kernel_deserialize_first_non_atomic
@@ -58,6 +57,13 @@ from sync.collections_rw import ReadWriteDict
 from sync.mailbox import Mailbox
 from kernel.snapshots.context import release_leaked_frame
 from kernel.activities.errors import ActivityParamsError
+from kernel.activities.model import MessageChangePayload
+from kernel.events import FORM_SYNC
+
+#: События «после» всех дверей метасловарей (ТЗ 1.15и, пакет В) — источник журнала меты снимков.
+META_CHANGED_EVENTS = tuple(f'after_{operation}' for operation in (
+    'kernel_change_activity_meta_atomic', 'kernel_change_message_meta_atomic', 'kernel_change_free_message_meta_atomic',
+    'kernel_change_chunk_meta_atomic', 'kernel_change_module_meta_atomic'))
 from kernel.channels.errors import ReplyError
 
 #: Потолок операции обхода мира (`_long_atomic`): физика — I на сотнях активностей с тысячами сообщений — секунды;
@@ -96,6 +102,7 @@ class KernelSnapshotManager(KernelSubsystem):
         #: поток читателя, ждёт поток-держатель на поточном событии.
         #: Кадры замера: поток читателя кладёт пары (токен, источник), поток-держатель разбирает (`Mailbox`, 1.15е §2.3).
         self._frozen_frames = Mailbox('snapshots.frozen_frames', quantum=FROZEN_WAIT_STEP)
+        self._meta_journal_live = Atomic(0)
 
     # --- жизнь ---
 
@@ -106,7 +113,11 @@ class KernelSnapshotManager(KernelSubsystem):
         kernel.activities.attach_snapshot_hooks(self._hooks)
         kernel.notifications.attach_snapshot_hooks(self._hooks)
         kernel.globals.attach_snapshot_hooks(self._hooks)
-        set_change_reporter(self._hooks.report_meta)
+        # Журнал меты — подписчик событий «после» всех дверей метасловарей (ТЗ 1.15и, пакет В): изменение и его
+        # запись — в одной атомарной операции носителя, порядок записей — порядок изменений под замком ядра.
+        self._meta_journal_live.set(1)
+        for name in META_CHANGED_EVENTS:
+            kernel.events.kernel_subscribe_atomic(name, self._on_meta_changed, FORM_SYNC)
         kernel.channels.register_object_handler(CaptureCommand, self._on_capture_command)
         kernel.channels.register_object_handler(ChildFrame, self._on_child_frame)
         kernel.channels.register_request_handler(PROCESSES_REQUEST, self._facts.list_processes_async)
@@ -117,6 +128,18 @@ class KernelSnapshotManager(KernelSubsystem):
         # P-кадр вшивается только его хеш; решений по нему ядро не принимает.
         self._machine_passport_hash = kernel.acts.kernel_get_act_atomic(
             act_names.MACHINE_PASSPORT_ACT_NAME).run().value.hash
+
+    def _on_meta_changed(self, payload):
+        """Изменения метасловаря — в журнал снимков (`report_meta`), по одному на ключ, в порядке изменения."""
+        if not self._meta_journal_live.get():
+            return None
+        if isinstance(payload, MessageChangePayload):
+            meta, changes = payload.message.meta, payload.meta_changes
+        else:
+            meta, changes = payload.meta, payload.changes
+        for change in changes:
+            self._hooks.report_meta(meta, *change)
+        return None
 
     async def _read_chunk_window_async(self, request, _source):
         """Обработчик запроса окна тела чанка (ТЗ 1.15е §2.8): чанк по идентификатору в любой ленте мира →
@@ -145,7 +168,7 @@ class KernelSnapshotManager(KernelSubsystem):
 
     def _shutdown(self):
         kernel = self._kernel
-        set_change_reporter(None)
+        self._meta_journal_live.set(0)          # подписки умирают с менеджером событий; журнал меты молчит с этой минуты
         kernel.globals.attach_snapshot_hooks(None)
         kernel.notifications.attach_snapshot_hooks(None)
         kernel.activities.attach_snapshot_hooks(None)

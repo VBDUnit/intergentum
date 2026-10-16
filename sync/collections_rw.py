@@ -322,14 +322,18 @@ class ReadWriteQueue(_ReadWriteCollection):
                 return True, item
             return False, None
 
-    def enqueue_bounded(self, item, limit, *, evict_oldest):
+    def enqueue_bounded(self, item, limit, *, evict_oldest, absorbed_by=None):
         """Добавить с потолком одним захватом (ТЗ 1.15ж, пакет 2.13: B-06, вердикт 9.7): место есть — добавить;
         полна — при `evict_oldest` вытеснить старейший и добавить, иначе отказать. Вернуть `(добавлено, вытесненный
         или None)`. Проверка размера и изменение неделимы: конкурентные добавления не переполняют очередь и не
-        выбрасывают лишнего."""
+        выбрасывают лишнего. `absorbed_by(последний)` истинно — новый поглощён последним элементом и не добавляется
+        (`(True, None)`; ТЗ 1.15и, схлопывание правок при стриминге): поглощает только хвост — порядок не меняется.
+        Предикат исполняется под write-замком — быстрый и без чужих замков, как фабрики коллекций слоя."""
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError(f'потолок очереди «{self._name}» — положительное целое, получено {limit!r}')
         with self._write():
+            if absorbed_by is not None and self._items and absorbed_by(self._items[-1]):
+                return True, None
             evicted = None
             if len(self._items) >= limit:
                 if not evict_oldest:

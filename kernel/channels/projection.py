@@ -17,9 +17,16 @@
   одно сообщение не уложилось — доклад владельцу, перекачка живёт.
 - **Политика потолка** (`OutboxPolicy`): вытеснить старейшее, отказать новому — или (собеседник не читает) закрыть
   канал с причиной; доли потолка, на переходе через которые — доклад «отстаёт», по одному на долю.
+- **Второй уровень** (ТЗ 1.15и, пакет А). Всё, что меняет ленту, кроме добавления в конец, — изменение `FeedChange`
+  (правка, удаление, вставка с якорем): синхронный обработчик `MESSAGE_CHANGED_EVENTS` владельца зовёт
+  `offer_change` — та же очередь, тот же потолок, то же анти-эхо; писатель шлёт его объектом канала в общем порядке с
+  сообщениями. Правка, которую поглощает последняя лежащая правка того же сообщения, не ставится (конечный вид
+  уложится при отправке; стриминг не множит копии). Протокол без объектов (текстовый собеседник) второго уровня не
+  везёт: ему уходят только добавления — фрактальность «любая программа со stdin/stdout» сохраняется.
 - **Вход.** Читатель-задача (`reader_async`) снимает сообщения собеседника и отдаёт их `deliver` владельца под флагом
   проекции; `deliver` может быть асинхронным — читатель ждёт его там же, под флагом, и следующее сообщение не читает,
-  пока прежнее не доставлено (порядок входа); конец потока — `on_input_end` владельца.
+  пока прежнее не доставлено (порядок входа); изменения ленты — `deliver_change` владельца там же, в том же порядке
+  (без него изменения сбрасывает канал с WARNING); конец потока — `on_input_end` владельца.
 - **Финиш.** `finish()` — писатель выписывает накопленное и выходит (подготовка модуля к выгрузке).
 
 Доклады — вызываемые владельца (`ProjectionReports`): коды и тексты оповещений у владельца (у ядра — `rooms.*`, у
@@ -33,11 +40,12 @@ import dataclasses
 import inspect
 from typing import Callable, Optional
 
+from kernel.activities.model import FeedChange
 from kernel.blocks.errors import BlockError
 from kernel.channels.errors import ChannelOverflowError, StdioHandleClosedError
 from kernel.serialization.errors import SerializationError
 from kernel.serialization.structural import StructureError
-from kernel.transport import TransportClosedError, TransportProtocolError
+from kernel.transport import TransportCapabilityError, TransportClosedError, TransportProtocolError
 from sync.atomic import Atomic
 from sync.base import validate_sanity
 from sync.errors import WaitExhaustedError
@@ -103,7 +111,8 @@ class ProjectionReports:
 class FeedProjection:
     """Проекция ленты на канал: выход (`offer` → писатель), вход (читатель → `deliver`), финиш (`finish`)."""
 
-    def __init__(self, name, *, policy, reports, alive, quantum, deliver=None, on_input_end=None, channel=None):
+    def __init__(self, name, *, policy, reports, alive, quantum, deliver=None, on_input_end=None, channel=None,
+                 deliver_change=None):
         if not isinstance(name, str) or not name:
             raise TypeError('имя проекции обязательно — по нему она видна в диагностике')
         if not isinstance(policy, OutboxPolicy):
@@ -117,6 +126,7 @@ class FeedProjection:
         self._alive = alive
         self._quantum = quantum
         self._deliver = deliver
+        self._deliver_change = deliver_change
         self._on_input_end = on_input_end
         self._channel = channel
         self._outbox = Mailbox(f'projection.{name}.outbox', quantum=quantum)
@@ -146,9 +156,26 @@ class FeedProjection:
         Положенное входом этой же проекции не возвращается."""
         if self.is_pumping():
             return
+        self._post(message, None)
+
+    def offer_change(self, change):
+        """Изменение ленты (`FeedChange`) — в ту же очередь вывода, по той же политике и с тем же анти-эхо; правка,
+        которую поглощает последняя лежащая правка того же сообщения, не ставится. Канал без объектов — мимо: его
+        собеседнику второй уровень не доставить (текстовый протокол)."""
+        if self.is_pumping():
+            return
+        if not isinstance(change, FeedChange):
+            raise TypeError(f'изменение ленты — FeedChange, получено {type(change).__name__}')
+        channel = self._channel
+        if channel is not None and not channel.carries_objects:
+            return
+        self._post(change, lambda last: isinstance(last, FeedChange) and last.absorbs(change))
+
+    def _post(self, item, absorbed_by):
         policy = self.policy
-        accepted, evicted = self._outbox.post_bounded(message, policy.limit,
-                                                      evict_oldest=policy.overflow == OVERFLOW_EVICT_OLDEST)
+        accepted, evicted = self._outbox.post_bounded(item, policy.limit,
+                                                      evict_oldest=policy.overflow == OVERFLOW_EVICT_OLDEST,
+                                                      absorbed_by=absorbed_by)
         if not accepted:
             if policy.overflow != OVERFLOW_CLOSE_CHANNEL:
                 self._reports.overflow(policy.limit, False)
@@ -212,7 +239,10 @@ class FeedProjection:
                         return                   # ждать больше нечего: владелец сказал «не жив»
                     continue
             try:
-                await channel.send_message_async(pending)
+                if isinstance(pending, FeedChange):
+                    await channel.send_feed_change_async(pending)
+                else:
+                    await channel.send_message_async(pending)
             except ChannelOverflowError:
                 # Очередь записи канала полна — обратное давление: квант; посылки в очередь вывода ждущего не будят.
                 try:
@@ -223,7 +253,7 @@ class FeedProjection:
                 continue
             except (TransportClosedError, StdioHandleClosedError):
                 return                           # собеседник ушёл или владелец выгружен — штатный выход
-            except (SerializationError, StructureError, BlockError, OSError) as error:
+            except (SerializationError, StructureError, BlockError, OSError, TransportCapabilityError) as error:
                 self._reports.not_sent(pending, error)
             pending = None
 
@@ -244,9 +274,10 @@ class FeedProjection:
         if self._deliver is None:
             raise RuntimeError(f'проекция «{self.name}»: читатель без deliver — вход не настроен')
         channel = self._channel
+        pop = channel.pop_feed_unit_async if self._deliver_change is not None else channel.pop_message_async
         while True:
             try:
-                message = await channel.pop_message_async()
+                unit = await pop()
             except (TransportClosedError, TransportProtocolError):
                 if self._on_input_end is not None:
                     self._on_input_end()
@@ -254,7 +285,7 @@ class FeedProjection:
             except StdioHandleClosedError:
                 return                           # владелец выгружен: вход не кончился, его просто некому читать
             with self.pumping_scope():
-                result = self._deliver(message)
+                result = (self._deliver_change if isinstance(unit, FeedChange) else self._deliver)(unit)
                 if inspect.isawaitable(result):
                     await result
 

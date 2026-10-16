@@ -23,7 +23,10 @@ from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_PUB
                                    frame_scope)
 from kernel.atomic import KernelGateError, atomic_operation
 from kernel.acts.errors import ActNotRegisteredError, ActRegistrationError
-from kernel.entities.meta import CARRIER_MODULE, Meta
+from kernel.activities.model import MetaChangePayload
+from kernel.entities.meta import CARRIER_MODULE, DOOR_MODULE, Meta, MetaMutation, meta_route, set_meta_route
+from kernel.events import declare_operation_events
+from kernel.registry import emit_registry_after, emit_registry_before
 from kernel.events.errors import EventKindError, SubscriptionError
 from kernel.lib.names import check_identifier, check_not_kernel_name
 from kernel.lib.toml_update import TomlUpdateError
@@ -61,6 +64,9 @@ from sync.tasks import TaskHandle
 from kernel.multimodal.errors import EffectorInUseError, EffectorNotRegisteredError
 from kernel.rules.errors import AssertionRegistrationError
 
+#: Метасловарь модуля (ТЗ 1.15и, пакет В: для любого словаря — событие ядра).
+CHANGE_MODULE_META = declare_operation_events('kernel_change_module_meta_atomic')
+
 
 class _ModuleRecord:
     """Запись реестра модулей (внутренняя; наружу — `ModuleInfo`)."""
@@ -81,7 +87,7 @@ class _ModuleRecord:
         self.failure = None
         self.context = None
         self.functions = None
-        self.meta = Meta(f'module:{candidate.name}', carrier=(CARRIER_MODULE, candidate.name))
+        self.meta = Meta(DOOR_MODULE, f'module:{candidate.name}', carrier=(CARRIER_MODULE, candidate.name))
         self.order = None
         #: Живые вызовы публичных функций модуля (вердикт к отчёту 1.13, в.3): выгрузка ждёт нуля до дедлайна.
         self.active_calls = Atomic(0)
@@ -153,8 +159,27 @@ class KernelModuleManager(KernelSubsystem):
         errors = self._kernel.errors_or_none
         if errors is not None:
             errors.set_owner_criticality_resolver(self._is_critical)
+        set_meta_route(CARRIER_MODULE, self.kernel_change_module_meta_atomic)
+
+    @atomic_operation('modules.change_module_meta')
+    def kernel_change_module_meta_atomic(self, meta, mutation):
+        """Дверь меты модуля: «перед» (вето) → мутация под замком словаря со сбором «было → стало» → словарь отпущен
+        → «после» с изменениями; носитель — `('module', имя)`. Только ядру: модуль меняет мету её методами."""
+        if not isinstance(mutation, MetaMutation):
+            raise TypeError('мутация меты — MetaMutation')
+        events, carrier, description = self._kernel.events, meta.carrier, mutation.description
+        emit_registry_before(events, CHANGE_MODULE_META[0],
+                             lambda: MetaChangePayload(carrier=carrier, meta=meta, change=description))
+        changes = []
+        result = meta.apply_to_store(mutation, changes)
+        emit_registry_after(events, CHANGE_MODULE_META[1],
+                            lambda: MetaChangePayload(carrier=carrier, meta=meta, change=description,
+                                                      changes=tuple(changes)), self._notify, 'modules.veto_ignored')
+        return result
 
     def _shutdown(self):
+        if meta_route(CARRIER_MODULE) == self.kernel_change_module_meta_atomic:
+            set_meta_route(CARRIER_MODULE, None)
         loaded = [record.name for record in self._registry.values() if record.state == STATE_LOADED]
         if loaded:
             self._notify(SEVERITY_WARNING, 'modules.shutdown_without_unload',

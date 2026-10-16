@@ -34,16 +34,17 @@ from kernel.acts.errors import TalonError
 from kernel.blocks.errors import BlockError
 from kernel.channels.errors import ChannelOverflowError, NoRouteError
 from kernel.atomic import detached_context
-from kernel.channels.kinds import KERNEL_KINDS, OWNER_KINDS
+from kernel.activities.model import FeedChange
+from kernel.channels.kinds import FEED_KINDS, KERNEL_KINDS, OWNER_KINDS
 from kernel.channels.scopes import SCOPE_WORLD
 from kernel.entities.identifiers import RoomId
 from kernel.entities.message import Message
 from kernel.serialization.structural import (BODY_FILE_REF, KernelUnpackContext, PackModes,
                                              RECIPIENT_PROCESS_WITH_KERNEL, StructureError)
-from kernel.tasks import schedule_or_defer_detached_kernel_task
+from kernel.tasks import report_failed_task, schedule_or_defer_detached_kernel_task
 from kernel.transport import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_PEER_DEAD, CLOSE_PROTOCOL_ERROR,
                               KIND_MESSAGE, KIND_OBJECT, NativeTransportProtocol, TextTransportProtocol, TransportClosedError,
-                              TransportProtocolError)
+                              TransportCapabilityError, TransportProtocolError)
 from kernel.transport.protocol import describe_losses, screen_units
 from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
@@ -68,6 +69,12 @@ CLOSE_THREAD_FAILED = 'thread_failed'
 #: каналу-источнику, `payload = {message: id сообщения}`; обработчик у отправителя отпускает скоупы, `result` — были ли.
 BODIES_ADOPTED_REQUEST = 'bodies.adopted'
 KEY_MESSAGE = 'message'
+#: Ошибки достройки единицы, которые канал знает: тело не восстановилось, блок не родился, файл не прочитан — единица
+#: выброшена с WARNING; прочее — баг, его докладывает ядро.
+_RESOLVE_FAILURES = (StructureError, BlockError, OSError)
+#: Судьба достраиваемой единицы (одна ячейка на единицу): ждём; готова — финал задачи успел первым; выброшена — ждущий
+#: решил по дедлайну первым.
+_UNIT_RESOLVING, _UNIT_RESOLVED, _UNIT_ABANDONED = 0, 1, 2
 
 
 def make_protocol(kernel, kind, *, adopt_failed=None):
@@ -306,8 +313,8 @@ class WorldChannel:
         self._manager.notify_warning('channels.decode_diagnostic', f'канал «{self.name}»: {text}')
 
     def _deliver(self, unit):
-        if unit.kind == KIND_MESSAGE:
-            self._accept_message(unit.value)
+        if unit.kind == KIND_MESSAGE or isinstance(unit.value, FEED_KINDS):
+            self._accept_message(unit.value)        # изменение ленты — в ящик сообщений: порядок с ними один
         elif isinstance(unit.value, KERNEL_KINDS):
             self._manager.on_kernel_object(self, unit.value)
         elif isinstance(unit.value, OWNER_KINDS):
@@ -333,23 +340,67 @@ class WorldChannel:
                 return
             if unit.is_pending:
                 try:
-                    await asyncio.wait_for(unit.resolve_async(), deadline)
-                except asyncio.TimeoutError:
-                    self._manager.notify_warning('channels.body_adopt_failed',
-                                                 f'канал «{self.name}»: единица с телом по ссылке на файл не достроена '
-                                                 f'за дедлайн удержания отправителя {deadline} с и выброшена '
-                                                 f'(настройка channel_body_hold_deadline)')
-                    continue
-                except (StructureError, BlockError, OSError) as error:
+                    resolved = await self._resolve_unit_async(unit, deadline)
+                except _RESOLVE_FAILURES as error:
                     self._manager.notify_warning('channels.body_adopt_failed',
                                                  f'канал «{self.name}»: единица с телом по ссылке на файл не достроена '
                                                  f'и выброшена — {type(error).__name__}: {error}')
+                    continue
+                if not resolved:
                     continue
                 self._deliver(unit)
                 if unit.kind == KIND_MESSAGE:
                     await self._report_adopted_async(unit.value)
             else:
                 self._deliver(unit)
+
+    async def _resolve_unit_async(self, unit, deadline):
+        """Достроить единицу задачей ядра и ждать её не дольше дедлайна удержания отправителя — квантами по Правилу 3
+        (ТЗ 1.15и §2.1; вердикт (а) к вопросу 2: без отмены). Вернуть, достроена ли; ошибку достройки — поднять.
+
+        Не дождались — единица выброшена с WARNING, а задача доживает сама и отпускает взятое (недостроенный блок
+        убирает менеджер блоков); её поздний исход отбрасывается, поздняя ошибка — докладывается. Кто первым решил
+        судьбу единицы — ждущий («выброшена») или финал задачи («готова»), — решает одна ячейка `compare_exchange`:
+        исход на самой границе дедлайна не теряется и не докладывается дважды. Предикат актуальности ожидания — ядро
+        живо, а не «канал открыт»: цепочка — финальное опустошение после конца потока (CH-01), и закрытие по EOF
+        не выбрасывает последнюю единицу собеседника."""
+        fate = Atomic(_UNIT_RESOLVING)
+
+        def finished(handle):
+            if fate.compare_exchange(_UNIT_RESOLVING, _UNIT_RESOLVED) == _UNIT_ABANDONED:
+                self._late_resolution(handle, deadline)
+
+        handle = TaskHandle(f'channels.{self.name}.resolve_unit', finished, handles_failure=True)
+        schedule_or_defer_detached_kernel_task(self._kernel, handle, unit.resolve_async, (),
+                                               reason='достраивании единицы канала')
+        try:
+            await handle.result_within_async(deadline, system_acts.monotonic, self._quantum,
+                                             alive=self._kernel.is_alive)
+            return True
+        except WaitExhaustedError:
+            if fate.compare_exchange(_UNIT_RESOLVING, _UNIT_ABANDONED) != _UNIT_RESOLVING:
+                await handle.result_async(self._kernel.is_alive, self._quantum)   # готова на самой границе — берём
+                return True
+        if self._kernel.is_alive():
+            self._manager.notify_warning('channels.body_adopt_failed',
+                                         f'канал «{self.name}»: единица с телом по ссылке на файл не достроена за '
+                                         f'дедлайн удержания отправителя {deadline} с и выброшена (настройка '
+                                         f'channel_body_hold_deadline); достройка доживает и отпустит взятое сама')
+        return False
+
+    def _late_resolution(self, handle, deadline):
+        """Финал достройки уже выброшенной единицы: удачный исход отбрасывается (её чанки уйдут со сборкой мусора,
+        блоки — надгробиями менеджера блоков); знакомая ошибка достройки — WARNING, незнакомая — доклад ядра о
+        задаче, упавшей без разбора: молча не умирает ни то, ни другое."""
+        error = handle.error
+        if error is None or isinstance(error, asyncio.CancelledError):
+            return
+        if isinstance(error, _RESOLVE_FAILURES):
+            self._manager.notify_warning('channels.body_adopt_failed',
+                                         f'канал «{self.name}»: достройка единицы, выброшенной по дедлайну {deadline} с, '
+                                         f'завершилась после дедлайна ошибкой — {type(error).__name__}: {error}')
+            return
+        report_failed_task(self._kernel, handle)
 
     def _adopt_failed(self, reason):
         self._manager.notify_warning('channels.body_adopt_failed', f'канал «{self.name}»: {reason}')
@@ -418,7 +469,20 @@ class WorldChannel:
                 continue                             # ядро умерло между квантами: следующий круг поднимет «закрыт»
 
     async def pop_message_async(self):
-        """Следующее сообщение собеседника; принятое до конца потока отдаётся, затем — `TransportClosedError`."""
+        """Следующее сообщение собеседника; принятое до конца потока отдаётся, затем — `TransportClosedError`.
+        Изменение ленты (`FeedChange`), пришедшее потребителю, который читает только сообщения, — WARNING и мимо:
+        его разбирает проекция ленты (`pop_feed_unit_async`)."""
+        while True:
+            item = await self._pop(self._messages)
+            if not isinstance(item, FeedChange):
+                return item
+            self._manager.notify_warning('channels.unknown_object',
+                                         f'канал «{self.name}»: изменение ленты «{item.kind}» сообщения '
+                                         f'{item.message_id.value} у потребителя одних сообщений — выброшено')
+
+    async def pop_feed_unit_async(self):
+        """Следующая единица ленты собеседника в порядке прихода — сообщение или изменение ленты (`FeedChange`);
+        принятое до конца потока отдаётся, затем — `TransportClosedError`."""
         return await self._pop(self._messages)
 
     async def pop_owner_object_async(self):
@@ -453,6 +517,30 @@ class WorldChannel:
             for hold in holds:
                 hold.release()
             raise
+        self._outgoing.enqueue(data)
+        self._work.set()
+
+    async def send_feed_change_async(self, change):
+        """Уложить изменение ленты объектом протокола и поставить в очередь писателя вслед за сообщениями (порядок с
+        ними один); тела — режимами протокола (байтами), без ссылок на файлы. Протокол без объектов —
+        `TransportCapabilityError`; очередь полна — `ChannelOverflowError`, как у сообщений."""
+        if not isinstance(change, FeedChange):
+            raise TypeError(f'изменение ленты — FeedChange, получено {type(change).__name__}')
+        if self.is_closed:
+            raise self._closed_error()
+        if not self.carries_objects:
+            raise TransportCapabilityError(f'канал «{self.name}»: протокол {self.protocol_kind} объектов не везёт — '
+                                           f'изменения ленты ему не отправить')
+        if self._outgoing.size() >= self._write_limit:
+            self._manager.notify_warning('channels.write_queue_overflow',
+                                         f'канал «{self.name}»: очередь записи {self._write_limit} сообщений полна — '
+                                         f'собеседник не успевает читать')
+            raise ChannelOverflowError(f'канал «{self.name}»: очередь записи полна ({self._write_limit} сообщений)')
+        data, holds = await self.protocol.encode_object_async(change)
+        for hold in holds:                           # режимы протокола — байты: держать нечего (страховка)
+            hold.release()
+        if self.is_closed:
+            raise self._closed_error()
         self._outgoing.enqueue(data)
         self._work.set()
 

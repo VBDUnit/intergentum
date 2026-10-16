@@ -45,7 +45,7 @@ def _on_module_unloading(payload):
 
 
 def _subscriptions(ctx):
-    from kernel.activities import MESSAGE_ADDED_EVENTS
+    from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.modules import ALL_MODULES_LOADED, MODULE_UNLOADING
     from kernel.tools.model import TOOL_FINISHED
@@ -53,6 +53,8 @@ def _subscriptions(ctx):
     if state.PROJECTION is not None:
         for name in MESSAGE_ADDED_EVENTS:
             ctx.kernel_subscribe_atomic(name, projection.on_feed_added, FORM_SYNC)
+        for name in MESSAGE_CHANGED_EVENTS:
+            ctx.kernel_subscribe_atomic(name, projection.on_feed_changed, FORM_SYNC)
         ctx.kernel_subscribe_atomic(TOOL_FINISHED, projection.on_tool_finished, FORM_SYNC)
     ctx.kernel_subscribe_atomic(MODULE_UNLOADING, _on_module_unloading, FORM_SYNC)
     ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_loaded, FORM_ASYNC_TASK)

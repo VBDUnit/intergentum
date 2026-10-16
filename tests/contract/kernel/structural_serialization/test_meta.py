@@ -6,7 +6,7 @@ import datetime
 import decimal
 import fractions
 
-from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, Meta, MetaKey
+from kernel.entities.meta import DOOR_DETACHED, AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, Meta, MetaKey
 from kernel.serialization import DepthLimitError, Record, kernel_deserialize_non_atomic, kernel_serialize_non_atomic
 from kernel.serialization.structural import (LABEL_META, META_VISIBLE, DetachedUnpackContext, KernelUnpackContext,
                                              PackContext, StructureError)
@@ -20,7 +20,7 @@ RICH = {'dec': decimal.Decimal('-1.10'), 'frac': fractions.Fraction(1, 3),
 
 def three_areas():
     """Мета с ключами всех трёх областей от двух модулей и ядра."""
-    meta = Meta()
+    meta = Meta(DOOR_DETACHED)
     with as_module('mod_a'):
         meta.set(AREA_GLOBAL, 'g', 1)
         meta.set(AREA_SEMILOCAL, 's', 'from_a')
@@ -74,7 +74,7 @@ class MetaRoundTripTest(StructuralContractCase):
         deep = []
         for _ in range(40):
             deep = [deep]
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         meta.set(AREA_GLOBAL, 'deep', deep)
         record = PackContext(modes(), kernel=kernel).pack_meta_non_atomic(meta)
         with self.assertRaises(DepthLimitError):

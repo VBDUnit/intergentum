@@ -10,7 +10,10 @@
   снимка `ApplySnapshot`: их смысл — у того, кто захватил канал (бутстрап), ядро их только доставляет;
 - `GlobalsSnapshot` — начальный слепок глобальных контейнерному ребёнку: ядерный;
 - **слой запросов** (ТЗ 1.15е §2.2): запрос `WorldRequest`, ответ `WorldReply`, доклад о поддереве `SubtreeReport` —
-  адресные ядерные объекты (путь однозначен: дедуп волн им не нужен).
+  адресные ядерные объекты (путь однозначен: дедуп волн им не нужен);
+- **объекты ленты** (`FEED_KINDS`, ТЗ 1.15и) — изменение ленты `FeedChange` (правка, удаление, вставка с якорем):
+  второй уровень зеркала ленты; идут цепочкой достройки в одном порядке с сообщениями (правка не обгоняет добавление
+  того же сообщения с телом в достройке) и в один ящик с ними; разбирает владелец канала через проекцию ленты.
 Всё, что не из перечня, — «незнакомый объект»: оповещение и сброс, лазейки «по умолчанию к владельцу» нет.
 Раскладка каждого вида — одна текущая версия (ТЗ 1.15 §1 п.32: совместимости форматов нет).
 """
@@ -18,8 +21,9 @@ import dataclasses
 
 from kernel.channels.identity import WorldIdentity, check_world_identity
 from kernel.channels.scopes import REQUEST_ID_BYTES, SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, SCOPES
+from kernel.activities.model import FEED_CHANGE_KINDS, FeedChange
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
-from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, ToolActivityId
+from kernel.entities.identifiers import AgentActivityId, Identifier, MessageId, RoomId, ToolActivityId
 from kernel.serialization.record import Record
 from kernel.serialization.structural import (StructureError, StructureKind,
                                              kernel_register_structure_kind_non_atomic)
@@ -38,6 +42,7 @@ LABEL_WORLD_REQUEST = 0x0406
 LABEL_APPLY_SNAPSHOT = 0x0407
 LABEL_WORLD_REPLY = 0x0408
 LABEL_SUBTREE_REPORT = 0x0409
+LABEL_FEED_CHANGE = 0x040A
 VERSION = 1
 #: Объекты каскада (`ApplySnapshot`, `CaptureCommand`, `ChildFrame`) и их словарь (`ACTION_*`, `REQUEST_*`) живут в
 #: `kernel/snapshots/transport.py` (их смысл — у подсистемы снимков); здесь — раскладка в записи и регистрация видов.
@@ -220,6 +225,7 @@ class SubtreeReport:
 
 KERNEL_KINDS = (Wave, GlobalsSnapshot, CaptureCommand, ChildFrame, WorldRequest, WorldReply, SubtreeReport)
 OWNER_KINDS = (LaunchParams, Finish, ApplySnapshot)
+FEED_KINDS = (FeedChange,)
 
 
 def _fields(record, count, what):
@@ -436,6 +442,44 @@ def _unpack_snapshot(record, context):
                            context.unpack_value_non_atomic(frontiers))
 
 
+# --- изменение ленты (0x040A): сообщение — записью структурного слоя; тела — режимами укладки протокола канала ---
+
+def _feed_change_record(change, packed):
+    anchor = None if change.anchor_id is None else change.anchor_id.value
+    return Record(LABEL_FEED_CHANGE, (VERSION, change.kind, change.message_id.value, packed, anchor))
+
+
+def _pack_feed_change(change, context):
+    packed = None if change.message is None else context.pack_value_non_atomic(change.message)
+    return _feed_change_record(change, packed)
+
+
+async def _pack_feed_change_async(change, context):
+    packed = None if change.message is None else await context.pack_value_async(change.message)
+    return _feed_change_record(change, packed)
+
+
+def _feed_change_from(kind, message_id, message, anchor):
+    if kind not in FEED_CHANGE_KINDS:
+        raise StructureError(f'изменение ленты: вид {kind!r} не из {FEED_CHANGE_KINDS}')
+    try:
+        return FeedChange(kind, MessageId(message_id), message, None if anchor is None else MessageId(anchor))
+    except (TypeError, ValueError) as error:
+        raise StructureError(f'изменение ленты не по форме: {error}') from None
+
+
+def _unpack_feed_change(record, context):
+    _version, kind, message_id, packed, anchor = _fields(record, 5, 'изменения ленты')
+    message = None if packed is None else context.unpack_value_non_atomic(packed)
+    return _feed_change_from(kind, message_id, message, anchor)
+
+
+async def _unpack_feed_change_async(record, context):
+    _version, kind, message_id, packed, anchor = _fields(record, 5, 'изменения ленты')
+    message = None if packed is None else await context.unpack_value_async(packed)
+    return _feed_change_from(kind, message_id, message, anchor)
+
+
 KINDS = (
     StructureKind(LABEL_WAVE, VERSION, _pack_wave, _unpack_wave, entity_types=(Wave,),
                   children=lambda wave: (wave.payload,)),
@@ -452,6 +496,8 @@ KINDS = (
     StructureKind(LABEL_WORLD_REPLY, VERSION, _pack_reply, _unpack_reply, entity_types=(WorldReply,),
                   children=lambda reply: (reply.result,)),
     StructureKind(LABEL_SUBTREE_REPORT, VERSION, _pack_report, _unpack_report, entity_types=(SubtreeReport,)),
+    StructureKind(LABEL_FEED_CHANGE, VERSION, _pack_feed_change, _unpack_feed_change, _pack_feed_change_async,
+                  _unpack_feed_change_async, entity_types=(FeedChange,)),
 )
 
 for _kind in KINDS:

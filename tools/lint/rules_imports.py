@@ -104,6 +104,8 @@ SRC_041 = 'concept_041_external_acts / discipline_plate п.6 (внешний м�
 SRC_060_TASKS = 'architecture_060_modules §«Фоновые задачи» (задачи модуля — только дверью контекста; голый spawn_task запрещён)'
 SRC_060 = 'architecture_060_modules §«зависимости» (сторонних пакетов не бывает)'
 SRC_080_TASKS = 'architecture_080_errors §2 п.2 (фоновые задачи без ожидающего — с докладом о падении) / ТЗ 1.15ж пакет 3.1'
+SRC_006_WAIT_FOR = ('architecture_006_sync_primitives §2 (Правило 3: ожидание — квант и предикат актуальности) / '
+                    'вердикт 5.1 ТЗ 1.15ж (дедлайн-момент в квантовом цикле; узаконивания wait_for нет) / ТЗ 1.15и §2.1')
 SRC_078 = 'discipline_plate п.5 (сериализация одна, своя, бинарная — 078)'
 SRC_TESTS_WORLD = ('general-coding §13.3 п.3 (внешний мир и в тестах только через акты) / discipline_plate п.6 / '
                    'ТЗ 1.15ж пакет 6.20')
@@ -177,6 +179,27 @@ def _check_kernel_bare_task(unit):
                 if alias.name in BARE_TASK_NAMES:
                     out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_KERNEL_BARE_TASK,
                                          f'from sync.tasks import {alias.name}'))
+    return out
+
+
+def _check_no_asyncio_wait_for(unit):
+    """`asyncio.wait_for` в коде системы: импорт имени из `asyncio` и вызов через модуль под любым псевдонимом.
+    Слой `sync/` и оснастка тестов в области правила не входят."""
+    aliases = {'asyncio'}
+    for node in ast.walk(unit.tree):
+        if isinstance(node, ast.Import):
+            aliases.update(alias.asname for alias in node.names if alias.name == 'asyncio' and alias.asname)
+    out = []
+    for node in ast.walk(unit.tree):
+        if isinstance(node, ast.ImportFrom) and not node.level and node.module == 'asyncio':
+            if any(alias.name == 'wait_for' for alias in node.names):
+                out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_NO_WAIT_FOR,
+                                     'from asyncio import wait_for'))
+    for node in _calls(unit.tree):
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr == 'wait_for' and isinstance(func.value, ast.Name) \
+                and func.value.id in aliases:
+            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_NO_WAIT_FOR, f'{func.value.id}.wait_for'))
     return out
 
 
@@ -524,6 +547,11 @@ RULE_KERNEL_BARE_TASK = Rule(
     'задачи ядра ставятся только дверью kernel/tasks.py: голая spawn_task слоя не даёт доклада о падении (080 §2 '
     'п.2), ожидаемые — с признаком «исход разбирает ожидающий», сторона без ядра — spawn_task_without_kernel',
     _check_kernel_bare_task)
+RULE_NO_WAIT_FOR = Rule(
+    'no_asyncio_wait_for', SRC_006_WAIT_FOR, NO_THREADS_AREAS,
+    'asyncio.wait_for — ожидание мимо Правила 3: ни кванта, ни предиката актуальности, а по таймауту корутина '
+    'отменяется посреди работы; срок — задачей ядра и TaskHandle.result_within_async (deadline_sanity слоя), без отмены',
+    _check_no_asyncio_wait_for)
 RULE_WORLD = Rule(
     'outside_world_outside_acts', SRC_041, NO_WORLD_AREAS,
     'всё взаимодействие с внешней средой — только актами внешнего взаимодействия: время, случайность, pid, '
@@ -696,7 +724,7 @@ RULE_LAUNCH_READS = Rule(
     _check_launch_reads)
 
 RULES = [
-    RULE_LAUNCH_READS, RULE_THREADS, RULE_MODULE_BARE_TASK, RULE_KERNEL_BARE_TASK, RULE_WORLD, RULE_TESTS_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES,
+    RULE_LAUNCH_READS, RULE_THREADS, RULE_MODULE_BARE_TASK, RULE_KERNEL_BARE_TASK, RULE_NO_WAIT_FOR, RULE_WORLD, RULE_TESTS_WORLD, RULE_DYNAMIC_IMPORT, RULE_ACT_BODY_IMPORT, RULE_KERNEL_LIB_FROM_MODULES,
     RULE_META_RAW_IN_MODULES, RULE_KERNEL_SCOPE_OUTSIDE_KERNEL, RULE_DETACHED_VACUUM, RULE_DETACHED_WHERE_ALLOWED, RULE_THIRD_PARTY,
     RULE_SERIALIZER,
     RULE_JSON, RULE_BASE64, RULE_REGEX, RULE_PRINT, RULE_LICENSE, RULE_GLOBALS_SEGMENT, RULE_SYNC_WORLD,

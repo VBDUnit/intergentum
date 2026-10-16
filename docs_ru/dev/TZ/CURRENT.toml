@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро: 1.16 — обработка ошибок (080) и реестр сторожей
-tz = "TZ_phase1_16_errors_and_guards"             # заход 1.16 (TZ_phase1_16_errors_and_guards.md)
+area = "kernel"                                   # ядро: 1.15и — зеркало ленты вторым уровнем, мета с событиями
+tz = "TZ_phase1_15i_mirror_changes_and_transport_waits"   # заход 1.15и (TZ_phase1_15i_mirror_changes_and_transport_waits.md)

@@ -5,7 +5,7 @@
 скоупы; хранилище наружу не отдаётся. Что мета не лезет в приватные поля хранилища (`_lock`, `_items`…), стережёт не
 тест, а правило линтера `sync_private_access` (ТЗ 1.15ж, пакет 5.1, T-04); подмены приватного поля в тестах нет."""
 from kernel.activities import REPLACE_ALL
-from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, Meta, MetaAccessError
+from kernel.entities.meta import DOOR_DETACHED, AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, Meta, MetaAccessError
 from sync.collections_concurrent import ConcurrentDict
 from tests.contract.kernel.data_units._support import UnitsContractCase, as_module, text_message
 
@@ -13,7 +13,7 @@ from tests.contract.kernel.data_units._support import UnitsContractCase, as_modu
 class MetaPublicApiTest(UnitsContractCase):
     def test_every_public_operation_works_over_the_store(self):
         kernel = self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             meta.set(AREA_GLOBAL, 'g', 1)
             meta.set_many(AREA_LOCAL, (('l1', 1), ('l2', 2)))
@@ -69,7 +69,7 @@ class MetaPublicApiTest(UnitsContractCase):
         отказ владения, а не пишет под своим префиксом рядом. Тест последовательный; настоящая гонка потоков за имя —
         `test_meta_ownership.py::test_new_name_goes_to_exactly_one_owner_under_race`."""
         self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             meta.set(AREA_SEMILOCAL, 'flag', 1)
         with as_module('b'):
@@ -80,7 +80,7 @@ class MetaPublicApiTest(UnitsContractCase):
         self.assertEqual(len(meta._store.snapshot()), 1, 'одно имя — одна запись: служебных ключей-арбитров нет')
 
     def test_store_is_a_concurrent_dict_and_not_exposed(self):
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         self.assertIsInstance(meta._store, ConcurrentDict)
         for name in ('store', 'storage', 'items', 'data'):
             self.assertFalse(hasattr(meta, name), 'хранилище наружу не отдаётся')

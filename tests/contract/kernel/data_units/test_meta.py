@@ -6,7 +6,7 @@ import datetime
 import decimal
 import fractions
 
-from kernel.entities.meta import (AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, Meta, MetaAccessError, MetaKeyError,
+from kernel.entities.meta import (DOOR_DETACHED, AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, Meta, MetaAccessError, MetaKeyError,
                                   MetaValueError)
 from sync.errors import LockHierarchyError
 from tests.contract.kernel.data_units._support import UnitsContractCase, as_module
@@ -15,7 +15,7 @@ from tests.contract.kernel.data_units._support import UnitsContractCase, as_modu
 class MetaValueTest(UnitsContractCase):
     def test_bytes_and_foreign_types_are_refused_closed_set_is_accepted(self):
         kernel = self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             for bad in (b'x', bytearray(b'x'), memoryview(b'x'), object(), {1: b'x'}, [set([b'y'])]):
                 with self.assertRaises(MetaValueError):
@@ -35,7 +35,7 @@ class MetaValueTest(UnitsContractCase):
 
     def test_key_alphabet_and_casefold(self):
         kernel = self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             for bad in ('', '1abc', 'a/b', 'a*b', 'с кириллицей', 'a b', 5):
                 with self.assertRaises(MetaKeyError):
@@ -49,7 +49,7 @@ class MetaValueTest(UnitsContractCase):
 class MetaAreasTest(UnitsContractCase):
     def test_foreign_local_is_invisible_and_semilocal_is_read_only_for_others(self):
         kernel = self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             meta.set(AREA_LOCAL, 'a.kitchen', 1)
             meta.set(AREA_SEMILOCAL, 'a.state', 'busy')
@@ -79,7 +79,7 @@ class MetaAreasTest(UnitsContractCase):
 
     def test_prefix_comes_from_identity_and_cannot_be_forged(self):
         kernel = self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             for forged in ('b/key', '*b/key', 'b/', '*a/key'):
                 with self.assertRaises(MetaKeyError):
@@ -96,7 +96,7 @@ class MetaAreasTest(UnitsContractCase):
 
     def test_kernel_identity_without_module_frame_is_the_kernel(self):
         kernel = self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         meta.set(AREA_SEMILOCAL, 'simple_category', ('fs',))
         with as_module('x'):
             self.assertEqual(meta.get(AREA_SEMILOCAL, 'simple_category'), ('fs',))
@@ -109,7 +109,7 @@ class MetaAreasTest(UnitsContractCase):
 class MetaAtomicsTest(UnitsContractCase):
     def test_interlocked_semantics_return_previous_and_coerce(self):
         kernel = self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             self.assertIsNone(meta.increment(AREA_GLOBAL, 'n'))         # ключа не было → предыдущее None, стало 1
             self.assertEqual(meta.get(AREA_GLOBAL, 'n'), 1)
@@ -139,7 +139,7 @@ class MetaAtomicsTest(UnitsContractCase):
 class MetaScopeTest(UnitsContractCase):
     def test_scope_exits_on_exception_and_nests_as_a_counter(self):
         kernel = self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             self.assertFalse(meta.is_in_scope(AREA_GLOBAL, 'inference.disable'))
             with meta.scope(AREA_GLOBAL, 'inference.disable'):
@@ -157,7 +157,7 @@ class MetaScopeTest(UnitsContractCase):
 
     def test_foreign_epoch_record_is_dead_unless_flagged_and_gets_cleaned(self):
         kernel = self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             with meta.scope(AREA_GLOBAL, 'k', legit_across_epochs=True):
                 with meta.scope(AREA_GLOBAL, 'k'):
@@ -172,7 +172,7 @@ class MetaScopeTest(UnitsContractCase):
 
     def test_hybrid_key_is_active_when_number_positive_or_live_record(self):
         kernel = self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with as_module('roles'):
             meta.increment(AREA_GLOBAL, 'compress.disable')             # протокольный писатель — число
         with as_module('guard'):
@@ -188,7 +188,7 @@ class MetaScopeTest(UnitsContractCase):
     def test_meta_lock_is_the_innermost_level(self):
         """Держу замок меты — беру замок ядра: сторож иерархии (verbose) отказывает."""
         kernel = self.make_units_kernel()
-        meta = Meta()
+        meta = Meta(DOOR_DETACHED)
         with meta._store._lock.held(lambda: True):
             with self.assertRaises(LockHierarchyError):
                 kernel.activities.kernel_activity_exists_atomic(None)

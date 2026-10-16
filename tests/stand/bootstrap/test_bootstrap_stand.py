@@ -212,6 +212,38 @@ class ChannelRootTest(BootstrapStandCase):
         await self.gone(kernel, room_id)
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
 
+    async def test_edits_go_both_ways_as_the_second_level(self):
+        """ТЗ 1.15и, пакет А: правка и удаление сообщений корня у ребёнка доезжают до зеркала у родителя; правка
+        родителем своего сообщения доезжает до ребёнка (он видит исправленный вход); эха нет ни в одну сторону."""
+        kernel = await self.parent_kernel()
+        with as_module('tester'):
+            room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_edits'), 'process')
+
+        def texts():
+            if not kernel.activities.kernel_activity_exists_atomic(room_id):
+                return []
+            return [message.chunks_non_atomic()[0].text
+                    for message in kernel.activities.kernel_get_feed_messages_non_atomic(room_id)]
+        self.assertTrue(await wait_until_async(lambda: CLEAN in texts(), CHILD_DEADLINE), texts())
+        self.assertNotIn(DRAFT, texts(), 'правка черновика у ребёнка заменила его в зеркале, а не легла рядом')
+        self.assertTrue(await wait_until_async(lambda: TEMPORARY not in texts(), CHILD_DEADLINE),
+                        'удаление у ребёнка доехало до зеркала')
+        mine = text('исходное')
+        with as_module('neighbour'):
+            kernel.activities.kernel_add_message_atomic(room_id, mine)
+        self.assertTrue(await wait_until_async(lambda: 'эхо: исходное' in texts(), CHILD_DEADLINE))
+        with as_module('neighbour'):
+            kernel.activities.kernel_replace_or_add_message_atomic(room_id, mine.id, text('исправлено'))
+            kernel.activities.kernel_add_message_atomic(room_id, text(SHOW))
+        self.assertTrue(await wait_until_async(lambda: any(t.startswith(SHOWN) for t in texts()), CHILD_DEADLINE))
+        shown = next(t for t in texts() if t.startswith(SHOWN))
+        self.assertEqual(shown, SHOWN + 'исправлено|' + SHOW, 'правка родителя доехала до ребёнка до «покажи»')
+        self.assertEqual(texts().count('исправлено'), 1, 'правка не вернулась эхом')
+        with as_module('neighbour'):
+            kernel.activities.kernel_add_message_atomic(room_id, text('стоп'))
+        await self.gone(kernel, room_id)
+        self.assertEqual(kernel.rooms.exit_code_of(room_id), 0)
+
     async def test_delete_from_outside_sends_finish_and_the_child_exits(self):
         kernel = await self.parent_kernel()
         logs = self.mirror_log(kernel)
@@ -245,6 +277,8 @@ class ChannelRootTest(BootstrapStandCase):
         self.assertEqual(kernel.rooms.exit_code_of(room_id), 0, 'сирота вышел сам, штатно')
 
 
+#: Тексты корня-правщика стенда (фикстура `boot_tools`, импортируема только у ребёнка — дубль значений).
+DRAFT, CLEAN, TEMPORARY, SHOW, SHOWN = 'черновик-1992', 'чистовик-0905', 'временное-905', 'покажи', 'видно: '
 #: Стартовое сообщение агентной корневой: ребёнок проецирует его наверх сразу после создания корневой.
 RAISED_MARK = 'корневая поднята-905'
 #: Залп сообщений корня перед сигналом остановки: очередь вывода проекции заведомо не пуста, когда приходит сигнал.

@@ -33,7 +33,7 @@ from kernel.entities.base import MutableObjectWithSubscribers
 from kernel.entities.chunks import Chunk
 from kernel.entities.message import Message
 from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, ToolActivityId
-from kernel.entities.meta import AREAS, Meta, validate_key_name, validate_value
+from kernel.entities.meta import AREAS, DOOR_ACTIVITY, Meta, validate_key_name, validate_value
 
 #: Метки видов — для нагрузок событий и инфо-снимков (не дискриминатор в коде: код различает записи типом).
 AGENT = 'agent'
@@ -248,7 +248,7 @@ class Activity(MutableObjectWithSubscribers):
         self._emitter_id = emitter_id
         self._room_id = room_id
         self._created = created
-        self._meta = Meta(f'activity.meta:{identifier.value}')
+        self._meta = Meta(DOOR_ACTIVITY, f'activity.meta:{identifier.value}')
         self._meta.subscribe(self, container=True)
         # Подписку ленты на активность (контейнерное ребро; у комнаты — пассажир) ставит менеджер: он знает владельца.
         self._feed = feed

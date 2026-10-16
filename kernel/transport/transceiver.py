@@ -6,8 +6,11 @@
 собирают комната (1.14) и пул (11в).
 
 Внутри одна задача чтения: байты из канала → декодер протокола → две очереди слоя 006 (сообщения, объекты).
-Ожидания — по Правилу 3: квант плюс `sanity` «не закрыт и собеседник жив»; единицы, уже лежащие в очереди,
-отдаются и после смерти собеседника. Записи единиц в канал — под одним асинхронным замком (единица пишется
+Ожидания — по Правилу 3: квант плюс `sanity` «не закрыт и собеседник не объявлен мёртвым»; единицы, уже лежащие в
+очереди, отдаются и после смерти собеседника. Смерть собеседника сама приём не закрывает (ТЗ 1.15и §2.2): пока поток
+не дочитан, его последние слова в трубе — тоже его; «собеседник мёртв» — когда он мёртв, а задача чтения стоит в
+ожидании байтов и не получает ни одного дольше `transport_peer_dead_grace` (трубу держит кто-то ещё, конца потока не
+будет). Конец потока, пришедший раньше, — закрытие `eof` после выдачи всего прочитанного. Записи единиц в канал — под одним асинхронным замком (единица пишется
 целиком, две отправки не перемешиваются). Конец потока — закрытие с причиной `eof`; ошибка протокола —
 закрытие с причиной `protocol_error`, исключение всем ожидающим и последующим вызовам; любое иное падение
 задачи чтения (ошибка канала, отозванный талон) — закрытие с причиной `reader_failed`, WARNING, ожидающим —
@@ -30,12 +33,15 @@ from kernel.transport.errors import (CLOSE_CLOSED, CLOSE_EOF, CLOSE_OVERFLOW, CL
 from kernel.transport.protocol import KIND_MESSAGE, TransportProtocol, describe_losses, screen_units
 from kernel.transport.channel import TransportChannel
 from sync.async_floor import AsyncLock, AsyncQueue
+from sync.atomic import Atomic
 from sync.base import validate_sanity
 from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.tasks import schedule_or_defer_kernel_task
 from kernel.tasks import spawn_task_without_kernel
+from kernel import system_acts
+from sync.os_world import os_world
 
 
 def _severities():
@@ -45,6 +51,7 @@ def _severities():
 
 #: Предел очереди принятых единиц у стороны без ядра — умолчание настройки `transport_receive_queue_units`.
 RECEIVE_QUEUE_UNITS = TRANSPORT_SETTING_SPECS['transport_receive_queue_units'][0]
+PEER_DEAD_GRACE = TRANSPORT_SETTING_SPECS['transport_peer_dead_grace'][0]
 
 
 def _without_reader_frame(error):
@@ -78,6 +85,16 @@ class Transceiver:
         #: Предел каждой очереди принятых единиц; сторона без ядра — умолчание настройки (ТЗ 1.15ж, пакет 6.23).
         self._queue_limit = (kernel.settings.transport_receive_queue_units if kernel is not None
                              else RECEIVE_QUEUE_UNITS)
+        #: Срок тишины после смерти собеседника и часы для него: у ядра — акт `sys.time.monotonic`, у стороны без ядра
+        #: (воркер пула) — мир слоя на ОС, как у её примитивов.
+        self._peer_dead_grace = kernel.settings.transport_peer_dead_grace if kernel is not None else PEER_DEAD_GRACE
+        self._clock = system_acts.monotonic if kernel is not None else os_world().monotonic
+        #: Ход задачи чтения: порций байт получено; стоит ли она сейчас в ожидании байтов; с какой порции и момента
+        #: считается тишина при мёртвом собеседнике (`None` — отсчёта нет). Пишет читатель, читает предикат ожидания —
+        #: оба в потоке цикла, но ячейки слоя: порядок «порция → ожидание» виден предикату как есть.
+        self._reads = Atomic(0)
+        self._reader_waiting = Atomic(0)
+        self._quiet_since = None
         self._messages = AsyncQueue(f'transport.{name}.messages', quantum=quantum)
         self._objects = AsyncQueue(f'transport.{name}.objects', quantum=quantum)
         self._write_lock = AsyncLock(f'transport.{name}.write', quantum=quantum)
@@ -129,7 +146,13 @@ class Transceiver:
         decoder = self._protocol.decoder()
         try:
             while not self._closed and self._kernel_alive():
-                data = await self._channel.pop_bytes_async()
+                self._reader_waiting.set(1)
+                try:
+                    data = await self._channel.pop_bytes_async()
+                finally:
+                    self._reader_waiting.set(0)
+                if data:
+                    self._reads.increment()
                 if data is None:
                     await self._dispatch(decoder.finish())
                     self._notify(False, 'transport.closed_by_peer',
@@ -253,7 +276,24 @@ class Transceiver:
     # --- приём ---
 
     def _pop_sanity(self):
-        return not self._closed and self._alive()
+        return not self._closed and not self._peer_declared_dead()
+
+    def _peer_declared_dead(self):
+        """Собеседник мёртв И задача чтения стоит в ожидании байтов без единой новой порции дольше срока тишины.
+        Читатель занят (разбирает, достраивает единицу) или получил порцию — отсчёт тишины начинается заново: поток
+        дочитывается сколько угодно долго, пока он идёт."""
+        if self._alive():
+            return False
+        reads = self._reads.get()
+        if not self._reader_waiting.get():
+            self._quiet_since = None
+            return False
+        now = self._clock()
+        since = self._quiet_since
+        if since is None or since[0] != reads:
+            self._quiet_since = (reads, now)
+            return False
+        return now - since[1] >= self._peer_dead_grace
 
     async def _pop(self, queue):
         found, value = queue.try_dequeue()
@@ -274,8 +314,8 @@ class Transceiver:
             if self._closed:
                 raise TransportClosedError(self._close_reason,
                                            f'приёмопередатчик «{self._name}» закрыт ({self._close_reason})') from None
-            # Собеседник мёртв: приёмопередатчик закрывается с причиной, а не только ошибка ожидающему (ТЗ 1.15ж,
-            # пакет 6.23; вердикт 3.6) — следующие операции видят закрытие, канал освобождён.
+            # Собеседник мёртв и поток дочитан (тишина дольше срока): приёмопередатчик закрывается с причиной, а не
+            # только ошибка ожидающему (ТЗ 1.15ж, пакет 6.23; вердикт 3.6) — следующие операции видят закрытие.
             await self._close(CLOSE_PEER_DEAD)
             raise TransportClosedError(CLOSE_PEER_DEAD, f'приёмопередатчик «{self._name}»: собеседник мёртв') from None
 

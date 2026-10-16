@@ -5,7 +5,8 @@
 Ядерный код, действующий от имени ядра (процесс и канал мира принадлежат ядру), под кадром тела комнатного тула:
 запуск системы самой собой → канал мира над пайпами ребёнка → объект `launch_params` (и слепок глобальных
 контейнеру) → перекачка: вверх — сообщения ребёнка в ленту-зеркало операцией «добавить, если нет» под флагом
-перекачки; вниз — добавления в ленту комнаты у родителя (кроме положенных самой перекачкой) отправителем-задачей ядра: очередь
+перекачки, изменения ленты ребёнка (второй уровень, `FeedChange`; ТЗ 1.15и) — дверью применения к зеркалу; вниз —
+добавления в ленту комнаты у родителя и её изменения (кроме положенных самой перекачкой) отправителем-задачей ядра: очередь
 записи канала полна — обратное давление (сообщение ждёт в голове очереди вниз, порядок цел); очередь вниз растёт —
 по ½ и ¾ потолка `room_outbox_messages` WARNING «комната отстаёт», сверх потолка — канал закрыт с причиной
 `backlog_overflow` и комната умирает крахом (вердикт 6.3 ТЗ 1.15ж); ошибка укладки одного сообщения — ERROR с его
@@ -56,7 +57,8 @@ class RemoteRoom:
                                 lagging_shares=BACKLOG_WARNING_SHARES, close_reason=CLOSE_BACKLOG_OVERFLOW),
             reports=ProjectionReports(overflow=self._backlog_overflowed, not_sent=self._message_not_sent,
                                       lagging=self._backlog_lagging),
-            alive=manager.kernel.is_alive, quantum=settings.transport_wait_quantum, deliver=self._pump_up)
+            alive=manager.kernel.is_alive, quantum=settings.transport_wait_quantum, deliver=self._pump_up,
+            deliver_change=self._pump_change_up)
 
     @property
     def channel(self):
@@ -72,6 +74,10 @@ class RemoteRoom:
     def offer_down(self, message):
         """Из синхронного обработчика «сообщение добавлено» (под замком): только постановка, отправка — задачей."""
         self.projection.offer(message)
+
+    def offer_change(self, change):
+        """Из синхронного обработчика изменения ленты (под замком): второй уровень — в ту же очередь вниз."""
+        self.projection.offer_change(change)
 
     def _backlog_lagging(self, size, limit):
         self.manager._notify(SEVERITY_WARNING, 'rooms.backlog',
@@ -104,6 +110,12 @@ class RemoteRoom:
         activities = self.manager.kernel.activities
         if activities.kernel_activity_exists_atomic(self.room_id):
             activities.kernel_add_message_if_absent_atomic(self.room_id, message)
+
+    def _pump_change_up(self, change):
+        """Изменение ленты ребёнка — в ленту-зеркало дверью применения (под флагом проекции: вниз не вернётся)."""
+        activities = self.manager.kernel.activities
+        if activities.kernel_activity_exists_atomic(self.room_id):
+            activities.kernel_apply_feed_change_atomic(self.room_id, change)
 
     # --- жизнь ---
 

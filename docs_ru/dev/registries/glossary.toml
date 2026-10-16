@@ -13,6 +13,7 @@ kernel_function = [
     "kernel_adopt_block_atomic",
     "kernel_advance_world_epoch_atomic",
     "kernel_append_chunk_atomic",
+    "kernel_apply_feed_change_atomic",
     "kernel_apply_snapshot_to_room_async",
     "kernel_assertion_exists_atomic",
     "kernel_assertion_tree_has_async_nodes_atomic",
@@ -28,7 +29,11 @@ kernel_function = [
     "kernel_call_module_function_async",
     "kernel_call_module_function_atomic",
     "kernel_call_module_function_non_atomic",
+    "kernel_change_activity_meta_atomic",
+    "kernel_change_chunk_meta_atomic",
+    "kernel_change_free_message_meta_atomic",
     "kernel_change_message_meta_atomic",
+    "kernel_change_module_meta_atomic",
     "kernel_check_activities_exist_long_atomic",
     "kernel_check_assertion_tree_async",
     "kernel_check_file_access_atomic",
@@ -967,6 +972,8 @@ event_semantic = [
     "config_changing_atomic",
     "error_raised_atomic",
     "error_raised_non_atomic",
+    "error_reported_atomic",
+    "error_reported_non_atomic",
     "frame_captured_atomic",
     "frame_collected_atomic",
     "frame_released_non_atomic",
@@ -1897,18 +1904,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 297
+kernel_function = 302
 kernel_class = 28
 global_variable = 5
 act = 123
 assertion = 202
 effector = 37
 tool = 236
-event_semantic = 39
+event_semantic = 41
 event_derived = 152
 event_module = 14
 meta_key = 71
 setting = 415
 notification = 191
 module = 43
-conflicts = 38
+conflicts = 42

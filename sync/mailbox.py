@@ -70,11 +70,12 @@ class Mailbox:
         if loop is not None:
             self._async_signal.set_from_thread(loop)
 
-    def post_bounded(self, item, limit, *, evict_oldest):
+    def post_bounded(self, item, limit, *, evict_oldest, absorbed_by=None):
         """Положить с потолком одной операцией очереди: место есть — положить; полон — при `evict_oldest` вытеснить
         старейшую посылку и положить, иначе отказать. Вернуть `(положено, вытесненная или None)`; положенное будит обе
-        тропы, как `post`. Проверка размера и постановка неделимы: конкурентные посылки не переполняют ящик."""
-        accepted, evicted = self._items.enqueue_bounded(item, limit, evict_oldest=evict_oldest)
+        тропы, как `post`. Проверка размера и постановка неделимы: конкурентные посылки не переполняют ящик.
+        `absorbed_by(последняя)` истинно — посылку поглощает последняя лежащая (`ReadWriteQueue.enqueue_bounded`)."""
+        accepted, evicted = self._items.enqueue_bounded(item, limit, evict_oldest=evict_oldest, absorbed_by=absorbed_by)
         if accepted:
             self.wake()
         return accepted, evicted
