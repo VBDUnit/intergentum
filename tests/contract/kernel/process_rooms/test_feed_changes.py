@@ -337,3 +337,32 @@ class FeedChangesOverTheChannelTest(_LoopPumpMixin, ChannelsAsyncContractCase):
         echoed = [unit for unit in await peer.units_async() if Peer.is_message(unit) or self._is_change(unit)]
         self.assertEqual(echoed, [], 'положенное входом проекции обратно не уходит — ни добавление, ни правка')
         self.assert_no_warnings(kernel)
+
+    async def test_crossed_edits_each_side_keeps_what_arrived_last(self):
+        """ТЗ 1.15и §1.3, встречная правка (вердикт (а) к §4 п.1): родитель правит A, собеседник — тоже, не дождавшись
+        правки родителя (ворота: правка собеседника уходит после того, как правка родителя легла в канал). У родителя
+        остаётся пришедшая последней — правка собеседника; собеседнику доехала правка родителя — у него последней
+        будет она. Эха нет: принятая правка не уходит обратно и не запускает встречную."""
+        kernel = self._parent()
+        room_id = self._planned_room(kernel)
+        room, peer = await self._started(kernel, room_id)
+        reader = asyncio.ensure_future(room.projection.reader_async())
+        self.addCleanup(reader.cancel)
+        shared = text('общее')
+        peer.send_message(shared)
+        self.assertTrue(await wait_until_async(
+            lambda: [m.id for m in kernel.activities.kernel_get_feed_messages_non_atomic(room_id)] == [shared.id]))
+        with as_module('tester'):
+            kernel.activities.kernel_replace_or_add_message_atomic(room_id, shared.id, text('правит родитель'))
+        down = await peer.next_unit_async(self._is_change)
+        self.assertIsNotNone(down, 'правка родителя ушла вниз')
+        self.assertEqual(down.value.message.chunks_non_atomic()[0].text, 'правит родитель')
+        peer.send_object(FeedChange(FEED_EDITED, shared.id,
+                                    Message((TextChunk('правит собеседник'),), identifier=shared.id)))
+        self.assertTrue(await wait_until_async(
+            lambda: kernel.activities.kernel_get_message_atomic(room_id, shared.id).chunks_non_atomic()[0].text
+            == 'правит собеседник'), 'у родителя — пришедшая последней')
+        echoed = [unit for unit in await peer.units_async() if Peer.is_message(unit) or self._is_change(unit)]
+        self.assertEqual(echoed, [], 'принятая правка обратно не уходит')
+        self.assertEqual(len(kernel.activities.kernel_get_feed_messages_non_atomic(room_id)), 1)
+        self.assert_no_warnings(kernel)
