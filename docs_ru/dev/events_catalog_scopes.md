@@ -20,6 +20,7 @@
 | 5 | перед удалением сообщения | `kernel_remove_message_atomic` | под замком | да | |
 | 6 | после удаления сообщения | тот же | под замком | — | |
 | 6а | перед склейкой текстовых чанков (`before_kernel_concatenate_text_chunks_atomic`) | `kernel_concatenate_text_chunks_atomic` | под замком | да | производная пара операции; ноль склеек — без мутации и событий (010 §8) |
+| 6б | перед/после изменения меты носителя (`before_/after_kernel_change_{activity,message,free_message,chunk,module}_meta_atomic`) | `kernel_change_activity_meta_atomic`, `kernel_change_message_meta_atomic` (сообщение в ленте, также п.3), `kernel_change_free_message_meta_atomic` (сообщение вне ленты), `kernel_change_chunk_meta_atomic`, `kernel_change_module_meta_atomic` — дверь метасловаря (011, ТЗ 1.15и) | под замком | да | «после» несёт «было → стало» по ключам (`MetaChangePayload`; у сообщения в ленте — `meta_changes` в `MessageChangePayload`); замок словаря отпущен до «после»; набор «после» — `META_CHANGED_EVENTS`, его подписчик — журнал меты снимков (090) |
 | 6б | после склейки текстовых чанков (`after_kernel_concatenate_text_chunks_atomic`) | тот же | под замком | — | нагрузка несёт число ушедших чанков |
 | 7 | перед созданием активности | `kernel_create_agent_activity_atomic`, `kernel_create_tool_activity_atomic` | под замком | да | у каждой операции своя производная пара; нагрузка `ActivityPayload`; вызов комнатного тула через `kernel_create_tool_activity_atomic` этой пары не выпускает (строка 33) |
 | 8 | после создания активности | тот же | под замком | — | |
