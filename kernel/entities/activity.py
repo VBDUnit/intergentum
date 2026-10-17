@@ -362,11 +362,12 @@ class Activity(MutableObjectWithSubscribers):
     def insert_message_at_atomic(self, index, message):
         return self._manager.kernel_insert_message_at_atomic(self._id, index, message)
 
-    def remove_message_atomic(self, message_id):
-        return self._manager.kernel_remove_message_atomic(self._id, message_id)
+    def remove_message_atomic(self, message_id, *, expected_generation=None):
+        return self._manager.kernel_remove_message_atomic(self._id, message_id, expected_generation=expected_generation)
 
-    def replace_message_content_atomic(self, message_id, source_message, meta_mode):
-        return self._manager.kernel_replace_message_content_atomic(self._id, message_id, source_message, meta_mode)
+    def replace_message_content_atomic(self, message_id, source_message, meta_mode, *, expected_generation=None):
+        return self._manager.kernel_replace_message_content_atomic(self._id, message_id, source_message, meta_mode,
+                                                                   expected_generation=expected_generation)
 
     def replace_or_add_message_atomic(self, message_id_or_none, message):
         return self._manager.kernel_replace_or_add_message_atomic(self._id, message_id_or_none, message)

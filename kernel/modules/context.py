@@ -608,21 +608,24 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_add_tool_call_message_atomic, activity_id, tool_name, arguments, meta)
 
     @atomic_door
-    def kernel_append_chunk_atomic(self, activity_id, message_id, chunk, *, concatenate=False):
+    def kernel_append_chunk_atomic(self, activity_id, message_id, chunk, *, concatenate=False, expected_generation=None):
         return self._invoke(self._kernel.activities.kernel_append_chunk_atomic, activity_id, message_id, chunk,
-                            concatenate=concatenate)
+                            concatenate=concatenate, expected_generation=expected_generation)
 
     @atomic_door
-    def kernel_concatenate_text_chunks_atomic(self, activity_id, message_id):
-        return self._invoke(self._kernel.activities.kernel_concatenate_text_chunks_atomic, activity_id, message_id)
+    def kernel_concatenate_text_chunks_atomic(self, activity_id, message_id, *, expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_concatenate_text_chunks_atomic, activity_id, message_id,
+                            expected_generation=expected_generation)
 
     @atomic_door
-    def kernel_attach_chunk_by_id_atomic(self, activity_id, message_id, chunk_id, position=None):
-        return self._invoke(self._kernel.activities.kernel_attach_chunk_by_id_atomic, activity_id, message_id, chunk_id, position)
+    def kernel_attach_chunk_by_id_atomic(self, activity_id, message_id, chunk_id, position=None, *, expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_attach_chunk_by_id_atomic, activity_id, message_id, chunk_id,
+                            position, expected_generation=expected_generation)
 
     @atomic_door
-    def kernel_change_message_meta_atomic(self, activity_id, message_id, mutation):
-        return self._invoke(self._kernel.activities.kernel_change_message_meta_atomic, activity_id, message_id, mutation)
+    def kernel_change_message_meta_atomic(self, activity_id, message_id, mutation, *, expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_change_message_meta_atomic, activity_id, message_id, mutation,
+                            expected_generation=expected_generation)
 
     @atomic_door
     def kernel_collect_messages_ascending_atomic(self, start_activity_id, predicate, options):
@@ -749,8 +752,9 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_get_message_atomic, activity_id, message_id)
 
     @atomic_door
-    def kernel_insert_chunk_at_atomic(self, activity_id, message_id, index, chunk):
-        return self._invoke(self._kernel.activities.kernel_insert_chunk_at_atomic, activity_id, message_id, index, chunk)
+    def kernel_insert_chunk_at_atomic(self, activity_id, message_id, index, chunk, *, expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_insert_chunk_at_atomic, activity_id, message_id, index, chunk,
+                            expected_generation=expected_generation)
 
     @atomic_door
     def kernel_insert_message_after_atomic(self, activity_id, anchor_message_id, message):
@@ -761,20 +765,24 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_insert_message_at_atomic, activity_id, index, message)
 
     @atomic_door
-    def kernel_remove_chunk_atomic(self, activity_id, message_id, index):
-        return self._invoke(self._kernel.activities.kernel_remove_chunk_atomic, activity_id, message_id, index)
+    def kernel_remove_chunk_atomic(self, activity_id, message_id, index, *, expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_remove_chunk_atomic, activity_id, message_id, index,
+                            expected_generation=expected_generation)
 
     @atomic_door
-    def kernel_remove_message_atomic(self, activity_id, message_id):
-        return self._invoke(self._kernel.activities.kernel_remove_message_atomic, activity_id, message_id)
+    def kernel_remove_message_atomic(self, activity_id, message_id, *, expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_remove_message_atomic, activity_id, message_id,
+                            expected_generation=expected_generation)
 
     @atomic_door
     def kernel_replace_feed_range_atomic(self, activity_id, from_message_id, to_message_id, new_messages):
         return self._invoke(self._kernel.activities.kernel_replace_feed_range_atomic, activity_id, from_message_id, to_message_id, new_messages)
 
     @atomic_door
-    def kernel_replace_message_content_atomic(self, activity_id, message_id, source_message, meta_mode):
-        return self._invoke(self._kernel.activities.kernel_replace_message_content_atomic, activity_id, message_id, source_message, meta_mode)
+    def kernel_replace_message_content_atomic(self, activity_id, message_id, source_message, meta_mode, *,
+                                              expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_replace_message_content_atomic, activity_id, message_id,
+                            source_message, meta_mode, expected_generation=expected_generation)
 
     @atomic_door
     def kernel_replace_messages_by_indexes_atomic(self, activity_id, start_index, count, new_messages):

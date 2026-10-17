@@ -204,6 +204,7 @@ kernel_function = [
     "kernel_materialize_snapshot_async",
     "kernel_module_exists_atomic",
     "kernel_normalize_type_hint_atomic",
+    "kernel_notify",
     "kernel_notify_atomic",
     "kernel_open_world_channel_non_atomic",
     "kernel_parse_assertion_tree_non_atomic",
@@ -778,6 +779,7 @@ tool = [
     "edit_file",
     "edit_markdown_section",
     "edit_message",
+    "edit_message_interroom",
     "engine_status",
     "execute_db",
     "exiftool",
@@ -833,13 +835,12 @@ tool = [
     "insert_into_document",
     "insert_into_file",
     "insert_svg",
-    "interroom_edit_message",
     "interroom_find_activities",
+    "interroom_move_message",
     "interroom_read_feed",
     "interroom_read_message",
     "interroom_request",
     "interroom_search_feed",
-    "interroom_send_message",
     "kill_my_process",
     "kill_my_process_tree",
     "kill_process",
@@ -935,6 +936,8 @@ tool = [
     "search_recording",
     "send_email",
     "send_message",
+    "send_message_interroom",
+    "send_to_all",
     "send_to_descendant",
     "send_to_parent",
     "set_affinity",
@@ -1671,6 +1674,9 @@ notification = [
     "archives.unsafe_member_rejected",
     "autocompress.compress_failed",
     "autocompress.no_compress_module",
+    "basic_tools.cross_edit_locked",
+    "basic_tools.delivery_timeout",
+    "basic_tools.wave_malformed",
     "bootstrap.apply_snapshot_failed",
     "bootstrap.channel_closed",
     "bootstrap.embedded",
@@ -1754,7 +1760,6 @@ notification = [
     "inference.vram_blind",
     "inference.watchdog_interrupted",
     "interroom.cross_edit_locked",
-    "interroom.delivery_timeout",
     "interroom.request_timeout",
     "interroom.wave_malformed",
     "local_db.corrupted",
@@ -1905,18 +1910,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 303
+kernel_function = 304
 kernel_class = 28
 global_variable = 5
 act = 123
 assertion = 202
 effector = 37
-tool = 236
+tool = 238
 event_semantic = 41
 event_derived = 152
 event_module = 14
 meta_key = 71
 setting = 415
-notification = 191
+notification = 193
 module = 43
-conflicts = 38
+conflicts = 40
