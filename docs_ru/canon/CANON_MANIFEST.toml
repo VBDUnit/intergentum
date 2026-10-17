@@ -109,7 +109,7 @@
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "9b39278d4e2d76e1622948e1ac516eaf"
-"docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "920d142bcaab4bb3733566bed04347e9"
+"docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "c4e35cfd1976d4a60590bb8ce7bbc32a"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "1de4a3e6f2192259153022be04f7daeb"
 "docs_ru/canon/concept/modules/concept_module_budget_control.md" = "285d87871e1af6448dc30bf62f0ffe33"
 "docs_ru/canon/concept/modules/concept_module_clipboard.md" = "aeb8eac6aed8250dad6eae55638950fd"
@@ -424,4 +424,9 @@ files = 151
 [[history]]
 date = "2026-10-16"
 verdict = "006 §3: имя ограниченной постановки очереди — по коду (ReadWriteQueue.enqueue_bounded); несуществующий ConcurrentDict.add_with_ceiling снят — по поручению архитектора 16.10"
+files = 151
+
+[[history]]
+date = "2026-10-17"
+verdict = "Новые тулы в модуле базовых тулов"
 files = 151
