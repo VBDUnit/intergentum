@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль пересылки последнего сообщения (архитектура модуля forwarding §13).
+# Ключ верхнего уровня — до секций (TOML): белый список меты (арх §13).
+#@ title = { ru = "Переносимые ключи меты", en = "Carried meta keys" }
+#@ help = { ru = "Ключи меты последнего сообщения, которые переезжают в доставленное. Только глобальные ключи: ключ другой области ядро перепишет на владельца-пересылку.", en = "Meta keys of the last message carried into the delivered one. Global keys only: a key of another area would be re-owned by the forwarding module." }
+#@ type = "list"
+#@ default = ["import", "export", "source"]
+meta_whitelist = ["import", "export", "source"]
+
+[module]
+name = "forwarding"
+# Выше всех, кроме bootstrap (1000): выгрузка идёт в обратном порядке, а пока умирают чужие тулы, пересылка нужна.
+priority = 905
+
+[forward_group]
+#@ title = { ru = "Заголовок группы", en = "Group heading" }
+#@ help = { ru = "Шаблон текстового чанка-заголовка перед чанками группы forward_group; {name} — имя группы.", en = "Template of the text heading chunk placed before a forward_group's chunks; {name} is the group name." }
+#@ default = "{name}:"
+heading_format = "{name}:"
+
+[empty_feed_stub]
+#@ title = { ru = "Банк заглушки пустой ленты", en = "Empty-feed stub bank" }
+#@ help = { ru = "Файл шаблонов (относительно папки модуля) и число вариантов, которые готовятся при загрузке.", en = "Template file (relative to the module folder) and the number of variants prepared at load." }
+file = "banks/empty_feed_stub.toml"
+variants = 95

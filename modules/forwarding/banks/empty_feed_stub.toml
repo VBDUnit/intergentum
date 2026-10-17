@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Шаблоны заглушки «активность завершилась, не оставив сообщений» (концепт пересылки): варианты рендерера
+# `{a|b|c}` — однотипный текст в лентах зацикливает слабые модели (арх §3 п.1), поэтому строк много.
+[templates]
+ru = "{Активность|Работа|Задача} {завершилась|закончилась|остановилась}{, не оставив|, не написав| без} {ни одного сообщения|сообщений в ленте|ничего в ленте}."
+en = "{The activity|The task|The work} {finished|ended|stopped} {without leaving|leaving no|without writing} {any messages|a single message|anything in its feed}."

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Табель модулей (арх 060 «Табель модулей», 070 §7): две независимые оси — критичность и перечень файлов с md5.
+# Перечень файлов модуля печатает `python tools/module_hash.py modules/<имя> --toml`; упомянут ≠ критический.
+# Передаётся процессу параметром `--modules_table=<путь>`.
+
+[forwarding]
+critical = true
+
+[forwarding.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"banks/empty_feed_stub.toml" = "e28c917e4696249f05e2cc4a61632eeb"
+"handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"handlers/on_activity_deleting.py" = "7fbcd046ccfb9f1771970b4505372b66"
+"main.py" = "0209614fedb197ad1e1385f04d79998b"
+"reflex.py" = "c89662bef3ee97cb917f78b27e362bfd"
+"schema.py" = "a48eb4771a316cae546c297e2bc1c3c1"
+"state.py" = "4fca2d082b13689fb6565b1ab68c428f"
+"stub.py" = "661bc5a4fa662f2f07254537d4bc3465"

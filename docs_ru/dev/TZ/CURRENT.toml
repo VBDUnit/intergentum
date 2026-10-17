@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро: 2.4 часть I — финал корневой и комнаты одной операцией
-tz = "TZ_phase2_04_forwarding"                    # заход 2.4 (TZ_phase2/TZ_phase2_04_forwarding.md), часть I
+area = "modules"                                  # модули: 2.4 часть II — модуль пересылки forwarding
+tz = "TZ_phase2_04_forwarding"                    # заход 2.4 (TZ_phase2/TZ_phase2_04_forwarding.md), часть II
