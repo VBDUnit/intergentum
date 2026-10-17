@@ -346,7 +346,7 @@ v26.53: постфиксная реформа, закрытие Р-10 REVIEW1 �
 себе» (устраняет дубли при восстановлении из снимка — РЕГЛАМЕНТ, best practice).
 - `kernel_insert_message_after_atomic(activity_id, anchor_message_id, message)` → MessageId; вариант `kernel_insert_message_at_atomic(activity_id, index, message)` — для «в начало» и особых случаев 
 (индекс разрешается атомарно под локом)
-- `kernel_replace_message_content_atomic(activity_id, message_id, source_message, meta_mode)` — заменить содержимое (чанки) существующего сообщения; автор и id сохраняются. **Мета — по ОБЯЗАТЕЛЬНОМУ 
+- `kernel_replace_message_content_atomic(activity_id, message_id, source_message, meta_mode, expected_generation=None)` — заменить содержимое (чанки) существующего сообщения; автор и id сохраняются. **Мета — по ОБЯЗАТЕЛЬНОМУ 
 параметру `meta_mode` [🔧 v26.53-gd: вердикт архитектора — закрытие дыры «обманутого посредника»]**. Инвариант всех режимов: ядро берёт действующую мету по `message_id` ПОД ЛОКОМ, копия вызывающего (
 `source_message.meta`) — НЕ источник истины; вызывающий может заменять и сливать только ключи, которые ему ВИДНЫ и на которые у него есть право записи по областям `011` (публичные — все; свои 
 полулокальные и локальные — да; чужие полулокальные и локальные — никогда, они остаются нетронутыми в любом режиме, в отчёте — «не видны и не тронуты»). Режимы: `replace_all` — все свои ключи 
@@ -363,11 +363,12 @@ v26.53: постфиксная реформа, закрытие Р-10 REVIEW1 �
 «нельзя делать функции, которые под глобальным локом исполняют лямбды: удобно до первого получения по шапке; не зря в ОС такого не делают для прерываний уровня ядра». Красота для сжатия: всё, что 
 прилетело в ленту после `to_message_id` за время долгого жевания вне лока, просто не входит в диапазон и автоматически остаётся после результата — правило С-1 «добавленные выживают и располагаются 
 после» получается из сигнатуры, а не из кода.
-- `kernel_remove_message_atomic(activity_id, message_id)`
+- `kernel_remove_message_atomic(activity_id, message_id, expected_generation=None)`
 - `kernel_append_chunk_atomic(activity_id, message_id, chunk)` / `kernel_insert_chunk_at_atomic(...)` / `kernel_remove_chunk_atomic(...)` — мутации состава чанков сообщения (само содержимое чанков 
 неизменяемо)
 - `kernel_attach_chunk_by_id_atomic(activity_id, message_id, chunk_id, position=None)` — **вставка существующего чанка по ссылке**: ядро находит чанк по id в разрешённой области (лента активности + 
 родословная в комнате — единое правило М-7) и разделяет его между сообщениями без копирования байтов. Чанки всегда по ссылке (`000_overview`); копирование байтов здесь — ломание канона
+- **Изменить, если не менялось — ожидаемое поколение.** Операции над существующим сообщением — `kernel_replace_message_content_atomic`, `kernel_remove_message_atomic`, `kernel_append_chunk_atomic`, `kernel_insert_chunk_at_atomic`, `kernel_remove_chunk_atomic`, `kernel_attach_chunk_by_id_atomic`, `kernel_change_message_meta_atomic`, `kernel_concatenate_text_chunks_atomic` — принимают необязательный именованный аргумент `expected_generation`: поколение сообщения (`kernel_get_generation_atomic`), которое видел вызывающий. Ядро сравнивает его с текущим под замком, до события «перед». Не совпало — отказ `MessageGenerationMismatchError` с текущим поколением; сообщение не тронуто, событий нет. Не передан — поведение прежнее. Поколение растёт при любом изменении сообщения, включая мету, поэтому «проверил вне замка → изменил, если не менялось» идёт без окна. Что проверял вызывающий, ядро не знает.
 
 Соответствие перечню концепта 040 «Операции с лентой». «Дописать текст сообщения» = kernel_append_chunk_atomic с текстовым чанком; «очистить ленту» = 
 kernel_replace_messages_by_indexes_atomic(activity_id, 0, длина, ()); «добавить/вставить несколько» = kernel_add_multi_messages_atomic и замены диапазонов; поиск по мете чанка — условие 
