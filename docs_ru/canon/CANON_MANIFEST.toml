@@ -43,7 +43,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "9c065abc287a6126f03086b0d0153072"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "ac7c77e45c008207101bfa1f74f62055"
-"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "626d9c7630000df0039fa79c74a4becc"
+"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "4c3fa969c2112ef8a0162fdee954e064"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "6dc1041468063e7d578aa2173af38261"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "7e666c20fd04d846e4e8898636c2cea6"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "0710dd8422e7e72a47a95435d60abb9c"
@@ -127,7 +127,7 @@
 "docs_ru/canon/concept/modules/concept_module_images.md" = "0d9ddd82a406f2b3b3c30666091a9553"
 "docs_ru/canon/concept/modules/concept_module_inference.md" = "e269c48710b116fd94f80570e93143d5"
 "docs_ru/canon/concept/modules/concept_module_inference_effectors.md" = "cd0a8bca5c2d55732152d9e24da75dc5"
-"docs_ru/canon/concept/modules/concept_module_interroom.md" = "3b482fd396975e3d24954752b9eefdf1"
+"docs_ru/canon/concept/modules/concept_module_interroom.md" = "ca2427867556317f4a9610de867e7d48"
 "docs_ru/canon/concept/modules/concept_module_local_db.md" = "68b889f02a3a6668c000218af7e347ca"
 "docs_ru/canon/concept/modules/concept_module_local_engines.md" = "4fc40563252e858bbac92e536c916595"
 "docs_ru/canon/concept/modules/concept_module_local_models.md" = "dacb19c3f131fb0e126ac33d489cf16b"
@@ -449,4 +449,9 @@ files = 151
 [[history]]
 date = "2026-10-17"
 verdict = "Архитектура базовых тулов актуализирована по концепту: межкомнатные близнецы send_message_interroom / edit_message_interroom / delete_message_interroom (перенесены из межкомнатного модуля), рассылка send_to_all / send_to_all_interroom (outside_too); межкомнатный модуль сужен; имена в графах, GUI, таймаутах — по поручению архитектора 17.10"
+files = 151
+
+[[history]]
+date = "2026-10-17"
+verdict = "send_message_interroom: необязательные selector и to_all в конце (адресация по признаку); концепт межкомнатного модуля помечен «планируется к упразднению» — решения архитектора 17.10"
 files = 151

@@ -55,13 +55,15 @@
 Межкомнатный близнец `send_message`: адресат — активность в любой комнате любого мира дерева. Опциональный, группа None, **only_direct_resolution=true**, внешнее взаимодействие: ДА, возвращает текст.
 | имя | тип | обяз. | значения | описание | рек. ограничение |
 |---|---|---|---|---|---|
-| target_activity_id | text | да | id активности в любом мире дерева | кому | список id из роли; `interroom.activity_in_own_subtree` |
+| target_activity_id | text | нет** | id активности в любом мире дерева | кому | список id из роли; `interroom.activity_in_own_subtree` |
 | text | text | нет* | произвольный | текст сообщения | без |
 | chunks | chunks | нет* | как у `send_message` | вложения (едут в нагрузке волны) | без |
 | wait_ack_sec | text | нет | >0; деф. `[wave].ack_timeout_sec` | ожидание подтверждения доставки | потолок из роли |
 | direction | text | нет | `down` \| `up` \| `any`; деф. `any` | в какие каналы пускать волну: только дочерним / только родителю / во все стороны | `interroom.direction_is` |
+| selector | text | нет** | фильтр: роль / имя тула / мета-ключ | адресат по признаку, а не по id — «доставь диспетчеру, где бы он ни был»; гашение после первой доставки | список из роли |
+| to_all | text | нет | true/false; деф. false | только с `selector`: доставить всем подходящим дерева — гашения нет, подтверждения множественные, ответ перечисляет доставки | false из роли |
 
-\* хотя бы одно из двух. Тело: та же общая функция доставки, что у `send_message` (автор — вызвавший, мета — ровно `import=activity`, проверка содержимого), без проверки границы комнаты. Адресат в своём мире → `kernel_add_message_atomic`, ответ «доставлено локально». Нет → волна `basic_tools.deliver` (`kernel_broadcast_atomic`; нагрузка — id адресата, автор, содержимое, направление, GUID) и ожидание волны `basic_tools.ack` с тем же GUID до `wait_ack_sec` (пауза вычитается). Ответ: «доставлено (мир pid/имя)» / «таймаут подтверждения» — «нет адресата» отличимо от «думает». Нагрузка больше `[wave].max_payload_mb` — ошибка вызвавшему, волна не пускается.
+\* хотя бы одно из двух. \*\* ровно одно из двух: `target_activity_id` или `selector`. Тело: та же общая функция доставки, что у `send_message` (автор — вызвавший, мета — ровно `import=activity`, проверка содержимого), без проверки границы комнаты. Адресат в своём мире → `kernel_add_message_atomic`, ответ «доставлено локально». Нет → волна `basic_tools.deliver` (`kernel_broadcast_atomic`; нагрузка — id адресата, автор, содержимое, направление, GUID) и ожидание волны `basic_tools.ack` с тем же GUID до `wait_ack_sec` (пауза вычитается). Ответ: «доставлено (мир pid/имя)» / «таймаут подтверждения» — «нет адресата» отличимо от «думает». С `selector` волна несёт фильтр вместо id: первый мир, где нашёлся подходящий адресат, доставляет и гасит волну; с `to_all = true` — доставляет каждый мир всем подходящим, волна не гасится. Нагрузка больше `[wave].max_payload_mb` — ошибка вызвавшему, волна не пускается.
 
 **Снапшот-контракт тула**: I/P — None; восстановление — **ОБРЫВ** (повтор = дубль сообщения адресату; доставка без подтверждения неизвестна — честный обрыв, прикладной уровень переспросит).
 
@@ -231,7 +233,7 @@
 
 - **`basic_tools_protected_meta_keys() → список`** — атомарно-быстрая. Текущий список `[protected].meta_keys`: элементы «ключ + флаг `only_if_empty`». Потребитель — межкомнатный модуль.
 
-- **`get_tool_link_semantics(tool_name)`** — конвенция `060`. `send_message`, `send_message_interroom`, `send_to_descendant` → `{kind: message, target_argument: target_activity_id}`; `wait_activity` / `wait_agent` / `wait_tool` → `{kind: wait, target_argument: target_activity_id}`; `send_to_parent` / `send_to_parent_agent` / `send_to_parent_tool` → `{kind: message, target_argument: None}` (адресата находит сам тул; потребитель берёт его по факту — из ленты, куда легло сообщение, автор которого — вызвавшая активность); `send_to_all` / `send_to_all_interroom` → `None` (рассылка — не связь «один к одному»); прочие тулы модуля → `None`.
+- **`get_tool_link_semantics(tool_name)`** — конвенция `060`. `send_message`, `send_message_interroom`, `send_to_descendant` → `{kind: message, target_argument: target_activity_id}` (вызов `send_message_interroom` с `selector` линией не рисуется); `wait_activity` / `wait_agent` / `wait_tool` → `{kind: wait, target_argument: target_activity_id}`; `send_to_parent` / `send_to_parent_agent` / `send_to_parent_tool` → `{kind: message, target_argument: None}` (адресата находит сам тул; потребитель берёт его по факту — из ленты, куда легло сообщение, автор которого — вызвавшая активность); `send_to_all` / `send_to_all_interroom` → `None` (рассылка — не связь «один к одному»); прочие тулы модуля → `None`.
 
 ## 8а. Публичные события
 
