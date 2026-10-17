@@ -54,7 +54,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "a2c67f5c12d416ebd02797026a365e6c"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "6dbb7968289921afe62dcd26fb2b0f37"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "b7ffcec88fab796fc2057c5f5239d5b3"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "3c3bda3740fa71acba3423895da32746"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "0ea8b51b96b921c076ec1b948f889ed1"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "5d86c2a5456c38b35158df632142ebdc"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "8aea38b57718329544e951e16e4adeb4"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "f8090559690f5e1b97cf134aee53b9f5"
@@ -121,7 +121,7 @@
 "docs_ru/canon/concept/modules/concept_module_files.md" = "cb05ddc0bac693c4bc75854b0721235b"
 "docs_ru/canon/concept/modules/concept_module_forwarding.md" = "73c7d1a649fe28f175624a79920c9d6d"
 "docs_ru/canon/concept/modules/concept_module_graphs.md" = "2c47b008fbfab28e35aa3a66ca4f6be5"
-"docs_ru/canon/concept/modules/concept_module_gui.md" = "a30802a7ef8dacb4ecbd72d14db2831c"
+"docs_ru/canon/concept/modules/concept_module_gui.md" = "158876c55528571b334b0e3506b87880"
 "docs_ru/canon/concept/modules/concept_module_hints.md" = "f57d91028b842d6312ee04edeefda7b7"
 "docs_ru/canon/concept/modules/concept_module_idle_guard.md" = "6d3f26b9aa3f7e0abb6716faf992da90"
 "docs_ru/canon/concept/modules/concept_module_images.md" = "0d9ddd82a406f2b3b3c30666091a9553"
@@ -454,4 +454,9 @@ files = 151
 [[history]]
 date = "2026-10-17"
 verdict = "send_message_interroom: необязательные selector и to_all в конце (адресация по признаку); концепт межкомнатного модуля помечен «планируется к упразднению» — решения архитектора 17.10"
+files = 151
+
+[[history]]
+date = "2026-10-17"
+verdict = "GUI: ask_user и утверждение user_confirmed помечены спорными (планируется ask_operator), сообщения-галки — «следует уточнить» — по поручению архитектора 17.10"
 files = 151
