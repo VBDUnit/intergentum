@@ -1,414 +1,368 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
-# ТЗ-пакет: фаза 2, заход 2.6 — модуль базовых тулов `basic_tools` (ЧЕРНОВИК)
+# ТЗ-пакет: фаза 2, заход 2.6 — модуль базовых тулов `basic_tools` (ЧИСТОВИК, вторая редакция)
 
-> **Статус: черновик для разбора с архитектором.** Здесь — как я собираюсь делать модуль по канону, сверенному с кодом
-> ядра, и всё, что не сходится. Чистовик — после вердиктов по §7. Код не пишется до чистовика.
+> **Статус: чистовик под канон от 17.10** (концепт v20.2 с близнецами `_interroom` и `send_to_all`; арх модуля
+> синхронизирована архитектором; арх 040 §3 — ожидаемое поколение). Две части: **I — ядро** (I.1 сделано; I.2 — по
+> вердиктам §7), **II — модуль**. Код модуля — после вердиктов §7; тесты — до кода.
 
-> Первый модуль фазы 2 по порядку работы (`basic_tools` → `inference` → `recognizer` → `forwarding` → `roles`): у него
-> нет жёстких зависимостей от других модулей (арх §3: мягкие — роли и проверка содержимого, находятся в момент вызова),
-> его тулы можно гонять на живом ядре без инференса и распознавателя, и он первым нагружает менеджер тулов ядра
-> настоящим модулем. Первым действием захода — `docs_ru/dev/TZ/CURRENT.toml`: `area = "modules"`,
-> `tz = "TZ_phase2_06_basic_tools"`. Ядро для захода — read-only; дыры ядра из §6 закрываются отдельным коротким
-> заходом ядра (`area = "kernel"`) до кода модуля или по ходу — по вердикту.
+> Порядок работы фазы 2: пересылка сделана (2.4); дальше `basic_tools` → `inference` → `recognizer` → `roles`. Маркер
+> `docs_ru/dev/TZ/CURRENT.toml`: для части I — `area = "kernel"`, для части II — `area = "modules"`; `tz =
+> "TZ_phase2_06_basic_tools"`.
 
 > **Не повторяй себя.** Для этого захода уже есть: живая активность тела — `ctx.kernel_get_current_activity_atomic()`
-> (`ToolActivity`: `id`, `emitter_id`, `room_id`, `lineage`, `arguments`, `tool_name`, поиск и запись в свою ленту);
-> пачка «все или ни одного» — `kernel_add_multi_messages_atomic`; поиск последнего непустого —
-> `kernel_find_message_ascending_atomic` с `MessagePredicate(kind=KIND_NON_EMPTY)` и
-> `SearchOptions(stop_at_start=True, snapshot=True)` (`kernel/entities/predicates.py`); ближайший живой предок —
-> `kernel_find_live_emitter_atomic`; дети — `kernel_get_child_activities_atomic`; весь реестр снимком —
-> `kernel_get_all_activities_atomic`; печать вызова — `kernel_add_tool_call_message_atomic`; производные события лент —
-> кортежи `MESSAGE_ADDED_EVENTS` / `MESSAGE_CHANGED_EVENTS` (`kernel.activities`); вето — `HandlerResult.veto(причина)`;
-> побудка из любого потока — `AsyncManualResetEvent`/`AsyncAutoResetEvent` слоя `sync/` с `set_from_thread(loop)` и
-> `try_wait_for(срок)`; настройки — `ctx.kernel_get_module_settings_atomic(схема)` (dataclass, `list[str | Класс]`
-> поддержан валидатором); изменение настроек ядра — `ctx.kernel_config_async(**имена)` → `ConfigOutcome`; образец
-> модуля — `modules/bootstrap/` (раскладка, `state.py`, `schema.py`, регистрации шагами в `main.py`).
+> (`ToolActivity`: `id`, `emitter_id`, `room_id`, `lineage`, `arguments`, `tool_name`, `tool_owner`); пачка «все или ни
+> одного» — `kernel_add_multi_messages_atomic`; поиск последнего непустого — `kernel_find_message_ascending_atomic` с
+> `MessagePredicate(kind=KIND_NON_EMPTY)` и `SearchOptions(stop_at_start=True, snapshot=True)`; ближайший живой предок
+> — `kernel_find_live_emitter_atomic`; дети — `kernel_get_child_activities_atomic`; весь реестр снимком —
+> `kernel_get_all_activities_atomic`; верхняя комната — `kernel_find_top_room_atomic`; печать вызова —
+> `kernel_add_tool_call_message_atomic`; поколение — `kernel_get_generation_atomic`; «изменить, если не менялось» —
+> `expected_generation` у восьми операций (часть I.1); волна — `kernel_broadcast_atomic(kind, payload)` и событие
+> `broadcast_arrived_atomic` с нагрузкой `BroadcastArrivedPayload(wave_id, kind, payload, source)`; мировой лок —
+> `kernel_world_lock_acquire_async(queue_timeout, deadline)` / `kernel_world_lock_release_async(token)`; побудка из
+> любого потока — `AsyncAutoResetEvent.set_from_thread(loop)` и `try_wait_for(срок)`; настройки —
+> `ctx.kernel_get_module_settings_atomic(схема)`; изменение настроек ядра — `ctx.kernel_config_async(**имена)`;
+> образцы модулей — `modules/bootstrap/`, `modules/forwarding/` (раскладка, `state.py`, `schema.py`, банк текстов,
+> стенд `tests/stand/forwarding/_support.py`).
 
-## 0. Что прочитать — строго в этом порядке, каждый документ целиком
+## 0. Что прочитать — строго в этом порядке, целиком
 
-1. `.claude/skills/general-coding/SKILL.md`, `.claude/skills/modules/SKILL.md`, `.claude/skills/tools/SKILL.md`,
-   `.claude/skills/event-handlers/SKILL.md`.
-2. Концепт `docs_ru/canon/concept/kernel/concept_060_modules.md`, арх `architecture_060_modules.md`, арх
-   `architecture_040_kernel.md` §1.2–§1.3.
-3. Концепт `docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md` — §1–§7.1, §11 (этот модуль — поставщик
-   самых массовых тулов механик).
-4. Концепт модуля `docs_ru/canon/concept/modules/concept_module_basic_tools.md`, арх модуля
-   `docs_ru/canon/architecture/modules/architecture_module_basic_tools.md` — целиком.
-5. Арх `architecture_044_kernel_tools.md` §2–§7б, `architecture_030_room.md` §1 (комнаты, корневая, горизонт),
-   `architecture_020_activity.md` §4–§6 (живой объект, родословная).
-6. Реестр ключей меты `docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md` — строки `import`, `tool_state`,
-   `operator`, `type`, `answer`; приложение `docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md` — раздел
+1. `.claude/skills/general-coding/SKILL.md`, `modules/`, `tools/` (§5 — постфикс `_interroom`, §7 —
+   `only_direct_resolution`), `event-handlers/`, `data-units/` (абзац «Изменить, если не менялось»).
+2. Концепт `concept_060_modules.md`, арх `architecture_060_modules.md`, арх `architecture_040_kernel.md` §1.2–§1.3,
+   §3 (операции над сообщением, `expected_generation`), §5а (волны), §5б (мировой лок).
+3. Концепт `concept_110_emergent_mechanics.md` §1–§7.1, §11.
+4. Концепт модуля `concept_module_basic_tools.md`, арх модуля `architecture_module_basic_tools.md` — целиком; арх
+   `architecture_module_interroom.md` §7 (что осталось там, что переехало сюда).
+5. Арх `architecture_044_kernel_tools.md` §2–§7б, `architecture_030_room.md` §1, `architecture_020_activity.md` §4–§6.
+6. Реестр 120 — строки `import`, `tool_state`, `operator`, `type`, `answer`; `APPENDIX_tool_timeouts.md` — раздел
    `basic_tools`.
-7. Код ядра (read-only, грепом по каждому имени): `kernel/entities/activity.py` (`ToolActivity`, `LineageCard`,
-   `ToolLaunchParams`), `kernel/entities/message.py` (`Message`, автор), `kernel/entities/meta.py` (области, `MetaKey`),
-   `kernel/entities/predicates.py`, `kernel/activities/manager.py` (`_delete_one`, `_add`, `_place`,
-   `kernel_add_multi_messages_atomic`, `kernel_replace_message_content_atomic`, `kernel_remove_message_atomic`),
-   `kernel/activities/model.py` (нагрузки событий), `kernel/events/manager.py` (`kernel_subscribe_atomic`, `emits`),
-   `kernel/tools/manager.py` (`check_call_arguments`, нагрузка `tool`), `kernel/tools/model.py`
-   (`RoomToolRootCreateParameters`), `kernel/acts/scope.py` и `kernel/acts/act.py::_check_scope` (скоуп актов тела),
-   `kernel/config.py` (`kernel_config_async`).
-8. Заметки фазы 2 `docs_ru/dev/TZ/TZ_phase2/notes.md` — записи `[basic_tools]`.
+7. Код ядра (read-only, грепом): `kernel/entities/activity.py`, `message.py`, `meta.py`, `predicates.py`,
+   `kernel/activities/manager.py` (`_expect_generation`, `kernel_add_multi_messages_atomic`,
+   `kernel_find_top_room_atomic`, `kernel_get_child_activities_atomic`), `kernel/channels/manager.py`
+   (`kernel_broadcast_atomic`, `BROADCAST_ARRIVED`, `register_request_handler` — только ядру), `kernel/world_lock/
+   manager.py`, `kernel/tools/manager.py` (`check_call_arguments`, нагрузка `tool`), `kernel/tools/model.py`
+   (`RoomToolRootCreateParameters`), `kernel/acts/act.py::_check_scope`, `kernel/config.py`.
+8. `docs_ru/dev/TZ/TZ_phase2/notes.md` — записи `[basic_tools]` и «Базовые тулы, часть I».
 
-## 1. Что модуль даёт (по канону, сверено с кодом)
+---
 
-Восемнадцать регистраций: 17 обычных тулов и один комнатный тул; две публичные функции; ни одной подписки при `init`;
-ни одного акта, эффектора, утверждения, глобальной переменной; оповещений нет (арх §14а). Состояния модуля нет:
-все три функции состояния модуля — `None` / `None` / ничего. Всё, что нужно для восстановления тулов, живёт в их
-лентах (сообщения `tool_state`).
+# Часть I — ядро
 
-| Тул | Обяз. | Группа | Таймаут, с | Снимок | Тело (одной строкой) |
-|---|---|---|---|---|---|
-| `send_message` | да | — | 60 | рестарт со сверкой отметки | доставка (§2.3) |
-| `cancel_wait` | да | — | 60* | как `send_message` | адресат — ожидание этого модуля → доставка `/cancel` с `operator` |
-| `send_to_parent` | да | — | 60* | как `send_message` | ближайший живой предок по флагам → доставка |
-| `send_to_parent_agent` | да | — | 60* | как `send_message` | то же, `to_agents=true, to_tools=false` |
-| `send_to_parent_tool` | да | — | 60* | как `send_message` | то же, `to_agents=false, to_tools=true` |
-| `send_to_descendant` | да | — | 60* | как `send_message` | живой потомок своей комнаты → доставка |
-| `list_descendants` | нет | (`additional_tools`) | 60* | рестарт | дерево живых потомков (§2.6) |
-| `search_feed` | нет | `feed_editing` | 60 | рестарт | поиск подстроки/шаблона в ленте своей комнаты |
-| `edit_message` | нет | `feed_editing` | 60 | рестарт | замена содержимого с вето на защищённое (§2.7) |
-| `delete_message` | нет | `feed_editing` | 60 | рестарт | удаление с вето на защищённое (§2.7) |
-| `wait_activity` | да | — | 0 | продолжение по прогрессу в ленте | ожидание (§2.5), цель — любая |
-| `wait_agent` | да | — | 0 | то же | цель — агентная |
-| `wait_tool` | да | — | 0 | то же | цель — инструментальная (комната — тоже, §7 В8) |
-| `run_in_background` | да | — | 60 (§7 В11) | рестарт с двойной сверкой | снимок прав (§7 В5) → печать вызова → «запущено» |
-| `change_language` | нет | (`additional_tools`) | 60* | рестарт | `kernel_config_async(kernel_language=…)` |
-| `read_settings` | нет | (`additional_tools`) | 60* | рестарт | текст файла настроек, секреты маской (после К-1) |
-| `change_settings` | нет | (`additional_tools`) | 60* | рестарт / **обрыв** при секретах (§2.9) | правка настроек ядра или модуля (после К-1) |
-| `tool_room` | да | — | 0 | тройка не зовётся (ждун ядра) | комнатный тул с корнем-тулом |
+## I.1 Ожидаемое поколение — СДЕЛАНО (17.10, коммит «Ядро: ожидаемое поколение…», в main)
 
-\* — строки нет в `APPENDIX_tool_timeouts.md`: значение предлагаю по классу «быстрые локальные» (60), вписать в
-приложение (§7 В11). «Группа (`additional_tools`)» — арх пишет «группа None», а ядро кладёт опциональный тул без группы
-в `additional_tools` само (гейт `kernel/tools/gates.py`) — это не выбор модуля.
+Арх 040 §3 «Изменить, если не менялось»: восемь операций над существующим сообщением (`replace_message_content`,
+`remove_message`, `append_chunk`, `insert_chunk_at`, `remove_chunk`, `attach_chunk_by_id`, `change_message_meta`,
+`concatenate_text_chunks`) принимают именованный `expected_generation=None`; сверка — одним хелпером под замком, до
+события «перед» и до любой правки (у склейки — до короткого пути «нечего склеивать»); несовпадение —
+`MessageGenerationMismatchError(ActivityError, ValueError)` с `current_generation`, сообщение не тронуто, событий нет;
+bool не int. Тот же ключ у делегатов живых объектов, `ModuleContext`, протокола. Тесты —
+`tests/contract/kernel/data_units/test_expected_generation.py` (8). На нём стоят защищённые сообщения §II.2.7.
 
-Флаги в мете регистрации: `only_direct_resolution=true` у `change_language`, `read_settings`, `change_settings` (арх §7);
-`wraps_next_call` у `run_in_background` — **параметром регистрации** `wraps_next_call=True` (не ключом меты: в ядре это
-поле регистрации, `kernel/tools/model.py`), у `tool_room` его ставит ядро. Флага внешней среды нет ни у одного тула
-(см. §7 В1 — из-за этого телам недоступно время).
+## I.2 Что ещё нужно от ядра — по вердиктам §7
 
-## 2. Устройство модуля
+| № | Что | Вопрос | Без этого |
+|---|---|---|---|
+| К-1 | Двери `kernel_read_settings_text_async(module \| None)` и `kernel_update_module_settings_of_async(module, changes)` (арх 060 «Двери контекста»; в коде нет) | В2 | `read_settings`, `change_settings` — в хвост |
+| К-2 | Атомарные акты (часы `sys.time.*`, pid) доступны телам внутренних тулов (`kernel/acts/act.py::_check_scope`; канон 044 §3) | В1 | таймаут и прогресс `wait_*` не отмерить; подтверждения волн не отмерить |
+| К-3 | Дверь разбора текстового id → `Identifier` | В14 | каждый модуль разбирает id сам |
+| К-4 | Слой запросов для модулей: дверь «запрос адресному миру» и регистрация обработчика вида запроса от модуля (сейчас `kernel_request_async` — только ядру, `KERNEL_ONLY_DOORS`; обработчики видов регистрируют подсистемы через `channels.register_request_handler`) | В17 | дальняя ветка `edit_message_interroom` / `delete_message_interroom` (команда миру-хозяину под мировым локом) не пишется |
+| К-5 | (только если В4 = б) дверь «потомки по родословной в комнате» | В4 | — |
+
+Каждый пункт — отдельный короткий заход ядра (`area = "kernel"`), тесты до кода, пуш в main по слову.
+
+---
+
+# Часть II — модуль
+
+## 1. Объём
+
+**24 регистрации**: 23 обычных тула и один комнатный; две публичные функции; **одна подписка при `init`**
+(`broadcast_arrived_atomic`, async — для близнецов `_interroom`); ни одного акта, эффектора, утверждения, глобальной
+переменной. Состояния модуля нет (функции состояния — `None`/`None`/ничего); восстановимое — в лентах тулов
+(`tool_state`); журнал ожиданий подтверждений волн — свойство живого процесса (после загрузки не нужен: межкомнатная
+отправка восстанавливается обрывом).
+
+| Тул | Обяз. | Группа | Таймаут, с | `only_direct` | Внешн. | Снимок | Тело |
+|---|---|---|---|---|---|---|---|
+| `send_message` | да | — | 60 | — | нет | рестарт со сверкой отметки | доставка (§2.3) |
+| `send_message_interroom` | нет | — | 300 | **да** | **да** | **обрыв** | доставка без границы + волна (§2.4) |
+| `send_to_all` | нет | — | 60 | — | нет | как `send_message` | рассылка агентам комнаты (§2.5) |
+| `send_to_all_interroom` | нет | — | 300 | **да** | **да** | **обрыв** | рассылка вглубь/по миру (§2.5) |
+| `cancel_wait` | да | — | 60* | — | нет | как `send_message` | `/cancel` с `operator` ожиданию (§2.3) |
+| `send_to_parent` / `_agent` / `_tool` | да | — | 60* | — | нет | как `send_message` | предок по флагам → доставка |
+| `send_to_descendant` | да | — | 60* | — | нет | как `send_message` | потомок своей комнаты → доставка |
+| `list_descendants` | нет | — | 60* | — | нет | рестарт | дерево живых потомков (§2.8) |
+| `search_feed` | нет | `feed_editing` | 60 | — | нет | рестарт | поиск по ленте своей комнаты (§2.9) |
+| `edit_message` / `delete_message` | нет | `feed_editing` | 60 | — | нет | рестарт | монтаж с защитой по поколению (§2.7) |
+| `edit_message_interroom` / `delete_message_interroom` | нет | `feed_editing` | 300 | **да** | нет | рестарт | то же + дальняя ветка под мировым локом (§2.7) |
+| `wait_activity` / `wait_agent` / `wait_tool` | да | — | 0 | — | нет | продолжение по прогрессу | ожидание (§2.6) |
+| `run_in_background` | да | — | 60 | — | нет | рестарт с двойной сверкой | печать вызова (§2.10) |
+| `change_language` | нет | — | 60* | да | нет | рестарт | `kernel_config_async(kernel_language=…)` |
+| `read_settings` | нет | — | 60* | да | нет | рестарт | текст настроек, секреты маской (после К-1) |
+| `change_settings` | нет | — | 60* | да | нет | рестарт / **обрыв** при секретах | правка настроек (после К-1) |
+| `tool_room` | да | — | 0 | — | нет | тройка не зовётся | комнатный тул с корнем-тулом (§2.11) |
+
+\* — строки нет в `APPENDIX_tool_timeouts.md` (В11). Опциональные тулы без группы ядро кладёт в `additional_tools`
+само. `wraps_next_call` у `run_in_background` — параметром регистрации; у `tool_room` его ставит ядро.
+
+## 2. Устройство
 
 ### 2.1 Раскладка `modules/basic_tools/`
 
 ```
-settings.toml        # [module] (name, priority по умолчанию) + [send_message], [wait], [protected], [search]
-main.py              # восемь функций + prepare-шаги регистрации; тел нет
-state.py             # CTX, SETTINGS; ожидания (индекс §2.5 — по вердикту В3); reset()
-schema.py            # dataclass-схема настроек + проверка
-lib/ids.py           # текст → Identifier активности (§7 В14)
-lib/wildcards.py     # копия сопоставления «*»/«?» для search_feed (либы ядра модулю недоступны)
-tools/deliver.py     # общая доставка + send_message, send_to_parent*, send_to_descendant, cancel_wait
-tools/wait.py        # _wait_impl + wait_activity/agent/tool
+settings.toml        # [module] + [send_message], [wait], [wave], [protected], [search]
+schema.py            # dataclass-схема настроек
+state.py             # CTX, SETTINGS, WAITS (индекс ожиданий, В3), ACKS (GUID → ждун подтверждений), SUBSCRIPTION
+main.py              # восемь функций; init шагами; тел нет
+lib/ids.py           # текст → Identifier (до К-3; после — вызов двери ядра)
+lib/wildcards.py     # «*»/«?» для search_feed (либы ядра модулю недоступны — копия)
+lib/texts.py         # ответы и отказы ru/en (банк TOML + рендер, как у пересылки)
+tools/deliver.py     # общая доставка; send_message(+_interroom), cancel_wait, send_to_parent*, send_to_descendant
+tools/broadcast.py   # send_to_all(+_interroom): сбор адресатов, волны deliver_all
+tools/wait.py        # _wait_impl + тройка
 tools/background.py  # run_in_background
-tools/feed.py        # search_feed, edit_message, delete_message
+tools/feed.py        # search_feed, edit_message(+_interroom), delete_message(+_interroom)
 tools/tree.py        # list_descendants
 tools/settings.py    # change_language, read_settings, change_settings
-tools/room.py        # дескриптор tool_room (тела нет)
-tools/texts.py       # тексты ответов и отказов словарём языков ru/en
-handlers/wait.py     # обработчики ожидания (смерть цели, отмена оператором)
-handlers/protect.py  # вето на защищённое сообщение
+tools/room.py        # дескриптор tool_room
+handlers/waves.py    # обработчик broadcast_arrived_atomic: deliver / deliver_all / ack
+handlers/wait.py     # обработчики ожидания (смерть цели, отмена оператором) — по В3
 public/api.py        # basic_tools_protected_meta_keys, get_tool_link_semantics
 snapshot.py          # пер-туловая тройка: одна функция каждого вида, диспетчер по имени тула
-tests/               # unit модуля (стенд — в tests/stand/basic_tools/)
 ```
 
-`main.py`: `init(ctx)` — `state.reset()` → `state.CTX = ctx` → настройки (`schema.check(ctx.kernel_get_module_settings_atomic(schema.BasicToolsSettings))`)
-→ публичные функции → тулы (список «дескриптор + тело» из `tools/`, по одному `ctx.kernel_register_tool_atomic` на
-тул; `tool_room` — `ctx.kernel_register_tool_room_tool_atomic`) → подписок нет (или две постоянные — по вердикту В3).
-`unload(ctx)` — снять тулы обратным порядком (`kernel_delete_tool_atomic`; ядро к этому моменту уже закрыло двери тулов
-модуля и дождалось живых), снять публичные функции, `state.reset()`. Пер-туловая тройка — `snapshot.py`, диспетчер по
-`tool_activity.tool_name`.
+`init(ctx)`: `state.reset()` → `CTX` → настройки → публичные функции → тулы (каждый — дескриптор + тело из `tools/`;
+`tool_room` — `kernel_register_tool_room_tool_atomic`) → подписка последней: `broadcast_arrived_atomic`,
+`FORM_ASYNC_TASK`, обработчик `handlers/waves.py` (первая строка — `payload.kind` не из трёх своих видов → `None`).
+`unload`: отписка; живые ждуны подтверждений получают обрыв; тулы снимает ядро; `state.reset()`.
 
-Тела — `async def body(**аргументы)` уровня модуля, рядом — `DESCRIPTOR`. Ядро тела получают из `state.CTX`.
+Урок пересылки (навык `modules` §15а): верхнеуровневые ключи `settings.toml` — до секций; путь папки —
+`os.path.dirname(__file__)`; файлы в `init` — синхронными актами `fs.file.read`; обработчик зовётся как
+`handler(payload)` и берёт контекст из `state.CTX`.
 
-### 2.2 Кто такой «вызвавший» и «своя комната»
+### 2.2 «Вызвавший» и «своя комната»
 
-Во всех телах: `me = ctx.kernel_get_current_activity_atomic()` — своя инструментальная активность; **вызвавший** —
-`me.emitter_id`; **своя комната** — `me.room_id` (у инструментальной активности комната та же, что у эмиттера). Объект
-вызвавшего по id не берётся: вызвавший может умереть, пока тело работает (сирота), а `me.lineage` хранит его карточку
-последней (`emitter.lineage + (emitter._card(),)`). Адресат «в своей комнате» — `target.room_id == me.room_id`.
-Комната-ребёнок в своей комнате — законный адресат (её `room_id` — наша комната): сообщение ложится в её ленту = ленту её
-корневой; у процессной комнаты ядро само перекачивает его вниз (`kernel/rooms/manager.py`, «перекачка вниз»). Своя
-комната как адресат (`target.id == me.room_id`) — вне комнаты, отказ.
+`me = ctx.kernel_get_current_activity_atomic()`; вызвавший — `me.emitter_id` (объект по id не берётся: эмиттер мог
+умереть, `me.lineage` хранит его карточку последней); своя комната — `me.room_id`. «В своей комнате» —
+`target.room_id == me.room_id`; комната-ребёнок — законный адресат (её лента = лента её корневой; у процессной ядро
+перекачивает вниз); своя комната как адресат — вне комнаты. Для `_interroom`-близнецов проверка границы снимается,
+остальная обвязка та же.
 
-### 2.3 Общая доставка — одно тело на шесть тулов
+### 2.3 Общая доставка — одно тело на девять тулов
 
-`async def deliver(me, target_id, text, chunks, *, extra_meta=()) → (target, message_id)` в `tools/deliver.py`:
+`async def deliver(me, target_id, text, chunks, *, extra_meta=(), check_room=True) → (target, message_id)`:
 
-1. Состав: `text` и/или `chunks` (хотя бы одно, иначе отказ с текстом). Чанки — из аргумента `chunks` (их резолвит
-   распознаватель по области «лента + родословная внутри комнаты»; приходят по ссылке; ядро при укладке само делает
-   имена уникальными в ленте адресата — `_unique_chunk`).
-2. Сообщение: `Message((TextChunk(text),) + chunks, author=me.emitter_id)` — **автор явно**: иначе ядро поставит автором
-   саму инструментальную активность (`Message._stamp` берёт автора из кадра только если его нет). Мета: `import=activity`
-   (глобальный ключ, `message.meta.set(AREA_GLOBAL, 'import', 'activity')`) плюс `extra_meta` (у `cancel_wait` —
-   `operator`, §2.8). Других ключей вызвавший задать не может — аргумента меты у тулов нет.
-3. Проверка содержимого: публичная функция модуля безопасности по обязательной процедуре (модуль есть? функция есть,
-   класс совпал?). Имени функции в каноне нет (арх §18 TODO) — в коде точка расширения с `# CANON-QUESTION`; модуля нет →
-   `[send_message].require_content_check`: `false` — доставить, `true` — отказ «проверка содержимого недоступна».
-4. Отметка в свою ленту (снимок, §2.9): `mark = Message((TextChunk(<текст «доставлено» + id адресата и сообщения>),))`
-   с `tool_state=true` (§2.8).
-5. `ctx.kernel_add_multi_messages_atomic(((target_id, message), (me.id, mark)))` — пара одной операцией: либо обе, либо
-   ни одной. Адресат умер между проверкой и вставкой — операция бросает до любой вставки; тело отвечает «адресата уже
-   нет».
-6. Ответ тела — строка «доставлено: id сообщения …» (станет финальным сообщением ленты тула).
+1. Состав — `text` и/или `chunks` (иначе отказ). Чанки — по ссылке; уникальность имён в ленте адресата делает ядро.
+2. `Message((TextChunk(text),)+chunks, author=me.emitter_id)` — автор **явно** (иначе ядро поставит саму активность
+   тула). Мета — `import=activity` (Г) + `extra_meta` (у `cancel_wait` — `operator=true`, П).
+3. Проверка содержимого — публичная функция модуля безопасности по обязательной процедуре; имени в каноне нет (арх
+   §18 TODO) — `# CANON-QUESTION`; модуля нет → `[send_message].require_content_check`.
+4. Отметка `tool_state=true` «доставлено, id» в свою ленту.
+5. `kernel_add_multi_messages_atomic(((target_id, message), (me.id, mark)))` — либо обе, либо ни одной; адресат умер —
+   операция бросает до вставки, ответ «адресата уже нет».
+6. Ответ — «доставлено: …».
 
-Обвязки (резолвер адресата + структурная проверка, всё до `deliver`):
+Обвязки: `send_message` — адресат жив, в комнате; `send_message_interroom` — §2.4; `cancel_wait` — адресат жив, в
+комнате, `ToolActivity` с `tool_owner == 'basic_tools'` и `tool_name` из тройки ожидания, текст `/cancel[ причина]`,
+`extra_meta=operator`; `send_to_parent*` — флаги, проход по `me.lineage` с конца без последней карточки, первый живой
+подходящего вида, корневая → отказ «наружу уходит только итог»; `send_to_descendant` — жив, в комнате, не вызвавший,
+в `target.lineage` есть карточка `me.emitter_id`.
 
-- `send_message` — адресат = аргумент; жив; в своей комнате.
-- `cancel_wait` — адресат жив, в своей комнате, `ToolActivity` с `tool_owner == 'basic_tools'` и `tool_name` из
-  `wait_activity`/`wait_agent`/`wait_tool`; текст `/cancel` или `/cancel <причина>`; `extra_meta` — `operator=true`.
-- `send_to_parent` / `_agent` / `_tool` — флаги (`to_agents`, `to_tools`; у сахара — зашиты); оба ложны — отказ сразу.
-  Проход по `me.lineage` с конца, **пропуская последнюю карточку** (это сам вызвавший): первая живая
-  (`ctx.kernel_find_activity_atomic(card.activity_id)`) с подходящим видом (`AgentCard` — агент, `ToolCard` — тул;
-  карточек комнат в родословной нет — она обрывается на границе комнаты). Не нашлось, или вызвавший — корневая
-  (`me.lineage` из одной карточки вызвавшего) — отказ «у корневой родителя внутри комнаты нет: наружу уходит только
-  итог». Описание для LLM предупреждает: инструментальный родитель может не читать свою ленту.
-- `send_to_descendant` — адресат жив, в своей комнате, не сам вызвавший, и в `target.lineage` есть карточка с
-  `activity_id == me.emitter_id` (это и есть «потомок»; через мёртвых посредников работает, потому что родословная
-  помнит всех).
+### 2.4 `send_message_interroom` — дальняя ветка
 
-### 2.4 `run_in_background`
+Ровно одно из `target_activity_id` / `selector`; `to_all` только с `selector`; `direction` ∈ down/up/any;
+`wait_ack_sec` — число > 0, умолчание `[wave].ack_timeout_sec`.
 
-Нагрузка приходит телу аргументом `tool` (`ToolLaunchParams`, разобрал распознаватель; ядро пропускает её только тулу с
-`wraps_next_call`, `kernel/tools/manager.py::check_call_arguments`). Тело:
+1. Адресат по id в своём мире (`kernel_find_activity_atomic`) → `deliver(check_room=False)` → «доставлено локально».
+2. Иначе — волна `kernel_broadcast_atomic('basic_tools.deliver', payload)`; нагрузка — Value-словарь: `guid` (16 байт
+   `sys.random`), `target` (текст id) или `selector`, `to_all`, `author` (текст id), `direction`, `text`, `chunks`
+   (структурной укладкой 078 — чанки едут телами; нагрузка больше `[wave].max_payload_mb` → отказ до волны).
+   **Отметка в свою ленту не ставится** (доставка не подтверждена; контракт — обрыв).
+3. Ждун подтверждений: `state.ACKS[guid] = (AsyncAutoResetEvent, список доставок)`; ожидание квантами
+   `try_wait_for` до `wait_ack_sec` рабочих секунд (`sys.time.work` — К-2; пауза не съедает); `finally` — снять из
+   `ACKS`. Ответ: «доставлено (мир …)» по подтверждениям / «таймаут подтверждения» + INFO
+   `basic_tools.delivery_timeout`. С `to_all` — перечень доставок, молчащие миры — «не подтвердили».
 
-1. Снимок прав вызвавшего на целевой тул → в свою ленту. **Как именно снять — открыто (§7 В5)**: формат сообщений-прав
-   — знание распознавателя и ролей, модулю базовых тулов его знать нельзя (`general-coding` §7.4). До вердикта — точка
-   с `# CANON-QUESTION`.
-2. `ctx.kernel_add_tool_call_message_atomic(me.id, payload.tool_name, payload.arguments)` — печать вызова в свою ленту
-   (автор — сама активность `run_in_background`: сообщение без автора, ядро ставит его из кадра тела; распознаватель
-   проверяет «автор — сама активность»).
-3. Распознаватель создаёт целевую активность **синхронно в той же операции** (110 §2 шаг 2) — после возврата шага 2
-   ребёнок уже есть: `ctx.kernel_get_child_activities_atomic(me.id)`. Ответ: «запущено: `<тул>`, id `<ребёнок>`» —
-   LLM сразу знает, кого ждать (§7 В12). Ребёнка нет (распознаватель отказал или его нет) — ответ «вызов напечатан,
-   активность не создана» + последнее сообщение своей ленты после вызова (там замечание распознавателя, если было).
+Обработчик волн (`handlers/waves.py`, async-задача, под своим кадром):
+- `basic_tools.deliver`: разобрать нагрузку (битая → WARNING `basic_tools.wave_malformed`, выброс); адресат по id у нас
+  жив → доставка через общую функцию (автор — из нагрузки; `import=activity`; проверка содержимого) → волна
+  `basic_tools.ack {guid, world, delivered:[id…]}`; нет → ничего (транзит делает ядро, §5а: дедуп по GUID, волна и так
+  идёт во все стороны — **направление `direction` модуль применить не может**, см. В18). С `selector` — все
+  подходящие у нас (В19 — что такое «подходящий»); `to_all=false` → гашение после первой доставки невозможно по
+  построению волн ядра (В18).
+- `basic_tools.deliver_all`: все агентные активности нашего мира (по `outside_too` — от верхней комнаты или от
+  комнаты-адресата волны) → доставка каждому → `ack` с числом.
+- `basic_tools.ack`: `state.ACKS.try_get(guid)` → дописать доставку, побудить; чужой GUID — ничего.
 
-Дальше — эмерджентность 110 §7.1: `run_in_background` умирает, целевой живёт сиротой, его результат доезжает
-эскалацией пересылки с `escalated_from_chain`. Ни строчки доставки в модуле.
+### 2.5 `send_to_all` / `send_to_all_interroom`
 
-### 2.5 Тройка ожидания — одно тело `_wait_impl(expected_kind)`
+Сбор адресатов `send_to_all`: от корневой своей комнаты вниз по `kernel_get_child_activities_atomic` (рекурсивно, по
+живым); берём `AgentActivity` и комнаты с корнем-агентом (их `root_id` — агентная); внутрь комнат не заходим; вызвавший
+себе не пишет. **Ограничение индекса детей** (В4): дети мёртвого посредника не видны — для рассылки это пропуск
+агента, созданного через умерший `create_agent`. Поэтому сбор — как в `list_descendants`: по снимку реестра
+`kernel_get_all_activities_atomic` с фильтром `room_id == me.room_id` и видом (один проход, не обход индекса).
+Доставка — одной `kernel_add_multi_messages_atomic` (все адресаты + отметка). `send_to_all_interroom`: свой мир — то
+же со спуском в локальные комнаты (фильтр по `kernel_find_top_room_atomic`/родословной комнат); чужие миры — волна
+`basic_tools.deliver_all` (`outside_too` в нагрузке); ответ по подтверждениям за `wait_ack_sec`.
 
-**Блокер — §7 В1**: телу без флага внешней среды ядро не даёт ни одного акта, в том числе атомарных часов
-`sys.time.*`; без часов таймаут и прогресс не отмерить. Ниже — устройство при варианте (а) вердикта (атомарные часы
-доступны).
+### 2.6 Тройка ожидания — одно тело `_wait_impl(expected_kind)`
 
-Тело (общее; обёртки передают `expected_kind`: `None` / агент / инструментальная):
+**Блокер К-2 (В1)**: без атомарных часов нет таймаута и прогресса. Устройство при варианте (а):
 
-1. Аргументы: `target_activity_id` → `Identifier` (`lib/ids.py`; неразборчиво — отказ); `timeout_sec` — число > 0 или
-   нет (ждать вечно); иное — отказ с текстом.
-2. Цель: `ctx.kernel_find_activity_atomic(id)`.
-   - Нет и id похож на `run_in_background` этого модуля (по карточке родословной ребёнка, см. ниже) — ждать его ребёнка:
-     живая активность своей комнаты, чья последняя карточка родословной — `ToolCard(activity_id == id,
-     tool_name == 'run_in_background')` (проход по `kernel_get_all_activities_atomic`, только на промахе). Нет такой —
-     «уже завершена: содержимого нет».
-   - Есть и это живой `run_in_background` этого модуля — ждать его ребёнка (`kernel_get_child_activities_atomic`);
-     ребёнка нет — «уже завершена».
-   - Не в своей комнате — отказ (§7 В7, предложение).
-   - Вид не тот (`wait_agent` на не-агента, `wait_tool` на агента) — отказ «цель — не агент / не тул».
-3. Объект ожидания `Waiting` (в `tools/wait.py`): цель, своя активность, цикл (`asyncio.get_running_loop()` при старте),
-   событие побудки `AsyncAutoResetEvent` слоя `sync/`, ячейки «цель умерла + снимок последнего непустого» и «отмена +
-   причина». Ячейки пишет обработчик под замком ядра, читает тело — `Atomic`/присваивание неизменяемого кортежа.
-4. **Сначала встать в ждуны, потом проверить цель** (порядок — семантика, как в `kernel_wait_activity_gone_async`):
-   смерть между проверкой и подпиской иначе теряется.
-   - Подписки — §7 В3: по арх — динамические на тело (синхронные): `before_kernel_delete_activity_atomic` и все
-     `MESSAGE_ADDED_EVENTS` (своя лента: отмена оператором может приехать и одиночной вставкой, и пачкой
-     `kernel_add_multi_messages_atomic` — `cancel_wait` доставляет пачкой). Обработчик — связанный метод своего
-     `Waiting` (у каждого тела — свой вызываемый: повторная подписка того же объекта на тот же тип — ошибка ядра,
-     `kernel/events/manager.py:219`). Отписка — в `finally` тела.
-   - Обработчик смерти: первая строка — `payload.activity_id != цель` → `None`. Своё — снимок последнего непустого
-     (`kernel_find_message_ascending_atomic(цель, MessagePredicate(kind=KIND_NON_EMPTY),
-     SearchOptions(stop_at_start=True, snapshot=True))`) — «перед удалением» лента ещё в реестре; ячейка; побудка
-     `set_from_thread(loop)` (событие может прийти из чужого потока). `emits=()`.
-   - Обработчик отмены: первая строка — не своя лента → `None`. Своё: сообщение с ключом `operator`, владелец записи —
-     `basic_tools` (§2.8), первый текстовый чанк начинается с `/cancel` → ячейка с причиной (хвост после `/cancel`),
-     побудка. Прочие сообщения игнорирует. `emits=()`.
-5. После подписки: цели уже нет → «уже завершена» без содержимого (смерть случилась до подписки; лента мёртвой
-   активности модулю недоступна).
-6. Прогресс в ленте (снимок, §2.9): одно сообщение `tool_state=true` «прошло X из Y с», создаётся при старте,
-   обновляется раз в `[wait].progress_interval_sec` правкой содержимого
-   (`kernel_replace_message_content_atomic(me.id, id, Message(...), MERGE_KEEP)`), а не новыми сообщениями — лента не
-   пухнет, в P-кадре — конечный вид.
-7. Цикл: `await event.try_wait_for(min(остаток, интервал прогресса))` → разобрать ячейки: смерть → ответ (заголовок +
-   текст копией + чанки ссылками — кортежем строки и чанков, станет финальным сообщением); отмена → «ожидание прервано
-   оператором[: причина]»; срок вышел → «не дождался за N с»; иначе — обновить прогресс. Пауза — §7 В6. Перед каждым
-   ожиданием — `ctx.kernel_wait_world_resumed_async()` не нужен: тело ничего не делает в мире, только ждёт.
-8. `finally`: отписки; `CancelledError` (таймаут ядра, снос, выгрузка) не ловится.
+1. `target_activity_id` → id (`lib/ids.py` / К-3); `timeout_sec` — число > 0 или нет.
+2. Цель: `run_in_background` этого модуля (живой — ребёнок через индекс детей; мёртвый — живая активность комнаты, чья
+   последняя карточка родословной `ToolCard(activity_id == id, tool_name == 'run_in_background')`, проход по снимку
+   реестра только на промахе); нет — «уже завершена». Не в своей комнате — отказ (В7). Вид не тот — отказ (В8:
+   `wait_tool` принимает комнаты).
+3. Объект `Waiting`: цель, свой id, цикл, `AsyncAutoResetEvent`, ячейки «смерть + снимок» и «отмена + причина».
+4. **Сначала ждун, потом проверка цели.** По В3: (а) динамические подписки связанными методами `Waiting` на
+   `before_kernel_delete_activity_atomic` и все `MESSAGE_ADDED_EVENTS`; (б) индекс `state.WAITS` и две постоянные
+   подписки модуля. Обработчик смерти: не цель → `None`; своё → снимок последнего непустого
+   (`SearchOptions(stop_at_start=True, snapshot=True)`), ячейка, `set_from_thread(loop)`; `emits=()`. Обработчик
+   отмены: не своя лента → `None`; сообщение с ключом `operator`, владелец записи `basic_tools` (через `pairs()`),
+   первый текстовый чанк с `/cancel` → ячейка с причиной, побудка.
+5. После подписки цели нет → «уже завершена».
+6. Прогресс — одно сообщение `tool_state=true` «прошло X из Y с», правится раз в `[wait].progress_interval_sec`
+   (`kernel_replace_message_content_atomic(..., MERGE_KEEP)`); часы — рабочие (`sys.time.work`, В6).
+7. Цикл `try_wait_for(min(остаток, интервал))` → смерть → ответ «завершена» + копия последнего непустого (текст копией,
+   чанки ссылками) / отмена → «прервано оператором[: причина]» / срок → «не дождался за N с».
+8. `finally` — отписки / снятие из индекса; `CancelledError` не ловится.
 
-### 2.6 `list_descendants`
+### 2.7 `edit_message` / `delete_message` и близнецы `_interroom`
 
-Арх велит обойти `kernel_get_child_activities_atomic` рекурсивно — **это не работает на главном случае** (§7 В4):
-A зовёт `create_agent` (CA) → CA создаёт B → CA умирает → индекс детей CA снят ядром, а у A в детях B не числится
-(эмиттер B — CA). Устройство, которое работает: `ctx.kernel_get_all_activities_atomic()` снимком → живые с
-`room_id == me.room_id`, в чьей родословной есть вызвавший → дерево по ближайшему живому предку из этого множества
-(или вызвавшему), поколения — по живым звеньям, глубже `max_generations` — «…»; комнаты — листья (их содержимое имеет
-другой `room_id` и в выборку не попадает само). Цена — проход по реестру на вызов (тул редкий). Флаги `agents`/`tools`/
-`rooms` фильтруют печать, не дерево (иначе пропадут внуки за скрытым звеном).
+Локальная пара: активность — аргумент, жива, в своей комнате (у близнецов — без проверки границы). **Защита по
+поколению** (арх §7, часть I.1): `message = kernel_get_message_atomic`, `gen = kernel_get_generation_atomic(message)`,
+мета сверяется со списком `[protected].meta_keys` по видимому имени в любой области (`find_visible`; элемент с
+`only_if_empty` защищает только при нуле чанков) → защищено → отказ «сообщение защищено: ключ …» без вызова ядра;
+иначе `kernel_replace_message_content_atomic(activity_id, message_id, Message(новое), MERGE_KEEP,
+expected_generation=gen)` / `kernel_remove_message_atomic(..., expected_generation=gen)`;
+`MessageGenerationMismatchError` → отказ «сообщение изменилось во время правки, перечитай»; повтора нет. Подписок у
+тел нет.
 
-### 2.7 `search_feed`, `edit_message`, `delete_message`
+Близнецы, ступень 2 (активности нет в своём мире): грант `kernel_world_lock_acquire_async(queue_timeout=
+[wave].ack_timeout_sec)` → адресная команда миру-хозяину → там обработчик модуля проверяет защищённые ключи по
+своим спискам и исполняет → ответ → `release`. **Команда миру-хозяину — слой запросов, у модулей двери нет (К-4,
+В17)**; до двери ступень 2 отвечает «активность не в этом мире; межмировой монтаж пока недоступен» с
+`# CANON-QUESTION`, INFO `basic_tools.cross_edit_locked` — при исполнении под локом.
 
-- Все три: активность — аргумент (у `search_feed` по умолчанию своя лента вызвавшего), жива, в своей комнате; иначе
-  отказ «вне комнаты — территория межкомнатных тулов».
-- `search_feed`: снимок ленты `feed_snapshot_non_atomic` порциями; текст — текстовые чанки сообщения (бинарные — по
-  видимой форме имени? — §7 В15); режимы `plain` / `nocase` / `wildcard` (`lib/wildcards.py`, casefold); фильтр автора —
-  по тексту id; потолок — `[search].max_results`; длина запроса — `[search].max_query_length`; ответ — список «id
-  сообщения, автор, позиция, фрагмент ±`[search].context_chars`». Длинная лента — порциями с `await` между ними (не
-  держать цикл).
-- `edit_message` / `delete_message` — защита конструкцией по арх: тело на время своего ОДНОГО вызова ядра подписывается
-  синхронно на `before_kernel_replace_message_content_atomic` / `before_kernel_remove_message_atomic` связанным методом
-  объекта правки (фильтр по `activity_id` и `message_id` первой строкой); обработчик читает мету сообщения из нагрузки
-  (`payload.message`) и при защищённом ключе (§2.8, с флагом `only_if_empty`) возвращает
-  `HandlerResult.veto('сообщение защищено: ключ …')`; операция превращает вето в ошибку, тело отдаёт её текстом;
-  отписка — в `finally`. Окна «посмотрел — поправил» нет: проверка идёт под тем же замком, что и операция.
-  `edit_message`: `kernel_replace_message_content_atomic(activity_id, message_id, Message(новое содержимое), MERGE_KEEP)`
-  (автор и id сохраняет ядро; мета не трогается). `delete_message`: `kernel_remove_message_atomic`.
+### 2.8 `list_descendants`
 
-### 2.8 Мета модуля
+Снимок реестра → живые с `room_id == me.room_id`, в чьей родословной есть вызвавший → дерево по ближайшему живому
+предку из множества, поколения по живым звеньям, глубже `max_generations` — «…»; комнаты — листья; флаги фильтруют
+печать, не дерево. (В4: индекс детей главный случай не видит.)
 
-| Ключ | Где | Область | Писатель | Читатель | Защита |
-|---|---|---|---|---|---|
-| `import=activity` | доставленные сообщения | Г (реестр 120) | общая доставка | распознаватель, безопасность | — |
-| `tool_state=true` | отметки доставки, прогресс ожидания — в своей ленте тула | **? (§7 В10)** — предлагаю П, владелец `basic_tools` | тела модуля | `restore_tool_state` модуля | читатель проверяет владельца записи |
-| `operator=true` | сообщение `/cancel` в ленте ожидания | П, владелец `basic_tools` (реестр 120) | тело `cancel_wait` | обработчик отмены `wait_*` | читатель проверяет владельца записи |
+### 2.9 `search_feed`
 
-**Яма полулокальной меты** (заметки): правило «одно полулокальное имя — один владелец» держится в пределах ОДНОГО
-словаря; в свежем сообщении первый писатель становится владельцем. Любой модуль может положить в своё сообщение
-`operator=true` от своего имени. Поэтому читатель проверяет владельца записи: `message.meta.pairs()` →
-`MetaKey(area, name, owner)`, `owner == 'basic_tools'`; `try_get`/`find_visible` владельца не отдают. Агенту ключ
-недоступен в любом случае: мету аргументами тулов не задают.
+Активность — аргумент (умолчание — своя), жива, в комнате; снимок ленты порциями с `await`; текст — текстовые чанки
+(+ видимые имена бинарных — В15); режимы `plain`/`nocase`/`wildcard`; фильтр автора по тексту id; потолки —
+`[search].max_results`, `max_query_length`, `context_chars` (В15).
 
-`[protected].meta_keys` (по арх): `type`, `answer`, `extended_tool`, `who_can_launch_tools`, `role_filepath`,
-`tool_state`, `inference.author_override`; элемент — имя или `{ key, only_if_empty = true }`. Проверка защищённости —
-по видимому имени в любой области (`find_visible`), владелец здесь не важен: защищается смысл ключа.
+### 2.10 `run_in_background`
 
-### 2.9 Снимки — пер-туловая тройка
+Нагрузка — аргумент `tool` (`ToolLaunchParams`). (1) снимок прав — **В5**, до вердикта `# CANON-QUESTION`;
+(2) `kernel_add_tool_call_message_atomic(me.id, tool_name, arguments)`; (3) ребёнок уже создан распознавателем
+синхронно → ответ «запущено: тул, id ребёнка» (В12); ребёнка нет — «вызов напечатан, активность не создана» +
+последнее сообщение своей ленты.
 
-Одна функция каждого вида на модуль (`snapshot.py`), диспетчер по `tool_activity.tool_name`.
-`get_tool_i_state` / `get_tool_p_state` — `None` у всех тулов (всё в лентах). `restore_tool_state(ctx, activity, i, p,
-params)` возвращает тело-корутину без аргументов (аргументы — `activity.arguments`, секреты — заглушкой):
+### 2.11 `tool_room`
 
-- доставка (`send_message`, `cancel_wait`, `send_to_*`): в своей ленте есть отметка `tool_state` с владельцем
-  `basic_tools` → завершиться «доставлено» без повтора; нет → исполнить заново. Дубль невозможен: отметка и сообщение
-  адресату легли одной операцией.
-- `wait_*`: прогресс-сообщение есть → остаток = таймаут − прошло, ждать остаток + `[wait].restore_grace_sec`; нет →
-  полный таймаут; цель умерла между снимком и загрузкой → «уже завершена».
-- `run_in_background` (арх): (1) живой ребёнок есть → «запущено»; (2) ребёнка нет, но сообщение-вызов в своей ленте
-  есть → «запущено», второй раз не печатать (иначе распознаватель запустит целевой дважды); (3) иначе — с нуля.
-- `search_feed`, `list_descendants`, `edit_message`, `delete_message`, `change_language`, `read_settings` — рестарт
-  (чтение или запись того же — идемпотентны).
-- `change_settings` — **обрыв, если был передан `secret_changes`**: в записи активности секрет хранится заглушкой, и
-  рестарт записал бы в настройки текст заглушки. Без секретов — рестарт. (Арх пишет «рестарт» без оговорки — §7 В13.)
-- `tool_room` — тройка модуля не зовётся: ждуна восстановленной комнаты переподвешивает ядро.
+`kernel_register_tool_room_tool_atomic('tool_room', описание, (ToolArgument('isolation', 'text', …, optional=True),),
+root=RoomToolRootCreateParameters(isolation_argument='isolation', allow_local=True, allow_process=True,
+allow_container=True), default_timeout=0)` (В9). Тела нет.
 
-`get_i_state` / `get_p_state` модуля — `None`; `restore_state` — ничего.
+### 2.12 Мета, снимки, публичные функции, настройки
 
-### 2.10 `tool_room`
+Мета: `import=activity` (Г); `tool_state=true` (П, владелец `basic_tools`, читатель сверяет владельца — В10);
+`operator=true` (П, писатель — `cancel_wait`, читатель сверяет владельца). `[protected].meta_keys` — умолчание арх §13.
 
-`ctx.kernel_register_tool_room_tool_atomic('tool_room', описание, (ToolArgument('isolation', 'text', описание,
-optional=True),), root=RoomToolRootCreateParameters(isolation_argument='isolation', allow_local=True,
-allow_process=True, allow_container=True), default_timeout=0)` — флаги разрешённых режимов — §7 В9. Тела нет, ждун —
-ядерный; комната носит имя и владельца `tool_room` / `basic_tools`.
+Снимки (`snapshot.py`, одна функция каждого вида): доставка и рассылка в комнате — отметка есть → «доставлено» без
+повтора; `*_interroom` отправка/рассылка — обрыв; `wait_*` — продолжение (остаток + `[wait].restore_grace_sec`);
+`run_in_background` — двойная сверка; монтаж/поиск/дерево/язык/чтение настроек — рестарт; `change_settings` с
+`secret_changes` — обрыв (В13); `tool_room` — тройка не зовётся.
 
-### 2.11 Публичные функции
+Публичные: `basic_tools_protected_meta_keys()` (atomic) → кортеж пар; `get_tool_link_semantics(tool_name)` по арх §8
+(+ `cancel_wait` — В16).
 
-- `basic_tools_protected_meta_keys()` — `FUNCTION_ATOMIC`: кортеж пар «ключ, `only_if_empty`» из настроек.
-- `get_tool_link_semantics(tool_name)` — `FUNCTION_ATOMIC` (060): `send_message`, `send_to_descendant` →
-  `{'kind': 'message', 'target_argument': 'target_activity_id'}`; `wait_*` → `{'kind': 'wait', 'target_argument':
-  'target_activity_id'}`; `send_to_parent*` → `{'kind': 'message', 'target_argument': None}`; `cancel_wait` — по арх
-  `None` (не перечислен; §7 В16); прочие → `None`.
+Настройки: `[module] name="basic_tools"`; `[send_message] require_content_check=false`; `[wait]
+progress_interval_sec=10, restore_grace_sec=5`; `[wave] ack_timeout_sec=30, max_payload_mb=8`; `[protected]
+meta_keys=[…]`; `[search] max_results, max_query_length, context_chars` (В15). Разметка `#@` ru/en.
 
-### 2.12 Настройки `settings.toml`
+## 3. Оси
 
-`[module] name = "basic_tools"`; `[send_message] require_content_check = false`; `[wait] progress_interval_sec = 10`,
-`restore_grace_sec = 5`; `[protected] meta_keys = [...]` (умолчание арх §13); `[search] max_results`,
-`max_query_length`, `context_chars` (новые — в арх §13 их нет, хотя арх §7 `search_feed` ссылается на «настройку»; §7 В15).
-Разметка `#@` (ru/en) у каждого ключа; `min`/`max` — нигде (это поля ввода, не слайдеры).
+- **Замки.** Все мутации — одиночные атомарные операции; обработчики ожидания синхронные, только чтения и побудка;
+  обработчик волн — async-задача (под своим кадром зовёт атомарные двери); своих замков нет.
+- **Гонки.** Доставка — проверка, потом пачка (смерть ловит операция). Ожидание — подписка до проверки. Монтаж —
+  поколение (без окна). Две отмены — обе честные. Два `ack` на один GUID — список, не перезапись; `ack` после
+  снятия ждуна — игнор.
+- **Волны.** Fire-and-forget, порядок не гарантирован, дедуп по GUID — ядро; модуль не транзитит сам (иначе дубли);
+  `direction` и «гашение после первой доставки» волнами ядра не выражаются (В18).
+- **Процессы.** Комната целиком в одном процессе; в дочернем `basic_tools` грузится сам (критический, табель);
+  волны ходят по каналам миров; мировой лок — грант у арбитра корня.
+- **Пауза.** Тела мгновенные; ожидания и ждуны подтверждений — рабочие часы (В6; арх §8б противоречит сама себе:
+  «час паузы съест таймаут» у `wait_*` против «таймаут вычитает паузу» у межкомнатной отправки).
+- **Выгрузка.** Отписка; ждуны подтверждений — обрыв; `finally` тел снимает динамические подписки.
+- **Снимки.** Состояния модуля нет; `ACKS` не восстанавливается (обрыв).
 
-## 3. Ракурсы — что проверено и что будет
+## 4. Что сделать — порядок
 
-- **Замки и дедлоки.** Все мутации — одиночные атомарные операции ядра; обработчики модуля синхронные, под замком
-  ядра, вызывают только атомарные чтения (каскад реентерабелен) и побудку примитива — без ожиданий. Своих замков у
-  модуля нет (кроме внутренних замков примитивов слоя). Порядок «ядро → коллекция → мета» не нарушается: модуль не
-  держит замков коллекций, когда зовёт ядро.
-- **Гонки «проверил — сделал».** Доставка: адресат проверен, потом пачка — смерть между ними ловит сама операция
-  (бросает до вставки). Ожидание: подписка до проверки цели. Правка: вето под замком операции. Две отмены одного
-  ожидания: первая будит, вторая ложится в ленту умирающей или получает «адресата нет» — оба исхода честные.
-- **Кольца.** Обработчики модуля ничего не меняют в системе (только ячейки и побудка) — `emits=()`, колец нет. Тела
-  пишут в ленты — это вход распознавателя и инференса (110), а не кольцо модуля.
-- **Процессные комнаты и контейнеры.** Все тулы работают внутри одной комнаты, комната целиком живёт в одном процессе;
-  адресат-комната-ребёнок у родителя — оболочка `RemoteRoomActivity`, её лента — зеркало, ядро перекачивает вниз и
-  добавления, и правки (1.15и). В дочернем процессе `basic_tools` грузится сам (критический модуль, свой табель).
-  `tool_room(isolation=process)` — ребёнок `python -m launch.main --root_room=channel`, нагрузку исполняет его реестр.
-- **Снимки.** §2.9; состояния модуля нет; всё восстановимое — в лентах.
-- **Пауза.** Тела мгновенные; ожидания — §7 В6; тул, родившийся на паузе, ядро держит само.
-- **Выгрузка.** Ядро останавливает тела с причиной «выгрузка»; `finally` снимает подписки; автоснятий быть не должно.
-- **Тул-в-туле, параллельные вызовы.** Тела не знают, кто их позвал: вызвавший — эмиттер; при вызове из
-  `parallel_calls` вызвавший — активность `parallel_calls`, и `send_to_parent` пойдёт по её родословной — это правильно
-  по канону («родитель — по родословной»).
-- **Тысяча ожиданий.** По арх каждое тело ожидания вешает ~7 синхронных подписок, и КАЖДОЕ добавление сообщения в
-  процессе дёргает фильтры всех ждущих тел — O(ожиданий) под замком на каждое сообщение. §7 В3.
+1. Вердикты §7 → К-1…К-4 заходами ядра (по слову, каждый — тесты до кода, main).
+2. Маркер `area = "modules"`; стенд и тесты §5 — до кода.
+3. `schema.py`, `settings.toml`, `state.py`, `lib/`, банк текстов.
+4. Доставка и её тулы; рассылка; монтаж и поиск; дерево; `run_in_background`; `wait_*`; `change_language`;
+   `tool_room`; близнецы `_interroom`; после К-1 — `read_settings`, `change_settings`; после К-4 — ступень 2 монтажа.
+5. `snapshot.py`, `public/api.py`, `main.py`; табель `modules_table.toml` (строка `basic_tools`, перечень
+   пересчитает `tools/modules_table.py`).
+6. Навыки `modules`, `tools`, `event-handlers` — уроки живого модуля; отчёт; правки канона списком в чат.
 
-## 4. Что нужно от ядра (короткий заход ядра до модуля — по вердикту)
+## 5. Тесты до кода (`tests/stand/basic_tools/`)
 
-- **К-1.** Двери `kernel_read_settings_text_async(module | None)` и `kernel_update_module_settings_of_async(module,
-  changes)` (арх 060 «Двери контекста») — в коде их нет; без них `read_settings` / `change_settings` не пишутся. До
-  захода ядра эти два тула переходят в хвост ТЗ.
-- **К-2.** Время для внутренних тулов (§7 В1) — по вердикту.
-- **К-3.** (по вердикту В4) дверь «потомки по родословной в комнате».
-- **К-4.** (по вердикту В14) дверь разбора текста id.
+Стенд по образцу пересылки: живое ядро + `basic_tools`; активности и тулы запускает оснастка
+(`kernel_create_tool_activity_atomic`); тишина WARNING+.
 
-## 5. Что сделать — порядок
+- **Модуль:** 24 регистрации, 2 функции; выгрузка без автоснятий; невалидный `settings.toml` → не грузится.
+- **Регистрации:** описания ru/en; таймауты по §1; `only_direct_resolution` у семи тулов (четыре близнеца + три
+  настроечных); внешнее взаимодействие — только у двух `_interroom` отправок; `wraps_next_call` у двух; группа
+  `feed_editing` у шести.
+- **Доставка:** автор — эмиттер; ровно `import=activity`; вне комнаты — отказ без сообщений; мёртвый адресат —
+  отказ без отметки; пара одной операцией; чанки по ссылке, повтор имени → ` (2)`.
+- **`send_to_parent*`, `send_to_descendant`:** через мёртвого посредника; флаги; корневая; сирота; горизонт комнаты.
+- **`send_to_all`:** агенты комнаты и агентные комнаты получили, тулы и тул-комнаты — нет, вызвавший — нет, агент
+  через мёртвый `create_agent` — получил; одна операция.
+- **`list_descendants`:** главный случай; «…»; комната — лист.
+- **`wait_*`:** последнее НЕпустое; уже мертва; смерть между проверкой и подпиской; вид; `run_in_background`-цель
+  (живой и мёртвый); `/cancel` с `operator` своего владельца — прерывает, без метки и чужого владельца — нет;
+  таймаут; прогресс одним сообщением; после выгрузки подписок ноль; пауза не съедает таймаут (В6).
+- **Монтаж:** каждый защищённый ключ → отказ с именем, сообщение цело; `only_if_empty`; проза правится; вне
+  комнаты — отказ; **гонка**: сообщение изменено между чтением и вызовом (оснастка меняет мету) → «изменилось,
+  перечитай», сообщение цело.
+- **`search_feed`:** три режима; автор; потолок; вне комнаты.
+- **`run_in_background`:** вызов в каноническом синтаксисе, автор — сама активность; ответ с id ребёнка при
+  дамми-распознавателе оснастки.
+- **Близнецы `_interroom` (стенд на процессах, медленный слой):** `send_message_interroom` в активность процессной
+  комнаты-ребёнка — доставлено, подтверждение пришло, ответ называет мир; адресата нет нигде — «таймаут
+  подтверждения» + INFO; `to_all` с `selector` — перечень; `send_to_all_interroom` — агенты вложенной процессной
+  комнаты получили; `outside_too` — агенты родительского мира получили; битая волна — WARNING, не падение;
+  `edit_message_interroom` локально — как `edit_message`; дальняя — по К-4.
+- **`change_language`:** `ConfigOutcome` → текст; неверный код — отказ.
+- **Снимки:** контракт каждого тула (снять посреди → загрузить → ни дубля, ни потери); `change_settings` с секретом и
+  `*_interroom` отправка — обрыв.
 
-1. Маркер `CURRENT.toml`; прочитать §0.
-2. Contract-тесты и стенд (§6) — до кода.
-3. `schema.py`, `settings.toml`, `state.py`, `lib/`.
-4. Общая доставка и её шесть тулов; `search_feed`, `edit_message`, `delete_message`; `list_descendants`;
-   `run_in_background`; `wait_*`; `change_language`; `tool_room`; после К-1 — `read_settings`, `change_settings`.
-5. `snapshot.py`, `public/api.py`, `main.py`.
-6. Табель `modules/modules_table.toml` (в репозитории его нет) — строка `basic_tools` (`critical = true`, перечень md5
-   — `tools/module_hash.py`).
-7. Навыки `modules`, `tools`, `event-handlers` — дописать ямы, найденные на живом модуле (правило фазы 2: после каждого
-   модуля); отчёт; правки канона списком «было → стало» в чат.
+## 6. Что нашёл в канонах (не правлю; списком архитектору)
 
-## 6. Contract-тесты и стенд — до кода (`tests/stand/basic_tools/`)
-
-Стенд: живое ядро + `basic_tools` (+ `bootstrap`, если нужен Run) + дамми-модуль тестов, который создаёт активности и
-запускает тулы прямо `kernel_create_tool_activity_atomic` (распознавателя ещё нет; это оснастка теста, не код модуля).
-Тишина WARNING+ — ассерт по умолчанию.
-
-- **Модуль (`modules` §13):** загрузился (18 тулов, 2 функции в реестрах); выгрузился без автоснятий; настройки по
-  умолчанию; невалидный `settings.toml` → модуль не грузится с путём до поля.
-- **Регистрации:** у каждого тула описания ru/en, таймаут по таблице §1, `only_direct_resolution` у трёх тулов,
-  `wraps_next_call` у `run_in_background` и `tool_room`; группа `feed_editing`.
-- **Доставка:** автор — эмиттер (не тул); `import=activity`; ни одного другого ключа; адресат вне комнаты → отказ, ни
-  одного сообщения; адресат мёртв → отказ, отметки нет; отметка и сообщение — одной операцией (одно событие пачки);
-  чанки — тот же объект по ссылке, повтор имени в ленте адресата → ` (2)`.
-- **`send_to_parent*`:** через мёртвого посредника (A → CA → B, CA мертва) письмо B уходит A; флаги: агентный/
-  инструментальный предок; оба ложны — отказ; корневая — отказ; вызвавший — сирота (эмиттер умер) — по родословной.
-- **`send_to_descendant`:** потомок через мёртвого посредника — доставка; не потомок — отказ; потомок в комнате-
-  ребёнке — отказ (горизонт).
-- **`list_descendants`:** главный случай A → CA(мёртв) → B — B в дереве; глубина «…»; комната — лист.
-- **`wait_*`:** цель умирает — ответ с последним НЕпустым сообщением (не последним); цель уже мертва — «уже
-  завершена»; смерть между проверкой и подпиской не теряется; `wait_agent` на тул — отказ; `run_in_background`-цель —
-  ждётся ребёнок (живой rib и мёртвый rib); `/cancel` с `operator` от `basic_tools` — прерывает с причиной; `/cancel`
-  без метки и с меткой чужого владельца — не прерывает; таймаут — «не дождался»; прогресс — одно сообщение, правится;
-  после выгрузки и таймаута ядра подписок модуля ноль.
-- **`edit_message` / `delete_message`:** каждый защищённый ключ из умолчания → отказ с именем ключа, сообщение цело;
-  `only_if_empty` — слот защищён, заполненный — нет; обычная проза правится/удаляется; вне комнаты — отказ; после вызова
-  подписок нет.
-- **`search_feed`:** три режима; фильтр автора; потолок; вне комнаты — отказ.
-- **`run_in_background`:** в своей ленте — вызов в каноническом синтаксисе, автор — сама активность; ответ несёт id
-  ребёнка, когда распознаватель его создал (на стенде — дамми-распознаватель оснастки или проверка «вызов напечатан» до
-  захода распознавателя).
-- **`change_language`:** `ConfigOutcome` → текст «вступит после перезапуска»; неверный код — отказ с причиной ядра.
-- **Снимки:** для каждого тула — контракт §2.9 на фикстуре (снять I посреди работы → загрузить → ни дубля, ни потери);
-  `change_settings` с секретом — обрыв.
-- **Процессная комната:** `send_message` в комнату-ребёнка в процессе — сообщение доехало до корневой ребёнка;
-  `tool_room(isolation=process)` — комната поднялась, ответ корневой вернулся (медленный слой).
-- **Golden 110** — в заходах распознавателя и пересылки (§3 очередь, §5 create_agent, §7.1 асинхронный запуск): этот
-  модуль даёт их тулы.
+- Арх §7 `send_message_interroom`: `direction` и гашение после первой доставки (`to_all=false`) — семантика, которую
+  волны ядра (§5а: во все стороны, дедуп по GUID, транзит ядром) не выражают; модуль волну не транзитит и не гасит.
+- Арх §7 близнецы монтажа: «адресная команда-рамка миру-хозяину» — слой запросов, у `ModuleContext` двери нет.
+- Арх §8б: два противоположных правила про паузу (см. §3 «Пауза»).
+- Арх §4 «регистрирует публичную функцию» — их две; арх §7 `run_in_background` «meta: wraps_next_call» — параметр
+  регистрации; событие `before_activity_deleted` — в коде `before_kernel_delete_activity_atomic`.
+- `APPENDIX_tool_timeouts.md`: нет строк `cancel_wait`, `send_to_parent*`, `list_descendants`, `send_to_descendant`,
+  `change_language`, `read_settings`, `change_settings`.
+- Реестр 120: у `tool_state` не указана область.
 
 ## 7. Вопросы архитектору
+
+Открытые из первой редакции (вердиктов ещё нет; формулировки полностью, плашка п.17):
 
 **В1. Внутренним тулам не дают узнать время.** *Что это:* у тула есть флаг «работает с внешним миром»; у тулов без
 флага ядро запрещает телу вызывать любые акты. *Проблема:* часы — это тоже акты (`sys.time.monotonic`,
@@ -499,37 +453,60 @@ allow_process=True, allow_container=True), default_timeout=0)` — флаги р
 **В16. `cancel_wait` в «смысле тула для связей».** Канон перечисляет смысл для `send_*` и `wait_*`, про `cancel_wait`
 молчит. *Рекомендую:* `{kind: message, target_argument: target_activity_id}` — это сообщение ожидающему.
 
-## 8. Где ТЗ отступает от канона / что нашёл в каноне
+Новые, по близнецам `_interroom`:
 
-- Арх §7, §16: событие `before_activity_deleted` — в коде `before_kernel_delete_activity_atomic` (производное имя по
-  правилу 050); через него идут все пути смерти, включая снос комнаты и финал обвязки.
-- Арх §4: «регистрирует публичную функцию» — их две (§8 арх).
-- Арх §7: «группа None» у опциональных тулов — ядро кладёт их в `additional_tools`.
-- Арх §7 `run_in_background`: «meta: `wraps_next_call=true`» — в ядре это параметр регистрации, не ключ меты.
-- Отступления по вердиктам §7 (В3, В4, В6, В7, В12, В13) — после вердиктов.
+**В17. Команда чужому миру из модуля.** *Что это:* межкомнатная правка и удаление сообщения в комнате другого
+процесса: по канону тело берёт мировой лок и шлёт адресную команду миру, где лежит сообщение; там её исполняет
+обработчик этого же модуля. *Проблема:* в ядре «разговор с ответом» между мирами — слой запросов, но модулям он не
+отдан: дверь `kernel_request_async` помечена «только ядру», а обработчик вида запроса регистрируют только подсистемы
+ядра. *Варианты:* (а) заход ядра: две двери контекста — «послать запрос» и «зарегистрировать обработчик вида запроса
+от модуля» (вид — с префиксом имени модуля, как коды оповещений; обработчик — async, под кадром модуля; при
+выгрузке снимается журналом); (б) без дальней ветки: близнецы монтажа работают только в своём мире, дальняя —
+отказ «пока недоступно»; (в) выразить командой через волну с ответной волной — нарушает канон §5а («волна — не
+разговор»). *Рекомендую (а)* как отдельный заход ядра после модуля: ветка редкая (оператор правит чужой мир), а
+дверь пригодится и GUI-бекенду; до неё — (б) с честным отказом.
 
-## 9. Аттракторы этого захода
+**В18. Направление и гашение волны.** *Что это:* у `send_message_interroom` аргумент `direction` (вниз / вверх /
+везде) и правило «после первой доставки волна гаснет». *Проблема:* волна ядра всегда идёт во все стороны, транзит и
+дедуп делает ядро, модуль волну не транзитит и остановить не может; «погасить» нечем. *Варианты:* (а) снять
+`direction` и гашение из канона: доставляет первый мир, где адресат нашёлся (адресат по id уникален — второй
+доставки и так не будет; с `selector` без `to_all` — доставляет каждый мир, где есть подходящий, то есть семантика
+`to_all` всегда); (б) добавить ядру волну с направлением и гашением (усложняет примитив, канон §5а прямо говорит
+«семантика примитиву безразлична»); (в) роль ограничивает направление утверждением, а физически волна идёт везде —
+ограничение становится фикцией. *Рекомендую (а)*: `direction` убрать, `selector` всегда означает «всем подходящим»,
+`to_all` убрать; это и честнее для модели.
 
-- **Автор доставленного сообщения из контекста** («ядро само поставит») → ядро поставит саму инструментальную
-  активность; автор — `me.emitter_id`, явно.
-- **Обход детей для потомков** («канон так сказал») → проверить на мёртвом посреднике: главный случай ломается.
-- **Подписка-функция уровня модуля на каждое тело** → вторая подписка того же обработчика — ошибка ядра; у каждого
-  ожидания свой вызываемый (или индекс по В3).
-- **Проверка `operator` через `try_get`** → нужен владелец записи (`pairs()`).
-- **«Последнее сообщение» из нагрузки удаления** → там последнее, а не последнее непустое.
-- **Проверить цель, потом подписаться** → смерть между ними теряется; сначала подписка.
-- **Лента-«прогресс» новыми сообщениями** → одно сообщение, правится.
-- **Рестарт тула с секретным аргументом** → заглушка вместо секрета.
-- **Копировать права в `run_in_background` по своему пониманию формата** → это знание распознавателя (В5).
-- **Голый `asyncio.wait_for`, `asyncio.sleep` в цикле ожидания** → примитив слоя с `try_wait_for` и проверкой ячеек.
+**В19. Что такое «подходящий адресат» у `selector`.** Канон: фильтр по роли / имени тула / мета-ключу. Имя тула и
+мета-ключ модуль проверить может (запись активности, видимая мета). «Роль» — понятие модуля ролей, базовым тулам
+его знать нельзя. *Рекомендую:* `selector` — пара «ключ меты активности = значение» (роль, если модуль ролей кладёт
+имя роли в мету активности, подпадает сама) плюс отдельно «имя тула»; слова «роль» в базовых тулах нет.
 
-## 10. Чеклист (сверх `modules` §15 и `tools` §14)
+**В20. Внешнее взаимодействие у `_interroom`-отправок.** Канон ставит флаг «внешний мир — да» (волна покидает
+процесс). Флаг открывает телу все акты. Тело актов не зовёт (волну шлёт дверь ядра); флаг нужен только как
+честная декларация. *Рекомендую:* оставить по канону, в тело актов не добавлять; если В1 = (а), часы телам и так
+доступны.
 
-1. 18 регистраций по таблице §1; описания ru/en; таймауты; флаги.
-2. Доставка — одна функция; обвязки — только резолвер и проверка.
-3. Ни одной подписки при `init` (или две — по В3); динамические — с отпиской в `finally`.
-4. Владелец записи проверяется у `operator` и `tool_state`.
-5. Тройка — одна функция каждого вида; контракт каждого тула — §2.9.
-6. Ни строчки доставки асинхронных результатов (`run_in_background` — только печать вызова).
-7. Табель, `APPENDIX_tool_timeouts`, реестр 120 — строки для новых тулов и ключей (правки канона — списком в чат).
-8. Стенд §6 зелёный, тишина WARNING+.
+## 8. Аттракторы
+
+Черновика (автор из контекста; обход детей; подписка-функция на тело; `try_get` для `operator`; «последнее» вместо
+«последнего непустого»; проверить-потом-подписаться; прогресс новыми сообщениями; рестарт с секретом; права по своему
+пониманию; голый `asyncio.wait_for`) плюс:
+- **Вето вместо поколения** в монтаже («как было в арх») → канон теперь — `expected_generation`; подписок у тел
+  монтажа нет.
+- **Транзит волны модулем** («доставлю дальше сам») → дубли; транзит и дедуп — ядро.
+- **Ответ волной на волну как «разговор»** → слой запросов; волна — только «сообщил всем».
+- **`direction` фильтром в обработчике** («не мой — промолчу») → адресат просто не найдётся нигде; фикция, см. В18.
+- **Слово «роль» в коде базовых тулов** → мета активности / имя тула.
+- **Отметка `tool_state` у межкомнатной отправки** → доставка не подтверждена, контракт — обрыв.
+
+## 9. Чеклист (сверх `modules` §15 и `tools` §14)
+
+1. 24 регистрации по §1; ru/en; таймауты; `only_direct_resolution` у семи; внешнее — у двух; группы.
+2. Доставка — одна функция; обвязки — резолвер и проверка; близнецы — та же функция без границы.
+3. Одна подписка при `init` (волны) + по В3; динамические — с отпиской в `finally`.
+4. Монтаж — поколение, без подписок; ошибка несовпадения — честный текст.
+5. Владелец записи проверяется у `operator` и `tool_state`.
+6. Тройка снимков — одна функция каждого вида; контракты §2.12.
+7. Ни строчки доставки асинхронных результатов; ни строчки транзита волн.
+8. Табель, `APPENDIX_tool_timeouts`, реестр 120 — списком в чат.
+9. Стенд §5 зелёный, тишина WARNING+.
