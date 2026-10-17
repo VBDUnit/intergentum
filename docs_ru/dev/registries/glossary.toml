@@ -77,6 +77,7 @@ kernel_function = [
     "kernel_delete_effector_atomic",
     "kernel_delete_event_kind_atomic",
     "kernel_delete_event_kinds_of_atomic",
+    "kernel_delete_room_contents_atomic",
     "kernel_delete_room_contents_long_atomic",
     "kernel_delete_room_if_exists_long_atomic",
     "kernel_delete_room_long_atomic",
@@ -1904,7 +1905,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 302
+kernel_function = 303
 kernel_class = 28
 global_variable = 5
 act = 123
@@ -1918,4 +1919,4 @@ meta_key = 71
 setting = 415
 notification = 191
 module = 43
-conflicts = 42
+conflicts = 38

@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро: 1.15и — зеркало ленты вторым уровнем, мета с событиями
-tz = "TZ_phase1_15i_mirror_changes_and_transport_waits"   # заход 1.15и (TZ_phase1_15i_mirror_changes_and_transport_waits.md)
+area = "kernel"                                   # ядро: 2.4 часть I — финал корневой и комнаты одной операцией
+tz = "TZ_phase2_04_forwarding"                    # заход 2.4 (TZ_phase2/TZ_phase2_04_forwarding.md), часть I

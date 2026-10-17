@@ -14,8 +14,8 @@ class ModuleContext:
         return self._invoke(self._kernel.kernel_parse_text_template_non_atomic, template, options)
 
     @long_atomic_door
-    def kernel_delete_room_contents_long_atomic(self, room):
-        return self._invoke(self._kernel.activities.kernel_delete_room_contents_long_atomic, room)
+    def kernel_delete_room_long_atomic(self, room):
+        return self._invoke(self._kernel.activities.kernel_delete_room_long_atomic, room)
 
     @async_door
     async def kernel_render_text_async(self, template, data=None):

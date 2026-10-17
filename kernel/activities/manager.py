@@ -1360,13 +1360,17 @@ class KernelActivityManager(KernelSubsystem):
     @atomic_operation('activities.finish')
     def kernel_finish_activity_atomic(self, activity_id):
         """Финал инструментальной активности обвязкой менеджера тулов (приложение к ТЗ 1.10 §3, §4): штатная смерть
-        после возврата тела — и у корневой-тула, и у самой комнаты (защита корневой — для внешних вызывающих:
-        `kernel_delete_activity_atomic` её не удаляет). Нет активности — `False`."""
+        после возврата тела (защита корневой — для внешних вызывающих: `kernel_delete_activity_atomic` её не
+        удаляет). Корневая и комната — одно целое (концепт 030, ТЗ 2.4 часть I): финал любой из них — снос комнаты
+        post-order той же операцией (жильцы, корневая, комната); состояния «корневой нет, комната есть» не
+        существует. Нет активности — `False`."""
         found, activity = self._registry.try_get(activity_id)
         if found:
             if isinstance(activity, RoomActivity):
                 # Финал ждуна по отказу проверки, таймауту или отмене: комната уходит вместе с содержимым (снос).
                 self._delete_room_tree(activity, include_room=True, deadline=False)
+            elif activity.is_root:
+                self._delete_room_tree(self._activity(activity.room_id), include_room=True, deadline=False)
             else:
                 self._delete_one(activity)
         return found
@@ -1405,11 +1409,13 @@ class KernelActivityManager(KernelSubsystem):
                     grew = True
         return members
 
-    def _delete_room_tree(self, room, include_room, *, deadline=True):
+    def _delete_room_tree(self, room, include_room, *, deadline=True, keep_root=False):
         """Итеративный post-order по дереву детей (с кончиков ветвей к корню); дерево обхода — эмиттеры внутри
-        состава, у кого эмиттера в составе нет — подвешен к своей комнате. `include_room=False` — снос содержимого
-        без самой комнаты (тело-ждун перед своим возвратом, арх 030 §1)."""
+        состава, у кого эмиттера в составе нет — подвешен к своей комнате. `include_room=False` — без самой комнаты,
+        `keep_root=True` — и без корневой: снос содержимого в финале корневой (ТЗ 2.4 часть I), пока она жива —
+        результаты жильцов дотекают в общую ленту раньше её ответа."""
         members = self._room_members(room)
+        root_id = room.root_id
         children = {}
         for activity in members.values():
             if activity is room:
@@ -1422,7 +1428,7 @@ class KernelActivityManager(KernelSubsystem):
                 check_deadline()
             activity, expanded = stack.pop()
             if expanded:
-                if activity is room and not include_room:
+                if (activity is room and not include_room) or (keep_root and activity.id == root_id):
                     continue
                 if self._registry.contains(activity.id):
                     self._delete_one(activity)
@@ -1458,13 +1464,15 @@ class KernelActivityManager(KernelSubsystem):
         self._emit_after(DELETE_ROOM, lambda: ActivityDeletePayload(activity_id=room_id, kind=ROOM,
                                                                     emitter_id=room.emitter_id, room_id=room.room_id))
 
-    @long_atomic_operation('activities.delete_room_contents', DELETE_ROOM_DEADLINE)
-    def kernel_delete_room_contents_long_atomic(self, room_id):
-        """Снос содержимого комнаты без неё самой — для тела-ждуна после смерти корневой (арх 030 §1); комнаты
-        нет — ничего."""
+    @atomic_operation('activities.delete_room_contents')
+    def kernel_delete_room_contents_atomic(self, room_id):
+        """Снос жильцов комнаты без корневой и без неё самой — первый шаг финала корневой у менеджера тулов (ТЗ 2.4
+        часть I): жильцы умирают при живой корневой, их результаты ложатся в общую ленту раньше её ответа. Без
+        дедлайна по той же причине, что и снос в `kernel_finish_activity_atomic`: финал не обрывается посередине.
+        Только ядру (`KERNEL_ONLY_DOORS`); комнаты нет — ничего."""
         found, room = self._registry.try_get(room_id)
         if found:
-            self._delete_room_tree(room, include_room=False)
+            self._delete_room_tree(room, include_room=False, deadline=False, keep_root=True)
 
     async def kernel_wait_activity_gone_async(self, activity_id, quantum=None):
         """Дождаться, пока активности не станет (Правило 3): побудка — её удалением у этого менеджера, квант —

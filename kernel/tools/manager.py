@@ -1095,8 +1095,16 @@ class KernelToolManager(KernelSubsystem):
 
     def _finish_live(self, activity, tool_name, room_id, stop_reason, outcome, message, error_text):
         """Финал живой активности (арх 020 §2 шаги 3–6): финальное сообщение, событие «завершила исполнение»,
-        удаление внутренней дверью (у комнаты — снос)."""
+        удаление внутренней дверью (у комнаты — снос). Корневая комнаты (концепт 030; ТЗ 2.4 часть I) — финал
+        комнаты той же операцией, в порядке: снос жильцов при живой корневой → её финальное сообщение (последнее в
+        общей ленте по построению) → события «завершила исполнение» корневой и комнаты → удаление корневой и
+        комнаты одним сносом. Запись ждуна снимается здесь: его тело, проснувшись, финала уже не делает."""
         activities = self._activities
+        room = None
+        if activity.is_root and not isinstance(activity, RoomActivity):
+            room = activities.kernel_find_activity_atomic(activity.room_id)
+        if room is not None:
+            activities.kernel_delete_room_contents_atomic(room.id)
         if message is not None:
             activities.kernel_place_message_atomic(activity.id, message)
         try:
@@ -1105,16 +1113,21 @@ class KernelToolManager(KernelSubsystem):
             self._events.kernel_emit_lazy_atomic(TOOL_FINISHED, lambda: ToolFinishedPayload(
                 activity_id=activity.id, tool_name=tool_name, room_id=room_id, outcome=outcome,
                 stop_reason=stop_reason, error_text=error_text))
+            if room is not None:
+                self._executions.try_remove(room.id)
+                self._events.kernel_emit_lazy_atomic(TOOL_FINISHED, lambda: ToolFinishedPayload(
+                    activity_id=room.id, tool_name=room.tool_name, room_id=room.room_id, outcome=OUTCOME_VOID,
+                    stop_reason=None, error_text=None))
         finally:
             activities.kernel_finish_activity_atomic(activity.id)
             self._poke()
 
     async def _room_waiter_async(self, room_id):
-        """Тело-ждун комнаты (арх 030 §1): ждать смерти корневой по Правилу 3, добрать содержимое сносом, вернуть void."""
+        """Тело-ждун комнаты (арх 030 §1): ждать смерти корневой по Правилу 3 и вернуть void. Комната умирает в
+        финале корневой — к возврату ждуна его записи уже нет, финала у него не будет."""
         activities = self._activities
         root_id = activities.kernel_get_activity_atomic(room_id).root_id
         await activities.kernel_wait_activity_gone_async(root_id, self._quantum_value())
-        activities.kernel_delete_room_contents_long_atomic(room_id)     # комнаты нет — ничего (терпит сама)
         return None
 
     # --- таймауты (арх 044 §7б) ---
