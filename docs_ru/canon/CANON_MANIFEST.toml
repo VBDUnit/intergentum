@@ -4,7 +4,7 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "267a2b72e216dc3b21c6c0ea007e5165"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "b7991e0c9ee268668d45745e4b0d0d5a"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "25ec4eb33711d735e295274ae33959af"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "30321f5380d02070e94cb745f6e82ac9"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
@@ -43,7 +43,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "9c065abc287a6126f03086b0d0153072"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "ac7c77e45c008207101bfa1f74f62055"
-"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "2534e0a92f276c6029db449c983d47d2"
+"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "626d9c7630000df0039fa79c74a4becc"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "6dc1041468063e7d578aa2173af38261"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "7e666c20fd04d846e4e8898636c2cea6"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "0710dd8422e7e72a47a95435d60abb9c"
@@ -53,14 +53,14 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "669a2365a59950f4c45f110d9ed18230"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "a2c67f5c12d416ebd02797026a365e6c"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "6dbb7968289921afe62dcd26fb2b0f37"
-"docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "5c2e354e8aa97f01015dccae9f3e7c88"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "17688b7fb1d296777830d3d3afd22689"
+"docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "b7ffcec88fab796fc2057c5f5239d5b3"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "3c3bda3740fa71acba3423895da32746"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "5d86c2a5456c38b35158df632142ebdc"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "8aea38b57718329544e951e16e4adeb4"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "f8090559690f5e1b97cf134aee53b9f5"
 "docs_ru/canon/architecture/modules/architecture_module_inference.md" = "ea7e303963072c2357bcd1c87c0e2452"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "ed2b366771f0bbe679e1d40ad51917c1"
-"docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "aa31c383776b255f64a8658a9ffbd896"
+"docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "6a710514104ad5f70e23711c15ed6756"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "2cf58c00d7196afb7a34bba4910793f5"
 "docs_ru/canon/architecture/modules/architecture_module_local_engines.md" = "bd08369012daabba61322799ecb83b5d"
 "docs_ru/canon/architecture/modules/architecture_module_local_models.md" = "aa4219ae4dc34e698fd58a3ff13df23d"
@@ -444,4 +444,9 @@ files = 151
 [[history]]
 date = "2026-10-17"
 verdict = "Модуль изображений: имена аргументов wait_agent в сценарии — по базовым тулам (target_activity_id, timeout_sec) — по поручению архитектора 17.10"
+files = 151
+
+[[history]]
+date = "2026-10-17"
+verdict = "Архитектура базовых тулов актуализирована по концепту: межкомнатные близнецы send_message_interroom / edit_message_interroom / delete_message_interroom (перенесены из межкомнатного модуля), рассылка send_to_all / send_to_all_interroom (outside_too); межкомнатный модуль сужен; имена в графах, GUI, таймаутах — по поручению архитектора 17.10"
 files = 151
