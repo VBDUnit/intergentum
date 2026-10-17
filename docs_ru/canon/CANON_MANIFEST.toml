@@ -57,7 +57,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "17688b7fb1d296777830d3d3afd22689"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "5d86c2a5456c38b35158df632142ebdc"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "8aea38b57718329544e951e16e4adeb4"
-"docs_ru/canon/architecture/modules/architecture_module_images.md" = "60ab7a2d9cfaf3c187dadf44362aeaf7"
+"docs_ru/canon/architecture/modules/architecture_module_images.md" = "f8090559690f5e1b97cf134aee53b9f5"
 "docs_ru/canon/architecture/modules/architecture_module_inference.md" = "ea7e303963072c2357bcd1c87c0e2452"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "ed2b366771f0bbe679e1d40ad51917c1"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "aa31c383776b255f64a8658a9ffbd896"
@@ -434,4 +434,9 @@ files = 151
 [[history]]
 date = "2026-10-17"
 verdict = "wait_* снова возвращают факт завершения и копию последнего непустого сообщения (снимок ядром в событии «перед удалением», без модуля пересылки) — решение архитектора 17.10"
+files = 151
+
+[[history]]
+date = "2026-10-17"
+verdict = "Модуль изображений: имена аргументов wait_agent в сценарии — по базовым тулам (target_activity_id, timeout_sec) — по поручению архитектора 17.10"
 files = 151

@@ -552,7 +552,7 @@ Ascii-арт из картинки. Опциональный, группа `imag
        generation_params: "temperature=0.1"
    })
 2. из возврата create_agent берёт ID нового агента
-3. recognizer_print_tool_call("wait_agent", {target: <id>, timeout: <с запасом>})
+3. recognizer_print_tool_call("wait_agent", {target_activity_id: <id>, timeout_sec: <с запасом>})
 4. возврат wait_agent — ответ подагента — печатает результатом
 ```
 
