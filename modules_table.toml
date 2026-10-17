@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Табель модулей (арх 060 «Табель модулей», 070 §7): две независимые оси — критичность и перечень файлов с md5.
-# Перечень файлов модуля печатает `python tools/module_hash.py modules/<имя> --toml`; упомянут ≠ критический.
-# Передаётся процессу параметром `--modules_table=<путь>`.
+# Критичность (`critical`) ставится руками; перечни `[<имя>.files]` пересчитывает `tools/modules_table.py` через
+# `tools/update_registries.py` по фактическому содержимому `modules/<имя>/` — руками не править. Упомянут ≠ критический.
+# Процесс берёт табель параметром `--modules_table=<путь>`; без параметра — `modules_table.toml` рядом с папкой модулей.
 
 [forwarding]
 critical = true

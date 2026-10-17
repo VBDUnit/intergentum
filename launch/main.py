@@ -27,6 +27,8 @@ import sys
 #: Код выхода «запуск не состоялся» (аргументы, конфиги, загрузка модулей): ядро не собрано или собрано не до конца.
 EXIT_LAUNCH_FAILED = 2
 #: Сигналы, на которые точка входа просит ядро завершиться: код выхода — 128 + номер сигнала (соглашение POSIX).
+#: Имя табеля модулей рядом с папкой модулей (арх 070 §7); пересчёт перечней — `tools/modules_table.py`.
+MODULES_TABLE_NAME = 'modules_table.toml'
 STOP_SIGNALS = ('SIGINT', 'SIGTERM')
 
 
@@ -44,6 +46,19 @@ def _sterilize_stdout():
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     return saved
+
+
+def _modules_table_path(config):
+    """Табель модулей: параметр `--modules_table`; без него — `modules_table.toml` рядом с папкой модулей (табель
+    лежит там же, где модули, которые он описывает); нет ни того, ни другого — табеля нет (ни один модуль не
+    критический и не хеширован). Явный путь едет ребёнку в argv (`child_arguments`); умолчание ребёнок выводит тем же
+    правилом из того же `--modules`."""
+    if config.modules_table_path is not None:
+        return config.modules_table_path
+    if config.modules_dir is None:
+        return None
+    candidate = os.path.join(os.path.dirname(os.path.abspath(config.modules_dir)), MODULES_TABLE_NAME)
+    return candidate if os.path.isfile(candidate) else None
 
 
 def _settings(config, reader):
@@ -147,7 +162,8 @@ def main(argv=None):
         config = LaunchConfiguration.parse(sys.argv[1:] if argv is None else argv)
         settings = _settings(config, reader)
         policies = _error_policies(config, reader)
-        table = reader.read_toml(config.modules_table_path, 'табель модулей') if config.modules_table_path else None
+        table_path = _modules_table_path(config)
+        table = reader.read_toml(table_path, 'табель модулей') if table_path else None
         kernel_table = (reader.read_toml(config.kernel_table_path, 'таблица хешей ядра')
                         if config.kernel_table_path else None)
     except (LaunchConfigurationError, LaunchFileError, SmallFileReaderError) as error:

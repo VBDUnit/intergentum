@@ -92,6 +92,32 @@ class CheckModeTest(FmaosTestCase):
         kernel_table.update(root)
         self.assertTrue(kernel_table.check(root))
 
+    def test_modules_table_recomputes_listed_modules_and_keeps_criticality(self):
+        from tools import modules_table
+        root = world.make_temp_dir(prefix='registry-modules-table-')
+        self.addCleanup(lambda: __import__('shutil').rmtree(root, ignore_errors=True))
+        self.assertTrue(modules_table.check(root), 'табеля нет — сверять нечего')
+        modules_table.update(root)
+        self.assertFalse(world.exists(modules_table.table_path(root)), 'пустой табель не создаётся: критичность — решение архитектора')
+        world.makedirs(os.path.join(root, 'modules', 'alpha'))
+        world.makedirs(os.path.join(root, 'modules', 'beta'))
+        world.write_text(os.path.join(root, 'modules', 'alpha', 'main.py'), 'VALUE = 1992\n')
+        world.write_text(os.path.join(root, 'modules', 'beta', 'main.py'), 'VALUE = 905\n')
+        world.write_text(modules_table.table_path(root), '[alpha]\ncritical = true\n\n[beta]\ncritical = false\n'
+                         '[beta.files]\n"main.py" = "stale"\n')
+        self.assertFalse(modules_table.check(root), 'перечень beta устарел, у alpha его нет')
+        modules_table.update(root)
+        self.assertTrue(modules_table.check(root))
+        table = modules_table.read(root)
+        self.assertEqual((table['alpha']['critical'], table['beta']['critical']), (True, False), 'критичность не тронута')
+        self.assertIn('main.py', table['alpha']['files'])
+        self.assertNotEqual(table['beta']['files']['main.py'], 'stale')
+        self.assertNotIn('gamma', table, 'модуль вне табеля не добавляется')
+        world.write_text(os.path.join(root, 'modules', 'alpha', 'main.py'), 'VALUE = 1993\n')
+        self.assertFalse(modules_table.check(root), 'код модуля изменился — сверка видит')
+        modules_table.update(root)
+        self.assertTrue(modules_table.check(root))
+
     def test_snapshot_records_check_sees_a_stale_file_and_does_not_write(self):
         from tools.registries import snapshot_records
         root = world.make_temp_dir(prefix='registry-records-')
