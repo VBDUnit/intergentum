@@ -9,8 +9,8 @@ import datetime
 from kernel.config import KernelConfigError
 from kernel.modules import ModuleError, SettingsChangedError, SettingsStamp, SettingsTextError
 from modules.basic_tools import state
-from modules.basic_tools.lib import texts
-from modules.basic_tools.lib.common import argument
+from modules.basic_tools import texts
+from modules.basic_tools.common import argument
 
 KERNEL_TARGET = 'kernel'
 STAMP_SEPARATOR = '|'

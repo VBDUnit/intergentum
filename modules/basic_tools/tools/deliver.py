@@ -16,8 +16,8 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_INFO
 from modules.basic_tools import state
-from modules.basic_tools.lib import texts
-from modules.basic_tools.lib.common import (MODULE, OPERATOR_KEY, argument, find, in_my_room, is_agent, is_tool_or_room,
+from modules.basic_tools import texts
+from modules.basic_tools.common import (MODULE, OPERATOR_KEY, argument, find, in_my_room, is_agent, is_tool_or_room,
                                             kind_of, mark, me, message_text, own_marks, parse_flag, parse_id,
                                             parse_positive)
 

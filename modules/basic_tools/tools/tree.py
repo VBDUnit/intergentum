@@ -6,8 +6,8 @@
 from kernel.activities.errors import ActivityNotFoundError
 from kernel.entities.activity import AGENT, ROOM, TOOL
 from modules.basic_tools import state
-from modules.basic_tools.lib import texts
-from modules.basic_tools.lib.common import argument, find, kind_of, me, name_of, parse_flag, parse_positive
+from modules.basic_tools import texts
+from modules.basic_tools.common import argument, find, kind_of, me, name_of, parse_flag, parse_positive
 
 ELLIPSIS = '…'
 INDENT = '  '

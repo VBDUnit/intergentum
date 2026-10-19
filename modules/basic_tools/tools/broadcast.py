@@ -13,8 +13,8 @@ from kernel.entities.activity import ISOLATION_LOCAL, RoomActivity
 from kernel.entities.identifiers import AgentActivityId
 from kernel.notifications import SEVERITY_INFO
 from modules.basic_tools import state
-from modules.basic_tools.lib import texts
-from modules.basic_tools.lib.common import argument, find, is_agent, mark, me, own_marks, parse_flag, parse_positive
+from modules.basic_tools import texts
+from modules.basic_tools.common import argument, find, is_agent, mark, me, own_marks, parse_flag, parse_positive
 from modules.basic_tools.tools.deliver import CHUNKS_ARGUMENT, TEXT_ARGUMENT, build_message
 
 DELIVER_ALL_KIND = 'basic_tools.deliver_all'

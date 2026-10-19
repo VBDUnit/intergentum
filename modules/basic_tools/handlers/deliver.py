@@ -12,7 +12,7 @@
 from kernel.activities.errors import ActivityNotFoundError
 from kernel.entities.identifiers import Identifier, IdentifierError
 from modules.basic_tools import state
-from modules.basic_tools.lib.common import ACTIVITY_KINDS, find
+from modules.basic_tools.common import ACTIVITY_KINDS, find
 from modules.basic_tools.tools.broadcast import (DELIVER_ALL_KIND, recipients_of_room, remote_rooms_of,
                                                  request_nested_worlds)
 from modules.basic_tools.tools.deliver import build_message

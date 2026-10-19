@@ -5,7 +5,7 @@
 мира, поколение) → `{found: true, ok, text}`. Инициатор держит мировой лок: между «нашли» и «исполнили» никто не
 двинулся."""
 from kernel.entities.identifiers import Identifier, IdentifierError, MessageId
-from modules.basic_tools.lib.common import ACTIVITY_KINDS, find
+from modules.basic_tools.common import ACTIVITY_KINDS, find
 from modules.basic_tools.tools.feed import OP_DELETE, OP_EDIT, edit_local
 
 NOT_FOUND = {'found': False}

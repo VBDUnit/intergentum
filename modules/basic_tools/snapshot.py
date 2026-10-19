@@ -7,7 +7,7 @@
 регистрируется под замком вливания — смерть цели до первой строки тела не теряется); обрыв —
 межкомнатные отправка и рассылка, запись настроек (повтор — дубль или ложное «файл изменился»)."""
 from kernel.tools import ToolArgument
-from modules.basic_tools.lib import texts
+from modules.basic_tools import texts
 from modules.basic_tools.tools import background, broadcast, deliver, feed, settings, tree, wait
 
 ABORT = frozenset(('send_message_interroom', 'send_to_all_interroom', 'write_settings'))

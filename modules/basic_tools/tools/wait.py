@@ -13,8 +13,8 @@ from kernel.entities.activity import ToolActivity
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from modules.basic_tools import state
-from modules.basic_tools.lib import texts
-from modules.basic_tools.lib.common import (MODULE, argument, find, in_my_room, is_agent, is_tool_or_room, mark, me,
+from modules.basic_tools import texts
+from modules.basic_tools.common import (MODULE, argument, find, in_my_room, is_agent, is_tool_or_room, mark, me,
                                             message_text, own_marks, parse_id, parse_positive)
 from sync.async_floor import AsyncManualResetEvent
 from sync.base import running_loop_or_none

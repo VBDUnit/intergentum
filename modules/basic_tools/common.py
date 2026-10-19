@@ -10,7 +10,7 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import ToolArgument
 from modules.basic_tools import state
-from modules.basic_tools.lib import texts
+from modules.basic_tools import texts
 
 MODULE = 'basic_tools'
 TOOL_STATE_KEY = 'tool_state'

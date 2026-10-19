@@ -15,8 +15,8 @@ from kernel.entities.message import Message
 from kernel.notifications import SEVERITY_INFO
 from kernel.world_lock import WorldLockError, WorldLockTimeoutError
 from modules.basic_tools import state
-from modules.basic_tools.lib import texts, wildcards
-from modules.basic_tools.lib.common import (argument, find, in_my_room, me, message_text, parse_id, parse_message_id,
+from modules.basic_tools import texts, wildcards
+from modules.basic_tools.common import (argument, find, in_my_room, me, message_text, parse_id, parse_message_id,
                                             parse_positive)
 
 GROUP = 'feed_editing'

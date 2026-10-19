@@ -7,7 +7,7 @@
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.entities.predicates import KIND_NON_EMPTY, MessagePredicate, SearchOptions
 from modules.basic_tools import state
-from modules.basic_tools.lib.common import MODULE, OPERATOR_KEY, message_text
+from modules.basic_tools.common import MODULE, OPERATOR_KEY, message_text
 from modules.basic_tools.tools.deliver import CANCEL_WORD
 from modules.basic_tools.tools.wait import EMPTY
 

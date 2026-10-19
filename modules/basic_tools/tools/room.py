@@ -3,7 +3,7 @@
 """`tool_room` — комнатный тул с корнем-тулом (арх §7, ТЗ 2.6 §2.11): тела нет, ядро создаёт комнату с корневой из
 следующего вызова и вешает ждуна; все три режима изоляции разрешены (вердикт 9) — отказ даёт среда, не модуль."""
 from kernel.tools import RoomToolRootCreateParameters
-from modules.basic_tools.lib.common import argument
+from modules.basic_tools.common import argument
 
 ISOLATION_ARGUMENT = 'isolation'
 
