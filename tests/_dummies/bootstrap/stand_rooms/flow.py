@@ -242,7 +242,9 @@ def register_tools(ctx):
     ctx.kernel_register_tool_atomic('stand_answer_fat', stand_answer_fat, DESCRIPTION, (_argument('size'),),
                                     default_timeout=0)
     ctx.kernel_register_tool_atomic('stand_hang', stand_hang, DESCRIPTION, (), default_timeout=0)
-    ctx.kernel_register_tool_atomic('stand_wait_wave', stand_wait_wave, DESCRIPTION, (), default_timeout=0)
+    # Волна уходит в другие миры — внешнее взаимодействие «да» (двери рассылки проверяют скоуп актов вызвавшего тула).
+    ctx.kernel_register_tool_atomic('stand_wait_wave', stand_wait_wave, DESCRIPTION, (), default_timeout=0,
+                                    external=True)
     ctx.kernel_register_tool_atomic('stand_nest', stand_nest, DESCRIPTION, (), default_timeout=0)
     ctx.kernel_register_tool_atomic('stand_write_fat', stand_write_fat, DESCRIPTION, (_argument('name'),),
                                     default_timeout=0)
