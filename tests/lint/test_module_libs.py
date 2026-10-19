@@ -5,7 +5,7 @@
 Либа `modules/<модуль>/lib/<либа>/` — наш код, но не код модуля: самостоятельная библиотека, которая ничего не знает
 о системе. Правила об устройстве модуля и о сущностях системы на ней молчат (иначе её собственные поля `_items` и
 классы `…Module` ложно срабатывают), доктрина всей системы (внешний мир, потоки, сторонние пакеты, ядро) действует.
-Файлы прямо в `lib/` (без своего пакета) — код модуля, как раньше. Проверяется на временном дереве репозитория.
+Область — всё под `lib/` (вердикт архитектора: `lib/**` целиком). Проверяется на временном дереве репозитория.
 """
 import os
 import tempfile
@@ -48,28 +48,29 @@ class ModuleLibsAreaTest(FmaosTestCase):
         return sorted({rule_id for rule_id, _line in self.violations(rel)})
 
     def test_lib_package_is_its_own_system_area(self):
-        """Файл внутри пакета либы — область либ; файл прямо в `lib/` и файл модуля — область модулей."""
+        """Всё под `lib/` модуля — область либ; файл модуля вне `lib/` — область модулей."""
         self.assertEqual(core.area_of('modules/demo/lib/demolib/core.py'), core.AREA_MODULE_LIBS)
         self.assertEqual(core.area_of('modules/demo/lib/demolib/deep/inner.py'), core.AREA_MODULE_LIBS)
-        self.assertEqual(core.area_of('modules/demo/lib/helpers.py'), core.AREA_MODULES)
-        self.assertEqual(core.area_of('modules/demo/lib/__init__.py'), core.AREA_MODULES)
+        self.assertEqual(core.area_of('modules/demo/lib/helpers.py'), core.AREA_MODULE_LIBS)
+        self.assertEqual(core.area_of('modules/demo/lib/__init__.py'), core.AREA_MODULE_LIBS)
+        self.assertEqual(core.area_of('modules/demo/state.py'), core.AREA_MODULES)
         self.assertEqual(core.area_of('modules/demo/tools/lib/x/y.py'), core.AREA_MODULES, 'lib — только прямо в модуле')
         self.assertEqual(core.area_of('kernel/lib/names.py'), core.AREA_KERNEL)
         self.assertIn(core.AREA_MODULE_LIBS, core.SYSTEM_AREAS)
         self.tree.write('modules/demo/lib/demolib/core.py', 'X = 1\n')
         self.tree.write('modules/demo/lib/helpers.py', 'X = 1\n')
         self.assertEqual(self.tree.unit('modules/demo/lib/demolib/core.py').lib_name, 'demolib')
-        self.assertIsNone(self.tree.unit('modules/demo/lib/helpers.py').lib_name)
+        self.assertIsNone(self.tree.unit('modules/demo/lib/helpers.py').lib_name, 'файл прямо в lib/ — без пакета')
 
     def test_module_shape_rules_are_silent_on_a_lib_and_loud_on_the_module(self):
-        """`class …Module` и поле `_items` — норма внутри либы; тот же файл в модуле — нарушения, как раньше."""
+        """`class …Module` и поле `_items` — норма под `lib/`; тот же файл в модуле — нарушения, как раньше."""
         self.tree.write('modules/demo/lib/demolib/values.py', MODULE_SHAPED)
-        self.tree.write('modules/demo/values.py', MODULE_SHAPED)
         self.tree.write('modules/demo/lib/values.py', MODULE_SHAPED)
-        self.assertEqual(self.violations('modules/demo/lib/demolib/values.py'), [])
-        for rel in ('modules/demo/values.py', 'modules/demo/lib/values.py'):
+        self.tree.write('modules/demo/values.py', MODULE_SHAPED)
+        for rel in ('modules/demo/lib/demolib/values.py', 'modules/demo/lib/values.py'):
             with self.subTest(rel=rel):
-                self.assertEqual(self.rule_ids(rel), ['module_wrapper_class', 'sync_private_access'])
+                self.assertEqual(self.violations(rel), [])
+        self.assertEqual(self.rule_ids('modules/demo/values.py'), ['module_wrapper_class', 'sync_private_access'])
 
     def test_system_doctrine_still_applies_to_a_lib(self):
         """Внешний мир, голые потоки, сторонний пакет, ядро, печать — ловятся и в либе."""

@@ -24,8 +24,8 @@ AREA_MODULES = 'modules'            # модули
 #: Либы модулей — `modules/<модуль>/lib/<либа>/` (ТЗ `TZ_kernel_lint_module_libs`; решение архитектора 19.10): наш код,
 #: но не код модуля — самостоятельная библиотека (свой репозиторий, в модуль кладётся копия), которая ничего не знает
 #: о системе. Доктрина системы на ней действует; правила об устройстве модуля и о сущностях системы — нет (они
-#: срабатывали бы ложно на её собственных полях `_items` и классах `…Module`). Файл прямо в `lib/` без своего пакета —
-#: код модуля, как и был.
+#: срабатывали бы ложно на её собственных полях `_items` и классах `…Module`). Область — всё под `lib/` (вердикт
+#: архитектора: `lib/**` целиком); вспомогательному коду модуля в `lib/` не место.
 AREA_MODULE_LIBS = 'modules/lib'
 AREA_TOOLS = 'tools'                # оснастка РАЗРАБОТКИ системы (не тулы агентов — те в modules/*/tools/)
 AREA_TESTS = 'tests'                # тесты
@@ -197,8 +197,10 @@ class FileUnit:
 
     @property
     def lib_name(self):
-        """Имя пакета либы модуля (`modules/demo/lib/demolib/core.py` → `demolib`) или `None` — файл не в либе."""
-        return self.rel.split('/')[3] if is_module_lib_rel(self.rel) else None
+        """Имя пакета либы модуля (`modules/demo/lib/demolib/core.py` → `demolib`); `None` — файл не в пакете либы
+        (вне `lib/` или прямо в нём)."""
+        parts = self.rel.split('/')
+        return parts[3] if is_module_lib_rel(self.rel) and len(parts) >= 5 else None
 
 
 def scan_fragments(lines):
@@ -242,10 +244,9 @@ def is_external_rel(rel):
 
 
 def is_module_lib_rel(rel):
-    """Файл лежит внутри пакета либы модуля: `modules/<модуль>/lib/<либа>/<…>.py` (пакет обязателен — файл прямо в
-    `lib/` принадлежит модулю)."""
+    """Файл лежит в папке либ модуля: `modules/<модуль>/lib/**` (вердикт архитектора: вся папка, не только пакеты)."""
     parts = rel.split('/')
-    return len(parts) >= 5 and parts[0] == AREA_MODULES and parts[2] == LIB_DIR
+    return len(parts) >= 4 and parts[0] == AREA_MODULES and parts[2] == LIB_DIR
 
 
 def area_of(rel):
