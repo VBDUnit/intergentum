@@ -39,6 +39,7 @@ from kernel.modules.manager import KernelModuleManager
 from kernel.workers import events as _worker_events  # noqa: F401 — объявление событий пула до старта менеджера событий
 from kernel.entities.random import process_random_bytes
 from kernel.lib.encoding import detect_text_encoding
+from kernel.lib import strict_yaml
 from kernel.lib.paths import sanitize_path
 from kernel.lib.repetition import find_repetition
 from kernel.render.renderer import TextRenderer
@@ -637,6 +638,12 @@ class Kernel:
     def kernel_expand_includes_non_atomic(self, text, base_path, options, cache):
         """Развернуть директивы только из кеша; файла нет в кеше — `IncludeNotCachedError` (на диск — никогда)."""
         return self._includes.expand_sync(text, base_path, options, cache)
+
+    def kernel_parse_strict_yaml_non_atomic(self, text):
+        """Утилита ядра (040 §6.3; ТЗ `TZ_kernel_strict_yaml_door`): документы строгого YAML кортежем — тем же парсером,
+        что разбирает эталонную печать вызова тула и первое сообщение инструментальной активности. Битый текст —
+        `ValueError` со строкой и колонкой; не строка — `TypeError`. Дверь для модулей к либе `kernel.lib.strict_yaml`."""
+        return tuple(strict_yaml.loads(text))
 
     def kernel_detect_text_encoding_non_atomic(self, sample):
         """Утилита ядра (арх 040 §6.3): `(имя кодека, уверенность 0–1)` по образцу до 2 КБ; дверь для модулей

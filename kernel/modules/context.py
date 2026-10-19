@@ -394,6 +394,10 @@ class ModuleContext:
     def kernel_detect_text_encoding_non_atomic(self, sample):
         return self._invoke(self._kernel.kernel_detect_text_encoding_non_atomic, sample)
 
+    @non_atomic_door
+    def kernel_parse_strict_yaml_non_atomic(self, text):
+        return self._invoke(self._kernel.kernel_parse_strict_yaml_non_atomic, text)
+
     @async_door
     async def kernel_expand_includes_async(self, text, base_path, options=None, cache=None):
         return await self._invoke_async(self._kernel.kernel_expand_includes_async, text, base_path, options, cache)

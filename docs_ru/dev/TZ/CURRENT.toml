@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модули: 2.2 — модуль инференса
-tz = "TZ_phase2_02_inference"                     # заход 2.2 (TZ_phase2/TZ_phase2_02_inference.md), чистовик
+area = "kernel"                                   # ядро: дверь разбора строгого YAML для модулей (канон инференса §7.1)
+tz = "TZ_kernel_strict_yaml_door"                  # ТЗ TZ_phase2/TZ_kernel_strict_yaml_door.md
