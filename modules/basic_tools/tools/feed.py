@@ -151,6 +151,9 @@ DELETE_MESSAGE = dict(
     description={'ru': 'Удалить сообщение из ленты активности своей комнаты; защищённые сообщения не удаляются.',
                  'en': 'Remove a message from the feed of an activity of your room; protected messages are not removable.'},
     arguments=(ACTIVITY_ARGUMENT, MESSAGE_ARGUMENT), required=False, group=GROUP, default_timeout=95)
+# CANON-QUESTION: арх §7 — у близнецов «внешнее взаимодействие: нет (свой мир или мировой лок)», но дверь ядра
+# `kernel_request_module_async` (как и рассылка) ведёт в акты потоков каналов и без флага внешнего взаимодействия у тула
+# отказывает (`ActNotAllowedError`, стенд на процессах); в другой мир близнецы не достают, пока архитектор не решит.
 EDIT_MESSAGE_INTERROOM = dict(
     name='edit_message_interroom',
     description={'ru': 'Межкомнатный близнец edit_message: сообщение в ленте активности любой комнаты любого мира.',
