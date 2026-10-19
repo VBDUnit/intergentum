@@ -4,7 +4,7 @@
 
 | Вид | Имён |
 |---|---|
-| Функции ядра | 314 |
+| Функции ядра | 315 |
 | Классы ядра | 30 |
 | Глобальные переменные ядерного сегмента | 5 |
 | Акты внешнего взаимодействия | 123 |
@@ -14,9 +14,9 @@
 | События смысловые | 41 |
 | События производные | 156 |
 | События модулей | 15 |
-| Ключи меты | 71 |
-| Настройки | 415 |
-| Оповещения | 192 |
+| Ключи меты | 80 |
+| Настройки | 421 |
+| Оповещения | 198 |
 | Модули | 43 |
 | **Конфликты** | **40** |
 
@@ -45,7 +45,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_add_tool_call_message_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_clipboard.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/architecture/modules/architecture_module_universal_access.md | kernel/activities/manager.py:2139, kernel/modules/context.py:629, kernel/modules/protocol.py:179 |  |
 | `kernel_adopt_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:389 |  |
 | `kernel_advance_world_epoch_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:352 |  |
-| `kernel_append_chunk_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:1832, kernel/modules/context.py:633, kernel/modules/protocol.py:181 |  |
+| `kernel_append_chunk_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:1832, kernel/modules/context.py:633, kernel/modules/protocol.py:181 |  |
 | `kernel_apply_feed_change_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | kernel/activities/manager.py:1185, kernel/modules/context.py:621, kernel/modules/protocol.py:339 |  |
 | `kernel_apply_snapshot_to_room_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:310, kernel/modules/protocol.py:62, kernel/snapshots/manager.py:677 |  |
 | `kernel_assertion_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | kernel/modules/context.py:996, kernel/modules/protocol.py:341, kernel/rules/engine.py:235 |  |
@@ -157,6 +157,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_find_tools_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/modules/context.py:1060, kernel/modules/protocol.py:367, kernel/tools/manager.py:645 |  |
 | `kernel_find_top_room_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_autocompress.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | kernel/activities/manager.py:625, kernel/modules/context.py:721, kernel/modules/protocol.py:221 |  |
 | `kernel_finish_activity_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:1395 |  |
+| `kernel_format_tool_call_non_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
 | `kernel_generate_variant_text_non_atomic` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md, docs_ru/canon/architecture/modules/architecture_module_forwarding.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `kernel_get_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:429, kernel/modules/context.py:468, kernel/modules/protocol.py:129 |  |
 | `kernel_get_act_blockers_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:385, kernel/modules/context.py:450, kernel/modules/protocol.py:123 |  |
@@ -1296,15 +1297,19 @@ _из `concept_120` и §15 арх-доков_
 | `images.frame_bounds` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `images.generated` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `inference.author_override` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
+| `inference.call_id` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `inference.disable` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `inference.economy_level` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
+| `inference.field` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `inference.hidden` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `inference.interrupted` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `inference.logit_bias` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `inference.logit_bias_mode` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `inference.max_tokens_per_answer` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `inference.provider` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
+| `inference.provider_stamp` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `inference.settings` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
+| `inference.signature` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `inference.target_model` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `inference.token_receiving` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `inference.usage` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
@@ -1323,11 +1328,16 @@ _из `concept_120` и §15 арх-доков_
 | `python_scripts.env_hash` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
 | `python_scripts.isolation` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
 | `python_scripts.produced` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
+| `recognizer.args` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
+| `recognizer.call_id` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
+| `recognizer.call_index` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `recognizer.confirm_guid` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `recognizer.deferred_checks` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `recognizer.malformed_suspect` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `recognizer.process_after_resume` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
+| `recognizer.refused` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `recognizer.scanned` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
+| `recognizer.tool` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `roles.budget_left` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `roles.lod` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `safe_shell.commands_used` | docs_ru/canon/architecture/modules/architecture_module_safe_shell.md | — |  |
@@ -1353,6 +1363,9 @@ _из §13 арх-доков модулей_
 | `adaptive.floor_sec` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — |  |
 | `adaptive.window_pairs` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — |  |
 | `announce.defective_mode` | docs_ru/canon/architecture/modules/architecture_module_skills.md | — |  |
+| `answer.answer_meta_args` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
+| `answer.answer_meta_args_limit` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
+| `answer.refusal_banks` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `ask.timeout_s` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `banks.*` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — | семейство |
 | `banks.cat_images` | docs_ru/canon/architecture/modules/architecture_module_loop_guard.md | — |  |
@@ -1402,9 +1415,11 @@ _из §13 арх-доков модулей_
 | `descriptions.inference_language` | docs_ru/canon/architecture/modules/architecture_module_roles.md | — |  |
 | `detector.allow_aliases` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `detector.localizers` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
+| `detector.localizers.name_template` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `detector.max_chain_depth` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `detector.max_message_size` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `detector.max_normalize_attempts` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
+| `detector.normalizations` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `detector.penalties` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `dirs.extra` | docs_ru/canon/architecture/modules/architecture_module_skills.md | — |  |
 | `dirs.trust_project_skills` | docs_ru/canon/architecture/modules/architecture_module_skills.md | — |  |
@@ -1760,6 +1775,7 @@ _из §13 арх-доков модулей_
 | `wave.max_payload_mb` | docs_ru/canon/architecture/modules/architecture_module_interroom.md | — |  |
 | `working_dir.override` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `zones.thinking_policy` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
+| `zones.zone_markers.thinking` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 
 ## Оповещения
 
@@ -1847,14 +1863,19 @@ _коды из §14а арх-доков модулей_
 | `images.codec_crashed` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `images.decode_failed` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `images.limit_exceeded` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
+| `inference.call_id_reformatted` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.engine_died` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.engine_start_failed` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
+| `inference.pair_rendered_as_text` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.policy_pass_cap` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.politics_addition_invalid` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.provider_cooling` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
+| `inference.provider_switch_refused` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.retry_exhausted` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.sampling_param_dropped` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.sampling_sanitized` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
+| `inference.template_error` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
+| `inference.trailing_assistant_skipped` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.vram_blind` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.watchdog_interrupted` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `interroom.cross_edit_locked` | docs_ru/canon/architecture/modules/architecture_module_interroom.md | — |  |
@@ -1911,6 +1932,7 @@ _коды из §14а арх-доков модулей_
 | `python_scripts.memory_cap_hit` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
 | `python_scripts.sfs_limit_hit` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
 | `python_scripts.worker_crashed` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
+| `recognizer.call_refused` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `recognizer.oversized_message` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `recognizer.parse_bug` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `recorder.breakpoint_hit` | docs_ru/canon/architecture/modules/architecture_module_recorder.md | — |  |
