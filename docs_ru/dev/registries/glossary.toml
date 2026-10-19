@@ -939,6 +939,7 @@ tool = [
     "run_python",
     "run_python_unsandboxed",
     "run_shell_command",
+    "run_shell_command_unsandboxed",
     "scan_document",
     "search_binary_file",
     "search_document",
@@ -1934,7 +1935,7 @@ global_variable = 5
 act = 123
 assertion = 202
 effector = 37
-tool = 238
+tool = 239
 event_semantic = 41
 event_derived = 156
 event_module = 15

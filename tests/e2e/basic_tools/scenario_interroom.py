@@ -17,6 +17,8 @@ import os
 import unittest
 
 from kernel.entities.activity import AgentActivityParams
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
 from kernel.entities.identifiers import AgentActivityId
 from kernel.events import FORM_SYNC
 from kernel.launch_config import LaunchConfiguration
@@ -161,6 +163,32 @@ class InterroomProcessTest(InterroomProcessCase):
         self.assertEqual(census['main_room'], room_id.value, 'главная комната ребёнка — та же комната')
         self.assertEqual(len(census['delivered']), 1)
         self.assertTrue(census['delivered'][0].startswith(root_id.value + ':'))
+
+    async def test_outside_too_from_the_child_reaches_the_agents_of_the_parent_world(self):
+        """`outside_too=true` из ребёнка: один запрос `tree` — родитель раздаёт агентам своей главной комнаты; у
+        родителя в главной комнате два агента (эмиттер комнаты и сосед), у ребёнка рядом с корневой никого."""
+        kernel = await self.parent_kernel()
+        sender = self.sender(kernel)
+        neighbour = self.sender(kernel)
+        room_id = await self.child_room(kernel, sender)
+        with as_module('neighbour'):
+            kernel.activities.kernel_add_message_atomic(
+                room_id, Message((TextChunk('тул send_to_all_interroom text=from_below outside_too=true'),)))
+        got = {sender, neighbour}
+        feed = kernel.activities.kernel_get_feed_snapshot_non_atomic
+
+        def arrived(activity_id):
+            return any('from_below' in ''.join(chunk.text for chunk in message.chunks if hasattr(chunk, 'text'))
+                       for message in feed(activity_id).messages)
+        self.assertTrue(await wait_until_async(lambda: all(arrived(a) for a in got), CHILD_DEADLINE),
+                        'рассылка снизу дошла до обоих агентов главной комнаты родителя')
+        await asyncio.sleep(0.5)
+        for activity_id in got:
+            texts_ = [''.join(chunk.text for chunk in m.chunks if hasattr(chunk, 'text')) for m in feed(activity_id).messages]
+            self.assertEqual(sum('from_below' in t for t in texts_), 1, f'ровно один раз: {texts_}')
+        mirror = [''.join(chunk.text for chunk in m.chunks if hasattr(chunk, 'text')) for m in feed(room_id).messages]
+        self.assertEqual(sum('from_below' in t for t in mirror), 1,
+                         f'в зеркале процессной комнаты — только команда, самой рассылки нет (её мир спросили запросом): {mirror}')
 
     async def test_edit_message_interroom_edits_in_the_child_under_the_world_lock(self):
         kernel = await self.parent_kernel()

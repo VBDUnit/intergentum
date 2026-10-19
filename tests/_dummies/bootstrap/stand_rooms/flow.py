@@ -200,7 +200,7 @@ def configure_agent(agent, **arguments):
 
 def on_feed_added(payload):
     """Синхронный: сообщение от `stdin` в ленту корневой главной комнаты (агент или тул этого модуля) — реакция задачей
-    («привет…» — эхо от имени корневой, чтобы ушло вверх; «стоп» — снос комнаты)."""
+    («привет…» — эхо от имени корневой, чтобы ушло вверх; «стоп» — снос комнаты; «тул имя к=з …» — запуск тула)."""
     from kernel.activities import added_messages
     from kernel.entities.activity import AGENT
     from kernel.entities.message import ServiceAuthor
@@ -227,6 +227,13 @@ async def _answer(room_id, root_id, text):
         ctx.kernel_delete_room_long_atomic(room_id)
     elif text.startswith('привет'):
         ctx.kernel_add_message_atomic(root_id, Message((TextChunk(f'эхо: {text}'),), author=root_id))
+    elif text.startswith('тул '):
+        # «тул имя ключ=значение …» — запустить тул от имени корневой (стенд базовых тулов на процессах: тулу в чужом
+        # процессе стартовать больше неоткуда — распознавателя у фикстуры нет).
+        from kernel.entities.activity import ToolLaunchParams
+        name, *pairs = text[len('тул '):].split()
+        arguments = tuple(tuple(pair.split('=', 1)) for pair in pairs)
+        ctx.kernel_create_tool_activity_atomic(root_id, ToolLaunchParams(name, arguments))
 
 
 def register_tools(ctx):
