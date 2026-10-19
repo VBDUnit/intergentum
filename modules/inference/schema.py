@@ -58,6 +58,13 @@ class ThinkingSettings:
 
 
 @dataclasses.dataclass
+class MetricsSettings:
+    averager_count: int = 128
+    economy_default_cloud: int = 1
+    economy_default_local: int = 0
+
+
+@dataclasses.dataclass
 class InferenceSettings:
     default_provider: str = 'lmstudio'
     providers: dict[str, ProviderSettings] = dataclasses.field(default_factory=dict)
@@ -65,3 +72,4 @@ class InferenceSettings:
     generation: GenerationSettings = dataclasses.field(default_factory=GenerationSettings)
     render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
     thinking: ThinkingSettings = dataclasses.field(default_factory=ThinkingSettings)
+    metrics: MetricsSettings = dataclasses.field(default_factory=MetricsSettings)

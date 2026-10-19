@@ -33,6 +33,20 @@ def _acts(ctx):
     state.ACTS = tuple(name for name, *_ in acts.ACTS)
 
 
+def _public_functions(ctx):
+    from kernel.modules import FUNCTION_ATOMIC
+    from modules.inference.public import api, events
+    state.EVENTS = events.EventHub()
+    names = []
+    for name, function, description, function_class in api.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, function_class)
+        names.append(name)
+    for name, function, description in events.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ATOMIC)
+        names.append(name)
+    state.FUNCTIONS = tuple(names)
+
+
 def _tools(ctx):
     from modules.inference.tools import finish_task
     names = []
@@ -65,19 +79,23 @@ def init(ctx):
     _settings(ctx)
     _providers(ctx)
     _acts(ctx)
+    _public_functions(ctx)
     _tools(ctx)
     _subscriptions(ctx)
     return None
 
 
 def unload(ctx):
-    """Снятие в обратном порядке: подписки → задачи генерации (отмена; поток закрывается в их `finally`) → тулы → акты."""
+    """Снятие в обратном порядке: подписки → задачи генерации (отмена; поток закрывается в их `finally`) → тулы →
+    публичные функции → акты."""
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
     for _agent, (_token, handle) in state.TASKS.snapshot():
         handle.cancel()
     for name in reversed(state.TOOLS):
         ctx.kernel_delete_tool_atomic(name)
+    for name in reversed(state.FUNCTIONS):
+        ctx.kernel_unregister_public_function_atomic(name)
     for name in reversed(state.ACTS):
         ctx.kernel_delete_act_atomic(name)
     state.reset()

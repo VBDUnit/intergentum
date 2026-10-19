@@ -4,7 +4,8 @@
 контекст, настройки, провайдеры и таблица диалектов, замок генерации на активность и ручки идущих задач.
 
 Замок — `ConcurrentDict` «активность → BUSY | RECHECK» (арх §6.1): одна генерация на ленту, пачка событий во время
-генерации — одна догоняющая. Ручки задач — для отмены при удалении агента (ТЗ 2.2 И9)."""
+генерации — одна догоняющая. Ручки задач — для отмены при удалении агента (ТЗ 2.2 И9). Банки метрик агентов и
+счётчики провайдеров — оперативная память (арх §9: в снимок не входят); подписки публичных событий — `EVENTS`."""
 from sync.collections_concurrent import ConcurrentDict
 
 BUSY = 'busy'
@@ -19,10 +20,15 @@ TASKS = ConcurrentDict('inference-generation-tasks')
 SUBSCRIPTIONS = ()
 ACTS = ()
 TOOLS = ()
+FUNCTIONS = ()
+EVENTS = None
+BANKS = ConcurrentDict('inference-metric-banks')
+PROVIDER_STATS = ConcurrentDict('inference-provider-stats')
 
 
 def reset():
-    global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS
+    global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
+    global PROVIDER_STATS
     CTX = None
     SETTINGS = None
     PROVIDERS = None
@@ -32,3 +38,7 @@ def reset():
     SUBSCRIPTIONS = ()
     ACTS = ()
     TOOLS = ()
+    FUNCTIONS = ()
+    EVENTS = None
+    BANKS = ConcurrentDict('inference-metric-banks')
+    PROVIDER_STATS = ConcurrentDict('inference-provider-stats')

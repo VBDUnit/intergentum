@@ -6,22 +6,32 @@
 Задача — вне замка ядра; мутации ленты — одиночные атомарные операции. Одна задача на агента (замок `state.LOCKS`):
 конец круга снимает замок либо, если гейт взвёл перепроверку, переоценивает ленту заново по актуальному состоянию.
 Удаление агента отменяет задачу (обработчик «перед удалением»): поток закрывается `abort`, в мёртвую ленту не пишем.
-Ответ внешнего мира (`OSError` из акта) — обрыв с пометкой `inference.interrupted` и оповещением; ретраи — этап Б."""
+Ответ внешнего мира (`OSError` из акта) — обрыв с пометкой `inference.interrupted` и оповещением; ретраи — этап Б.
+Четыре момента замера (арх §9.3) — отправка, порция, финал, обрыв — пишут банк метрик агента и зовут публичные
+события (арх §8а) в своих точках: `before_send` до `begin`, `after_send` — `begin` удался, `before_receive` — первая
+порция, `after_receive_completed` / `after_receive_interrupted` — конец."""
 import asyncio
 
 from kernel.notifications import SEVERITY_DEBUG, SEVERITY_ERROR, SEVERITY_WARNING
 from modules.inference import state
 from modules.inference.build import request as request_builder
+from modules.inference.metrics import bank
 from modules.inference.pipeline import gate
 from modules.inference.pipeline.answer import AnswerWriter
 from modules.inference.providers import knowledge
 from modules.inference.providers.families import base as families
+from modules.inference.public import events
 
 BEGIN = 'inference.generation.begin'
 NEXT = 'inference.generation.next'
 FINISH = 'inference.generation.finish'
 MODE_COMPLETED = 'completed'
 MODE_ABORT = 'abort'
+FINISH_LENGTH = 'length'
+#: Причины обрыва в событии `after_receive_interrupted` (арх §8а): сеть, сторож, отмена, смерть движка.
+REASON_NETWORK = 'network'
+REASON_WATCHDOG = 'watchdog'
+REASON_CANCELLED = 'cancelled'
 
 
 async def run(ctx, agent_id, token):
@@ -68,36 +78,85 @@ async def _generate(ctx, agent_id):
         ctx.kernel_notify_atomic(SEVERITY_DEBUG, 'inference.trailing_assistant_skipped',
                                  f'генерация не нужна: {reason} (агент {agent_id.value})')
         return
+    stamp = provider.stamp(model)
+    common = {'activity_id': agent_id, 'provider': provider.name, 'model': model}
+    send = _sent(ctx, agent_id, stamp, request, messages, anchor, common)
+    if send is None:
+        return
+    events.publish(ctx, events.BEFORE_SEND, send)
     options = {'chunk_tokens': state.SETTINGS.generation.chunk_tokens, 'streaming': provider.streaming,
                'extra': provider.extra}
     begin = ctx.kernel_get_act_atomic(BEGIN)
     talon = (await begin.run_async(provider.family, provider.dialect, provider.base_url, model,
                                    serialize(request), options, provider.token)).value
-    writer = AnswerWriter(ctx, agent_id, provider.stamp(model), anchor)
-    usage = None
+    meter = bank.Meter(ctx, provider.name, model, bank.now(ctx))
+    events.publish(ctx, events.AFTER_SEND, {**send, 'sent_at': meter.started})
+    writer = AnswerWriter(ctx, agent_id, stamp, anchor)
+    context_tokens = sum(send['tokens'][part] for part in ('tools', 'system', 'messages'))
     mode = MODE_ABORT
     try:
         step = ctx.kernel_get_act_atomic(NEXT)
         while True:
             portion = (await step.run_async(talon)).value
-            for event in portion['events']:
-                if event.get('kind') == 'finish':
-                    usage = {'finish': event.get('reason'), **dict(event.get('usage') or {})}
+            meter.portion(portion['events'], bank.now(ctx))
             if not ctx.kernel_activity_exists_atomic(agent_id):
                 return
+            received = writer.message_id is not None
             writer.apply(portion['events'])
+            if not received and writer.message_id is not None:
+                events.publish(ctx, events.BEFORE_RECEIVE, {**common, 'message_id': writer.message_id,
+                                                            'ttft_ms': meter.ttft_ms})
             if portion['done']:
                 break
         mode = MODE_COMPLETED
-        writer.finish(usage)
+        passport = meter.passport(bank.now(ctx))
+        writer.finish(passport)
+        _closed(ctx, agent_id, stamp, passport, context_tokens, interrupted=False)
+        events.publish(ctx, events.AFTER_RECEIVE_COMPLETED, {**common, 'message_id': writer.message_id,
+                                                             'usage': passport})
     except OSError as error:
         ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.stream_interrupted',
                                  f'поток генерации оборван ответом мира: {type(error).__name__} (агент {agent_id.value})')
-        if ctx.kernel_activity_exists_atomic(agent_id):
-            writer.finish(usage, interrupted=True)
+        _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_NETWORK)
     except asyncio.CancelledError:
-        if ctx.kernel_activity_exists_atomic(agent_id):
-            writer.finish(usage, interrupted=True)
+        _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_CANCELLED)
         raise
     finally:
         await ctx.kernel_get_act_atomic(FINISH).run_async(talon, mode)
+
+
+def _sent(ctx, agent_id, stamp, request, messages, anchor, common):
+    """Момент (а) — отправка: ссылки и счётчики сборки, новизна против прошлой отправки, запись в банк. Агента уже нет —
+    `None` (банк, заведённый после удаления агента, снимается тут же: обработчик удаления его уже не увидит)."""
+    at = bank.now(ctx)
+    refs, counts = bank.sent_refs(ctx, request, messages, anchor)
+    found, previous = state.BANKS.try_get(agent_id)
+    novelty = bank.novelty(previous.last_send if found else None, refs, at)
+    state.BANKS.update_or_remove(agent_id, lambda found, old: (True, bank.with_send(old if found else None, stamp,
+                                                                                    refs, counts, at)))
+    if not ctx.kernel_activity_exists_atomic(agent_id):
+        state.BANKS.try_remove(agent_id)
+        return None
+    return {**common, 'messages': messages, 'tokens': counts, 'novelty': novelty,
+            'cache_prediction': {'value': None, 'accuracy': bank.ABSENT}, 'timestamp': at}
+
+
+def _closed(ctx, agent_id, stamp, passport, context_tokens, *, interrupted):
+    """Моменты (в)/(г): паспорт — в банк агента (если агент ещё есть), кольца разреза, счётчики."""
+    ring = state.SETTINGS.metrics.averager_count
+    length_hit = passport.get('finish') == FINISH_LENGTH
+    state.BANKS.update_or_remove(agent_id, lambda found, old: (
+        (True, bank.with_generation(old, stamp, passport, context_tokens, interrupted=interrupted,
+                                    length_hit=length_hit, ring_size=ring)) if found else (False, None)))
+
+
+def _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, reason):
+    """Обрыв: дописанное остаётся, паспорт с накопленным (заплачено же) и причиной, М-5, событие обрыва."""
+    passport = {**meter.passport(bank.now(ctx)), 'interrupted_by': reason}
+    if ctx.kernel_activity_exists_atomic(agent_id):
+        writer.finish(passport, interrupted=True)
+    _closed(ctx, agent_id, stamp, passport, context_tokens, interrupted=True)
+    state.PROVIDER_STATS.update_or_remove(meter.provider, lambda found, old: (
+        True, {**(old if found else {}), 'failures': (old.get('failures', 0) if found else 0) + 1}))
+    events.publish(ctx, events.AFTER_RECEIVE_INTERRUPTED, {**common, 'message_id': writer.message_id,
+                                                           'usage': passport, 'reason': reason})

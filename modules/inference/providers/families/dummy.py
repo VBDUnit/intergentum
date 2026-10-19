@@ -6,7 +6,8 @@
 Режимы (`extra` провайдера): `script` — сценарий, шаг на ход: номер шага = число реплик ассистента в истории запроса
 (последний шаг повторяется), шаг — список событий: `content` / `thinking` (текст поля), `signature` (подпись
 рассуждений), `tool_call` (`{id, name, arguments}`), `tool_call_raw` (`{name, arguments_text}` — нативный вызов с
-неразбираемыми аргументами), `usage`, `finish`; `chatbot` — шаблонная реплика и, с вероятностью
+неразбираемыми аргументами), `usage`, `finish`, `fail` (на этой порции поток рвётся ответом мира — сеть: `reset`
+— соединение сброшено, `refused` — отказано, `http_<код>` — ответ сервера с этим кодом); `chatbot` — шаблонная реплика и, с вероятностью
 `tool_call_probability`, вызов случайного объявленного тула; `native_calls` — такой вызов нативный, иначе текстом."""
 import re
 
@@ -39,6 +40,8 @@ def plan(request, options, rng, chunk_words):
         elif 'tool_call_raw' in event:
             call = event['tool_call_raw']
             portions.append([{'kind': 'tool_call_raw', 'name': call['name'], 'arguments_text': call['arguments_text']}])
+        elif 'fail' in event:
+            portions.append([{'kind': 'fail', 'reason': event['fail']}])
         elif 'usage' in event:
             usage = dict(event['usage'])
         elif 'finish' in event:

@@ -97,3 +97,15 @@ tools_heading = "Available tools:"
 #@ values = ["drop"]
 #@ default = "drop"
 history = "drop"
+
+[metrics]
+#@ title = { ru = "Размер кольца усреднения", en = "Averaging ring size" }
+#@ help = { ru = "Сколько последних замеров помнит каждая метрика (медиана, среднее).", en = "How many last samples each metric keeps (median, average)." }
+#@ default = 128
+averager_count = 128
+#@ title = { ru = "Уровень экономии облачных по умолчанию", en = "Default economy level, cloud" }
+#@ default = 1
+economy_default_cloud = 1
+#@ title = { ru = "Уровень экономии локальных по умолчанию", en = "Default economy level, local" }
+#@ default = 0
+economy_default_local = 0

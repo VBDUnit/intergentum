@@ -37,7 +37,17 @@ async def next_portion(talon, *, quarantine):
     if not stream['portions']:
         return {'events': [], 'done': True}
     events = stream['portions'].popleft()
+    for event in events:
+        if event.get('kind') == 'fail':
+            raise _failure(event.get('reason'))
     return {'events': events, 'done': not stream['portions']}
+
+
+def _failure(reason):
+    """Обрыв дамми — тем же исключением, каким его даст сеть."""
+    if reason == 'refused':
+        return ConnectionRefusedError('dummy: соединение отказано')
+    return ConnectionResetError('dummy: соединение сброшено')
 
 
 async def finish(talon, mode, *, quarantine):
