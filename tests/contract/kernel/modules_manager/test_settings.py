@@ -13,7 +13,7 @@ from kernel.events import FORM_SYNC
 from kernel.modules import ModuleSettingsError
 from tests._support import world
 from tests.contract.kernel.modules_manager._support import (ModulesAsyncContractCase, ModulesContractCase, as_module,
-                                                            module_state, set_dir)
+                                                            module_state, set_dir, writable_set_folder)
 
 
 class SettingsReadTest(ModulesContractCase):
@@ -59,17 +59,10 @@ class SettingsWriteTest(ModulesAsyncContractCase):
     """Запись идёт в копию набора во временной папке — один путь на процесс (пакет `modules.<имя>` один), поэтому
     копия делается на класс, а не на тест; фикстуры репозитория не трогаются."""
 
-    folder = None
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.folder = world.make_temp_dir(prefix='modules-settings-')
-        cls.addClassCleanup(lambda: world.remove_tree(cls.folder, ignore_errors=True))
-        world.copy_tree(set_dir('settings_write'), cls.folder, dirs_exist_ok=True)
-
     async def asyncSetUp(self):
         await super().asyncSetUp()
+        self.folder = writable_set_folder('settings_write')
+        world.copy_tree(set_dir('settings_write'), self.folder, dirs_exist_ok=True)
         self.kernel = self.make_modules_kernel()
         self.kernel.modules.kernel_load_modules_non_atomic(self.folder, {})
         self.ctx = module_state('settings_writable').CTX

@@ -25,23 +25,36 @@ class KindsTest(ErrorsContractCase):
         self.assertEqual({action.value for action in ErrorAction}, {'log', 'shutdown', 'return_error'})
 
 
+#: Классы одного исполнения (вердикт архитектора 19.10 к отчёту 2.6 ч. II): сбой тела тула, проверки запуска, настройки
+#: корневой, акта, эффектора, публичной функции, фоновой задачи, обработчика события — ошибка этого исполнения, не повод останова системы,
+#: и у критического модуля тоже (ошибка чтения одного файла — не синий экран драйвера).
+EXECUTION_KINDS = {'tool_body_error', 'tool_launch_check_error', 'room_configure_error', 'act_error', 'effector_error',
+                   'public_function_error', 'background_task_error', 'event_handler_error'}
+
+
 class PoliciesTest(ErrorsContractCase):
     def test_defaults_critical_shutdown_noncritical_log(self):
         policies = ErrorPolicies.from_raw({})
         for kind in ErrorKind:
-            self.assertEqual(policies.action(kind, 'any', critical=True), ErrorAction.SHUTDOWN, kind)
+            expected = ErrorAction.LOG if kind.value in EXECUTION_KINDS else ErrorAction.SHUTDOWN
+            self.assertEqual(policies.action(kind, 'any', critical=True), expected, kind)
             self.assertEqual(policies.action(kind, 'any', critical=False), ErrorAction.LOG, kind)
+
+    def test_execution_kinds_still_take_shutdown_from_the_file(self):
+        policies = ErrorPolicies.from_raw({'kinds': {'tool_body_error': {'critical': 'shutdown'}}})
+        self.assertEqual(policies.action('tool_body_error', 'any', critical=True), ErrorAction.SHUTDOWN)
+        self.assertEqual(policies.action('tool_body_error', 'any', critical=False), ErrorAction.LOG)
 
     def test_kind_section_overrides_defaults(self):
         policies = ErrorPolicies.from_raw({'kinds': {'tool_body_error': {'critical': 'log', 'noncritical': 'shutdown'}}})
         self.assertEqual(policies.action(ErrorKind.TOOL_BODY_ERROR, 'm', critical=True), ErrorAction.LOG)
         self.assertEqual(policies.action(ErrorKind.TOOL_BODY_ERROR, 'm', critical=False), ErrorAction.SHUTDOWN)
-        self.assertEqual(policies.action(ErrorKind.ACT_ERROR, 'm', critical=True), ErrorAction.SHUTDOWN, 'прочие — умолчания')
+        self.assertEqual(policies.action(ErrorKind.MODULE_STATE_ERROR, 'm', critical=True), ErrorAction.SHUTDOWN, 'прочие — умолчания')
 
     def test_half_section_keeps_the_other_default(self):
-        policies = ErrorPolicies.from_raw({'kinds': {'act_error': {'noncritical': 'return_error'}}})
-        self.assertEqual(policies.action(ErrorKind.ACT_ERROR, 'm', critical=False), ErrorAction.RETURN_ERROR)
-        self.assertEqual(policies.action(ErrorKind.ACT_ERROR, 'm', critical=True), ErrorAction.SHUTDOWN)
+        policies = ErrorPolicies.from_raw({'kinds': {'module_state_error': {'noncritical': 'return_error'}}})
+        self.assertEqual(policies.action(ErrorKind.MODULE_STATE_ERROR, 'm', critical=False), ErrorAction.RETURN_ERROR)
+        self.assertEqual(policies.action(ErrorKind.MODULE_STATE_ERROR, 'm', critical=True), ErrorAction.SHUTDOWN)
 
     def test_module_section_overrides_kind_section_for_that_module_only(self):
         policies = ErrorPolicies.from_raw({'kinds': {'tool_body_error': {'critical': 'shutdown', 'noncritical': 'log'}},
@@ -77,7 +90,9 @@ class PoliciesTest(ErrorsContractCase):
     def test_embedded_kernel_runs_on_defaults(self):
         kernel = self.make_kernel()
         self.assertEqual(kernel.errors.policies.action(ErrorKind.ACT_ERROR, 'm', critical=False), ErrorAction.LOG)
-        self.assertEqual(kernel.errors.policies.action(ErrorKind.ACT_ERROR, 'm', critical=True), ErrorAction.SHUTDOWN)
+        self.assertEqual(kernel.errors.policies.action(ErrorKind.ACT_ERROR, 'm', critical=True), ErrorAction.LOG,
+                         'акт — класс одного исполнения')
+        self.assertEqual(kernel.errors.policies.action(ErrorKind.MODULE_STATE_ERROR, 'm', critical=True), ErrorAction.SHUTDOWN)
 
     def test_kernel_takes_policies_from_the_host(self):
         """Хозяин (`main`) даёт политики при сборке — разобранными или как после `tomllib`; не по форме — сборка не

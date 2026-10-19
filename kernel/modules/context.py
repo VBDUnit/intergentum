@@ -44,9 +44,11 @@ JOURNAL_SPAWN_BLOCK = 'spawn_blocks'
 #: Удержание «не завершай Run» (записка `design_bootstrap_and_run.md` §2.4): ключ — номер удержания; не закрытое
 #: модулем к выгрузке закрывает ядро.
 JOURNAL_RUN_HOLD = 'run_holds'
+#: Обработчики видов запросов между мирами (ТЗ 2.6, приложение 06b §2.4): ключ — вид «модуль.вид».
+JOURNAL_REQUEST_HANDLER = 'request_handlers'
 JOURNAL_KINDS = (JOURNAL_EVENT_KIND, JOURNAL_ACT, JOURNAL_SHADOW, JOURNAL_ASSERTION, JOURNAL_EFFECTOR,
                  JOURNAL_PUBLIC_FUNCTION, JOURNAL_TOOL, JOURNAL_SUBSCRIPTION, JOURNAL_STDIO_HANDLE,
-                 JOURNAL_CAPTURE_CONTEXT, JOURNAL_SPAWN_BLOCK, JOURNAL_RUN_HOLD)
+                 JOURNAL_CAPTURE_CONTEXT, JOURNAL_SPAWN_BLOCK, JOURNAL_RUN_HOLD, JOURNAL_REQUEST_HANDLER)
 
 #: Двери ядра, которых у контекста нет по построению: сигнал цикла от `main`, дверь загрузки, швы автоснятия и
 #: внутренние операции менеджеров (ТЗ §1 п.16). Менеджер блоков — скрытая подсистема: наружу только двери без блока.
@@ -74,6 +76,8 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_create_block_from_remote_async', 'kernel_register_remote_block_atomic',
     'kernel_create_binary_chunk_from_remote_async', 'kernel_create_binary_chunk_from_held_file_async',
     'kernel_broadcast_received_atomic', 'kernel_release_stdio_handle_of_atomic', 'kernel_request_async',
+    # Шаг рассылки с ожиданием и зачистка обработчиков запросов при выгрузке (ТЗ 2.6, приложение 06b §2.3–2.4).
+    'kernel_start_broadcast_atomic', 'kernel_unregister_request_handlers_of_atomic',
     'kernel_release_all_capture_contexts_of_atomic', 'kernel_run_holds_of_atomic', 'kernel_set_main_room_atomic',
     'kernel_replace_mirror_feed_atomic', 'kernel_rebuild_room_mirror_long_atomic',
     # Коллекция каналов миров (ТЗ 1.15 §1 п.28): присоединяет и исключает только тело процессной комнаты (ядро).
@@ -222,6 +226,17 @@ class ModuleContext:
     def kernel_get_module_settings_atomic(self, schema=None):
         """Настройки своего модуля: копия без секций ядра либо экземпляр `schema` через валидатор ядра."""
         return self._invoke(self._manager.kernel_get_module_settings_atomic, self._name, schema)
+
+    @async_door
+    async def kernel_read_settings_text_async(self, target):
+        """Текст файла настроек модуля (`target` — имя) либо ядра (`None`) целиком со штампом (заход К-1; тулы
+        настроек базовых тулов). Текст отдаётся как есть, без маскирования (вердикт 19.10: маски нет)."""
+        return await self._invoke_async(self._manager.kernel_read_settings_text_async, target)
+
+    @async_door
+    async def kernel_write_settings_text_async(self, target, text, *, expect=None):
+        """Записать файл настроек целиком; `expect` — штамп чтения («пиши, только если файл ещё такой»)."""
+        return await self._invoke_async(self._manager.kernel_write_settings_text_async, target, text, expect=expect)
 
     @async_door
     async def kernel_update_module_settings_async(self, changes):
@@ -608,21 +623,24 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_add_tool_call_message_atomic, activity_id, tool_name, arguments, meta)
 
     @atomic_door
-    def kernel_append_chunk_atomic(self, activity_id, message_id, chunk, *, concatenate=False):
+    def kernel_append_chunk_atomic(self, activity_id, message_id, chunk, *, concatenate=False, expected_generation=None):
         return self._invoke(self._kernel.activities.kernel_append_chunk_atomic, activity_id, message_id, chunk,
-                            concatenate=concatenate)
+                            concatenate=concatenate, expected_generation=expected_generation)
 
     @atomic_door
-    def kernel_concatenate_text_chunks_atomic(self, activity_id, message_id):
-        return self._invoke(self._kernel.activities.kernel_concatenate_text_chunks_atomic, activity_id, message_id)
+    def kernel_concatenate_text_chunks_atomic(self, activity_id, message_id, *, expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_concatenate_text_chunks_atomic, activity_id, message_id,
+                            expected_generation=expected_generation)
 
     @atomic_door
-    def kernel_attach_chunk_by_id_atomic(self, activity_id, message_id, chunk_id, position=None):
-        return self._invoke(self._kernel.activities.kernel_attach_chunk_by_id_atomic, activity_id, message_id, chunk_id, position)
+    def kernel_attach_chunk_by_id_atomic(self, activity_id, message_id, chunk_id, position=None, *, expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_attach_chunk_by_id_atomic, activity_id, message_id, chunk_id,
+                            position, expected_generation=expected_generation)
 
     @atomic_door
-    def kernel_change_message_meta_atomic(self, activity_id, message_id, mutation):
-        return self._invoke(self._kernel.activities.kernel_change_message_meta_atomic, activity_id, message_id, mutation)
+    def kernel_change_message_meta_atomic(self, activity_id, message_id, mutation, *, expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_change_message_meta_atomic, activity_id, message_id, mutation,
+                            expected_generation=expected_generation)
 
     @atomic_door
     def kernel_collect_messages_ascending_atomic(self, start_activity_id, predicate, options):
@@ -713,6 +731,12 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_get_activity_meta_atomic, activity_id)
 
     @atomic_door
+    def kernel_get_descendants_atomic(self, activity_id):
+        """Живые потомки по родословной в пределах комнаты (К-5): внуки через умерший посредник видны, вложенная
+        комната — лист; у комнаты — все жильцы."""
+        return self._invoke(self._kernel.activities.kernel_get_descendants_atomic, activity_id)
+
+    @atomic_door
     def kernel_get_child_activities_atomic(self, activity_id):
         return self._invoke(self._kernel.activities.kernel_get_child_activities_atomic, activity_id)
 
@@ -749,8 +773,9 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_get_message_atomic, activity_id, message_id)
 
     @atomic_door
-    def kernel_insert_chunk_at_atomic(self, activity_id, message_id, index, chunk):
-        return self._invoke(self._kernel.activities.kernel_insert_chunk_at_atomic, activity_id, message_id, index, chunk)
+    def kernel_insert_chunk_at_atomic(self, activity_id, message_id, index, chunk, *, expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_insert_chunk_at_atomic, activity_id, message_id, index, chunk,
+                            expected_generation=expected_generation)
 
     @atomic_door
     def kernel_insert_message_after_atomic(self, activity_id, anchor_message_id, message):
@@ -761,20 +786,24 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_insert_message_at_atomic, activity_id, index, message)
 
     @atomic_door
-    def kernel_remove_chunk_atomic(self, activity_id, message_id, index):
-        return self._invoke(self._kernel.activities.kernel_remove_chunk_atomic, activity_id, message_id, index)
+    def kernel_remove_chunk_atomic(self, activity_id, message_id, index, *, expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_remove_chunk_atomic, activity_id, message_id, index,
+                            expected_generation=expected_generation)
 
     @atomic_door
-    def kernel_remove_message_atomic(self, activity_id, message_id):
-        return self._invoke(self._kernel.activities.kernel_remove_message_atomic, activity_id, message_id)
+    def kernel_remove_message_atomic(self, activity_id, message_id, *, expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_remove_message_atomic, activity_id, message_id,
+                            expected_generation=expected_generation)
 
     @atomic_door
     def kernel_replace_feed_range_atomic(self, activity_id, from_message_id, to_message_id, new_messages):
         return self._invoke(self._kernel.activities.kernel_replace_feed_range_atomic, activity_id, from_message_id, to_message_id, new_messages)
 
     @atomic_door
-    def kernel_replace_message_content_atomic(self, activity_id, message_id, source_message, meta_mode):
-        return self._invoke(self._kernel.activities.kernel_replace_message_content_atomic, activity_id, message_id, source_message, meta_mode)
+    def kernel_replace_message_content_atomic(self, activity_id, message_id, source_message, meta_mode, *,
+                                              expected_generation=None):
+        return self._invoke(self._kernel.activities.kernel_replace_message_content_atomic, activity_id, message_id,
+                            source_message, meta_mode, expected_generation=expected_generation)
 
     @atomic_door
     def kernel_replace_messages_by_indexes_atomic(self, activity_id, start_index, count, new_messages):
@@ -866,6 +895,20 @@ class ModuleContext:
         return await self._invoke_async(self._kernel.globals.kernel_wait_world_resumed_async,
                                         abort=self._unloading_error)
 
+    # --- грубые часы и секундомер (заход К-2 ТЗ 2.6; вердикты В1 и В6) ---
+
+    @atomic_door
+    def kernel_get_coarse_time_atomic(self):
+        """Снимок грубых часов ядра (точность ± период `kernel_clock_period_ms`) — без актов, тулу без флага внешнего
+        взаимодействия доступен. Момент для записи в ленту — актами времени, не отсюда."""
+        return self._invoke(self._kernel.clock.kernel_get_coarse_time_atomic)
+
+    @atomic_door
+    def kernel_create_stopwatch_atomic(self, timeout=None):
+        """Секундомер по грубым рабочим часам: пауза мира его замораживает, срок не наступает раньше заказанного.
+        Все сроки, таймауты и длительности мира в модуле — только им (навык `tools` §9, `modules` §8б)."""
+        return self._invoke(self._kernel.clock.kernel_create_stopwatch_atomic, timeout)
+
     def _unloading_error(self):
         if self._registrations.retired:
             return ModuleUnloadingError(f'модуль «{self._name}» выгружается: ожидание снятия паузы мира прервано')
@@ -876,6 +919,30 @@ class ModuleContext:
     @atomic_door
     def kernel_broadcast_atomic(self, kind, payload=None):
         return self._invoke(self._kernel.channels.kernel_broadcast_atomic, kind, payload)
+
+    # --- рассылка с ожиданием и запросы между мирами (ТЗ 2.6, приложение 06b §2.3–2.4) ---
+
+    @async_door
+    async def kernel_broadcast_async(self, kind, payload=None, *, timeout_sec):
+        return await self._invoke_async(self._kernel.channels.kernel_broadcast_async, kind, payload,
+                                        timeout_sec=timeout_sec)
+
+    @atomic_door
+    def kernel_register_request_handler_atomic(self, kind, handler):
+        result = self._invoke(self._kernel.channels.kernel_register_request_handler_atomic, kind, handler)
+        self._journal_add(JOURNAL_REQUEST_HANDLER, result)
+        return result
+
+    @atomic_door
+    def kernel_unregister_request_handler_atomic(self, kind):
+        result = self._invoke(self._kernel.channels.kernel_unregister_request_handler_atomic, kind)
+        self._journal_drop(JOURNAL_REQUEST_HANDLER, kind)
+        return result
+
+    @async_door
+    async def kernel_request_module_async(self, kind, payload=None, *, scope, target=None, deadline=None):
+        return await self._invoke_async(self._kernel.channels.kernel_request_module_async, kind, payload, scope=scope,
+                                        target=target, deadline=deadline)
 
     # --- мировой лок (040 §5б) ---
 

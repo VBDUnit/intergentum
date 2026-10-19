@@ -19,7 +19,10 @@ import dataclasses
 
 from kernel.atomic import atomic_operation
 from kernel.events import EventPayload, SCOPE_UNDER_LOCK, declare_event_kind
+from kernel.lib.settings_text import join_text, split_text
 from kernel.lib.toml_update import TomlUpdateError
+from kernel.modules.errors import SettingsChangedError
+from kernel.modules.model import SettingsStamp, SettingsWriteOutcome
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.settings import (CONFIG_CLASS_EXCEPTIONS, CONFIG_CLASSES, CONFIG_FIXED, CONFIG_LIVE, CONFIG_RESTART,
                              KernelSettings)
@@ -100,6 +103,57 @@ class KernelConfig(KernelSubsystem):
             persisted = await self._persist_async(accepted)
             applied, pending = self._commit_atomic(accepted, persisted)
             return ConfigOutcome(applied, pending, refused, persisted)
+
+    @property
+    def settings_file(self):
+        """Писатель `global_settings.toml` — менеджер модулей спрашивает у него «писался ли файл после старта»."""
+        return self._file
+
+    async def write_settings_text_async(self, path, text, values, expect):
+        """Записать `global_settings.toml` целиком (заход К-1; зовёт дверь менеджера модулей). `values` — разобранный
+        TOML текста: собирается в `KernelSettings` целиком, как при запуске (неизвестное имя, лишняя таблица, невалидное
+        значение — `KernelConfigError`, файл не тронут); изменения против текущих — через те же проверки и вето, что у
+        `kernel_config_async`; `live` — сразу, `restart` и `fixed` — после перезапуска (файл читается при старте)."""
+        try:
+            KernelSettings(**values)
+        except (TypeError, ValueError) as error:
+            raise KernelConfigError(f'текст настроек ядра не принят: {error}') from None
+        current = self._kernel.settings
+        changes = {name: value for name, value in values.items()
+                   if name in KernelSettings.__slots__ and getattr(current, name) != value}
+        async with self._calls.held(self._kernel.is_alive):
+            fixed = {}
+            if changes:
+                fixed = {name: value for name, value in changes.items() if config_class_of(name) == CONFIG_FIXED}
+                accepted = {name: value for name, value in changes.items() if name not in fixed}
+                self._check_atomic(changes, accepted)
+            else:
+                accepted = {}
+            data = await self._file.read_bytes_async(path)
+            bom, newline = (split_text(data)[1:] if data is not None else (False, '\n'))
+
+            def check():
+                if expect is not None:
+                    info = self._file.file_info(path)
+                    now = SettingsStamp(info.size, info.modified, bom, newline) if info is not None else None
+                    if now is None or not expect.same_file(now):
+                        raise SettingsChangedError(f'файл настроек «{path}» изменился с момента чтения — запись отменена', now)
+            info = await self._file.write_bytes_async(path, join_text(text, bom, newline), check=check)
+            applied, pending = self._commit_atomic(accepted, True) if accepted else ((), ())
+            return SettingsWriteOutcome(None, SettingsStamp(info.size, info.modified, bom, newline), applied,
+                                        tuple(pending) + tuple(fixed), ())
+
+    @atomic_operation('config.check')
+    def _check_atomic(self, changes, accepted):
+        """Проверки текста до записи: валидаторы и инварианты целиком («текущие + изменения»), вето на принятые."""
+        try:
+            self._kernel.settings.with_changes(**changes)
+        except (TypeError, ValueError) as error:
+            raise KernelConfigError(f'настройки ядра не изменены: {error}') from None
+        if accepted:
+            result = self._kernel.events.kernel_emit_atomic(CONFIG_CHANGING,
+                                                            ConfigChangingPayload(changes=tuple(accepted.items())))
+            result.raise_if_vetoed(KernelConfigError, f'изменение настроек {sorted(accepted)}')
 
     @atomic_operation('config.sort')
     def _sort_atomic(self, changes):

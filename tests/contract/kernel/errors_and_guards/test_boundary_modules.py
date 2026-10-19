@@ -77,8 +77,20 @@ class PublicFunctionTest(ErrorsContractCase):
 
 
 class PolicyByCriticalityTest(ErrorsAsyncContractCase):
-    async def test_critical_module_error_stops_the_system_with_code_92(self):
+    async def test_critical_module_call_error_is_one_call_not_the_system(self):
+        """Вердикт 19.10 (отчёт 2.6 ч. II): сбой одного вызова публичной функции критического модуля — ошибка вызова,
+        не останов; останов по критичности — из файла политик либо у структурных классов (`init`, состояние)."""
         kernel = self.make_errors_kernel(strict=False)
+        self.load(kernel, 'boundaries', {'faulty': {'critical': True}})
+        with as_module('caller'), self.assertRaises(LookupError):
+            kernel.modules.kernel_call_module_function_atomic('faulty', 'boom_caught')
+        report = self.one_report(ErrorKind.PUBLIC_FUNCTION_ERROR)
+        self.assertEqual((report.critical, report.action), (True, ErrorAction.LOG))
+        await asyncio.sleep(0)
+        self.assertTrue(kernel.is_alive())
+
+    async def test_critical_module_error_stops_the_system_with_code_92_when_the_file_says_so(self):
+        kernel = self.make_errors_kernel(strict=False, error_policies={'kinds': {'public_function_error': {'critical': 'shutdown'}}})
         self.load(kernel, 'boundaries', {'faulty': {'critical': True}})
         with as_module('caller'), self.assertRaises(LookupError):
             kernel.modules.kernel_call_module_function_atomic('faulty', 'boom_caught')

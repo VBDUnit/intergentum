@@ -19,13 +19,16 @@
 import collections
 import dataclasses
 
-from kernel.action_context import (FRAME_MODULE_FUNCTION, action_context_snapshot, current_identity, current_module,
-                                   identity_of)
+import inspect
+
+from kernel.action_context import (FRAME_MODULE_FUNCTION, KERNEL_IDENTITY, ActionFrame, action_context_snapshot,
+                                   current_identity, current_module, frame_scope, identity_of, module_of_identity)
 from kernel.atomic import atomic_operation
 from kernel.channels.dedup import WaveDedupWindow
 from kernel.channels.endpoint import EnvironmentEndpoint
-from kernel.channels.errors import (BroadcastPayloadError, NoRouteError, RequestBoxLimitError, RequestError,
-                                    StdioCaptureError, StdioHandleClosedError)
+from kernel.channels.broadcast import BROADCAST_DOOR_ACTS, FAILED, BroadcastHandle
+from kernel.channels.errors import (BroadcastNoChannelsError, BroadcastPayloadError, NoRouteError, RequestBoxLimitError,
+                                    RequestError, RequestHandlerError, StdioCaptureError, StdioHandleClosedError)
 from kernel.channels.kinds import (REPORT_ATTACHED, REPORT_DETACHED, REQUEST_ID_BYTES, SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD, SCOPES,
                                    GlobalsSnapshot, SubtreeReport, Wave, WAVE_ID_BYTES, WorldReply, WorldRequest,
                                    check_world_identity)
@@ -37,6 +40,8 @@ from kernel.channels.projection import FeedProjection
 from kernel.channels.uplink import StdioHandleContext
 from kernel import system_acts
 from kernel.acts import names as act_names
+from kernel.acts import scope as acts_scope
+from kernel.entities.identifiers import RoomId
 from kernel.entities.random import process_random_bytes
 from kernel.events import FORM_SYNC, EventPayload, declare_event_kind
 from kernel.events.model import SCOPE_UNDER_LOCK
@@ -110,6 +115,9 @@ class KernelChannelManager(KernelSubsystem):
         self._box_limit = settings.request_box_limit
         self._request_deadline = settings.request_deadline
         self._quantum = resolve_quantum(None)
+        #: Обработчики видов запросов от модулей (приложение 06b §2.4): вид → идентичность владельца; виды ядра
+        #: здесь не числятся — по этому и отличаются (модулю их не позвать и не снять).
+        self._module_request_owners = ReadWriteDict('channels.module_request_owners')
 
     # --- жизнь ---
 
@@ -384,13 +392,62 @@ class KernelChannelManager(KernelSubsystem):
     @atomic_operation('channels.broadcast')
     def kernel_broadcast_atomic(self, kind, payload=None):
         """Волна «случилось нечто» всему дереву процессов (040 §5а): fire-and-forget, бест-эффорт. Постановка в
-        очереди писателей каналов — микросекунды; запись — потоки каналов вне замка. У себя — локальное событие."""
+        очереди писателей каналов — микросекунды; запись — потоки каналов вне замка. У себя — локальное событие.
+        Дверь ведёт в акты потоков каналов: ограничение вызвавшего проверяется до постановки (06b §2.2)."""
+        acts_scope.check_door_acts(BROADCAST_DOOR_ACTS, 'рассылка')
         wave = Wave(process_random_bytes(WAVE_ID_BYTES), kind, payload)
         data = self._encode_wave(wave)
         self._dedup.remember(wave.wave_id)
         self._send_everywhere(data)
         self._emit_arrived(wave, SOURCE_LOCAL)
         return wave.wave_id
+
+    @atomic_operation('channels.broadcast_start')
+    def kernel_start_broadcast_atomic(self, kind, payload, loop):
+        """Начать волну с ручкой завершения (шаг `kernel_broadcast_async`, модулю не отдаётся): та же постановка, но
+        каждая служебная единица несёт ручку; закрытый канал — сразу «не удалось»; ни одного канала, куда легли
+        байты, — `BroadcastNoChannelsError`, и локальное событие не рождается."""
+        acts_scope.check_door_acts(BROADCAST_DOOR_ACTS, 'рассылка')
+        wave = Wave(process_random_bytes(WAVE_ID_BYTES), kind, payload)
+        data = self._encode_wave(wave)
+        channels = [channel for channel in self._world_channels() if channel.carries_objects]
+        if not channels:
+            raise BroadcastNoChannelsError(f'волна «{kind}»: каналов миров нет — ждать записи некому')
+        handle = BroadcastHandle(wave.wave_id, loop, (channel.name for channel in channels))
+        self._dedup.remember(wave.wave_id)
+        queued = 0
+        for channel in channels:
+            if channel.enqueue_service(data, handle):
+                queued += 1
+            else:
+                handle.mark(channel.name, FAILED, f'канал «{channel.name}» закрыт')
+        if not queued:
+            raise BroadcastNoChannelsError(f'волна «{kind}»: все каналы миров закрыты ({len(channels)}) — ждать '
+                                           f'записи некому')
+        self._emit_arrived(wave, SOURCE_LOCAL)
+        return handle
+
+    async def kernel_broadcast_async(self, kind, payload=None, *, timeout_sec):
+        """Начать рассылку и дождаться записи соседям (приложение 06b §2.3): `BroadcastReport(wave_id, handed,
+        failed, timed_out)` — байты легли в пайпы непосредственных соседей либо нет; транзит дальше невидим,
+        доставка адресату — подтверждение прикладного уровня. Частичный исход — отчёт, не исключение (откатить
+        записанное нельзя); исключение — только отказ скоупа или ни одного открытого канала. Срок `timeout_sec`
+        (> 0, обязателен) — по Правилу 3 на **реальных** часах (ждём физическую запись, а не время мира: пауза
+        срок не замораживает); по истечении — `timed_out`, запись из очереди не снимается — писатель допишет.
+        Отмена ожидания (снос тула, выгрузка, остановка) отменяет только ожидание: байты в очереди остаются."""
+        if isinstance(timeout_sec, bool) or not isinstance(timeout_sec, (int, float)):
+            raise TypeError(f'timeout_sec — положительные секунды, получено {timeout_sec!r}')
+        if timeout_sec <= 0:
+            raise ValueError(f'timeout_sec — положительные секунды, получено {timeout_sec!r}')
+        kernel = self._kernel
+        handle = self.kernel_start_broadcast_atomic(kind, payload, kernel.event_loop)
+        deadline = system_acts.monotonic() + timeout_sec
+        while not handle.is_done() and kernel.is_alive():
+            remaining = deadline - system_acts.monotonic()
+            if remaining <= 0:
+                break
+            await handle.try_wait_for(min(self._quantum, remaining))
+        return handle.report()
 
     def send_wave_from_any_thread(self, kind, payload=None):
         """Волна без замка ядра — для тел актов, ждущих ответа корня в собственном потоке (заявки на память,
@@ -501,6 +558,83 @@ class KernelChannelManager(KernelSubsystem):
         сам пересылает и отвечает через ответчик, когда готов. Модулям не отдаётся (вердикт §8 В6)."""
         self._requests.register(kind, handler, threaded=threaded)
 
+    @staticmethod
+    def _module_kind_prefix(kind, what):
+        if not isinstance(kind, str) or not kind:
+            raise RequestHandlerError(f'{what}: вид запроса — непустая строка, получено {kind!r}')
+        prefix, dot, _rest = kind.partition('.')
+        if not dot or not prefix or not _rest:
+            raise RequestHandlerError(f'{what}: вид запроса «{kind}» — «модуль.вид», первый сегмент — имя модуля')
+        return prefix.casefold()
+
+    @atomic_operation('channels.register_request_handler')
+    def kernel_register_request_handler_atomic(self, kind, handler):
+        """Обработчик вида запроса от модуля (приложение 06b §2.4): `kind` — «имя_модуля.вид», первый сегмент — имя
+        вызывающего модуля (чужой префикс — отказ); `handler` — `async def handler(request) → значение 078` либо
+        бросает: ошибка уезжает ответом инициатору. Исполняется задачей под кадром функции модуля-владельца
+        (ограничения актов нет — это не тело тула); пересылку по охвату делает ядро. Вернуть `kind`."""
+        owner = current_identity()
+        prefix = self._module_kind_prefix(kind, 'регистрация обработчика запроса')
+        if prefix != owner:
+            raise RequestHandlerError(f'регистрация обработчика запроса «{kind}»: первый сегмент вида — имя модуля-'
+                                      f'владельца «{owner}», а не «{prefix}»')
+        if not callable(handler) or not inspect.iscoroutinefunction(handler):
+            raise RequestHandlerError(f'обработчик запроса «{kind}» — `async def handler(request)`, получено '
+                                      f'{type(handler).__name__}')
+        if self._requests.has(kind):
+            raise RequestHandlerError(f'обработчик запроса «{kind}» уже зарегистрирован')
+        frame = ActionFrame(kind=FRAME_MODULE_FUNCTION, module=module_of_identity(owner), entity=kind)
+
+        async def run_under_frame(request, _source):
+            with frame_scope(frame):
+                return await handler(request)
+
+        self._module_request_owners.set(kind, owner)
+        self._requests.register(kind, run_under_frame)
+        return kind
+
+    @atomic_operation('channels.unregister_request_handler')
+    def kernel_unregister_request_handler_atomic(self, kind):
+        """Снять обработчик вида запроса модуля: только владелец (или ядро при выгрузке); `False` — его не было;
+        вид ядра — отказ. Запрос, уже ушедший в задачу, доигрывает и отвечает; новые — «обработчика нет»."""
+        found, owner = self._module_request_owners.try_get(kind)
+        if not found:
+            if self._requests.has(kind):
+                raise RequestHandlerError(f'обработчик запроса «{kind}» принадлежит ядру — модулю его не снять')
+            return False
+        caller = current_identity()
+        if caller != owner and caller != KERNEL_IDENTITY:
+            raise RequestHandlerError(f'обработчик запроса «{kind}» принадлежит модулю «{owner}», снимает «{caller}»')
+        self._module_request_owners.try_remove(kind)
+        return self._requests.unregister(kind)
+
+    @atomic_operation('channels.unregister_request_handlers_of')
+    def kernel_unregister_request_handlers_of_atomic(self, module):
+        """Снять все обработчики запросов модуля (страховочная зачистка при выгрузке); вернуть число снятых."""
+        owner = identity_of(module)
+        count = 0
+        for kind, who in self._module_request_owners.snapshot():
+            if who == owner:
+                self._module_request_owners.try_remove(kind)
+                count += self._requests.unregister(kind)
+        return count
+
+    async def kernel_request_module_async(self, kind, payload=None, *, scope, target=None, deadline=None):
+        """Запрос модулю другого мира (приложение 06b §2.4): `kind` — «модуль.вид» с префиксом **любого** модуля
+        (чужой модуль в другом мире — это и есть межмодульный разговор через миры; в своём мире — публичные функции);
+        виды ядра закрыты; охват — `tree` или `world` (адресат — идентичность мира текстом из ответов прежних запросов
+        или нагрузки «прибыла», либо `RoomId` удалённой комнаты этого мира — ядро переводит его в идентичность её
+        мира по каналу комнаты; комната ещё не доложилась — `NoRouteError`). Ответы — как у `kernel_request_async`: по мирам, `missing`, `pending`; мир без
+        обработчика отвечает ошибкой «вид неизвестен» (`ReplyError`). Дверь ведёт в акты каналов — проверка
+        ограничения вызвавшего до отправки (§2.2)."""
+        self._module_kind_prefix(kind, 'запрос модулю')
+        if self._requests.has(kind) and not self._module_request_owners.contains(kind):
+            raise RequestError(f'запрос модулю: вид «{kind}» принадлежит ядру — модулям закрыт')
+        if scope not in (SCOPE_TREE, SCOPE_WORLD):
+            raise ValueError(f'запрос модулю: охват — «{SCOPE_TREE}» или «{SCOPE_WORLD}», получено {scope!r}')
+        acts_scope.check_door_acts(BROADCAST_DOOR_ACTS, 'запрос модулю')
+        return await self.kernel_request_async(kind, payload, scope=scope, target=target, deadline=deadline)
+
     def _on_request(self, request, channel):
         self._requests.on_request(request, channel)
 
@@ -514,6 +648,17 @@ class KernelChannelManager(KernelSubsystem):
             box.offer(reply, source)
         return found
 
+    def _world_of_room(self, room_id):
+        """Идентичность мира удалённой комнаты по её каналу (вердикт 19.10, отчёт 2.6 ч. II: модуль адресует комнатой,
+        ядро переводит в мир); канала нет или комната ещё не доложилась — `NoRouteError`."""
+        for channel in self.world_channels():
+            if channel.room_id == room_id:
+                if channel.peer_identity is None:
+                    raise NoRouteError(f'комната {room_id.value} ещё не доложилась о своём мире: адресовать некуда '
+                                       f'(повтор запроса — дело клиента)')
+                return channel.peer_identity
+        raise NoRouteError(f'комната {room_id.value} — не удалённая комната этого мира (канала нет): адресовать некуда')
+
     def _prepare_request(self, kind, payload, scope, target, deadline, reply):
         if not isinstance(kind, str) or not kind:
             raise ValueError('вид запроса — непустая строка')
@@ -521,6 +666,8 @@ class KernelChannelManager(KernelSubsystem):
             raise ValueError(f'охват запроса — один из {SCOPES}, получено {scope!r}')
         if scope == SCOPE_WORLD and target is None:
             raise ValueError(f'запрос охватом «{SCOPE_WORLD}» требует адресата')
+        if scope == SCOPE_WORLD and isinstance(target, RoomId):
+            target = self._world_of_room(target)
         if deadline is None:
             deadline = self._request_deadline
         request = WorldRequest(process_random_bytes(REQUEST_ID_BYTES), self._identity, scope, target, kind, payload,

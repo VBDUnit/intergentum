@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд модуля базовых тулов, часть «модуль» (ТЗ 2.6 часть II §5): загрузка, 24 регистрации с флагами и таймаутами
+по §1, описания на двух языках, две подписки ожиданий и три обработчика запросов (волн и подписок на них нет), две
+публичные функции, выгрузка без автоснятий."""
+from kernel.activities.manager import MESSAGE_ADDED_EVENTS
+from kernel.channels import BROADCAST_ARRIVED
+from kernel.events import FORM_SYNC
+from kernel.modules import STATE_LOADED
+from tests.stand.basic_tools._support import BEFORE_DELETE, MODULE, BasicToolsStandCase, as_module
+
+#: Таймауты по таблице ТЗ §1 (вердикт 11: ноль — только у ожидания и комнаты).
+TIMEOUTS = {
+    'send_message': 95, 'send_message_interroom': 300, 'send_to_all': 95, 'send_to_all_interroom': 300,
+    'cancel_wait': 95, 'send_to_parent': 95, 'send_to_parent_agent': 95, 'send_to_parent_tool': 95,
+    'send_to_descendant': 95, 'list_descendants': 95, 'search_feed': 190, 'edit_message': 95, 'delete_message': 95,
+    'edit_message_interroom': 300, 'delete_message_interroom': 300, 'wait_activity': 0, 'wait_agent': 0,
+    'wait_tool': 0, 'run_in_background': 95, 'change_language': 190, 'read_settings': 190, 'write_settings': 300,
+    'tool_room': 0,
+}
+REQUIRED = {'send_message', 'cancel_wait', 'send_to_parent', 'send_to_parent_agent', 'send_to_parent_tool',
+            'send_to_descendant', 'wait_activity', 'wait_agent', 'wait_tool', 'run_in_background', 'tool_room'}
+ONLY_DIRECT = {'send_message_interroom', 'send_to_all_interroom', 'edit_message_interroom', 'delete_message_interroom',
+               'change_language', 'read_settings', 'write_settings'}
+#: Настроечные тулы — внешние до вердикта по канон-вопросу (двери настроек ядра зовут файловые акты под ограничением вызвавшего).
+EXTERNAL = {'send_message_interroom', 'send_to_all_interroom', 'change_language', 'read_settings', 'write_settings'}
+FEED_EDITING = {'search_feed', 'edit_message', 'delete_message', 'edit_message_interroom', 'delete_message_interroom'}
+WRAPS = {'run_in_background', 'tool_room'}
+
+
+class ModuleLifecycleTest(BasicToolsStandCase):
+    def module_tools(self):
+        with as_module(MODULE):
+            return {info.name: info for info in self.tools.kernel_get_tools_atomic() if info.owner == MODULE}
+
+    async def test_loaded_critical_and_silent(self):
+        info = self.kernel.modules.kernel_get_module_info_atomic(MODULE)
+        self.assertEqual((info.state, info.critical), (STATE_LOADED, True))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_twenty_four_registrations_with_flags_and_timeouts(self):
+        tools = self.module_tools()
+        self.assertEqual(set(tools), set(TIMEOUTS), 'состав — ровно 24 тула таблицы §1')
+        self.assertEqual({name: info.default_timeout for name, info in tools.items()}, TIMEOUTS)
+        self.assertEqual({name for name, info in tools.items() if info.required}, REQUIRED)
+        self.assertEqual({name for name, info in tools.items() if dict(info.meta).get('only_direct_resolution') is True},
+                         ONLY_DIRECT)
+        self.assertEqual({name for name, info in tools.items() if info.external}, EXTERNAL)
+        self.assertEqual({name for name, info in tools.items() if info.group == 'feed_editing'}, FEED_EDITING)
+        self.assertEqual({name for name, info in tools.items() if info.wraps_next_call}, WRAPS)
+
+    async def test_descriptions_in_two_languages_and_argument_shapes(self):
+        tools = self.module_tools()
+        for name, info in tools.items():
+            with self.subTest(name):
+                self.assertTrue(info.describe('ru').strip() and info.describe('en').strip())
+                self.assertNotEqual(info.describe('ru'), info.describe('en'))
+        names = lambda tool: [argument.name for argument in tools[tool].arguments]
+        self.assertEqual(names('send_message_interroom'), ['target_activity_id', 'text', 'chunks', 'wait_ack_sec'],
+                         'direction, selector и to_all сняты вердиктами В18/В19')
+        self.assertEqual(names('write_settings'), ['target', 'content', 'expect'], 'секретного аргумента нет (вердикт 5)')
+        self.assertEqual(names('run_in_background'), [], 'нагрузка — следующий вызов под `tool`')
+        self.assertEqual(names('tool_room'), ['isolation'])
+        self.assertFalse(any(argument.secret for info in tools.values() for argument in info.arguments))
+
+    async def test_subscriptions_and_request_handlers(self):
+        def mine(event):
+            return [(s.form, s.priority, tuple(s.emits)) for s in self.kernel.events.kernel_get_subscriptions_atomic(event)
+                    if s.owner == MODULE]
+        self.assertEqual(mine(BEFORE_DELETE), [(FORM_SYNC, 0, ())])
+        for event in MESSAGE_ADDED_EVENTS:
+            with self.subTest(event):
+                self.assertEqual(mine(event), [(FORM_SYNC, 0, ())])
+        self.assertEqual(mine(BROADCAST_ARRIVED), [], 'своих волн у модуля нет — межкомнатное идёт слоем запросов')
+        from kernel.channels import RequestHandlerError
+
+        async def twin(request):
+            return None
+        for kind in ('basic_tools.deliver', 'basic_tools.deliver_all', 'basic_tools.edit'):
+            with self.subTest(kind), as_module(MODULE), self.assertRaises(RequestHandlerError) as caught:
+                self.kernel.channels.kernel_register_request_handler_atomic(kind, twin)
+            self.assertIn('уже зарегистрирован', str(caught.exception))
+
+    async def test_two_public_functions(self):
+        infos = self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)
+        self.assertEqual(sorted(info.name for info in infos), ['basic_tools_protected_meta_keys', 'get_tool_link_semantics'])
+        with as_module('tester'):
+            keys = self.kernel.modules.kernel_call_module_function_atomic(MODULE, 'basic_tools_protected_meta_keys')
+            link = lambda name: self.kernel.modules.kernel_call_module_function_atomic(MODULE, 'get_tool_link_semantics', name)
+        self.assertEqual(dict(keys), {'type': False, 'answer': False, 'extended_tool': False, 'who_can_launch_tools': False,
+                                      'role_filepath': False, 'tool_state': False, 'inference.author_override': False,
+                                      'stand_guard': True})
+        self.assertEqual(link('send_message'), {'kind': 'message', 'target_argument': 'target_activity_id'})
+        self.assertEqual(link('cancel_wait'), {'kind': 'message', 'target_argument': 'target_activity_id'})
+        self.assertEqual(link('wait_agent'), {'kind': 'wait', 'target_argument': 'target_activity_id'})
+        self.assertEqual(link('send_to_parent_tool'), {'kind': 'message', 'target_argument': None})
+        self.assertIsNone(link('send_to_all'))
+        self.assertIsNone(link('search_feed'))
+
+    async def test_unload_leaves_no_registrations_behind(self):
+        await self.kernel.kernel_shutdown_async(0)
+        self.assertEqual(self.notifications(self.kernel, code='modules.registration_auto_removed'), ())
+        self.assertEqual(self.notifications(self.kernel, code='modules.journal_gap'), ())

@@ -8,8 +8,8 @@ id принимается только в валидном формате. Со�
 """
 import re
 
-from kernel.entities.identifiers import (AgentActivityId, ChunkId, EventId, IdentifierError, MessageId, ModuleId,
-                                         RoomId, ToolActivityId, custom_tail, new_identifier_with_custom_tail)
+from kernel.entities.identifiers import (AgentActivityId, ChunkId, EventId, Identifier, IdentifierError, MessageId,
+                                         ModuleId, RoomId, ToolActivityId, custom_tail, new_identifier_with_custom_tail)
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
 from tests.contract.kernel.kernel_lock_and_context._support import KernelContractCase
@@ -151,3 +151,71 @@ class CustomTailTest(_WithKernel):
                 with self.assertRaises(ValueError):
                     new_identifier_with_custom_tail(ChunkId, bad)
         self.assertEqual(custom_tail(new_identifier_with_custom_tail(ChunkId, 'я' * 127)), 'я' * 127)
+
+
+class ParseTest(_WithKernel):
+    """Разбор текста в идентификатор на самом типе (заход К-3 ТЗ 2.6; вердикт В14): подтип по префиксу, ожидаемый вид,
+    `try_parse` без исключений — тулы получают id текстом от модели и разбирают его одним вызовом, а не каждый модуль
+    своим разбором."""
+
+    KINDS = (MessageId, ChunkId, AgentActivityId, ToolActivityId, RoomId, ModuleId, EventId)
+
+    def test_base_parse_picks_the_subtype_by_prefix(self):
+        for kind in self.KINDS:
+            with self.subTest(kind=kind.__name__):
+                identifier = kind.generate()
+                parsed = Identifier.parse(str(identifier))
+                self.assertIs(type(parsed), kind)
+                self.assertEqual(parsed, identifier)
+        tailed = new_identifier_with_custom_tail(MessageId, 'отчёт за март')
+        self.assertEqual(Identifier.parse(str(tailed)), tailed)
+        self.assertEqual(custom_tail(Identifier.parse(str(tailed))), 'отчёт за март')
+
+    def test_subtype_parse_expects_its_own_kind(self):
+        message = str(MessageId.generate())
+        self.assertEqual(MessageId.parse(message), MessageId(message))
+        with self.assertRaises(IdentifierError) as caught:
+            AgentActivityId.parse(message)
+        text = str(caught.exception)
+        self.assertIn('msg', text)
+        self.assertIn('agent', text, 'ошибка называет и полученный вид, и ожидаемый')
+
+    def test_expected_kinds_narrow_the_base_parse(self):
+        activity_kinds = (AgentActivityId, ToolActivityId, RoomId)
+        for kind in activity_kinds:
+            with self.subTest(kind=kind.__name__):
+                identifier = kind.generate()
+                self.assertEqual(Identifier.parse(str(identifier), expected=activity_kinds), identifier)
+        with self.assertRaises(IdentifierError) as caught:
+            Identifier.parse(str(MessageId.generate()), expected=activity_kinds)
+        for word in ('msg', 'agent', 'tool', 'room'):
+            self.assertIn(word, str(caught.exception))
+        self.assertEqual(Identifier.parse(str(RoomId.generate()), expected=RoomId).__class__, RoomId)
+
+    def test_garbage_unknown_prefix_and_non_text_are_diagnosed(self):
+        for bad in ('', 'msg', 'nothing_cherry_1314223481_k9x_blue_orange', 'msg cherry', None, 5,
+                    'msg_cherry_1314223481_k9x_blue_orange_extra'):
+            with self.subTest(bad=bad):
+                with self.assertRaises(IdentifierError):
+                    Identifier.parse(bad)
+                self.assertEqual(Identifier.try_parse(bad), (False, None))
+
+    def test_try_parse_returns_the_pair(self):
+        identifier = ToolActivityId.generate()
+        self.assertEqual(Identifier.try_parse(str(identifier)), (True, identifier))
+        self.assertEqual(ToolActivityId.try_parse(str(identifier)), (True, identifier))
+        self.assertEqual(AgentActivityId.try_parse(str(identifier)), (False, None))
+        self.assertEqual(Identifier.try_parse(str(identifier), expected=(RoomId,)), (False, None))
+
+    def test_parse_is_case_insensitive_in_the_head_and_strict_about_whitespace(self):
+        identifier = MessageId.generate()
+        self.assertEqual(Identifier.parse(str(identifier).upper()), identifier)
+        with self.assertRaises(IdentifierError):
+            Identifier.parse(' ' + str(identifier))
+        self.assertEqual(Identifier.try_parse(str(identifier) + '\n'), (False, None))
+
+    def test_expected_must_be_identifier_kinds(self):
+        with self.assertRaises(TypeError):
+            Identifier.parse(str(MessageId.generate()), expected=(str,))
+        with self.assertRaises(TypeError):
+            Identifier.parse(str(MessageId.generate()), expected=Identifier)

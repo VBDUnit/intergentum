@@ -147,6 +147,14 @@ ACTIVITIES_SETTING_SPECS = {
     'run_end_policy': ('main_room', ('main_room', 'all_root_rooms')),
 }
 
+#: Грубые часы ядра (заход К-2 ТЗ 2.6; вердикт В1).
+CLOCK_SETTING_SPECS = {
+    # Период грубых часов, миллисекунды: раз в период ядро зовёт акты времени и подменяет снимок; это же — объявленная
+    # точность снимка и секундомера (± период) и квант их ожиданий. 1000 мс — секунда: сроки мира (таймауты ожиданий,
+    # прогресс) считаются в секундах, точнее им не нужно; тестам нужен короче.
+    'kernel_clock_period_ms': (1000, 'positive_int'),
+}
+
 TOOL_SETTING_SPECS = {
     # Язык системы: `ru` / `en` / `auto` (язык ОС актом `sys.locale`, нет среди поддерживаемых — английский).
     # Фактический язык — в глобальной переменной `kernel_language`; умолчание всех функций с параметром языка.
@@ -373,7 +381,8 @@ ERRORS_SETTING_SPECS = {
     'strict_errors': (False, 'bool'),
 }
 
-EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **ACTIVITIES_SETTING_SPECS, **RULES_SETTING_SPECS, **TOOL_SETTING_SPECS,
+EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **ACTIVITIES_SETTING_SPECS, **RULES_SETTING_SPECS,
+                       **CLOCK_SETTING_SPECS, **TOOL_SETTING_SPECS,
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,
                        **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS, **CHANNELS_SETTING_SPECS,
                        **WORLD_LOCK_SETTING_SPECS, **SNAPSHOT_SETTING_SPECS, **REQUEST_SETTING_SPECS,

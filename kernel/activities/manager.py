@@ -33,6 +33,7 @@ from kernel import system_acts
 from kernel.action_context import (FRAME_TOOL_BODY, KERNEL_IDENTITY, action_context_snapshot, current_identity,
                                    identity_of)
 from kernel.activities.errors import (ActivityNotFoundError, ActivityParamsError, ChunkNotFoundError, FeedRangeError,
+                                      MessageGenerationMismatchError,
                                       IsolationNotSupportedError, MessageNotFoundError, MetaModeError,
                                       RootActivityError)
 from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MERGE_SILENT, MERGE_STRICT, META_MODES,
@@ -376,6 +377,20 @@ class KernelActivityManager(KernelSubsystem):
             raise MessageNotFoundError(f'сообщения {message_id.value} нет в ленте {activity.id.value}')
         return message
 
+    @staticmethod
+    def _expect_generation(message, expected):
+        """«Изменить, если не менялось» (040 §3): сверка ожидаемого поколения с текущим — под замком, до события
+        «перед» и до любой правки. `None` — без сверки. Что именно проверял вызывающий, ядро не знает: поколение
+        растёт при любом изменении сообщения, включая мету."""
+        if expected is None:
+            return
+        if not isinstance(expected, int) or isinstance(expected, bool):
+            raise TypeError(f'expected_generation — int (поколение из kernel_get_generation_atomic), получено {expected!r}')
+        current = message.change_counter
+        if current != expected:
+            raise MessageGenerationMismatchError(
+                f'сообщение {message.id.value} изменилось: ожидалось поколение {expected}, сейчас {current}', current)
+
     def _emit_before(self, pair, factory):
         """Событие «перед»: вето → диагностируемая ошибка вызвавшему (контракт отказа, 050 п.4)."""
         try:
@@ -568,6 +583,25 @@ class KernelActivityManager(KernelSubsystem):
         self._activity(activity_id)
         found, children = self._children.try_get(activity_id)
         return children if found else ()
+
+    @atomic_operation('activities.get_descendants')
+    def kernel_get_descendants_atomic(self, activity_id):
+        """Кортеж id живых потомков по родословной в пределах комнаты (заход К-5 ТЗ 2.6; вердикт В4): у агента или тула —
+        жильцы его комнаты, в чьей родословной есть он (внуки через умерший тул-посредник — тоже: карточки родословной
+        переживают предка, индекс детей — нет); у комнаты — все её живые жильцы. Вложенная комната — лист: внутрь
+        дверь не заходит (горизонт — комната). Порядок — порядок реестра; дерево строит вызывающий по `lineage`."""
+        activity = self._activity(activity_id)
+        if isinstance(activity, RoomActivity):
+            horizon, ancestor = activity.id, None
+        else:
+            horizon, ancestor = activity.room_id, activity.id
+        out = []
+        for candidate in self._registry.values_snapshot():
+            if candidate.room_id != horizon or candidate.id == ancestor:
+                continue
+            if ancestor is None or any(card.activity_id == ancestor for card in candidate.lineage):
+                out.append(candidate.id)
+        return tuple(out)
 
     @atomic_operation('activities.get_activities_of_tool')
     def kernel_get_activities_of_tool_atomic(self, tool_name):
@@ -1743,9 +1777,10 @@ class KernelActivityManager(KernelSubsystem):
         return ids
 
     @atomic_operation('activities.remove_message')
-    def kernel_remove_message_atomic(self, activity_id, message_id):
+    def kernel_remove_message_atomic(self, activity_id, message_id, *, expected_generation=None):
         activity = self._activity(activity_id)
         message = self._message(activity, message_id)
+        self._expect_generation(message, expected_generation)
         self._emit_before(REMOVE, lambda: MessagePayload(activity_id=activity_id, message_id=message_id, message=message))
         self._take_out(activity, message_id)
         self._mutations.increment()
@@ -1778,7 +1813,7 @@ class KernelActivityManager(KernelSubsystem):
         return result
 
     @atomic_operation('activities.change_message_meta')
-    def kernel_change_message_meta_atomic(self, activity_id, message_id, mutation):
+    def kernel_change_message_meta_atomic(self, activity_id, message_id, mutation, *, expected_generation=None):
         """Мутация меты сообщения в ленте (дверь привязки `Meta`): пара событий изменения с `meta_changed=True`."""
         if not isinstance(mutation, MetaMutation):
             raise TypeError('мутация меты — MetaMutation')
@@ -1787,18 +1822,20 @@ class KernelActivityManager(KernelSubsystem):
         if message is None:
             # Ленты или сообщения уже нет (удалено между вызовом и замком) — отказ вызывающему, правка не применена.
             raise MessageNotFoundError(f'сообщения {message_id.value} в ленте {activity_id.value} больше нет')
+        self._expect_generation(message, expected_generation)
         changes = []
         return self._change(CHANGE_META, activity, message, mutation.description,
                             lambda: message.meta.apply_to_store(mutation, changes), data=False, meta=True,
                             meta_changes=changes)
 
     @atomic_operation('activities.append_chunk')
-    def kernel_append_chunk_atomic(self, activity_id, message_id, chunk, *, concatenate=False):
+    def kernel_append_chunk_atomic(self, activity_id, message_id, chunk, *, concatenate=False, expected_generation=None):
         """Добавить чанк в конец сообщения. `concatenate=True` (по умолчанию выключено; вердикт к отчёту 1.15б,
         вопрос 3): текстовый чанк, продолжающий последний текстовый (`concatenate_text_chunks`), вливается в него —
         последний чанк заменяется склейкой; для журнала снимков это изменение конечного вида, не добавка."""
         activity = self._activity(activity_id)
         message = self._message(activity, message_id)
+        self._expect_generation(message, expected_generation)
         if not isinstance(chunk, Chunk):
             raise TypeError(f'чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
         chunks = message.chunks_non_atomic() if concatenate else ()
@@ -1816,11 +1853,12 @@ class KernelActivityManager(KernelSubsystem):
         self._change(APPEND_CHUNK, activity, message, lambda: f'append chunk {chunk.visible_name}', apply, append=True)
 
     @atomic_operation('activities.concatenate_text_chunks')
-    def kernel_concatenate_text_chunks_atomic(self, activity_id, message_id):
+    def kernel_concatenate_text_chunks_atomic(self, activity_id, message_id, *, expected_generation=None):
         """Склеить соседние текстовые чанки сообщения в ленте (`concatenate_text_chunks`); вернуть число ушедших
         чанков; склеивать нечего — ноль без события и без мутации."""
         activity = self._activity(activity_id)
         message = self._message(activity, message_id)
+        self._expect_generation(message, expected_generation)
         chunks = message.chunks_non_atomic()
         merged = concatenate_text_chunks(chunks)
         gone = len(chunks) - len(merged)
@@ -1833,9 +1871,10 @@ class KernelActivityManager(KernelSubsystem):
         return self._change(CONCATENATE, activity, message, f'concatenate text chunks (-{gone})', apply)
 
     @atomic_operation('activities.insert_chunk_at')
-    def kernel_insert_chunk_at_atomic(self, activity_id, message_id, index, chunk):
+    def kernel_insert_chunk_at_atomic(self, activity_id, message_id, index, chunk, *, expected_generation=None):
         activity = self._activity(activity_id)
         message = self._message(activity, message_id)
+        self._expect_generation(message, expected_generation)
         if not isinstance(chunk, Chunk):
             raise TypeError(f'чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
         if not isinstance(index, int) or isinstance(index, bool) or index < 0 or index > message.chunk_count_non_atomic():
@@ -1846,9 +1885,10 @@ class KernelActivityManager(KernelSubsystem):
         self._change(INSERT_CHUNK, activity, message, f'insert chunk at {index}', apply)
 
     @atomic_operation('activities.remove_chunk')
-    def kernel_remove_chunk_atomic(self, activity_id, message_id, index):
+    def kernel_remove_chunk_atomic(self, activity_id, message_id, index, *, expected_generation=None):
         activity = self._activity(activity_id)
         message = self._message(activity, message_id)
+        self._expect_generation(message, expected_generation)
         if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < message.chunk_count_non_atomic():
             raise FeedRangeError(f'индекс чанка {index!r} вне сообщения {message_id.value}')
         return self._change(REMOVE_CHUNK, activity, message, f'remove chunk at {index}', lambda: message._remove_chunk(index))
@@ -1863,10 +1903,11 @@ class KernelActivityManager(KernelSubsystem):
         raise ChunkNotFoundError(f'чанк {chunk_id.value} не найден в ленте {activity.id.value} и родословной комнаты')
 
     @atomic_operation('activities.attach_chunk_by_id')
-    def kernel_attach_chunk_by_id_atomic(self, activity_id, message_id, chunk_id, position=None):
+    def kernel_attach_chunk_by_id_atomic(self, activity_id, message_id, chunk_id, position=None, *, expected_generation=None):
         """Вставка существующего чанка по ссылке: байты не копируются; коллизия хвоста → чанк-копия по ссылке."""
         activity = self._activity(activity_id)
         message = self._message(activity, message_id)
+        self._expect_generation(message, expected_generation)
         if not isinstance(chunk_id, ChunkId):
             raise ChunkNotFoundError(f'идентификатор чанка — ChunkId, получено {chunk_id!r}')
         chunk = self._find_chunk(activity, chunk_id)
@@ -1934,7 +1975,8 @@ class KernelActivityManager(KernelSubsystem):
         return MetaMergeReport(tuple(replaced), tuple(kept), invisible)
 
     @atomic_operation('activities.replace_message_content')
-    def kernel_replace_message_content_atomic(self, activity_id, message_id, source_message, meta_mode):
+    def kernel_replace_message_content_atomic(self, activity_id, message_id, source_message, meta_mode, *,
+                                              expected_generation=None):
         """Заменить содержимое (чанки) существующего сообщения; автор и id сохраняются; мета — по обязательному режиму."""
         if not isinstance(meta_mode, str) or meta_mode not in META_MODES:
             raise MetaModeError(f'режим меты — один из {META_MODES}, получено {meta_mode!r} (callable-режима нет)')
@@ -1942,6 +1984,7 @@ class KernelActivityManager(KernelSubsystem):
             raise TypeError(f'источник — Message, получено {type(source_message).__name__}')
         activity = self._activity(activity_id)
         message = self._message(activity, message_id)
+        self._expect_generation(message, expected_generation)
         owner = _identity()
 
         def apply():

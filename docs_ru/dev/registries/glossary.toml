@@ -23,6 +23,7 @@ kernel_function = [
     "kernel_attach_world_channel_atomic",
     "kernel_begin_block_read_atomic",
     "kernel_block_process_spawn_atomic",
+    "kernel_broadcast_async",
     "kernel_broadcast_atomic",
     "kernel_broadcast_received_atomic",
     "kernel_build_chain_atomic",
@@ -62,6 +63,7 @@ kernel_function = [
     "kernel_create_launched_room_atomic",
     "kernel_create_room_async",
     "kernel_create_room_from_snapshot_long_atomic",
+    "kernel_create_stopwatch_atomic",
     "kernel_create_tool_activity_atomic",
     "kernel_create_tool_room_atomic",
     "kernel_decide_temperature_atomic",
@@ -138,7 +140,9 @@ kernel_function = [
     "kernel_get_child_activities_atomic",
     "kernel_get_chunk_tokens_non_atomic",
     "kernel_get_chunks_tokens_non_atomic",
+    "kernel_get_coarse_time_atomic",
     "kernel_get_current_activity_atomic",
+    "kernel_get_descendants_atomic",
     "kernel_get_effector_atomic",
     "kernel_get_effectors_atomic",
     "kernel_get_emitter_atomic",
@@ -232,6 +236,7 @@ kernel_function = [
     "kernel_register_link_block_atomic",
     "kernel_register_public_function_atomic",
     "kernel_register_remote_block_atomic",
+    "kernel_register_request_handler_atomic",
     "kernel_register_simple_tool_atomic",
     "kernel_register_structure_kind_non_atomic",
     "kernel_register_tool_atomic",
@@ -257,6 +262,7 @@ kernel_function = [
     "kernel_report_error_atomic",
     "kernel_report_error_non_atomic",
     "kernel_request_async",
+    "kernel_request_module_async",
     "kernel_request_temperature_async",
     "kernel_restore_execution_atomic",
     "kernel_resume_world_atomic",
@@ -280,6 +286,7 @@ kernel_function = [
     "kernel_shutdown_async",
     "kernel_spawn_self_process_async",
     "kernel_spawn_task_non_atomic",
+    "kernel_start_broadcast_atomic",
     "kernel_stop_tool_executions_of_atomic",
     "kernel_subscribe_atomic",
     "kernel_take_deferred_files_atomic",
@@ -292,18 +299,20 @@ kernel_function = [
     "kernel_unload_module_async",
     "kernel_unregister_all_public_functions_of_atomic",
     "kernel_unregister_public_function_atomic",
+    "kernel_unregister_request_handler_atomic",
+    "kernel_unregister_request_handlers_of_atomic",
     "kernel_unshadow_act_atomic",
     "kernel_unshadow_all_of_atomic",
     "kernel_unsubscribe_all_of_atomic",
     "kernel_unsubscribe_atomic",
     "kernel_update_module_settings_async",
-    "kernel_update_module_settings_of_async",
     "kernel_update_tool_async",
     "kernel_update_tool_atomic",
     "kernel_wait_activity_gone_async",
     "kernel_wait_world_resumed_async",
     "kernel_world_lock_acquire_async",
     "kernel_world_lock_release_async",
+    "kernel_write_settings_text_async",
     "kernel_write_snapshot_async",
 ]
 
@@ -315,6 +324,7 @@ kernel_class = [
     "KernelBlockManager",
     "KernelBuildPhaseError",
     "KernelChannelManager",
+    "KernelClock",
     "KernelConfig",
     "KernelConfigError",
     "KernelErrorManager",
@@ -332,6 +342,7 @@ kernel_class = [
     "KernelRulesEngine",
     "KernelSettings",
     "KernelSnapshotManager",
+    "KernelStopwatch",
     "KernelSubsystem",
     "KernelToolManager",
     "KernelUnpackContext",
@@ -736,7 +747,6 @@ tool = [
     "cancel_wait",
     "capture_camera",
     "change_language",
-    "change_settings",
     "chat_mirror",
     "check_binary_filled",
     "check_engine_update",
@@ -778,6 +788,7 @@ tool = [
     "edit_file",
     "edit_markdown_section",
     "edit_message",
+    "edit_message_interroom",
     "engine_status",
     "execute_db",
     "exiftool",
@@ -833,13 +844,12 @@ tool = [
     "insert_into_document",
     "insert_into_file",
     "insert_svg",
-    "interroom_edit_message",
     "interroom_find_activities",
+    "interroom_move_message",
     "interroom_read_feed",
     "interroom_read_message",
     "interroom_request",
     "interroom_search_feed",
-    "interroom_send_message",
     "kill_my_process",
     "kill_my_process_tree",
     "kill_process",
@@ -935,6 +945,8 @@ tool = [
     "search_recording",
     "send_email",
     "send_message",
+    "send_message_interroom",
+    "send_to_all",
     "send_to_descendant",
     "send_to_parent",
     "set_affinity",
@@ -951,6 +963,7 @@ tool = [
     "write_binary_file",
     "write_file",
     "write_query",
+    "write_settings",
     "zbarimg",
     "zint",
     "zip",
@@ -1022,6 +1035,7 @@ event_derived = [
     "after_kernel_create_launched_room_atomic",
     "after_kernel_create_room_async",
     "after_kernel_create_room_from_snapshot_long_atomic",
+    "after_kernel_create_stopwatch_atomic",
     "after_kernel_create_tool_activity_atomic",
     "after_kernel_create_tool_room_atomic",
     "after_kernel_delete_act_atomic",
@@ -1052,6 +1066,7 @@ event_derived = [
     "after_kernel_register_link_block_atomic",
     "after_kernel_register_public_function_atomic",
     "after_kernel_register_remote_block_atomic",
+    "after_kernel_register_request_handler_atomic",
     "after_kernel_register_simple_tool_atomic",
     "after_kernel_register_structure_kind_non_atomic",
     "after_kernel_register_tool_atomic",
@@ -1072,10 +1087,10 @@ event_derived = [
     "after_kernel_shadow_act_atomic",
     "after_kernel_unload_module_async",
     "after_kernel_unregister_public_function_atomic",
+    "after_kernel_unregister_request_handler_atomic",
     "after_kernel_unshadow_act_atomic",
     "after_kernel_unshadow_all_of_atomic",
     "after_kernel_update_module_settings_async",
-    "after_kernel_update_module_settings_of_async",
     "after_kernel_update_tool_async",
     "after_kernel_update_tool_atomic",
     "before_kernel_add_message_atomic",
@@ -1099,6 +1114,7 @@ event_derived = [
     "before_kernel_create_launched_room_atomic",
     "before_kernel_create_room_async",
     "before_kernel_create_room_from_snapshot_long_atomic",
+    "before_kernel_create_stopwatch_atomic",
     "before_kernel_create_tool_activity_atomic",
     "before_kernel_create_tool_room_atomic",
     "before_kernel_delete_act_atomic",
@@ -1127,6 +1143,7 @@ event_derived = [
     "before_kernel_register_link_block_atomic",
     "before_kernel_register_public_function_atomic",
     "before_kernel_register_remote_block_atomic",
+    "before_kernel_register_request_handler_atomic",
     "before_kernel_register_simple_tool_atomic",
     "before_kernel_register_structure_kind_non_atomic",
     "before_kernel_register_tool_atomic",
@@ -1147,10 +1164,10 @@ event_derived = [
     "before_kernel_shadow_act_atomic",
     "before_kernel_unload_module_async",
     "before_kernel_unregister_public_function_atomic",
+    "before_kernel_unregister_request_handler_atomic",
     "before_kernel_unshadow_act_atomic",
     "before_kernel_unshadow_all_of_atomic",
     "before_kernel_update_module_settings_async",
-    "before_kernel_update_module_settings_of_async",
     "before_kernel_update_tool_async",
     "before_kernel_update_tool_atomic",
 ]
@@ -1167,6 +1184,7 @@ event_module = [
     "after_kernel_replace_or_add_message_atomic",
     "after_kernel_unload_module_async",
     "all_modules_loaded_atomic",
+    "before_kernel_delete_activity_atomic",
     "module_unloading_atomic",
     "snapshot_environment_changed_non_atomic",
     "tool_activity_finished_atomic",
@@ -1370,6 +1388,7 @@ setting = [
     "inline.flush_seconds",
     "inline.max_bytes",
     "inline.max_bytes_no_compress",
+    "interroom.reply_timeout_sec",
     "isolation.image",
     "isolation.mode",
     "isolation.network",
@@ -1564,7 +1583,6 @@ setting = [
     "search.provider_timeout_s",
     "secrets.stub_template",
     "send.draft_by_default",
-    "send_message.require_content_check",
     "server.bind",
     "server.default_bind",
     "server.max_connections",
@@ -1671,6 +1689,8 @@ notification = [
     "archives.unsafe_member_rejected",
     "autocompress.compress_failed",
     "autocompress.no_compress_module",
+    "basic_tools.cross_edit_locked",
+    "basic_tools.delivery_timeout",
     "bootstrap.apply_snapshot_failed",
     "bootstrap.channel_closed",
     "bootstrap.embedded",
@@ -1754,7 +1774,6 @@ notification = [
     "inference.vram_blind",
     "inference.watchdog_interrupted",
     "interroom.cross_edit_locked",
-    "interroom.delivery_timeout",
     "interroom.request_timeout",
     "interroom.wave_malformed",
     "local_db.corrupted",
@@ -1905,18 +1924,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 303
-kernel_class = 28
+kernel_function = 312
+kernel_class = 30
 global_variable = 5
 act = 123
 assertion = 202
 effector = 37
-tool = 236
+tool = 238
 event_semantic = 41
-event_derived = 152
-event_module = 14
+event_derived = 156
+event_module = 15
 meta_key = 71
 setting = 415
-notification = 191
+notification = 192
 module = 43
-conflicts = 38
+conflicts = 40

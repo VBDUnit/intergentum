@@ -10,6 +10,7 @@ from kernel.acts.errors import ActNotAllowedError
 from kernel.acts.model import ActArgument, KIND_ATOMIC, SYNC
 from kernel.acts.scope import allowed_acts_scope, unrestricted_acts_scope
 from kernel.action_context import ActionFrame, frame_scope
+from kernel.atomic import atomic_operation
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.events import FORM_SYNC
@@ -205,3 +206,76 @@ class ToolExternalFlagTest(ToolsAsyncContractCase):
         payload = await self.run_tool(self.kernel, self.root, 'outer')
         self.assertEqual(payload.outcome, 'void')
         self.assertEqual(outcomes, {'inner': 'ok'})
+
+
+def vital_probe():
+    return 'vital'
+
+
+class _ProbeOperations:
+    """Операции ядра для проверки перечня актов жизнедеятельности (заход К-4 ТЗ 2.6, приложение 06b §2.1):
+    класс с замком ядра, как у подсистемы; тела операций — акт тестового модуля либо часы ядра."""
+
+    def __init__(self, kernel, act):
+        self._kernel = kernel
+        self._act = act
+
+    @atomic_operation('test.op_with_foreign_act')
+    def run_foreign_act_atomic(self):
+        return self._act.run().value
+
+    @atomic_operation('test.op_with_clock')
+    def run_clock_atomic(self):
+        from kernel import system_acts
+        return system_acts.monotonic()
+
+    @atomic_operation('test.op_with_vital_act')
+    def run_vital_act_atomic(self):
+        return self._kernel.acts.kernel_get_act_atomic('sys.pid').run().value
+
+
+class VitalActsTest(ToolsContractCase):
+    """Антискоуп операций — явный перечень `KERNEL_VITAL_ACTS`, а не «всё снято» (06b §2.1): ограничение вызвавшего
+    действует на всё, что ядро зовёт внутри операции сверх перечня."""
+
+    def setUp(self):
+        super().setUp()
+        self.kernel = self.make_tools_kernel()
+        with as_module('m'):
+            self.act = self.kernel.acts.kernel_register_act_atomic('m.vital_probe', vital_probe, ('test',), (), SYNC,
+                                                                   'probe', kind=KIND_ATOMIC)
+        self.ops = _ProbeOperations(self.kernel, self.act)
+
+    def test_the_list_is_a_constant_of_the_acts_manager(self):
+        from kernel.acts.scope import KERNEL_VITAL_ACTS
+        self.assertEqual(KERNEL_VITAL_ACTS, ('sys.time.*', 'sys.random.*', 'sys.pid', 'sys.locale', 'block.*', 'global.var.*'))
+
+    def test_operation_under_a_restriction_allows_only_vital_acts(self):
+        with as_module('m'), allowed_acts_scope(()):
+            self.assertIsInstance(self.ops.run_clock_atomic(), (int, float), 'часы ядра — акт жизнедеятельности')
+            self.assertIsInstance(self.ops.run_vital_act_atomic(), int)
+            with self.assertRaises(ActNotAllowedError) as caught:
+                self.ops.run_foreign_act_atomic()
+            self.assertIn('m.vital_probe', str(caught.exception))
+        with as_module('m'):
+            self.assertEqual(self.ops.run_foreign_act_atomic(), 'vital', 'без ограничения операция зовёт любой акт')
+
+    def test_message_with_a_timestamp_still_lands_from_a_restricted_body(self):
+        room_id, root = self.room(self.kernel)
+        with as_module('m'), allowed_acts_scope(()):
+            message_id = self.kernel.activities.kernel_add_message_atomic(root, Message((TextChunk('под запретом'),)))
+        self.assertIsNotNone(self.kernel.activities.kernel_get_message_atomic(root, message_id).time)
+
+    def test_door_check_sees_the_caller_restriction_through_the_operation(self):
+        """Проверка на двери (06b §2.2) смотрит на ограничение вызвавшего, а не на перечень операции."""
+        from kernel.acts.scope import caller_allows, check_door_acts
+        with as_module('m'):
+            self.assertTrue(caller_allows('stdio.write_sync'))
+            with allowed_acts_scope(()):
+                self.assertFalse(caller_allows('stdio.write_sync'))
+                with self.assertRaises(ActNotAllowedError) as caught:
+                    check_door_acts(('stdio.write_sync', 'environment.write'), 'рассылка')
+                self.assertIn('stdio.write_sync', str(caught.exception))
+                self.assertIn('рассылка', str(caught.exception))
+            with allowed_acts_scope(('*',)):
+                check_door_acts(('stdio.write_sync',), 'рассылка')

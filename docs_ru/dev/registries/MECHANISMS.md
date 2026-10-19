@@ -111,9 +111,13 @@
 | `long_atomic_operation` | `kernel/atomic.py` | `@long_atomic_operation("имя", deadline)` для `*_long_atomic`: то же плюс дедлайн и `check_deadline()`. |
 | `allowed_acts_scope` | `kernel/acts/scope.py` | `with allowed_acts_scope(("fs.*", "sys.time"))`: внутри разрешены только такие акты; `()` — никаких. |
 | `unrestricted_acts_scope` | `kernel/acts/scope.py` | `with unrestricted_acts_scope()`: ограничение снято на время блока. |
+| `operation_acts_scope` | `kernel/acts/scope.py` | `with operation_acts_scope()`: скоуп операции ядра — ограничение вызвавшего плюс `KERNEL_VITAL_ACTS` |
 | `current_restriction` | `kernel/acts/scope.py` | Действующий кортеж шаблонов или `None`. |
 | `reset_restriction` | `kernel/acts/scope.py` | Сбросить ограничение в текущем контексте (для `detached_context()` ядра). |
 | `is_allowed` | `kernel/acts/scope.py` | — |
+| `caller_restriction` | `kernel/acts/scope.py` | Ограничение вызвавшего: внутри операции ядра — запомненное на входе в неё, иначе — действующее. |
+| `caller_allows` | `kernel/acts/scope.py` | Разрешён ли акт ограничением вызвавшего (без актов жизнедеятельности операции) — проверка на двери. |
+| `check_door_acts` | `kernel/acts/scope.py` | Дверь, ведущая в чужой поток с актами `act_names` (приложение 06b §2.2): каждый акт должен быть разрешён |
 
 ## Язык системы
 
@@ -186,6 +190,14 @@
 | `open_at` | `kernel/acts/builtin/_shared.py` | Открыть файл и встать на смещение; ошибки ОС — диагностируемые. |
 | `read_window` | `kernel/acts/builtin/_shared.py` | Прочитать `length` байт со смещения `offset` (`None` — до конца файла); ошибки ОС — диагностируемые. |
 
+## Грубые часы ядра и секундомер
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `CoarseTime` | `kernel/clock/manager.py` | Снимок грубых часов: монотонные секунды, рабочие секунды (без паузы мира), номер такта, период в секундах. |
+| `KernelStopwatch` | `kernel/clock/manager.py` | Секундомер по грубым рабочим часам: `elapsed` — нижняя оценка прошедшего (никогда не завышает), `remaining`, |
+| `KernelClock` | `kernel/clock/manager.py` | Подсистема грубых часов: один снимок `CoarseTime`, такт — `AsyncPeriodicTimer` с периодом из настройки; |
+
 ## Алгоритмы над данными
 
 | Имя | Файл | Что это |
@@ -206,6 +218,10 @@
 | `sanitize_path` | `kernel/lib/paths.py` | Очищенный путь (строка) или `PathSanitizeError`; с якорем — относительный путь отсчитывается от якоря, |
 | `Repetition` | `kernel/lib/repetition.py` | Повтор в конце последовательности: блок, длина блока, число повторов подряд, длина покрытого хвоста. |
 | `find_repetition` | `kernel/lib/repetition.py` | Самый длинный периодический суффикс с периодом ≥ `min_period` и ≥ `min_repeats` полных повторов, или `None`. |
+| `split_text` | `kernel/lib/settings_text.py` | Байты файла → `(текст, bom, newline)`: текст без BOM и с переводами `\n`; стиль — по первому переводу строки |
+| `join_text` | `kernel/lib/settings_text.py` | Текст с переводами `\n` → байты файла в прежнем виде: BOM и стиль переводов строк как были. |
+| `toml_error_line` | `kernel/lib/settings_text.py` | Номер строки из ошибки `tomllib` («… (at line 2, column 12)»), либо `None`. |
+| `parse_toml` | `kernel/lib/settings_text.py` | `tomllib.loads` с одним типом ошибки наружу: `(значения, None)` либо `(None, (сообщение, строка))`. |
 | `StrictYamlError` | `kernel/lib/strict_yaml.py` | Текст вне строгого подмножества или неверная структура; `line` и `column` — с единицы. |
 | `loads` | `kernel/lib/strict_yaml.py` | Разобрать текст в список документов (пустые документы — только комментарии — опускаются). |
 | `format_pair` | `kernel/lib/strict_yaml.py` | Одна пара «ключ: значение» верхнего уровня (без завершающего перевода строки) — для сборки текста по частям. |

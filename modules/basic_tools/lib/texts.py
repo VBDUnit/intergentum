@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тексты ответов и отказов тулов модуля на двух языках (навык `tools` §9а: тул сам ничего не переводит — банк и язык
+системы). Язык — глобальная переменная `kernel_language`; нет языка в банке — английский."""
+from modules.basic_tools import state
+
+LANGUAGE_VARIABLE = 'kernel_language'
+DEFAULT_LANGUAGE = 'en'
+
+BANK = {
+    # --- общее ---
+    'refused': {'ru': 'отказ: {reason}', 'en': 'refused: {reason}'},
+    'bad_id': {'ru': 'идентификатор «{text}» не разобран: {error}', 'en': 'identifier «{text}» is not valid: {error}'},
+    'no_content': {'ru': 'нужен текст и/или чанки (text and/or chunks)', 'en': 'give text and/or chunks'},
+    'gone': {'ru': 'активности {target} уже нет', 'en': 'activity {target} no longer exists'},
+    'outside': {'ru': '{target} вне твоей комнаты — это территория тулов _interroom',
+                'en': '{target} is outside your room — that is the territory of the _interroom tools'},
+    'bad_flag': {'ru': 'аргумент {name} — true или false, получено «{value}»',
+                 'en': 'argument {name} is true or false, got «{value}»'},
+    'bad_number': {'ru': 'аргумент {name} — число больше нуля, получено «{value}»',
+                   'en': 'argument {name} is a number above zero, got «{value}»'},
+    # --- доставка ---
+    'delivered': {'ru': 'доставлено {target}: сообщение {message}', 'en': 'delivered to {target}: message {message}'},
+    'delivered_before': {'ru': 'уже доставлено раньше (отметка в собственной ленте), повтора нет',
+                         'en': 'already delivered earlier (the mark is in the own feed), not repeated'},
+    'mark_delivered': {'ru': 'доставлено: {target}, сообщение {message}', 'en': 'delivered: {target}, message {message}'},
+    'mark_delivered_all': {'ru': 'доставлено {count} адресатам', 'en': 'delivered to {count} recipients'},
+    'delivered_all': {'ru': 'доставлено {count} адресатам: {targets}',
+                      'en': 'delivered to {count} recipient(s): {targets}'},
+    'nobody': {'ru': 'доставлять некому: в комнате нет других агентов', 'en': 'nobody to deliver to: no other agents in the room'},
+    'cancel_delivered': {'ru': 'отмена доставлена: {targets}', 'en': 'cancellation delivered to: {targets}'},
+    'not_a_wait': {'ru': '{target} — не ожидание этого модуля и не вызвавший живого ожидания в твоей комнате',
+                   'en': '{target} is not a wait of this module nor the caller of a live wait in your room'},
+    'no_flags': {'ru': 'хотя бы один из флагов to_agents или to_tools должен быть истинным',
+                 'en': 'at least one of to_agents or to_tools must be true'},
+    'no_parent': {'ru': 'у корневой активности родителя внутри комнаты нет: наружу уходит только итог',
+                  'en': 'the root activity has no parent inside the room: only the final result leaves'},
+    'no_parent_kind': {'ru': 'подходящего живого предка в комнате нет', 'en': 'no suitable live ancestor inside the room'},
+    'not_descendant': {'ru': '{target} — не твой потомок', 'en': '{target} is not your descendant'},
+    'caller_gone': {'ru': 'вызвавшего уже нет', 'en': 'the caller no longer exists'},
+    # --- межкомнатное ---
+    'delivered_local': {'ru': 'доставлено локально {target}: сообщение {message}',
+                        'en': 'delivered locally to {target}: message {message}'},
+    'delivered_world': {'ru': 'доставлено в мире {world}: {details}', 'en': 'delivered in world {world}: {details}'},
+    'worlds_silent': {'ru': 'адресата {target} нет в ответивших мирах, а к сроку {seconds} с не ответили: {silent}',
+                      'en': 'no answering world has {target}, and these did not answer within {seconds} s: {silent}'},
+    'request_refused': {'ru': 'запрос мирам отклонён ядром: {error}',
+                        'en': 'the request to the worlds was refused by the kernel: {error}'},
+    'delivered_all_worlds': {'ru': 'доставлено: здесь — {local}; по мирам — {worlds}',
+                             'en': 'delivered: here — {local}; by worlds — {worlds}'},
+    'no_other_worlds': {'ru': 'других миров нет', 'en': 'no other worlds'},
+    'world_count': {'ru': '{world}: {count}', 'en': '{world}: {count}'},
+    'worlds_unanswered': {'ru': 'не ответили за {seconds} с: {silent}', 'en': 'did not answer within {seconds} s: {silent}'},
+    # --- ожидание ---
+    'already_finished': {'ru': 'активность {target} уже завершена', 'en': 'activity {target} has already finished'},
+    'not_agent': {'ru': '{target} — не агент (wait_agent ждёт агентов)', 'en': '{target} is not an agent (wait_agent waits for agents)'},
+    'not_tool': {'ru': '{target} — не тул (wait_tool ждёт тулы и комнаты)', 'en': '{target} is not a tool (wait_tool waits for tools and rooms)'},
+    'progress': {'ru': 'ожидание {target}: прошло {elapsed}/{total} с', 'en': 'waiting for {target}: {elapsed}/{total} s elapsed'},
+    'finished': {'ru': 'завершена {target}; последнее сообщение: ', 'en': 'finished: {target}; last message: '},
+    'finished_empty': {'ru': 'завершена {target}, не оставив сообщений', 'en': 'finished: {target}, leaving no messages'},
+    'cancelled': {'ru': 'ожидание прервано оператором', 'en': 'the wait was cancelled by the operator'},
+    'timed_out': {'ru': 'не дождался {target} за {seconds} с', 'en': 'timed out after {seconds} s waiting for {target}'},
+    'unloading': {'ru': 'ожидание прервано выгрузкой модуля', 'en': 'the wait was interrupted by the module unload'},
+    # --- лента ---
+    'replaced': {'ru': 'сообщение {message} заменено', 'en': 'message {message} replaced'},
+    'removed': {'ru': 'сообщение {message} удалено', 'en': 'message {message} removed'},
+    'no_message': {'ru': 'в ленте {target} нет сообщения {message}', 'en': 'no message {message} in the feed of {target}'},
+    'protected': {'ru': 'сообщение защищено: ключ {key}', 'en': 'the message is protected: key {key}'},
+    'generation_changed': {'ru': 'сообщение изменилось во время правки — перечитай',
+                           'en': 'the message changed while editing — re-read it'},
+    'not_anywhere': {'ru': 'активности {target} нет ни в одном мире', 'en': 'activity {target} exists in no world'},
+    'world_unanswered': {'ru': 'активности {target} нет здесь, а {count} мир(ов) не ответили',
+                         'en': '{target} is not here, and {count} world(s) did not answer'},
+    'tree_busy': {'ru': 'дерево миров занято: грант мирового лока не получен за {seconds} с',
+                  'en': 'the world tree is busy: no world lock grant within {seconds} s'},
+    'no_matches': {'ru': 'совпадений нет', 'en': 'no matches'},
+    'matches': {'ru': 'совпадений: {count}{more}', 'en': '{count} match(es){more}'},
+    'matches_more': {'ru': ' (показаны первые {limit})', 'en': ' (first {limit} shown)'},
+    'bad_mode': {'ru': 'аргумент mode — plain, nocase или wildcard', 'en': 'argument mode is plain, nocase or wildcard'},
+    'query_too_long': {'ru': 'запрос длиннее {limit} символов', 'en': 'the query is longer than {limit} characters'},
+    # --- дерево ---
+    'no_descendants': {'ru': 'живых потомков нет', 'en': 'no live descendants'},
+    # --- настройки ---
+    'language_accepted': {'ru': 'принято: язык «{language}» вступит после перезапуска',
+                          'en': 'accepted: language «{language}» will take effect after restart'},
+    'language_applied': {'ru': 'применено: язык «{language}»', 'en': 'applied: language «{language}»'},
+    'config_refused': {'ru': '{name}: {reason}', 'en': '{name}: {reason}'},
+    'settings_stamp': {'ru': 'штамп: {stamp}', 'en': 'stamp: {stamp}'},
+    'settings_changed_since_start': {'ru': 'файл изменён после старта системы — значения ждут перезапуска',
+                                     'en': 'the file was changed after the system started — values await restart'},
+    'settings_written': {'ru': 'записано; вступит после перезапуска: {pending}; применено сразу: {applied}; отклонено: {refused}',
+                         'en': 'written; pending after restart: {pending}; applied now: {applied}; refused: {refused}'},
+    'settings_stale': {'ru': 'файл изменился с момента чтения — перечитай', 'en': 'the file changed since it was read — re-read it'},
+    'settings_not_toml': {'ru': 'текст не TOML: {error}', 'en': 'the text is not TOML: {error}'},
+    'bad_stamp': {'ru': 'аргумент expect — штамп из ответа read_settings', 'en': 'argument expect is the stamp from a read_settings answer'},
+    'none': {'ru': 'нет', 'en': 'none'},
+}
+
+
+def language():
+    found, value = state.CTX.kernel_global_try_get_atomic(LANGUAGE_VARIABLE)
+    return value if found and isinstance(value, str) and value in BANK['refused'] else DEFAULT_LANGUAGE
+
+
+def text(_key, **values):
+    """Строка банка на языке системы с подстановкой."""
+    bank = BANK[_key]
+    template = bank.get(language()) or bank[DEFAULT_LANGUAGE]
+    return template.format(**values) if values else template
+
+
+def refusal(_key, **values):
+    """Честный отказ тула — текст ответа, не исключение: ошибки тел критического модуля — не для отказов."""
+    return text('refused', reason=text(_key, **values))

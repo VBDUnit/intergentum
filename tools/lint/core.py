@@ -85,6 +85,16 @@ def is_unsafe_module_rel(rel):
     return folder.startswith(UNSAFE_PREFIX) or folder.endswith(UNSAFE_SUFFIX)
 
 
+#: Уровни правила. `error` — нарушение канона: прогон красный. `hint` — подсказка: место подозрительное, но
+#: однозначно запретить его нельзя (вердикт архитектора В6 к ТЗ 2.6: «в однозначных местах — «не делай так», в
+#: подозрительных — предупреждение»); подсказка печатается, код возврата её не считает. Подсказок мало по построению:
+#: предупреждение, которое можно проигнорировать, будет проигнорировано, — поэтому подсказка допустима только там,
+#: где у правила нет формы без ложных срабатываний, и каждая подсказка называет, что вместо неё.
+LEVEL_ERROR = 'error'
+LEVEL_HINT = 'hint'
+LEVELS = (LEVEL_ERROR, LEVEL_HINT)
+
+
 class Violation:
     """Одно нарушение: где, какое правило, что именно и откуда правило взялось."""
 
@@ -98,7 +108,8 @@ class Violation:
     def format(self):
         """Строка диагностики: путь:строка:колонка: [id] сообщение — источник."""
         detail = f' ({self.detail})' if self.detail else ''
-        return f'{self.rel}:{self.line}:{self.col}: [{self.rule.id}] {self.rule.message}{detail} — {self.rule.source}'
+        level = 'подсказка ' if self.rule.level == LEVEL_HINT else ''
+        return f'{self.rel}:{self.line}:{self.col}: {level}[{self.rule.id}] {self.rule.message}{detail} — {self.rule.source}'
 
 
 class Rule:
@@ -108,11 +119,15 @@ class Rule:
     `source` — дословный адрес канона, который правило принуждает;
     `scope` — области, где правило действует;
     `check` — функция «разобранный файл → список нарушений»;
-    `message` — текст диагностики.
+    `message` — текст диагностики;
+    `level` — `LEVEL_ERROR` (по умолчанию) либо `LEVEL_HINT` (подсказка, прогон не красит).
     """
 
-    def __init__(self, id, source, scope, message, check, *, external=False, world=False):
+    def __init__(self, id, source, scope, message, check, *, external=False, world=False, level=LEVEL_ERROR):
+        if level not in LEVELS:
+            raise ValueError(f'уровень правила «{id}» — одно из {LEVELS}, получено {level!r}')
         self.id = id
+        self.level = level
         self.source = source
         self.scope = tuple(scope)
         self.message = message

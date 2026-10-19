@@ -140,7 +140,7 @@ class PolicyActionTest(ErrorsAsyncContractCase):
                 FORM_SYNC, 0)
         kernel.errors.set_owner_criticality_resolver(lambda owner: owner == 'engine')
         with as_module('engine'):
-            report = kernel.errors.kernel_report_error_non_atomic(_broken(), ErrorKind.TOOL_BODY_ERROR)
+            report = kernel.errors.kernel_report_error_non_atomic(_broken(), ErrorKind.MODULE_STATE_ERROR)
         self.assertEqual(report.action, ErrorAction.SHUTDOWN)
         self.assertEqual(alive_when_seen, [True], 'событие — до действия политики (080 §5)')
         self.assertTrue(await wait_until_async(lambda: kernel.shutdown_completed.is_set(), DEADLINE))

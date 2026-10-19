@@ -49,3 +49,19 @@ class ModuleContextTransferError(ModuleError):
 
 class ModuleSettingsError(ModuleError):
     """Настройки модуля: не по схеме, запись секции ядра, таблица по месту."""
+
+
+class SettingsTextError(ModuleSettingsError):
+    """Текст настроек не принят: не TOML (`line` — строка ошибки, если разбор её назвал) либо не текст."""
+
+    def __init__(self, message, line=None):
+        super().__init__(message)
+        self.line = line
+
+
+class SettingsChangedError(ModuleSettingsError):
+    """Файл настроек изменился с момента чтения: штамп `expect` не совпал с текущим (`current`); файл не тронут."""
+
+    def __init__(self, message, current):
+        super().__init__(message)
+        self.current = current

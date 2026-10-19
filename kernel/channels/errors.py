@@ -30,6 +30,11 @@ class BroadcastPayloadError(ChannelError, ValueError):
     """Нагрузка волны не годится: не укладывается в 078 без асинхронного чтения тел или больше потолка."""
 
 
+class BroadcastNoChannelsError(ChannelError, RuntimeError):
+    """Рассылку с ожиданием не начать: каналов миров нет или все закрыты (ТЗ 2.6, приложение 06b §2.3) — ждать
+    нечего, и локальное событие «прибыла» не рождается."""
+
+
 class RequestError(ChannelError, RuntimeError):
     """Ошибка слоя запросов (ТЗ 1.15е): наследники — диагностируемые частные случаи."""
 
@@ -48,6 +53,11 @@ class RequestDeadlineError(RequestError):
 
 class UnknownRequestError(RequestError):
     """Вид запроса неизвестен этому миру: версии миров разошлись."""
+
+
+class RequestHandlerError(RequestError):
+    """Обработчик вида запроса от модуля не принят или не снят (приложение 06b §2.4): чужой префикс вида, повтор
+    вида, не `async def`, снятие чужого или ядерного обработчика."""
 
 
 class ReplyError(RequestError):

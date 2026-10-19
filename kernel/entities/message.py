@@ -136,37 +136,44 @@ class Message(MutableObjectWithSubscribers):
             raise MessageNotInFeedError(f'сообщение {self._diagnostic_id} не лежит в ленте: мутации — только через ленту')
         return binding
 
-    def append_chunk_atomic(self, chunk, *, concatenate=False):
-        """Добавить чанк в конец; `concatenate=True` — текстовый чанк вливается в последний текстовый (вердикт 1.15б)."""
+    def append_chunk_atomic(self, chunk, *, concatenate=False, expected_generation=None):
+        """Добавить чанк в конец; `concatenate=True` — текстовый чанк вливается в последний текстовый (вердикт 1.15б).
+        `expected_generation` у всех операций ниже — «изменить, если не менялось» (040 §3)."""
         binding = self._bound()
-        return binding.manager.kernel_append_chunk_atomic(binding.activity_id, self.id, chunk, concatenate=concatenate)
+        return binding.manager.kernel_append_chunk_atomic(binding.activity_id, self.id, chunk, concatenate=concatenate,
+                                                          expected_generation=expected_generation)
 
-    def concatenate_text_chunks_atomic(self):
+    def concatenate_text_chunks_atomic(self, *, expected_generation=None):
         """Склеить соседние текстовые чанки сообщения (`concatenate_text_chunks`); вернуть число ушедших чанков."""
         binding = self._bound()
-        return binding.manager.kernel_concatenate_text_chunks_atomic(binding.activity_id, self.id)
+        return binding.manager.kernel_concatenate_text_chunks_atomic(binding.activity_id, self.id,
+                                                                     expected_generation=expected_generation)
 
-    def insert_chunk_at_atomic(self, index, chunk):
+    def insert_chunk_at_atomic(self, index, chunk, *, expected_generation=None):
         binding = self._bound()
-        return binding.manager.kernel_insert_chunk_at_atomic(binding.activity_id, self.id, index, chunk)
+        return binding.manager.kernel_insert_chunk_at_atomic(binding.activity_id, self.id, index, chunk,
+                                                             expected_generation=expected_generation)
 
-    def remove_chunk_atomic(self, index):
+    def remove_chunk_atomic(self, index, *, expected_generation=None):
         binding = self._bound()
-        return binding.manager.kernel_remove_chunk_atomic(binding.activity_id, self.id, index)
+        return binding.manager.kernel_remove_chunk_atomic(binding.activity_id, self.id, index,
+                                                          expected_generation=expected_generation)
 
-    def attach_chunk_by_id_atomic(self, chunk_id, position=None):
+    def attach_chunk_by_id_atomic(self, chunk_id, position=None, *, expected_generation=None):
         binding = self._bound()
-        return binding.manager.kernel_attach_chunk_by_id_atomic(binding.activity_id, self.id, chunk_id, position)
+        return binding.manager.kernel_attach_chunk_by_id_atomic(binding.activity_id, self.id, chunk_id, position,
+                                                                expected_generation=expected_generation)
 
-    def replace_content_atomic(self, source_message, meta_mode):
+    def replace_content_atomic(self, source_message, meta_mode, *, expected_generation=None):
         binding = self._bound()
         return binding.manager.kernel_replace_message_content_atomic(binding.activity_id, self.id, source_message,
-                                                                     meta_mode)
+                                                                     meta_mode, expected_generation=expected_generation)
 
-    def remove_atomic(self):
+    def remove_atomic(self, *, expected_generation=None):
         """Убрать себя из ленты; объект остаётся живым у держателей с флагом `is_deleted`."""
         binding = self._bound()
-        return binding.manager.kernel_remove_message_atomic(binding.activity_id, self.id)
+        return binding.manager.kernel_remove_message_atomic(binding.activity_id, self.id,
+                                                            expected_generation=expected_generation)
 
     def generation_atomic(self):
         binding = self._bound()

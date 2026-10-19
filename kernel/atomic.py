@@ -235,9 +235,9 @@ class _OperationScope:
         self._deadline = deadline
         self._tokens = None
         self._frame = frame_scope(ActionFrame(kind=FRAME_ATOMIC_OPERATION, entity=name))
-        # Антискоуп актов: операция ядра действует от себя — ограничение тула на время операции снято
-        # (метки времени в лентах, акты `block.*`, синхронные обработчики внутри операции; приложение 1.10 §5).
-        self._acts = acts_scope.unrestricted_acts_scope()
+        # Скоуп операции (приложение 06b к ТЗ 2.6 §2.1): к ограничению вызвавшего — акты жизнедеятельности
+        # `KERNEL_VITAL_ACTS` (метки времени в лентах, `block.*`); остальное ядро зовёт по поручению вызвавшего.
+        self._acts = acts_scope.operation_acts_scope()
 
     def __enter__(self):
         self._acts.__enter__()
