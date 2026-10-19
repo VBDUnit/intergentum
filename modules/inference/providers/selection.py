@@ -12,7 +12,13 @@
 Селекция синхронная (её же зовут публичные функции класса «долгая»): деревья — синхронным входом проверки, асинхронные
 узлы заменены на «нет» (честный фолбэк: не смогли проверить — модель не подходит); шаблон, требующий асинхронного
 ответа, — селектор пропущен. Модели провайдера — явные имена его списка `models`, `default_model` и имена, найденные
-опросом поставщика (`state.DISCOVERED`, пополняет задача генерации актом `inference.models.list`), под шаблоны списка."""
+опросом поставщика, под шаблоны списка.
+
+Селекция не кешируется (вердикт 9 к отчёту 2.2): значение селектора может зависеть от глобальной переменной, смена
+которой поколение меты агента не двигает. Кешируется только список моделей поставщика (`state.DISCOVERED`): задача
+генерации опрашивает актом `inference.models.list` тех провайдеров, которых рассматривают селекторы-словари агента,
+когда списка нет или истёк срок `[knowledge].models_ttl_sec`; селектор-словарь не нашёл модели — список его
+провайдеров перезапрашивается раз за срок (промах не дёргает акт на каждой генерации)."""
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_WARNING
 from kernel.render import TextRenderOptions
@@ -23,9 +29,7 @@ from modules.inference.providers.families import base as families
 
 PROVIDER_KEY = 'inference.provider'
 TARGET_MODEL_KEY = 'inference.target_model'
-#: Ключи селектора-словаря.
-# CANON-QUESTION: концепт инференса называет части селектора-JSON («утверждение для имени провайдера» и «словарь
-# утверждений для выбора модели»), но не их ключи; здесь — `provider` и `model`. Вопрос — в отчёте захода 2.2.
+#: Ключи селектора-словаря (вердикт 4 к отчёту 2.2).
 SELECTOR_PROVIDER = 'provider'
 SELECTOR_MODEL = 'model'
 WILDCARDS = ('*', '?')
@@ -73,6 +77,17 @@ def _apply(ctx, selector, target):
         return (provider, _model(provider, target)), False
     if not isinstance(selector, dict):
         return None, False
+    considered, cooled = _considered(ctx, selector)
+    for provider in considered:
+        model = _pick_model(ctx, provider, selector.get(SELECTOR_MODEL), target)
+        if model is not None:
+            return (provider, model), cooled
+    return None, cooled
+
+
+def _considered(ctx, selector):
+    """Провайдеры, которых рассматривает селектор-словарь: `(пригодные по порядку, остывал ли подошедший)`."""
+    out = []
     cooled = False
     for name in state.PROVIDERS.names():
         provider = state.PROVIDERS.get(name)
@@ -82,10 +97,8 @@ def _apply(ctx, selector, target):
         if _cooling(ctx, provider):
             cooled = True
             continue
-        model = _pick_model(ctx, provider, selector.get(SELECTOR_MODEL), target)
-        if model is not None:
-            return (provider, model), cooled
-    return None, cooled
+        out.append(provider)
+    return out, cooled
 
 
 def _rendered(ctx, value):
@@ -152,36 +165,69 @@ def models_of(ctx, provider):
     if provider.default_model and provider.default_model not in out:
         out.append(provider.default_model)
     if patterns:
-        found, discovered = state.DISCOVERED.try_get(provider.name)
-        for name in discovered if found else ():
+        found, listed = state.DISCOVERED.try_get(provider.name)
+        for name in listed.names if found else ():
             if name not in out and any(_matches(ctx, {'assert': 'str.matches_wildcard', 'pattern': pattern}, name)
                                        for pattern in patterns):
                 out.append(name)
     return tuple(out)
 
 
-def wants_discovery(activity):
-    """Есть ли в мете агента селектор-словарь — ему нужны имена моделей поставщика."""
+def lists_to_refresh(ctx, activity, now):
+    """Провайдеры, чей список моделей нужен селекторам-словарям агента и устарел: списка нет или истёк срок."""
+    term = state.SETTINGS.knowledge.models_ttl_sec
+    out = []
+    for selector in _dict_selectors(ctx, activity):
+        for provider in _considered(ctx, selector)[0]:
+            found, listed = state.DISCOVERED.try_get(provider.name)
+            if _discoverable(provider) and (not found or now - listed.at >= term) and provider not in out:
+                out.append(provider)
+    return out
+
+
+def lists_to_ask_again(ctx, activity, fresh):
+    """Промах: селектор-словарь не нашёл модели — его провайдеры, чей список ещё не перезапрашивался по промаху в этот
+    срок и не опрошен только что (`fresh` — имена опрошенных этой генерацией)."""
+    out = []
+    for selector in _dict_selectors(ctx, activity):
+        considered = _considered(ctx, selector)[0]
+        if any(_pick_model(ctx, provider, selector.get(SELECTOR_MODEL), None) is not None for provider in considered):
+            continue
+        for provider in considered:
+            found, listed = state.DISCOVERED.try_get(provider.name)
+            if _discoverable(provider) and provider.name not in fresh and not (found and listed.on_miss) \
+                    and provider not in out:
+                out.append(provider)
+    return out
+
+
+def _dict_selectors(ctx, activity):
     found, raw = activity.meta.try_get(AREA_GLOBAL, PROVIDER_KEY)
     selectors = raw if isinstance(raw, list) else [raw] if found else []
-    return any(isinstance(selector, dict) for selector in selectors)
+    return [selector for selector in (_rendered(ctx, item) for item in selectors) if isinstance(selector, dict)]
 
 
-async def discover(ctx):
-    """Опросить поставщиков с шаблонами в списке моделей (`inference.models.list`); неответ — WARNING, прежний список."""
+def _discoverable(provider):
+    """Опрашивать есть смысл: в списке моделей есть шаблоны."""
+    return any(mark in model for model in provider.models for mark in WILDCARDS)
+
+
+async def discover(ctx, providers, now, *, on_miss=False):
+    """Опросить поставщиков актом `inference.models.list`; неответ — WARNING, прежний список. Возврат — имена
+    опрошенных."""
     act = ctx.kernel_get_act_atomic('inference.models.list')
-    for name in state.PROVIDERS.names():
-        provider = state.PROVIDERS.get(name)
-        if not provider.usable or families.serializer(provider.family) is None \
-                or not any(mark in model for model in provider.models for mark in WILDCARDS):
-            continue                                     # семейство не поддержано сборкой — опрашивать нечем
+    asked = set()
+    for provider in providers:
         try:
-            names = (await act.run_async(provider.family, provider.dialect, provider.base_url, provider.token)).value
+            names = (await act.run_async(provider.family, provider.dialect, provider.base_url,
+                                         {'extra': provider.extra}, provider.token)).value
         except OSError as error:
             ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.models_discovery_failed',
                                      f'провайдер «{provider.name}» не ответил на опрос моделей: {type(error).__name__}')
             continue
-        state.DISCOVERED.set(provider.name, tuple(str(item) for item in names))
+        state.DISCOVERED.set(provider.name, state.ModelList(tuple(str(item) for item in names), now, on_miss))
+        asked.add(provider.name)
+    return asked
 
 
 def _model(provider, target):

@@ -8,7 +8,7 @@
 ещё и фору `watchdog_pause_grace_sec`) → его задача отменяется с пометкой «сторож»: она снимает отмену, пишет
 `interrupted` и М-5 и идёт в свою политику ретрая (счёт попыток, бэкофф, судьба полуответа — общие с обрывом сети). Сообщение, влитое из снимка с
 `token_receiving = true` (потока нет — прошлая жизнь), — сирота (`state.ORPHANS`): срок от загрузки, по сроку —
-`interrupted`, М-5 и та же политика."""
+`interrupted`, М-5 и та же политика; сирота без единой порции удаляется."""
 from kernel.activities import MessageNotFoundError
 from kernel.clock import ClockWaitAbandonedError
 from kernel.entities.meta import AREA_SEMILOCAL
@@ -66,6 +66,10 @@ def _orphan(ctx, agent_id, message_id):
         return                                          # сообщение уже убрали (сжатие, правка) — закрывать нечего
     ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.watchdog_interrupted',
                              f'сторож закрыл поток прошлой жизни мира, влитый из снимка (агент {agent_id.value})')
+    if not message.chunk_count_non_atomic():
+        ctx.kernel_remove_message_atomic(agent_id, message_id)     # ни одной порции — пустой ответ следов не оставляет
+        _retry(ctx, agent_id, None)
+        return
     message.meta.set_many(AREA_SEMILOCAL, [(TOKEN_RECEIVING_KEY, False), (USAGE_KEY, {'interrupted_by': 'watchdog'}),
                                            (INTERRUPTED_KEY, True)])
     _retry(ctx, agent_id, message_id)

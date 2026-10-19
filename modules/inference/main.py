@@ -106,10 +106,14 @@ def unload(ctx):
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
     for agent_id, record in state.STREAMS.snapshot():
-        if record.message_id is not None and ctx.kernel_activity_exists_atomic(agent_id):
-            ctx.kernel_get_message_atomic(agent_id, record.message_id).meta.set_many(
-                AREA_SEMILOCAL, [(TOKEN_RECEIVING_KEY, False), (USAGE_KEY, {'interrupted_by': 'unload'}),
-                                 (INTERRUPTED_KEY, True)])
+        if record.message_id is None or not ctx.kernel_activity_exists_atomic(agent_id):
+            continue
+        message = ctx.kernel_get_message_atomic(agent_id, record.message_id)
+        if not message.chunk_count_non_atomic():
+            ctx.kernel_remove_message_atomic(agent_id, record.message_id)   # ни одной порции — следов нет
+            continue
+        message.meta.set_many(AREA_SEMILOCAL, [(TOKEN_RECEIVING_KEY, False), (USAGE_KEY, {'interrupted_by': 'unload'}),
+                                               (INTERRUPTED_KEY, True)])
     for _agent, (_token, handle) in state.TASKS.snapshot():
         handle.cancel()
     if state.WATCHDOG is not None:

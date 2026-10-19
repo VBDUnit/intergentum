@@ -8,11 +8,16 @@
 `StreamRecord`) — признак «генерация идёт» для прерывания снаружи и пища сторожа (§6.4). Эпоха — номер жизни мира в
 глазах модуля: вливание снимка её сдвигает, и задача прошлой жизни в новую ленту не пишет (§8б). Банки метрик агентов
 и счётчики провайдеров — оперативная память (арх §9: в снимок не входят); подписки публичных событий — `EVENTS`."""
+import collections
+
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
 
 BUSY = 'busy'
 RECHECK = 'recheck'
+#: Список моделей поставщика (`DISCOVERED`, вердикт 9 к отчёту 2.2): имена, момент опроса (монотонные секунды —
+#: срок внешней среды), был ли опрос перезапросом по промаху селектора (такой — раз за срок).
+ModelList = collections.namedtuple('ModelList', ('names', 'at', 'on_miss'))
 
 
 class StreamRecord:

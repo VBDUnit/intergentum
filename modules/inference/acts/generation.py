@@ -69,7 +69,8 @@ async def finish(talon, mode, *, quarantine):
     return None
 
 
-async def models_list(family, dialect, base_url, token):
+async def models_list(family, dialect, base_url, options, token):
+    """Имена моделей поставщика; дамми отвечает списком `models` из `extra` провайдера (по умолчанию — одна модель)."""
     if family != FAMILY_DUMMY:
         raise ActRefusedValueError(f'inference.models.list: семейство «{family}» ещё не поддержано')
-    return ['dummy-model']
+    return list((options.get('extra') or {}).get('models') or ['dummy-model'])

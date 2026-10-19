@@ -12,9 +12,11 @@ FAST_RETRY = {('generation', 'retry_backoff_sec'): 0.01}
 
 
 def provider_section(name, *, base_url, models=('*',), default_model='', script=None,
-                     enabled=True, placement='local', token='', dialect='dummy', sampling=None):
+                     enabled=True, placement='local', token='', dialect='dummy', sampling=None, found=None):
     script = script or (({'content': f'from {name}'},),)
     options = {'mode': 'script', 'script': [list(step) for step in script]}
+    if found is not None:
+        options['models'] = list(found)                   # что дамми-поставщик ответит на опрос моделей
     lines = ['', f'[providers.{name}]', 'family = "DUMMY"', f'dialect = {toml_value(dialect)}',
              f'placement = {toml_value(placement)}', f'base_url = {toml_value(base_url)}',
              f'models = {toml_value(list(models))}', f'default_model = {toml_value(default_model)}',
@@ -74,7 +76,7 @@ class SamplingTest(ProviderStandCase):
     async def test_the_delta_drifts_and_snaps_away(self):
         agent = self.agent()
         self.set_agent_meta(agent, ('inference.sampling.temperature_delta', 0.5),
-                            ('inference.sampling.top_p_delta', 0.0011))
+                            ('inference.sampling.top_p_delta', 0.059))     # ×0.8 = 0.047 < снапа 0.05
         await self.generate(agent)
         self.assertAlmostEqual(self.agent_meta(agent, 'inference.sampling.temperature_delta'), 0.4)
         self.assertIsNone(self.agent_meta(agent, 'inference.sampling.top_p_delta'),
@@ -233,6 +235,19 @@ class RetryLeaveTest(ProviderStandCase):
         self.assertIs(self.meta_of(self.answers(agent)[0]).get('inference.interrupted'), True)
 
 
+class RetryLeaveBeforeFirstPortionTest(ProviderStandCase):
+    SCRIPT = ([{'fail': 'reset'}],)
+    OVERRIDES = {**FAST_RETRY, ('generation', 'retry_policy'): 'leave'}
+
+    async def test_policy_leave_before_the_first_portion_leaves_no_message(self):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        ok = await self.wait_for(lambda: self.requests, 5.0)
+        self.assertTrue(ok)
+        await self.quiet(0.5)
+        self.assertEqual(self.answers(agent), [], 'ошибка до первой порции — пустое сообщение ответа удаляется')
+
+
 class RejectedTest(ProviderStandCase):
     SCRIPT = ([{'fail': 'http_400'}],)
     OVERRIDES = FAST_RETRY
@@ -325,3 +340,40 @@ class ChainTest(ProviderStandCase):
         await self.generate(agent)
         self.assertEqual(self.requests[-1][2], 'dummy://second')
         self.assertEqual([self.text_of(m) for m in self.answers(agent)], ['from second'])
+
+
+class DiscoveryTest(ProviderStandCase):
+    """Вердикт 9 к отчёту 2.2: селекция не кешируется, кешируется только список моделей поставщика — со сроком
+    `[knowledge].models_ttl_sec` и перезапросом, если модели не нашлось (раз за срок: промах не дёргает акт на каждой
+    генерации)."""
+    SETTINGS_TAIL = provider_section('lab', base_url='dummy://lab', models=('lab-*',), found=('lab-small', 'lab-big'))
+
+    async def test_the_list_lives_for_its_term(self):
+        selector = {'provider': 'lab', 'model': {'name': 'lab-big'}}
+        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [selector]),))
+        for turn in range(3):
+            await self.generate(agent, f'turn {turn}', turn + 1)
+        self.assertEqual(self.requests[-1][3], 'lab-big', 'модель — из ответа поставщика')
+        self.assertEqual(len(self.listings), 1, 'список живёт свой срок')
+
+    async def test_a_missing_model_asks_again_once_per_term(self):
+        selector = {'provider': 'lab', 'model': {'name': 'lab-huge'}}
+        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [selector, 'dummy']),))
+        for turn in range(3):
+            await self.generate(agent, f'turn {turn}', turn + 1)
+        self.assertEqual(self.requests[-1][3], 'dummy-model', 'не нашлось — дальше по цепочке')
+        self.assertEqual(len(self.listings), 2, 'промах — один перезапрос за срок, не на каждую генерацию')
+
+
+class DiscoveryTermTest(DiscoveryTest):
+    OVERRIDES = {('knowledge', 'models_ttl_sec'): 0}
+
+    async def test_the_list_lives_for_its_term(self):
+        selector = {'provider': 'lab', 'model': {'name': 'lab-big'}}
+        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [selector]),))
+        for turn in range(3):
+            await self.generate(agent, f'turn {turn}', turn + 1)
+        self.assertGreaterEqual(len(self.listings), 3, 'срок истёк — опрос на каждой генерации')
+
+    async def test_a_missing_model_asks_again_once_per_term(self):
+        pass                                               # двойник класса: здесь проверяется только срок

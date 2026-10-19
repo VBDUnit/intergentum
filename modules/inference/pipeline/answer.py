@@ -6,6 +6,11 @@
 первого); нативный вызов — отдельным чанком эталонного синтаксиса ядра с `inference.call_id` и штампом; вызов с
 неразбираемыми аргументами — текстом в поле `content` и WARNING; рассуждения — с подписью и штампом.
 
+Сообщение ответа рождается пустым в момент отправки (`open` сразу после успешного `begin`; вердикт 1 к отчёту 2.2):
+место ответа занято, всё, что придёт в ленту во время потока, ляжет ниже. На паузе мира лента не меняется — рождение
+откладывается до первой вставки после снятия. Ответ без единой порции (сбой до первой порции, пустой ответ, обрыв,
+выгрузка) следов не оставляет: пустое сообщение удаляется.
+
 М-5: сообщение рождается с `inference.token_receiving = true`; перещёлкивание в `false` — вместе с паспортом
 `inference.usage` одной операцией меты, последним изменением. Ключи — полулокальные инференса (вердикт И5)."""
 from kernel.activities import MessageNotFoundError
@@ -18,8 +23,8 @@ from modules.inference.providers.families.base import call_arguments
 
 TOKEN_RECEIVING_KEY = 'inference.token_receiving'
 INTERRUPTED_KEY = 'inference.interrupted'
-# CANON-QUESTION: реестр 120 и арх §15 держат `inference.usage` локальным, вердикт И5 (ТЗ 2.2) — полулокальным; М-5
-# требует паспорт и перещёлкивание ОДНОЙ операцией меты, а одна операция пишет одну область — ключ здесь полулокальный.
+# Полулокальный (вердикт 2 к отчёту 2.2): М-5 требует паспорт и перещёлкивание ОДНОЙ операцией меты, а одна операция
+# пишет одну область.
 USAGE_KEY = 'inference.usage'
 
 
@@ -31,7 +36,15 @@ class AnswerWriter:
         self._stamp = stamp
         self._anchor = anchor
         self.message_id = None
+        self.received = False                   # пришла ли хоть одна порция в сообщение
         self._field = None                      # поле хвостового чанка
+
+    def open(self):
+        """Рождение пустого ответа при отправке; на паузе мира — позже, первой вставкой."""
+        if self.message_id is not None or not self._alive() or self._ctx.kernel_is_world_paused_atomic() \
+                or not self._ctx.kernel_activity_exists_atomic(self._agent):
+            return
+        self.message_id = self._born(self._message(()))
 
     def apply(self, events):
         if not self._alive():
@@ -51,11 +64,25 @@ class AnswerWriter:
         """М-5: паспорт и перещёлкивание одной операцией меты — последнее изменение сообщения."""
         if self.message_id is None or not self._alive():
             return
+        if not self.received:
+            self.discard()
+            return
         message = self._ctx.kernel_get_message_atomic(self._agent, self.message_id)
         pairs = [(TOKEN_RECEIVING_KEY, False), (USAGE_KEY, usage or {})]
         if interrupted:
             pairs.append((INTERRUPTED_KEY, True))
         message.meta.set_many(AREA_SEMILOCAL, pairs)
+
+    def discard(self):
+        """Пустой ответ — следов в ленте нет (порций не было: удалять нечего, кроме места)."""
+        message_id, self.message_id = self.message_id, None
+        if message_id is None or self.received or not self._alive() \
+                or not self._ctx.kernel_activity_exists_atomic(self._agent):
+            return
+        try:
+            self._ctx.kernel_remove_message_atomic(self._agent, message_id)
+        except MessageNotFoundError:
+            pass                                    # сообщение уже убрали (сжатие, правка) — удалять нечего
 
     def _chunk(self, field, text, extra=()):
         chunk = TextChunk(text)
@@ -64,20 +91,22 @@ class AnswerWriter:
             chunk.meta.set(AREA_SEMILOCAL, key, value)
         return chunk
 
+    def _message(self, chunks):
+        message = Message(chunks, author=self._agent)
+        message.meta.set(AREA_SEMILOCAL, TOKEN_RECEIVING_KEY, True)
+        return message
+
     def _put(self, chunk, *, concatenate=False):
         if self.message_id is None:
-            message = Message((chunk,), author=self._agent)
-            message.meta.set(AREA_SEMILOCAL, TOKEN_RECEIVING_KEY, True)
-            self.message_id = self._born(message)
+            self.message_id = self._born(self._message((chunk,)))
         else:
             self._ctx.kernel_append_chunk_atomic(self._agent, self.message_id, chunk, concatenate=concatenate)
+        self.received = True
 
     def _born(self, message):
-        """Ответ ложится сразу за последним сообщением, которое видела генерация, — не в конец ленты: реплики, пришедшие
-        во время потока, остаются ниже ответа, и догоняющая генерация их видит (иначе правило хвоста-ассистента
-        оставило бы их без ответа навсегда). Якорь исчез — в конец."""
-        # CANON-QUESTION: арх §6.2 шаг 4 — «kernel_add_message_atomic» (в конец); с правилом хвоста v26.55 это теряет
-        # реплики, пришедшие между запросом и первой порцией. Здесь — вставка после якоря; вопрос — в отчёте захода 2.2.
+        """Ответ ложится сразу за последним сообщением, которое видел запрос: в обычном случае это конец ленты; реплика,
+        проскочившая между снимком ленты и рождением ответа, остаётся ниже ответа — её увидит догоняющая генерация
+        (триггер «после конца потока ниже ответа — чужое»). Якорь исчез — в конец."""
         if self._anchor is not None:
             try:
                 return self._ctx.kernel_insert_message_after_atomic(self._agent, self._anchor, message)

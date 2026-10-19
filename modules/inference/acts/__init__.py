@@ -16,7 +16,8 @@ ACTS = (
     ('inference.generation.finish', generation.finish, (ActArgument('talon'), ActArgument('mode')),
      'закрыть поток: completed — дочитан, abort — «достаточно» провайдеру'),
     ('inference.models.list', generation.models_list,
-     (ActArgument('family'), ActArgument('dialect'), ActArgument('base_url'), ActArgument('token', secret=True)),
-     'список моделей провайдера'),
+     (ActArgument('family'), ActArgument('dialect'), ActArgument('base_url'), ActArgument('options'),
+      ActArgument('token', secret=True)),
+     'список моделей провайдера: семейство, диалект, адрес, опции, токен → имена'),
 )
 SYNC_CLASS = ASYNC

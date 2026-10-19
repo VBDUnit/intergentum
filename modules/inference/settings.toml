@@ -136,8 +136,14 @@ history = "drop"
 delta_decay = 0.8
 #@ title = { ru = "Порог снапа дельт", en = "Delta snap threshold" }
 #@ help = { ru = "Дельта меньше по модулю — ключ удаляется из меты.", en = "A delta smaller in magnitude — the key leaves the meta." }
-#@ default = 0.001
-delta_snap = 0.001
+#@ default = 0.05
+delta_snap = 0.05
+
+[knowledge]
+#@ title = { ru = "Срок списка моделей поставщика, с", en = "Provider model list lifetime, s" }
+#@ help = { ru = "Сколько живёт список моделей, полученный опросом поставщика, для селекторов-словарей. Модели не нашлось — список перезапрашивается раз за срок.", en = "How long the model list obtained by asking the provider lives for dictionary selectors. A missing model asks again once per lifetime." }
+#@ default = 905
+models_ttl_sec = 905
 
 [metrics]
 #@ title = { ru = "Размер кольца усреднения", en = "Averaging ring size" }

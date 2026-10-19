@@ -42,12 +42,15 @@ POLICY_SAME = 'same'
 POLICY_CHAIN = 'chain'
 POLICY_LEAVE = 'leave'
 HALF_DROP = 'drop'
+#: Исход попытки «поток кончился, а ответа нет»: по тому же якорю не повторяется (лента та же — ответ мира тот же).
+KIND_EMPTY = 'empty'
 ECONOMY_KEY = 'inference.economy_level'
 
 
 async def run(ctx, agent_id, token):
-    """Круги генерации, пока гейт взводил перепроверку. Провалившаяся серия запоминает последнее сообщение, которое
-    видела (якорь): перепроверка по той же ленте серию не повторяет — новых событий ленты не было, ответ мира тот же."""
+    """Круги генерации, пока гейт взводил перепроверку. Провалившаяся серия и пустой ответ запоминают последнее
+    сообщение, которое видел запрос (якорь): перепроверка по той же ленте их не повторяет — новых событий ленты не было,
+    ответ мира тот же."""
     failed_at = None
     epoch = state.EPOCH.get()
     try:
@@ -72,15 +75,18 @@ def _release(agent_id):
 
 async def _generate(ctx, agent_id, failed_at):
     """Одна генерация с политикой ретрая: кандидаты — цепочка селекторов; попытка — `_attempt`. Возврат — якорь
-    провалившейся серии (`None` — серии не было или она удалась)."""
+    провалившейся серии или пустого ответа (`None` — серии не было или она удалась)."""
     if ctx.kernel_is_world_paused_atomic():
         gate.park(ctx, agent_id)                         # пауза мира: новая генерация — после снятия
         return None
     if not gate.wants_generation(ctx, agent_id):
         return None
     activity = ctx.kernel_get_activity_atomic(agent_id)
-    if selection.wants_discovery(activity):
-        await selection.discover(ctx)
+    now = bank.now(ctx)
+    fresh = await selection.discover(ctx, selection.lists_to_refresh(ctx, activity, now), now)
+    again = selection.lists_to_ask_again(ctx, activity, fresh)
+    if again:
+        await selection.discover(ctx, again, now, on_miss=True)
     candidates, reason = selection.chain(ctx, activity)
     if not candidates:
         ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.provider_unavailable',
@@ -96,6 +102,8 @@ async def _generate(ctx, agent_id, failed_at):
         if failure is None:
             return None
         kind, error, message_id, anchor = failure
+        if kind == KIND_EMPTY:
+            return anchor
         if kind in retry.FINAL:
             _refused(ctx, agent_id, provider, model, kind, error)
             return anchor
@@ -211,8 +219,10 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
     record = state.StreamRecord(talon, ctx.kernel_create_stopwatch_atomic(state.SETTINGS.generation.watchdog_timeout_sec))
     state.STREAMS.set(agent_id, record)
     meter = bank.Meter(ctx, provider.name, model, bank.now(ctx))
-    events.publish(ctx, events.AFTER_SEND, {**send, 'sent_at': meter.started})
     writer = AnswerWriter(ctx, agent_id, stamp, anchor, alive=lambda: state.EPOCH.get() == epoch)
+    writer.open()                                        # ответ рождается при отправке (на паузе — после снятия)
+    record.message_id = writer.message_id
+    events.publish(ctx, events.AFTER_SEND, {**send, 'sent_at': meter.started})
     context_tokens = sum(send['tokens'][part] for part in ('tools', 'system', 'messages'))
     stream = _Stream(ctx, agent_id, record, writer, meter, common)
     mode = MODE_ABORT
@@ -251,15 +261,16 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
             _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_PAUSE_OVERFLOW)
             return None
         passport = meter.passport(bank.now(ctx))
-        writer.finish(passport)
+        received = writer.received
+        writer.finish(passport)                          # без единой порции — пустое сообщение удаляется
         _closed(ctx, agent_id, stamp, passport, context_tokens, interrupted=False)
         sampling.drift(activity, state.SETTINGS.sampling)
         events.publish(ctx, events.AFTER_RECEIVE_COMPLETED, {**common, 'message_id': writer.message_id,
                                                              'usage': passport})
-        return None
+        return None if received else (KIND_EMPTY, None, None, anchor)
     except OSError as error:
         kind = retry.classify(error, quirks)
-        if writer.message_id is not None:
+        if writer.received:
             ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.stream_interrupted',
                                      f'поток генерации оборван ответом мира: {type(error).__name__} '
                                      f'(агент {agent_id.value})')
@@ -318,10 +329,10 @@ class _Stream:
         pending = self.queued + list(items)
         self.queued = []
         self._bytes = 0
-        received = self._writer.message_id is not None
+        received = self._writer.received
         self._writer.apply(pending)
-        if not received and self._writer.message_id is not None:
-            self._record.message_id = self._writer.message_id
+        self._record.message_id = self._writer.message_id
+        if not received and self._writer.received:
             events.publish(self._ctx, events.BEFORE_RECEIVE, {**self._common, 'message_id': self._writer.message_id,
                                                               'ttft_ms': self._meter.ttft_ms})
 

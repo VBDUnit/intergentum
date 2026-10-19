@@ -116,6 +116,40 @@ class StreamTest(InferenceStandCase):
         self.assertNotIn('inference.usage', mine[-2])
 
 
+class BornAtSendTest(InferenceStandCase):
+    """Вердикт 1 к отчёту 2.2: ответ рождается пустым в момент отправки, дописывается порциями; всё, что пришло в ленту
+    во время потока, ложится ниже ответа и после конца потока будит агента (триггер «после EOS ниже ответа — чужое»)."""
+    SCRIPT = ([{'stall': 0.4}, {'content': 'ok'}],)
+
+    async def test_the_answer_is_born_empty_at_send_and_late_replies_lie_below(self):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        ok = await self.wait_for(lambda: self.answers(agent), 5.0)
+        self.assertTrue(ok, 'ответ рождается до первой порции')
+        answer = self.answers(agent)[0]
+        self.assertEqual(answer.chunks, (), 'рождается пустым')
+        self.assertIs(self.meta_of(answer).get('inference.token_receiving'), True)
+        self.assertEqual(self.feed(agent)[-1].id, answer.id, 'ложится в конец ленты')
+        self.add(agent, 'late')
+        await self.settle(agent, answers=2)
+        texts = [self.text_of(m) for m in self.feed(agent)]
+        self.assertEqual(texts, ['hi', 'ok', 'late', 'ok'], 'реплика во время потока — ниже ответа и с ответом')
+        self.assertEqual(self.request()['messages'][-1]['content'], 'late')
+
+
+class EmptyAnswerTest(InferenceStandCase):
+    SCRIPT = ([],)
+
+    async def test_a_stream_without_a_single_portion_leaves_no_message(self):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        ok = await self.wait_for(lambda: self.requests, 5.0)
+        self.assertTrue(ok)
+        await self.quiet(0.5)
+        self.assertEqual(self.answers(agent), [], 'пустой ответ следов в ленте не оставляет')
+        self.assertEqual(len(self.requests), 1)
+
+
 class UnifiedViewTest(InferenceStandCase):
     SCRIPT = ([{'content': 'Calling.'},
                {'tool_call': {'id': 'call_1', 'name': 'read_file', 'arguments': {'path': '/a'}}},

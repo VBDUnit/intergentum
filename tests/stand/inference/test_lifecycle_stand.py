@@ -143,7 +143,7 @@ class SnapshotReassessTest(LifecycleStandCase):
         agent = self.agent()
         self.add(agent, 'hi')
         await self.wait_for(lambda: self.requests)
-        frame = self.snapshot_i(self.kernel)                 # поток открыт, первой порции ещё нет: ответа в ленте нет
+        frame = self.snapshot_i(self.kernel)                 # поток открыт, первой порции нет: ответ в ленте пустой
         await self.load_world(self.kernel, frame)
         ok = await self.wait_for(lambda: len(self.requests) >= 2 and [self.text_of(m) for m in self.answers(agent)]
                                  == ['ok'], 5.0)
@@ -159,9 +159,22 @@ class UnloadMidStreamTest(LifecycleStandCase):
     async def test_unload_closes_the_stream_with_m5(self):
         agent = self.agent()
         self.add(agent, 'hi')
-        await self.wait_for(lambda: self.answers(agent))
+        await self.wait_for(lambda: self.answers(agent) and self.answers(agent)[0].chunks)   # первая порция пришла
         await self.kernel.kernel_shutdown_async(0)
         meta = self.meta_of(self.answers(agent)[0])            # снимок ленты — после выгрузки
         self.assertIs(meta.get('inference.token_receiving'), False, 'М-5 и при выгрузке')
         self.assertIs(meta.get('inference.interrupted'), True)
+        self.assertEqual(self.errors(), [])
+
+
+class UnloadBeforeFirstPortionTest(LifecycleStandCase):
+    SCRIPT = ([{'stall': 5}, {'content': 'ok'}],)
+    OVERRIDES = {**FAST, ('generation', 'watchdog_timeout_sec'): 30}
+
+    async def test_unload_removes_the_empty_answer(self):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        await self.wait_for(lambda: self.answers(agent))
+        await self.kernel.kernel_shutdown_async(0)
+        self.assertEqual(self.answers(agent), [], 'ни одной порции — пустой ответ удаляется и при выгрузке')
         self.assertEqual(self.errors(), [])

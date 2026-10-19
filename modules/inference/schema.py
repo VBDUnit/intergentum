@@ -51,7 +51,7 @@ class GenerationSettings:
 @dataclasses.dataclass
 class SamplingSettings:
     delta_decay: float = 0.8
-    delta_snap: float = 0.001
+    delta_snap: float = 0.05
 
 
 @dataclasses.dataclass
@@ -71,6 +71,11 @@ class ThinkingSettings:
 
 
 @dataclasses.dataclass
+class KnowledgeSettings:
+    models_ttl_sec: float = 905
+
+
+@dataclasses.dataclass
 class MetricsSettings:
     averager_count: int = 128
     economy_default_cloud: int = 1
@@ -86,4 +91,5 @@ class InferenceSettings:
     render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
     thinking: ThinkingSettings = dataclasses.field(default_factory=ThinkingSettings)
     metrics: MetricsSettings = dataclasses.field(default_factory=MetricsSettings)
+    knowledge: KnowledgeSettings = dataclasses.field(default_factory=KnowledgeSettings)
     sampling: SamplingSettings = dataclasses.field(default_factory=SamplingSettings)

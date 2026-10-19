@@ -141,7 +141,7 @@ class AbortTest(ToolsStandCase):
     async def test_abort_stops_the_stream_without_retry(self):
         agent = self.agent()
         self.add(agent, 'hi')
-        await self.wait_for(lambda: self.answers(agent))
+        await self.wait_for(lambda: self.answers(agent) and self.answers(agent)[0].chunks)   # первая порция пришла
         self.assertIs(await self.call_async('inference_abort_generation', agent), True)
         answer = self.answers(agent)[0]
         meta = self.meta_of(answer)
