@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро: события «взяли паузу» / «сняли паузу» (вердикт 12 к отчёту 2.2)
-tz = "TZ_kernel_pause_events"                     # ТЗ TZ_phase2/TZ_kernel_pause_events.md
+area = "modules"                                  # модули: 2.2 — модуль инференса
+tz = "TZ_phase2_02_inference"                     # заход 2.2 (TZ_phase2/TZ_phase2_02_inference.md), чистовик
