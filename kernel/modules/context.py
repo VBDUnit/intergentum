@@ -230,7 +230,7 @@ class ModuleContext:
     @async_door
     async def kernel_read_settings_text_async(self, target):
         """Текст файла настроек модуля (`target` — имя) либо ядра (`None`) целиком со штампом (заход К-1; тулы
-        настроек базовых тулов). Секреты в тексте не замаскированы — маску кладёт тул до ленты."""
+        настроек базовых тулов). Текст отдаётся как есть, без маскирования (вердикт 19.10: маски нет)."""
         return await self._invoke_async(self._manager.kernel_read_settings_text_async, target)
 
     @async_door

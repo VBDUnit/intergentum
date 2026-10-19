@@ -41,6 +41,7 @@ from kernel.channels.uplink import StdioHandleContext
 from kernel import system_acts
 from kernel.acts import names as act_names
 from kernel.acts import scope as acts_scope
+from kernel.entities.identifiers import RoomId
 from kernel.entities.random import process_random_bytes
 from kernel.events import FORM_SYNC, EventPayload, declare_event_kind
 from kernel.events.model import SCOPE_UNDER_LOCK
@@ -622,7 +623,8 @@ class KernelChannelManager(KernelSubsystem):
         """Запрос модулю другого мира (приложение 06b §2.4): `kind` — «модуль.вид» с префиксом **любого** модуля
         (чужой модуль в другом мире — это и есть межмодульный разговор через миры; в своём мире — публичные функции);
         виды ядра закрыты; охват — `tree` или `world` (адресат — идентичность мира текстом из ответов прежних запросов
-        или нагрузки «прибыла»). Ответы — как у `kernel_request_async`: по мирам, `missing`, `pending`; мир без
+        или нагрузки «прибыла», либо `RoomId` удалённой комнаты этого мира — ядро переводит его в идентичность её
+        мира по каналу комнаты; комната ещё не доложилась — `NoRouteError`). Ответы — как у `kernel_request_async`: по мирам, `missing`, `pending`; мир без
         обработчика отвечает ошибкой «вид неизвестен» (`ReplyError`). Дверь ведёт в акты каналов — проверка
         ограничения вызвавшего до отправки (§2.2)."""
         self._module_kind_prefix(kind, 'запрос модулю')
@@ -646,6 +648,17 @@ class KernelChannelManager(KernelSubsystem):
             box.offer(reply, source)
         return found
 
+    def _world_of_room(self, room_id):
+        """Идентичность мира удалённой комнаты по её каналу (вердикт 19.10, отчёт 2.6 ч. II: модуль адресует комнатой,
+        ядро переводит в мир); канала нет или комната ещё не доложилась — `NoRouteError`."""
+        for channel in self.world_channels():
+            if channel.room_id == room_id:
+                if channel.peer_identity is None:
+                    raise NoRouteError(f'комната {room_id.value} ещё не доложилась о своём мире: адресовать некуда '
+                                       f'(повтор запроса — дело клиента)')
+                return channel.peer_identity
+        raise NoRouteError(f'комната {room_id.value} — не удалённая комната этого мира (канала нет): адресовать некуда')
+
     def _prepare_request(self, kind, payload, scope, target, deadline, reply):
         if not isinstance(kind, str) or not kind:
             raise ValueError('вид запроса — непустая строка')
@@ -653,6 +666,8 @@ class KernelChannelManager(KernelSubsystem):
             raise ValueError(f'охват запроса — один из {SCOPES}, получено {scope!r}')
         if scope == SCOPE_WORLD and target is None:
             raise ValueError(f'запрос охватом «{SCOPE_WORLD}» требует адресата')
+        if scope == SCOPE_WORLD and isinstance(target, RoomId):
+            target = self._world_of_room(target)
         if deadline is None:
             deadline = self._request_deadline
         request = WorldRequest(process_random_bytes(REQUEST_ID_BYTES), self._identity, scope, target, kind, payload,

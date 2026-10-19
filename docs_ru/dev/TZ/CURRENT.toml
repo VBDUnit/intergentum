@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модули: 2.6 часть II — стенд и код basic_tools
+area = "kernel"                                   # ядро по вердиктам 19.10 к отчёту 2.6 ч. II (временно, на один коммит)
 tz = "TZ_phase2_06_basic_tools"                   # заход 2.6 (TZ_phase2/TZ_phase2_06_basic_tools.md), часть II

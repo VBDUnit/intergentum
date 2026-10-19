@@ -841,8 +841,8 @@ class KernelModuleManager(KernelSubsystem):
     async def kernel_read_settings_text_async(self, target):
         """Текст файла настроек целиком (`target` — имя модуля либо `None` — ядро) с комментариями и разметкой как есть:
         BOM и стиль переводов строк — в штампе, текст с `\\n`; штамп — для `expect` записи; `changed_since_start` — файл
-        писался дверями ядра после старта (значения ждут перезапуска). Секреты не маскируются — это дело тула, который
-        отдаёт текст в ленту (канон базовых тулов `read_settings`). Актами от имени вызывающего."""
+        писался дверями ядра после старта (значения ждут перезапуска). Текст — как есть, без маскирования (вердикт 19.10:
+        маски нет; `read_settings` базовых тулов отдаёт его в ленту целиком). Актами от имени вызывающего."""
         path = self._settings_text_path(target)
         data = await self._settings_files.read_bytes_async(path)
         if data is None:

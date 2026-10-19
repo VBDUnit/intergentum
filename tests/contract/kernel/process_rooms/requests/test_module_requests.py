@@ -108,6 +108,30 @@ class ModuleRequestHandlersTest(RequestsAsyncContractCase):
         outcome = await task
         self.assertIsInstance(outcome.replies[A], ReplyError)
 
+    async def test_world_request_takes_a_remote_room_id_as_the_address(self):
+        """Вердикт 19.10 (отчёт 2.6 ч. II): модуль думает комнатами — адресат охвата `world` может быть id удалённой
+        комнаты; ядро переводит его в идентичность мира по каналу комнаты; комната ещё не доложилась — «маршрута нет»."""
+        from kernel.channels.errors import NoRouteError
+        from kernel.entities.identifiers import RoomId
+        room_id = RoomId.generate()
+        _a, peer_a = self.world(self.kernel, 'a', room_id=room_id)
+        with as_module('alpha'), self.assertRaises(NoRouteError) as caught:
+            await self.channels.kernel_request_module_async('beta.ask', None, scope=SCOPE_WORLD, target=room_id, deadline=1.0)
+        self.assertIn(room_id.value, str(caught.exception))
+        peer_a.send_object(report(A))
+        await self.wait_for(lambda: self.channels.route(A) is not None)
+        with as_module('alpha'):
+            task = asyncio.ensure_future(self.channels.kernel_request_module_async('beta.ask', {'q': 2}, scope=SCOPE_WORLD,
+                                                                             target=room_id, deadline=1.0))
+        unit = await peer_a.next_unit_async(lambda unit: is_request(unit, 'beta.ask'))
+        self.assertEqual(unit.value.target, A, 'на провод уходит идентичность мира, не id комнаты')
+        peer_a.send_object(reply_to(unit.value, A, result='b-ok'))
+        outcome = await task
+        self.assertEqual(outcome.replies, {A: 'b-ok'})
+        with as_module('alpha'), self.assertRaises(NoRouteError):
+            await self.channels.kernel_request_module_async('beta.ask', None, scope=SCOPE_WORLD, target=RoomId.generate(),
+                                                            deadline=1.0)
+
     async def test_restricted_caller_cannot_request_and_kernel_kinds_are_closed(self):
         channel_a, _peer_a = self.world(self.kernel, 'a')
         with as_module('tool_module'), allowed_acts_scope(()):

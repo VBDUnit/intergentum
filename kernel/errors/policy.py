@@ -11,7 +11,11 @@ noncritical = "log"
 tool_body_error = "log"
 ```
 
-Нет файла или строки — умолчания 080 §4: критический виновник → `shutdown`, некритический → `log`. Разбор — до сборки
+Нет файла или строки — умолчания 080 §4: критический виновник → `shutdown`, некритический → `log`; **исключение —
+классы одного исполнения** (`EXECUTION_KINDS`: тело тула, проверка запуска, настройка корневой, акт, эффектор, публичная
+функция, фоновая задача): у них и критический виновник → `log` — сбой одного вызова завершает этот вызов ошибкой, а не
+систему (вердикт архитектора 19.10 к отчёту 2.6 ч. II: критичность модуля решает, стартует ли мир без него, а не
+судьбу мира при каждой ошибке его тула). Файл политик перекрывает и это. Разбор — до сборки
 ядра (файл читает `main`); не по форме — `ErrorPoliciesError` с местом. Перекрытие для модуля, которого нет в этой
 конфигурации, — не ошибка: состав модулей меняется, а файл политик тот же.
 """
@@ -26,6 +30,10 @@ NONCRITICAL = 'noncritical'
 SECTIONS = ('kinds', 'modules')
 #: Умолчания концепта 080 «Политики реакции».
 DEFAULTS = types.MappingProxyType({CRITICAL: ErrorAction.SHUTDOWN, NONCRITICAL: ErrorAction.LOG})
+#: Классы одного исполнения: сбой касается вызова, не работоспособности модуля — умолчание `log` в обеих колонках.
+EXECUTION_KINDS = frozenset((ErrorKind.TOOL_BODY_ERROR, ErrorKind.TOOL_LAUNCH_CHECK_ERROR, ErrorKind.ROOM_CONFIGURE_ERROR,
+                             ErrorKind.ACT_ERROR, ErrorKind.EFFECTOR_ERROR, ErrorKind.PUBLIC_FUNCTION_ERROR,
+                             ErrorKind.BACKGROUND_TASK_ERROR))
 
 
 class ErrorPoliciesError(ValueError):
@@ -90,7 +98,7 @@ class ErrorPolicies:
 
     def action(self, kind, culprit, *, critical):
         """Действие для класса `kind`, виновника `culprit` и его критичности: модульное перекрытие → классовая колонка →
-        умолчание."""
+        умолчание (у классов одного исполнения — `log` независимо от критичности)."""
         kind = ErrorKind(kind)
         override = self.modules.get(culprit.casefold())
         if override is not None and kind in override:
@@ -99,4 +107,6 @@ class ErrorPolicies:
         configured = self.kinds.get(kind)
         if configured is not None and column in configured:
             return configured[column]
+        if kind in EXECUTION_KINDS:
+            return ErrorAction.LOG
         return DEFAULTS[column]
