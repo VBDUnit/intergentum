@@ -4,7 +4,7 @@
 
 | Вид | Имён |
 |---|---|
-| Функции ядра | 306 |
+| Функции ядра | 305 |
 | Классы ядра | 30 |
 | Глобальные переменные ядерного сегмента | 5 |
 | Акты внешнего взаимодействия | 123 |
@@ -18,7 +18,7 @@
 | Настройки | 415 |
 | Оповещения | 193 |
 | Модули | 43 |
-| **Конфликты** | **42** |
+| **Конфликты** | **40** |
 
 ### Пропущено по правилам
 
@@ -239,8 +239,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_materialize_snapshot_async` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:278, kernel/modules/protocol.py:51, kernel/snapshots/manager.py:648 |  |
 | `kernel_module_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:316, kernel/modules/manager.py:706, kernel/modules/protocol.py:68 |  |
 | `kernel_normalize_type_hint_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_043_multimodal.md, docs_ru/canon/architecture/modules/architecture_module_archives.md, docs_ru/canon/architecture/modules/architecture_module_documents.md, docs_ru/canon/architecture/modules/architecture_module_gui.md, docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md, docs_ru/canon/architecture/modules/architecture_module_universal_access.md | kernel/modules/context.py:1131, kernel/modules/protocol.py:406, kernel/multimodal/manager.py:391 |  |
-| `kernel_notify` | docs_ru/canon/concept/kernel/concept_040_kernel.md | — | без классового постфикса |
-| `kernel_notify_atomic` | — | kernel/modules/context.py:214, kernel/modules/protocol.py:24, kernel/notifications.py:76 |  |
+| `kernel_notify_atomic` | docs_ru/canon/concept/kernel/concept_040_kernel.md | kernel/modules/context.py:214, kernel/modules/protocol.py:24, kernel/notifications.py:76 |  |
 | `kernel_open_world_channel_non_atomic` | — | kernel/channels/manager.py:235 |  |
 | `kernel_parse_assertion_tree_non_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | kernel/modules/context.py:970, kernel/modules/protocol.py:340, kernel/rules/engine.py:245 |  |
 | `kernel_parse_text_template_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:627, kernel/modules/context.py:404, kernel/modules/protocol.py:106 |  |
@@ -2033,8 +2032,6 @@ _канонические имена по именам арх-доков_
 - `kernel_handle_loop_exception_non_atomic` — есть в коде (kernel/errors/manager.py:171), нет в доках
 - `kernel_handle_uncaught_exception_non_atomic` — есть в коде (kernel/errors/manager.py:164), нет в доках
 - `kernel_is_world_paused_atomic` — есть в коде (kernel/globals/manager.py:536, kernel/modules/context.py:867, kernel/modules/protocol.py:295), нет в доках
-- `kernel_notify` — функция ядра без классового постфикса (`000`: таких не существует)
-- `kernel_notify_atomic` — есть в коде (kernel/modules/context.py:214, kernel/modules/protocol.py:24, kernel/notifications.py:76), нет в доках
 - `kernel_open_world_channel_non_atomic` — есть в коде (kernel/channels/manager.py:235), нет в доках
 - `kernel_retire_tools_of_async` — есть в коде (kernel/tools/manager.py:579), нет в доках
 - `kernel_run_under_world_lock_long_atomic` — есть в коде (kernel/world_lock/manager.py:310), нет в доках

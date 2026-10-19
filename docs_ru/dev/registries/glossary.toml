@@ -206,7 +206,6 @@ kernel_function = [
     "kernel_materialize_snapshot_async",
     "kernel_module_exists_atomic",
     "kernel_normalize_type_hint_atomic",
-    "kernel_notify",
     "kernel_notify_atomic",
     "kernel_open_world_channel_non_atomic",
     "kernel_parse_assertion_tree_non_atomic",
@@ -1914,7 +1913,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 306
+kernel_function = 305
 kernel_class = 30
 global_variable = 5
 act = 123
@@ -1928,4 +1927,4 @@ meta_key = 71
 setting = 415
 notification = 193
 module = 43
-conflicts = 42
+conflicts = 40
