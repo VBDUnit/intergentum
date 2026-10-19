@@ -13,7 +13,8 @@
 """
 import ast
 
-from tools.lint.core import AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_SYNC, Rule, Violation, dotted
+from tools.lint.core import (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULE_LIBS, AREA_MODULES, AREA_SYNC, Rule,
+                             Violation, dotted)
 
 SRC_006_5 = 'architecture_006_sync_primitives §5 (составные операции — методами коллекции, никогда замком снаружи)'
 SRC_006_2 = 'architecture_006_sync_primitives §2 (вердикт v26.53-gd: always_wait не существует; sanity — минимум)'
@@ -170,7 +171,7 @@ RULE_SYNC_PRIVATE = Rule(
     'не обход',
     _check_sync_private_access)
 RULE_CONSTANT_SANITY = Rule(
-    'constant_sanity', SRC_006_2, (AREA_SYNC, AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES),
+    'constant_sanity', SRC_006_2, (AREA_SYNC, AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_MODULE_LIBS),
     'константный sanity (lambda: True или функция «return True»): это always_wait под другим именем; минимум — '
     'holders_alive_sanity(замок) или предикат владельца',
     _check_constant_sanity)

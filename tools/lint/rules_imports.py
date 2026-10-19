@@ -12,15 +12,21 @@ import sys
 
 from tools.lint import outside_world_whitelist as whitelist
 from tools.lint.core import (
-    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_LAUNCH, AREA_MODULES, AREA_SYNC, AREA_TESTS, ALL_AREAS, SYSTEM_AREAS,
+    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_LAUNCH, AREA_MODULE_LIBS, AREA_MODULES, AREA_SYNC, AREA_TESTS, ALL_AREAS,
+    SYSTEM_AREAS,
     Rule, Violation, dotted, import_nodes, is_under,
 )
 
 #: Области, где код системы живёт по полным правилам: без голых потоков и без двери наружу мимо актов.
-NO_THREADS_AREAS = (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_LAUNCH)
+NO_THREADS_AREAS = (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_MODULE_LIBS, AREA_LAUNCH)
 #: Где запрещён внешний мир напрямую: всё, кроме тел встроенных актов, слоя примитивов и точек входа процессов
 #: (`launch/` — до-ядерный код: актов ещё нет, канон 070 §2 шаг 3).
-NO_WORLD_AREAS = (AREA_KERNEL, AREA_MODULES)
+NO_WORLD_AREAS = (AREA_KERNEL, AREA_MODULES, AREA_MODULE_LIBS)
+#: Где чужие текстовые форматы (`json`, `base64`) запрещены вне границы чужого протокола: вся система, кроме либ
+#: модулей — либы реализуют внешние форматы (документы, 3D, архивы; часть из них JSON-подобные) и вшивают ресурсы
+#: (шрифты) в base64; запрет плашки п.5 на это не распространяется (ТЗ `TZ_kernel_lint_module_libs` §2, вердикт
+#: архитектора 19.10). Либа, заведшая JSON своим внутренним форматом обмена, — дело ревью, не правила.
+FOREIGN_FORMAT_AREAS = tuple(area for area in SYSTEM_AREAS if area != AREA_MODULE_LIBS)
 
 #: Поточная тропа подтверждений мирового лока — единственное узаконенное исключение правила о голых
 #: примитивах (`006` §«поточная тропа»: «Ревьюерам и линтерам: НЕ "чинить"»). Служебные рамки
@@ -392,6 +398,8 @@ def _check_third_party(unit):
     stdlib = set(sys.stdlib_module_names)
     for node, name in _imports(unit.tree):
         root = name.split('.')[0]
+        if root == unit.lib_name:
+            continue                      # либа по своему абсолютному имени — диагноз даёт lib_self_contained
         if root and root not in stdlib and root not in REPO_PACKAGES:
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_THIRD_PARTY, root))
     return out
@@ -592,7 +600,8 @@ RULE_ACT_BODY_IMPORT = Rule(
     'актов, имя акта — из kernel/acts/names.py',
     _check_act_body_import)
 RULE_KERNEL_LIB_FROM_MODULES = Rule(
-    'kernel_lib_from_modules', 'architecture_040_kernel §6.3 (либы ядра модулям напрямую звать нельзя)', (AREA_MODULES,),
+    'kernel_lib_from_modules', 'architecture_040_kernel §6.3 (либы ядра модулям напрямую звать нельзя)',
+    (AREA_MODULES, AREA_MODULE_LIBS),
     'модуль импортирует либу ядра (kernel.lib) напрямую: чистые утилиты ядра — для кода ядра; модулю — дверь '
     'kernel_*_atomic поверх либы, нет двери — просить её у ядра',
     _check_kernel_lib_from_modules)
@@ -603,7 +612,7 @@ RULE_META_RAW_IN_MODULES = Rule(
     _check_meta_raw_doors)
 RULE_KERNEL_SCOPE_OUTSIDE_KERNEL = Rule(
     'kernel_scope_outside_kernel', 'architecture_041_acts §5 (ядро под чужим кадром — только перечнем мест ядра)',
-    (AREA_MODULES,),
+    (AREA_MODULES, AREA_MODULE_LIBS),
     'модуль открывает участок «ядро от своего имени» (acting_as_kernel_scope): это подмена идентичности; места ядра '
     'перечислены в KERNEL_SCOPE_SITES, модулю такого участка нет',
     _check_kernel_scope_outside_kernel)
@@ -671,12 +680,12 @@ RULE_SERIALIZER = Rule(
     'чужая сериализация: внутри системы одна — своя бинарная 078; байты в ней живут байтами',
     _check_forbidden_serializers)
 RULE_JSON = Rule(
-    'json_outside_protocol', SRC_078, SYSTEM_AREAS,
+    'json_outside_protocol', SRC_078, FOREIGN_FORMAT_AREAS,
     'json вне границы чужого протокола: JSON живёт только там, где его требует чужая сторона (конфиги '
     'и конверты MCP, HTTP-API провайдеров, текст вызовов тулов от модели); внутри системы — 078',
     _check_json_scope)
 RULE_BASE64 = Rule(
-    'base64_outside_protocol', SRC_078, SYSTEM_AREAS,
+    'base64_outside_protocol', SRC_078, FOREIGN_FORMAT_AREAS,
     'base64 вне границы чужого протокола: внутри системы байты живут байтами, кодировать их в текст '
     'незачем; на чужой границе (data-URI, inline-данные MCP и HTTP) он неизбежен — и только там',
     _check_base64_scope)
@@ -700,7 +709,7 @@ RULE_SYNC_WORLD = Rule(
     'World, данного при создании; прямые вопросы к ОС — только в sync/os_world.py и sync/processes.py',
     _check_sync_world)
 RULE_GLOBALS_SEGMENT = Rule(
-    'globals_segment_outside_acts', SRC_GLOBALS, NO_WORLD_AREAS,
+    'globals_segment_outside_acts', SRC_GLOBALS, (AREA_KERNEL, AREA_MODULES),
     'сегмент глобальных переменных мимо актов: разделяемая память — внешняя среда; читать, писать, создавать и '
     'удалять переменные — только актами global.var.* (обёртки kernel_global_* зовут их же)',
     _check_globals_segment)

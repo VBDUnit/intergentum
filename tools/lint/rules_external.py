@@ -18,7 +18,7 @@ import ast
 import functools
 import os
 
-from tools.lint.core import (AREA_EXTERNAL, AREA_MODULES, EXTERNAL_DIR, Rule, Violation, call_name,
+from tools.lint.core import (AREA_EXTERNAL, AREA_MODULES, EXTERNAL_DIR, MODULE_AREAS, Rule, Violation, call_name,
                              has_external_mark, is_external_rel, scan_fragments)
 
 SRC_EXTERNAL = 'TZ_phase1_11d_multimodal_manager §1 п.11–14 (код внешней среды в модулях; до правки концепта 041)'
@@ -235,16 +235,16 @@ def _check_class_reference(unit):
 
 
 RULE_FRAGMENT_SHAPE = Rule(
-    'external_fragment_shape', SRC_EXTERNAL, (AREA_MODULES,),
+    'external_fragment_shape', SRC_EXTERNAL, MODULE_AREAS,
     'участок внешней среды не по форме', _check_fragment_shape, external=True, world=True)
 RULE_NO_KERNEL = Rule(
-    'external_no_kernel', SRC_EXTERNAL, (AREA_EXTERNAL, AREA_MODULES),
+    'external_no_kernel', SRC_EXTERNAL, (AREA_EXTERNAL,) + MODULE_AREAS,
     'код внешней среды поднимает ядро системы', _check_no_kernel, external=True, world=True)
 RULE_BOUNDARY = Rule(
-    'external_boundary', SRC_EXTERNAL, (AREA_MODULES,),
+    'external_boundary', SRC_EXTERNAL, MODULE_AREAS,
     'код системы лезет в код внешней среды мимо ссылки «класс внешней среды»', _check_boundary, external=True, world=True)
 RULE_CLASS_REFERENCE = Rule(
-    'external_class_reference', SRC_EXTERNAL, (AREA_MODULES,),
+    'external_class_reference', SRC_EXTERNAL, MODULE_AREAS,
     'ссылка «класс внешней среды» не ведёт к классу сеанса внешней среды', _check_class_reference, external=True, world=True)
 
 RULES = [RULE_FRAGMENT_SHAPE, RULE_NO_KERNEL, RULE_BOUNDARY, RULE_CLASS_REFERENCE]

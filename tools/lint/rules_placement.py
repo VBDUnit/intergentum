@@ -10,7 +10,7 @@
 import ast
 
 from tools.lint.core import (
-    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_SYNC,
+    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULE_LIBS, AREA_MODULES, AREA_SYNC, MODULE_AREAS,
     Rule, Violation, dotted, module_functions,
 )
 
@@ -111,7 +111,7 @@ def _check_cross_module_import(unit):
             parts = name.split('.')
             if parts[0] != AREA_MODULES or len(parts) < 2:
                 continue
-            if unit.area == AREA_MODULES and parts[1] == own:
+            if unit.area in MODULE_AREAS and parts[1] == own:
                 continue
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_CROSS_IMPORT, name))
     return out
@@ -137,7 +137,7 @@ RULE_MODULE_CLASS = Rule(
     'класс-обёртка модуля: модуль — питоновский модуль буквально, наследовать и оборачивать нечего',
     _check_no_module_class)
 RULE_CROSS_IMPORT = Rule(
-    'cross_module_import', SRC_060, (AREA_MODULES, AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_SYNC),
+    'cross_module_import', SRC_060, (AREA_MODULES, AREA_MODULE_LIBS, AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_SYNC),
     'прямой импорт чужого модуля: ядро не зависит от модулей никогда, а модуль ходит к соседу только '
     'публичной функцией по обязательной процедуре (загружен? есть? сигнатура?)',
     _check_cross_module_import)

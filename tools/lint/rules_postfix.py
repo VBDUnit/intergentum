@@ -9,7 +9,7 @@
 import ast
 
 from tools.lint.core import (
-    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_SYNC,
+    AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULE_LIBS, AREA_MODULES, AREA_SYNC,
     Rule, Violation, call_name, decorator_names, dotted, module_functions, own_nodes, param_names, postfix_of,
 )
 
@@ -255,11 +255,11 @@ RULE_ENTITY_METHOD_POSTFIX = Rule(
     'публичный метод живой сущности ядра без классового постфикса: метод объекта — операция ядра, класс читается из имени; чтение неизменяемого поля — свойство',
     _check_entity_method_postfix)
 RULE_KERNEL_PREFIX = Rule(
-    'kernel_prefix_outside_kernel', SRC_000_NAMES, (AREA_MODULES, AREA_SYNC),
+    'kernel_prefix_outside_kernel', SRC_000_NAMES, (AREA_MODULES, AREA_MODULE_LIBS, AREA_SYNC),
     'префикс kernel_ вне ядра: по нему отличают функции микроядра от тулов и публичных функций',
     _check_kernel_prefix_outside)
 RULE_KERNEL_CLASS = Rule(
-    'kernel_class_prefix_outside_kernel', SRC_000_NAMES, (AREA_MODULES, AREA_SYNC),
+    'kernel_class_prefix_outside_kernel', SRC_000_NAMES, (AREA_MODULES, AREA_MODULE_LIBS, AREA_SYNC),
     'класс с префиксом Kernel вне ядра: префикс — привилегия ядра, по нему видно критическую подсистему',
     _check_kernel_class_outside)
 

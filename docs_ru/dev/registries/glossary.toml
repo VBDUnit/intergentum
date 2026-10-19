@@ -23,7 +23,6 @@ kernel_function = [
     "kernel_attach_world_channel_atomic",
     "kernel_begin_block_read_atomic",
     "kernel_block_act_atomic",
-    "kernel_block_process_spawn_atomic",
     "kernel_broadcast_async",
     "kernel_broadcast_atomic",
     "kernel_broadcast_received_atomic",
@@ -299,7 +298,6 @@ kernel_function = [
     "kernel_try_render_text_non_atomic",
     "kernel_unblock_act_atomic",
     "kernel_unblock_acts_of_atomic",
-    "kernel_unblock_process_spawn_atomic",
     "kernel_unload_module_async",
     "kernel_unregister_all_public_functions_of_atomic",
     "kernel_unregister_public_function_atomic",
@@ -1929,7 +1927,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 316
+kernel_function = 314
 kernel_class = 30
 global_variable = 5
 act = 123
@@ -1943,4 +1941,4 @@ meta_key = 71
 setting = 415
 notification = 192
 module = 43
-conflicts = 44
+conflicts = 40

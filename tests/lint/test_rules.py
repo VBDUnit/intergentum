@@ -92,6 +92,7 @@ REL_BY_RULE = {
     'descriptor_channel_no_open': ('kernel/transport/channel.py', 'kernel/transport/channel.py'),
     'module_work_clock_act': ('modules/demo/state.py', 'modules/demo/state.py'),
     'module_deadline_by_hand': ('modules/demo/state.py', 'modules/demo/state.py'),
+    'lib_self_contained': ('modules/demo/lib/demolib/core.py', 'modules/demo/lib/demolib/core.py'),
 }
 
 

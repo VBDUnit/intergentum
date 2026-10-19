@@ -21,6 +21,12 @@ AREA_SYNC = 'sync'                  # слой примитивов синхро
 AREA_KERNEL = 'kernel'              # ядро
 AREA_KERNEL_ACT_BODIES = 'kernel/acts/builtin'   # тела встроенных актов: единственная дверь наружу
 AREA_MODULES = 'modules'            # модули
+#: Либы модулей — `modules/<модуль>/lib/<либа>/` (ТЗ `TZ_kernel_lint_module_libs`; решение архитектора 19.10): наш код,
+#: но не код модуля — самостоятельная библиотека (свой репозиторий, в модуль кладётся копия), которая ничего не знает
+#: о системе. Доктрина системы на ней действует; правила об устройстве модуля и о сущностях системы — нет (они
+#: срабатывали бы ложно на её собственных полях `_items` и классах `…Module`). Файл прямо в `lib/` без своего пакета —
+#: код модуля, как и был.
+AREA_MODULE_LIBS = 'modules/lib'
 AREA_TOOLS = 'tools'                # оснастка РАЗРАБОТКИ системы (не тулы агентов — те в modules/*/tools/)
 AREA_TESTS = 'tests'                # тесты
 AREA_LAUNCH = 'launch'              # точки входа процессов — до-ядерный код (канон 070 §2; вердикт при сдаче 1.11в)
@@ -29,7 +35,9 @@ AREA_LAUNCH = 'launch'              # точки входа процессов �
 AREA_EXTERNAL = 'external_environment'
 
 #: Код самой системы: здесь действуют все запреты канона без скидок.
-SYSTEM_AREAS = (AREA_SYNC, AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_LAUNCH)
+SYSTEM_AREAS = (AREA_SYNC, AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULES, AREA_MODULE_LIBS, AREA_LAUNCH)
+#: Код под `modules/`: модули и их либы — там, где разметка внешней среды и небезопасных модулей общая.
+MODULE_AREAS = (AREA_MODULES, AREA_MODULE_LIBS)
 #: Оснастка разработки. Вердикт архитектора (фаза 0, заход 01): `tools/` и `tests/` — не система;
 #: им можно то, что системе нельзя (печать на экран, чтение переменных окружения).
 DEV_AREAS = (AREA_TOOLS, AREA_TESTS)
@@ -41,6 +49,8 @@ ALL_AREAS = SYSTEM_AREAS + DEV_AREAS
 FIXTURES_PREFIX = 'tests/lint/'
 #: Разметка кода внешней среды: папка на любой глубине модуля, пометка файла в шапке, метки участка.
 EXTERNAL_DIR = 'external_environment'
+#: Папка либ модуля (навык `modules` §3): `modules/<модуль>/lib/<либа>/…` — область либ.
+LIB_DIR = 'lib'
 EXTERNAL_FILE_MARK = '# external-environment'
 FRAGMENT_BEGIN = '# begin-external-environment-fragment'
 FRAGMENT_END = '# end-external-environment-fragment'
@@ -153,8 +163,8 @@ class FileUnit:
         self.text = text
         self.lines = text.splitlines()
         self.tree = tree
-        self.fragments, self.fragment_errors = scan_fragments(self.lines) if area == AREA_MODULES else ((), ())
-        self.unsafe = area == AREA_MODULES and unsafe_modules_allowed() and is_unsafe_module_rel(rel)
+        self.fragments, self.fragment_errors = scan_fragments(self.lines) if area in MODULE_AREAS else ((), ())
+        self.unsafe = area in MODULE_AREAS and unsafe_modules_allowed() and is_unsafe_module_rel(rel)
 
     @property
     def root(self):
@@ -184,6 +194,11 @@ class FileUnit:
         """Имя модуля, которому принадлежит файл, или `None`."""
         parts = self.rel.split('/')
         return parts[1] if len(parts) > 2 and parts[0] == AREA_MODULES else None
+
+    @property
+    def lib_name(self):
+        """Имя пакета либы модуля (`modules/demo/lib/demolib/core.py` → `demolib`) или `None` — файл не в либе."""
+        return self.rel.split('/')[3] if is_module_lib_rel(self.rel) else None
 
 
 def scan_fragments(lines):
@@ -226,12 +241,21 @@ def is_external_rel(rel):
     return parts[0] == AREA_MODULES and EXTERNAL_DIR in parts[:-1]
 
 
+def is_module_lib_rel(rel):
+    """Файл лежит внутри пакета либы модуля: `modules/<модуль>/lib/<либа>/<…>.py` (пакет обязателен — файл прямо в
+    `lib/` принадлежит модулю)."""
+    parts = rel.split('/')
+    return len(parts) >= 5 and parts[0] == AREA_MODULES and parts[2] == LIB_DIR
+
+
 def area_of(rel):
     """Область файла по его пути от корня репозитория; `None` — файл вне областей кода."""
     if rel.startswith(FIXTURES_PREFIX):
         return None
     if rel.startswith('kernel/acts/builtin/'):
         return AREA_KERNEL_ACT_BODIES
+    if is_module_lib_rel(rel):
+        return AREA_MODULE_LIBS
     top = rel.split('/')[0]
     return top if top in (AREA_SYNC, AREA_KERNEL, AREA_MODULES, AREA_TOOLS, AREA_TESTS, AREA_LAUNCH) else None
 
@@ -259,7 +283,7 @@ def parse(path, rel, area):
     """Разобрать один файл в `FileUnit`; синтаксическая ошибка — не наше дело, пусть падает громко."""
     with open(path, encoding='utf-8') as f:
         text = f.read()
-    if area == AREA_MODULES and (is_external_rel(rel) or has_external_mark(text.splitlines())):
+    if area in MODULE_AREAS and (is_external_rel(rel) or has_external_mark(text.splitlines())):
         area = AREA_EXTERNAL
     return FileUnit(path, rel, area, text, ast.parse(text, filename=rel))
 
