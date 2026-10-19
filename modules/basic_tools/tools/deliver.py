@@ -109,10 +109,15 @@ def deliver_payload(target_id, author_id, text, chunks):
 
 def delivery_answer(outcome, target_id, seconds):
     """Ответ тула по переписи ответов миров: доставлено в мире X / ни в одном мире / к сроку ответили не все."""
+    errors = []
     for world, reply in outcome.replies.items():
+        name = world.text if hasattr(world, 'text') else str(world)
         if isinstance(reply, dict) and reply.get('found'):
-            name = world.text if hasattr(world, 'text') else str(world)
             return texts.text('delivered_world', world=name, details=f'{target_id.value}:{reply.get("message")}')
+        if not isinstance(reply, dict):
+            errors.append(texts.text('world_error', world=name, error=reply))
+    if errors:
+        return texts.refusal('not_anywhere', target=target_id.value) + '; ' + '; '.join(errors)
     silent = [str(source) for source in outcome.missing] + ([f'+{outcome.pending}'] if outcome.pending else [])
     if silent:
         state.CTX.kernel_notify_atomic(SEVERITY_INFO, 'basic_tools.delivery_timeout',

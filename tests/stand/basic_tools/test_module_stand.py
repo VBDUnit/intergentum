@@ -23,7 +23,9 @@ REQUIRED = {'send_message', 'cancel_wait', 'send_to_parent', 'send_to_parent_age
 ONLY_DIRECT = {'send_message_interroom', 'send_to_all_interroom', 'edit_message_interroom', 'delete_message_interroom',
                'change_language', 'read_settings', 'write_settings'}
 #: Настроечные тулы — внешние до вердикта по канон-вопросу (двери настроек ядра зовут файловые акты под ограничением вызвавшего).
-EXTERNAL = {'send_message_interroom', 'send_to_all_interroom', 'change_language', 'read_settings', 'write_settings'}
+#: Все `_interroom` — внешнее взаимодействие (вердикт 19.10: комната бывает в другом процессе) плюс тулы настроек.
+EXTERNAL = {'send_message_interroom', 'send_to_all_interroom', 'edit_message_interroom', 'delete_message_interroom',
+            'change_language', 'read_settings', 'write_settings'}
 FEED_EDITING = {'search_feed', 'edit_message', 'delete_message', 'edit_message_interroom', 'delete_message_interroom'}
 WRAPS = {'run_in_background', 'tool_room'}
 

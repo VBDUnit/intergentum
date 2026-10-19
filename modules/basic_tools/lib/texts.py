@@ -44,6 +44,7 @@ BANK = {
     'delivered_world': {'ru': 'доставлено в мире {world}: {details}', 'en': 'delivered in world {world}: {details}'},
     'worlds_silent': {'ru': 'адресата {target} нет в ответивших мирах, а к сроку {seconds} с не ответили: {silent}',
                       'en': 'no answering world has {target}, and these did not answer within {seconds} s: {silent}'},
+    'world_error': {'ru': 'мир {world} ответил ошибкой: {error}', 'en': 'world {world} answered with an error: {error}'},
     'request_refused': {'ru': 'запрос мирам отклонён ядром: {error}',
                         'en': 'the request to the worlds was refused by the kernel: {error}'},
     'delivered_all_worlds': {'ru': 'доставлено: здесь — {local}; по мирам — {worlds}',

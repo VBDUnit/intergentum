@@ -261,6 +261,11 @@ def copy_tree(source, target, **kwargs):
     return shutil.copytree(source, target, **kwargs)
 
 
+def ignore_patterns(*patterns):
+    """Фильтр `ignore=` для `copy_tree` по шаблонам имён (`shutil.ignore_patterns`)."""
+    return shutil.ignore_patterns(*patterns)
+
+
 # --- дескрипторы ------------------------------------------------------------------------------------------------
 
 def pipe():
