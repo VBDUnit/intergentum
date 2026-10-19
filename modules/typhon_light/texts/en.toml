@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Variable service texts bank of the TyphonLight module (English). Kernel renderer variant syntax: {a|b}.
+# No wording names the protection mechanism, its counters or ceilings (arch II.3.3).
+
+[templates]
+reminder = "{Reminder|Keep in mind|Note}: {this is not real Python|the language only looks like Python}. There is no `import`, `lambda`, `class`, `try`/`except`; `def` is top level only, a function is not a value, there are no closures."
+stopped = "{The script was stopped|Execution was interrupted}: too much work, too much data or too long a run. {Simplify the algorithm or reduce the input data|Cut the number of steps or the amount of data}."
+internal = "{Internal execution error|The executor failed}: no result was produced. The script itself is not at fault."
+regex_syntax_hint = "{The pattern itself seems to be wrong|The pattern is malformed}: it can be checked on its own with the re_check_syntax tool."

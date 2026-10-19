@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`calculate` (арх §7, семья вычислений): посчитать выражение или выполнить короткий алгоритм на Typhon.
+
+Вывод `print` идёт в ленту тула по мере работы — сообщениями с меткой `import`; в конце дублируется в финальное
+сообщение отдельным блоком с потолком `[limits].max_console_chars` (лента тула умирает с активностью, наружу уезжает
+только ответ). Значение: строка — текстом, байты — бинарным чанком (`bin`, подсказки типа нет), кортеж — поэлементно
+по порядку (арх §6). К каждому ответу — короткое напоминание «это не CPython» из банка вариантов. Остатка запаса в
+ответе нет ни числом, ни словами (арх §7).
+
+Аргумента `inputs` пока нет: его YAML разбирается строгим YAML ядра, а двери к нему у модулей ещё нет (заявка
+ядру — в отчёте захода). Описание с промптом языка библиотеки собирается в `init` (`build_descriptor`)."""
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL
+from modules.typhon_light import run, state, texts
+from modules.typhon_light.lib import typhon_light as lib
+from modules.typhon_light.tools.common import (CONTEXT_ARGUMENT, DEFAULT_TIMEOUT, IMPORT_KEY, META, MODULE, argument,
+                                               failure_text, imported, own_activity)
+
+NAME = 'calculate'
+
+
+def _value_parts(value):
+    if isinstance(value, tuple):
+        parts = []
+        for item in value:
+            parts.extend(_value_parts(item))
+        return parts
+    if isinstance(value, bytes):
+        return [state.CTX.kernel_create_binary_chunk_from_bytes_atomic(value, type_hint=None, extension='bin')]
+    if isinstance(value, str):
+        return [value]
+    return [repr(value)]
+
+
+def _output_block(output):
+    text = ''.join(output)
+    if not text:
+        return []
+    limit = state.SETTINGS.limits.max_console_chars
+    if len(text) > limit:
+        text = text[:limit] + texts.text('output_cut', limit=limit)
+    return [texts.text('output_block', output=text)]
+
+
+async def calculate(expression, context=None):
+    activity_id = own_activity().id
+    ctx = state.CTX
+
+    def on_output(piece):
+        message = Message((TextChunk(piece),))
+        message.meta.set(AREA_GLOBAL, IMPORT_KEY, MODULE)
+        ctx.kernel_add_message_atomic(activity_id, message)
+
+    result = await run.execute(run.code_job(expression), run.PATH_TOOL, on_output=on_output)
+    if result.ok:
+        parts = _value_parts(result.value) if result.value is not None else [texts.text('no_value')]
+    else:
+        parts = [failure_text(result.error)]
+    return imported(parts + _output_block(result.output) + [texts.variant('reminder')])
+
+
+DESCRIPTION_HEAD = {
+    'ru': 'Посчитать выражение или выполнить короткий алгоритм на Typhon — маленьком языке, похожем на Python, но это '
+          'НЕ CPython: подпрограммы урезаны; нет файлов, сети, времени и случайности. Результат — значение последнего '
+          'выражения или exit(значение); печать print видна в ответе.',
+    'en': 'Calculate an expression or run a short algorithm in Typhon, a small language that looks like Python but is '
+          'NOT CPython: subroutines are cut down; there are no files, network, time or randomness. The result is the '
+          'value of the last expression or exit(value); print output is shown in the answer.',
+}
+DESCRIPTION_MEDIUM = {
+    'ru': 'Есть: целые произвольной длины, float, Decimal, строки, байты, списки, словари, множества, кортежи; if/while/'
+          'for, списковые включения, def верхнего уровня; математика (math) и регулярные выражения (tre) без импорта.',
+    'en': 'Available: arbitrary-length int, float, Decimal, str, bytes, list, dict, set, tuple; if/while/for, list '
+          'comprehensions, top-level def; math and regular expressions (tre) without import.',
+}
+DESCRIPTION_SHORT = {'ru': 'Есть основные встроенные функции.', 'en': 'The basic built-in functions are available.'}
+#: Конструкции рендерера, которые испортили бы промпт языка внутри описания (арх 040: блоки `{{…}}` и группы
+#: вариативности); новая версия библиотеки с ними — отказ загрузки, а не молча испорченное описание.
+RENDER_MARKS = ('{{', '}}')
+
+
+def _check_prompt(prompt):
+    depth = 0
+    for char in prompt:
+        if char == '{':
+            depth += 1
+        elif char == '}':
+            depth = max(0, depth - 1)
+        elif char == '|' and depth:
+            raise ValueError('промпт языка библиотеки содержит группу вариативности рендерера ({…|…}) — описание '
+                             'calculate было бы испорчено; нужна правка библиотеки или экранирование')
+    for mark in RENDER_MARKS:
+        if mark in prompt:
+            raise ValueError(f'промпт языка библиотеки содержит «{mark}» — конструкцию рендерера ядра; описание '
+                             f'calculate было бы испорчено')
+
+
+def build_descriptor():
+    """Дескриптор `calculate` с промптом языка — собирается в `init` один раз (промпт статичен для версии библиотеки;
+    вердикт 19.10). Три уровня детализации блоком `{{#lod}}` рендерера; критичное для корректности — вне блока."""
+    prompt = lib.get_language_prompt()
+    _check_prompt(prompt)
+    description = {language: f'{DESCRIPTION_HEAD[language]}\n\n{{{{#lod}}}}{prompt}{{{{#or}}}}'
+                             f'{DESCRIPTION_MEDIUM[language]}{{{{#or}}}}{DESCRIPTION_SHORT[language]}{{{{/lod}}}}'
+                   for language in ('ru', 'en')}
+    return dict(
+        name=NAME,
+        description=description,
+        arguments=(argument('expression', 'код на Typhon: что посчитать; результат — последнее выражение либо exit(значение)',
+                            'Typhon code: what to compute; the result is the last expression or exit(value)'),
+                   CONTEXT_ARGUMENT),
+        group='typhon', external=True, meta=META, required=False, default_timeout=DEFAULT_TIMEOUT)

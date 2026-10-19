@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд TyphonLight: тулы (ТЗ §13 п.3–5): значения, вывод по ходу, метка `import`, тексты без следов механики защиты,
+одиннадцать регулярок."""
+import unittest
+
+from kernel.entities.chunks import BinaryChunk
+from tests.stand.typhon_light._support import TyphonStandCase
+
+#: Слова, по которым агент вывел бы существование расходуемого счётчика (арх II.3.3).
+LEAK_WORDS = ('serotonin', 'серотонин', 'cortisol', 'кортизол', 'limit', 'лимит', 'budget', 'бюджет', 'запас',
+              'allowance', 'remaining', 'осталось')
+
+
+class CalculateTest(TyphonStandCase):
+    async def test_string_value_output_stream_and_import_on_every_message(self):
+        feed = await self.call('calculate', expression='print("раз")\nprint("два")\n"готово"')
+        final = feed[-1]
+        self.assertEqual(final.chunks[0].text, 'готово')
+        self.assertIn('раз', self.text_of(final), 'вывод дублируется в финальное сообщение')
+        streamed = [m for m in feed[1:-1] if self.text_of(m) in ('раз\n', 'два\n')]
+        self.assertEqual(len(streamed), 2, 'вывод идёт в ленту по ходу отдельными сообщениями')
+        for message in feed[1:]:
+            self.assertTrue(self.imported(message), 'метка import на каждом сообщении с продуктом скрипта')
+        self.assert_no_warnings(self.kernel)
+
+    async def test_bytes_become_binary_chunk_and_tuple_goes_in_order(self):
+        final = await self.answer('calculate', expression='("a", b"\\x00\\x01", 3)')
+        self.assertEqual(final.chunks[0].text, 'a')
+        self.assertIsInstance(final.chunks[1], BinaryChunk)
+        self.assertEqual(final.chunks[1].extension, 'bin')
+        self.assertIsNone(final.chunks[1].type_hint)
+        self.assertEqual(final.chunks[2].text, '3')
+
+    async def test_output_in_final_message_is_capped(self):
+        self.module_state.SETTINGS.limits.max_console_chars = 10
+        final = await self.answer('calculate', expression='print("x" * 50)\n1')
+        self.assertNotIn('x' * 11, self.text_of(final))
+
+    async def test_burnout_text_is_one_and_leaks_nothing(self):
+        texts = []
+        for expression in ('while True:\n    pass', 'x = [0]\nwhile True:\n    x = x + x'):
+            feed = await self.call('calculate', expression=expression)
+            texts.append(feed[-1].chunks[0].text)
+            for message in feed:
+                lowered = self.text_of(message).casefold()
+                for word in LEAK_WORDS:
+                    self.assertNotIn(word, lowered, f'след механики защиты в ленте: {word!r}')
+        stopped = {text.split(':')[0] for text in texts}
+        self.assertEqual(len(self.notifications(self.kernel, code='typhon_light.script_stopped')), 2)
+        self.assertTrue(all('слишком много' in t or 'too much' in t for t in texts), texts)
+        self.assertLessEqual(len(stopped), 2)
+
+    async def test_python_mismatch_gives_library_text_and_reminder(self):
+        final = await self.answer('calculate', expression='lambda x: x')
+        text = self.text_of(final)
+        self.assertIn('lambda', text)
+        self.assertIn('Python', text)
+
+
+class RegexToolsTest(TyphonStandCase):
+    async def text(self, name, **arguments):
+        return self.text_of(await self.answer(name, **arguments))
+
+    async def test_eleven_regex_tools_on_typical_cases(self):
+        self.assertIn('entirely', await self.text('re_fullmatch', pattern=r'\d+', text='123'))
+        self.assertIn('as a whole', await self.text('re_fullmatch', pattern=r'\d+', text='12a'))
+        self.assertIn('«42» at 2–4', await self.text('re_search', pattern=r'\d+', text='a 42 b'))
+        self.assertIn('group y: 2024', await self.text('re_extract_groups', pattern=r'(?P<y>\d{4})', text='in 2024'))
+        self.assertIn('as a whole', await self.text('re_validate_extract', pattern=r'(\d+)', text='x1'))
+        self.assertIn('matches: 3', await self.text('re_finditer', pattern=r'\d', text='a1b2c3'))
+        self.assertIn('replacements: 2\nX-X', await self.text('re_sub', pattern=r'\d', replacement='X', text='1-2'))
+        self.assertIn('2024/05/01', await self.text('re_transform_format', pattern=r'(\d+)-(\d+)-(\d+)',
+                                                   replacement=r'\3/\2/\1', text='01-05-2024'))
+        self.assertIn('parts: 3', await self.text('re_split', pattern=',', text='a,b,c'))
+        self.assertIn('lines kept: 1\nbeta', await self.text('re_filter_lines', pattern='^b', text='alpha\nbeta'))
+        self.assertIn('lines kept: 1\nalpha', await self.text('re_filter_lines', pattern='^b', text='alpha\nbeta',
+                                                             invert='true'))
+        summary = await self.text('re_multipattern_search', patterns=r'\d;[a-z]', text='a1b2')
+        self.assertIn('pattern 1 «\\d»: matches: 2', summary)
+        self.assertIn('pattern 2 «[a-z]»: matches: 2', summary)
+        self.assertIn('valid', await self.text('re_check_syntax', pattern=r'(a|b)+'))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_pattern_error_hints_check_syntax_not_protection(self):
+        text = await self.text('re_search', pattern='(', text='x')
+        self.assertIn('re_check_syntax', text)
+        self.assertNotIn('too much', text)
+        self.assertIn('invalid', await self.text('re_check_syntax', pattern='('))
+
+    async def test_bad_arguments_are_answered_with_text(self):
+        self.assertIn('unknown flag', await self.text('re_search', pattern='a', text='a', flags='FOO'))
+        self.assertIn('integer', await self.text('re_sub', pattern='a', replacement='b', text='a', count='x'))
+
+    async def test_catastrophic_pattern_is_stopped(self):
+        text = await self.text('re_search', pattern='(a+)+$', text='a' * 60 + 'b')
+        self.assertIn('too much', text)
+
+
+if __name__ == '__main__':
+    unittest.main()

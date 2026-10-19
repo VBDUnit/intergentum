@@ -1,0 +1,264 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+
+"""
+Граница значений: перевод данных снаружи внутрь и обратно.
+
+Значения Typhon — нативные объекты Python, но НЕ любые: допустимы только целое, дробное,
+Decimal, строка, байты, логическое, «ничего», список, словарь, кортеж, множество. Неизменяемое
+множество (frozenset), изменяемые байты (bytearray), комплексные, любые объекты с методами — НЕ
+пускаются. Проверка строгая (по точному типу,
+не по подклассу), чтобы нельзя было протащить подкласс list/int со своим поведением.
+
+to_typhon — вход: рекурсивно проверяет и ПЕРЕСОБИРАЕТ структуру (отвязывая от внешних
+ссылок), списывая стресс за каждый узел (экспонента по глубине). Цикл во входных данных не
+виснет — стресс по кругу исчерпывает серотонин.
+
+from_typhon — выход: пересобирает НАШИ значения в нативные питоновские, сохраняя ссылочную
+топологию (общий объект остаётся общим, циклы конечны — память по id, зеркально to_typhon), и
+списывает стресс за обход (плата за выдачу). TyphonDict -> нативный dict, Dec -> decimal.Decimal.
+(Сериализация в байты через границу процесса — отдельный шаг слоя 8, живёт в DANGER_serialize.)
+"""
+
+import decimal                                          # только для маршалинга выхода Dec -> Decimal
+
+from .DANGER_decimal import Dec
+
+from . import DANGER_ops as ops
+from . import DANGER_dictionary as ddict
+from . import DANGER_set as sv
+from . import DANGER_lazy as _lazy
+from . import DANGER_decimal as dv
+from ..errors import TyphonError, ErrorKind
+from ..config import depth_cost
+
+# Пороги подобраны по типичным объёмам с запасом.
+#   _ЦИФРЫ_БИТ — цифры мантиссы Decimal: потолок точности 256; порог 14 бит.
+#   _ПОРЯДОК_БИТ — десятичный порядок: типично единицы, тяжело-честно сотни;
+#                  порог 14 бит. Порядок приходит ИЗВНЕ через шлюз, гейт обязателен.
+_ЦИФРЫ_БИТ = 14
+_ПОРЯДОК_БИТ = 14
+
+
+
+def _reject(obj):
+    """Отказ шлюза. Имя ПИТОНОВСКОГО класса в текст не попадает: снаружи приходят чужие
+    объекты любых классов, и называть их класс — значит рассказывать о внутреннем устройстве
+    и хоста, и библиотеки. Достаточно сказать, что тип неподдерживаемый: набор допустимых
+    типов закрыт и описан в документации (Typhon.md, раздел «Данные на входе и выходе»)."""
+    raise TyphonError(
+        ErrorKind.TYPE,
+        "a value of this type is not allowed here", debug="значение неподдерживаемого типа не допускается в Typhon")
+
+
+def to_typhon(serotonin, native, level=0, memo=None):
+    """Проверить и пересобрать пришедшее снаружи значение В НАШИ собственные (отвязав от внешних
+    ссылок: снаружи объект может измениться, внутри — нет). Стресс за
+    каждый УНИКАЛЬНЫЙ узел (depth_cost по глубине) + за содержимое скаляра + 1 за каждое РЕБРО к уже
+    виденному узлу — итого O(уникальные узлы + рёбра), а не разворот дерева.
+
+    Память `memo` (id внешнего объекта → его клон) сохраняет ТОПОЛОГИЮ: общий объект остаётся общим
+    (тот же клон), циклы конечны — клон контейнера кладём в память ДО наполнения, и обратное ребро
+    находит его уже там. Изменяемое (список, словарь) пересобирается в НОВОЕ/наш тип; кортеж — новый;
+    скаляры (неизменяемые листики) возвращаются как есть — их тождество сохраняется само (тот же
+    объект), а клонировать их в Python бессмысленно и невозможно. Чужой объект / frozenset / bytearray /
+    функция → отказ.
+    Память (memo) ключуется по тождеству объекта (id), не по значению — иначе разные объекты с
+    равным содержимым склеились бы в один."""
+    if memo is None:
+        memo = {}                                      # свежая память на каждый верхнеуровневый импорт
+    if native is None:
+        serotonin.stress(depth_cost(level))
+        return None
+    t = type(native)
+    if t is bool:                                      # скаляры-листики: возвращаем как есть
+        serotonin.stress(depth_cost(level))
+        return native
+    if t is int:
+        serotonin.stress(depth_cost(level))
+        bits = native.bit_length()                     # содержимое ≈ по числу бит
+        if bits:                                       # bit_length(0)=0 — за «узел» уже взят depth_cost
+            serotonin.stress(bits)
+        return native
+    if t is float:
+        serotonin.stress(depth_cost(level))
+        return native
+    if t is str:
+        serotonin.stress(depth_cost(level))
+        if native:                                     # len("")=0 — узел уже оплачен
+            serotonin.stress(len(native))
+        return native
+    if t is bytes:                                     # неизменяемый лист-значение, как строка (без memo)
+        serotonin.stress(depth_cost(level))
+        if native:                                     # len(b"")=0 — узел уже оплачен
+            serotonin.stress(len(native))
+        return native
+    if t is Dec:
+        serotonin.stress(depth_cost(level))
+        # значащие цифры + разрядность показателя. Показатель Dec не ограничен и снаружи мог приехать
+        # огромным; берём за него bit_length (O(1)), чтобы канал входа не нарушал инвариант «получить
+        # большую величину стоит по её размеру». Сам опасный X² при использовании гейтит stress_square.
+        serotonin.stress(1)                                  # пол: плата за сам шаг
+        serotonin.stress_magnitude(len(native.coeff), _ЦИФРЫ_БИТ)
+        serotonin.stress(len(native.coeff))                  # величина: цифры мантиссы
+        serotonin.stress_magnitude(native.exp, _ПОРЯДОК_БИТ)  # гейт по порядку
+        serotonin.stress(native.exp.bit_length())            # величина: разряды порядка
+        # Пересобираем на ТОПЛИВЕ ЗАПУСКА: операторы Dec списывают self._serotonin, а пришедший извне Dec
+        # мог нести чужое (большое/общее) серотонин — тогда операции над ним шли бы мимо серотонина запуска.
+        # Новый Dec с теми же полями привязывает всю последующую работу к нашему счётчику.
+        return Dec(serotonin, native.kind, native.sign, native.coeff, native.exp)
+    if t is decimal.Decimal:
+        # настоящий питоновский Decimal на входе → наш Dec. Идёт через ЕДИНЫЙ шлюз создания make_fin
+        # (округление до 256 значащих к чётному; >256 цифр на входе округляется, не отвергается).
+        serotonin.stress(depth_cost(level))
+        sign, digits, exp = native.as_tuple()
+        if exp == "F":                                 # бесконечность
+            return dv.make_inf(serotonin, sign)
+        if exp in ("n", "N"):                          # тихий / сигнальный NaN
+            return dv.make_nan(serotonin, sign, signaling=(exp == "N"))
+        return dv.from_components(serotonin, sign, digits, exp)   # конечное: шлюз округлит и спишет содержимое
+    # контейнеры (и неизвестное) — через память по тождеству
+    key = id(native)
+    seen = memo.get(key)
+    if seen is not None:
+        serotonin.stress(1)                                 # ребро к уже клонированному узлу
+        return seen
+    serotonin.stress(depth_cost(level))                     # первый визит узла
+    deeper = level + 1
+    if t is list:
+        clone = []
+        memo[key] = clone                              # в память ДО наполнения — ловит цикл
+        for x in native:
+            clone.append(to_typhon(serotonin, x, deeper, memo))
+        return clone
+    if t is dict:
+        clone = ddict.new(serotonin)
+        memo[key] = clone                              # ДО наполнения
+        for k, v in native.items():
+            ck = to_typhon(serotonin, k, deeper, memo)
+            ops.check_dict_key(serotonin, ck)
+            ddict.__safe__set__(clone, ck, to_typhon(serotonin, v, deeper, memo))
+        return clone
+    if t is set:
+        clone = sv.new(serotonin)
+        memo[key] = clone                              # ДО наполнения (тот же set-объект мог встретиться выше)
+        for x in native:
+            sv.add(clone, to_typhon(serotonin, x, deeper, memo))   # add сам проверит допустимость элемента
+        return clone
+    if t is tuple:
+        items = tuple(to_typhon(serotonin, x, deeper, memo) for x in native)
+        memo[key] = items                              # неизменяем: память ПОСЛЕ сборки (повторы — общие)
+        return items
+    _reject(native)
+
+
+def from_typhon(serotonin, value, level=0, memo=None):
+    """Пересобрать наше значение в нативное питоновское для выдачи наружу — ЗЕРКАЛО to_typhon.
+
+    Сохраняет ссылочную топологию: общий объект остаётся общим (тот же клон), циклы конечны —
+    клон контейнера кладём в память ДО наполнения, обратное ребро находит его уже там. Стресс за
+    выдачу: за каждый УНИКАЛЬНЫЙ узел (depth_cost по глубине) + содержимое скаляра + 1 за РЕБРО к
+    уже виденному узлу — итого O(уникальные узлы + рёбра), не разворот. Допустимые типы пересобираются,
+    чужое отвергается.
+
+    TyphonDict -> нативный dict; список/кортеж -> новые нативные; Dec -> decimal.Decimal; скаляры ->
+    как есть (их тождество сохраняется само, клонировать неизменяемый листик незачем).
+    Память (memo) ключуется по тождеству объекта (id), не по значению — иначе разные объекты с
+    равным содержимым склеились бы в один.
+    """
+    if memo is None:
+        memo = {}                                      # свежая память на каждую верхнеуровневую выдачу
+    if value is None:
+        serotonin.stress(depth_cost(level))
+        return None
+    t = type(value)
+    if t is bool:                                      # скаляры-листики: как есть
+        serotonin.stress(depth_cost(level))
+        return value
+    if t is int:
+        serotonin.stress(depth_cost(level))
+        bits = value.bit_length()                      # содержимое ≈ по числу бит
+        if bits:
+            serotonin.stress(bits)
+        return value
+    if t is float:
+        serotonin.stress(depth_cost(level))
+        return value
+    if t is str:
+        serotonin.stress(depth_cost(level))
+        if value:
+            serotonin.stress(len(value))
+        return value
+    if t is bytes:                                     # неизменяемый лист-значение, как строка (без memo)
+        serotonin.stress(depth_cost(level))
+        if value:
+            serotonin.stress(len(value))
+        return value
+    if t is Dec:
+        serotonin.stress(depth_cost(level))
+        serotonin.stress(1)                                  # пол: плата за сам шаг
+        serotonin.stress_magnitude(len(value.coeff), _ЦИФРЫ_БИТ)
+        serotonin.stress(len(value.coeff))                   # величина: цифры мантиссы
+        serotonin.stress_magnitude(value.exp, _ПОРЯДОК_БИТ)   # гейт по порядку
+        serotonin.stress(value.exp.bit_length())             # величина: разряды порядка
+        return decimal.Decimal(value.as_tuple())       # наша Dec -> питоновский Decimal
+    # контейнеры (и неизвестное) — через память по тождеству
+    key = id(value)
+    seen = memo.get(key)
+    if seen is not None:
+        serotonin.stress(1)                                 # ребро к уже собранному узлу
+        return seen
+    serotonin.stress(depth_cost(level))                     # первый визит узла
+    deeper = level + 1
+    if t is list:
+        clone = []
+        memo[key] = clone                              # в память ДО наполнения — ловит цикл/общий объект
+        for x in value:
+            clone.append(from_typhon(serotonin, x, deeper, memo))
+        return clone
+    if t is ddict.TyphonDict:
+        clone = {}
+        memo[key] = clone                              # ДО наполнения
+        for k, v in ddict.iter_pairs(value):
+            nk = from_typhon(serotonin, k, deeper, memo)
+            clone[nk] = from_typhon(serotonin, v, deeper, memo)
+        return clone
+    if t is sv.TyphonSet:
+        clone = set()
+        memo[key] = clone                              # ДО наполнения (тот же TyphonSet мог встретиться выше)
+        for x in sv.iter_items(value):
+            clone.add(from_typhon(serotonin, x, deeper, memo))
+        return clone
+    if t is tuple:
+        items = tuple(from_typhon(serotonin, x, deeper, memo) for x in value)
+        memo[key] = items                              # неизменяем: память ПОСЛЕ сборки (повторы — общие)
+        return items
+    if isinstance(value, _lazy.LazySeq):
+        # ленивое (range/enumerate/zip/reversed) — это рецепт, не данные. На выдачу наружу
+        # МАТЕРИАЛИЗУЕМ в нативный список: iter_elements берёт стресс поэлементно, поэтому огромная
+        # ленивая последовательность как результат честно умирает BURNOUT (миллиард даром не выдашь).
+        clone = []
+        memo[key] = clone                              # на случай ссылки на тот же ленивый объект
+        for x in ops.iter_elements(serotonin, value):
+            clone.append(from_typhon(serotonin, x, deeper, memo))
+        return clone
+    from . import DANGER_types as _types
+    if _types.это_тип(value):
+        # ⚠ ТИП НАРУЖУ ЕДЕТ СТРОКОЙ С ПРЕФИКСОМ: `int` → `"typhon_int"`.
+        #
+        # Отдать объект нельзя — снаружи он был бы чужим классом, а шлюз рвёт ссылки на всё
+        # внутреннее. Отдать голое `"int"` тоже нельзя: хост не отличил бы тип от обычной
+        # строки `"int"`, которую скрипт вернул намеренно.
+        #
+        # Префикс делает форму распознаваемой, не заводя нового типа на границе: это по-
+        # прежнему строка, и хост разбирает её тем же кодом, что и остальные значения.
+        return "typhon_" + value.имя
+    from . import DANGER_regex as _re      # лениво — иначе кольцо импорта (regex → convert недопустим)
+    if isinstance(value, _re.Match):
+        # Match уезжает наружу СНИМКОМ-данными (родной re.Match руками не собрать — он закрыт).
+        # depth_cost(level) уже списан выше; контент — внутри match_export. Pattern/ReModule
+        # сюда не попадают — для них ниже честный отказ (наружу не отдаём).
+        snap = _re.match_export(serotonin, value)
+        memo[key] = snap                   # тождество: один Match → один словарь (как у контейнеров)
+        return snap
+    _reject(value)
