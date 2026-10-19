@@ -248,7 +248,7 @@ class VitalActsTest(ToolsContractCase):
 
     def test_the_list_is_a_constant_of_the_acts_manager(self):
         from kernel.acts.scope import KERNEL_VITAL_ACTS
-        self.assertEqual(KERNEL_VITAL_ACTS, ('sys.time.*', 'sys.random.*', 'sys.pid', 'sys.locale', 'block.*'))
+        self.assertEqual(KERNEL_VITAL_ACTS, ('sys.time.*', 'sys.random.*', 'sys.pid', 'sys.locale', 'block.*', 'global.var.*'))
 
     def test_operation_under_a_restriction_allows_only_vital_acts(self):
         with as_module('m'), allowed_acts_scope(()):
