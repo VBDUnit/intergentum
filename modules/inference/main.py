@@ -49,9 +49,9 @@ def _public_functions(ctx):
 
 
 def _tools(ctx):
-    from modules.inference.tools import finish_task
+    from modules.inference.tools import diagnostics, finish_task, open_attachment
     names = []
-    for descriptor, body in finish_task.TOOLS:
+    for descriptor, body in finish_task.TOOLS + open_attachment.TOOLS + diagnostics.TOOLS:
         ctx.kernel_register_tool_atomic(body=body, **descriptor)
         names.append(descriptor['name'])
     state.TOOLS = tuple(names)
@@ -124,9 +124,13 @@ def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
 
 
 def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
-    from modules.inference.tools import finish_task
+    """Все пять тулов — рестарт: тело заново с теми же аргументами (идемпотентны, арх §7)."""
+    from modules.inference.tools import diagnostics, finish_task, open_attachment
+    bodies = {descriptor['name']: body for descriptor, body in
+              finish_task.TOOLS + open_attachment.TOOLS + diagnostics.TOOLS}
+    body = bodies[tool_activity.tool_name]
     arguments = dict(tool_activity.arguments)
 
     async def restarted():
-        return await finish_task.body(**arguments)
+        return await body(**arguments)
     return restarted

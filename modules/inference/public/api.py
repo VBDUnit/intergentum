@@ -3,6 +3,8 @@
 """Публичные функции инференса (арх инференса §8). Классы — самодекларация (060): селекция — долгие синхронные (деревья
 утверждений вне замка, без побочек); метрики — атомарно-быстрые (чтение снимка банка из словаря слоя, без актов и
 ожиданий)."""
+import asyncio
+
 from kernel.entities.activity import AgentActivity
 from kernel.entities.meta import AREA_GLOBAL
 from modules.inference import state
@@ -73,6 +75,36 @@ def inference_get_provider_metrics(provider):
             'failures': stats.get('failures', 0)}
 
 
+async def inference_abort_generation(activity_id):
+    """Вежливо прервать генерацию агента (стык loop_guard): поток закрывается `abort`, полученное остаётся, М-5,
+    `inference.interrupted`; ретраев нет — прерывание воля звонящего. Генерации нет — `False`."""
+    if not state.STREAMS.contains(activity_id):
+        return False                              # поток не открыт: прерывать нечего
+    found, entry = state.TASKS.try_get(activity_id)
+    if not found:
+        return False
+    ctx = state.CTX
+    _token, handle = entry
+    handle.cancel()
+    try:
+        await handle.result_async(lambda: state.CTX is ctx)
+    except asyncio.CancelledError:
+        pass                                      # отменили мы: так задача и кончается
+    return True
+
+
+def inference_get_provider_budget_info(provider):
+    """Бюджет и квоты поставщика (стык budget_control): остатки лимитов из заголовков, остывание; квоты и окна
+    подписки — что известно из настроек провайдера."""
+    known = state.PROVIDERS.get(provider)
+    if known is None:
+        raise ValueError(f'провайдера «{provider}» нет (известны: {", ".join(state.PROVIDERS.names()) or "—"})')
+    found, stats = state.PROVIDER_STATS.try_get(known.name)
+    stats = stats if found else {}
+    return {'name': known.name, 'placement': known.placement, 'rate_limits': dict(stats.get('rate_limits') or {}),
+            'cooling': bank.is_cooling(state.CTX, known.name), 'quotas': {}, 'billing': {}}
+
+
 #: (имя, делегат, описание, класс) — регистрирует `main.py`.
 FUNCTIONS = (
     ('inference_get_provider_for', inference_get_provider_for,
@@ -83,6 +115,11 @@ FUNCTIONS = (
     ('inference_can_serve', inference_can_serve,
      'может ли инференс обслужить агента: (true, None) либо (false, причина) — не агент, disable, провайдер не '
      'выбран, провайдер остывает после 429', 'non_atomic'),
+    ('inference_abort_generation', inference_abort_generation,
+     'вежливо прервать идущую генерацию агента: полученное остаётся с пометкой interrupted, повторов нет; true — '
+     'генерация была и прервана, false — генерации не было', 'async'),
+    ('inference_get_provider_budget_info', inference_get_provider_budget_info,
+     'бюджет и квоты провайдера по имени: остатки лимитов, остывание, известные квоты и расписание', 'atomic'),
     ('inference_get_metrics', inference_get_metrics,
      'снимок банка метрик агента по id активности: последняя отправка, счётчики сборки, паспорт последней генерации, '
      'разрезы по провайдеру и модели; агент ещё не генерировал — пустой словарь', 'atomic'),

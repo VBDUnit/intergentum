@@ -4,7 +4,7 @@
 контекст, настройки, провайдеры и таблица диалектов, замок генерации на активность и ручки идущих задач.
 
 Замок — `ConcurrentDict` «активность → BUSY | RECHECK» (арх §6.1): одна генерация на ленту, пачка событий во время
-генерации — одна догоняющая. Ручки задач — для отмены при удалении агента (ТЗ 2.2 И9). Банки метрик агентов и
+генерации — одна догоняющая. Ручки задач — для отмены при удалении агента (ТЗ 2.2 И9). Открытые потоки (агент → талон) — признак «генерация идёт» для прерывания снаружи. Банки метрик агентов и
 счётчики провайдеров — оперативная память (арх §9: в снимок не входят); подписки публичных событий — `EVENTS`."""
 from sync.collections_concurrent import ConcurrentDict
 
@@ -27,11 +27,12 @@ PROVIDER_STATS = ConcurrentDict('inference-provider-stats')
 SAMPLING = ()
 DROPPED = ConcurrentDict('inference-sampling-dropped')
 DISCOVERED = ConcurrentDict('inference-discovered-models')
+STREAMS = ConcurrentDict('inference-open-streams')
 
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
-    global PROVIDER_STATS, SAMPLING, DROPPED, DISCOVERED
+    global PROVIDER_STATS, SAMPLING, DROPPED, DISCOVERED, STREAMS
     CTX = None
     SETTINGS = None
     PROVIDERS = None
@@ -48,3 +49,4 @@ def reset():
     SAMPLING = ()
     DROPPED = ConcurrentDict('inference-sampling-dropped')
     DISCOVERED = ConcurrentDict('inference-discovered-models')
+    STREAMS = ConcurrentDict('inference-open-streams')

@@ -19,7 +19,7 @@ class ProviderSettings:
     models: list[str] = dataclasses.field(default_factory=lambda: ['*'])
     default_model: str = ''
     streaming: bool = True
-    economy: int = 0
+    economy: int | None = None
     sampling: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
     extra: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
 

@@ -15,6 +15,7 @@
 порция, `after_receive_completed` / `after_receive_interrupted` — конец."""
 import asyncio
 
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_DEBUG, SEVERITY_ERROR, SEVERITY_WARNING
 from modules.inference import state
 from modules.inference.build import request as request_builder
@@ -40,6 +41,7 @@ POLICY_SAME = 'same'
 POLICY_CHAIN = 'chain'
 POLICY_LEAVE = 'leave'
 HALF_DROP = 'drop'
+ECONOMY_KEY = 'inference.economy_level'
 
 
 async def run(ctx, agent_id, token):
@@ -109,6 +111,19 @@ async def _generate(ctx, agent_id, failed_at):
             return None
 
 
+def _engrave_economy(activity, provider):
+    """Уровень экономии запечатлевается в агенте один раз — при первой генерации, если роли не запечатлели при
+    рождении (арх §15, §7.5): дальше не меняется никогда (физика кешей)."""
+    found, _level = activity.meta.try_get(AREA_GLOBAL, ECONOMY_KEY)
+    if found:
+        return
+    level = provider.economy
+    if level is None:
+        metrics = state.SETTINGS.metrics
+        level = metrics.economy_default_cloud if provider.placement == 'cloud' else metrics.economy_default_local
+    activity.meta.compare_exchange(AREA_GLOBAL, ECONOMY_KEY, None, level)
+
+
 def _backoff(ctx, base, attempt):
     """Пауза перед повтором: экспонента от попытки с джиттером до +50 % (повторы многих агентов не идут стеной).
     Срок внешней среды — провайдеру наша пауза мира не указ."""
@@ -165,6 +180,7 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
         return None
     if failed_at is not None and anchor == failed_at:
         return None
+    _engrave_economy(activity, provider)
     effective = sampling.effective(ctx, agent_id, activity, provider, quirks)
     if effective:
         request['sampling'] = effective
@@ -185,6 +201,7 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
                                        serialize(request), options, provider.token)).value
     except OSError as error:
         return retry.classify(error, quirks), error, None, anchor
+    state.STREAMS.set(agent_id, talon)
     meter = bank.Meter(ctx, provider.name, model, bank.now(ctx))
     events.publish(ctx, events.AFTER_SEND, {**send, 'sent_at': meter.started})
     writer = AnswerWriter(ctx, agent_id, stamp, anchor)
@@ -231,6 +248,8 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
         _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_CANCELLED)
         raise
     finally:
+        state.STREAMS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value == talon
+                                       else (found, value))
         await ctx.kernel_get_act_atomic(FINISH).run_async(talon, mode)
 
 

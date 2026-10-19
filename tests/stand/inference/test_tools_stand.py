@@ -1,0 +1,195 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тулы и публичные функции инференса на стенде (арх инференса §7, §8, §7.4, §7.5): пять тулов в реестре с группами и
+таймаутами, ответы диагностических тулов, `open_attachment` по видимой форме чанка (своя лента, родословная, префикс
+`/mnt/feed`), прерывание генерации снаружи без ретрая, сведения о бюджете провайдера, запечатление уровня экономии."""
+from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_GLOBAL
+from kernel.entities.message import Message
+from kernel.entities.activity import AgentActivityParams
+from tests.stand.inference._support import InferenceStandCase, MODULE, TESTER, as_activity, as_module
+
+TOOLS = ('finish_task', 'open_attachment', 'get_inference_info', 'get_context_length', 'get_generation_stats')
+DIAGNOSTICS = ('get_inference_info', 'get_context_length', 'get_generation_stats')
+
+
+class ToolsStandCase(InferenceStandCase):
+    def slot_text(self, agent, tool_activity):
+        for message in self.feed(agent):
+            meta = self.meta_of(message)
+            if meta.get('answer') is True and message.author == tool_activity and message.chunks:
+                return self.text_of(message)
+        return None
+
+    async def run_tool(self, agent, name, arguments=()):
+        """Запустить тул от имени агента и дождаться заполнения его слота пересылкой (заглушка стенда)."""
+        tool = self.launch(agent, name, arguments)
+        self.put_slot(agent, tool, tool=name)
+        ok = await self.wait_for(lambda: self.slot_text(agent, tool) is not None, 5.0)
+        self.assertTrue(ok, f'слот тула {name} не заполнился: {self.dump(agent)}')
+        return self.slot_text(agent, tool)
+
+    def call(self, function, *args, kind='atomic'):
+        with as_module(TESTER):
+            door = getattr(self.kernel.modules, f'kernel_call_module_function_{kind}')
+            return door(MODULE, function, *args)
+
+    async def call_async(self, function, *args):
+        with as_module(TESTER):
+            return await self.kernel.modules.kernel_call_module_function_async(MODULE, function, *args)
+
+
+class RegistryTest(ToolsStandCase):
+    async def test_five_tools_with_groups_and_an_hour_ceiling(self):
+        with as_module(TESTER):
+            infos = {name: self.kernel.tools.kernel_find_tool_atomic(name)[0] for name in TOOLS}
+        for name in DIAGNOSTICS:
+            self.assertEqual(infos[name].group, 'diagnostics', name)
+        for name, info in infos.items():
+            self.assertEqual(info.default_timeout, 3600, name)
+            self.assertTrue(info.describe('ru') and info.describe('en'), name)
+
+    async def test_public_functions_declare_their_classes(self):
+        with as_module(TESTER):
+            declared = {info.name: info.function_class
+                        for info in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
+        expected = {'inference_get_provider_for': 'non_atomic', 'inference_get_context_window': 'non_atomic',
+                    'inference_can_serve': 'non_atomic', 'inference_abort_generation': 'async',
+                    'inference_get_metrics': 'atomic', 'inference_get_provider_metrics': 'atomic',
+                    'inference_get_provider_budget_info': 'atomic'}
+        for name, function_class in expected.items():
+            self.assertEqual(declared.get(name), function_class, name)
+
+
+class DiagnosticToolsTest(ToolsStandCase):
+    SETTINGS_TAIL = '[models.dummy-model]\ncontext_window = 1995\nmax_output = 905\n'
+
+    async def test_get_inference_info_tells_provider_model_window_and_economy(self):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        text = await self.run_tool(agent, 'get_inference_info', (('context', 'curious'),))
+        for fragment in ('dummy', 'dummy-model', '1995', '905', 'economy'):
+            self.assertIn(fragment, text)
+
+    async def test_get_context_length_counts_the_feed(self):
+        agent = self.agent()
+        self.add(agent, 'hello there')
+        await self.settle(agent)
+        text = await self.run_tool(agent, 'get_context_length')
+        self.assertIn('1995', text)
+        self.assertIn('%', text)
+
+    async def test_get_generation_stats_after_a_generation(self):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        text = await self.run_tool(agent, 'get_generation_stats')
+        self.assertIn('TTFT', text)
+        self.assertIn('generations: 1', text)
+
+    async def test_get_generation_stats_before_any_generation_says_so(self):
+        agent = self.agent()
+        text = await self.run_tool(agent, 'get_generation_stats')
+        self.assertIn('no generations yet', text)
+
+
+class OpenAttachmentTest(ToolsStandCase):
+    def attach(self, activity_id, text, *, author=None):
+        chunk = TextChunk(text)
+        message = Message((chunk,), author=author)
+        with as_module(TESTER):
+            self.acts.kernel_add_message_atomic(activity_id, message)
+        return chunk.visible_name
+
+    async def test_a_chunk_of_the_own_feed_opens_by_its_visible_form(self):
+        agent = self.agent()
+        name = self.attach(agent, 'the content of the attachment')
+        await self.settle(agent)
+        text = await self.run_tool(agent, 'open_attachment', (('file_id', name),))
+        self.assertEqual(text, 'the content of the attachment')
+
+    async def test_the_feed_prefix_is_legal(self):
+        agent = self.agent()
+        name = self.attach(agent, 'prefixed')
+        await self.settle(agent)
+        text = await self.run_tool(agent, 'open_attachment', (('file_id', f'/mnt/feed/{name}'),))
+        self.assertEqual(text, 'prefixed')
+
+    async def test_the_nearest_by_lineage_is_found_upwards(self):
+        name = self.attach(self.root, 'from the emitter')
+        await self.settle(self.root)
+        with as_activity(TESTER, self.root, self.room_id):
+            agent = self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
+            child = self.acts.kernel_get_activity_atomic(agent)
+        self.assertEqual(child.emitter_id, self.root, 'агент, рождённый корневым, — его потомок')
+        text = await self.run_tool(agent, 'open_attachment', (('file_id', name),))
+        self.assertEqual(text, 'from the emitter')
+
+    async def test_an_unknown_name_is_an_honest_error(self):
+        agent = self.agent()
+        text = await self.run_tool(agent, 'open_attachment', (('file_id', 'nothing_here.png'),))
+        self.assertIn('nothing_here.png', text)
+        self.assertIn('not found', text)
+
+
+class AbortTest(ToolsStandCase):
+    SCRIPT = ([{'content': 'one two three four five six seven eight nine ten'}],)
+    EXTRA = {'portion_delay_sec': 0.1}
+    OVERRIDES = {('generation', 'chunk_tokens'): 1}
+
+    async def test_abort_stops_the_stream_without_retry(self):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        await self.wait_for(lambda: self.answers(agent))
+        self.assertIs(await self.call_async('inference_abort_generation', agent), True)
+        answer = self.answers(agent)[0]
+        meta = self.meta_of(answer)
+        self.assertIs(meta.get('inference.interrupted'), True)
+        self.assertIs(meta.get('inference.token_receiving'), False, 'М-5 и при прерывании')
+        await self.quiet()
+        self.assertEqual(len(self.requests), 1, 'прерывание — воля звонящего, не сбой: ретрая нет')
+
+    async def test_abort_without_a_generation_is_false(self):
+        agent = self.agent()
+        self.assertIs(await self.call_async('inference_abort_generation', agent), False)
+
+
+class ProviderFactsTest(ToolsStandCase):
+    PROVIDER = 'economy = 2'
+
+    async def test_budget_info_of_a_provider(self):
+        info = self.call('inference_get_provider_budget_info', 'dummy')
+        self.assertEqual(info['name'], 'dummy')
+        self.assertIn('rate_limits', info)
+        with self.assertRaises(ValueError):
+            self.call('inference_get_provider_budget_info', 'nobody')
+
+    async def test_the_economy_level_is_engraved_at_the_first_generation(self):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        with as_module(TESTER):
+            found, level = self.acts.kernel_get_activity_atomic(agent).meta.try_get(AREA_GLOBAL,
+                                                                                   'inference.economy_level')
+        self.assertEqual((found, level), (True, 2))
+
+    async def test_an_engraved_level_is_never_changed(self):
+        agent = self.agent(meta=((AREA_GLOBAL, 'inference.economy_level', 5),))
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        with as_module(TESTER):
+            _found, level = self.acts.kernel_get_activity_atomic(agent).meta.try_get(AREA_GLOBAL,
+                                                                                    'inference.economy_level')
+        self.assertEqual(level, 5)
+
+
+class EconomyDefaultTest(ToolsStandCase):
+    async def test_the_default_economy_follows_the_placement(self):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        with as_module(TESTER):
+            _found, level = self.acts.kernel_get_activity_atomic(agent).meta.try_get(AREA_GLOBAL,
+                                                                                    'inference.economy_level')
+        self.assertEqual(level, 0, 'локальный провайдер без своего уровня — economy_default_local')

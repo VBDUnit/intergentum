@@ -22,7 +22,7 @@ class Provider:
     models: tuple
     default_model: str
     streaming: bool
-    economy: int
+    economy: int | None             # не задан — умолчание по размещению (`[metrics].economy_default_*`)
     sampling: dict
     extra: dict
 
