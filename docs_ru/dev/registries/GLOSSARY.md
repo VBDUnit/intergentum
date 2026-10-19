@@ -15,7 +15,7 @@
 | События производные | 156 |
 | События модулей | 15 |
 | Ключи меты | 71 |
-| Настройки | 416 |
+| Настройки | 415 |
 | Оповещения | 192 |
 | Модули | 43 |
 | **Конфликты** | **40** |
@@ -117,7 +117,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_delete_room_if_exists_long_atomic` | — | kernel/activities/manager.py:1481 |  |
 | `kernel_delete_room_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/canon/architecture/modules/architecture_module_compress.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md, docs_ru/canon/concept/modules/concept_module_forwarding.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:1475, kernel/modules/context.py:686, kernel/modules/protocol.py:204 |  |
 | `kernel_delete_tool_async` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:1033, kernel/modules/protocol.py:356, kernel/tools/manager.py:508 |  |
-| `kernel_delete_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/modules/context.py:1039, kernel/modules/protocol.py:358, kernel/tools/manager.py:475 |  |
+| `kernel_delete_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | kernel/modules/context.py:1039, kernel/modules/protocol.py:358, kernel/tools/manager.py:475 |  |
 | `kernel_deserialize_first_non_atomic` | — | kernel/serialization/reader.py:303 |  |
 | `kernel_deserialize_non_atomic` | docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md | kernel/serialization/reader.py:295 |  |
 | `kernel_deserialize_stream_non_atomic` | docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md | kernel/serialization/reader.py:352 |  |
@@ -1660,7 +1660,6 @@ _из §13 арх-доков модулей_
 | `search.provider_timeout_s` | docs_ru/canon/architecture/modules/architecture_module_search.md | — |  |
 | `secrets.stub_template` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `send.draft_by_default` | docs_ru/canon/architecture/modules/architecture_module_mail.md | — |  |
-| `send_message.require_content_check` | docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | — |  |
 | `server.bind` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `server.default_bind` | docs_ru/canon/architecture/modules/architecture_module_net.md | — |  |
 | `server.max_connections` | docs_ru/canon/architecture/modules/architecture_module_net.md | — |  |

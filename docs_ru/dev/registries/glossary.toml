@@ -1583,7 +1583,6 @@ setting = [
     "search.provider_timeout_s",
     "secrets.stub_template",
     "send.draft_by_default",
-    "send_message.require_content_check",
     "server.bind",
     "server.default_bind",
     "server.max_connections",
@@ -1936,7 +1935,7 @@ event_semantic = 41
 event_derived = 156
 event_module = 15
 meta_key = 71
-setting = 416
+setting = 415
 notification = 192
 module = 43
 conflicts = 40
