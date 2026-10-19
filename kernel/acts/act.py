@@ -14,11 +14,14 @@ import inspect
 from kernel.action_context import (ActionFrame, FRAME_ACT, FRAME_TOOL_BODY, KERNEL_IDENTITY,
                                    action_context_snapshot, current_identity, frame_scope)
 from kernel.acts import scope as acts_scope
-from kernel.acts.errors import ActNotAllowedError, ActNotRegisteredError, ActProtocolError, ActRefusedError
+from kernel.acts.errors import (ActBlockedError, ActNotAllowedError, ActNotRegisteredError, ActProtocolError,
+                                ActRefusedError)
 from kernel.acts.model import (ASYNC, KIND_ATOMIC, KIND_WRAPPED, PRIVATE, PUBLIC, SECRET_MASK, SYNC, ActOutcome)
 from kernel.errors.boundary import report_boundary
 from kernel.errors.kinds import ErrorKind
 from kernel.atomic import GATE_ACT, KernelGateError, act_body_scope, assert_allowed_here, in_atomic_operation
+from kernel.notifications import SEVERITY_WARNING
+from sync.collections_rw import ReadWriteDict
 
 #: Типы результата, для которых граница выхода — одна проверка типа: числа и `None` не клонируются (граница §4).
 _TRIVIAL_RESULTS = frozenset((int, float, bool, type(None)))
@@ -37,7 +40,7 @@ def wants_parameter(fn, name):
 
 def _kernel_defined(error):
     """Класс исключения объявлен в ядре или слое примитивов — это их диагностируемый отказ (хранилище глобальных
-    полно, запуск процессов заблокирован…), а не поломка: так их пишут нарочно."""
+    полно, талон неизвестен…), а не поломка: так их пишут нарочно."""
     return type(error).__module__.split('.', 1)[0] in ('kernel', 'sync')
 
 class _Shadow:
@@ -59,7 +62,7 @@ class ExternalAct:
 
     __slots__ = ('name', 'categories', 'arguments', 'sync', 'description', 'visibility', '_kind', '_owner',
                  '_manager', '_alive', '_body', '_wrapper', '_body_wants_quarantine', '_secret_positions',
-                 '_shadow', '_measured', '_frames', '_simple')
+                 '_shadow', '_measured', '_frames', '_simple', '_blocks', '_block_count')
 
     def __init__(self, manager, name, body, categories, arguments, sync, description, kind, visibility, owner,
                  wrapper=None):
@@ -83,6 +86,11 @@ class ExternalAct:
         self._frames = {}
         #: Быстрый путь тела: без обёртки, без затенения, без карантина — тело зовётся как есть.
         self._simple = wrapper is None and not self._body_wants_quarantine
+        #: Блокировка (ТЗ блокировки актов): держатели «модуль → кортеж жетонов» — словарь слоя, создаётся при первой
+        #: блокировке; `_block_count` — зеркало числа жетонов, меняется только под замком ядра (атомарные двери
+        #: менеджера), горячий путь читает одно целое поле и при нуле дальше не смотрит.
+        self._blocks = None
+        self._block_count = 0
 
     # --- паспорт ---
 
@@ -105,6 +113,10 @@ class ExternalAct:
     @property
     def is_alive(self):
         return self._alive
+
+    @property
+    def is_blocked(self):
+        return self._block_count > 0
 
     def visible_to(self, identity):
         return self.visibility == PUBLIC or self.owner == identity
@@ -134,6 +146,48 @@ class ExternalAct:
 
     def _kill(self):
         self._alive = False
+
+    # --- блокировка (служебное для менеджера; зовётся под замком ядра) ---
+
+    def _add_block(self, owner, token):
+        if self._blocks is None:
+            self._blocks = ReadWriteDict(f'acts.blocks.{self.name}')
+        self._blocks.add_or_update(owner, (token,), lambda tokens: tokens + (token,))
+        self._block_count += 1
+
+    def _remove_block(self, owner, token):
+        """`True` — жетон держателя снят; чужой или неизвестный — `False`, ничего не тронуто."""
+        if self._blocks is None:
+            return False
+        found, tokens = self._blocks.try_get(owner)
+        if not found or token not in tokens:
+            return False
+        rest = tuple(t for t in tokens if t != token)
+        if rest:
+            self._blocks.set(owner, rest)
+        else:
+            self._blocks.try_remove(owner)
+        self._block_count -= 1
+        return True
+
+    def _blocks_of(self, owner):
+        if self._blocks is None:
+            return ()
+        found, tokens = self._blocks.try_get(owner)
+        return tokens if found else ()
+
+    def _blockers(self):
+        """Имена держателей в порядке первой блокировки; без жетонов."""
+        return () if self._blocks is None else tuple(self._blocks.keys_snapshot())
+
+    def _check_blocked(self):
+        """Шаг 1б: у акта есть держатель — отказ до кадра, границы, событий и тела; WARNING надзору (вердикт В3):
+        имя акта и вызывающий, держатели не называются."""
+        if self._block_count:
+            caller = current_identity()
+            self._manager._notify(SEVERITY_WARNING, 'acts.blocked_call',
+                                  f'вызов заблокированного акта «{self.name}» (вызывающий «{caller}») отклонён')
+            raise ActBlockedError(f'акт «{self.name}» заблокирован: действие временно недоступно')
 
     def _set_shadow(self, shadow):
         self._shadow = shadow
@@ -200,6 +254,9 @@ class ExternalAct:
         if not self._alive:
             raise ActNotRegisteredError(f'акт «{self.name}» не зарегистрирован (удалён)')
         self._check_scope()
+        # Шаг 1б — блокировка (ТЗ блокировки актов §3): одно чтение поля, при нуле держателей — ничего.
+        if self._block_count:
+            self._check_blocked()
         # Шаг 2 — идентичность вызывающего из контекста и кадр «акт».
         caller = current_identity()
         with frame_scope(self._frame_for(caller)):
@@ -259,6 +316,8 @@ class ExternalAct:
         if not self._alive:
             raise ActNotRegisteredError(f'акт «{self.name}» не зарегистрирован (удалён)')
         self._check_scope()
+        if self._block_count:
+            self._check_blocked()
         caller = current_identity()
         with frame_scope(self._frame_for(caller)):
             self._gate_z10()

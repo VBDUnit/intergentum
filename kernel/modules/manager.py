@@ -35,7 +35,7 @@ from kernel.lib.validation import ValidationError, validate
 from kernel.integrity import IntegrityChecker, digest
 from kernel.modules import discovery, loader
 from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPTURE_CONTEXT, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
-                                    JOURNAL_REQUEST_HANDLER, JOURNAL_RUN_HOLD, JOURNAL_SPAWN_BLOCK, JOURNAL_STDIO_HANDLE,
+                                    JOURNAL_REQUEST_HANDLER, JOURNAL_RUN_HOLD, JOURNAL_ACT_BLOCK, JOURNAL_STDIO_HANDLE,
                                     JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
                                     ModuleContext)
 from kernel.modules.errors import (ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError, SettingsChangedError, SettingsTextError,
@@ -655,8 +655,8 @@ class KernelModuleManager(KernelSubsystem):
                 return kernel.channels.kernel_release_stdio_handle_of_atomic(record.name)
             if kind == JOURNAL_CAPTURE_CONTEXT:
                 return kernel.snapshots.kernel_release_capture_context_atomic(key)
-            if kind == JOURNAL_SPAWN_BLOCK:
-                return kernel.kernel_unblock_process_spawn_atomic(key)
+            if kind == JOURNAL_ACT_BLOCK:
+                return kernel.acts.kernel_unblock_act_atomic(key)
             if kind == JOURNAL_RUN_HOLD:
                 return kernel.activities.kernel_release_run_hold_atomic(key)
             if kind == JOURNAL_REQUEST_HANDLER:
@@ -684,6 +684,7 @@ class KernelModuleManager(KernelSubsystem):
             'assertions': kernel.rules.kernel_delete_all_assertions_of_atomic(name),
             'acts': kernel.acts.kernel_delete_all_acts_of_atomic(name),
             'shadows': kernel.acts.kernel_unshadow_all_of_atomic(name),
+            'act_blocks': kernel.acts.kernel_unblock_acts_of_atomic(name),
             'event_kinds': kernel.events.kernel_delete_event_kinds_of_atomic(name),
             'capture_contexts': kernel.snapshots.kernel_release_all_capture_contexts_of_atomic(name),
             'run_holds': sum(kernel.activities.kernel_release_run_hold_atomic(number)

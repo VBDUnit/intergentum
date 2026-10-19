@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модули: 2.6 часть II — стенд и код basic_tools
-tz = "TZ_phase2_06_basic_tools"                   # заход 2.6 (TZ_phase2/TZ_phase2_06_basic_tools.md), часть II
+area = "kernel"                                   # ядро: блокировка актов в менеджере актов (ТЗ 19.10)
+tz = "TZ_kernel_act_blocking"                     # ТЗ блокировки актов (docs_ru/dev/TZ/TZ_phase2/TZ_kernel_act_blocking.md)

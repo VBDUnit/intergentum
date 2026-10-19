@@ -53,7 +53,7 @@ from kernel.tasks import schedule_kernel_task
 from sync.atomic import Atomic
 from sync.async_floor import AsyncManualResetEvent
 from sync.base import LEVEL_COLLECTION, LEVEL_KERNEL_LOCK, holders_alive_sanity, running_loop_or_none
-from sync.collections_rw import ReadWriteQueue, ReadWriteSet
+from sync.collections_rw import ReadWriteQueue
 from sync.errors import WaitExhaustedError
 from sync.locks import Lock
 
@@ -151,9 +151,6 @@ class Kernel:
         self._executable = None
         self._kernel_hash = None
         self._kernel_environment = None
-        #: Живые блокировки запуска процессов (арх 040 §3.1): жетоны держателей; читается обёрткой `proc.spawn` без
-        #: `KernelLock` (коллекция слоя 006), меняется атомарными функциями ниже; в снимок не едет.
-        self._spawn_blocks = ReadWriteSet('kernel.spawn_blocks')
         #: Рендерер текста ядра (арх 040 §6.4): объект без состояния, реестра и жизненного цикла — не подсистема;
         #: к подсистемам обращается только при рендере, после сборки.
         self._text_renderer = TextRenderer(self)
@@ -662,24 +659,6 @@ class Kernel:
         (ядро встроено, точки входа не было). Читает модуль старта: источник корневой (`root_room`), протокол канала
         вверх, стартовое сообщение."""
         return self._launch
-
-    @atomic_operation('kernel.block_process_spawn')
-    def kernel_block_process_spawn_atomic(self):
-        """Заблокировать запуск процессов (арх 040 §3.1): жетон держателя; пока набор непуст, акт `proc.spawn`
-        отказывает. Блокировок может быть много, снимает каждый свою."""
-        while True:
-            token = process_random_bytes(16).hex()
-            if self._spawn_blocks.add(token):
-                return token
-
-    @atomic_operation('kernel.unblock_process_spawn')
-    def kernel_unblock_process_spawn_atomic(self, token):
-        """Снять блокировку по жетону: `False` — такого жетона нет (уже снята или чужой)."""
-        return self._spawn_blocks.try_remove(token)
-
-    def process_spawn_block_count(self):
-        """Число живых блокировок запуска — чтение без `KernelLock` (обёртка акта `proc.spawn` замок не держит)."""
-        return self._spawn_blocks.size()
 
     def debug_snapshot(self):
         return {'alive': self._alive, 'phase': self._phase, 'started': tuple(self._started),

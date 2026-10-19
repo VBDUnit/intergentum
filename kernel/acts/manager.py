@@ -48,6 +48,8 @@ _NAME = re.compile(r'^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+$')
 #: Алфавит категории (арх 041 §8: менеджер валидирует только алфавит).
 _CATEGORY = re.compile(r'^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$')
 _SECRET_CATEGORY = re.compile(r'^secret\.\d+$')
+#: Байт случайности на жетон блокировки акта: 16 = 128 бит, как у талонов карантина (арх 041 §5).
+BLOCK_TOKEN_BYTES = 16
 
 #: Производные события реестра (арх 041 §7; 050 §2): объявляются при импорте, типы заводит менеджер событий.
 BEFORE_REGISTER, AFTER_REGISTER = declare_operation_events('kernel_register_act_atomic')
@@ -79,6 +81,8 @@ class KernelExternalActsManager(KernelSubsystem):
         super().__init__(kernel, 'acts')
         self._registry = EntityRegistry('acts.registry')          # снимок для горячего пути публикует сам реестр
         self._quarantines = ReadWriteDict('acts.quarantines')
+        #: Жетоны блокировок (ТЗ блокировки актов): жетон → (ключ акта, держатель); сами держатели живут на акте.
+        self._block_tokens = ReadWriteDict('acts.block_tokens')
         settings = kernel.settings
         self._max_objects = settings.act_max_objects
         self._max_bytes = settings.act_max_bytes
@@ -126,6 +130,7 @@ class KernelExternalActsManager(KernelSubsystem):
             act._kill()
         self._registry.clear()
         self._quarantines.clear()
+        self._block_tokens.clear()
 
     # --- служебное ---
 
@@ -318,6 +323,7 @@ class KernelExternalActsManager(KernelSubsystem):
             raise ActRegistrationError(f'акт «{name}» принадлежит «{act.owner}»: удаляет только владелец')
         self._registry_event(BEFORE_DELETE, key, identity, 'удаление')
         act._kill()
+        self._forget_blocks(act)
         self._registry.try_remove(key)
         self._registry_event(AFTER_DELETE, key, identity, 'удаление', after=True)
 
@@ -328,8 +334,74 @@ class KernelExternalActsManager(KernelSubsystem):
         removed = self._registry.remove_where(lambda key, act: act.owner == identity and not act.is_shadowed)
         for key, act in removed:
             act._kill()
+            self._forget_blocks(act)
             self._notify(SEVERITY_WARNING, 'acts.act_auto_removed', f'акт «{key}» модуля «{module}» снят при выгрузке')
         return len(removed)
+
+    # --- блокировка актов (ТЗ блокировки актов §2–§4; вердикты 19.10) ---
+
+    def _forget_blocks(self, act):
+        """Удаляемый акт уносит свои блокировки: жетоны из индекса вон (зарегистрированный заново — не заблокирован)."""
+        if act._blocks is None:
+            return
+        for owner, tokens in act._blocks.snapshot():
+            for token in tokens:
+                self._block_tokens.try_remove(token)
+
+    @atomic_operation('acts.block')
+    def kernel_block_act_atomic(self, name):
+        """Заблокировать видимый вызывающему акт (чужой приватный неотличим от отсутствия — вердикт В1); блокируется
+        любой, включая акты жизнедеятельности ядра (вердикт В2: блокируют только модули, доверенный код). Держатель —
+        вызывающий из контекста; у одного держателя жетонов может быть несколько (разные поводы). Вернуть жетон —
+        16 байт из процессного генератора, как талоны карантина. Заблокированный акт отказывает новым вызовам
+        (`ActBlockedError`), идущие доигрывают; блокировка висит на акте и переживает затенение."""
+        owner = current_identity()
+        key = name.casefold() if isinstance(name, str) else name
+        act = self._visible(key, owner)
+        if act is None:
+            raise ActNotRegisteredError(f'акт «{name}» не зарегистрирован')
+        while True:
+            token = process_random_bytes(BLOCK_TOKEN_BYTES).hex()
+            if self._block_tokens.try_add(token, (key, owner)):
+                break
+        act._add_block(owner, token)
+        return token
+
+    @atomic_operation('acts.unblock')
+    def kernel_unblock_act_atomic(self, token):
+        """Снять свою блокировку по жетону: `True` — снята; чужой, неизвестный или уже снятый жетон — `False`, чужие
+        блокировки целы (без раскрытия, существует ли жетон)."""
+        found, record = self._block_tokens.try_get(token)
+        if not found:
+            return False
+        key, owner = record
+        if owner != current_identity():
+            return False
+        act = self._registry.get(key)
+        self._block_tokens.try_remove(token)
+        return act is not None and act._remove_block(owner, token)
+
+    @atomic_operation('acts.get_blockers')
+    def kernel_get_act_blockers_atomic(self, name):
+        """Имена модулей, держащих видимый вызывающему акт заблокированным (пусто — не заблокирован); жетонов нет."""
+        act = self._visible(name.casefold() if isinstance(name, str) else name, current_identity())
+        if act is None:
+            raise ActNotRegisteredError(f'акт «{name}» не зарегистрирован')
+        return act._blockers()
+
+    @atomic_operation('acts.unblock_all_of')
+    def kernel_unblock_acts_of_atomic(self, module):
+        """Снять все блокировки модуля (страховка выгрузки, зовёт менеджер модулей); вернуть число снятых."""
+        owner = identity_of(module)
+        count = 0
+        for token, (key, who) in self._block_tokens.snapshot():
+            if who != owner:
+                continue
+            self._block_tokens.try_remove(token)
+            act = self._registry.get(key)
+            if act is not None and act._remove_block(owner, token):
+                count += 1
+        return count
 
     @atomic_operation('acts.exists')
     def kernel_act_exists_atomic(self, name):
@@ -518,6 +590,8 @@ class KernelExternalActsManager(KernelSubsystem):
         snapshot = super().debug_snapshot()
         snapshot.update({'acts': self._registry.size(), 'quarantines': self._quarantines.size(),
                          'shadowed': sum(1 for act in self._registry.values() if act.is_shadowed),
+                         'blocked': sum(1 for act in self._registry.values() if act.is_blocked),
+                         'block_tokens': self._block_tokens.size(),
                          'calls': self._calls.get(), 'vetoes': self._vetoes.get(),
                          'protocol_errors': self._protocol_errors.get(), 'payloads_built': self._payloads_built.get(),
                          'substitutions': self._substitutions.get(), 'guard': self._guard.debug_snapshot()})

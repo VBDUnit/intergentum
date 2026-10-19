@@ -37,7 +37,7 @@ def init(ctx):
     ctx.kernel_get_or_register_act_atomic('edgy.probe.read', _act_body, ('local',), (), SYNC, 'свой ещё раз')
     ctx.kernel_register_tool_atomic('Edgy_Case', _tool_body, {'ru': 'регистр', 'en': 'case'}, (), default_timeout=0)
     ctx.kernel_delete_tool_atomic('edgy_case')
-    state.TOKEN = ctx.kernel_block_process_spawn_atomic()
+    state.TOKEN = ctx.kernel_block_act_atomic('proc.spawn')
     ctx.kernel_subscribe_atomic('module_unloading_atomic', _on_unloading, FORM_SYNC)
     return None
 

@@ -38,8 +38,10 @@ class TalonError(KeyError):
         return self.args[0] if self.args else ''
 
 
-class ProcessSpawnBlockedError(PermissionError):
-    """Запуск процессов заблокирован: набор живых блокировок ядра непуст (арх 040 §3.1; гейт `proc.spawn`)."""
+class ActBlockedError(PermissionError):
+    """Акт заблокирован (ТЗ блокировки актов §3): у акта есть хоть один держатель блокировки — новый вызов отказывает
+    на шаге 1б конвейера, до кадра, границы, событий и тела. Текст держателей не называет; кому надо — дверь
+    `kernel_get_act_blockers_atomic`."""
 
 
 class ActRefusedError(Exception):

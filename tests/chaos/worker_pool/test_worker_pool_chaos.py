@@ -4,7 +4,7 @@
 нагрузкой — задачи получают честную ошибку, пул жив и работает после снятия блокировки."""
 import asyncio
 
-from kernel.acts import ProcessSpawnBlockedError
+from kernel.acts import ActBlockedError
 from kernel.workers import RemoteWorkerError
 from tests.contract.kernel.worker_pool import samples
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, as_module, within
@@ -29,11 +29,11 @@ class WorkerPoolChaosTest(WorkerAsyncCase):
         kernel = self.make_worker_kernel()
         pool = self.pool(kernel, max_workers=2, max_free=1)
         with as_module('owner'):
-            token = kernel.kernel_block_process_spawn_atomic()
+            token = kernel.acts.kernel_block_act_atomic('proc.spawn')
         results = await within(asyncio.gather(*(pool.run_async(samples.add, (i, i)) for i in range(6)),
                                               return_exceptions=True))
-        self.assertTrue(all(isinstance(r, ProcessSpawnBlockedError) for r in results), results)
+        self.assertTrue(all(isinstance(r, ActBlockedError) for r in results), results)
         self.assertEqual(pool.worker_count(), 0, 'неудачные запуски не оставили воркеров')
         with as_module('owner'):
-            kernel.kernel_unblock_process_spawn_atomic(token)
+            kernel.acts.kernel_unblock_act_atomic(token)
         self.assertEqual(await within(pool.run_async(samples.add, (5, 5))), 10)

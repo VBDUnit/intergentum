@@ -208,13 +208,13 @@ class JournalEdgesTest(ModulesAsyncContractCase):
         journal_kinds = [kind for kind, _key in kernel.modules._registry.get('edgy').context._journal_snapshot()]
         self.assertEqual(journal_kinds.count('acts'), 1, 'чужой акт не записан, свой — один раз')
         self.assertNotIn('tools', journal_kinds, '«Edgy_Case» и «edgy_case» — одна запись, снята')
-        self.assertEqual(kernel.process_spawn_block_count(), 1)
+        with as_module('edgy'):
+            self.assertEqual(kernel.acts.kernel_get_act_blockers_atomic('proc.spawn'), ('edgy',))
         await asyncio.wait_for(kernel.kernel_shutdown_async(), DEADLINE)
         self.assertEqual(self.notifications(kernel, 'modules.auto_remove_failed'), ())
         self.assertEqual(self.notifications(kernel, 'modules.journal_gap'), ())
         removed = [n.payload for n in self.notifications(kernel, 'modules.registration_auto_removed')]
-        self.assertTrue(any('spawn_blocks' in text for text in removed), f'жетон снят за модулем: {removed}')
-        self.assertEqual(kernel.process_spawn_block_count(), 0, 'proc.spawn снова доступен')
+        self.assertTrue(any('act_blocks' in text for text in removed), f'жетон снят за модулем: {removed}')
         self.assertTrue(module_state('edgy').REFUSED, 'регистрация в окне выгрузки отвергнута')
 
     async def test_programming_error_in_leftover_removal_is_not_swallowed(self):

@@ -6,7 +6,7 @@
 import asyncio
 import os
 
-from kernel.acts import ActNotRegisteredError, ProcessSpawnBlockedError, TalonError
+from kernel.acts import ActBlockedError, ActNotRegisteredError, TalonError
 from kernel.acts import names as act_names
 from kernel.acts.model import KIND_ATOMIC, KIND_BARE, KIND_WRAPPED
 from tests._support import world
@@ -62,29 +62,36 @@ class ContainerStopTest(TransportAsyncContractCase):
 
 
 class ProcActsTest(TransportAsyncContractCase):
-    async def test_spawn_gate_blocks_until_all_tokens_released(self):
+    async def test_spawn_is_a_bare_act_blocked_by_the_common_act_blocking(self):
+        """Рубильника запуска процессов нет (ТЗ блокировки актов §5): `proc.spawn` — голый акт, запрет — штатная
+        блокировка акта; заблокирован — процесс не запущен, побочных эффектов нет."""
         kernel = self.make_transport_kernel()
         get = kernel.acts.kernel_get_act_atomic
         witness = os.path.join(self.tmp_dir(), 'w.txt')
         argv = [world.PYTHON, '-c', f'open({witness!r}, "w").write("x")']
-        first = kernel.kernel_block_process_spawn_atomic()
-        second = kernel.kernel_block_process_spawn_atomic()
-        self.assertEqual(kernel.process_spawn_block_count(), 2)
+        with as_module('guard'):
+            first = kernel.acts.kernel_block_act_atomic(act_names.PROC_SPAWN_ACT_NAME)
+            second = kernel.acts.kernel_block_act_atomic(act_names.PROC_SPAWN_ACT_NAME)
         with as_module('user'):
-            with self.assertRaises(ProcessSpawnBlockedError) as caught:
+            with self.assertRaises(ActBlockedError):
                 get(act_names.PROC_SPAWN_ACT_NAME).run(argv, None, None)
-            self.assertIn('2', str(caught.exception))
-            self.assertTrue(kernel.kernel_unblock_process_spawn_atomic(first))
-            with self.assertRaises(ProcessSpawnBlockedError):
+        with as_module('guard'):
+            self.assertTrue(kernel.acts.kernel_unblock_act_atomic(first))
+        with as_module('user'):
+            with self.assertRaises(ActBlockedError):
                 get(act_names.PROC_SPAWN_ACT_NAME).run(argv, None, None)
             self.assertFalse(world.exists(witness), 'побочных эффектов у отказа нет')
-            self.assertTrue(kernel.kernel_unblock_process_spawn_atomic(second))
-            self.assertFalse(kernel.kernel_unblock_process_spawn_atomic(second), 'повторное снятие — False')
+        with as_module('guard'):
+            self.assertTrue(kernel.acts.kernel_unblock_act_atomic(second))
+        with as_module('user'):
             handles = get(act_names.PROC_SPAWN_ACT_NAME).run(argv, None, None).value
             code = await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, DEADLINE)
             self.assertEqual(code.value, 0)
         self.assertTrue(world.exists(witness))
-        self.assertEqual(get(act_names.PROC_SPAWN_ACT_NAME).kind, KIND_WRAPPED)
+        self.assertEqual(get(act_names.PROC_SPAWN_ACT_NAME).kind, KIND_BARE)
+        for name in ('kernel_block_process_spawn_atomic', 'kernel_unblock_process_spawn_atomic',
+                     'process_spawn_block_count'):
+            self.assertFalse(hasattr(kernel, name), f'прежняя дверь рубильника {name} отсутствует')
         self.assertIn('irreversible', get(act_names.PROC_SPAWN_ACT_NAME).categories)
         self.assertIn('process', get(act_names.PROC_SPAWN_ACT_NAME).categories)
 

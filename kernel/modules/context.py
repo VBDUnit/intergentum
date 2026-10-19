@@ -39,8 +39,9 @@ JOURNAL_SUBSCRIPTION = 'subscriptions'
 JOURNAL_STDIO_HANDLE = 'stdio_handle'
 #: Контексты захвата снимков (ТЗ 1.15 §1 п.5): ключ — сам контекст; не освобождённый модулем снимает ядро.
 JOURNAL_CAPTURE_CONTEXT = 'capture_contexts'
-#: Жетон блокировки запуска процессов (ТЗ 1.15ж, пакет 2.8: M-04, вердикт 5.2) — снимается за модулем при выгрузке.
-JOURNAL_SPAWN_BLOCK = 'spawn_blocks'
+#: Жетон блокировки акта (ТЗ блокировки актов §4; прежде — рубильник запуска процессов, ТЗ 1.15ж M-04) — снимается
+#: за модулем при выгрузке.
+JOURNAL_ACT_BLOCK = 'act_blocks'
 #: Удержание «не завершай Run» (записка `design_bootstrap_and_run.md` §2.4): ключ — номер удержания; не закрытое
 #: модулем к выгрузке закрывает ядро.
 JOURNAL_RUN_HOLD = 'run_holds'
@@ -48,7 +49,7 @@ JOURNAL_RUN_HOLD = 'run_holds'
 JOURNAL_REQUEST_HANDLER = 'request_handlers'
 JOURNAL_KINDS = (JOURNAL_EVENT_KIND, JOURNAL_ACT, JOURNAL_SHADOW, JOURNAL_ASSERTION, JOURNAL_EFFECTOR,
                  JOURNAL_PUBLIC_FUNCTION, JOURNAL_TOOL, JOURNAL_SUBSCRIPTION, JOURNAL_STDIO_HANDLE,
-                 JOURNAL_CAPTURE_CONTEXT, JOURNAL_SPAWN_BLOCK, JOURNAL_RUN_HOLD, JOURNAL_REQUEST_HANDLER)
+                 JOURNAL_CAPTURE_CONTEXT, JOURNAL_ACT_BLOCK, JOURNAL_RUN_HOLD, JOURNAL_REQUEST_HANDLER)
 
 #: Двери ядра, которых у контекста нет по построению: сигнал цикла от `main`, дверь загрузки, швы автоснятия и
 #: внутренние операции менеджеров (ТЗ §1 п.16). Менеджер блоков — скрытая подсистема: наружу только двери без блока.
@@ -58,6 +59,7 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_change_activity_meta_atomic', 'kernel_change_free_message_meta_atomic', 'kernel_change_chunk_meta_atomic',
     'kernel_change_module_meta_atomic',
     'kernel_delete_all_acts_of_atomic', 'kernel_drop_quarantine_atomic', 'kernel_unshadow_all_of_atomic',
+    'kernel_unblock_acts_of_atomic',
     'kernel_unsubscribe_all_of_atomic', 'kernel_delete_event_kinds_of_atomic',
     'kernel_delete_all_assertions_of_atomic', 'kernel_delete_all_tools_of_atomic',
     'kernel_stop_tool_executions_of_atomic', 'kernel_retire_tools_of_async', 'kernel_discard_tool_atomic',
@@ -367,13 +369,6 @@ class ModuleContext:
     # --- kernel ---
 
     @atomic_door
-    @_registration
-    def kernel_block_process_spawn_atomic(self):
-        token = self._invoke(self._kernel.kernel_block_process_spawn_atomic)
-        self._journal_add(JOURNAL_SPAWN_BLOCK, token)
-        return token
-
-    @atomic_door
     def kernel_get_boot_record_atomic(self):
         return self._invoke(self._kernel.kernel_get_boot_record_atomic)
 
@@ -431,17 +426,29 @@ class ModuleContext:
     def kernel_try_render_text_non_atomic(self, template, data=None, options=None):
         return self._invoke(self._kernel.kernel_try_render_text_non_atomic, template, data, options)
 
-    @atomic_door
-    def kernel_unblock_process_spawn_atomic(self, token):
-        result = self._invoke(self._kernel.kernel_unblock_process_spawn_atomic, token)
-        self._journal_drop(JOURNAL_SPAWN_BLOCK, token)
-        return result
-
 
     # --- lock ---
 
 
     # --- acts ---
+
+    @atomic_door
+    @_registration
+    def kernel_block_act_atomic(self, name):
+        token = self._invoke(self._kernel.acts.kernel_block_act_atomic, name)
+        self._journal_add(JOURNAL_ACT_BLOCK, token)
+        return token
+
+    @atomic_door
+    def kernel_unblock_act_atomic(self, token):
+        result = self._invoke(self._kernel.acts.kernel_unblock_act_atomic, token)
+        if result:
+            self._journal_drop(JOURNAL_ACT_BLOCK, token)
+        return result
+
+    @atomic_door
+    def kernel_get_act_blockers_atomic(self, name):
+        return self._invoke(self._kernel.acts.kernel_get_act_blockers_atomic, name)
 
     @atomic_door
     def kernel_act_exists_atomic(self, name):

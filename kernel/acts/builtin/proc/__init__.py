@@ -3,9 +3,9 @@
 """Домен `proc.*` — дочерние процессы (041_builtin «proc»; ТЗ 1.11б §2.6).
 
 Запуск одиночным актом: три потока ребёнка — пайпы, бинарные, без буферизации Python; наружу — четыре талона
-(`ProcessHandles`); вывод читается только актами `stdio.*` по талонам потоков. `proc.spawn` — обёрнутый акт:
-обёртка с ядром первым шагом проверяет набор блокировок запуска (`Kernel.process_spawn_block_count()`, арх 040
-§3.1) и при непустом наборе отказывает без побочных эффектов. `proc.wait` с полученным кодом гасит талон
+(`ProcessHandles`); вывод читается только актами `stdio.*` по талонам потоков. `proc.spawn` — голый акт: запрет
+запуска процессов — штатная блокировка акта в менеджере актов (`kernel_block_act_atomic('proc.spawn')`), своего
+рубильника у домена нет. `proc.wait` с полученным кодом гасит талон
 процесса (зомби убран, ручка больше не нужна; владелец помнит код сам). Тела — функции без замыканий;
 единственное место ядра, где `subprocess` легален. Категории: `process`, `local`, у `spawn`/`kill` — `irreversible`.
 """
@@ -16,8 +16,7 @@ import subprocess
 
 from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import step_sanity
-from kernel.acts.errors import ProcessSpawnBlockedError
-from kernel.acts.model import ASYNC, KIND_BARE, KIND_WRAPPED, PUBLIC, SYNC, ActArgument
+from kernel.acts.model import ASYNC, KIND_BARE, PUBLIC, SYNC, ActArgument
 from kernel.acts.results import ProcessHandles
 from sync.threads import run_blocking
 
@@ -152,25 +151,14 @@ async def kill_async(talon, tree=False, *, quarantine):
                               sanity=step_sanity(STEP_DEADLINE))
 
 
-def _spawn_guard(kernel, *args, call_body, raise_external_touched):
-    """Обёртка `proc.spawn` (внутренняя среда, замыкание над ядром легально): набор живых блокировок запуска
-    непуст → штатный отказ без побочных эффектов; иначе тело с теми же аргументами (ровно один раз)."""
-    count = kernel.process_spawn_block_count() if kernel is not None else 0
-    if count:
-        raise ProcessSpawnBlockedError(f'запуск процессов заблокирован ({count} блокировок) — '
-                                       f'kernel_unblock_process_spawn_atomic снимает каждую её держателем')
-    return call_body(*args)
-
-
 def _acts(kernel=None):
     from kernel.acts.builtin.providers import ActSpec
     T = ActArgument('talon', kind='talon')
-    guard = functools.partial(_spawn_guard, kernel)
     spawn_arguments = (ActArgument('argv', kind='list'), ActArgument('cwd', kind='path'), ActArgument('env', kind='dict'),
                        ActArgument('new_group', kind='bool'))
     specs = (
         ActSpec(act_names.PROC_SPAWN_ACT_NAME, spawn, IRREVERSIBLE, spawn_arguments, SYNC,
-                'запустить процесс → талоны процесса и потоков', KIND_WRAPPED, PUBLIC, guard),
+                'запустить процесс → талоны процесса и потоков', KIND_BARE, PUBLIC),
         ActSpec(act_names.PROC_ALIVE_ACT_NAME, alive, CATEGORIES, (T,), SYNC, 'жив ли процесс', KIND_BARE, PUBLIC),
         ActSpec(act_names.PROC_WAIT_ACT_NAME, wait, CATEGORIES, (T, ActArgument('timeout', kind='number')), ASYNC,
                 'дождаться завершения: код выхода (талон погашен) или None', KIND_BARE, PUBLIC),
