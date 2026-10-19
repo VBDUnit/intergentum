@@ -43,7 +43,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "9c065abc287a6126f03086b0d0153072"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "ac7c77e45c008207101bfa1f74f62055"
-"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "e3f4cdde6c4a74da233ea4ab9c4857f8"
+"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "34d3e85b61ac05b751d64dc6768f2921"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "6dc1041468063e7d578aa2173af38261"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "7e666c20fd04d846e4e8898636c2cea6"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "0710dd8422e7e72a47a95435d60abb9c"
@@ -77,12 +77,12 @@
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "4016a659c69974aba97e2a13ee7b73e4"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "184f8c3523f81bfbb403d05b285aeecf"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "9bf812128f5a36d54cca735d4036da3c"
-"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "f4a22ce91458d5526fed0cc904680c05"
+"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "7396268dc0b5ff4ab4d5cba14e7f2840"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "8c75fbcec682fec4aff28bd4850a8fa2"
-"docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "59aea2738d774c4508ebaddafbf5c99e"
+"docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "30c002b1492753f47ec27cc99f243784"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "1f171c255e6b1b7fa4d3095f613bd51c"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "6e26041064e532c773178a60e4937e3b"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "9104c52d15b81286778186730946002c"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "0fa60e66e093e827651fbb1765307ff1"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "8deede5d38175e9210dca84b5bc0c0a6"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "2ca355dbbbc06d1b309a64548f9e34a0"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
@@ -148,11 +148,11 @@
 "docs_ru/canon/concept/modules/concept_module_safe_shell.md" = "3589854fd609d58f900886e1b72f55e5"
 "docs_ru/canon/concept/modules/concept_module_search.md" = "a5928c961f6c17c6924ad98e22024832"
 "docs_ru/canon/concept/modules/concept_module_security.md" = "c355cbe3295e4781eb10e828e03a71a7"
-"docs_ru/canon/concept/modules/concept_module_shell_commands.md" = "e558544000bb13d0f4e4a68254dfb513"
+"docs_ru/canon/concept/modules/concept_module_shell_commands.md" = "14c040fc8d6391e2c1b558f5b5287787"
 "docs_ru/canon/concept/modules/concept_module_skills.md" = "3201121a53cc2d959f002291163e29b0"
 "docs_ru/canon/concept/modules/concept_module_spawn_guard.md" = "3081db7e0679f3c8f84e093949eb6ba7"
 "docs_ru/canon/concept/modules/concept_module_typhon_heavy.md" = "c31e204c5309bbb023167b085bd35aef"
-"docs_ru/canon/concept/modules/concept_module_typhon_light.md" = "34781162c2f95ab924809acc124a9d65"
+"docs_ru/canon/concept/modules/concept_module_typhon_light.md" = "e81f7ba312500693ac79e37f5f38f730"
 "docs_ru/canon/concept/modules/concept_module_universal_access.md" = "e9416a1948ce336cfc01f3f377499bdd"
 "docs_ru/canon/concept/modules/concept_modules_external_streams.md" = "93fb0bd1c1ec6dfe469858606692f5e9"
 
@@ -479,4 +479,9 @@ files = 151
 [[history]]
 date = "2026-10-19"
 verdict = "Базовые тулы: настройки и смена языка — внешнее взаимодействие да; постоянные подписки ожидания с индексом; unload снимает свои регистрации; рассылка по id удалённых комнат (перевод в мир — 040 §5а), дальний монтаж запросом tree под мировым локом; проверка содержимого снята (вето модуля безопасности); 080 — умолчание log для сбоев одного исполнения; концепт 080 — фраза о критичности — вердикты архитектора 19.10"
+files = 151
+
+[[history]]
+date = "2026-10-19"
+verdict = "TyphonLight: имя typhon_light, дверь хоста библиотеки, описание calculate в init, три уровня {{#lod}}, пауза и таймауты — механизмы ядра, двадцать одно утверждение с короткими именами, ошибка — третий исход, тексты библиотеки для агента, import — Г, публичные функции — только регулярки; концепт TyphonLight — calculate, без квантификаторов; run_shell_command_unsandboxed; TyphonHeavy без files — без чанков; safe_shell — пример зависимости; базовые тулы — внешнее взаимодействие у правки и удаления _interroom — вердикты архитектора 19.10"
 files = 151
