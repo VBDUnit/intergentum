@@ -72,7 +72,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_net.md" = "44a9736d957d2bde4559323a4dba2da1"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "c613167c95f187219918f5ecc3fa56e3"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "3d7c42fa67dcfb64ce3707792203f1ae"
-"docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "fdbc33f1043e9017e2620d1d9a4961dc"
+"docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "50b0573106674302f4e52cd90a068ee3"
 "docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "b63afd62cd7b72885f0c14b5ad4c4982"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "4016a659c69974aba97e2a13ee7b73e4"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "184f8c3523f81bfbb403d05b285aeecf"
@@ -81,8 +81,8 @@
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "8c75fbcec682fec4aff28bd4850a8fa2"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "888a2527b19033b893d097a3a953bfdd"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "1f171c255e6b1b7fa4d3095f613bd51c"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "4ddfe55338afd68a50339613f1ecc4eb"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "8deede5d38175e9210dca84b5bc0c0a6"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "c8a084b0e0c40c993f169aea0e82ceca"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "fcbf1c0117330a4cecc40187be0999a4"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "2ca355dbbbc06d1b309a64548f9e34a0"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
@@ -489,4 +489,9 @@ files = 151
 [[history]]
 date = "2026-10-19"
 verdict = "Блокировка актов: раздел концепта 041, проверка в конвейере, три двери и шов выгрузки, оповещение acts.blocked_call; рубильник запуска процессов снят (proc.spawn — голый акт); журнал act_blocks; process_manager, shell_commands, python_scripts, typhon_heavy — штатная блокировка актов; цена срабатывания — живое не сносится — вердикты архитектора 19.10"
+files = 151
+
+[[history]]
+date = "2026-10-19"
+verdict = "Публичные функции интерпретаторов — правило системы (регулярки — typhon_regex_*, код — никем) в §8 TyphonLight, TyphonHeavy, python_scripts и в общем регламенте; своя копия движка — только у safe_shell; Typhon вместо Python в «От архитектора»; письмо №8 закрыто; TODO calculate — сборка в init — вердикты архитектора 19.10"
 files = 151
