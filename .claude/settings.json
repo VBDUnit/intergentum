@@ -4,5 +4,11 @@
     "pr": "",
     "sessionUrl": false
   },
-  "disableAllHooks": true
+  "disableAllHooks": true,
+  "env": {
+    "GIT_AUTHOR_NAME": "VBDUnit",
+    "GIT_AUTHOR_EMAIL": "vbdunit@yandex.ru",
+    "GIT_COMMITTER_NAME": "VBDUnit",
+    "GIT_COMMITTER_EMAIL": "vbdunit@yandex.ru"
+  }
 }
