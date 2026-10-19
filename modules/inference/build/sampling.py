@@ -14,6 +14,7 @@ import math
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_WARNING
 from modules.inference import state
+from modules.inference.providers.selection import GLOBALS_ONLY
 
 BASE_PREFIX = 'inference.sampling.'
 DELTA_SUFFIX = '_delta'
@@ -31,7 +32,14 @@ def _meta(activity, key):
 
 
 def _number(ctx, agent_id, source, value):
-    """Число или `None` с WARNING (мусор — не ошибка генерации)."""
+    """Число или `None` с WARNING (мусор — не ошибка генерации). Строка с `{{global.*}}` — подстановкой ядра (значения
+    меты затеняются глобальными, арх §13)."""
+    if isinstance(value, str) and '{{' in value:
+        rendered = ctx.kernel_try_render_text_non_atomic(value, None, GLOBALS_ONLY)
+        try:
+            value = float(rendered)
+        except (TypeError, ValueError):
+            pass
     if not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value):
         return value
     ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.sampling_sanitized',

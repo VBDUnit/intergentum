@@ -24,6 +24,8 @@ def _providers(ctx):
     from modules.inference.providers.manager import ProviderManager
     state.DIALECTS = knowledge.load_dialects(ctx, FOLDER)
     state.SAMPLING = knowledge.load_sampling(ctx, FOLDER)
+    from modules.inference.public import gui
+    state.GUI_TEMPLATE, state.GUI_TEXTS = gui.load(ctx, FOLDER)
     state.PROVIDERS = ProviderManager(state.SETTINGS)
 
 
@@ -35,8 +37,8 @@ def _acts(ctx):
 
 
 def _public_functions(ctx):
-    from kernel.modules import FUNCTION_ATOMIC
-    from modules.inference.public import api, events
+    from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
+    from modules.inference.public import api, events, gui
     state.EVENTS = events.EventHub()
     names = []
     for name, function, description, function_class in api.FUNCTIONS:
@@ -44,6 +46,9 @@ def _public_functions(ctx):
         names.append(name)
     for name, function, description in events.FUNCTIONS:
         ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ATOMIC)
+        names.append(name)
+    for name, function, description in gui.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ASYNC)
         names.append(name)
     state.FUNCTIONS = tuple(names)
 

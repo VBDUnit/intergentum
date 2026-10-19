@@ -28,11 +28,13 @@ SAMPLING = ()
 DROPPED = ConcurrentDict('inference-sampling-dropped')
 DISCOVERED = ConcurrentDict('inference-discovered-models')
 STREAMS = ConcurrentDict('inference-open-streams')
+GUI_TEMPLATE = {}
+GUI_TEXTS = {}
 
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
-    global PROVIDER_STATS, SAMPLING, DROPPED, DISCOVERED, STREAMS
+    global PROVIDER_STATS, SAMPLING, DROPPED, DISCOVERED, STREAMS, GUI_TEMPLATE, GUI_TEXTS
     CTX = None
     SETTINGS = None
     PROVIDERS = None
@@ -50,3 +52,5 @@ def reset():
     DROPPED = ConcurrentDict('inference-sampling-dropped')
     DISCOVERED = ConcurrentDict('inference-discovered-models')
     STREAMS = ConcurrentDict('inference-open-streams')
+    GUI_TEMPLATE = {}
+    GUI_TEXTS = {}

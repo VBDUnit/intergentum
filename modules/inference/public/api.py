@@ -16,7 +16,8 @@ REASON_NOT_AGENT = 'не агентная активность'
 REASON_DISABLED = 'disable'
 
 
-def _agent(activity_id):
+def agent_activity(activity_id):
+    """Агентная активность по id либо ошибка (не агент или её нет)."""
     activity = state.CTX.kernel_find_activity_atomic(activity_id)
     if not isinstance(activity, AgentActivity):
         raise ValueError(f'{activity_id!r}: {REASON_NOT_AGENT} или её нет')
@@ -25,7 +26,7 @@ def _agent(activity_id):
 
 def inference_get_provider_for(activity_id):
     """Селекция провайдера агенту без побочек (арх §3.1): провайдер, модель и слитая карточка; не выбран — причина."""
-    candidates, reason = selection.chain(state.CTX, _agent(activity_id))
+    candidates, reason = selection.chain(state.CTX, agent_activity(activity_id))
     if not candidates:
         return {'provider': None, 'model': None, 'reason': reason}
     provider, model = candidates[0]

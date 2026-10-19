@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Тексты договора инференса с GUI (письмо писателя GUI §4): пояснения «только чтение» и ошибки записи вкладки
+# «Инференс». Ключи — с приставкой `inference.`; язык — `context["language"]` окна.
+
+["inference.note.model_fixed"]
+ru = "Провайдер и модель живого агента не меняются — они задаются при создании."
+en = "The provider and model of a live agent are not changed — they are set at creation."
+
+["inference.note.economy_fixed"]
+ru = "Уровень экономии запечатлён при рождении агента и не меняется."
+en = "The economy level was fixed when the agent was born and does not change."
+
+["inference.note.global"]
+ru = "Значение задано через глобальную переменную ({source}) — правится там."
+en = "The value is set through a global variable ({source}) — change it there."
+
+["inference.note.unsupported"]
+ru = "Провайдер «{provider}» не поддерживает {key}."
+en = "Provider “{provider}” does not support {key}."
+
+["inference.note.drift"]
+ru = "Временные поправки стражей: затухают сами после каждой генерации."
+en = "Temporary guard adjustments: they fade on their own after each generation."
+
+["inference.error.range"]
+ru = "{key} — от {min} до {max}."
+en = "{key} — from {min} to {max}."
+
+["inference.error.type"]
+ru = "{key} — нужно {kind}."
+en = "{key} — {kind} is needed."
+
+["inference.error.unsupported"]
+ru = "Провайдер «{provider}» не поддерживает {key}."
+en = "Provider “{provider}” does not support {key}."
+
+["inference.error.readonly"]
+ru = "Модель живого агента не меняется: провайдер и модель задаются при создании."
+en = "The model of a live agent is not changed: the provider and model are set at creation."
+
+["inference.error.busy"]
+ru = "Идёт генерация, дождитесь её окончания."
+en = "A generation is in progress, wait for it to end."
+
+["inference.error.unknown_key"]
+ru = "Такой настройки на вкладке нет: {key}."
+en = "There is no such setting on the tab: {key}."
+
+["inference.error.values"]
+ru = "{key} — одно из: {values}."
+en = "{key} — one of: {values}."
+
+["inference.kind.number"]
+ru = "число"
+en = "a number"
+
+["inference.kind.integer"]
+ru = "целое число"
+en = "an integer"
+
+["inference.kind.table"]
+ru = "таблица «токен = смещение»"
+en = "a table “token = bias”"
