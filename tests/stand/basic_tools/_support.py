@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Опора стенда модуля базовых тулов (ТЗ 2.6 часть II §5): настоящее ядро с менеджером тулов и снимками, настоящий
+модуль `modules/basic_tools`, загруженный явной дверью из набора одного модуля (копия папки — одна на процесс тестов:
+пакет `modules.basic_tools` живёт в процессе один раз, правило менеджера модулей). Инференса, распознавателя и
+пересылки нет: тулы запускает сам тест от имени «распознавателя», ответ тула стенд снимает в момент смерти его
+активности (последнее сообщение собственной ленты — то, что пересылка понесла бы вызвавшему).
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import collections
+import os
+import shutil
+import tempfile
+
+from kernel.entities.activity import AgentActivityParams
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from kernel.tools import OUTCOME_ERROR, OUTCOME_RESULT, OUTCOME_STOPPED, TOOL_FINISHED
+from tests._support.frames import as_module
+from tests.base import ROOT
+from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
+from tests.contract.kernel.tools_manager._support import A, as_activity
+
+__all__ = ('BasicToolsStandCase', 'A', 'as_module', 'as_activity', 'MODULE', 'TESTER', 'BEFORE_DELETE', 'OUTCOME_RESULT',
+           'OUTCOME_ERROR', 'OUTCOME_STOPPED', 'TOOL_FINISHED', 'Outcome')
+
+MODULE = 'basic_tools'
+TESTER = 'tester'
+BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
+SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
+#: Период грубых часов ядра в стенде: секундомеры ожиданий тикают быстро, тест видит каждый такт.
+CLOCK_PERIOD_MS = 50
+_SET = []
+
+Outcome = collections.namedtuple('Outcome', 'activity_id outcome error_text text message')
+
+
+def module_set():
+    """Папка набора с копией модуля базовых тулов — одна на процесс тестов."""
+    if not _SET:
+        import atexit
+        folder = tempfile.mkdtemp(prefix='fmaos-basic-tools-')
+        atexit.register(shutil.rmtree, folder, True)
+        shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        _add_stand_guard(os.path.join(folder, MODULE, 'settings.toml'))
+        _SET.append(folder)
+    return _SET[0]
+
+
+#: Ключ меты стенда с флагом «только пустое» — дописывается в список защищённых копии (в поставке флага нет ни у кого).
+STAND_GUARD = 'stand_guard'
+
+
+def _add_stand_guard(path):
+    with open(path, encoding='utf-8') as stream:
+        lines = stream.read().splitlines()
+    out = []
+    for line in lines:
+        if line.startswith('meta_keys = [') and line.rstrip().endswith(']'):
+            line = line.rstrip()[:-1] + f', {{ key = "{STAND_GUARD}", only_if_empty = true }}]'
+        out.append(line)
+    with open(path, 'w', encoding='utf-8') as stream:
+        stream.write('\n'.join(out) + '\n')
+
+
+def settings_path():
+    """Путь к `settings.toml` загруженной копии модуля (тесты записи настроек правят файл сами)."""
+    return os.path.join(module_set(), MODULE, 'settings.toml')
+
+
+class BasicToolsStandCase(SnapshotsAsyncContractCase):
+    #: Политики ошибок ядра стенда (`None` — умолчания 080: падение тела у критического модуля — останов системы).
+    ERROR_POLICIES = None
+    #: Табель: модуль критический, как в поставке.
+    TABLE = {MODULE: {'critical': True}}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS, error_policies=self.ERROR_POLICIES)
+        self.acts = self.kernel.activities
+        self.tools = self.kernel.tools
+        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), self.TABLE)
+        self.room_id, self.root = self.room(self.kernel)
+        self._last = {}
+        self._finished = {}
+        self.subscribe(self.kernel, BEFORE_DELETE, self._keep_last, module='stand-last')
+        self.subscribe(self.kernel, TOOL_FINISHED, self._keep_finished, module='stand-finished')
+        self.gate = []
+
+        async def waiting(answer='released'):
+            while not self.gate:
+                await self.wait_for(lambda: self.gate, 0.05)
+            return answer
+
+        async def instant(answer='done'):
+            return answer
+
+        self.register(self.kernel, 'waiting', waiting, (A('answer', optional=True),))
+        self.register(self.kernel, 'instant', instant, (A('answer', optional=True),))
+
+    def _keep_last(self, payload):
+        # Последняя по времени запись: загрузка снимка пересоздаёт активности с теми же id, их первая смерть — не финал.
+        if payload.last_message is not None:
+            self._last[payload.activity_id] = payload.last_message
+        return None
+
+    def _keep_finished(self, payload):
+        self._finished[payload.activity_id] = payload
+        return None
+
+    def open_gate(self):
+        self.gate.append(True)
+
+    # --- запуск тулов модуля ---
+
+    def start(self, emitter_id, name, arguments=(), **params):
+        """Запустить тул от имени «распознавателя» (как это делает распознаватель) → id активности."""
+        return self.launch(self.kernel, emitter_id, name, arguments, **params)
+
+    async def call(self, emitter_id, name, arguments=(), **params):
+        """Запустить тул и дождаться его смерти → исход: событие финала и последнее сообщение его ленты (ответ)."""
+        activity_id = self.start(emitter_id, name, arguments, **params)
+        return await self.finished(activity_id)
+
+    async def finished(self, activity_id):
+        await self.wait_gone(self.kernel, activity_id)
+        payload = self._finished[activity_id]
+        message = self._last.get(activity_id)
+        return Outcome(activity_id, payload.outcome, payload.error_text, self.text_of(message) if message else '', message)
+
+    async def ok(self, emitter_id, name, arguments=(), **params):
+        """Вызов, который обязан завершиться результатом (не ошибкой тела) → текст ответа."""
+        outcome = await self.call(emitter_id, name, arguments, **params)
+        self.assertEqual((outcome.outcome, outcome.error_text), (OUTCOME_RESULT, None), outcome.text)
+        return outcome.text
+
+    # --- мир ---
+
+    def agent(self, room_id=None, emitter=None):
+        """Агентная активность в комнате (по умолчанию — в комнате стенда); `emitter` — чья она (родословная), как
+        её создал бы тул `create_agent` модуля ролей из своего тела."""
+        room_id = room_id or self.room_id
+        if emitter is None:
+            with as_module(TESTER):
+                return self.acts.kernel_create_agent_activity_atomic(room_id, AgentActivityParams())
+        with as_activity(TESTER, emitter, room_id):
+            return self.acts.kernel_create_agent_activity_atomic(room_id, AgentActivityParams())
+
+    def delete(self, activity_id):
+        with as_module(TESTER):
+            self.acts.kernel_delete_activity_atomic(activity_id)
+
+    def add_text(self, activity_id, text, *, author=None, meta=(), module=TESTER):
+        """Сообщение в ленту от имени модуля `module`; `meta` — пары (область, ключ, значение)."""
+        message = Message((TextChunk(text),), author=author)
+        with as_module(module):
+            for area, key, value in meta:
+                message.meta.set(area, key, value)
+            return self.acts.kernel_add_message_atomic(activity_id, message)
+
+    def feed(self, activity_id):
+        return self.acts.kernel_get_feed_snapshot_non_atomic(activity_id).messages
+
+    def message(self, activity_id, message_id):
+        for item in self.feed(activity_id):
+            if item.id == message_id:
+                return item
+        return None
+
+    def last(self, activity_id):
+        return self.feed(activity_id)[-1]
+
+    def texts(self, activity_id):
+        return [self.text_of(item) for item in self.feed(activity_id)]
+
+    @staticmethod
+    def text_of(message):
+        chunks = message.chunks if hasattr(message, 'chunks') and not callable(message.chunks) else message.chunks_non_atomic()
+        return ''.join(chunk.text for chunk in chunks if hasattr(chunk, 'text'))
+
+    @staticmethod
+    def meta_of(message):
+        """Мета снимка сообщения парами «имя → значение» без областей."""
+        return {key.name: value for key, value in message.meta}
+
+    @staticmethod
+    def meta_owners(message):
+        """Мета снимка сообщения: имя → (область, владелец)."""
+        return {key.name: (key.area, key.owner) for key, _ in message.meta}
+
+    def delivered(self, activity_id, text):
+        """Сообщения ленты с данным текстом (доставки)."""
+        return [item for item in self.feed(activity_id) if self.text_of(item) == text]
+
+    def marks(self, activity_id):
+        """Сообщения-отметки `tool_state` в ленте."""
+        return [item for item in self.feed(activity_id) if 'tool_state' in self.meta_of(item)]

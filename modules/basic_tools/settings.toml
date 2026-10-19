@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль базовых тулов (архитектура модуля basic_tools §13).
+
+[module]
+name = "basic_tools"
+# Ниже пересылки (905): выгрузка идёт в обратном порядке, и пока умирают тулы этого модуля, пересылка ещё нужна.
+priority = 900
+
+[send_message]
+#@ title = { ru = "Проверка содержимого обязательна", en = "Content check is mandatory" }
+#@ help = { ru = "Нет модуля, проверяющего содержимое доставляемых сообщений: false — доставлять без проверки, true — отказывать.", en = "No module checks delivered content: false — deliver unchecked, true — refuse." }
+#@ default = false
+require_content_check = false
+
+[wait]
+#@ title = { ru = "Период обновления прогресса ожидания, с", en = "Wait progress update period, s" }
+#@ help = { ru = "Как часто тело ожидания правит своё сообщение состояния «прошло X из Y с».", en = "How often a waiting body updates its state message «X of Y s elapsed»." }
+#@ default = 10
+progress_interval_sec = 10
+#@ title = { ru = "Фора после восстановления, с", en = "Grace after restore, s" }
+#@ help = { ru = "Добавка к остатку таймаута ожидания, продолженного после загрузки снимка.", en = "Added to the remaining timeout of a wait continued after a snapshot load." }
+#@ default = 5
+restore_grace_sec = 5
+
+[wave]
+#@ title = { ru = "Ожидание подтверждения доставки, с", en = "Delivery acknowledgement wait, s" }
+#@ help = { ru = "Умолчание ожидания подтверждения у межкомнатных отправок и срок запроса дальней правки.", en = "Default acknowledgement wait of inter-room sends and the deadline of a remote edit request." }
+#@ default = 30
+ack_timeout_sec = 30
+#@ title = { ru = "Потолок нагрузки волны, МБ", en = "Wave payload ceiling, MB" }
+#@ help = { ru = "Больше — отказ вызвавшему, волна не пускается.", en = "Larger — the caller is refused, no wave is sent." }
+#@ default = 8
+max_payload_mb = 8
+
+[protected]
+#@ title = { ru = "Защищённые ключи меты", en = "Protected meta keys" }
+#@ help = { ru = "Сообщение с таким ключом монтаж не правит и не удаляет; элемент — имя ключа или { key, only_if_empty = true } (защищает только сообщение без чанков).", en = "Editing tools refuse messages carrying such a key; an element is a key name or { key, only_if_empty = true } (protects only a message with zero chunks)." }
+#@ type = "list"
+meta_keys = ["type", "answer", "extended_tool", "who_can_launch_tools", "role_filepath", "tool_state", "inference.author_override"]
+
+[search]
+#@ title = { ru = "Потолок совпадений поиска", en = "Search results ceiling" }
+#@ help = { ru = "Больше этого числа совпадений поиск не отдаёт; агент может запросить меньше.", en = "The search never returns more matches than this; the agent may ask for fewer." }
+#@ default = 32
+max_results = 32
+#@ title = { ru = "Длина запроса поиска", en = "Search query length" }
+#@ help = { ru = "Потолок длины строки или шаблона поиска в символах.", en = "Ceiling of the search string or pattern length in characters." }
+#@ default = 199
+max_query_length = 199
+#@ title = { ru = "Символов контекста вокруг совпадения", en = "Context characters around a match" }
+#@ default = 92
+context_chars = 92

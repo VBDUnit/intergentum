@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро: 2.6 часть I — ожидаемое поколение у операций над сообщением
-tz = "TZ_phase2_06_basic_tools"                   # заход 2.6 (TZ_phase2/TZ_phase2_06_basic_tools.md), часть I
+area = "modules"                                  # модули: 2.6 часть II — стенд и код basic_tools
+tz = "TZ_phase2_06_basic_tools"                   # заход 2.6 (TZ_phase2/TZ_phase2_06_basic_tools.md), часть II
