@@ -12,7 +12,7 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "b2af7a90c90f1e77adbb63ad2ba15959"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "2ea726203bff5ebcf36f7029f1da86cb"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "7994187e6d056a258bdb5cdb3a6a349c"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "135611f26eb8e270658e3924236462ec"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "0305869cef7c0244fa3bfedbbb0bfb85"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "2d52bb330335c197b57477431efd3ef7"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -25,7 +25,7 @@
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "6ae43ceea4e2d013aaa3715b35ced433"
-"docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "118c7755ab18d7d6bbe84e0c713845b9"
+"docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9be444a08a45bee222a15a1dbbb34610"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
 "docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "8e51bfab422639f57cbcd4c089b72aba"
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "a73c582450e2d29d60dc49f9525a3740"
@@ -43,7 +43,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "9c065abc287a6126f03086b0d0153072"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "ac7c77e45c008207101bfa1f74f62055"
-"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "8c074b60e9b62d9e6a25feb309edfe06"
+"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "e3f4cdde6c4a74da233ea4ab9c4857f8"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "6dc1041468063e7d578aa2173af38261"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "7e666c20fd04d846e4e8898636c2cea6"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "0710dd8422e7e72a47a95435d60abb9c"
@@ -101,7 +101,7 @@
 "docs_ru/canon/concept/kernel/concept_070_lifecycle.md" = "56e016587f581542a67f98219b932947"
 "docs_ru/canon/concept/kernel/concept_075_stdio_protocol.md" = "7c9ac14a02e5cda81c4dbf9a84217140"
 "docs_ru/canon/concept/kernel/concept_078_binary_serialization.md" = "06ba69e3d50ac8733d323284f7daaba8"
-"docs_ru/canon/concept/kernel/concept_080_errors.md" = "42249b6204d069fe25a577ac47fc07be"
+"docs_ru/canon/concept/kernel/concept_080_errors.md" = "e194e3848e5121f5d76f07fe7dcb28b9"
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "584a31248f46f6c95bb3425172065317"
@@ -474,4 +474,9 @@ files = 151
 [[history]]
 date = "2026-10-19"
 verdict = "ТЗ 2.6 часть I (К-1…К-5): двери настроек целиком со штампом, часы и секундомер, рассылка с ожиданием, запросы модулям, потомки по родословной; KernelClock в порядке старта; KERNEL_VITAL_ACTS и двери с актами; дефис в хвосте id; базовые тулы — write_settings, межкомнатные близнецы и рассылка через слой запросов, wait_* в своей комнате по секундомеру; tool_state — полулокальный; принцип таймаутов; имена событий удаления по коду — вердикты архитектора 19.10"
+files = 151
+
+[[history]]
+date = "2026-10-19"
+verdict = "Базовые тулы: настройки и смена языка — внешнее взаимодействие да; постоянные подписки ожидания с индексом; unload снимает свои регистрации; рассылка по id удалённых комнат (перевод в мир — 040 §5а), дальний монтаж запросом tree под мировым локом; проверка содержимого снята (вето модуля безопасности); 080 — умолчание log для сбоев одного исполнения; концепт 080 — фраза о критичности — вердикты архитектора 19.10"
 files = 151
