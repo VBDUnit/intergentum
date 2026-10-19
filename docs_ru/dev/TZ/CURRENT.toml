@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "tools"                                    # оснастка: линтер — тела актов модулей выходят в мир
-tz = "TZ_tools_lint_module_act_bodies"            # ТЗ TZ_phase2/TZ_tools_lint_module_act_bodies.md (К-3 ТЗ 2.2, вердикт Н1)
+area = "modules"                                  # модули: 2.2 — модуль инференса
+tz = "TZ_phase2_02_inference"                     # заход 2.2 (TZ_phase2/TZ_phase2_02_inference.md), чистовик
