@@ -9,21 +9,28 @@
 `reasoning`, `reasoning_signature`."""
 import json
 
+from modules.inference.providers.families import openai_chat
+
 FAMILY_DUMMY = 'DUMMY'
 FAMILY_OPENAI_CHAT = 'OPENAI_CHAT'
 
 
-def serialize_dummy(request):
+def serialize_dummy(request, quirks):
     """Дамми принимает нейтральный запрос как есть: значение на границе акта — словарь."""
     return request
 
 
-SERIALIZERS = {FAMILY_DUMMY: serialize_dummy}
-
-
 def serializer(family):
-    """Сериализатор семейства; семейства ещё нет — `None` (провайдер непригоден, генерация не запускается)."""
-    return SERIALIZERS.get(family)
+    """Сериализатор семейства `(запрос, квирки диалекта) → тело`; семейства ещё нет — `None` (провайдер непригоден,
+    генерация не запускается)."""
+    return {FAMILY_DUMMY: serialize_dummy, FAMILY_OPENAI_CHAT: openai_chat.serialize}.get(family)
+
+
+def parser_flags(family, quirks):
+    """Что парсеру семейства нужно знать о диалекте — опции `begin` (тело акта конфигурации не видит)."""
+    if family == FAMILY_OPENAI_CHAT:
+        return openai_chat.parser_flags(quirks)
+    return {}
 
 
 def argument_text(value):

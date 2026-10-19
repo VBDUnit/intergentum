@@ -11,7 +11,9 @@
   ленту не пишут), замки, потоки, отложенные и сироты прошлой жизни забываются.
 - Рождение агента при вливании (`restored`): агент — в переоценку.
 - «Загрузка снимка кончилась»: переоценка влитых агентов задачей — поток, оборванный снимком, — сирота сторожа;
-  заполненный слот `finish_task` — завершение агента; иначе — гейт по актуальной ленте."""
+  заполненный слот `finish_task` — завершение агента; иначе — гейт по актуальной ленте.
+- «Мир снял паузу» (событие ядра, вердикт 12 к отчёту 2.2): фору сторожа `watchdog_pause_grace_sec` получают все
+  открытые потоки — и те, к которым на паузе не пришло ни одной порции (арх §8б)."""
 from modules.inference import state
 from modules.inference.build import view
 from modules.inference.pipeline import gate, watchdog
@@ -54,6 +56,12 @@ def on_agent_restored(payload):
     """Подписка на рождение агента: при вливании снимка — в переоценку (обычное рождение разбирает `feed`)."""
     if payload.activity_id is not None and payload.restored:
         state.RESTORED.set(payload.activity_id, True)
+    return None
+
+
+def on_world_resumed(payload):
+    for _agent, record in state.STREAMS.snapshot():
+        record.saw_pause = True
     return None
 
 

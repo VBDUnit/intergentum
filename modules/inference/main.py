@@ -36,7 +36,9 @@ def _acts(ctx):
     from modules.inference import acts
     for name, body, arguments, description in acts.ACTS:
         ctx.kernel_register_act_atomic(name, body, acts.CATEGORIES, arguments, acts.SYNC_CLASS, description)
-    state.ACTS = tuple(name for name, *_ in acts.ACTS)
+    for name, body, arguments, description in acts.NET_ACTS:              # временный поставщик `net` (вердикт Н1)
+        ctx.kernel_register_act_atomic(name, body, acts.NET_CATEGORIES, arguments, acts.SYNC_CLASS, description)
+    state.ACTS = tuple(name for name, *_ in acts.ACTS + acts.NET_ACTS)
 
 
 def _public_functions(ctx):
@@ -68,6 +70,7 @@ def _tools(ctx):
 def _subscriptions(ctx):
     from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS
     from kernel.events import FORM_SYNC
+    from kernel.globals import WORLD_RESUMED
     from modules.inference.handlers import feed, lifecycle
     # Решение — синхронно, работа — задачей (кадр задачи рвёт стек): прямых рёбер к событиям у обработчиков нет.
     subscriptions = [ctx.kernel_subscribe_atomic(BEFORE_ACTIVITY_DELETED, lifecycle.on_activity_deleting, FORM_SYNC, 0)]
@@ -83,6 +86,7 @@ def _subscriptions(ctx):
     subscriptions.append(ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_modules_loaded, FORM_SYNC, 0))
     subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADING, lifecycle.on_snapshot_loading, FORM_SYNC, 0))
     subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, lifecycle.on_snapshot_loaded, FORM_SYNC, 0))
+    subscriptions.append(ctx.kernel_subscribe_atomic(WORLD_RESUMED, lifecycle.on_world_resumed, FORM_SYNC, 0))
     state.SUBSCRIPTIONS = tuple(subscriptions)
 
 

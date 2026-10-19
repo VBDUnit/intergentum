@@ -1,0 +1,2 @@
+data: {"id":"chatcmpl-1992","object":"chat.completion.chunk","created":1992,"model":"qwen-905","choices":[{"index":0,"delta":{"content":"обрыв"},"finish_reason":null}]}
+

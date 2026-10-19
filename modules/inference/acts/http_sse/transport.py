@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Клиент HTTP/1.1 для тел актов (ТЗ 2.2 §2.6): открыть запрос, прочитать ответ строками (поток SSE), кусками или
+целиком, закрыть. Все функции блокирующие — тело акта зовёт их в пуле потоков слоя (`run_blocking`), а ожидание
+держит дедлайн; вечного чтения нет: у сокета срок соединения на подключение и срок чтения на каждую операцию после.
+
+Сроки: подключение — `connect_timeout`; дальше, начиная с отправки запроса, — `read_timeout` на каждое чтение (движку
+нужно время на разбор промпта до первых заголовков ответа). Закрытие из другого потока (`abort`, «достаточно»
+провайдеру) — `shutdown` сокета: читающий поток просыпается сразу, а не по сроку чтения.
+
+Ответ мира — `OSError`: отказ соединения, сброс, срок; поломки протокола `http.client` (недочитанный кусок,
+сервер закрыл соединение без ответа) приводятся к `ConnectionResetError` — для политики ретрая это обрыв сети."""
+import http.client
+import socket
+import ssl
+import urllib.parse
+
+#: Потолок тела ответа в память — умолчание `[limits].max_body_mb` модуля `net` (арх net §13: 64 МБ); пока поставщика
+#: `net` нет, транспорт держит его число сам.
+MAX_BODY = 64 * 1024 * 1024
+#: Сколько тела ответа с кодом ошибки читать (в оповещение уходит начало — `BODY_HEAD` ошибок провайдера).
+ERROR_BODY = 0x1992
+#: Кусок чтения потока «как есть» (`net.http_client.stream.next`).
+PIECE = 0x10000
+SCHEMES = ('http', 'https')
+
+
+class Opened:
+    """Открытый ответ: статус, заголовки, чтение строками / кусками / целиком, закрытие из любого потока."""
+
+    __slots__ = ('_connection', '_response', 'status', 'headers')
+
+    def __init__(self, connection, response):
+        self._connection = connection
+        self._response = response
+        self.status = response.status
+        self.headers = {name.casefold(): value for name, value in response.getheaders()}
+
+    def read_line(self):
+        """Строка потока без перевода строки; `None` — поток кончился."""
+        try:
+            line = self._response.readline(MAX_BODY)
+        except http.client.HTTPException as error:
+            raise ConnectionResetError(f'поток ответа оборван: {type(error).__name__}') from None
+        if not line:
+            return None
+        return line.decode('utf-8', errors='replace')
+
+    def read_piece(self, size=PIECE):
+        """Следующий кусок тела; пустые байты — тело кончилось."""
+        try:
+            return self._response.read1(size)
+        except http.client.HTTPException as error:
+            raise ConnectionResetError(f'тело ответа оборвано: {type(error).__name__}') from None
+
+    def read_head(self, size):
+        """Не больше `size` байт тела — начало ответа с кодом ошибки (не данные: усечение здесь законно)."""
+        try:
+            return self._response.read(size)
+        except http.client.HTTPException:
+            return b''
+
+    def read_all(self, limit=MAX_BODY):
+        """Тело целиком; больше потолка — отказ (усечения нет)."""
+        try:
+            body = self._response.read(limit + 1)
+        except http.client.HTTPException as error:
+            raise ConnectionResetError(f'тело ответа оборвано: {type(error).__name__}') from None
+        if len(body) > limit:
+            raise ValueError(f'тело ответа больше потолка {limit} байт')
+        return body
+
+    def close(self):
+        """Закрыть из любого потока: `shutdown` будит того, кто читает; повтор — без эффекта."""
+        sock = self._connection.sock
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass                                     # уже закрыт или разорван — будить некого
+        self._connection.close()
+
+
+def close_quietly(opened):
+    """`release` для `run_blocking_acquire`: ожидание открытия прервали — открытый ответ не ждёт сборщика."""
+    opened.close()
+
+
+def open_response(method, url, headers, body, connect_timeout, read_timeout):
+    """Отправить запрос и получить заголовки ответа → `Opened` (любой статус — решает вызывающий)."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in SCHEMES or not parts.hostname:
+        raise ValueError(f'адрес запроса — http(s)://хост/…, получено {url!r}')
+    target = (parts.path or '/') + (f'?{parts.query}' if parts.query else '')
+    if parts.scheme == 'https':
+        connection = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=connect_timeout,
+                                                 context=ssl.create_default_context())
+    else:
+        connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=connect_timeout)
+    try:
+        connection.connect()
+        connection.sock.settimeout(read_timeout)
+        connection.request(method, target, body=body or None, headers=dict(headers or {}))
+        response = connection.getresponse()
+    except http.client.HTTPException as error:
+        connection.close()
+        raise ConnectionResetError(f'{method} {parts.hostname}: ответ не получен ({type(error).__name__})') from None
+    except BaseException:
+        connection.close()
+        raise
+    return Opened(connection, response)
+
+
+def error_body(opened):
+    """Начало тела ответа с кодом ошибки — текстом (тело провайдера токенов не несёт; печатается только начало)."""
+    try:
+        return opened.read_head(ERROR_BODY).decode('utf-8', errors='replace')
+    except OSError:
+        return ''                                    # сервер оборвал и тело ошибки — код уже сказал главное

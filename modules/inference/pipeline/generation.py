@@ -207,12 +207,16 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
     if send is None:
         return None
     events.publish(ctx, events.BEFORE_SEND, send)
-    options = {'chunk_tokens': state.SETTINGS.generation.chunk_tokens, 'streaming': provider.streaming,
-               'extra': provider.extra, 'attempt': attempt}
+    generation = state.SETTINGS.generation
+    request['stream'] = provider.streaming
+    options = {'chunk_tokens': generation.chunk_tokens, 'streaming': provider.streaming, 'extra': provider.extra,
+               'attempt': attempt, 'connect_timeout': generation.connect_timeout_sec,
+               'read_timeout': generation.read_timeout_sec, 'parser': families.parser_flags(provider.family, quirks),
+               'headers': dict(provider.extra.get('headers') or {})}
     begin = ctx.kernel_get_act_atomic(BEGIN)
     try:
         talon = (await begin.run_async(provider.family, provider.dialect, provider.base_url, model,
-                                       serialize(request), options, provider.token)).value
+                                       serialize(request, quirks), options, provider.token)).value
     except OSError as error:
         return retry.classify(error, quirks), error, None, anchor
     epoch = state.EPOCH.get()
@@ -236,7 +240,7 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
             if state.EPOCH.get() != epoch or not ctx.kernel_activity_exists_atomic(agent_id):
                 return None                              # мир сменился или агента нет: писать некуда
             if ctx.kernel_is_world_paused_atomic():
-                record.saw_pause = True                  # накопление не паузится, изъятие в ленту — стоит
+                # Накопление не паузится, изъятие в ленту — стоит; фору сторожу даёт событие «сняли паузу».
                 if stream.queue(portion['events']) and not portion['done']:
                     await ctx.kernel_get_act_atomic(FINISH).run_async(talon, MODE_ABORT)
                     closed = True

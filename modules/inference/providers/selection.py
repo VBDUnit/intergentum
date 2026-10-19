@@ -174,15 +174,32 @@ def models_of(ctx, provider):
 
 
 def lists_to_refresh(ctx, activity, now):
-    """Провайдеры, чей список моделей нужен селекторам-словарям агента и устарел: списка нет или истёк срок."""
+    """Провайдеры, чей список моделей нужен агенту и устарел (списка нет или истёк срок): их рассматривают
+    селекторы-словари агента либо у выбранного провайдера модель не задана («та, что загружена»)."""
     term = state.SETTINGS.knowledge.models_ttl_sec
+    wanted = [provider for selector in _dict_selectors(ctx, activity) for provider in _considered(ctx, selector)[0]]
+    wanted += _implicit(ctx, activity)
     out = []
-    for selector in _dict_selectors(ctx, activity):
-        for provider in _considered(ctx, selector)[0]:
-            found, listed = state.DISCOVERED.try_get(provider.name)
-            if _discoverable(provider) and (not found or now - listed.at >= term) and provider not in out:
-                out.append(provider)
+    for provider in wanted:
+        found, listed = state.DISCOVERED.try_get(provider.name)
+        if _discoverable(provider) and (not found or now - listed.at >= term) and provider not in out:
+            out.append(provider)
     return out
+
+
+def _implicit(ctx, activity):
+    """Провайдеры строк-селекторов и провайдер по умолчанию, у которых модель не задана и мягкого предпочтения нет."""
+    found, target = activity.meta.try_get(AREA_GLOBAL, TARGET_MODEL_KEY)
+    if found and isinstance(target, str) and target:
+        return []
+    found, raw = activity.meta.try_get(AREA_GLOBAL, PROVIDER_KEY)
+    selectors = raw if isinstance(raw, list) else [raw] if found else []
+    names = [item for item in (_rendered(ctx, selector) for selector in selectors) if isinstance(item, str)]
+    if state.PROVIDERS.default:
+        names.append(state.PROVIDERS.default)
+    providers = (state.PROVIDERS.get(name) for name in names)
+    return [provider for provider in providers if provider is not None and provider.usable
+            and not provider.default_model]
 
 
 def lists_to_ask_again(ctx, activity, fresh):
@@ -216,11 +233,14 @@ async def discover(ctx, providers, now, *, on_miss=False):
     """Опросить поставщиков актом `inference.models.list`; неответ — WARNING, прежний список. Возврат — имена
     опрошенных."""
     act = ctx.kernel_get_act_atomic('inference.models.list')
+    generation = state.SETTINGS.generation
     asked = set()
     for provider in providers:
+        options = {'extra': provider.extra, 'connect_timeout': generation.connect_timeout_sec,
+                   'read_timeout': generation.read_timeout_sec}
         try:
-            names = (await act.run_async(provider.family, provider.dialect, provider.base_url,
-                                         {'extra': provider.extra}, provider.token)).value
+            names = (await act.run_async(provider.family, provider.dialect, provider.base_url, options,
+                                         provider.token)).value
         except OSError as error:
             ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.models_discovery_failed',
                                      f'провайдер «{provider.name}» не ответил на опрос моделей: {type(error).__name__}')
@@ -231,7 +251,13 @@ async def discover(ctx, providers, now, *, on_miss=False):
 
 
 def _model(provider, target):
-    return target or provider.default_model
+    """Мягкое предпочтение, иначе модель провайдера; не задана — первая из опроса поставщика (у LM Studio — загруженная,
+    `inference.models.list` ставит её первой); опроса нет — пусто (сервер возьмёт свою)."""
+    if target or provider.default_model:
+        return target or provider.default_model
+    found, listed = state.DISCOVERED.try_get(provider.name)
+    return listed.names[0] if found and listed.names else ''
+
 
 
 def _cooling(ctx, provider):

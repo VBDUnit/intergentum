@@ -1,0 +1,4 @@
+data: {"id":"chatcmpl-1992","object":"chat.completion.chunk","created":1992,"model":"qwen-905","choices":[{"index":0,"delta":{"role":"assistant","content":"нач"},"finish_reason":null}]}
+
+data: {"error":{"message":"model crashed","code":500}}
+

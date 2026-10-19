@@ -118,6 +118,24 @@ class PauseWatchdogTest(LifecycleStandCase):
         self.assertFalse(self.notifications(self.kernel, 'inference.watchdog_interrupted'))
 
 
+class PauseGraceSilentTest(LifecycleStandCase):
+    """Вердикт 12 к отчёту 2.2: фору после снятия паузы получают все открытые потоки — по событию ядра «сняли паузу»,
+    а не только те, к которым на паузе пришла порция: поток, молчавший всю паузу, сторож после снятия не режет."""
+    SCRIPT = ([{'content': 'half'}, {'stall': 1.5}, {'content': ' rest'}],)
+    OVERRIDES = {**FAST, ('generation', 'watchdog_pause_grace_sec'): 5}
+
+    async def test_a_stream_silent_through_the_pause_gets_the_grace(self):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        await self.wait_for(lambda: self.answers(agent) and self.answers(agent)[0].chunks)   # первая порция пришла
+        self.pause()
+        await self.quiet(0.4)                                   # поток молчит, порций на паузе нет
+        self.resume()
+        await self.settle(agent, seconds=5.0)
+        self.assertEqual(self.text_of(self.answers(agent)[0]), 'half rest', 'молчание после снятия — в пределах форы')
+        self.assertFalse(self.notifications(self.kernel, 'inference.watchdog_interrupted'))
+
+
 class SnapshotMidStreamTest(LifecycleStandCase):
     SCRIPT = ([{'content': 'one two three four five six seven eight'}],)
     EXTRA = {'portion_delay_sec': 0.05}

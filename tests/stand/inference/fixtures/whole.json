@@ -1,0 +1,30 @@
+{
+ "id": "chatcmpl-0905",
+ "object": "chat.completion",
+ "model": "qwen-905",
+ "choices": [
+  {
+   "index": 0,
+   "finish_reason": "tool_calls",
+   "message": {
+    "role": "assistant",
+    "content": "Смотрю.",
+    "reasoning_content": "надо прочитать",
+    "tool_calls": [
+     {
+      "id": "call_d1992",
+      "type": "function",
+      "function": {
+       "name": "read_file",
+       "arguments": "{\"path\": \"b.txt\"}"
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "usage": {
+  "prompt_tokens": 9,
+  "completion_tokens": 5
+ }
+}
