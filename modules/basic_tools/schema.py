@@ -8,20 +8,14 @@ import typing
 
 
 @dataclasses.dataclass
-class SendMessageSettings:
-    require_content_check: bool = False
-
-
-@dataclasses.dataclass
 class WaitSettings:
     progress_interval_sec: int = 10
     restore_grace_sec: int = 5
 
 
 @dataclasses.dataclass
-class WaveSettings:
-    ack_timeout_sec: int = 30
-    max_payload_mb: int = 8
+class InterroomSettings:
+    reply_timeout_sec: int = 30
 
 
 @dataclasses.dataclass
@@ -38,9 +32,8 @@ class SearchSettings:
 
 @dataclasses.dataclass
 class BasicToolsSettings:
-    send_message: SendMessageSettings = dataclasses.field(default_factory=SendMessageSettings)
     wait: WaitSettings = dataclasses.field(default_factory=WaitSettings)
-    wave: WaveSettings = dataclasses.field(default_factory=WaveSettings)
+    interroom: InterroomSettings = dataclasses.field(default_factory=InterroomSettings)
     protected: ProtectedSettings = dataclasses.field(default_factory=ProtectedSettings)
     search: SearchSettings = dataclasses.field(default_factory=SearchSettings)
 

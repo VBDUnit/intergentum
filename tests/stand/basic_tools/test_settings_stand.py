@@ -53,7 +53,7 @@ class SettingsToolsTest(BasicToolsStandCase):
 
 
 class RunInBackgroundTest(BasicToolsStandCase):
-    ERROR_POLICIES = {'modules': {MODULE: {'tool_body_error': 'log'}}}
+    """Исключение тела — ошибка этого вызова, не останов системы, и у критического модуля (вердикт 19.10)."""
 
     async def test_stub_raises_not_implemented(self):
         outcome = await self.call(self.root, 'run_in_background')

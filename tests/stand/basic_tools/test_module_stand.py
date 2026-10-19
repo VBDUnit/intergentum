@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля базовых тулов, часть «модуль» (ТЗ 2.6 часть II §5): загрузка, 24 регистрации с флагами и таймаутами
-по §1, описания на двух языках, три подписки и обработчик запроса, две публичные функции, выгрузка без автоснятий."""
+по §1, описания на двух языках, две подписки ожиданий и три обработчика запросов (волн и подписок на них нет), две
+публичные функции, выгрузка без автоснятий."""
 from kernel.activities.manager import MESSAGE_ADDED_EVENTS
 from kernel.channels import BROADCAST_ARRIVED
-from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
+from kernel.events import FORM_SYNC
 from kernel.modules import STATE_LOADED
 from tests.stand.basic_tools._support import BEFORE_DELETE, MODULE, BasicToolsStandCase, as_module
 
@@ -62,7 +63,7 @@ class ModuleLifecycleTest(BasicToolsStandCase):
         self.assertEqual(names('tool_room'), ['isolation'])
         self.assertFalse(any(argument.secret for info in tools.values() for argument in info.arguments))
 
-    async def test_subscriptions_and_request_handler(self):
+    async def test_subscriptions_and_request_handlers(self):
         def mine(event):
             return [(s.form, s.priority, tuple(s.emits)) for s in self.kernel.events.kernel_get_subscriptions_atomic(event)
                     if s.owner == MODULE]
@@ -70,14 +71,15 @@ class ModuleLifecycleTest(BasicToolsStandCase):
         for event in MESSAGE_ADDED_EVENTS:
             with self.subTest(event):
                 self.assertEqual(mine(event), [(FORM_SYNC, 0, ())])
-        self.assertEqual([entry[:2] for entry in mine(BROADCAST_ARRIVED)], [(FORM_ASYNC_TASK, 0)])
+        self.assertEqual(mine(BROADCAST_ARRIVED), [], 'своих волн у модуля нет — межкомнатное идёт слоем запросов')
         from kernel.channels import RequestHandlerError
 
         async def twin(request):
             return None
-        with as_module(MODULE), self.assertRaises(RequestHandlerError) as caught:
-            self.kernel.channels.kernel_register_request_handler_atomic('basic_tools.edit', twin)
-        self.assertIn('уже зарегистрирован', str(caught.exception), 'обработчик запроса дальней ступени монтажа стоит')
+        for kind in ('basic_tools.deliver', 'basic_tools.deliver_all', 'basic_tools.edit'):
+            with self.subTest(kind), as_module(MODULE), self.assertRaises(RequestHandlerError) as caught:
+                self.kernel.channels.kernel_register_request_handler_atomic(kind, twin)
+            self.assertIn('уже зарегистрирован', str(caught.exception))
 
     async def test_two_public_functions(self):
         infos = self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)

@@ -157,3 +157,61 @@ class ListDescendantsTest(BasicToolsStandCase):
     async def test_no_descendants(self):
         text = await self.ok(self.root, 'list_descendants')
         self.assertIn('no live descendants', text)
+
+
+class InterroomTest(BasicToolsStandCase):
+    """Межкомнатные близнецы в одном мире: адресат в своём мире — доставка сразу (и за границей комнаты); адресата
+    нет и других миров нет — честный ответ «ни в одном мире»; обработчики запросов — прямым вызовом с нагрузкой."""
+
+    async def test_interroom_send_delivers_across_rooms_of_its_world_and_tells_when_nobody_has_the_target(self):
+        _, other_root = self.room(self.kernel)
+        text = await self.ok(self.root, 'send_message_interroom', (('target_activity_id', other_root.value), ('text', 'far')))
+        self.assertIn('delivered locally', text)
+        self.assertEqual(self.delivered(other_root, 'far')[0].author, self.root)
+        gone = self.agent()
+        self.delete(gone)
+        text = await self.ok(self.root, 'send_message_interroom', (('target_activity_id', gone.value), ('text', 'x')))
+        self.assertIn('exists in no world', text)
+
+    async def test_deliver_request_handler_answers_found_or_not(self):
+        from modules.basic_tools.handlers import deliver
+        target = self.agent()
+        payload = {'target': target.value, 'author': self.root.value, 'text': 'from afar', 'chunks': ()}
+        reply = await deliver.on_deliver_request(_Request(payload))
+        self.assertTrue(reply['found'])
+        delivered = self.delivered(target, 'from afar')
+        self.assertEqual((len(delivered), delivered[0].author, delivered[0].id.value), (1, self.root, reply['message']))
+        self.delete(target)
+        self.assertEqual(await deliver.on_deliver_request(_Request(payload)), {'found': False})
+
+    async def test_deliver_all_handler_writes_to_the_agents_of_its_main_room_except_the_author(self):
+        from modules.basic_tools.handlers import deliver
+        main = self.acts.kernel_get_main_room_atomic()
+        plain = self.agent(main)
+        author = self.agent(main)
+        payload = {'author': author.value, 'text': 'hi', 'chunks': (), 'nested': True}
+        reply = await deliver.on_deliver_all_request(_Request(payload))
+        self.assertEqual(reply['main_room'], main.value)
+        self.assertEqual(len(reply['delivered']), 2, 'всем агентам главной комнаты (корневая стенда и plain), кроме автора')
+        self.assertEqual(reply['worlds'], '', 'вложенных удалённых комнат нет — спрашивать некого')
+        self.assertEqual(len(self.delivered(plain, 'hi')), 1)
+        self.assertEqual(self.delivered(author, 'hi'), [])
+        with self.assertRaises(ValueError):
+            await deliver.on_deliver_all_request(_Request(dict(payload, nested='yes')))
+
+    async def test_send_to_all_interroom_alone_in_its_world(self):
+        from kernel.entities.activity import AgentActivityParams
+        with as_module('tester'):
+            nested = self.acts.kernel_create_agent_room_atomic(self.root, AgentActivityParams())
+        inner = self.agent(nested)
+        text = await self.ok(self.root, 'send_to_all_interroom', (('text', 'deep'),))
+        self.assertIn('here — 2', text, 'корневая вложенной комнаты (её лента — лента комнаты) и её жилец')
+        self.assertEqual(len(self.delivered(inner, 'deep')), 1)
+        self.assertIn('no other worlds', text)
+
+
+class _Request:
+    """Запрос слоя запросов, каким его видит обработчик: только нагрузка и срок."""
+    def __init__(self, payload, deadline=5):
+        self.payload = payload
+        self.deadline = deadline

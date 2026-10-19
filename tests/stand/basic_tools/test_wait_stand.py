@@ -126,6 +126,8 @@ class WaitSnapshotTest(BasicToolsStandCase):
         self.assertEqual(outcome.bodies, 1, 'тело ожидания воскрешено')
         await self.wait_for(lambda: len([t for t in self.tools.kernel_get_running_tools_atomic()
                                          if t.activity_id == waiter]) == 1)
+        # Без единого оборота цикла после вливания: цель умирает раньше первой строки воскрешённого тела — смерть
+        # обязана быть поймана ждуном, зарегистрированным под замком вливания (гонка найдена этим тестом).
         self.add_text(target, 'after reload')
         self.delete(target)
         result = await self.finished(waiter)

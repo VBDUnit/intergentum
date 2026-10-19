@@ -54,11 +54,16 @@ def register(waiting):
 
 
 def unregister(waiting):
+    """Снять только СВОЮ запись: после загрузки снимка тело той же активности воскрешается с новым ждуном под тем же
+    id, а отменённое прежнее тело доходит до своего `finally` позже — чужую запись оно не трогает."""
     def drop(found, current):
         rest = tuple(w for w in (current or ()) if w is not waiting)
         return bool(rest), rest
+
+    def drop_own(found, current):
+        return (found and current is not waiting), current
     state.WAITS.update_or_remove(waiting.target_id, drop)
-    state.WAITERS.try_remove(waiting.own_id)
+    state.WAITERS.update_or_remove(waiting.own_id, drop_own)
 
 
 def wake_all(reason):
@@ -116,18 +121,23 @@ def parse_progress(me_activity):
     return marks[-1].id, int(found.group(1)), total
 
 
-def answer_finished(target, snapshot):
+def answer_finished(target_id, snapshot):
     if snapshot is EMPTY or snapshot is None:
-        return texts.text('finished_empty', target=target.id.value)
-    parts = [texts.text('finished', target=target.id.value), message_text(snapshot)]
+        return texts.text('finished_empty', target=target_id.value)
+    parts = [texts.text('finished', target=target_id.value), message_text(snapshot)]
     attachments = tuple(chunk for chunk in snapshot.chunks if not hasattr(chunk, 'text'))
     return (''.join(parts),) + attachments if attachments else ''.join(parts)
 
 
-async def wait_for(me_activity, target, total, *, progress_id=None, already=0):
-    """Собственно ожидание: ждун → проверка → прогресс → цикл по секундомеру ядра → ответ."""
-    waiting = Waiting(target.id, me_activity.id)
-    register(waiting)
+async def wait_for(me_activity, target, total, *, progress_id=None, already=0, waiting=None):
+    """Собственно ожидание: ждун → проверка → прогресс → цикл по секундомеру ядра → ответ. `waiting` — ждун,
+    зарегистрированный заранее (восстановление из снимка: под замком вливания, чтобы смерть цели между вливанием и
+    первой строкой тела не потерялась); нет — регистрируется здесь."""
+    if waiting is None:
+        waiting = Waiting(target.id, me_activity.id)
+        register(waiting)
+    elif waiting.loop is None:
+        waiting.loop = running_loop_or_none()
     try:
         if not state.CTX.kernel_activity_exists_atomic(target.id) and waiting.death is None:
             return texts.text('already_finished', target=target.id.value)
@@ -141,7 +151,7 @@ async def wait_for(me_activity, target, total, *, progress_id=None, already=0):
             slice_watch = state.CTX.kernel_create_stopwatch_atomic(quantum if quantum > 0 else interval)
             woke = await slice_watch.wait_async(waiting.event)
             if waiting.death is not None:
-                return answer_finished(target, waiting.death)
+                return answer_finished(target.id, waiting.death)
             if waiting.cancel is not None:
                 if waiting.cancel is UNLOADING:
                     return texts.text('unloading')
@@ -167,21 +177,39 @@ async def _wait_impl(target_activity_id, timeout_sec, expected_kind):
     return await wait_for(me_activity, target, seconds)
 
 
-async def resume(me_activity, target_activity_id, timeout_sec, expected_kind):
-    """Продолжение после загрузки снимка: остаток по сообщению прогресса + фора; прогресса нет — с полного таймаута."""
-    seconds, refusal = parse_positive('timeout_sec', timeout_sec, None)
+def prepare_resume(tool_activity, target_activity_id):
+    """Под замком вливания снимка (`restore_tool_state`): ждун цели регистрируется сразу — смерть цели после этого
+    момента ляжет в него, а не пропадёт до старта тела; цель не разбирается — ждуна нет, тело ответит отказом."""
+    target_id, refusal = parse_id(target_activity_id)
     if refusal is not None:
-        return refusal
-    target, answer = resolve(me_activity, target_activity_id, expected_kind)
-    if answer is not None:
-        return answer
-    progress = parse_progress(me_activity)
-    if progress is None:
-        return await wait_for(me_activity, target, seconds)
-    progress_id, elapsed, total = progress
-    grace = state.SETTINGS.wait.restore_grace_sec
-    return await wait_for(me_activity, target, None if total is None else total + grace, progress_id=progress_id,
-                          already=elapsed)
+        return None
+    waiting = Waiting(target_id, tool_activity.id)
+    register(waiting)
+    return waiting
+
+
+async def resume(me_activity, target_activity_id, timeout_sec, expected_kind, waiting):
+    """Продолжение после загрузки снимка: остаток по сообщению прогресса + фора; прогресса нет — с полного таймаута.
+    Цель уже умерла, но смерть поймана ждуном — честный ответ с её последним непустым сообщением."""
+    try:
+        seconds, refusal = parse_positive('timeout_sec', timeout_sec, None)
+        if refusal is not None:
+            return refusal
+        target, answer = resolve(me_activity, target_activity_id, expected_kind)
+        if answer is not None:
+            if waiting is not None and waiting.death is not None:
+                return answer_finished(waiting.target_id, waiting.death)
+            return answer
+        progress = parse_progress(me_activity)
+        if progress is None:
+            return await wait_for(me_activity, target, seconds, waiting=waiting)
+        progress_id, elapsed, total = progress
+        grace = state.SETTINGS.wait.restore_grace_sec
+        return await wait_for(me_activity, target, None if total is None else total + grace, progress_id=progress_id,
+                              already=elapsed, waiting=waiting)
+    finally:
+        if waiting is not None:
+            unregister(waiting)
 
 
 async def wait_activity(target_activity_id, timeout_sec=None):

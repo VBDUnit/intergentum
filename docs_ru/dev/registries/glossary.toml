@@ -306,7 +306,6 @@ kernel_function = [
     "kernel_unsubscribe_all_of_atomic",
     "kernel_unsubscribe_atomic",
     "kernel_update_module_settings_async",
-    "kernel_update_module_settings_of_async",
     "kernel_update_tool_async",
     "kernel_update_tool_atomic",
     "kernel_wait_activity_gone_async",
@@ -748,7 +747,6 @@ tool = [
     "cancel_wait",
     "capture_camera",
     "change_language",
-    "change_settings",
     "chat_mirror",
     "check_binary_filled",
     "check_engine_update",
@@ -965,6 +963,7 @@ tool = [
     "write_binary_file",
     "write_file",
     "write_query",
+    "write_settings",
     "zbarimg",
     "zint",
     "zip",
@@ -1036,6 +1035,7 @@ event_derived = [
     "after_kernel_create_launched_room_atomic",
     "after_kernel_create_room_async",
     "after_kernel_create_room_from_snapshot_long_atomic",
+    "after_kernel_create_stopwatch_atomic",
     "after_kernel_create_tool_activity_atomic",
     "after_kernel_create_tool_room_atomic",
     "after_kernel_delete_act_atomic",
@@ -1066,6 +1066,7 @@ event_derived = [
     "after_kernel_register_link_block_atomic",
     "after_kernel_register_public_function_atomic",
     "after_kernel_register_remote_block_atomic",
+    "after_kernel_register_request_handler_atomic",
     "after_kernel_register_simple_tool_atomic",
     "after_kernel_register_structure_kind_non_atomic",
     "after_kernel_register_tool_atomic",
@@ -1086,10 +1087,10 @@ event_derived = [
     "after_kernel_shadow_act_atomic",
     "after_kernel_unload_module_async",
     "after_kernel_unregister_public_function_atomic",
+    "after_kernel_unregister_request_handler_atomic",
     "after_kernel_unshadow_act_atomic",
     "after_kernel_unshadow_all_of_atomic",
     "after_kernel_update_module_settings_async",
-    "after_kernel_update_module_settings_of_async",
     "after_kernel_update_tool_async",
     "after_kernel_update_tool_atomic",
     "before_kernel_add_message_atomic",
@@ -1113,6 +1114,7 @@ event_derived = [
     "before_kernel_create_launched_room_atomic",
     "before_kernel_create_room_async",
     "before_kernel_create_room_from_snapshot_long_atomic",
+    "before_kernel_create_stopwatch_atomic",
     "before_kernel_create_tool_activity_atomic",
     "before_kernel_create_tool_room_atomic",
     "before_kernel_delete_act_atomic",
@@ -1141,6 +1143,7 @@ event_derived = [
     "before_kernel_register_link_block_atomic",
     "before_kernel_register_public_function_atomic",
     "before_kernel_register_remote_block_atomic",
+    "before_kernel_register_request_handler_atomic",
     "before_kernel_register_simple_tool_atomic",
     "before_kernel_register_structure_kind_non_atomic",
     "before_kernel_register_tool_atomic",
@@ -1161,10 +1164,10 @@ event_derived = [
     "before_kernel_shadow_act_atomic",
     "before_kernel_unload_module_async",
     "before_kernel_unregister_public_function_atomic",
+    "before_kernel_unregister_request_handler_atomic",
     "before_kernel_unshadow_act_atomic",
     "before_kernel_unshadow_all_of_atomic",
     "before_kernel_update_module_settings_async",
-    "before_kernel_update_module_settings_of_async",
     "before_kernel_update_tool_async",
     "before_kernel_update_tool_atomic",
 ]
@@ -1181,6 +1184,7 @@ event_module = [
     "after_kernel_replace_or_add_message_atomic",
     "after_kernel_unload_module_async",
     "all_modules_loaded_atomic",
+    "before_kernel_delete_activity_atomic",
     "module_unloading_atomic",
     "snapshot_environment_changed_non_atomic",
     "tool_activity_finished_atomic",
@@ -1384,6 +1388,7 @@ setting = [
     "inline.flush_seconds",
     "inline.max_bytes",
     "inline.max_bytes_no_compress",
+    "interroom.reply_timeout_sec",
     "isolation.image",
     "isolation.mode",
     "isolation.network",
@@ -1687,7 +1692,6 @@ notification = [
     "autocompress.no_compress_module",
     "basic_tools.cross_edit_locked",
     "basic_tools.delivery_timeout",
-    "basic_tools.wave_malformed",
     "bootstrap.apply_snapshot_failed",
     "bootstrap.channel_closed",
     "bootstrap.embedded",
@@ -1921,7 +1925,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 313
+kernel_function = 312
 kernel_class = 30
 global_variable = 5
 act = 123
@@ -1929,10 +1933,10 @@ assertion = 202
 effector = 37
 tool = 238
 event_semantic = 41
-event_derived = 152
-event_module = 14
+event_derived = 156
+event_module = 15
 meta_key = 71
-setting = 415
-notification = 193
+setting = 416
+notification = 192
 module = 43
-conflicts = 48
+conflicts = 40

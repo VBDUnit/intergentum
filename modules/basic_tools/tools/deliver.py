@@ -5,29 +5,27 @@
 
 Доставка — одна функция: сообщение от имени вызвавшего (автор — эмиттер тула) с ровно `import=activity`, отметка
 `tool_state` в собственную ленту, обе одной атомарной операцией (`kernel_add_multi_messages_atomic`) — либо обе, либо
-ни одной; смерть адресата между проверкой и вставкой ловит сама операция. Отказы — текстом ответа: тело критического
-модуля не бросает исключений по вине вызвавшего (политика ошибок 080 остановила бы систему)."""
+ни одной; смерть адресата между проверкой и вставкой ловит сама операция. Отказы по вине вызвавшего — текстом ответа,
+исключение — только баг тела. Проверки содержимого у модуля нет (вердикт 19.10): модуль безопасности, когда появится,
+накладывает вето синхронным обработчиком события «перед» добавления сообщения — базовые тулы о нём не знают."""
 from kernel.activities.errors import ActivityNotFoundError
-from kernel.channels import BroadcastNoChannelsError
+from kernel.channels import RequestError
 from kernel.entities.activity import ToolActivity
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+from kernel.notifications import SEVERITY_INFO
 from modules.basic_tools import state
 from modules.basic_tools.lib import texts
 from modules.basic_tools.lib.common import (MODULE, OPERATOR_KEY, argument, find, in_my_room, is_agent, is_tool_or_room,
                                             kind_of, mark, me, message_text, own_marks, parse_flag, parse_id,
                                             parse_positive)
-from modules.basic_tools.tools import waves
 
 WAIT_TOOLS = ('wait_activity', 'wait_agent', 'wait_tool')
+DELIVER_KIND = 'basic_tools.deliver'
 CANCEL_WORD = '/cancel'
 IMPORT_KEY = 'import'
 IMPORT_VALUE = 'activity'
-#: Имя модуля проверки содержимого и его публичной функции — в каноне не названы (арх §18 TODO).
-# CANON-QUESTION: имя и сигнатура публичной функции проверки содержимого модуля безопасности не заданы каноном;
-# до них — только настройка `[send_message].require_content_check`.
-CONTENT_CHECK_MODULE = None
 
 TEXT_ARGUMENT = argument('text', 'текст сообщения', 'message text', optional=True)
 CHUNKS_ARGUMENT = argument('chunks', 'вложения — чанки из ленты и родословной внутри комнаты',
@@ -42,18 +40,11 @@ def build_message(author_id, text, chunks):
     return message
 
 
-def content_allowed():
-    """Проверка содержимого публичной функцией модуля безопасности — модуля пока нет (арх §18): по настройке."""
-    return not state.SETTINGS.send_message.require_content_check
-
-
 def deliver(me_activity, target, text, chunks, *, extra_meta=()):
     """Доставить `target` от имени вызвавшего и отметить в своей ленте одной операцией → `(id сообщения, None)` либо
     `(None, текст отказа)`."""
     if not text and not chunks:
         return None, texts.refusal('no_content')
-    if not content_allowed():
-        return None, texts.refusal('content_check_unavailable')
     message = build_message(me_activity.emitter_id, text, chunks)
     for area, key, value in extra_meta:
         message.meta.set(area, key, value)
@@ -111,9 +102,28 @@ SEND_MESSAGE = dict(
 
 # --- send_message_interroom ---
 
+def deliver_payload(target_id, author_id, text, chunks):
+    """Нагрузка запроса `basic_tools.deliver`: адресат и автор текстом, содержимое (чанки едут телами в 078)."""
+    return {'target': target_id.value, 'author': author_id.value, 'text': text or '', 'chunks': tuple(chunks or ())}
+
+
+def delivery_answer(outcome, target_id, seconds):
+    """Ответ тула по переписи ответов миров: доставлено в мире X / ни в одном мире / к сроку ответили не все."""
+    for world, reply in outcome.replies.items():
+        if isinstance(reply, dict) and reply.get('found'):
+            name = world.text if hasattr(world, 'text') else str(world)
+            return texts.text('delivered_world', world=name, details=f'{target_id.value}:{reply.get("message")}')
+    silent = [str(source) for source in outcome.missing] + ([f'+{outcome.pending}'] if outcome.pending else [])
+    if silent:
+        state.CTX.kernel_notify_atomic(SEVERITY_INFO, 'basic_tools.delivery_timeout',
+                                       f'доставка {target_id.value}: к сроку {seconds} с не ответили {", ".join(silent)}')
+        return texts.text('worlds_silent', target=target_id.value, seconds=seconds, silent=', '.join(silent))
+    return texts.refusal('not_anywhere', target=target_id.value)
+
+
 async def send_message_interroom(target_activity_id, text=None, chunks=(), wait_ack_sec=None):
     me_activity = me()
-    seconds, refusal = parse_positive('wait_ack_sec', wait_ack_sec, state.SETTINGS.wave.ack_timeout_sec)
+    seconds, refusal = parse_positive('wait_ack_sec', wait_ack_sec, state.SETTINGS.interroom.reply_timeout_sec)
     if refusal is not None:
         return refusal
     if not text and not chunks:
@@ -127,38 +137,25 @@ async def send_message_interroom(target_activity_id, text=None, chunks=(), wait_
         if refusal is not None:
             return refusal
         return texts.text('delivered_local', target=target.id.value, message=message_id.value)
-    if not content_allowed():
-        return texts.refusal('content_check_unavailable')
-    if waves.payload_too_big(text, chunks):
-        return texts.refusal('payload_too_big', limit=state.SETTINGS.wave.max_payload_mb)
-    box = waves.open_box()
     try:
-        payload = waves.deliver_payload(box.guid, target_id, me_activity.emitter_id, text, chunks)
-        try:
-            await state.CTX.kernel_broadcast_async(waves.KIND_DELIVER, payload, timeout_sec=seconds)
-        except BroadcastNoChannelsError:
-            return texts.refusal('no_worlds', target=target_id.value)
-        confirmed = await box.wait(seconds)
-    finally:
-        waves.close_box(box)
-    if not confirmed:
-        state.CTX.kernel_notify_atomic(waves.SEVERITY_INFO, 'basic_tools.delivery_timeout',
-                                       f'доставка {target_id.value} не подтверждена за {seconds} с')
-        return texts.text('ack_timeout', target=target_id.value, seconds=seconds)
-    world, delivered = box.acks[0]
-    return texts.text('delivered_world', world=world, details=', '.join(delivered))
+        outcome = await state.CTX.kernel_request_module_async(DELIVER_KIND, deliver_payload(target_id, me_activity.emitter_id,
+                                                                                            text, chunks),
+                                                              scope='tree', deadline=seconds)
+    except RequestError as error:
+        return texts.refusal('request_refused', error=error)
+    return delivery_answer(outcome, target_id, seconds)
 
 
 SEND_MESSAGE_INTERROOM = dict(
     name='send_message_interroom',
     description={'ru': 'Межкомнатная отправка: сообщение активности любой комнаты любого мира дерева от твоего имени; '
-                       'ответ приходит по подтверждению доставки.',
+                       'ответ — по переписи ответов миров.',
                  'en': 'Inter-room send: a message to an activity of any room of any world of the tree on your behalf; '
-                       'the answer follows the delivery acknowledgement.'},
+                       'the answer follows the census of the worlds\' replies.'},
     arguments=(argument('target_activity_id', 'id активности в любом мире дерева', 'id of an activity in any world of the tree'),
                TEXT_ARGUMENT, CHUNKS_ARGUMENT,
-               argument('wait_ack_sec', 'сколько секунд ждать подтверждения доставки',
-                        'how many seconds to wait for the delivery acknowledgement', optional=True)),
+               argument('wait_ack_sec', 'сколько секунд ждать ответов миров о доставке',
+                        'how many seconds to wait for the worlds to answer about the delivery', optional=True)),
     required=False, external=True, meta=(('only_direct_resolution', True),), default_timeout=300)
 
 
@@ -313,4 +310,4 @@ TOOLS = ((SEND_MESSAGE, send_message), (SEND_MESSAGE_INTERROOM, send_message_int
          (SEND_TO_PARENT, send_to_parent), (SEND_TO_PARENT_AGENT, send_to_parent_agent),
          (SEND_TO_PARENT_TOOL, send_to_parent_tool), (SEND_TO_DESCENDANT, send_to_descendant))
 
-__all__ = ('TOOLS', 'deliver', 'build_message', 'content_allowed', 'kind_of', 'message_text')
+__all__ = ('TOOLS', 'deliver', 'build_message', 'kind_of', 'message_text')

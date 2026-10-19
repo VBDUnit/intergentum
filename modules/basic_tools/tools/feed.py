@@ -9,7 +9,7 @@
 нет — запрос модулю в другие миры под мировым локом (К-4)."""
 from kernel.activities.errors import ActivityNotFoundError, MessageGenerationMismatchError, MessageNotFoundError
 from kernel.activities.model import MERGE_KEEP
-from kernel.channels import BroadcastNoChannelsError, RequestError
+from kernel.channels import RequestError
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.notifications import SEVERITY_INFO
@@ -65,9 +65,10 @@ def edit_local(activity, message_id, op, text, chunks):
 
 
 async def edit_remote(activity_id, message_id, op, text, chunks):
-    """Ступень 2 близнецов: грант мирового лока → запрос `basic_tools.edit` всему дереву → итог по ответам."""
+    """Ступень 2 близнецов: грант мирового лока → один запрос `basic_tools.edit` охвата `tree` (мир активности заранее
+    неизвестен — вердикт 19.10): исполняет тот мир, у которого активность нашлась, остальные отвечают «не у нас»."""
     ctx = state.CTX
-    seconds = state.SETTINGS.wave.ack_timeout_sec
+    seconds = state.SETTINGS.interroom.reply_timeout_sec
     try:
         token = await ctx.kernel_world_lock_acquire_async(seconds)
     except WorldLockTimeoutError:
@@ -77,8 +78,8 @@ async def edit_remote(activity_id, message_id, op, text, chunks):
                    'chunks': tuple(chunks or ())}
         try:
             outcome = await ctx.kernel_request_module_async(REQUEST_KIND, payload, scope='tree', deadline=seconds)
-        except (BroadcastNoChannelsError, RequestError):
-            return texts.refusal('not_anywhere', target=activity_id.value)
+        except RequestError as error:
+            return texts.refusal('request_refused', error=error)
     finally:
         try:
             await ctx.kernel_world_lock_release_async(token)

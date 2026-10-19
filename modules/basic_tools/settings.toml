@@ -7,12 +7,6 @@ name = "basic_tools"
 # Ниже пересылки (905): выгрузка идёт в обратном порядке, и пока умирают тулы этого модуля, пересылка ещё нужна.
 priority = 900
 
-[send_message]
-#@ title = { ru = "Проверка содержимого обязательна", en = "Content check is mandatory" }
-#@ help = { ru = "Нет модуля, проверяющего содержимое доставляемых сообщений: false — доставлять без проверки, true — отказывать.", en = "No module checks delivered content: false — deliver unchecked, true — refuse." }
-#@ default = false
-require_content_check = false
-
 [wait]
 #@ title = { ru = "Период обновления прогресса ожидания, с", en = "Wait progress update period, s" }
 #@ help = { ru = "Как часто тело ожидания правит своё сообщение состояния «прошло X из Y с».", en = "How often a waiting body updates its state message «X of Y s elapsed»." }
@@ -23,15 +17,11 @@ progress_interval_sec = 10
 #@ default = 5
 restore_grace_sec = 5
 
-[wave]
-#@ title = { ru = "Ожидание подтверждения доставки, с", en = "Delivery acknowledgement wait, s" }
-#@ help = { ru = "Умолчание ожидания подтверждения у межкомнатных отправок и срок запроса дальней правки.", en = "Default acknowledgement wait of inter-room sends and the deadline of a remote edit request." }
+[interroom]
+#@ title = { ru = "Срок ответа миров, с", en = "Worlds reply deadline, s" }
+#@ help = { ru = "Умолчание срока ответа миров у межкомнатной отправки и рассылки; он же — срок запроса дальней правки.", en = "Default reply deadline of the worlds for inter-room send and broadcast; also the deadline of a remote edit request." }
 #@ default = 30
-ack_timeout_sec = 30
-#@ title = { ru = "Потолок нагрузки волны, МБ", en = "Wave payload ceiling, MB" }
-#@ help = { ru = "Больше — отказ вызвавшему, волна не пускается.", en = "Larger — the caller is refused, no wave is sent." }
-#@ default = 8
-max_payload_mb = 8
+reply_timeout_sec = 30
 
 [protected]
 #@ title = { ru = "Защищённые ключи меты", en = "Protected meta keys" }

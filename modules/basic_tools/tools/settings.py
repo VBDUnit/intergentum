@@ -18,9 +18,6 @@ SEPARATOR_LINE = '\n---\n'
 NEWLINES = {'\n': 'lf', '\r\n': 'crlf', '\r': 'cr'}
 NEWLINES_BACK = {name: value for value, name in NEWLINES.items()}
 ONLY_DIRECT = (('only_direct_resolution', True),)
-# CANON-QUESTION: арх §7 ставит настроечным тулам «внешнее взаимодействие: нет (файл читает/пишет ядро своими актами)»,
-# но двери ядра К-1 и ручка `kernel_config_async` исполняют файловые акты под ограничением вызвавшего (скоуп операции,
-# К-4): без флага тело получает `ActNotAllowedError`. До вердикта — честная декларация `external=True`.
 EXTERNAL = True
 
 

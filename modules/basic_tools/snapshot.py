@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Пер-туловая тройка снимков — одна функция каждого вида, диспетчер по имени тула (арх §16). Состояние тулов — ленты
+"""Пер-туловая тройка снимков — одна функция каждого вида, диспетчер по имени тула (арх §16); имена протокола
+носят только функции `main.py`, которые сюда делегируют. Состояние тулов — ленты
 (`tool_state`), поэтому I/P — `None`. Контракты (арх §7, ТЗ §2.12): рестарт — тело заново с теми же аргументами
-(доставки сверяют отметку в своей ленте сами); продолжение — тройка ожидания по сообщению прогресса; обрыв —
+(доставки сверяют отметку в своей ленте сами); продолжение — тройка ожидания по сообщению прогресса (ждун цели
+регистрируется под замком вливания — смерть цели до первой строки тела не теряется); обрыв —
 межкомнатные отправка и рассылка, запись настроек (повтор — дубль или ложное «файл изменился»)."""
 from kernel.tools import ToolArgument
 from modules.basic_tools.lib import texts
@@ -24,15 +26,15 @@ def arguments_of(tool_activity):
     return {name: value for name, value in tool_activity.arguments}
 
 
-def get_tool_i_state(ctx, capture, tool_activity):
+def tool_i_state(ctx, capture, tool_activity):
     return None
 
 
-def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
+def tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
     return None
 
 
-def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
+def tool_restore_body(ctx, tool_activity, i_state, p_states, load_params):
     name = tool_activity.tool_name
     arguments = arguments_of(tool_activity)
     if name in ABORT:
@@ -40,9 +42,11 @@ def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
             return ABORTED_TEXT.get(texts.language(), ABORTED_TEXT['en'])
         return abort
     if name in CONTINUE:
+        waiting = wait.prepare_resume(tool_activity, arguments.get('target_activity_id'))
+
         async def resume():
             return await wait.resume(tool_activity, arguments.get('target_activity_id'), arguments.get('timeout_sec'),
-                                     wait.EXPECTED_KINDS[name])
+                                     wait.EXPECTED_KINDS[name], waiting)
         return resume
     body = BODIES[name]
 
@@ -51,4 +55,4 @@ def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
     return restart
 
 
-__all__ = ('get_tool_i_state', 'get_tool_p_state', 'restore_tool_state', 'BODIES', 'ToolArgument')
+__all__ = ('tool_i_state', 'tool_p_state', 'tool_restore_body', 'BODIES', 'ToolArgument')
