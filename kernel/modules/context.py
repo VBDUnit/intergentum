@@ -727,6 +727,12 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_get_activity_meta_atomic, activity_id)
 
     @atomic_door
+    def kernel_get_descendants_atomic(self, activity_id):
+        """Живые потомки по родословной в пределах комнаты (К-5): внуки через умерший посредник видны, вложенная
+        комната — лист; у комнаты — все жильцы."""
+        return self._invoke(self._kernel.activities.kernel_get_descendants_atomic, activity_id)
+
+    @atomic_door
     def kernel_get_child_activities_atomic(self, activity_id):
         return self._invoke(self._kernel.activities.kernel_get_child_activities_atomic, activity_id)
 

@@ -584,6 +584,25 @@ class KernelActivityManager(KernelSubsystem):
         found, children = self._children.try_get(activity_id)
         return children if found else ()
 
+    @atomic_operation('activities.get_descendants')
+    def kernel_get_descendants_atomic(self, activity_id):
+        """Кортеж id живых потомков по родословной в пределах комнаты (заход К-5 ТЗ 2.6; вердикт В4): у агента или тула —
+        жильцы его комнаты, в чьей родословной есть он (внуки через умерший тул-посредник — тоже: карточки родословной
+        переживают предка, индекс детей — нет); у комнаты — все её живые жильцы. Вложенная комната — лист: внутрь
+        дверь не заходит (горизонт — комната). Порядок — порядок реестра; дерево строит вызывающий по `lineage`."""
+        activity = self._activity(activity_id)
+        if isinstance(activity, RoomActivity):
+            horizon, ancestor = activity.id, None
+        else:
+            horizon, ancestor = activity.room_id, activity.id
+        out = []
+        for candidate in self._registry.values_snapshot():
+            if candidate.room_id != horizon or candidate.id == ancestor:
+                continue
+            if ancestor is None or any(card.activity_id == ancestor for card in candidate.lineage):
+                out.append(candidate.id)
+        return tuple(out)
+
     @atomic_operation('activities.get_activities_of_tool')
     def kernel_get_activities_of_tool_atomic(self, tool_name):
         """Кортеж id живых инструментальных активностей с этим именем тула (у комнатного тула — порождённые им

@@ -141,6 +141,37 @@ class Identifier:
         """Новый идентификатор этого вида — единственная законная фабрика."""
         return cls(f'{cls._prefix()}_{_new_body()}')
 
+    # --- разбор текста (заход К-3 ТЗ 2.6; вердикт В14: разбор — на типе, как `str(x)` обратно, двери ядра нет) ---
+
+    @classmethod
+    def parse(cls, text, *, expected=None):
+        """Текст → идентификатор. На базовом типе подтип выбирается по префиксу (`msg_…` → `MessageId`); на подтипе
+        ожидается он сам. `expected` — подтип либо кортеж подтипов, которые годятся (у тула ожидания — три вида
+        активностей): вид не тот — `IdentifierError`, называющая и полученный вид, и ожидаемые («это id сообщения, а
+        не активности»). Не строка, неизвестный префикс, не каноническая форма — `IdentifierError`. Пробелы вокруг не
+        срезаются: разбор — не санация, лишнее — отказ."""
+        allowed = _expected_kinds(cls, expected)
+        if not isinstance(text, str):
+            raise IdentifierError(f'идентификатор — строка, получено {type(text).__name__}')
+        prefix = text.partition('_')[0].lower()
+        kind = KINDS.get(prefix)
+        if kind is None:
+            raise IdentifierError(f'неизвестный вид идентификатора «{prefix}» в {text!r}; известны: {", ".join(KINDS)}')
+        if allowed is not None and kind not in allowed:
+            wanted = ', '.join(f'«{k._prefix()}» ({k.__name__})' for k in allowed)
+            raise IdentifierError(f'{text!r} — идентификатор вида «{prefix}» ({kind.__name__}), ожидался вид {wanted}')
+        return kind(text)
+
+    @classmethod
+    def try_parse(cls, text, *, expected=None):
+        """`(True, идентификатор)` либо `(False, None)` — без исключений по тексту; неверный `expected` — `TypeError`
+        (ошибка вызывающего, не текста)."""
+        _expected_kinds(cls, expected)
+        try:
+            return True, cls.parse(text, expected=expected)
+        except IdentifierError:
+            return False, None
+
     def __str__(self):
         return self.value
 
@@ -212,6 +243,18 @@ class EventId(Identifier):
 
 #: Все виды по префиксу — для фабрики по виду и для проверок на границах.
 KINDS = {kind._prefix(): kind for kind in (MessageId, ChunkId, AgentActivityId, ToolActivityId, RoomId, ModuleId, EventId)}
+
+
+def _expected_kinds(cls, expected):
+    """Допустимые подтипы разбора: `expected` (подтип или кортеж подтипов) либо сам подтип, с которого звали; на базовом
+    `Identifier` без `expected` — любой (`None`)."""
+    if expected is None:
+        return None if cls is Identifier else (cls,)
+    kinds = expected if isinstance(expected, tuple) else (expected,)
+    for kind in kinds:
+        if not (isinstance(kind, type) and issubclass(kind, Identifier) and kind is not Identifier):
+            raise TypeError(f'expected — подтип Identifier или кортеж подтипов, получено {kind!r}')
+    return kinds
 
 
 def new_id(kind):
