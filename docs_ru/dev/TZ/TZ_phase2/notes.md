@@ -65,6 +65,7 @@
 - `[inference] [мысль]` `finish_task` из синхронного обработчика изменения: `kernel_delete_activity_async` из синхронного нельзя (гейт З-10) → задачей модуля (`kernel_spawn_task_non_atomic`). Автор слота (активность `finish_task`) в этот момент ещё в реестре: заполнение слота идёт внутри «перед удалением» тула (пересылка) → `kernel_find_activity_atomic(author).tool_name == 'finish_task'` работает.
 - `[inference] [факт]` Задача генерации — задача модуля (`kernel_spawn_task_non_atomic`), не тело тула → скоупа актов нет, акты (свои `inference.*`, `sys.time.*`) звать можно. Время для сторожа — `sys.time.work`/`monotonic` актами.
 - `[inference] [факт]` Событие «загрузка кончилась» — `SNAPSHOT_LOADED` (`kernel/snapshots/model.py:141`); переоценка лент после вливания — по нему (арх §4 restore_state).
+- `[inference] [todo]` (вердикт архитектора 19.10, Н5 ТЗ 2.2) Пока модуля `net` нет, инференс сам регистрирует `net.http_client.request` и `net.http_client.stream.begin/.next/.finish` (имена — арх модуля `net` §10), а генерация идёт своими актами `inference.generation.*` поверх своей копии транспорта. Когда появится модуль `net`: снять регистрацию `net.http_client.*` в инференсе (переезд под теми же именами) и **рекомендуется рассмотреть** переезд генерации на общие акты `net.http_client.stream.*` вместо своей копии транспорта — решив, как сохранить надзор по категории `inference`.
 
 ### recognizer — сверка с кодом ядра (16.10)
 
