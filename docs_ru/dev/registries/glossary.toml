@@ -1016,6 +1016,8 @@ event_semantic = [
     "worker_stopped_non_atomic",
     "worker_task_finished_non_atomic",
     "worker_task_started_non_atomic",
+    "world_paused_atomic",
+    "world_resumed_atomic",
 ]
 
 event_derived = [
@@ -1957,11 +1959,11 @@ act = 123
 assertion = 202
 effector = 37
 tool = 239
-event_semantic = 41
+event_semantic = 43
 event_derived = 156
 event_module = 15
 meta_key = 80
 setting = 421
 notification = 198
 module = 43
-conflicts = 41
+conflicts = 40

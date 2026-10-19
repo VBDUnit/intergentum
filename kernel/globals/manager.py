@@ -13,7 +13,9 @@
 - пауза мира — пара идемпотентных функций над ядерным флагом `kernel_pause`; дверь чтения флага и дверь ожидания
   снятия (ТЗ 1.15з §2.1); наблюдатель флага — таймер с периодом `globals_pause_poll_period`: приватный акт
   `global.var.pause_observe` читает флаг и отмечает переход в рабочих часах процесса (`PauseClock`, их читает акт
-  `sys.time.work`), переход «стоим → идём» будит ждущих снятия;
+  `sys.time.work`), переход «стоим → идём» будит ждущих снятия; каждый переход — событие `world_paused_atomic` /
+  `world_resumed_atomic` (источник — своё изменение или сосед); все наблюдения — под замком ядра (такт наблюдателя
+  зовёт атомарное чтение флага), поэтому порядок событий — порядок переходов;
 - сток журнала — задача: одно событие `global_var_changed_non_atomic` на запись/удаление (в кадре инициатора, вне
   замков) и зеркалирование волной `global_var_changed` (ТЗ 1.14 §1 п.16);
 - приём волн (`attach_channels` — зовёт менеджер каналов при старте): зеркало чужого хранилища применяется в потоке
@@ -35,6 +37,8 @@ from kernel.globals.errors import GlobalStoreStateError, GlobalVariableError
 from kernel.globals.hooks import SKIP_MIRROR, FatRequest, GlobalsHooks
 from kernel.globals.pause import PauseClock
 from kernel.globals.values import HOOKS_KEY, PAUSE_CLOCK_KEY, is_store_local_name
+from kernel.globals.model import (PAUSE_SOURCE_NEIGHBOR, PAUSE_SOURCE_OWN, WORLD_PAUSED, WORLD_RESUMED,
+                                  WorldPauseChangedPayload)
 from kernel.globals.model import (FAT_REQUEST, GLOBAL_VAR_CHANGED, GLOBAL_VAR_READ, GLOBALS_SNAPSHOT_REQUEST,
                                   KEY_FRONTIERS, KEY_GENERATION, KEY_NEED, KEY_PAIRS, KEY_PID, KEY_SINCE, KEY_STORE, KEY_TOKEN,
                                   MIRROR_WAVE, GlobalVarChangedPayload, GlobalVarReadPayload, check_generation,
@@ -144,10 +148,11 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         self._timer = AsyncPeriodicTimer(DRAIN_PERIOD, self._drain_tick, name='globals.changes',
                                          sanity=self._kernel.is_alive, on_error=self._drain_failed)
         # Рабочие часы процесса (ТЗ 1.15з §2.2): тело акта `sys.time.work` берёт их из карантина ядра; первое чтение —
-        # отметка «стоим с этого момента», если процесс родился на паузе (ребёнок, контейнер со слепком).
+        # отметка «стоим с этого момента», если процесс родился на паузе (ребёнок, контейнер со слепком). События этого
+        # перехода нет: модулей ещё нет, состояние читается флагом.
         self._pause_clock = PauseClock(self._wake_pause_waiters)
         acts.quarantine_for_kernel().set(PAUSE_CLOCK_KEY, self._pause_clock)
-        self._observe_pause()
+        self._observe_pause(announce=False)
         self._pause_timer = AsyncPeriodicTimer(self._pause_period, self._pause_tick, name='globals.pause',
                                                sanity=self._kernel.is_alive, on_error=self._pause_failed)
         if self.is_root:
@@ -521,7 +526,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         """Глобальная пауза: `kernel_pause` := True (идемпотентно). Дети видят сразу (физика сегмента), контейнеры —
         зеркалированием. Семантика паузы — у потребителей. Рабочие часы этого процесса стоят с этого момента."""
         result = self._act(act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME).run(PAUSE_NAME, True).value
-        self._observe_pause()
+        self._observe_pause(PAUSE_SOURCE_OWN)
         return result
 
     @atomic_operation('globals.resume_world')
@@ -529,7 +534,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         """Снять глобальную паузу: `kernel_pause` := False (идемпотентно). Рабочие часы этого процесса идут с этого
         момента, ждущие снятия будятся сразу (соседи по сегменту — своим опросом)."""
         result = self._act(act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME).run(PAUSE_NAME, False).value
-        self._observe_pause()
+        self._observe_pause(PAUSE_SOURCE_OWN)
         return result
 
     @atomic_operation('globals.is_world_paused')
@@ -545,9 +550,14 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         clock = self._pause_clock
         return clock is not None and clock.paused
 
-    def _observe_pause(self):
-        """Прочитать флаг своего хранилища и отметить переход в рабочих часах процесса → флаг."""
-        return bool(self._act(act_names.GLOBAL_VAR_PAUSE_OBSERVE_ACT_NAME).run().value)
+    def _observe_pause(self, source=PAUSE_SOURCE_NEIGHBOR, *, announce=True):
+        """Прочитать флаг своего хранилища и отметить переход в рабочих часах процесса → флаг. Переход — событие
+        «взяли / сняли паузу» (зовущий — атомарная операция: эмит под замком; на старте менеджера — без события)."""
+        paused, changed = self._act(act_names.GLOBAL_VAR_PAUSE_OBSERVE_ACT_NAME).run().value
+        if changed is not None and announce:
+            self._kernel.events.kernel_emit_atomic(WORLD_PAUSED if changed else WORLD_RESUMED,
+                                                   WorldPauseChangedPayload(paused=changed, source=source))
+        return bool(paused)
 
     async def kernel_wait_world_resumed_async(self, abort=None):
         """Дождаться снятия паузы мира (канон 020: единая точка, перед рождением тула и на границах длинных тел):
@@ -587,8 +597,9 @@ class KernelGlobalVariablesManager(KernelSubsystem):
             event.set_from_thread(loop)
 
     async def _pause_tick(self, woken):
-        """Наблюдатель флага: переход (пауза или снятие соседом по сегменту, волной зеркала) — в рабочие часы."""
-        self._observe_pause()
+        """Наблюдатель флага: переход (пауза или снятие соседом по сегменту, волной зеркала) — в рабочие часы и
+        событием. Через атомарное чтение флага: наблюдения сериализованы замком ядра вместе с событиями."""
+        self.kernel_is_world_paused_atomic()
 
     def _pause_failed(self, error):
         self._notify(SEVERITY_ERROR, 'globals.pause_watch_failed', f'наблюдатель паузы мира упал: {error!r}')

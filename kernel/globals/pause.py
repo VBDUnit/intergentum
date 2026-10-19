@@ -11,7 +11,8 @@
 раз в период опроса, свои постановка и снятие паузы, точное чтение флага `kernel_is_world_paused_atomic`. Чтение часов
 `work(момент)` — тело акта `sys.time.work` — только арифметика: чтение флага из общей памяти стоит сотни микросекунд, а
 часы читают на каждом сроке. Погрешность — не больше периода опроса. На переходе «стояли → идём» — обратный вызов
-`on_resumed` (будит ждущих снятия; зовётся из любого потока, после отпуска замка).
+`on_resumed` (будит ждущих снятия; зовётся из любого потока, после отпуска замка). Переход наблюдение возвращает:
+события «взяли / сняли паузу» рождает по нему менеджер (тело акта ядра не знает).
 
 Наблюдения из разных потоков могут прийти не по порядку (поток A прочитал момент раньше, флаг — позже потока B):
 применяется только наблюдение не старше последнего применённого — порядок переходов не ломается гонкой.
@@ -42,20 +43,23 @@ class PauseClock:
         return self._state[0] is not None
 
     def observe(self, now, paused):
-        """Наблюдение `(момент, флаг)`: переход — отметка начала паузы или прибавка простоя; старое — без эффекта."""
-        resumed = False
+        """Наблюдение `(момент, флаг)`: переход — отметка начала паузы или прибавка простоя; старое — без эффекта.
+        Возврат — переход: `True` (встали), `False` (пошли), `None` (перехода нет)."""
+        changed = None
         with self._lock.held(self._sanity):
             if self._last is not None and now < self._last:
-                return
+                return None
             self._last = now
             since, stood = self._state
             if paused and since is None:
                 self._state = (now, stood)
+                changed = True
             elif not paused and since is not None:
                 self._state = (None, stood + now - since)
-                resumed = True
-        if resumed:
+                changed = False
+        if changed is False:
             self._on_resumed()
+        return changed
 
     def work(self, now):
         since, stood = self._state

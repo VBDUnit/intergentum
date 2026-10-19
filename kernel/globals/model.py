@@ -1,13 +1,32 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Событие менеджера глобальных переменных (арх 040 §5.3; каталог событий, строка 12; реестр имён — арх 050)."""
+"""События менеджера глобальных переменных (арх 040 §5.1, §5.3; каталог событий, строки 12 и 12а; реестр имён — арх 050)."""
 import dataclasses
 
-from kernel.events import SCOPE_OUTSIDE_LOCK, EventPayload, declare_event_kind
+from kernel.events import SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK, EventPayload, declare_event_kind
 
 #: Одно событие на запись и удаление: эмит задачей после акта, вне замков кластера и вне `KernelLock`.
 GLOBAL_VAR_CHANGED = declare_event_kind('global_var_changed_non_atomic', SCOPE_OUTSIDE_LOCK,
                                         'глобальная переменная изменена или удалена (после акта, вне замков)')
+
+
+#: Пауза мира (ТЗ TZ_kernel_pause_events; вердикт 12 к отчёту 2.2): переход флага `kernel_pause`, замеченный этим
+#: процессом, — своим изменением сразу, изменением соседа наблюдением не позже периода опроса; под замком, без вето.
+WORLD_PAUSED = declare_event_kind('world_paused_atomic', SCOPE_UNDER_LOCK,
+                                  'мир взял паузу: флаг паузы взведён (своим изменением или замечен у соседа)')
+WORLD_RESUMED = declare_event_kind('world_resumed_atomic', SCOPE_UNDER_LOCK,
+                                   'мир снял паузу: флаг паузы снят (своим изменением или замечен у соседа)')
+#: Источник перехода паузы: этот процесс сам поставил или снял — либо заметил изменение другого процесса.
+PAUSE_SOURCE_OWN = 'own'
+PAUSE_SOURCE_NEIGHBOR = 'neighbor'
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class WorldPauseChangedPayload(EventPayload):
+    """Новое состояние паузы мира и источник перехода (`own` / `neighbor`)."""
+
+    paused: bool = False
+    source: str = PAUSE_SOURCE_OWN
 
 
 #: Чтения — по настройке `globals_read_events` (выкл): для отладки и аудита (вердикт 1.8, вопрос 8).
