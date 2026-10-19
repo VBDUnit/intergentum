@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль инференса (архитектура модуля inference §13; ТЗ 2.2 §4).
+# Ключи верхнего уровня — до первой секции (TOML).
+#@ title = { ru = "Провайдер по умолчанию", en = "Default provider" }
+#@ help = { ru = "Кто отвечает агентам, у которых провайдер не задан. Поставка — LM Studio на этой машине: другого умолчания нет.", en = "Who answers agents that have no provider set. Shipped default — LM Studio on this machine: there is no other default." }
+#@ type = "ref"
+#@ ref = "inference.provider"
+#@ default = "lmstudio"
+default_provider = "lmstudio"
+
+[module]
+name = "inference"
+priority = 199
+
+#@ type = "entities"
+#@ title = { ru = "Провайдеры", en = "Providers" }
+#@ item = { ru = "провайдер", en = "provider" }
+#@ label = "base_url"
+#@ template.family = { default = "OPENAI_CHAT", values = ["OPENAI_CHAT"] }
+#@ template.dialect = { default = "generic", values = ["lmstudio", "openrouter", "openai", "generic"] }
+#@ template.placement = { default = "local", values = ["local", "cloud"] }
+#@ template.base_url = { default = "" }
+#@ template.token = { type = "secret", default = "" }
+#@ template.enabled = { default = true }
+[providers]
+
+#@ title = { ru = "LM Studio на этой машине", en = "LM Studio on this machine" }
+[providers.lmstudio]
+family = "OPENAI_CHAT"
+dialect = "lmstudio"
+placement = "local"
+base_url = "http://localhost:1234/v1"
+#@ type = "secret"
+#@ default = ""
+token = ""
+models = ["*"]
+#@ help = { ru = "Пусто — модель, загруженная в LM Studio.", en = "Empty — the model loaded in LM Studio." }
+default_model = ""
+
+#@ title = { ru = "OpenRouter (бесплатные модели)", en = "OpenRouter (free models)" }
+#@ help = { ru = "Выключен, пока не задан токен: включает мастер первого запуска.", en = "Off until a token is set: the first-run wizard turns it on." }
+[providers.openrouter]
+family = "OPENAI_CHAT"
+dialect = "openrouter"
+placement = "cloud"
+base_url = "https://openrouter.ai/api/v1"
+#@ type = "secret"
+#@ default = ""
+token = ""
+enabled = false
+models = ["*:free"]
+default_model = ""
+
+#@ title = { ru = "Карточки моделей", en = "Model cards" }
+#@ help = { ru = "Ручной оверрайд знаний о модели (слой 1 арх §4.1).", en = "Manual override of model knowledge (layer 1, arch §4.1)." }
+#@ advanced = true
+[models]
+
+[generation]
+#@ title = { ru = "Слов в порции стрима (дамми)", en = "Words per stream portion (dummy)" }
+#@ default = 9
+chunk_tokens = 9
+#@ title = { ru = "Таймаут соединения, с", en = "Connect timeout, s" }
+#@ default = 19
+connect_timeout_sec = 19
+#@ title = { ru = "Таймаут чтения, с", en = "Read timeout, s" }
+#@ default = 95
+read_timeout_sec = 95
+#@ title = { ru = "Повторов генерации", en = "Generation retries" }
+#@ default = 5
+retry_max = 5
+#@ title = { ru = "Пауза перед повтором, с", en = "Retry backoff, s" }
+#@ default = 1.9
+retry_backoff_sec = 1.9
+
+[render]
+#@ title = { ru = "Префикс текстового результата тула", en = "Text tool result prefix" }
+#@ help = { ru = "{tool} — имя тула, {args} — « (аргументы)» либо пусто.", en = "{tool} — tool name, {args} — ' (arguments)' or empty." }
+#@ default = "[результат тула {tool}{args}]"
+tool_result_prefix = "[результат тула {tool}{args}]"
+#@ title = { ru = "Заметка «тул недоступен»", en = "“Tool unavailable” note" }
+#@ default = "[тул {tool} недоступен]"
+tool_unavailable = "[тул {tool} недоступен]"
+#@ title = { ru = "Пачка имён тулов", en = "Tool names batch" }
+#@ default = "More tools are available: {names}. Full descriptions — the unpacking tool."
+tool_names_batch = "More tools are available: {names}. Full descriptions — the unpacking tool."
+#@ title = { ru = "Инструкция «инлайн-данные»", en = "“Inline data” instruction" }
+#@ default = "Names like report.png are inline data of this conversation, not files of a working folder; pass them as tool arguments. Which tools can open them is said in the tool descriptions."
+inline_data_instruction = "Names like report.png are inline data of this conversation, not files of a working folder; pass them as tool arguments. Which tools can open them is said in the tool descriptions."
+#@ title = { ru = "Блок тулов в system", en = "Tools block in system" }
+#@ default = "Available tools:"
+tools_heading = "Available tools:"
+
+[thinking]
+#@ title = { ru = "Рассуждения прошлых ходов", en = "Past turns reasoning" }
+#@ values = ["drop"]
+#@ default = "drop"
+history = "drop"

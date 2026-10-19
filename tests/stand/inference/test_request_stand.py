@@ -1,0 +1,195 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Сборка запроса на стенде (ТЗ 2.2 §2.7; арх инференса §7.1–§7.2 канона v26.55): авторство, скрытые, системные,
+права → объявления тулов (имя из YAML права, аргументы из реестра), «тул недоступен» — в поток, правило пар «нативная
+пара — когда полная, иначе текст», рассуждения вырезаются, вложения — видимым именем, префикс запроса стабилен.
+
+Ленту теста собирают под `inference.disable` (скоуп держателя — тест), затем снимают его и будят агента репликой
+собеседника: запрос — один, по всей ленте."""
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+from tests.stand.inference._support import A, InferenceStandCase, TESTER, as_module
+
+TYPE = 'type'
+
+
+class _FeedBuilder(InferenceStandCase):
+    def quiet_agent(self):
+        agent = self.agent()
+        with as_module(TESTER):
+            self.acts.kernel_get_activity_atomic(agent).meta.set(AREA_GLOBAL, 'inference.disable', 1)
+        return agent
+
+    async def wake(self, agent, text='go'):
+        with as_module(TESTER):
+            self.acts.kernel_get_activity_atomic(agent).meta.delete(AREA_GLOBAL, 'inference.disable')
+        self.add(agent, text)
+        await self.settle(agent)
+        return self.request()
+
+    def assistant(self, agent, *chunks):
+        """Реплика агента, как её положил бы инференс: чанки с метой полей от имени модуля инференса."""
+        built = []
+        for field, text, extra in chunks:
+            chunk = TextChunk(text)
+            with as_module('inference'):
+                chunk.meta.set(AREA_SEMILOCAL, 'inference.field', field)
+                for key, value in extra.items():
+                    chunk.meta.set(AREA_SEMILOCAL, key, value)
+            built.append(chunk)
+        return self.add(agent, chunks=built, author=agent)
+
+    def call_text(self, name, arguments):
+        return self.kernel.tools.kernel_format_tool_call_non_atomic(name, arguments)
+
+    def native(self, call_id, name='read_file', arguments=None, stamp='dummy/dummy-model'):
+        return ('tool_calls', self.call_text(name, arguments or {'path': '/a'}),
+                {'inference.call_id': call_id, 'inference.provider_stamp': stamp})
+
+
+class AuthorshipTest(_FeedBuilder):
+    async def test_world_agent_hidden_system_and_override(self):
+        agent = self.quiet_agent()
+        self.add(agent, 'u1')
+        self.add(agent, 'a1', author=agent)
+        self.add(agent, 'secret', meta=((AREA_GLOBAL, 'inference.hidden', True),))
+        self.add(agent, 'rule one', meta=((AREA_GLOBAL, TYPE, 'system'),))
+        self.add(agent, 'as assistant', meta=((AREA_GLOBAL, 'inference.author_override', 'assistant'),))
+        request = await self.wake(agent, 'u2')
+        self.assertEqual([(m['role'], m['content']) for m in request['messages']],
+                         [('user', 'u1'), ('assistant', 'a1'), ('assistant', 'as assistant'), ('user', 'u2')])
+        self.assertIn('rule one', request['system'])
+        self.assertNotIn('secret', repr(request))
+
+    async def test_binary_chunk_goes_by_its_visible_name(self):
+        agent = self.quiet_agent()
+        binary = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'\x89PNG\r\n\x1a\n' + bytes(32),
+                                                                    type_hint='image/png', extension='png')
+        self.add(agent, chunks=(TextChunk('look at'), binary))
+        request = await self.wake(agent)
+        content = request['messages'][0]['content']
+        self.assertIn('look at', content)
+        self.assertIn(binary.visible_name, content, 'бинарный чанк — заглушкой в видимой форме (010 §6)')
+        self.assertTrue(request['system'], 'системная инструкция «инлайн-данные» — в начале system')
+
+
+class ToolsDeclarationTest(_FeedBuilder):
+    async def test_rights_become_declarations_from_the_registry(self):
+        self.register_tool('read_file', arguments=(A('path'), A('files', 'chunks', optional=True)))
+        agent = self.quiet_agent()
+        self.add(agent, 'tool: read_file\ndescription: Reads a file from disk.', meta=((AREA_GLOBAL, TYPE, 'tool'),))
+        self.add(agent, 'tool: ghost', meta=((AREA_GLOBAL, TYPE, 'tool'),))
+        request = await self.wake(agent)
+        self.assertEqual(request['tools'], [{
+            'name': 'read_file', 'description': 'Reads a file from disk.',
+            'parameters': {'type': 'object', 'properties': {
+                'path': {'type': 'string', 'description': 'argument path'},
+                'files': {'type': 'string', 'description': 'argument files'}}, 'required': ['path']}}])
+        notes = [m['content'] for m in request['messages'] if 'ghost' in m['content']]
+        self.assertEqual(len(notes), 1, 'тул недоступен — заметкой в потоке, не в system')
+        self.assertEqual(request['messages'][0]['role'], 'user')
+        self.assertNotIn('ghost', request['system'])
+
+
+class PairsTest(_FeedBuilder):
+    def setUp(self):
+        super().setUp()
+
+    async def _tool_author(self):
+        self.register_tool('instant')
+        return self.launch(self.root, 'instant')
+
+    async def test_a_complete_native_pair_is_sent_natively(self):
+        author = await self._tool_author()
+        agent = self.quiet_agent()
+        self.add(agent, 'read it')
+        self.assistant(agent, ('content', 'Reading.', {}), self.native('c1'))
+        self.put_slot(agent, author, tool='read_file', call_id='c1', chunks=(TextChunk('file body'),))
+        request = await self.wake(agent, 'thanks')
+        messages = request['messages']
+        self.assertEqual(messages[1], {'role': 'assistant', 'content': 'Reading.',
+                                       'tool_calls': [{'id': 'c1', 'name': 'read_file', 'arguments': {'path': '/a'}}]})
+        self.assertEqual(messages[2], {'role': 'tool', 'tool_call_id': 'c1', 'content': 'file body'})
+
+    async def test_a_refused_native_call_carries_the_error_flag(self):
+        agent = self.quiet_agent()
+        self.add(agent, 'read it')
+        self.assistant(agent, self.native('c2'))
+        self.put_slot(agent, agent, tool='read_file', call_id='c2', chunks=(TextChunk('no right'),), refused=True)
+        request = await self.wake(agent)
+        self.assertEqual(request['messages'][2], {'role': 'tool', 'tool_call_id': 'c2', 'content': 'no right',
+                                                  'is_error': True})
+
+    async def test_an_incomplete_pair_is_text(self):
+        author = await self._tool_author()
+        agent = self.quiet_agent()
+        self.add(agent, 'two calls')
+        self.assistant(agent, self.native('c3'), self.native('c4', arguments={'path': '/b'}))
+        self.put_slot(agent, author, tool='read_file', call_id='c3', args='path=/a', chunks=(TextChunk('only one'),))
+        request = await self.wake(agent)
+        messages = request['messages']
+        self.assertEqual(messages[1]['role'], 'assistant')
+        self.assertNotIn('tool_calls', messages[1])
+        self.assertIn(self.call_text('read_file', {'path': '/b'}), messages[1]['content'])
+        self.assertEqual(messages[2]['role'], 'user')
+        self.assertTrue(messages[2]['content'].startswith('[результат тула read_file (path=/a)]'))
+        self.assertTrue(messages[2]['content'].endswith('only one'))
+
+    async def test_a_text_call_result_is_text(self):
+        author = await self._tool_author()
+        agent = self.quiet_agent()
+        self.add(agent, 'call')
+        self.assistant(agent, ('content', 'tool: read_file\npath: /a', {}))
+        self.put_slot(agent, author, tool='read_file', chunks=(TextChunk('body'),))
+        request = await self.wake(agent)
+        self.assertEqual(request['messages'][2]['role'], 'user')
+        self.assertEqual(request['messages'][2]['content'], '[результат тула read_file]\nbody')
+
+    async def test_a_foreign_stamp_reformats_the_id_deterministically(self):
+        author = await self._tool_author()
+        agent = self.quiet_agent()
+        self.add(agent, 'read')
+        self.assistant(agent, self.native('toolu_abc', stamp='other/model-x'))
+        self.put_slot(agent, author, tool='read_file', call_id='toolu_abc', chunks=(TextChunk('x'),))
+        request = await self.wake(agent)
+        call_id = request['messages'][1]['tool_calls'][0]['id']
+        self.assertNotEqual(call_id, 'toolu_abc', 'чужой штамп — идентификатор под правила диалекта')
+        self.assertEqual(request['messages'][2]['tool_call_id'], call_id)
+        self.add(agent, 'again')
+        await self.settle(agent, 2)
+        self.assertEqual(self.request()['messages'][1]['tool_calls'][0]['id'], call_id, 'переформатирование детерминировано')
+
+    async def test_rendering_stops_at_the_first_unfilled_slot(self):
+        agent = self.quiet_agent()
+        self.add(agent, 'before')
+        tool = await self._tool_author()
+        self.put_slot(agent, tool, tool='instant')
+        self.add(agent, 'after')
+        with as_module(TESTER):
+            self.acts.kernel_get_activity_atomic(agent).meta.delete(AREA_GLOBAL, 'inference.disable')
+        self.add(agent, 'more')
+        await self.quiet()
+        self.assertEqual(self.requests, [], 'незаполненный слот выше — генерации нет')
+
+
+class HistoryTest(_FeedBuilder):
+    async def test_thinking_of_past_turns_is_cut(self):
+        agent = self.quiet_agent()
+        self.add(agent, 'q')
+        self.assistant(agent, ('thinking', 'private thoughts', {'inference.signature': 's'}), ('content', 'answer', {}))
+        request = await self.wake(agent)
+        self.assertEqual(request['messages'][1], {'role': 'assistant', 'content': 'answer'})
+        self.assertNotIn('private thoughts', repr(request))
+
+    async def test_the_prefix_is_stable_between_requests(self):
+        self.register_tool('read_file', arguments=(A('path'),))
+        agent = self.quiet_agent()
+        self.add(agent, 'tool: read_file', meta=((AREA_GLOBAL, TYPE, 'tool'),))
+        first = await self.wake(agent, 'one')
+        self.add(agent, 'two')
+        await self.settle(agent, 2)
+        second = self.request()
+        self.assertEqual(first['tools'], second['tools'])
+        self.assertEqual(first['system'], second['system'])
+        self.assertEqual(second['messages'][:len(first['messages'])], first['messages'], 'префикс — байт в байт')

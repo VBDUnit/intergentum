@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Таблица диалектов — данные, не код (арх инференса §4.2, канон v26.55; ТЗ 2.2 §2.6). Новый совместимый поставщик —
+# новая секция. Поля: имя поля предела ответа; стиль рассуждений; эхо рассуждений; `system` посреди ленты; склейка
+# соседних реплик «мира»; флаг ошибки у нативного результата; форма идентификатора вызова (префикс и длина; 0 — как
+# есть); куда объявлять тулы по умолчанию (модель может переопределить); ошибки шаблона и ошибки в теле потока.
+
+[dummy]
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+requires_reasoning_echo = false
+tool_result_error_flag = true
+call_id_prefix = "call_"
+call_id_length = 24
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+
+[lmstudio]
+tools_placement = "system_text"
+mid_system = "to_user"
+merge_consecutive = true
+requires_reasoning_echo = false
+tool_result_error_flag = false
+call_id_prefix = "call_"
+call_id_length = 24
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+tool_choice_mode = "none"
+template_error_is_client = true
+stream_error_in_body = true
+keep_special_tokens = false
+
+[openrouter]
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+requires_reasoning_echo = false
+tool_result_error_flag = false
+call_id_prefix = "call_"
+call_id_length = 24
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+stream_usage_optin = true
+sse_comment_skip = true
+stream_error_in_body = true
+
+[openai]
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+requires_reasoning_echo = false
+tool_result_error_flag = false
+call_id_prefix = "call_"
+call_id_length = 24
+max_tokens_field = "max_completion_tokens"
+reasoning_style = "openai_effort"
+stream_usage_optin = true
+
+[generic]
+tools_placement = "system_text"
+mid_system = "to_user"
+merge_consecutive = true
+requires_reasoning_echo = false
+tool_result_error_flag = false
+call_id_prefix = "call_"
+call_id_length = 24
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+template_error_is_client = true
+stream_error_in_body = true

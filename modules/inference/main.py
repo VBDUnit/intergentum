@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Модуль инференса — `inference` (арх `architecture_module_inference.md`, канон v26.55; ТЗ 2.2).
+
+Лента — сцена, запрос провайдеру — её рендер; ответ — в ленту единым внутренним видом. `init`: состояние → настройки →
+таблица диалектов и провайдеры → акты генерации → тулы → подписки последними. Состояния модуля в кадре снимка нет:
+всё о беседе — в лентах (арх §4); функции состояния — `None`; пер-туловая тройка — рестарт (тулы идемпотентны).
+"""
+import os
+
+from modules.inference import schema, state
+
+FOLDER = os.path.dirname(__file__)                   # путь пакета абсолютный: папку модуля ядро импортирует по абсолютному пути
+BEFORE_ACTIVITY_DELETED = 'before_kernel_delete_activity_atomic'
+AGENT_CREATED = ('after_kernel_create_agent_activity_atomic', 'after_kernel_create_agent_room_atomic')
+
+
+def _settings(ctx):
+    state.SETTINGS = ctx.kernel_get_module_settings_atomic(schema.InferenceSettings)
+
+
+def _providers(ctx):
+    from modules.inference.providers import knowledge
+    from modules.inference.providers.manager import ProviderManager
+    state.DIALECTS = knowledge.load_dialects(ctx, FOLDER)
+    state.PROVIDERS = ProviderManager(state.SETTINGS)
+
+
+def _acts(ctx):
+    from modules.inference import acts
+    for name, body, arguments, description in acts.ACTS:
+        ctx.kernel_register_act_atomic(name, body, acts.CATEGORIES, arguments, acts.SYNC_CLASS, description)
+    state.ACTS = tuple(name for name, *_ in acts.ACTS)
+
+
+def _tools(ctx):
+    from modules.inference.tools import finish_task
+    names = []
+    for descriptor, body in finish_task.TOOLS:
+        ctx.kernel_register_tool_atomic(body=body, **descriptor)
+        names.append(descriptor['name'])
+    state.TOOLS = tuple(names)
+
+
+def _subscriptions(ctx):
+    from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS
+    from kernel.events import FORM_SYNC
+    from modules.inference.handlers import feed, lifecycle
+    # Решение — синхронно, работа — задачей (кадр задачи рвёт стек): прямых рёбер к событиям у обработчиков нет.
+    subscriptions = [ctx.kernel_subscribe_atomic(BEFORE_ACTIVITY_DELETED, lifecycle.on_activity_deleting, FORM_SYNC, 0)]
+    for event in MESSAGE_ADDED_EVENTS:
+        subscriptions.append(ctx.kernel_subscribe_atomic(event, feed.on_message_added, FORM_SYNC, 0))
+    for event in MESSAGE_CHANGED_EVENTS:
+        if event in MESSAGE_ADDED_EVENTS:
+            continue                                     # «заменить или добавить» — в обоих перечнях; подписка одна
+        subscriptions.append(ctx.kernel_subscribe_atomic(event, feed.on_message_changed, FORM_SYNC, 0))
+    for event in AGENT_CREATED:
+        subscriptions.append(ctx.kernel_subscribe_atomic(event, feed.on_agent_created, FORM_SYNC, 0))
+    state.SUBSCRIPTIONS = tuple(subscriptions)
+
+
+def init(ctx):
+    state.reset()
+    state.CTX = ctx
+    _settings(ctx)
+    _providers(ctx)
+    _acts(ctx)
+    _tools(ctx)
+    _subscriptions(ctx)
+    return None
+
+
+def unload(ctx):
+    """Снятие в обратном порядке: подписки → задачи генерации (отмена; поток закрывается в их `finally`) → тулы → акты."""
+    for subscription in reversed(state.SUBSCRIPTIONS):
+        ctx.kernel_unsubscribe_atomic(subscription)
+    for _agent, (_token, handle) in state.TASKS.snapshot():
+        handle.cancel()
+    for name in reversed(state.TOOLS):
+        ctx.kernel_delete_tool_atomic(name)
+    for name in reversed(state.ACTS):
+        ctx.kernel_delete_act_atomic(name)
+    state.reset()
+    return None
+
+
+def get_i_state(ctx, capture, tool_activities):
+    return None
+
+
+def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
+    return None
+
+
+def restore_state(ctx, i_state, p_state_list, load_params):
+    return None
+
+
+def get_tool_i_state(ctx, capture, tool_activity):
+    return None
+
+
+def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
+    return None
+
+
+def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
+    from modules.inference.tools import finish_task
+    arguments = dict(tool_activity.arguments)
+
+    async def restarted():
+        return await finish_task.body(**arguments)
+    return restarted

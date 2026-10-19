@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Схема настроек модуля инференса (арх §13; ТЗ 2.2 §4) — валидирует ядро (`kernel_get_module_settings_atomic(schema)`).
+Провайдеры — словарь «имя → секция»; карточки моделей — «имя модели → оверрайд»; `extra` и `sampling` провайдера —
+словари семейства (у дамми — сценарий), модуль их не типизирует."""
+import dataclasses
+import typing
+
+
+@dataclasses.dataclass
+class ProviderSettings:
+    family: str = 'OPENAI_CHAT'
+    dialect: str = 'generic'
+    placement: str = 'local'
+    base_url: str = ''
+    token: str = ''
+    enabled: bool = True
+    advertise: bool = True
+    models: list[str] = dataclasses.field(default_factory=lambda: ['*'])
+    default_model: str = ''
+    streaming: bool = True
+    economy: int = 0
+    sampling: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
+    extra: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class ModelSettings:
+    context_window: int = 0
+    max_output: int = 0
+    tools_placement: str = ''
+    continuation_style: str = ''
+
+
+@dataclasses.dataclass
+class GenerationSettings:
+    chunk_tokens: int = 9
+    connect_timeout_sec: int = 19
+    read_timeout_sec: int = 95
+    retry_max: int = 5
+    retry_backoff_sec: float = 1.9
+
+
+@dataclasses.dataclass
+class RenderSettings:
+    tool_result_prefix: str = '[результат тула {tool}{args}]'
+    tool_unavailable: str = '[тул {tool} недоступен]'
+    tool_names_batch: str = 'More tools are available: {names}. Full descriptions — the unpacking tool.'
+    inline_data_instruction: str = ('Names like report.png are inline data of this conversation, not files of a working '
+                                    'folder; pass them as tool arguments. Which tools can open them is said in the tool '
+                                    'descriptions.')
+    tools_heading: str = 'Available tools:'
+
+
+@dataclasses.dataclass
+class ThinkingSettings:
+    history: str = 'drop'
+
+
+@dataclasses.dataclass
+class InferenceSettings:
+    default_provider: str = 'lmstudio'
+    providers: dict[str, ProviderSettings] = dataclasses.field(default_factory=dict)
+    models: dict[str, ModelSettings] = dataclasses.field(default_factory=dict)
+    generation: GenerationSettings = dataclasses.field(default_factory=GenerationSettings)
+    render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
+    thinking: ThinkingSettings = dataclasses.field(default_factory=ThinkingSettings)
