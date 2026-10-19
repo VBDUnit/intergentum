@@ -47,7 +47,7 @@ from kernel.lib import wildcards
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
-from kernel.tools import gates, texts
+from kernel.tools import gates, printing, texts
 from kernel.tools.errors import (ExecutionAliveError, NotInToolBodyError, RestoredBodyError, ToolArgumentsError,
                                  ToolDeletingError, ToolDisabledError, ToolInUseError, ToolNotFoundError,
                                  ToolRegistrationError)
@@ -287,7 +287,7 @@ class KernelToolManager(KernelSubsystem):
 
     def _build(self, name, body, description, arguments, *, aliases, group, external, meta, visible, required,
                wraps_next_call, default_timeout, timeout_text, owner, room_root=None):
-        key = gates.check_name(name)
+        key = gates.check_tool_name(name)
         aliases = gates.check_aliases(key, aliases)
         if room_root is None:
             gates.check_body(key, body)
@@ -378,7 +378,7 @@ class KernelToolManager(KernelSubsystem):
         """Упрощённая регистрация (арх 044 §5): внутренний — только тул; внешний — приватный акт модуля
         `act_for_tool.<имя>.<суффикс>` с телом автора и тул, чьё тело зовёт этот акт; ключи меты по канону."""
         owner = current_identity()
-        key = gates.check_name(name)
+        key = gates.check_tool_name(name)
         categories = gates.check_categories(key, categories)
         meta = list(gates.check_meta(key, meta))
         if compress_prompt is not None:
@@ -706,6 +706,13 @@ class KernelToolManager(KernelSubsystem):
 
     def feed_texts(self):
         return texts.pick(texts.FIRST_MESSAGE, self._language())
+
+    def kernel_format_tool_call_non_atomic(self, tool_name, arguments, *, payload=None):
+        """Эталонная печать вызова тула (арх 044 §5а, v26.55): текст строгим YAML; `payload` — разобранный вызов-нагрузка
+        тула высшего порядка, вторым документом после `---`. Чистая: ленты и реестр не трогает, секреты не заглушает
+        (забота вызывающего). Дверь для модулей; внутри ядра — `kernel.tools.printing` напрямую."""
+        arguments = printing.check_call(tool_name, arguments, payload)
+        return printing.format_tool_call(tool_name, arguments, payload)
 
     def secret_placeholder(self):
         return texts.pick(texts.SECRET_PLACEHOLDER, self._language())

@@ -5,11 +5,11 @@
 инструментальной активности (арх 020 §1)."""
 import dataclasses
 
-from kernel.entities.activity import PAYLOAD_ARGUMENT
 from kernel.entities.identifiers import Identifier
 from kernel.entities.message import Message
 from kernel.events.model import EventPayload
 from kernel.lib import strict_yaml
+from kernel.tools import printing
 
 #: Режимы меты при замене содержимого сообщения (арх 040 §3.1); callable-режима нет намеренно.
 REPLACE_ALL = 'replace_all'
@@ -171,45 +171,11 @@ class ActivityDeletePayload(EventPayload):
     is_root: bool = False
 
 
-def _payload_of(arguments):
-    """Разделить аргументы вызова на обычные и нагрузку под `tool` (разобранный вызов; приложение §4а)."""
-    plain = []
-    payload = None
-    for name, value in arguments:
-        if name == PAYLOAD_ARGUMENT and not isinstance(value, (str, tuple)):
-            payload = value
-        else:
-            plain.append((name, value))
-    return tuple(plain), payload
-
-
-def format_tool_call(tool_name, arguments, secret_names=(), placeholder=''):
-    """Эталонный синтаксис печати вызова (арх 044 §5а) — строгий YAML: `tool:` + аргументы; многострочные значения —
-    блок-литералом; аргументы-вложения — видимые имена по одному на строку; секретные — заглушкой; нагрузка тула
-    высшего порядка (`tool`) — отдельным документом после `---`, как её написала бы модель.
-    Возвращает `(текст, кортеж чанков-аргументов)`."""
-    plain, payload = _payload_of(arguments)
-    lines = [strict_yaml.format_pair('tool', tool_name)]
-    chunks = []
-    for name, value in plain:
-        if isinstance(value, str):
-            lines.append(strict_yaml.format_pair(name, placeholder if name in secret_names else value, typed=False))
-        else:
-            lines.append(strict_yaml.format_pair(name, '\n'.join(chunk.visible_name for chunk in value), typed=False))
-            chunks.extend(value)
-    text = '\n'.join(lines)
-    if payload is not None:
-        inner_text, inner_chunks = format_tool_call(payload.tool_name, payload.arguments)
-        text = f'{text}\n---\n{inner_text}'
-        chunks.extend(inner_chunks)
-    return text, tuple(chunks)
-
-
 def first_message_parts(tool_name, arguments, texts, secret_names=(), placeholder=''):
     """Первое сообщение инструментальной активности (арх 020 §1; приложение к ТЗ 1.10 §6) — части по порядку:
     текст (валидный строгий YAML) и чанки-вложения сразу за строкой с их именем. Вводная и завершающая строки —
     комментарии на языке системы; без аргументов — одна строка-комментарий."""
-    plain, payload = _payload_of(arguments)
+    plain, payload = printing.split_payload(arguments)
     if not plain and payload is None:
         return (texts['no_arguments'].format(name=tool_name),)
     parts = []
@@ -232,11 +198,11 @@ def first_message_parts(tool_name, arguments, texts, secret_names=(), placeholde
     buffer.append(texts['footer'])
     if payload is not None:
         # Нагрузка — вторым документом (секреты уже заглушены по регистрации корневого тула при маскировании).
-        inner_text, inner_chunks = format_tool_call(payload.tool_name, payload.arguments)
+        inner_plain, inner_payload = printing.split_payload(payload.arguments)
         buffer.append('---')
-        buffer.append(inner_text)
+        buffer.append(printing.format_tool_call(payload.tool_name, inner_plain, inner_payload))
         parts.append('\n'.join(buffer))
-        parts.extend(inner_chunks)
+        parts.extend(printing.call_chunks(inner_plain, inner_payload))
         return tuple(parts)
     parts.append('\n'.join(buffer))
     return tuple(parts)

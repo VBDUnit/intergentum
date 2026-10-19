@@ -31,6 +31,15 @@ class RegistrationGatesTest(ToolsContractCase):
             self.register(self.kernel, 'read_file', sync_body)
         self.assertIn('async def', str(caught.exception))
 
+    def test_tool_name_and_alias_are_at_most_64_chars(self):
+        # Канон v26.55 (арх 044 §2): пересечение лимитов провайдеров (OpenAI — 64); адаптеры имена не переименовывают.
+        self.register(self.kernel, 'a' * 64, aliases=('b' * 64,))
+        with self.assertRaises(ToolRegistrationError):
+            self.register(self.kernel, 'c' * 65)
+        with self.assertRaises(ToolRegistrationError):
+            self.register(self.kernel, 'short_one', aliases=('d' * 65,))
+        self.register(self.kernel, 'long_argument', arguments=(A('e' * 92),))
+
     def test_reserved_argument_name_tool_is_refused(self):
         with self.assertRaises(ToolRegistrationError):
             self.register(self.kernel, 'read_file', arguments=(A('tool'),))

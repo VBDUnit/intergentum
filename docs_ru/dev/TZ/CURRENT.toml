@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модули: 2.6 часть II — хвост стенда basic_tools на процессах
-tz = "TZ_phase2_06_basic_tools"                   # заход 2.6 (TZ_phase2/TZ_phase2_06_basic_tools.md), часть II
+area = "kernel"                                   # ядро: канон v26.55 — печать вызова тула, потолок имени тула
+tz = "TZ_kernel_v26_55_tool_call"                 # ТЗ TZ_phase2/TZ_kernel_v26_55_tool_call.md (письмо головной сессии v26.55)

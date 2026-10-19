@@ -1056,6 +1056,10 @@ class ModuleContext:
     def kernel_find_tool_atomic(self, text, include_aliases=False):
         return self._invoke(self._kernel.tools.kernel_find_tool_atomic, text, include_aliases)
 
+    @non_atomic_door
+    def kernel_format_tool_call_non_atomic(self, tool_name, arguments, *, payload=None):
+        return self._invoke(self._kernel.tools.kernel_format_tool_call_non_atomic, tool_name, arguments, payload=payload)
+
     @atomic_door
     def kernel_find_tools_atomic(self, pattern, max_results=64):
         return self._invoke(self._kernel.tools.kernel_find_tools_atomic, pattern, max_results)

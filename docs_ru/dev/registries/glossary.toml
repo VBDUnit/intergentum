@@ -124,6 +124,7 @@ kernel_function = [
     "kernel_find_tools_atomic",
     "kernel_find_top_room_atomic",
     "kernel_finish_activity_atomic",
+    "kernel_format_tool_call_non_atomic",
     "kernel_generate_variant_text_non_atomic",
     "kernel_get_act_atomic",
     "kernel_get_act_blockers_atomic",
@@ -1223,15 +1224,19 @@ meta_key = [
     "images.frame_bounds",
     "images.generated",
     "inference.author_override",
+    "inference.call_id",
     "inference.disable",
     "inference.economy_level",
+    "inference.field",
     "inference.hidden",
     "inference.interrupted",
     "inference.logit_bias",
     "inference.logit_bias_mode",
     "inference.max_tokens_per_answer",
     "inference.provider",
+    "inference.provider_stamp",
     "inference.settings",
+    "inference.signature",
     "inference.target_model",
     "inference.token_receiving",
     "inference.usage",
@@ -1250,11 +1255,16 @@ meta_key = [
     "python_scripts.env_hash",
     "python_scripts.isolation",
     "python_scripts.produced",
+    "recognizer.args",
+    "recognizer.call_id",
+    "recognizer.call_index",
     "recognizer.confirm_guid",
     "recognizer.deferred_checks",
     "recognizer.malformed_suspect",
     "recognizer.process_after_resume",
+    "recognizer.refused",
     "recognizer.scanned",
+    "recognizer.tool",
     "roles.budget_left",
     "roles.lod",
     "safe_shell.commands_used",
@@ -1276,6 +1286,9 @@ setting = [
     "adaptive.floor_sec",
     "adaptive.window_pairs",
     "announce.defective_mode",
+    "answer.answer_meta_args",
+    "answer.answer_meta_args_limit",
+    "answer.refusal_banks",
     "ask.timeout_s",
     "banks.*",
     "banks.cat_images",
@@ -1325,9 +1338,11 @@ setting = [
     "descriptions.inference_language",
     "detector.allow_aliases",
     "detector.localizers",
+    "detector.localizers.name_template",
     "detector.max_chain_depth",
     "detector.max_message_size",
     "detector.max_normalize_attempts",
+    "detector.normalizations",
     "detector.penalties",
     "dirs.extra",
     "dirs.trust_project_skills",
@@ -1683,6 +1698,7 @@ setting = [
     "wave.max_payload_mb",
     "working_dir.override",
     "zones.thinking_policy",
+    "zones.zone_markers.thinking",
 ]
 
 notification = [
@@ -1766,14 +1782,19 @@ notification = [
     "images.codec_crashed",
     "images.decode_failed",
     "images.limit_exceeded",
+    "inference.call_id_reformatted",
     "inference.engine_died",
     "inference.engine_start_failed",
+    "inference.pair_rendered_as_text",
     "inference.policy_pass_cap",
     "inference.politics_addition_invalid",
     "inference.provider_cooling",
+    "inference.provider_switch_refused",
     "inference.retry_exhausted",
     "inference.sampling_param_dropped",
     "inference.sampling_sanitized",
+    "inference.template_error",
+    "inference.trailing_assistant_skipped",
     "inference.vram_blind",
     "inference.watchdog_interrupted",
     "interroom.cross_edit_locked",
@@ -1830,6 +1851,7 @@ notification = [
     "python_scripts.memory_cap_hit",
     "python_scripts.sfs_limit_hit",
     "python_scripts.worker_crashed",
+    "recognizer.call_refused",
     "recognizer.oversized_message",
     "recognizer.parse_bug",
     "recorder.breakpoint_hit",
@@ -1927,7 +1949,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 314
+kernel_function = 315
 kernel_class = 30
 global_variable = 5
 act = 123
@@ -1937,8 +1959,8 @@ tool = 239
 event_semantic = 41
 event_derived = 156
 event_module = 15
-meta_key = 71
-setting = 415
-notification = 192
+meta_key = 80
+setting = 421
+notification = 198
 module = 43
 conflicts = 40
