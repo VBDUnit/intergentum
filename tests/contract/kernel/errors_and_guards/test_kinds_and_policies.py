@@ -26,10 +26,10 @@ class KindsTest(ErrorsContractCase):
 
 
 #: Классы одного исполнения (вердикт архитектора 19.10 к отчёту 2.6 ч. II): сбой тела тула, проверки запуска, настройки
-#: корневой, акта, эффектора, публичной функции, фоновой задачи — ошибка этого исполнения, не повод останова системы,
+#: корневой, акта, эффектора, публичной функции, фоновой задачи, обработчика события — ошибка этого исполнения, не повод останова системы,
 #: и у критического модуля тоже (ошибка чтения одного файла — не синий экран драйвера).
 EXECUTION_KINDS = {'tool_body_error', 'tool_launch_check_error', 'room_configure_error', 'act_error', 'effector_error',
-                   'public_function_error', 'background_task_error'}
+                   'public_function_error', 'background_task_error', 'event_handler_error'}
 
 
 class PoliciesTest(ErrorsContractCase):
@@ -49,7 +49,7 @@ class PoliciesTest(ErrorsContractCase):
         policies = ErrorPolicies.from_raw({'kinds': {'tool_body_error': {'critical': 'log', 'noncritical': 'shutdown'}}})
         self.assertEqual(policies.action(ErrorKind.TOOL_BODY_ERROR, 'm', critical=True), ErrorAction.LOG)
         self.assertEqual(policies.action(ErrorKind.TOOL_BODY_ERROR, 'm', critical=False), ErrorAction.SHUTDOWN)
-        self.assertEqual(policies.action(ErrorKind.EVENT_HANDLER_ERROR, 'm', critical=True), ErrorAction.SHUTDOWN, 'прочие — умолчания')
+        self.assertEqual(policies.action(ErrorKind.MODULE_STATE_ERROR, 'm', critical=True), ErrorAction.SHUTDOWN, 'прочие — умолчания')
 
     def test_half_section_keeps_the_other_default(self):
         policies = ErrorPolicies.from_raw({'kinds': {'module_state_error': {'noncritical': 'return_error'}}})
