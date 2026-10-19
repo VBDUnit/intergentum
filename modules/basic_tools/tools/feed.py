@@ -151,20 +151,19 @@ DELETE_MESSAGE = dict(
     description={'ru': 'Удалить сообщение из ленты активности своей комнаты; защищённые сообщения не удаляются.',
                  'en': 'Remove a message from the feed of an activity of your room; protected messages are not removable.'},
     arguments=(ACTIVITY_ARGUMENT, MESSAGE_ARGUMENT), required=False, group=GROUP, default_timeout=95)
-# CANON-QUESTION: арх §7 — у близнецов «внешнее взаимодействие: нет (свой мир или мировой лок)», но дверь ядра
-# `kernel_request_module_async` (как и рассылка) ведёт в акты потоков каналов и без флага внешнего взаимодействия у тула
-# отказывает (`ActNotAllowedError`, стенд на процессах); в другой мир близнецы не достают, пока архитектор не решит.
+# Все `_interroom`-тулы — внешнее взаимодействие «да» (вердикт 19.10): комната бывает в другом процессе, а процессы
+# друг для друга — внешняя среда; без флага дверь запросов ядра тело не пропускает.
 EDIT_MESSAGE_INTERROOM = dict(
     name='edit_message_interroom',
     description={'ru': 'Межкомнатный близнец edit_message: сообщение в ленте активности любой комнаты любого мира.',
                  'en': 'Inter-room twin of edit_message: a message in the feed of an activity of any room of any world.'},
     arguments=(ANY_ACTIVITY_ARGUMENT, MESSAGE_ARGUMENT, NEW_TEXT, NEW_CHUNKS), required=False, group=GROUP,
-    meta=(('only_direct_resolution', True),), default_timeout=300)
+    external=True, meta=(('only_direct_resolution', True),), default_timeout=300)
 DELETE_MESSAGE_INTERROOM = dict(
     name='delete_message_interroom',
     description={'ru': 'Межкомнатный близнец delete_message: сообщение в ленте активности любой комнаты любого мира.',
                  'en': 'Inter-room twin of delete_message: a message in the feed of an activity of any room of any world.'},
-    arguments=(ANY_ACTIVITY_ARGUMENT, MESSAGE_ARGUMENT), required=False, group=GROUP,
+    arguments=(ANY_ACTIVITY_ARGUMENT, MESSAGE_ARGUMENT), required=False, group=GROUP, external=True,
     meta=(('only_direct_resolution', True),), default_timeout=300)
 
 
