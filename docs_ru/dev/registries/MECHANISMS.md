@@ -111,9 +111,13 @@
 | `long_atomic_operation` | `kernel/atomic.py` | `@long_atomic_operation("имя", deadline)` для `*_long_atomic`: то же плюс дедлайн и `check_deadline()`. |
 | `allowed_acts_scope` | `kernel/acts/scope.py` | `with allowed_acts_scope(("fs.*", "sys.time"))`: внутри разрешены только такие акты; `()` — никаких. |
 | `unrestricted_acts_scope` | `kernel/acts/scope.py` | `with unrestricted_acts_scope()`: ограничение снято на время блока. |
+| `operation_acts_scope` | `kernel/acts/scope.py` | `with operation_acts_scope()`: скоуп операции ядра — ограничение вызвавшего плюс `KERNEL_VITAL_ACTS` |
 | `current_restriction` | `kernel/acts/scope.py` | Действующий кортеж шаблонов или `None`. |
 | `reset_restriction` | `kernel/acts/scope.py` | Сбросить ограничение в текущем контексте (для `detached_context()` ядра). |
 | `is_allowed` | `kernel/acts/scope.py` | — |
+| `caller_restriction` | `kernel/acts/scope.py` | Ограничение вызвавшего: внутри операции ядра — запомненное на входе в неё, иначе — действующее. |
+| `caller_allows` | `kernel/acts/scope.py` | Разрешён ли акт ограничением вызвавшего (без актов жизнедеятельности операции) — проверка на двери. |
+| `check_door_acts` | `kernel/acts/scope.py` | Дверь, ведущая в чужой поток с актами `act_names` (приложение 06b §2.2): каждый акт должен быть разрешён |
 
 ## Язык системы
 

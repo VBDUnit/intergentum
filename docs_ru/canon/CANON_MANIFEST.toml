@@ -12,7 +12,7 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "b2af7a90c90f1e77adbb63ad2ba15959"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "2ea726203bff5ebcf36f7029f1da86cb"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "65629ac31a1e3e0e5a0ab5f05c6bc452"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "8cecf995ab9a6455755c146e248f9914"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "0305869cef7c0244fa3bfedbbb0bfb85"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "5b8efc603b7dda89dc3154addf1da552"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -25,7 +25,7 @@
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "6ae43ceea4e2d013aaa3715b35ced433"
-"docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "bbb5f259054b1b7f79802e68d17f2ca5"
+"docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "118c7755ab18d7d6bbe84e0c713845b9"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
 "docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "8e51bfab422639f57cbcd4c089b72aba"
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "a73c582450e2d29d60dc49f9525a3740"
@@ -91,7 +91,7 @@
 "docs_ru/canon/concept/kernel/concept_010_message.md" = "8ddd15f408defd48bae9206fbb5899e7"
 "docs_ru/canon/concept/kernel/concept_020_activity.md" = "b9b976e24e9cf62f75671d8874413c35"
 "docs_ru/canon/concept/kernel/concept_030_room.md" = "c8bfe105d1dc8f9a11a043b9cb43d153"
-"docs_ru/canon/concept/kernel/concept_040_kernel.md" = "f0105f8d09276792dec19611fbfb45c3"
+"docs_ru/canon/concept/kernel/concept_040_kernel.md" = "b3076b1572eb5e28c9cde99c99bf713b"
 "docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "233ddec09e0b233c1124145f89eae7a2"
 "docs_ru/canon/concept/kernel/concept_042_kernel_rules_engine.md" = "dd859720779707dd2ee750d1050e23d7"
 "docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "3d7c20eb8e51bd92af93527a46bdeeef"
@@ -464,4 +464,9 @@ files = 151
 [[history]]
 date = "2026-10-17"
 verdict = "В концепции модуля базовых тулов убрана нестыковка про edit_message_interroom"
+files = 151
+
+[[history]]
+date = "2026-10-19"
+verdict = "kernel_notify → kernel_notify_atomic в трёх упоминаниях канона (концепт 040, арх 040, арх 080) — вердикт архитектора 19.10 к отчёту К-2 ТЗ 2.6"
 files = 151

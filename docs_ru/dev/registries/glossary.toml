@@ -23,6 +23,7 @@ kernel_function = [
     "kernel_attach_world_channel_atomic",
     "kernel_begin_block_read_atomic",
     "kernel_block_process_spawn_atomic",
+    "kernel_broadcast_async",
     "kernel_broadcast_atomic",
     "kernel_broadcast_received_atomic",
     "kernel_build_chain_atomic",
@@ -235,6 +236,7 @@ kernel_function = [
     "kernel_register_link_block_atomic",
     "kernel_register_public_function_atomic",
     "kernel_register_remote_block_atomic",
+    "kernel_register_request_handler_atomic",
     "kernel_register_simple_tool_atomic",
     "kernel_register_structure_kind_non_atomic",
     "kernel_register_tool_atomic",
@@ -260,6 +262,7 @@ kernel_function = [
     "kernel_report_error_atomic",
     "kernel_report_error_non_atomic",
     "kernel_request_async",
+    "kernel_request_module_async",
     "kernel_request_temperature_async",
     "kernel_restore_execution_atomic",
     "kernel_resume_world_atomic",
@@ -283,6 +286,7 @@ kernel_function = [
     "kernel_shutdown_async",
     "kernel_spawn_self_process_async",
     "kernel_spawn_task_non_atomic",
+    "kernel_start_broadcast_atomic",
     "kernel_stop_tool_executions_of_atomic",
     "kernel_subscribe_atomic",
     "kernel_take_deferred_files_atomic",
@@ -295,6 +299,8 @@ kernel_function = [
     "kernel_unload_module_async",
     "kernel_unregister_all_public_functions_of_atomic",
     "kernel_unregister_public_function_atomic",
+    "kernel_unregister_request_handler_atomic",
+    "kernel_unregister_request_handlers_of_atomic",
     "kernel_unshadow_act_atomic",
     "kernel_unshadow_all_of_atomic",
     "kernel_unsubscribe_all_of_atomic",
@@ -1915,7 +1921,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 307
+kernel_function = 313
 kernel_class = 30
 global_variable = 5
 act = 123
@@ -1929,4 +1935,4 @@ meta_key = 71
 setting = 415
 notification = 193
 module = 43
-conflicts = 42
+conflicts = 48

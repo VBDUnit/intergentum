@@ -32,6 +32,7 @@ import asyncio
 from kernel import system_acts
 from kernel.acts.errors import TalonError
 from kernel.blocks.errors import BlockError
+from kernel.channels.broadcast import FAILED, HANDED
 from kernel.channels.errors import ChannelOverflowError, NoRouteError
 from kernel.atomic import detached_context
 from kernel.activities.model import FeedChange
@@ -544,25 +545,36 @@ class WorldChannel:
         self._outgoing.enqueue(data)
         self._work.set()
 
-    def enqueue_service(self, data):
-        """Служебная единица ядра (готовые байты): впереди сообщений; потеря недопустима — потолка нет."""
+    def enqueue_service(self, data, handle=None):
+        """Служебная единица ядра (готовые байты): впереди сообщений; потеря недопустима — потолка нет. `handle` —
+        ручка завершения волны (`BroadcastHandle`, приложение 06b §2.3): писатель отметит этот канал после записи
+        или ошибки; закрытие канала отметит невыписанное «не удалось». `False` — канал закрыт, единица не принята."""
         if self.is_closed:
             return False
-        self._service.enqueue(data)
+        self._service.enqueue((data, handle))
         self._work.set()
         return True
 
     def _next_unit(self):
-        found, data = self._service.try_dequeue()
-        if not found:
-            found, data = self._outgoing.try_dequeue()
-        return found, data
+        found, unit = self._service.try_dequeue()
+        if found:
+            return found, unit[0], unit[1]
+        found, data = self._outgoing.try_dequeue()
+        return found, data, None
+
+    def _fail_pending_service(self, reason):
+        """Отметить ручки всех служебных единиц, которые уже не будут записаны (канал закрыт): ждущий рассылки
+        узнаёт исход сразу, а не по сроку."""
+        for _data, handle in self._service.drain():
+            if handle is not None:
+                handle.mark(self.name, FAILED, reason)
 
     def _write_units(self):
         while True:
             if self.is_closed:                       # закрыт немедленно: неотправленное теряется (`close`)
+                self._fail_pending_service(f'канал «{self.name}» закрыт')
                 return
-            found, data = self._next_unit()
+            found, data, handle = self._next_unit()
             if not found:
                 if self.is_closed or not self._kernel.is_alive():
                     return
@@ -578,11 +590,15 @@ class WorldChannel:
             try:
                 self.endpoint.write_all(data)
             except (BrokenPipeError, OSError) as error:
+                if handle is not None:
+                    handle.mark(self.name, FAILED, f'запись не прошла — {error}')
                 self._manager.notify_info('channels.closed_by_peer', f'канал «{self.name}»: запись не прошла — {error}')
                 self._close(CLOSE_PEER_DEAD)
                 return
             finally:
                 self._in_flight.set(0)
+            if handle is not None:
+                handle.mark(self.name, HANDED)
 
     # --- закрытие ---
 
@@ -593,6 +609,7 @@ class WorldChannel:
         self._work.set()
         self._messages.wake()
         self._owner_objects.wake()
+        self._fail_pending_service(f'канал «{self.name}» закрыт ({reason})')
         self._manager.channel_closed(self)
 
     def close(self, reason=CLOSE_CLOSED):

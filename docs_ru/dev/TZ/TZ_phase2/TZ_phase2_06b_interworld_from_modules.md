@@ -124,8 +124,10 @@
   вниз (`relay`) делает ядро по охвату запроса, модулю `Responder` не отдаётся: модуль отвечает значением, ядро шлёт
   `reply`. Снятие — `kernel_unregister_request_handler_atomic(id)`; при выгрузке — журналом с WARNING, как прочие
   регистрации.
-- **`kernel_request_async(kind, payload=None, *, scope, target=None, timeout_sec, reply=True) → RequestOutcome`** —
-  та же дверь ядра, открытая модулям с проверками: `kind` с префиксом **любого** модуля (спрашивать можно чужой
+- **`kernel_request_module_async(kind, payload=None, *, scope, target=None, deadline=None) → RequestOutcome`** —
+  *(по коду К-4: отдельная дверь, не `kernel_request_async` — ту мировой лок зовёт под идентичностью модуля с видами ядра,
+  гейт «виды ядра закрыты модулям» по идентичности не построить; срок — `deadline`, как у двери ядра)* дверь ядра,
+  открытая модулям с проверками: `kind` с префиксом **любого** модуля (спрашивать можно чужой
   модуль в другом мире — это и есть межмодульный разговор через миры; в своём мире — публичные функции 060, запрос
   себе не для этого), `scope` ∈ `tree` / `world`, `target` — идентичность мира текстом (из `BroadcastArrivedPayload.
   source` или из ответов прежних запросов), `timeout_sec` обязателен. Результат — как у ядра: ответы по мирам,
@@ -165,8 +167,9 @@ GUI-бекенд.
   от прочих; исключение обработчика → `error`; выгрузка модуля снимает обработчик (WARNING автоснятия, если модуль
   не снял сам); обработчик идёт под кадром модуля (оповещение из него несёт имя модуля); под пустым скоупом тула
   `kernel_request_async` отказывает до отправки.
-- **Полнота дверей:** contract-тест `KERNEL_ONLY_DOORS` обновлён (`kernel_request_async` ушёл из перечня, появились
-  `kernel_broadcast_async`, `kernel_register_request_handler_atomic`, `kernel_unregister_request_handler_atomic`).
+- **Полнота дверей:** contract-тест `KERNEL_ONLY_DOORS` обновлён (`kernel_request_async` остался в перечне; появились
+  `kernel_broadcast_async`, `kernel_register_request_handler_atomic`, `kernel_unregister_request_handler_atomic`,
+  `kernel_request_module_async`; только ядру — `kernel_start_broadcast_atomic`, `kernel_unregister_request_handlers_of_atomic`).
 
 ## 4. Порядок
 
@@ -204,7 +207,7 @@ GUI-бекенд.
 - Арх 040 §5а: вторая дверь `kernel_broadcast_async(kind, payload, *, timeout_sec) → BroadcastReport`; смысл «передано
   соседям»; отмена ожидания не отменяет запись; реальные часы.
 - Арх 040 §5а слой запросов: двери модулей `kernel_register_request_handler_atomic` / `kernel_unregister_…` /
-  `kernel_request_async` с гейтом префикса; `kernel_request_async` вон из «только ядру».
+  `kernel_request_module_async` с гейтом префикса и «виды ядра закрыты»; `kernel_request_async` остаётся ядру.
 - Арх 060 «Двери контекста», навык `event-handlers`/`modules`: раздел «запросы между мирами».
 - Арх модуля базовых тулов §7 близнецы монтажа: ступень 2 через `kernel_request_async('basic_tools.edit', …)`;
   §7 `send_message_interroom`: без `direction`, `selector`, `to_all`; ожидание — `kernel_broadcast_async` + обратная

@@ -35,7 +35,7 @@ from kernel.lib.validation import ValidationError, validate
 from kernel.integrity import IntegrityChecker, digest
 from kernel.modules import discovery, loader
 from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPTURE_CONTEXT, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
-                                    JOURNAL_RUN_HOLD, JOURNAL_SPAWN_BLOCK, JOURNAL_STDIO_HANDLE,
+                                    JOURNAL_REQUEST_HANDLER, JOURNAL_RUN_HOLD, JOURNAL_SPAWN_BLOCK, JOURNAL_STDIO_HANDLE,
                                     JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
                                     ModuleContext)
 from kernel.modules.errors import (ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError, SettingsChangedError, SettingsTextError,
@@ -659,6 +659,8 @@ class KernelModuleManager(KernelSubsystem):
                 return kernel.kernel_unblock_process_spawn_atomic(key)
             if kind == JOURNAL_RUN_HOLD:
                 return kernel.activities.kernel_release_run_hold_atomic(key)
+            if kind == JOURNAL_REQUEST_HANDLER:
+                return kernel.channels.kernel_unregister_request_handler_atomic(key)
         except (ToolNotFoundError, EffectorNotRegisteredError, PublicFunctionNotFoundError):
             return False
         except (ActRegistrationError, ActNotRegisteredError, SubscriptionError, EventKindError,
@@ -686,6 +688,7 @@ class KernelModuleManager(KernelSubsystem):
             'capture_contexts': kernel.snapshots.kernel_release_all_capture_contexts_of_atomic(name),
             'run_holds': sum(kernel.activities.kernel_release_run_hold_atomic(number)
                              for number in kernel.activities.kernel_run_holds_of_atomic(name)),
+            'request_handlers': kernel.channels.kernel_unregister_request_handlers_of_atomic(name),
         }
         found = {kind: count for kind, count in counts.items() if count}
         if found:

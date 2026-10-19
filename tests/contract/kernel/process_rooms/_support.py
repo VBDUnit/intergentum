@@ -91,6 +91,8 @@ class MemoryEndpoint(ChannelEndpoint):
         if self._closed:
             raise BrokenPipeError(f'конечная точка {self.name} закрыта')
         wait_until(lambda: self.write_gate or self._closed, DEADLINE)
+        if self._closed:                     # как пайп: закрыли, пока писатель стоял на записи, — EPIPE
+            raise BrokenPipeError(f'конечная точка {self.name} закрыта во время записи')
         data = bytes(data)
         self.written.enqueue(data)
         self._peer._inbox.enqueue(data)

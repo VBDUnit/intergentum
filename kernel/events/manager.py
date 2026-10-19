@@ -24,6 +24,7 @@ import inspect
 import re
 
 from kernel import system_acts
+from kernel.acts import scope as acts_scope
 from kernel.action_context import (ActionFrame, FRAME_HANDLER, KERNEL_IDENTITY, action_context_snapshot,
                                    current_identity, frame_scope, identity_of)
 from kernel.atomic import (atomic_operation, current_operation_name, detached_context, in_act_body,
@@ -411,7 +412,9 @@ class KernelEventManager(KernelSubsystem):
                 continue
             frame = ActionFrame(kind=FRAME_HANDLER, module=sub.owner, entity=name)
             handler_name = f'{sub.owner}:{getattr(sub.handler, "__name__", "?")}'
-            with frame_scope(frame), sync_handler_scope(handler_name):
+            # Антискоуп актов (приложение 1.10 §5, контракт 1.10 сохранён заходом К-4): синхронный обработчик —
+            # код другого модуля, ограничение тула, чья операция родила событие, на него не распространяется.
+            with frame_scope(frame), sync_handler_scope(handler_name), acts_scope.unrestricted_acts_scope():
                 try:
                     result = sub.handler(payload)
                     if result is not None and not isinstance(result, HandlerResult):

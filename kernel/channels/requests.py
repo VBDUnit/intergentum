@@ -169,6 +169,14 @@ class RequestDispatcher:
         if not self._handlers.try_add(kind, (handler, bool(threaded))):      # проверка и вставка — один захват (X-05)
             raise ValueError(f'обработчик запроса «{kind}» уже зарегистрирован')
 
+    def unregister(self, kind):
+        """Снять обработчик вида; `False` — его не было. Запрос, уже ушедший в задачу, доигрывает и отвечает."""
+        removed, _entry = self._handlers.try_remove(kind)
+        return removed
+
+    def has(self, kind):
+        return self._handlers.contains(kind)
+
     # --- отправка ---
 
     def relay(self, request, channels, *, except_channel=None):

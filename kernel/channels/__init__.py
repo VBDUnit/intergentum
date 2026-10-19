@@ -10,15 +10,17 @@
 процессов с дедупом по номеру волны.
 """
 from kernel.channels.endpoint import ActEndpoint, ChannelEndpoint, EnvironmentEndpoint
-from kernel.channels.errors import (BroadcastPayloadError, ChannelError, ChannelOverflowError, StdioCaptureError,
-                                    StdioHandleClosedError)
+from kernel.channels.broadcast import BROADCAST_DOOR_ACTS, BroadcastReport
+from kernel.channels.errors import (BroadcastNoChannelsError, BroadcastPayloadError, ChannelError, ChannelOverflowError,
+                                    RequestError, RequestHandlerError, StdioCaptureError, StdioHandleClosedError)
 from kernel.channels.kinds import Finish, GlobalsSnapshot, LaunchParams, Wave
 from kernel.channels.manager import BROADCAST_ARRIVED, BroadcastArrivedPayload, KernelChannelManager
 from kernel.channels.node import PROTOCOL_NATIVE, PROTOCOL_TEXT, PROTOCOLS, WorldChannel
 from kernel.channels.uplink import EnvironmentIO, StdioHandleContext, UplinkSpec
 
 __all__ = [
-    'ActEndpoint', 'ChannelEndpoint', 'BroadcastPayloadError', 'ChannelError', 'ChannelOverflowError',
+    'ActEndpoint', 'ChannelEndpoint', 'BROADCAST_DOOR_ACTS', 'BroadcastReport', 'BroadcastNoChannelsError',
+    'BroadcastPayloadError', 'ChannelError', 'ChannelOverflowError', 'RequestError', 'RequestHandlerError',
     'StdioCaptureError', 'StdioHandleClosedError', 'Finish', 'GlobalsSnapshot', 'LaunchParams', 'Wave',
     'BROADCAST_ARRIVED', 'BroadcastArrivedPayload', 'KernelChannelManager', 'PROTOCOL_NATIVE', 'PROTOCOL_TEXT',
     'PROTOCOLS', 'WorldChannel', 'StdioHandleContext', 'UplinkSpec', 'EnvironmentIO', 'EnvironmentEndpoint',

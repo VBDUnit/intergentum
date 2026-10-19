@@ -44,9 +44,11 @@ JOURNAL_SPAWN_BLOCK = 'spawn_blocks'
 #: Удержание «не завершай Run» (записка `design_bootstrap_and_run.md` §2.4): ключ — номер удержания; не закрытое
 #: модулем к выгрузке закрывает ядро.
 JOURNAL_RUN_HOLD = 'run_holds'
+#: Обработчики видов запросов между мирами (ТЗ 2.6, приложение 06b §2.4): ключ — вид «модуль.вид».
+JOURNAL_REQUEST_HANDLER = 'request_handlers'
 JOURNAL_KINDS = (JOURNAL_EVENT_KIND, JOURNAL_ACT, JOURNAL_SHADOW, JOURNAL_ASSERTION, JOURNAL_EFFECTOR,
                  JOURNAL_PUBLIC_FUNCTION, JOURNAL_TOOL, JOURNAL_SUBSCRIPTION, JOURNAL_STDIO_HANDLE,
-                 JOURNAL_CAPTURE_CONTEXT, JOURNAL_SPAWN_BLOCK, JOURNAL_RUN_HOLD)
+                 JOURNAL_CAPTURE_CONTEXT, JOURNAL_SPAWN_BLOCK, JOURNAL_RUN_HOLD, JOURNAL_REQUEST_HANDLER)
 
 #: Двери ядра, которых у контекста нет по построению: сигнал цикла от `main`, дверь загрузки, швы автоснятия и
 #: внутренние операции менеджеров (ТЗ §1 п.16). Менеджер блоков — скрытая подсистема: наружу только двери без блока.
@@ -74,6 +76,8 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_create_block_from_remote_async', 'kernel_register_remote_block_atomic',
     'kernel_create_binary_chunk_from_remote_async', 'kernel_create_binary_chunk_from_held_file_async',
     'kernel_broadcast_received_atomic', 'kernel_release_stdio_handle_of_atomic', 'kernel_request_async',
+    # Шаг рассылки с ожиданием и зачистка обработчиков запросов при выгрузке (ТЗ 2.6, приложение 06b §2.3–2.4).
+    'kernel_start_broadcast_atomic', 'kernel_unregister_request_handlers_of_atomic',
     'kernel_release_all_capture_contexts_of_atomic', 'kernel_run_holds_of_atomic', 'kernel_set_main_room_atomic',
     'kernel_replace_mirror_feed_atomic', 'kernel_rebuild_room_mirror_long_atomic',
     # Коллекция каналов миров (ТЗ 1.15 §1 п.28): присоединяет и исключает только тело процессной комнаты (ядро).
@@ -915,6 +919,30 @@ class ModuleContext:
     @atomic_door
     def kernel_broadcast_atomic(self, kind, payload=None):
         return self._invoke(self._kernel.channels.kernel_broadcast_atomic, kind, payload)
+
+    # --- рассылка с ожиданием и запросы между мирами (ТЗ 2.6, приложение 06b §2.3–2.4) ---
+
+    @async_door
+    async def kernel_broadcast_async(self, kind, payload=None, *, timeout_sec):
+        return await self._invoke_async(self._kernel.channels.kernel_broadcast_async, kind, payload,
+                                        timeout_sec=timeout_sec)
+
+    @atomic_door
+    def kernel_register_request_handler_atomic(self, kind, handler):
+        result = self._invoke(self._kernel.channels.kernel_register_request_handler_atomic, kind, handler)
+        self._journal_add(JOURNAL_REQUEST_HANDLER, result)
+        return result
+
+    @atomic_door
+    def kernel_unregister_request_handler_atomic(self, kind):
+        result = self._invoke(self._kernel.channels.kernel_unregister_request_handler_atomic, kind)
+        self._journal_drop(JOURNAL_REQUEST_HANDLER, kind)
+        return result
+
+    @async_door
+    async def kernel_request_module_async(self, kind, payload=None, *, scope, target=None, deadline=None):
+        return await self._invoke_async(self._kernel.channels.kernel_request_module_async, kind, payload, scope=scope,
+                                        target=target, deadline=deadline)
 
     # --- мировой лок (040 §5б) ---
 
