@@ -100,13 +100,13 @@
 
 ## 7. Тулы (канон `044`)
 
-### `run_shell_command`
+### `run_shell_command_unsandboxed`
 
 Выполнить команду системной оболочки. **Обязательный**, группа `executable`, **внешнее взаимодействие: да**, возвращает текст.
 
 **`only_direct_resolution = true`** — прямое разрешение обязательно, слабых прав не бывает.
 
-**Об имени.** Отраслевые аналоги: `run_shell_command` (Gemini CLI, Qwen Code), `Bash` (Claude Code), `shell`, `execute_command`. Взято самое частое и самое описательное.
+**Об имени.** Отраслевые аналоги: `run_shell_command` (Gemini CLI, Qwen Code), `Bash` (Claude Code), `shell`, `execute_command`. Взято самое частое и самое описательное — с постфиксом `_unsandboxed` по принципу «безопасное — обычным именем, опасное — с пометкой», как у соседнего `run_python_unsandboxed`. Обычное имя `run_shell_command` остаётся за безопасной оболочкой (модуль safe_shell).
 
 `Bash` отвергнут: имя называет **конкретную** оболочку, которой на Windows не будет. Голое `shell` не говорит, что это действие, и выбивается из реестра, где рядом `read_file`, `send_message`, `create_agent`.
 
