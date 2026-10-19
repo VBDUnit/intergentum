@@ -8,17 +8,18 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import atexit
 import functools
 import os
 
 from tests._dummies.modules_manager import journal
-from tests._support import fixtures
+from tests._support import fixtures, world
 from tests._support.fixtures import module_state
 from tests._support.frames import as_module
 from tests.contract.kernel.data_units._support import UnitsAsyncContractCase, UnitsContractCase
 
 __all__ = ('ModulesContractCase', 'ModulesAsyncContractCase', 'as_module', 'set_dir', 'module_state', 'journal',
-           'DUMMIES_DIR')
+           'DUMMIES_DIR', 'writable_set_folder')
 
 #: Группа наборов фикстур этого захода и папка дамми-модуля (сам дамми лежит уровнем выше наборов).
 GROUP = 'modules_manager'
@@ -26,6 +27,24 @@ SETS_DIR = os.path.join(fixtures.DUMMIES_DIR, GROUP)
 DUMMIES_DIR = fixtures.DUMMIES_DIR
 #: Набор фикстур этого захода по имени.
 set_dir = functools.partial(fixtures.set_dir, GROUP)
+
+
+#: Копии наборов, которые тесты переписывают, — по одной на процесс: пакет модуля в процессе один, и загрузчик отвергает
+#: второй путь под тем же внутренним именем (`loader.import_main`); копия на класс ломала бы второй класс того же набора.
+_WRITABLE_FOLDERS = {}
+
+
+def writable_set_folder(set_name):
+    """Временная копия набора фикстур `set_name` — одна на процесс, фикстуры репозитория не трогаются; перед каждым
+    тестом вызывающий накладывает исходные файлы поверх (`world.copy_tree(set_dir(...), folder, dirs_exist_ok=True)`).
+    Уборка — при выходе из процесса."""
+    folder = _WRITABLE_FOLDERS.get(set_name)
+    if folder is None:
+        folder = world.make_temp_dir(prefix=f'modules-{set_name}-')
+        atexit.register(world.remove_tree, folder, True)
+        world.copy_tree(set_dir(set_name), folder, dirs_exist_ok=True)
+        _WRITABLE_FOLDERS[set_name] = folder
+    return folder
 
 
 class _ModulesMixin:

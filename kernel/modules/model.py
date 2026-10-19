@@ -185,3 +185,43 @@ class LoadReport:
 
     loaded: tuple
     failed: dict
+
+
+# --- текст файла настроек (заход К-1 ТЗ 2.6; арх 060 «Двери контекста»; записка головной сессии 17.10) ---
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class SettingsStamp:
+    """Штамп файла настроек на момент чтения: размер и момент изменения — для `expect` («пиши, только если файл ещё
+    такой»); BOM и стиль переводов строк — чтобы запись целиком сохранила вид файла. Текстовую форму `mtime:size`
+    для ответа тула делает тул."""
+    size: int
+    modified: object
+    bom: bool
+    newline: str
+
+    def same_file(self, other):
+        """Тот же файл по размеру и моменту изменения (вид файла в сравнение не входит)."""
+        return self.size == other.size and self.modified == other.modified
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class SettingsText:
+    """Ответ чтения: чьи настройки (`None` — ядра), путь, текст целиком как есть (без BOM, переводы строк — `\\n`),
+    штамп, изменялся ли файл дверями ядра после старта системы (ждёт перезапуска)."""
+    target: str | None
+    path: str
+    text: str
+    stamp: SettingsStamp
+    changed_since_start: bool
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class SettingsWriteOutcome:
+    """Исход записи целиком: штамп записанного файла; у ядра — что применено сразу (`live`), что вступит после
+    перезапуска (`restart` и `fixed`), что отклонено; у модуля — изменённые ключи `секция.ключ` в `pending` (вступают
+    после перезапуска), `applied` и `refused` пусты."""
+    target: str | None
+    stamp: SettingsStamp
+    applied: tuple
+    pending: tuple
+    refused: tuple

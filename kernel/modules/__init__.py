@@ -5,7 +5,7 @@ from kernel.modules.context import CONTEXT_SHAPED_DOORS, JOURNAL_KINDS, KERNEL_O
 from kernel.modules.errors import (ModuleContextDeadError, ModuleContextTransferError, ModuleError, ModuleLoadError,
                                    ModuleNotLoadedError, ModuleSettingsError, ModuleUnloadingError,
                                    ModulesAlreadyLoadedError, PublicFunctionClassError, PublicFunctionNotFoundError,
-                                   PublicFunctionRegistrationError)
+                                   PublicFunctionRegistrationError, SettingsChangedError, SettingsTextError)
 from kernel.modules.manager import KernelModuleManager
 from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES,
                                   FUNCTION_NON_ATOMIC, LIFECYCLE_EVENTS, MODULE_LOADED, MODULE_LOADING,
@@ -14,7 +14,7 @@ from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_A
                                   STATE_DISCOVERED, STATE_FAILED, STATE_LOADED, STATE_LOADING, STATE_UNLOADED, STATE_UNLOADING,
                                   STATES, SYSTEM_SHUTTING_DOWN, LoadReport, ModuleEventPayload, ModuleInfo,
                                   ModuleManifest, ModulesPayload, ModulesTable, ModuleTableEntry,
-                                  PublicFunctionInfo)
+                                  PublicFunctionInfo, SettingsStamp, SettingsText, SettingsWriteOutcome)
 from kernel.modules.protocol import ModuleContextProtocol
 
 __all__ = (
@@ -22,6 +22,7 @@ __all__ = (
     'JOURNAL_KINDS', 'ModuleError', 'ModuleLoadError', 'ModulesAlreadyLoadedError', 'ModuleNotLoadedError',
     'ModuleUnloadingError', 'PublicFunctionNotFoundError', 'PublicFunctionClassError',
     'PublicFunctionRegistrationError', 'ModuleContextDeadError', 'ModuleContextTransferError', 'ModuleSettingsError',
+    'SettingsTextError', 'SettingsChangedError', 'SettingsStamp', 'SettingsText', 'SettingsWriteOutcome',
     'FUNCTION_ATOMIC', 'FUNCTION_NON_ATOMIC', 'FUNCTION_ASYNC', 'FUNCTION_CLASSES', 'PROTOCOL_FUNCTIONS',
     'OPTIONAL_FUNCTIONS', 'PREPARE_UNLOAD',
     'STATE_DISCOVERED', 'STATE_DISABLED', 'STATE_LOADING', 'STATE_FAILED', 'STATE_LOADED', 'STATE_UNLOADING', 'STATE_UNLOADED',

@@ -224,6 +224,17 @@ class ModuleContext:
         return self._invoke(self._manager.kernel_get_module_settings_atomic, self._name, schema)
 
     @async_door
+    async def kernel_read_settings_text_async(self, target):
+        """Текст файла настроек модуля (`target` — имя) либо ядра (`None`) целиком со штампом (заход К-1; тулы
+        настроек базовых тулов). Секреты в тексте не замаскированы — маску кладёт тул до ленты."""
+        return await self._invoke_async(self._manager.kernel_read_settings_text_async, target)
+
+    @async_door
+    async def kernel_write_settings_text_async(self, target, text, *, expect=None):
+        """Записать файл настроек целиком; `expect` — штамп чтения («пиши, только если файл ещё такой»)."""
+        return await self._invoke_async(self._manager.kernel_write_settings_text_async, target, text, expect=expect)
+
+    @async_door
     async def kernel_update_module_settings_async(self, changes):
         """Заменить значения в своём `settings.toml` по месту (комментарии остаются); секции ядра — нельзя."""
         return await self._invoke_async(self._manager.kernel_update_module_settings_async, self._name, changes)
