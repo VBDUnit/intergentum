@@ -73,6 +73,20 @@ retry_max = 5
 #@ title = { ru = "Пауза перед повтором, с", en = "Retry backoff, s" }
 #@ default = 1.9
 retry_backoff_sec = 1.9
+#@ title = { ru = "Что делать при сбое генерации", en = "What to do on a generation failure" }
+#@ help = { ru = "same — повтор у того же провайдера; chain — следующий провайдер цепочки агента; leave — оставить как есть.", en = "same — retry with the same provider; chain — the next provider of the agent chain; leave — keep as is." }
+#@ values = ["same", "chain", "leave"]
+#@ default = "same"
+retry_policy = "same"
+#@ title = { ru = "Полуответ при повторе", en = "Half answer on retry" }
+#@ help = { ru = "drop — удалить и ответить заново; keep — оставить помеченным оборванным.", en = "drop — remove and answer anew; keep — keep it marked interrupted." }
+#@ values = ["drop", "keep"]
+#@ default = "drop"
+half_answer_on_retry = "drop"
+#@ title = { ru = "Остывание после 429, с", en = "Cooling after 429, s" }
+#@ help = { ru = "Сколько провайдер не выбирается после устойчивых ответов «слишком много запросов».", en = "How long the provider is not selected after stubborn “too many requests” answers." }
+#@ default = 190
+cooling_sec = 190
 
 [render]
 #@ title = { ru = "Префикс текстового результата тула", en = "Text tool result prefix" }
@@ -97,6 +111,18 @@ tools_heading = "Available tools:"
 #@ values = ["drop"]
 #@ default = "drop"
 history = "drop"
+
+[sampling]
+#@ title = { ru = "Затухание дельт сэмплинга", en = "Sampling delta decay" }
+#@ help = { ru = "Множитель дельт агента после каждой его генерации.", en = "Multiplier of agent deltas after each of its generations." }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.8
+delta_decay = 0.8
+#@ title = { ru = "Порог снапа дельт", en = "Delta snap threshold" }
+#@ help = { ru = "Дельта меньше по модулю — ключ удаляется из меты.", en = "A delta smaller in magnitude — the key leaves the meta." }
+#@ default = 0.001
+delta_snap = 0.001
 
 [metrics]
 #@ title = { ru = "Размер кольца усреднения", en = "Averaging ring size" }

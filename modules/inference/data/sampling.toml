@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Параметры сэмплинга (арх инференса §7.1а) и их диапазоны — данные, не код: эффективное значение
+# `clamp(база + дельта, min, max)`. Порядок секций — порядок параметров в запросе (детерминизм сборки).
+# Диапазоны — по спецификациям API: OpenAI (temperature 0–2, top_p 0–1, штрафы −2…2), llama.cpp / LM Studio (top_k,
+# min_p, repeat_penalty, DRY: multiplier ≥ 0, base > 1, allowed_length ≥ 0). `integer` — значение целое.
+
+[temperature]
+min = 0.0
+max = 2.0
+
+[top_p]
+min = 0.0
+max = 1.0
+
+[top_k]
+min = 0
+max = 1000
+integer = true
+
+[min_p]
+min = 0.0
+max = 1.0
+
+[presence_penalty]
+min = -2.0
+max = 2.0
+
+[frequency_penalty]
+min = -2.0
+max = 2.0
+
+[repetition_penalty]
+min = 0.0
+max = 2.0
+
+[dry_multiplier]
+min = 0.0
+max = 5.0
+
+[dry_base]
+min = 1.0
+max = 4.0
+
+[dry_allowed_length]
+min = 0
+max = 64
+integer = true

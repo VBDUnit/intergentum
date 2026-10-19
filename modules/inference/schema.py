@@ -39,6 +39,15 @@ class GenerationSettings:
     read_timeout_sec: int = 95
     retry_max: int = 5
     retry_backoff_sec: float = 1.9
+    retry_policy: str = 'same'
+    half_answer_on_retry: str = 'drop'
+    cooling_sec: int = 190
+
+
+@dataclasses.dataclass
+class SamplingSettings:
+    delta_decay: float = 0.8
+    delta_snap: float = 0.001
 
 
 @dataclasses.dataclass
@@ -73,3 +82,4 @@ class InferenceSettings:
     render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
     thinking: ThinkingSettings = dataclasses.field(default_factory=ThinkingSettings)
     metrics: MetricsSettings = dataclasses.field(default_factory=MetricsSettings)
+    sampling: SamplingSettings = dataclasses.field(default_factory=SamplingSettings)

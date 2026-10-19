@@ -16,6 +16,7 @@ import hashlib
 
 from kernel.acts import names as act_names
 from kernel.entities.chunks import TextChunk
+from modules.inference import state
 from modules.inference.build import view
 from modules.inference.metrics.averager import Averager
 
@@ -213,3 +214,22 @@ class Meter:
             rows['speed_tps'] = {'value': None, 'accuracy': ABSENT}
         rows['reconcile'] = {'output_increments': self.output, 'output_exact': self.reported.get('output')}
         return {'provider': self.provider, 'model': self.model, 'finish': self.finish, **rows}
+
+
+def is_cooling(ctx, provider):
+    """Провайдер остывает после устойчивых 429 (арх §3.5): срок остывания ещё не вышел."""
+    found, stats = state.PROVIDER_STATS.try_get(provider)
+    until = stats.get('cooling_until') if found else None
+    return until is not None and now(ctx) < until
+
+
+def cool(ctx, provider, seconds):
+    """Пометить провайдера «остывает» на `seconds` (срок внешней среды — настоящие часы)."""
+    cooling_until = now(ctx) + seconds
+    state.PROVIDER_STATS.update_or_remove(provider, lambda found, old: (
+        True, {**(old if found else {}), 'cooling_until': cooling_until}))
+
+
+def count_failure(provider):
+    state.PROVIDER_STATS.update_or_remove(provider, lambda found, old: (
+        True, {**(old if found else {}), 'failures': (old.get('failures', 0) if found else 0) + 1}))

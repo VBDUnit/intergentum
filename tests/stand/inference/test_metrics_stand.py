@@ -145,6 +145,7 @@ class PublicEventsTest(MetricsStandCase):
 
 class InterruptedStreamTest(MetricsStandCase):
     SCRIPT = ([{'content': 'half of it'}, {'fail': 'reset'}],)
+    OVERRIDES = {('generation', 'retry_policy'): 'leave'}          # обрыв остаётся обрывом: без повтора
 
     async def test_an_interrupted_stream_reports_what_was_paid_for(self):
         seen = self.record()

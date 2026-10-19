@@ -26,7 +26,7 @@ from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
 from tests.contract.kernel.tools_manager._support import A, as_activity
 
 __all__ = ('InferenceStandCase', 'A', 'as_module', 'as_activity', 'MODULE', 'TESTER', 'RECOGNIZER', 'toml_value',
-           'settings_text', 'BEGIN_ACT')
+           'settings_text', 'BEGIN_ACT', 'add_dialect')
 
 MODULE = 'inference'
 TESTER = 'tester'
@@ -62,6 +62,18 @@ def settings_path():
     return os.path.join(module_set(), MODULE, 'settings.toml')
 
 
+def add_dialect(name, **quirks):
+    """Тестовый диалект в таблице копии модуля (данные, не код; одна копия на процесс — строка дописывается раз)."""
+    path = os.path.join(module_set(), MODULE, 'data', 'dialects.toml')
+    with open(path, encoding='utf-8') as stream:
+        text = stream.read()
+    if f'[{name}]' in text:
+        return
+    body = '\n'.join(f'{key} = {toml_value(value)}' for key, value in quirks.items())
+    with open(path, 'a', encoding='utf-8') as stream:
+        stream.write(f'\n[{name}]\n{body}\n')
+
+
 def toml_value(value):
     """Значение TOML одной строкой (строки, числа, логика, списки, словари — встроенными таблицами)."""
     if isinstance(value, bool):
@@ -78,18 +90,29 @@ def toml_value(value):
 
 
 def settings_text(script=(), *, dialect='dummy', model='dummy-model', extra=None, providers_extra='',
-                  default='dummy', tail=''):
+                  default='dummy', tail='', overrides=None, provider=''):
     """Настройки копии: стоковый файл без стоковых провайдеров-умолчаний не трогается — дописывается дамми-провайдер
-    со сценарием и выбирается умолчанием (стоковый `default_provider` переписывается)."""
+    со сценарием и выбирается умолчанием (стоковый `default_provider` переписывается). `overrides` —
+    `{('секция', 'ключ'): значение}`: замена значения стоковой секции по месту (дописать вторую секцию TOML не даст);
+    `provider` — строки, дописанные в секцию `[providers.dummy]`."""
+    overrides = dict(overrides or {})
     lines = []
+    section = None
     for line in stock_settings().splitlines():
         if line.startswith('default_provider = '):
             line = f'default_provider = {toml_value(default)}'
+        if line.startswith('['):
+            section = line.strip('[] ')
+        key = line.split(' = ', 1)[0] if ' = ' in line and not line.startswith('#') else None
+        if (section, key) in overrides:
+            line = f'{key} = {toml_value(overrides.pop((section, key)))}'
         lines.append(line)
+    if overrides:
+        raise KeyError(f'в стоковых настройках нет ключей {sorted(overrides)}')
     options = {'mode': 'script', 'script': [list(step) for step in script]}
     options.update(extra or {})
     lines += ['', '[providers.dummy]', 'family = "DUMMY"', f'dialect = {toml_value(dialect)}', 'placement = "local"',
-              f'default_model = {toml_value(model)}', f'extra = {toml_value(options)}', providers_extra, tail]
+              f'default_model = {toml_value(model)}', f'extra = {toml_value(options)}', provider, providers_extra, tail]
     return '\n'.join(lines) + '\n'
 
 
@@ -98,10 +121,18 @@ class InferenceStandCase(SnapshotsAsyncContractCase):
     SCRIPT = ([{'content': 'ok'}],)
     EXTRA = None
     SETTINGS_TAIL = ''
+    #: Замены значений стоковых секций `{('секция', 'ключ'): значение}`; строки секции `[providers.dummy]`.
+    OVERRIDES = None
+    PROVIDER = ''
+    #: Тестовые диалекты: имя → поля `DialectQuirks`.
+    DIALECTS = {}
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.write_settings(self.SCRIPT, extra=self.EXTRA, tail=self.SETTINGS_TAIL)
+        for name, quirks in self.DIALECTS.items():
+            add_dialect(name, **quirks)
+        self.write_settings(self.SCRIPT, extra=self.EXTRA, tail=self.SETTINGS_TAIL, overrides=self.OVERRIDES,
+                            provider=self.PROVIDER)
         self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS)
         self.acts = self.kernel.activities
         self.requests = []

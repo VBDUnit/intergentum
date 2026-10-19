@@ -13,6 +13,7 @@ import random
 
 from kernel.acts.errors import ActRefusedValueError
 from modules.inference.providers.families import dummy
+from modules.inference.providers.errors import ProviderHTTPError, StreamBodyError
 from modules.inference.providers.families.base import FAMILY_DUMMY
 
 #: Слов в порции дамми, если опции не сказали иначе (настройка `[generation].chunk_tokens`).
@@ -25,8 +26,8 @@ async def begin(family, dialect, base_url, model, request, options, token, *, qu
     rng = random.Random()
     portions = dummy.plan(request, dict(options.get('extra') or {}), rng,
                           int(options.get('chunk_tokens') or DEFAULT_CHUNK_WORDS))
-    stream = {'portions': collections.deque(portions), 'delay': float((options.get('extra') or {})
-                                                                      .get('portion_delay_sec', 0) or 0)}
+    stream = {'portions': collections.deque(portions), 'attempt': int(options.get('attempt') or 0),
+              'delay': float((options.get('extra') or {}).get('portion_delay_sec', 0) or 0)}
     return quarantine.issue_talon(stream)
 
 
@@ -38,15 +39,24 @@ async def next_portion(talon, *, quarantine):
         return {'events': [], 'done': True}
     events = stream['portions'].popleft()
     for event in events:
-        if event.get('kind') == 'fail':
+        if event.get('kind') == 'fail' and (event.get('attempts') is None or stream['attempt'] < event['attempts']):
             raise _failure(event.get('reason'))
     return {'events': events, 'done': not stream['portions']}
 
 
+#: Тело ответа дамми, похожее на ошибку рендера шаблона движка (LM Studio: `Jinja Exception`).
+TEMPLATE_BODY = 'Error rendering prompt with jinja template: Jinja Exception: roles must alternate'
+
+
 def _failure(reason):
-    """Обрыв дамми — тем же исключением, каким его даст сеть."""
+    """Обрыв дамми — тем же исключением, каким его даст сеть или сервер."""
     if reason == 'refused':
         return ConnectionRefusedError('dummy: соединение отказано')
+    if reason == 'stream_error':
+        return StreamBodyError('{"error": {"message": "dummy: model crashed"}}')
+    if isinstance(reason, str) and reason.startswith('http_'):
+        code, _, kind = reason[len('http_'):].partition('_')
+        return ProviderHTTPError(int(code), TEMPLATE_BODY if kind == 'template' else f'dummy: HTTP {code}')
     return ConnectionResetError('dummy: соединение сброшено')
 
 

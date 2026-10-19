@@ -24,11 +24,14 @@ FUNCTIONS = ()
 EVENTS = None
 BANKS = ConcurrentDict('inference-metric-banks')
 PROVIDER_STATS = ConcurrentDict('inference-provider-stats')
+SAMPLING = ()
+DROPPED = ConcurrentDict('inference-sampling-dropped')
+DISCOVERED = ConcurrentDict('inference-discovered-models')
 
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
-    global PROVIDER_STATS
+    global PROVIDER_STATS, SAMPLING, DROPPED, DISCOVERED
     CTX = None
     SETTINGS = None
     PROVIDERS = None
@@ -42,3 +45,6 @@ def reset():
     EVENTS = None
     BANKS = ConcurrentDict('inference-metric-banks')
     PROVIDER_STATS = ConcurrentDict('inference-provider-stats')
+    SAMPLING = ()
+    DROPPED = ConcurrentDict('inference-sampling-dropped')
+    DISCOVERED = ConcurrentDict('inference-discovered-models')

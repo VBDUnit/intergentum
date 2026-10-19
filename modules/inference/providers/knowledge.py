@@ -32,6 +32,7 @@ class DialectQuirks:
     keep_special_tokens: bool = False
     stream_usage_optin: bool = False
     sse_comment_skip: bool = False
+    field_whitelist: tuple = ()           # пусто — диалект берёт любые поля сэмплинга (Groq: неизвестное поле → 400)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -54,8 +55,27 @@ def load_dialects(ctx, folder):
         unknown = set(values) - known
         if unknown:
             raise ValueError(f'{DIALECTS_FILE}: диалект «{name}» — неизвестные поля {sorted(unknown)}')
-        out[name] = DialectQuirks(name=name, **values)
+        out[name] = DialectQuirks(name=name, **{key: tuple(value) if isinstance(value, list) else value
+                                                for key, value in values.items()})
     return out
+
+
+SAMPLING_FILE = os.path.join('data', 'sampling.toml')
+
+
+@dataclasses.dataclass(frozen=True)
+class SamplingRange:
+    name: str
+    min: float
+    max: float
+    integer: bool = False
+
+
+def load_sampling(ctx, folder):
+    """Параметры сэмплинга и их диапазоны из файла модуля (порядок файла — порядок в запросе)."""
+    path = os.path.join(folder, SAMPLING_FILE)
+    raw = ctx.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME).run(path).value
+    return tuple(SamplingRange(name=name, **values) for name, values in tomllib.loads(raw.decode('utf-8')).items())
 
 
 def model_info(settings, quirks, model):

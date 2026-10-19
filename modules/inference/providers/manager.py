@@ -3,14 +3,9 @@
 """Провайдеры (арх §3; ТЗ 2.2 §1.1 п.5): `Provider` — композиция осей «семейство × диалект» и «размещение» (движок —
 фаза 4), без наследования; `ProviderManager` — имена без учёта регистра, умолчание, выбор провайдера агенту.
 
-Выбор — по мете агента `inference.provider` (имя или список имён — первый пригодный), иначе умолчание модуля; пригоден
-включённый провайдер, у облачного — с токеном. Селекторы-деревья 042 — следующим этапом (ТЗ §1.1 п.5)."""
+Пригоден включённый провайдер, у облачного — с токеном. Выбор агенту — цепочка селекторов (`selection.py`)."""
 import dataclasses
 
-from kernel.entities.meta import AREA_GLOBAL
-
-PROVIDER_KEY = 'inference.provider'
-TARGET_MODEL_KEY = 'inference.target_model'
 PLACEMENT_CLOUD = 'cloud'
 
 
@@ -59,21 +54,3 @@ class ProviderManager:
 
     def names(self):
         return tuple(self._providers)
-
-    def select(self, activity):
-        """`(провайдер, модель)` агенту либо `(None, причина)`: мета агента, затем умолчание."""
-        found, wanted = activity.meta.try_get(AREA_GLOBAL, PROVIDER_KEY)
-        if found and isinstance(wanted, str):
-            chain = [wanted]
-        elif found and isinstance(wanted, list):
-            chain = [item for item in wanted if isinstance(item, str)]
-        else:
-            chain = []
-        if self.default:
-            chain.append(self.default)
-        for name in chain:
-            provider = self.get(name)
-            if provider is not None and provider.usable:
-                found, model = activity.meta.try_get(AREA_GLOBAL, TARGET_MODEL_KEY)
-                return provider, model if found and isinstance(model, str) and model else provider.default_model
-        return None, f'нет пригодного провайдера среди {chain or ["—"]}'

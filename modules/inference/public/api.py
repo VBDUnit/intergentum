@@ -1,14 +1,64 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Публичные функции инференса (арх инференса §8). Классы — самодекларация (060): метрики — атомарно-быстрые (чтение
-снимка банка из словаря слоя, без актов и ожиданий)."""
+"""Публичные функции инференса (арх инференса §8). Классы — самодекларация (060): селекция — долгие синхронные (деревья
+утверждений вне замка, без побочек); метрики — атомарно-быстрые (чтение снимка банка из словаря слоя, без актов и
+ожиданий)."""
+from kernel.entities.activity import AgentActivity
+from kernel.entities.meta import AREA_GLOBAL
 from modules.inference import state
+from modules.inference.metrics import bank
+from modules.inference.pipeline.gate import DISABLE_KEY
+from modules.inference.providers import knowledge, selection
+
+REASON_NOT_AGENT = 'не агентная активность'
+REASON_DISABLED = 'disable'
+
+
+def _agent(activity_id):
+    activity = state.CTX.kernel_find_activity_atomic(activity_id)
+    if not isinstance(activity, AgentActivity):
+        raise ValueError(f'{activity_id!r}: {REASON_NOT_AGENT} или её нет')
+    return activity
+
+
+def inference_get_provider_for(activity_id):
+    """Селекция провайдера агенту без побочек (арх §3.1): провайдер, модель и слитая карточка; не выбран — причина."""
+    candidates, reason = selection.chain(state.CTX, _agent(activity_id))
+    if not candidates:
+        return {'provider': None, 'model': None, 'reason': reason}
+    provider, model = candidates[0]
+    quirks = state.DIALECTS.get(provider.dialect)
+    info = knowledge.model_info(state.SETTINGS, quirks, model) if quirks is not None else None
+    return {'provider': provider.name, 'model': model, 'family': provider.family, 'dialect': provider.dialect,
+            'placement': provider.placement, 'streaming': provider.streaming, 'advertise': provider.advertise,
+            'context_window': info.context_window if info else knowledge.DEFAULT_CONTEXT_WINDOW,
+            'max_output': info.max_output if info else 0,
+            'tools_placement': info.tools_placement if info else None, 'reason': None}
+
+
+def inference_get_context_window(activity_id):
+    """Окно контекста модели агента по слитой карточке; провайдер не выбирается — ошибка с причиной."""
+    found = inference_get_provider_for(activity_id)
+    if found['provider'] is None:
+        raise ValueError(f'окно контекста не определить: {found["reason"]}')
+    return found['context_window']
+
+
+def inference_can_serve(activity_id):
+    """«С этим агентом всё норм?» (стык idle_guard): `(True, None)` либо `(False, причина)`."""
+    activity = state.CTX.kernel_find_activity_atomic(activity_id)
+    if not isinstance(activity, AgentActivity):
+        return False, REASON_NOT_AGENT
+    if activity.meta.is_in_scope(AREA_GLOBAL, DISABLE_KEY):
+        return False, REASON_DISABLED
+    candidates, reason = selection.chain(state.CTX, activity)
+    return (True, None) if candidates else (False, reason)
 
 
 def inference_get_metrics(activity_id):
     """Снимок банка метрик агента: провайдеро-независимая секция и разрезы (провайдер, модель); банка нет — `{}`."""
-    found, bank = state.BANKS.try_get(activity_id)
-    return bank.summary() if found else {}
+    found, agent_bank = state.BANKS.try_get(activity_id)
+    return agent_bank.summary() if found else {}
 
 
 def inference_get_provider_metrics(provider):
@@ -18,13 +68,21 @@ def inference_get_provider_metrics(provider):
         raise ValueError(f'провайдера «{provider}» нет (известны: {", ".join(state.PROVIDERS.names()) or "—"})')
     found, stats = state.PROVIDER_STATS.try_get(known.name)
     stats = stats if found else {}
-    return {'name': known.name, 'cooling': stats.get('cooling_until') is not None,
+    return {'name': known.name, 'cooling': bank.is_cooling(state.CTX, known.name),
             'cooling_until': stats.get('cooling_until'), 'rate_limits': dict(stats.get('rate_limits') or {}),
             'failures': stats.get('failures', 0)}
 
 
 #: (имя, делегат, описание, класс) — регистрирует `main.py`.
 FUNCTIONS = (
+    ('inference_get_provider_for', inference_get_provider_for,
+     'провайдер и модель, которые инференс выберет агенту сейчас (селекция без побочек), со слитой карточкой модели; '
+     'не выбирается — provider=None и причина', 'non_atomic'),
+    ('inference_get_context_window', inference_get_context_window,
+     'окно контекста модели агента в токенах по слитой карточке', 'non_atomic'),
+    ('inference_can_serve', inference_can_serve,
+     'может ли инференс обслужить агента: (true, None) либо (false, причина) — не агент, disable, провайдер не '
+     'выбран, провайдер остывает после 429', 'non_atomic'),
     ('inference_get_metrics', inference_get_metrics,
      'снимок банка метрик агента по id активности: последняя отправка, счётчики сборки, паспорт последней генерации, '
      'разрезы по провайдеру и модели; агент ещё не генерировал — пустой словарь', 'atomic'),
