@@ -18,6 +18,7 @@ from kernel.acts import names as act_names
 from kernel.acts.manager import KernelExternalActsManager
 from kernel.atomic import atomic_operation, silent_acts_scope
 from kernel.blocks.manager import KernelBlockManager
+from kernel.clock.manager import KernelClock
 from kernel.boot_record import BootRecord, FileWrite
 from kernel.action_context import action_context_snapshot
 from kernel.events import KernelEventManager
@@ -88,8 +89,10 @@ class Kernel:
     #: движка правил; процессные комнаты — после тулов (тело комнаты — исполнение тула-комнаты; заход 1.14).
     #: Изменение настроек извне (`config`) — после событий: ему нужны акты записи файла и событие с вето (ТЗ 1.15е-0 §3).
     #: Воронка ошибок (`errors`) — сразу за ними: ей нужны оповещения и события, а доклады идут от всех, кто стартует
-    #: позже (заход 1.16).
-    SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('notifications', KernelNotifications),
+    #: позже (заход 1.16). Грубые часы (`clock`) — сразу за актами: первый снимок — актами времени, всё, что стартует
+    #: позже, уже может мерить сроки секундомером (заход К-2 ТЗ 2.6).
+    SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('clock', KernelClock),
+                  ('notifications', KernelNotifications),
                   ('events', KernelEventManager), ('config', KernelConfig), ('errors', KernelErrorManager),
                   ('blocks', KernelBlockManager),
                   ('activities', KernelActivityManager),
@@ -235,6 +238,10 @@ class Kernel:
     @property
     def lock(self):
         return self._subsystem_for('lock')
+
+    @property
+    def clock(self):
+        return self._subsystem_for('clock')
 
     @property
     def notifications(self):

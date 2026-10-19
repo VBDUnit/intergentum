@@ -62,6 +62,7 @@ kernel_function = [
     "kernel_create_launched_room_atomic",
     "kernel_create_room_async",
     "kernel_create_room_from_snapshot_long_atomic",
+    "kernel_create_stopwatch_atomic",
     "kernel_create_tool_activity_atomic",
     "kernel_create_tool_room_atomic",
     "kernel_decide_temperature_atomic",
@@ -138,6 +139,7 @@ kernel_function = [
     "kernel_get_child_activities_atomic",
     "kernel_get_chunk_tokens_non_atomic",
     "kernel_get_chunks_tokens_non_atomic",
+    "kernel_get_coarse_time_atomic",
     "kernel_get_current_activity_atomic",
     "kernel_get_effector_atomic",
     "kernel_get_effectors_atomic",
@@ -316,6 +318,7 @@ kernel_class = [
     "KernelBlockManager",
     "KernelBuildPhaseError",
     "KernelChannelManager",
+    "KernelClock",
     "KernelConfig",
     "KernelConfigError",
     "KernelErrorManager",
@@ -333,6 +336,7 @@ kernel_class = [
     "KernelRulesEngine",
     "KernelSettings",
     "KernelSnapshotManager",
+    "KernelStopwatch",
     "KernelSubsystem",
     "KernelToolManager",
     "KernelUnpackContext",
@@ -1910,8 +1914,8 @@ module = [
 ]
 
 [counts]
-kernel_function = 304
-kernel_class = 28
+kernel_function = 306
+kernel_class = 30
 global_variable = 5
 act = 123
 assertion = 202
@@ -1924,4 +1928,4 @@ meta_key = 71
 setting = 415
 notification = 193
 module = 43
-conflicts = 40
+conflicts = 42

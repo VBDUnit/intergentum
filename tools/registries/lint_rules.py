@@ -15,6 +15,7 @@ HEADER = '# Реестр правил линтеров (генерируется
 def update(root: str) -> str:
     if root not in sys.path:
         sys.path.insert(0, root)
+    from tools.lint import core
     from tools.lint import run as lint_run
 
     rules = sorted(lint_run.ALL_RULES, key=lambda r: r.id)
@@ -22,13 +23,14 @@ def update(root: str) -> str:
         HEADER, '',
         f'Правил: {len(rules)}. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: '
         '`bad` обязан сработать ровно на помеченных строках, `good` — промолчать.', '',
-        '| Правило | Области | Источник канона | Что запрещает |',
-        '|---|---|---|---|',
+        '| Правило | Уровень | Области | Источник канона | Что запрещает |',
+        '|---|---|---|---|---|',
     ]
     for rule in rules:
         scope = ', '.join(f'`{area}/`' for area in rule.scope)
         message = rule.message.replace('|', '\\|')
-        lines.append(f'| `{rule.id}` | {scope} | {rule.source} | {message} |')
+        level = 'подсказка' if rule.level == core.LEVEL_HINT else 'ошибка'
+        lines.append(f'| `{rule.id}` | {level} | {scope} | {rule.source} | {message} |')
     lines += [
         '',
         '## Узаконенные исключения областей', '',

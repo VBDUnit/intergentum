@@ -76,7 +76,7 @@ class SingleKernelTest(KernelContractCase):
         kernel = self.make_kernel()
         self.assertIsInstance(kernel.lock, KernelLock)
         self.assertIsInstance(kernel.notifications, KernelNotifications)
-        self.assertEqual(kernel.subsystem_names()[:3], ('lock', 'acts', 'notifications'))
+        self.assertEqual(kernel.subsystem_names()[:4], ('lock', 'acts', 'clock', 'notifications'))
 
 
 class TwoPhaseAssemblyTest(KernelContractCase):

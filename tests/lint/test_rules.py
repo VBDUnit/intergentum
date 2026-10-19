@@ -23,6 +23,12 @@ MARKER = '# НАРУШЕНИЕ'
 FIXTURES = os.path.join(ROOT, 'tests', 'lint')
 #: Грязный стенд — фикстура не отдельного правила, а прогона целиком (навык `linters` §7).
 DIRTY_STAND = 'dirty_module'
+#: Известные подсказки линтера (`core.LEVEL_HINT`) — файл → почему место оставлено как есть.
+KNOWN_HINTS = {
+    # Сроки старта процесса (ожидание корневой, отмена при остановке) — срок системы, не мира: на паузе мира старт
+    # процесса не стоит. Настоящие часы законны; решение — заход К-2 ТЗ 2.6.
+    'modules/bootstrap/handlers/lifecycle.py',
+}
 
 #: Подставной путь фикстуры: (для bad.py, для good.py). Путь — часть условия срабатывания правила.
 REL_BY_RULE = {
@@ -84,6 +90,8 @@ REL_BY_RULE = {
     'kernel_layer_direction': ('kernel/multimodal/demo.py', 'kernel/multimodal/demo.py'),
     'no_splitlines_in_transport': ('kernel/transport/demo.py', 'kernel/transport/demo.py'),
     'descriptor_channel_no_open': ('kernel/transport/channel.py', 'kernel/transport/channel.py'),
+    'module_work_clock_act': ('modules/demo/state.py', 'modules/demo/state.py'),
+    'module_deadline_by_hand': ('modules/demo/state.py', 'modules/demo/state.py'),
 }
 
 
@@ -247,11 +255,19 @@ class LintSelfRunTest(FmaosTestCase):
     """Линтер зелёный на собственном коде и на всём репозитории."""
 
     def test_repository_is_clean(self):
-        """Прогон по всем областям кода — ноль нарушений; фикстуры в обход (они данные тестов)."""
+        """Прогон по всем областям кода — ноль нарушений; фикстуры в обход (они данные тестов). Подсказки
+        (`core.LEVEL_HINT`) прогон не красят: место подозрительное, решает смотрящий."""
         units = core.collect(ROOT, 'all')
         self.assertTrue(units, 'линтер не нашёл ни одного файла — сломан обход')
-        violations = [v.format() for v in core.check_units(units, run.ALL_RULES)]
+        violations = [v.format() for v in core.check_units(units, run.ALL_RULES) if v.rule.level != core.LEVEL_HINT]
         self.assertEqual(violations, [])
+
+    def test_hints_are_few_and_named(self):
+        """Подсказок в репозитории — единицы, и каждая известна: новая подсказка — повод решить, мир это или внешняя
+        среда (и либо перейти на секундомер, либо добавить место сюда с причиной)."""
+        units = core.collect(ROOT, 'all')
+        hints = sorted({v.rel for v in core.check_units(units, run.ALL_RULES) if v.rule.level == core.LEVEL_HINT})
+        self.assertEqual(hints, sorted(KNOWN_HINTS), 'подсказки линтера разошлись с перечнем известных')
 
     def test_fixtures_are_not_scanned(self):
         """Намеренно грязные фикстуры в обход прогона не попадают."""

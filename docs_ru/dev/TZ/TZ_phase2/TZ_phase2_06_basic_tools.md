@@ -64,7 +64,7 @@ bool не int. Тот же ключ у делегатов живых объек�
 | № | Что | Вопрос | Без этого |
 |---|---|---|---|
 | К-1 | Двери `kernel_read_settings_text_async(module \| None)` и `kernel_update_module_settings_of_async(module, changes)` (арх 060 «Двери контекста»; в коде нет) | В2 | `read_settings`, `change_settings` — в хвост |
-| К-2 | Атомарные акты (часы `sys.time.*`, pid) доступны телам внутренних тулов (`kernel/acts/act.py::_check_scope`; канон 044 §3) | В1 | таймаут и прогресс `wait_*` не отмерить; подтверждения волн не отмерить |
+| К-2 | **Сделано** (ветка `claude/zen-albattani-djtg2t`). Грубые часы ядра: подсистема `KernelClock` (`kernel/clock/`, стартует за актами), настройка `kernel_clock_period_ms` (1000), снимок `CoarseTime(monotonic, work, tick, period)` без актов; секундомер `KernelStopwatch` по грубым рабочим часам (пауза замораживает; срок не раньше заказанного — точка отсчёта первый такт после создания; опоздание ≤ 2–3 периода): `elapsed`/`remaining`/`expired`/`restart()`/`wait_async(event=None, *, sanity=None)`; двери контекста `kernel_get_coarse_time_atomic()`, `kernel_create_stopwatch_atomic(timeout=None)`; линтер `module_work_clock_act` (ошибка) и `module_deadline_by_hand` (подсказка, уровень `LEVEL_HINT` в каркасе); навыки `tools` §8 п.8, `modules` §8б, `event-handlers` §6, `kernel`, `linters`. Тесты `tests/contract/kernel/clock/` (18) | В1, В6 | таймаут и прогресс `wait_*`, подтверждения волн |
 | К-3 | Дверь разбора текстового id → `Identifier` | В14 | каждый модуль разбирает id сам |
 | К-4 | Слой запросов для модулей: дверь «запрос адресному миру» и регистрация обработчика вида запроса от модуля (сейчас `kernel_request_async` — только ядру, `KERNEL_ONLY_DOORS`; обработчики видов регистрируют подсистемы через `channels.register_request_handler`) | В17 | дальняя ветка `edit_message_interroom` / `delete_message_interroom` (команда миру-хозяину под мировым локом) не пишется |
 | К-5 | (только если В4 = б) дверь «потомки по родословной в комнате» | В4 | — |
@@ -180,7 +180,7 @@ snapshot.py          # пер-туловая тройка: одна функци
    (структурной укладкой 078 — чанки едут телами; нагрузка больше `[wave].max_payload_mb` → отказ до волны).
    **Отметка в свою ленту не ставится** (доставка не подтверждена; контракт — обрыв).
 3. Ждун подтверждений: `state.ACKS[guid] = (AsyncAutoResetEvent, список доставок)`; ожидание квантами
-   `try_wait_for` до `wait_ack_sec` рабочих секунд (`sys.time.work` — К-2; пауза не съедает); `finally` — снять из
+   `try_wait_for` до `wait_ack_sec` по секундомеру ядра (`kernel_create_stopwatch_atomic(wait_ack_sec)` — К-2; пауза не съедает); `finally` — снять из
    `ACKS`. Ответ: «доставлено (мир …)» по подтверждениям / «таймаут подтверждения» + INFO
    `basic_tools.delivery_timeout`. С `to_all` — перечень доставок, молчащие миры — «не подтвердили».
 
@@ -208,7 +208,7 @@ snapshot.py          # пер-туловая тройка: одна функци
 
 ### 2.6 Тройка ожидания — одно тело `_wait_impl(expected_kind)`
 
-**Блокер К-2 (В1)**: без атомарных часов нет таймаута и прогресса. Устройство при варианте (а):
+**К-2 сделан**: таймаут и прогресс — секундомером ядра `ctx.kernel_create_stopwatch_atomic(timeout_sec)` (пауза замораживает, актов не нужно, срок не раньше заказанного). Устройство:
 
 1. `target_activity_id` → id (`lib/ids.py` / К-3); `timeout_sec` — число > 0 или нет.
 2. Цель: `run_in_background` этого модуля (живой — ребёнок через индекс детей; мёртвый — живая активность комнаты, чья
@@ -224,7 +224,7 @@ snapshot.py          # пер-туловая тройка: одна функци
    первый текстовый чанк с `/cancel` → ячейка с причиной, побудка.
 5. После подписки цели нет → «уже завершена».
 6. Прогресс — одно сообщение `tool_state=true` «прошло X из Y с», правится раз в `[wait].progress_interval_sec`
-   (`kernel_replace_message_content_atomic(..., MERGE_KEEP)`); часы — рабочие (`sys.time.work`, В6).
+   (`kernel_replace_message_content_atomic(..., MERGE_KEEP)`); прошедшее и остаток — `elapsed`/`remaining` секундомера (В6), интервал — второй секундомер с `restart()`.
 7. Цикл `try_wait_for(min(остаток, интервал))` → смерть → ответ «завершена» + копия последнего непустого (текст копией,
    чанки ссылками) / отмена → «прервано оператором[: причина]» / срок → «не дождался за N с».
 8. `finally` — отписки / снятие из индекса; `CancelledError` не ловится.

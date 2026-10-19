@@ -874,6 +874,20 @@ class ModuleContext:
         return await self._invoke_async(self._kernel.globals.kernel_wait_world_resumed_async,
                                         abort=self._unloading_error)
 
+    # --- грубые часы и секундомер (заход К-2 ТЗ 2.6; вердикты В1 и В6) ---
+
+    @atomic_door
+    def kernel_get_coarse_time_atomic(self):
+        """Снимок грубых часов ядра (точность ± период `kernel_clock_period_ms`) — без актов, тулу без флага внешнего
+        взаимодействия доступен. Момент для записи в ленту — актами времени, не отсюда."""
+        return self._invoke(self._kernel.clock.kernel_get_coarse_time_atomic)
+
+    @atomic_door
+    def kernel_create_stopwatch_atomic(self, timeout=None):
+        """Секундомер по грубым рабочим часам: пауза мира его замораживает, срок не наступает раньше заказанного.
+        Все сроки, таймауты и длительности мира в модуле — только им (навык `tools` §9, `modules` §8б)."""
+        return self._invoke(self._kernel.clock.kernel_create_stopwatch_atomic, timeout)
+
     def _unloading_error(self):
         if self._registrations.retired:
             return ModuleUnloadingError(f'модуль «{self._name}» выгружается: ожидание снятия паузы мира прервано')
