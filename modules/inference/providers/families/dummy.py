@@ -8,14 +8,15 @@
 рассуждений), `tool_call` (`{id, name, arguments}`), `tool_call_raw` (`{name, arguments_text}` — нативный вызов с
 неразбираемыми аргументами), `usage`, `finish`, `fail` (на этой порции поток рвётся ответом мира — сеть: `reset`
 — соединение сброшено, `refused` — отказано, `http_<код>` — ответ сервера с этим кодом, `http_500_template` — ошибка
-рендера шаблона, `stream_error` — событие ошибки в теле потока; `attempts` — только первые N попыток генерации); `chatbot` — шаблонная реплика и, с вероятностью
+рендера шаблона, `stream_error` — событие ошибки в теле потока; `attempts` — только первые N попыток генерации),
+`stall` (поток молчит столько секунд — для сторожа; `attempts` — так же); `chatbot` — шаблонная реплика и, с вероятностью
 `tool_call_probability`, вызов случайного объявленного тула; `native_calls` — такой вызов нативный, иначе текстом."""
 import re
 
 MODE_SCRIPT = 'script'
 MODE_CHATBOT = 'chatbot'
 #: Разбиение текста на слова с сохранением промежутков: склейка порций — ровно исходный текст.
-_WORDS = re.compile(r'\S+\s*')
+_WORDS = re.compile(r'\s*\S+\s*')
 CHATBOT_REPLY = 'I am the dummy provider: inference is not configured, I only echo. You said: {text}'
 
 
@@ -41,6 +42,8 @@ def plan(request, options, rng, chunk_words):
         elif 'tool_call_raw' in event:
             call = event['tool_call_raw']
             portions.append([{'kind': 'tool_call_raw', 'name': call['name'], 'arguments_text': call['arguments_text']}])
+        elif 'stall' in event:
+            portions.append([{'kind': 'stall', 'seconds': float(event['stall']), 'attempts': event.get('attempts')}])
         elif 'fail' in event:
             portions.append([{'kind': 'fail', 'reason': event['fail'], 'attempts': event.get('attempts')}])
         elif 'usage' in event:

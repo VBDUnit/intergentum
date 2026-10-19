@@ -12,6 +12,9 @@ from modules.inference import schema, state
 
 FOLDER = os.path.dirname(__file__)                   # путь пакета абсолютный: папку модуля ядро импортирует по абсолютному пути
 BEFORE_ACTIVITY_DELETED = 'before_kernel_delete_activity_atomic'
+ALL_MODULES_LOADED = 'all_modules_loaded_atomic'
+SNAPSHOT_LOADING = 'snapshot_loading_atomic'
+SNAPSHOT_LOADED = 'snapshot_loaded_atomic'
 AGENT_CREATED = ('after_kernel_create_agent_activity_atomic', 'after_kernel_create_agent_room_atomic')
 
 
@@ -76,6 +79,10 @@ def _subscriptions(ctx):
         subscriptions.append(ctx.kernel_subscribe_atomic(event, feed.on_message_changed, FORM_SYNC, 0))
     for event in AGENT_CREATED:
         subscriptions.append(ctx.kernel_subscribe_atomic(event, feed.on_agent_created, FORM_SYNC, 0))
+        subscriptions.append(ctx.kernel_subscribe_atomic(event, lifecycle.on_agent_restored, FORM_SYNC, 0))
+    subscriptions.append(ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_modules_loaded, FORM_SYNC, 0))
+    subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADING, lifecycle.on_snapshot_loading, FORM_SYNC, 0))
+    subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, lifecycle.on_snapshot_loaded, FORM_SYNC, 0))
     state.SUBSCRIPTIONS = tuple(subscriptions)
 
 
@@ -92,12 +99,21 @@ def init(ctx):
 
 
 def unload(ctx):
-    """Снятие в обратном порядке: подписки → задачи генерации (отмена; поток закрывается в их `finally`) → тулы →
+    """Снятие в обратном порядке: подписки → идущие генерации (М-5 у открытых ответов, отмена задач и сторожа) → тулы →
     публичные функции → акты."""
+    from kernel.entities.meta import AREA_SEMILOCAL
+    from modules.inference.pipeline.answer import INTERRUPTED_KEY, TOKEN_RECEIVING_KEY, USAGE_KEY
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
+    for agent_id, record in state.STREAMS.snapshot():
+        if record.message_id is not None and ctx.kernel_activity_exists_atomic(agent_id):
+            ctx.kernel_get_message_atomic(agent_id, record.message_id).meta.set_many(
+                AREA_SEMILOCAL, [(TOKEN_RECEIVING_KEY, False), (USAGE_KEY, {'interrupted_by': 'unload'}),
+                                 (INTERRUPTED_KEY, True)])
     for _agent, (_token, handle) in state.TASKS.snapshot():
         handle.cancel()
+    if state.WATCHDOG is not None:
+        state.WATCHDOG.cancel()
     for name in reversed(state.TOOLS):
         ctx.kernel_delete_tool_atomic(name)
     for name in reversed(state.FUNCTIONS):

@@ -3,7 +3,8 @@
 """Гейт синхронных обработчиков (арх §6.1; ТЗ 2.2 §2.4) — только решение, работа задачей. По порядку: снос в стеке
 (лента обречена) → агентная ли активность → `inference.disable` → незаполненный слот в ленте (лента до него уже
 отсылалась; канон 110 §1–§3) → замок: занят — перепроверка, свободен — задача генерации. «Своё» и «чужой стрим»
-отсекают обработчики до гейта (автор сообщения — сам агент; `inference.token_receiving`)."""
+отсекают обработчики до гейта (автор сообщения — сам агент; `inference.token_receiving`). Пауза мира — задачи не
+ставим: агент откладывается до снятия (арх §8б)."""
 from kernel.action_context import FRAME_ATOMIC_OPERATION
 from kernel.entities.activity import AgentActivity
 from kernel.entities.meta import AREA_GLOBAL
@@ -35,6 +36,9 @@ def wants_generation(ctx, activity_id):
 def consider(ctx, activity_id):
     if in_teardown(ctx) or not wants_generation(ctx, activity_id):
         return
+    if ctx.kernel_is_world_paused_atomic():
+        park(ctx, activity_id)
+        return
     found, _previous = state.LOCKS.update_or_remove(
         activity_id, lambda present, value: (True, state.RECHECK) if present else (True, state.BUSY))
     if found:
@@ -44,3 +48,20 @@ def consider(ctx, activity_id):
     handle = ctx.kernel_spawn_task_non_atomic(generation.run, ctx, activity_id, token,
                                               name=f'inference.generation {activity_id.value}')
     state.TASKS.set(activity_id, (token, handle))
+
+
+def park(ctx, activity_id):
+    """Пауза мира (арх §8б): генерации не ставим — агент ждёт снятия; ждун снятия один на модуль."""
+    state.PAUSED.set(activity_id, True)
+    if state.RESUME_WAITER.exchange(1) == 0:
+        ctx.kernel_spawn_task_non_atomic(_resume_waiter, ctx, name='inference.resume_waiter')
+
+
+async def _resume_waiter(ctx):
+    """Снятие паузы — переоценка отложенных агентов по актуальной ленте. Флаг снимается до разбора: агент, отложенный
+    после разбора, поднимет нового ждуна, а тот при снятой паузе вернётся сразу."""
+    await ctx.kernel_wait_world_resumed_async()
+    state.RESUME_WAITER.set(0)
+    for activity_id in state.PAUSED.keys_snapshot():
+        state.PAUSED.try_remove(activity_id)
+        consider(ctx, activity_id)

@@ -39,8 +39,12 @@ async def next_portion(talon, *, quarantine):
         return {'events': [], 'done': True}
     events = stream['portions'].popleft()
     for event in events:
-        if event.get('kind') == 'fail' and (event.get('attempts') is None or stream['attempt'] < event['attempts']):
+        active = event.get('attempts') is None or stream['attempt'] < event['attempts']
+        if event.get('kind') == 'fail' and active:
             raise _failure(event.get('reason'))
+        if event.get('kind') == 'stall' and active:
+            await asyncio.sleep(event['seconds'])
+    events = [event for event in events if event.get('kind') not in ('fail', 'stall')]
     return {'events': events, 'done': not stream['portions']}
 
 

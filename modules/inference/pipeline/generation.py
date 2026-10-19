@@ -37,6 +37,7 @@ FINISH_LENGTH = 'length'
 REASON_NETWORK = 'network'
 REASON_WATCHDOG = 'watchdog'
 REASON_CANCELLED = 'cancelled'
+REASON_PAUSE_OVERFLOW = 'pause_overflow'
 POLICY_SAME = 'same'
 POLICY_CHAIN = 'chain'
 POLICY_LEAVE = 'leave'
@@ -48,6 +49,7 @@ async def run(ctx, agent_id, token):
     """Круги генерации, пока гейт взводил перепроверку. Провалившаяся серия запоминает последнее сообщение, которое
     видела (якорь): перепроверка по той же ленте серию не повторяет — новых событий ленты не было, ответ мира тот же."""
     failed_at = None
+    epoch = state.EPOCH.get()
     try:
         while True:
             failed_at = await _generate(ctx, agent_id, failed_at)
@@ -56,8 +58,9 @@ async def run(ctx, agent_id, token):
     finally:
         state.TASKS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value[0] is token
                                      else (found, value))
-        state.LOCKS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value == state.BUSY
-                                     else (found, value))
+        if state.EPOCH.get() == epoch:                  # замки новой жизни мира — не наши
+            state.LOCKS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value == state.BUSY
+                                         else (found, value))
 
 
 def _release(agent_id):
@@ -70,6 +73,9 @@ def _release(agent_id):
 async def _generate(ctx, agent_id, failed_at):
     """Одна генерация с политикой ретрая: кандидаты — цепочка селекторов; попытка — `_attempt`. Возврат — якорь
     провалившейся серии (`None` — серии не было или она удалась)."""
+    if ctx.kernel_is_world_paused_atomic():
+        gate.park(ctx, agent_id)                         # пауза мира: новая генерация — после снятия
+        return None
     if not gate.wants_generation(ctx, agent_id):
         return None
     activity = ctx.kernel_get_activity_atomic(agent_id)
@@ -201,30 +207,49 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
                                        serialize(request), options, provider.token)).value
     except OSError as error:
         return retry.classify(error, quirks), error, None, anchor
-    state.STREAMS.set(agent_id, talon)
+    epoch = state.EPOCH.get()
+    record = state.StreamRecord(talon, ctx.kernel_create_stopwatch_atomic(state.SETTINGS.generation.watchdog_timeout_sec))
+    state.STREAMS.set(agent_id, record)
     meter = bank.Meter(ctx, provider.name, model, bank.now(ctx))
     events.publish(ctx, events.AFTER_SEND, {**send, 'sent_at': meter.started})
-    writer = AnswerWriter(ctx, agent_id, stamp, anchor)
+    writer = AnswerWriter(ctx, agent_id, stamp, anchor, alive=lambda: state.EPOCH.get() == epoch)
     context_tokens = sum(send['tokens'][part] for part in ('tools', 'system', 'messages'))
+    stream = _Stream(ctx, agent_id, record, writer, meter, common)
     mode = MODE_ABORT
+    closed = False
     try:
         step = ctx.kernel_get_act_atomic(NEXT)
         while True:
             portion = (await step.run_async(talon)).value
+            record.stopwatch.restart()
             meter.portion(portion['events'], bank.now(ctx))
-            if not ctx.kernel_activity_exists_atomic(agent_id):
-                return None
-            received = writer.message_id is not None
-            writer.apply(portion['events'])
-            if not received and writer.message_id is not None:
-                events.publish(ctx, events.BEFORE_RECEIVE, {**common, 'message_id': writer.message_id,
-                                                            'ttft_ms': meter.ttft_ms})
+            if state.EPOCH.get() != epoch or not ctx.kernel_activity_exists_atomic(agent_id):
+                return None                              # мир сменился или агента нет: писать некуда
+            if ctx.kernel_is_world_paused_atomic():
+                record.saw_pause = True                  # накопление не паузится, изъятие в ленту — стоит
+                if stream.queue(portion['events']) and not portion['done']:
+                    await ctx.kernel_get_act_atomic(FINISH).run_async(talon, MODE_ABORT)
+                    closed = True
+                    break
+                if portion['done']:
+                    mode = MODE_COMPLETED
+                    break
+                continue
+            stream.pour(portion['events'])
             if limit is not None and meter.output >= limit and not portion['done']:
                 meter.finish = FINISH_LENGTH                 # лимит ответа: «достаточно» провайдеру, не обрыв
                 break
             if portion['done']:
                 mode = MODE_COMPLETED
                 break
+        if stream.queued or ctx.kernel_is_world_paused_atomic():
+            await ctx.kernel_wait_world_resumed_async()     # пауза: вставка в ленту ждёт снятия
+            if state.EPOCH.get() != epoch or not ctx.kernel_activity_exists_atomic(agent_id):
+                return None
+            stream.pour(())
+        if stream.overflow:
+            _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_PAUSE_OVERFLOW)
+            return None
         passport = meter.passport(bank.now(ctx))
         writer.finish(passport)
         _closed(ctx, agent_id, stamp, passport, context_tokens, interrupted=False)
@@ -245,12 +270,60 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
         _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_NETWORK)
         return kind, error, writer.message_id, anchor
     except asyncio.CancelledError:
+        hit, _value = state.WATCHDOG_HITS.try_remove(agent_id)
+        if state.CTX is not ctx:
+            raise                                        # модуль выгружен: писать нечем и некуда
+        if hit and state.EPOCH.get() == epoch:
+            # Отменил сторож (§6.4): обрыв — обычный сбой потока, дальше политика ретрая этой же задачи; отмену
+            # снимаем — её просили мы, и только чтобы прервать ожидание порции.
+            asyncio.current_task().uncancel()
+            _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_WATCHDOG)
+            return retry.KIND_NETWORK, TimeoutError('сторож: поток молчит'), writer.message_id, anchor
         _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_CANCELLED)
         raise
     finally:
-        state.STREAMS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value == talon
+        state.STREAMS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value is record
                                        else (found, value))
-        await ctx.kernel_get_act_atomic(FINISH).run_async(talon, mode)
+        if not closed and state.CTX is ctx:               # модуль выгружен — актов его уже нет
+            await ctx.kernel_get_act_atomic(FINISH).run_async(talon, mode)
+
+
+class _Stream:
+    """Порции потока на пути в ленту: на паузе — в очередь (потолок `pause_queue_cap_mb`), после — в ленту по порядку."""
+
+    def __init__(self, ctx, agent_id, record, writer, meter, common):
+        self._ctx = ctx
+        self._agent = agent_id
+        self._record = record
+        self._writer = writer
+        self._meter = meter
+        self._common = common
+        self._cap = int(state.SETTINGS.generation.pause_queue_cap_mb * 1024 * 1024)
+        self.queued = []
+        self._bytes = 0
+        self.overflow = False
+
+    def queue(self, items):
+        """Принять порцию в очередь; переполнена — `True` (поток пора закрыть), оповещение один раз."""
+        self.queued.extend(items)
+        self._bytes += sum(len(str(item.get('text') or item.get('arguments') or '').encode('utf-8')) for item in items)
+        if self._bytes > self._cap and not self.overflow:
+            self.overflow = True
+            self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.pause_queue_overflow',
+                                           f'очередь потока на паузе мира переполнена ({self._bytes} байт): поток '
+                                           f'закрыт, накопленное ляжет после снятия (агент {self._agent.value})')
+        return self.overflow
+
+    def pour(self, items):
+        pending = self.queued + list(items)
+        self.queued = []
+        self._bytes = 0
+        received = self._writer.message_id is not None
+        self._writer.apply(pending)
+        if not received and self._writer.message_id is not None:
+            self._record.message_id = self._writer.message_id
+            events.publish(self._ctx, events.BEFORE_RECEIVE, {**self._common, 'message_id': self._writer.message_id,
+                                                              'ttft_ms': self._meter.ttft_ms})
 
 
 def _sent(ctx, agent_id, stamp, request, messages, anchor, common):

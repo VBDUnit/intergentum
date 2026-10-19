@@ -24,7 +24,8 @@ USAGE_KEY = 'inference.usage'
 
 
 class AnswerWriter:
-    def __init__(self, ctx, agent_id, stamp, anchor=None):
+    def __init__(self, ctx, agent_id, stamp, anchor=None, *, alive=None):
+        self._alive = alive or (lambda: True)          # жизнь мира, в которой начат ответ: сменилась — не пишем
         self._ctx = ctx
         self._agent = agent_id
         self._stamp = stamp
@@ -33,6 +34,8 @@ class AnswerWriter:
         self._field = None                      # поле хвостового чанка
 
     def apply(self, events):
+        if not self._alive():
+            return
         for event in events:
             kind = event.get('kind')
             if kind == 'text' and event.get('text'):
@@ -46,7 +49,7 @@ class AnswerWriter:
 
     def finish(self, usage, *, interrupted=False):
         """М-5: паспорт и перещёлкивание одной операцией меты — последнее изменение сообщения."""
-        if self.message_id is None:
+        if self.message_id is None or not self._alive():
             return
         message = self._ctx.kernel_get_message_atomic(self._agent, self.message_id)
         pairs = [(TOKEN_RECEIVING_KEY, False), (USAGE_KEY, usage or {})]

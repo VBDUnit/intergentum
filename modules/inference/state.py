@@ -4,12 +4,29 @@
 контекст, настройки, провайдеры и таблица диалектов, замок генерации на активность и ручки идущих задач.
 
 Замок — `ConcurrentDict` «активность → BUSY | RECHECK» (арх §6.1): одна генерация на ленту, пачка событий во время
-генерации — одна догоняющая. Ручки задач — для отмены при удалении агента (ТЗ 2.2 И9). Открытые потоки (агент → талон) — признак «генерация идёт» для прерывания снаружи. Банки метрик агентов и
-счётчики провайдеров — оперативная память (арх §9: в снимок не входят); подписки публичных событий — `EVENTS`."""
+генерации — одна догоняющая. Ручки задач — для отмены при удалении агента (ТЗ 2.2 И9). Открытые потоки (агент →
+`StreamRecord`) — признак «генерация идёт» для прерывания снаружи и пища сторожа (§6.4). Эпоха — номер жизни мира в
+глазах модуля: вливание снимка её сдвигает, и задача прошлой жизни в новую ленту не пишет (§8б). Банки метрик агентов
+и счётчики провайдеров — оперативная память (арх §9: в снимок не входят); подписки публичных событий — `EVENTS`."""
+from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
 
 BUSY = 'busy'
 RECHECK = 'recheck'
+
+
+class StreamRecord:
+    """Открытый поток агента: талон, секундомер молчания, пережил ли паузу мира, сообщение ответа. Пишет задача
+    генерации (одна на агента), читает сторож — поля простые, замена значений атомарна по построению языка."""
+
+    __slots__ = ('talon', 'stopwatch', 'saw_pause', 'message_id')
+
+    def __init__(self, talon, stopwatch):
+        self.talon = talon
+        self.stopwatch = stopwatch
+        self.saw_pause = False
+        self.message_id = None
+
 
 CTX = None
 SETTINGS = None
@@ -30,11 +47,19 @@ DISCOVERED = ConcurrentDict('inference-discovered-models')
 STREAMS = ConcurrentDict('inference-open-streams')
 GUI_TEMPLATE = {}
 GUI_TEXTS = {}
+EPOCH = Atomic(0)
+WATCHDOG_HITS = ConcurrentDict('inference-watchdog-hits')
+ORPHANS = ConcurrentDict('inference-orphan-streams')
+PAUSED = ConcurrentDict('inference-paused-agents')
+RESUME_WAITER = Atomic(0)
+RESTORED = ConcurrentDict('inference-restored-agents')
+WATCHDOG = None
 
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
-    global PROVIDER_STATS, SAMPLING, DROPPED, DISCOVERED, STREAMS, GUI_TEMPLATE, GUI_TEXTS
+    global PROVIDER_STATS, SAMPLING, DROPPED, DISCOVERED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
+    global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG
     CTX = None
     SETTINGS = None
     PROVIDERS = None
@@ -54,3 +79,10 @@ def reset():
     STREAMS = ConcurrentDict('inference-open-streams')
     GUI_TEMPLATE = {}
     GUI_TEXTS = {}
+    EPOCH = Atomic(EPOCH.get() + 1)              # новая жизнь модуля: задачи прежней ничего не пишут
+    WATCHDOG_HITS = ConcurrentDict('inference-watchdog-hits')
+    ORPHANS = ConcurrentDict('inference-orphan-streams')
+    PAUSED = ConcurrentDict('inference-paused-agents')
+    RESUME_WAITER = Atomic(0)
+    RESTORED = ConcurrentDict('inference-restored-agents')
+    WATCHDOG = None

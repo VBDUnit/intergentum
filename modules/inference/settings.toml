@@ -87,6 +87,21 @@ half_answer_on_retry = "drop"
 #@ help = { ru = "Сколько провайдер не выбирается после устойчивых ответов «слишком много запросов».", en = "How long the provider is not selected after stubborn “too many requests” answers." }
 #@ default = 190
 cooling_sec = 190
+#@ title = { ru = "Сторож потока: молчание, с", en = "Stream watchdog: silence, s" }
+#@ help = { ru = "Сколько рабочих секунд поток может молчать, прежде чем сторож его оборвёт. Пауза мира не считается.", en = "How many working seconds a stream may stay silent before the watchdog cuts it. The world pause does not count." }
+#@ default = 92
+watchdog_timeout_sec = 92
+#@ title = { ru = "Сторож потока: период проверки, с", en = "Stream watchdog: check period, s" }
+#@ default = 5
+watchdog_period_sec = 5
+#@ title = { ru = "Сторож потока: фора после паузы, с", en = "Stream watchdog: grace after pause, s" }
+#@ help = { ru = "Добавка к сроку молчания потока, пережившего паузу мира (движку бывает нужно перестроить кеш).", en = "Extra silence allowed to a stream that lived through a world pause (an engine may need to rebuild its cache)." }
+#@ default = 19
+watchdog_pause_grace_sec = 19
+#@ title = { ru = "Очередь потока на паузе, МБ", en = "Stream queue on pause, MB" }
+#@ help = { ru = "Сколько порций ответа копить, пока мир стоит; больше — поток обрывается.", en = "How much of the answer to queue while the world stands; more — the stream is cut." }
+#@ default = 92
+pause_queue_cap_mb = 92
 
 [render]
 #@ title = { ru = "Префикс текстового результата тула", en = "Text tool result prefix" }

@@ -42,6 +42,10 @@ class GenerationSettings:
     retry_policy: str = 'same'
     half_answer_on_retry: str = 'drop'
     cooling_sec: int = 190
+    watchdog_timeout_sec: float = 92
+    watchdog_period_sec: float = 5
+    watchdog_pause_grace_sec: float = 19
+    pause_queue_cap_mb: float = 92
 
 
 @dataclasses.dataclass
