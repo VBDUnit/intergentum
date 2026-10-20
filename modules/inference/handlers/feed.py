@@ -6,7 +6,9 @@
 агента → события добавления и правки той же ленты → эти же обработчики → автор — сам агент → выход первой строкой.
 Кольцо затухает на первом шаге; `emits=()` у всех подписок.
 
-Добавление: сообщение собеседника (не сам агент, не идущий чужой стрим) → гейт. Правка: заполнился ответ тула (`answer`,
+Автор — как его видит инференс: `inference.author_override` затеняет поле автора (`view.author`); сообщение агента с
+пометкой `user` (замечание распознавателя) — реплика собеседника. Добавление: сообщение собеседника (не сам агент, не
+идущий чужой стрим) → гейт. Правка: заполнился ответ тула (`answer`,
 ≥ 1 чанк, автор — инструментальная активность) → сначала `finish_task` (агент завершён — генерации нет), иначе гейт;
 правки сообщений самого агента и чужих стримов — мимо. Повторная генерация по правке старого ответа (сжатие) отсекается
 правилом хвоста: запрос, кончающийся репликой агента, не отправляется. Рождение агента со стартовыми сообщениями
@@ -31,8 +33,8 @@ def on_message_added(payload):
     if isinstance(payload, MessageChangePayload):
         return on_message_changed(payload)              # «заменить или добавить», ветка замены — правка (заполнение слота)
     for activity_id, message in added_messages(payload):
-        if message.author == activity_id:
-            continue
+        if view.is_own(message, activity_id):
+            continue                                     # автор — сам агент (с учётом затенения автора)
         found, receiving = message.meta.find_visible(TOKEN_RECEIVING_KEY)
         if found and receiving is True:
             continue
@@ -72,7 +74,7 @@ def on_message_changed(payload):
     ctx = state.CTX
     for activity_id, change in feed_changes(payload):
         message = change.message
-        if change.kind != FEED_EDITED or message is None or message.author == activity_id:
+        if change.kind != FEED_EDITED or message is None or view.is_own(message, activity_id):
             continue
         if message.meta.find_visible(regulations.ADJUST_KEY)[1] is True:
             _edited_regulation(ctx, message)

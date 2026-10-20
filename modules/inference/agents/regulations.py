@@ -302,8 +302,11 @@ class Effective:
         positions = [index for index, item in enumerate(messages) if item.id == message_id]
         if not positions:
             return None
-        answers = sum(1 for item in messages[positions[0] + 1:] if item.author == self._agent
-                      and TOKEN_RECEIVING_KEY in view.meta(item))
+        answers = 0
+        for item in messages[positions[0] + 1:]:
+            values = view.meta(item)
+            if view.is_own(item, self._agent, values) and TOKEN_RECEIVING_KEY in values:
+                answers += 1
         settings = state.SETTINGS.sampling
         current = value * settings.delta_decay ** answers
         return None if abs(current) < settings.delta_snap else current

@@ -36,6 +36,19 @@ def chunk_value(chunk, name):
     return value if found else None
 
 
+def author(message, values=None):
+    """Автор сообщения так, как его видит инференс (вердикт Р26 20.10): `inference.author_override` затеняет поле
+    автора; пометки нет — поле автора. `values` — мета снимка (`meta`); без неё — живое сообщение."""
+    override = message.meta.find_visible(OVERRIDE_KEY)[1] if values is None else values.get(OVERRIDE_KEY)
+    return override if isinstance(override, str) and override else message.author
+
+
+def is_own(message, agent_id, values=None):
+    """Автор (затенённый) — сам агент: поле автора либо пометка с id агента текстом."""
+    perceived = author(message, values)
+    return perceived == agent_id.value if isinstance(perceived, str) else perceived == agent_id
+
+
 def is_slot(message, values=None):
     values = meta(message) if values is None else values
     return not message.chunks and values.get(ANSWER_KEY) is True

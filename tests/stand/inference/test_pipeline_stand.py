@@ -31,6 +31,26 @@ class GateTest(InferenceStandCase):
         await self.quiet()
         self.assertEqual(self.requests, [])
 
+    async def test_author_override_shadows_the_author(self):
+        # Автор для инференса — `inference.author_override`, если он есть, иначе поле автора (вердикт Р26 20.10):
+        # замечание распознавателя от имени агента с `user` будит агента и уходит модели репликой пользователя.
+        agent = self.agent()
+        await self.quiet()                               # рождение отыграло: пустая лента, запроса нет
+        self.assertEqual(self.requests, [])
+        self.add(agent, 'поправь вызов', author=agent, module='recognizer',
+                 meta=((AREA_GLOBAL, 'inference.author_override', 'user'),))
+        await self.settle(agent)
+        self.assertEqual(self.request()['messages'][-1], {'role': 'user', 'content': 'поправь вызов'})
+
+    async def test_author_override_naming_the_agent_is_the_agent(self):
+        # Второй слой — тот же, что без пометки: автор (затенённый) — сам агент → не будит.
+        agent = self.agent()
+        await self.quiet()
+        self.add(agent, 'от мира, но от имени агента', module='recognizer',
+                 meta=((AREA_GLOBAL, 'inference.author_override', agent.value),))
+        await self.quiet()
+        self.assertEqual(self.requests, [])
+
     async def test_a_slot_holds_the_feed_and_its_filling_wakes_with_the_queue(self):
         gate = []
 

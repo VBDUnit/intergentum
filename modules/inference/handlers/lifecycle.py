@@ -81,7 +81,7 @@ async def reassess(ctx):
         finished = False
         for message in ctx.kernel_get_feed_snapshot_non_atomic(agent_id).messages:
             values = view.meta(message)
-            if message.author == agent_id and values.get(TOKEN_RECEIVING_KEY) is True:
+            if view.is_own(message, agent_id, values) and values.get(TOKEN_RECEIVING_KEY) is True:
                 state.ORPHANS.set((agent_id, message.id), ctx.kernel_create_stopwatch_atomic(timeout))
                 orphaned = True
             if values.get(view.ANSWER_KEY) is True and message.chunks \

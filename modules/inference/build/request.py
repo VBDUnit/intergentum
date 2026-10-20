@@ -65,10 +65,11 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
             out.append(_text_result(message, values, render))  # ответ без вызова в диапазоне — текстом
             continue
         override = values.get(view.OVERRIDE_KEY)
-        if isinstance(override, str) and override and override != TOOL_MARKER:
+        own = view.is_own(message, agent_id, values)
+        if isinstance(override, str) and override and override != TOOL_MARKER and not own:
             out.append(_override(message, override, quirks))
             continue
-        if message.author == agent_id:
+        if own:
             out.extend(_assistant(ctx, messages, index, own_stamp, quirks, render, consumed))
             continue
         out.append({'role': ROLE_USER, 'content': view.plain_text(message)})
@@ -109,7 +110,7 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
 def _continuable(agent_id, message, values):
     """Оборванный ответ самого агента, который `continuation` доделывает: обрыв — не по просьбе; вызовов в нём нет
     (шаг 1: полуответ с вызовом — правилом пар, шаг 2)."""
-    if message.author != agent_id or values.get(view.INTERRUPTED_KEY) is not True \
+    if not view.is_own(message, agent_id, values) or values.get(view.INTERRUPTED_KEY) is not True \
             or values.get(view.HIDDEN_KEY) is True:
         return False
     usage = values.get(view.USAGE_KEY)
