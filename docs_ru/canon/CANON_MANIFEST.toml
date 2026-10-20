@@ -111,7 +111,7 @@
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "9b39278d4e2d76e1622948e1ac516eaf"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "b9c7ac3ad653a29bee4af325fd92dd58"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "1de4a3e6f2192259153022be04f7daeb"
-"docs_ru/canon/concept/modules/concept_module_budget_control.md" = "b47e2e81449283453310bb9800006b37"
+"docs_ru/canon/concept/modules/concept_module_budget_control.md" = "76ea17f519f55c97312cf1ace79c9681"
 "docs_ru/canon/concept/modules/concept_module_clipboard.md" = "aeb8eac6aed8250dad6eae55638950fd"
 "docs_ru/canon/concept/modules/concept_module_compress.md" = "3ce7df297ce49ffe35de6305e701746f"
 "docs_ru/canon/concept/modules/concept_module_content_conversion.md" = "4e65df3c960e3efaa675dab899d40341"
@@ -519,4 +519,9 @@ files = 151
 [[history]]
 date = "2026-10-20"
 verdict = "GUI правит провайдера, модель и уровень экономии живого агента регулировкой (цена — сгоревший кеш, называется в note); в концепте budget_control уровень экономии приведён к v26.57 (действует на всех сразу, наказание агента — наследуемая регулировка) — вердикты архитектора 20.10"
+files = 151
+
+[[history]]
+date = "2026-10-20"
+verdict = "Концепт budget_control: смена дефолтного провайдера действует на всех агентов без своей регулировки провайдера, не только на новорождённых — вердикт архитектора 20.10 (а)"
 files = 151
