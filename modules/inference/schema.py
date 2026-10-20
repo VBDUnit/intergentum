@@ -40,6 +40,7 @@ class GenerationSettings:
     retry_max: int = 5
     retry_backoff_sec: float = 1.9
     retry_policy: str = 'same'
+    continuation_fallback: str = 'error'
     half_answer_on_retry: str = 'drop'
     cooling_sec: int = 190
     watchdog_timeout_sec: float = 92
@@ -71,6 +72,8 @@ class RenderSettings:
     tool_result_prefix: str = '[результат тула {tool}{args}]'
     tool_unavailable: str = '[тул {tool} недоступен]'
     tool_names_batch: str = 'More tools are available: {names}. Full descriptions — the unpacking tool.'
+    continuation_instruction: str = ('Your previous answer was cut off. Continue it exactly from where it stopped, '
+                                     'without repeating anything. The answer so far:\n\n{answer}')
     inline_data_instruction: str = ('Names like report.png are inline data of this conversation, not files of a working '
                                     'folder; pass them as tool arguments. Which tools can open them is said in the tool '
                                     'descriptions.')

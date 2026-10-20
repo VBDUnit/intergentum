@@ -16,6 +16,10 @@ RECOGNIZER_TOOL_KEY = 'recognizer.tool'
 RECOGNIZER_ARGS_KEY = 'recognizer.args'
 RECOGNIZER_CALL_ID_KEY = 'recognizer.call_id'
 RECOGNIZER_REFUSED_KEY = 'recognizer.refused'
+#: Ответ оборван (М-5) и паспорт ответа — ключи записи ответа (`pipeline/answer.py`); сборщик читает их для
+#: `continuation`.
+INTERRUPTED_KEY = 'inference.interrupted'
+USAGE_KEY = 'inference.usage'
 FIELD_CONTENT = 'content'
 FIELD_THINKING = 'thinking'
 FIELD_TOOL_CALLS = 'tool_calls'

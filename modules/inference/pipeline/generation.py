@@ -41,7 +41,9 @@ REASON_PAUSE_OVERFLOW = 'pause_overflow'
 POLICY_SAME = 'same'
 POLICY_CHAIN = 'chain'
 POLICY_LEAVE = 'leave'
+POLICY_CONTINUATION = 'continuation'
 HALF_DROP = 'drop'
+FALLBACK_RESTART = 'restart'
 #: Исход попытки «поток кончился, а ответа нет»: по тому же якорю не повторяется (лента та же — ответ мира тот же).
 KIND_EMPTY = 'empty'
 ECONOMY_KEY = 'inference.economy_level'
@@ -115,8 +117,8 @@ async def _generate(ctx, agent_id, failed_at):
             _exhausted(ctx, agent_id, provider, kind, attempt + 1)
             return anchor
         if message_id is not None and generation.half_answer_on_retry == HALF_DROP \
-                and ctx.kernel_activity_exists_atomic(agent_id):
-            ctx.kernel_remove_message_atomic(agent_id, message_id)
+                and generation.retry_policy != POLICY_CONTINUATION and ctx.kernel_activity_exists_atomic(agent_id):
+            ctx.kernel_remove_message_atomic(agent_id, message_id)     # continuation полуответ доделывает
         if generation.retry_policy == POLICY_CHAIN:
             position += 1
         await asyncio.sleep(_backoff(ctx, generation.retry_backoff_sec, attempt))
@@ -185,9 +187,9 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
                                  f'{provider.dialect} не поддержаны этой сборкой модуля')
         return None
     info = knowledge.model_info(state.SETTINGS, quirks, model)
-    messages = ctx.kernel_get_feed_snapshot_non_atomic(agent_id).messages
-    request, reason, anchor = request_builder.build(ctx, messages, agent_id, provider, model, quirks, info,
-                                                    state.SETTINGS)
+    request, reason, anchor, messages = _build(ctx, agent_id, provider, model, quirks, info, failed_at)
+    if request is None and reason == request_builder.REASON_CONTINUATION_UNAVAILABLE:
+        return KIND_EMPTY, None, None, anchor            # как пустой ответ: по тому же полуответу — не повторять
     if request is None:
         ctx.kernel_notify_atomic(SEVERITY_DEBUG, 'inference.trailing_assistant_skipped',
                                  f'генерация не нужна: {reason} (агент {agent_id.value})')
@@ -224,7 +226,10 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
     state.STREAMS.set(agent_id, record)
     meter = bank.Meter(ctx, provider.name, model, bank.now(ctx))
     writer = AnswerWriter(ctx, agent_id, stamp, anchor, alive=lambda: state.EPOCH.get() == epoch)
-    writer.open()                                        # ответ рождается при отправке (на паузе — после снятия)
+    if request.get('continuation'):
+        writer.resume(anchor)                            # continuation: порции — в полуответ
+    else:
+        writer.open()                                    # ответ рождается при отправке (на паузе — после снятия)
     record.message_id = writer.message_id
     events.publish(ctx, events.AFTER_SEND, {**send, 'sent_at': meter.started})
     context_tokens = sum(send['tokens'][part] for part in ('tools', 'system', 'messages'))
@@ -301,6 +306,30 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
                                        else (found, value))
         if not closed and state.CTX is ctx:               # модуль выгружен — актов его уже нет
             await ctx.kernel_get_act_atomic(FINISH).run_async(talon, mode)
+
+
+def _build(ctx, agent_id, provider, model, quirks, info, failed_at):
+    """Сборка по снимку ленты → `(запрос, причина, якорь, снимок)`. Политика `continuation` (арх §17а): оборванный ответ в хвосте доделывается; способа у
+    модели нет — `[generation].continuation_fallback`: `error` — полуответ цел, ERROR (раз на полуответ: тот же якорь
+    не повторяется), `restart` — полуответ прочь, сборка заново."""
+    generation = state.SETTINGS.generation
+    continuation = generation.retry_policy == POLICY_CONTINUATION
+    messages = ctx.kernel_get_feed_snapshot_non_atomic(agent_id).messages
+    request, reason, anchor = request_builder.build(ctx, messages, agent_id, provider, model, quirks, info,
+                                                    state.SETTINGS, continuation=continuation)
+    if reason != request_builder.REASON_CONTINUATION_UNAVAILABLE:
+        return request, reason, anchor, messages
+    if generation.continuation_fallback == FALLBACK_RESTART:
+        ctx.kernel_remove_message_atomic(agent_id, anchor)
+        messages = ctx.kernel_get_feed_snapshot_non_atomic(agent_id).messages
+        return (*request_builder.build(ctx, messages, agent_id, provider, model, quirks, info, state.SETTINGS),
+                messages)
+    if failed_at != anchor:
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.continuation_unavailable',
+                                 f'оборванный ответ не доделать: у модели {provider.name}/{model} нет способа '
+                                 f'continuation ({info.continuation_style}); полуответ оставлен как есть '
+                                 f'(агент {agent_id.value})')
+    return request, reason, anchor, messages
 
 
 class _Stream:

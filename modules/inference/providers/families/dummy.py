@@ -4,7 +4,8 @@
 функция — случайность приходит снаружи (`rng` от тела акта: тело и есть граница мира).
 
 Режимы (`extra` провайдера): `script` — сценарий, шаг на ход: номер шага = число реплик ассистента в истории запроса
-(последний шаг повторяется), шаг — список событий: `content` / `thinking` (текст поля), `signature` (подпись
+(последний шаг повторяется; запрос `continuation` — следующий шаг после доделываемого, каким бы способом полуответ ни
+вошёл в запрос), шаг — список событий: `content` / `thinking` (текст поля), `signature` (подпись
 рассуждений), `tool_call` (`{id, name, arguments}`), `tool_call_raw` (`{name, arguments_text}` — нативный вызов с
 неразбираемыми аргументами), `usage`, `finish`, `fail` (на этой порции поток рвётся ответом мира — сеть: `reset`
 — соединение сброшено, `refused` — отказано, `http_<код>` — ответ сервера с этим кодом, `http_500_template` — ошибка
@@ -58,7 +59,10 @@ def plan(request, options, rng, chunk_words):
 
 def _script_step(request, options):
     script = options.get('script') or [[{'content': 'ok'}]]
-    turn = sum(1 for message in request.get('messages', ()) if message.get('role') == 'assistant')
+    messages = request.get('messages', ())
+    turn = sum(1 for message in messages if message.get('role') == 'assistant')
+    if request.get('continuation') and not (messages and messages[-1].get('role') == 'assistant'):
+        turn += 1                                         # полуответ — внутри реплики пользователя: его ход тоже был
     return script[min(turn, len(script) - 1)]
 
 

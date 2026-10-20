@@ -74,10 +74,15 @@ retry_max = 5
 #@ default = 1.9
 retry_backoff_sec = 1.9
 #@ title = { ru = "Что делать при сбое генерации", en = "What to do on a generation failure" }
-#@ help = { ru = "same — повтор у того же провайдера; chain — следующий провайдер цепочки агента; leave — оставить как есть.", en = "same — retry with the same provider; chain — the next provider of the agent chain; leave — keep as is." }
-#@ values = ["same", "chain", "leave"]
+#@ help = { ru = "same — повтор у того же провайдера; chain — следующий провайдер цепочки агента; leave — оставить как есть; continuation — доделать оборванный ответ новым запросом в то же сообщение (способ — по карточке модели).", en = "same — retry with the same provider; chain — the next provider of the agent chain; leave — keep as is; continuation — finish the cut answer with a new request into the same message (the way is per the model card)." }
+#@ values = ["same", "chain", "leave", "continuation"]
 #@ default = "same"
 retry_policy = "same"
+#@ title = { ru = "Если доделать нельзя", en = "When it cannot be continued" }
+#@ help = { ru = "Для continuation: у модели нет способа доделать. error — оставить полуответ целым и сообщить об ошибке; restart — удалить полуответ и ответить заново.", en = "For continuation: the model has no way to continue. error — keep the half answer whole and report an error; restart — remove the half answer and answer anew." }
+#@ values = ["error", "restart"]
+#@ default = "error"
+continuation_fallback = "error"
 #@ title = { ru = "Полуответ при повторе", en = "Half answer on retry" }
 #@ help = { ru = "drop — удалить и ответить заново; keep — оставить помеченным оборванным.", en = "drop — remove and answer anew; keep — keep it marked interrupted." }
 #@ values = ["drop", "keep"]
@@ -128,6 +133,10 @@ tool_unavailable = "[тул {tool} недоступен]"
 #@ title = { ru = "Пачка имён тулов", en = "Tool names batch" }
 #@ default = "More tools are available: {names}. Full descriptions — the unpacking tool."
 tool_names_batch = "More tools are available: {names}. Full descriptions — the unpacking tool."
+#@ title = { ru = "Инструкция «доделай ответ»", en = "“Continue the answer” instruction" }
+#@ help = { ru = "Способ continuation user_instruction: реплика пользователя вместо полуответа; {answer} — полуответ.", en = "The user_instruction continuation way: a user turn instead of the half answer; {answer} — the half answer." }
+#@ default = "Your previous answer was cut off. Continue it exactly from where it stopped, without repeating anything. The answer so far:\n\n{answer}"
+continuation_instruction = "Your previous answer was cut off. Continue it exactly from where it stopped, without repeating anything. The answer so far:\n\n{answer}"
 #@ title = { ru = "Инструкция «инлайн-данные»", en = "“Inline data” instruction" }
 #@ default = "Names like report.png are inline data of this conversation, not files of a working folder; pass them as tool arguments. Which tools can open them is said in the tool descriptions."
 inline_data_instruction = "Names like report.png are inline data of this conversation, not files of a working folder; pass them as tool arguments. Which tools can open them is said in the tool descriptions."

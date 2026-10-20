@@ -173,3 +173,22 @@ class SerializerTest(OpenAIChatCase):
     async def test_the_same_request_gives_the_same_bytes(self):
         quirks = self.quirks('openai')
         self.assertEqual(self.family.serialize(self.REQUEST, quirks), self.family.serialize(dict(self.REQUEST), quirks))
+
+    HALF = {'model': 'qwen-905', 'system': '', 'stream': True,
+            'messages': [{'role': 'user', 'content': 'hi'}, {'role': 'assistant', 'content': 'one two '}]}
+
+    async def test_continuation_prefix_flag_marks_the_half_answer(self):
+        body = self.body(self.quirks('openai'), {**self.HALF, 'continuation': 'prefix_flag'})
+        self.assertEqual(body['messages'][-1], {'role': 'assistant', 'content': 'one two ', 'prefix': True})
+        self.assertNotIn('continue_final_message', body)
+
+    async def test_continuation_final_message_flags_the_request(self):
+        body = self.body(self.quirks('openai'), {**self.HALF, 'continuation': 'continue_final_message'})
+        self.assertIs(body['continue_final_message'], True)
+        self.assertIs(body['add_generation_prompt'], False)
+        self.assertNotIn('prefix', body['messages'][-1])
+
+    async def test_continuation_autoprefill_sends_the_half_answer_as_is(self):
+        body = self.body(self.quirks('openai'), {**self.HALF, 'continuation': 'autoprefill'})
+        self.assertEqual(body['messages'][-1], {'role': 'assistant', 'content': 'one two '})
+        self.assertNotIn('continue_final_message', body)

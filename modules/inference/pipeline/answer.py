@@ -22,10 +22,10 @@ from modules.inference.build import view
 from modules.inference.providers.families.base import call_arguments
 
 TOKEN_RECEIVING_KEY = 'inference.token_receiving'
-INTERRUPTED_KEY = 'inference.interrupted'
+INTERRUPTED_KEY = view.INTERRUPTED_KEY
 # Полулокальный (вердикт 2 к отчёту 2.2): М-5 требует паспорт и перещёлкивание ОДНОЙ операцией меты, а одна операция
 # пишет одну область.
-USAGE_KEY = 'inference.usage'
+USAGE_KEY = view.USAGE_KEY
 
 
 class AnswerWriter:
@@ -45,6 +45,17 @@ class AnswerWriter:
                 or not self._ctx.kernel_activity_exists_atomic(self._agent):
             return
         self.message_id = self._born(self._message(()))
+
+    def resume(self, message_id):
+        """`continuation` (арх §17а): ответ уже есть — полуответ; порции дописываются в него. Он снова «принимает»
+        и больше не оборван (М-5 перещёлкнет `finish`, новый обрыв пометит снова)."""
+        message = self._ctx.kernel_get_message_atomic(self._agent, message_id)
+        message.meta.set(AREA_SEMILOCAL, TOKEN_RECEIVING_KEY, True)
+        message.meta.try_delete(AREA_SEMILOCAL, INTERRUPTED_KEY)
+        chunks = message.chunks_non_atomic()
+        self._field = view.chunk_value(chunks[-1], view.FIELD_KEY) if chunks else None
+        self.message_id = message_id
+        self.received = True
 
     def apply(self, events):
         if not self._alive():

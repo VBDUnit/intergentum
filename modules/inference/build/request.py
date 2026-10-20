@@ -8,6 +8,7 @@
 слота. Запрос, кончающийся не репликой собеседника, не собирается: `None` и причина (хвост-ассистент — отвечать не на
 что)."""
 from modules.inference.build import pairs, tools_decl, view
+from modules.inference.providers.families import base as families
 
 ROLE_USER = 'user'
 ROLE_ASSISTANT = 'assistant'
@@ -20,11 +21,19 @@ TYPE_NAMES_BATCH = 'tool_names_batch'
 TOOL_MARKER = 'tool'
 REASON_EMPTY = 'empty'
 REASON_TRAILING = 'trailing_assistant'
+REASON_CONTINUATION_UNAVAILABLE = 'continuation_unavailable'
+#: Обрывы, которые `continuation` доделывает: ответ мира, сторож, выгрузка, переполнение очереди паузы. Прерванное по
+#: просьбе (`cancelled`: «стоп», удаление агента) остаётся как есть — его оборвали нарочно.
+CONTINUABLE = frozenset(('network', 'watchdog', 'unload', 'pause_overflow'))
 
 
-def build(ctx, messages, agent_id, provider, model, quirks, info, settings):
+def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, continuation=False):
     """`(запрос, None, якорь)` либо `(None, причина, None)`; якорь — id последнего сообщения диапазона (после него
-    ляжет ответ). `messages` — снимки сообщений ленты агента по порядку."""
+    ляжет ответ). `messages` — снимки сообщений ленты агента по порядку.
+
+    `continuation` (политика ретрая, арх §17а): диапазон кончается оборванным ответом агента — запрос его доделывает
+    (`request['continuation']` — способ карточки модели; якорь — сам полуответ, ответ пишется в него); способа нет —
+    `(None, REASON_CONTINUATION_UNAVAILABLE, id полуответа)`."""
     render = settings.render
     own_stamp = provider.stamp(model)
     system_parts = []
@@ -33,11 +42,13 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings):
     out = []
     consumed = set()
     anchor = None
+    last = None
     for index, message in enumerate(messages):
         values = view.meta(message)
         if view.is_slot(message, values):
             break                                              # дальше незаполненного слота — не рендерится
         anchor = message.id
+        last = (message, values)
         if index in consumed or values.get(view.HIDDEN_KEY) is True:
             continue
         kind = values.get(view.TYPE_KEY)
@@ -65,7 +76,16 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings):
         out = _merge_users(out)
     if not out:
         return None, REASON_EMPTY, None
-    if out[-1]['role'] not in (ROLE_USER, ROLE_TOOL):
+    style = None
+    if continuation and out[-1]['role'] == ROLE_ASSISTANT and _continuable(agent_id, *last):
+        if not families.continues(provider.family, info.continuation_style):
+            return None, REASON_CONTINUATION_UNAVAILABLE, last[0].id
+        style = info.continuation_style
+        anchor = last[0].id
+        if style == families.STYLE_USER_INSTRUCTION:
+            half = out.pop()
+            out.append({'role': ROLE_USER, 'content': render.continuation_instruction.format(answer=half['content'])})
+    if style is None and out[-1]['role'] not in (ROLE_USER, ROLE_TOOL):
         return None, REASON_TRAILING, None
     if quirks.requires_reasoning_echo:
         for item in out:
@@ -81,7 +101,21 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings):
         system.append(tools_decl.as_text(declarations, render.tools_heading))
     request['system'] = '\n\n'.join(part for part in system if part)
     request['messages'] = out
+    if style is not None:
+        request['continuation'] = style
     return request, None, anchor
+
+
+def _continuable(agent_id, message, values):
+    """Оборванный ответ самого агента, который `continuation` доделывает: обрыв — не по просьбе; вызовов в нём нет
+    (шаг 1: полуответ с вызовом — правилом пар, шаг 2)."""
+    if message.author != agent_id or values.get(view.INTERRUPTED_KEY) is not True \
+            or values.get(view.HIDDEN_KEY) is True:
+        return False
+    usage = values.get(view.USAGE_KEY)
+    if not isinstance(usage, dict) or usage.get('interrupted_by') not in CONTINUABLE:
+        return False
+    return not any(view.chunk_value(chunk, view.FIELD_KEY) == view.FIELD_TOOL_CALLS for chunk in message.chunks)
 
 
 def _right(ctx, agent_id, message, declarations, out, render):

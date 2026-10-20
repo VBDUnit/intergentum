@@ -19,6 +19,7 @@ from modules.inference.pipeline.answer import INTERRUPTED_KEY, TOKEN_RECEIVING_K
 
 POLICY_LEAVE = 'leave'
 HALF_DROP = 'drop'
+POLICY_CONTINUATION = 'continuation'
 
 
 async def run(ctx):
@@ -81,6 +82,7 @@ def _retry(ctx, agent_id, message_id):
     generation = state.SETTINGS.generation
     if generation.retry_policy == POLICY_LEAVE:
         return
-    if message_id is not None and generation.half_answer_on_retry == HALF_DROP:
-        ctx.kernel_remove_message_atomic(agent_id, message_id)
+    if message_id is not None and generation.half_answer_on_retry == HALF_DROP \
+            and generation.retry_policy != POLICY_CONTINUATION:
+        ctx.kernel_remove_message_atomic(agent_id, message_id)     # continuation полуответ доделывает
     gate.consider(ctx, agent_id)

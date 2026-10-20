@@ -26,6 +26,21 @@ def serializer(family):
     return {FAMILY_DUMMY: serialize_dummy, FAMILY_OPENAI_CHAT: openai_chat.serialize}.get(family)
 
 
+#: Способы `continuation` (арх §17а; `continuation_style` слитой карточки): `user_instruction` собирает сборщик —
+#: он есть у любого семейства; остальные — сериализатор семейства. Дамми принимает любой (запрос виден тесту как есть).
+STYLE_USER_INSTRUCTION = 'user_instruction'
+CONTINUATION_STYLES = {
+    FAMILY_DUMMY: frozenset(('autoprefill', 'prefix_flag', 'continue_final_message', 'prefill',
+                             STYLE_USER_INSTRUCTION)),
+    FAMILY_OPENAI_CHAT: frozenset(openai_chat.CONTINUATION_STYLES + (STYLE_USER_INSTRUCTION,)),
+}
+
+
+def continues(family, style):
+    """Умеет ли семейство доделать ответ этим способом (`none` и незнакомый — нет)."""
+    return style in CONTINUATION_STYLES.get(family, ())
+
+
 def parser_flags(family, quirks):
     """Что парсеру семейства нужно знать о диалекте — опции `begin` (тело акта конфигурации не видит)."""
     if family == FAMILY_OPENAI_CHAT:

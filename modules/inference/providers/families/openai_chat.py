@@ -32,6 +32,12 @@ REASONING_KEYS = ('reasoning_content', 'reasoning')
 ROLE_TOOL = 'tool'
 
 
+#: Способы `continuation` у OpenAI-совместимых движков (арх §17а): полуответ — последней репликой ассистента;
+#: `prefix_flag` (Mistral) — с флагом `prefix`, `continue_final_message` (vLLM) — флагами запроса, `autoprefill`
+#: (llama.cpp) — сервер дописывает последнюю реплику ассистента сам.
+CONTINUATION_STYLES = ('autoprefill', 'prefix_flag', 'continue_final_message')
+
+
 def _dumps(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
 
@@ -44,7 +50,13 @@ def serialize(request, quirks):
         messages.append({'role': 'system', 'content': request['system']})
     for item in request.get('messages', ()):
         messages.append(_message(item, quirks))
+    style = request.get('continuation')
+    if style == 'prefix_flag':
+        messages[-1]['prefix'] = True
     body = {'model': request['model'], 'messages': messages, 'stream': stream}
+    if style == 'continue_final_message':
+        body['continue_final_message'] = True
+        body['add_generation_prompt'] = False
     if stream and quirks.stream_usage_optin:
         body['stream_options'] = {'include_usage': True}
     if request.get('tools'):
