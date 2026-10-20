@@ -230,45 +230,49 @@ class KernelEventManager(KernelSubsystem):
         return sub.id
 
     def _edges(self):
-        """Граф `emits`: событие → ((событие, синхронное ребро?), …) по всем подпискам."""
+        """Граф `emits`: событие → ((событие, синхронное ребро?, владелец подписки), …) по всем подпискам."""
         edges = {}
         for sub in self._by_id.values_snapshot():
             for emitted in sub.emits:
-                edges.setdefault(sub.event, []).append((emitted, sub.form == FORM_SYNC))
+                edges.setdefault(sub.event, []).append((emitted, sub.form == FORM_SYNC, sub.owner))
         return edges
 
     def _check_ring(self, name, emits, candidate_sync, owner):
-        """Кольцо через синхронные рёбра → отказ с распечаткой; через асинхронные — предупреждение."""
+        """Кольцо через синхронные рёбра с ребром чужого модуля → отказ с распечаткой; через асинхронные —
+        предупреждение. Синхронное кольцо целиком из подписок самого `owner` проходит: в работе его обрывает анти-эхо
+        (обработчик этого модуля на этом событии уже в стеке) — ТЗ `TZ_kernel_events_own_ring`."""
         if not emits:
             return
         edges = self._edges()
-        ring = self._find_path(edges, emits, name, sync_only=True) if candidate_sync else None
+        ring = self._find_path(edges, emits, name, sync_only=True, foreign_to=owner) if candidate_sync else None
         if ring is not None:
             text = ' → '.join((name,) + ring)
             raise SubscriptionRingError((name,) + ring, f'подписка «{owner}» на «{name}» замыкает синхронное кольцо: {text}')
-        ring = self._find_path(edges, emits, name, sync_only=False)
+        ring = self._find_path(edges, emits, name, sync_only=False, via_async=True, candidate_sync=candidate_sync)
         if ring is not None:
             text = ' → '.join((name,) + ring)
             self._notify(SEVERITY_WARNING, 'events.emits_ring_async',
                          f'подписка «{owner}» на «{name}» замыкает кольцо через асинхронное ребро: {text} — легально, если затухает')
 
     @staticmethod
-    def _find_path(edges, starts, target, *, sync_only):
-        """Путь от любого из `starts` к `target` по рёбрам (только синхронным или любым) или `None`."""
+    def _find_path(edges, starts, target, *, sync_only, foreign_to=None, via_async=False, candidate_sync=True):
+        """Путь от любого из `starts` к `target` по рёбрам (только синхронным или любым) или `None`. С `foreign_to` —
+        только путь, где хотя бы одно ребро — подписка другого владельца (рёбра из `starts` — самого `foreign_to`);
+        с `via_async` — только путь хотя бы через одно асинхронное ребро (ребро кандидата — по его форме)."""
         for start in starts:
-            stack = [(start, (start,))]
+            stack = [(start, (start,), foreign_to is None, not via_async or not candidate_sync)]
             seen = set()
             while stack:
-                node, path = stack.pop()
-                if node == target:
+                node, path, foreign, crossed = stack.pop()
+                if node == target and foreign and crossed:
                     return path
-                if node in seen:
+                if (node, foreign, crossed) in seen:
                     continue
-                seen.add(node)
-                for nxt, is_sync in edges.get(node, ()):
+                seen.add((node, foreign, crossed))
+                for nxt, is_sync, edge_owner in edges.get(node, ()):
                     if sync_only and not is_sync:
                         continue
-                    stack.append((nxt, path + (nxt,)))
+                    stack.append((nxt, path + (nxt,), foreign or edge_owner != foreign_to, crossed or not is_sync))
         return None
 
     @atomic_operation('events.unsubscribe')
