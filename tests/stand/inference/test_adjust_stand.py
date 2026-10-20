@@ -233,3 +233,24 @@ class GuiTest(AdjustStandCase):
         with as_module(TESTER):
             activity = self.acts.kernel_get_activity_atomic(agent)
         self.assertFalse(any(key.name.startswith('inference.max') for key in activity.meta.keys()), 'меты GUI не пишет')
+
+
+class EconomyAboveLastTextTest(AdjustStandCase):
+    """Вердикт 20.10, вопрос 2 (б): уровень выше последнего текста пишется последним текстом; правка, оставившая этот
+    текст, уровень не роняет — значение в мете остаётся прежним."""
+    edit = EditTest.edit
+
+    async def test_an_edit_keeping_the_last_text_keeps_the_level(self):
+        agent = self.agent()
+        message_id = self.adjust(agent, {'economy_level': 5, 'max_tokens_per_answer': 192})
+        text = self.text_of(self.feed(agent)[-1])
+        self.edit(agent, message_id, text.replace('192', '905'))
+        effective = self.effective(agent)
+        self.assertEqual(effective['economy_level'], (5, 'agent'), 'последний текст — прежний уровень выше него')
+        self.assertEqual(effective['max_tokens_per_answer'], (905, 'agent'))
+
+    async def test_an_edit_to_a_lower_text_lowers_it(self):
+        agent = self.agent()
+        message_id = self.adjust(agent, {'economy_level': 5})
+        self.edit(agent, message_id, 'Please write shorter.')
+        self.assertEqual(self.effective(agent)['economy_level'], (1, 'agent'))

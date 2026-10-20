@@ -227,6 +227,16 @@ def parse(text):
     return out or None
 
 
+def keep_levels(parsed, old):
+    """Уровень экономии выше последнего текста пишется последним текстом; разбор такого текста даёт последний уровень —
+    прежний уровень выше него сохраняется (вердикт 20.10, вопрос 2 (б): правка не роняет 5 в 3)."""
+    last = min(len(templates.economy) for templates in state.SETTINGS.agents.templates.values()) - 1
+    before = old.get(ECONOMY)
+    if parsed.get(ECONOMY) == last and isinstance(before, int) and before > last:
+        parsed[ECONOMY] = before
+    return parsed
+
+
 # --- запись ---
 
 def message(ctx, values):

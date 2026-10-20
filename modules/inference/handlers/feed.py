@@ -50,8 +50,11 @@ def _labelled(message):
 def _edited_regulation(ctx, message):
     """Правка текста регулировки: строгий разбор по шаблонам."""
     text = ''.join(chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text'))
+    old = regulations.values_of(message)
     parsed = regulations.parse(text)
-    if parsed == regulations.values_of(message):
+    if parsed is not None:
+        parsed = regulations.keep_levels(parsed, old)
+    if parsed == old:
         return
     if parsed is not None:
         message.meta.set(AREA_SEMILOCAL, regulations.VALUES_KEY, parsed)
