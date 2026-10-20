@@ -394,6 +394,10 @@ class ModuleContext:
     def kernel_detect_text_encoding_non_atomic(self, sample):
         return self._invoke(self._kernel.kernel_detect_text_encoding_non_atomic, sample)
 
+    @atomic_door
+    def kernel_generate_tool_call_text_atomic(self, tool_name, arguments, *, payload=None):
+        return self._invoke(self._kernel.kernel_generate_tool_call_text_atomic, tool_name, arguments, payload=payload)
+
     @non_atomic_door
     def kernel_parse_strict_yaml_non_atomic(self, text):
         return self._invoke(self._kernel.kernel_parse_strict_yaml_non_atomic, text)

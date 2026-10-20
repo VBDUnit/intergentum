@@ -16,7 +16,7 @@ Interlocked-сторожем (`Kernel._alive_flag`, CompareExchange 0→1) — �
 from kernel.activities.manager import KernelActivityManager
 from kernel.acts import names as act_names
 from kernel.acts.manager import KernelExternalActsManager
-from kernel.atomic import atomic_operation, silent_acts_scope
+from kernel.atomic import atomic_operation, pure_operation, silent_acts_scope
 from kernel.blocks.manager import KernelBlockManager
 from kernel.clock.manager import KernelClock
 from kernel.boot_record import BootRecord, FileWrite
@@ -32,6 +32,7 @@ from kernel.rooms.manager import KernelRoomManager
 from kernel.world_lock.manager import KernelWorldLockManager
 from kernel import language as language_module
 from kernel.rules.engine import KernelRulesEngine
+from kernel.tools import printing
 from kernel.tools.manager import KernelToolManager
 from kernel.multimodal.manager import KernelMultimodalManager
 from kernel.snapshots.manager import KernelSnapshotManager
@@ -638,6 +639,15 @@ class Kernel:
     def kernel_expand_includes_non_atomic(self, text, base_path, options, cache):
         """Развернуть директивы только из кеша; файла нет в кеше — `IncludeNotCachedError` (на диск — никогда)."""
         return self._includes.expand_sync(text, base_path, options, cache)
+
+    @pure_operation('kernel.generate_tool_call_text')
+    def kernel_generate_tool_call_text_atomic(self, tool_name, arguments, *, payload=None):
+        """Утилита ядра (арх 040 §6.3; ТЗ `TZ_kernel_tool_call_text`): эталонный текст вызова тула — строгий YAML,
+        `tool:` и аргументы, вложения видимыми именами, нагрузка тула высшего порядка вторым документом после `---`.
+        Чистая: замка не берёт, лент и реестров не трогает, секреты не заглушает. Сообщение кладёт вызывающий
+        обычной дверью добавления или правки; чанки вложений — тоже он (это его аргументы)."""
+        arguments = printing.check_call(tool_name, arguments, payload)
+        return printing.format_tool_call(tool_name, arguments, payload)
 
     def kernel_parse_strict_yaml_non_atomic(self, text):
         """Утилита ядра (040 §6.3; ТЗ `TZ_kernel_strict_yaml_door`): документы строгого YAML кортежем — тем же парсером,
