@@ -717,10 +717,6 @@ class KernelToolManager(KernelSubsystem):
     def secret_placeholder(self):
         return texts.pick(texts.SECRET_PLACEHOLDER, self._language())
 
-    @staticmethod
-    def secret_names(tool):
-        return tool.secret_names
-
     def secret_names_of(self, tool_name):
         """Секретные аргументы по регистрации для печати вызова; тул не зарегистрирован — пусто (печать как есть)."""
         found = self._lookup(tool_name, include_aliases=True)
@@ -775,19 +771,20 @@ class KernelToolManager(KernelSubsystem):
         return given
 
     def masked_arguments(self, tool, arguments):
-        """Аргументы для записи активности и первого сообщения: секреты — заглушкой по регистрации; у нагрузки —
-        по регистрации её тула (незарегистрированный — как есть)."""
+        """Аргументы для записи активности и первого сообщения: секреты — заглушкой по регистрации (`masked_pairs`)."""
+        return self.masked_pairs(tool.secret_names, arguments)
+
+    def masked_pairs(self, secret_names, arguments):
+        """Пары вызова с заглушками секретов: на этом уровне — по `secret_names` (имя без регистра, как в схеме), у
+        нагрузки под `tool` — по регистрации её тула, на любую глубину цепочки (незарегистрированный — как есть)."""
         placeholder = self.secret_placeholder()
-        secret = tool.secret_names
         out = []
         for name, value in arguments:
             if name == PAYLOAD_ARGUMENT and isinstance(value, ToolLaunchParams):
-                inner = self.secret_names_of(value.tool_name)
-                masked = tuple((key, placeholder if key.casefold() in inner and isinstance(item, str) else item)
-                               for key, item in value.arguments)
-                out.append((name, dataclasses.replace(value, arguments=masked)))
+                inner = self.masked_pairs(self.secret_names_of(value.tool_name), value.arguments)
+                out.append((name, dataclasses.replace(value, arguments=inner)))
                 continue
-            out.append((name, placeholder if name.casefold() in secret and isinstance(value, str) else value))
+            out.append((name, placeholder if name.casefold() in secret_names and isinstance(value, str) else value))
         return tuple(out)
 
     def room_call_parameters(self, tool, params, select_isolation=True):

@@ -703,8 +703,7 @@ class KernelActivityManager(KernelSubsystem):
         """Первое сообщение инструментальной активности пишет ядро — всегда, нейтрально, валидным строгим YAML
         (арх 020 §1; приложение к ТЗ 1.10 §6); секретные аргументы — заглушкой; вложения — чанками сразу за именем."""
         tools = self._tools
-        parts = first_message_parts(activity.tool_name, arguments, tools.feed_texts(), tools.secret_names(tool),
-                                    tools.secret_placeholder())
+        parts = first_message_parts(activity.tool_name, tools.masked_arguments(tool, arguments), tools.feed_texts())
         chunks = tuple(TextChunk(part) if isinstance(part, str) else part for part in parts)
         message = Message(chunks, author=activity.id)
         self._place(activity, message, None)
@@ -2142,14 +2141,11 @@ class KernelActivityManager(KernelSubsystem):
             raise ValueError(f'имя тула — непустая строка без префикса kernel_, получено {tool_name!r}')
         if isinstance(arguments, dict):
             arguments = tuple(arguments.items())
-        arguments, payload = printing.split_payload(check_arguments(arguments))
-        # Заглушки секретов — до печати, по регистрации (арх 044 §5а, v26.55); печать — единственная (`printing`).
+        # Заглушки секретов — до печати, по регистрации, на каждом уровне цепочки (арх 044 §5а, v26.55); печать —
+        # единственная (`printing`).
         tools = self._tools
-        secret_names = tools.secret_names_of(tool_name)
-        if secret_names:
-            placeholder = tools.secret_placeholder()
-            arguments = tuple((name, placeholder if name in secret_names and isinstance(value, str) else value)
-                              for name, value in arguments)
+        arguments = tools.masked_pairs(tools.secret_names_of(tool_name), check_arguments(arguments))
+        arguments, payload = printing.split_payload(arguments)
         text = printing.format_tool_call(tool_name, arguments, payload)
         message = Message((TextChunk(text),) + printing.call_chunks(arguments, payload))
         for area, key, value in check_meta_pairs(meta if meta is not None else ()):

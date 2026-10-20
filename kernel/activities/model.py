@@ -197,7 +197,7 @@ def first_message_parts(tool_name, arguments, texts, secret_names=(), placeholde
         parts.extend(value)
     buffer.append(texts['footer'])
     if payload is not None:
-        # Нагрузка — вторым документом (секреты уже заглушены по регистрации корневого тула при маскировании).
+        # Нагрузка — вторым документом (секреты заглушает вызывающий — `masked_arguments`, на каждом уровне).
         inner_plain, inner_payload = printing.split_payload(payload.arguments)
         buffer.append('---')
         buffer.append(printing.format_tool_call(payload.tool_name, inner_plain, inner_payload))

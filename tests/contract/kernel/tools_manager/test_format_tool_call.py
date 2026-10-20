@@ -68,3 +68,57 @@ class FormatToolCallTest(ToolsContractCase):
     def test_modules_have_a_context_door(self):
         self.assertTrue(callable(getattr(ModuleContext, 'kernel_format_tool_call_non_atomic', None)),
                         'модулям нужна дверь контекста (потребитель — инференс)')
+
+
+class PrintDoorMasksEveryLevelTest(ToolsContractCase):
+    """Дверь печати в ленту заглушает секреты на каждом уровне вызова — у нагрузки тула высшего порядка и у нагрузки
+    нагрузки (цепочка) — по регистрации тула этого уровня (арх 044 §5а, концепт распознавателя «Секреты нагрузки тула
+    высшего порядка»); имя аргумента сравнивается без регистра, как при проверке схемы."""
+
+    def setUp(self):
+        super().setUp()
+        self.kernel = self.make_tools_kernel()
+        self.tools = self.kernel.tools
+        self.register(self.kernel, 'login', arguments=(A('user'), A('password', secret=True)))
+        self.register(self.kernel, 'run_in_background', wraps_next_call=True)
+        self.register(self.kernel, 'retry', wraps_next_call=True)
+        _room, self.root = self.room(self.kernel)
+        self.stub = SECRET_PLACEHOLDER['en']
+
+    def printed(self, tool_name, arguments):
+        acts = self.kernel.activities
+        with as_module('caller'):
+            message_id = acts.kernel_add_tool_call_message_atomic(self.root, tool_name, arguments)
+        return acts.kernel_get_message_atomic(self.root, message_id).chunks_non_atomic()[0].text
+
+    def test_payload_secret_is_masked(self):
+        payload = ToolLaunchParams('login', (('user', 'bob'), ('password', 'pw1992')))
+        text = self.printed('run_in_background', (('tool', payload),))
+        self.assertNotIn('pw1992', text)
+        self.assertEqual(strict_yaml.loads(text), [{'tool': 'run_in_background'},
+                                                    {'tool': 'login', 'user': 'bob', 'password': self.stub}])
+
+    def test_chain_secret_is_masked_at_every_level(self):
+        inner = ToolLaunchParams('login', (('user', 'bob'), ('password', 'pw0905')))
+        outer = ToolLaunchParams('retry', (('tool', inner),))
+        text = self.printed('run_in_background', (('tool', outer),))
+        self.assertNotIn('pw0905', text)
+        self.assertEqual(strict_yaml.loads(text)[-1], {'tool': 'login', 'user': 'bob', 'password': self.stub})
+
+    def test_argument_name_case_does_not_reveal_a_secret(self):
+        text = self.printed('login', (('user', 'bob'), ('Password', 'pw92')))
+        self.assertNotIn('pw92', text)
+
+    def test_record_masking_covers_a_chain(self):
+        inner = ToolLaunchParams('login', (('user', 'bob'), ('password', 'pw0509')))
+        outer = ToolLaunchParams('retry', (('tool', inner),))
+        tool = self.tools.resolve_for_launch('run_in_background')
+        masked = self.tools.masked_arguments(tool, (('tool', outer),))
+        self.assertNotIn('pw0509', repr(masked))
+
+    def test_first_message_masks_the_payload(self):
+        payload = ToolLaunchParams('login', (('user', 'bob'), ('Password', 'pw1905')))
+        tool_id = self.launch(self.kernel, self.root, 'run_in_background', (('tool', payload),))
+        acts = self.kernel.activities
+        first = acts.kernel_get_feed_snapshot_non_atomic(tool_id).messages[0]
+        self.assertNotIn('pw1905', ''.join(chunk.text for chunk in first.chunks if isinstance(chunk, TextChunk)))
