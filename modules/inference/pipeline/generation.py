@@ -84,7 +84,7 @@ async def _generate(ctx, agent_id, failed_at):
     activity = ctx.kernel_get_activity_atomic(agent_id)
     now = bank.now(ctx)
     fresh = await selection.discover(ctx, selection.lists_to_refresh(ctx, activity, now), now)
-    again = selection.lists_to_ask_again(ctx, activity, fresh)
+    again = selection.lists_to_ask_again(ctx, activity, fresh, now)
     if again:
         await selection.discover(ctx, again, now, on_miss=True)
     candidates, reason = selection.chain(ctx, activity)

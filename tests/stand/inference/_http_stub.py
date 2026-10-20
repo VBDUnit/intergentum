@@ -53,6 +53,13 @@ class HttpStub:
                 length = int(self.headers.get('Content-Length') or 0)
                 stub._serve(self, self.rfile.read(length))
 
+            def do_CONNECT(self):
+                with stub._lock:
+                    stub.requests.append((self.command, self.path, dict(self.headers.items()), b''))
+                self.send_response(403)                 # туннель заглушка не строит: виден сам запрос CONNECT
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+
         self._server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self._server.daemon_threads = True
         self._thread = threading.Thread(target=self._server.serve_forever, name='inference-http-stub', daemon=True)

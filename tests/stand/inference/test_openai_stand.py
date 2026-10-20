@@ -31,10 +31,11 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def lab_section(base_url, *, dialect='lmstudio', model='qwen-905', token='', streaming=True):
+def lab_section(base_url, *, dialect='lmstudio', model='qwen-905', token='', streaming=True, extra=None):
     return '\n'.join(['', '[providers.lab]', 'family = "OPENAI_CHAT"', f'dialect = {toml_value(dialect)}',
                       'placement = "local"', f'base_url = {toml_value(base_url)}', f'token = {toml_value(token)}',
-                      'models = ["*"]', f'default_model = {toml_value(model)}', f'streaming = {toml_value(streaming)}'])
+                      'models = ["*"]', f'default_model = {toml_value(model)}', f'streaming = {toml_value(streaming)}',
+                      f'extra = {toml_value(extra or {})}'])
 
 
 class OpenAIStandCase(InferenceStandCase):
@@ -265,3 +266,57 @@ class OneShotTest(OpenAIStandCase):
         _path, _headers, body = self.posted()
         self.assertIs(body['stream'], False)
 
+
+class ProxyTest(OpenAIStandCase):
+    """Вердикт 6 (б) к отчёту второй половины 2.2: транспорт ходит через прокси — `extra.proxy` провайдера либо
+    окружение (`HTTP_PROXY` / `HTTPS_PROXY`, `NO_PROXY`). HTTP — полным адресом в строке запроса, HTTPS — туннелем."""
+    TARGET = 'http://lmstudio.invalid:1234/v1'
+
+    async def asyncSetUp(self):
+        self.stub = HttpStub()
+        self.addCleanup(self.stub.close)
+        self.SETTINGS_TAIL = lab_section(self.TARGET, extra={'proxy': self.stub.base_url[:-len('/v1')]})
+        await InferenceStandCase.asyncSetUp(self)
+        self.stub.on(self.TARGET + '/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+
+    async def test_http_goes_through_the_proxy_with_the_full_address(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        self.assertEqual(self.text_of(self.answers(agent)[0]), 'Hello, мир')
+        method, path, headers, _body = self.stub.requests[-1]
+        self.assertEqual((method, path), ('POST', self.TARGET + '/chat/completions'))
+        self.assertEqual(headers.get('Host'), 'lmstudio.invalid:1234')
+
+
+class ProxyTunnelTest(ProxyTest):
+    TARGET = 'https://cloud.invalid/v1'
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+
+    async def test_http_goes_through_the_proxy_with_the_full_address(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        ok = await self.wait_for(lambda: any(r[0] == 'CONNECT' for r in self.stub.requests), 5.0)
+        self.assertTrue(ok, 'HTTPS — туннелем CONNECT через прокси')
+        connect = next(r for r in self.stub.requests if r[0] == 'CONNECT')
+        self.assertEqual(connect[1], 'cloud.invalid:443')
+        await self.quiet()
+
+
+class ProxyChoiceTest(OpenAIStandCase):
+    async def test_the_proxy_comes_from_the_provider_then_the_environment_and_no_proxy_skips_it(self):
+        import importlib
+        from unittest import mock
+        transport = importlib.import_module('modules.inference.acts.http_sse.transport')
+        environment = {'HTTPS_PROXY': 'http://corp:3128', 'HTTP_PROXY': 'http://plain:8080', 'NO_PROXY': 'localhost,.lan'}
+        with mock.patch.dict(os.environ, environment, clear=True):
+            self.assertEqual(transport.proxy_for('https://api.openai.com/v1', None), 'http://corp:3128')
+            self.assertEqual(transport.proxy_for('http://box:1234/v1', None), 'http://plain:8080')
+            self.assertIsNone(transport.proxy_for('http://localhost:1234/v1', None))
+            self.assertIsNone(transport.proxy_for('http://lm.lan:1234/v1', None))
+            self.assertEqual(transport.proxy_for('http://localhost:1234/v1', 'http://mine:9050'), 'http://mine:9050',
+                             'прокси провайдера — сильнее окружения')
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(transport.proxy_for('https://api.openai.com/v1', None))

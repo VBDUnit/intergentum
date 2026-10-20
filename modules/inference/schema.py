@@ -73,6 +73,7 @@ class ThinkingSettings:
 @dataclasses.dataclass
 class KnowledgeSettings:
     models_ttl_sec: float = 905
+    models_failure_ttl_sec: float = 19
 
 
 @dataclasses.dataclass

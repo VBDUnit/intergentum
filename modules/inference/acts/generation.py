@@ -36,6 +36,11 @@ def _step_sanity(seconds):
     return deadline_sanity(seconds + STEP_MARGIN, time.monotonic)
 
 
+def _proxy(options):
+    """Прокси провайдера (`extra.proxy`); нет — транспорт возьмёт окружение процесса."""
+    return (options.get('extra') or {}).get('proxy') or None
+
+
 def _timeouts(options):
     return (float(options.get('connect_timeout') or DEFAULT_CONNECT), float(options.get('read_timeout') or DEFAULT_READ))
 
@@ -62,7 +67,7 @@ async def _openai_begin(base_url, request, options, token, quarantine):
     if token:
         headers['Authorization'] = f'Bearer {token}'
     opened = await run_blocking_acquire(transport.open_response, 'POST', base_url.rstrip('/') + '/chat/completions',
-                                        headers, request.encode('utf-8'), connect, read,
+                                        headers, request.encode('utf-8'), connect, read, _proxy(options),
                                         release=transport.close_quietly, sanity=_step_sanity(connect + read),
                                         release_sanity=_step_sanity(connect + read))
     if opened.status >= 400:
@@ -145,7 +150,10 @@ async def models_list(family, dialect, base_url, options, token):
     """Имена моделей поставщика; дамми отвечает списком `models` из `extra` провайдера (по умолчанию — одна модель).
     `OPENAI_CHAT` — `GET /models`; у LM Studio сначала `/api/v0/models` (загруженные первыми), не отвечает — общий."""
     if family == FAMILY_DUMMY:
-        return list((options.get('extra') or {}).get('models') or ['dummy-model'])
+        extra = options.get('extra') or {}
+        if extra.get('models_refused'):
+            raise ConnectionRefusedError('dummy: опрос моделей — соединение отказано')
+        return list(extra.get('models') or ['dummy-model'])
     if family != FAMILY_OPENAI_CHAT:
         raise ActRefusedValueError(f'inference.models.list: семейство «{family}» ещё не поддержано')
     headers = {'Accept': 'application/json'}
@@ -164,6 +172,7 @@ async def models_list(family, dialect, base_url, options, token):
 async def _get_text(url, headers, options):
     connect, read = _timeouts(options)
     opened = await run_blocking_acquire(transport.open_response, 'GET', url, headers, b'', connect, read,
+                                        _proxy(options),
                                         release=transport.close_quietly, sanity=_step_sanity(connect + read),
                                         release_sanity=_step_sanity(connect + read))
     try:

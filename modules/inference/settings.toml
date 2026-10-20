@@ -144,6 +144,10 @@ delta_snap = 0.05
 #@ help = { ru = "Сколько живёт список моделей, полученный опросом поставщика, для селекторов-словарей. Модели не нашлось — список перезапрашивается раз за срок.", en = "How long the model list obtained by asking the provider lives for dictionary selectors. A missing model asks again once per lifetime." }
 #@ default = 905
 models_ttl_sec = 905
+#@ title = { ru = "Память неудачного опроса моделей, с", en = "Failed model list memory, s" }
+#@ help = { ru = "Поставщик не ответил на опрос моделей — столько секунд опрос не повторяется и предупреждение не пишется.", en = "The provider did not answer the model list request — for this many seconds it is not asked again and no warning is written." }
+#@ default = 19
+models_failure_ttl_sec = 19
 
 [metrics]
 #@ title = { ru = "Размер кольца усреднения", en = "Averaging ring size" }

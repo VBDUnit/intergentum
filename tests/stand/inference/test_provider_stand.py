@@ -12,11 +12,14 @@ FAST_RETRY = {('generation', 'retry_backoff_sec'): 0.01}
 
 
 def provider_section(name, *, base_url, models=('*',), default_model='', script=None,
-                     enabled=True, placement='local', token='', dialect='dummy', sampling=None, found=None):
+                     enabled=True, placement='local', token='', dialect='dummy', sampling=None, found=None,
+                     silent=False):
     script = script or (({'content': f'from {name}'},),)
     options = {'mode': 'script', 'script': [list(step) for step in script]}
     if found is not None:
         options['models'] = list(found)                   # что дамми-поставщик ответит на опрос моделей
+    if silent:
+        options['models_refused'] = True                  # опрос моделей — отказ соединения (сервер не запущен)
     lines = ['', f'[providers.{name}]', 'family = "DUMMY"', f'dialect = {toml_value(dialect)}',
              f'placement = {toml_value(placement)}', f'base_url = {toml_value(base_url)}',
              f'models = {toml_value(list(models))}', f'default_model = {toml_value(default_model)}',
@@ -377,3 +380,28 @@ class DiscoveryTermTest(DiscoveryTest):
 
     async def test_a_missing_model_asks_again_once_per_term(self):
         pass                                               # двойник класса: здесь проверяется только срок
+
+
+class DiscoveryFailureTest(ProviderStandCase):
+    """Вердикт 3 (б) к отчёту второй половины 2.2: неудача опроса моделей помнится `[knowledge].models_failure_ttl_sec`
+    — в этот срок опрос не повторяется и предупреждение не пишется."""
+    SETTINGS_TAIL = provider_section('lab', base_url='dummy://lab', models=('lab-*',), silent=True)
+
+    async def test_a_silent_provider_is_asked_once_per_term(self):
+        selector = {'provider': 'lab', 'model': {'name': 'lab-big'}}
+        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [selector, 'dummy']),))
+        for turn in range(3):
+            await self.generate(agent, f'turn {turn}', turn + 1)
+        self.assertEqual(len(self.listings), 1, 'неудача помнится свой срок: опрос не повторяется')
+        self.assertEqual(len(self.notifications(self.kernel, 'inference.models_discovery_failed')), 1)
+
+
+class DiscoveryFailureTermTest(DiscoveryFailureTest):
+    OVERRIDES = {('knowledge', 'models_failure_ttl_sec'): 0}
+
+    async def test_a_silent_provider_is_asked_once_per_term(self):
+        selector = {'provider': 'lab', 'model': {'name': 'lab-big'}}
+        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [selector, 'dummy']),))
+        for turn in range(3):
+            await self.generate(agent, f'turn {turn}', turn + 1)
+        self.assertGreaterEqual(len(self.listings), 3, 'нулевой срок — опрос на каждой генерации')

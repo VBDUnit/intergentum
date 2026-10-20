@@ -18,7 +18,8 @@
 которой поколение меты агента не двигает. Кешируется только список моделей поставщика (`state.DISCOVERED`): задача
 генерации опрашивает актом `inference.models.list` тех провайдеров, которых рассматривают селекторы-словари агента,
 когда списка нет или истёк срок `[knowledge].models_ttl_sec`; селектор-словарь не нашёл модели — список его
-провайдеров перезапрашивается раз за срок (промах не дёргает акт на каждой генерации)."""
+провайдеров перезапрашивается раз за срок (промах не дёргает акт на каждой генерации). Поставщик не ответил —
+неудача помнится `[knowledge].models_failure_ttl_sec`: в этот срок его не опрашивают и не предупреждают снова."""
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_WARNING
 from kernel.render import TextRenderOptions
@@ -182,9 +183,16 @@ def lists_to_refresh(ctx, activity, now):
     out = []
     for provider in wanted:
         found, listed = state.DISCOVERED.try_get(provider.name)
-        if _discoverable(provider) and (not found or now - listed.at >= term) and provider not in out:
+        if _discoverable(provider) and (not found or now - listed.at >= term) and not _silent(provider, now) \
+                and provider not in out:
             out.append(provider)
     return out
+
+
+def _silent(provider, now):
+    """Поставщик недавно не ответил на опрос — в срок памяти неудачи его не спрашивают."""
+    found, failed_at = state.DISCOVERY_FAILED.try_get(provider.name)
+    return found and now - failed_at < state.SETTINGS.knowledge.models_failure_ttl_sec
 
 
 def _implicit(ctx, activity):
@@ -202,7 +210,7 @@ def _implicit(ctx, activity):
             and not provider.default_model]
 
 
-def lists_to_ask_again(ctx, activity, fresh):
+def lists_to_ask_again(ctx, activity, fresh, now):
     """Промах: селектор-словарь не нашёл модели — его провайдеры, чей список ещё не перезапрашивался по промаху в этот
     срок и не опрошен только что (`fresh` — имена опрошенных этой генерацией)."""
     out = []
@@ -213,7 +221,7 @@ def lists_to_ask_again(ctx, activity, fresh):
         for provider in considered:
             found, listed = state.DISCOVERED.try_get(provider.name)
             if _discoverable(provider) and provider.name not in fresh and not (found and listed.on_miss) \
-                    and provider not in out:
+                    and not _silent(provider, now) and provider not in out:
                 out.append(provider)
     return out
 
@@ -242,9 +250,13 @@ async def discover(ctx, providers, now, *, on_miss=False):
             names = (await act.run_async(provider.family, provider.dialect, provider.base_url, options,
                                          provider.token)).value
         except OSError as error:
+            state.DISCOVERY_FAILED.set(provider.name, now)
             ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.models_discovery_failed',
-                                     f'провайдер «{provider.name}» не ответил на опрос моделей: {type(error).__name__}')
+                                     f'провайдер «{provider.name}» не ответил на опрос моделей: {type(error).__name__} '
+                                     f'(следующий опрос — не раньше чем через '
+                                     f'{state.SETTINGS.knowledge.models_failure_ttl_sec:g} с)')
             continue
+        state.DISCOVERY_FAILED.try_remove(provider.name)
         state.DISCOVERED.set(provider.name, state.ModelList(tuple(str(item) for item in names), now, on_miss))
         asked.add(provider.name)
     return asked
