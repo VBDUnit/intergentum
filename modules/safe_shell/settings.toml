@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль безопасной оболочки (архитектура модуля safe_shell §13).
+
+[module]
+name = "safe_shell"
+
+[limits]
+#@ title = { ru = "Таймаут тула run_shell_command, секунд", en = "Timeout of run_shell_command, seconds" }
+#@ help = { ru = "Значение, объявляемое менеджеру тулов; оператор переопределяет его в [tool_timeouts]. От 10 до 86400.", en = "The value declared to the tool manager; the operator overrides it in [tool_timeouts]. From 10 to 86400." }
+#@ default = 600
+tool_timeout_sec = 600
+
+[commands]
+#@ title = { ru = "Служебная подпапка команд у модулей", en = "Service folder of commands in modules" }
+#@ help = { ru = "Модули кладут в неё файлы своих команд; оболочка обходит папки загруженных модулей.", en = "Modules put their command files there; the shell walks the folders of loaded modules." }
+#@ default = ".safe_shell"
+folder = ".safe_shell"
+
+[texts]
+#@ title = { ru = "Банк служебных текстов (русский)", en = "Service texts bank (Russian)" }
+#@ default = "texts/ru.toml"
+bank_ru = "texts/ru.toml"
+#@ title = { ru = "Банк служебных текстов (английский)", en = "Service texts bank (English)" }
+#@ default = "texts/en.toml"
+bank_en = "texts/en.toml"
+#@ title = { ru = "Вариантов каждого текста", en = "Variants of each text" }
+#@ default = 8
+variants = 8

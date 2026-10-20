@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Опора стенда модуля безопасной оболочки: настоящее ядро с менеджером тулов и настоящий модуль `modules/safe_shell`,
+загруженный явной дверью из набора одного модуля (зависимостей у модуля нет, арх §3). Файлы для команд стенд кладёт во
+временную папку и объявляет её аргументом `paths`.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import importlib
+import os
+import shutil
+import tempfile
+
+from tests.base import ROOT
+from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
+
+__all__ = ('ShellStandCase', 'MODULE')
+
+MODULE = 'safe_shell'
+BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
+SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
+_SET = []
+
+
+def module_set():
+    """Папка набора с копией модуля — одна на процесс тестов."""
+    if not _SET:
+        import atexit
+        folder = tempfile.mkdtemp(prefix='fmaos-safe-shell-')
+        atexit.register(shutil.rmtree, folder, True)
+        shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        _SET.append(folder)
+    return _SET[0]
+
+
+class ShellStandCase(ToolsAsyncContractCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.kernel = self.make_tools_kernel()
+        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), {MODULE: {'critical': True}})
+        self.room_id, self.root = self.room(self.kernel)
+        self.module = importlib.import_module(f'modules.{MODULE}.main')
+        self.module_state = importlib.import_module(f'modules.{MODULE}.state')
+        self.work = os.path.realpath(self.tmp_dir())
+
+    def put(self, name, data):
+        with open(os.path.join(self.work, name), 'wb') as f:
+            f.write(data)
+
+    def read(self, name):
+        with open(os.path.join(self.work, name), 'rb') as f:
+            return f.read()
+
+    async def call(self, line, commands, paths=None):
+        """Вызвать `run_shell_command` и вернуть финальное сообщение его ленты."""
+        feeds = {}
+        launched = []
+
+        def grab(payload):
+            if launched and payload.activity_id == launched[0]:
+                feeds['feed'] = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(payload.activity_id).messages
+
+        self.subscribe(self.kernel, BEFORE_DELETE, grab, module='grab-shell')
+        arguments = [('line', line), ('commands', commands)]
+        if paths is not None:
+            arguments.append(('paths', paths))
+        launched.append(self.launch(self.kernel, self.root, 'run_shell_command', tuple(arguments)))
+        await self.wait_gone(self.kernel, launched[0])
+        return feeds['feed'][-1]
+
+    @staticmethod
+    def text_of(message):
+        return '\n'.join(chunk.text for chunk in message.chunks if hasattr(chunk, 'text'))
+
+    @staticmethod
+    def meta_of(message, name):
+        return {key.name: value for key, value in message.meta}.get(name)
