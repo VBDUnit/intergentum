@@ -18,7 +18,8 @@ import stat
 from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import check_bytes, check_path, close_handle, step_sanity, diag, read_window
 from kernel.acts.model import ActArgument, KIND_BARE, KIND_WRAPPED, PUBLIC, SYNC, ASYNC
-from kernel.acts.results import DirEntry, DriveInfo, FileInfo
+from kernel.acts.results import (DirEntry, DriveInfo, FileInfo, LINK_KIND_DIR, LINK_KIND_FILE, LINK_KIND_OTHER,
+                                 LINK_KIND_SYMLINK, LinkInfo)
 from sync.threads import run_blocking, run_blocking_acquire
 
 READ = ('filesystem', 'local')
@@ -70,6 +71,26 @@ def file_info(path):
         raise diag(error, path) from None
     return FileInfo(st.st_size, _local(st.st_mtime), _local(st.st_ctime), stat.S_ISDIR(st.st_mode),
                     stat.S_ISREG(st.st_mode), st.st_mode)
+
+
+def file_link_info(path):
+    """Имя без разыменования ссылок (`lstat`): вид имени и число имён файла; имени нет — `None`."""
+    try:
+        st = os.lstat(check_path(path))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as error:
+        raise diag(error, path) from None
+    mode = st.st_mode
+    if stat.S_ISLNK(mode):
+        kind = LINK_KIND_SYMLINK
+    elif stat.S_ISREG(mode):
+        kind = LINK_KIND_FILE
+    elif stat.S_ISDIR(mode):
+        kind = LINK_KIND_DIR
+    else:
+        kind = LINK_KIND_OTHER
+    return LinkInfo(kind, st.st_nlink)
 
 
 def file_rename(source, target):
@@ -373,6 +394,10 @@ async def file_append_async(path, data):
 async def file_info_async(path):
     return await run_blocking(file_info, path, sanity=step_sanity(STEP_DEADLINE))
 
+
+async def file_link_info_async(path):
+    return await run_blocking(file_link_info, path, sanity=step_sanity(STEP_DEADLINE))
+
 async def file_rename_async(source, target):
     return await run_blocking(file_rename, source, target, sanity=step_sanity(STEP_DEADLINE))
 
@@ -446,7 +471,7 @@ async def binary_check_filled_async(path, byte_value, chunk_size=CHUNK_SIZE):
 # --- обёртка актов, трогающих содержимое файлов: спросить менеджер блоков (арх 040 §6.2; концепт 010) ---
 
 #: Акты, трогающие СОДЕРЖИМОЕ файла, — обёрнутые: `(позиции аргументов-путей, изменяет ли файл)`; у сессии
-#: изменение зависит от режима (`'mode'`). Метаданные и папки (`fs.file.info/exists`, `fs.dir.*`) — голые.
+#: изменение зависит от режима (`'mode'`). Метаданные и папки (`fs.file.info/link_info/exists`, `fs.dir.*`) — голые.
 GUARDED = {
     act_names.FS_FILE_READ_ACT_NAME: ((0,), False), act_names.FS_FILE_WRITE_ACT_NAME: ((0,), True), act_names.FS_FILE_APPEND_ACT_NAME: ((0,), True),
     act_names.FS_FILE_RENAME_ACT_NAME: ((0, 1), True), act_names.FS_FILE_DELETE_ACT_NAME: ((0,), True), act_names.FS_FILE_SESSION_OPEN_ACT_NAME: ((0,), 'mode'),
@@ -495,6 +520,8 @@ def _acts(kernel=None):
         spec(act_names.FS_FILE_WRITE_ACT_NAME, file_write, WRITE, 'записать файл целиком', (P, D, ActArgument('overwrite', kind='bool'))),
         spec(act_names.FS_FILE_APPEND_ACT_NAME, file_append, WRITE, 'дописать в конец файла', (P, D)),
         spec(act_names.FS_FILE_INFO_ACT_NAME, file_info, READ, 'метаданные файла', (P,)),
+        spec(act_names.FS_FILE_LINK_INFO_ACT_NAME, file_link_info, READ, 'вид имени и число имён — без разыменования',
+             (P,)),
         spec(act_names.FS_FILE_RENAME_ACT_NAME, file_rename, WRITE, 'переименовать', (ActArgument('source', kind='path'),
                                                                     ActArgument('target', kind='path'))),
         spec(act_names.FS_FILE_DELETE_ACT_NAME, file_delete, WRITE, 'удалить файл', (P,)),

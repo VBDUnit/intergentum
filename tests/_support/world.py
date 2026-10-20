@@ -231,6 +231,16 @@ def remove(path):
     os.remove(path)
 
 
+def symlink(target, link):
+    """Символическая ссылка `link` → `target` (`os.symlink`)."""
+    os.symlink(target, link)
+
+
+def hard_link(source, link):
+    """Второе имя файла — жёсткая ссылка (`os.link`)."""
+    os.link(source, link)
+
+
 def walk(top):
     """Обход дерева каталогов (`os.walk`)."""
     return os.walk(top)

@@ -160,3 +160,51 @@ class FsStreamTest(ActsAsyncContractCase):
         with self.assertRaises(ActNotRegisteredError):
             get('fs.volume.create')
         self.assert_no_warnings(kernel)
+
+
+class LinkInfoTest(ActsAsyncContractCase):
+    """`fs.file.link_info` (письмо №7 пачки A сессии модулей, вердикт архитектора 20.10 — в ядро): сведения об имени
+    без разыменования ссылок — вид имени и число имён файла; имени нет — `None`."""
+
+    def setUp(self):
+        super().setUp()
+        self.dir = self.tmp_dir()
+        self.file = os.path.join(self.dir, 'report-1992.txt')
+        world.write_bytes(self.file, b'0905')
+        self.kernel = self.make_acts_kernel()
+
+    def _info(self, path):
+        with as_module('user'):
+            return self.kernel.acts.kernel_get_act_atomic('fs.file.link_info').run(path).value
+
+    def test_kinds_and_names(self):
+        from kernel.acts import results
+        bridge = os.path.join(self.dir, 'bridge')
+        world.symlink(self.file, bridge)
+        twin = os.path.join(self.dir, 'twin.txt')
+        self.assertEqual(self._info(self.file), (results.LINK_KIND_FILE, 1))
+        world.hard_link(self.file, twin)
+        info = self._info(self.file)
+        self.assertIs(type(info), results.LinkInfo)
+        self.assertEqual((info.kind, info.links), (results.LINK_KIND_FILE, 2))
+        self.assertEqual(self._info(bridge).kind, results.LINK_KIND_SYMLINK, 'ссылка не разыменовывается')
+        self.assertEqual(self._info(self.dir).kind, results.LINK_KIND_DIR)
+        with as_module('user'):
+            self.assertTrue(self.kernel.acts.kernel_get_act_atomic('fs.file.info').run(bridge).value.is_file,
+                            '`fs.file.info` по-прежнему разыменовывает')
+
+    def test_missing_name_is_none(self):
+        self.assertIsNone(self._info(os.path.join(self.dir, 'нет такого')))
+        self.assertIsNone(self._info(os.path.join(self.file, 'внутри файла')))
+
+    def test_registration_and_async_twin(self):
+        acts = self.kernel.acts
+        for name in ('fs.file.link_info', 'fs.file.link_info_async'):
+            act = acts.kernel_get_act_atomic(name)
+            self.assertEqual(act.kind, KIND_BARE)
+            self.assertEqual(tuple(act.categories), ('filesystem', 'local'))
+
+    async def test_async_twin_answers_the_same(self):
+        with as_module('user'):
+            result = await self.kernel.acts.kernel_get_act_atomic('fs.file.link_info_async').run_async(self.file)
+        self.assertEqual(result.value, self._info(self.file))

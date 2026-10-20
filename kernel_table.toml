@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "f388e5b888b3e1baad380ba93b27eab2"
+kernel_hash = "e781b76eaaf3ae4a5415c39be18d6a6d"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -25,7 +25,7 @@ kernel_hash = "f388e5b888b3e1baad380ba93b27eab2"
 "kernel/acts/builtin/block/watchers/linux.py" = "841140656cdd60d45eb3db3fdca84f33"
 "kernel/acts/builtin/block/watchers/windows.py" = "4e99ec3ea987841c20ed1f5158ef94d7"
 "kernel/acts/builtin/environment/__init__.py" = "25f7e49f060067eb90141455c99e23e8"
-"kernel/acts/builtin/fs/__init__.py" = "83b7a947868821a3475e1a6087570de4"
+"kernel/acts/builtin/fs/__init__.py" = "386b475492aa039fdea5f70ea56aae15"
 "kernel/acts/builtin/global/__init__.py" = "793a5ded0166b6edc9f76470e0ded33d"
 "kernel/acts/builtin/global/catalog.py" = "d24b2a0f57d24aa6ea1122dfd4bd200e"
 "kernel/acts/builtin/global/cluster.py" = "66490c0707e712afa22ef87d20b93b82"
@@ -41,9 +41,9 @@ kernel_hash = "f388e5b888b3e1baad380ba93b27eab2"
 "kernel/acts/guard.py" = "722fa725509b9bfd36a084ac2fcc7775"
 "kernel/acts/manager.py" = "146c1f0912a91562ac974d442e24575e"
 "kernel/acts/model.py" = "7fdf04a7a6f945f53215bbfe3c4d2af4"
-"kernel/acts/names.py" = "7ae2457328de6fadef2a315f57dea3ec"
+"kernel/acts/names.py" = "3921f32c88254cee9f6d957ef16e50f4"
 "kernel/acts/quarantine.py" = "605cd02141c16ddf3ad355b90c366bee"
-"kernel/acts/results.py" = "4674190a5b95193069728d00b8355103"
+"kernel/acts/results.py" = "eaa218cec405e2f5914dc5694c8872eb"
 "kernel/acts/scope.py" = "f74fafbf5b3236b9cd9ebb45fcc7f75c"
 "kernel/atomic.py" = "5acd23a958b11f9a248055193eed6dff"
 "kernel/blocks/__init__.py" = "d82522a367b03a660acf42d20c587c72"

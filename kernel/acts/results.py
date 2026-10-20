@@ -31,6 +31,13 @@ ProcessHandles = collections.namedtuple('ProcessHandles', 'process stdin stdout 
 #: `sys.process.list`: процесс машины — pid и имя всегда, жетон старта, родитель и путь — по запросу и по возможности.
 ProcessInfo = collections.namedtuple('ProcessInfo', 'pid name start parent path')
 
+#: `fs.file.link_info`: имя без разыменования ссылок — вид имени (`LINK_KIND_*`) и число имён файла.
+LinkInfo = collections.namedtuple('LinkInfo', 'kind links')
+LINK_KIND_FILE = 'file'
+LINK_KIND_DIR = 'dir'
+LINK_KIND_SYMLINK = 'link'
+LINK_KIND_OTHER = 'other'
+
 #: Все записи, которые граница типов пропускает и клонирует как записи (замкнутый перечень).
 RECORDS = frozenset((FileInfo, DirEntry, DriveInfo, LocalTime, PlatformInfo, MemoryInfo, FileStamp, ProcessHandles,
-                     ProcessInfo, MachinePassport))
+                     ProcessInfo, MachinePassport, LinkInfo))
