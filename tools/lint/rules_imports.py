@@ -302,6 +302,14 @@ DYNAMIC_IMPORT_FILES = ('kernel/acts/__init__.py', 'kernel/modules/loader.py')
 DYNAMIC_IMPORT_FUNCTIONS = {'kernel/workers/executor.py': ('resolve_callable',)}
 DYNAMIC_IMPORT_CALLS = ('importlib.import_module', '__import__', 'importlib.util.module_from_spec',
                         'importlib.util.spec_from_file_location')
+#: Загрузка кода по ПУТИ в модулях и их либах (решение архитектора 20.10; навык `modules` §11: потребитель волен
+#: импортировать и исполнять код служебных подпапок других модулей — команды `.safe_shell/`, просмотрщики `.gui/`,
+#: провайдеры `.search/`). Обхода запретов здесь нет: загружаемый файл лежит в папке модуля и сам проходит линтер (он
+#: идёт и по служебным подпапкам, `core.collect`). Загрузка по ИМЕНИ (`import_module`, `__import__`) — по-прежнему
+#: обход и по-прежнему нарушение; `import importlib` целиком — тоже: нужен только `importlib.util`.
+DYNAMIC_IMPORT_BY_PATH = ('importlib.util.module_from_spec', 'importlib.util.spec_from_file_location')
+DYNAMIC_IMPORT_BY_PATH_MODULE = 'importlib.util'
+DYNAMIC_IMPORT_BY_PATH_AREAS = (AREA_MODULES, AREA_MODULE_LIBS)
 
 
 def _check_dynamic_import_in_functions(unit, allowed_functions):
@@ -331,13 +339,16 @@ def _check_dynamic_import(unit):
         return []
     if unit.rel in DYNAMIC_IMPORT_FUNCTIONS:
         return _check_dynamic_import_in_functions(unit, DYNAMIC_IMPORT_FUNCTIONS[unit.rel])
+    by_path = unit.area in DYNAMIC_IMPORT_BY_PATH_AREAS
     out = []
     for node, name in _imports(unit.tree):
         if name.split('.')[0] == 'importlib':
+            if by_path and isinstance(node, ast.Import) and name == DYNAMIC_IMPORT_BY_PATH_MODULE:
+                continue
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DYNAMIC_IMPORT, f'import {name}'))
     for node in _calls(unit.tree):
         full = dotted(node.func) or (node.func.id if isinstance(node.func, ast.Name) else None)
-        if full in DYNAMIC_IMPORT_CALLS:
+        if full in DYNAMIC_IMPORT_CALLS and not (by_path and full in DYNAMIC_IMPORT_BY_PATH):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DYNAMIC_IMPORT, full))
     return out
 
