@@ -212,7 +212,7 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
     options = {'chunk_tokens': generation.chunk_tokens, 'streaming': provider.streaming, 'extra': provider.extra,
                'attempt': attempt, 'connect_timeout': generation.connect_timeout_sec,
                'read_timeout': generation.read_timeout_sec, 'parser': families.parser_flags(provider.family, quirks),
-               'headers': dict(provider.extra.get('headers') or {})}
+               'headers': dict(provider.extra.get('headers') or {}), 'transport': state.SETTINGS.transport.options()}
     begin = ctx.kernel_get_act_atomic(BEGIN)
     try:
         talon = (await begin.run_async(provider.family, provider.dialect, provider.base_url, model,

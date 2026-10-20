@@ -49,6 +49,18 @@ class GenerationSettings:
 
 
 @dataclasses.dataclass
+class TransportSettings:
+    step_margin_sec: float = 9
+    max_body_mb: float = 64
+    error_body_bytes: int = 0x1992
+
+    def options(self):
+        """Числа транспорта для опций актов: тело акта настроек не читает (навык `acts` §3 п.1)."""
+        return {'step_margin': float(self.step_margin_sec), 'max_body': int(self.max_body_mb * 1024 * 1024),
+                'error_body': int(self.error_body_bytes)}
+
+
+@dataclasses.dataclass
 class SamplingSettings:
     delta_decay: float = 0.8
     delta_snap: float = 0.05
@@ -89,6 +101,7 @@ class InferenceSettings:
     providers: dict[str, ProviderSettings] = dataclasses.field(default_factory=dict)
     models: dict[str, ModelSettings] = dataclasses.field(default_factory=dict)
     generation: GenerationSettings = dataclasses.field(default_factory=GenerationSettings)
+    transport: TransportSettings = dataclasses.field(default_factory=TransportSettings)
     render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
     thinking: ThinkingSettings = dataclasses.field(default_factory=ThinkingSettings)
     metrics: MetricsSettings = dataclasses.field(default_factory=MetricsSettings)

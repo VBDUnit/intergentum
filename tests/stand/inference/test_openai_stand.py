@@ -13,7 +13,7 @@ from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_ERROR
 from tests._support import world
 from tests.stand.inference._http_stub import HttpStub, Reply, sse_parts
-from tests.stand.inference._support import InferenceStandCase, MODULE, TESTER, as_module, toml_value
+from tests.stand.inference._support import BEGIN_ACT, InferenceStandCase, MODULE, TESTER, as_module, toml_value
 
 FIXTURES = os.path.join(os.path.dirname(__file__), 'fixtures')
 FAST = {('generation', 'retry_backoff_sec'): 0.01, ('generation', 'retry_max'): 1}
@@ -320,3 +320,53 @@ class ProxyChoiceTest(OpenAIStandCase):
                              'прокси провайдера — сильнее окружения')
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(transport.proxy_for('https://api.openai.com/v1', None))
+
+
+class ErrorBodyHeadTest(OpenAIStandCase):
+    """Сколько тела ответа с кодом ошибки читать — настройка `[transport].error_body_bytes`, не число в теле акта."""
+    OVERRIDES = {**FAST, ('transport', 'error_body_bytes'): 40}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        late_sign = '{"error":"' + 'x' * 60 + ' Error rendering prompt with jinja template"}'
+        self.stub.on('/v1/chat/completions', Reply(500, [late_sign], content_type='application/json'))
+
+    async def test_the_sign_past_the_head_is_not_seen(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.quiet()
+        self.assertEqual(list(self.notifications(self.kernel, 'inference.template_error')), [],
+                         'признак шаблона дальше прочитанного начала — не виден')
+        self.assertEqual(len([r for r in self.stub.requests if r[0] == 'POST']), 2, 'обычный сбой 5xx — повтор')
+
+
+class MaxBodyTest(OpenAIStandCase):
+    """Потолок тела в память — настройка `[transport].max_body_mb`; больше — отказ опроса, не падение генерации."""
+    LAB = {'model': ''}
+    OVERRIDES = {**FAST, ('transport', 'max_body_mb'): 0.0001}            # ≈ 105 байт: оба списка моделей больше
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/api/v0/models', Reply(200, [fixture('models_v0.json')], content_type='application/json'))
+        self.stub.on('/v1/models', Reply(200, [fixture('models.json')], content_type='application/json'))
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+
+    async def test_an_oversized_list_is_a_failed_discovery(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        ok = await self.wait_for(lambda: self.notifications(self.kernel, 'inference.models_discovery_failed'), 5.0)
+        self.assertTrue(ok, 'список больше потолка — опрос не удался')
+        await self.quiet()
+        self.assertEqual(list(self.notifications(self.kernel, 'modules.task_failed')), [], 'генерация не падает')
+
+
+class ActOptionsTest(OpenAIStandCase):
+    """Числа тела акта приходят опциями от модуля; без них акт отказывает, а не берёт своё."""
+
+    async def test_begin_without_transport_options_is_refused(self):
+        from kernel.acts.errors import ActRefusedValueError
+        with as_module(MODULE):
+            begin = self.kernel.acts.kernel_get_act_atomic(BEGIN_ACT)
+            with self.assertRaises(ActRefusedValueError):
+                await begin.run_async('OPENAI_CHAT', 'lmstudio', self.stub.base_url, 'qwen-905', '{}', {}, '')
+        self.assertEqual(self.stub.requests, [], 'до сети не дошло')

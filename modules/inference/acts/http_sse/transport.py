@@ -21,14 +21,12 @@ import ssl
 import urllib.parse
 import urllib.request
 
-#: Потолок тела ответа в память — умолчание `[limits].max_body_mb` модуля `net` (арх net §13: 64 МБ); пока поставщика
-#: `net` нет, транспорт держит его число сам.
-MAX_BODY = 64 * 1024 * 1024
-#: Сколько тела ответа с кодом ошибки читать (в оповещение уходит начало — `BODY_HEAD` ошибок провайдера).
-ERROR_BODY = 0x1992
-#: Кусок чтения потока «как есть» (`net.http_client.stream.next`).
-PIECE = 0x10000
 SCHEMES = ('http', 'https')
+
+
+class ResponseTooLargeError(OSError):
+    """Ответ мира больше потолка в память (тело целиком или строка потока): отказ, не усечение (`general-coding`
+    §4.2). Для вызывающего — сбой ответа мира, как обрыв."""
 
 
 class Opened:
@@ -42,17 +40,19 @@ class Opened:
         self.status = response.status
         self.headers = {name.casefold(): value for name, value in response.getheaders()}
 
-    def read_line(self):
-        """Строка потока без перевода строки; `None` — поток кончился."""
+    def read_line(self, limit):
+        """Строка потока без перевода строки; `None` — поток кончился; длиннее `limit` байт — отказ."""
         try:
-            line = self._response.readline(MAX_BODY)
+            line = self._response.readline(limit + 1)
         except http.client.HTTPException as error:
             raise ConnectionResetError(f'поток ответа оборван: {type(error).__name__}') from None
         if not line:
             return None
+        if len(line) > limit:
+            raise ResponseTooLargeError(f'строка потока ответа больше потолка {limit} байт')
         return line.decode('utf-8', errors='replace')
 
-    def read_piece(self, size=PIECE):
+    def read_piece(self, size):
         """Следующий кусок тела; пустые байты — тело кончилось."""
         try:
             return self._response.read1(size)
@@ -66,14 +66,14 @@ class Opened:
         except http.client.HTTPException:
             return b''
 
-    def read_all(self, limit=MAX_BODY):
-        """Тело целиком; больше потолка — отказ (усечения нет)."""
+    def read_all(self, limit):
+        """Тело целиком; больше потолка `limit` байт — отказ (усечения нет)."""
         try:
             body = self._response.read(limit + 1)
         except http.client.HTTPException as error:
             raise ConnectionResetError(f'тело ответа оборвано: {type(error).__name__}') from None
         if len(body) > limit:
-            raise ValueError(f'тело ответа больше потолка {limit} байт')
+            raise ResponseTooLargeError(f'тело ответа больше потолка {limit} байт')
         return body
 
     def close(self):
@@ -148,9 +148,10 @@ def open_response(method, url, headers, body, connect_timeout, read_timeout, pro
     return Opened(connection, response)
 
 
-def error_body(opened):
-    """Начало тела ответа с кодом ошибки — текстом (тело провайдера токенов не несёт; печатается только начало)."""
+def error_body(opened, size):
+    """Начало тела ответа с кодом ошибки — не больше `size` байт, текстом (тело провайдера токенов не несёт; печатается
+    только начало)."""
     try:
-        return opened.read_head(ERROR_BODY).decode('utf-8', errors='replace')
+        return opened.read_head(size).decode('utf-8', errors='replace')
     except OSError:
         return ''                                    # сервер оборвал и тело ошибки — код уже сказал главное

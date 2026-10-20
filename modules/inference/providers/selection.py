@@ -245,7 +245,7 @@ async def discover(ctx, providers, now, *, on_miss=False):
     asked = set()
     for provider in providers:
         options = {'extra': provider.extra, 'connect_timeout': generation.connect_timeout_sec,
-                   'read_timeout': generation.read_timeout_sec}
+                   'read_timeout': generation.read_timeout_sec, 'transport': state.SETTINGS.transport.options()}
         try:
             names = (await act.run_async(provider.family, provider.dialect, provider.base_url, options,
                                          provider.token)).value

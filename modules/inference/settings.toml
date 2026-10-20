@@ -103,6 +103,20 @@ watchdog_pause_grace_sec = 19
 #@ default = 92
 pause_queue_cap_mb = 92
 
+[transport]
+#@ title = { ru = "Запас шага сверх сроков сокета, с", en = "Step margin over socket timeouts, s" }
+#@ help = { ru = "Сколько ждать шаг акта сверх сроков соединения и чтения: сначала срабатывает сам сокет.", en = "How long to wait for an act step beyond the connect and read timeouts: the socket fires first." }
+#@ default = 9
+step_margin_sec = 9
+#@ title = { ru = "Потолок тела ответа в память, МБ", en = "Response body cap in memory, MB" }
+#@ help = { ru = "Список моделей и строка потока больше потолка — отказ, не усечение.", en = "A model list or a stream line above the cap is refused, not truncated." }
+#@ default = 64
+max_body_mb = 64
+#@ title = { ru = "Сколько тела ответа с ошибкой читать, байт", en = "Error response body to read, bytes" }
+#@ help = { ru = "По началу тела узнаётся вид ошибки (например, ошибка шаблона движка).", en = "The kind of error (e.g. an engine template error) is recognized by the start of the body." }
+#@ default = 6546
+error_body_bytes = 6546
+
 [render]
 #@ title = { ru = "Префикс текстового результата тула", en = "Text tool result prefix" }
 #@ help = { ru = "{tool} — имя тула, {args} — « (аргументы)» либо пусто.", en = "{tool} — tool name, {args} — ' (arguments)' or empty." }

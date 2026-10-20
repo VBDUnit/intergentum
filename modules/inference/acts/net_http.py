@@ -14,9 +14,16 @@ from modules.inference.acts.http_sse import transport
 from sync.base import deadline_sanity
 from sync.threads import run_blocking, run_blocking_acquire
 
-#: Срок клиентского запроса по умолчанию — `[client].request_timeout_sec` модуля `net` (арх net §13).
+# Числа ниже — умолчания настроек модуля `net` (арх net §13), не инференса: аргументами их передаёт потребитель `net`, а
+# у временного поставщика своих настроек нет. Модуль `net` заберёт их в свой `settings.toml` вместе с актами
+# (`docs_ru/dev/TZ/TZ_phase2/notes.md`, запись `[net]`).
+#: Срок клиентского запроса — `[client].request_timeout_sec` (аргумент акта может переопределить).
 REQUEST_TIMEOUT = 120
-#: Секунды сверх срока сокета на шаг в пуле.
+#: Потолок тела в память — `[limits].max_body_mb` (64 МБ); больше — стримом.
+MAX_BODY = 64 * 1024 * 1024
+#: Кусок чтения потока «как есть» (`stream.next`): 64 КБ — размер окна чтения сокета без лишних копий.
+PIECE = 0x10000
+#: Секунды сверх срока сокета на шаг в пуле: сначала срабатывает сам сокет.
 STEP_MARGIN = 9
 METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 
@@ -52,7 +59,7 @@ async def request(method, url, headers, body=b'', timeout=None):
     method, url, headers, body, timeout = _check(method, url, headers, body, timeout)
     opened = await _open(method, url, headers, body, timeout)
     try:
-        data = await run_blocking(opened.read_all, sanity=_sanity(timeout))
+        data = await run_blocking(opened.read_all, MAX_BODY, sanity=_sanity(timeout))
     finally:
         opened.close()
     return {'status': opened.status, 'headers': opened.headers, 'body': data}
@@ -68,7 +75,7 @@ async def stream_begin(method, url, headers, body=b'', timeout=None, *, quaranti
 async def stream_next(talon, *, quarantine):
     """Следующий кусок тела → `{data, done}`; `done` — тело кончилось (талон ещё жив — закрыть `finish`)."""
     opened, timeout = quarantine.by_talon(talon)
-    data = await run_blocking(opened.read_piece, sanity=_sanity(timeout))
+    data = await run_blocking(opened.read_piece, PIECE, sanity=_sanity(timeout))
     return {'data': data, 'done': not data}
 
 
