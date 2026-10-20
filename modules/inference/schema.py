@@ -30,6 +30,8 @@ class ModelSettings:
     max_output: int = 0
     tools_placement: str = ''
     continuation_style: str = ''
+    #: Рекомендованная выборка — запись оператора про модель (слой выше карточки, арх §7.1а).
+    sampling: dict[str, float] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -89,6 +91,8 @@ class ThinkingSettings:
 class KnowledgeSettings:
     models_ttl_sec: float = 905
     models_failure_ttl_sec: float = 19
+    #: Пользовательские файлы карточек моделей (абсолютные пути) — стоят раньше встроенной базы (арх §4.1).
+    card_files: list[str] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass

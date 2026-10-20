@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Эффективные параметры сэмплинга (арх инференса §7.1а; канон v26.57 — слои и надбавка вычислением): регулировка
-агента (лента, наследуется) ← `[providers.*].sampling` (явный выбор оператора) ← запись оператора про модель ←
-встроенная карточка (заход 2.2в) ← не передаётся; поверх действующего — надбавка `sampling.<параметр>_delta` (только
+агента (лента, наследуется) ← `[providers.*].sampling` (явный выбор оператора) ← запись оператора про модель
+`[models.<имя>].sampling` ← карточка модели (рекомендованная выборка производителя) ← не передаётся; две последние —
+слитой карточкой `ModelInfo.sampling` (`providers/knowledge.py`); поверх действующего — надбавка `sampling.<параметр>_delta` (только
 своя лента, затухание по ответам агента ниже неё — `agents/regulations.py`). Эффективное — `clamp(база + надбавка)`:
 клампится результат, не надбавка. Мусор (не число, NaN, ±бесконечность) отбрасывается с WARNING — генерация едет без
 него. Белый список диалекта режет поля, которых диалект не терпит; отрезанный параметр регулировки — WARNING разово на
@@ -36,9 +37,10 @@ def _number(ctx, agent_id, source, value):
     return None
 
 
-def effective(ctx, agent_id, regs, provider, quirks, messages):
+def effective(ctx, agent_id, regs, provider, quirks, messages, info):
     """Словарь «параметр → значение» в порядке таблицы параметров; пусто — сэмплинг провайдеру не передаётся.
-    `regs` — свёртка регулировок агента, `messages` — снимок его ленты (затухание надбавки)."""
+    `regs` — свёртка регулировок агента, `messages` — снимок его ленты (затухание надбавки), `info` — слитая карточка
+    модели (выборка оператора про модель и карточки; проверена при загрузке)."""
     out = {}
     for spec in state.SAMPLING:
         name = regulations.SAMPLING_PREFIX + spec.name
@@ -46,6 +48,8 @@ def effective(ctx, agent_id, regs, provider, quirks, messages):
         own = False
         if spec.name in provider.sampling:
             base = _number(ctx, agent_id, f'[providers.{provider.name}].sampling.{spec.name}', provider.sampling[spec.name])
+        elif spec.name in info.sampling:
+            base = info.sampling[spec.name]
         found, value = regs.try_get(name)
         if found:
             value = _number(ctx, agent_id, name, value)

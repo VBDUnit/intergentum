@@ -19,7 +19,7 @@ from modules.inference import state
 from modules.inference.agents import regulations
 from modules.inference.build import sampling
 from modules.inference.public import adjust, api
-from modules.inference.providers import selection
+from modules.inference.providers import knowledge, selection
 
 TAB = 'inference'
 LANGUAGES = ('ru', 'en')
@@ -97,7 +97,7 @@ def _typed(default, value):
     return value
 
 
-def _setting(path, default, regs, messages, provider, quirks, context):
+def _setting(path, default, regs, messages, provider, quirks, info, context):
     param = _param(path)
     raw = regs.raw()
     found = param in raw and regs.source(param) == regulations.SOURCE_AGENT
@@ -119,7 +119,7 @@ def _setting(path, default, regs, messages, provider, quirks, context):
                 'source': 'own' if found else 'base'}
     if path == DRIFT_PATH:
         return {'value': _drift(regs, messages), 'readonly': True, 'note': _text('note.drift', context)}
-    base = _base(path, provider)
+    base = _base(path, provider, info)
     out = {'source': 'own' if found else 'base'}
     if base is not None:
         out['base'] = _typed(default, base)
@@ -143,12 +143,14 @@ def _number_or_text(text):
         return text
 
 
-def _base(path, provider):
+def _base(path, provider, info):
+    """База параметра: провайдер, затем рекомендованная выборка слитой карточки (запись оператора, карточка)."""
     if provider is None:
         return None
     parameter = _parameter(path)
     if parameter is not None:
-        return provider.sampling.get(parameter)
+        value = provider.sampling.get(parameter)
+        return value if value is not None or info is None else info.sampling.get(parameter)
     if path == BIAS_PATH:
         return provider.sampling.get(sampling.LOGIT_BIAS)
     if path == MODE_PATH:
@@ -170,15 +172,16 @@ def _context_of(activity_id):
     ctx = state.CTX
     regs = regulations.of(ctx, activity_id)
     candidates, _reason = selection.chain(ctx, regs)
-    provider = candidates[0][0] if candidates else None
+    provider, model = candidates[0] if candidates else (None, None)
     quirks = state.DIALECTS.get(provider.dialect) if provider is not None else None
-    return regs, ctx.kernel_get_feed_snapshot_non_atomic(activity_id).messages, provider, quirks
+    info = knowledge.model_info(state.SETTINGS, quirks, model, state.CARDS) if quirks is not None else None
+    return regs, ctx.kernel_get_feed_snapshot_non_atomic(activity_id).messages, provider, quirks, info
 
 
 async def gui_activity_settings_get(activity_id, tab, context):
     _tab(tab)
-    regs, messages, provider, quirks = _context_of(activity_id)
-    return {path: _setting(path, default, regs, messages, provider, quirks, context)
+    regs, messages, provider, quirks, info = _context_of(activity_id)
+    return {path: _setting(path, default, regs, messages, provider, quirks, info, context)
             for path, default in state.GUI_TEMPLATE.items()}
 
 
@@ -186,13 +189,13 @@ async def gui_activity_setting_get(activity_id, tab, key, context):
     _tab(tab)
     if key not in state.GUI_TEMPLATE:
         raise ValueError(f'настройки «{key}» на вкладке «{TAB}» нет')
-    regs, messages, provider, quirks = _context_of(activity_id)
-    return _setting(key, state.GUI_TEMPLATE[key], regs, messages, provider, quirks, context)
+    regs, messages, provider, quirks, info = _context_of(activity_id)
+    return _setting(key, state.GUI_TEMPLATE[key], regs, messages, provider, quirks, info, context)
 
 
 async def gui_activity_settings_set(activity_id, tab, changes, reset, context):
     _tab(tab)
-    _regs, _messages, provider, quirks = _context_of(activity_id)
+    _regs, _messages, provider, quirks, _info = _context_of(activity_id)
     out = {}
     values = {}
     for path, value in dict(changes or {}).items():

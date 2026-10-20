@@ -47,6 +47,8 @@ EVENTS = None
 BANKS = ConcurrentDict('inference-metric-banks')
 PROVIDER_STATS = ConcurrentDict('inference-provider-stats')
 SAMPLING = ()
+#: Карточки моделей (`providers/knowledge.py::Card`) по порядку сопоставления: пользовательские, затем встроенные.
+CARDS = ()
 DROPPED = ConcurrentDict('inference-sampling-dropped')
 DISCOVERED = ConcurrentDict('inference-discovered-models')
 DISCOVERY_FAILED = ConcurrentDict('inference-discovery-failed')
@@ -66,7 +68,7 @@ CLOSING = Atomic(0)
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
-    global PROVIDER_STATS, SAMPLING, DROPPED, DISCOVERED, DISCOVERY_FAILED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
+    global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
     global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG, CLOSING
     CTX = None
     SETTINGS = None
@@ -82,6 +84,7 @@ def reset():
     BANKS = ConcurrentDict('inference-metric-banks')
     PROVIDER_STATS = ConcurrentDict('inference-provider-stats')
     SAMPLING = ()
+    CARDS = ()
     DROPPED = ConcurrentDict('inference-sampling-dropped')
     DISCOVERED = ConcurrentDict('inference-discovered-models')
     DISCOVERY_FAILED = ConcurrentDict('inference-discovery-failed')

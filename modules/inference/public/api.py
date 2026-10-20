@@ -33,7 +33,7 @@ def inference_get_provider_for(activity_id):
         return {'provider': None, 'model': None, 'reason': reason}
     provider, model = candidates[0]
     quirks = state.DIALECTS.get(provider.dialect)
-    info = knowledge.model_info(state.SETTINGS, quirks, model) if quirks is not None else None
+    info = knowledge.model_info(state.SETTINGS, quirks, model, state.CARDS) if quirks is not None else None
     return {'provider': provider.name, 'model': model, 'family': provider.family, 'dialect': provider.dialect,
             'placement': provider.placement, 'streaming': provider.streaming, 'advertise': provider.advertise,
             'context_window': info.context_window if info else knowledge.DEFAULT_CONTEXT_WINDOW,

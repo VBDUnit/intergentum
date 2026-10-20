@@ -148,7 +148,7 @@ def _pick_model(ctx, provider, conditions, target):
 
 
 def _card(name, quirks):
-    info = knowledge.model_info(state.SETTINGS, quirks, name) if quirks is not None else None
+    info = knowledge.model_info(state.SETTINGS, quirks, name, state.CARDS) if quirks is not None else None
     card = {'name': name}
     if info is not None:
         card.update(context_window=info.context_window, max_output=info.max_output,

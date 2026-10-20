@@ -76,6 +76,20 @@ def add_dialect(name, **quirks):
         stream.write(f'\n[{name}]\n{body}\n')
 
 
+def add_card(match, source='https://example.org/stand-card', **fields):
+    """Тестовая карточка в конце встроенной базы копии модуля (`data/models.toml`; одна копия на процесс — карточка с
+    теми же шаблонами дописывается раз). `fields` — прочие поля карточки (`sampling`, `note`)."""
+    path = os.path.join(module_set(), MODULE, 'data', 'models.toml')
+    with open(path, encoding='utf-8') as stream:
+        text = stream.read()
+    head = f'match = {toml_value(list(match))}'
+    if head in text:
+        return
+    body = '\n'.join(f'{key} = {toml_value(value)}' for key, value in {'source': source, **fields}.items())
+    with open(path, 'a', encoding='utf-8') as stream:
+        stream.write(f'\n[[cards]]\n{head}\n{body}\n')
+
+
 def toml_value(value):
     """Значение TOML одной строкой (строки, числа, логика, списки, словари — встроенными таблицами)."""
     if isinstance(value, bool):
@@ -126,15 +140,21 @@ class InferenceStandCase(SnapshotsAsyncContractCase):
     #: Замены значений стоковых секций `{('секция', 'ключ'): значение}`; строки секции `[providers.dummy]`.
     OVERRIDES = None
     PROVIDER = ''
+    #: Модель провайдера по умолчанию (`default_model` дамми).
+    MODEL = 'dummy-model'
     #: Тестовые диалекты: имя → поля `DialectQuirks`.
     DIALECTS = {}
+    #: Тестовые карточки встроенной базы: словари аргументов `add_card`, по порядку (частное — выше общего).
+    CARDS = ()
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
         for name, quirks in self.DIALECTS.items():
             add_dialect(name, **quirks)
+        for card in self.CARDS:
+            add_card(**card)
         self.write_settings(self.SCRIPT, extra=self.EXTRA, tail=self.SETTINGS_TAIL, overrides=self.OVERRIDES,
-                            provider=self.PROVIDER)
+                            provider=self.PROVIDER, model=self.MODEL)
         self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS)
         self.acts = self.kernel.activities
         self.requests = []

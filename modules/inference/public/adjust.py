@@ -11,7 +11,7 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
 from modules.inference import state
 from modules.inference.agents import regulations
-from modules.inference.providers import selection
+from modules.inference.providers import knowledge, selection
 from modules.inference.public import api
 
 MODE_DELETE = 'delete'
@@ -67,12 +67,18 @@ def inference_reset(activity_id, names, mode):
 
 def inference_get_effective(activity_id):
     """Действующие параметры агента со слоями: параметр → (значение, источник) — `agent` / `ancestor` / `provider` /
-    `none`; надбавка — с затуханием."""
+    `model` / `card` / `none`; надбавка — с затуханием."""
     api.agent_activity(activity_id)
     ctx = state.CTX
     regs = regulations.of(ctx, activity_id)
     candidates, _reason = selection.chain(ctx, regs)
-    base = regulations.defaults(candidates[0][0] if candidates else None)
+    provider, model = candidates[0] if candidates else (None, None)
+    base = {name: (value, regulations.SOURCE_PROVIDER) for name, value in regulations.defaults(provider).items()}
+    quirks = state.DIALECTS.get(provider.dialect) if provider is not None else None
+    if quirks is not None:
+        info = knowledge.model_info(state.SETTINGS, quirks, model, state.CARDS)
+        for name, value in info.sampling.items():
+            base.setdefault(regulations.SAMPLING_PREFIX + name, (value, info.sampling_sources[name]))
     messages = ctx.kernel_get_feed_snapshot_non_atomic(activity_id).messages
     out = {}
     for name in regulations.names():
@@ -83,8 +89,8 @@ def inference_get_effective(activity_id):
         found, value = regs.try_get(name)
         if found:
             out[name] = (value, regs.source(name))
-        elif base.get(name) is not None:
-            out[name] = (base[name], regulations.SOURCE_PROVIDER)
+        elif name in base:
+            out[name] = base[name]
         else:
             out[name] = (None, regulations.SOURCE_NONE)
     return out
@@ -99,6 +105,7 @@ FUNCTIONS = (
      'отменить регулировку параметров агента: delete — удалить из своей регулировки, default — закрепить текущее '
      'умолчание модуля', 'atomic'),
     ('inference_get_effective', inference_get_effective,
-     'действующие параметры инференса агента со слоями: параметр → (значение, источник agent/ancestor/provider/none)',
+     'действующие параметры инференса агента со слоями: параметр → (значение, источник '
+     'agent/ancestor/provider/model/card/none)',
      'non_atomic'),
 )

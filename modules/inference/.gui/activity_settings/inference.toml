@@ -31,8 +31,8 @@ economy_level = 0
 max_tokens_per_answer = 8192
 
 #@ title = { ru = "Сэмплинг", en = "Sampling" }
-#@ help.ru = "Своё значение агента затеняет базу провайдера; «вернуть» — снова база провайдера."
-#@ help.en = "The agent's own value shadows the provider's base; “reset” brings the provider's base back."
+#@ help.ru = "Своё значение агента затеняет базу; «вернуть» — снова база: провайдер, запись оператора о модели или рекомендация производителя модели."
+#@ help.en = "The agent's own value shadows the base; “reset” brings the base back: the provider, the operator's record of the model or the model maker's recommendation."
 [sampling]
 
 #@ title = { ru = "Температура", en = "Temperature" }

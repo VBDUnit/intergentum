@@ -172,7 +172,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
                                  f'провайдер «{provider.name}»: семейство {provider.family} / диалект '
                                  f'{provider.dialect} не поддержаны этой сборкой модуля')
         return None
-    info = knowledge.model_info(state.SETTINGS, quirks, model)
+    info = knowledge.model_info(state.SETTINGS, quirks, model, state.CARDS)
     if state.SETTINGS.agents.tell_self:
         self_info.tell(ctx, agent_id, regs, provider, model)
     request, reason, anchor, messages = _build(ctx, agent_id, provider, model, quirks, info, failed_at)
@@ -184,7 +184,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
         return None
     if failed_at is not None and anchor == failed_at:
         return None
-    effective = sampling.effective(ctx, agent_id, regs, provider, quirks, messages)
+    effective = sampling.effective(ctx, agent_id, regs, provider, quirks, messages, info)
     if effective:
         request['sampling'] = effective
     limit = sampling.max_tokens(regs)
