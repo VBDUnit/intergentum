@@ -51,6 +51,9 @@ FIXTURES_PREFIX = 'tests/lint/'
 EXTERNAL_DIR = 'external_environment'
 #: Папка либ модуля (навык `modules` §3): `modules/<модуль>/lib/<либа>/…` — область либ.
 LIB_DIR = 'lib'
+#: Папка тел актов модуля — `modules/<модуль>/acts/**` (навык `modules` §2, шаг 5 `init`; навык `acts` §8): дверь
+#: модуля наружу, как `kernel/acts/builtin/` у ядра. Внешний мир в ней — норма; остальные правила модулей действуют.
+ACTS_DIR = 'acts'
 EXTERNAL_FILE_MARK = '# external-environment'
 FRAGMENT_BEGIN = '# begin-external-environment-fragment'
 FRAGMENT_END = '# end-external-environment-fragment'
@@ -241,6 +244,12 @@ def is_external_rel(rel):
     """Файл модуля лежит в папке внешней среды (на любой глубине)."""
     parts = rel.split('/')
     return parts[0] == AREA_MODULES and EXTERNAL_DIR in parts[:-1]
+
+
+def is_module_act_body_rel(rel):
+    """Файл лежит в папке тел актов модуля: `modules/<модуль>/acts/**`."""
+    parts = rel.split('/')
+    return len(parts) >= 4 and parts[0] == AREA_MODULES and parts[2] == ACTS_DIR
 
 
 def is_module_lib_rel(rel):

@@ -5,7 +5,7 @@
 Три запрета канона, которые видны по тексту программы: многопоточность мимо слоя примитивов, внешний
 мир мимо актов, сторонние пакеты. Исключения — только названные каноном и оформленные областью:
 `sync/` (сам слой примитивов), `kernel/acts/builtin/` (тела встроенных актов — единственная дверь
-наружу), `tools/` и `tests/` (оснастка разработки: вердикт архитектора фазы 0, заход 01).
+наружу), `modules/<модуль>/acts/` (тела актов модуля — его дверь наружу, навык `modules` §2), `tools/` и `tests/` (оснастка разработки: вердикт архитектора фазы 0, заход 01).
 """
 import ast
 import sys
@@ -14,7 +14,7 @@ from tools.lint import outside_world_whitelist as whitelist
 from tools.lint.core import (
     AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_LAUNCH, AREA_MODULE_LIBS, AREA_MODULES, AREA_SYNC, AREA_TESTS, ALL_AREAS,
     SYSTEM_AREAS,
-    Rule, Violation, dotted, import_nodes, is_under,
+    Rule, Violation, dotted, import_nodes, is_module_act_body_rel, is_under,
 )
 
 #: Области, где код системы живёт по полным правилам: без голых потоков и без двери наружу мимо актов.
@@ -217,7 +217,10 @@ def _is_world_module(name):
 def _check_outside_world(unit):
     """Четыре слоя одного запрета: импорт модуля внешнего мира; `os` вне чистых функций путей; вызовы-двери и
     встроенные `open`/`input`; потоки процесса. Исключений в диагностике нет — всё внешнее идёт актами; сторона без
-    ядра и прочие места мимо актов — только поимённым белым списком (функция, не файл; `outside_world_whitelist`)."""
+    ядра и прочие места мимо актов — только поимённым белым списком (функция, не файл; `outside_world_whitelist`).
+    Тела актов модуля (`modules/<модуль>/acts/**`) — сами акты: внешний мир в них и есть их работа."""
+    if is_module_act_body_rel(unit.rel):
+        return []
     out = []
     for node, name in _imports(unit.tree):
         if _is_world_module(name):
