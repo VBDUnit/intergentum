@@ -425,6 +425,7 @@ class _Parser:
         имя = self._advance().value
         self._expect_op("(")
         параметры = []
+        увиденные = set()        # проверка повтора — по множеству: по списку она квадратична
         while not self._at_op(")"):
             if self._at_op("*") or self._at_op("**"):
                 # ⚠ Расхождение ТОЛЬКО если за звёздочкой идёт имя: `def f(*args)` — верный
@@ -445,7 +446,7 @@ class _Parser:
             if not self._at_type(Tok.NAME):
                 self._error("invalid syntax: expected a parameter name", p)
             имя_параметра = self._advance().value
-            if имя_параметра in параметры:
+            if имя_параметра in увиденные:
                 # Иначе второй параметр молча затёр бы первый, и вызов повёл бы себя
                 # непонятно: ошибка вылезла бы внутри тела, далеко от причины.
                 self._error("duplicate argument '%s' in function definition" % имя_параметра, p)
@@ -455,6 +456,7 @@ class _Parser:
                     "default values for parameters are blocked here: pass every argument "
                     "explicitly", p)
             параметры.append(имя_параметра)
+            увиденные.add(имя_параметра)
             if not self._at_op(","):
                 break
             self._advance()

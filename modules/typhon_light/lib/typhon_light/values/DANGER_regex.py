@@ -307,6 +307,12 @@ def stream_finditer(serotonin, program, subject, source, pos=0, endpos=None):
 _REPL_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "v": "\v", "f": "\f", "a": "\a", "b": "\b"}
 
 
+def _длина_отрезка(начало, конец):
+    """Длина отрезка [начало, конец). Отдельной функцией — чтобы разность позиций не
+    попадала в присваивание переменной, участвующей в списании."""
+    return конец - начало
+
+
 def _expand(serotonin, template, m):
     """Развернуть шаблон замены для sub: \\g<имя|номер>, \\номер (1–2 цифры), \\\\, \\n/\\t/…
     Неизвестный буквенный эскейп — чистая ошибка (как re.error «bad escape»), не молчание."""
@@ -332,15 +338,25 @@ def _expand(serotonin, template, m):
             close = template.find(">", i + 2)
             if close == -1:
                 _value_error("missing >, unterminated name")
+            # Поиск «>» уже пробежал имя: платим за его длину до среза и до разбора, а не одной
+            # единицей за весь оборот — имя группы задаёт скрипт, и оно бывает любой длины.
+            длина = _длина_отрезка(i + 2, close)
+            serotonin.stress(1)
+            serotonin.stress_magnitude(длина, _ТЕКСТ_БИТ)
+            serotonin.stress(длина)
             ref = template[i + 2:close]
             if ref == "":
                 _value_error("missing group name")
-            key = int(ref) if ref.lstrip("-").isdigit() else ref
+            цифры = ref.lstrip("-")
+            if цифры.isdecimal() and len(цифры) > 9:
+                # номер длиннее девяти цифр больше любого числа групп; int() над ним не нужен
+                _value_error("no such group")
+            key = int(ref) if цифры.isdecimal() else ref
             out.append(_group_value(serotonin, m, _group_index(m, key)) or "")
             i = close + 1
-        elif c.isdigit():                               # \номер — 1 или 2 цифры
+        elif c.isdecimal():                               # \номер — 1 или 2 цифры
             j = i + 1
-            if j < n and template[j].isdigit():
+            if j < n and template[j].isdecimal():
                 j += 1
             num = int(template[i:j])
             out.append(_group_value(serotonin, m, _group_index(m, num)) or "")

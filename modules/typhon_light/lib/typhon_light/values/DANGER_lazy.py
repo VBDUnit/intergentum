@@ -105,8 +105,12 @@ def make_finditer(program, subject, source, pos=0, endpos=None):
 
 
 def range_len(value):
-    """Число элементов range без материализации: len(питон-range) — O(1) формула, не построение."""
-    return len(range(value.a, value.b, value.c))
+    """Число элементов range без материализации: len(питон-range) — O(1) формула, не построение.
+    Длина шире машинного целого — чистый отказ, как OverflowError в Python, а не сбой."""
+    try:
+        return len(range(value.a, value.b, value.c))
+    except OverflowError:
+        raise TyphonError(ErrorKind.VALUE, "Python int too large to convert to C ssize_t")
 
 
 def range_nonempty(value):
@@ -162,16 +166,17 @@ def _stream_zip(serotonin, sources):
     if not iters:                            # zip() без источников — пустой поток
         return
     while True:
+        # Контейнер и его ширина — разные страхи, отдельные списания. Платим ДО сборки ряда,
+        # по его ширине наперёд: ряд, оборвавшийся на исчерпанном источнике, тоже работа.
+        serotonin.stress(1)                              # сам кортеж-строка
+        serotonin.stress_magnitude(len(iters), _ПОРОГ_РЯДА)  # гейт по ширине ряда
+        serotonin.stress(len(iters))                     # по слоту (ссылки, не копии)
         row = []
         for it in iters:
             try:
                 row.append(next(it))
             except StopIteration:
                 return                       # кратчайший источник исчерпан — конец
-        # Контейнер и его ширина — разные страхи, отдельные списания.
-        serotonin.stress(1)                              # сам кортеж-строка
-        serotonin.stress_magnitude(len(row), _ПОРОГ_РЯДА)  # гейт по ширине ряда
-        serotonin.stress(len(row))                       # по слоту (ссылки, не копии)
         yield tuple(row)
 
 

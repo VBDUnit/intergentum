@@ -105,6 +105,10 @@ import builtins as _питон_встройки
 _ВСТРОЙКИ_PYTHON = frozenset(dir(_питон_встройки))
 
 
+# Длина имени, до которой поиск по таблицам считается частью шага (см. `_плата_за_имя`).
+_ИМЯ_ДЁШЕВО = 64
+
+
 def _имя_не_найдено(имя, позиция):
     """Отказ на имя, которого нет в языке: либо опечатка, либо запрещённая встройка Python.
 
@@ -240,7 +244,11 @@ class Evaluator:
             raise TyphonError(ErrorKind.SYNTAX,
                               "'global' at module level has no effect: every name here is already global. Use it INSIDE a function to write to an outer name", stmt.pos)
         кадр = self._кадры[-1]
+        # Число имён в объявлении задано текстом, а исполняется объявление на каждом вызове:
+        # платим за список имён каждый раз, а не одну единицу за узел.
+        self.serotonin.stress(len(stmt.names))
         for имя in stmt.names:
+            self._плата_за_имя(имя)
             if имя in кадр["имена"]:
                 # Именно ПРИСВОЕНО, а не «числится присваиваемым»: список локальных
                 # собирается заранее по всему телу, и сверка с ним ругалась бы на
@@ -264,6 +272,8 @@ class Evaluator:
                 "%s() takes %d positional argument(s) but %d were given"
                 % (функция.имя, len(функция.параметры), len(аргументы)), pos)
 
+        self.serotonin.stress(1)                              # пол: плата за сам вызов
+        self.serotonin.stress(len(функция.параметры))         # раскладка аргументов по именам
         локальные = dict(zip(функция.параметры, аргументы))
         # Имена, которым в теле ПРИСВАИВАЮТ, считаются локальными с самого начала — как в
         # Python, где это решает компилятор. Без предварительного сбора рецепт про `global`
@@ -272,6 +282,10 @@ class Evaluator:
         if функция.присваиваемые is None:
             функция.присваиваемые = frozenset(self._имена_присваиваемые(функция.тело))
         присваиваемые = функция.присваиваемые
+        # Множество локальных собирается заново на КАЖДЫЙ вызов, и его размер задан телом, а не
+        # работой вызова: функция с тысячами присваиваний и `return` в первой строке иначе
+        # копировала бы тысячи имён за копейки на вызов.
+        self.serotonin.stress(len(присваиваемые))
         self._кадры.append({"локальные": set(функция.параметры) | присваиваемые,
                             "глобальные": set(),
                             "имена": локальные})
@@ -311,6 +325,10 @@ class Evaluator:
             стек = [узел]
             while стек:
                 у = стек.pop()
+                # Обход платит сам за каждый узел: тело уже оплачено разбором, но слой на это не
+                # полагается — `def` в цикле создаёт новую функцию на каждом проходе, и обход
+                # без платы повторялся бы на каждой.
+                self.serotonin.stress(1)
                 if isinstance(у, list):
                     стек.extend(у)
                     continue
@@ -323,6 +341,7 @@ class Evaluator:
 
         def обойти(узлы):
             for узел in узлы:
+                self.serotonin.stress(1)                      # пол за инструкцию
                 if isinstance(узел, ast.FunctionDef):
                     continue
                 if isinstance(узел, ast.Assign):
@@ -434,6 +453,7 @@ class Evaluator:
 
     def _assign_to(self, target, value):
         if isinstance(target, ast.Name):
+            self._плата_за_имя(target.id)
             # Внутри функции присваивание создаёт ЛОКАЛЬНУЮ — как в Python. Писать наружу
             # можно только объявив `global`.
             #
@@ -566,7 +586,16 @@ class Evaluator:
     def _const(self, node):
         return node.value                 # True / False / None
 
+    def _плата_за_имя(self, имя):
+        """Поиск имени в таблицах сравнивает строку целиком, если ключ — другой объект с тем же
+        текстом (у каждого вхождения имени в исходнике свой объект). Обычное имя короче порога и
+        не стоит ничего сверх шага; длинное платит за свою длину на КАЖДОМ обращении — иначе
+        имя в мегабайт читалось бы в цикле за единицу."""
+        if len(имя) > _ИМЯ_ДЁШЕВО:
+            self.serotonin.stress(len(имя))
+
     def _name(self, node):
+        self._плата_за_имя(node.id)
         if node.id in self.names:
             if node.id in self.input_reads:
                 self.input_reads[node.id] += 1      # обращение к входной переменной (учёт доступа)
@@ -810,6 +839,8 @@ class Evaluator:
         obj = attr_node.value
         # Статический метод типа: ИмяТипа.attr(...), где имя НЕ затенено переменной (float.fromhex,
         # dict.fromkeys). Имя типа не материализуется как значение — ловим паттерн здесь.
+        if isinstance(obj, ast.Name):
+            self._плата_за_имя(obj.id)
         if isinstance(obj, ast.Name) and obj.id not in self.names and builtins.has_statics(obj.id):
             impl = builtins.static_lookup(obj.id, attr_node.attr)
             if impl is None:
@@ -840,6 +871,7 @@ class Evaluator:
     def _call_named(self, name_node, arg_nodes, kw_nodes):
         # имя как функция. Переменная-значение функцией не является; иначе ищем встроенную (слой 6).
         name = name_node.id
+        self._плата_за_имя(name)
         # Свои подпрограммы ищем ПЕРВЫМИ: имя функции не живёт в пространстве имён, поэтому
         # переменная с тем же именем её не затеняет и наоборот.
         функция = self.функции.get(name)
@@ -908,19 +940,28 @@ class Evaluator:
         if i == len(generators):
             emit()                                   # все «for» пройдены — выпускаем элемент
             return
-        gen = generators[i]
-        items = ops.iter_stream(self.serotonin, self.eval_node(gen.iter))
-        for item in items:
-            self._assign_to(gen.target, item)
-            keep = True
-            for cond in gen.ifs:                     # все if должны быть истинны (с обрывом)
-                if not ops.truthiness(self.serotonin, self.eval_node(cond)):
-                    keep = False
-                    break
-            if keep:
-                self._comp_loop(generators, i + 1, emit)
+        # Каждый следующий «for» включения — уровень вложенности, как вложенный цикл: та же
+        # глубина и та же экспонента. Без неё тысяча «for» подряд упиралась в стену стека
+        # Python раньше, чем в серотонин.
+        self.depth += 1
+        try:
+            self.serotonin.stress(depth_cost(self.depth))
+            gen = generators[i]
+            items = ops.iter_stream(self.serotonin, self.eval_node(gen.iter))
+            for item in items:
+                self._assign_to(gen.target, item)
+                keep = True
+                for cond in gen.ifs:                     # все if должны быть истинны (с обрывом)
+                    if not ops.truthiness(self.serotonin, self.eval_node(cond)):
+                        keep = False
+                        break
+                if keep:
+                    self._comp_loop(generators, i + 1, emit)
+        finally:
+            self.depth -= 1
 
     def _collect_target_names(self, target, acc):
+        self.serotonin.stress(1)                              # пол за узел цели
         if isinstance(target, ast.Name):
             acc.add(target.id)
         elif isinstance(target, ast.Starred):

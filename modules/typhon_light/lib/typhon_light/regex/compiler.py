@@ -403,7 +403,12 @@ def _fixed_width(serotonin, node):
         if node.min != node.max:
             return None                             # переменное число повторов
         w = _fixed_width(serotonin, node.node)
-        return None if w is None else node.min * w
+        if w is None:
+            return None
+        # оба множителя заданы шаблоном (`{n}` любой длины) — гейт по величине до умножения
+        serotonin.stress_magnitude(node.min, 16)
+        serotonin.stress_magnitude(w, 16)
+        return node.min * w
     if t in ("group", "atomic"):
         return _fixed_width(serotonin, node.node)
     if t == "cond":

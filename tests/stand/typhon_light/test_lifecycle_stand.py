@@ -81,3 +81,23 @@ class CrashAndResponsivenessTest(TyphonStandCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ForeignPackageInCurrentDirectoryTest(TyphonStandCase):
+    async def test_worker_ignores_a_same_named_package_in_the_current_directory(self):
+        """Воркер не берёт пакет с именем библиотеки из текущего каталога процесса системы: `python -m` ставит его
+        первым в путь, и папка `typhon_light/`, подложенная туда агентом, исполнилась бы вне песочницы (письмо сессии
+        TyphonHeavy 20.10, п.1). Подделка роняет воркер — значит, исполнилась."""
+        folder = self.tmp_dir()
+        fake = os.path.join(folder, 'typhon_light')
+        os.makedirs(os.path.join(fake, 'pool'))
+        for name in (os.path.join(fake, '__init__.py'), os.path.join(fake, 'pool', '__init__.py')):
+            with open(name, 'w', encoding='utf-8') as f:
+                f.write("raise SystemExit('подделка')\n")
+        before = os.getcwd()
+        os.chdir(folder)
+        try:
+            answer = await self.answer('calculate', expression='2 + 40')
+        finally:
+            os.chdir(before)
+        self.assertEqual(answer.chunks[0].text, '42')

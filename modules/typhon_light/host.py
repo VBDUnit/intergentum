@@ -222,7 +222,12 @@ class ActsHost:
             if value is not None:
                 env[name] = value
         env.update(launch.get('env') or {})
-        return [executable, '-m', launch['module']], env
+        # Не `-m`: он ставит первым в путь текущий каталог процесса, и пакет с именем библиотеки, подложенный туда
+        # (агент пишет файлы в рабочий каталог), исполнился бы вместо неё вне песочницы. Первое место пути — каталог
+        # библиотеки, до любого импорта (письмо сессии TyphonHeavy 20.10, п.1).
+        bootstrap = (f'import sys, runpy; sys.path[0] = {launch["package_root"]!r}; '
+                     f'runpy.run_module({launch["module"]!r}, run_name="__main__", alter_sys=True)')
+        return [executable, '-c', bootstrap], env
 
     # --- время, ожидание, фон ---
 

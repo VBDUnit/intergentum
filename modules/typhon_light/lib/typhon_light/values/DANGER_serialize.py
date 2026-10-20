@@ -41,6 +41,7 @@ import decimal
 import struct
 
 from ..errors import TyphonError, ErrorKind
+from ..serotonin import stress_square
 
 # ── Пороги гейтов по величине. Величина, ЗАЯВЛЕННАЯ ВХОДЯЩИМ ПОТОКОМ, — число от врага:
 # верим худшему, что вход о себе заявил. Здесь гейт не формальность, а главная защита.
@@ -53,6 +54,9 @@ from ..errors import TyphonError, ErrorKind
 _РАЗРЯДЫ_БИТ = 13
 _БАЙТЫ_БИТ = 25
 _ЗАПИСИ_БИТ = 22
+# Коэффициент Decimal в кадре: 14000 бит ≈ 4200 цифр — ниже предела Python на перевод целого
+# в строку (4300) и с огромным запасом над потолком точности типа (256 цифр).
+_КОЭФФИЦИЕНТ_БИТ = 14000
 
 
 
@@ -117,6 +121,7 @@ def pack(serotonin, value):
     worklist = []              # номера контейнеров, у которых ещё надо обойти детей
 
     def intern(obj):
+        serotonin.stress(1)                    # обход графа платит за каждый узел сам
         t = type(obj)
         if t is list or t is dict or t is tuple or t is set:
             key = id(obj)
@@ -163,24 +168,27 @@ def pack(serotonin, value):
             out.append(_T_TRUE if obj else _T_FALSE)
             serotonin.stress(1)
         elif t is int:
+            serotonin.stress(1)
+            serotonin.stress_magnitude(obj, _РАЗРЯДЫ_БИТ)   # гейт по САМОМУ числу — до to_bytes
+            # Списываем БИТЫ, а не производные байты: `(bit_length() + 7) // 8` — арифметика
+            # над мерой, и её результат собрался бы до проверки. Битов ВОСЕМЬ РАЗ БОЛЬШЕ,
+            # то есть цена выше — округление в сторону опасности.
+            serotonin.stress(obj.bit_length())              # величина: разрядность числа
             nbytes = (obj.bit_length() + 7) // 8
             out.append(_T_INT)
             out.append(1 if obj < 0 else 0)
             _put_u32(serotonin, out, nbytes)
             if nbytes:
                 out += abs(obj).to_bytes(nbytes, "big")
-            serotonin.stress(1)
-            serotonin.stress_magnitude(obj, _РАЗРЯДЫ_БИТ)   # гейт по САМОМУ числу
-            # Списываем БИТЫ, а не производные байты: `(bit_length() + 7) // 8` — арифметика
-            # над мерой, и её результат собрался бы до проверки. Битов ВОСЕМЬ РАЗ БОЛЬШЕ,
-            # то есть цена выше — округление в сторону опасности.
-            serotonin.stress(obj.bit_length())              # величина: разрядность числа
         elif t is float:
             out.append(_T_FLOAT)
             out += struct.pack(">d", obj)
             serotonin.stress(1)
             serotonin.stress(8)
         elif t is str:
+            serotonin.stress(1)
+            serotonin.stress_magnitude(len(obj), _БАЙТЫ_БИТ)
+            serotonin.stress(len(obj))                      # кодирование — проход по символам, до него
             raw = obj.encode("utf-8")
             out.append(_T_STR)
             _put_u32(serotonin, out, len(raw))
@@ -189,12 +197,12 @@ def pack(serotonin, value):
             serotonin.stress_magnitude(len(raw), _БАЙТЫ_БИТ)
             serotonin.stress(len(raw))
         elif t is bytes:
-            out.append(_T_BYTES)
-            _put_u32(serotonin, out, len(obj))
-            out += obj                               # байты — уже сырьё, кодировать нечего
             serotonin.stress(1)
             serotonin.stress_magnitude(len(obj), _БАЙТЫ_БИТ)
             serotonin.stress(len(obj))
+            out.append(_T_BYTES)
+            _put_u32(serotonin, out, len(obj))
+            out += obj                               # байты — уже сырьё, кодировать нечего
         elif t is decimal.Decimal:
             _pack_decimal(serotonin, out, obj)       # сам списывает (слой helper'ов)
         elif t is list or t is tuple:
@@ -269,6 +277,11 @@ def _pack_decimal(serotonin, out, value):
     # конечное: число (коэффициент) и показатель — оба целые
     out.append(_D_FINITE)
     out.append(sign)
+    # Строка цифр в целое — квадратично по их числу: гейт и плата ДО перевода.
+    serotonin.stress(1)
+    serotonin.stress_magnitude(len(digits), _РАЗРЯДЫ_БИТ)
+    serotonin.stress(len(digits))
+    stress_square(serotonin, len(digits))
     coeff = int("".join(str(d) for d in digits)) if digits else 0
     cost_coeff = _pack_int_field(serotonin, out, coeff)
     cost_exp = _pack_int_field(serotonin, out, exp)
@@ -437,13 +450,13 @@ def _read_int_field(r, serotonin):
     nbytes = r.u32()
     if nbytes > r.remaining():
         raise _violation("длина числа больше остатка данных")
-    raw = r.take(nbytes)
-    magnitude = int.from_bytes(raw, "big") if nbytes else 0
     serotonin.stress(1)
     # Гейт по длине, ЗАЯВЛЕННОЙ ПОТОКОМ (верим худшему, что вход о себе заявил), — главная
-    # защита читающей стороны.
+    # защита читающей стороны. До чтения и до перевода байтов в число.
     serotonin.stress_magnitude(nbytes, _БАЙТЫ_БИТ)
     serotonin.stress(nbytes)                            # величина: столько байт прочтём
+    raw = r.take(nbytes)
+    magnitude = int.from_bytes(raw, "big") if nbytes else 0
     return -magnitude if sign else magnitude
 
 
@@ -468,10 +481,15 @@ def _read_decimal(r, serotonin):
     exp = _read_int_field_value(r, serotonin)
     if coeff < 0:
         raise _violation("коэффициент Decimal не может быть отрицательным")
+    if coeff.bit_length() > _КОЭФФИЦИЕНТ_БИТ:
+        # перевод в десятичную строку упёрся бы в предел Python (и был бы квадратичным)
+        raise _violation("коэффициент Decimal длиннее возможного")
+    # число → строка цифр квадратично по разрядности: платим до перевода
+    stress_square(serotonin, coeff.bit_length() // 32 + 1)
     digits = tuple(int(c) for c in str(coeff))
     try:
         return decimal.Decimal((sign, digits, exp))
-    except (ValueError, decimal.InvalidOperation):
+    except (ValueError, OverflowError, decimal.InvalidOperation):
         raise _violation("невозможный Decimal")
 
 
@@ -481,12 +499,28 @@ def _read_int_field_value(r, serotonin):
     nbytes = r.u32()
     if nbytes > r.remaining():
         raise _violation("длина числа больше остатка данных")
-    raw = r.take(nbytes)
-    magnitude = int.from_bytes(raw, "big") if nbytes else 0
     serotonin.stress(1)
     serotonin.stress_magnitude(nbytes, _БАЙТЫ_БИТ)
-    serotonin.stress(nbytes)
+    serotonin.stress(nbytes)                            # до чтения и до перевода в число
+    raw = r.take(nbytes)
+    magnitude = int.from_bytes(raw, "big") if nbytes else 0
     return -magnitude if sign else magnitude
+
+
+# Глубже этого кортеж-ключ честный исполнитель прислать не может: вложенность в языке стоит
+# экспоненту по глубине и выгорает к сотому уровню. Питоновский хэш кортежа рекурсивен без
+# защиты стека — на глубине в сотни тысяч он роняет процесс, а не бросает ошибку.
+_ГЛУБИНА_КЛЮЧА = 1000
+
+
+def _плата_за_ключ(serotonin, размер, глубина):
+    """Хэш ключа (и сравнение при совпадении хэшей) обходит его развёрнутое дерево: платим за
+    его размер дважды и отказываем на невозможной глубине — до того, как Python начнёт хэшировать."""
+    if глубина > _ГЛУБИНА_КЛЮЧА:
+        raise _violation("ключ словаря или элемент множества вложен глубже возможного")
+    serotonin.stress(1)
+    serotonin.stress(размер)                    # хэш обходит всё развёрнутое дерево
+    serotonin.stress(размер)                    # и сравнение с найденным ключом — столько же
 
 
 def _reconstruct(serotonin, records, root, count):
@@ -523,23 +557,59 @@ def _reconstruct(serotonin, records, root, count):
         else:                                   # tuple — отложить
             tuple_nums.append(num)
 
-    # Этап 2: кортежи в порядке готовности (не рекурсия — повторяем проходы до полной сборки).
-    pending = tuple_nums
-    while pending:
-        progressed = False
-        still = []
-        for num in pending:
+    # Этап 2: кортежи — в порядке зависимостей, обходом в глубину со своим стеком.
+    #
+    # Раньше здесь были проходы «собрать всё, что готово» до полной сборки. Цепочка
+    # `((((),),),)` в том порядке, в каком её пишет сам `pack` (корень первым), собиралась по
+    # одному кортежу за проход: T проходов по T записей — квадрат при линейной плате. Обход
+    # трогает каждое ребро один раз и платит за него.
+    #
+    # Попутно для каждого кортежа считаются развёрнутый размер и глубина: питоновский хэш
+    # кортежа обходит его ПОЛНОЕ дерево (общие подкортежи — столько раз, сколько на них
+    # ссылок, и без кэша), и рекурсивно. Размер нужен, чтобы заплатить за хэш ключа (этап 3),
+    # глубина — чтобы не дать хэшу уронить процесс переполнением стека C.
+    размер = [1] * count
+    глубина = [0] * count
+    потолок = serotonin.remaining + 1         # больше этого не заплатить — дальше не считаем
+    в_работе = [False] * count
+    курсор = [0] * count                      # с какого ребёнка продолжать: каждое ребро — один раз
+    for корень in tuple_nums:
+        if ready[корень]:
+            continue
+        стек = [корень]
+        в_работе[корень] = True
+        while стек:
+            serotonin.stress(1)                 # шаг обхода
+            num = стек[-1]
             kids = records[num][1]
-            if all(ready[ci] for ci in kids):
-                built[num] = tuple(built[ci] for ci in kids)
-                ready[num] = True
-                progressed = True
-            else:
-                still.append(num)
-        if not progressed:
-            # остались кортежи, чьи элементы не готовы — это невозможный цикл только через кортежи
-            raise _violation("невозможный цикл через кортежи")
-        pending = still
+            ждать = None
+            while курсор[num] < len(kids):
+                ci = kids[курсор[num]]
+                if not ready[ci]:
+                    ждать = ci
+                    break
+                курсор[num] += 1
+            if ждать is not None:
+                if в_работе[ждать]:
+                    # кортежи не образуют цикл сами по себе: любой цикл идёт через список/словарь
+                    raise _violation("невозможный цикл через кортежи")
+                в_работе[ждать] = True
+                стек.append(ждать)
+                continue
+            serotonin.stress(1)
+            serotonin.stress_magnitude(len(kids), _ЗАПИСИ_БИТ)
+            serotonin.stress(len(kids))         # сборка кортежа и счёт размера — по детям
+            built[num] = tuple(built[ci] for ci in kids)
+            всего, глубже = 1, 0
+            for ci in kids:
+                всего = min(всего + размер[ci], потолок)
+                if глубина[ci] > глубже:
+                    глубже = глубина[ci]
+            размер[num] = всего
+            глубина[num] = глубже + 1
+            ready[num] = True
+            в_работе[num] = False
+            стек.pop()
 
     # Шаг 3: наполняем списки, словари и множества.
     for num in range(count):
@@ -551,6 +621,7 @@ def _reconstruct(serotonin, records, root, count):
         elif kind == "dict":
             target = built[num]
             for ki, vi in payload:
+                _плата_за_ключ(serotonin, размер[ki], глубина[ki])
                 key = built[ki]
                 try:
                     target[key] = built[vi]
@@ -559,6 +630,7 @@ def _reconstruct(serotonin, records, root, count):
         elif kind == "set":
             target = built[num]
             for ci in payload:
+                _плата_за_ключ(serotonin, размер[ci], глубина[ci])
                 try:
                     target.add(built[ci])
                 except TypeError:

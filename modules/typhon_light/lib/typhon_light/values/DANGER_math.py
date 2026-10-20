@@ -347,7 +347,14 @@ def _m_gcd(serotonin, mod, *args):
     for v in ints:
         serotonin.stress_magnitude(v, _РАЗРЯДЫ_БИТ)
         serotonin.stress(v.bit_length())
-    return _py.gcd(*ints)
+    # Сама свёртка квадратична по разрядности (как деление нацело), а не линейна: платим
+    # произведение размеров по каждой паре ДО шага, как у `*` и `//`.
+    from . import DANGER_ops as _ops
+    накопитель = 0
+    for v in ints:
+        _ops._stress_mul(serotonin, накопитель, v)
+        накопитель = _py.gcd(накопитель, v)
+    return накопитель
 
 
 def _m_lcm(serotonin, mod, *args):
@@ -358,8 +365,17 @@ def _m_lcm(serotonin, mod, *args):
     serotonin.stress(1)
     for v in ints:
         serotonin.stress_magnitude(v, _РАЗРЯДЫ_БИТ)
-        serotonin.stress(v.bit_length())                    # результат ~произведение → заряд по сумме разрядностей
-    return _py.lcm(*ints)
+        serotonin.stress(v.bit_length())
+    # Результат — почти произведение, и накопитель растёт на каждом шаге: платим как за
+    # умножение накопителя на очередной аргумент (и как за НОД внутри), ДО шага. Иначе
+    # `lcm` строил бы числа в миллионы разрядов по цене сложения.
+    from . import DANGER_ops as _ops
+    накопитель = 1
+    for v in ints:
+        _ops._stress_mul(serotonin, накопитель, v)          # НОД и умножение — по произведению размеров
+        _ops._stress_mul(serotonin, накопитель, v)
+        накопитель = _py.lcm(накопитель, v)
+    return накопитель
 
 
 def _seq_floats(serotonin, seq, who):

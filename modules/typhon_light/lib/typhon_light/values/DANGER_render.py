@@ -49,6 +49,10 @@ from ..serotonin import stress_square
 _ДЛИНА_БИТ = 22
 _ШИРИНА_БИТ = 17
 _РАЗРЯДЫ_БИТ = 13
+# Поле ширины или точности указателя: больше машинного целого Python не принимает. Длина
+# проверяется до сборки числа (19 цифр — максимум), значение — после.
+_ЦИФР_ПОЛЯ = 19
+_ПОЛЕ_МАКС = (1 << 63) - 1
 
 
 # Символ цифры: 0→'0' … 9→'9', 10→'a' … 35→'z'. Для оснований 2..36.
@@ -162,9 +166,15 @@ def _spec_int(serotonin, s):
     serotonin.stress(1)                 # самозаряд слоя ∝ длине поля (независимо от вызывающего)
     serotonin.stress_magnitude(len(s), _ДЛИНА_БИТ)
     serotonin.stress(len(s))
+    if len(s) > _ЦИФР_ПОЛЯ:
+        # Как в Python: такое поле не помещается в машинное целое. Без этой стены цикл ниже
+        # строил бы бигнум из миллиона цифр — квадратичная работа при линейной плате.
+        raise TyphonError(ErrorKind.VALUE, "Too many decimal digits in format string", None)
     v = 0
     for ch in s:
         v = v * 10 + (ord(ch) - 48)
+    if v > _ПОЛЕ_МАКС:
+        raise TyphonError(ErrorKind.VALUE, "Too many decimal digits in format string", None)
     return v
 
 
@@ -368,6 +378,11 @@ def _format_float(serotonin, x, sp):
     if sp["alt"]:
         core += "#"
     if sp["precision"] is not None:
+        # Ядро Python выпустит столько цифр, сколько просит точность, и сделает это ДО того,
+        # как мы увидим строку: платим за точность наперёд.
+        serotonin.stress(1)
+        serotonin.stress_magnitude(sp["precision"], _ШИРИНА_БИТ)
+        serotonin.stress(sp["precision"])
         core += "." + _int_digits10(serotonin, sp["precision"])
     if typ is not None:
         core += typ

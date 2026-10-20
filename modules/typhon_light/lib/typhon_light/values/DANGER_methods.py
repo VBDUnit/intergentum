@@ -151,13 +151,33 @@ def _sep_or_none(name, v, нужен_тип, имя_типа):
     return v
 
 
+def _набор_для_strip(serotonin, данные, набор):
+    """Аргумент `chars` у strip/lstrip/rstrip: Python ищет каждый снимаемый символ в наборе
+    перебором, так что работа ∝ длине данных × длине набора, а не одной длине данных. Набор
+    сводится к различным символам (плата ∝ его длине), потом наперёд — произведение длин."""
+    if набор is None:
+        return None
+    serotonin.stress(1)
+    serotonin.stress_magnitude(len(набор), _ДЛИНА_БИТ)
+    serotonin.stress(len(набор))                     # сведение к различным символам
+    serotonin.stress_magnitude(len(данные), _ДЛИНА_БИТ)
+    различные = set(набор)
+    if isinstance(набор, bytes):
+        набор = bytes(sorted(различные))
+    else:
+        набор = "".join(sorted(различные))
+    # безопасно: обе длины прошли гейт по величине выше и оплачены по отдельности
+    serotonin.stress(len(набор) * len(данные))       # поиск по набору на каждый символ
+    return набор
+
+
 def _s_strip(serotonin, s, *a):
     if len(a) > 1:
         _type_error("strip expected at most 1 argument, got %d" % len(a))
     serotonin.stress(1)
     serotonin.stress_magnitude(len(s), _ДЛИНА_БИТ)
     serotonin.stress(len(s))
-    return s.strip(_sep_or_none("strip", a[0], str, "str")) if a else s.strip()
+    return s.strip(_набор_для_strip(serotonin, s, _sep_or_none("strip", a[0], str, "str"))) if a else s.strip()
 
 def _s_lstrip(serotonin, s, *a):
     if len(a) > 1:
@@ -165,7 +185,7 @@ def _s_lstrip(serotonin, s, *a):
     serotonin.stress(1)
     serotonin.stress_magnitude(len(s), _ДЛИНА_БИТ)
     serotonin.stress(len(s))
-    return s.lstrip(_sep_or_none("lstrip", a[0], str, "str")) if a else s.lstrip()
+    return s.lstrip(_набор_для_strip(serotonin, s, _sep_or_none("lstrip", a[0], str, "str"))) if a else s.lstrip()
 
 def _s_rstrip(serotonin, s, *a):
     if len(a) > 1:
@@ -173,7 +193,7 @@ def _s_rstrip(serotonin, s, *a):
     serotonin.stress(1)
     serotonin.stress_magnitude(len(s), _ДЛИНА_БИТ)
     serotonin.stress(len(s))
-    return s.rstrip(_sep_or_none("rstrip", a[0], str, "str")) if a else s.rstrip()
+    return s.rstrip(_набор_для_strip(serotonin, s, _sep_or_none("rstrip", a[0], str, "str"))) if a else s.rstrip()
 
 def _s_split(serotonin, s, *a):
     if len(a) > 2:
@@ -259,15 +279,17 @@ def _s_endswith(serotonin, s, *a):
 
 def _s_find(serotonin, s, *a):
     sub, границы = _find_family(serotonin, "find", a)
-    serotonin.stress(1); return s.find(sub, *границы)
+    serotonin.stress(1)
     serotonin.stress_magnitude(len(s), _ДЛИНА_БИТ)
     serotonin.stress(len(s))
+    return s.find(sub, *границы)
 
 def _s_count(serotonin, s, *a):
     sub, границы = _find_family(serotonin, "count", a)
-    serotonin.stress(1); return s.count(sub, *границы)
+    serotonin.stress(1)
     serotonin.stress_magnitude(len(s), _ДЛИНА_БИТ)
     serotonin.stress(len(s))
+    return s.count(sub, *границы)
 
 def _s_isdigit(serotonin, s, *a):
     _need_args("isdigit", a, 0)
@@ -309,6 +331,13 @@ def _l_append(serotonin, lst, *a):
     ops.stress_traverse(serotonin, a[0], 0)   # стресс за вставляемое значение
     lst.append(a[0]); return None
 
+def _плата_за_сдвиг(serotonin, хвост):
+    """Вставка или удаление в середине списка сдвигает хвост: работа ∝ его длине, а не O(1)."""
+    serotonin.stress(1)
+    serotonin.stress_magnitude(хвост, _ДЛИНА_БИТ)
+    serotonin.stress(хвост)
+
+
 def _l_pop(serotonin, lst, *a):
     if len(a) > 1:
         _type_error("pop expected at most 1 argument")
@@ -321,13 +350,21 @@ def _l_pop(serotonin, lst, *a):
             i += len(lst)
         if i < 0 or i >= len(lst):
             raise TyphonError(ErrorKind.INDEX, "index out of range")
+        _плата_за_сдвиг(serotonin, len(lst) - i)        # хвост за удалённым сдвигается
         return lst.pop(i)
     return lst.pop()
 
 def _l_insert(serotonin, lst, *a):
+    serotonin.stress(1)                       # самозаряд слоя
     _need_args("insert", a, 2)
     i = _need_int("insert", a[0])
+    # Позиция приводится к границам сами: питоновский insert отказывает на индексе шире
+    # машинного целого, а Python-язык такой индекс просто прижимает к краю.
+    if i < 0:
+        i = max(0, len(lst) + i)
+    i = min(i, len(lst))
     ops.stress_traverse(serotonin, a[1], 0)
+    _плата_за_сдвиг(serotonin, len(lst) - i)  # хвост за позицией вставки сдвигается
     lst.insert(i, a[1]); return None
 
 def _l_extend(serotonin, lst, *a):
@@ -376,6 +413,7 @@ def _l_remove(serotonin, lst, *a):
     serotonin.stress(1)
     for i, el in enumerate(lst):
         if ops._deep_equal(serotonin, a[0], el, 0):
+            _плата_за_сдвиг(serotonin, len(lst) - i)    # хвост за удалённым сдвигается
             lst.pop(i); return None
     _value_error("list.remove(x): x not in list")
 
@@ -751,25 +789,28 @@ def _s_center(serotonin, s, *a):
 
 def _s_removeprefix(serotonin, s, *a):
     _need_args("removeprefix", a, 1); p = _need_str("removeprefix", a[0])
-    serotonin.stress(1); return s.removeprefix(p)
+    serotonin.stress(1)
     serotonin.stress_magnitude(len(s), _ДЛИНА_БИТ)
     serotonin.stress(len(s))
+    return s.removeprefix(p)
 
 
 def _s_removesuffix(serotonin, s, *a):
     _need_args("removesuffix", a, 1); suf = _need_str("removesuffix", a[0])
-    serotonin.stress(1); return s.removesuffix(suf)
+    serotonin.stress(1)
     serotonin.stress_magnitude(len(s), _ДЛИНА_БИТ)
     serotonin.stress(len(s))
+    return s.removesuffix(suf)
 
 
 def _s_expandtabs(serotonin, s, *a):
     if len(a) > 1:
         _type_error("expandtabs() takes at most 1 argument")
     tabsize = _need_int("expandtabs", a[0]) if a else 8
-    ntabs = s.count("\t")
     serotonin.stress(1)                                  # пол: плата за сам шаг
     serotonin.stress_magnitude(len(s), _ДЛИНА_БИТ)
+    serotonin.stress(len(s))                            # подсчёт табуляций — проход по данным
+    ntabs = s.count("\t")
     serotonin.stress_magnitude(ntabs, _ПОВТОР_БИТ)
     serotonin.stress_magnitude(tabsize, _ШИРИНА_БИТ)     # размер табуляции ОТ СКРИПТА
     serotonin.stress(len(s))                            # исходная длина
@@ -784,6 +825,7 @@ def _s_translate(serotonin, s, *a):
     table = a[0]
     if not isinstance(table, ddict.TyphonDict):
         _type_error("translate() argument must be a dict mapping ordinals")
+    serotonin.stress(1)                                   # пол — до обхода таблицы
     pairs = ddict.iter_pairs(table)                       # ∝ размеру таблицы
     max_repl = 1                                          # каждый символ раздувается максимум до max_repl
     for _k, v in pairs:
@@ -864,6 +906,10 @@ def _split_field(serotonin, field):
     return name_path, conv, spec
 
 
+# Индекс в поле шаблона длиннее машинного целого Python не принимает; int() над такой строкой не нужен.
+_ЦИФР_ИНДЕКСА = 18
+
+
 def _resolve_base(serotonin, base, args, kwargs, numbering, auto):
     """Базовый аргумент поля: '' → авто-нумерация, цифры → позиционно, иначе → именованный ключ."""
     if base == "":
@@ -874,7 +920,9 @@ def _resolve_base(serotonin, base, args, kwargs, numbering, auto):
         if idx >= len(args):
             raise TyphonError(ErrorKind.INDEX, "Replacement index out of range for positional args tuple", None)
         return args[idx]
-    if base.isdigit():
+    if base.isdecimal():
+        if len(base) > _ЦИФР_ИНДЕКСА:
+            _value_error("Too many decimal digits in format string")
         if numbering[0] == "auto":
             _value_error("cannot switch from automatic field numbering to manual field specification")
         numbering[0] = "manual"
@@ -912,7 +960,9 @@ def _resolve_field(serotonin, name_path, args, kwargs, numbering, auto):
             if end < 0:
                 _value_error("Missing ']' in format string")
             raw = name_path[k + 1:end]
-            key = int(raw) if raw.isdigit() else raw       # как в Python: только цифры → индекс, иначе ключ
+            if raw.isdecimal() and len(raw) > _ЦИФР_ИНДЕКСА:
+                _value_error("Too many decimal digits in format string")
+            key = int(raw) if raw.isdecimal() else raw     # как в Python: только цифры → индекс, иначе ключ
             value = ops.get_item(serotonin, value, key)
             k = end + 1
         else:
@@ -1058,7 +1108,7 @@ def _by_strip(serotonin, b, *a):
     serotonin.stress(1)
     serotonin.stress_magnitude(len(b), _ДЛИНА_БИТ)
     serotonin.stress(len(b))
-    return b.strip(_sep_or_none("strip", a[0], bytes, "bytes")) if a else b.strip()
+    return b.strip(_набор_для_strip(serotonin, b, _sep_or_none("strip", a[0], bytes, "bytes"))) if a else b.strip()
 
 def _by_lstrip(serotonin, b, *a):
     if len(a) > 1:
@@ -1066,7 +1116,7 @@ def _by_lstrip(serotonin, b, *a):
     serotonin.stress(1)
     serotonin.stress_magnitude(len(b), _ДЛИНА_БИТ)
     serotonin.stress(len(b))
-    return b.lstrip(_sep_or_none("lstrip", a[0], bytes, "bytes")) if a else b.lstrip()
+    return b.lstrip(_набор_для_strip(serotonin, b, _sep_or_none("lstrip", a[0], bytes, "bytes"))) if a else b.lstrip()
 
 def _by_rstrip(serotonin, b, *a):
     if len(a) > 1:
@@ -1074,7 +1124,7 @@ def _by_rstrip(serotonin, b, *a):
     serotonin.stress(1)
     serotonin.stress_magnitude(len(b), _ДЛИНА_БИТ)
     serotonin.stress(len(b))
-    return b.rstrip(_sep_or_none("rstrip", a[0], bytes, "bytes")) if a else b.rstrip()
+    return b.rstrip(_набор_для_strip(serotonin, b, _sep_or_none("rstrip", a[0], bytes, "bytes"))) if a else b.rstrip()
 
 def _by_split(serotonin, b, *a):
     if len(a) > 2:
@@ -1158,15 +1208,17 @@ def _bytes_find_args(serotonin, name, a):
 
 def _by_find(serotonin, b, *a):
     sub, границы = _bytes_find_args(serotonin, "find", a)
-    serotonin.stress(1); return b.find(sub, *границы)
+    serotonin.stress(1)
     serotonin.stress_magnitude(len(b), _ДЛИНА_БИТ)
     serotonin.stress(len(b))
+    return b.find(sub, *границы)
 
 def _by_rfind(serotonin, b, *a):
     sub, границы = _bytes_find_args(serotonin, "rfind", a)
-    serotonin.stress(1); return b.rfind(sub, *границы)
+    serotonin.stress(1)
     serotonin.stress_magnitude(len(b), _ДЛИНА_БИТ)
     serotonin.stress(len(b))
+    return b.rfind(sub, *границы)
 
 def _by_index(serotonin, b, *a):
     sub, границы = _bytes_find_args(serotonin, "index", a)
@@ -1190,9 +1242,10 @@ def _by_rindex(serotonin, b, *a):
 
 def _by_count(serotonin, b, *a):
     sub, границы = _bytes_find_args(serotonin, "count", a)
-    serotonin.stress(1); return b.count(sub, *границы)
+    serotonin.stress(1)
     serotonin.stress_magnitude(len(b), _ДЛИНА_БИТ)
     serotonin.stress(len(b))
+    return b.count(sub, *границы)
 
 
 # ── предикаты, регистровые, выравнивание, partition/splitlines, remove*, expandtabs, translate ──
@@ -1309,16 +1362,18 @@ def _by_partition(serotonin, b, *a):
     _need_args("partition", a, 1); sep = _need_bytes("partition", a[0])
     if sep == b"":
         _value_error("empty separator")
-    serotonin.stress(1); return b.partition(sep)
+    serotonin.stress(1)
     serotonin.stress_magnitude(len(b), _ДЛИНА_БИТ)
     serotonin.stress(len(b))
+    return b.partition(sep)
 def _by_rpartition(serotonin, b, *a):
     _need_args("rpartition", a, 1); sep = _need_bytes("rpartition", a[0])
     if sep == b"":
         _value_error("empty separator")
-    serotonin.stress(1); return b.rpartition(sep)
+    serotonin.stress(1)
     serotonin.stress_magnitude(len(b), _ДЛИНА_БИТ)
     serotonin.stress(len(b))
+    return b.rpartition(sep)
 
 def _by_splitlines(serotonin, b, *a):
     if len(a) > 1:
@@ -1334,22 +1389,25 @@ def _by_splitlines(serotonin, b, *a):
 
 def _by_removeprefix(serotonin, b, *a):
     _need_args("removeprefix", a, 1); p = _need_bytes("removeprefix", a[0])
-    serotonin.stress(1); return b.removeprefix(p)
+    serotonin.stress(1)
     serotonin.stress_magnitude(len(b), _ДЛИНА_БИТ)
     serotonin.stress(len(b))
+    return b.removeprefix(p)
 def _by_removesuffix(serotonin, b, *a):
     _need_args("removesuffix", a, 1); suf = _need_bytes("removesuffix", a[0])
-    serotonin.stress(1); return b.removesuffix(suf)
+    serotonin.stress(1)
     serotonin.stress_magnitude(len(b), _ДЛИНА_БИТ)
     serotonin.stress(len(b))
+    return b.removesuffix(suf)
 
 def _by_expandtabs(serotonin, b, *a):
     if len(a) > 1:
         _type_error("expandtabs() takes at most 1 argument")
     tabsize = _need_int("expandtabs", a[0]) if a else 8
-    ntabs = b.count(b"\t")
     serotonin.stress(1)                                  # пол: плата за сам шаг
     serotonin.stress_magnitude(len(b), _ДЛИНА_БИТ)
+    serotonin.stress(len(b))                            # подсчёт табуляций — проход по данным
+    ntabs = b.count(b"\t")
     serotonin.stress_magnitude(ntabs, _ПОВТОР_БИТ)
     serotonin.stress_magnitude(tabsize, _ШИРИНА_БИТ)     # размер табуляции ОТ СКРИПТА
     serotonin.stress(len(b))                            # исходная длина
@@ -1475,12 +1533,14 @@ def _set_symmetric_difference(serotonin, s, *a):
     return out
 
 def _set_update(serotonin, s, *others):
+    serotonin.stress(1)                       # самозаряд слоя
     for other in others:
         for el in ops.iter_elements(serotonin, other):
             sv.add(s, el)
     return None
 
 def _set_difference_update(serotonin, s, *others):
+    serotonin.stress(1)                       # самозаряд слоя
     for other in others:
         for el in ops.iter_elements(serotonin, other):
             sv.discard(s, el)

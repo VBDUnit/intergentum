@@ -107,6 +107,21 @@ _ПОРОГ_ВЕСА = 10
 _ПОРОГ_ШАГА = 28
 
 
+def _плата_за_снимок(serotonin, длина):
+    """Копия массива захватов или регистров: работа ∝ длине, а длина задана ШАБЛОНОМ (число групп,
+    число счётчиков повторов). Пол, гейт по величине, потом сама длина — до копии.
+
+    Снимки в точках отката живут до отката, то есть это ещё и память: ленивые повторители кладут
+    точку на каждом шаге без провалов. Поэтому сверх работы — доплата за память по той же ставке,
+    что у списка (три единицы на элемент), иначе память на единицу была бы втрое дешевле, чем у
+    `[0] * n`."""
+    serotonin.stress(1)
+    serotonin.stress_magnitude(длина, _ПОРОГ_СНИМКА)
+    serotonin.stress(длина)                          # работа копии
+    serotonin.stress(длина)                          # доплата за память снимка: вторая единица
+    serotonin.stress(длина)                          #   и третья — как у элемента списка
+
+
 def _tariff(step):
     if step <= _TIER1:
         return 1
@@ -226,6 +241,9 @@ class _Matcher:
 
     def _do_look(self, instr, sp):
         behind, negate, subprog = instr[1], instr[2], instr[3]
+        # снимок и восстановление захватов — до копии; повтор `{n}` над окружением идёт через
+        # CMPLT без SPLIT, так что платы снимка SPLIT здесь не будет
+        _плата_за_снимок(self.serotonin, len(self.captures))
         snap = tuple(self.captures)
         snap_last = self.last_index
         if behind:
@@ -249,6 +267,7 @@ class _Matcher:
         вложенные прогоны (lookaround/atomic) зовут _exec без него."""
         code = program.code
         captures = self.captures                     # общий массив (мутируется на месте)
+        _плата_за_снимок(self.serotonin, program.ncounters)   # регистры повторов — до выделения
         reg = [0] * program.ncounters
         stack = []
         callstack = None        # связный список кадров вызова (CALL/RET); None — пусто. Несётся в точках отката
@@ -298,14 +317,16 @@ class _Matcher:
                 ci = len(instr) > 2 and instr[2]
                 asc = len(instr) > 3 and instr[3]
                 s, e = captures[2 * gi], captures[2 * gi + 1]
-                cap = text[s:e] if (s is not None and e is not None) else ""
-                # Длина захвата приходит ИЗ ВХОДНОГО ТЕКСТА — гейт обязателен.
+                # Длина захвата приходит ИЗ ВХОДНОГО ТЕКСТА — гейт обязателен. Длина считается по
+                # позициям, срез берётся только после платы.
+                длина = (e - s) if (s is not None and e is not None and e > s) else 0
                 self.serotonin.stress(1)                                   # пол: плата за сам шаг
-                self.serotonin.stress_magnitude(len(cap), _ПОРОГ_ЗАХВАТА)  # гейт ДО умножения
+                self.serotonin.stress_magnitude(длина, _ПОРОГ_ЗАХВАТА)     # гейт ДО умножения
                 self.serotonin.stress_magnitude(self.step, _ПОРОГ_ШАГА)    # гейт на номер шага
-                self.serotonin.stress(len(cap))                            # «списать ширину»
+                self.serotonin.stress(длина)                               # «списать ширину»
                 # безопасно: оба множителя (длина захвата и номер шага) ограничены гейтами выше и оплачены по отдельности
-                self.serotonin.stress(len(cap) * (_tariff(self.step) - 1)) # доплата за упорство
+                self.serotonin.stress(длина * (_tariff(self.step) - 1))    # доплата за упорство
+                cap = text[s:e] if длина else ""
                 seg = text[sp:sp + len(cap)]
                 if ci:
                     matched = len(seg) == len(cap) and all(_eq_ci(x, y, asc) for x, y in zip(seg, cap))
@@ -323,6 +344,7 @@ class _Matcher:
                 self.serotonin.stress(1)                                   # пол: плата за сам шаг
                 self.serotonin.stress_magnitude(len(captures), _ПОРОГ_СНИМКА)
                 self.serotonin.stress(len(captures))         # снимок облагается линейно — за размер копии
+                _плата_за_снимок(self.serotonin, len(reg))   # и регистры: тоже копия, ∝ числу счётчиков
                 stack.append((program, instr[2], sp, tuple(captures), tuple(reg),
                               self.last_index, callstack, call_depth))   # точка отката (с кадром вызова)
                 pc = instr[1]
@@ -334,6 +356,10 @@ class _Matcher:
                         return sp
                 else:                                 # конец подпрограммы → RET к вызывающему
                     ret_prog, ret_pc, ret_reg, cap_snap, last_snap, parent = callstack
+                    # кадр возврата может восстанавливаться повторно после отката внутрь вызова —
+                    # платим за обе копии на каждом возврате
+                    _плата_за_снимок(self.serotonin, len(ret_reg))
+                    _плата_за_снимок(self.serotonin, len(cap_snap))
                     program = ret_prog; code = ret_prog.code; pc = ret_pc
                     reg = list(ret_reg)
                     captures[:] = cap_snap            # захваты вызова МЕСТНЫЕ — восстановить (как regex)
@@ -394,6 +420,8 @@ class _Matcher:
                 self.serotonin.stress(1)                                   # пол: плата за сам шаг
                 self.serotonin.stress_magnitude(len(captures), _ПОРОГ_СНИМКА)
                 self.serotonin.stress(len(captures))
+                _плата_за_снимок(self.serotonin, len(reg))            # снимок регистров кадра
+                _плата_за_снимок(self.serotonin, sub.ncounters)       # регистры подпрограммы
                 callstack = (program, pc + 1, tuple(reg), tuple(captures), self.last_index, callstack)
                 program = sub; code = sub.code; pc = 0; reg = [0] * sub.ncounters
             elif op == bc.PROGRESS:
@@ -430,6 +458,7 @@ def search(serotonin, program, text, pos=0, endpos=None):
     m.search_pos = pos                          # \G цепляется к позиции старта поиска, не к кандидатам
     for start in range(pos, m.n + 1):           # m.n == endpos (логический конец окна)
         serotonin.stress(1)                          # +1 за итерацию: страховка на случай НАШЕГО бага в цикле
+        _плата_за_снимок(serotonin, ncap)            # массив захватов на каждую позицию ∝ числу групп
         m.captures = [None] * ncap
         m.last_index = None                     # сброс перед каждой попыткой (вложенные _exec не сбрасывают)
         if m._exec(program, start) is not None:
@@ -443,6 +472,8 @@ def match(serotonin, program, text, pos=0, endpos=None):
     if pos > m.n:                               # невалидное окно (pos>endpos) → нет совпадения,
         return None                             #   единообразно с search (CPython здесь сам противоречив)
     m.search_pos = pos
+    serotonin.stress(1)                          # пол: плата за сам шаг
+    _плата_за_снимок(serotonin, 2 * (program.ngroups + 1))
     m.captures = [None] * (2 * (program.ngroups + 1))
     m.last_index = None
     return (list(m.captures), m.last_index) if m._exec(program, pos) is not None else None
@@ -454,6 +485,8 @@ def fullmatch(serotonin, program, text, pos=0, endpos=None):
     if pos > m.n:
         return None
     m.search_pos = pos
+    serotonin.stress(1)                          # пол: плата за сам шаг
+    _плата_за_снимок(serotonin, 2 * (program.ngroups + 1))
     m.captures = [None] * (2 * (program.ngroups + 1))
     m.last_index = None
     return (list(m.captures), m.last_index) if m._exec(program, pos, require_end=True) is not None else None

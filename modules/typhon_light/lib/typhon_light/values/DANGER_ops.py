@@ -650,7 +650,16 @@ def power(serotonin, a, b):
     if isinstance(bi, int) and isinstance(ei, int) and ei >= 0:
         if bi in (-1, 0, 1) or ei == 0:
             serotonin.stress(4)
-            return bi ** ei
+            # Ответ известен без вычисления. `pow` его не сокращает: `1 ** e` — это всё равно
+            # столько возведений в квадрат, сколько бит в показателе, при плате 4.
+            if ei == 0 or bi == 1:
+                return 1
+            if bi == 0:
+                return 0
+            return -1 if ei & 1 else 1
+        # показатель задан входом и бывает бигнумом — гейт по величине до умножения на него
+        serotonin.stress(1)
+        serotonin.stress_magnitude(ei, _РАЗРЯДЫ_БИТ)
         est_bits = _bits(bi) * ei            # ~разрядов в результате (бигнум при огромном показателе)
         stress_square(serotonin, est_bits)         # квадрат размера результата, через гейт (est_bits² не считаем вслепую)
         return bi ** ei
@@ -716,6 +725,8 @@ def lshift(serotonin, a, b):
     x, y = _require_int(a, "<<"), _require_int(b, "<<")
     if y < 0:
         _err_value("negative shift count")
+    serotonin.stress(1)
+    serotonin.stress_magnitude(y, _РАЗРЯДЫ_БИТ)  # сдвиг задан входом — гейт до арифметики над ним
     result_bits = _bits(x) + y               # ~разрядов в результате (бигнум при огромном сдвиге y)
     stress_square(serotonin, result_bits)          # квадрат размера результата, через гейт (result_bits² не считаем вслепую)
     return x << y
@@ -1147,6 +1158,7 @@ def get_item(serotonin, container, key):
 
 
 def set_item(serotonin, container, key, value):
+    serotonin.stress(1)                        # пол: плата за сам шаг — до разбора индекса
     if isinstance(container, list):
         idx = _norm_index(key, len(container))
         stress_traverse(serotonin, value, 0)   # стресс за вставляемое значение

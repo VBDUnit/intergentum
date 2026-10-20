@@ -184,6 +184,9 @@ class Dec:
         self._serotonin.stress(1)
         self._serotonin.stress_magnitude(len(self.coeff), _ЦИФРЫ_БИТ)
         self._serotonin.stress(len(self.coeff))
+        # хэш возводит 10 в степень показателя по модулю: работа ∝ разрядности показателя
+        self._serotonin.stress_magnitude(self.exp, _ПОЗИЦИИ_БИТ)
+        self._serotonin.stress(self.exp.bit_length())
         return _dec_hash(self)
 
 
@@ -208,6 +211,8 @@ def _int_to_digits(serotonin, n):
     serotonin.stress(1)
     serotonin.stress_magnitude(n, _РАЗРЯДЫ_БИТ)
     serotonin.stress(n.bit_length())         # ∝ размеру, ДО цикла извлечения цифр
+    # каждое деление на 10 проходит всё число: извлечение квадратично по разрядности
+    stress_square(serotonin, n.bit_length() // 32 + 1)
     if n == 0:
         return (0,)
     out = []
@@ -297,10 +302,10 @@ def make_fin(serotonin, sign, digits, exp):
     Стресс: 1 + число осмотренных цифр (ДО округления). Вход бывает > CAP только при разборе/
     приведении, где длина уже оплачена; так что плата здесь честная и ограниченная.
     """
-    digits = tuple(digits)
     serotonin.stress(1)
     serotonin.stress_magnitude(len(digits), _ЦИФРЫ_БИТ)
     serotonin.stress(len(digits))
+    digits = tuple(digits)                   # копия — после платы за длину
     sign = sign & 1
 
     # убрать ведущие нули, оставив хотя бы одну цифру
@@ -1217,6 +1222,7 @@ def floordiv(a, b):
     serotonin.stress(CAP)                                  # потолок точности типа
     serotonin.stress(CAP)                                  # и ещё раз: работа квадратична
     rsign = a.sign ^ b.sign
+    _stress_exp_arith(serotonin, a.exp, b.exp)             # min и разность — над показателями
     # привести к общему показателю, поделить целые с усечением к нулю
     e = min(a.exp, b.exp)
     _stress_magnitude(serotonin, abs(a.exp - b.exp), square=True)  # выравнивание 10**gap — поэтапно
@@ -1253,6 +1259,7 @@ def mod(a, b):
     serotonin.stress(1)                                    # пол: плата за сам шаг
     serotonin.stress(CAP)                                  # потолок точности типа
     serotonin.stress(CAP)                                  # и ещё раз: работа квадратична
+    _stress_exp_arith(serotonin, a.exp, b.exp)             # min и разность — над показателями
     e = min(a.exp, b.exp)
     _stress_magnitude(serotonin, abs(a.exp - b.exp), square=True)  # выравнивание 10**gap — поэтапно
     A = _digits_to_int(serotonin, a.coeff) * (10 ** (a.exp - e))
@@ -1440,6 +1447,7 @@ def to_int(d):
     serotonin = d._serotonin
     if d.is_special():
         _value_error("cannot convert NaN or Infinity to integer")
+    _stress_exp_arith(serotonin, d.exp)          # порядок — арифметика над показателем
     adj = _adjusted(d)
     out_digits = adj + 1 if adj + 1 > 1 else 1   # ~число цифр целой части
     _stress_magnitude(serotonin, out_digits, square=True)
@@ -1461,6 +1469,7 @@ def to_float(d):
         return float("-inf") if d.sign else float("inf")
     if d.is_zero():
         return -0.0 if d.sign else 0.0
+    _stress_exp_arith(serotonin, d.exp)          # порядок — арифметика над показателем
     adj = _adjusted(d)
     if adj > 309:
         val = math.inf

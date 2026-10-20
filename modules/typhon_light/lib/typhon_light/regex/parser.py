@@ -37,6 +37,9 @@ _SHORTHANDS = "dwsDWS"
 _QUANT_START = "*+?"
 _FLAG_LETTERS = "imsxaLu"        # буквы флагов в (?…)/(?…:…); поддержаны i/m/s/x, u — no-op, a/L — отказ
 _VERBOSE_WS = " \t\n\r\f\v"
+# Больше цифр в `{n}` перевести в целое нельзя (предел Python на перевод строки в число); такой
+# повтор заведомо абсурден, и ответ — чистая ошибка, а не сбой перевода.
+_ЦИФР_ПОВТОРА = 4000
 # управляющие экранировки, дающие конкретный символ ('0' и прочие цифры — отдельно: восьмеричный/бэкреф)
 _CTRL = {"n": "\n", "t": "\t", "r": "\r", "f": "\f", "v": "\v", "a": "\a"}
 
@@ -353,6 +356,8 @@ class _Parser:
             while self._peek() and self._peek() in _DIGITS:
                 num += self._advance()
             self._expect(")", start)
+            if len(num) > 9:                               # больше любого числа групп; int() не нужен
+                self._error("invalid group reference %s" % num[:20], start)
             return Call(int(num))                          # (?0)=весь паттерн, (?N)=группа N по номеру
         if c in _FLAG_LETTERS or c == "-":
             return self._scoped_flags(start)               # (?ims:…) / (?i-s:…) / (?-i:…)
@@ -404,7 +409,9 @@ class _Parser:
             body = self._alternation()
             self._expect(")", start)
             return Define(body)
-        if cond.isdigit():
+        if cond.isdecimal():
+            if len(cond) > 9:                              # больше любого числа групп; int() не нужен
+                self._error("invalid group reference %s" % cond[:20], cond_pos)
             ref = int(cond)
             self.serotonin.stress(1)
             self.pending_num_conds.append((ref, cond_pos))  # номер — проверим в конце (вперёд можно)
@@ -672,6 +679,9 @@ class _Parser:
         end = i                                # индекс '}'
         while self.pos <= end:                 # теперь действительно съедаем (с стрессом)
             self._advance()
+        if len(lo) > _ЦИФР_ПОВТОРА or len(hi) > _ЦИФР_ПОВТОРА:
+            # длиннее предела перевода строки в целое — такого числа повторов не бывает
+            self._error("the repetition number is too large")
         mn = int("".join(lo)) if lo else 0
         mx = mn if not comma else (int("".join(hi)) if hi else None)
         if mx is not None and mx < mn:
