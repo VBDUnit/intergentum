@@ -18,6 +18,12 @@
 и путь собираются только по запросу (на Linux это лишние чтения `/proc` на каждый процесс). Недоступное на платформе
 — `None`, не ошибка; «просто POSIX» перечня не имеет и отдаёт пустой кортеж.
 
+Четвёртый вопрос (письмо №4 пачки A, ТЗ `TZ_kernel_proc_control`): управление процессом по ручке «pid + жетон
+старта» — `terminate`, `set_priority`, `set_affinity`, и командная строка `command_line`. Устаревшая ручка (жетон не
+совпал или процесса нет) — `False`, не действие над чужим процессом. На POSIX между сверкой жетона и сигналом остаётся
+окно в микросекунды (закрыть его можно только `pidfd` с сигналом через модуль `signal`, который ядру запрещён); на
+Windows сверка и действие идут по одной ручке ОС. Платформа не умеет — `ProcessControlUnsupportedError`.
+
 Платформенные ветки и `ctypes` — норма слоя (арх 006). Прямые вызовы ОС здесь легальны: этот модуль вместе с
 `sync/os_world.py` — белый список мира слоя (линтер `sync_world_outside_provider`); остальной слой спрашивает
 `World`.
@@ -31,6 +37,26 @@ import threading
 class ProcessListError(OSError):
     """Перечень процессов на этой платформе не получен или неправдоподобен (ТЗ 1.15ж, пакет 3.4: старые-20): ошибка,
     а не молча пустой кортеж — пустой перечень на платформе, где он обязан быть, неотличим от «процессов нет»."""
+
+
+class ProcessControlUnsupportedError(OSError):
+    """Платформа не умеет этого действия над процессом (привязка к ядрам на macOS, мягкое снятие на Windows)."""
+
+
+#: Именованные уровни приоритета — одни на все ОС (письмо №4, ТЗ `TZ_kernel_proc_control`); единственное объявление,
+#: ядро переиздаёт его в `kernel/acts/results.py`.
+PRIORITY_IDLE = 'idle'
+PRIORITY_BELOW_NORMAL = 'below_normal'
+PRIORITY_NORMAL = 'normal'
+PRIORITY_ABOVE_NORMAL = 'above_normal'
+PRIORITY_HIGH = 'high'
+PRIORITY_LEVELS = (PRIORITY_IDLE, PRIORITY_BELOW_NORMAL, PRIORITY_NORMAL, PRIORITY_ABOVE_NORMAL, PRIORITY_HIGH)
+#: POSIX: уровень → `nice` (−20…19; ниже — приоритетнее). Повышать (`nice` < текущего) ОС разрешает только с правами.
+POSIX_NICE = {PRIORITY_IDLE: 19, PRIORITY_BELOW_NORMAL: 10, PRIORITY_NORMAL: 0, PRIORITY_ABOVE_NORMAL: -5,
+              PRIORITY_HIGH: -10}
+#: Номера сигналов POSIX (стандарт фиксирует 15 и 9); модуль `signal` слой не импортирует.
+POSIX_SIGTERM = 15
+POSIX_SIGKILL = 9
 
 
 def check_plausible_processes(records, platform):
@@ -57,10 +83,38 @@ class ProcessInspector:
         """Жетон старта процесса `pid` (целое, единицы ОС) или `None`: процесса нет или ОС жетона не отдаёт."""
         raise NotImplementedError
 
-    def list_processes(self, want_parent=False, want_path=False):
-        """Процессы машины: кортеж записей `(pid, name, start, parent, path)`; `parent`/`path` — только по запросу,
-        иначе `None`. База перечня не знает — пустой кортеж (не ошибка: платформа без перечня — не сбой)."""
+    def list_processes(self, want_parent=False, want_path=False, want_command_line=False):
+        """Процессы машины: кортеж записей `(pid, name, start, parent, path, command_line)`; `parent`, `path`,
+        `command_line` — только по запросу, иначе `None`. База перечня не знает — пустой кортеж (не ошибка: платформа
+        без перечня — не сбой)."""
         return ()
+
+    def command_line(self, pid):
+        """Командная строка процесса списком строк или `None`: ОС не отдаёт (база, Windows, macOS) или процесса нет."""
+        return None
+
+    def matches(self, pid, start_token):
+        """Ручка жива: процесс есть и его жетон старта — тот же (переиспользованный pid — другой процесс)."""
+        if start_token is None or not self.is_alive(pid):
+            return False
+        current = self.start_token(pid)
+        if current is None:
+            if self.is_alive(pid):
+                raise ProcessControlUnsupportedError(f'{self.platform}: жетона старта нет — ручку процесса не сверить')
+            return False
+        return current == start_token
+
+    def terminate(self, pid, start_token, hard):
+        """Снять процесс по ручке: `True` — сигнал послан, `False` — ручка устарела."""
+        raise ProcessControlUnsupportedError(f'{self.platform}: снятие процесса по ручке не поддерживается')
+
+    def set_priority(self, pid, start_token, level):
+        """Уровень приоритета (`PRIORITY_*`) по ручке: `True` — выставлен, `False` — ручка устарела."""
+        raise ProcessControlUnsupportedError(f'{self.platform}: приоритет процесса не поддерживается')
+
+    def set_affinity(self, pid, start_token, cpus):
+        """Привязка к ядрам (номера) по ручке: `True` — выставлена, `False` — ручка устарела."""
+        raise ProcessControlUnsupportedError(f'{self.platform}: привязка процесса к ядрам не поддерживается')
 
     def __repr__(self):
         return f'{type(self).__name__}(platform={self.platform!r})'
@@ -86,6 +140,24 @@ class PosixProcessInspector(ProcessInspector):
 
     def start_token(self, pid):
         return None
+
+    def terminate(self, pid, start_token, hard):
+        if not self.matches(pid, start_token):
+            return False
+        try:
+            os.kill(pid, POSIX_SIGKILL if hard else POSIX_SIGTERM)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def set_priority(self, pid, start_token, level):
+        if not self.matches(pid, start_token):
+            return False
+        try:
+            os.setpriority(os.PRIO_PROCESS, pid, POSIX_NICE[level])
+        except ProcessLookupError:
+            return False
+        return True
 
 
 class LinuxProcessInspector(PosixProcessInspector):
@@ -140,7 +212,26 @@ class LinuxProcessInspector(PosixProcessInspector):
             return None
         return name, start, parent
 
-    def list_processes(self, want_parent=False, want_path=False):
+    def command_line(self, pid):
+        try:
+            with open(f'/proc/{pid}/cmdline', 'rb') as handle:
+                raw = handle.read()
+        except OSError:
+            return None
+        if not raw:
+            return None                                          # ядро-поток или зомби: командной строки нет
+        return [part.decode('utf-8', 'replace') for part in raw.rstrip(b'\0').split(b'\0')]
+
+    def set_affinity(self, pid, start_token, cpus):
+        if not self.matches(pid, start_token):
+            return False
+        try:
+            os.sched_setaffinity(pid, cpus)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def list_processes(self, want_parent=False, want_path=False, want_command_line=False):
         out = []
         try:
             entries = os.listdir('/proc')
@@ -160,7 +251,8 @@ class LinuxProcessInspector(PosixProcessInspector):
                     path = os.readlink(f'/proc/{pid}/exe')
                 except OSError:
                     path = None                                  # чужой процесс или ядро-поток: пути не видно
-            out.append((pid, name, start, parent if want_parent else None, path))
+            out.append((pid, name, start, parent if want_parent else None, path,
+                        self.command_line(pid) if want_command_line else None))
         return tuple(out)
 
 
@@ -207,7 +299,7 @@ class MacProcessInspector(PosixProcessInspector):
     _P_COMM_OFFSET = 243
     _E_PPID_OFFSET = 296 + 8 + 8 + 72 + 104 + 64
 
-    def list_processes(self, want_parent=False, want_path=False):
+    def list_processes(self, want_parent=False, want_path=False, want_command_line=False):
         try:
             import ctypes
             libc = self._sysctl()
@@ -226,7 +318,8 @@ class MacProcessInspector(PosixProcessInspector):
                 pid = struct.unpack_from('i', raw, offset + self._P_PID_OFFSET)[0]
                 comm = raw[offset + self._P_COMM_OFFSET:offset + self._P_COMM_OFFSET + 17].split(b'\0', 1)[0]
                 parent = struct.unpack_from('i', raw, offset + self._E_PPID_OFFSET)[0] if want_parent else None
-                out.append((pid, comm.decode('utf-8', 'replace'), seconds * 1_000_000 + microseconds, parent, None))
+                out.append((pid, comm.decode('utf-8', 'replace'), seconds * 1_000_000 + microseconds, parent, None,
+                            None))
             return check_plausible_processes(tuple(item for item in out if item[0] != 0), 'darwin')  # pid 0 — kernel_task
         except ProcessListError:
             raise
@@ -284,7 +377,7 @@ class WindowsProcessInspector(ProcessInspector):
     _INVALID_HANDLE_VALUE = -1
     _MAX_PATH = 260
 
-    def list_processes(self, want_parent=False, want_path=False):
+    def list_processes(self, want_parent=False, want_path=False, want_command_line=False):
         """Toolhelp32: снимок процессов → `PROCESSENTRY32W`; старт — `GetProcessTimes` по каждому pid, путь —
         `QueryFullProcessImageNameW` (чужие процессы без доступа — `None`)."""
         import ctypes
@@ -311,11 +404,65 @@ class WindowsProcessInspector(ProcessInspector):
                 pid = int(entry.th32ProcessID)
                 parent = int(entry.th32ParentProcessID) if want_parent else None
                 path = self._image_path(kernel32, pid) if want_path else None
-                out.append((pid, entry.szExeFile, self.start_token(pid), parent, path))
+                out.append((pid, entry.szExeFile, self.start_token(pid), parent, path, None))
                 more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
         finally:
             kernel32.CloseHandle(snapshot)
         return tuple(out)
+
+    _TERMINATE = 0x0001
+    _SET_INFORMATION = 0x0200
+    #: Классы приоритета Windows по уровням (`SetPriorityClass`).
+    _PRIORITY_CLASS = {PRIORITY_IDLE: 0x40, PRIORITY_BELOW_NORMAL: 0x4000, PRIORITY_NORMAL: 0x20,
+                       PRIORITY_ABOVE_NORMAL: 0x8000, PRIORITY_HIGH: 0x80}
+    #: Маска привязки — машинное слово: ядра с номером 64 и выше (группы процессоров) — не этой функцией.
+    _AFFINITY_BITS = 64
+
+    def _control(self, pid, start_token, rights, action):
+        """Открыть процесс с правами `rights`, сверить жетон по той же ручке (гонки нет) и сделать `action(handle)`."""
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(rights | self._QUERY_LIMITED, False, int(pid))
+        if not handle:
+            if kernel32.GetLastError() == self._ERROR_INVALID_PARAMETER:
+                return False                                     # такого pid нет
+            raise ctypes.WinError()
+        try:
+            creation, exited, kernel, user = (ctypes.c_ulonglong(), ctypes.c_ulonglong(), ctypes.c_ulonglong(),
+                                              ctypes.c_ulonglong())
+            if not kernel32.GetProcessTimes(handle, ctypes.byref(creation), ctypes.byref(exited),
+                                            ctypes.byref(kernel), ctypes.byref(user)):
+                raise ctypes.WinError()
+            code = ctypes.c_ulong()
+            if creation.value != start_token or not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) \
+                    or code.value != self._STILL_ACTIVE:
+                return False
+            if not action(kernel32, handle):
+                raise ctypes.WinError()
+            return True
+        finally:
+            kernel32.CloseHandle(handle)
+
+    def terminate(self, pid, start_token, hard):
+        if not hard:
+            raise ProcessControlUnsupportedError('win32: мягкого снятия чужого процесса нет (сигнала завершения у '
+                                                 'Windows нет, CTRL_BREAK доходит только до своей консоли) — hard=True')
+        return self._control(pid, start_token, self._TERMINATE, lambda kernel32, handle: kernel32.TerminateProcess(handle, 1))
+
+    def set_priority(self, pid, start_token, level):
+        value = self._PRIORITY_CLASS[level]
+        return self._control(pid, start_token, self._SET_INFORMATION,
+                             lambda kernel32, handle: kernel32.SetPriorityClass(handle, value))
+
+    def set_affinity(self, pid, start_token, cpus):
+        if max(cpus) >= self._AFFINITY_BITS:
+            raise ProcessControlUnsupportedError(f'win32: ядро {max(cpus)} вне маски привязки ({self._AFFINITY_BITS} ядер)')
+        import ctypes
+        mask = 0
+        for cpu in cpus:
+            mask |= 1 << cpu
+        return self._control(pid, start_token, self._SET_INFORMATION,
+                             lambda kernel32, handle: kernel32.SetProcessAffinityMask(handle, ctypes.c_size_t(mask)))
 
     def _image_path(self, kernel32, pid):
         import ctypes

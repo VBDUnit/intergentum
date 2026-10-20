@@ -141,11 +141,15 @@ PROC_ALIVE_ACT_NAME = 'proc.alive'
 PROC_ALIVE_ASYNC_ACT_NAME = 'proc.alive_async'
 PROC_WAIT_ACT_NAME = 'proc.wait'
 PROC_KILL_ACT_NAME = 'proc.kill'
+#: Управление процессом, которого система не запускала, — по ручке «pid + жетон старта» (письмо №4 пачки A).
+PROC_TERMINATE_ACT_NAME = 'proc.terminate'
+PROC_PRIORITY_ACT_NAME = 'proc.priority'
+PROC_AFFINITY_ACT_NAME = 'proc.affinity'
 #: Остановить контейнер у демона по имени (`<runtime> kill <имя>`; ТЗ 1.15ж, пакет 6.12; арх 030 §4.3).
 PROC_CONTAINER_KILL_ACT_NAME = 'proc.container.kill'
 #: Все акты домена `proc` (без двойников `_async`), порядок регистрации.
 PROC_ACT_NAMES = (PROC_SPAWN_ACT_NAME, PROC_ALIVE_ACT_NAME, PROC_WAIT_ACT_NAME, PROC_KILL_ACT_NAME,
-                  PROC_CONTAINER_KILL_ACT_NAME)
+                  PROC_CONTAINER_KILL_ACT_NAME, PROC_TERMINATE_ACT_NAME, PROC_PRIORITY_ACT_NAME, PROC_AFFINITY_ACT_NAME)
 
 # --- домен `stdio`: байтовые потоки дочерних процессов (потоки — талоны карантина из `proc.spawn`); собственные
 #     байты процесса — домен `environment` ---

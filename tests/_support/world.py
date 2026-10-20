@@ -241,6 +241,16 @@ def hard_link(source, link):
     os.link(source, link)
 
 
+def process_nice(pid):
+    """Значение `nice` процесса (`os.getpriority`, POSIX)."""
+    return os.getpriority(os.PRIO_PROCESS, pid)
+
+
+def process_affinity(pid):
+    """Ядра, к которым привязан процесс (`os.sched_getaffinity`, Linux)."""
+    return os.sched_getaffinity(pid)
+
+
 def walk(top):
     """Обход дерева каталогов (`os.walk`)."""
     return os.walk(top)

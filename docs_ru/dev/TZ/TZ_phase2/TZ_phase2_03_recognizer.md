@@ -478,6 +478,9 @@ arguments:
   кольцо из подписок одного модуля обрывает анти-эхо (вердикт 20.10, микрозаход `TZ_kernel_events_own_ring`).
 - Арх 041_builtin, домен `fs`: строка `fs.file.link_info` — сведения об имени без разыменования (письмо №7 пачки A,
   микрозаход `TZ_kernel_fs_link_info`).
+- Арх 041_builtin, домены `proc` и `sys`: строка `proc.list` / `proc.priority` / `proc.affinity` → `proc.terminate`,
+  `proc.priority`, `proc.affinity` по ручке «pid + жетон старта»; поле `command_line` у `sys.process.list` (письмо №4
+  пачки A, вердикты 20.10 В1–В4, микрозаход `TZ_kernel_proc_control`).
 - Арх инференса §6.1 и §16: автор сообщения для инференса — `inference.author_override`, иначе поле автора; гейт —
   «автор не сам агент» по затенённому автору (вердикт Р26 20.10).
 - Реестр 120 — `recognizer.remark_debt` (П); `recognizer.malformed_suspect` — П (читатель чужой); `extended_tool` —

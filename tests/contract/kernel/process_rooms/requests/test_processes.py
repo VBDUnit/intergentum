@@ -4,6 +4,7 @@
 сборщика фактов; слепок режима `all` несёт процессы ребёнка под именем мира; ребёнок молчит — слепок без него и
 WARNING `snapshots.facts_partial`; получатель отвечает своим перечнем."""
 
+from kernel.acts.results import ProcessInfo
 from kernel.snapshots import PROCESSES_ALL
 from kernel.snapshots import records as frame_records
 from kernel.snapshots.facts import PROCESSES_REQUEST, WORLD_NAME_PREFIX
@@ -74,4 +75,5 @@ class ProcessesRequestTest(CascadeAsyncContractCase):
         self.assertIsNone(answer.error, answer.error)
         pids = {tuple(item)[0] for item in answer.result}
         self.assertIn(world.getpid(), pids)
-        self.assertTrue(all(len(tuple(item)) == 5 for item in answer.result), 'записи ProcessInfo целиком')
+        self.assertTrue(all(len(tuple(item)) == len(ProcessInfo._fields) for item in answer.result),
+                        'записи ProcessInfo целиком')

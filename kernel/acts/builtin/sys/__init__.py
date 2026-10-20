@@ -79,7 +79,7 @@ def process_start_token(pid):
 
 
 #: Необязательные поля перечня процессов (ТЗ 1.15 §2.6); pid, имя и жетон старта — всегда.
-PROCESS_LIST_FIELDS = ('parent', 'path')
+PROCESS_LIST_FIELDS = ('parent', 'path', 'command_line')
 
 
 def process_list(fields=()):
@@ -90,7 +90,8 @@ def process_list(fields=()):
     if unknown:
         raise ActRefusedValueError(f'sys.process.list: полей {unknown} не существует; допустимые: {PROCESS_LIST_FIELDS}')
     wanted = frozenset(fields)
-    return tuple(ProcessInfo(*item) for item in process_inspector().list_processes('parent' in wanted, 'path' in wanted))
+    return tuple(ProcessInfo(*item) for item in process_inspector().list_processes('parent' in wanted, 'path' in wanted,
+                                                                                   'command_line' in wanted))
 
 
 def hostname():
@@ -233,7 +234,7 @@ def _acts(kernel=None):
               (ActArgument('pid', kind='int'),)),
         _spec(act_names.PROCESS_START_TOKEN_ACT_NAME, process_start_token, 'жетон старта процесса или None',
               (ActArgument('pid', kind='int'),)),
-        _spec(act_names.PROCESS_LIST_ACT_NAME, process_list, 'процессы машины: pid, имя, старт; родитель и путь — по запросу',
+        _spec(act_names.PROCESS_LIST_ACT_NAME, process_list, 'процессы машины: pid, имя, старт; родитель, путь и командная строка — по запросу',
               (ActArgument('fields', kind='tuple', description='кортеж имён полей сверх обязательных; пустой — только pid, имя, старт'),),
               # Обход процессов машины — ввод-вывод, не ответ ОС из памяти: акт обычный, с асинхронным близнецом
               # (ТЗ 1.15ж, пакет 6.10; вердикт 7.5); атомарно перечень читают из слепка потребителя.
