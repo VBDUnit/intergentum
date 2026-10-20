@@ -99,12 +99,34 @@ class MetricsSettings:
 
 
 @dataclasses.dataclass
+class AgentTemplates:
+    """Шаблоны прозы регулировок и справки одного языка (концепт «Индивидуальные настройки агента»)."""
+    provider: str = ''
+    target_model: str = ''
+    max_tokens_per_answer: str = ''
+    sampling: str = ''
+    sampling_delta: str = ''
+    logit_bias: str = ''
+    logit_bias_mode: str = ''
+    economy: list[str] = dataclasses.field(default_factory=list)
+    self_info: str = ''
+
+
+@dataclasses.dataclass
+class AgentsSettings:
+    imprint_on_birth: bool = False
+    tell_self: bool = False
+    templates: dict[str, AgentTemplates] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
 class InferenceSettings:
     default_provider: str = 'lmstudio'
     providers: dict[str, ProviderSettings] = dataclasses.field(default_factory=dict)
     models: dict[str, ModelSettings] = dataclasses.field(default_factory=dict)
     generation: GenerationSettings = dataclasses.field(default_factory=GenerationSettings)
     transport: TransportSettings = dataclasses.field(default_factory=TransportSettings)
+    agents: AgentsSettings = dataclasses.field(default_factory=AgentsSettings)
     render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
     thinking: ThinkingSettings = dataclasses.field(default_factory=ThinkingSettings)
     metrics: MetricsSettings = dataclasses.field(default_factory=MetricsSettings)

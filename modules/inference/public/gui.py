@@ -3,21 +3,22 @@
 """Договор инференса с GUI (арх GUI §8 «Договор с модулями»; письмо писателя GUI §2; ТЗ 2.2 §2.12): три функции
 вкладки «Инференс» настроек агента — шаблон `.gui/activity_settings/inference.toml` (вид), значения и запись — здесь.
 
-Пути вкладки ложатся на мету агента по таблице письма §2.2. Провайдер, модель и уровень экономии — только чтение
-(смена провайдера живого агента — смена модели, модель живого агента неизменна: физика кешей). `value` сэмплинга —
-база агента (мета), не эффективное с дельтой; `source` — `own` (своё в мете) или `base` (база провайдера); значение
-через `{{global.*}}` — после подстановки и только чтение. `set` — пачкой, у каждого ключа свой ответ; `reset` — удалить
-ключ меты. Правка применяется со следующей генерации: идущий поток не трогается. Зону и рубильник оператора проверяет
+Пути вкладки ложатся на параметры регулировок агента (канон v26.57–v26.59; `agents/regulations.py`): правятся все,
+кроме поправок стражей (надбавок); провайдер и модель — тоже, ценой сгоревшего кеша промпта (`note` её называет), при
+идущей генерации — отказ `inference.provider_switch_refused`. `value` — регулировка агента, не эффективное с
+надбавкой; `source` — `own` (своя регулировка) или `base` (предок или провайдер); значение через `{{global.*}}` —
+после подстановки и только чтение. `set` — пачкой одной регулировкой, у каждого ключа свой ответ; `reset` — отмена
+удалением (`inference_reset`). Меты агента GUI не пишет. Правка применяется со следующей генерации. Зону и рубильник оператора проверяет
 модуль GUI до вызова; здесь — только семантика инференса. Тексты — `.gui/texts.toml` на языке окна."""
 import os
 import tomllib
 
 from kernel.acts import names as act_names
-from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_INFO
 from modules.inference import state
+from modules.inference.agents import regulations
 from modules.inference.build import sampling
-from modules.inference.public import api
+from modules.inference.public import adjust, api
 from modules.inference.providers import selection
 
 TAB = 'inference'
@@ -31,8 +32,8 @@ MODE_PATH = 'bias.mode'
 BIAS_PATH = 'bias.logit_bias'
 SAMPLING_PREFIX = 'sampling.'
 DRY_PREFIX = 'sampling.dry.'
-MODES = (sampling.MODE_EXTEND, sampling.MODE_REPLACE)
-READ_ONLY = (PROVIDER_PATH, TARGET_PATH, ECONOMY_PATH, DRIFT_PATH)
+MODES = (regulations.MODES[0], regulations.MODES[1])
+READ_ONLY = (DRIFT_PATH,)
 TEMPLATE_FILE = os.path.join('.gui', 'activity_settings', 'inference.toml')
 TEXTS_FILE = os.path.join('.gui', 'texts.toml')
 #: Таблица шаблона, которая — значение одного поля (`type = "raw"`), а не свиток.
@@ -77,13 +78,14 @@ def _parameter(path):
     return None
 
 
-def _meta_key(path):
+def _param(path):
+    """Путь вкладки → параметр регулировки либо `None`."""
     parameter = _parameter(path)
     if parameter is not None:
-        return sampling.BASE_PREFIX + parameter
-    return {LIMIT_PATH: sampling.MAX_TOKENS_KEY, MODE_PATH: sampling.LOGIT_BIAS_MODE_KEY,
-            BIAS_PATH: sampling.LOGIT_BIAS_KEY, TARGET_PATH: selection.TARGET_MODEL_KEY,
-            PROVIDER_PATH: selection.PROVIDER_KEY, ECONOMY_PATH: 'inference.economy_level'}.get(path)
+        return regulations.SAMPLING_PREFIX + parameter
+    return {LIMIT_PATH: regulations.MAX_TOKENS, MODE_PATH: regulations.LOGIT_BIAS_MODE, BIAS_PATH: regulations.LOGIT_BIAS,
+            TARGET_PATH: regulations.TARGET_MODEL, PROVIDER_PATH: regulations.PROVIDER,
+            ECONOMY_PATH: regulations.ECONOMY}.get(path)
 
 
 def _typed(default, value):
@@ -95,36 +97,38 @@ def _typed(default, value):
     return value
 
 
-def _setting(path, default, activity, provider, quirks, context):
-    key = _meta_key(path)
-    found, raw = activity.meta.try_get(AREA_GLOBAL, key) if key else (False, None)
+def _setting(path, default, regs, messages, provider, quirks, context):
+    param = _param(path)
+    raw = regs.raw()
+    found = param in raw and regs.source(param) == regulations.SOURCE_AGENT
+    inherited, value = regs.try_get(param) if param else (False, None)
     if path == PROVIDER_PATH:
-        chosen = api.inference_get_provider_for(activity.id)['provider'] or ''
-        shown = raw if found and isinstance(raw, str) else chosen
+        shown = value if inherited and isinstance(value, str) else (provider.name if provider else '')
         options = [{'value': name, 'label': {language: name for language in LANGUAGES}}
                    for name in state.PROVIDERS.names() if state.PROVIDERS.get(name).advertise]
-        return {'value': shown, 'readonly': True, 'note': _text('note.model_fixed', context), 'options': options,
+        return {'value': shown, 'note': _text('note.cache_cost', context), 'options': options,
                 'source': 'own' if found else 'base'}
     if path == TARGET_PATH:
-        chosen = api.inference_get_provider_for(activity.id)['model'] or ''
-        return {'value': raw if found and isinstance(raw, str) else chosen, 'readonly': True,
-                'note': _text('note.model_fixed', context), 'source': 'own' if found else 'base'}
+        chosen = (provider.default_model if provider else '') or ''
+        return {'value': value if inherited and isinstance(value, str) else chosen,
+                'note': _text('note.cache_cost', context), 'source': 'own' if found else 'base'}
     if path == ECONOMY_PATH:
-        level = raw if found and isinstance(raw, int) else (provider.economy if provider and provider.economy
-                                                              is not None else default)
-        return {'value': _typed(default, level), 'readonly': True, 'note': _text('note.economy_fixed', context)}
+        level = value if inherited and isinstance(value, int) else (regulations.provider_economy(provider)
+                                                                    if provider else default)
+        return {'value': _typed(default, level), 'note': _text('note.cache_cost', context),
+                'source': 'own' if found else 'base'}
     if path == DRIFT_PATH:
-        return {'value': _drift(activity), 'readonly': True, 'note': _text('note.drift', context)}
+        return {'value': _drift(regs, messages), 'readonly': True, 'note': _text('note.drift', context)}
     base = _base(path, provider)
     out = {'source': 'own' if found else 'base'}
     if base is not None:
         out['base'] = _typed(default, base)
-    if found and isinstance(raw, str) and '{{' in raw:
-        resolved = state.CTX.kernel_try_render_text_non_atomic(raw, None, selection.GLOBALS_ONLY)
-        out.update(value=_typed(default, _number_or_text(resolved)), readonly=True,
-                   note=_text('note.global', context, source=raw))
+    written = raw.get(param)
+    if inherited and isinstance(written, str) and '{{' in written:
+        out.update(value=_typed(default, _number_or_text(value)), readonly=True,
+                   note=_text('note.global', context, source=written))
         return out
-    value = raw if found else base
+    value = value if inherited else base
     out['value'] = _typed(default, value if value is not None else default)
     name = _parameter(path) or (sampling.LOGIT_BIAS if path == BIAS_PATH else None)
     if name and quirks is not None and quirks.field_whitelist and name not in quirks.field_whitelist:
@@ -152,27 +156,29 @@ def _base(path, provider):
     return None
 
 
-def _drift(activity):
+def _drift(regs, messages):
     parts = []
     for spec in state.SAMPLING:
-        found, delta = activity.meta.try_get(AREA_GLOBAL, sampling.BASE_PREFIX + spec.name + sampling.DELTA_SUFFIX)
-        if found and isinstance(delta, (int, float)) and not isinstance(delta, bool):
+        delta = regs.delta(regulations.SAMPLING_PREFIX + spec.name + regulations.DELTA_SUFFIX, messages)
+        if delta is not None:
             parts.append(f'{spec.name} {delta:+g}')
     return ', '.join(parts)
 
 
 def _context_of(activity_id):
-    activity = api.agent_activity(activity_id)
-    candidates, _reason = selection.chain(state.CTX, activity)
+    api.agent_activity(activity_id)
+    ctx = state.CTX
+    regs = regulations.of(ctx, activity_id)
+    candidates, _reason = selection.chain(ctx, regs)
     provider = candidates[0][0] if candidates else None
     quirks = state.DIALECTS.get(provider.dialect) if provider is not None else None
-    return activity, provider, quirks
+    return regs, ctx.kernel_get_feed_snapshot_non_atomic(activity_id).messages, provider, quirks
 
 
 async def gui_activity_settings_get(activity_id, tab, context):
     _tab(tab)
-    activity, provider, quirks = _context_of(activity_id)
-    return {path: _setting(path, default, activity, provider, quirks, context)
+    regs, messages, provider, quirks = _context_of(activity_id)
+    return {path: _setting(path, default, regs, messages, provider, quirks, context)
             for path, default in state.GUI_TEMPLATE.items()}
 
 
@@ -180,28 +186,28 @@ async def gui_activity_setting_get(activity_id, tab, key, context):
     _tab(tab)
     if key not in state.GUI_TEMPLATE:
         raise ValueError(f'настройки «{key}» на вкладке «{TAB}» нет')
-    activity, provider, quirks = _context_of(activity_id)
-    return _setting(key, state.GUI_TEMPLATE[key], activity, provider, quirks, context)
+    regs, messages, provider, quirks = _context_of(activity_id)
+    return _setting(key, state.GUI_TEMPLATE[key], regs, messages, provider, quirks, context)
 
 
 async def gui_activity_settings_set(activity_id, tab, changes, reset, context):
     _tab(tab)
-    activity, provider, quirks = _context_of(activity_id)
+    _regs, _messages, provider, quirks = _context_of(activity_id)
     out = {}
-    pairs = []
+    values = {}
     for path, value in dict(changes or {}).items():
         error, checked = _check(path, value, provider, quirks, activity_id, context)
         out[path] = error
         if error is None:
-            pairs.append((_meta_key(path), checked))
-    if pairs:
-        activity.meta.set_many(AREA_GLOBAL, pairs)
+            values[_param(path)] = checked
+    if values:
+        adjust.inference_adjust(activity_id, values)
     for path in reset or ():
         if path not in state.GUI_TEMPLATE or path in READ_ONLY:
             out[path] = _text('error.unknown_key' if path not in state.GUI_TEMPLATE else 'error.readonly', context,
                               key=path)
             continue
-        activity.meta.try_delete(AREA_GLOBAL, _meta_key(path))
+        adjust.inference_reset(activity_id, [_param(path)], adjust.MODE_DELETE)
         out[path] = None
     return out
 
@@ -215,7 +221,15 @@ def _check(path, value, provider, quirks, activity_id, context):
             state.CTX.kernel_notify_atomic(SEVERITY_INFO, 'inference.provider_switch_refused',
                                            f'правка «{path}» агента {activity_id.value} отклонена: идёт генерация')
             return _text('error.busy', context), None
-        return _text('error.readonly', context), None
+        if path == PROVIDER_PATH and (not isinstance(value, str) or state.PROVIDERS.get(value) is None):
+            return _text('error.values', context, key=path, values=', '.join(state.PROVIDERS.names())), None
+        if not isinstance(value, str) or not value:
+            return _text('error.type', context, key=path, kind=_text('kind.text', context)), None
+        return None, value
+    if path == ECONOMY_PATH:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return _text('error.type', context, key=path, kind=_text('kind.integer', context)), None
+        return None, value
     if path in READ_ONLY:
         return _text('error.readonly', context), None
     parameter = _parameter(path)

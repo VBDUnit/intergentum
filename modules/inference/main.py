@@ -43,10 +43,10 @@ def _acts(ctx):
 
 def _public_functions(ctx):
     from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
-    from modules.inference.public import api, events, gui
+    from modules.inference.public import adjust, api, events, gui
     state.EVENTS = events.EventHub()
     names = []
-    for name, function, description, function_class in api.FUNCTIONS:
+    for name, function, description, function_class in api.FUNCTIONS + adjust.FUNCTIONS:
         ctx.kernel_register_public_function_atomic(name, function, description, function_class)
         names.append(name)
     for name, function, description in events.FUNCTIONS:

@@ -52,7 +52,7 @@ class OpenAIStandCase(InferenceStandCase):
         return self.stub.base_url
 
     def lab_agent(self):
-        return self.agent(meta=((AREA_GLOBAL, 'inference.provider', 'lab'),))
+        return self.agent(adjust={'provider': 'lab'})
 
     def posted(self, index=-1):
         posts = [r for r in self.stub.requests if r[0] == 'POST']
@@ -77,7 +77,9 @@ class StreamTest(OpenAIStandCase):
         self.assertEqual(path, '/v1/chat/completions')
         self.assertNotIn('Authorization', headers, 'токена нет — заголовка нет (LM Studio)')
         self.assertEqual((body['model'], body['stream']), ('qwen-905', True))
-        self.assertEqual(body['messages'][-1], {'role': 'user', 'content': 'hi'})
+        self.assertEqual(body['messages'][-1]['role'], 'user')
+        self.assertTrue(body['messages'][-1]['content'].endswith('hi'),
+                        'регулировка провайдера — реплика на своём месте (диалект склеивает подряд идущие)')
         self.assert_no_warnings(self.kernel)
 
 

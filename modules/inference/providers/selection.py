@@ -2,11 +2,12 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Цепочка селекторов провайдера (концепт инференса «Кастомный провайдер для агентной активности»; арх §3.1).
 
-Мета агента `inference.provider` — селектор или список селекторов; строки с `{{global.*}}` проходят рендер ядра.
+Регулировка агента «провайдер» (`agents/regulations.py`; канон v26.57) — селектор или список селекторов; строки с
+`{{global.*}}` проходят рендер ядра.
 Селектор — строка (имя провайдера) либо словарь: утверждение для имени провайдера и словарь утверждений по
 параметрам модели (модель подходит, если хотя бы одно утверждение дало «да»); значение утверждения — имя, список
 имён или дерево движка правил 042. Прогон по порядку: первый нашедший — выбран; дальше по цепочке — резерв для
-ретрая (§3.5). Пусто — провайдер по умолчанию; `inference.target_model` — мягкое предпочтение модели. Пригоден
+ретрая (§3.5). Пусто — провайдер по умолчанию; регулировка «желаемая модель» — мягкое предпочтение модели. Пригоден
 включённый провайдер, у облачного — с токеном, не остывающий после 429.
 
 Селекция синхронная (её же зовут публичные функции класса «долгая»): деревья — синхронным входом проверки, асинхронные
@@ -20,31 +21,28 @@
 когда списка нет или истёк срок `[knowledge].models_ttl_sec`; селектор-словарь не нашёл модели — список его
 провайдеров перезапрашивается раз за срок (промах не дёргает акт на каждой генерации). Поставщик не ответил —
 неудача помнится `[knowledge].models_failure_ttl_sec`: в этот срок его не опрашивают и не предупреждают снова."""
-from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_WARNING
-from kernel.render import TextRenderOptions
 from modules.inference import state
+from modules.inference.agents import regulations
 from modules.inference.metrics import bank
 from modules.inference.providers import knowledge
 from modules.inference.providers.families import base as families
 
-PROVIDER_KEY = 'inference.provider'
-TARGET_MODEL_KEY = 'inference.target_model'
 #: Ключи селектора-словаря (вердикт 4 к отчёту 2.2).
 SELECTOR_PROVIDER = 'provider'
 SELECTOR_MODEL = 'model'
 WILDCARDS = ('*', '?')
 #: Рендер меты селектора: только `{{global.*}}`; вариативность `{a|b}` выключена — имя провайдера не случайно.
-GLOBALS_ONLY = TextRenderOptions(substitute_variants=False, substitute_globals=True)
+GLOBALS_ONLY = regulations.GLOBALS_ONLY
 REASON_NONE = 'провайдер не выбран'
 REASON_COOLING = 'провайдер остывает после 429'
 
 
-def chain(ctx, activity):
+def chain(ctx, regs):
     """`(кандидаты, причина)`: кандидаты — пары (провайдер, модель) по порядку цепочки, дубли убраны; пусто — причина."""
-    found, raw = activity.meta.try_get(AREA_GLOBAL, PROVIDER_KEY)
+    found, raw = regs.try_get(regulations.PROVIDER)
     selectors = raw if isinstance(raw, list) else [raw] if found else []
-    found, target = activity.meta.try_get(AREA_GLOBAL, TARGET_MODEL_KEY)
+    found, target = regs.try_get(regulations.TARGET_MODEL)
     target = target if found and isinstance(target, str) and target else None
     out = []
     cooling = False
@@ -174,12 +172,12 @@ def models_of(ctx, provider):
     return tuple(out)
 
 
-def lists_to_refresh(ctx, activity, now):
+def lists_to_refresh(ctx, regs, now):
     """Провайдеры, чей список моделей нужен агенту и устарел (списка нет или истёк срок): их рассматривают
     селекторы-словари агента либо у выбранного провайдера модель не задана («та, что загружена»)."""
     term = state.SETTINGS.knowledge.models_ttl_sec
-    wanted = [provider for selector in _dict_selectors(ctx, activity) for provider in _considered(ctx, selector)[0]]
-    wanted += _implicit(ctx, activity)
+    wanted = [provider for selector in _dict_selectors(ctx, regs) for provider in _considered(ctx, selector)[0]]
+    wanted += _implicit(ctx, regs)
     out = []
     for provider in wanted:
         found, listed = state.DISCOVERED.try_get(provider.name)
@@ -195,12 +193,12 @@ def _silent(provider, now):
     return found and now - failed_at < state.SETTINGS.knowledge.models_failure_ttl_sec
 
 
-def _implicit(ctx, activity):
+def _implicit(ctx, regs):
     """Провайдеры строк-селекторов и провайдер по умолчанию, у которых модель не задана и мягкого предпочтения нет."""
-    found, target = activity.meta.try_get(AREA_GLOBAL, TARGET_MODEL_KEY)
+    found, target = regs.try_get(regulations.TARGET_MODEL)
     if found and isinstance(target, str) and target:
         return []
-    found, raw = activity.meta.try_get(AREA_GLOBAL, PROVIDER_KEY)
+    found, raw = regs.try_get(regulations.PROVIDER)
     selectors = raw if isinstance(raw, list) else [raw] if found else []
     names = [item for item in (_rendered(ctx, selector) for selector in selectors) if isinstance(item, str)]
     if state.PROVIDERS.default:
@@ -210,11 +208,11 @@ def _implicit(ctx, activity):
             and not provider.default_model]
 
 
-def lists_to_ask_again(ctx, activity, fresh, now):
+def lists_to_ask_again(ctx, regs, fresh, now):
     """Промах: селектор-словарь не нашёл модели — его провайдеры, чей список ещё не перезапрашивался по промаху в этот
     срок и не опрошен только что (`fresh` — имена опрошенных этой генерацией)."""
     out = []
-    for selector in _dict_selectors(ctx, activity):
+    for selector in _dict_selectors(ctx, regs):
         considered = _considered(ctx, selector)[0]
         if any(_pick_model(ctx, provider, selector.get(SELECTOR_MODEL), None) is not None for provider in considered):
             continue
@@ -226,8 +224,8 @@ def lists_to_ask_again(ctx, activity, fresh, now):
     return out
 
 
-def _dict_selectors(ctx, activity):
-    found, raw = activity.meta.try_get(AREA_GLOBAL, PROVIDER_KEY)
+def _dict_selectors(ctx, regs):
+    found, raw = regs.try_get(regulations.PROVIDER)
     selectors = raw if isinstance(raw, list) else [raw] if found else []
     return [selector for selector in (_rendered(ctx, item) for item in selectors) if isinstance(selector, dict)]
 

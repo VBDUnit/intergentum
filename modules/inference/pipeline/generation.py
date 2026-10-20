@@ -15,9 +15,9 @@
 порция, `after_receive_completed` / `after_receive_interrupted` — конец."""
 import asyncio
 
-from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_DEBUG, SEVERITY_ERROR, SEVERITY_WARNING
 from modules.inference import state
+from modules.inference.agents import regulations, self_info
 from modules.inference.build import request as request_builder
 from modules.inference.build import sampling
 from modules.inference.metrics import bank
@@ -46,7 +46,6 @@ HALF_DROP = 'drop'
 FALLBACK_RESTART = 'restart'
 #: Исход попытки «поток кончился, а ответа нет»: по тому же якорю не повторяется (лента та же — ответ мира тот же).
 KIND_EMPTY = 'empty'
-ECONOMY_KEY = 'inference.economy_level'
 
 
 async def run(ctx, agent_id, token):
@@ -83,13 +82,13 @@ async def _generate(ctx, agent_id, failed_at):
         return None
     if not gate.wants_generation(ctx, agent_id):
         return None
-    activity = ctx.kernel_get_activity_atomic(agent_id)
+    regs = regulations.of(ctx, agent_id)
     now = bank.now(ctx)
-    fresh = await selection.discover(ctx, selection.lists_to_refresh(ctx, activity, now), now)
-    again = selection.lists_to_ask_again(ctx, activity, fresh, now)
+    fresh = await selection.discover(ctx, selection.lists_to_refresh(ctx, regs, now), now)
+    again = selection.lists_to_ask_again(ctx, regs, fresh, now)
     if again:
         await selection.discover(ctx, again, now, on_miss=True)
-    candidates, reason = selection.chain(ctx, activity)
+    candidates, reason = selection.chain(ctx, regs)
     if not candidates:
         ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.provider_unavailable',
                                  f'инференс не настроен: {reason}; запустите LM Studio или выберите провайдера '
@@ -100,7 +99,7 @@ async def _generate(ctx, agent_id, failed_at):
     attempt = 0
     while True:
         provider, model = candidates[position]
-        failure = await _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at if attempt == 0 else None)
+        failure = await _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at if attempt == 0 else None)
         if failure is None:
             return None
         kind, error, message_id, anchor = failure
@@ -125,19 +124,6 @@ async def _generate(ctx, agent_id, failed_at):
         attempt += 1
         if not gate.wants_generation(ctx, agent_id):
             return None
-
-
-def _engrave_economy(activity, provider):
-    """Уровень экономии запечатлевается в агенте один раз — при первой генерации, если роли не запечатлели при
-    рождении (арх §15, §7.5): дальше не меняется никогда (физика кешей)."""
-    found, _level = activity.meta.try_get(AREA_GLOBAL, ECONOMY_KEY)
-    if found:
-        return
-    level = provider.economy
-    if level is None:
-        metrics = state.SETTINGS.metrics
-        level = metrics.economy_default_cloud if provider.placement == 'cloud' else metrics.economy_default_local
-    activity.meta.compare_exchange(AREA_GLOBAL, ECONOMY_KEY, None, level)
 
 
 def _backoff(ctx, base, attempt):
@@ -176,7 +162,7 @@ def _exhausted(ctx, agent_id, provider, kind, attempts):
                                  f'(агент {agent_id.value})')
 
 
-async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at):
+async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
     """Одна попытка генерации: `None` — дело сделано или делать нечего; иначе `(вид сбоя, ошибка, id полуответа,
     якорь)`. `failed_at` — якорь прошлой провалившейся серии: лента не сдвинулась — делать нечего."""
     quirks = state.DIALECTS.get(provider.dialect)
@@ -187,6 +173,8 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
                                  f'{provider.dialect} не поддержаны этой сборкой модуля')
         return None
     info = knowledge.model_info(state.SETTINGS, quirks, model)
+    if state.SETTINGS.agents.tell_self:
+        self_info.tell(ctx, agent_id, regs, provider, model)
     request, reason, anchor, messages = _build(ctx, agent_id, provider, model, quirks, info, failed_at)
     if request is None and reason == request_builder.REASON_CONTINUATION_UNAVAILABLE:
         return KIND_EMPTY, None, None, anchor            # как пустой ответ: по тому же полуответу — не повторять
@@ -196,11 +184,10 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
         return None
     if failed_at is not None and anchor == failed_at:
         return None
-    _engrave_economy(activity, provider)
-    effective = sampling.effective(ctx, agent_id, activity, provider, quirks)
+    effective = sampling.effective(ctx, agent_id, regs, provider, quirks, messages)
     if effective:
         request['sampling'] = effective
-    limit = sampling.max_tokens(activity)
+    limit = sampling.max_tokens(regs)
     if limit is not None:
         request['max_tokens'] = limit
     stamp = provider.stamp(model)
@@ -273,7 +260,6 @@ async def _attempt(ctx, agent_id, activity, provider, model, attempt, failed_at)
         received = writer.received
         writer.finish(passport)                          # без единой порции — пустое сообщение удаляется
         _closed(ctx, agent_id, stamp, passport, context_tokens, interrupted=False)
-        sampling.drift(activity, state.SETTINGS.sampling)
         events.publish(ctx, events.AFTER_RECEIVE_COMPLETED, {**common, 'message_id': writer.message_id,
                                                              'usage': passport})
         return None if received else (KIND_EMPTY, None, None, anchor)

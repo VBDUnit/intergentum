@@ -31,10 +31,13 @@ def provider_section(name, *, base_url, models=('*',), default_model='', script=
 
 class ProviderStandCase(InferenceStandCase):
     def set_agent_meta(self, agent, *pairs):
+        """Индивидуальные параметры агента — регулировкой (канон v26.57); имена — как у прежних ключей без `inference.`."""
+        self.regulate(agent, {key[len('inference.'):]: value for key, value in pairs})
+
+    def effective(self, agent, name):
         with as_module(TESTER):
-            activity = self.acts.kernel_get_activity_atomic(agent)
-            for key, value in pairs:
-                activity.meta.set(AREA_GLOBAL, key, value)
+            return self.kernel.modules.kernel_call_module_function_non_atomic(
+                MODULE, 'inference_get_effective', agent)[name][0]
 
     def agent_meta(self, agent, key):
         with as_module(TESTER):
@@ -73,21 +76,25 @@ class SamplingTest(ProviderStandCase):
         self.set_agent_meta(agent, ('inference.sampling.temperature_delta', 5.0))
         request = await self.generate(agent)
         self.assertEqual(request['sampling']['temperature'], 2.0, 'кламп результата по диапазону параметра')
-        self.assertAlmostEqual(self.agent_meta(agent, 'inference.sampling.temperature_delta'), 4.0,
-                               msg='сама дельта не клампится — дрейфует ×0.8')
+        self.assertAlmostEqual(self.effective(agent, 'sampling.temperature_delta'), 4.0,
+                               msg='сама надбавка не клампится — затухает ×0.8 на ответ')
 
     async def test_the_delta_drifts_and_snaps_away(self):
         agent = self.agent()
         self.set_agent_meta(agent, ('inference.sampling.temperature_delta', 0.5),
                             ('inference.sampling.top_p_delta', 0.059))     # ×0.8 = 0.047 < снапа 0.05
         await self.generate(agent)
-        self.assertAlmostEqual(self.agent_meta(agent, 'inference.sampling.temperature_delta'), 0.4)
-        self.assertIsNone(self.agent_meta(agent, 'inference.sampling.top_p_delta'),
-                          'меньше снапа — ключ удалён: мета не мусорится нулями')
+        self.assertAlmostEqual(self.effective(agent, 'sampling.temperature_delta'), 0.4)
+        self.assertIsNone(self.effective(agent, 'sampling.top_p_delta'), 'меньше снапа — ноль (вычислением)')
+        self.assertIsNone(self.agent_meta(agent, 'inference.sampling.temperature_delta'), 'в мету ничего не пишется')
 
     async def test_garbage_is_dropped_with_a_warning(self):
         agent = self.agent()
-        self.set_agent_meta(agent, ('inference.sampling.temperature', 'hot'))
+        with self.assertRaises(ValueError, msg='мусор регулировка не принимает'):
+            self.set_agent_meta(agent, ('inference.sampling.temperature', 'hot'))
+        with as_module(TESTER):
+            self.kernel.globals.kernel_global_set_atomic('team_temperature', 'hot')
+        self.set_agent_meta(agent, ('inference.sampling.temperature', '{{global.team_temperature}}'))
         request = await self.generate(agent)
         self.assertEqual(request['sampling']['temperature'], 0.7, 'мусор агента не затеняет базу провайдера')
         sanitized = self.notifications(self.kernel, 'inference.sampling_sanitized')
@@ -118,7 +125,7 @@ class WhitelistTest(ProviderStandCase):
         self.assertEqual(request['sampling'], {'temperature': 0.7})
         await self.generate(agent, 'again', 2)
         dropped = self.notifications(self.kernel, 'inference.sampling_param_dropped')
-        self.assertEqual(len(dropped), 1, 'отрезанный ключ агентской меты — разово на пару (агент, ключ)')
+        self.assertEqual(len(dropped), 1, 'отрезанный параметр регулировки — разово на пару (агент, параметр)')
         self.assertEqual(dropped[0].severity, SEVERITY_WARNING)
 
 
@@ -158,46 +165,45 @@ class SelectorsTest(ProviderStandCase):
         self.assertEqual(self.model(), 'dummy-model')
 
     async def test_a_name_and_a_list_first_usable_wins(self):
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', 'SECOND'),))
+        agent = self.agent(adjust={'provider': 'SECOND'})
         await self.generate(agent)
         self.assertEqual(self.base_url(), 'dummy://second')
-        other = self.agent(meta=((AREA_GLOBAL, 'inference.provider', ['ghost', 'off', 'cloudy', 'second']),))
+        other = self.agent(adjust={'provider': ['ghost', 'off', 'cloudy', 'second']})
         await self.generate(other)
         self.assertEqual(self.base_url(), 'dummy://second', 'нет такого, выключен, облако без токена — мимо')
 
     async def test_a_json_selector_picks_the_model_by_assertions(self):
         selector = {'provider': 'second', 'model': {'name': {'assert': 'str.starts_with', 'prefix': 'big'}}}
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [selector]),))
+        agent = self.agent(adjust={'provider': [selector]})
         await self.generate(agent)
         self.assertEqual((self.base_url(), self.model()), ('dummy://second', 'big-2'))
 
     async def test_a_json_selector_with_a_provider_tree(self):
         selector = {'provider': {'assert': 'str.ends_with', 'suffix': 'cond'}, 'model': {'name': ['small-1']}}
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [selector]),))
+        agent = self.agent(adjust={'provider': [selector]})
         await self.generate(agent)
         self.assertEqual((self.base_url(), self.model()), ('dummy://second', 'small-1'))
 
     async def test_a_selector_that_finds_nothing_passes_to_the_next(self):
         nothing = {'provider': 'second', 'model': {'name': {'assert': 'str.starts_with', 'prefix': 'huge'}}}
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [nothing, 'dummy']),))
+        agent = self.agent(adjust={'provider': [nothing, 'dummy']})
         await self.generate(agent)
         self.assertEqual(self.model(), 'dummy-model')
 
     async def test_global_variables_are_substituted(self):
         with as_module(TESTER):
             self.kernel.globals.kernel_global_set_atomic('team_provider', 'second')
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', '{{global.team_provider}}'),))
+        agent = self.agent(adjust={'provider': '{{global.team_provider}}'})
         await self.generate(agent)
         self.assertEqual(self.base_url(), 'dummy://second')
 
     async def test_the_target_model_is_a_soft_preference(self):
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', 'second'),
-                                 (AREA_GLOBAL, 'inference.target_model', 'big-2')))
+        agent = self.agent(adjust={'provider': 'second', 'target_model': 'big-2'})
         await self.generate(agent)
         self.assertEqual(self.model(), 'big-2')
 
     async def test_the_provider_for_the_agent_is_public(self):
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', 'second'),))
+        agent = self.agent(adjust={'provider': 'second'})
         with as_module(TESTER):
             info = self.kernel.modules.kernel_call_module_function_non_atomic(MODULE, 'inference_get_provider_for',
                                                                              agent)
@@ -339,7 +345,7 @@ class ChainTest(ProviderStandCase):
     SETTINGS_TAIL = provider_section('second', base_url='dummy://second')
 
     async def test_policy_chain_moves_to_the_next_selector(self):
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', ['dummy', 'second']),))
+        agent = self.agent(adjust={'provider': ['dummy', 'second']})
         await self.generate(agent)
         self.assertEqual(self.requests[-1][2], 'dummy://second')
         self.assertEqual([self.text_of(m) for m in self.answers(agent)], ['from second'])
@@ -353,7 +359,7 @@ class DiscoveryTest(ProviderStandCase):
 
     async def test_the_list_lives_for_its_term(self):
         selector = {'provider': 'lab', 'model': {'name': 'lab-big'}}
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [selector]),))
+        agent = self.agent(adjust={'provider': [selector]})
         for turn in range(3):
             await self.generate(agent, f'turn {turn}', turn + 1)
         self.assertEqual(self.requests[-1][3], 'lab-big', 'модель — из ответа поставщика')
@@ -361,7 +367,7 @@ class DiscoveryTest(ProviderStandCase):
 
     async def test_a_missing_model_asks_again_once_per_term(self):
         selector = {'provider': 'lab', 'model': {'name': 'lab-huge'}}
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [selector, 'dummy']),))
+        agent = self.agent(adjust={'provider': [selector, 'dummy']})
         for turn in range(3):
             await self.generate(agent, f'turn {turn}', turn + 1)
         self.assertEqual(self.requests[-1][3], 'dummy-model', 'не нашлось — дальше по цепочке')
@@ -373,7 +379,7 @@ class DiscoveryTermTest(DiscoveryTest):
 
     async def test_the_list_lives_for_its_term(self):
         selector = {'provider': 'lab', 'model': {'name': 'lab-big'}}
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [selector]),))
+        agent = self.agent(adjust={'provider': [selector]})
         for turn in range(3):
             await self.generate(agent, f'turn {turn}', turn + 1)
         self.assertGreaterEqual(len(self.listings), 3, 'срок истёк — опрос на каждой генерации')
@@ -389,7 +395,7 @@ class DiscoveryFailureTest(ProviderStandCase):
 
     async def test_a_silent_provider_is_asked_once_per_term(self):
         selector = {'provider': 'lab', 'model': {'name': 'lab-big'}}
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [selector, 'dummy']),))
+        agent = self.agent(adjust={'provider': [selector, 'dummy']})
         for turn in range(3):
             await self.generate(agent, f'turn {turn}', turn + 1)
         self.assertEqual(len(self.listings), 1, 'неудача помнится свой срок: опрос не повторяется')
@@ -401,7 +407,7 @@ class DiscoveryFailureTermTest(DiscoveryFailureTest):
 
     async def test_a_silent_provider_is_asked_once_per_term(self):
         selector = {'provider': 'lab', 'model': {'name': 'lab-big'}}
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.provider', [selector, 'dummy']),))
+        agent = self.agent(adjust={'provider': [selector, 'dummy']})
         for turn in range(3):
             await self.generate(agent, f'turn {turn}', turn + 1)
         self.assertGreaterEqual(len(self.listings), 3, 'нулевой срок — опрос на каждой генерации')

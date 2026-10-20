@@ -188,10 +188,19 @@ class InferenceStandCase(SnapshotsAsyncContractCase):
 
     # --- сущности ---
 
-    def agent(self, room_id=None, meta=(), start_messages=()):
+    def agent(self, room_id=None, meta=(), start_messages=(), adjust=None):
+        """Агент; `adjust` — его индивидуальные параметры регулировкой инференса (канон v26.57: не мета агента)."""
         with as_module(TESTER):
-            return self.acts.kernel_create_agent_activity_atomic(
+            agent = self.acts.kernel_create_agent_activity_atomic(
                 room_id or self.room_id, AgentActivityParams(meta, start_messages=start_messages))
+        if adjust:
+            self.regulate(agent, adjust)
+        return agent
+
+    def regulate(self, agent, changes):
+        """Регулировка агента публичной функцией инференса → id сообщения."""
+        with as_module(TESTER):
+            return self.kernel.modules.kernel_call_module_function_atomic(MODULE, 'inference_adjust', agent, changes)
 
     def add(self, activity_id, text='hello', *, author=None, meta=(), chunks=None, module=TESTER):
         """Сообщение в ленту; `meta` — тройки (область, ключ, значение)."""

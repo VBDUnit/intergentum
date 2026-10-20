@@ -51,9 +51,11 @@ class GuiStandCase(InferenceStandCase):
                 MODULE, 'gui_activity_settings_set', agent, TAB, changes or {}, list(reset), context)
 
     def agent_meta(self, agent, key):
+        """Своя регулировка агента по имени прежнего ключа меты (`inference.X` → параметр `X`) либо `None`."""
         with as_module(TESTER):
-            found, value = self.acts.kernel_get_activity_atomic(agent).meta.try_get(AREA_GLOBAL, key)
-        return value if found else None
+            value, source = self.kernel.modules.kernel_call_module_function_non_atomic(
+                MODULE, 'inference_get_effective', agent)[key[len('inference.'):]]
+        return value if source == 'agent' else None
 
 
 class TemplateTest(GuiStandCase):
@@ -99,14 +101,14 @@ class GetTest(GuiStandCase):
             self.assertIn(path, settings, path)
             self.assertIs(type(settings[path]['value']), type(default), f'{path}: тип как в шаблоне')
 
-    async def test_model_and_provider_are_read_only_with_a_note_in_the_window_language(self):
+    async def test_model_and_provider_are_editable_with_the_cache_cost_note(self):
         agent = self.agent()
         ru = await self.get(agent, RU)
         en = await self.get(agent, EN)
-        for path in ('model.provider', 'model.target_model'):
-            self.assertIs(ru[path]['readonly'], True)
-            self.assertIn('не меняются', ru[path]['note'])
-            self.assertIn('not changed', en[path]['note'])
+        for path in ('model.provider', 'model.target_model', 'model.economy_level'):
+            self.assertNotIn('readonly', ru[path], 'канон v26.59: правятся регулировкой')
+            self.assertIn('кеш', ru[path]['note'])
+            self.assertIn('cache', en[path]['note'])
         self.assertEqual(ru['model.provider']['value'], 'dummy')
         self.assertIn('dummy', [option['value'] for option in ru['model.provider']['options']])
 
@@ -116,7 +118,7 @@ class GetTest(GuiStandCase):
         self.assertEqual((temperature['value'], temperature['source'], temperature['base']), (0.7, 'base', 0.7))
 
     async def test_the_drift_is_a_line_of_deltas(self):
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.sampling.temperature_delta', 0.12),))
+        agent = self.agent(adjust={'sampling.temperature_delta': 0.12})
         drift = await self.get_one(agent, 'sampling.drift')
         self.assertEqual(drift['value'], 'temperature +0.12')
         self.assertIs(drift['readonly'], True)
@@ -124,7 +126,7 @@ class GetTest(GuiStandCase):
     async def test_a_global_substitution_is_shown_resolved_and_read_only(self):
         with as_module(TESTER):
             self.kernel.globals.kernel_global_set_atomic('team_temperature', 0.95)
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.sampling.temperature', '{{global.team_temperature}}'),))
+        agent = self.agent(adjust={'sampling.temperature': '{{global.team_temperature}}'})
         temperature = await self.get_one(agent, 'sampling.temperature')
         self.assertEqual(temperature['value'], 0.95)
         self.assertIs(temperature['readonly'], True)
@@ -160,12 +162,14 @@ class SetTest(GuiStandCase):
         self.assertIsNone(self.agent_meta(agent, 'inference.sampling.temperature'))
         self.assertEqual(self.agent_meta(agent, 'inference.sampling.top_p'), 0.5)
 
-    async def test_model_and_provider_cannot_be_set(self):
+    async def test_model_and_provider_are_set_by_a_regulation(self):
         agent = self.agent()
-        answer = await self.set(agent, {'model.provider': 'other', 'model.target_model': 'm'})
-        self.assertIsInstance(answer['model.provider'], str)
-        self.assertIsInstance(answer['model.target_model'], str)
-        self.assertIsNone(self.agent_meta(agent, 'inference.target_model'))
+        await self.quiet()                                # рождение агента — короткий круг гейта: не «идёт генерация»
+        answer = await self.set(agent, {'model.provider': 'other', 'model.target_model': 'm', 'model.economy_level': 3})
+        self.assertIsInstance(answer['model.provider'], str, 'неизвестный провайдер — текст ошибки')
+        self.assertEqual((answer['model.target_model'], answer['model.economy_level']), (None, None))
+        self.assertEqual(self.agent_meta(agent, 'inference.target_model'), 'm')
+        self.assertEqual(self.agent_meta(agent, 'inference.economy_level'), 3)
 
     async def test_dry_and_bias_map_to_their_meta(self):
         agent = self.agent()

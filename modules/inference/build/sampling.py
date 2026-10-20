@@ -1,34 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Эффективные параметры сэмплинга (арх инференса §7.1а, вердикт v26.41 «база + дельта»): база провайдера
-(`[providers.*].sampling`) ← база агента (мета `inference.sampling.<параметр>`, затеняет попараметрно) ← дельта агента
-(`inference.sampling.<параметр>_delta`, складывается с любой активной базой). Эффективное — `clamp(база + дельта)`:
-клампится результат, не дельта. Мусор (не число, NaN, ±бесконечность) отбрасывается с WARNING — генерация едет без
-него. Белый список диалекта режет поля, которых диалект не терпит; отрезанный ключ агентской меты — WARNING разово на
-пару (агент, ключ). `logit_bias` — база провайдера и агента по режиму `extend` | `replace`.
-
-Дрейф — после каждой генерации агента: все его дельты ×`delta_decay`, меньше `delta_snap` по модулю — ключ удаляется
-(терапия затухает физикой, мета нулями не мусорится). Сэмплинг пост-форвардный: кеши префикса он не трогает."""
+"""Эффективные параметры сэмплинга (арх инференса §7.1а; канон v26.57 — слои и надбавка вычислением): регулировка
+агента (лента, наследуется) ← `[providers.*].sampling` (явный выбор оператора) ← запись оператора про модель ←
+встроенная карточка (заход 2.2в) ← не передаётся; поверх действующего — надбавка `sampling.<параметр>_delta` (только
+своя лента, затухание по ответам агента ниже неё — `agents/regulations.py`). Эффективное — `clamp(база + надбавка)`:
+клампится результат, не надбавка. Мусор (не число, NaN, ±бесконечность) отбрасывается с WARNING — генерация едет без
+него. Белый список диалекта режет поля, которых диалект не терпит; отрезанный параметр регулировки — WARNING разово на
+пару (агент, параметр). `logit_bias` — база провайдера и регулировки по режиму `extend` | `replace`. После генерации
+модуль ничего не пишет (затухание вычисляется). Сэмплинг пост-форвардный: кеши префикса он не трогает."""
 import math
 
-from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_WARNING
 from modules.inference import state
+from modules.inference.agents import regulations
 from modules.inference.providers.selection import GLOBALS_ONLY
 
-BASE_PREFIX = 'inference.sampling.'
-DELTA_SUFFIX = '_delta'
 LOGIT_BIAS = 'logit_bias'
-LOGIT_BIAS_KEY = 'inference.logit_bias'
-LOGIT_BIAS_MODE_KEY = 'inference.logit_bias_mode'
 MODE_EXTEND = 'extend'
 MODE_REPLACE = 'replace'
-MAX_TOKENS_KEY = 'inference.max_tokens_per_answer'
-
-
-def _meta(activity, key):
-    found, value = activity.meta.try_get(AREA_GLOBAL, key)
-    return (True, value) if found else (False, None)
 
 
 def _number(ctx, agent_id, source, value):
@@ -47,30 +36,31 @@ def _number(ctx, agent_id, source, value):
     return None
 
 
-def effective(ctx, agent_id, activity, provider, quirks):
-    """Словарь «параметр → значение» в порядке таблицы параметров; пусто — сэмплинг провайдеру не передаётся."""
+def effective(ctx, agent_id, regs, provider, quirks, messages):
+    """Словарь «параметр → значение» в порядке таблицы параметров; пусто — сэмплинг провайдеру не передаётся.
+    `regs` — свёртка регулировок агента, `messages` — снимок его ленты (затухание надбавки)."""
     out = {}
     for spec in state.SAMPLING:
+        name = regulations.SAMPLING_PREFIX + spec.name
         base = None
         own = False
         if spec.name in provider.sampling:
             base = _number(ctx, agent_id, f'[providers.{provider.name}].sampling.{spec.name}', provider.sampling[spec.name])
-        found, value = _meta(activity, BASE_PREFIX + spec.name)
+        found, value = regs.try_get(name)
         if found:
-            value = _number(ctx, agent_id, BASE_PREFIX + spec.name, value)
+            value = _number(ctx, agent_id, name, value)
             if value is not None:
                 base, own = value, True
-        found, delta = _meta(activity, BASE_PREFIX + spec.name + DELTA_SUFFIX)
-        delta = _number(ctx, agent_id, BASE_PREFIX + spec.name + DELTA_SUFFIX, delta) if found else None
+        delta = regs.delta(name + regulations.DELTA_SUFFIX, messages)
         if base is None:
-            continue                                     # нет базы — дельте не к чему прибавляться
+            continue                                     # нет базы — надбавке не к чему прибавляться
         result = min(max(base + (delta or 0), spec.min), spec.max)
         if spec.integer:
             result = int(round(result))
         if _allowed(ctx, agent_id, quirks, spec.name, own or delta is not None):
             out[spec.name] = result
-    bias = _logit_bias(ctx, agent_id, activity, provider)
-    if bias is not None and _allowed(ctx, agent_id, quirks, LOGIT_BIAS, _meta(activity, LOGIT_BIAS_KEY)[0]):
+    bias = _logit_bias(ctx, agent_id, regs, provider)
+    if bias is not None and _allowed(ctx, agent_id, quirks, LOGIT_BIAS, regs.try_get(regulations.LOGIT_BIAS)[0]):
         out[LOGIT_BIAS] = bias
     return out
 
@@ -85,40 +75,28 @@ def _allowed(ctx, agent_id, quirks, name, from_agent):
     return False
 
 
-def _logit_bias(ctx, agent_id, activity, provider):
+def _logit_bias(ctx, agent_id, regs, provider):
     base = provider.sampling.get(LOGIT_BIAS)
     if base is not None and not isinstance(base, dict):
         _number(ctx, agent_id, f'[providers.{provider.name}].sampling.logit_bias', base)
         base = None
-    found, own = _meta(activity, LOGIT_BIAS_KEY)
-    if found and not isinstance(own, dict):
-        _number(ctx, agent_id, LOGIT_BIAS_KEY, own)
-        found, own = False, None
+    found, own = regs.try_get(regulations.LOGIT_BIAS)
     if not found:
         return dict(base) if base else None
-    _found, mode = _meta(activity, LOGIT_BIAS_MODE_KEY)
+    _found, mode = regs.try_get(regulations.LOGIT_BIAS_MODE)
     if mode == MODE_REPLACE:
         return dict(own)
     return {**(base or {}), **own}
 
 
-def max_tokens(activity):
-    """Лимит ответа агента (`inference.max_tokens_per_answer`, целое > 0) либо `None`."""
-    found, value = _meta(activity, MAX_TOKENS_KEY)
+def max_tokens(regs):
+    """Лимит ответа агента (регулировка, целое > 0) либо `None`."""
+    found, value = regs.try_get(regulations.MAX_TOKENS)
+    if isinstance(value, str):
+        try:
+            value = int(value)                       # значение через `{{global.*}}` — после подстановки
+        except ValueError:
+            return None
     if found and not isinstance(value, bool) and isinstance(value, int) and value > 0:
         return value
     return None
-
-
-def drift(activity, settings):
-    """После генерации: дельты ×decay; меньше снапа — ключ прочь."""
-    for spec in state.SAMPLING:
-        key = BASE_PREFIX + spec.name + DELTA_SUFFIX
-        found, value = _meta(activity, key)
-        if not found or isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-            continue
-        value = value * settings.delta_decay
-        if abs(value) < settings.delta_snap:
-            activity.meta.try_delete(AREA_GLOBAL, key)
-        else:
-            activity.meta.set(AREA_GLOBAL, key, value)

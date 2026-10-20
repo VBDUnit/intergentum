@@ -8,6 +8,7 @@ import asyncio
 from kernel.entities.activity import AgentActivity
 from kernel.entities.meta import AREA_GLOBAL
 from modules.inference import state
+from modules.inference.agents import regulations
 from modules.inference.metrics import bank
 from modules.inference.pipeline.gate import DISABLE_KEY
 from modules.inference.providers import knowledge, selection
@@ -26,7 +27,8 @@ def agent_activity(activity_id):
 
 def inference_get_provider_for(activity_id):
     """Селекция провайдера агенту без побочек (арх §3.1): провайдер, модель и слитая карточка; не выбран — причина."""
-    candidates, reason = selection.chain(state.CTX, agent_activity(activity_id))
+    agent_activity(activity_id)
+    candidates, reason = selection.chain(state.CTX, regulations.of(state.CTX, activity_id))
     if not candidates:
         return {'provider': None, 'model': None, 'reason': reason}
     provider, model = candidates[0]
@@ -54,7 +56,7 @@ def inference_can_serve(activity_id):
         return False, REASON_NOT_AGENT
     if activity.meta.is_in_scope(AREA_GLOBAL, DISABLE_KEY):
         return False, REASON_DISABLED
-    candidates, reason = selection.chain(state.CTX, activity)
+    candidates, reason = selection.chain(state.CTX, regulations.of(state.CTX, activity_id))
     return (True, None) if candidates else (False, reason)
 
 

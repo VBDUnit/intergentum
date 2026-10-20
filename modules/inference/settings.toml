@@ -122,6 +122,43 @@ max_body_mb = 64
 #@ default = 6546
 error_body_bytes = 6546
 
+#@ title = { ru = "Агенты", en = "Agents" }
+#@ help = { ru = "Индивидуальные настройки агента живут в его ленте регулировками; здесь — как они пишутся.", en = "Individual agent settings live in its feed as adjustments; here — how they are written." }
+[agents]
+#@ title = { ru = "Запечатлевать параметры при рождении", en = "Imprint parameters at birth" }
+#@ help = { ru = "Вкл — при рождении агент получает регулировку с действующими параметрами, и смена настроек модуля его не трогает.", en = "On — at birth the agent gets an adjustment with the current parameters, and changes of the module settings do not touch it." }
+#@ default = false
+imprint_on_birth = false
+#@ title = { ru = "Рассказывать модели о себе", en = "Tell the model about itself" }
+#@ help = { ru = "Перед ответом — справка, какая модель фактически отвечает (когда она сменилась).", en = "Before an answer — a note on which model actually answers (when it changed)." }
+#@ default = false
+tell_self = false
+
+#@ title = { ru = "Шаблоны регулировок (русский)", en = "Adjustment templates (Russian)" }
+#@ help = { ru = "Проза регулировок; по ним же разбирается правленый текст. {value} — значение, {name} — параметр выборки.", en = "Adjustment prose; edited text is parsed by them too. {value} — the value, {name} — the sampling parameter." }
+[agents.templates.ru]
+provider = "Отвечай через провайдера {value}."
+target_model = "Отвечай моделью {value}."
+max_tokens_per_answer = "Пожалуйста, укладывай ответ примерно в {value} токенов."
+sampling = "Параметры инференса: {name} = {value}."
+sampling_delta = "Попробуй ответить иначе, свежим взглядом ({name} {value})."
+logit_bias = "Параметры инференса: logit_bias = {value}."
+logit_bias_mode = "Параметры инференса: режим logit_bias — {value}."
+economy = ["Пиши так подробно, как считаешь нужным.", "Пожалуйста, пиши покороче.", "Пожалуйста, пиши не так подробно.", "Пожалуйста, пиши максимально кратко."]
+self_info = "Ты — модель {model}, провайдер {provider} (диалект {dialect}).{parameters}"
+
+#@ title = { ru = "Шаблоны регулировок (английский)", en = "Adjustment templates (English)" }
+[agents.templates.en]
+provider = "Answer through the provider {value}."
+target_model = "Answer with the model {value}."
+max_tokens_per_answer = "Please keep each answer within about {value} tokens."
+sampling = "Inference parameters: {name} = {value}."
+sampling_delta = "Try to answer differently, with a fresh look ({name} {value})."
+logit_bias = "Inference parameters: logit_bias = {value}."
+logit_bias_mode = "Inference parameters: logit_bias mode — {value}."
+economy = ["Write as fully as you see fit.", "Please write shorter.", "Please write less detailed.", "Please write as briefly as possible."]
+self_info = "You are the model {model}, provider {provider} (dialect {dialect}).{parameters}"
+
 [render]
 #@ title = { ru = "Префикс текстового результата тула", en = "Text tool result prefix" }
 #@ help = { ru = "{tool} — имя тула, {args} — « (аргументы)» либо пусто.", en = "{tool} — tool name, {args} — ' (arguments)' or empty." }

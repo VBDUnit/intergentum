@@ -165,23 +165,26 @@ class ProviderFactsTest(ToolsStandCase):
         with self.assertRaises(ValueError):
             self.call('inference_get_provider_budget_info', 'nobody')
 
-    async def test_the_economy_level_is_engraved_at_the_first_generation(self):
+    def economy(self, agent):
+        with as_module(TESTER):
+            return self.kernel.modules.kernel_call_module_function_non_atomic(
+                MODULE, 'inference_get_effective', agent)['economy_level']
+
+    async def test_the_economy_level_is_the_provider_one_and_follows_it(self):
         agent = self.agent()
         self.add(agent, 'hi')
         await self.settle(agent)
+        self.assertEqual(self.economy(agent), (2, 'provider'), 'канон v26.57: запечатления нет — уровень провайдера')
         with as_module(TESTER):
-            found, level = self.acts.kernel_get_activity_atomic(agent).meta.try_get(AREA_GLOBAL,
-                                                                                   'inference.economy_level')
-        self.assertEqual((found, level), (True, 2))
+            found, _level = self.acts.kernel_get_activity_atomic(agent).meta.try_get(AREA_GLOBAL,
+                                                                                    'inference.economy_level')
+        self.assertFalse(found, 'в мету агента ничего не пишется')
 
-    async def test_an_engraved_level_is_never_changed(self):
-        agent = self.agent(meta=((AREA_GLOBAL, 'inference.economy_level', 5),))
+    async def test_a_regulated_level_wins(self):
+        agent = self.agent(adjust={'economy_level': 5})
         self.add(agent, 'hi')
         await self.settle(agent)
-        with as_module(TESTER):
-            _found, level = self.acts.kernel_get_activity_atomic(agent).meta.try_get(AREA_GLOBAL,
-                                                                                    'inference.economy_level')
-        self.assertEqual(level, 5)
+        self.assertEqual(self.economy(agent), (5, 'agent'))
 
 
 class EconomyDefaultTest(ToolsStandCase):
@@ -190,6 +193,6 @@ class EconomyDefaultTest(ToolsStandCase):
         self.add(agent, 'hi')
         await self.settle(agent)
         with as_module(TESTER):
-            _found, level = self.acts.kernel_get_activity_atomic(agent).meta.try_get(AREA_GLOBAL,
-                                                                                    'inference.economy_level')
+            level, _source = self.kernel.modules.kernel_call_module_function_non_atomic(
+                MODULE, 'inference_get_effective', agent)['economy_level']
         self.assertEqual(level, 0, 'локальный провайдер без своего уровня — economy_default_local')

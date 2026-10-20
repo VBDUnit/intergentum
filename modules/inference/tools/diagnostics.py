@@ -6,15 +6,14 @@
 Тексты — по-английски: модели дешевле токенами (канон §7.1 п.2 (I)).
 
 Снапшот-контракт — рестарт (чтения состояния, идемпотентны); таймаут — 3600 с (`APPENDIX_tool_timeouts`)."""
-from kernel.entities.meta import AREA_GLOBAL
 from kernel.tools import ToolArgument
 from modules.inference import state
+from modules.inference.agents import regulations
 from modules.inference.build import view
-from modules.inference.public import api
+from modules.inference.public import adjust, api
 
 GROUP = 'diagnostics'
 TIMEOUT = 3600
-ECONOMY_KEY = 'inference.economy_level'
 CONTEXT_ARGUMENT = (ToolArgument('context', 'text', {'ru': 'зачем спрашиваешь', 'en': 'why you ask'}, optional=True),)
 
 
@@ -46,9 +45,8 @@ async def get_inference_info(context=None):
     found = api.inference_get_provider_for(agent_id)
     if found['provider'] is None:
         return f'No provider is selected for you: {found["reason"]}.'
-    activity = state.CTX.kernel_get_activity_atomic(agent_id)
-    engraved, level = activity.meta.try_get(AREA_GLOBAL, ECONOMY_KEY)
-    economy = f'{level} (the higher — the thriftier)' if engraved else 'not engraved yet'
+    level, _source = adjust.inference_get_effective(agent_id)[regulations.ECONOMY]
+    economy = f'{level} (the higher — the thriftier)' if level is not None else 'unknown'
     return '\n'.join((
         f'provider: {found["provider"]} (family {found["family"]}, dialect {found["dialect"]}, '
         f'placement {found["placement"]})',

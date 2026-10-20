@@ -3,13 +3,9 @@
 # Тексты договора инференса с GUI (письмо писателя GUI §4): пояснения «только чтение» и ошибки записи вкладки
 # «Инференс». Ключи — с приставкой `inference.`; язык — `context["language"]` окна.
 
-["inference.note.model_fixed"]
-ru = "Провайдер и модель живого агента не меняются — они задаются при создании."
-en = "The provider and model of a live agent are not changed — they are set at creation."
-
-["inference.note.economy_fixed"]
-ru = "Уровень экономии запечатлён при рождении агента и не меняется."
-en = "The economy level was fixed when the agent was born and does not change."
+["inference.note.cache_cost"]
+ru = "Смена у живого агента применится со следующей генерации и сожжёт кеш промпта: беседа пересчитается заново."
+en = "A change for a live agent applies from the next generation and burns the prompt cache: the conversation is recomputed."
 
 ["inference.note.global"]
 ru = "Значение задано через глобальную переменную ({source}) — правится там."
@@ -36,8 +32,8 @@ ru = "Провайдер «{provider}» не поддерживает {key}."
 en = "Provider “{provider}” does not support {key}."
 
 ["inference.error.readonly"]
-ru = "Модель живого агента не меняется: провайдер и модель задаются при создании."
-en = "The model of a live agent is not changed: the provider and model are set at creation."
+ru = "Только чтение: поправки стражей задают другие модули."
+en = "Read only: guard adjustments are set by other modules."
 
 ["inference.error.busy"]
 ru = "Идёт генерация, дождитесь её окончания."
@@ -62,3 +58,7 @@ en = "an integer"
 ["inference.kind.table"]
 ru = "таблица «токен = смещение»"
 en = "a table “token = bias”"
+
+["inference.kind.text"]
+ru = "непустой текст"
+en = "non-empty text"

@@ -8,17 +8,16 @@
 [model]
 
 #@ title = { ru = "Провайдер", en = "Provider" }
-#@ help.ru = "Кто отвечает агенту. Задаётся при создании агента."
-#@ help.en = "Who answers the agent. Set when the agent is created."
+#@ help.ru = "Кто отвечает агенту. Смена у живого агента сжигает кеш промпта."
+#@ help.en = "Who answers the agent. A change for a live agent burns the prompt cache."
 provider = ""
 
 #@ title = { ru = "Модель", en = "Model" }
 target_model = ""
 
 #@ title = { ru = "Уровень экономии", en = "Economy level" }
-#@ help.ru = "0 — не экономить, выше — жёстче. Запечатлён при рождении агента и больше не меняется."
-#@ help.en = "0 — no economy, higher — stricter. Fixed when the agent was born and never changes."
-#@ readonly = true
+#@ help.ru = "0 — не экономить, выше — жёстче. Наследуется подчинёнными агентами."
+#@ help.en = "0 — no economy, higher — stricter. Inherited by subordinate agents."
 economy_level = 0
 
 #@ title = { ru = "Ответ", en = "Answer" }
@@ -77,8 +76,8 @@ frequency_penalty = 0.0
 repetition_penalty = 1.0
 
 #@ title = { ru = "Поправки стражей", en = "Guard adjustments" }
-#@ help.ru = "Временные дельты сэмплинга от других модулей (стражи зацикливания). Затухают сами после каждой генерации."
-#@ help.en = "Temporary sampling deltas from other modules (loop guards). They fade on their own after each generation."
+#@ help.ru = "Временные надбавки сэмплинга от других модулей (стражи зацикливания). Затухают сами с каждым ответом."
+#@ help.en = "Temporary sampling boosts from other modules (loop guards). They fade on their own with each answer."
 #@ readonly = true
 #@ advanced = true
 drift = ""
