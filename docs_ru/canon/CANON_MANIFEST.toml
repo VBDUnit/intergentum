@@ -24,7 +24,7 @@
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "dcb9163c691112528f2ae62f0376383f"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
-"docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "6ae43ceea4e2d013aaa3715b35ced433"
+"docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "070e272e66fc0b4b45d39a1ee898c9ee"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9be444a08a45bee222a15a1dbbb34610"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
 "docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "8e51bfab422639f57cbcd4c089b72aba"
@@ -74,7 +74,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "3d7c42fa67dcfb64ce3707792203f1ae"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "50b0573106674302f4e52cd90a068ee3"
 "docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "4e480faff36b78b4cf7c2d4d451b39d2"
-"docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "4016a659c69974aba97e2a13ee7b73e4"
+"docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "99efaa5acd7919881a43e67b6a49d905"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "184f8c3523f81bfbb403d05b285aeecf"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "0646f7223c9a6e51cc2dd8142fe89563"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "7396268dc0b5ff4ab4d5cba14e7f2840"
@@ -509,4 +509,9 @@ files = 151
 [[history]]
 date = "2026-10-20"
 verdict = "Настройки инференса агента — из меты в ленту (вердикты 20.10, П22–П32): сообщения-регулировки inference.adjust/inference.adjust.values пишет только инференс функциями inference_adjust/inference_reset/inference_get_effective; наследование по родословной в пределах комнаты; надбавка затухает вычислением; запечатление при рождении — опция [agents].imprint_on_birth; справка inference.self_info по [agents].tell_self; слои выборки: регулировка → провайдер → модель → карточка → не передаётся; рекомендованная выборка в карточке; inference.disable остаётся в мете как замок; метка no_forward — пересылка служебные сообщения ответом не берёт, роли ставят её на текст роли и права; агентные ключи сняты из 120; роли, изображения, mcp_tools, budget_control, loop_guard, эффекторы инференса — через регулировки — вердикты архитектора"
+files = 151
+
+[[history]]
+date = "2026-10-20"
+verdict = "078: стартовая магия 09 F8 2F 01 и вырожденная 09 F8 2F 02 (19920905 как u32 LE; прежний литерал — описка, как в ядре и эталоне), константа B = 92 19 09 05 09 E1 CC B7 CB 13 07 00 зафиксирована по ядру, блок чужой версии при скане потока — потеря с причиной в отчёте, не отказ всего потока; тот же литерал поправлен в recorder — вердикт архитектора"
 files = 151
