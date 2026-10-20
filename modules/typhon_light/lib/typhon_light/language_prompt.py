@@ -363,7 +363,9 @@ any memory is allocated.
 exists costs you the whole run up to that point. Read the lists above instead of probing.
 
 `Decimal` is exact decimal arithmetic, up to %d significant digits \u2014 use it where float
-rounding would show, and plain `float` where it would not: `float` is far cheaper.
+rounding would show, and plain `float` where it would not: `float` is far cheaper. `Decimal`
+has no methods here (no `sqrt`, `quantize`) and no non-integer powers; `math.sqrt(x)` gives a
+float.
 """
 
 _ОШИБКИ = """## ERRORS TELL YOU WHAT TO DO

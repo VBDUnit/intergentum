@@ -118,6 +118,19 @@ class TyphonError(Exception):
         self.debug = debug if debug is not None else message
         super().__init__(self._format())
 
+    def приписать_позицию(self, position):
+        """Дать позицию ошибке, поднятой без неё (слоем значений во время исполнения).
+
+        Только если позиции ещё нет: самая внутренняя инструкция знает место точнее внешней,
+        и внешняя её не перезаписывает. Номер строки встаёт впереди `message` — так же, как
+        при создании с позицией. `debug` не трогается: он для нас, позиция там не нужна."""
+        if self.position is not None or position is None:
+            return
+        self.position = position
+        if not self.message.startswith("line "):
+            self.message = "line %d: %s" % (position.line, self.message)
+        self.args = (self._format(),)
+
     def _format(self):
         # ⚠ Только PUBLIC. Прежняя версия дописывала « (строка N, столбец M)» по-русски —
         # то есть `str(ошибки)` был вторым каналом с кириллицей к тому, кто его напечатает.

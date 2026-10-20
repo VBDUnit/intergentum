@@ -758,6 +758,10 @@ def to_repr(serotonin, value, level=0):
         return _str_repr(serotonin, value)
     if isinstance(value, (list, tuple, ddict.TyphonDict, sv.TyphonSet)):
         return _container_text(serotonin, value, level)
+    if isinstance(value, Dec):
+        # repr Decimal — как в Python: `Decimal('1.5')`, в том числе внутри списка. Прежде здесь
+        # был голый текст числа, и `print([x])` печатал `[1.5]` — тихо не то, что в Python.
+        return _stress(serotonin, "Decimal('" + to_text(serotonin, value, level) + "')")
     return to_text(serotonin, value, level)
 
 

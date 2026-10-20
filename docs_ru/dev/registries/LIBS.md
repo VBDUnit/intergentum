@@ -11,7 +11,7 @@
 | microimg | images |  |  | ready | да |  |
 | safeshell | safe_shell | 0.2.0 | поставка SafeShell 0.2.0 (20.10.2026) | ready | да |  |
 | typhon_heavy | typhon_heavy | 0.6.0 |  | ready | да |  |
-| typhon_light | typhon_light | 0.6.2 | поставка TyphonLight 0.6.2 (20.10.2026) | ready | да |  |
+| typhon_light | typhon_light | 0.6.3 | поставка TyphonLight 0.6.3 (20.10.2026) | ready | да |  |
 
 ## Ожидаемые либы (план; переезжают в таблицу по мере появления папок)
 

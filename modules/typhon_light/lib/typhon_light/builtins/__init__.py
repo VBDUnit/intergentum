@@ -358,6 +358,9 @@ def _b_int(ev, args, kwargs):
         return n
     if type(v) is str:
         return pnum.parse_int_text(ev.serotonin, v, 10)
+    if type(v) is Dec:
+        # усечение к нулю, как int(Decimal) в Python; NaN и бесконечность — его же тексты
+        return dv.to_int(v)
     _type_err("int() argument must be a string, a bytes-like object or a real number, not '%s'" % ops.type_name(v))
 
 
@@ -380,6 +383,8 @@ def _b_float(ev, args, kwargs):
         ev.serotonin.stress(1); return v
     if type(v) is str:
         return pnum.parse_float_text(ev.serotonin, v)
+    if type(v) is Dec:
+        return dv.to_float(v)                           # sNaN — отказ, как в Python                           # ближайший double; порядок отсекается до работы
     _type_err("float() argument must be a string or a real number, not '%s'" % ops.type_name(v))
 
 
@@ -592,7 +597,34 @@ def _b_round(ev, args, kwargs):
         # безопасно: оба множителя (bl) ограничены гейтом выше и оплачены по отдельности
         ev.serotonin.stress(bl * bl)                     # доплата до квадрата разрядности
         return round(v, nd)
+    if type(v) is Dec:
+        return _round_decimal(ev, v, nd)
     _type_err("type %s doesn't define __round__ method" % ops.type_name(v))
+
+
+def _round_decimal(ev, v, nd):
+    """round(Decimal[, n]) — как в Python: к чётному. Без `n` — целое; с `n` — Decimal с
+    показателем −n. Результат длиннее потолка точности — ошибка, как у Python, когда результат
+    не помещается в точность контекста (только потолок у нас 256 цифр, а не 28)."""
+    ev.serotonin.stress(1)
+    if nd is None:
+        if v.is_nan():
+            _value_err("cannot convert NaN to integer")
+        if v.is_inf():
+            _value_err("cannot convert Infinity to integer")
+        return dv.to_int(dv.rescale(v, 0))
+    if v.is_snan():
+        _value_err("invalid operation on a signaling NaN")
+    if v.is_nan():
+        return v
+    if v.is_inf():
+        _value_err("invalid operation: round() of Infinity")
+    # показатель задан скриптом — гейт по величине до арифметики над ним
+    ev.serotonin.stress_magnitude(nd, _РАЗРЯДЫ_БИТ)
+    результат = dv.rescale(v, -nd)
+    if len(результат.coeff) > dv.CAP:
+        _value_err("invalid operation: result of round() exceeds the precision")
+    return результат
 
 
 def _b_any(ev, args, kwargs):
@@ -841,6 +873,8 @@ def _hash_value(ev, v):
     # через биты IEEE754, отчего hash(1) != hash(1.0) при истинном 1 == 1.0. Инвариант
     # «равные значения — равный хэш», обещанный в Typhon.md (раздел «Язык», «Отличия от
     # Python»), был нарушен.
+    if t is Dec and v.is_snan():
+        _type_err("Cannot hash a signaling NaN value")        # текст Python
     if t is bool or t is int or t is float or t is Dec:
         дробь = _numeric_ratio(ev, v)
         if дробь is None:                            # NaN и бесконечности
@@ -892,9 +926,13 @@ def _run_nested(ev, code, name):
         _type_err("%s() arg 1 must be a string" % name)
     module = parse(ev.serotonin, tokenize(ev.serotonin, code))    # стресс за каждый символ кода — в лексере/парсере
     result = None
-    for stmt in module.body:                            # то же серотонин, те же имена, та же глубина
-        value = ev._exec(stmt)
-        result = value if isinstance(stmt, ast.ExprStmt) else None
+    ev.вложенный_прогон += 1                            # строку ошибке даст инструкция скрипта
+    try:
+        for stmt in module.body:                        # то же серотонин, те же имена, та же глубина
+            value = ev._exec(stmt)
+            result = value if isinstance(stmt, ast.ExprStmt) else None
+    finally:
+        ev.вложенный_прогон -= 1
     return result
 
 

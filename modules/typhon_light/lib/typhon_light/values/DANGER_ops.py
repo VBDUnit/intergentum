@@ -30,6 +30,8 @@
 завершается «серотонин исчерпан».
 """
 
+import decimal as _питон_decimal
+
 from ..errors import TyphonError, ErrorKind
 from ..config import depth_cost
 from ..serotonin import stress_square
@@ -362,6 +364,8 @@ def check_dict_key(serotonin, key):
             check_dict_key(serotonin, sub)
     elif not isinstance(key, _KEY_SCALARS):
         _type_error("unhashable type: '%s'" % type_name(key))
+    elif isinstance(key, Dec) and key.is_snan():
+        _type_error("Cannot hash a signaling NaN value")       # как у Python: sNaN не ключ
     # стресс за хэширование ключа — обход ключа (экспонента по глубине)
     stress_traverse(serotonin, key, 0)
 
@@ -451,7 +455,10 @@ def _coerce(serotonin, a, b, opname):
         return ka, a, b
     pair = {ka, kb}
     if pair == {"float", "decimal"}:
-        _type_error("unsupported operand type(s) for %s: 'float' and 'Decimal'" % opname)
+        # Как в Python: операнды в их порядке, оператор степени назван «** or pow()».
+        имена = {"float": "float", "decimal": "decimal.Decimal"}
+        _type_error("unsupported operand type(s) for %s: '%s' and '%s'"
+                    % ("** or pow()" if opname == "**" else opname, имена[ka], имена[kb]))
     if pair == {"int", "float"}:
         ai = a if ka == "int" else b
         serotonin.stress(1)
@@ -1194,6 +1201,28 @@ def get_slice(serotonin, seq, start, stop, step):
 
 # ───────────────────────── доступ к методам («точка») ─────────────────────────
 
+# Что умеет питоновский Decimal — берётся ИЗ САМОГО Python (`dir`), а не списком руками: список
+# отстал бы от версии Python. Нужен, чтобы не врать «нет такого атрибута» про `x.sqrt()`, который
+# в Python есть: верный питоновский код получает явный отказ с признаком, а не ложь.
+_ЕСТЬ_У_DECIMAL_PYTHON = frozenset(n for n in dir(_питон_decimal.Decimal) if not n.startswith("_"))
+# Для самых частых — подсказка, чем заменить: дробный ответ даёт модуль math.
+_ЗАМЕНА_У_MATH = {"sqrt": "math.sqrt(x)", "ln": "math.log(x)", "log10": "math.log10(x)",
+                  "exp": "math.exp(x)"}
+
+
+def _нет_у_decimal(value, name):
+    """Метод или атрибут питоновского Decimal, которого здесь нет: явный отказ «так в Python
+    можно, здесь нет» вместо «нет такого атрибута»."""
+    if not isinstance(value, Dec) or name not in _ЕСТЬ_У_DECIMAL_PYTHON:
+        return
+    from ..lang.parser import _ЭТО_НЕ_PYTHON
+    замена = _ЗАМЕНА_У_MATH.get(name)
+    подсказка = (" For a float result use %s." % замена) if замена else ""
+    raise TyphonError(ErrorKind.PYTHON_MISMATCH,
+                      "Decimal.%s is blocked here.%s %s" % (name, подсказка, _ЭТО_НЕ_PYTHON),
+                      None, mismatch="decimal-method")
+
+
 def resolve_method(serotonin, value, name):
     """Разрешить обращение `value.name` как вызов метода по белому списку.
 
@@ -1211,6 +1240,7 @@ def resolve_method(serotonin, value, name):
     from . import DANGER_methods as methods   # отложенный импорт, чтобы не было кольца импорта
     method = methods.lookup(value, name)
     if method is None:
+        _нет_у_decimal(value, name)
         _type_error("'%s' object has no attribute '%s'" % (type_name(value), name))
     return method
 
@@ -1227,6 +1257,7 @@ def resolve_member_read(serotonin, value, name):
     from . import DANGER_methods as methods
     getter = methods.member_read_lookup(value, name)
     if getter is None:
+        _нет_у_decimal(value, name)
         _type_error("'%s' object has no attribute '%s'" % (type_name(value), name))
     return getter
 

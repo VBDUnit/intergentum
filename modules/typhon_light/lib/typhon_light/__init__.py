@@ -11,7 +11,7 @@
 typhon_light.regex и т.д.), но в публичный интерфейс не входит.
 """
 
-__version__ = "0.6.2"
+__version__ = "0.6.3"
 
 from .errors import TyphonError, ErrorKind, Position
 from .evaluator import RunResult

@@ -931,7 +931,9 @@ def neg(a):
         return make_nan(serotonin, a.sign)
     if a.is_inf():
         return make_inf(serotonin, a.sign ^ 1)
-    # знак меняем и у нуля (как Python)
+    if a.is_zero():
+        # −0 и −(−0) у Python в контексте по умолчанию — положительный ноль (0.00 остаётся 0.00)
+        return make_fin(serotonin, 0, a.coeff, a.exp)
     return make_fin(serotonin, a.sign ^ 1, a.coeff, a.exp)
 
 
@@ -942,7 +944,7 @@ def abs_(a):
     serotonin.stress(len(a.coeff))
     if a.is_nan():
         _check_snan(a)
-        return make_nan(serotonin, 0)
+        return make_nan(serotonin, a.sign)         # abs(−NaN) у Python остаётся −NaN
     if a.is_inf():
         return make_inf(serotonin, 0)
     return make_fin(serotonin, 0, a.coeff, a.exp)
@@ -959,6 +961,8 @@ def pos(a):
         return make_nan(serotonin, a.sign)
     if a.is_inf():
         return make_inf(serotonin, a.sign)
+    if a.is_zero():
+        return make_fin(serotonin, 0, a.coeff, a.exp)   # +(−0) у Python — положительный ноль
     return make_fin(serotonin, a.sign, a.coeff, a.exp)
 
 
@@ -1101,6 +1105,14 @@ def mul(a, b):
     return make_fin(serotonin, rsign, _int_to_digits(serotonin, coeff), exp)
 
 
+# Конечное, делённое на бесконечность, Python отдаёт нулём с наименьшим показателем своего
+# контекста по умолчанию (Emin − prec + 1 = −999999 − 28 + 1): `Decimal(1) / Decimal('Infinity')`
+# печатается как `0E-1000026`. Своей нижней границы показателя у нас нет, поэтому берём ровно
+# это число — иначе тот же код печатал бы другое. Сложение с таким нулём дёшево: далёкое
+# слагаемое уходит в липкий разряд, выравнивание на миллион позиций не строится.
+_ПОКАЗАТЕЛЬ_ПОД_НУЛЁМ = -1000026
+
+
 # Сколько цифр частного считаем сверх потолка: два «сторожевых» разряда под округление.
 _QUOT_GUARD = 2
 
@@ -1127,8 +1139,8 @@ def truediv(a, b):
             _value_error("invalid operation: Infinity / Infinity")
         if a.is_inf():
             return make_inf(serotonin, rsign)
-        # конечное / бесконечность: у нас нет нижней границы показателя → ноль с показателем 0
-        return make_fin(serotonin, rsign, (0,), 0)
+        # конечное / бесконечность: ноль с наименьшим показателем контекста, как в Python
+        return make_fin(serotonin, rsign, (0,), _ПОКАЗАТЕЛЬ_ПОД_НУЛЁМ)
 
     if b.is_zero():
         serotonin.stress(1)
@@ -1212,8 +1224,11 @@ def floordiv(a, b):
         return n
     if a.is_inf() or b.is_inf():
         serotonin.stress(1)
+        if a.is_inf() and b.is_inf():
+            _value_error("invalid operation: Infinity // Infinity")
         if a.is_inf():
-            _value_error("invalid operation: floor division of Infinity")
+            # ∞ // конечное (в том числе // 0) — бесконечность со знаком, как в Python
+            return make_inf(serotonin, a.sign ^ b.sign)
         # конечное // inf = 0 со знаком
         return make_fin(serotonin, a.sign ^ b.sign, (0,), 0)
     if b.is_zero():
@@ -1309,23 +1324,62 @@ def _int_value_of_integral(d):
     return -v if d.sign else v
 
 
-def power(a, exponent):
-    """Степень с ЦЕЛЫМ показателем. Нецелый показатель не поддержан (TYPE).
+def _mismatch(message, признак):
+    """Отказ «верно в Python, здесь нет» — с признаком для хоста и общей припиской."""
+    from ..lang.parser import _ЭТО_НЕ_PYTHON         # отложенный импорт: значения не тянут разбор
+    raise TyphonError(ErrorKind.PYTHON_MISMATCH, message + " " + _ЭТО_НЕ_PYTHON,
+                      mismatch=признак)
 
-    `exponent` — питоновский int (показатель уже извлечён слоем операций как целое) ИЛИ Dec,
-    который обязан быть целочисленным конечным. Иначе — TYPE.
+
+def _power_nonintegral(serotonin, a, e):
+    """Степень с показателем-Dec, который не целое: дробный конечный или ±бесконечность.
+
+    Сверено с `decimal` Python (контекст по умолчанию). Точные ответы — ноль, бесконечность,
+    ошибка — повторяются как в Python. Где Python даёт приближённое значение с точностью
+    своего контекста (2.5 ** 0.5, 1 ** Infinity = 1.000…), здесь явный отказ: тихо выдать
+    другое число нельзя, а точность у нас другая (256 цифр против 28)."""
+    serotonin.stress(1)
+    вверх = e.sign == 0                       # показатель положительный (нулём он здесь не бывает)
+    if a.is_zero():
+        return make_fin(serotonin, 0, (0,), 0) if вверх else make_inf(serotonin, 0)
+    if a.sign:
+        # отрицательное основание (и −∞) в нецелой степени — у Python InvalidOperation
+        _value_error("invalid operation: negative base to a non-integer power")
+    if a.is_inf():
+        return make_inf(serotonin, 0) if вверх else make_fin(serotonin, 0, (0,), 0)
+    if e.is_inf():
+        к_единице = compare(a, make_fin(serotonin, 0, (1,), 0))
+        if к_единице > 0:
+            return make_inf(serotonin, 0) if вверх else make_fin(serotonin, 0, (0,), 0)
+        if к_единице < 0:
+            return make_fin(serotonin, 0, (0,), 0) if вверх else make_inf(serotonin, 0)
+    _mismatch("a non-integer power of a Decimal is blocked here; for a float result use "
+              "math.pow(float(x), y).", "decimal-fractional-power")
+
+
+def power(a, exponent):
+    """Степень Decimal. Целый показатель (int или целочисленный Dec) — точно, до потолка
+    точности. Остальное — см. `_power_nonintegral`.
+
+    Особые случаи — как у `decimal` Python: 0 ** 0 — ошибка; 0 ** (−k) — бесконечность;
+    знак у нуля и бесконечности в результате — по чётности показателя; NaN в основании или
+    показателе — NaN.
     """
     serotonin = a._serotonin
     _check_snan(a)
+    if isinstance(exponent, Dec):
+        _check_snan(exponent)
     if a.is_nan():
         serotonin.stress(1)
         return make_nan(serotonin, a.sign)
 
     # привести показатель к питоновскому целому n
     if isinstance(exponent, Dec):
-        _check_snan(exponent)
+        if exponent.is_nan():
+            serotonin.stress(1)
+            return make_nan(serotonin, exponent.sign)
         if exponent.is_special() or not _is_integral(exponent):
-            _type_error("a non-integer power of a Decimal is restricted")
+            return _power_nonintegral(serotonin, a, exponent)
         # извлечение целого из показателя-Dec материализует 10**exp — заряд наперёд, поэтапно
         _stress_magnitude(serotonin, abs(exponent.exp), square=True)
         n = _int_value_of_integral(exponent)
@@ -1338,20 +1392,24 @@ def power(a, exponent):
 
     if n == 0:
         serotonin.stress(1)
-        return make_fin(serotonin, 0, (1,), 0)        # x**0 = 1 (в т.ч. 0**0 = 1 по ТЗ, п. 7.6)
+        if a.is_zero():
+            # Прежде здесь была единица (решение ТЗ п. 7.6). Python поднимает InvalidOperation;
+            # тихо другой результат выдавал песочницу одной строкой — теперь как в Python.
+            _value_error("invalid operation: 0 ** 0")
+        return make_fin(serotonin, 0, (1,), 0)        # x ** 0 = 1, в том числе inf ** 0
 
+    нечётная = n % 2 == 1                             # знак результата у ±0 и ±∞
     if a.is_inf():
         serotonin.stress(1)
         if n < 0:
-            return make_fin(serotonin, 0, (0,), 0)    # inf**(-k) = 0
-        rsign = a.sign if (n % 2 == 1) else 0
-        return make_inf(serotonin, rsign)
+            return make_fin(serotonin, a.sign if нечётная else 0, (0,), 0)    # (−∞) ** −1 = −0
+        return make_inf(serotonin, a.sign if нечётная else 0)
 
     if a.is_zero():
         serotonin.stress(1)
         if n > 0:
-            return make_fin(serotonin, 0, (0,), 0)
-        raise TyphonError(ErrorKind.ZERO_DIVISION, "0 cannot be raised to a negative power")
+            return make_fin(serotonin, a.sign if нечётная else 0, (0,), 0)    # (−0) ** 3 = −0
+        return make_inf(serotonin, a.sign if нечётная else 0)                # 0 ** −k = ∞, как в Python
 
     # заряд наперёд: 1 + бит(|n|) · CAP² (число умножений ≈ бит(n))
     bits = max(1, abs(n).bit_length())
@@ -1445,8 +1503,10 @@ def to_int(d):
     целого из цифр квадратично → заряд по числу выходных цифр в квадрате наперёд, ПОЭТАПНО
     (число цифр ~ показатель, который не ограничен; прямой out_digits² сам был бы ловушкой)."""
     serotonin = d._serotonin
-    if d.is_special():
-        _value_error("cannot convert NaN or Infinity to integer")
+    if d.is_nan():
+        _value_error("cannot convert NaN to integer")       # тексты — как у int(Decimal) в Python
+    if d.is_inf():
+        _value_error("cannot convert Infinity to integer")
     _stress_exp_arith(serotonin, d.exp)          # порядок — арифметика над показателем
     adj = _adjusted(d)
     out_digits = adj + 1 if adj + 1 > 1 else 1   # ~число цифр целой части
@@ -1463,6 +1523,8 @@ def to_float(d):
     serotonin = d._serotonin
     import math
     serotonin.stress(8)
+    if d.is_snan():
+        _value_error("cannot convert signaling NaN to float")   # как float(Decimal('sNaN')) в Python
     if d.is_nan():
         return float("nan")
     if d.is_inf():
