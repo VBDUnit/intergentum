@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модули: 2.2 — модуль инференса
-tz = "TZ_phase2_02_inference"                     # заход 2.2 (TZ_phase2/TZ_phase2_02_inference.md), чистовик
+area = "modules"                                  # модули: 2.2б — модуль инференса
+tz = "TZ_phase2_02b_inference_feed_settings"      # заход 2.2б (TZ_phase2/TZ_phase2_02b_inference_feed_settings.md), чистовик
