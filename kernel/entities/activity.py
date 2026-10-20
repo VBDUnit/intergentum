@@ -382,9 +382,6 @@ class Activity(MutableObjectWithSubscribers):
     def replace_messages_by_indexes_atomic(self, start_index, count, new_messages):
         return self._manager.kernel_replace_messages_by_indexes_atomic(self._id, start_index, count, new_messages)
 
-    def add_tool_call_message_atomic(self, tool_name, arguments, meta=None):
-        return self._manager.kernel_add_tool_call_message_atomic(self._id, tool_name, arguments, meta)
-
     def create_tool_activity_atomic(self, params):
         """Инструментальная активность с этой активностью как эмиттером."""
         return self._manager.kernel_create_tool_activity_atomic(self._id, params)

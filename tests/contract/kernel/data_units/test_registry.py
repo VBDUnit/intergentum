@@ -181,26 +181,3 @@ class RoomTest(UnitsContractCase):
             acts.kernel_delete_activity_atomic(agent)
         self.assertFalse(acts.kernel_activity_exists_atomic(agent))
         self.assertTrue(self.notifications(kernel, 'activities.veto_ignored', 'WARNING'))
-
-
-class ToolCallPrintTest(UnitsContractCase):
-    def test_single_door_prints_the_canonical_call_and_puts_meta_in_the_same_operation(self):
-        kernel = self.make_units_kernel()
-        acts = kernel.activities
-        _, root = self.room(kernel)
-        seen = []
-        self.subscribe(kernel, 'after_kernel_add_tool_call_message_atomic', lambda p: seen.append(p))
-        chunk = TextChunk('x', identifier=new_identifier_with_custom_tail(ChunkId, 'a'))
-        with as_module('universal_access'):
-            mid = acts.kernel_add_tool_call_message_atomic(root, 'download', {'url': 'http://h/x', 'files': (chunk,)},
-                                                           ((AREA_GLOBAL, 'export', ('network',)),))
-            message = acts.kernel_get_message_atomic(root, mid)
-            self.assertEqual(message.meta.get(AREA_GLOBAL, 'export'), ('network',))
-        text = message.chunks_non_atomic()[0].text
-        self.assertTrue(text.startswith('tool: download\n'), text)
-        self.assertIn('url: http://h/x', text)
-        self.assertIn('files: a.txt', text)
-        self.assertEqual(seen[0].message_id, mid)
-        with as_module('x'):
-            with self.assertRaises(ValueError):
-                acts.kernel_add_tool_call_message_atomic(root, 'kernel_anything', {})

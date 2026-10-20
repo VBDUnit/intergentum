@@ -634,10 +634,6 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_add_multi_messages_atomic, pairs)
 
     @atomic_door
-    def kernel_add_tool_call_message_atomic(self, activity_id, tool_name, arguments, meta=None):
-        return self._invoke(self._kernel.activities.kernel_add_tool_call_message_atomic, activity_id, tool_name, arguments, meta)
-
-    @atomic_door
     def kernel_append_chunk_atomic(self, activity_id, message_id, chunk, *, concatenate=False, expected_generation=None):
         return self._invoke(self._kernel.activities.kernel_append_chunk_atomic, activity_id, message_id, chunk,
                             concatenate=concatenate, expected_generation=expected_generation)
@@ -1063,10 +1059,6 @@ class ModuleContext:
     @atomic_door
     def kernel_find_tool_atomic(self, text, include_aliases=False):
         return self._invoke(self._kernel.tools.kernel_find_tool_atomic, text, include_aliases)
-
-    @non_atomic_door
-    def kernel_format_tool_call_non_atomic(self, tool_name, arguments, *, payload=None):
-        return self._invoke(self._kernel.tools.kernel_format_tool_call_non_atomic, tool_name, arguments, payload=payload)
 
     @atomic_door
     def kernel_find_tools_atomic(self, pattern, max_results=64):

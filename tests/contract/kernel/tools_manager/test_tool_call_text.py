@@ -86,3 +86,20 @@ class ToolCallTextTest(ToolsContractCase):
 
     def test_modules_have_a_context_door(self):
         self.assertTrue(callable(getattr(ModuleContext, 'kernel_generate_tool_call_text_atomic', None)))
+
+
+class OldPrintDoorsGoneTest(ToolsContractCase):
+    """Шаг 3 ТЗ: печати вызова тула в ядре больше нет — ни двери «напечатать в ленту» с её парой событий, ни
+    неатомарной печати текста; сообщение-вызов кладут обычными дверями добавления и правки."""
+
+    def test_doors_and_events_are_gone(self):
+        from kernel.activities import MESSAGE_ADDED_EVENTS
+        from kernel.entities.activity import AgentActivity
+        kernel = self.make_tools_kernel()
+        for owner in (kernel.activities, kernel.tools, ModuleContext):
+            for name in ('kernel_add_tool_call_message_atomic', 'kernel_format_tool_call_non_atomic'):
+                self.assertFalse(hasattr(owner, name), f'{type(owner).__name__}.{name}')
+        self.assertFalse(hasattr(AgentActivity, 'add_tool_call_message_atomic'))
+        self.assertNotIn('after_kernel_add_tool_call_message_atomic', MESSAGE_ADDED_EVENTS)
+        names = {kind.name for kind in kernel.events.kernel_get_event_kinds_atomic()}
+        self.assertNotIn('after_kernel_add_tool_call_message_atomic', names)

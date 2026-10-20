@@ -46,7 +46,7 @@ from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_op
 from kernel.entities import epoch as world_epoch
 from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, SHELL_STATES, TOOL,
                                       Activity, AgentActivity, AgentActivityParams, RemoteRoomActivity, RoomActivity,
-                                      ToolActivity, ToolLaunchParams, check_arguments, check_meta_pairs)
+                                      ToolActivity, ToolLaunchParams, check_meta_pairs)
 from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk, concatenate_text_chunks
 from kernel.entities.feed import Feed, FeedSnapshot
 from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
@@ -60,8 +60,6 @@ from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, MessagePredica
 from kernel.entities.random import process_random_bytes
 from kernel.events import declare_operation_events
 from kernel.events.errors import EventVetoedError
-from kernel.lib.names import KERNEL_PREFIX
-from kernel.tools import printing
 from kernel.notifications import SEVERITY_WARNING
 from kernel.registry import emit_registry_after, emit_registry_before
 from kernel.activities.run import RunHold
@@ -91,7 +89,6 @@ APPEND_CHUNK = declare_operation_events('kernel_append_chunk_atomic')
 INSERT_CHUNK = declare_operation_events('kernel_insert_chunk_at_atomic')
 REMOVE_CHUNK = declare_operation_events('kernel_remove_chunk_atomic')
 ATTACH_CHUNK = declare_operation_events('kernel_attach_chunk_by_id_atomic')
-TOOL_CALL = declare_operation_events('kernel_add_tool_call_message_atomic')
 CHANGE_META = declare_operation_events('kernel_change_message_meta_atomic')
 #: Метасловари носителей вне лент (ТЗ 1.15и, пакет В): у каждого словаря — своё событие ядра.
 CHANGE_ACTIVITY_META = declare_operation_events('kernel_change_activity_meta_atomic')
@@ -110,7 +107,7 @@ DELETE_ROOM = declare_operation_events('kernel_delete_room_long_atomic')
 #: процессных комнат, выход бутстрапа): выводится из объявлений, не из литералов, и дополняется вместе с ними
 #: (ТЗ 1.15ж, пакет 1.5: CH-08, B-02, N-02). Замены и удаления — не добавления. Нагрузка одиночных — `MessagePayload`,
 #: пачки — `MessagesPayload`; разбирать их одинаково — `added_messages` из `kernel.activities.model`.
-MESSAGE_ADDED_EVENTS = (ADD[1], ADD_IF_ABSENT[1], ADD_MULTI[1], REPLACE_OR_ADD[1], TOOL_CALL[1])
+MESSAGE_ADDED_EVENTS = (ADD[1], ADD_IF_ABSENT[1], ADD_MULTI[1], REPLACE_OR_ADD[1])
 #: События «после» всех прочих операций, меняющих ленту или сообщение (ТЗ 1.15и, пакет А): правки, удаления, вставки в
 #: середину (позиция у ленты и зеркала разная — вставка едет вторым уровнем с якорем), пачечные замены. Разбор нагрузок —
 #: `feed_changes`. «Заменить или добавить» — в обоих перечнях: ветка добавления — добавление, ветка замены — правка (по
@@ -2133,23 +2130,6 @@ class KernelActivityManager(KernelSubsystem):
                 or isinstance(count, bool) or start_index < 0 or count < 0 or start_index + count > length):
             raise FeedRangeError(f'диапазон {start_index!r}+{count!r} вне ленты {activity_id.value} длиной {length}')
         return self._replace_span(REPLACE_BY_INDEXES, activity, start_index, count, new_messages)
-
-    @atomic_operation('activities.add_tool_call_message')
-    def kernel_add_tool_call_message_atomic(self, activity_id, tool_name, arguments, meta=None):
-        """Единственная дверь печати вызова тула (арх 044 §5а): канонический текст + мета вызывающего одной операцией."""
-        if not isinstance(tool_name, str) or not tool_name or tool_name.casefold().startswith(KERNEL_PREFIX):
-            raise ValueError(f'имя тула — непустая строка без префикса kernel_, получено {tool_name!r}')
-        if isinstance(arguments, dict):
-            arguments = tuple(arguments.items())
-        # Секреты печатаются настоящими: заглушает распознаватель, разобрав напечатанный вызов под этим же замком, —
-        # одна механика с текстом модели (вердикт Р7 20.10; правка арх 044 §5а — после захода 2.3). Печать —
-        # единственная (`printing`).
-        arguments, payload = printing.split_payload(check_arguments(arguments))
-        text = printing.format_tool_call(tool_name, arguments, payload)
-        message = Message((TextChunk(text),) + printing.call_chunks(arguments, payload))
-        for area, key, value in check_meta_pairs(meta if meta is not None else ()):
-            message.meta.set(area, key, value)
-        return self._add(TOOL_CALL, activity_id, message, None)
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
