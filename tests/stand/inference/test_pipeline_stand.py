@@ -183,7 +183,7 @@ class UnifiedViewTest(InferenceStandCase):
         chunks = self.answers(agent)[0].chunks
         self.assertEqual([self.field_of(c) for c in chunks], ['content', 'tool_calls', 'content'])
         self.assertEqual(chunks[0].text, 'Calling.')
-        self.assertEqual(chunks[1].text, self.kernel.tools.kernel_format_tool_call_non_atomic('read_file', {'path': '/a'}))
+        self.assertEqual(chunks[1].text, self.kernel.kernel_generate_tool_call_text_atomic('read_file', {'path': '/a'}))
         self.assertEqual(self.chunk_meta(chunks[1], 'inference.call_id'), 'call_1')
         self.assertEqual(self.chunk_meta(chunks[1], 'inference.provider_stamp'), 'dummy/dummy-model')
         self.assertIn('read_file', chunks[2].text, 'битые аргументы нативного вызова — текстом в content')

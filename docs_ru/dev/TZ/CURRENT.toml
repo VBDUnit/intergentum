@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # микрозаход ядра: печать вызова тула → генератор текста вызова
-tz = "TZ_kernel_tool_call_text"                   # TZ_phase2/TZ_kernel_tool_call_text.md
+area = "modules"                                  # модули по микрозаходу ядра: переход на генератор текста вызова
+tz = "TZ_kernel_tool_call_text"                   # TZ_phase2/TZ_kernel_tool_call_text.md, шаг 2
