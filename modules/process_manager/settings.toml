@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль менеджмента процессов (архитектура модуля process_manager §13).
+
+[module]
+name = "process_manager"
+
+[list]
+#@ title = { ru = "Потолок строк в перечне процессов", en = "Row ceiling of a process list" }
+#@ help = { ru = "Сверх потолка перечень обрезается с явной пометкой. От 10 до 10000.", en = "Beyond the ceiling the list is cut with an explicit note. From 10 to 10000." }
+#@ default = 200
+max_rows = 200
+#@ title = { ru = "Показывать командные строки процессов", en = "Show process command lines" }
+#@ help = { ru = "В командной строке чужого процесса бывают пути, ключи и токены, введённые человеком. Включать осознанно.", en = "A foreign process command line may hold paths, keys and tokens typed by a person. Enable deliberately." }
+#@ default = false
+include_command_line = false
+
+[kill]
+#@ title = { ru = "Ожидание после мягкого сигнала, секунд", en = "Wait after the soft signal, seconds" }
+#@ help = { ru = "Сколько ждать, пока процесс завершится сам, прежде чем снять жёстко. 0 — сразу жёстко. От 0 до 60.", en = "How long to wait for the process to exit on its own before a hard kill. 0 means hard at once. From 0 to 60." }
+#@ default = 3.0
+grace_seconds = 3.0
+
+[texts]
+#@ title = { ru = "Банк служебных текстов (русский)", en = "Service texts bank (Russian)" }
+#@ default = "texts/ru.toml"
+bank_ru = "texts/ru.toml"
+#@ title = { ru = "Банк служебных текстов (английский)", en = "Service texts bank (English)" }
+#@ default = "texts/en.toml"
+bank_en = "texts/en.toml"
+#@ title = { ru = "Вариантов каждого текста", en = "Variants of each text" }
+#@ default = 8
+variants = 8
