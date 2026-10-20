@@ -58,7 +58,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "5d86c2a5456c38b35158df632142ebdc"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "0764ba06fd2d61e3fda8d416fc1f10b8"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "59dba80936141229f84bbdf68d1cb0c5"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "aa10f3948501786a80f90836151c0bf5"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "c0889ef1c169be5bbda9d58fe96b7280"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "c09cfcb5aa2b422385e406447aff8c82"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "7f03276ac3f79afcc4d5482f8ae0d33b"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "2cf58c00d7196afb7a34bba4910793f5"
@@ -111,7 +111,7 @@
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "9b39278d4e2d76e1622948e1ac516eaf"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "b9c7ac3ad653a29bee4af325fd92dd58"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "1de4a3e6f2192259153022be04f7daeb"
-"docs_ru/canon/concept/modules/concept_module_budget_control.md" = "285d87871e1af6448dc30bf62f0ffe33"
+"docs_ru/canon/concept/modules/concept_module_budget_control.md" = "b47e2e81449283453310bb9800006b37"
 "docs_ru/canon/concept/modules/concept_module_clipboard.md" = "aeb8eac6aed8250dad6eae55638950fd"
 "docs_ru/canon/concept/modules/concept_module_compress.md" = "3ce7df297ce49ffe35de6305e701746f"
 "docs_ru/canon/concept/modules/concept_module_content_conversion.md" = "4e65df3c960e3efaa675dab899d40341"
@@ -514,4 +514,9 @@ files = 151
 [[history]]
 date = "2026-10-20"
 verdict = "078: стартовая магия 09 F8 2F 01 и вырожденная 09 F8 2F 02 (19920905 как u32 LE; прежний литерал — описка, как в ядре и эталоне), константа B = 92 19 09 05 09 E1 CC B7 CB 13 07 00 зафиксирована по ядру, блок чужой версии при скане потока — потеря с причиной в отчёте, не отказ всего потока; тот же литерал поправлен в recorder — вердикт архитектора"
+files = 151
+
+[[history]]
+date = "2026-10-20"
+verdict = "GUI правит провайдера, модель и уровень экономии живого агента регулировкой (цена — сгоревший кеш, называется в note); в концепте budget_control уровень экономии приведён к v26.57 (действует на всех сразу, наказание агента — наследуемая регулировка) — вердикты архитектора 20.10"
 files = 151
