@@ -718,7 +718,7 @@ class KernelToolManager(KernelSubsystem):
         return texts.pick(texts.SECRET_PLACEHOLDER, self._language())
 
     def secret_names_of(self, tool_name):
-        """Секретные аргументы по регистрации для печати вызова; тул не зарегистрирован — пусто (печать как есть)."""
+        """Секретные аргументы тула по регистрации (заглушка нагрузки в `masked_pairs`); не зарегистрирован — пусто."""
         found = self._lookup(tool_name, include_aliases=True)
         return found[0].secret_names if found is not None else frozenset()
 

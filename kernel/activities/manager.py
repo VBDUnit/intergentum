@@ -2141,11 +2141,10 @@ class KernelActivityManager(KernelSubsystem):
             raise ValueError(f'имя тула — непустая строка без префикса kernel_, получено {tool_name!r}')
         if isinstance(arguments, dict):
             arguments = tuple(arguments.items())
-        # Заглушки секретов — до печати, по регистрации, на каждом уровне цепочки (арх 044 §5а, v26.55); печать —
+        # Секреты печатаются настоящими: заглушает распознаватель, разобрав напечатанный вызов под этим же замком, —
+        # одна механика с текстом модели (вердикт Р7 20.10; правка арх 044 §5а — после захода 2.3). Печать —
         # единственная (`printing`).
-        tools = self._tools
-        arguments = tools.masked_pairs(tools.secret_names_of(tool_name), check_arguments(arguments))
-        arguments, payload = printing.split_payload(arguments)
+        arguments, payload = printing.split_payload(check_arguments(arguments))
         text = printing.format_tool_call(tool_name, arguments, payload)
         message = Message((TextChunk(text),) + printing.call_chunks(arguments, payload))
         for area, key, value in check_meta_pairs(meta if meta is not None else ()):

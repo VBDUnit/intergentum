@@ -56,24 +56,26 @@ class FormatToolCallTest(ToolsContractCase):
         text = self.fmt('login', {'user': 'bob', 'password': 'pw'})
         self.assertEqual(strict_yaml.loads(text), [{'tool': 'login', 'user': 'bob', 'password': 'pw'}])
 
-    def test_print_door_is_the_function_over_masked_arguments(self):
+    def test_print_door_is_the_function_over_the_real_arguments(self):
         self.register(self.kernel, 'login', arguments=(A('user'), A('password', secret=True)))
         _room, root = self.room(self.kernel)
         acts = self.kernel.activities
         with as_module('caller'):
             message_id = acts.kernel_add_tool_call_message_atomic(root, 'login', {'user': 'bob', 'password': 'pw'})
         printed = acts.kernel_get_message_atomic(root, message_id).chunks_non_atomic()[0].text
-        self.assertEqual(printed, self.fmt('login', {'user': 'bob', 'password': SECRET_PLACEHOLDER['en']}))
+        self.assertEqual(printed, self.fmt('login', {'user': 'bob', 'password': 'pw'}),
+                         'печать не заглушает: секреты заглушает распознаватель, разобрав вызов (вердикт Р7 20.10)')
 
     def test_modules_have_a_context_door(self):
         self.assertTrue(callable(getattr(ModuleContext, 'kernel_format_tool_call_non_atomic', None)),
                         'модулям нужна дверь контекста (потребитель — инференс)')
 
 
-class PrintDoorMasksEveryLevelTest(ToolsContractCase):
-    """Дверь печати в ленту заглушает секреты на каждом уровне вызова — у нагрузки тула высшего порядка и у нагрузки
-    нагрузки (цепочка) — по регистрации тула этого уровня (арх 044 §5а, концепт распознавателя «Секреты нагрузки тула
-    высшего порядка»); имя аргумента сравнивается без регистра, как при проверке схемы."""
+class SecretsAtEveryLevelTest(ToolsContractCase):
+    """Секреты вызова на каждом уровне. Печать вызова в ленту — настоящими значениями на любой глубине: заглушает
+    распознаватель, разобрав напечатанное, — одна механика с текстом модели (вердикт Р7 20.10). Запись активности и
+    первое сообщение инструментальной активности заглушает ядро по регистрации тула каждого уровня; имя аргумента —
+    без регистра, как при проверке схемы."""
 
     def setUp(self):
         super().setUp()
@@ -91,23 +93,17 @@ class PrintDoorMasksEveryLevelTest(ToolsContractCase):
             message_id = acts.kernel_add_tool_call_message_atomic(self.root, tool_name, arguments)
         return acts.kernel_get_message_atomic(self.root, message_id).chunks_non_atomic()[0].text
 
-    def test_payload_secret_is_masked(self):
+    def test_print_keeps_the_payload_secret(self):
         payload = ToolLaunchParams('login', (('user', 'bob'), ('password', 'pw1992')))
         text = self.printed('run_in_background', (('tool', payload),))
-        self.assertNotIn('pw1992', text)
         self.assertEqual(strict_yaml.loads(text), [{'tool': 'run_in_background'},
-                                                    {'tool': 'login', 'user': 'bob', 'password': self.stub}])
+                                                    {'tool': 'login', 'user': 'bob', 'password': 'pw1992'}])
 
-    def test_chain_secret_is_masked_at_every_level(self):
+    def test_print_keeps_the_chain_secret(self):
         inner = ToolLaunchParams('login', (('user', 'bob'), ('password', 'pw0905')))
         outer = ToolLaunchParams('retry', (('tool', inner),))
         text = self.printed('run_in_background', (('tool', outer),))
-        self.assertNotIn('pw0905', text)
-        self.assertEqual(strict_yaml.loads(text)[-1], {'tool': 'login', 'user': 'bob', 'password': self.stub})
-
-    def test_argument_name_case_does_not_reveal_a_secret(self):
-        text = self.printed('login', (('user', 'bob'), ('Password', 'pw92')))
-        self.assertNotIn('pw92', text)
+        self.assertEqual(strict_yaml.loads(text)[-1], {'tool': 'login', 'user': 'bob', 'password': 'pw0905'})
 
     def test_record_masking_covers_a_chain(self):
         inner = ToolLaunchParams('login', (('user', 'bob'), ('password', 'pw0509')))
