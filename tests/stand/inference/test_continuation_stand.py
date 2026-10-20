@@ -147,3 +147,19 @@ class SnapshotOrphanTest(ContinuationStandCase):
                                  5.0)
         self.assertTrue(ok, self.dump(agent))
         self.assertEqual(self.request()['messages'][-1]['content'], 'one two ')
+
+
+class FirstPortionEventTest(ContinuationStandCase):
+    """Вердикт 20.10, вопрос 7 (б): у продолжения своё «пришла первая порция» — время до первого токена нового запроса."""
+    SETTINGS_TAIL = model_card('autoprefill')
+
+    async def test_each_request_reports_its_first_portion(self):
+        seen = []
+        with as_module(TESTER):
+            self.kernel.modules.kernel_call_module_function_atomic(
+                MODULE, 'subscribe_before_receive_event_sync', seen.append)
+        agent = self.agent()
+        self.add(agent, 'hi')
+        await self.finished(agent, 'one two three')
+        self.assertEqual(len(seen), 2, 'первая порция — у каждого запроса, и у продолжения')
+        self.assertEqual(seen[0]['message_id'], seen[1]['message_id'], 'сообщение ответа одно')

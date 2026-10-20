@@ -37,6 +37,7 @@ class AnswerWriter:
         self._anchor = anchor
         self.message_id = None
         self.received = False                   # пришла ли хоть одна порция в сообщение
+        self.writes = 0                         # сколько порций записал этот писатель (продолжение — с нуля)
         self._field = None                      # поле хвостового чанка
 
     def open(self):
@@ -113,6 +114,7 @@ class AnswerWriter:
         else:
             self._ctx.kernel_append_chunk_atomic(self._agent, self.message_id, chunk, concatenate=concatenate)
         self.received = True
+        self.writes += 1
 
     def _born(self, message):
         """Ответ ложится сразу за последним сообщением, которое видел запрос: в обычном случае это конец ленты; реплика,

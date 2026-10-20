@@ -362,10 +362,10 @@ class _Stream:
         pending = self.queued + list(items)
         self.queued = []
         self._bytes = 0
-        received = self._writer.received
+        first = self._writer.writes == 0
         self._writer.apply(pending)
         self._record.message_id = self._writer.message_id
-        if not received and self._writer.received:
+        if first and self._writer.writes:                # первая порция запроса (у продолжения — тоже своя)
             events.publish(self._ctx, events.BEFORE_RECEIVE, {**self._common, 'message_id': self._writer.message_id,
                                                               'ttft_ms': self._meter.ttft_ms})
 
