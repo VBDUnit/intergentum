@@ -24,7 +24,7 @@ KEY_NOTES = 'syntax_notes'
 
 
 def safe_shell_parse_line(line):
-    found = inspect(line if isinstance(line, str) else '')
+    found = inspect(line if isinstance(line, str) else '', state.HOST.limits)
     return {'ok': found.ok, 'command_names': list(found.command_names), 'link_count': found.link_count,
             'constructs': list(found.constructs), 'error': dict(found.error) if found.error else None}
 

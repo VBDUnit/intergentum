@@ -39,7 +39,7 @@ from .declaration import (
 )
 from .expansion import ExpansionError, expand_assignment_value, expand_word
 from .flags import Argument, HelpRequested, parse_arguments
-from .lexer import LexError, Pos, Token
+from .lexer import LexError, Limits, Pos, Token
 from .messages import Counters, MessageId, render
 from .parser import (
     Assignment,
@@ -135,6 +135,9 @@ class RunParameters:
     variables: dict[str, str] = field(default_factory=dict)
     location: str = ""
     max_expansion: int = DEFAULT_MAX_EXPANSION
+    #: Пределы разбора строки. Хост присылает свои - те же, с которыми
+    #: вызывающий проверяет строку `inspect`-ом; не задано - умолчания.
+    limits: Limits | None = None
 
 
 class Context:
@@ -391,7 +394,7 @@ class Executor:
         self.counters.start_run()
 
         try:
-            program = parse(text)
+            program = parse(text, parameters.limits)
         except LexError as err:
             return self._refuse(err)
 
@@ -692,7 +695,7 @@ class Executor:
         """
         from .parser import Parser
 
-        inner = Parser(list(tokens)).parse()
+        inner = Parser(list(tokens), self.parameters.limits).parse()
         value, _ = await self._run_program(inner, state)
         if value is None or not value.data:
             return ""

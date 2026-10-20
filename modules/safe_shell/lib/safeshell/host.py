@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import inspect
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from .channel import (
@@ -31,6 +31,7 @@ from .guarded import GuardSetupError, Guarded, build_rules, normalize
 from .declaration import Declaration, TeardownReason
 from .host_door import get_host
 from .launcher import KillFailed, start_worker
+from .lexer import Limits
 from .registry import Registry
 
 # ⚠ `asyncio` здесь — ТОЛЬКО ради `asyncio.CancelledError`: отмену надо
@@ -42,6 +43,24 @@ from .registry import Registry
 _inside_handler: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "safeshell_inside_channel_handler", default=False
 )
+
+
+class _ЗакрытыйДоступ:
+    """Доступ, отказывающий во всём: для обмена, чьих правил хост не знает.
+
+    ⚠ Отказ, а не «нет такого»: обмен без известного прогона - поломка
+    обвязки, а не вопрос агента о файле, и выдавать по нему ничего нельзя.
+    Текст - как у ОС, без путей.
+    """
+
+    def __getattr__(self, имя: str) -> Any:
+        if имя.startswith("__"):
+            raise AttributeError(имя)
+
+        def отказ(*_: Any, **__: Any) -> Any:
+            raise PermissionError(13, "Permission denied")
+
+        return отказ
 
 
 class ReentrantCall(Exception):
@@ -310,7 +329,9 @@ class _Connection:
             token = _inside_handler.set(True)
             try:
                 value = await getattr(instance, method.__name__)(
-                    self.host.guarded(message.get("location") or ""),
+                    self.host.guarded(
+                        message.get("location") or "", run=message["run"]
+                    ),
                     message.get("data"),
                 )
             finally:
@@ -505,12 +526,20 @@ def _род_отказа(err: OSError) -> str:
     return "os"
 
 
-def _собрать_доступ(rules, base, unrestricted, fold):
+def _собрать_доступ(rules, base, unrestricted, fold, обязательны=True):
     """Проверить правила и базу при СТАРТЕ, а не при первом обращении.
+
+    Старт - это создание хоста (правила по умолчанию) и начало прогона
+    (правила прогона). `обязательны=False` - у хоста: правил может не быть
+    вовсе, тогда их обязан принести каждый прогон.
 
     ⚠ Тексты здесь - для ХОСТА, а не агента: ими можно называть пути и
     правила. Их читает тот, кто настраивал.
     """
+    if rules is None and not unrestricted and not обязательны:
+        if base is not None and not base.startswith("/"):
+            raise GuardSetupError(f"база должна быть абсолютным путём: {base!r}")
+        return None, (normalize(base, "/") if base is not None else None)
     if unrestricted:
         if rules is not None:
             raise GuardSetupError(
@@ -555,8 +584,9 @@ class Host:
         base: str | None = None,
         unrestricted: bool = False,
         fold: bool = False,
+        limits: Limits | None = None,
     ) -> None:
-        """⚠ Правила доступа к файлам ОБЯЗАТЕЛЬНЫ.
+        """⚠ Правила доступа к файлам ОБЯЗАТЕЛЬНЫ - у хоста или у прогона.
 
         `rules` - перечень «абсолютный путь, режим», режимы как в TyphonHeavy:
         rw, ro, wo, deny, hide_and_deny. Всё, о чём перечень молчит, скрыто.
@@ -565,10 +595,19 @@ class Host:
         агент окажется снаружи и не найдёт дороги внутрь - дороги к своему
         месту он не видит.
 
+        Правила и база здесь - УМОЛЧАНИЕ для прогонов, которые своих не
+        принесли (автономная работа). В системе у каждого вызова свой перечень,
+        и он приходит с самим прогоном: `run(..., rules=, base=)`. Хост без
+        правил собирается, но прогон без правил ни у хоста, ни у вызова
+        получает громкий отказ: молча открытый доступ хуже громкого отказа.
+
         `unrestricted=True` - ЯВНЫЙ отказ от ограничений. Для автономного
         режима и тестов; модуль агентной системы его не передаёт никогда.
-        Без него и без правил хост не собирается: молча открытый доступ хуже
-        громкого отказа.
+
+        `limits` - пределы разбора строки (`lexer.Limits`). Одни и те же у
+        хоста и у рабочего процесса: уходят с каждым прогоном, и их же отдаёт
+        `host.limits` - чтобы `parser.inspect(text, host.limits)` разбирал так
+        же, как исполнит рабочий процесс.
 
         `door` - дверь хоста (`host_door.HostMethods`) для ЭТОГО хоста. Не
         задана - берётся текущая (`host_door.get_host()`): по умолчанию это
@@ -582,9 +621,20 @@ class Host:
         self.services = dict(services or {})
         self.paths = list(paths)
         self.access = access
+        self.fold = fold
+        self.unrestricted = unrestricted
         self.rules, self.base = _собрать_доступ(
-            rules, base, unrestricted, fold
+            rules, base, unrestricted, fold, обязательны=False
         )
+        #: Пределы разбора - одни на хост и его рабочие процессы.
+        self.limits = limits if limits is not None else Limits()
+        #: Правила доступа ИДУЩИХ прогонов: номер прогона -> (правила, база).
+        #:
+        #: ⚠ Обмен находит правила по номеру СВОЕГО прогона: два прогона с
+        #: разными перечнями на одном хосте, хоть на одном процессе подряд,
+        #: хоть одновременно на разных, правил друг друга не видят. Прогон
+        #: закончился - запись снимается.
+        self._доступ_прогонов: dict[int, tuple[Any, str | None]] = {}
         self.door = door if door is not None else get_host()
         self.pool_size = pool_size
         #: Наибольшая отсрочка после отмены, прежде чем снимать процесс.
@@ -635,25 +685,66 @@ class Host:
         #: ждущих сами.
         self._pool = self.door.make_condition()
 
-    def guarded(self, место: str) -> Any:
+    def guarded(self, место: str, run: int | None = None) -> Any:
         """Доступ к файлам для одного вызова хостового метода.
 
         ⚠ ЕДИНСТВЕННАЯ ТОЧКА, где команда получает доступ к файлам. Других
         путей нет - проверено: все хостовые методы, включая роли чтения,
         записи и перечисления, получают доступ здесь.
 
+        Правила и база - ТОГО ПРОГОНА, к которому относится обмен (`run`).
+        Обмена от прогона, которого хост не ведёт (кончился, чужой номер), -
+        закрытый доступ: любая операция отказывает. `run=None` - правила хоста
+        по умолчанию (для вызова вне прогона, например из тестов).
+
         Обёртка строится на каждый вызов с текущим местом прогона: оно меняется
         между звеньями, и путь агента надо достраивать от того каталога, откуда
         он смотрит сейчас.
 
         Если место пусто (прогон ещё не сменил его), берётся база. Если нет и
-        базы - доступ отдаётся как есть: так было до правил, и так работает
-        режим без ограничений без заданного места.
+        базы - доступ отдаётся как есть: так работает режим без ограничений
+        без заданного места.
         """
-        точка = место or self.base
+        if run is None:
+            if self.rules is None and not self.unrestricted:
+                return _ЗакрытыйДоступ()
+            правила, база = self.rules, self.base
+        else:
+            запись = self._доступ_прогонов.get(run)
+            if запись is None:
+                return _ЗакрытыйДоступ()
+            правила, база = запись
+        точка = место or база
         if точка is None:
             return self.access
-        return Guarded(self.access, self.rules, точка, base=self.base)
+        return Guarded(self.access, правила, точка, base=база)
+
+    def _доступ_прогона(self, rules, base) -> tuple[Any, str | None]:
+        """Правила и база для одного прогона - проверены ДО отправки задачи.
+
+        Свои у прогона - его; нет своих - хоста по умолчанию; нет и у хоста, и
+        хост не отказался от ограничений явно, - отказ этого прогона. Хост и
+        пул при отказе живы: задача никуда не ушла.
+
+        База прогона не задана - берётся база хоста; в любом случае она обязана
+        лежать внутри перечня прогона.
+        """
+        if rules is not None:
+            return _собрать_доступ(
+                rules, base if base is not None else self.base, False, self.fold
+            )
+        if base is not None:
+            raise GuardSetupError(
+                "задана база прогона без его правил: непонятно, внутри какого "
+                "перечня она должна лежать. Передайте rules= вместе с base="
+            )
+        if self.rules is None and not self.unrestricted:
+            raise GuardSetupError(
+                "не задан перечень доступа к файлам ни у хоста, ни у прогона. "
+                "Передайте run(..., rules=[(путь, режим), ...], base=...) или "
+                "создайте хост с rules= либо явно unrestricted=True"
+            )
+        return self.rules, self.base
 
     def documentation(
         self,
@@ -782,7 +873,16 @@ class Host:
         variables: dict[str, str] | None = None,
         location: str = "",
         timeout: float | None = None,
+        *,
+        rules: list[tuple[str, str]] | None = None,
+        base: str | None = None,
     ) -> RunOutcome:
+        """Исполнить строку.
+
+        `rules`, `base` - перечень доступа и стартовое место ЭТОГО прогона.
+        Проверяются до отправки задачи; не годятся - `GuardSetupError`, и хост
+        с пулом живы. Не заданы - правила хоста по умолчанию.
+        """
         if _inside_handler.get():
             raise ReentrantCall(
                 "нельзя звать движок из обработчика канала: при полном пуле это "
@@ -793,11 +893,15 @@ class Host:
                 "перечень разрешённых команд обязателен: разрешение должно быть "
                 "явным действием"
             )
+        # ⚠ ДО взятия процесса: неверные правила не должны ни занять процесс,
+        # ни уйти в него.
+        доступ = self._доступ_прогона(rules, base)
 
         connection = await self._acquire()
         self._next_run += 1
         run_id = self._next_run
         ящик = connection.expect(run_id)
+        self._доступ_прогонов[run_id] = доступ
         #: Дошёл ли ответ на прогон. Не дошёл (отмена вызывающим, срок,
         #: смерть) - процесс в строй не возвращается.
         доеден = False
@@ -811,6 +915,9 @@ class Host:
                         "allowed": sorted(allowed_commands),
                         "variables": dict(variables or {}),
                         "location": location,
+                        # Пределы разбора хоста - чтобы рабочий процесс
+                        # разбирал строку так же, как `inspect` у вызывающего.
+                        "limits": asdict(self.limits),
                     },
                 }
             )
@@ -855,6 +962,9 @@ class Host:
             доеден = True
         finally:
             connection.forget(run_id)
+            # Прогон кончился - его правила забыты: поздний обмен от него
+            # получит закрытый доступ, а не чужие или хоста.
+            self._доступ_прогонов.pop(run_id, None)
             if not доеден and not connection.retired:
                 # ⚠ Прогон не доеден - процесс в строй НЕ возвращается.
                 #

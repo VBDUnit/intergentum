@@ -43,6 +43,20 @@ class ShellStandCase(ToolsAsyncContractCase):
         self.module_state = importlib.import_module(f'modules.{MODULE}.state')
         self.work = os.path.realpath(self.tmp_dir())
 
+    async def asyncTearDown(self):
+        await self.close_host()
+        await super().asyncTearDown()
+
+    async def close_host(self):
+        """Закрыть хост модуля задачей модуля — как подготовка к выгрузке: талоны процессов оболочки принадлежат
+        модулю, из кадра теста акты над ними отказали бы. Модуль уже выгружен — закрывать нечего."""
+        ctx = self.module_state.CTX
+        if ctx is None or not ctx.is_alive:
+            return
+        handle = ctx.kernel_spawn_task_non_atomic(self.module.prepare_unload_async, ctx, name='закрытие хоста',
+                                                  awaited=True)
+        await handle.result_async(lambda: ctx.is_alive)
+
     def put(self, name, data):
         with open(os.path.join(self.work, name), 'wb') as f:
             f.write(data)

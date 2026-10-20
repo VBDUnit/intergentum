@@ -111,7 +111,7 @@ def _report_failures(outcome):
 
 
 async def run_shell_command(line, commands, paths=None, context=None):
-    used = inspect(line).command_names
+    used = inspect(line, state.HOST.limits).command_names
     try:
         rules, place = shell.rules_for(paths)
     except shell.PathsError as error:

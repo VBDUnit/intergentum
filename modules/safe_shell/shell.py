@@ -10,13 +10,17 @@
 (глобальная `working_dir` модуля файлов). Стартовое место прогона — рабочая папка, если перечень её открывает, иначе
 `/mnt/temp`.
 
-**Хост — на вызов.** Библиотека принимает правила хосту при создании, а у каждого вызова они свои (аргумент `paths`):
-поэтому на вызов поднимается свой хост с одним процессом и закрывается после (вопрос «правила на прогон» — в отчёте
-захода). Сбои снятия и завершения, накопленные хостом, уходят оператору оповещениями."""
+**Хост — один на модуль** (решение архитектора 20.10: допустимые пути — часть задачи; библиотека 0.2.0). Хост
+создаётся в `init` без правил и держит пул процессов (`[pool].size`; процессы поднимаются по первому вызову, а не в
+`init`); перечень и стартовое место приходят с каждым прогоном (`run(..., rules=, base=)`), и прогон, не принёсший
+правил, библиотека отвергает — молча открытым доступ не становится. Пределы разбора — настройки модуля, одни у хоста,
+процесса оболочки и утверждений (`limits()`). Сбои снятия и завершения, накопленные хостом, уходят оператору
+оповещениями."""
 from kernel.notifications import SEVERITY_WARNING
 from modules.safe_shell import catalog, state
 from modules.safe_shell.lib.safeshell.guarded import GuardSetupError, build_rules, normalize
 from modules.safe_shell.lib.safeshell.host import Host
+from modules.safe_shell.lib.safeshell.lexer import Limits
 
 FEED, TEMP, RESULTS = '/mnt/feed', '/mnt/temp', '/mnt/results'
 VIRTUAL_RULES = ((FEED, 'ro'), (TEMP, 'rw'), (RESULTS, 'rw'))
@@ -77,7 +81,7 @@ def rules_for(paths_text):
     return rules, place
 
 
-def _report_faults(host):
+def report_faults(host):
     for fault in host.drain_teardown_faults():
         state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'safe_shell.teardown_failed',
                                        {'command': fault.get('command'), 'error': fault.get('error')})
@@ -86,13 +90,26 @@ def _report_faults(host):
                                        {'kind': fault.get('kind'), 'error': fault.get('error')})
 
 
-async def run_line(line, allowed, rules, place):
-    """Исполнить строку на своём хосте → `RunOutcome` библиотеки; смерть процесса — `WorkerDied` вызывающему."""
-    host = Host(list(state.COMMAND_PATHS), access=state.ACCESS, door=state.DOOR, pool_size=1,
-                services=catalog.SERVICES, rules=rules, base=place)
+def limits():
+    """Пределы разбора из настроек модуля — тем же объектом их получают хост и утверждения."""
+    settings = state.SETTINGS.limits
+    return Limits(max_input=settings.input_bytes, max_word=settings.word_bytes, max_depth=settings.nesting,
+                  max_pipeline_links=settings.pipeline_links, max_commands=settings.commands_per_line)
+
+
+def open_host():
+    """Хост модуля без правил: правила приносит каждый прогон. Процессов ноль до первого вызова (пул ленивый)."""
+    host = Host(list(state.COMMAND_PATHS), access=state.ACCESS, door=state.DOOR, pool_size=state.SETTINGS.pool.size,
+                services=catalog.SERVICES, limits=limits())
     host.kill_wait = KILL_WAIT
+    return host
+
+
+async def run_line(line, allowed, rules, place):
+    """Исполнить строку на хосте модуля с правилами этого прогона → `RunOutcome` библиотеки; смерть процесса —
+    `WorkerDied` вызывающему."""
+    host = state.HOST
     try:
-        return await host.run(line, allowed, location=place)
+        return await host.run(line, allowed, location=place, rules=rules, base=place)
     finally:
-        await host.close()
-        _report_faults(host)
+        report_faults(host)

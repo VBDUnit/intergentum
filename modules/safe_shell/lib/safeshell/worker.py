@@ -44,6 +44,7 @@ from .executor import (
     Services,
     _call,
 )
+from .lexer import Limits
 from .messages import Counters
 from .registry import Registry
 from .streams import Stream
@@ -61,6 +62,26 @@ def _обязательное(параметры: dict, имя: str):
             "кадр повреждён или отправитель не наш"
         )
     return параметры[имя]
+
+
+def _пределы(параметры: dict) -> Limits | None:
+    """Пределы разбора из сообщения о прогоне. Нет поля - умолчания движка.
+
+    ⚠ Поля - строго имена `Limits` и целые: чужое имя или не число - поломка
+    канала (отправитель не наш или другой версии), а не «пусть будет по
+    умолчанию»: молча взятое умолчание разошлось бы с `inspect` у вызывающего.
+    """
+    сырые = параметры.get("limits")
+    if сырые is None:
+        return None
+    if not isinstance(сырые, dict) or any(
+        isinstance(v, bool) or not isinstance(v, int) for v in сырые.values()
+    ):
+        raise ChannelError(f"пределы разбора в сообщении о прогоне негодны: {сырые!r}")
+    try:
+        return Limits(**сырые)
+    except TypeError as err:
+        raise ChannelError(f"пределы разбора в сообщении о прогоне негодны: {err}") from None
 
 
 class RemoteFailure(Exception):
@@ -316,6 +337,17 @@ class WorkerLoop:
             variables=dict(message["params"].get("variables", {})),
             location=message["params"].get("location", ""),
         )
+        try:
+            # Пределы разбора - хоста, те же, что у его `inspect`. Сборка
+            # ВНУТРИ блока ответа: негодные пределы дают отказ прогона, а не
+            # молча упавшую задачу, ответа от которой хост ждал бы вечно.
+            parameters.limits = _пределы(message["params"])
+        except ChannelError as err:
+            self._cancels.pop(run_id, None)
+            self._run_tasks.pop(run_id, None)
+            await self._send({"t": Kind.RESULT, "id": run_id, "ok": False,
+                              "error": {"id": "internal", "text": str(err)}})
+            return
         try:
             result = await executor.run(message["text"], parameters, flag)
             payload = {

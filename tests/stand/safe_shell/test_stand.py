@@ -2,6 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля безопасной оболочки: регистрации по канону, прогон строк, файлы под объявленными путями и мимо них,
 отказы, утверждения, публичные функции, резолвер описания, состав команд, снимок, всё — актами."""
+import asyncio
+import os
 import types
 import unittest
 
@@ -106,6 +108,55 @@ class RulesTest(ShellStandCase):
         plain = {'assert': 'safe_shell.line_has_no_constructs', 'forbidden': ['pipeline', 'redirection']}
         self.assertIs(self.check(plain, 'echo a'), True)
         self.assertIn('pipeline', str(self.check(plain, 'echo a | wc')))
+
+
+class PoolTest(ShellStandCase):
+    """Один хост на модуль: процесс оболочки переживает вызов, правила доступа — у каждого прогона свои."""
+
+    def count_spawns(self):
+        spawned = []
+        self.subscribe(self.kernel, ASYNC_ACT_RUN_AFTER,
+                       lambda payload: spawned.append(1) if payload.act == 'proc.spawn_async' else None,
+                       module='spawn-counter')
+        return spawned
+
+    def folder(self, name, files):
+        path = os.path.join(self.work, name)
+        os.mkdir(path)
+        for file_name, data in files.items():
+            with open(os.path.join(path, file_name), 'wb') as f:
+                f.write(data)
+        return path
+
+    async def test_second_call_on_the_same_process_does_not_see_the_paths_of_the_first(self):
+        spawned = self.count_spawns()
+        first = self.folder('first', {'mine.txt': b'first\n'})
+        second = self.folder('second', {'other.txt': b'second\n'})
+        self.assertIn('first', self.text_of(await self.call(f'cat {first}/mine.txt', 'cat', paths=f'{first} r')))
+        text = self.text_of(await self.call(f'cat {first}/mine.txt', 'cat', paths=f'{second} r'))
+        self.assertNotIn('[exit code: 0]', text)
+        self.assertIn('There is no', text, 'путь прошлого прогона неотличим от несуществующего')
+        self.assertEqual(len(spawned), 1, 'процесс оболочки один на оба вызова')
+        self.assert_no_warnings(self.kernel)
+
+    async def test_simultaneous_calls_each_see_only_their_own_paths(self):
+        spawned = self.count_spawns()
+        one = self.folder('one', {'f.txt': b'one\n'})
+        two = self.folder('two', {'f.txt': b'two\n'})
+        answers = await asyncio.gather(self.call(f'cat {one}/f.txt; cat {two}/f.txt', 'cat', paths=f'{one} r'),
+                                       self.call(f'cat {two}/f.txt', 'cat', paths=f'{two} r'))
+        self.assertNotIn('two', self.text_of(answers[0]).replace(f'{two}', ''))
+        self.assertIn('two', self.text_of(answers[1]).replace(f'{two}', ''))
+        self.assertLessEqual(len(spawned), 2)
+
+    async def test_limits_from_settings_are_the_same_for_assertion_and_run(self):
+        limits = self.module_state.HOST.limits
+        self.assertEqual(limits.max_input, self.module_state.SETTINGS.limits.input_bytes)
+        line = 'echo ' + 'a' * limits.max_input
+        tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
+            {'assert': 'safe_shell.line_uses_only_listed', 'allowed': ['echo']}, format='structure', strict=True)
+        self.assertIn('does not parse', str(tree.check(line, CheckContext(reason_depth=-1, language='en'))))
+        self.assertNotIn('[exit code: 0]', self.text_of(await self.call(line, 'echo')))
 
 
 class PublicTest(ShellStandCase):

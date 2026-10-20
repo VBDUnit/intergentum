@@ -7,13 +7,14 @@
 время и фон — дверью хоста над актами ядра, файлы — актами `fs.*` под правилами доступа прогона. Состав команд — встроенный
 набор библиотеки плюс служебные подпапки загруженных модулей.
 
-`init`: состояние → настройки → банки текстов → дверь хоста и доступ к файлам → встроенный состав → акт `fs.file.link_info`
-→ утверждения → публичные функции → тул → подписка на «все модули загружены». Пауза — забота ядра (вердикт 19.10).
-Состояния модуля в кадре снимка нет; тул восстанавливается обрывом."""
+`init`: состояние → настройки → банки текстов → дверь хоста и доступ к файлам → встроенный состав → хост с пулом
+(процессов до первого вызова нет; правила доступа приходят с каждым прогоном) → акт `fs.file.link_info`
+→ утверждения → публичные функции → тул → подписка на «все модули загружены»; хост закрывается в подготовке к
+выгрузке. Пауза — забота ядра (вердикт 19.10). Состояния модуля в кадре снимка нет; тул восстанавливается обрывом."""
 import os
 
 from kernel.acts.model import KIND_BARE, PUBLIC, SYNC
-from modules.safe_shell import access, catalog, host, schema, state, texts
+from modules.safe_shell import access, catalog, host, schema, shell, state, texts
 
 
 def _acts(ctx):
@@ -64,12 +65,19 @@ def init(ctx):
     state.DOOR = host.ActsHost(ctx)
     state.ACCESS = access.FsAccess(ctx)
     state.COMMAND_PATHS, state.COMMANDS = catalog.compose()
+    state.HOST = shell.open_host()
     _acts(ctx)
     _assertions(ctx)
     _public_functions(ctx)
     _tools(ctx)
     _subscriptions(ctx)
     return None
+
+
+async def prepare_unload_async(ctx):
+    """Подготовка к выгрузке: закрыть хост — процессы оболочки снимаются (живые исполнения ядро уже остановило)."""
+    await state.HOST.close()
+    shell.report_faults(state.HOST)
 
 
 def unload(ctx):

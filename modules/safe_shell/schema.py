@@ -2,21 +2,46 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Схема настроек модуля безопасной оболочки (арх §13) — валидирует ядро (`kernel_get_module_settings_atomic`).
 
-Из таблицы арх §13 здесь только то, что модуль действительно применяет. Пул (`[pool].size`, `idle_seconds`), пределы
-разбора (`[limits].input_bytes` и родня) и отсрочка отмены (`[cancel].grace_ms`) библиотека 0.1.1 снаружи не
-принимает: пределы разбора у воркера свои, отсрочка — внутри воркера, а правила доступа задаются хосту при создании,
-поэтому хост — на вызов (вопрос в отчёте захода). Заведённая, но не действующая настройка обманула бы оператора."""
+Из таблицы арх §13 здесь только то, что модуль действительно применяет: заведённая, но не действующая настройка
+обманула бы оператора. Библиотека 0.2.0 снаружи не принимает три: `[pool].idle_seconds` (гашения простаивающих
+процессов в ней нет), `[limits].expanded_bytes` (в пределах разбора такого нет) и `[cancel].grace_ms` (отсрочка —
+атрибут хоста в секундах, не параметр) — вопрос в отчёте захода."""
 import dataclasses
+
+
+def _in_range(section, name, value, low, high):
+    if not low <= value <= high:
+        raise ValueError(f'[{section}].{name} — от {low} до {high}, получено {value}')
+
+
+@dataclasses.dataclass
+class PoolSettings:
+    # Сколько процессов оболочки держит хост (арх §13): столько строк исполняется одновременно.
+    size: int = 4
+
+    def __post_init__(self):
+        _in_range('pool', 'size', self.size, 1, 32)
 
 
 @dataclasses.dataclass
 class LimitsSettings:
     # Таймаут тула для менеджера тулов, секунды (арх §7, §13).
     tool_timeout_sec: int = 600
+    # Пределы разбора строки (арх §13) — одни у хоста, у процесса оболочки и у утверждений: библиотека отдаёт их
+    # процессу с каждым прогоном, утверждения разбирают с ними же. Умолчания — умолчания библиотеки (`lexer.Limits`).
+    input_bytes: int = 262144
+    word_bytes: int = 8192
+    nesting: int = 32
+    pipeline_links: int = 64
+    commands_per_line: int = 256
 
     def __post_init__(self):
-        if not 10 <= self.tool_timeout_sec <= 86400:
-            raise ValueError(f'[limits].tool_timeout_sec — от 10 до 86400, получено {self.tool_timeout_sec}')
+        _in_range('limits', 'tool_timeout_sec', self.tool_timeout_sec, 10, 86400)
+        _in_range('limits', 'input_bytes', self.input_bytes, 4096, 4194304)
+        _in_range('limits', 'word_bytes', self.word_bytes, 256, 65536)
+        _in_range('limits', 'nesting', self.nesting, 4, 128)
+        _in_range('limits', 'pipeline_links', self.pipeline_links, 2, 256)
+        _in_range('limits', 'commands_per_line', self.commands_per_line, 4, 1024)
 
 
 @dataclasses.dataclass
@@ -35,6 +60,7 @@ class TextsSettings:
 
 @dataclasses.dataclass
 class SafeShellSettings:
+    pool: PoolSettings = dataclasses.field(default_factory=PoolSettings)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     commands: CommandsSettings = dataclasses.field(default_factory=CommandsSettings)
     texts: TextsSettings = dataclasses.field(default_factory=TextsSettings)

@@ -3,13 +3,14 @@
 """Утверждения над строкой оболочки (арх §11) — три, все синхронные: разбор — работа с текстом, актов внутри нет.
 
 Главное отличие от утверждений настоящей оболочки: те «скорее всего» видят команды строки, эти гарантируют —
-проверяет и исполняет один разборщик библиотеки (`parser.inspect`, тот же, что в воркере; пределы разбора — его же,
-по умолчанию). Строка, которая не разбирается, — провал с причиной, а не исключение: она и не исполнится.
+проверяет и исполняет один разборщик библиотеки (`parser.inspect`, тот же, что в воркере) с одними пределами —
+настройками модуля, которые хост отдаёт процессу оболочки с каждым прогоном. Строка, которая не разбирается, — провал с причиной, а не исключение: она и не исполнится.
 
 Имена — с неймспейсом модуля: ядро регистрирует только «неймспейс.имя» (каталог 042_builtin §0).
 # CANON-QUESTION: арх §11 называет утверждения без неймспейса (`shell_line_uses_only_listed` и т. д.) — ядро такие не
 # регистрирует; взято `safe_shell.line_uses_only_listed` и т. д."""
 from kernel.rules import AssertionParameter, kit
+from modules.safe_shell import state
 from modules.safe_shell.lib.safeshell.parser import Construct, inspect
 
 ALLOWED = AssertionParameter('allowed', 'str_list')
@@ -19,7 +20,7 @@ FORBIDDEN = AssertionParameter('forbidden', 'str_list', default=tuple(construct.
 def _inspected(argument, ctx):
     if not isinstance(argument, str):
         return None, kit.fail(ctx, 'значение — не строка оболочки', 'the value is not a shell line')
-    found = inspect(argument)
+    found = inspect(argument, state.HOST.limits)
     if not found.ok:
         text = (found.error or {}).get('text', '')
         return None, kit.fail(ctx, f'строка не разбирается: {text}', f'the line does not parse: {text}')
