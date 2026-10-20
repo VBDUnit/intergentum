@@ -71,14 +71,17 @@ class _Функция(object):
     Хранится в отдельной таблице, а не в пространстве имён: имя функции нельзя положить в
     переменную, передать аргументом или вернуть — только вызвать. Держи мы её в `names`,
     `f` без скобок вернуло бы объект, и пришлось бы объяснять, что это за значение."""
-    __slots__ = ("имя", "параметры", "тело", "pos", "присваиваемые")
+    __slots__ = ("имя", "параметры", "тело", "pos", "присваиваемые", "из_вложенного")
 
-    def __init__(self, имя, параметры, тело, pos):
+    def __init__(self, имя, параметры, тело, pos, из_вложенного=False):
         self.имя = имя
         self.параметры = параметры
         self.тело = тело
         self.pos = pos
         self.присваиваемые = None     # имена, которым тело присваивает; собираются один раз
+        # Объявлена кодом из eval/exec: строки её тела считаются от начала вложенного текста,
+        # и ошибке в теле строку даёт инструкция скрипта с вызовом.
+        self.из_вложенного = из_вложенного
 
 
 # Имена типов (они и встройки-преобразования, и имена типов для `isinstance`) здесь не
@@ -217,7 +220,9 @@ class Evaluator:
             # встройки. Позицию даёт самая внутренняя инструкция, через которую ошибка прошла, —
             # дальше наружу она уже с позицией и не перезаписывается. Номер строки встаёт
             # впереди текста, как у ошибок разбора.
-            if not self.вложенный_прогон:
+            # Выгорание — без строки: место, где кончился запас работы, случайно и уведёт
+            # искать не там (общее решение с TyphonHeavy).
+            if not self.вложенный_прогон and ошибка.kind != ErrorKind.BURNOUT:
                 ошибка.приписать_позицию(stmt.pos)
             raise
         finally:
@@ -236,7 +241,8 @@ class Evaluator:
     def _объявить(self, stmt):
         self.serotonin.stress(_ЦЕНА_ОБЪЯВЛЕНИЯ)
         self.serotonin.stress(len(stmt.params))
-        self.функции[stmt.name] = _Функция(stmt.name, stmt.params, stmt.body, stmt.pos)
+        self.функции[stmt.name] = _Функция(stmt.name, stmt.params, stmt.body, stmt.pos,
+                                           из_вложенного=self.вложенный_прогон > 0)
 
     def _exec_funcdef(self, stmt):
         # Повторное объявление законно и просто перезаписывает: так же ведёт себя Python.
@@ -306,6 +312,8 @@ class Evaluator:
         сохранённые = self.names
         self.names = локальные
         self.depth += 1
+        if функция.из_вложенного:
+            self.вложенный_прогон += 1
         try:
             self.serotonin.stress(depth_cost(self.depth))
             результат = None
@@ -318,6 +326,8 @@ class Evaluator:
         except _Return as e:
             return e.value
         finally:
+            if функция.из_вложенного:
+                self.вложенный_прогон -= 1
             self.depth -= 1
             self.names = сохранённые
             self._кадры.pop()
@@ -828,7 +838,20 @@ class Evaluator:
         # вычисляем всегда (побочные эффекты — как в Python). Метод без скобок в список чтения НЕ
         # входит, поэтому `value.метод` (без вызова) по-прежнему даст чистую ошибку «нет такого члена».
         value = self.eval_node(node.value)
-        getter = ops.resolve_member_read(self.serotonin, value, node.attr)
+        try:
+            getter = ops.resolve_member_read(self.serotonin, value, node.attr)
+        except TyphonError:
+            # Член не читается — но, может быть, это метод или функция модуля, взятая без
+            # скобок: `s = math.sqrt`. Тогда «нет такого атрибута» было бы неправдой.
+            from .values import DANGER_methods as methods
+            if methods.lookup(value, node.attr) is None:
+                raise
+            имя = ("%s.%s" % (node.value.id, node.attr) if isinstance(node.value, ast.Name)
+                   else "." + node.attr)        # слева выражение — называем только метод
+            raise TyphonError(
+                ErrorKind.PYTHON_MISMATCH,
+                "`%s` is a function, not a value: it can only be called. Write `%s(...)`. %s"
+                % (имя, имя, _ЭТО_НЕ_PYTHON), node.pos, mismatch="func-as-value")
         return getter(self.serotonin)
 
     # ───────── вызовы ─────────

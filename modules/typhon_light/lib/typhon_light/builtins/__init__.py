@@ -924,7 +924,16 @@ def _b_exit(ev, args, kwargs):
 def _run_nested(ev, code, name):
     if not isinstance(code, str):
         _type_err("%s() arg 1 must be a string" % name)
-    module = parse(ev.serotonin, tokenize(ev.serotonin, code))    # стресс за каждый символ кода — в лексере/парсере
+    try:
+        module = parse(ev.serotonin, tokenize(ev.serotonin, code))    # стресс за каждый символ кода — в лексере/парсере
+    except TyphonError as ошибка:
+        if ошибка.kind == ErrorKind.BURNOUT:
+            raise
+        # Обе строки: строку вызова впереди поставит инструкция скрипта, строка внутри
+        # переданного текста — после (общий вид с TyphonHeavy):
+        # `line 2: in the code passed to eval(), line 1: invalid syntax`.
+        raise TyphonError(ошибка.kind, "in the code passed to %s(), %s" % (name, ошибка.message),
+                          None, mismatch=ошибка.mismatch, debug=ошибка.debug)
     result = None
     ev.вложенный_прогон += 1                            # строку ошибке даст инструкция скрипта
     try:

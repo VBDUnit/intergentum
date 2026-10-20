@@ -386,7 +386,8 @@ def _format_float(serotonin, x, sp):
         core += "." + _int_digits10(serotonin, sp["precision"])
     if typ is not None:
         core += typ
-    negative = math.copysign(1.0, x) < 0.0          # ловит и -0.0
+    # ловит и -0.0; у NaN знака в выводе нет — Python печатает `nan` и для `-float('nan')`
+    negative = math.copysign(1.0, x) < 0.0 and x == x
     try:
         mag = format(abs(x), core)                  # ← ядро Python: округление и запись e/f/g
     except (ValueError, TypeError):

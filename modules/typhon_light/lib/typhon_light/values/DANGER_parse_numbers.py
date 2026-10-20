@@ -117,7 +117,7 @@ def parse_int_text(serotonin, text, base=10, position=None):
     serotonin.stress(len(text))                      # стресс за просмотр всей строки
     if base != 0 and not (2 <= base <= 36):
         raise TyphonError(ErrorKind.VALUE, "int() base must be >= 2 and <= 36, or 0", position)
-    s = text.strip()                            # int() обрезает пробелы по краям
+    s = _ascii_цифры(text.strip())              # int() обрезает пробелы; чужие цифры — как в Python
     i, n = 0, len(s)
     sign = 1
     if i < n and s[i] in "+-":
@@ -152,13 +152,29 @@ def parse_int_text(serotonin, text, base=10, position=None):
     return sign * parse_int_digits(serotonin, "".join(digits), eff, position)
 
 
+_НЕ_DECIMAL = "could not convert string to Decimal"
+
+
+def _ascii_цифры(текст):
+    """Цифры других письменностей (`١٢٣`, `१२३`) → ASCII, как их понимает Python в `int()` и
+    `Decimal()`. Остальные символы не трогаются. Работа ∝ длине, её оплачивает вызывающий."""
+    if текст.isascii():
+        return текст
+    return "".join(str(int(ch)) if (not ch.isascii() and ch.isdecimal()) else ch for ch in текст)
+
+
 def parse_decimal_text(serotonin, text, position=None):
     """Разбор строки в Decimal вручную, БЕЗ питоновского `Decimal("...")` на разбор.
 
-    Сами читаем по символам: пробелы по краям, необязательный знак, спецслова inf/infinity/nan,
-    иначе — цифры, необязательная точка с дробными цифрами, необязательный показатель e/E. Decimal
-    нестрого относится к `_` (просто их убираем). Готовое ЗНАЧЕНИЕ собираем из разобранных частей
-    фабрикой `make_fin` (знак, цифры, показатель) — это упаковка компонентов, не разбор строки.
+    Сами читаем по символам: пробелы по краям, необязательный знак, спецслова inf/infinity/nan/
+    snan, иначе — цифры, необязательная точка с дробными цифрами, необязательный показатель e/E.
+    Decimal нестрого относится к `_` (просто их убираем). Цифры других письменностей
+    принимаются, как в Python. Готовое ЗНАЧЕНИЕ собираем из разобранных частей фабрикой
+    `make_fin` (знак, цифры, показатель) — это упаковка компонентов, не разбор строки.
+
+    Любой отказ — один текст, как у Python: `could not convert string to Decimal`. NaN с
+    ненулевой диагностической нагрузкой (`NaN123`) — явный отказ `nan-payload`: нагрузку наш
+    тип не хранит, а молча её потерять значило бы отдать другое значение.
 
     Представление как у Python: ведущие нули коэффициента убираем (одну цифру оставляем),
     хвостовые сохраняем (значимы), показатель = явный − число дробных цифр.
@@ -166,10 +182,10 @@ def parse_decimal_text(serotonin, text, position=None):
     serotonin.stress(1)                              # пол: плата за сам шаг
     serotonin.stress_magnitude(len(text), _ЗАПИСЬ_БИТ)   # гейт по длине записи
     serotonin.stress(len(text))                      # стресс за просмотр всей строки
-    s = text.strip().replace("_", "")           # Decimal обрезает пробелы и нестрого убирает '_'
+    s = _ascii_цифры(text.strip().replace("_", ""))  # Decimal обрезает пробелы и нестрого убирает '_'
     i, n = 0, len(s)
     if n == 0:
-        raise TyphonError(ErrorKind.VALUE, "invalid literal: empty string", position)
+        raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position)
     sign = 0
     if s[i] in "+-":
         sign = 1 if s[i] == "-" else 0
@@ -177,10 +193,18 @@ def parse_decimal_text(serotonin, text, position=None):
     rest = s[i:].lower()
     if rest in ("inf", "infinity"):
         return dv.make_inf(serotonin, sign)
-    if rest == "nan":
-        return dv.make_nan(serotonin, sign)
-    if rest == "snan":
-        return dv.make_nan(serotonin, sign, signaling=True)
+    for слово, сигнальный in (("snan", True), ("nan", False)):
+        if rest.startswith(слово):
+            нагрузка = rest[len(слово):]
+            if нагрузка and not (нагрузка.isascii() and нагрузка.isdigit()):
+                raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position)
+            if нагрузка.strip("0"):
+                from ..lang.parser import _ЭТО_НЕ_PYTHON
+                raise TyphonError(
+                    ErrorKind.PYTHON_MISMATCH,
+                    "a NaN with a diagnostic payload is blocked here: write Decimal('NaN'). "
+                    + _ЭТО_НЕ_PYTHON, position, mismatch="nan-payload")
+            return dv.make_nan(serotonin, sign, signaling=сигнальный)
     int_part = []
     while i < n and "0" <= s[i] <= "9":
         int_part.append(s[i]); i += 1
@@ -190,7 +214,7 @@ def parse_decimal_text(serotonin, text, position=None):
         while i < n and "0" <= s[i] <= "9":
             frac_part.append(s[i]); i += 1
     if not int_part and not frac_part:
-        raise TyphonError(ErrorKind.VALUE, "invalid literal: no digits", position)
+        raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position)
     exp = 0
     if i < n and s[i] in "eE":
         i += 1
@@ -202,10 +226,10 @@ def parse_decimal_text(serotonin, text, position=None):
         while i < n and "0" <= s[i] <= "9":
             edigits.append(s[i]); i += 1
         if not edigits:
-            raise TyphonError(ErrorKind.VALUE, "invalid literal: no exponent digits", position)
+            raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position)
         exp = esign * parse_int_digits(serotonin, "".join(edigits), 10, position)
     if i != n:
-        raise TyphonError(ErrorKind.VALUE, "invalid literal for Decimal", position)
+        raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position)
     coeff = int_part + frac_part
     exp = exp - len(frac_part)
     serotonin.stress(1)                               # пол: плата за сам шаг
