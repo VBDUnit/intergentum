@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модули: 2.3 — модуль распознавания вызовов тулов
-tz = "TZ_phase2_03_recognizer"                    # заход 2.3 (TZ_phase2/TZ_phase2_03_recognizer.md), чистовик
+area = "kernel"                                   # микрозаход ядра по ходу 2.3: кольцо из подписок одного модуля
+tz = "TZ_kernel_events_own_ring"                  # TZ_phase2/TZ_kernel_events_own_ring.md
