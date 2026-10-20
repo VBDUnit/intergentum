@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Variant service texts bank of the shell commands module (English). Kernel renderer variant syntax: {a|b}.
+
+[templates]
+aborted = "{Execution was interrupted by a snapshot load|The run was cut off by a state load}: there is no command process after the restart, and what did and did not happen is unknown. {Check the result before repeating|Do not repeat blindly: the command may have already changed the system}."

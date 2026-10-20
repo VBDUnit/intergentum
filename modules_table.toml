@@ -137,6 +137,28 @@ critical = true
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/run.py" = "ab8e6e478f5c5e1257997d6aef72e6b0"
 
+[shell_commands]
+critical = true
+
+[shell_commands.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"assertions/command_shape.py" = "41a6e1e90db62ab4bc7e1e25fe7289a8"
+"environment.py" = "12b9db88f68caae5ccd1f33e4713b5e0"
+"handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"handlers/lifecycle.py" = "dd01451f6f4392a5421280410a48fd8d"
+"launch.py" = "74bd269a16b8be957a42b0d433feafc3"
+"main.py" = "ec91eb86f03667309aa60551936bf7da"
+"parser.py" = "aa597360c73221c5362719c14966a61a"
+"schema.py" = "dd61a866ea4be1bf463ed70494f0da41"
+"snapshot.py" = "12d0a6576e87b7b459e251d8d45dc0ed"
+"state.py" = "7cbc2161cc36346b536fda0d30cef284"
+"texts.py" = "a10964b07247c1915fea9da39ab025df"
+"texts/en.toml" = "1de722267ac75d07706c70337a9e9c32"
+"texts/ru.toml" = "eff2f7b0f8e20f857ef3830863be65a0"
+"tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"tools/run.py" = "22e045141c7a527b083882d1e6b596f8"
+
 [typhon_light]
 critical = true
 
