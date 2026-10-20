@@ -24,7 +24,10 @@ def in_teardown(ctx):
 
 
 def wants_generation(ctx, activity_id):
-    """Нужна ли генерация ленте агента сейчас (без замка): агент жив, не выключен, незаполненного слота нет."""
+    """Нужна ли генерация ленте агента сейчас (без замка): модуль не выгружается, агент жив, не выключен, незаполненного
+    слота нет."""
+    if state.CLOSING.get():
+        return False
     activity = ctx.kernel_find_activity_atomic(activity_id)
     if not isinstance(activity, AgentActivity):
         return False

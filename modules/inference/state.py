@@ -60,12 +60,14 @@ PAUSED = ConcurrentDict('inference-paused-agents')
 RESUME_WAITER = Atomic(0)
 RESTORED = ConcurrentDict('inference-restored-agents')
 WATCHDOG = None
+#: Модуль выгружается (стадия подготовки, арх 060): новых генераций гейт не ставит.
+CLOSING = Atomic(0)
 
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
     global PROVIDER_STATS, SAMPLING, DROPPED, DISCOVERED, DISCOVERY_FAILED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
-    global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG
+    global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG, CLOSING
     CTX = None
     SETTINGS = None
     PROVIDERS = None
@@ -93,3 +95,4 @@ def reset():
     RESUME_WAITER = Atomic(0)
     RESTORED = ConcurrentDict('inference-restored-agents')
     WATCHDOG = None
+    CLOSING = Atomic(0)

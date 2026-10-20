@@ -33,6 +33,7 @@ TESTER = 'tester'
 RECOGNIZER = 'recognizer'
 BEGIN_ACT = 'inference.generation.begin'
 MODELS_ACT = 'inference.models.list'
+FINISH_ACT = 'inference.generation.finish'
 ASYNC_ACT_BEFORE = 'async_act_run_before_non_atomic'
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
 SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
@@ -138,6 +139,7 @@ class InferenceStandCase(SnapshotsAsyncContractCase):
         self.acts = self.kernel.activities
         self.requests = []
         self.listings = []                               # опросы моделей поставщика (аргументы акта)
+        self.finishes = []                               # завершающие акты потоков (аргументы: талон, режим)
         self.subscribe(self.kernel, ASYNC_ACT_BEFORE, self._keep_request, module='watcher')
         self.subscribe(self.kernel, BEFORE_DELETE, self._forward_stub, module='forwarding')
         self.load_modules()
@@ -156,6 +158,8 @@ class InferenceStandCase(SnapshotsAsyncContractCase):
             self.requests.append(payload.arguments)
         elif payload.act == MODELS_ACT:
             self.listings.append(payload.arguments)
+        elif payload.act == FINISH_ACT:
+            self.finishes.append(payload.arguments)
         return None
 
     def request(self, index=-1):

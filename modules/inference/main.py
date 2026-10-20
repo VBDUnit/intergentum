@@ -102,6 +102,29 @@ def init(ctx):
     return None
 
 
+async def prepare_unload_async(ctx):
+    """Подготовка к выгрузке (арх 060): акты модуля ещё живы — идущие генерации отменяются и дожидаются, их `finally`
+    закрывает поток завершающим актом (навык `acts` §3: завершающие акты при выгрузке гарантирует модуль). Новых
+    генераций гейт уже не ставит. Срок подготовки держит ядро; не уложились — `unload` ставит М-5 оставшимся."""
+    import asyncio
+    state.CLOSING.set(1)
+    handles = [handle for _agent, (_token, handle) in state.TASKS.snapshot()]
+    for handle in handles:
+        handle.cancel()
+    failure = None
+    for handle in handles:
+        try:
+            await handle.result_async(lambda: state.CTX is ctx)
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise                                    # отменили саму подготовку (срок ядра) — не глотать
+        except Exception as error:                       # упавшая генерация — не повод бросить закрытие остальных
+            failure = failure or error
+    if failure is not None:
+        raise failure
+    return None
+
+
 def unload(ctx):
     """Снятие в обратном порядке: подписки → идущие генерации (М-5 у открытых ответов, отмена задач и сторожа) → тулы →
     публичные функции → акты."""

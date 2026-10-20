@@ -182,6 +182,8 @@ class UnloadMidStreamTest(LifecycleStandCase):
         meta = self.meta_of(self.answers(agent)[0])            # снимок ленты — после выгрузки
         self.assertIs(meta.get('inference.token_receiving'), False, 'М-5 и при выгрузке')
         self.assertIs(meta.get('inference.interrupted'), True)
+        self.assertEqual([mode for _talon, mode in self.finishes], ['abort'],
+                         'открытый поток закрыт завершающим актом до выгрузки (навык acts §3)')
         self.assertEqual(self.errors(), [])
 
 
@@ -195,4 +197,5 @@ class UnloadBeforeFirstPortionTest(LifecycleStandCase):
         await self.wait_for(lambda: self.answers(agent))
         await self.kernel.kernel_shutdown_async(0)
         self.assertEqual(self.answers(agent), [], 'ни одной порции — пустой ответ удаляется и при выгрузке')
+        self.assertEqual(len(self.finishes), 1, 'поток без порций тоже закрыт завершающим актом')
         self.assertEqual(self.errors(), [])
