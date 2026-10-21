@@ -45,6 +45,8 @@
 библиотеке здесь нет.
 """
 
+import asyncio
+
 from ..serotonin import Serotonin
 from ..errors import TyphonError, ErrorKind, worker_crashed, timed_out, burnout
 from ..evaluator import RunResult
@@ -60,6 +62,22 @@ DEFAULT_TIMEOUT_SECONDS = 300                      # сторож: 5 минут 
 SPAWN_TIMEOUT_SECONDS = 60                         # граница на запуск: минута на готовность
 _ДИАГНОСТИКА_ПРЕДЕЛ = 64 * 1024                    # сколько последних байт диагностики хранить
 _ДИАГНОСТИКА_ОЖИДАНИЕ = 1.0                        # сколько секунд ждать диагностику живого
+
+
+async def _дождаться_снятой(задача):
+    """Снять фоновую задачу и дождаться её конца.
+
+    Её `CancelledError` гасится, но только если отменяют не нас самих: иначе ожидание
+    проглотило бы отмену вызывающего, и `run_async` продолжал бы работу после `cancel()`."""
+    задача.cancel()
+    try:
+        await задача
+    except asyncio.CancelledError:
+        текущая = asyncio.current_task()
+        if текущая is not None and текущая.cancelling():
+            raise
+    except Exception:                                         # noqa: BLE001
+        pass                       # слушатель вывода сам ничего не бросает; не наша забота здесь
 
 
 def _crashed(detail, diagnostics=b""):
@@ -87,6 +105,7 @@ class AsyncWorkerProcess(object):
         self._command = command
         self._env = env
         self.last_diagnostics = b""
+        self._ошибка_хоста = None          # первое исключение обработчика или двери за задачу
 
     @classmethod
     async def start(cls, io=None, command=None, env=None,
@@ -129,11 +148,18 @@ class AsyncWorkerProcess(object):
 
         Диагностика (настоящий stderr: трассировки, предупреждения) складывается отдельно и
         не смешивается с печатью скрипта: рамки в потоке для того и нужны."""
+        # ⚠ ОШИБКИ ХОСТА НЕ ГЛОТАЮТСЯ. Упавший `на_вывод` или `read_stderr` двери у живого
+        # процесса — баг хоста, и его надо видеть. Прогон из-за него не рвётся: первое
+        # исключение запоминается, обработчик больше не зовётся, а `run_task` поднимает
+        # исключение, когда задача доведена (печать всё равно есть в `RunResult.output`,
+        # исполнитель цел). Как у TyphonHeavy.
         остаток = b""
         while True:
             try:
                 кусок = await self._io.read_stderr(self.handle, 4096)
-            except Exception:                                  # noqa: BLE001
+            except Exception as сбой:                          # noqa: BLE001
+                if self._ошибка_хоста is None and self._io.is_alive(self.handle):
+                    self._ошибка_хоста = сбой      # у снятого процесса — штатный конец потока
                 return
             if not кусок:
                 return
@@ -141,15 +167,17 @@ class AsyncWorkerProcess(object):
             if диагностика:
                 self.last_diagnostics = (self.last_diagnostics + диагностика)[-_ДИАГНОСТИКА_ПРЕДЕЛ:]
             for текст in куски:
-                if на_вывод is not None:
+                if на_вывод is not None and self._ошибка_хоста is None:
                     try:
                         на_вывод(текст)
-                    except Exception:                          # noqa: BLE001
-                        pass          # обработчик вызывающего не должен ронять прогон
+                    except Exception as сбой:                  # noqa: BLE001
+                        self._ошибка_хоста = сбой
 
     async def run_task(self, source, serotonin_amount, inputs=None,
                        timeout=DEFAULT_TIMEOUT_SECONDS, mode="run", на_вывод=None):
-        """Прогнать одну задачу. Вернуть RunResult. Наружу не бросает — все исходы в конверте."""
+        """Прогнать одну задачу. Вернуть RunResult. Исходы задачи — в конверте; наружу уходит
+        только исключение кода хоста (обработчик `на_вывод`, `read_stderr` двери у живого
+        процесса) — после того, как задача доведена."""
         if not self.is_alive():
             return _crashed("исполнитель уже мёртв")
         check_serotonin_transportable(serotonin_amount)
@@ -166,25 +194,44 @@ class AsyncWorkerProcess(object):
             return RunResult(False, None, max(0, serotonin.remaining), e)
 
         sent = serotonin.remaining
+        self._ошибка_хоста = None
+        # ⚠ ЗАДАЧА ДОВЕДЕНА — только когда её кадр результата прочитан целиком (или исполнитель
+        # уже признан мёртвым). Отмена вызывающего посреди задачи (`run_async` снят по своему
+        # таймауту) оставляет в трубе недочитанный кадр: следующая задача на этом исполнителе
+        # прочла бы ЧУЖОЙ результат. Поэтому любой выход без «доведено» — отмена или
+        # исключение — снимает исполнителя до того, как пул его увидит. Найдено в TyphonHeavy.
+        доведено = False
+        слушатель = None
         try:
-            await async_frame.write_frame(self._io, self.handle, sent, body)
-        except Exception:                                     # noqa: BLE001
-            self._mark_dead()
-            return _crashed("канал отправки закрыт — исполнитель, вероятно, погиб",
-                            await self._diagnostics())
+            try:
+                await async_frame.write_frame(self._io, self.handle, sent, body)
+            except Exception:                                 # noqa: BLE001
+                self._mark_dead()
+                доведено = True
+                return _crashed("канал отправки закрыт — исполнитель, вероятно, погиб",
+                                await self._diagnostics())
 
-        # ── приём под сторожем ──
-        # Слушатель вывода работает ПАРАЛЛЕЛЬНО ожиданию результата: иначе печать дошла бы
-        # только вместе с ним, то есть перестала бы быть потоком.
-        слушатель = self._host.start_background(self._слушать_вывод(на_вывод),
-                                                "typhon-light: вывод исполнителя")
-        try:
-            return await self._host.wait_for(self._receive(sent), timeout)
-        except TimeoutError:
-            await self.kill()          # снять зависшего; читатель разблокируется закрытием
-            return RunResult(False, None, 0, timed_out())
+            # ── приём под сторожем ──
+            # Слушатель вывода работает ПАРАЛЛЕЛЬНО ожиданию результата: иначе печать дошла бы
+            # только вместе с ним, то есть перестала бы быть потоком.
+            слушатель = self._host.start_background(self._слушать_вывод(на_вывод),
+                                                    "typhon-light: вывод исполнителя")
+            try:
+                результат = await self._host.wait_for(self._receive(sent), timeout)
+            except TimeoutError:
+                await self.kill()      # снять зависшего; читатель разблокируется закрытием
+                результат = RunResult(False, None, 0, timed_out())
+            доведено = True
+            return результат
         finally:
-            слушатель.cancel()
+            if not доведено:
+                self._mark_dead()
+                await self.kill()
+            if слушатель is not None:
+                await _дождаться_снятой(слушатель)
+            if доведено and self._ошибка_хоста is not None:
+                сбой, self._ошибка_хоста = self._ошибка_хоста, None
+                raise сбой
 
     async def _receive(self, sent):
         # заголовок — бесплатно

@@ -93,7 +93,8 @@ class AsyncWorkerPool(object):
 
     async def submit(self, source, serotonin, inputs=None, timeout=None, mode="run",
                      на_вывод=None):
-        """Прогнать одну задачу. Всегда возвращает RunResult, наружу не бросает."""
+        """Прогнать одну задачу. Исходы задачи — в RunResult; наружу уходит только исключение
+        кода хоста (обработчик печати, чтение двери), см. `AsyncWorkerProcess.run_task`."""
         if timeout is None:
             timeout = self._task_timeout
         self._ensure_reaper()

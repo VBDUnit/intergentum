@@ -40,7 +40,7 @@ def _launch_env(launch):
 
 def build_worker_launch(launch):
     """(command, env) для запуска исполнителя по описанию `host.describe_worker()`."""
-    return [sys.executable, "-m", launch["module"]], _launch_env(launch)
+    return [sys.executable] + list(launch["python_args"]), _launch_env(launch)
 
 
 class DefaultHost(HostMethods):

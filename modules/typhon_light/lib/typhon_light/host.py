@@ -52,9 +52,14 @@ def describe_worker():
     она ни называлась в процессе хозяина (например, `modules.typhon_light.lib.typhon_light`).
     Поэтому в процессе-исполнителе загружается только библиотека, без пакетов хозяина, а все
     импорты внутри библиотеки — относительные."""
+    модуль = os.path.basename(_КАТАЛОГ_ПАКЕТА) + ".pool.worker"
     return {
-        # запускать как `python -m <module>`
-        "module": os.path.basename(_КАТАЛОГ_ПАКЕТА) + ".pool.worker",
+        "module": модуль,
+        # Аргументы интерпретатора: команда — это `[интерпретатор] + python_args`. `-P` не даёт
+        # Python поставить первым в путь поиска текущий каталог хозяина: при голом `-m` файл
+        # `struct.py` (или чужой `typhon_light/`) в этом каталоге подменял бы модули исполнителя.
+        # Так же у TyphonHeavy (там — `-c` с загрузкой; смысл один: каталог хозяина не в пути).
+        "python_args": ["-P", "-m", модуль],
         "package_root": os.path.dirname(_КАТАЛОГ_ПАКЕТА),   # каталог, который должен быть в PYTHONPATH
         "parent_pid_variable": PARENT_PID_VARIABLE,
         "env": {},                               # дополнительные переменные окружения
@@ -80,8 +85,9 @@ class HostMethods(ProcessIOMethods):
         """Собрать команду и окружение запуска исполнителя по описанию `describe_worker()`.
 
         Вернуть пару `(command, env)`: `command` — список строк для `spawn`, `env` — словарь
-        окружения. Обязательно: запуск модуля `launch["module"]` интерпретатором Python,
-        `launch["package_root"]` в начале `PYTHONPATH`, номер процесса-хозяина в переменной
+        окружения. Обязательно: команда — интерпретатор Python и `launch["python_args"]` (запуск
+        модуля `launch["module"]` без текущего каталога в пути поиска), `launch["package_root"]`
+        в начале `PYTHONPATH`, номер процесса-хозяина в переменной
         `launch["parent_pid_variable"]`, переменные из `launch["env"]`."""
         raise NotImplementedError
 
