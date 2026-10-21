@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Общее для конвейера: ключи меты (реестр 120) и чтение меты снимка сообщения."""
+SCANNED_KEY = 'recognizer.scanned'
+IMPORT_KEY = 'import'
+ANSWER_KEY = 'answer'
+TYPE_KEY = 'type'
+TYPE_TOOL = 'tool'
+EXTENDED_KEY = 'extended_tool'
+ONLY_DIRECT_KEY = 'only_direct_resolution'
+TOKEN_RECEIVING_KEY = 'inference.token_receiving'
+WHO_CAN_LAUNCH_KEY = 'who_can_launch_tools'
+FIELD_KEY = 'inference.field'
+CALL_ID_KEY = 'inference.call_id'
+AUTHOR_OVERRIDE_KEY = 'inference.author_override'
+COMPRESS_DISABLE_KEY = 'compress.disable'
+FORWARD_GROUP_KEY = 'forward_group'
+TOOL_KEY = 'recognizer.tool'
+CALL_INDEX_KEY = 'recognizer.call_index'
+ANSWER_CALL_ID_KEY = 'recognizer.call_id'
+ARGS_KEY = 'recognizer.args'
+REFUSED_KEY = 'recognizer.refused'
+REMARK_DEBT_KEY = 'recognizer.remark_debt'
+MALFORMED_KEY = 'recognizer.malformed_suspect'
+AUTHOR_OVERRIDE_USER = 'user'
+
+
+def mark_scanned(message):
+    """Распознавание одноразово (арх §4 гейт 0): отсканированное сообщение помечается всегда."""
+    from kernel.entities.meta import AREA_SEMILOCAL
+    message.meta.set(AREA_SEMILOCAL, SCANNED_KEY, True)
+
+
+def snapshot_meta(message):
+    """Мета снимка сообщения (`MessageSnapshot.meta` — пары `(MetaKey, значение)`) → «имя → значение»."""
+    return {key.name: value for key, value in message.meta}

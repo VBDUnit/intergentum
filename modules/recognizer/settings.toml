@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль распознавания вызовов тулов (архитектура модуля recognizer §13; ТЗ 2.3 §2.20).
+
+[module]
+name = "recognizer"
+priority = 92
+
+[detector]
+#@ title = { ru = "Предел размера сообщения, байт", en = "Message size limit, bytes" }
+#@ help = { ru = "Больше — сообщение не сканируется: самый большой обычный аргумент — файл под запись, всё большее модели передают вложением.", en = "Larger messages are not scanned: the largest ordinary argument is a file to write; anything larger goes as an attachment." }
+#@ default = 199205
+max_message_size = 199205
+#@ title = { ru = "Шагов разбора на участок", en = "Parse steps per region" }
+#@ help = { ru = "Бюджет в шагах, не во времени: на одном тексте исход всегда один.", en = "A budget in steps, not in time: one text always gives one outcome." }
+#@ default = 1992050
+max_steps_per_region = 1992050
+#@ title = { ru = "Шагов разбора на сообщение", en = "Parse steps per message" }
+#@ default = 9920500
+max_steps_per_message = 9920500
+#@ title = { ru = "Глубина вложенных скобок", en = "Bracket nesting depth" }
+#@ help = { ru = "Глубже — участок не разбирается: защита разбора от петли модели.", en = "Deeper regions are not parsed: guards the parser against a model loop." }
+#@ default = 92
+max_nesting = 92
+#@ title = { ru = "Глубина цепочки обёрток", en = "Wrapper chain depth" }
+#@ default = 8
+max_chain_depth = 8
+#@ title = { ru = "Алиасы тулов", en = "Tool aliases" }
+#@ default = true
+allow_aliases = true
+#@ title = { ru = "Полоса вопроса", en = "Question band" }
+#@ help = { ru = "Тулы, чья похожесть отстоит от лучшей не дальше этой доли, перечисляются в вопросе.", en = "Tools whose similarity is within this share of the best one are listed in the question." }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.15
+ask_band = 0.15
+
+# Множители починок разбора и сопоставления с тулом (ТЗ 2.3 §2.6б) — по умолчанию из кода модуля; переопределить
+# любой: секция [detector.penalties], ключ — вид дефекта (например, name_typo = 0.8).
+
+# Маркерные локализаторы (ТЗ 2.3 §2.6б): открывающий маркер; закрывающие (пусто — закрывающего нет, участок
+# кончается с первым полным значением); подсказка формата внутри; шаблоны имени из начала участка ({name} — имя
+# тула, {any} — что угодно до следующего литерала); надёжность: token — служебный токен, tag — обычный тег.
+[[detector.localizers]]
+open = "<tool_call>"
+close = ["</tool_call>"]
+format_hint = "any"
+reliability = "tag"
+
+[[detector.localizers]]
+open = "<minimax:tool_call>"
+close = ["</minimax:tool_call>"]
+format_hint = "xml_invoke"
+reliability = "tag"
+
+[[detector.localizers]]
+open = "[TOOL_CALLS]"
+close = []
+format_hint = "mistral"
+reliability = "token"
+
+[[detector.localizers]]
+open = "<|python_tag|>"
+close = ["<|eom_id|>", "<|eot_id|>"]
+format_hint = "any"
+reliability = "token"
+
+[[detector.localizers]]
+open = "<|tool_call_begin|>"
+close = ["<|tool_call_end|>"]
+format_hint = "json_args"
+name_templates = ["functions.{name}:{any}<|tool_call_argument_begin|>", "{name}:{any}<|tool_call_argument_begin|>", "{name}<|tool_call_argument_begin|>"]
+reliability = "token"
+
+[[detector.localizers]]
+open = "<｜tool▁call▁begin｜>"
+close = ["<｜tool▁call▁end｜>"]
+format_hint = "json_args"
+name_templates = ["function<｜tool▁sep｜>{name}\n", "{name}<｜tool▁sep｜>"]
+reliability = "token"
+
+[[detector.localizers]]
+open = "to=functions."
+close = ["<|call|>"]
+format_hint = "json_args"
+name_templates = ["{name}{any}<|message|>"]
+reliability = "token"
+
+[[detector.localizers]]
+open = "<|tool_call>"
+close = ["<tool_call|>", "<turn|>"]
+format_hint = "gemma"
+reliability = "token"
+
+[[detector.localizers]]
+open = "<|tools_prefix|>"
+close = ["<|tools_suffix|>"]
+format_hint = "json"
+reliability = "token"
+
+[[detector.localizers]]
+open = "```tool_call"
+close = ["```"]
+format_hint = "any"
+reliability = "tag"
+
+[outcome]
+# Исход оценки вызова на плоскости «похожесть × отрыв» (ТЗ 2.3 §2.6): строки сверху вниз — отрыв от лучшего тула до
+# второго в долях, от 1 к 0; буквы слева направо — похожесть на лучший тул, от 0 к 1. В — исполнить, П — спросить,
+# З — замечание с образцом, И — промолчать. Размер сетки любой, строки одной длины. Точный вызов на плоскость не
+# попадает (исполняется сразу), обычный текст — тоже (его детектор вызовом не признаёт).
+#@ title = { ru = "Исходы для вызова с маркером", en = "Outcomes for a call with a marker" }
+#@ help = { ru = "Модель явно звала тул: мусор — замечание, ничья — вопрос.", en = "The model clearly meant a tool: garbage gets a remark, a tie gets a question." }
+marked = [
+    "ЗЗПППППВВВ",
+    "ЗЗПППППВВВ",
+    "ЗЗПППППВВВ",
+    "ЗЗПППППВВВ",
+    "ЗЗПППППВВВ",
+    "ЗЗПППППВВВ",
+    "ЗЗПППППВВВ",
+    "ЗЗЗЗЗППППВ",
+    "ЗЗЗЗЗППППП",
+    "ЗЗЗЗЗППППП",
+]
+#@ title = { ru = "Исходы для вызова без маркера", en = "Outcomes for a call without a marker" }
+#@ help = { ru = "Вызов без маркера может быть упоминанием в прозе: исполнять осторожнее, мусор — молча.", en = "A call without a marker may be a mention in prose: execute more carefully, ignore garbage." }
+unmarked = [
+    "ИИИИИПППВВ",
+    "ИИИИИПППВВ",
+    "ИИИИИПППВВ",
+    "ИИИИИПППВВ",
+    "ИИИИИПППВВ",
+    "ИИИИИППППП",
+    "ИИИИИППППП",
+    "ИИИИИППППП",
+    "ИИИИИППППП",
+    "ИИИИИППППП",
+]
+
+[zones]
+#@ title = { ru = "Маркеры рассуждений", en = "Reasoning markers" }
+#@ help = { ru = "Пары «открывающий — закрывающий»: вызов в незакрытом рассуждении исполняется с замечанием, в закрытом — вопрос.", en = "Open/close pairs: a call in an unclosed reasoning block runs with a remark, in a closed one it is asked about." }
+thinking = [["<think>", "</think>"], ["[THINK]", "[/THINK]"], ["<|channel|>analysis<|message|>", "<|end|>"], ["<|channel>thought", "<channel|>"], ["<|START_THINKING|>", "<|END_THINKING|>"]]
+
+[remarks]
+#@ title = { ru = "Язык замечаний", en = "Remarks language" }
+#@ values = ["auto", "ru", "en"]
+#@ default = "auto"
+language = "auto"
+#@ title = { ru = "Вариантов на шаблон", en = "Variants per template" }
+#@ help = { ru = "Сколько разных формулировок готовится при загрузке: одинаковый текст вырабатывает у модели привычку его не замечать.", en = "How many different wordings are prepared at load: the same text teaches the model to ignore it." }
+#@ default = 95
+variants = 95
+
+[answer]
+#@ title = { ru = "Маркер ответа тула для инференса", en = "Tool answer marker for inference" }
+#@ default = "tool"
+author_override = "tool"
+#@ title = { ru = "Аргументы в мете ответа", en = "Arguments in the answer meta" }
+#@ default = true
+answer_meta_args = true
+#@ title = { ru = "Предел длины аргументов в мете", en = "Arguments meta length limit" }
+#@ default = 192
+answer_meta_args_limit = 192
+
+[triad]
+#@ title = { ru = "Запрет смертельной триады", en = "Deny the lethal triad" }
+#@ help = { ru = "Тул, право на который нарушает все три табу сразу, не запускается.", en = "A tool whose right breaks all three taboos at once does not start." }
+#@ default = false
+deny_lethal_triad = false
+
+[guid_check]
+#@ title = { ru = "Проверка повторных вызовов", en = "Repeated call check" }
+#@ help = { ru = "Спит, пока в системе нет модуля зацикливаний.", en = "Sleeps while the system has no loop guard module." }
+#@ default = true
+enabled = true

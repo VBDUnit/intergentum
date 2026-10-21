@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Схема настроек модуля распознавания вызовов тулов (ТЗ 2.3 §2.20) — валидирует ядро
+(`kernel_get_module_settings_atomic(schema)`)."""
+import dataclasses
+
+RELIABILITY_TOKEN = 'token'
+RELIABILITY_TAG = 'tag'
+
+
+@dataclasses.dataclass
+class LocalizerSettings:
+    open: str = ''
+    close: list[str] = dataclasses.field(default_factory=list)
+    format_hint: str = 'any'
+    name_templates: list[str] = dataclasses.field(default_factory=list)
+    reliability: str = RELIABILITY_TAG
+
+
+@dataclasses.dataclass
+class DetectorSettings:
+    max_message_size: int = 199205
+    max_steps_per_region: int = 1992050
+    max_steps_per_message: int = 9920500
+    max_nesting: int = 92
+    max_chain_depth: int = 8
+    allow_aliases: bool = True
+    ask_band: float = 0.15
+    #: Переопределение множителей починок и сопоставления (`DEFAULT_PENALTIES` детектора) по имени вида дефекта.
+    penalties: dict[str, float] = dataclasses.field(default_factory=dict)
+    localizers: list[LocalizerSettings] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class OutcomeSettings:
+    """Плоскости исходов (ТЗ §2.6): строки — отрыв от 1 к 0, буквы — похожесть от 0 к 1; разметка по умолчанию — в
+    `settings.toml`, здесь пусто: без сетки модуль не грузится (`scoring/outcome.py` проверяет форму)."""
+    marked: list[str] = dataclasses.field(default_factory=list)
+    unmarked: list[str] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class ZoneSettings:
+    thinking: list[list[str]] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class RemarkSettings:
+    language: str = 'auto'
+    variants: int = 95
+
+
+@dataclasses.dataclass
+class AnswerSettings:
+    author_override: str = 'tool'
+    answer_meta_args: bool = True
+    answer_meta_args_limit: int = 192
+
+
+@dataclasses.dataclass
+class TriadSettings:
+    deny_lethal_triad: bool = False
+
+
+@dataclasses.dataclass
+class GuidCheckSettings:
+    enabled: bool = True
+
+
+@dataclasses.dataclass
+class RecognizerSettings:
+    detector: DetectorSettings = dataclasses.field(default_factory=DetectorSettings)
+    outcome: OutcomeSettings = dataclasses.field(default_factory=OutcomeSettings)
+    zones: ZoneSettings = dataclasses.field(default_factory=ZoneSettings)
+    remarks: RemarkSettings = dataclasses.field(default_factory=RemarkSettings)
+    answer: AnswerSettings = dataclasses.field(default_factory=AnswerSettings)
+    triad: TriadSettings = dataclasses.field(default_factory=TriadSettings)
+    guid_check: GuidCheckSettings = dataclasses.field(default_factory=GuidCheckSettings)
