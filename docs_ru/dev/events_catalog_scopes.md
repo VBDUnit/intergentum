@@ -15,7 +15,7 @@
 | **Ленты и активности (040 §4)** |||||
 | 1 | перед добавлением сообщения | `kernel_add_message_atomic`, пачечная вставка, вставка после якоря | под замком | да | мутация ленты — атомарная операция |
 | 2 | после добавления сообщения | те же | под замком | — | эмит в конце той же атомарной операции |
-| 3 | перед изменением сообщения | `kernel_replace_message_content_atomic`, `kernel_append_chunk_atomic` / `kernel_insert_chunk_at_atomic` / `kernel_remove_chunk_atomic` / `kernel_attach_chunk_by_id_atomic`, операции меты сообщения — `kernel_change_message_meta_atomic` (дверь привязки `Meta`, 1.7) | под замком | да | у каждой операции своя производная пара; нагрузка общая — `MessageChangePayload` с флагами `data_changed`/`meta_changed` |
+| 3 | перед изменением сообщения | `kernel_replace_message_content_atomic`, `kernel_append_chunk_atomic` / `kernel_insert_chunk_at_atomic` / `kernel_remove_chunk_atomic` / `kernel_attach_chunk_by_id_atomic`, «сравнить и заменить» (v26.62: `kernel_compare_exchange_message_content_atomic`, `kernel_compare_exchange_message_content_and_meta_atomic`, `kernel_exchange_message_content_atomic`, `kernel_exchange_message_content_and_meta_atomic` — четыре пары, все в `MESSAGE_CHANGED_EVENTS`), операции меты сообщения — `kernel_change_message_meta_atomic` (дверь привязки `Meta`, 1.7) | под замком | да | у каждой операции своя производная пара; нагрузка общая — `MessageChangePayload` с флагами `data_changed`/`meta_changed` |
 | 4 | после изменения сообщения (`data_changed`/`meta_changed`) | те же | под замком | — | |
 | 5 | перед удалением сообщения | `kernel_remove_message_atomic` | под замком | да | |
 | 6 | после удаления сообщения | тот же | под замком | — | |

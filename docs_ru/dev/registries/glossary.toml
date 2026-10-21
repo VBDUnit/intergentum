@@ -2,6 +2,7 @@
 # Генерируется вместе с GLOSSARY.md; руками не править.
 
 kernel_function = [
+    "kernel_accept_module_settings_atomic",
     "kernel_account_cold_read_atomic",
     "kernel_act_exists_atomic",
     "kernel_activities_exist_by_text_atomic",
@@ -45,10 +46,13 @@ kernel_function = [
     "kernel_collect_leaked_holds_atomic",
     "kernel_collect_messages_ascending_atomic",
     "kernel_commit_block_temperature_atomic",
+    "kernel_compare_exchange_message_content_and_meta_atomic",
+    "kernel_compare_exchange_message_content_atomic",
     "kernel_concatenate_text_chunks_atomic",
     "kernel_config_async",
     "kernel_config_pending_atomic",
     "kernel_configure_room_root_atomic",
+    "kernel_copy_chunk_with_content_atomic",
     "kernel_create_agent_activity_atomic",
     "kernel_create_agent_room_atomic",
     "kernel_create_binary_chunk_from_bytes_atomic",
@@ -101,6 +105,8 @@ kernel_function = [
     "kernel_emit_lazy_non_atomic",
     "kernel_emit_non_atomic",
     "kernel_event_kind_exists_atomic",
+    "kernel_exchange_message_content_and_meta_atomic",
+    "kernel_exchange_message_content_atomic",
     "kernel_expand_includes_async",
     "kernel_expand_includes_non_atomic",
     "kernel_find_activity_anywhere_long_atomic",
@@ -125,6 +131,7 @@ kernel_function = [
     "kernel_find_top_room_atomic",
     "kernel_finish_activity_atomic",
     "kernel_format_tool_call_non_atomic",
+    "kernel_generate_tool_call_text_atomic",
     "kernel_generate_variant_text_non_atomic",
     "kernel_get_act_atomic",
     "kernel_get_act_blockers_atomic",
@@ -367,7 +374,6 @@ act = [
     "block.stat",
     "block.unlink",
     "block.warm",
-    "block.watch",
     "clipboard.change.wait",
     "clipboard.content.append",
     "clipboard.content.clear",
@@ -390,6 +396,8 @@ act = [
     "fs.file.delete",
     "fs.file.exists",
     "fs.file.info",
+    "fs.file.link_info",
+    "fs.file.link_info_async",
     "fs.file.read",
     "fs.file.rename",
     "fs.file.session.close",
@@ -445,9 +453,9 @@ act = [
     "proc.alive",
     "proc.alive_async",
     "proc.kill",
-    "proc.list",
     "proc.priority",
     "proc.spawn",
+    "proc.terminate",
     "proc.wait",
     "shttp.request.send",
     "shttp.server.begin",
@@ -485,6 +493,11 @@ act = [
     "sys.time.local",
     "sys.time.monotonic",
     "sys.time.now",
+    "watch.add",
+    "watch.begin",
+    "watch.finish",
+    "watch.next",
+    "watch.remove",
 ]
 
 assertion = [
@@ -1025,6 +1038,7 @@ event_derived = [
     "after_kernel_add_message_if_absent_atomic",
     "after_kernel_add_multi_messages_atomic",
     "after_kernel_add_tool_call_message_atomic",
+    "after_kernel_change_message_meta_atomic",
     "after_kernel_clear_world_atomic",
     "after_kernel_clear_world_long_atomic",
     "after_kernel_concatenate_text_chunks_atomic",
@@ -1183,7 +1197,7 @@ event_module = [
     "after_kernel_add_message_atomic",
     "after_kernel_add_message_if_absent_atomic",
     "after_kernel_add_multi_messages_atomic",
-    "after_kernel_add_tool_call_message_atomic",
+    "after_kernel_change_message_meta_atomic",
     "after_kernel_global_set_atomic",
     "after_kernel_insert_message_after_atomic",
     "after_kernel_insert_message_at_atomic",
@@ -1196,6 +1210,7 @@ event_module = [
     "snapshot_environment_changed_non_atomic",
     "snapshot_loaded_atomic",
     "tool_activity_finished_atomic",
+    "tool_activity_restoring_atomic",
     "world_resumed_atomic",
 ]
 
@@ -1271,6 +1286,7 @@ meta_key = [
     "recognizer.malformed_suspect",
     "recognizer.process_after_resume",
     "recognizer.refused",
+    "recognizer.remark_debt",
     "recognizer.scanned",
     "recognizer.tool",
     "roles.budget_left",
@@ -1299,6 +1315,7 @@ setting = [
     "announce.defective_mode",
     "answer.answer_meta_args",
     "answer.answer_meta_args_limit",
+    "answer.author_override",
     "answer.refusal_banks",
     "ask.timeout_s",
     "banks.*",
@@ -1348,11 +1365,12 @@ setting = [
     "derived.money_auto.enabled",
     "descriptions.inference_language",
     "detector.allow_aliases",
+    "detector.ask_band",
     "detector.localizers",
     "detector.localizers.name_template",
     "detector.max_chain_depth",
     "detector.max_message_size",
-    "detector.max_normalize_attempts",
+    "detector.max_steps_per_region",
     "detector.normalizations",
     "detector.penalties",
     "dirs.extra",
@@ -1539,6 +1557,8 @@ setting = [
     "nodes.tool_w",
     "operator.allow_globals_edit",
     "operator.allow_meta_edit",
+    "outcome.marked",
+    "outcome.unmarked",
     "plot.default_format",
     "plot.default_theme",
     "policies.default",
@@ -1584,6 +1604,7 @@ setting = [
     "record.write_empty_frames",
     "remarks.banks_path",
     "remarks.language",
+    "remarks.variants",
     "render.antialias",
     "render.default_detail",
     "render.default_dpi",
@@ -1594,6 +1615,7 @@ setting = [
     "reset.tick_period",
     "resources.<имя>.copies",
     "resources.<имя>.vector",
+    "rights.cache_size",
     "root.args",
     "root.kind",
     "root.name",
@@ -1716,7 +1738,6 @@ setting = [
     "wave.ack_timeout_sec",
     "wave.max_payload_mb",
     "working_dir.override",
-    "zones.thinking_policy",
     "zones.zone_markers.thinking",
 ]
 
@@ -1978,18 +1999,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 316
+kernel_function = 323
 kernel_class = 30
 global_variable = 5
-act = 123
+act = 129
 assertion = 202
 effector = 37
 tool = 239
 event_semantic = 43
-event_derived = 156
-event_module = 17
-meta_key = 83
-setting = 432
+event_derived = 157
+event_module = 18
+meta_key = 84
+setting = 437
 notification = 208
 module = 43
 conflicts = 39
