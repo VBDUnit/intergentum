@@ -12,16 +12,16 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "b2af7a90c90f1e77adbb63ad2ba15959"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "2ea726203bff5ebcf36f7029f1da86cb"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "fb09c786b3da82be31512ddb4d8e3217"
-"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "109cf6dff5d193d6de9fc59da72bd761"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "8ad04d1113026af57d508aead03e7a4e"
+"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "8da55fe25b21e9fe3186b99a2fda65ea"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "0f956476d6d547482b1b91814073b0be"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "667ce3bd9f1db3bfdb4a32312b2c0720"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "8bbd9d7761e21c690284c7b5498e0c9a"
-"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "52b38848dd058686338f3ed84bdc2387"
+"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "27a9b54499a8736fbb25fdcacf4b58d1"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "9dcb4244c10296febd54e60cec027ad7"
-"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "dcb9163c691112528f2ae62f0376383f"
+"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "4ead160abbdf2129f177c252806a4f45"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "070e272e66fc0b4b45d39a1ee898c9ee"
@@ -95,7 +95,7 @@
 "docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "f2764e54846b06054037a21b2356ee4f"
 "docs_ru/canon/concept/kernel/concept_042_kernel_rules_engine.md" = "dd859720779707dd2ee750d1050e23d7"
 "docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "3d7c20eb8e51bd92af93527a46bdeeef"
-"docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "87064666c77b71cbd86ff9752bfa8e26"
+"docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "aa123442f440b466fcd0f910079d1b3b"
 "docs_ru/canon/concept/kernel/concept_050_events.md" = "baa9e623c804ef4c9c80cf6d0c3e5e26"
 "docs_ru/canon/concept/kernel/concept_060_modules.md" = "bbfc085a4576df8cf65337f7b17db05d"
 "docs_ru/canon/concept/kernel/concept_070_lifecycle.md" = "56e016587f581542a67f98219b932947"
@@ -524,4 +524,9 @@ files = 151
 [[history]]
 date = "2026-10-20"
 verdict = "Концепт budget_control: смена дефолтного провайдера действует на всех агентов без своей регулировки провайдера, не только на новорождённых — вердикт архитектора 20.10 (а)"
+files = 151
+
+[[history]]
+date = "2026-10-21"
+verdict = "Доработки ядра К1–К3 (ТЗ TZ_kernel_settings_live): CoarseTime.local — местное время с датой и поясом тем же тактом; ToolArgument.default — умолчание необязательного текстового несекретного аргумента подставляет ядро при создании активности, в печать вызова не входит; настройки на ходу — наблюдатель файлов настроек у менеджера модулей на block.watch.*, событие module_settings_changed_atomic, дверь kernel_accept_module_settings_atomic, [tool_timeouts] на ходу, файл ядра руками — live сразу без вето, [module] только перезапуском — вердикты архитектора"
 files = 151
