@@ -18,9 +18,9 @@
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "667ce3bd9f1db3bfdb4a32312b2c0720"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "8bbd9d7761e21c690284c7b5498e0c9a"
-"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "5f30123b7c3ded44a9a40294f0dde749"
+"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "a0f01646c815fb8e0cc70f637964aca2"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
-"docs_ru/canon/architecture/kernel/architecture_050_events.md" = "7c87bfc4eed0f12cb6efb05c4f652df4"
+"docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "5dce007b0ec00ecd18525fa0f7cd064b"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
@@ -44,7 +44,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "9c065abc287a6126f03086b0d0153072"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "ac7c77e45c008207101bfa1f74f62055"
-"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "7c4a3234b843f16b464518cf94764e55"
+"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "4dbc608318a1442677cc7a3ff20aed02"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "c8578bacf76c493e7b5f6995f414cc7b"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "f6393c60fb86d99c27467b38c7e90a1b"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "36864a48a850108513684269fbe2f614"
@@ -59,7 +59,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "5d86c2a5456c38b35158df632142ebdc"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "0764ba06fd2d61e3fda8d416fc1f10b8"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "59dba80936141229f84bbdf68d1cb0c5"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "d6751070a33c29eb85950ae08f6eac83"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "de451a09de0bd0d9cb9a3ec6ff581559"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "c09cfcb5aa2b422385e406447aff8c82"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "7f03276ac3f79afcc4d5482f8ae0d33b"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "2cf58c00d7196afb7a34bba4910793f5"
@@ -74,7 +74,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "c613167c95f187219918f5ecc3fa56e3"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "50b0573106674302f4e52cd90a068ee3"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "94f702cb4695de0d725e243cec136834"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "441f525c9543aef84cf2e0158ea0e5f5"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "99efaa5acd7919881a43e67b6a49d905"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "184f8c3523f81bfbb403d05b285aeecf"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "0646f7223c9a6e51cc2dd8142fe89563"
@@ -545,4 +545,9 @@ files = 152
 [[history]]
 date = "2026-10-21"
 verdict = "Минимальная версия Python — 3.11 во всех доках (вердикт phase0_01: ниже нет tomllib); К4 — переопределение [tool_timeouts] на ходу действует и на работающие исполнения (срок от старта, просроченный — стоп на ближайшем такте); К5 — домен watch.* отдельным абзацем 041_builtin (поставщик kernel/acts/builtin/watch/), watch.* в KERNEL_VITAL_ACTS — решения архитектора 21.10"
+files = 152
+
+[[history]]
+date = "2026-10-21"
+verdict = "Заход 2.3, сдача: нормализации распознавателя — таблица правил [[detector.normalizations]] данными, штрафы — полностью в настройках (неполная таблица — отказ загрузки), полный список видов дефектов, заглушка секрета — [secrets].stub_template; К6 — задача ядра начинает цепочку событий с нуля; К7 — эталонный YAML без потерь (|2, |+, табы в значении, --- с нулевой колонки); run_in_background — ответ с id ребёнка (В12) или «пока не запущен» (21.10 (а)), права копирует распознаватель (Р6), отметка tool_state; инференс — вставленный под вызовом ответ будит агента как добавленное — вердикты архитектора"
 files = 152
