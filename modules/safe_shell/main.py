@@ -8,21 +8,12 @@
 набор библиотеки плюс служебные подпапки загруженных модулей.
 
 `init`: состояние → настройки → банки текстов → дверь хоста и доступ к файлам → встроенный состав → хост с пулом
-(процессов до первого вызова нет; правила доступа приходят с каждым прогоном) → акт `fs.file.link_info`
-→ утверждения → публичные функции → тул → подписка на «все модули загружены»; хост закрывается в подготовке к
+(процессов до первого вызова нет; правила доступа приходят с каждым прогоном) → утверждения → публичные функции → тул → подписка на «все модули загружены»; хост закрывается в подготовке к
 выгрузке. Пауза — забота ядра (вердикт 19.10). Состояния модуля в кадре снимка нет; тул восстанавливается обрывом."""
 import os
 
-from kernel.acts.model import KIND_BARE, PUBLIC, SYNC
 from modules.safe_shell import access, catalog, host, schema, shell, state, texts
 
-
-def _acts(ctx):
-    from modules.safe_shell.acts import fs_link
-    for name, body, categories, arguments, description in fs_link.ACTS:
-        ctx.kernel_register_act_atomic(name, body, categories, arguments, SYNC, description, kind=KIND_BARE,
-                                       visibility=PUBLIC)
-    state.ACTS = tuple(name for name, *_ in fs_link.ACTS)
 
 
 def _assertions(ctx):
@@ -66,7 +57,6 @@ def init(ctx):
     state.ACCESS = access.FsAccess(ctx)
     state.COMMAND_PATHS, state.COMMANDS = catalog.compose()
     state.HOST = shell.open_host()
-    _acts(ctx)
     _assertions(ctx)
     _public_functions(ctx)
     _tools(ctx)
@@ -82,7 +72,7 @@ async def prepare_unload_async(ctx):
 
 def unload(ctx):
     """Снятие в обратном порядке: подписки → тул (живые исполнения ядро уже остановило, их хосты закрылись в теле)
-    → публичные функции → утверждения → акт."""
+    → публичные функции → утверждения."""
     from kernel.tools import ToolInUseError
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
@@ -95,8 +85,6 @@ def unload(ctx):
         ctx.kernel_unregister_public_function_atomic(name)
     for name in reversed(state.ASSERTIONS):
         ctx.kernel_delete_assertion_atomic(name)
-    for name in reversed(state.ACTS):
-        ctx.kernel_delete_act_atomic(name)
     state.reset()
     return None
 

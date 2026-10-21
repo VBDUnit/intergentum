@@ -19,7 +19,6 @@ HOST = None
 #: заменяются целиком одним присваиванием (читатели видят либо прежний, либо новый состав).
 COMMAND_PATHS = ()
 COMMANDS = {}
-ACTS = ()
 ASSERTIONS = ()
 PUBLIC_FUNCTIONS = ()
 TOOLS = ()
@@ -27,7 +26,7 @@ SUBSCRIPTIONS = ()
 
 
 def reset():
-    global CTX, SETTINGS, TEXTS, TEXT_INDEX, DOOR, ACCESS, HOST, COMMAND_PATHS, COMMANDS, ACTS, ASSERTIONS
+    global CTX, SETTINGS, TEXTS, TEXT_INDEX, DOOR, ACCESS, HOST, COMMAND_PATHS, COMMANDS, ASSERTIONS
     global PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS
     CTX = None
     SETTINGS = None
@@ -38,7 +37,6 @@ def reset():
     HOST = None
     COMMAND_PATHS = ()
     COMMANDS = {}
-    ACTS = ()
     ASSERTIONS = ()
     PUBLIC_FUNCTIONS = ()
     TOOLS = ()

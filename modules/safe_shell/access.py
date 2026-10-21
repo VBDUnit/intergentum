@@ -12,7 +12,10 @@
 import os
 
 from kernel.acts import names as act_names
-from modules.safe_shell.acts import fs_link
+
+
+#: Вид имени у акта ядра → вид у слоя правил либы (остальные совпадают: `file`, `link`, `other`).
+LINK_KINDS = {'dir': 'directory'}
 
 
 class FsAccess:
@@ -45,12 +48,12 @@ class FsAccess:
                 'size': details.size, 'modified': details.modified.timestamp()}
 
     def lstat(self, path):
-        """Вид имени и число его имён без разыменования ссылок (акт модуля) либо `None` — имени нет."""
-        found = self._run(fs_link.LINK_INFO_ACT, path)
+        """Вид имени и число его имён без разыменования ссылок (базовый акт ядра `fs.file.link_info`) либо `None` —
+        имени нет. Вид ядра `dir` слой правил либы зовёт `directory`."""
+        found = self._run(act_names.FS_FILE_LINK_INFO_ACT_NAME, path)
         if found is None:
             return None
-        kind, names = found
-        return {'kind': kind, 'names': names}
+        return {'kind': LINK_KINDS.get(found.kind, found.kind), 'names': found.links}
 
     def make_directory(self, path, parents=False):
         self._run(act_names.FS_DIR_CREATE_ACT_NAME, path, parents)
