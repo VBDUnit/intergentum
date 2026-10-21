@@ -28,6 +28,7 @@ from kernel.rules.errors import AssertionCheckError
 from modules.recognizer import state, texts
 from modules.recognizer.launch.common import FORWARD_GROUP_KEY
 from modules.recognizer.rights import body as bodies
+from modules.recognizer.rights import machine
 
 DOCUMENT_KEY = 'recognizer.deferred_checks'
 #: Чанк документа в первом сообщении активности: отдельный YAML-документ после разделителя.
@@ -58,12 +59,18 @@ class CheckLink:
     rights: tuple
 
 
-class _Refusal(Exception):
-    """Проверка не пропустила звено; `text` — объяснение для ленты."""
+#: Вид отказа «аргумент без единого ограничения» — его различает `targets` (канон: «ограничения нет — 'any'»).
+NO_CONSTRAINT = 'no_constraint'
+ANY = 'any'
 
-    def __init__(self, text):
+
+class _Refusal(Exception):
+    """Проверка не пропустила звено; `text` — объяснение для ленты, `kind` — вид отказа, если он кому-то нужен."""
+
+    def __init__(self, text, kind=None):
         super().__init__(text)
         self.text = text
+        self.kind = kind
 
 
 def links_of(params, rights_of):
@@ -74,6 +81,13 @@ def links_of(params, rights_of):
         out.append(CheckLink(params.tool_name, arguments, rights_of(params.tool_name)))
         params = dict(params.arguments).get(PAYLOAD_ARGUMENT)
     return tuple(out)
+
+
+def refs_of(rights):
+    """Права снимка машины прав (`machine.Right`) → ссылки для проверки; запреты сюда не доходят: звено с запретом
+    не исполняется."""
+    return tuple(RightRef(right.activity_id, right.message.id, right.message.generation, machine.text_of(right.message))
+                 for right in rights if not right.deny)
 
 
 def make(ctx, links):
@@ -121,40 +135,107 @@ def restored(ctx, activity_id, tool_name, arguments):
 
 async def _run(ctx, links):
     now = _now(ctx)
-    activity = ctx.kernel_get_current_activity_atomic()
+    activity_id = ctx.kernel_get_current_activity_atomic().id
     variables = {}
     try:
         for link in links:
-            await _check_link(ctx, activity, link, now, variables)
+            for name, right, rule, root, count in jobs(ctx, activity_id, link, variables):
+                try:
+                    result = await ctx.kernel_check_assertion_tree_async(rule.tree, root, CheckContext(now=now))
+                except AssertionCheckError as error:
+                    raise _Refusal(texts.text('check.error', tool=link.tool, argument=name, detail=str(error)))
+                if result is not True:
+                    raise _Refusal(_failure(link, name, right, rule, result, count))
     except _Refusal as refusal:
         _explain(ctx, refusal.text)
         return False
     return True
 
 
-async def _check_link(ctx, activity, link, now, variables):
+def check_sync(ctx, activity_id, links, *, cached_only):
+    """Синхронная проверка аргументов звеньев теми же правилами (публичные функции): `(проверено, можно, текст)`.
+    Не проверено — дерево с асинхронными узлами, а при `cached_only` (под замком) ещё и право не в кеше или дерево не
+    объявлено синхронным: разбирать и гонять тяжёлое под замком нельзя."""
+    now = _now(ctx)
+    variables = {}
+    try:
+        for link in links:
+            for name, right, rule, root, count in jobs(ctx, activity_id, link, variables, cached_only=cached_only):
+                tree = rule.tree
+                if tree.has_async_nodes or (cached_only and not tree.is_sync_allowed):
+                    return False, None, ''
+                try:
+                    result = tree.check(root, CheckContext(now=now))
+                except AssertionCheckError as error:
+                    raise _Refusal(texts.text('check.error', tool=link.tool, argument=name, detail=str(error)))
+                if result is not True:
+                    raise _Refusal(_failure(link, name, right, rule, result, count))
+    except NotCached:
+        return False, None, ''
+    except _Refusal as refusal:
+        return True, False, refusal.text
+    return True, True, ''
+
+
+class NotCached(Exception):
+    """Право не разобрано заранее: под замком разбирать его нельзя."""
+
+
+def jobs(ctx, activity_id, link, variables, *, cached_only=False, known=()):
+    """Проверки звена по порядку — `(аргумент, право, правило, корень, число правил на аргумент)`; правила, которые
+    отказывают без дерева (право не разобрано, триада, аргумент без ограничения, неизвестная переменная), — `_Refusal`.
+    `known` — значения других аргументов, которые не проверяются, но доступны ограничениям по `uses`."""
     parsed = []
     for right in link.rights:
         try:
-            parsed.append((right, bodies.parse(ctx, right.message_id, right.generation, right.text)))
+            parsed.append((right, bodies.parse(ctx, right.message_id, right.generation, right.text,
+                                               cached_only=cached_only)))
+        except bodies.NotParsed:
+            raise NotCached() from None
         except bodies.RightParseError as error:
             raise _Refusal(texts.text('check.broken_right', tool=link.tool, where=_where(right), detail=str(error)))
     if state.SETTINGS.triad.deny_lethal_triad and any(body.lethal for _, body in parsed):
         raise _Refusal(texts.text('check.triad', tool=link.tool))
-    given = {name.casefold(): value for name, value in link.arguments}
+    given = {name.casefold(): value for name, value in tuple(known) + link.arguments}
     for name, value in link.arguments:
         rules = [(right, body.arguments[name.casefold()]) for right, body in parsed
                  if name.casefold() in body.arguments and body.arguments[name.casefold()].tree is not None]
         if not rules:
-            raise _Refusal(texts.text('check.no_constraint', tool=link.tool, argument=name))
+            raise _Refusal(texts.text('check.no_constraint', tool=link.tool, argument=name), NO_CONSTRAINT)
         for right, rule in rules:
-            root = _root(ctx, activity, link, rule, name, value, given, variables)
-            try:
-                result = await ctx.kernel_check_assertion_tree_async(rule.tree, root, CheckContext(now=now))
-            except AssertionCheckError as error:
-                raise _Refusal(texts.text('check.error', tool=link.tool, argument=name, detail=str(error)))
-            if result is not True:
-                raise _Refusal(_failure(link, name, right, rule, result, len(rules)))
+            yield name, right, rule, root_of(ctx, activity_id, link, rule, name, value, given, variables), len(rules)
+
+
+def targets(ctx, activity_id, tool, refs, argument, candidates, known):
+    """К каким кандидатам (id активностей) можно применить тул через аргумент `argument` (публичная функция
+    `recognizer_tool_targets`, арх модуля §8): каждый id прогоняется ограничениями всех прав снимка на этот аргумент;
+    `known` — пары уже известных других аргументов. Дерево с асинхронными узлами — кандидат подходит (проверит вызов);
+    ошибка проверки или отказ без дерева — не подходит. Подсказка интерфейсу, не защита."""
+    now = _now(ctx)
+    variables = {}
+    out = []
+    for candidate in candidates:
+        value = candidate.value if isinstance(candidate, Identifier) else candidate
+        link = CheckLink(tool, ((argument, value),), refs)
+        try:
+            suitable = True
+            for _name, _right, rule, root, _count in jobs(ctx, activity_id, link, variables, known=known):
+                if rule.tree.has_async_nodes:
+                    continue
+                if rule.tree.check(root, CheckContext(now=now)) is not True:
+                    suitable = False
+                    break
+        except _Refusal as refusal:
+            if refusal.kind == NO_CONSTRAINT:
+                # CANON-QUESTION: арх модуля §8 — «ограничения на аргументе нет — 'any'», концепт «Этап 2» — аргумент
+                # без ограничения невалиден и вызов с ним невозможен. Здесь — по букве арх §8; вопрос — в отчёте.
+                return ANY
+            suitable = False
+        except AssertionCheckError:
+            suitable = False
+        if suitable:
+            out.append(candidate)
+    return out
 
 
 def _failure(link, name, right, rule, reason, count):
@@ -165,7 +246,7 @@ def _failure(link, name, right, rule, reason, count):
     return text
 
 
-def _root(ctx, activity, link, rule, name, value, given, variables):
+def root_of(ctx, activity_id, link, rule, name, value, given, variables):
     """Корень проверки: значение аргумента; при заявленных доп-переменных — словарь `{value, имя: значение}`."""
     if not rule.uses:
         return _value(value)
@@ -173,7 +254,7 @@ def _root(ctx, activity, link, rule, name, value, given, variables):
     for used in rule.uses:
         if used in (bodies.IMPORTS, bodies.EXPORTS):
             if used not in variables:
-                variables[bodies.IMPORTS], variables[bodies.EXPORTS] = _flows(ctx, activity.id)
+                variables[bodies.IMPORTS], variables[bodies.EXPORTS] = _flows(ctx, activity_id)
             root[used] = variables[used]
         elif used == bodies.GLOBAL_VARS:
             if used not in variables:

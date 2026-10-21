@@ -31,16 +31,16 @@ def handle(ctx, activity_id, message):
         return
     if meta.find_visible(TOKEN_RECEIVING_KEY)[1] is True:
         return                                           # недописанный ответ: разбор — по перещёлкиванию флага
-    segments = _segments(message)
-    if not segments:
+    found = segments(message)
+    if not found:
         _mark_scanned(message)
         return
-    if sum(len(segment.text.encode('utf-8')) for segment in segments) > state.SETTINGS.detector.max_message_size:
+    if oversized(found):
         _mark_scanned(message)
         ctx.kernel_notify_atomic(SEVERITY_INFO, 'recognizer.oversized_message',
                                  f'сообщение {message.id.value} больше предела сканирования — не сканировалось')
         return
-    report = state.DETECTOR.detect(segments, lambda name: known(ctx, name))
+    report = state.DETECTOR.detect(found, lambda name: known(ctx, name))
     if not report.calls and not report.attempts:
         _mark_scanned(message)
         return
@@ -64,7 +64,13 @@ def known(ctx, name):
     return None
 
 
-def _segments(message):
+def oversized(found):
+    """Текст сообщения больше предела сканирования (`[detector].max_message_size`)."""
+    return sum(len(segment.text.encode('utf-8')) for segment in found) > state.SETTINGS.detector.max_message_size
+
+
+def segments(message):
+    """Текстовые чанки сообщения — сегменты детектора (поле инференса и id вызова — из меты чанка)."""
     out = []
     for index, chunk in enumerate(message.chunks_non_atomic()):
         if not isinstance(chunk, TextChunk):

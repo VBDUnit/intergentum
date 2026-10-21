@@ -4,7 +4,8 @@
 
 Первая половина эмерджентного вызова тула: нашёл вызов в тексте → под тем же замком поставил ответ (слот или
 заполненный отказ) → права → инструментальная активность. `init`: состояние → настройки → детектор и алгоритм
-оценки → подписки последними. Состояния в кадре снимка нет: функции состояния — `None`."""
+оценки → утверждения → публичные функции → тулы каталога → подписки последними; `unload` — обратно. Состояния в
+кадре снимка нет: функции состояния — `None`; тулы каталога — контракт РЕСТАРТ."""
 from modules.recognizer import schema, state
 
 #: Приоритет обработчиков ленты (ТЗ §2.3, вердикт Р7): первым из синхронных — напечатанный вызов приходит в ленту с
@@ -46,6 +47,29 @@ def _scoring():
     state.PLANES = (Plane(outcome.marked, '[outcome].marked'), Plane(outcome.unmarked, '[outcome].unmarked'))
 
 
+def _assertions(ctx):
+    from modules.recognizer.assertions import message
+    state.ASSERTIONS = tuple(name for name, *_ in message.ASSERTIONS)
+    for name, body, schema_, description, prose in message.ASSERTIONS:
+        ctx.kernel_register_assertion_atomic(name, body, schema_, False, description, prose=prose)
+
+
+def _public_functions(ctx):
+    from modules.recognizer.public import api
+    state.PUBLIC = tuple(name for name, *_ in api.FUNCTIONS)
+    for name, function, function_class, description in api.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, function_class)
+
+
+def _tools(ctx):
+    from modules.recognizer.tools import catalog
+    names = []
+    for descriptor, body in catalog.descriptors():
+        info = ctx.kernel_register_tool_atomic(body=body, **descriptor)
+        names.append(info.name)
+    state.TOOLS = tuple(names)
+
+
 def _subscriptions(ctx):
     from kernel.activities import MESSAGE_ADDED_EVENTS
     from kernel.events import FORM_SYNC
@@ -65,13 +89,26 @@ def init(ctx):
     _texts(ctx)
     _detector()
     _scoring()
+    _assertions(ctx)
+    _public_functions(ctx)
+    _tools(ctx)
     _subscriptions(ctx)
     return None
 
 
 def unload(ctx):
+    from kernel.tools import ToolInUseError
     for subscription in state.SUBSCRIPTIONS:
         ctx.kernel_unsubscribe_atomic(subscription)
+    for name in state.TOOLS:
+        try:
+            ctx.kernel_delete_tool_atomic(name)
+        except ToolInUseError:
+            pass                                         # живая порождённая активность: остаток снимет ядро по журналу
+    for name in state.PUBLIC:
+        ctx.kernel_unregister_public_function_atomic(name)
+    for name in state.ASSERTIONS:
+        ctx.kernel_delete_assertion_atomic(name)
     state.reset()
     return None
 
@@ -97,4 +134,5 @@ def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
 
 
 def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
-    return None
+    from modules.recognizer.tools import catalog
+    return catalog.restart_body(tool_activity)

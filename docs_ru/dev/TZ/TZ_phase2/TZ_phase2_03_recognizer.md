@@ -547,6 +547,14 @@ arguments:
   `after_message_added` / `after_message_changed` → `MESSAGE_ADDED_EVENTS` / переход флага стрима;
   «событие о восстановлении» → `tool_activity_restoring_atomic`.
 - Арх §6 п.2: подстановка вложений — в синхронном этапе (ядро принимает аргумент-вложения только чанками).
+- `APPENDIX_tool_timeouts`: три строки — `list_tools`, `describe_tool`, `list_all_tools` (владелец `recognizer`),
+  60 с, контракт РЕСТАРТ.
+- Арх §11: тройка `message_is_tool_call(сообщение[, имя])` / `message_is_tool_call_allowed(сообщение, имя)` →
+  два утверждения `recognizer.is_tool_call(name)` (имя необязательно) и `recognizer.is_tool_call_allowed(name)`,
+  `sync_allowed=False` (§2.17).
+- Арх §8: `recognizer_is_tool_allowed` — без «карты ограничений» (под замком деревья не разбираются, §2.17); ответы
+  функций — словари `{allowed, reason}` и `{checked, allowed, reason, text}`, причины — слова машины прав плюс
+  `unknown`, `constraint`, `not_checked`.
 
 ## 10. Аттракторы этого захода
 

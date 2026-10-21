@@ -47,10 +47,17 @@ class RightBody:
         return not (self.taboo_kept & set(TABOOS))
 
 
-def parse(ctx, message_id, generation, text):
-    """Разобранное право из кеша или разбором; ошибка разбора — `RightParseError` (тоже в кеш: текст тот же)."""
+class NotParsed(LookupError):
+    """Права нет в кеше, а разбирать нельзя (под замком: строгий YAML и деревья — неатомарные двери)."""
+
+
+def parse(ctx, message_id, generation, text, *, cached_only=False):
+    """Разобранное право из кеша или разбором; ошибка разбора — `RightParseError` (тоже в кеш: текст тот же).
+    `cached_only` — только из кеша, нет — `NotParsed`."""
     key = (message_id.value, generation)
     found, value = state.RIGHTS.try_get(key)
+    if not found and cached_only:
+        raise NotParsed(key)
     if not found:
         try:
             value = _parse(ctx, text)

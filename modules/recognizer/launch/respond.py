@@ -265,8 +265,7 @@ def _right_refs(turn, tool_name):
     """Права снимка на тул звена — ссылками для функции-проверки и её документа (запреты сюда не доходят: звено с
     запретом не исполняется)."""
     tool = turn.ctx.kernel_find_tool_atomic(tool_name, False)[0]
-    return tuple(check.RightRef(right.activity_id, right.message.id, right.message.generation, machine.text_of(right.message))
-                 for right in machine.decide(turn.ctx, tool, turn.rights, turn.aliases).rights if not right.deny)
+    return check.refs_of(machine.decide(turn.ctx, tool, turn.rights, turn.aliases).rights)
 
 
 def _write_document(ctx, created, links):
