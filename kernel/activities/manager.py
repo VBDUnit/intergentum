@@ -200,6 +200,11 @@ def _writable_triples(meta, owner):
                  if key.area == AREA_GLOBAL or key.owner == owner)
 
 
+def _tail_of(chunk):
+    """Хвост видимого имени чанка или `None` (id ещё не родился или хвоста нет): рождать id ради вопроса нельзя."""
+    return custom_tail(chunk.id) if chunk.identifier_generated else None
+
+
 def _triples_equal(left, right):
     return {(area, name): value for area, name, value in left} == {(area, name): value for area, name, value in right}
 
@@ -511,8 +516,13 @@ class KernelActivityManager(KernelSubsystem):
     def kernel_copy_chunk_with_content_atomic(self, chunk, content, *, identifier=None):
         """Копия чанка с другим содержимым (ТЗ `TZ_kernel_message_compare_exchange`): текстовый + `str` — текстовый,
         бинарный + `bytes` — бинарный (новый блок); подсказка типа, расширение и мета — как у исходного, мета с её
-        владельцами переносится как есть (это перенос, не подделка: значения и владельцы не меняются). Хвост имени не
-        наследуется: id — `identifier` или родится при входе в ленту."""
+        владельцами переносится как есть (это перенос, не подделка: значения и владельцы не меняются). Видимое имя — то же
+        (решение архитектора 21.10: модель не должна путаться): новый id с прежним хвостом имени (у исходного без своего
+        хвоста — с его прежним id целиком); id исходного ещё не родился — имени никто не видел, родится свой. Явный
+        `identifier` — по воле вызывающего."""
+        if identifier is None and chunk.identifier_generated:
+            tail = custom_tail(chunk.id)
+            identifier = new_identifier_with_custom_tail(ChunkId, tail if tail is not None else chunk.id.value)
         if isinstance(chunk, TextChunk):
             if not isinstance(content, str):
                 raise TypeError(f'содержимое текстового чанка — str, получено {type(content).__name__}')
@@ -2090,7 +2100,9 @@ class KernelActivityManager(KernelSubsystem):
                 return False, previous_chunks, previous_meta
 
         def apply():
-            chunks = tuple(self._unique_chunk(activity._feed, chunk) for chunk in new_chunks)
+            released = self._released_tails(activity._feed, message, previous_chunks, new_chunks)
+            chunks = tuple(chunk if _tail_of(chunk) in released else self._unique_chunk(activity._feed, chunk)
+                           for chunk in new_chunks)
             message._replace_chunks(chunks)
             if source_meta is not None:
                 return self._merge_meta(message.meta, source_meta, REPLACE_ALL, owner)
@@ -2098,6 +2110,21 @@ class KernelActivityManager(KernelSubsystem):
         self._change(pair, activity, message, pair[0].removeprefix('before_kernel_'), apply, data=True,
                      meta=source_meta is not None)
         return True, previous_chunks, previous_meta
+
+    @staticmethod
+    def _released_tails(feed, message, previous, new):
+        """Хвосты имён, которые освобождает эта замена: их держат в ленте только уходящие из этого сообщения чанки.
+        Новый чанк с таким хвостом встаёт под тем же видимым именем, без ` (2)` (решение архитектора 21.10)."""
+        staying = {id(chunk) for chunk in new}
+        leaving = {_tail_of(chunk) for chunk in previous if id(chunk) not in staying} - {None}
+        if not leaving:
+            return frozenset()
+        for other in feed.messages():
+            for chunk in other.chunks_non_atomic():
+                if other is message and id(chunk) not in staying:
+                    continue
+                leaving.discard(_tail_of(chunk))
+        return frozenset(leaving)
 
     @staticmethod
     def _chunks_argument(chunks, what):

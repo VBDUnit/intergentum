@@ -8,6 +8,7 @@ import threading
 from kernel.activities import (CONTENT_COMPARISON, MESSAGE_CHANGED_EVENTS, ContentComparison, FEED_EDITED,
                                feed_changes)
 from kernel.entities.chunks import TextChunk
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL
 from kernel.events import HandlerResult
@@ -288,3 +289,48 @@ class SurfaceTest(_Case):
             exchanged, _ = message.compare_exchange_content_atomic((TextChunk('m'),), message.chunks_non_atomic())
         self.assertTrue(exchanged)
         self.assertEqual(self.texts(message_id), ['m'])
+
+
+class VisibleNameTest(_Case):
+    """Видимое имя вложения переживает замену содержимого (решение архитектора 21.10): модель не путается."""
+
+    def place(self, chunk):
+        with as_module('tester'):
+            return self.acts.kernel_add_message_atomic(self.root, Message((chunk,), author=self.root))
+
+    def replace_with_copy(self, message_id, content):
+        with as_module('tester'):
+            current = self.chunks(message_id)
+            copy = self.acts.kernel_copy_chunk_with_content_atomic(current[0], content)
+            exchanged, _ = self.acts.kernel_compare_exchange_message_content_atomic(self.root, message_id, (copy,),
+                                                                                    current)
+        self.assertTrue(exchanged)
+        return self.chunks(message_id)[0]
+
+    def test_named_attachment_keeps_its_name(self):
+        with as_module('tester'):
+            image = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                b'\x89PNG', extension='png', identifier=new_identifier_with_custom_tail(ChunkId, 'image'))
+        message_id = self.place(image)
+        self.assertEqual(self.chunks(message_id)[0].visible_name, 'image.png')
+        stored = self.replace_with_copy(message_id, b'\x89PNG other')
+        self.assertEqual(stored.visible_name, 'image.png', 'было image.png — и осталось, без « (2)»')
+        self.assertNotEqual(stored.id, image.id, 'чанк новый — id другой')
+
+    def test_unnamed_chunk_keeps_its_visible_id(self):
+        message_id = self.message('секрет pw')
+        before = self.chunks(message_id)[0].visible_name
+        stored = self.replace_with_copy(message_id, 'секрет [hidden]')
+        self.assertEqual(stored.visible_name, before)
+
+    def test_name_held_elsewhere_in_the_feed_stays_unique(self):
+        with as_module('tester'):
+            image = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                b'img', extension='png', identifier=new_identifier_with_custom_tail(ChunkId, 'photo'))
+        message_id = self.place(image)
+        with as_module('tester'):
+            other = self.acts.kernel_add_message_atomic(self.root, Message((), author=self.root))
+            self.acts.kernel_attach_chunk_by_id_atomic(self.root, other, image.id)
+        stored = self.replace_with_copy(message_id, b'img 2')
+        self.assertEqual(stored.visible_name, 'photo (2).png',
+                         'тот же чанк лежит и в другом сообщении: имя photo.png занято им, копия — с приписью')
