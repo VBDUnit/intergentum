@@ -939,7 +939,8 @@ class ModuleContext:
 
     @atomic_door
     def kernel_get_coarse_time_atomic(self):
-        """Снимок грубых часов ядра (точность ± период `kernel_clock_period_ms`) — без актов, тулу без флага внешнего
+        """Снимок грубых часов ядра `CoarseTime(monotonic, work, tick, period, local)` (точность ± период
+        `kernel_clock_period_ms`; `local` — календарное местное время с поясом) — без актов, тулу без флага внешнего
         взаимодействия доступен. Момент для записи в ленту — актами времени, не отсюда."""
         return self._invoke(self._kernel.clock.kernel_get_coarse_time_atomic)
 

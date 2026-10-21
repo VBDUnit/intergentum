@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "c5c3b6aa11a6b923684e3ca6ae7f697b"
+kernel_hash = "7875d012237de64dbfb543de6017b317"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -71,7 +71,7 @@ kernel_hash = "c5c3b6aa11a6b923684e3ca6ae7f697b"
 "kernel/channels/uplink.py" = "0ee7280c20dd8569921a37075873bd28"
 "kernel/clock/__init__.py" = "ba7b7a366dfed1bee1974489939f00f5"
 "kernel/clock/errors.py" = "92db2d84290e4b31eb53e78dfa9a1863"
-"kernel/clock/manager.py" = "891db9e7f3d8504593c4f80403caddf6"
+"kernel/clock/manager.py" = "b04e855145964184f35afe9f974d9788"
 "kernel/config.py" = "2d1cf4deacec0b382ca103edc75c717c"
 "kernel/entities/__init__.py" = "bae703bf840592ddf6d922e8dcf22f3e"
 "kernel/entities/activity.py" = "7ef3a97ca2134d39c2dc9f1ab1013e61"
@@ -137,7 +137,7 @@ kernel_hash = "c5c3b6aa11a6b923684e3ca6ae7f697b"
 "kernel/lib/wildcards.py" = "77d0820bf4b88f7cda49e6ab914fd217"
 "kernel/lock.py" = "96b71b60f907678dbc6c14a588f2f333"
 "kernel/modules/__init__.py" = "6482a4751f70407c4fe738585f7c0fca"
-"kernel/modules/context.py" = "277665baeaeb1b03c974ac01e22a59ca"
+"kernel/modules/context.py" = "eb5da3a25852607e7ca2a51c85d90f66"
 "kernel/modules/discovery.py" = "a6700bf50609ab7eda75b3a257d71955"
 "kernel/modules/doors.py" = "ea43a18d6f838ac5170b66d6c95972dd"
 "kernel/modules/errors.py" = "5126a376b36da458b362e7002b381e34"
