@@ -168,6 +168,36 @@ class NormalizationPropertiesTest(FuzzCase):
             self.assertEqual(report.calls[0].defects, (), body)
 
 
+class ReferenceYamlTest(FuzzCase):
+    """Вызов, напечатанный эталонной печатью ядра, колея YAML разбирает без потерь и без дефектов (ТЗ
+    `TZ_kernel_cascade_yaml` К7): общий отступ, хвостовые переводы строк, строки из пробелов, табы, `---` в значении."""
+
+    HARD = ('    def f():\n        pass', '    def f():\n        pass\n', 'a\n\n\n', '\n', '\n\nx', '  x',
+            'a\n   \nb', 'line\twith\ttabs\n\tindented by tab', '---\ntitle: x\n---\nbody', '\t', '   \n',
+            '#not a comment\n  # neither', '- not a list\n- item')
+
+    def printed(self, content):
+        from kernel.tools.printing import format_tool_call
+        return format_tool_call('write_file', (('path', 'a.py'), ('content', content)))
+
+    def test_hard_values(self):
+        for content in self.HARD:
+            text = self.printed(content)
+            call = self.check(text).calls
+            self.assertEqual(len(call), 1, repr(text))
+            self.assertEqual(call[0].arguments, (('path', 'a.py'), ('content', content)), repr(text))
+            self.assertEqual(call[0].defects, (), repr(text))
+
+    def test_random_values(self):
+        rng = world.seeded_random(SEED + 6)
+        alphabet = ('a', 'Я', ' ', '  ', '\t', '\n', '\n\n', '-', '#', ':', '|', '---', '"', "'")
+        for _ in range(ROUNDS // 4):
+            content = ''.join(rng.choice(alphabet) for _ in range(rng.randint(1, 24)))
+            calls = self.check(self.printed(content)).calls
+            self.assertEqual(len(calls), 1, repr(content))
+            self.assertEqual(dict(calls[0].arguments).get('content'), content, repr(self.printed(content)))
+
+
 class WorstInputsTest(FuzzCase):
     """Худшие входы ресерча (§2.6б): 199205 байт `[`, `"\\`, `a` — в маркере и без; вложенность 10⁵; тысячи
     маркеров и вызовов в одном сообщении. Заканчиваются отчётом; время — в медленном слое."""
