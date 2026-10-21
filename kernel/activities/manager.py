@@ -807,6 +807,7 @@ class KernelActivityManager(KernelSubsystem):
         room_id = emitter.id if isinstance(emitter, RoomActivity) else emitter.room_id
         tools = self._tools
         tool = tools.resolve_for_launch(params.tool_name)
+        params = tools.with_defaults(tool, params)
         if tool.is_room_tool:
             payload, isolation, arguments = tools.room_call_parameters(tool, params)
             if payload is None:
@@ -845,6 +846,8 @@ class KernelActivityManager(KernelSubsystem):
         tools = self._tools
         tool_rooted = isinstance(root_params, ToolLaunchParams)
         root_tool = tools.resolve_root_tool(root_params.tool_name) if tool_rooted else None
+        if tool_rooted:
+            root_params = tools.with_defaults(root_tool, root_params)
         events = CREATE_TOOL_ROOM if tool_rooted else CREATE_AGENT_ROOM
         caller = _identity()
         emitter_id = emitter.id if emitter is not None else None

@@ -763,6 +763,18 @@ class KernelToolManager(KernelSubsystem):
                                      f'под «{PAYLOAD_ARGUMENT}» нет')
         return given
 
+    @staticmethod
+    def with_defaults(tool, params):
+        """Параметры запуска с умолчаниями (ТЗ `TZ_kernel_settings_live` К2): необязательный аргумент с умолчанием,
+        не переданный вызовом (имя без регистра), дописывается в конец пар — дальше он идёт в запись активности,
+        первое сообщение и тело как переданный. Переданное значение не трогается."""
+        given = {name.casefold() for name, _value in params.arguments}
+        missing = tuple((argument.name, argument.default) for argument in tool.arguments
+                        if argument.default is not None and argument.name not in given)
+        if not missing:
+            return params
+        return dataclasses.replace(params, arguments=tuple(params.arguments) + missing)
+
     def masked_arguments(self, tool, arguments):
         """Аргументы для записи активности и первого сообщения: секреты — заглушкой по регистрации (`masked_pairs`)."""
         return self.masked_pairs(tool.secret_names, arguments)
