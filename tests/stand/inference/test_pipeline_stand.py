@@ -6,7 +6,7 @@
 from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS, added_messages, feed_changes
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
-from kernel.entities.meta import AREA_GLOBAL
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from tests.stand.inference._support import A, InferenceStandCase, TESTER, as_module
 
 
@@ -41,6 +41,20 @@ class GateTest(InferenceStandCase):
                  meta=((AREA_GLOBAL, 'inference.author_override', 'user'),))
         await self.settle(agent)
         self.assertEqual(self.request()['messages'][-1], {'role': 'user', 'content': 'поправь вызов'})
+
+    async def test_inserted_reply_with_author_override_wakes_the_agent(self):
+        # Распознаватель ставит ответ на вызов под самим вызовом — дверью «вставить после», не добавлением в конец:
+        # заполненный отказ (автор — агент, пометка — маркер результата тула) будит агента так же, как добавленный.
+        agent = self.agent()
+        await self.quiet()
+        call_id = self.add(agent, 'tool: secret_op', author=agent)
+        refusal = Message((TextChunk('нет права на secret_op'),), author=agent)
+        with as_module('recognizer'):
+            refusal.meta.set(AREA_GLOBAL, 'inference.author_override', 'tool')
+            refusal.meta.set(AREA_SEMILOCAL, 'answer', True)
+            self.acts.kernel_insert_message_after_atomic(agent, call_id, refusal)
+        await self.settle(agent)
+        self.assertEqual(len(self.requests), 1)
 
     async def test_author_override_naming_the_agent_is_the_agent(self):
         # Второй слой — тот же, что без пометки: автор (затенённый) — сам агент → не будит.
