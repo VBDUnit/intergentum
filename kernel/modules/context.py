@@ -108,6 +108,7 @@ KERNEL_ONLY_DOORS = frozenset((
 #: прерывание ожидания снятия паузы — выгрузка самого модуля (ТЗ 1.15з, вердикт 5); доклад об ошибке — без виновника в
 #: аргументах: виновник — сам модуль (080 §1: «поймал чужое исключение, доложил, продолжил»; заход 1.16).
 CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_settings_atomic',
+                                  'kernel_accept_module_settings_atomic',
                                   'kernel_update_module_settings_async', 'kernel_register_public_function_atomic',
                                   'kernel_unregister_public_function_atomic', 'kernel_spawn_task_non_atomic',
                                   'kernel_wait_world_resumed_async', 'kernel_report_error_atomic',
@@ -228,6 +229,12 @@ class ModuleContext:
     def kernel_get_module_settings_atomic(self, schema=None):
         """Настройки своего модуля: копия без секций ядра либо экземпляр `schema` через валидатор ядра."""
         return self._invoke(self._manager.kernel_get_module_settings_atomic, self._name, schema)
+
+    @atomic_door
+    def kernel_accept_module_settings_atomic(self, values):
+        """Принять новые значения своих настроек (из события `module_settings_changed_atomic`): копия ядра, которую
+        отдаёт `kernel_get_module_settings_atomic`, становится ими; секции ядра остаются ядра."""
+        return self._invoke(self._manager.kernel_accept_module_settings_atomic, self._name, values)
 
     @async_door
     async def kernel_read_settings_text_async(self, target):

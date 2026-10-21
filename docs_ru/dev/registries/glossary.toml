@@ -2,6 +2,7 @@
 # Генерируется вместе с GLOSSARY.md; руками не править.
 
 kernel_function = [
+    "kernel_accept_module_settings_atomic",
     "kernel_account_cold_read_atomic",
     "kernel_act_exists_atomic",
     "kernel_activities_exist_by_text_atomic",
@@ -1006,6 +1007,7 @@ event_semantic = [
     "global_var_read_non_atomic",
     "module_loaded_atomic",
     "module_loading_atomic",
+    "module_settings_changed_atomic",
     "module_unloaded_atomic",
     "module_unloading_atomic",
     "snapshot_loaded_atomic",
@@ -1984,14 +1986,14 @@ module = [
 ]
 
 [counts]
-kernel_function = 322
+kernel_function = 323
 kernel_class = 30
 global_variable = 5
 act = 123
 assertion = 202
 effector = 37
 tool = 239
-event_semantic = 43
+event_semantic = 44
 event_derived = 156
 event_module = 17
 meta_key = 83

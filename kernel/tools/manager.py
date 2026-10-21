@@ -63,6 +63,7 @@ from sync.async_floor import AsyncAutoResetEvent
 from sync.tasks import TaskHandle
 from sync.busy_cell import BusyCell
 from sync.collections_concurrent import ConcurrentDict
+from sync.collections_rw import ReadWriteDict
 from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before, wait_idle_async
 from sync.timers import AsyncPeriodicTimer
 
@@ -170,7 +171,9 @@ class KernelToolManager(KernelSubsystem):
         #: Опубликованные снимки реестров (casefold → …): подменяются целиком под `KernelLock`, читаются безлоково.
         self._state = ConcurrentDict('tools.state')
         self._executions = ConcurrentDict('tools.executions')
-        self._overrides = {}                   # модуль → {имя тула → секунды} (оператор, `[tool_timeouts]`; шов 1.13)
+        #: Модуль → {имя тула → секунды} (оператор, `[tool_timeouts]`; шов 1.13); меняется и на ходу (наблюдатель
+        #: настроек менеджера модулей, ТЗ `TZ_kernel_settings_live` К3) — RW-словарь слоя.
+        self._overrides = ReadWriteDict('tools.timeout_overrides')
         self._tick = settings.tools_timeout_tick
         self._quantum = settings.tools_wait_quantum
         self._changes = AsyncAutoResetEvent(name='tools.changes')
@@ -238,8 +241,8 @@ class KernelToolManager(KernelSubsystem):
         return state if found else None
 
     def _effective_timeout(self, tool):
-        overrides = self._overrides.get(tool.owner)
-        if overrides and tool.name in overrides:
+        found, overrides = self._overrides.try_get(tool.owner)
+        if found and tool.name in overrides:
             return overrides[tool.name]
         return tool.default_timeout
 
@@ -536,11 +539,12 @@ class KernelToolManager(KernelSubsystem):
 
     def set_module_timeout_overrides(self, module, overrides):
         """Служебный шов для менеджера модулей (приложение 1.10 §12): переопределения оператора из `[tool_timeouts]`
-        модуля; действуют только на новые вызовы. Зовётся при загрузке модуля, до его `init`."""
+        модуля; действуют только на новые вызовы. Зовётся при загрузке модуля, до его `init`, и при изменении файла
+        настроек на ходу (наблюдатель менеджера модулей)."""
         checked = {}
         for tool_name, seconds in dict(overrides).items():
             checked[gates.check_name(tool_name)] = gates.check_timeout(tool_name, seconds, 'переопределение таймаута')
-        self._overrides[identity_of(module)] = checked
+        self._overrides.set(identity_of(module), checked)
 
     def _tools_of(self, identity):
         return tuple(tool for tool in self._registry.values() if tool.owner == identity)

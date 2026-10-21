@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Настройки на ходу (ТЗ `TZ_kernel_settings_live` К3; решение архитектора 21.10): ядро следит за `settings.toml`
+загруженных модулей и своим `global_settings.toml`, на изменение выпускает событие «настройки модуля X изменены» и
+ничего не подменяет само — модуль решает, принять ли (дверь «принял»); копия ядра — «с чем модуль работает». Секция
+`[tool_timeouts]` — ядра: таймауты тулов меняются без перезапуска.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import dataclasses
+import os
+
+from kernel.events import FORM_SYNC
+from kernel.launch_config import LaunchConfiguration
+from kernel.modules import MODULE_SETTINGS_CHANGED
+from tests._support import world
+from tests._support.frames import as_module
+from tests._support.waiting import wait_until_async
+from tests.contract.kernel.modules_manager._support import (ModulesAsyncContractCase, module_state, set_dir,
+                                                            writable_set_folder)
+
+MODULE = 'settings_writable'
+PERIOD_MS = 50
+
+
+@dataclasses.dataclass
+class Limits:
+    max_items: int = 0
+    ratio: float = 0.0
+    label: str = ''
+    tags: list[str] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class Settings:
+    limits: Limits = dataclasses.field(default_factory=Limits)
+
+
+KERNEL_SETTINGS_TEXT = 'kernel_language = "ru"\ndebug = "minimal"\n'
+
+
+class LiveSettingsCase(ModulesAsyncContractCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.folder = writable_set_folder('settings_write')
+        world.copy_tree(set_dir('settings_write'), self.folder, dirs_exist_ok=True)
+        self.kernel_path = os.path.join(self.folder, 'global_settings.toml')
+        world.write_text(self.kernel_path, KERNEL_SETTINGS_TEXT)
+        self.kernel = self.make_modules_kernel(launch=LaunchConfiguration(settings_path=self.kernel_path),
+                                               kernel_language='ru', kernel_clock_period_ms=PERIOD_MS)
+        self.kernel.modules.kernel_load_modules_non_atomic(self.folder, {})
+        self.kernel.kernel_attach_event_loop_non_atomic()
+        self.ctx = module_state(MODULE).CTX
+        self.path = os.path.join(self.folder, MODULE, 'settings.toml')
+        self.events = []
+        with as_module('tester'):
+            self.kernel.events.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, self.events.append, FORM_SYNC)
+
+    def edit(self, old, new, path=None):
+        path = path or self.path
+        text = world.read_text(path)
+        self.assertIn(old, text)
+        world.write_text(path, text.replace(old, new))
+
+    async def changed(self, module=MODULE, count=1):
+        await wait_until_async(lambda: len([e for e in self.events if e.module == module]) >= count)
+        return [e for e in self.events if e.module == module][count - 1]
+
+
+class WatchTest(LiveSettingsCase):
+    async def test_hand_edit_raises_the_event_and_the_copy_stays(self):
+        self.edit('max_items = 3', 'max_items = 1992')
+        event = await self.changed()
+        self.assertEqual(event.values['limits']['max_items'], 1992)
+        self.assertIn('limits.max_items', event.changed)
+        self.assertNotIn('module', event.values, 'секции ядра в нагрузку не едут')
+        self.assertEqual(self.ctx.kernel_get_module_settings_atomic()['limits']['max_items'], 3,
+                         'ядро само копию не подменяет — модуль решает')
+
+    async def test_accept_replaces_the_copy(self):
+        self.edit('max_items = 3', 'max_items = 905')
+        event = await self.changed()
+        self.ctx.kernel_accept_module_settings_atomic(event.values)
+        self.assertEqual(self.ctx.kernel_get_module_settings_atomic()['limits']['max_items'], 905)
+
+    async def test_values_are_checked_by_the_module_schema(self):
+        self.edit('max_items = 3', 'max_items = 7')
+        event = await self.changed()
+        self.assertEqual(event.validated(Settings).limits.max_items, 7)
+
+    async def test_door_write_raises_the_event_too(self):
+        await self.ctx.kernel_update_module_settings_async({('limits', 'max_items'): 19})
+        event = await self.changed()
+        self.assertEqual(event.values['limits']['max_items'], 19)
+        self.assertEqual(self.ctx.kernel_get_module_settings_atomic()['limits']['max_items'], 3,
+                         'дверь записи пишет файл, принимает модуль')
+
+    async def test_broken_toml_warns_without_an_event(self):
+        self.edit('max_items = 3', 'max_items = = 3')
+        await wait_until_async(lambda: self.notifications(self.kernel, code='modules.settings_unreadable'))
+        self.assertEqual(self.events, [])
+
+    async def test_passport_section_edit_warns_without_an_event(self):
+        self.edit('name = "settings_writable"', 'name = "settings_writable"\npriority = 5')
+        await wait_until_async(lambda: self.notifications(self.kernel, code='modules.settings_passport_changed'))
+        self.assertEqual(self.events, [])
+
+
+class ToolTimeoutsLiveTest(LiveSettingsCase):
+    async def test_tool_timeout_changes_without_restart(self):
+        async def body(**kwargs):
+            return 'done'
+        with as_module(MODULE):
+            self.kernel.tools.kernel_register_tool_atomic('sleeper', body, {'ru': 'тул', 'en': 'tool'},
+                                                          default_timeout=0)
+        self.assertEqual(self.kernel.tools.kernel_get_tool_info_atomic('sleeper').effective_timeout, 7)
+        self.edit('sleeper = 7', 'sleeper = 92')
+        await wait_until_async(
+            lambda: self.kernel.tools.kernel_get_tool_info_atomic('sleeper').effective_timeout == 92)
+
+
+class KernelFileTest(LiveSettingsCase):
+    async def test_kernel_file_edit_applies_live_and_raises_the_event(self):
+        self.edit('debug = "minimal"', 'debug = "off"', self.kernel_path)
+        event = await self.changed('kernel')
+        self.assertIn('debug', event.changed)
+        self.assertEqual(self.kernel.settings.debug, 'off', 'класс live — применён сразу')
+
+    async def test_kernel_restart_class_goes_to_pending(self):
+        self.edit('kernel_language = "ru"', 'kernel_language = "en"', self.kernel_path)
+        await self.changed('kernel')
+        self.assertEqual(self.kernel.config.kernel_config_pending_atomic(), {'kernel_language': 'en'})

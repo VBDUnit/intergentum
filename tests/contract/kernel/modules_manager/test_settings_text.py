@@ -99,14 +99,15 @@ tags = ["a", "b"]
 sleeper = 9
 '''
 
-    async def test_whole_text_is_written_and_the_cache_follows(self):
+    async def test_whole_text_is_written_and_the_copy_waits_for_the_module(self):
         outcome = await self.modules.kernel_write_settings_text_async('settings_writable', self.NEW_TEXT)
         self.assertIsInstance(outcome, SettingsWriteOutcome)
         self.assertEqual(self._text(), self.NEW_TEXT)
         self.assertEqual(outcome.applied, ())
         self.assertEqual(set(outcome.pending), {'limits.max_items', 'tool_timeouts.sleeper'})
         self.assertEqual(outcome.refused, ())
-        self.assertEqual(self.ctx.kernel_get_module_settings_atomic()['limits']['max_items'], 1992, 'кеш обновлён')
+        self.assertEqual(self.ctx.kernel_get_module_settings_atomic()['limits']['max_items'], 3,
+                         'копию ядро само не подменяет: модуль принимает по событию изменения файла (К3)')
         got = await self.modules.kernel_read_settings_text_async('settings_writable')
         self.assertTrue(got.changed_since_start)
         self.assertEqual(got.stamp, outcome.stamp, 'штамп ответа — штамп записанного файла')
@@ -162,7 +163,7 @@ sleeper = 9
                              self.modules.kernel_write_settings_text_async('settings_writable', b))
         self.assertIn(self._text(), (a, b))
         parsed = tomllib.loads(self._text())
-        self.assertEqual(parsed['limits']['max_items'], self.ctx.kernel_get_module_settings_atomic()['limits']['max_items'])
+        self.assertIn(parsed['limits']['max_items'], (1992, 905), 'в файле — одна из двух записей целиком')
 
     async def test_context_door_writes_too(self):
         await self.ctx.kernel_write_settings_text_async('settings_writable', self.NEW_TEXT)
