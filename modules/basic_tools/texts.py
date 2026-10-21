@@ -52,6 +52,13 @@ BANK = {
     'no_other_worlds': {'ru': 'других миров нет', 'en': 'no other worlds'},
     'world_count': {'ru': '{world}: {count}', 'en': '{world}: {count}'},
     'worlds_unanswered': {'ru': 'не ответили за {seconds} с: {silent}', 'en': 'did not answer within {seconds} s: {silent}'},
+    # --- фоновый запуск ---
+    'started': {'ru': 'запущено: {tool}, активность {child}; результат придёт позже',
+                'en': 'started: {tool}, activity {child}; the result arrives later'},
+    'started_before': {'ru': 'запущено раньше: вызов {tool} уже в собственной ленте, повтора нет',
+                       'en': 'started earlier: the call of {tool} is already in the own feed, not repeated'},
+    'not_started': {'ru': 'вызов {tool} передан, но тул пока не запущен; ответ на вызов: {answer}',
+                    'en': 'the call of {tool} is handed over, but the tool is not started yet; answer to the call: {answer}'},
     # --- ожидание ---
     'already_finished': {'ru': 'активность {target} уже завершена', 'en': 'activity {target} has already finished'},
     'not_agent': {'ru': '{target} — не агент (wait_agent ждёт агентов)', 'en': '{target} is not an agent (wait_agent waits for agents)'},
