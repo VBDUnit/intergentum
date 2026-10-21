@@ -169,6 +169,27 @@ class Message(MutableObjectWithSubscribers):
         return binding.manager.kernel_replace_message_content_atomic(binding.activity_id, self.id, source_message,
                                                                      meta_mode, expected_generation=expected_generation)
 
+    def compare_exchange_content_atomic(self, new_chunks, comparand_chunks, *, comparison=None):
+        """«Сравнить и заменить» чанки; `comparison=None` — сравнение по умолчанию (всё, кроме тождества)."""
+        binding = self._bound()
+        return binding.manager.kernel_compare_exchange_message_content_atomic(binding.activity_id, self.id, new_chunks,
+                                                                              comparand_chunks, comparison=comparison)
+
+    def compare_exchange_content_and_meta_atomic(self, new_chunks, comparand_chunks, new_meta, comparand_meta, *,
+                                                 comparison=None):
+        binding = self._bound()
+        return binding.manager.kernel_compare_exchange_message_content_and_meta_atomic(
+            binding.activity_id, self.id, new_chunks, comparand_chunks, new_meta, comparand_meta, comparison=comparison)
+
+    def exchange_content_atomic(self, new_chunks):
+        binding = self._bound()
+        return binding.manager.kernel_exchange_message_content_atomic(binding.activity_id, self.id, new_chunks)
+
+    def exchange_content_and_meta_atomic(self, new_chunks, new_meta):
+        binding = self._bound()
+        return binding.manager.kernel_exchange_message_content_and_meta_atomic(binding.activity_id, self.id,
+                                                                               new_chunks, new_meta)
+
     def remove_atomic(self, *, expected_generation=None):
         """Убрать себя из ленты; объект остаётся живым у держателей с флагом `is_deleted`."""
         binding = self._bound()

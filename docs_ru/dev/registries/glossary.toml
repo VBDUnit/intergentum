@@ -45,10 +45,13 @@ kernel_function = [
     "kernel_collect_leaked_holds_atomic",
     "kernel_collect_messages_ascending_atomic",
     "kernel_commit_block_temperature_atomic",
+    "kernel_compare_exchange_message_content_and_meta_atomic",
+    "kernel_compare_exchange_message_content_atomic",
     "kernel_concatenate_text_chunks_atomic",
     "kernel_config_async",
     "kernel_config_pending_atomic",
     "kernel_configure_room_root_atomic",
+    "kernel_copy_chunk_with_content_atomic",
     "kernel_create_agent_activity_atomic",
     "kernel_create_agent_room_atomic",
     "kernel_create_binary_chunk_from_bytes_atomic",
@@ -101,6 +104,8 @@ kernel_function = [
     "kernel_emit_lazy_non_atomic",
     "kernel_emit_non_atomic",
     "kernel_event_kind_exists_atomic",
+    "kernel_exchange_message_content_and_meta_atomic",
+    "kernel_exchange_message_content_atomic",
     "kernel_expand_includes_async",
     "kernel_expand_includes_non_atomic",
     "kernel_find_activity_anywhere_long_atomic",
@@ -1979,7 +1984,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 317
+kernel_function = 322
 kernel_class = 30
 global_variable = 5
 act = 123
@@ -1993,4 +1998,4 @@ meta_key = 83
 setting = 432
 notification = 208
 module = 43
-conflicts = 40
+conflicts = 45

@@ -811,6 +811,35 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_replace_feed_range_atomic, activity_id, from_message_id, to_message_id, new_messages)
 
     @atomic_door
+    def kernel_compare_exchange_message_content_atomic(self, activity_id, message_id, new_chunks, comparand_chunks, *,
+                                                       comparison=None):
+        return self._invoke(self._kernel.activities.kernel_compare_exchange_message_content_atomic, activity_id,
+                            message_id, new_chunks, comparand_chunks, comparison=comparison)
+
+    @atomic_door
+    def kernel_compare_exchange_message_content_and_meta_atomic(self, activity_id, message_id, new_chunks,
+                                                                comparand_chunks, new_meta, comparand_meta, *,
+                                                                comparison=None):
+        return self._invoke(self._kernel.activities.kernel_compare_exchange_message_content_and_meta_atomic,
+                            activity_id, message_id, new_chunks, comparand_chunks, new_meta, comparand_meta,
+                            comparison=comparison)
+
+    @atomic_door
+    def kernel_exchange_message_content_atomic(self, activity_id, message_id, new_chunks):
+        return self._invoke(self._kernel.activities.kernel_exchange_message_content_atomic, activity_id, message_id,
+                            new_chunks)
+
+    @atomic_door
+    def kernel_exchange_message_content_and_meta_atomic(self, activity_id, message_id, new_chunks, new_meta):
+        return self._invoke(self._kernel.activities.kernel_exchange_message_content_and_meta_atomic, activity_id,
+                            message_id, new_chunks, new_meta)
+
+    @atomic_door
+    def kernel_copy_chunk_with_content_atomic(self, chunk, content, *, identifier=None):
+        return self._invoke(self._kernel.activities.kernel_copy_chunk_with_content_atomic, chunk, content,
+                            identifier=identifier)
+
+    @atomic_door
     def kernel_replace_message_content_atomic(self, activity_id, message_id, source_message, meta_mode, *,
                                               expected_generation=None):
         return self._invoke(self._kernel.activities.kernel_replace_message_content_atomic, activity_id, message_id,

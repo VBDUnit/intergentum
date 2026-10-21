@@ -40,7 +40,8 @@ from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MER
                                      PUBLIC_REPLACE_REST_MERGE, REPLACE_ALL, ActivityDeletePayload, ActivityPayload,
                                      FEED_EDITED, FEED_INSERTED, FEED_REMOVED, FeedChange, MessageChangePayload,
                                      MetaChangePayload,
-                                     MessagePayload, MessagesPayload, MetaMergeReport, first_message_parts)
+                                     MessagePayload, MessagesPayload, MetaMergeReport, CONTENT_COMPARISON,
+                                     ContentComparison, chunks_equal, first_message_parts)
 from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
                            long_atomic_operation, tighten_deadline)
 from kernel.entities import epoch as world_epoch
@@ -52,7 +53,7 @@ from kernel.entities.feed import Feed, FeedSnapshot
 from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
                                          ToolActivityId, custom_tail, new_identifier_with_custom_tail)
 from kernel.entities.message import ChunkStub, Message, MessageSnapshot
-from kernel.entities.meta import (AREA_GLOBAL, CARRIER_ACTIVITY, CARRIER_CHUNK, CARRIER_MESSAGE, OP_REPLACE_OWN,
+from kernel.entities.meta import (AREA_GLOBAL, CARRIER_ACTIVITY, CARRIER_CHUNK, CARRIER_MESSAGE, DOOR_DETACHED, OP_REPLACE_OWN,
                                   OP_SET, OP_TRY_DELETE, Meta, MetaMutation, meta_route, set_leak_reporter,
                                   set_meta_route)
 from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, MessagePredicate, SearchOptions,
@@ -79,6 +80,11 @@ ADD_MULTI = declare_operation_events('kernel_add_multi_messages_atomic')
 INSERT_AFTER = declare_operation_events('kernel_insert_message_after_atomic')
 INSERT_AT = declare_operation_events('kernel_insert_message_at_atomic')
 REPLACE_CONTENT = declare_operation_events('kernel_replace_message_content_atomic')
+#: «Сравнить и заменить» содержимое сообщения (ТЗ `TZ_kernel_message_compare_exchange`): у каждой двери — своя пара.
+COMPARE_EXCHANGE_CONTENT = declare_operation_events('kernel_compare_exchange_message_content_atomic')
+COMPARE_EXCHANGE_CONTENT_META = declare_operation_events('kernel_compare_exchange_message_content_and_meta_atomic')
+EXCHANGE_CONTENT = declare_operation_events('kernel_exchange_message_content_atomic')
+EXCHANGE_CONTENT_META = declare_operation_events('kernel_exchange_message_content_and_meta_atomic')
 REPLACE_OR_ADD = declare_operation_events('kernel_replace_or_add_message_atomic')
 REPLACE_RANGE = declare_operation_events('kernel_replace_feed_range_atomic')
 REPLACE_BY_META = declare_operation_events('kernel_replace_messages_by_meta_atomic')
@@ -114,7 +120,9 @@ MESSAGE_ADDED_EVENTS = (ADD[1], ADD_IF_ABSENT[1], ADD_MULTI[1], REPLACE_OR_ADD[1
 #: виду нагрузки). Замена зеркала целиком — не здесь: её применил собеседник, обратно она не едет.
 MESSAGE_CHANGED_EVENTS = (INSERT_AFTER[1], INSERT_AT[1], REPLACE_CONTENT[1], REPLACE_OR_ADD[1], REPLACE_RANGE[1],
                           REPLACE_BY_META[1], REPLACE_BY_INDEXES[1], REMOVE[1], APPEND_CHUNK[1], INSERT_CHUNK[1],
-                          REMOVE_CHUNK[1], ATTACH_CHUNK[1], CHANGE_META[1], CONCATENATE[1], CHANGE_CHUNK_META[1])
+                          REMOVE_CHUNK[1], ATTACH_CHUNK[1], CHANGE_META[1], CONCATENATE[1], CHANGE_CHUNK_META[1],
+                          COMPARE_EXCHANGE_CONTENT[1], COMPARE_EXCHANGE_CONTENT_META[1], EXCHANGE_CONTENT[1],
+                          EXCHANGE_CONTENT_META[1])
 def feed_changes(payload):
     """Пары `(activity_id, FeedChange)` события из `MESSAGE_CHANGED_EVENTS`, в порядке операции. Один разбор на всех
     подписчиков: правка сообщения (нагрузка изменения) — конечный вид; удаление и вставка (нагрузка сообщения) — по
@@ -184,6 +192,16 @@ class _MessageBinding:
         self.manager = manager
         self.activity_id = activity_id
         self.message_id = message_id
+
+
+def _writable_triples(meta, owner):
+    """Мета, которую `owner` вправе писать, тройками `(область, имя, значение)`: глобальное и своё."""
+    return tuple((key.area, key.name, value) for key, value in meta.all_pairs_raw()
+                 if key.area == AREA_GLOBAL or key.owner == owner)
+
+
+def _triples_equal(left, right):
+    return {(area, name): value for area, name, value in left} == {(area, name): value for area, name, value in right}
 
 
 class KernelActivityManager(KernelSubsystem):
@@ -488,6 +506,29 @@ class KernelActivityManager(KernelSubsystem):
         return activity.id, activity.room_id
 
     # --- создание чанков (бинарный чанк рождается только здесь: блок — internal) ---
+
+    @atomic_operation('activities.copy_chunk_with_content')
+    def kernel_copy_chunk_with_content_atomic(self, chunk, content, *, identifier=None):
+        """Копия чанка с другим содержимым (ТЗ `TZ_kernel_message_compare_exchange`): текстовый + `str` — текстовый,
+        бинарный + `bytes` — бинарный (новый блок); подсказка типа, расширение и мета — как у исходного, мета с её
+        владельцами переносится как есть (это перенос, не подделка: значения и владельцы не меняются). Хвост имени не
+        наследуется: id — `identifier` или родится при входе в ленту."""
+        if isinstance(chunk, TextChunk):
+            if not isinstance(content, str):
+                raise TypeError(f'содержимое текстового чанка — str, получено {type(content).__name__}')
+            copy = TextChunk(content, type_hint=chunk.type_hint, extension=chunk.extension, identifier=identifier)
+        elif isinstance(chunk, BinaryChunk):
+            if not isinstance(content, (bytes, bytearray, memoryview)):
+                raise TypeError(f'содержимое бинарного чанка — bytes, получено {type(content).__name__}')
+            block = self._blocks.kernel_create_block_from_bytes_atomic(bytes(content))
+            copy = BinaryChunk(block, self._blocks, type_hint=chunk.type_hint, extension=chunk.extension,
+                               identifier=identifier)
+        else:
+            raise TypeError(f'чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
+        pairs = chunk.meta.all_pairs_raw()
+        if pairs:
+            copy.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
+        return copy
 
     @atomic_operation('activities.create_binary_chunk')
     def kernel_create_binary_chunk_from_bytes_atomic(self, data, *, type_hint=None, extension='bin', want_cold=False,
@@ -1992,6 +2033,93 @@ class KernelActivityManager(KernelSubsystem):
             self._merge_meta_dry_run(message.meta, source_message.meta, owner)
         return self._change(REPLACE_CONTENT, activity, message, f'replace content ({meta_mode})', apply,
                             data=True, meta=meta_mode != KEEP_META)
+
+    @atomic_operation('activities.compare_exchange_message_content')
+    def kernel_compare_exchange_message_content_atomic(self, activity_id, message_id, new_chunks, comparand_chunks, *,
+                                                       comparison=None):
+        """Заменить чанки сообщения на `new_chunks`, если текущие равны образцу по `comparison` → `(заменено,
+        прежние_чанки)`; не равны — ничего не меняется, событий нет (ТЗ `TZ_kernel_message_compare_exchange`).
+        `comparison=None` — `CONTENT_COMPARISON` (всё, кроме тождества)."""
+        exchanged, chunks, _meta = self._exchange_content(COMPARE_EXCHANGE_CONTENT, activity_id, message_id, new_chunks,
+                                                          comparand_chunks, None, None, comparison)
+        return exchanged, chunks
+
+    @atomic_operation('activities.compare_exchange_message_content_and_meta')
+    def kernel_compare_exchange_message_content_and_meta_atomic(self, activity_id, message_id, new_chunks,
+                                                                comparand_chunks, new_meta, comparand_meta, *,
+                                                                comparison=None):
+        """Равны образцу и чанки, и мета — заменить и то, и другое одной операцией → `(заменено, прежние_чанки,
+        прежняя_мета)`. Мета — тройки `(область, ключ, значение)` того, что вызывающий вправе писать (глобальное, своё
+        полулокальное и локальное); чужое закрытое не сравнивается и остаётся как было."""
+        return self._exchange_content(COMPARE_EXCHANGE_CONTENT_META, activity_id, message_id, new_chunks,
+                                      comparand_chunks, new_meta, comparand_meta, comparison)
+
+    @atomic_operation('activities.exchange_message_content')
+    def kernel_exchange_message_content_atomic(self, activity_id, message_id, new_chunks):
+        """Заменить чанки сообщения безусловно → прежние чанки."""
+        return self._exchange_content(EXCHANGE_CONTENT, activity_id, message_id, new_chunks, None, None, None,
+                                      CONTENT_COMPARISON)[1]
+
+    @atomic_operation('activities.exchange_message_content_and_meta')
+    def kernel_exchange_message_content_and_meta_atomic(self, activity_id, message_id, new_chunks, new_meta):
+        """Заменить безусловно чанки и мету, которую вызывающий вправе писать → `(прежние_чанки, прежняя_мета)`."""
+        return self._exchange_content(EXCHANGE_CONTENT_META, activity_id, message_id, new_chunks, None, new_meta, None,
+                                      CONTENT_COMPARISON)[1:]
+
+    def _exchange_content(self, pair, activity_id, message_id, new_chunks, comparand_chunks, new_meta, comparand_meta,
+                          comparison):
+        """Общее тело четырёх дверей: сравнение с образцом (если он дан) и замена одной операцией `_change`."""
+        if comparison is None:
+            comparison = CONTENT_COMPARISON
+        if not isinstance(comparison, ContentComparison):
+            raise TypeError(f'сравнение — ContentComparison, получено {type(comparison).__name__}')
+        activity = self._activity(activity_id)
+        message = self._message(activity, message_id)
+        new_chunks = self._chunks_argument(new_chunks, 'новые чанки')
+        owner = _identity()
+        source_meta = self._detached_meta(new_meta, 'новая мета') if new_meta is not None else None
+        previous_chunks = message.chunks_non_atomic()
+        previous_meta = _writable_triples(message.meta, owner)
+        if comparand_chunks is not None:
+            comparand_chunks = self._chunks_argument(comparand_chunks, 'образец чанков')
+            equal = chunks_equal(previous_chunks, comparand_chunks, comparison)
+            if equal and comparand_meta is not None:
+                expected = _writable_triples(self._detached_meta(comparand_meta, 'образец меты'), owner)
+                equal = _triples_equal(previous_meta, expected)
+            if not equal:
+                return False, previous_chunks, previous_meta
+
+        def apply():
+            chunks = tuple(self._unique_chunk(activity._feed, chunk) for chunk in new_chunks)
+            message._replace_chunks(chunks)
+            if source_meta is not None:
+                return self._merge_meta(message.meta, source_meta, REPLACE_ALL, owner)
+            return None
+        self._change(pair, activity, message, pair[0].removeprefix('before_kernel_'), apply, data=True,
+                     meta=source_meta is not None)
+        return True, previous_chunks, previous_meta
+
+    @staticmethod
+    def _chunks_argument(chunks, what):
+        if not isinstance(chunks, (tuple, list)):
+            raise TypeError(f'{what} — кортеж чанков, получено {type(chunks).__name__}')
+        for chunk in chunks:
+            if not isinstance(chunk, Chunk):
+                raise TypeError(f'{what}: чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
+        return tuple(chunks)
+
+    @staticmethod
+    def _detached_meta(triples, what):
+        """Тройки `(область, ключ, значение)` → словарь вне сущностей с владельцем-вызывающим (проверка имён и
+        значений — обычной записью словаря; чужого владельца так не положить)."""
+        if not isinstance(triples, (tuple, list)):
+            raise TypeError(f'{what} — кортеж троек (область, ключ, значение), получено {type(triples).__name__}')
+        meta = Meta(DOOR_DETACHED)
+        for item in triples:
+            if not isinstance(item, tuple) or len(item) != 3:
+                raise TypeError(f'{what}: элемент — тройка (область, ключ, значение), получено {item!r}')
+            meta.set(*item)
+        return meta
 
     @staticmethod
     def _merge_plan(target, source_meta, owner):
