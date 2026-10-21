@@ -1,15 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Ответ на найденные вызовы (ТЗ 2.3 §2.6–§2.11) — продолжение синхронного обработчика, под тем же замком.
+"""Ответ на найденные вызовы (ТЗ 2.3 §2.5–§2.11, §2.16) — продолжение синхронного обработчика, под тем же замком.
 
-Для каждого вызова по порядку: точное имя тула — права (без права — отказ, не подмена на похожий) → похожесть на
-доступные тулы → исход на плоскости (картинка с маркером или без) → зона (закрытое рассуждение, цитата, блок кода с
-программой — не исполнять без спроса) → исполнение: аргументы по схеме, вложения, создание инструментальной активности
-и слот под вызовом той же операцией; иначе — заполненный отказ на месте ответа. n вызовов — n ответов подряд. Потуга
-(маркер есть, разобрать нельзя) — отказ с просьбой переписать. В конце — секреты: у каждого вызова, чей тул известен
-(исполнен или отказан), секретные значения прячутся в ленте до выхода из обработчика (`secret_args`, §2.8); затем сообщение
+Сначала каждый вызов разбирается сам по себе: точное имя тула — права (без права — отказ, не подмена на похожий) →
+похожесть на доступные тулы → исход на плоскости (картинка с маркером или без) → зона (закрытое рассуждение, цитата,
+блок кода с программой — не исполнять без спроса). Потом — цепочки (концепт «Тулы высшего порядка»): тул с
+`wraps_next_call` съедает следующий вызов той же зоны как нагрузку, правоассоциативно; цепочка — один вызов и один ответ,
+исполняется, только если исполнимо каждое звено; обёртка без нагрузки и цепочка длиннее предела — отказ, соседние
+вызовы исполняются. Исполнение: аргументы по схеме, вложения, нагрузка разобранной (`ToolLaunchParams` под `tool`),
+копии прав на нагрузку стартовыми сообщениями обёртки (вердикт Р6), создание инструментальной активности и слот под
+вызовом той же операцией; иначе — заполненный отказ на месте ответа. n вызовов — n ответов подряд. Потуга (маркер есть,
+разобрать нельзя) — отказ с просьбой переписать. В конце — секреты: у каждого звена, чей тул известен (исполнен или
+отказан), секретные значения прячутся в ленте до выхода из обработчика (`secret_args`, §2.8); затем сообщение
 помечается отсканированным."""
-from kernel.entities.activity import ToolLaunchParams
+import dataclasses
+
+from kernel.entities.activity import PAYLOAD_ARGUMENT, ToolLaunchParams
+from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.events.errors import EventVetoedError
 from kernel.notifications import SEVERITY_INFO
 from kernel.tools.errors import ToolArgumentsError, ToolDisabledError, ToolNotFoundError
@@ -17,7 +25,7 @@ from modules.recognizer import state, texts
 from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import ZONE_FENCE, ZONE_QUOTE, ZONE_THINKING_CLOSED
 from modules.recognizer.launch import answers, attachments, secret_args
-from modules.recognizer.launch.common import mark_scanned
+from modules.recognizer.launch.common import EXTENDED_KEY, SCANNED_KEY, TYPE_KEY, TYPE_TOOL, mark_scanned
 from modules.recognizer.rights import machine
 from modules.recognizer.scoring import outcome as outcomes
 
@@ -25,6 +33,8 @@ from modules.recognizer.scoring import outcome as outcomes
 ASK_ZONES = frozenset((ZONE_THINKING_CLOSED, ZONE_QUOTE, ZONE_FENCE))
 CHUNKS_KIND = 'chunks'
 ARGS_SEPARATOR = ', '
+#: Отказ звена — исход «не исполнять» с готовым текстом (права, вопрос, замечание).
+REFUSE = 'refuse'
 
 
 class _Turn:
@@ -49,34 +59,67 @@ class _Turn:
         return self.anchor
 
 
+@dataclasses.dataclass(frozen=True)
+class _Link:
+    """Один вызов, разобранный сам по себе: исход, тул (сведения ядра: исполняемый или тот, кому отказано), аргументы
+    по схеме, у отказа — текст и причина, запись о секретах."""
+    call: object
+    kind: str
+    tool: object = None
+    arguments: tuple = ()
+    text: str = ''
+    reason: str = ''
+    hidden: object = None
+
+    @property
+    def wraps(self):
+        return self.tool is not None and self.tool.wraps_next_call
+
+
 def respond(ctx, activity_id, message, report):
     from modules.recognizer.launch.pipeline import known
     turn = _Turn(ctx, activity_id, message)
-    items = sorted([(call.segment, call.span[0], 'call', call) for call in report.calls] +
-                   [(attempt.segment, attempt.span[0], 'attempt', attempt) for attempt in report.attempts],
+    items = sorted([(call.segment, call.span[0], call) for call in report.calls] +
+                   [(attempt.segment, attempt.span[0], attempt) for attempt in report.attempts],
                    key=lambda item: (item[0], item[1]))
-    hidden = []
-    for index, (_segment, _start, kind, item) in enumerate(items):
-        if kind == 'call':
-            record = _call(turn, item, index, known(ctx, item.name))
-            if record is not None:
-                hidden.append(record)
-        else:
+    items = [item[2] for item in items]
+    links = {id(item): _resolve(turn, item, known(ctx, item.name)) for item in items if _is_call(item)}
+    hidden = [link.hidden for link in links.values() if link.hidden is not None]
+    index = 0
+    position = 0
+    while position < len(items):
+        item = items[position]
+        position += 1
+        if not _is_call(item):
             _refuse(turn, '?', index, None, texts.text('attempt', reason=item.reason), 'attempt')
+            index += 1
+            continue
+        chain = [links[id(item)]]
+        if chain[0].kind == outcomes.SILENCE:
+            continue                                     # не вызов — ответа нет, сообщение просто отсканировано
+        while chain[-1].wraps and position < len(items) and _is_call(items[position]) \
+                and items[position].zone == item.zone and links[id(items[position])].kind != outcomes.SILENCE:
+            chain.append(links[id(items[position])])     # обёртка съедает следующий вызов той же зоны
+            position += 1
+        _answer(turn, chain, index)
+        index += 1
     secret_args.hide(ctx, activity_id, message, hidden)
     mark_scanned(message)
 
 
-def _call(turn, call, index, exact):
-    """Ответ на один вызов; вернуть запись о его секретах (`secret_args.collect`) или `None`."""
+def _is_call(item):
+    return hasattr(item, 'name')
+
+
+def _resolve(turn, call, exact):
+    """Исход одного вызова и его тул; запись о секретах — у каждого вызова, чей тул известен."""
     ctx = turn.ctx
     if exact is not None:
         tool = ctx.kernel_find_tool_atomic(exact, False)[0]
         verdict = machine.decide(ctx, tool, turn.rights, turn.aliases)
         if not verdict.allowed:
-            _refuse(turn, call.name, index, call.call_id, texts.text(f'refused.{verdict.reason}', tool=call.name),
-                    verdict.reason)
-            return secret_args.collect(call, tool, call.arguments)
+            return _Link(call, REFUSE, tool, call.arguments, texts.text(f'refused.{verdict.reason}', tool=call.name),
+                         verdict.reason, secret_args.collect(call, tool, call.arguments))
         pool = (tool,) + tuple(item for item in turn.accessible if item.name != tool.name)
     else:
         pool = turn.accessible
@@ -85,40 +128,94 @@ def _call(turn, call, index, exact):
     decision = outcomes.decide(matches, plane, state.SETTINGS.detector.ask_band)
     kind = decision.kind
     if kind == outcomes.SILENCE:
-        return None                                      # не вызов — ответа нет, сообщение просто отсканировано
+        return _Link(call, kind)
     best = decision.best
-    hidden = secret_args.collect(call, ctx.kernel_find_tool_atomic(best.tool, False)[0], best.arguments) if best else None
+    tool = ctx.kernel_find_tool_atomic(best.tool, False)[0] if best is not None else None
+    arguments = best.arguments if best is not None else ()
+    hidden = secret_args.collect(call, tool, arguments)
     if kind == outcomes.EXECUTE and call.zone in ASK_ZONES:
         kind = outcomes.ASK
     if kind == outcomes.EXECUTE:
-        _execute(turn, call, index, decision.best, hidden)
-    elif kind == outcomes.ASK:
+        return _Link(call, kind, tool, arguments, hidden=hidden)
+    if kind == outcomes.ASK:
         options = ' / '.join(match.tool for match in decision.band) or call.name
-        _refuse(turn, call.name, index, call.call_id, texts.text('question', options=options), 'ask')
-    elif kind == outcomes.REMARK:
-        key = 'refused.unknown' if exact is None and not matches else 'remark'
-        sample = decision.best.tool if decision.best is not None else call.name
-        _refuse(turn, call.name, index, call.call_id, texts.text(key, tool=call.name, sample=sample), 'remark')
-    return hidden
+        return _Link(call, REFUSE, tool, arguments, texts.text('question', options=options), 'ask', hidden)
+    key = 'refused.unknown' if exact is None and not matches else 'remark'
+    sample = best.tool if best is not None else call.name
+    return _Link(call, REFUSE, tool, arguments, texts.text(key, tool=call.name, sample=sample), 'remark', hidden)
 
 
-def _execute(turn, call, index, best, hidden):
-    ctx = turn.ctx
-    tool = ctx.kernel_find_tool_atomic(best.tool, False)[0]
-    kinds = {argument.name: argument.kind for argument in tool.arguments}
-    arguments = []
-    for name, value in best.arguments:
-        if kinds.get(name) == CHUNKS_KIND:
-            try:
-                arguments.append((name, attachments.resolve(ctx, turn.activity_id, _as_text(value))))
-            except attachments.AttachmentNotFound as missing:
-                _refuse(turn, call.name, index, call.call_id,
-                        texts.text('refused.attachment', tool=call.name, name=missing.name), 'attachment')
-                return
-        else:
-            arguments.append((name, _as_text(value)))
+def _answer(turn, chain, index):
+    """Ответ на один вызов или цепочку: первое неисполнимое звено отказывает за всю цепочку."""
+    head = chain[0]
+    call = head.call
+    limit = state.SETTINGS.detector.max_chain_depth
+    if len(chain) > limit:
+        _refuse(turn, call.name, index, call.call_id, texts.text('refused.chain_depth', count=len(chain), limit=limit),
+                'chain_depth')
+        return
+    failed = next((link for link in chain if link.kind != outcomes.EXECUTE), None)
+    if failed is not None:
+        _refuse(turn, call.name, index, call.call_id, failed.text, failed.reason)
+        return
+    if chain[-1].wraps:
+        _refuse(turn, call.name, index, call.call_id, texts.text('refused.no_payload', tool=chain[-1].call.name),
+                'no_payload')
+        return
     try:
-        created = ctx.kernel_create_tool_activity_atomic(turn.activity_id, ToolLaunchParams(tool.name, tuple(arguments)))
+        params = _params(turn, chain)
+    except attachments.AttachmentNotFound as missing:
+        _refuse(turn, call.name, index, call.call_id, texts.text('refused.attachment', tool=call.name, name=missing.name),
+                'attachment')
+        return
+    _execute(turn, chain, index, params)
+
+
+def _params(turn, chain):
+    """Параметры запуска звена: аргументы по схеме, нагрузка — следующее звено разобранным под `tool`, стартовые
+    сообщения — копии прав на все звенья ниже (вложенный вызов найдёт право в ленте обёртки; у корня комнаты права
+    вызвавшего за горизонт не проникают — их дают копии)."""
+    link = chain[0]
+    arguments = list(_arguments(turn, link))
+    if len(chain) > 1:
+        arguments.append((PAYLOAD_ARGUMENT, _params(turn, chain[1:])))
+    return ToolLaunchParams(link.tool.name, tuple(arguments), start_messages=_rights_copies(turn, chain[1:]))
+
+
+def _arguments(turn, link):
+    kinds = {argument.name: argument.kind for argument in link.tool.arguments}
+    for name, value in link.arguments:
+        if kinds.get(name) == CHUNKS_KIND:
+            yield name, attachments.resolve(turn.ctx, turn.activity_id, _as_text(value))
+        else:
+            yield name, _as_text(value)
+
+
+def _rights_copies(turn, links):
+    """Копии сообщений-прав снимка на тулы звеньев (вердикт Р6): текст тот же, `type=tool`, слабое — слабым; помечены
+    отсканированными — копия права не вызов. Запреты не копируются: звено с запретом не исполняется вовсе."""
+    seen = set()
+    out = []
+    for link in links:
+        for right in machine.decide(turn.ctx, link.tool, turn.rights, turn.aliases).rights:
+            if right.deny or right.message.id in seen:
+                continue
+            seen.add(right.message.id)
+            copy = Message(right.message.chunks, author=right.message.author or turn.activity_id)
+            copy.meta.set(AREA_GLOBAL, TYPE_KEY, TYPE_TOOL)
+            if right.extended:
+                copy.meta.set(AREA_GLOBAL, EXTENDED_KEY, True)
+            copy.meta.set(AREA_SEMILOCAL, SCANNED_KEY, True)
+            out.append(copy)
+    out.reverse()                                        # снимок — от новых к старым; в ленте — по порядку
+    return tuple(out)
+
+
+def _execute(turn, chain, index, params):
+    ctx = turn.ctx
+    call = chain[0].call
+    try:
+        created = ctx.kernel_create_tool_activity_atomic(turn.activity_id, params)
     except ToolArgumentsError as error:
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.arguments', tool=call.name, detail=str(error)),
                 'arguments')
@@ -127,7 +224,7 @@ def _execute(turn, call, index, best, hidden):
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.unavailable', tool=call.name,
                                                                  detail=str(error)), 'unavailable')
         return
-    slot = answers.slot(created, tool.name, index, call.call_id, _args_text(secret_args.masked_pairs(hidden, arguments)))
+    slot = answers.slot(created, params.tool_name, index, call.call_id, _args_text(chain, params))
     try:
         turn.put(slot)
     except EventVetoedError as error:
@@ -147,10 +244,16 @@ def _as_text(value):
     return value if isinstance(value, str) else loose_json.dump(value)
 
 
-def _args_text(arguments):
-    """Аргументы для меты ответа (`recognizer.args`): имена и значения; вложения — видимыми именами."""
+def _args_text(chain, params):
+    """Аргументы для меты ответа (`recognizer.args`): имена и значения, секреты — заглушкой; вложения — видимыми
+    именами; нагрузка — `tool=имя(аргументы)`."""
     parts = []
-    for name, value in arguments:
-        shown = value if isinstance(value, str) else '\n'.join(chunk.visible_name for chunk in value)
+    for name, value in secret_args.masked_pairs(chain[0].hidden, params.arguments):
+        if name == PAYLOAD_ARGUMENT and isinstance(value, ToolLaunchParams):
+            shown = f'{value.tool_name}({_args_text(chain[1:], value)})'
+        elif isinstance(value, str):
+            shown = value
+        else:
+            shown = '\n'.join(chunk.visible_name for chunk in value)
         parts.append(f'{name}={shown}')
     return ARGS_SEPARATOR.join(parts)

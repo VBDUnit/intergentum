@@ -31,6 +31,12 @@ CONSTANTS = {
                                  'or up the branch.'},
     'refused.unavailable': {'ru': 'Тул {tool} сейчас недоступен: {detail}',
                             'en': 'Tool {tool} is unavailable now: {detail}'},
+    'refused.no_payload': {'ru': 'Тул {tool} не запущен: он запускает следующий вызов, а следующего вызова за ним в '
+                                 'сообщении нет. Пиши нужный вызов сразу после него.',
+                           'en': 'Tool {tool} did not start: it runs the next call, and there is no call after it in the '
+                                 'message. Write the call you need right after it.'},
+    'refused.chain_depth': {'ru': 'Цепочка из {count} вызовов длиннее предела {limit}: не запущена.',
+                            'en': 'A chain of {count} calls is longer than the limit of {limit}: it did not start.'},
     'question': {'ru': 'Ты хотел вызвать {options}? Напиши вызов ещё раз правильно.',
                  'en': 'Did you mean to call {options}? Write the call again correctly.'},
     'remark': {'ru': 'Вызов тула записан с ошибками. Правильно так:\n{sample}',
