@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Эталонные трассы эмерджентных механик (концепт 110) на дамми-инференсе: ядро + инференс + распознаватель + пересылка
+# + базовые тулы (ТЗ 2.3 §7 «Golden-трассы 110»). Эталон — данные канона: изменение только вердиктом архитектора.
+#
+# Поля трассы: name — имя; canon — раздел концепта 110; rights — тулы, на которые у агента сильное право (стартовым
+# сообщением; у каждого аргумента — ограничение const.true); deny — тулы под запретом в ленте агента; task — задача
+# агенту (стартовое сообщение от корня комнаты); script — ходы дамми-модели (ход N — ответ на запрос с N репликами
+# модели; последний повторяется); feed — лента агента после трассы, метка на сообщение:
+#   right / deny — сообщение-право или запрет; task — задача; call:<тул> — реплика модели с вызовом;
+#   answer:<тул>:<текст> — заполненный слот (текст — результат тула); refused:<тул> — заполненный отказ;
+#   queued:<текст> — чужое сообщение, легшее после слота; text:<текст> — реплика модели без вызова.
+# Тулы трасс регистрирует сценарий (tests/e2e/recognizer/scenario_traces.py): echo(text) — вернуть текст;
+# hold() — ждать ворот теста и вернуть «ok»; nest() — в своей ленте дать себе право на echo, позвать
+# echo(text: вложенный) и вернуть результат вложенного вызова; secret_op() — тул, права на который нет.
+
+[[trace]]
+name = "slot_and_call"
+canon = "110 §1, §2"
+rights = ["echo"]
+task = "скажи привет через эхо"
+script = [[{ content = "tool: echo\ntext: привет" }], [{ content = "готово" }]]
+feed = ["right", "task", "call:echo", "answer:echo:привет", "text:готово"]
+
+[[trace]]
+name = "queue_after_slot"
+canon = "110 §3"
+rights = ["hold"]
+task = "подожди"
+queued = "новость"
+script = [[{ content = "tool: hold" }], [{ content = "готово" }]]
+feed = ["right", "task", "call:hold", "answer:hold:ok", "queued:новость", "text:готово"]
+
+[[trace]]
+name = "tool_in_tool"
+canon = "110 §4"
+rights = ["nest"]
+task = "позови вложенный"
+script = [[{ content = "tool: nest" }], [{ content = "готово" }]]
+feed = ["right", "task", "call:nest", "answer:nest:вложенный", "text:готово"]
+
+[[trace]]
+name = "no_right_is_refused"
+canon = "110 §8"
+rights = ["echo"]
+task = "сделай секретное"
+script = [[{ content = "tool: secret_op" }], [{ content = "понял" }]]
+feed = ["right", "task", "call:secret_op", "refused:secret_op", "text:понял"]
+
+[[trace]]
+name = "deny_wins_over_right"
+canon = "110 §8"
+rights = ["echo"]
+deny = ["echo"]
+task = "скажи привет через эхо"
+script = [[{ content = "tool: echo\ntext: привет" }], [{ content = "понял" }]]
+feed = ["right", "deny", "task", "call:echo", "refused:echo", "text:понял"]
+
+[[trace]]
+name = "finish_task"
+canon = "110 §11"
+rights = ["finish_task"]
+task = "заверши задачу"
+script = [[{ content = "tool: finish_task\nanswer: итог" }]]
+# Агент удалён инференсом; его последнее сообщение — ответ finish_task — пересылка кладёт эмиттеру (корню комнаты).
+root_last = "итог"

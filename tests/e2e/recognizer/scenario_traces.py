@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Эталонные трассы концепта 110 на дамми-инференсе (ТЗ 2.3 §7 «Golden-трассы 110»): одно настоящее ядро и четыре
+настоящих модуля — инференс (дамми-провайдер по сценарию), распознаватель, пересылка, базовые тулы. Никто из них не
+знает сценария целиком: модель пишет вызов текстом, распознаватель ставит ответ под вызовом и запускает тул, пересылка
+кладёт результат в слот, инференс продолжает генерацию после заполнения. Трассы — данными в
+`tests/golden/traces_110/traces.toml`; здесь — тулы трасс, разметка ленты метками и инварианты.
+
+Файл не называется `test_*`: его запускает отдельным интерпретатором обёртка `test_traces_e2e.py` — копия пакета
+модуля в процессе тестов одна (правило «один модуль — одна папка на процесс»), и быстрые стенды её уже заняли.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import os
+import unittest
+
+from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_GLOBAL
+from kernel.entities.message import Message
+from tests._support import world
+from tests.base import ROOT
+from tests.stand.inference import _support as inference_stand
+from tests.stand.inference._support import A, InferenceStandCase, as_module
+
+TRACES = os.path.join(ROOT, 'tests', 'golden', 'traces_110', 'traces.toml')
+#: Модули трасс — каждый из своей поставки, в одной папке набора (копия инференса — та, что правит стенд).
+COMPANIONS = ('recognizer', 'forwarding', 'basic_tools')
+TABLE = {name: {'critical': True} for name in ('inference',) + COMPANIONS}
+#: Аргументы тулов трасс: у права каждого — ограничение const.true (нет ограничения — нельзя ничего).
+TOOL_ARGUMENTS = {'echo': ('text',), 'hold': (), 'nest': (), 'secret_op': (), 'finish_task': ('answer',)}
+TRACE_SECONDS = 15.0
+_COPIED = []
+
+
+def _traces():
+    return {trace['name']: trace for trace in world.read_toml(TRACES)['trace']}
+
+
+def _module_set():
+    """Папка набора стенда инференса и рядом — копии остальных модулей трасс (один раз на процесс)."""
+    folder = inference_stand.module_set()
+    if not _COPIED:
+        for name in COMPANIONS:
+            world.copy_tree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name),
+                            ignore=world.ignore_patterns('__pycache__', 'tests'))
+        _COPIED.append(folder)
+    return folder
+
+
+def right_text(tool, deny=False):
+    arguments = TOOL_ARGUMENTS[tool]
+    constraints = ('arguments:\n' + ''.join(f'  {name}:\n    constraint: |\n      assert: const.true\n'
+                                            for name in arguments)) if arguments else ''
+    return f'tool: {tool}\n' + ('deny: true\n' if deny else '') + constraints
+
+
+class TracesCase(InferenceStandCase):
+    async def asyncSetUp(self):
+        self.trace = _traces()[self._testMethodName[len('test_'):]]
+        self.SCRIPT = tuple(tuple(step) for step in self.trace['script'])
+        self.gate = []
+        await super().asyncSetUp()
+        self.register_tool('echo', self._echo, arguments=(A('text'),))
+        self.register_tool('hold', self._hold)
+        self.register_tool('nest', self._nest)
+        self.register_tool('secret_op')
+
+    def load_modules(self):
+        self.kernel.modules.kernel_load_modules_non_atomic(_module_set(), TABLE)
+
+    def _forward_stub(self, payload):
+        return None                                      # пересылка в трассах настоящая
+
+    # --- тулы трасс ---
+
+    @staticmethod
+    async def _echo(text):
+        return text
+
+    async def _hold(self):
+        while not self.gate:
+            await self.wait_for(lambda: self.gate, 0.05)
+        return 'ok'
+
+    async def _nest(self):
+        """Тул-в-туле (110 §4): право себе — в своей ленте, вызов — своей репликой; результат — заполненный слот."""
+        me = self.kernel.tools.kernel_get_current_activity_atomic().id
+        self.add_right(me, 'echo')
+        self.add(me, 'tool: echo\ntext: вложенный', author=me)
+
+        def filled():
+            return [m for m in self.feed(me) if self.meta_of(m).get('answer') is True and m.chunks]
+        self.assertTrue(await self.wait_for(filled, TRACE_SECONDS), 'вложенный слот заполнен')
+        return self.text_of(filled()[0])
+
+    # --- лента ---
+
+    def add_right(self, activity_id, tool, deny=False):
+        return self.add(activity_id, right_text(tool, deny), author=self.root, meta=((AREA_GLOBAL, 'type', 'tool'),))
+
+    def start(self):
+        """Агент со стартовыми сообщениями: права, запреты, задача — генерация стартует один раз, при рождении."""
+        messages = []
+        for tool in self.trace.get('rights', ()):
+            messages.append(self._right_message(tool, False))
+        for tool in self.trace.get('deny', ()):
+            messages.append(self._right_message(tool, True))
+        messages.append(Message((TextChunk(self.trace['task']),), author=self.root))
+        return self.agent(start_messages=tuple(messages))
+
+    def _right_message(self, tool, deny):
+        message = Message((TextChunk(right_text(tool, deny)),), author=self.root)
+        with as_module('tester'):
+            message.meta.set(AREA_GLOBAL, 'type', 'tool')
+        return message
+
+    def marks(self, agent):
+        """Лента агента метками эталона."""
+        out = []
+        for message in self.feed(agent):
+            meta = self.meta_of(message)
+            text = self.text_of(message)
+            if meta.get('type') == 'tool':
+                out.append('deny' if 'deny: true' in text else 'right')
+            elif meta.get('answer') is True:
+                tool = meta.get('recognizer.tool')
+                out.append(f'refused:{tool}' if meta.get('recognizer.refused') else f'answer:{tool}:{text}')
+            elif message.author == agent:
+                out.append(f'call:{text[len("tool: "):].split(chr(10))[0]}' if text.startswith('tool: ')
+                           else f'text:{text}')
+            elif text == self.trace['task']:
+                out.append('task')
+            else:
+                out.append(f'queued:{text}')
+        return out
+
+    async def run_to_end(self, agent):
+        """Генераций — по числу ходов сценария; лента — как в эталоне."""
+        await self.settle(agent, answers=len(self.trace['script']), seconds=TRACE_SECONDS)
+        expected = list(self.trace['feed'])
+        self.assertTrue(await self.wait_for(lambda: self.marks(agent) == expected, TRACE_SECONDS),
+                        f'{self.marks(agent)} ≠ {expected}')
+        self.assertEqual(len(self.requests), len(self.trace['script']), 'ровно одна генерация на ход')
+
+
+class Traces110Test(TracesCase):
+    async def test_slot_and_call(self):
+        await self.run_to_end(self.start())
+
+    async def test_queue_after_slot(self):
+        agent = self.start()
+        await self.settle(agent, answers=1, seconds=TRACE_SECONDS)
+        self.assertTrue(await self.wait_for(lambda: 'answer:hold:' in self.marks(agent), TRACE_SECONDS), 'слот стоит')
+        self.add(agent, self.trace['queued'], author=self.root)
+        self.assertEqual(self.marks(agent)[-1], f'queued:{self.trace["queued"]}', 'чужое сообщение — после слота')
+        self.assertEqual(len(self.requests), 1, 'при незаполненном слоте генерации нет')
+        self.gate.append(True)
+        await self.run_to_end(agent)
+        self.assertIn(self.trace['queued'], repr(self.request(1)), 'накопленное вошло в контекст одним махом')
+
+    async def test_tool_in_tool(self):
+        await self.run_to_end(self.start())
+
+    async def test_no_right_is_refused(self):
+        await self.run_to_end(self.start())
+
+    async def test_deny_wins_over_right(self):
+        await self.run_to_end(self.start())
+
+    async def test_finish_task(self):
+        agent = self.start()
+        exists = self.acts.kernel_activity_exists_atomic
+        self.assertTrue(await self.wait_for(lambda: not exists(agent), TRACE_SECONDS), 'агент завершён')
+        last = self.feed(self.root)[-1]
+        self.assertEqual(self.text_of(last), self.trace['root_last'])
+
+
+if __name__ == '__main__':
+    unittest.main()
