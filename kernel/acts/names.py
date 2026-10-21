@@ -101,13 +101,18 @@ BLOCK_WARM_ACT_NAME = 'block.warm'
 BLOCK_LINK_ACT_NAME = 'block.link'
 BLOCK_UNLINK_ACT_NAME = 'block.unlink'
 BLOCK_DELETE_ACT_NAME = 'block.delete'
-BLOCK_WATCH_BEGIN_ACT_NAME = 'block.watch.begin'
-BLOCK_WATCH_ADD_ACT_NAME = 'block.watch.add'
-BLOCK_WATCH_REMOVE_ACT_NAME = 'block.watch.remove'
-BLOCK_WATCH_NEXT_ACT_NAME = 'block.watch.next'
-BLOCK_WATCH_FINISH_ACT_NAME = 'block.watch.finish'
 #: Все акты домена в порядке регистрации — менеджер блоков берёт их пачкой при старте.
-BLOCK_ACT_NAMES = (BLOCK_STAT_ACT_NAME, BLOCK_READ_BEGIN_ACT_NAME, BLOCK_READ_NEXT_ACT_NAME, BLOCK_READ_FINISH_ACT_NAME, BLOCK_WRITE_BEGIN_ACT_NAME, BLOCK_WRITE_NEXT_ACT_NAME, BLOCK_WRITE_FINISH_ACT_NAME, BLOCK_WARM_ACT_NAME, BLOCK_LINK_ACT_NAME, BLOCK_UNLINK_ACT_NAME, BLOCK_DELETE_ACT_NAME, BLOCK_WATCH_BEGIN_ACT_NAME, BLOCK_WATCH_ADD_ACT_NAME, BLOCK_WATCH_REMOVE_ACT_NAME, BLOCK_WATCH_NEXT_ACT_NAME, BLOCK_WATCH_FINISH_ACT_NAME)
+BLOCK_ACT_NAMES = (BLOCK_STAT_ACT_NAME, BLOCK_READ_BEGIN_ACT_NAME, BLOCK_READ_NEXT_ACT_NAME, BLOCK_READ_FINISH_ACT_NAME, BLOCK_WRITE_BEGIN_ACT_NAME, BLOCK_WRITE_NEXT_ACT_NAME, BLOCK_WRITE_FINISH_ACT_NAME, BLOCK_WARM_ACT_NAME, BLOCK_LINK_ACT_NAME, BLOCK_UNLINK_ACT_NAME, BLOCK_DELETE_ACT_NAME)
+
+# --- домен `watch`: наблюдение за файлами ОС (приватные; менеджер блоков и наблюдатель настроек менеджера модулей) ---
+WATCH_BEGIN_ACT_NAME = 'watch.begin'
+WATCH_ADD_ACT_NAME = 'watch.add'
+WATCH_REMOVE_ACT_NAME = 'watch.remove'
+WATCH_NEXT_ACT_NAME = 'watch.next'
+WATCH_FINISH_ACT_NAME = 'watch.finish'
+#: Все акты домена в порядке регистрации — потребители берут их пачкой при старте (приватные видны только ядру).
+WATCH_ACT_NAMES = (WATCH_BEGIN_ACT_NAME, WATCH_ADD_ACT_NAME, WATCH_REMOVE_ACT_NAME, WATCH_NEXT_ACT_NAME,
+                   WATCH_FINISH_ACT_NAME)
 
 # --- домен `global`: сегмент глобальных переменных (акты публичные и служебные) ---
 GLOBAL_VAR_OPEN_ACT_NAME = 'global.var.open'

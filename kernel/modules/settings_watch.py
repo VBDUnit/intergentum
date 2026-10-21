@@ -7,7 +7,7 @@
 `module_settings_changed_atomic` с новыми значениями; что применять — решает модуль (дверь «принял»). Секцию
 `[tool_timeouts]` и файл ядра ядро применяет само — они его.
 
-Как. Механизм ОС — тот же наблюдатель, что у менеджера блоков (приватные акты `block.watch.*`: inotify / kqueue /
+Как. Механизм ОС — тот же наблюдатель, что у менеджера блоков (приватные акты `watch.*`: inotify / kqueue /
 ReadDirectoryChangesW, иначе опрос отпечатков; своего наблюдателя нет). Такт — `AsyncPeriodicTimer` с периодом грубых
 часов ядра (`kernel_clock_period_ms`): забрать накопленные события актом, по каждому изменённому пути — заново
 поставить наблюдение (файл заменяют переименованием: временный файл → прежнее имя, и наблюдение за старым inode
@@ -23,7 +23,7 @@ from sync.timers import AsyncPeriodicTimer
 
 #: Миллисекунд в секунде — перевод периода грубых часов в секунды таймера.
 MS_PER_SECOND = 1000
-#: Событие наблюдателя «пересканировать всё» (очередь ОС переполнилась) — `kernel/acts/builtin/block/watchers`.
+#: Событие наблюдателя «пересканировать всё» (очередь ОС переполнилась) — `kernel/acts/builtin/watch/watchers`.
 RESCAN = '*'
 
 
@@ -45,12 +45,9 @@ class SettingsWatcher:
                                          name='modules.settings_watch', sanity=kernel.is_alive, on_error=self._failed)
 
     def bind_acts(self):
-        """Взять объекты актов `block.watch.*` (зовёт `_start` менеджера модулей: акты ядра уже зарегистрированы)."""
+        """Взять объекты актов `watch.*` (зовёт `_start` менеджера модулей: акты ядра уже зарегистрированы)."""
         get = self._kernel.acts.kernel_get_act_atomic
-        self._acts = {name: get(name) for name in (
-            act_names.BLOCK_WATCH_BEGIN_ACT_NAME, act_names.BLOCK_WATCH_ADD_ACT_NAME,
-            act_names.BLOCK_WATCH_REMOVE_ACT_NAME, act_names.BLOCK_WATCH_NEXT_ACT_NAME,
-            act_names.BLOCK_WATCH_FINISH_ACT_NAME)}
+        self._acts = {name: get(name) for name in act_names.WATCH_ACT_NAMES}
 
     def watch(self, path, target, values):
         """Следить за `path` (цель — имя модуля или `None`); `values` — с чем сравнивать (прочитанное при загрузке)."""
@@ -64,7 +61,7 @@ class SettingsWatcher:
             self._timer.stop()
         talon, self._talon = self._talon, None
         if talon is not None and self._acts is not None:
-            self._act(act_names.BLOCK_WATCH_FINISH_ACT_NAME).run(talon)
+            self._act(act_names.WATCH_FINISH_ACT_NAME).run(talon)
         self._acts = None
 
     # --- такт ---
@@ -75,10 +72,10 @@ class SettingsWatcher:
             return
         if self._talon is None:
             # Первый такт: наблюдение ставится сейчас — правку между загрузкой и этим тактом ловит сверка всех файлов.
-            self._talon = self._act(act_names.BLOCK_WATCH_BEGIN_ACT_NAME).run(tuple(paths)).value
+            self._talon = self._act(act_names.WATCH_BEGIN_ACT_NAME).run(tuple(paths)).value
             changed = paths
         else:
-            changed = self._act(act_names.BLOCK_WATCH_NEXT_ACT_NAME).run(self._talon).value
+            changed = self._act(act_names.WATCH_NEXT_ACT_NAME).run(self._talon).value
         if RESCAN in changed:
             changed = paths
         for path in changed:
@@ -86,8 +83,8 @@ class SettingsWatcher:
                 await self._check_async(path)
 
     async def _check_async(self, path):
-        self._act(act_names.BLOCK_WATCH_REMOVE_ACT_NAME).run(self._talon, path)
-        self._act(act_names.BLOCK_WATCH_ADD_ACT_NAME).run(self._talon, path)
+        self._act(act_names.WATCH_REMOVE_ACT_NAME).run(self._talon, path)
+        self._act(act_names.WATCH_ADD_ACT_NAME).run(self._talon, path)
         found, entry = self._watched.try_get(path)
         if not found:
             return

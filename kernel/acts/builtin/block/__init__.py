@@ -16,7 +16,6 @@ import sys
 
 from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import check_path, close_handle, step_sanity, diag, open_at, read_window
-from kernel.acts.builtin.block import watchers
 from kernel.acts.model import ASYNC, KIND_ATOMIC, KIND_BARE, PRIVATE, SYNC, ActArgument
 from kernel.acts.results import FileStamp
 from sync.threads import run_blocking, run_blocking_acquire
@@ -211,36 +210,6 @@ def delete(path):
     return True
 
 
-# --- block.watch.*: наблюдение за файлами ОС ---
-
-def watch_begin(paths, *, quarantine):
-    """Создать платформенный наблюдатель за путями → талон."""
-    if not isinstance(paths, (tuple, list)):
-        raise ActRefusedTypeError('block.watch.begin: пути — кортеж строк')
-    watcher = watchers.create(tuple(check_path(p) for p in paths))
-    return quarantine.issue_talon(watcher)
-
-
-def watch_add(talon, path, *, quarantine):
-    quarantine.by_talon(talon).add(check_path(path))
-    return None
-
-
-def watch_remove(talon, path, *, quarantine):
-    quarantine.by_talon(talon).remove(check_path(path))
-    return None
-
-
-def watch_next(talon, *, quarantine):
-    """Накопленные события без ожидания: кортеж путей; `('*',)` — пересканировать всё."""
-    return tuple(quarantine.by_talon(talon).drain())
-
-
-def watch_finish(talon, *, quarantine):
-    quarantine.revoke_talon(talon).close()
-    return None
-
-
 def _acts(kernel=None):
     from kernel.acts.builtin.providers import ActSpec
     P = ActArgument('path', kind='path')
@@ -265,12 +234,6 @@ def _acts(kernel=None):
         spec(act_names.BLOCK_LINK_ACT_NAME, link, READ, 'лок файла-ссылки → талон или None', (P, ActArgument('shared_lock', kind='bool'))),
         spec(act_names.BLOCK_UNLINK_ACT_NAME, unlink, READ, 'снять лок файла-ссылки', (T,)),
         spec(act_names.BLOCK_DELETE_ACT_NAME, delete, WRITE, 'удалить своп-файл (отсутствие — False)', (P,)),
-        spec(act_names.BLOCK_WATCH_BEGIN_ACT_NAME, watch_begin, READ, 'наблюдатель изменений файлов → талон',
-             (ActArgument('paths', kind='tuple'),)),
-        spec(act_names.BLOCK_WATCH_ADD_ACT_NAME, watch_add, READ, 'добавить путь в наблюдение', (T, P)),
-        spec(act_names.BLOCK_WATCH_REMOVE_ACT_NAME, watch_remove, READ, 'снять путь с наблюдения', (T, P)),
-        spec(act_names.BLOCK_WATCH_NEXT_ACT_NAME, watch_next, READ, 'накопленные события: кортеж путей или (\'*\',)', (T,)),
-        spec(act_names.BLOCK_WATCH_FINISH_ACT_NAME, watch_finish, READ, 'остановить наблюдатель', (T,)),
     )
 
 

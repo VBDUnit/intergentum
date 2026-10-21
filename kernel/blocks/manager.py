@@ -169,7 +169,7 @@ class KernelBlockManager(KernelSubsystem):
 
     def _start(self):
         acts = self._kernel.acts
-        self._acts = {name: acts.kernel_get_act_atomic(name) for name in act_names.BLOCK_ACT_NAMES}
+        self._acts = {name: acts.kernel_get_act_atomic(name) for name in act_names.BLOCK_ACT_NAMES + act_names.WATCH_ACT_NAMES}
         self._memory_act = acts.kernel_get_act_atomic(act_names.MEMORY_ACT_NAME)
         system = acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value.system
         self._case_insensitive_paths = system == 'Windows'
@@ -180,7 +180,7 @@ class KernelBlockManager(KernelSubsystem):
                          'каталог свопа не задан (block_swap_dir): охлаждение выключено, блоки-ссылки работают')
         self._timer = AsyncPeriodicTimer(self._settings.block_swap_period, self._timer_tick, name='blocks.swap',
                                          sanity=self._kernel.is_alive, on_error=self._cycle_failed)
-        self._watch_talon = self._acts[act_names.BLOCK_WATCH_BEGIN_ACT_NAME].run(()).value
+        self._watch_talon = self._acts[act_names.WATCH_BEGIN_ACT_NAME].run(()).value
 
     def _shutdown(self):
         timer = self._timer
@@ -207,7 +207,7 @@ class KernelBlockManager(KernelSubsystem):
                 self._acts[act_names.BLOCK_UNLINK_ACT_NAME].run(backing.talon)
                 slot.file = backing._replace(talon=None)
         if self._watch_talon is not None:
-            self._acts[act_names.BLOCK_WATCH_FINISH_ACT_NAME].run(self._watch_talon)
+            self._acts[act_names.WATCH_FINISH_ACT_NAME].run(self._watch_talon)
             self._watch_talon = None
         self._acts = None
 
@@ -1106,7 +1106,7 @@ class KernelBlockManager(KernelSubsystem):
             self._watch_remove(victim)
             self._watch_evictions.increment()
         try:
-            self._act(act_names.BLOCK_WATCH_ADD_ACT_NAME).run(talon, path)
+            self._act(act_names.WATCH_ADD_ACT_NAME).run(talon, path)
         except OSError as error:
             # Наблюдение — ранний сигнал, не защита: сверка отпечатков до и после чтения работает и без него.
             self._notify(SEVERITY_WARNING, 'blocks.watch_failed', f'наблюдение за {path} не установлено: {error}')
@@ -1116,7 +1116,7 @@ class KernelBlockManager(KernelSubsystem):
     def _watch_remove(self, path):
         talon = self._watch_talon
         if talon is not None and self._watched.try_remove(path)[0]:
-            self._act(act_names.BLOCK_WATCH_REMOVE_ACT_NAME).run(talon, path)
+            self._act(act_names.WATCH_REMOVE_ACT_NAME).run(talon, path)
 
     # --- расположение тела наружу и снятие файла с блока (заход 1.11а) ---
 
@@ -1462,7 +1462,7 @@ class KernelBlockManager(KernelSubsystem):
         talon = self._watch_talon
         if talon is None:
             return 0
-        changed = self._act(act_names.BLOCK_WATCH_NEXT_ACT_NAME).run(talon).value
+        changed = self._act(act_names.WATCH_NEXT_ACT_NAME).run(talon).value
         if not changed:
             return 0
         paths = set(changed)
