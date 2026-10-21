@@ -374,7 +374,6 @@ act = [
     "block.stat",
     "block.unlink",
     "block.warm",
-    "block.watch",
     "clipboard.change.wait",
     "clipboard.content.append",
     "clipboard.content.clear",
@@ -397,6 +396,8 @@ act = [
     "fs.file.delete",
     "fs.file.exists",
     "fs.file.info",
+    "fs.file.link_info",
+    "fs.file.link_info_async",
     "fs.file.read",
     "fs.file.rename",
     "fs.file.session.close",
@@ -452,9 +453,9 @@ act = [
     "proc.alive",
     "proc.alive_async",
     "proc.kill",
-    "proc.list",
     "proc.priority",
     "proc.spawn",
+    "proc.terminate",
     "proc.wait",
     "shttp.request.send",
     "shttp.server.begin",
@@ -492,6 +493,11 @@ act = [
     "sys.time.local",
     "sys.time.monotonic",
     "sys.time.now",
+    "watch.add",
+    "watch.begin",
+    "watch.finish",
+    "watch.next",
+    "watch.remove",
 ]
 
 assertion = [
@@ -1033,6 +1039,7 @@ event_derived = [
     "after_kernel_add_message_if_absent_atomic",
     "after_kernel_add_multi_messages_atomic",
     "after_kernel_add_tool_call_message_atomic",
+    "after_kernel_change_message_meta_atomic",
     "after_kernel_clear_world_atomic",
     "after_kernel_clear_world_long_atomic",
     "after_kernel_concatenate_text_chunks_atomic",
@@ -1191,7 +1198,7 @@ event_module = [
     "after_kernel_add_message_atomic",
     "after_kernel_add_message_if_absent_atomic",
     "after_kernel_add_multi_messages_atomic",
-    "after_kernel_add_tool_call_message_atomic",
+    "after_kernel_change_message_meta_atomic",
     "after_kernel_global_set_atomic",
     "after_kernel_insert_message_after_atomic",
     "after_kernel_insert_message_at_atomic",
@@ -1204,6 +1211,7 @@ event_module = [
     "snapshot_environment_changed_non_atomic",
     "snapshot_loaded_atomic",
     "tool_activity_finished_atomic",
+    "tool_activity_restoring_atomic",
     "world_resumed_atomic",
 ]
 
@@ -1279,6 +1287,7 @@ meta_key = [
     "recognizer.malformed_suspect",
     "recognizer.process_after_resume",
     "recognizer.refused",
+    "recognizer.remark_debt",
     "recognizer.scanned",
     "recognizer.tool",
     "roles.budget_left",
@@ -1307,6 +1316,7 @@ setting = [
     "announce.defective_mode",
     "answer.answer_meta_args",
     "answer.answer_meta_args_limit",
+    "answer.author_override",
     "answer.refusal_banks",
     "ask.timeout_s",
     "banks.*",
@@ -1356,11 +1366,13 @@ setting = [
     "derived.money_auto.enabled",
     "descriptions.inference_language",
     "detector.allow_aliases",
+    "detector.ask_band",
     "detector.localizers",
-    "detector.localizers.name_template",
+    "detector.localizers.name_templates",
     "detector.max_chain_depth",
     "detector.max_message_size",
-    "detector.max_normalize_attempts",
+    "detector.max_nesting",
+    "detector.max_steps_per_region",
     "detector.normalizations",
     "detector.penalties",
     "dirs.extra",
@@ -1547,6 +1559,8 @@ setting = [
     "nodes.tool_w",
     "operator.allow_globals_edit",
     "operator.allow_meta_edit",
+    "outcome.marked",
+    "outcome.unmarked",
     "plot.default_format",
     "plot.default_theme",
     "policies.default",
@@ -1592,6 +1606,7 @@ setting = [
     "record.write_empty_frames",
     "remarks.banks_path",
     "remarks.language",
+    "remarks.variants",
     "render.antialias",
     "render.default_detail",
     "render.default_dpi",
@@ -1602,6 +1617,7 @@ setting = [
     "reset.tick_period",
     "resources.<имя>.copies",
     "resources.<имя>.vector",
+    "rights.cache_size",
     "root.args",
     "root.kind",
     "root.name",
@@ -1724,8 +1740,7 @@ setting = [
     "wave.ack_timeout_sec",
     "wave.max_payload_mb",
     "working_dir.override",
-    "zones.thinking_policy",
-    "zones.zone_markers.thinking",
+    "zones.thinking",
 ]
 
 notification = [
@@ -1989,15 +2004,15 @@ module = [
 kernel_function = 323
 kernel_class = 30
 global_variable = 5
-act = 123
+act = 129
 assertion = 202
 effector = 37
 tool = 239
 event_semantic = 44
-event_derived = 156
-event_module = 17
-meta_key = 83
-setting = 432
+event_derived = 157
+event_module = 18
+meta_key = 84
+setting = 438
 notification = 208
 module = 43
-conflicts = 45
+conflicts = 39
