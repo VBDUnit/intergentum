@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # заход 2.3, распознаватель: этап З
-tz = "TZ_phase2_03_recognizer"                    # TZ_phase2/TZ_phase2_03_recognizer.md
+area = "kernel"                                   # микрозаходы ядра К6–К7: задача рвёт каскад, YAML без потерь
+tz = "TZ_kernel_cascade_yaml"                     # TZ_phase2/TZ_kernel_cascade_yaml.md
