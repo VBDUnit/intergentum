@@ -27,7 +27,8 @@ TRACES = os.path.join(ROOT, 'tests', 'golden', 'traces_110', 'traces.toml')
 COMPANIONS = ('recognizer', 'forwarding', 'basic_tools')
 TABLE = {name: {'critical': True} for name in ('inference',) + COMPANIONS}
 #: Аргументы тулов трасс: у права каждого — ограничение const.true (нет ограничения — нельзя ничего).
-TOOL_ARGUMENTS = {'echo': ('text',), 'hold': (), 'nest': (), 'secret_op': (), 'finish_task': ('answer',)}
+TOOL_ARGUMENTS = {'echo': ('text',), 'hold': (), 'nest': (), 'secret_op': (), 'finish_task': ('answer',),
+                  'run_in_background': ()}
 TRACE_SECONDS = 15.0
 _COPIED = []
 
@@ -120,7 +121,9 @@ class TracesCase(InferenceStandCase):
         for message in self.feed(agent):
             meta = self.meta_of(message)
             text = self.text_of(message)
-            if meta.get('type') == 'tool':
+            if meta.get('escalated_from_chain'):                 # цепочка мёртвых — значение
+                out.append(f'escalated:{text}')
+            elif meta.get('type') == 'tool':
                 out.append('deny' if 'deny: true' in text else 'right')
             elif meta.get('answer') is True:
                 tool = meta.get('recognizer.tool')
@@ -134,13 +137,14 @@ class TracesCase(InferenceStandCase):
                 out.append(f'queued:{text}')
         return out
 
-    async def run_to_end(self, agent):
-        """Генераций — по числу ходов сценария; лента — как в эталоне."""
+    async def run_to_end(self, agent, **values):
+        """Генераций — по числу ходов сценария; лента — как в эталоне (`values` — подстановки `{имя}` эталона)."""
         await self.settle(agent, answers=len(self.trace['script']), seconds=TRACE_SECONDS)
-        expected = list(self.trace['feed'])
+        expected = [mark.format(**values) for mark in self.trace['feed']]
         self.assertTrue(await self.wait_for(lambda: self.marks(agent) == expected, TRACE_SECONDS),
                         f'{self.marks(agent)} ≠ {expected}')
         self.assertEqual(len(self.requests), len(self.trace['script']), 'ровно одна генерация на ход')
+        self.assert_no_warnings(self.kernel)
 
 
 class Traces110Test(TracesCase):
@@ -167,12 +171,34 @@ class Traces110Test(TracesCase):
     async def test_deny_wins_over_right(self):
         await self.run_to_end(self.start())
 
+    async def test_run_in_background(self):
+        agent = self.start()
+        await self.settle(agent, answers=2, seconds=TRACE_SECONDS)
+
+        def held():
+            return [t for t in self.kernel.tools.kernel_get_running_tools_atomic() if t.tool_name == 'hold']
+        self.assertTrue(await self.wait_for(held, TRACE_SECONDS), 'нагрузка запущена')
+        child = held()[0].activity_id
+        exists = self.acts.kernel_activity_exists_atomic
+        self.assertTrue(await self.wait_for(lambda: len(self.children(agent)) == 0, TRACE_SECONDS),
+                        'фоновый запуск умер, не дожидаясь нагрузки')
+        self.assertTrue(exists(child), 'нагрузка доживает сиротой')
+        self.gate.append(True)
+        await self.run_to_end(agent, child=child.value)
+
+    def children(self, agent):
+        return self.acts.kernel_find_activity_atomic(agent).children_atomic()
+
     async def test_finish_task(self):
         agent = self.start()
         exists = self.acts.kernel_activity_exists_atomic
         self.assertTrue(await self.wait_for(lambda: not exists(agent), TRACE_SECONDS), 'агент завершён')
         last = self.feed(self.root)[-1]
         self.assertEqual(self.text_of(last), self.trace['root_last'])
+        self.assert_no_warnings(self.kernel)
+
+    async def test_twelve_calls(self):
+        await self.run_to_end(self.start())
 
 
 if __name__ == '__main__':

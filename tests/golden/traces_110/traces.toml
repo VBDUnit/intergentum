@@ -10,9 +10,11 @@
 #   right / deny — сообщение-право или запрет; task — задача; call:<тул> — реплика модели с вызовом;
 #   answer:<тул>:<текст> — заполненный слот (текст — результат тула); refused:<тул> — заполненный отказ;
 #   queued:<текст> — чужое сообщение, легшее после слота; text:<текст> — реплика модели без вызова.
+#   escalated:<текст> — результат, доехавший эскалацией пересылки (мета escalated_from_chain — цепочка мёртвых).
 # Тулы трасс регистрирует сценарий (tests/e2e/recognizer/scenario_traces.py): echo(text) — вернуть текст;
 # hold() — ждать ворот теста и вернуть «ok»; nest() — в своей ленте дать себе право на echo, позвать
-# echo(text: вложенный) и вернуть результат вложенного вызова; secret_op() — тул, права на который нет.
+# echo(text: вложенный) и вернуть результат вложенного вызова; secret_op() — тул, права на который нет;
+# run_in_background — настоящий тул базовых тулов.
 
 [[trace]]
 name = "slot_and_call"
@@ -64,3 +66,50 @@ task = "заверши задачу"
 script = [[{ content = "tool: finish_task\nanswer: итог" }]]
 # Агент удалён инференсом; его последнее сообщение — ответ finish_task — пересылка кладёт эмиттеру (корню комнаты).
 root_last = "итог"
+
+[[trace]]
+name = "run_in_background"
+canon = "110 §7.1"
+rights = ["run_in_background", "hold"]
+task = "запусти ожидание в фоне"
+# Нагрузка — следующий вызов того же сообщения; hold ждёт ворот теста: фоновый запуск умирает раньше нагрузки, и её
+# результат доезжает живому предку эскалацией (метка escalated). {child} — id запущенного ребёнка (вердикт В12).
+script = [[{ content = "tool: run_in_background\n---\ntool: hold" }], [{ content = "жду" }], [{ content = "готово" }]]
+feed = ["right", "right", "task", "call:run_in_background",
+        "answer:run_in_background:started: hold, activity {child}; the result arrives later", "text:жду",
+        "escalated:ok", "text:готово"]
+
+[[trace]]
+name = "twelve_calls"
+canon = "110 §1, §2; 050 §5"
+rights = ["echo"]
+task = "много раз"
+# Обычная работа агента — вызов за вызовом: каждая генерация рождается из заполненного слота, цепочка событий рвётся на
+# задаче (К6), детектор повторов каскада молчит.
+script = [[{ content = "tool: echo\ntext: шаг 0" }],
+          [{ content = "tool: echo\ntext: шаг 1" }],
+          [{ content = "tool: echo\ntext: шаг 2" }],
+          [{ content = "tool: echo\ntext: шаг 3" }],
+          [{ content = "tool: echo\ntext: шаг 4" }],
+          [{ content = "tool: echo\ntext: шаг 5" }],
+          [{ content = "tool: echo\ntext: шаг 6" }],
+          [{ content = "tool: echo\ntext: шаг 7" }],
+          [{ content = "tool: echo\ntext: шаг 8" }],
+          [{ content = "tool: echo\ntext: шаг 9" }],
+          [{ content = "tool: echo\ntext: шаг 10" }],
+          [{ content = "tool: echo\ntext: шаг 11" }],
+          [{ content = "готово" }]]
+feed = ["right", "task",
+        "call:echo", "answer:echo:шаг 0",
+        "call:echo", "answer:echo:шаг 1",
+        "call:echo", "answer:echo:шаг 2",
+        "call:echo", "answer:echo:шаг 3",
+        "call:echo", "answer:echo:шаг 4",
+        "call:echo", "answer:echo:шаг 5",
+        "call:echo", "answer:echo:шаг 6",
+        "call:echo", "answer:echo:шаг 7",
+        "call:echo", "answer:echo:шаг 8",
+        "call:echo", "answer:echo:шаг 9",
+        "call:echo", "answer:echo:шаг 10",
+        "call:echo", "answer:echo:шаг 11",
+        "text:готово"]
