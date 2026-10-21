@@ -67,7 +67,7 @@ class CatalogCase(RecognizerStandCase):
         """Вызов тула каталога агентом → текст ответа тела (последнее сообщение ленты активности)."""
         before = len(self.finished)
         self.say(self.agent_id, call(name, args))
-        await wait_until_async(lambda: len(self.finished) > before and self.finished[-1].activity_id in self.answers)
+        self.assertTrue(await wait_until_async(lambda: len(self.finished) > before and self.finished[-1].activity_id in self.answers))
         return self.answers[self.finished[-1].activity_id]
 
     def children(self):
@@ -314,7 +314,7 @@ class CalendarTimeTest(PublicFunctionsCase):
         self.register_tool('probe', body, arguments=())
         with as_module(TESTER):
             self.acts.kernel_create_tool_activity_atomic(self.agent_id, ToolLaunchParams('probe', ()))
-        await wait_until_async(lambda: seen)
+        self.assertTrue(await wait_until_async(lambda: seen))
         self.assertEqual((seen[0]['checked'], seen[0]['allowed']), (True, True))
 
 
@@ -354,7 +354,7 @@ class AssertionsTest(CatalogCase):
         распознавателем при добавлении — но и повторный прогон ничего не меняет)."""
         self.right(self.agent_id, 'read_file')
         message = self.message(call('read_file', '{"path": "a.txt"}'))
-        await wait_until_async(lambda: len(self.finished) == 1)
+        self.assertTrue(await wait_until_async(lambda: len(self.finished) == 1))
         before = len(self.feed(self.agent_id))
         await self.tree('recognizer.is_tool_call').check_async(message)
         self.assertEqual(len(self.feed(self.agent_id)), before)
