@@ -8,9 +8,10 @@
 что у функции-проверки; утверждения над сообщением — тот же детектор в режиме «только найти»."""
 import asyncio
 
+from kernel.entities.activity import ToolLaunchParams
 from kernel.events import FORM_SYNC
 from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
-from kernel.tools import TOOL_FINISHED
+from kernel.tools import TOOL_FINISHED, ToolArgument
 from tests._support.waiting import wait_until_async
 from tests.stand.recognizer._support import MODULE, TESTER, A, RecognizerStandCase, as_module
 
@@ -277,6 +278,44 @@ class TargetsTest(PublicFunctionsCase):
                  '  text:\n    constraint: |\n      assert: const.true\n')
         self.right(self.agent_id, 'send_message', extra=extra)
         self.assertEqual(self.targets('target', ['a1', 'b1', 'a2']), ['a1', 'a2'])
+
+    async def test_required_argument_without_constraint_reaches_nobody(self):
+        """Нет ограничения — нельзя ничего (решение архитектора 21.10): обязательный аргумент без ограничения
+        невалиден при любом значении."""
+        self.right(self.agent_id, 'send_message', extra='arguments:\n  text:\n    constraint: |\n      assert: const.true\n')
+        self.assertEqual(self.targets('target', ['a1', 'b1']), [])
+
+    async def test_optional_argument_without_constraint_reaches_only_its_default(self):
+        """Необязательный без ограничения: передать нельзя, подходит только то, что получит тело, если не указывать, —
+        умолчание из `ToolInfo`."""
+        self.register_tool('ping', arguments=(A('text'), ToolArgument(
+            'target', 'text', {'ru': 'цель', 'en': 'target'}, optional=True, default='a2')))
+        self.right(self.agent_id, 'ping', extra='arguments:\n  text:\n    constraint: |\n      assert: const.true\n')
+        self.assertEqual(self.long('recognizer_tool_targets', self.agent_id, 'ping', 'target', ['a1', 'a2']), ['a2'])
+
+    async def test_optional_argument_without_constraint_and_default_reaches_nobody(self):
+        self.register_tool('ping', arguments=(A('text'), A('target', optional=True)))
+        self.right(self.agent_id, 'ping', extra='arguments:\n  text:\n    constraint: |\n      assert: const.true\n')
+        self.assertEqual(self.long('recognizer_tool_targets', self.agent_id, 'ping', 'target', ['a1', 'a2']), [])
+
+
+class CalendarTimeTest(PublicFunctionsCase):
+    async def test_check_from_a_tool_without_external_flag_needs_no_time_act(self):
+        """Публичные функции берут «сейчас» из грубых часов ядра (`CoarseTime.local`), не актом: тул без флага
+        внешнего взаимодействия зовёт проверку и получает вердикт, а не отказ акта времени."""
+        self.right(self.agent_id, 'read_file', extra=STARTS.format(prefix='a'))
+        seen = []
+
+        async def body(**kwargs):
+            with as_module(TESTER):
+                seen.append(self.kernel.modules.kernel_call_module_function_non_atomic(
+                    MODULE, 'recognizer_check_tool_call', self.agent_id, 'read_file', {'path': 'a.txt'}))
+            return 'done'
+        self.register_tool('probe', body, arguments=())
+        with as_module(TESTER):
+            self.acts.kernel_create_tool_activity_atomic(self.agent_id, ToolLaunchParams('probe', ()))
+        await wait_until_async(lambda: seen)
+        self.assertEqual((seen[0]['checked'], seen[0]['allowed']), (True, True))
 
 
 class AssertionsTest(CatalogCase):

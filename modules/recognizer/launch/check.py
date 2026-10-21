@@ -59,9 +59,8 @@ class CheckLink:
     rights: tuple
 
 
-#: Вид отказа «аргумент без единого ограничения» — его различает `targets` (канон: «ограничения нет — 'any'»).
+#: Вид отказа «аргумент без единого ограничения» — его различает `targets`: нет ограничения — нельзя ничего.
 NO_CONSTRAINT = 'no_constraint'
-ANY = 'any'
 
 
 class _Refusal(Exception):
@@ -155,8 +154,9 @@ async def _run(ctx, links):
 def check_sync(ctx, activity_id, links, *, cached_only):
     """Синхронная проверка аргументов звеньев теми же правилами (публичные функции): `(проверено, можно, текст)`.
     Не проверено — дерево с асинхронными узлами, а при `cached_only` (под замком) ещё и право не в кеше или дерево не
-    объявлено синхронным: разбирать и гонять тяжёлое под замком нельзя."""
-    now = _now(ctx)
+    объявлено синхронным: разбирать и гонять тяжёлое под замком нельзя. «Сейчас» — из грубых часов ядра (`_now_coarse`):
+    публичные функции зовут и тулы без флага внешнего взаимодействия, акт времени им запрещён."""
+    now = _now_coarse(ctx)
     variables = {}
     try:
         for link in links:
@@ -209,14 +209,19 @@ def jobs(ctx, activity_id, link, variables, *, cached_only=False, known=()):
 def targets(ctx, activity_id, tool, refs, argument, candidates, known):
     """К каким кандидатам (id активностей) можно применить тул через аргумент `argument` (публичная функция
     `recognizer_tool_targets`, арх модуля §8): каждый id прогоняется ограничениями всех прав снимка на этот аргумент;
-    `known` — пары уже известных других аргументов. Дерево с асинхронными узлами — кандидат подходит (проверит вызов);
-    ошибка проверки или отказ без дерева — не подходит. Подсказка интерфейсу, не защита."""
-    now = _now(ctx)
+    `known` — пары уже известных других аргументов; `tool` — сведения ядра о туле. Дерево с асинхронными узлами —
+    кандидат подходит (проверит вызов); ошибка проверки или отказ без дерева — не подходит. Подсказка интерфейсу, не
+    защита.
+
+    Нет ограничения — нельзя ничего (решение архитектора 21.10; концепт «Этап 2»): переданный аргумент без ограничения
+    невалиден при любом значении. Значит, у обязательного — никто; у необязательного — только то, что тело получит,
+    если аргумент не указывать: его умолчание из `ToolInfo` (нет умолчания — никто)."""
+    now = _now_coarse(ctx)
     variables = {}
     out = []
     for candidate in candidates:
         value = candidate.value if isinstance(candidate, Identifier) else candidate
-        link = CheckLink(tool, ((argument, value),), refs)
+        link = CheckLink(tool.name, ((argument, value),), refs)
         try:
             suitable = True
             for _name, _right, rule, root, _count in jobs(ctx, activity_id, link, variables, known=known):
@@ -227,15 +232,22 @@ def targets(ctx, activity_id, tool, refs, argument, candidates, known):
                     break
         except _Refusal as refusal:
             if refusal.kind == NO_CONSTRAINT:
-                # CANON-QUESTION: арх модуля §8 — «ограничения на аргументе нет — 'any'», концепт «Этап 2» — аргумент
-                # без ограничения невалиден и вызов с ним невозможен. Здесь — по букве арх §8; вопрос — в отчёте.
-                return ANY
+                return _by_default(tool, argument, candidates)
             suitable = False
         except AssertionCheckError:
             suitable = False
         if suitable:
             out.append(candidate)
     return out
+
+
+def _by_default(tool, argument, candidates):
+    """Аргумент без единого ограничения: подходит только кандидат, равный умолчанию необязательного аргумента."""
+    declared = next((item for item in tool.arguments if item.name == argument.casefold()), None)
+    if declared is None or not declared.optional or declared.default is None:
+        return []
+    return [candidate for candidate in candidates
+            if (candidate.value if isinstance(candidate, Identifier) else candidate) == declared.default]
 
 
 def _failure(link, name, right, rule, reason, count):
@@ -314,6 +326,13 @@ def _explain(ctx, text):
     message = Message((TextChunk(text),))
     message.meta.set(AREA_GLOBAL, FORWARD_GROUP_KEY, texts.text('check.group'))
     activity.add_message_atomic(message)
+
+
+def _now_coarse(ctx):
+    """Календарное «сейчас» без акта — снимок грубых часов ядра (`CoarseTime.local`): точность ± период
+    `kernel_clock_period_ms` (по умолчанию 1 с); деревьям `dt.*` подсказок этого хватает. Функция-проверка перед
+    запуском берёт точное время актом (`_now`): её скоуп актов не ограничен."""
+    return ctx.kernel_get_coarse_time_atomic().local
 
 
 def _now(ctx):

@@ -90,15 +90,16 @@ def recognizer_get_tool_grants_chain(activity_id, tool_name, max_results=MAX_GRA
 
 
 def recognizer_tool_targets(activity_id, tool_name, argument_name, candidates, known_args=None):
-    """К каким кандидатам (id активностей) активность может применить тул через аргумент `argument_name` →
-    `'any'` | список. Права нет — пустой список; кандидатов даёт зовущий. Подсказка интерфейсу, не защита."""
+    """К каким кандидатам (id активностей) активность может применить тул через аргумент `argument_name` → список.
+    Права нет — пустой список; ограничения на аргумент нет — никто (у необязательного — только его умолчание);
+    кандидатов даёт зовущий. Подсказка интерфейсу, не защита."""
     ctx = state.CTX
     tool, verdict = _verdict(ctx, activity_id, tool_name)
     if tool is None or not verdict.allowed:
         return []
     known = tuple((name, value) for name, value in dict(known_args or {}).items() if name != argument_name)
-    return check.targets(ctx, activity_id, tool.name, check.refs_of(verdict.rights), argument_name,
-                         tuple(candidates), known)
+    return check.targets(ctx, activity_id, tool, check.refs_of(verdict.rights), argument_name, tuple(candidates),
+                         known)
 
 
 #: Регистрации: (имя, делегат, класс, описание) — `main.py` раскладывает их в `kernel_register_public_function_atomic`.
@@ -116,6 +117,7 @@ FUNCTIONS = (
     ('recognizer_get_tool_grants_chain', recognizer_get_tool_grants_chain, FUNCTION_ATOMIC,
      'Все права и запреты на тул по родословной активности, от корневой к ней: кто выдал, вид, сырой текст.'),
     ('recognizer_tool_targets', recognizer_tool_targets, FUNCTION_NON_ATOMIC,
-     'К каким активностям из кандидатов активность может применить тул через аргумент: \'any\' или список; '
-     'права нет — пустой список. Подсказка интерфейсу, не защита.'),
+     'К каким активностям из кандидатов активность может применить тул через аргумент — список; права или '
+     'ограничения на аргумент нет — пустой (у необязательного без ограничения — только его умолчание). Подсказка '
+     'интерфейсу, не защита.'),
 )
