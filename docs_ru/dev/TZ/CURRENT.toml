@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # микрозаходы ядра К6–К7: задача рвёт каскад, YAML без потерь
-tz = "TZ_kernel_cascade_yaml"                     # TZ_phase2/TZ_kernel_cascade_yaml.md
+area = "modules"                                  # заход 2.3: колея YAML по К7, run_in_background, трассы, сдача
+tz = "TZ_phase2_03_recognizer"                    # TZ_phase2/TZ_phase2_03_recognizer.md
