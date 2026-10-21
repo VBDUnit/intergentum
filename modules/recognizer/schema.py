@@ -58,6 +58,11 @@ class AnswerSettings:
 
 
 @dataclasses.dataclass
+class RightsSettings:
+    cache_size: int = 1992
+
+
+@dataclasses.dataclass
 class TriadSettings:
     deny_lethal_triad: bool = False
 
@@ -74,5 +79,6 @@ class RecognizerSettings:
     zones: ZoneSettings = dataclasses.field(default_factory=ZoneSettings)
     remarks: RemarkSettings = dataclasses.field(default_factory=RemarkSettings)
     answer: AnswerSettings = dataclasses.field(default_factory=AnswerSettings)
+    rights: RightsSettings = dataclasses.field(default_factory=RightsSettings)
     triad: TriadSettings = dataclasses.field(default_factory=TriadSettings)
     guid_check: GuidCheckSettings = dataclasses.field(default_factory=GuidCheckSettings)

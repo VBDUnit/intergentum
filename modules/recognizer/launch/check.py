@@ -1,0 +1,301 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Функция-проверка перед запуском тула (ТЗ 2.3 §2.12–§2.13; арх модуля §6, §11) — вне замка, её зовёт ядро до тела.
+
+Синхронный этап отдал ей снимок прав (вердикт Р1): для каждого звена вызова (у цепочки — каждого: у `tool_room` ядро
+переносит проверку обёртки на корень комнаты) — права снимка на тул звена. Здесь: полный разбор прав (кеш по
+сообщению и поколению), смертельная триада по настройке, по каждому переданному аргументу — ограничения всех прав
+снимка разом («каждое следующее право сужает», «И»); аргумент без единого ограничения невалиден всегда; асинхронные
+узлы ждутся. Провал — объяснение в ленту активности с меткой `forward_group` (пересылка доставит его вместе со строкой
+ядра) и `False`.
+
+Ссылки на права снимка ложатся документом `recognizer.deferred_checks` в первое сообщение активности (после `---`):
+по нему проверка собирается заново, когда активность восстанавливается из снимка, — права находятся по ссылкам,
+поколение сменилось или права нет — честный отказ «права изменились после вызова»."""
+import dataclasses
+import datetime
+
+from kernel.activities.errors import MessageNotFoundError
+from kernel.acts.names import LOCAL_TIME_ACT_NAME
+from kernel.entities.activity import PAYLOAD_ARGUMENT, ToolLaunchParams
+from kernel.entities.chunks import Chunk, TextChunk
+from kernel.entities.identifiers import Identifier
+from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL
+from kernel.entities.predicates import COND_EXISTS, MessagePredicate, SearchOptions
+from kernel.rules import CheckContext
+from kernel.rules.errors import AssertionCheckError
+from modules.recognizer import state, texts
+from modules.recognizer.launch.common import FORWARD_GROUP_KEY
+from modules.recognizer.rights import body as bodies
+
+DOCUMENT_KEY = 'recognizer.deferred_checks'
+#: Чанк документа в первом сообщении активности: отдельный YAML-документ после разделителя.
+DOCUMENT_PREFIX = '\n---\n'
+IMPORT_KEY = 'import'
+EXPORT_KEY = 'export'
+#: Значение `import`, по которому подсчёт идёт и по ветке автора сообщения (концепт «imports и exports»).
+IMPORT_FROM_ACTIVITY = 'activity'
+LIST_SEPARATOR = ';'
+LINEAGE = SearchOptions(backwards=True, snapshot=True)
+OWN_FEED_FROM_START = SearchOptions(stop_at_start=True, backwards=False)
+
+
+@dataclasses.dataclass(frozen=True)
+class RightRef:
+    """Право снимка: чья лента, сообщение, поколение на момент вызова, текст."""
+    activity_id: object
+    message_id: object
+    generation: int
+    text: str
+
+
+@dataclasses.dataclass(frozen=True)
+class CheckLink:
+    """Звено вызова для проверки: тул, аргументы без нагрузки (настоящие значения), права снимка на этот тул."""
+    tool: str
+    arguments: tuple
+    rights: tuple
+
+
+class _Refusal(Exception):
+    """Проверка не пропустила звено; `text` — объяснение для ленты."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.text = text
+
+
+def links_of(params, rights_of):
+    """Звенья вызова от головы к хвосту нагрузки: `rights_of(имя тула)` → кортеж `RightRef`."""
+    out = []
+    while params is not None:
+        arguments = tuple(pair for pair in params.arguments if pair[0] != PAYLOAD_ARGUMENT)
+        out.append(CheckLink(params.tool_name, arguments, rights_of(params.tool_name)))
+        params = dict(params.arguments).get(PAYLOAD_ARGUMENT)
+    return tuple(out)
+
+
+def make(ctx, links):
+    """Функция-проверка для `ToolLaunchParams.launch_check`: корутина-функция без аргументов."""
+    async def launch_check():
+        return await _run(ctx, links)
+    return launch_check
+
+
+def document(links):
+    """Текст чанка документа: ссылки на права снимка по звеньям (строгий YAML; id и имена тулов — без спецсимволов)."""
+    lines = [f'{DOCUMENT_KEY}:']
+    for link in links:
+        lines.append(f'  - tool: {link.tool}')
+        if not link.rights:
+            lines.append('    rights: 0')
+            continue
+        lines.append('    rights:')
+        for right in link.rights:
+            lines.append(f'      - activity: {right.activity_id.value}')
+            lines.append(f'        message: {right.message_id.value}')
+            lines.append(f'        generation: {right.generation}')
+    return DOCUMENT_PREFIX + '\n'.join(lines) + '\n'
+
+
+def is_mine(ctx, activity_id):
+    """Первое сообщение активности несёт документ распознавателя (дёшево, под замком: поиск строки)."""
+    return _document_chunk(ctx, activity_id) is not None
+
+
+def restored(ctx, activity_id, tool_name, arguments):
+    """Проверка для активности, восстановленной из снимка: документ и права читаются, когда ядро её позовёт (вне
+    замка); аргументы — из записи активности (секреты в ней — заглушкой, их ограничения не пройдут: честный отказ)."""
+    async def launch_check():
+        try:
+            links = _links_from_document(ctx, activity_id, tool_name, arguments)
+        except _Refusal as refusal:
+            _explain(ctx, refusal.text)
+            return False
+        return await _run(ctx, links)
+    return launch_check
+
+
+# --- проверка ---
+
+async def _run(ctx, links):
+    now = _now(ctx)
+    activity = ctx.kernel_get_current_activity_atomic()
+    variables = {}
+    try:
+        for link in links:
+            await _check_link(ctx, activity, link, now, variables)
+    except _Refusal as refusal:
+        _explain(ctx, refusal.text)
+        return False
+    return True
+
+
+async def _check_link(ctx, activity, link, now, variables):
+    parsed = []
+    for right in link.rights:
+        try:
+            parsed.append((right, bodies.parse(ctx, right.message_id, right.generation, right.text)))
+        except bodies.RightParseError as error:
+            raise _Refusal(texts.text('check.broken_right', tool=link.tool, where=_where(right), detail=str(error)))
+    if state.SETTINGS.triad.deny_lethal_triad and any(body.lethal for _, body in parsed):
+        raise _Refusal(texts.text('check.triad', tool=link.tool))
+    given = {name.casefold(): value for name, value in link.arguments}
+    for name, value in link.arguments:
+        rules = [(right, body.arguments[name.casefold()]) for right, body in parsed
+                 if name.casefold() in body.arguments and body.arguments[name.casefold()].tree is not None]
+        if not rules:
+            raise _Refusal(texts.text('check.no_constraint', tool=link.tool, argument=name))
+        for right, rule in rules:
+            root = _root(ctx, activity, link, rule, name, value, given, variables)
+            try:
+                result = await ctx.kernel_check_assertion_tree_async(rule.tree, root, CheckContext(now=now))
+            except AssertionCheckError as error:
+                raise _Refusal(texts.text('check.error', tool=link.tool, argument=name, detail=str(error)))
+            if result is not True:
+                raise _Refusal(_failure(link, name, right, rule, result, len(rules)))
+
+
+def _failure(link, name, right, rule, reason, count):
+    text = texts.text('check.failed', tool=link.tool, argument=name,
+                      rule=rule.description or rule.tree.prose(), reason=_reason(reason))
+    if count > 1:
+        text += '\n' + texts.text('check.several', where=_where(right), count=count)
+    return text
+
+
+def _root(ctx, activity, link, rule, name, value, given, variables):
+    """Корень проверки: значение аргумента; при заявленных доп-переменных — словарь `{value, имя: значение}`."""
+    if not rule.uses:
+        return _value(value)
+    root = {bodies.VALUE: _value(value)}
+    for used in rule.uses:
+        if used in (bodies.IMPORTS, bodies.EXPORTS):
+            if used not in variables:
+                variables[bodies.IMPORTS], variables[bodies.EXPORTS] = _flows(ctx, activity.id)
+            root[used] = variables[used]
+        elif used == bodies.GLOBAL_VARS:
+            if used not in variables:
+                variables[used] = dict(ctx.kernel_global_get_pairs_atomic())
+            root[used] = variables[used]
+        elif used in given:
+            root[used] = _value(given[used])
+        else:
+            raise _Refusal(texts.text('check.variable', tool=link.tool, argument=name, variable=used))
+    return root
+
+
+def _value(value):
+    """Значение аргумента для дерева: текст — как есть; вложения — чанк или кортеж чанков."""
+    if isinstance(value, tuple) and len(value) == 1 and isinstance(value[0], Chunk):
+        return value[0]
+    return value
+
+
+def _flows(ctx, activity_id):
+    """Счётчики `import` / `export` по ленте и родословной (без значений — канон анти-утечки); `import=activity` —
+    ещё и по ветке автора сообщения; каждая активность обходится один раз."""
+    imports, exports = {}, {}
+    seen = set()
+    pending = [activity_id]
+    while pending:
+        start = pending.pop()
+        if start.value in seen or ctx.kernel_find_activity_atomic(start) is None:
+            continue
+        seen.add(start.value)
+        for key, counts in ((IMPORT_KEY, imports), (EXPORT_KEY, exports)):
+            found = ctx.kernel_collect_messages_ascending_atomic(
+                start, MessagePredicate(meta_key=key, meta_condition=COND_EXISTS), LINEAGE)
+            for owner, message in found:
+                seen.add(owner.value)
+                for item in _items(_meta(message).get(key)):
+                    counts[item] = counts.get(item, 0) + 1
+                    if key == IMPORT_KEY and item == IMPORT_FROM_ACTIVITY and isinstance(message.author, Identifier):
+                        pending.append(message.author)
+    return imports, exports
+
+
+def _items(value):
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(LIST_SEPARATOR) if item.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value]
+    return []
+
+
+def _meta(message):
+    return {key.name: value for key, value in message.meta}
+
+
+def _explain(ctx, text):
+    activity = ctx.kernel_get_current_activity_atomic()
+    message = Message((TextChunk(text),))
+    message.meta.set(AREA_GLOBAL, FORWARD_GROUP_KEY, texts.text('check.group'))
+    activity.add_message_atomic(message)
+
+
+def _now(ctx):
+    year, month, day, hour, minute, second, micro, offset = ctx.kernel_get_act_atomic(LOCAL_TIME_ACT_NAME).run().value
+    return datetime.datetime(year, month, day, hour, minute, second, micro,
+                             tzinfo=datetime.timezone(datetime.timedelta(seconds=offset)))
+
+
+def _where(right):
+    return f'{right.activity_id.value} / {right.message_id.value}'
+
+
+def _reason(reason):
+    if isinstance(reason, str):
+        return reason
+    if isinstance(reason, (list, tuple)):
+        return '; '.join(_reason(item) for item in reason)
+    return str(reason)
+
+
+# --- восстановление ---
+
+def _document_chunk(ctx, activity_id):
+    found = ctx.kernel_find_message_ascending_atomic(activity_id, MessagePredicate(author=activity_id), OWN_FEED_FROM_START)
+    if found is None:
+        return None
+    for chunk in found[1].chunks_non_atomic():
+        if isinstance(chunk, TextChunk) and chunk.text.startswith(DOCUMENT_PREFIX + DOCUMENT_KEY + ':'):
+            return chunk
+    return None
+
+
+def _links_from_document(ctx, activity_id, tool_name, arguments):
+    chunk = _document_chunk(ctx, activity_id)
+    if chunk is None:
+        raise _Refusal(texts.text('check.rights_changed', tool=tool_name))
+    entries = ctx.kernel_parse_strict_yaml_non_atomic(chunk.text[len(DOCUMENT_PREFIX):])[0][DOCUMENT_KEY]
+    names = [entry['tool'] for entry in entries]
+    if tool_name not in names:
+        raise _Refusal(texts.text('check.rights_changed', tool=tool_name))
+    entries = entries[names.index(tool_name):]           # корень комнаты: голова цепочки уже исполнена — комната есть
+    by_tool = {}
+    for entry in entries:
+        refs = []
+        for item in entry['rights'] if isinstance(entry['rights'], list) else ():
+            owner = Identifier.parse(item['activity'])
+            message_id = Identifier.parse(item['message'])
+            live = ctx.kernel_find_activity_atomic(owner)
+            message = _live_message(ctx, owner, message_id) if live is not None else None
+            if message is None or message.generation_atomic() != item['generation']:
+                raise _Refusal(texts.text('check.rights_changed', tool=entry['tool']))
+            text = ''.join(part.text for part in message.chunks_non_atomic() if isinstance(part, TextChunk))
+            refs.append(RightRef(owner, message_id, item['generation'], text))
+        by_tool.setdefault(entry['tool'], tuple(refs))
+    params = ToolLaunchParams(tool_name, tuple(arguments))
+    links = links_of(params, lambda name: by_tool.get(name, ()))
+    if [link.tool for link in links] != [entry['tool'] for entry in entries][:len(links)]:
+        raise _Refusal(texts.text('check.rights_changed', tool=tool_name))
+    return links
+
+
+def _live_message(ctx, owner, message_id):
+    try:
+        return ctx.kernel_get_message_atomic(owner, message_id)
+    except MessageNotFoundError:
+        return None

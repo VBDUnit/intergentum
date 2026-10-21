@@ -54,7 +54,7 @@ def snapshot(ctx, activity_id):
         SearchOptions(backwards=True, snapshot=True))
     out = []
     for owner, message in found:
-        header = parse_header(_text(message))
+        header = parse_header(text_of(message))
         if header is None:
             continue                                     # шапки нет — не право (битое сообщение не даёт и не запрещает)
         tool, deny = header
@@ -117,5 +117,6 @@ def _names(ctx, written, aliases):
     return found[0].name if found is not None else None
 
 
-def _text(message):
+def text_of(message):
+    """Текст снимка сообщения-права: текстовые чанки подряд."""
     return ''.join(chunk.text for chunk in message.chunks if isinstance(chunk, TextChunk))

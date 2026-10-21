@@ -15,16 +15,18 @@
 помечается отсканированным."""
 import dataclasses
 
-from kernel.entities.activity import PAYLOAD_ARGUMENT, ToolLaunchParams
+from kernel.entities.activity import PAYLOAD_ARGUMENT, RoomActivity, ToolLaunchParams
+from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+from kernel.entities.predicates import MessagePredicate
 from kernel.events.errors import EventVetoedError
 from kernel.notifications import SEVERITY_INFO
 from kernel.tools.errors import ToolArgumentsError, ToolDisabledError, ToolNotFoundError
 from modules.recognizer import state, texts
 from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import ZONE_FENCE, ZONE_QUOTE, ZONE_THINKING_CLOSED
-from modules.recognizer.launch import answers, attachments, secret_args
+from modules.recognizer.launch import answers, attachments, check, secret_args
 from modules.recognizer.launch.common import EXTENDED_KEY, SCANNED_KEY, TYPE_KEY, TYPE_TOOL, mark_scanned
 from modules.recognizer.rights import machine
 from modules.recognizer.scoring import outcome as outcomes
@@ -168,7 +170,8 @@ def _answer(turn, chain, index):
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.attachment', tool=call.name, name=missing.name),
                 'attachment')
         return
-    _execute(turn, chain, index, params)
+    links = check.links_of(params, lambda name: _right_refs(turn, name))
+    _execute(turn, chain, index, dataclasses.replace(params, launch_check=check.make(turn.ctx, links)), links)
 
 
 def _params(turn, chain):
@@ -211,7 +214,26 @@ def _rights_copies(turn, links):
     return tuple(out)
 
 
-def _execute(turn, chain, index, params):
+def _right_refs(turn, tool_name):
+    """Права снимка на тул звена — ссылками для функции-проверки и её документа (запреты сюда не доходят: звено с
+    запретом не исполняется)."""
+    tool = turn.ctx.kernel_find_tool_atomic(tool_name, False)[0]
+    return tuple(check.RightRef(right.activity_id, right.message.id, right.message.generation, machine.text_of(right.message))
+                 for right in machine.decide(turn.ctx, tool, turn.rights, turn.aliases).rights if not right.deny)
+
+
+def _write_document(ctx, created, links):
+    """Документ ссылок на права — чанком в первое сообщение активности (у комнаты — её корневой: туда ядро переносит
+    функцию-проверку), до старта тела: обработчик ещё держит замок."""
+    target = created
+    activity = ctx.kernel_find_activity_atomic(created)
+    if isinstance(activity, RoomActivity):
+        target = activity.root_id
+    found = ctx.kernel_find_message_ascending_atomic(target, MessagePredicate(author=target), check.OWN_FEED_FROM_START)
+    ctx.kernel_append_chunk_atomic(target, found[1].id, TextChunk(check.document(links)))
+
+
+def _execute(turn, chain, index, params, links):
     ctx = turn.ctx
     call = chain[0].call
     try:
@@ -224,6 +246,7 @@ def _execute(turn, chain, index, params):
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.unavailable', tool=call.name,
                                                                  detail=str(error)), 'unavailable')
         return
+    _write_document(ctx, created, links)
     slot = answers.slot(created, params.tool_name, index, call.call_id, _args_text(chain, params))
     try:
         turn.put(slot)

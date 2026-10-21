@@ -37,6 +37,32 @@ CONSTANTS = {
                                  'message. Write the call you need right after it.'},
     'refused.chain_depth': {'ru': 'Цепочка из {count} вызовов длиннее предела {limit}: не запущена.',
                             'en': 'A chain of {count} calls is longer than the limit of {limit}: it did not start.'},
+    'check.group': {'ru': 'Проверка аргументов', 'en': 'Argument check'},
+    'check.failed': {'ru': 'Тул {tool}: аргумент «{argument}» не прошёл ограничение права. Правило: {rule}. Почему: '
+                           '{reason}',
+                     'en': 'Tool {tool}: argument «{argument}» failed the right\'s constraint. Rule: {rule}. Why: '
+                           '{reason}'},
+    'check.several': {'ru': 'На тул действует несколько ограничений сразу ({count}); не пропустило право {where}.',
+                      'en': 'Several constraints apply to the tool at once ({count}); the right {where} did not let '
+                            'it through.'},
+    'check.no_constraint': {'ru': 'Тул {tool}: для аргумента «{argument}» ни одно право не задаёт ограничения — такой '
+                                  'аргумент передавать нельзя.',
+                            'en': 'Tool {tool}: no right sets a constraint for argument «{argument}» — it may not be '
+                                  'passed.'},
+    'check.error': {'ru': 'Тул {tool}: проверка аргумента «{argument}» не выполнена — ошибка проверки: {detail}',
+                    'en': 'Tool {tool}: the check of argument «{argument}» did not run — check error: {detail}'},
+    'check.broken_right': {'ru': 'Тул {tool}: право {where} не разобрано, проверить аргументы нельзя: {detail}',
+                           'en': 'Tool {tool}: the right {where} could not be parsed, arguments cannot be checked: '
+                                 '{detail}'},
+    'check.variable': {'ru': 'Тул {tool}: ограничение аргумента «{argument}» просит переменную «{variable}», а её нет.',
+                       'en': 'Tool {tool}: the constraint of argument «{argument}» asks for variable «{variable}», '
+                             'which does not exist.'},
+    'check.triad': {'ru': 'Тул {tool} не запущен: право на него нарушает все три табу сразу (смертельная триада).',
+                    'en': 'Tool {tool} did not start: its right breaks all three taboos at once (the lethal triad).'},
+    'check.rights_changed': {'ru': 'Тул {tool} не запущен: права изменились после вызова, проверить аргументы нельзя. '
+                                   'Позови его ещё раз.',
+                             'en': 'Tool {tool} did not start: the rights changed after the call, arguments cannot be '
+                                   'checked. Call it again.'},
     'question': {'ru': 'Ты хотел вызвать {options}? Напиши вызов ещё раз правильно.',
                  'en': 'Did you mean to call {options}? Write the call again correctly.'},
     'remark': {'ru': 'Вызов тула записан с ошибками. Правильно так:\n{sample}',

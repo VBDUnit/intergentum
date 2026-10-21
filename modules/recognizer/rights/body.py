@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Полный разбор сообщения-права (ТЗ 2.3 §2.9, §3) — вне замка: строгий YAML ядра и деревья ограничений движка 042.
+
+Под замком читается только шапка (`machine.parse_header`); здесь — проза, соблюдённые табу и ограничения аргументов.
+Ограничение аргумента — дерево строгим YAML под `constraint`; без `uses` дерево проверяет само значение аргумента, с
+`uses` — словарь `{value, <заявленные имена>}`: другие аргументы вызова по имени, `imports` / `exports` (счётчики по
+родословной), `global_vars` (решение архитектора 21.10, вопрос о доп-переменных, вариант (а)). Разобранное кешируется
+по (id сообщения, поколение): сообщение неизменно, пока не сменилось поколение."""
+import dataclasses
+
+from kernel.rules.errors import AssertionTreeError
+from modules.recognizer import state
+
+#: Табу смертельной триады (концепт «Запрет смертельной триады»): в праве перечислены соблюдённые, остальные нарушены.
+TABOOS = ('untrusted', 'confidential', 'external')
+#: Имена доп-переменных, которые не являются аргументами вызова.
+IMPORTS = 'imports'
+EXPORTS = 'exports'
+GLOBAL_VARS = 'global_vars'
+VALUE = 'value'
+SPECIAL_VARIABLES = frozenset((IMPORTS, EXPORTS, GLOBAL_VARS))
+
+
+class RightParseError(ValueError):
+    """Право не разобрано: текст вне строгого YAML, не та форма или дерево ограничения не загрузилось."""
+
+
+@dataclasses.dataclass(frozen=True)
+class ArgumentRule:
+    """Ограничение одного аргумента: дерево движка, заявленные доп-переменные, проза автора права."""
+    tree: object
+    uses: tuple
+    description: str
+
+
+@dataclasses.dataclass(frozen=True)
+class RightBody:
+    """Тело права: проза тула, соблюдённые табу, ограничения по именам аргументов (casefold)."""
+    description: str
+    taboo_kept: frozenset
+    arguments: dict
+
+    @property
+    def lethal(self):
+        """Нарушены все три табу сразу (соблюдённых из триады нет)."""
+        return not (self.taboo_kept & set(TABOOS))
+
+
+def parse(ctx, message_id, generation, text):
+    """Разобранное право из кеша или разбором; ошибка разбора — `RightParseError` (тоже в кеш: текст тот же)."""
+    key = (message_id.value, generation)
+    found, value = state.RIGHTS.try_get(key)
+    if not found:
+        try:
+            value = _parse(ctx, text)
+        except RightParseError as error:
+            value = error
+        if state.RIGHTS.size() >= state.SETTINGS.rights.cache_size:
+            state.RIGHTS.clear()                         # предел памяти: кеш — ускорение, не данные
+        state.RIGHTS.set(key, value)
+    if isinstance(value, RightParseError):
+        raise value
+    return value
+
+
+def _parse(ctx, text):
+    try:
+        documents = ctx.kernel_parse_strict_yaml_non_atomic(text)
+    except ValueError as error:
+        raise RightParseError(f'текст права вне строгого YAML: {error}') from None
+    head = documents[0] if documents else None
+    if not isinstance(head, dict):
+        raise RightParseError('первый документ права — не отображение')
+    arguments = head.get('arguments', {})
+    if not isinstance(arguments, dict):
+        raise RightParseError('«arguments» — не отображение имён аргументов')
+    rules = {}
+    for name, spec in arguments.items():
+        rules[str(name).casefold()] = _rule(ctx, name, spec)
+    kept = head.get('taboo_kept', [])
+    if not isinstance(kept, list):
+        raise RightParseError('«taboo_kept» — не список (блочный: строка «- имя» на табу)')
+    return RightBody(_text(head.get('description')), frozenset(str(item).casefold() for item in kept), rules)
+
+
+def _rule(ctx, name, spec):
+    if not isinstance(spec, dict):
+        raise RightParseError(f'аргумент «{name}»: описание — не отображение')
+    uses = spec.get('uses', [])
+    if not isinstance(uses, list) or not all(isinstance(item, str) and item for item in uses):
+        raise RightParseError(f'аргумент «{name}»: «uses» — блочный список имён')
+    constraint = spec.get('constraint')
+    tree = None
+    if constraint is not None:
+        if not isinstance(constraint, str):
+            raise RightParseError(f'аргумент «{name}»: «constraint» — дерево строгим YAML блок-литералом «|»')
+        try:
+            tree = ctx.kernel_parse_assertion_tree_non_atomic(constraint, 'yaml', name=f'{name}', strict=True)
+        except (AssertionTreeError, ValueError) as error:
+            raise RightParseError(f'аргумент «{name}»: дерево ограничения не загрузилось: {error}') from None
+    return ArgumentRule(tree, tuple(item.casefold() for item in uses), _text(spec.get('description')))
+
+
+def _text(value):
+    return value if isinstance(value, str) else ''

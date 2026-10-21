@@ -107,14 +107,24 @@ class RecognizerStandCase(ToolsAsyncContractCase):
                 name, body or _instant, {'ru': f'тул {name}', 'en': f'tool {name}'}, arguments, default_timeout=0,
                 **extra)
 
-    def right(self, activity_id, tool, *, deny=False, extended=False, extra=''):
-        """Сообщение-право в ленту (формат ТЗ §3; пишет его модуль ролей — здесь тест)."""
+    def right(self, activity_id, tool, *, deny=False, extended=False, extra=None):
+        """Сообщение-право в ленту (формат ТЗ §3; пишет его модуль ролей — здесь тест). Без `extra` — каждому аргументу
+        тула явное «всегда верно» (`const.true`): аргумент без ограничения невалиден (концепт «Этап 2»)."""
+        if extra is None:
+            extra = self.always_true(tool)
         text = f'tool: {tool}\n' + ('deny: true\n' if deny else '') + extra
         meta = [(GLOBAL, 'type', 'tool')]
         if extended:
             meta.append((GLOBAL, 'extended_tool', True))
         # Автор — не сама активность: иначе шапка права (`tool: …`) — вызов YAML самого агента.
         return self.say(activity_id, text, author=self.root, meta=meta)
+
+    def always_true(self, tool):
+        found = self.tools.kernel_find_tool_atomic(tool, True)
+        names = [argument.name for argument in found[0].arguments] if found is not None else []
+        if not names:
+            return ''
+        return 'arguments:\n' + ''.join(f'  {name}:\n    constraint: |\n      assert: const.true\n' for name in names)
 
     def child(self, emitter_id, tool='sub_agent'):
         """Инструментальная активность-ребёнок для проверок родословной (тул регистрируется заранее)."""

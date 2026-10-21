@@ -81,7 +81,7 @@ class ChainTest(ChainCase):
 
     async def test_rights_copies_let_the_payload_run_inside_the_wrapper(self):
         self.right(self.agent_id, 'run_later')
-        self.right(self.agent_id, 'read_file', extra='description: читать\n')
+        self.right(self.agent_id, 'read_file', extra='description: читать\n' + self.always_true('read_file'))
         self.say(self.agent_id, call('run_later') + '\n' + READ)
         await wait_until_async(lambda: bool(self.wrapped))
         _payload, inner_answers, copies, _texts = self.wrapped[0]

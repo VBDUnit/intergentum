@@ -11,6 +11,7 @@ from modules.recognizer import schema, state
 #: настоящими секретами, и заглушить их надо раньше, чем кто-либо (проекция ленты в stdout) скопирует текст.
 PRIORITY = 1992
 META_CHANGED = 'after_kernel_change_message_meta_atomic'
+RESTORING = 'tool_activity_restoring_atomic'
 #: Что порождают обработчики ленты (выписанная цепочка — докстринг `handlers/feed.py`).
 EMITS = ('before_kernel_insert_message_after_atomic', 'after_kernel_insert_message_after_atomic',
          'before_kernel_replace_message_content_atomic', 'after_kernel_replace_message_content_atomic',
@@ -43,11 +44,12 @@ def _scoring():
 def _subscriptions(ctx):
     from kernel.activities import MESSAGE_ADDED_EVENTS
     from kernel.events import FORM_SYNC
-    from modules.recognizer.handlers import feed
+    from modules.recognizer.handlers import feed, restore
     subscriptions = [ctx.kernel_subscribe_atomic(event, feed.on_message_added, FORM_SYNC, PRIORITY, emits=EMITS)
                      for event in MESSAGE_ADDED_EVENTS]
     subscriptions.append(ctx.kernel_subscribe_atomic(META_CHANGED, feed.on_message_meta_changed, FORM_SYNC, PRIORITY,
                                                      emits=EMITS))
+    subscriptions.append(ctx.kernel_subscribe_atomic(RESTORING, restore.on_tool_restoring, FORM_SYNC))
     state.SUBSCRIPTIONS = tuple(subscriptions)
 
 

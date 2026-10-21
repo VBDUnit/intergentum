@@ -164,6 +164,12 @@ answer_meta_args = true
 #@ default = 192
 answer_meta_args_limit = 192
 
+[rights]
+#@ title = { ru = "Кеш разобранных прав", en = "Parsed rights cache" }
+#@ help = { ru = "Сколько разобранных сообщений-прав держать в памяти; переполнился — очищается целиком и наполняется заново.", en = "How many parsed right messages to keep in memory; when full it is cleared and refilled." }
+#@ default = 1992
+cache_size = 1992
+
 [triad]
 #@ title = { ru = "Запрет смертельной триады", en = "Deny the lethal triad" }
 #@ help = { ru = "Тул, право на который нарушает все три табу сразу, не запускается.", en = "A tool whose right breaks all three taboos at once does not start." }
