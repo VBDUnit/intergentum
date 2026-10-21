@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тестовый фасад стенда TyphonHeavy: щуп файловой системы песочницы (исполняется в воркере).
+
+Нужен потому, что у языка своих файлов нет: файловый путь «ядро ФС песочницы → канал → обработчик модуля → акты»
+можно пройти только из фасада, через `milieu.sfs`. Стенд кладёт папку щупа в доп-каталоги фасадов копии модуля
+(`[facades].extra_dirs`), и скрипт получает его точкой входа `probe` через настоящий тул `run_python`.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import sys
+
+# Разметку фасадов загрузчик библиотеки кладёт в `sys.modules` под коротким именем до исполнения файла фасада.
+_kit = sys.modules['facade_kit']
+Facade, typhon_type, typhon_visible = _kit.Facade, _kit.typhon_type, _kit.typhon_visible
+
+
+@typhon_type
+class FileProbe:
+    TYPHON_DESCRIPTION = 'Test probe that reads and writes files through the sandbox file system.'
+
+    def __init__(self, milieu):
+        self.milieu = milieu
+        self._typhon_handle = None
+
+    @typhon_visible('Read a whole file and return its bytes.')
+    def read(self, path: str) -> bytes:
+        self.milieu.organism.stress(1)
+        return self.milieu.sfs.read_bytes(path)
+
+    @typhon_visible('Write bytes to a file, replacing it.')
+    def write(self, path: str, data: bytes) -> int:
+        self.milieu.organism.stress(1)
+        return self.milieu.sfs.write_bytes(path, data)
+
+    @typhon_visible('List the names in a folder.')
+    def names(self, path: str) -> list:
+        self.milieu.organism.stress(1)
+        return sorted(self.milieu.sfs.listdir(path))
+
+
+FACADE = Facade(name='FileProbe', description='FileProbe: a test probe for the sandbox file system.',
+                objects=[FileProbe], entries={'probe': FileProbe})

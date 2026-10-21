@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Схема настроек модуля TyphonHeavy (арх §13) — валидирует ядро (`kernel_get_module_settings_atomic(schema)`).
+
+Сроков библиотеки здесь нет — ни предела задачи, ни предела ответа канала ядра ФС: модуль даёт ей метку «без
+предела» (`host.NO_LIMIT`); сроки — механика ядра (таймаут тула), модуль лишь объявляет число (`tool_timeout_sec`).
+Ожидания без предела идут в контексте тела тула — так обработчик канала зовёт файловые акты от его имени."""
+import dataclasses
+
+
+@dataclasses.dataclass
+class PoolSettings:
+    # Потолок процессов-песочниц модуля (арх §13: 1–256).
+    max_workers: int = 8
+
+
+@dataclasses.dataclass
+class LimitsSettings:
+    # Запас серотонина на запуск — дефолт библиотеки, «точка абсурда, а не бюджет» (арх §13); едет в заголовке кадра
+    # между процессами, поэтому не больше 2³²−1 (библиотека проверяет до запуска).
+    serotonin: int = 200_000_000
+    # Множитель обоих гормонов для тяжёлых задач — в настройках, не в аргументе: аргумент показал бы агенту защиту.
+    multiplier: int = 1
+    # Потолок кортизола (памяти скрипта), байт — стартовое экспериментальное значение (вердикт архитектора).
+    cortisol_cap_bytes: int = 1_073_741_824
+    # Мягкий монитор пика памяти воркера и надбавка жёсткой стены ОС, МБ (0 — выключено).
+    memory_cap_mb: int = 2048
+    memory_hard_headroom_mb: int = 1024
+    # Потолок вложений на запуск (арх §13; рекомендованное ограничение роли — то же число).
+    max_attachments: int = 16
+    # Потолок вывода `print` в финальном сообщении тула, символов (арх II.8.4).
+    max_console_chars: int = 20000
+    # Таймаут тула по умолчанию, объявляемый менеджеру тулов (вердикт архитектора 20.10: сроки — механика ядра, у
+    # тула 3600 с по канону §13; ноль запрещён при внешнем флаге). Оператор переопределяет в `[tool_timeouts]`.
+    tool_timeout_sec: int = 3600
+
+
+@dataclasses.dataclass
+class MountsSettings:
+    # Окно чтения крупного файла через канал и порог «целиком одним обменом», байт (арх II.6.7: обмен стоит
+    # серотонина, тянуть крупно; мегабайт — порядок буфера, при котором многогигабайтный файл не убивает воркер).
+    read_window_bytes: int = 1_048_576
+    inline_threshold_bytes: int = 1_048_576
+
+
+@dataclasses.dataclass
+class FacadesSettings:
+    # Доп-каталоги пакетов помимо `.facades` загруженных модулей (арх §13). Рабочую папку сюда класть нельзя.
+    extra_dirs: list[str] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class PromptSettings:
+    # Порог, выше которого описание тула несёт только имена пакетов (арх §7, §13).
+    inline_limit_tokens: int = 2000
+
+
+@dataclasses.dataclass
+class TextsSettings:
+    bank_ru: str = 'texts/ru.toml'
+    bank_en: str = 'texts/en.toml'
+    # Сколько готовых вариантов каждого шаблона заготовить в `init` (генератор вариантов из-под замка не зовётся).
+    variants: int = 8
+
+
+@dataclasses.dataclass
+class TyphonHeavySettings:
+    pool: PoolSettings = dataclasses.field(default_factory=PoolSettings)
+    limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
+    mounts: MountsSettings = dataclasses.field(default_factory=MountsSettings)
+    facades: FacadesSettings = dataclasses.field(default_factory=FacadesSettings)
+    prompt: PromptSettings = dataclasses.field(default_factory=PromptSettings)
+    texts: TextsSettings = dataclasses.field(default_factory=TextsSettings)

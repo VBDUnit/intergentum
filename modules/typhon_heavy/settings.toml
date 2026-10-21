@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль TyphonHeavy (архитектура модуля typhon_heavy §13).
+
+[module]
+name = "typhon_heavy"
+
+[pool]
+#@ title = { ru = "Процессов-песочниц, не больше", en = "Sandbox processes, at most" }
+#@ help = { ru = "Потолок одновременно живых процессов, исполняющих скрипты.", en = "Ceiling of simultaneously alive processes running scripts." }
+#@ default = 8
+max_workers = 8
+
+[limits]
+#@ title = { ru = "Запас на запуск скрипта", en = "Allowance per script run" }
+#@ help = { ru = "Сколько работы может сделать скрипт за один запуск (единицы вегетативной защиты библиотеки). Не больше 4294967295.", en = "How much work a script may do in one run (units of the library's vegetative protection). At most 4294967295." }
+#@ default = 200000000
+serotonin = 200000000
+#@ title = { ru = "Множитель запасов", en = "Allowance multiplier" }
+#@ help = { ru = "Поднимает и запас работы, и потолок памяти скрипта — рычаг для тяжёлых задач.", en = "Raises both the work allowance and the script memory ceiling — a lever for heavy tasks." }
+#@ default = 1
+multiplier = 1
+#@ title = { ru = "Потолок памяти скрипта, байт", en = "Script memory ceiling, bytes" }
+#@ default = 1073741824
+cortisol_cap_bytes = 1073741824
+#@ title = { ru = "Мягкий потолок памяти процесса, МБ", en = "Soft process memory ceiling, MB" }
+#@ help = { ru = "0 — выключен.", en = "0 turns it off." }
+#@ default = 2048
+memory_cap_mb = 2048
+#@ title = { ru = "Надбавка к жёсткой стене памяти ОС, МБ", en = "Headroom for the hard OS memory wall, MB" }
+#@ default = 1024
+memory_hard_headroom_mb = 1024
+#@ title = { ru = "Вложений на запуск, не больше", en = "Attachments per run, at most" }
+#@ default = 16
+max_attachments = 16
+#@ title = { ru = "Потолок вывода в ответе тула, символов", en = "Output ceiling in a tool answer, characters" }
+#@ help = { ru = "Сколько напечатанного скриптом повторяется в финальном сообщении; полный вывод остаётся в ленте тула.", en = "How much of the script's printed output is repeated in the final message; the full output stays in the tool feed." }
+#@ default = 20000
+max_console_chars = 20000
+#@ title = { ru = "Таймаут тула run_python по умолчанию, секунд", en = "Default timeout of the run_python tool, seconds" }
+#@ help = { ru = "Сроки тулов — механика ядра: оператор переопределяет их в [tool_timeouts]. Библиотеке модуль своего предела не даёт.", en = "Tool deadlines are a kernel mechanism: the operator overrides them in [tool_timeouts]. The module gives the library no limit of its own." }
+#@ default = 3600
+tool_timeout_sec = 3600
+
+[mounts]
+#@ title = { ru = "Окно чтения крупных файлов, байт", en = "Read window for large files, bytes" }
+#@ default = 1048576
+read_window_bytes = 1048576
+#@ title = { ru = "Порог файла «целиком за раз», байт", en = "Threshold of a file fetched whole, bytes" }
+#@ help = { ru = "Файл не больше порога едет в песочницу одним обменом целиком, больший — окнами.", en = "A file up to the threshold travels to the sandbox whole in one exchange, a larger one in windows." }
+#@ default = 1048576
+inline_threshold_bytes = 1048576
+
+[facades]
+#@ title = { ru = "Дополнительные каталоги пакетов", en = "Extra package folders" }
+#@ help = { ru = "Абсолютные пути к папкам с фасадами помимо .facades загруженных модулей. Фасад — исполняемый код: только доверенные папки.", en = "Absolute paths to folders with facades besides .facades of loaded modules. A facade is executable code: trusted folders only." }
+#@ default = []
+extra_dirs = []
+
+[prompt]
+#@ title = { ru = "Порог сворачивания описаний пакетов, токенов", en = "Package description folding threshold, tokens" }
+#@ help = { ru = "Больше порога — в описание тула идут только имена пакетов, подробности через describe_package.", en = "Above the threshold the tool description carries package names only; details through describe_package." }
+#@ default = 2000
+inline_limit_tokens = 2000
+
+[texts]
+#@ title = { ru = "Банк служебных текстов (русский)", en = "Service texts bank (Russian)" }
+#@ default = "texts/ru.toml"
+bank_ru = "texts/ru.toml"
+#@ title = { ru = "Банк служебных текстов (английский)", en = "Service texts bank (English)" }
+#@ default = "texts/en.toml"
+bank_en = "texts/en.toml"
+#@ title = { ru = "Вариантов каждого текста", en = "Variants of each text" }
+#@ help = { ru = "Сколько разных формулировок заготовить при загрузке модуля.", en = "How many different wordings to prepare when the module loads." }
+#@ default = 8
+variants = 8

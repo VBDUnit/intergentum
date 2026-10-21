@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд модуля `typhon_heavy` (навык `modules` §13): настоящее ядро, настоящий модуль, настоящий процесс-песочница
+библиотеки; в наборе — заглушка модуля изображений с фасадом Pillow в `.facades`.
+
+Проверяет: регистрации и тишину; выгрузку без автоснятий; значение и печать скрипта с меткой `import`; что тексты
+ошибок свои, а не библиотеки; каталог пакетов по `.facades` чужого модуля и тулы каталога; загрузку фасада в воркере
+по объявленному пакету (фасад сам находит свою либу); отказы по аргументам; файловый путь «ядро ФС песочницы →
+канал → обработчик модуля → акты» под правилами доступа; обрыв и рестарт по снимку."""
+import importlib
+import unittest
+
+from tests.stand.typhon_heavy._support import MODULE, TOOL, HeavyStandCase
+
+
+
+class RegistrationsTest(HeavyStandCase):
+    async def test_registrations_follow_the_canon(self):
+        info = self.kernel.tools.kernel_get_tool_info_atomic(TOOL)
+        self.assertTrue(info.external and info.required)
+        meta = dict(info.meta)
+        self.assertEqual(tuple(meta['auto_export_mark']), ('process', 'filesystem'))
+        self.assertNotIn('only_direct_resolution', meta)
+        self.assertTrue(meta['additionalmessages'])
+        self.assertEqual(info.default_timeout, 3600, 'сроки — таймаут тула (механика ядра)')
+        lib = importlib.import_module(f'modules.{MODULE}.lib.typhon_heavy')
+        self.assertGreater(lib.get_configuration()['task_timeout'], 3e9, 'своего предела у библиотеки фактически нет')
+        for name in ('list_packages', 'describe_package'):
+            tool = self.kernel.tools.kernel_get_tool_info_atomic(name)
+            self.assertFalse(tool.external or tool.required)
+            self.assertEqual(tool.group, 'typhon')
+        functions = self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)
+        self.assertEqual({f.name for f in functions}, {'get_tool_description_variable_value'})
+        await self.catalog_ready()
+        self.assert_no_warnings(self.kernel)
+
+    async def test_unload_leaves_no_registrations_behind(self):
+        await self.catalog_ready()
+        await self.kernel.kernel_shutdown_async(0)
+        self.assertEqual(self.notifications(self.kernel, code='modules.registration_auto_removed'), ())
+
+
+class RunTest(HeavyStandCase):
+    async def test_value_and_print(self):
+        messages, answer = await self.call(script='print("HELLO")\nx = 40\nx + 2')
+        text = self.text_of(answer)
+        self.assertIn('42', text)
+        self.assertIn('HELLO', text, 'печать продублирована в ответ')
+        self.assertIn('Python', text, 'напоминание о природе языка')
+        self.assertEqual(self.meta_of(answer, 'import'), MODULE)
+        streamed = [m for m in messages[1:-1] if 'HELLO' in self.text_of(m)]
+        self.assertTrue(streamed, 'печать пришла в ленту тула по ходу')
+        self.assertTrue(all(self.meta_of(m, 'import') == MODULE for m in streamed))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_errors_are_our_own_words(self):
+        _, answer = await self.call(script='x = 1\ny = (')
+        text = self.text_of(answer)
+        self.assertIn('Error while running `(` (line 2, column 5)', text)
+        self.assertIn('does not parse', text)
+        self.assertNotIn('never closed', text, 'текст библиотеки в ленту не идёт')
+        _, answer = await self.call(script='f = lambda x: x')
+        self.assertIn('Error while running `lambda` (line 1, column 5)', self.text_of(answer))
+        self.assertIn('there is no `lambda`', self.text_of(answer))
+        _, answer = await self.call(script='x = 1\ny = undefined_name + 1')
+        text = self.text_of(answer)
+        self.assertIn('Error while running `undefined_name` (line 2, column 5): could not execute', text)
+        self.assertIn('a name that does not exist', text)
+        self.assertNotIn('is not defined', text, 'имя — из текста скрипта, не из текста библиотеки')
+
+    async def test_runaway_is_stopped_with_a_neutral_text(self):
+        _, answer = await self.call(script='while True:\n    pass')
+        text = self.text_of(answer)
+        self.assertIn('too much work', text)
+        for word in ('serotonin', 'cortisol', 'budget', 'limit', 'burnout'):
+            self.assertNotIn(word, text.lower())
+        self.assertIs(self.meta_of(answer, 'typhon_heavy.stopped_by_guard'), True)
+        self.assertTrue(self.notifications(self.kernel, code='typhon_heavy.script_stopped'))
+
+
+class CatalogTest(HeavyStandCase):
+    async def test_facade_of_another_module_is_in_the_catalog(self):
+        catalog = await self.catalog_ready()
+        package = catalog.find('pillow')
+        self.assertIsNotNone(package)
+        self.assertEqual(package.module, 'images')
+        self.assertIn('PillowLimitedSubset', package.types)
+        _, answer = await self.call('list_packages')
+        self.assertIn('Pillow (module images)', self.text_of(answer))
+        _, answer = await self.call('describe_package', package='Pillow')
+        self.assertIn('PillowLimitedSubset', self.text_of(answer))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_sections_of_a_package(self):
+        catalog = await self.catalog_ready()
+        groups = dict(catalog.find('Pillow').groups)
+        self.assertIn('vector', groups)
+        _, answer = await self.call('describe_package', package='Pillow', section='vector')
+        self.assertIn('open_vector', self.text_of(answer))
+        _, answer = await self.call('describe_package', package='Pillow', section='no_such')
+        self.assertIn('has no section', self.text_of(answer))
+
+    async def test_declared_package_loads_in_the_sandbox(self):
+        await self.catalog_ready()
+        _, answer = await self.call(script='1 + 1', packages='Pillow')
+        self.assertIn('2', self.text_of(answer))
+        self.assertNotIn('could not be loaded', self.text_of(answer))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_pillow_entry_point_draws_and_saves(self):
+        """Точка входа `Image` фасада Pillow модуля images: скрипт создаёт картинку и сохраняет её в объявленный путь —
+        через ядро ФС песочницы, канал и акты."""
+        catalog = await self.catalog_ready()
+        self.assertIn('Image', dict(catalog.find('Pillow').entries))
+        script = (f'img = Image.new("RGB", (4, 3), (255, 0, 0))\n'
+                  f'img.save("{self.work}/red.png")\n'
+                  f'(img.width, img.height)')
+        _, answer = await self.call(script=script, packages='Pillow', paths=f'{self.work} rw')
+        self.assertIn('(4, 3)', self.text_of(answer))
+        self.assertEqual(self.read('red.png')[:8], b'\x89PNG\r\n\x1a\n')
+        self.assert_no_warnings(self.kernel)
+
+    async def test_unknown_package_is_refused_with_the_list(self):
+        await self.catalog_ready()
+        _, answer = await self.call(script='1', packages='Pillow; numpy')
+        text = self.text_of(answer)
+        self.assertIn('numpy', text)
+        self.assertIn('Pillow', text)
+
+    async def test_resolver_gives_package_list(self):
+        await self.catalog_ready()
+        api = importlib.import_module(f'modules.{MODULE}.public.api')
+        values = api.get_tool_description_variable_value(('package_list', 'package_count'), TOOL, None, None)
+        self.assertEqual(values['package_count'], 2)          # Pillow модуля images и щуп стенда
+        self.assertIn('Pillow', values['package_list'])
+
+
+class ArgumentsTest(HeavyStandCase):
+
+    async def test_bad_paths_are_refused(self):
+        _, answer = await self.call(script='1', paths='/tmp/.. rw')
+        self.assertIn('not run', self.text_of(answer))
+        _, answer = await self.call(script='1', paths=f'{self.work} rw\n{self.work} r')
+        self.assertIn('not accepted', self.text_of(answer))
+
+
+
+class FileChannelTest(HeavyStandCase):
+    """Файловый путь целиком через настоящий тул `run_python`: точка входа фасада-щупа из каталога, ядро ФС песочницы,
+    канал, обработчик модуля в контексте тела тула, акты `fs.*`, слой правил библиотеки. `lstat` — базовым
+    актом ядра `fs.file.link_info`."""
+
+    async def run_probe(self, script, paths):
+        await self.catalog_ready()
+        _, answer = await self.call(script=script, packages='FileProbe', paths=paths)
+        return self.text_of(answer)
+
+    async def test_read_write_list_under_rules(self):
+        self.put('in.txt', b'payload')
+        text = await self.run_probe(f'probe.write("{self.work}/out.txt", probe.read("{self.work}/in.txt") + b"!")\n'
+                                    f'probe.names("{self.work}")', f'{self.work} rw')
+        self.assertEqual(self.read('out.txt'), b'payload!')
+        self.assertIn("['in.txt', 'out.txt']", text)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_closed_path_is_not_found(self):
+        self.put('secret.txt', b'x')
+        text = await self.run_probe(f'probe.read("{self.work}/secret.txt")', f'{self.work}/open r')
+        self.assertIn('Error while running', text)
+        self.assertNotIn('Result:', text)
+
+    async def test_large_file_is_read_in_windows(self):
+        data = bytes(range(256)) * (3 * 1024 * 1024 // 256 + 7)
+        self.put('big.bin', data)
+        text = await self.run_probe(f'len(probe.read("{self.work}/big.bin"))', f'{self.work} r')
+        self.assertIn(str(len(data)), text)
+
+
+class SnapshotTest(HeavyStandCase):
+
+    async def test_run_python_aborts_and_catalog_tools_restart(self):
+        snapshot = importlib.import_module(f'modules.{MODULE}.snapshot')
+
+        class Activity:
+            def __init__(self, tool_name, arguments):
+                self.tool_name = tool_name
+                self.arguments = arguments
+
+        text = await snapshot.restore_body(Activity(TOOL, (('script', '1'),)))()
+        self.assertIn('restart', text)
+        await self.catalog_ready()
+        message = await snapshot.restore_body(Activity('list_packages', ()))()
+        self.assertIn('Pillow (module images)', self.text_of(message))
+
+
+if __name__ == '__main__':
+    unittest.main()
