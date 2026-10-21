@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # микрозаход ядра: копия чанка сохраняет видимое имя (решение 21.10)
-tz = "TZ_kernel_message_compare_exchange"         # TZ_phase2/TZ_kernel_message_compare_exchange.md
+area = "modules"                                  # заход 2.3: модуль распознавания вызовов тулов, этап Г
+tz = "TZ_phase2_03_recognizer"                    # TZ_phase2/TZ_phase2_03_recognizer.md
