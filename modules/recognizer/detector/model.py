@@ -45,15 +45,15 @@ ARG_POSITIONAL = 'arg_positional'               # позиционный арг�
 ARG_MISSING = 'arg_missing'                     # обязательного аргумента нет
 ARG_UNKNOWN = 'arg_unknown'                     # аргумента, которого у тула нет
 
-#: Стартовые множители (ТЗ §2.6б; калибровать по живым образцам). Настройки модуля могут переопределить любой.
-DEFAULT_PENALTIES = {
-    FENCE: 0.99, TRAILING_COMMA: 0.98, PYTHON_LITERALS: 0.95, COMMENTS: 0.97, DOUBLE_SERIALIZED: 0.93,
-    FOREIGN_MARKER: 0.85, CLOSED_BRACKETS: 0.6, MISSING_OPEN: 0.9, MISSING_CLOSE_TAG: 0.85, TRAILING_TEXT: 0.98,
-    IN_THINKING: 0.8, CONTROL_IN_STRING: 0.99, BAD_ESCAPE: 0.97, LOST_BRACKETS: 0.5, GLUED_ARGUMENTS: 0.7,
-    YAML_INDENT: 0.9, PYTHON_IN_MARKER: 0.9, EXPRESSION_VALUE: 0.5,
-    NAME_NORMALIZED: 0.97, NAME_TYPO: 0.8, NAME_TOKENS: 0.75, NAME_FAR: 0.6, ARG_RENAMED_TOKENS: 0.85,
-    ARG_RENAMED_EDIT: 0.6, ARG_POSITIONAL: 0.95, ARG_MISSING: 0.5, ARG_UNKNOWN: 0.6,
-}
+#: Все виды дефектов — ключи таблицы штрафов `[detector.penalties]` настроек модуля; таблица обязана назвать каждый
+#: (множители — настройка, не код: арх модуля §13, стартовые — справочный блок §3.5).
+DEFECT_KINDS = (
+    FENCE, TRAILING_COMMA, PYTHON_LITERALS, COMMENTS, DOUBLE_SERIALIZED, FOREIGN_MARKER, CLOSED_BRACKETS, MISSING_OPEN,
+    MISSING_CLOSE_TAG, TRAILING_TEXT, IN_THINKING, CONTROL_IN_STRING, BAD_ESCAPE, LOST_BRACKETS, GLUED_ARGUMENTS,
+    YAML_INDENT, PYTHON_IN_MARKER, EXPRESSION_VALUE,
+    NAME_NORMALIZED, NAME_TYPO, NAME_TOKENS, NAME_FAR, ARG_RENAMED_TOKENS, ARG_RENAMED_EDIT, ARG_POSITIONAL, ARG_MISSING,
+    ARG_UNKNOWN,
+)
 
 # --- причины потуги без разбора ---
 FAIL_TRUNCATED = 'truncated'                    # обрыв внутри строки: не чинится никогда

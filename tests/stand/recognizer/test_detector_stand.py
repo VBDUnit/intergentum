@@ -26,7 +26,7 @@ class DetectorCase(unittest.TestCase):
         config = settings()
         cls.config = config
         detector = config.detector
-        cls.detector = core.Detector(detector.localizers, config.zones.thinking,
+        cls.detector = core.Detector(detector.localizers, config.zones.thinking, detector.normalizations,
                                      max_steps_per_region=detector.max_steps_per_region,
                                      max_steps_per_message=detector.max_steps_per_message,
                                      max_nesting=detector.max_nesting)

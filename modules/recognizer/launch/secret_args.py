@@ -53,7 +53,7 @@ def masked_pairs(hidden, arguments):
     """Аргументы для меты ответа (`recognizer.args`): секретные — заглушкой."""
     if hidden is None:
         return arguments
-    stub = texts.text('secret_stub')
+    stub = texts.text(texts.SECRET_STUB)
     return tuple((name, stub if name in hidden.secrets else value) for name, value in arguments)
 
 
@@ -84,7 +84,7 @@ def _edits_by_chunk(ctx, records, chunks, replaced):
     by_span = {}
     for record in records:
         by_span.setdefault((record.call.segment, record.call.span), []).append(record)
-    stub = texts.text('secret_stub')
+    stub = texts.text(texts.SECRET_STUB)
     out = {}
     for (segment, span), group in by_span.items():
         region = chunks[segment].text[span[0]:span[1]]

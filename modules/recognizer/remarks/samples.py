@@ -17,7 +17,7 @@ XML_FUNCTION = 'xml_function'
 def sample(ctx, call, tool, arguments, secrets=frozenset()):
     """Текст образца: `call` — разобранный вызов модели или `None` (провал), `tool` — каноническое имя, `arguments` —
     пары по схеме тула (значения — строки или структуры модели), `secrets` — имена секретных аргументов."""
-    stub = texts.text('secret_stub')
+    stub = texts.text(texts.SECRET_STUB)
     pairs = tuple((name, stub if name in secrets else value) for name, value in arguments)
     track = call.track if call is not None else None
     if track == JSON:

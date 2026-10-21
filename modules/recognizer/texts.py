@@ -29,6 +29,9 @@ BANKS_FOLDER = 'banks'
 BANK_SECTION = 'texts'
 LANGUAGES = ('ru', 'en')
 REFILL_TASK = 'recognizer.texts.refill'
+#: Шаблон заглушки секрета — из настроек `[secrets].stub_template` (арх модуля §13), не из банков; в очередях — тем же
+#: ключом, что шаблоны банков.
+SECRET_STUB = 'secret_stub'
 
 
 class BankError(ValueError):
@@ -36,8 +39,8 @@ class BankError(ValueError):
 
 
 def load(ctx):
-    """Прочитать банки (синхронным актом — `init` вне замка), проверить, что ключи у языков одни, и отрендерить по
-    одной запасной строке на шаблон."""
+    """Прочитать банки (синхронным актом — `init` вне замка), добавить к ним шаблон заглушки секрета из настроек,
+    проверить, что ключи у языков одни, и отрендерить по одной запасной строке на шаблон."""
     folder = os.path.join(os.path.dirname(__file__), BANKS_FOLDER)
     read = ctx.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME)
     banks = {}
@@ -46,7 +49,12 @@ def load(ctx):
         table = tomllib.loads(read.run(path).value.decode('utf-8')).get(BANK_SECTION)
         if not isinstance(table, dict) or not all(isinstance(value, str) for value in table.values()):
             raise BankError(f'{path}: нет секции [{BANK_SECTION}] со строками-шаблонами')
-        banks[language] = table
+        if SECRET_STUB in table:
+            raise BankError(f'{path}: шаблон «{SECRET_STUB}» — настройка [secrets].stub_template, не банк')
+        stub = state.SETTINGS.secrets.stub_template.get(language)
+        if not isinstance(stub, str) or not stub:
+            raise BankError(f'[secrets].stub_template: нет шаблона заглушки на языке «{language}»')
+        banks[language] = dict(table, **{SECRET_STUB: stub})
     keys = set(banks[DEFAULT_LANGUAGE])
     for language, table in banks.items():
         if set(table) != keys:

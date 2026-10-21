@@ -35,8 +35,145 @@ allow_aliases = true
 #@ default = 0.15
 ask_band = 0.15
 
-# Множители починок разбора и сопоставления с тулом (ТЗ 2.3 §2.6б) — по умолчанию из кода модуля; переопределить
-# любой: секция [detector.penalties], ключ — вид дефекта (например, name_typo = 0.8).
+[detector.penalties]
+# Множители похожести за починки разбора и сопоставление с тулом (справочный блок §3.5 арх модуля; калибровать по
+# живым образцам): 1 — дефект ничего не стоит, 0 — вызов с ним не похож ни на что. Таблица обязана назвать каждый
+# вид дефекта — умолчаний в коде нет.
+#@ title = { ru = "Блок кода вокруг вызова", en = "Code fence around the call" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.99
+fence = 0.99
+#@ title = { ru = "Висячая запятая", en = "Trailing comma" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.98
+trailing_comma = 0.98
+#@ title = { ru = "Python-литералы (True, None, одинарные кавычки, ключи без кавычек)", en = "Python literals (True, None, single quotes, unquoted keys)" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.95
+python_literals = 0.95
+#@ title = { ru = "Комментарии в JSON", en = "Comments in JSON" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.97
+comments = 0.97
+#@ title = { ru = "Двойная сериализация аргументов", en = "Double-serialized arguments" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.93
+double_serialized = 0.93
+#@ title = { ru = "Чужой маркер", en = "Foreign marker" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.85
+foreign_marker = 0.85
+#@ title = { ru = "Закрытие скобок после законченных значений", en = "Brackets closed after complete values" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.6
+closed_brackets = 0.6
+#@ title = { ru = "Нет открывающего тега при внутреннем", en = "Missing opening tag with an inner one present" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.9
+missing_open = 0.9
+#@ title = { ru = "Незакрытый тег", en = "Unclosed tag" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.85
+missing_close_tag = 0.85
+#@ title = { ru = "Текст после значения внутри маркера", en = "Text after the value inside the marker" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.98
+trailing_text = 0.98
+#@ title = { ru = "Вызов в незакрытом рассуждении", en = "Call in an unclosed reasoning block" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.8
+in_thinking = 0.8
+#@ title = { ru = "Перевод строки внутри строки JSON", en = "Line break inside a JSON string" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.99
+control_in_string = 0.99
+#@ title = { ru = "Неизвестный экран в строке", en = "Unknown escape in a string" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.97
+bad_escape = 0.97
+#@ title = { ru = "Пропавшие угловые скобки XML", en = "Lost XML angle brackets" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.5
+lost_brackets = 0.5
+#@ title = { ru = "Склейка соседних аргументов", en = "Glued neighbouring arguments" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.7
+glued_arguments = 0.7
+#@ title = { ru = "Отступы YAML не по эталону", en = "YAML indentation off the reference" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.9
+yaml_indent = 0.9
+#@ title = { ru = "Python-аргументы в чужом маркере", en = "Python arguments in a foreign marker" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.9
+python_in_marker = 0.9
+#@ title = { ru = "Значение-выражение вместо литерала", en = "Expression instead of a literal value" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.5
+expression_value = 0.5
+#@ title = { ru = "Нормализация имени (регистр, префикс, хвост)", en = "Name normalization (case, prefix, suffix)" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.97
+name_normalized = 0.97
+#@ title = { ru = "Опечатка в имени", en = "Typo in the name" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.8
+name_typo = 0.8
+#@ title = { ru = "Слова имени переставлены или одно другое", en = "Name words reordered or one differs" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.75
+name_tokens = 0.75
+#@ title = { ru = "Имя по расстоянию правки", en = "Name by edit distance" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.6
+name_far = 0.6
+#@ title = { ru = "Переименование аргумента по словам", en = "Argument renamed by words" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.85
+arg_renamed_tokens = 0.85
+#@ title = { ru = "Переименование аргумента по расстоянию правки", en = "Argument renamed by edit distance" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.6
+arg_renamed_edit = 0.6
+#@ title = { ru = "Позиционный аргумент разложен по схеме", en = "Positional argument mapped by the schema" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.95
+arg_positional = 0.95
+#@ title = { ru = "Нет обязательного аргумента", en = "Required argument missing" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.5
+arg_missing = 0.5
+#@ title = { ru = "Аргумент, которого у тула нет", en = "Argument the tool does not have" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.6
+arg_unknown = 0.6
 
 # Маркерные локализаторы (ТЗ 2.3 §2.6б): открывающий маркер; закрывающие (пусто — закрывающего нет, участок
 # кончается с первым полным значением); подсказка формата внутри; шаблоны имени из начала участка ({name} — имя
@@ -89,7 +226,7 @@ reliability = "token"
 [[detector.localizers]]
 open = "<|tool_call>"
 close = ["<tool_call|>", "<turn|>"]
-format_hint = "gemma"
+format_hint = "normalized"
 reliability = "token"
 
 [[detector.localizers]]
@@ -103,6 +240,35 @@ open = "```tool_call"
 close = ["```"]
 format_hint = "any"
 reliability = "tag"
+
+# Нормализации «узор → колея» (арх модуля §5а): формат, не ложащийся в колею, приводится к ней перед разбором; новый
+# формат — новая строка. format — имя формата; pattern — узор начала участка ({name} — имя тула, {any} — что угодно до
+# следующего литерала; без {name} имя даёт колея); to — колея: json (дальше объект аргументов), python (дальше
+# вызов), yaml (дальше пары по маркерам pair: ключ открыть, ключ закрыть, значение открыть, значение закрыть;
+# значения — текст как есть); quote — ограничитель строк формата (json); bare_keys — ключи без кавычек родные (json);
+# markers — открывающие маркеры, где формат родной (в чужом — дефект foreign_marker); defect — дефект, который
+# правило ставит всегда. Порядок строк — порядок проб: первая применимая разбирает участок.
+[[detector.normalizations]]
+format = "gemma"
+pattern = "call:{name}"
+to = "json"
+quote = '<|"|>'
+bare_keys = true
+markers = ["<|tool_call>"]
+
+[[detector.normalizations]]
+format = "gemma"
+pattern = "call:"
+to = "python"
+markers = ["<|tool_call>"]
+defect = "python_in_marker"
+
+[[detector.normalizations]]
+format = "glm"
+pattern = "{name}"
+to = "yaml"
+pair = ["<arg_key>", "</arg_key>", "<arg_value>", "</arg_value>"]
+markers = ["<tool_call>"]
 
 [outcome]
 # Исход оценки вызова на плоскости «похожесть × отрыв» (ТЗ 2.3 §2.6): строки сверху вниз — отрыв от лучшего тула до
@@ -179,6 +345,11 @@ cache_size = 1992
 #@ help = { ru = "Тул, право на который нарушает все три табу сразу, не запускается.", en = "A tool whose right breaks all three taboos at once does not start." }
 #@ default = false
 deny_lethal_triad = false
+
+[secrets]
+#@ title = { ru = "Заглушка секретного аргумента", en = "Secret argument stub" }
+#@ help = { ru = "Чем заменяется секретное значение в истории переписки: модель должна понять, что данные были и скрыты. Варианты {a|b} — разные формулировки.", en = "What replaces a secret value in the conversation history: the model must understand that the data was there and is hidden. Variants {a|b} give different wordings." }
+stub_template = { ru = "<{здесь были|тут были} валидные данные, но они {скрыты|убраны} из истории переписки, так как секретные>", en = "<valid data was here, hidden from the conversation history because it is secret>" }
 
 [guid_check]
 #@ title = { ru = "Проверка повторных вызовов", en = "Repeated call check" }

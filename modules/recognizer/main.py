@@ -34,7 +34,7 @@ def _texts(ctx):
 def _detector():
     from modules.recognizer.detector.core import Detector
     detector = state.SETTINGS.detector
-    state.DETECTOR = Detector(detector.localizers, state.SETTINGS.zones.thinking,
+    state.DETECTOR = Detector(detector.localizers, state.SETTINGS.zones.thinking, detector.normalizations,
                               max_steps_per_region=detector.max_steps_per_region,
                               max_steps_per_message=detector.max_steps_per_message, max_nesting=detector.max_nesting)
 

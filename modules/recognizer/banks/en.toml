@@ -42,7 +42,6 @@
 "remark.replaced" = "The {tool} call carried a secret and had mistakes: in the feed it was {replaced|swapped} with a correct call, the original is gone. {Write the call exactly like this|Write calls this way}:"
 "attempt" = "The tool call could not be parsed ({reason}): {write|rewrite} it again in full."
 "attempt.truncated" = "The call {is cut off|breaks off} {mid-word|inside a value}: {write|rewrite} it again in full, to the end."
-"secret_stub" = "<valid data was here, {hidden|removed} from the conversation history because it is secret>"
 "defect.fence" = "{an extra|an unneeded} markdown wrapper"
 "defect.trailing_comma" = "{a trailing|an extra} comma"
 "defect.python_literals" = "Python literals instead of JSON (True/None, single quotes, unquoted keys)"

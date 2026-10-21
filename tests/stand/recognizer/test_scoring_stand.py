@@ -7,7 +7,7 @@ import dataclasses
 import importlib
 import unittest
 
-from tests.stand.recognizer._support import MODULE, package
+from tests.stand.recognizer._support import MODULE, package, settings
 
 
 def _code(name):
@@ -39,7 +39,8 @@ class ScoringTest(unittest.TestCase):
     def setUpClass(cls):
         cls.model = _code('detector.model')
         cls.algorithm = _code('scoring.algorithm')
-        cls.scorer = cls.algorithm.FastCallScorer()
+        cls.penalties = settings().detector.penalties
+        cls.scorer = cls.algorithm.FastCallScorer(cls.penalties)
 
     def call(self, name, arguments, defects=()):
         return self.model.DecodedCall(name, tuple(arguments), tuple(defects), 0, (0, 1), self.model.ZONE_PLAIN)
@@ -102,7 +103,7 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual([match.tool for match in matches], ['alpha', 'beta'])
 
     def test_penalties_from_settings_override(self):
-        scorer = self.algorithm.FastCallScorer({self.model.NAME_TYPO: 0.5})
+        scorer = self.algorithm.FastCallScorer(dict(self.penalties, **{self.model.NAME_TYPO: 0.5}))
         self.assertAlmostEqual(scorer.score(self.call('delte_file', [('path', 'a')]), (DELETE,))[0].similarity, 0.5)
 
 

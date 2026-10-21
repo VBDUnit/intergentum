@@ -18,6 +18,20 @@ class LocalizerSettings:
 
 
 @dataclasses.dataclass
+class NormalizationSettings:
+    """Правило нормализации «узор → колея» (арх модуля §5а): формат, не ложащийся в колею, приводится к ней перед
+    разбором. Поля и их смысл — `detector/normalize.py`; новый формат — строка настроек, не код."""
+    format: str = ''
+    pattern: str = ''
+    to: str = ''
+    quote: str = ''
+    bare_keys: bool = False
+    pair: list[str] = dataclasses.field(default_factory=list)
+    markers: list[str] = dataclasses.field(default_factory=list)
+    defect: str = ''
+
+
+@dataclasses.dataclass
 class DetectorSettings:
     max_message_size: int = 199205
     max_steps_per_region: int = 1992050
@@ -26,9 +40,10 @@ class DetectorSettings:
     max_chain_depth: int = 8
     allow_aliases: bool = True
     ask_band: float = 0.15
-    #: Переопределение множителей починок и сопоставления (`DEFAULT_PENALTIES` детектора) по имени вида дефекта.
+    #: Множители починок и сопоставления по виду дефекта (`DEFECT_KINDS` детектора) — каждый вид; умолчаний в коде нет.
     penalties: dict[str, float] = dataclasses.field(default_factory=dict)
     localizers: list[LocalizerSettings] = dataclasses.field(default_factory=list)
+    normalizations: list[NormalizationSettings] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass
@@ -69,6 +84,13 @@ class TriadSettings:
 
 
 @dataclasses.dataclass
+class SecretSettings:
+    """Заглушка секретного аргумента (арх модуля §13): вариативный шаблон по языкам; умолчание — в `settings.toml`,
+    здесь пусто: без шаблона на каждом языке банков модуль не грузится (`texts.load`)."""
+    stub_template: dict[str, str] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
 class GuidCheckSettings:
     enabled: bool = True
 
@@ -82,4 +104,5 @@ class RecognizerSettings:
     answer: AnswerSettings = dataclasses.field(default_factory=AnswerSettings)
     rights: RightsSettings = dataclasses.field(default_factory=RightsSettings)
     triad: TriadSettings = dataclasses.field(default_factory=TriadSettings)
+    secrets: SecretSettings = dataclasses.field(default_factory=SecretSettings)
     guid_check: GuidCheckSettings = dataclasses.field(default_factory=GuidCheckSettings)

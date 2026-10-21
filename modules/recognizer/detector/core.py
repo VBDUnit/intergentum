@@ -9,7 +9,7 @@
 import dataclasses
 import re
 
-from modules.recognizer.detector import dialects, loose_json, loose_yaml, pycall
+from modules.recognizer.detector import dialects, loose_json, loose_yaml, normalize, pycall
 from modules.recognizer.detector.model import (DOUBLE_SERIALIZED, FAIL_NO_NAME, FAIL_SYNTAX, FAIL_TRUNCATED, FENCE,
                                                FOREIGN_MARKER, MISSING_CLOSE_TAG, MISSING_OPEN, TRAILING_TEXT,
                                                ZONE_FENCE, ZONE_FENCE_WRAPPER, Attempt, DecodedCall, Defect,
@@ -21,12 +21,13 @@ HINT_JSON = 'json'
 HINT_JSON_ARGS = 'json_args'
 HINT_XML_INVOKE = 'xml_invoke'
 HINT_MISTRAL = 'mistral'
-HINT_GEMMA = 'gemma'
+HINT_NORMALIZED = 'normalized'                  # участок разбирают только нормализации (Gemma)
 HINT_PYTHON = 'python'
 HINT_YAML = 'yaml'
 
-#: Колеи, родные для подсказки `any` (`<tool_call>`: Hermes/Qwen — JSON, Qwen3-Coder — XML функций, GLM — пары).
-_NATIVE_ANY = frozenset(('json', 'xml_function', 'arg_kv'))
+#: Колеи, родные для подсказки `any` (`<tool_call>`: Hermes/Qwen — JSON, Qwen3-Coder — XML функций); родные маркеры
+#: нормализаций (GLM — пары) названы в их строках настроек.
+_NATIVE_ANY = frozenset(('json', 'xml_function'))
 _ARGUMENT_KEYS = ('arguments', 'parameters', 'args', 'input', 'params')
 #: Постоянный шаблон в коде (плашка п.5): имя с точками перед `(` — кандидат колеи Python.
 _PYTHON_CALL = re.compile(r'(?<![\w.])([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)\(')
@@ -43,9 +44,11 @@ class Localizer:
 
 
 class Detector:
-    def __init__(self, localizers, thinking_pairs, *, max_steps_per_region, max_steps_per_message, max_nesting):
+    def __init__(self, localizers, thinking_pairs, normalizations, *, max_steps_per_region, max_steps_per_message,
+                 max_nesting):
         self._localizers = tuple(Localizer(row.open, tuple(row.close), row.format_hint, tuple(row.name_templates),
                                            row.reliability) for row in localizers if row.open)
+        self._normalizations = normalize.build(normalizations)
         self._zones = ZoneMapper(thinking_pairs)
         self._region_steps = max_steps_per_region
         self._message_steps = max_steps_per_message
@@ -167,8 +170,11 @@ class Detector:
                     out.append((call_name, _pairs(value), defects))
                 return HINT_MISTRAL, out
             return HINT_JSON, self._decode_json(region, budget)
-        if localizer.hint == HINT_GEMMA:
-            return HINT_GEMMA, [dialects.decode_gemma(region, budget, self._nesting)]
+        if localizer.hint == HINT_NORMALIZED:
+            found = self._normalized(region, localizer.open, budget)
+            if found is None:
+                raise ParseFailure(FAIL_SYNTAX, 'ни одна нормализация не подошла')
+            return found
         if localizer.hint == HINT_XML_INVOKE:
             return HINT_XML_INVOKE, self._decode_invokes(region, budget)
         if localizer.hint == HINT_JSON:
@@ -177,17 +183,21 @@ class Detector:
             return HINT_PYTHON, pycall.decode_many(region, budget, self._nesting)
         if localizer.hint == HINT_YAML:
             return HINT_YAML, loose_yaml.parse_documents(region, budget)
-        return self._decode_any(region, known, budget)
+        return self._decode_any(region, localizer.open, known, budget)
 
-    def _decode_any(self, region, known, budget):
+    def _decode_any(self, region, marker, known, budget):
         body, fenced = _strip_fence(region)
         extra = (Defect(FENCE),) if fenced else ()
         stripped = body.strip()
         if not stripped:
             raise ParseFailure(FAIL_SYNTAX, 'пусто')
-        track, items = self._any_track(stripped, known, budget)
-        if track not in _NATIVE_ANY:
-            extra = extra + (Defect(FOREIGN_MARKER, track),)
+        found = self._normalized(stripped, marker, budget)
+        if found is not None:
+            track, items = found
+        else:
+            track, items = self._any_track(stripped, known, budget)
+            if track not in _NATIVE_ANY:
+                extra = extra + (Defect(FOREIGN_MARKER, track),)
         return track, [(name, arguments, tuple(defects) + extra) for name, arguments, defects in items]
 
     def _any_track(self, stripped, known, budget):
@@ -195,9 +205,6 @@ class Detector:
             return 'json', self._decode_json(stripped, budget)
         if '<function=' in stripped:
             return 'xml_function', [dialects.decode_xml_function(stripped, budget, self._nesting)]
-        if '<arg_key>' in stripped:
-            name, arguments, defects = dialects.decode_arg_kv(stripped, budget, self._nesting)
-            return 'arg_kv', [(name, arguments, defects)]
         if '<invoke name=' in stripped:
             return 'xml_invoke', self._decode_invokes(stripped, budget)
         if stripped.startswith(loose_yaml.NAME_KEY + ':'):
@@ -207,6 +214,14 @@ class Detector:
         if _PYTHON_CALL.match(stripped):
             return 'python', pycall.decode_many(stripped, budget, self._nesting)
         raise ParseFailure(FAIL_SYNTAX, 'формат не узнан')
+
+    def _normalized(self, text, marker, budget):
+        """Первая применимая нормализация (арх §5а) → `(формат, вызовы)`; ни одна не подошла — `None`."""
+        for rule in self._normalizations:
+            calls = rule.apply(text, marker, budget, self._nesting)
+            if calls is not None:
+                return rule.format, calls
+        return None
 
     def _decode_invokes(self, region, budget):
         out = []
@@ -443,54 +458,13 @@ def _strip_fence(text):
 
 
 def _apply_templates(region, templates):
-    """Шаблон имени из начала участка: `{name}` — символы имени, `{any}` — до следующего литерала."""
+    """Шаблон имени из начала участка: `{name}` — символы имени, `{any}` — до следующего литерала (разбор узора —
+    общий с нормализациями)."""
     for template in templates:
-        matched = _match_template(region, template)
-        if matched is not None:
+        matched = normalize.match_pattern(region, normalize.parse_pattern(template, f'шаблон имени «{template}»'))
+        if matched is not None and matched[0] is not None:
             return matched
     raise ParseFailure(FAIL_NO_NAME, 'имя по шаблону не извлечено')
-
-
-def _match_template(region, template):
-    parts = []
-    rest = template
-    while rest:
-        at = rest.find('{')
-        if at < 0:
-            parts.append(('lit', rest))
-            break
-        if at > 0:
-            parts.append(('lit', rest[:at]))
-        close = rest.find('}', at)
-        parts.append(('slot', rest[at + 1:close]))
-        rest = rest[close + 1:]
-    i = 0
-    name = None
-    for position, (kind, value) in enumerate(parts):
-        if kind == 'lit':
-            if not region.startswith(value, i):
-                return None
-            i += len(value)
-        elif value == 'name':
-            j = i
-            while j < len(region) and region[j] in _NAME_CHARS:
-                j += 1
-            if j == i:
-                return None
-            name = region[i:j]
-            i = j
-        else:
-            following = parts[position + 1][1] if position + 1 < len(parts) else None
-            if following is None:
-                i = len(region)
-            else:
-                at = region.find(following, i)
-                if at < 0:
-                    return None
-                i = at
-    if name is None:
-        return None
-    return name, region[i:]
 
 
 def _pairs(value):

@@ -12,7 +12,7 @@
 import dataclasses
 
 from modules.recognizer.detector.model import (ARG_MISSING, ARG_POSITIONAL, ARG_RENAMED_EDIT, ARG_RENAMED_TOKENS,
-                                               ARG_UNKNOWN, DEFAULT_PENALTIES, NAME_FAR, NAME_NORMALIZED, NAME_TOKENS,
+                                               ARG_UNKNOWN, DEFECT_KINDS, NAME_FAR, NAME_NORMALIZED, NAME_TOKENS,
                                                NAME_TYPO, Defect)
 from modules.recognizer.detector.pycall import POSITIONAL
 from modules.recognizer.scoring import names
@@ -28,17 +28,29 @@ class Match:
     arguments: tuple
 
 
+class PenaltyTableError(ValueError):
+    """Таблица штрафов `[detector.penalties]` не по форме: назван не каждый вид дефекта, чужой вид или множитель вне
+    0..1. Модуль с такой таблицей не грузится — умолчаний в коде нет."""
+
+
 class CallScorer:
     """Алгоритм оценки вызова: `score(call, candidates)` → совпадения по убыванию похожести (при равенстве — по имени
     тула: на одном входе исход один). `candidates` — сведения тулов (`name`, `aliases`, `arguments` с `name` и
     `optional`)."""
 
-    def __init__(self, penalties=None):
-        self._penalties = dict(DEFAULT_PENALTIES)
-        self._penalties.update(penalties or {})
+    def __init__(self, penalties):
+        missing = sorted(set(DEFECT_KINDS) - set(penalties))
+        unknown = sorted(set(penalties) - set(DEFECT_KINDS))
+        if missing or unknown:
+            raise PenaltyTableError(f'[detector.penalties]: нет видов {missing}, чужие виды {unknown}')
+        bad = sorted(kind for kind, value in penalties.items()
+                     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1)
+        if bad:
+            raise PenaltyTableError(f'[detector.penalties]: множитель вне 0..1 у {bad}')
+        self._penalties = dict(penalties)
 
     def penalty(self, kind):
-        return self._penalties.get(kind, 1.0)
+        return self._penalties[kind]
 
     def parse_factor(self, defects):
         """Множитель починок разбора — общий для всех тулов."""

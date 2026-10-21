@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Декодеры диалектов (ТЗ 2.3 §2.6б): то, что не ложится в колеи JSON / YAML / Python, приводится к паре
-«имя, аргументы» здесь — нормализации канона, пятая колея не заводится.
+"""Декодеры диалектов (ТЗ 2.3 §2.6б): XML-параметры (Qwen3-Coder, MiniMax, теги с именем тула) и Mistral v11+ — к паре
+«имя, аргументы»; пятая колея не заводится. Форматы, которые приводятся к колее строкой настроек (Gemma, GLM), —
+нормализации `detector/normalize.py`, не здесь.
 
 Каждый декодер: `decode_*(text, budget, max_nesting)` → `(имя, аргументы-пары, дефекты)` либо `ParseFailure`.
 Аргументы — строки, как их написала модель; число и структура — текстом (вердикт Р25). Поиск — буквальный
 (`str.find`), регулярок нет."""
 from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import (FAIL_NO_NAME, FAIL_SYNTAX, FAIL_TRUNCATED, GLUED_ARGUMENTS,
-                                               MISSING_CLOSE_TAG, PYTHON_IN_MARKER, Defect, ParseFailure)
+                                               MISSING_CLOSE_TAG, Defect, ParseFailure)
 
 _NAME_CHARS = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-:')
 
@@ -118,101 +119,6 @@ def _quoted_attribute(text, i):
         return text[i + 1:end], end + 1
     name, end = _name_at(text, i)
     return name, end
-
-
-def decode_arg_kv(text, budget, max_nesting):
-    """GLM: `ИМЯ` + `<arg_key>КЛЮЧ</arg_key><arg_value>значение</arg_value>`. Закрывающий `</arg_value>` внутри
-    значения — значение, если за ним не идёт следующая пара или конец (правило «грамматически допустимого
-    продолжения»). Ключ, приклеенный к предыдущему значению (`…path<arg_value>…`), — дефект склейки."""
-    first = text.find('<arg_key>')
-    if first < 0:
-        raise ParseFailure(FAIL_SYNTAX, 'нет <arg_key>')
-    name = text[:first].strip()
-    if not name:
-        raise ParseFailure(FAIL_NO_NAME)
-    arguments = []
-    defects = []
-    i = first
-    while True:
-        budget.charge()
-        at = text.find('<arg_key>', i)
-        if at < 0:
-            break
-        key_end = text.find('</arg_key>', at)
-        if key_end < 0:
-            raise ParseFailure(FAIL_TRUNCATED, 'ключ оборван')
-        key = text[at + len('<arg_key>'):key_end].strip()
-        value_open = text.find('<arg_value>', key_end)
-        if value_open < 0:
-            raise ParseFailure(FAIL_TRUNCATED, 'значение без <arg_value>')
-        start = value_open + len('<arg_value>')
-        close = _value_close(text, start, budget)
-        if close < 0:
-            raise ParseFailure(FAIL_TRUNCATED, 'значение оборвано')
-        arguments.append((key, text[start:close]))
-        i = close + len('</arg_value>')
-    return name, tuple(arguments), tuple(defects)
-
-
-def _value_close(text, start, budget):
-    """`</arg_value>`, за которым идёт следующая пара, `</tool_call>` или конец (пробелы не в счёт)."""
-    i = start
-    while True:
-        budget.charge()
-        close = text.find('</arg_value>', i)
-        if close < 0:
-            return -1
-        rest = text[close + len('</arg_value>'):].lstrip()
-        if not rest or rest.startswith('<arg_key>') or rest.startswith('</tool_call>'):
-            return close
-        i = close + 1
-
-
-def decode_gemma(text, budget, max_nesting):
-    """Gemma 4: `call:ИМЯ{ключ:<|"|>значение<|"|>,ключ:123}`; Python-аргументы в этом маркере
-    (`call:ИМЯ(ключ="значение")`) — дефект, разбираются колеёй Python."""
-    stripped = text.strip()
-    if not stripped.startswith('call:'):
-        raise ParseFailure(FAIL_SYNTAX, 'нет call:')
-    name, i = _name_at(stripped, len('call:'))
-    name = name.rstrip(':')
-    if not name:
-        raise ParseFailure(FAIL_NO_NAME)
-    if i < len(stripped) and stripped[i] == '(':
-        from modules.recognizer.detector import pycall
-        call_name, arguments, defects = pycall.decode_one(stripped[len('call:'):], budget, max_nesting)
-        return call_name, arguments, defects + (Defect(PYTHON_IN_MARKER),)
-    if i >= len(stripped) or stripped[i] != '{':
-        raise ParseFailure(FAIL_SYNTAX, 'нет { после имени')
-    body = stripped[i + 1:]
-    close = body.rfind('}')
-    if close < 0:
-        raise ParseFailure(FAIL_TRUNCATED, 'аргументы не закрыты')
-    body = body[:close]
-    arguments = []
-    j = 0
-    while j < len(body):
-        budget.charge()
-        colon = body.find(':', j)
-        if colon < 0:
-            break
-        key = body[j:colon].strip().strip(',').strip()
-        k = colon + 1
-        if body.startswith('<|"|>', k):
-            end = body.find('<|"|>', k + 5)
-            if end < 0:
-                raise ParseFailure(FAIL_TRUNCATED, 'строка Gemma оборвана')
-            value = body[k + 5:end]
-            j = end + 5
-        else:
-            end = body.find(',', k)
-            end = len(body) if end < 0 else end
-            value = body[k:end].strip()
-            j = end
-        arguments.append((key, value))
-        if j < len(body) and body[j] == ',':
-            j += 1
-    return name, tuple(arguments), ()
 
 
 def decode_mistral(text, budget, max_nesting):
