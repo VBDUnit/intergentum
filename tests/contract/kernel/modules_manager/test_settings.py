@@ -83,7 +83,8 @@ class SettingsWriteTest(ModulesAsyncContractCase):
         self.assertEqual(parsed['limits'], {'max_items': 5, 'ratio': 0.5, 'label': 'x', 'tags': ['c']})
         self.assertEqual(parsed['extra'], {'new_key': True})
         self.assertEqual(parsed['tool_timeouts'], {'sleeper': 7})
-        self.assertEqual(self.ctx.kernel_get_module_settings_atomic()['limits']['max_items'], 5, 'кеш обновлён')
+        self.assertEqual(self.ctx.kernel_get_module_settings_atomic()['limits']['max_items'], 3,
+                         'копию ядро само не подменяет: модуль принимает по событию изменения файла (К3)')
 
     async def test_kernel_sections_are_not_writable(self):
         with self.assertRaises(ModuleSettingsError):
@@ -92,13 +93,13 @@ class SettingsWriteTest(ModulesAsyncContractCase):
             await self.ctx.kernel_update_module_settings_async({('tool_timeouts', 'sleeper'): 1})
         self.assertIn('sleeper = 7', self._text())
 
-    async def test_two_concurrent_updates_both_land_in_the_file_and_in_the_cache(self):
+    async def test_two_concurrent_updates_both_land_in_the_file(self):
         await asyncio.gather(self.ctx.kernel_update_module_settings_async({('limits', 'max_items'): 1992}),
                              self.ctx.kernel_update_module_settings_async({('limits', 'label'): 'bbb'}))
         parsed = tomllib.loads(self._text())
         self.assertEqual((parsed['limits']['max_items'], parsed['limits']['label']), (1992, 'bbb'), 'в файле — обе')
         cached = self.ctx.kernel_get_module_settings_atomic()['limits']
-        self.assertEqual((cached['max_items'], cached['label']), (1992, 'bbb'), 'в кеше — обе')
+        self.assertEqual((cached['max_items'], cached['label']), (3, 'demo'), 'копия — до решения модуля (К3)')
 
     async def test_a_failed_rename_leaves_the_original_file_and_the_cache_intact(self):
         folder = os.path.join(self.folder, 'settings_writable')

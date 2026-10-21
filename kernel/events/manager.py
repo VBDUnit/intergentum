@@ -25,7 +25,7 @@ import re
 
 from kernel import system_acts
 from kernel.acts import scope as acts_scope
-from kernel.action_context import (ActionFrame, FRAME_HANDLER, KERNEL_IDENTITY, action_context_snapshot,
+from kernel.action_context import (ActionFrame, FRAME_HANDLER, FRAME_TASK, KERNEL_IDENTITY, action_context_snapshot,
                                    current_identity, frame_scope, identity_of)
 from kernel.atomic import (atomic_operation, current_operation_name, detached_context, in_act_body,
                            in_atomic_operation, sync_handler_scope)
@@ -398,7 +398,12 @@ class KernelEventManager(KernelSubsystem):
 
     @staticmethod
     def _is_echo(owner, name):
-        for frame in action_context_snapshot():
+        """Эхо — обработчик `owner` этого события в стеке текущего исполнения: от вершины до ближайшего кадра «задача».
+        Ниже него — происхождение задачи (кто её поставил), не исполнение: событие из задачи, поставленной
+        обработчиком, ему доставляется (навык `event-handlers` §7 — асинхронное звено рвёт стек)."""
+        for frame in reversed(action_context_snapshot()):
+            if frame.kind == FRAME_TASK:
+                return False
             if frame.kind == FRAME_HANDLER and frame.module == owner and frame.entity == name:
                 return True
         return False

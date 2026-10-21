@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # микрозаход ядра: управление процессом по ручке (письмо №4 пачки A)
-tz = "TZ_kernel_proc_control"                     # TZ_phase2/TZ_kernel_proc_control.md
+area = "modules"                                  # заход 2.3: колея YAML по К7, run_in_background, трассы, сдача
+tz = "TZ_phase2_03_recognizer"                    # TZ_phase2/TZ_phase2_03_recognizer.md

@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Замечания, вопросы, потуги (ТЗ 2.3 §2.14; концепт «Замечания и вопросы»; арх модуля §4 шаг 8, §8): ответ под
+вызовом — только у попытки «исполнить»; вопрос и замечание — обычные сообщения в конец ленты (автор — агент, для
+модели — реплика собеседника, отсканированы); частота замечаний — накопитель `recognizer.remark_debt`; образец — в
+колее модели; потуга с маркером — замечание всегда и пометка `recognizer.malformed_suspect`; тексты вариативные."""
+from kernel.entities.meta import AREA_SEMILOCAL
+from tests._support.waiting import wait_until_async
+from tests.stand.recognizer._support import RecognizerStandCase, A, as_module
+
+CALL = '<tool_call>{{"name": "{name}", "arguments": {args}}}</tool_call>'
+DEBT = 'recognizer.remark_debt'
+
+
+def call(name, args='{"path": "a.txt"}'):
+    return CALL.format(name=name, args=args)
+
+
+class RemarksCase(RecognizerStandCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.register_tool('read_file')
+        self.register_tool('read_files')
+        self.register_tool('delete_file')
+        self.register_tool('delete_files', arguments=(A('paths'),))
+        self.agent_id = self.agent()
+
+    def answers(self):
+        return [m for m in self.feed(self.agent_id) if self.meta_of(m).get('answer') is True]
+
+    def last(self):
+        return self.feed(self.agent_id)[-1]
+
+    def note(self):
+        """Последнее сообщение ленты — замечание или вопрос: автор — агент, реплика собеседника, отсканировано."""
+        message = self.last()
+        meta = self.meta_of(message)
+        self.assertEqual(message.author, self.agent_id)
+        self.assertEqual(meta.get('inference.author_override'), 'user')
+        self.assertTrue(meta.get('recognizer.scanned'))
+        self.assertNotIn('type', meta)
+        self.assertNotIn('answer', meta)
+        return self.text_of(message)
+
+    def children(self):
+        return self.acts.kernel_find_activity_atomic(self.agent_id).children_atomic()
+
+    def debt(self):
+        found, value = self.acts.kernel_find_activity_atomic(self.agent_id).meta.find_visible(DEBT)
+        return value if found else 0
+
+
+class QuestionTest(RemarksCase):
+    def test_tie_asks_with_both_tools_at_the_end_of_the_feed(self):
+        self.right(self.agent_id, 'read_file')
+        self.right(self.agent_id, 'read_files')
+        self.say(self.agent_id, call('read_filez'))
+        self.assertEqual(self.answers(), [], 'вопрос — не ответ на вызов')
+        text = self.note()
+        self.assertIn('read_file', text)
+        self.assertIn('read_files', text)
+        self.assertEqual(self.children(), ())
+
+    def test_close_second_is_offered_alone(self):
+        self.right(self.agent_id, 'delete_file')
+        self.right(self.agent_id, 'delete_files')
+        self.say(self.agent_id, call('delete_file', '{"paths": "a"}'))
+        self.assertIn('delete_files', self.note())
+
+    def test_closed_thinking_asks(self):
+        self.right(self.agent_id, 'read_file')
+        self.say(self.agent_id, '<think>' + call('read_file') + '</think>Готово.')
+        self.assertIn('read_file', self.note())
+        self.assertEqual(self.children(), ())
+
+
+class AttemptTest(RemarksCase):
+    def test_truncated_marker_is_a_remark_and_a_suspect(self):
+        message_id = self.say(self.agent_id, '<tool_call>{"name": "read_file", "arguments": {"path": "обрыв')
+        self.assertEqual(self.answers(), [])
+        self.note()
+        live = self.acts.kernel_get_message_atomic(self.agent_id, message_id)
+        self.assertEqual(live.meta.find_visible('recognizer.malformed_suspect'), (True, True))
+
+
+class DebtTest(RemarksCase):
+    def test_exact_call_owes_nothing(self):
+        self.right(self.agent_id, 'read_file')
+        self.say(self.agent_id, call('read_file'))
+        self.assertEqual(self.debt(), 0)
+        self.assertEqual(self.meta_of(self.last()).get('answer'), True, 'после слота — ничего')
+
+    def test_debt_reaching_one_gives_one_remark_in_the_model_format(self):
+        self.right(self.agent_id, 'read_file')
+        with as_module('recognizer'):
+            self.acts.kernel_find_activity_atomic(self.agent_id).meta.set(AREA_SEMILOCAL, DEBT, 0.9)
+        self.say(self.agent_id, call('raed_file'))
+        self.assertEqual(len(self.children()), 1, 'вызов исполнен')
+        text = self.note()
+        self.assertIn('<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}}</tool_call>', text,
+                      'образец — в колее и маркере модели')
+        self.assertLess(self.debt(), 1)
+
+    def test_small_debt_stays_silent(self):
+        self.right(self.agent_id, 'read_file')
+        self.say(self.agent_id, call('raed_file'))
+        self.assertEqual(self.meta_of(self.last()).get('answer'), True)
+        self.assertGreater(self.debt(), 0)
+
+    def test_open_thinking_executes_with_a_remark(self):
+        self.right(self.agent_id, 'read_file')
+        self.say(self.agent_id, '<think>' + call('read_file'))
+        self.assertEqual(len(self.children()), 1)
+        self.note()
+
+
+class VariantsTest(RemarksCase):
+    async def test_texts_vary(self):
+        texts = self.code('texts')
+        texts.text('question', options='read_file')             # первое обращение ставит доливку очереди
+        await wait_until_async(lambda: texts.ready('question'))
+        seen = {texts.text('question', options='read_file') for _ in range(30)}
+        self.assertGreater(len(seen), 1, 'одинаковый текст вырабатывает у модели привычку его не замечать')
+        self.assertTrue(all('read_file' in item for item in seen))

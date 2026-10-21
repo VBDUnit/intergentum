@@ -13,8 +13,8 @@ class StrictYamlDoorTest(ToolsContractCase):
         self.kernel = self.make_tools_kernel()
 
     def test_the_reference_print_parses_back(self):
-        text = self.kernel.tools.kernel_format_tool_call_non_atomic('read_file', {'path': '/a', 'note': 'l1\nl2'},
-                                                                    payload=ToolLaunchParams('x', (('k', 'v'),)))
+        text = self.kernel.kernel_generate_tool_call_text_atomic('read_file', {'path': '/a', 'note': 'l1\nl2'},
+                                                                 payload=ToolLaunchParams('x', (('k', 'v'),)))
         documents = self.kernel.kernel_parse_strict_yaml_non_atomic(text)
         self.assertEqual(documents, ({'tool': 'read_file', 'path': '/a', 'note': 'l1\nl2'}, {'tool': 'x', 'k': 'v'}))
 

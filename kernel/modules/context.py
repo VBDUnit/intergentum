@@ -108,6 +108,7 @@ KERNEL_ONLY_DOORS = frozenset((
 #: прерывание ожидания снятия паузы — выгрузка самого модуля (ТЗ 1.15з, вердикт 5); доклад об ошибке — без виновника в
 #: аргументах: виновник — сам модуль (080 §1: «поймал чужое исключение, доложил, продолжил»; заход 1.16).
 CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_settings_atomic',
+                                  'kernel_accept_module_settings_atomic',
                                   'kernel_update_module_settings_async', 'kernel_register_public_function_atomic',
                                   'kernel_unregister_public_function_atomic', 'kernel_spawn_task_non_atomic',
                                   'kernel_wait_world_resumed_async', 'kernel_report_error_atomic',
@@ -228,6 +229,12 @@ class ModuleContext:
     def kernel_get_module_settings_atomic(self, schema=None):
         """Настройки своего модуля: копия без секций ядра либо экземпляр `schema` через валидатор ядра."""
         return self._invoke(self._manager.kernel_get_module_settings_atomic, self._name, schema)
+
+    @atomic_door
+    def kernel_accept_module_settings_atomic(self, values):
+        """Принять новые значения своих настроек (из события `module_settings_changed_atomic`): копия ядра, которую
+        отдаёт `kernel_get_module_settings_atomic`, становится ими; секции ядра остаются ядра."""
+        return self._invoke(self._manager.kernel_accept_module_settings_atomic, self._name, values)
 
     @async_door
     async def kernel_read_settings_text_async(self, target):
@@ -393,6 +400,10 @@ class ModuleContext:
     @non_atomic_door
     def kernel_detect_text_encoding_non_atomic(self, sample):
         return self._invoke(self._kernel.kernel_detect_text_encoding_non_atomic, sample)
+
+    @atomic_door
+    def kernel_generate_tool_call_text_atomic(self, tool_name, arguments, *, payload=None):
+        return self._invoke(self._kernel.kernel_generate_tool_call_text_atomic, tool_name, arguments, payload=payload)
 
     @non_atomic_door
     def kernel_parse_strict_yaml_non_atomic(self, text):
@@ -630,10 +641,6 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_add_multi_messages_atomic, pairs)
 
     @atomic_door
-    def kernel_add_tool_call_message_atomic(self, activity_id, tool_name, arguments, meta=None):
-        return self._invoke(self._kernel.activities.kernel_add_tool_call_message_atomic, activity_id, tool_name, arguments, meta)
-
-    @atomic_door
     def kernel_append_chunk_atomic(self, activity_id, message_id, chunk, *, concatenate=False, expected_generation=None):
         return self._invoke(self._kernel.activities.kernel_append_chunk_atomic, activity_id, message_id, chunk,
                             concatenate=concatenate, expected_generation=expected_generation)
@@ -811,6 +818,35 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_replace_feed_range_atomic, activity_id, from_message_id, to_message_id, new_messages)
 
     @atomic_door
+    def kernel_compare_exchange_message_content_atomic(self, activity_id, message_id, new_chunks, comparand_chunks, *,
+                                                       comparison=None):
+        return self._invoke(self._kernel.activities.kernel_compare_exchange_message_content_atomic, activity_id,
+                            message_id, new_chunks, comparand_chunks, comparison=comparison)
+
+    @atomic_door
+    def kernel_compare_exchange_message_content_and_meta_atomic(self, activity_id, message_id, new_chunks,
+                                                                comparand_chunks, new_meta, comparand_meta, *,
+                                                                comparison=None):
+        return self._invoke(self._kernel.activities.kernel_compare_exchange_message_content_and_meta_atomic,
+                            activity_id, message_id, new_chunks, comparand_chunks, new_meta, comparand_meta,
+                            comparison=comparison)
+
+    @atomic_door
+    def kernel_exchange_message_content_atomic(self, activity_id, message_id, new_chunks):
+        return self._invoke(self._kernel.activities.kernel_exchange_message_content_atomic, activity_id, message_id,
+                            new_chunks)
+
+    @atomic_door
+    def kernel_exchange_message_content_and_meta_atomic(self, activity_id, message_id, new_chunks, new_meta):
+        return self._invoke(self._kernel.activities.kernel_exchange_message_content_and_meta_atomic, activity_id,
+                            message_id, new_chunks, new_meta)
+
+    @atomic_door
+    def kernel_copy_chunk_with_content_atomic(self, chunk, content, *, identifier=None):
+        return self._invoke(self._kernel.activities.kernel_copy_chunk_with_content_atomic, chunk, content,
+                            identifier=identifier)
+
+    @atomic_door
     def kernel_replace_message_content_atomic(self, activity_id, message_id, source_message, meta_mode, *,
                                               expected_generation=None):
         return self._invoke(self._kernel.activities.kernel_replace_message_content_atomic, activity_id, message_id,
@@ -910,7 +946,8 @@ class ModuleContext:
 
     @atomic_door
     def kernel_get_coarse_time_atomic(self):
-        """Снимок грубых часов ядра (точность ± период `kernel_clock_period_ms`) — без актов, тулу без флага внешнего
+        """Снимок грубых часов ядра `CoarseTime(monotonic, work, tick, period, local)` (точность ± период
+        `kernel_clock_period_ms`; `local` — календарное местное время с поясом) — без актов, тулу без флага внешнего
         взаимодействия доступен. Момент для записи в ленту — актами времени, не отсюда."""
         return self._invoke(self._kernel.clock.kernel_get_coarse_time_atomic)
 
@@ -1059,10 +1096,6 @@ class ModuleContext:
     @atomic_door
     def kernel_find_tool_atomic(self, text, include_aliases=False):
         return self._invoke(self._kernel.tools.kernel_find_tool_atomic, text, include_aliases)
-
-    @non_atomic_door
-    def kernel_format_tool_call_non_atomic(self, tool_name, arguments, *, payload=None):
-        return self._invoke(self._kernel.tools.kernel_format_tool_call_non_atomic, tool_name, arguments, payload=payload)
 
     @atomic_door
     def kernel_find_tools_atomic(self, pattern, max_results=64):

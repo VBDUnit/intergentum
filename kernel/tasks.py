@@ -29,6 +29,8 @@ from sync.tasks import TaskHandle, schedule_task, spawn_task
 
 
 async def _framed(name, fn, args):
+    from kernel.events.cascade import start_new_chain   # пакет событий сам стоит на задачах ядра — импорт здесь
+    start_new_chain()                                    # асинхронное звено рвёт цепочку событий (050 §5)
     with frame_scope(ActionFrame(kind=FRAME_TASK, entity=name)):
         return await fn(*args)
 

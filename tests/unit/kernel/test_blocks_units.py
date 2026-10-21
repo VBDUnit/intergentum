@@ -4,7 +4,7 @@
 import os
 import zlib
 
-from kernel.acts.builtin.block import watchers
+from kernel.acts.builtin.watch import watchers
 from kernel.blocks import policy
 from kernel.blocks.block import Slot
 from kernel.blocks.model import FixedStorage, FullBody, Header

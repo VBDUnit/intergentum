@@ -5,8 +5,8 @@
 Строгий YAML: `tool:` + аргументы; многострочные значения — блок-литералом; аргументы-вложения — видимые имена по
 одному на строку; нагрузка тула высшего порядка (разобранный вызов `ToolLaunchParams`) — вторым документом после
 `---`, как её написала бы модель. Чистые функции: ленты и реестр не трогают, секреты не заглушают — это забота
-вызывающего (дверь печати в ленту заглушает по регистрации до печати). Внутри ядра зовутся напрямую; модулям —
-дверь `kernel_format_tool_call_non_atomic` менеджера тулов."""
+вызывающего. Внутри ядра зовутся напрямую; модулям — чистая утилита ядра `kernel_generate_tool_call_text_atomic`
+(ТЗ `TZ_kernel_tool_call_text`)."""
 
 from kernel.entities.activity import PAYLOAD_ARGUMENT, ToolLaunchParams, check_arguments
 from kernel.lib import strict_yaml
@@ -42,7 +42,16 @@ def check_call(tool_name, arguments, payload):
 
 
 def format_tool_call(tool_name, arguments, payload=None):
-    """Текст вызова эталонным синтаксисом. `arguments` — проверенные пары «имя → строка | кортеж чанков»."""
+    """Текст вызова эталонным синтаксисом. `arguments` — проверенные пары «имя → строка | кортеж чанков».
+
+    Текст кончается пустой строкой значения (`|+` — значение с несколькими хвостовыми переводами строк) — он
+    завершается переводом строки: за последним переводом строки строки нет (YAML), и без него последняя пустая строка
+    значения потерялась бы при чтении. Остальные вызовы — без завершающего перевода строки, как прежде."""
+    text = _format(tool_name, arguments, payload)
+    return text + '\n' if text.endswith('\n') else text
+
+
+def _format(tool_name, arguments, payload):
     lines = [strict_yaml.format_pair('tool', tool_name)]
     for name, value in arguments:
         if isinstance(value, str):
@@ -52,7 +61,7 @@ def format_tool_call(tool_name, arguments, payload=None):
     text = '\n'.join(lines)
     if payload is not None:
         inner_plain, inner_payload = split_payload(payload.arguments)
-        text = f'{text}\n---\n{format_tool_call(payload.tool_name, inner_plain, inner_payload)}'
+        text = f'{text}\n---\n{_format(payload.tool_name, inner_plain, inner_payload)}'
     return text
 
 

@@ -7,7 +7,7 @@
 """
 import os
 
-from kernel.acts.builtin.block.watchers import PollingWatcher
+from kernel.acts.builtin.watch.watchers import PollingWatcher
 from kernel.blocks.block import ByteBlock
 from kernel.blocks.model import ALWAYS_HOT
 from kernel.entities.base import MutableObjectWithSubscribers

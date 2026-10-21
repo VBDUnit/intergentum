@@ -7,6 +7,7 @@
 """
 import asyncio
 import dataclasses
+import datetime
 
 from kernel.clock import CoarseTime
 from kernel.settings import KernelSettings
@@ -37,6 +38,8 @@ class CoarseClockSettingsTest(KernelContractCase):
         self.assertEqual(now.period, PERIOD_MS / 1000)
         self.assertIsInstance(now.monotonic, float)
         self.assertIsInstance(now.work, float)
+        self.assertIsInstance(now.local, datetime.datetime)
+        self.assertIsNotNone(now.local.tzinfo, 'календарное время — с поясом')
         self.assertIs(kernel.clock.kernel_get_coarse_time_atomic(), now, 'без такта снимок тот же объект')
 
     def test_snapshot_is_immutable(self):
@@ -57,6 +60,16 @@ class CoarseClockTicksTest(KernelAsyncContractCase):
         self.assertGreaterEqual(later.monotonic - first.monotonic, PERIOD_MS / 1000 * 2)
         self.assertGreaterEqual(later.work - first.work, PERIOD_MS / 1000 * 2)
         self.assertLessEqual(later.work, later.monotonic + 1e-9, 'рабочие часы не обгоняют монотонные')
+        self.assertGreater(later.local, first.local, 'календарное время снимается тем же тактом')
+
+    async def test_calendar_time_is_read_without_acts_from_a_tool_without_external_flag(self):
+        """Тело тула без флага внешнего взаимодействия актов не зовёт — а календарное «сейчас» из грубых часов
+        читает: снимок уже лежит в поле."""
+        from kernel.acts.scope import allowed_acts_scope
+        kernel = self.make_kernel(settings=settings(kernel_clock_period_ms=PERIOD_MS))
+        with allowed_acts_scope(()):
+            now = kernel.clock.kernel_get_coarse_time_atomic().local
+        self.assertIsInstance(now, datetime.datetime)
 
     async def test_pause_stops_the_work_clock_but_not_the_monotonic_one(self):
         kernel = self.make_kernel(settings=settings(kernel_clock_period_ms=PERIOD_MS))

@@ -9,7 +9,8 @@ from kernel.activities.manager import (ACTIVITY_DELETED_EVENT, DELETE_ROOM_DEADL
                                        KernelActivityManager)
 from kernel.entities.predicates import PredicateError
 from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MERGE_SILENT, MERGE_STRICT, META_MODES,
-                                     PUBLIC_REPLACE_REST_MERGE, REPLACE_ALL, ActivityDeletePayload, ActivityPayload,
+                                     PUBLIC_REPLACE_REST_MERGE, REPLACE_ALL, CONTENT_COMPARISON, ActivityDeletePayload,
+                                     ActivityPayload, ContentComparison,
                                      MessageChangePayload, MessagePayload, MessagesPayload, MetaMergeReport,
                                      FEED_CHANGE_KINDS, FEED_EDITED, FEED_INSERTED, FEED_REMOVED, FeedChange,
                                      added_messages, first_message_parts)
@@ -19,7 +20,7 @@ __all__ = [
     'added_messages', 'MESSAGE_CHANGED_EVENTS', 'feed_changes', 'FeedChange', 'FEED_EDITED', 'FEED_REMOVED',
     'FEED_INSERTED', 'FEED_CHANGE_KINDS',
     'REPLACE_ALL', 'MERGE_OVERWRITE', 'MERGE_KEEP', 'MERGE_STRICT', 'PUBLIC_REPLACE_REST_MERGE', 'MERGE_SILENT',
-    'KEEP_META', 'META_MODES', 'MetaMergeReport', 'MessagePayload', 'MessagesPayload', 'MessageChangePayload',
+    'KEEP_META', 'META_MODES', 'CONTENT_COMPARISON', 'ContentComparison', 'MetaMergeReport', 'MessagePayload', 'MessagesPayload', 'MessageChangePayload',
     'ActivityPayload', 'ActivityDeletePayload', 'first_message_parts',
     'ActivityError', 'ActivityNotFoundError', 'MessageNotFoundError', 'RootActivityError', 'IsolationNotSupportedError',
     'FeedRangeError', 'ChunkNotFoundError', 'MetaModeError', 'ActivityParamsError', 'PredicateError',

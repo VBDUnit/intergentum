@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Схема настроек модуля распознавания вызовов тулов (ТЗ 2.3 §2.20) — валидирует ядро
+(`kernel_get_module_settings_atomic(schema)`)."""
+import dataclasses
+
+RELIABILITY_TOKEN = 'token'
+RELIABILITY_TAG = 'tag'
+
+
+@dataclasses.dataclass
+class LocalizerSettings:
+    open: str = ''
+    close: list[str] = dataclasses.field(default_factory=list)
+    format_hint: str = 'any'
+    name_templates: list[str] = dataclasses.field(default_factory=list)
+    reliability: str = RELIABILITY_TAG
+
+
+@dataclasses.dataclass
+class NormalizationSettings:
+    """Правило нормализации «узор → колея» (арх модуля §5а): формат, не ложащийся в колею, приводится к ней перед
+    разбором. Поля и их смысл — `detector/normalize.py`; новый формат — строка настроек, не код."""
+    format: str = ''
+    pattern: str = ''
+    to: str = ''
+    quote: str = ''
+    bare_keys: bool = False
+    pair: list[str] = dataclasses.field(default_factory=list)
+    markers: list[str] = dataclasses.field(default_factory=list)
+    defect: str = ''
+
+
+@dataclasses.dataclass
+class DetectorSettings:
+    max_message_size: int = 199205
+    max_steps_per_region: int = 1992050
+    max_steps_per_message: int = 9920500
+    max_nesting: int = 92
+    max_chain_depth: int = 8
+    allow_aliases: bool = True
+    ask_band: float = 0.15
+    #: Множители починок и сопоставления по виду дефекта (`DEFECT_KINDS` детектора) — каждый вид; умолчаний в коде нет.
+    penalties: dict[str, float] = dataclasses.field(default_factory=dict)
+    localizers: list[LocalizerSettings] = dataclasses.field(default_factory=list)
+    normalizations: list[NormalizationSettings] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class OutcomeSettings:
+    """Плоскости исходов (ТЗ §2.6): строки — отрыв от 1 к 0, буквы — похожесть от 0 к 1; разметка по умолчанию — в
+    `settings.toml`, здесь пусто: без сетки модуль не грузится (`scoring/outcome.py` проверяет форму)."""
+    marked: list[str] = dataclasses.field(default_factory=list)
+    unmarked: list[str] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class ZoneSettings:
+    thinking: list[list[str]] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class RemarkSettings:
+    language: str = 'auto'
+    variants: int = 95
+    bank_low_water: int = 19
+
+
+@dataclasses.dataclass
+class AnswerSettings:
+    author_override: str = 'tool'
+    answer_meta_args: bool = True
+    answer_meta_args_limit: int = 192
+
+
+@dataclasses.dataclass
+class RightsSettings:
+    cache_size: int = 1992
+
+
+@dataclasses.dataclass
+class TriadSettings:
+    deny_lethal_triad: bool = False
+
+
+@dataclasses.dataclass
+class SecretSettings:
+    """Заглушка секретного аргумента (арх модуля §13): вариативный шаблон по языкам; умолчание — в `settings.toml`,
+    здесь пусто: без шаблона на каждом языке банков модуль не грузится (`texts.load`)."""
+    stub_template: dict[str, str] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class GuidCheckSettings:
+    enabled: bool = True
+
+
+@dataclasses.dataclass
+class RecognizerSettings:
+    detector: DetectorSettings = dataclasses.field(default_factory=DetectorSettings)
+    outcome: OutcomeSettings = dataclasses.field(default_factory=OutcomeSettings)
+    zones: ZoneSettings = dataclasses.field(default_factory=ZoneSettings)
+    remarks: RemarkSettings = dataclasses.field(default_factory=RemarkSettings)
+    answer: AnswerSettings = dataclasses.field(default_factory=AnswerSettings)
+    rights: RightsSettings = dataclasses.field(default_factory=RightsSettings)
+    triad: TriadSettings = dataclasses.field(default_factory=TriadSettings)
+    secrets: SecretSettings = dataclasses.field(default_factory=SecretSettings)
+    guid_check: GuidCheckSettings = dataclasses.field(default_factory=GuidCheckSettings)

@@ -1013,6 +1013,7 @@ event_semantic = [
     "global_var_read_non_atomic",
     "module_loaded_atomic",
     "module_loading_atomic",
+    "module_settings_changed_atomic",
     "module_unloaded_atomic",
     "module_unloading_atomic",
     "snapshot_loaded_atomic",
@@ -1367,9 +1368,10 @@ setting = [
     "detector.allow_aliases",
     "detector.ask_band",
     "detector.localizers",
-    "detector.localizers.name_template",
+    "detector.localizers.name_templates",
     "detector.max_chain_depth",
     "detector.max_message_size",
+    "detector.max_nesting",
     "detector.max_steps_per_region",
     "detector.normalizations",
     "detector.penalties",
@@ -1738,7 +1740,7 @@ setting = [
     "wave.ack_timeout_sec",
     "wave.max_payload_mb",
     "working_dir.override",
-    "zones.zone_markers.thinking",
+    "zones.thinking",
 ]
 
 notification = [
@@ -2006,11 +2008,11 @@ act = 129
 assertion = 202
 effector = 37
 tool = 239
-event_semantic = 43
+event_semantic = 44
 event_derived = 157
 event_module = 18
 meta_key = 84
-setting = 437
+setting = 438
 notification = 208
 module = 43
 conflicts = 39

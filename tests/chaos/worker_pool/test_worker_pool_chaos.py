@@ -28,12 +28,17 @@ class WorkerPoolChaosTest(WorkerAsyncCase):
     async def test_spawn_blocked_under_load_then_recovers(self):
         kernel = self.make_worker_kernel()
         pool = self.pool(kernel, max_workers=2, max_free=1)
+        # Запуск процесса — не один акт: у `proc.spawn` есть асинхронный двойник, и пул идёт им. Блокирующий закрывает
+        # всё, что хочет закрыть, сам — находит по маске и блокирует каждый.
         with as_module('owner'):
-            token = kernel.acts.kernel_block_act_atomic('proc.spawn')
+            spawn_acts = kernel.acts.kernel_find_acts_atomic('proc.spawn*', 64)
+            self.assertGreater(len(spawn_acts), 1, 'у запуска процесса есть двойник')
+            tokens = [kernel.acts.kernel_block_act_atomic(act.name) for act in spawn_acts]
         results = await within(asyncio.gather(*(pool.run_async(samples.add, (i, i)) for i in range(6)),
                                               return_exceptions=True))
         self.assertTrue(all(isinstance(r, ActBlockedError) for r in results), results)
         self.assertEqual(pool.worker_count(), 0, 'неудачные запуски не оставили воркеров')
         with as_module('owner'):
-            kernel.acts.kernel_unblock_act_atomic(token)
+            for token in tokens:
+                kernel.acts.kernel_unblock_act_atomic(token)
         self.assertEqual(await within(pool.run_async(samples.add, (5, 5))), 10)

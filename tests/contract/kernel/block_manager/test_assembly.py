@@ -7,8 +7,9 @@ from tests.contract.kernel.block_manager._support import BlocksContractCase, as_
 
 #: Состав приватных актов домена `block` по каталогу 041_builtin и проекту (`design_block_manager.md` §3.10).
 BLOCK_ACTS = ('block.stat', 'block.read.begin', 'block.read.next', 'block.read.finish', 'block.write.begin',
-              'block.write.next', 'block.write.finish', 'block.warm', 'block.link', 'block.unlink', 'block.delete',
-              'block.watch.begin', 'block.watch.add', 'block.watch.remove', 'block.watch.next', 'block.watch.finish')
+              'block.write.next', 'block.write.finish', 'block.warm', 'block.link', 'block.unlink', 'block.delete')
+#: Домен наблюдения за файлами (бывший `block.watch.*`; решение архитектора 21.10) — тоже приватный, менеджер блоков им пользуется.
+WATCH_ACTS = ('watch.begin', 'watch.add', 'watch.remove', 'watch.next', 'watch.finish')
 
 
 class AssemblyTest(BlocksContractCase):
@@ -26,7 +27,7 @@ class AssemblyTest(BlocksContractCase):
     def test_block_acts_are_private_and_invisible_to_modules(self):
         kernel = self.make_blocks_kernel()
         registered = {act.name: act for act in kernel.acts.kernel_get_acts_atomic()}
-        for name in BLOCK_ACTS:
+        for name in BLOCK_ACTS + WATCH_ACTS:
             self.assertIn(name, registered, name)
             self.assertEqual(registered[name].visibility, PRIVATE, name)
             self.assertTrue(registered[name].is_kernel_act, name)
@@ -34,6 +35,7 @@ class AssemblyTest(BlocksContractCase):
         with as_module('files'):
             self.assertFalse(kernel.acts.kernel_act_exists_atomic('block.stat'))
             self.assertEqual(kernel.acts.kernel_find_acts_atomic('block.*', max_results=100), ())
+            self.assertEqual(kernel.acts.kernel_find_acts_atomic('watch.*', max_results=100), ())
             with self.assertRaises(ActNotRegisteredError):
                 kernel.acts.kernel_get_act_atomic('block.read.begin')
         self.assert_no_warnings(kernel)

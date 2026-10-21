@@ -150,7 +150,7 @@ class AnswerWriter:
         if arguments is None:
             self._raw_call(event.get('name', '?'), str(event.get('arguments')))
             return
-        text = self._ctx.kernel_format_tool_call_non_atomic(event['name'], arguments)
+        text = self._ctx.kernel_generate_tool_call_text_atomic(event['name'], arguments)
         self._put(self._chunk(view.FIELD_TOOL_CALLS, text,
                               ((view.CALL_ID_KEY, str(event.get('id', ''))), (view.STAMP_KEY, self._stamp))))
         self._field = view.FIELD_TOOL_CALLS

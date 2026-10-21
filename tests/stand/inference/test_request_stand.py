@@ -41,7 +41,7 @@ class _FeedBuilder(InferenceStandCase):
         return self.add(agent, chunks=built, author=agent)
 
     def call_text(self, name, arguments):
-        return self.kernel.tools.kernel_format_tool_call_non_atomic(name, arguments)
+        return self.kernel.kernel_generate_tool_call_text_atomic(name, arguments)
 
     def native(self, call_id, name='read_file', arguments=None, stamp='dummy/dummy-model'):
         return ('tool_calls', self.call_text(name, arguments or {'path': '/a'}),

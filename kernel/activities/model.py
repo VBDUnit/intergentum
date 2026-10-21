@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Модель менеджера активностей: нагрузки событий лент (арх 040 §4), режимы меты при замене содержимого
-(арх 040 §3.1), отчёт слияния меты, канонический текст вызова тула (арх 044 §5а), первое сообщение
-инструментальной активности (арх 020 §1)."""
+(арх 040 §3.1), отчёт слияния меты, равенство содержимого сообщения с образцом («сравнить и заменить»), канонический
+текст вызова тула (арх 044 §5а), первое сообщение инструментальной активности (арх 020 §1)."""
 import dataclasses
 
+from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import Identifier
 from kernel.entities.message import Message
 from kernel.events.model import EventPayload
@@ -20,6 +21,63 @@ PUBLIC_REPLACE_REST_MERGE = 'public_replace_rest_merge'
 MERGE_SILENT = 'merge_silent'
 KEEP_META = 'keep_meta'
 META_MODES = (REPLACE_ALL, MERGE_OVERWRITE, MERGE_KEEP, MERGE_STRICT, PUBLIC_REPLACE_REST_MERGE, MERGE_SILENT, KEEP_META)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ContentComparison:
+    """Что должно совпасть у содержимого сообщения с образцом, чтобы «сравнить и заменить» заменило (ТЗ
+    `TZ_kernel_message_compare_exchange`). Число чанков и вид (текст или бинарь) совпадают всегда. `body` — бинарные
+    по телу: тот же блок, байты не читаются (атомарная операция диск не трогает). `identity` — тот же объект чанка."""
+
+    order: bool = True
+    text: bool = True
+    body: bool = True
+    type_hint: bool = True
+    extension: bool = True
+    meta: bool = True
+    identity: bool = False
+
+
+#: Сравнение по умолчанию: всё, кроме тождества объекта.
+CONTENT_COMPARISON = ContentComparison()
+
+
+def chunk_equal(current, comparand, comparison):
+    """Равен ли чанк образцу по `comparison`."""
+    if comparison.identity:
+        return current is comparand
+    if isinstance(current, TextChunk) != isinstance(comparand, TextChunk):
+        return False
+    if isinstance(current, TextChunk):
+        if comparison.text and current.text != comparand.text:
+            return False
+    elif comparison.body and current.body_token != comparand.body_token:
+        return False
+    if comparison.type_hint and current.type_hint != comparand.type_hint:
+        return False
+    if comparison.extension and current.extension != comparand.extension:
+        return False
+    if comparison.meta and dict(current.meta.all_pairs_raw()) != dict(comparand.meta.all_pairs_raw()):
+        return False
+    return True
+
+
+def chunks_equal(current, comparand, comparison):
+    """Равны ли наборы чанков по `comparison`; без порядка — как мультимножества: каждому чанку образца — свой
+    равный в текущем."""
+    if len(current) != len(comparand):
+        return False
+    if comparison.order:
+        return all(chunk_equal(a, b, comparison) for a, b in zip(current, comparand))
+    free = list(current)
+    for wanted in comparand:
+        for index, candidate in enumerate(free):
+            if chunk_equal(candidate, wanted, comparison):
+                del free[index]
+                break
+        else:
+            return False
+    return True
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

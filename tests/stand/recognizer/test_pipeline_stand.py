@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Синхронный пайплайн (ТЗ 2.3 §2.7–§2.11, арх модуля §5): ответ под вызовом той же операцией — слот запуска или
+заполненный отказ; n вызовов — n ответов подряд; права — отказ без подмены; исход на плоскости; зоны; вложения;
+вето вставки ответа — откат запуска; чужой автор — без ответов; потуга — отказ с просьбой переписать."""
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from kernel.events import FORM_SYNC, HandlerResult
+from tests.stand.recognizer._support import GLOBAL, RecognizerStandCase, TESTER, A, as_module
+
+CALL = '<tool_call>{{"name": "{name}", "arguments": {args}}}</tool_call>'
+
+
+def call(name, args='{"path": "a.txt"}'):
+    return CALL.format(name=name, args=args)
+
+
+class PipelineCase(RecognizerStandCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.started = []
+
+        async def body(**kwargs):
+            self.started.append(kwargs)
+            return 'done'
+        self.register_tool('read_file', body, aliases=('cat',))
+        self.register_tool('delete_file', body)
+        self.register_tool('delete_files', body, arguments=(A('paths'),))
+        self.register_tool('show', body, arguments=(A('files', 'chunks'),))
+        self.agent_id = self.agent()
+
+    def answers(self):
+        return [m for m in self.feed(self.agent_id) if self.meta_of(m).get('answer') is True]
+
+    def children(self):
+        return self.acts.kernel_find_activity_atomic(self.agent_id).children_atomic()
+
+
+class ExecuteTest(PipelineCase):
+    def test_exact_call_gets_a_slot_right_under_it(self):
+        self.right(self.agent_id, 'read_file')
+        call_id = self.say(self.agent_id, call('read_file'))
+        feed = self.feed(self.agent_id)
+        position = [m.id for m in feed].index(call_id)
+        slot = feed[position + 1]
+        meta = self.meta_of(slot)
+        self.assertEqual(slot.chunks, ())
+        self.assertEqual((meta['answer'], meta['recognizer.tool'], meta['recognizer.call_index']),
+                         (True, 'read_file', 0))
+        self.assertEqual(meta['inference.author_override'], 'tool')
+        self.assertEqual(meta['compress.disable'], 1)
+        self.assertEqual(meta['recognizer.args'], 'path=a.txt')
+        self.assertEqual(len(self.children()), 1)
+        self.assertEqual(slot.author, self.children()[0])
+        self.assertTrue(self.meta_of(feed[position])['recognizer.scanned'])
+
+    def test_two_calls_two_answers_in_order(self):
+        self.right(self.agent_id, 'read_file')
+        self.say(self.agent_id, call('read_file') + '\n' + call('read_file', '{"path": "b.txt"}'))
+        self.assertEqual([self.meta_of(m)['recognizer.call_index'] for m in self.answers()], [0, 1])
+        self.assertEqual([self.meta_of(m)['recognizer.args'] for m in self.answers()], ['path=a.txt', 'path=b.txt'])
+
+    def test_typo_runs_the_accessible_tool(self):
+        self.right(self.agent_id, 'read_file')
+        self.say(self.agent_id, call('raed_file'))
+        self.assertEqual(self.meta_of(self.answers()[0])['recognizer.tool'], 'read_file')
+        self.assertEqual(len(self.children()), 1)
+
+    def test_structural_value_becomes_text(self):
+        self.right(self.agent_id, 'read_file')
+        self.say(self.agent_id, call('read_file', '{"path": ["a", 1]}'))
+        self.assertEqual(self.meta_of(self.answers()[0])['recognizer.args'], 'path=["a", 1]')
+
+
+class RefuseTest(PipelineCase):
+    def refusal(self):
+        answers = self.answers()
+        self.assertEqual(len(answers), 1)
+        meta = self.meta_of(answers[0])
+        self.assertTrue(meta['recognizer.refused'])
+        self.assertEqual(answers[0].author, self.agent_id)
+        self.assertEqual(self.children(), ())
+        return self.text_of(answers[0])
+
+    def test_no_right_is_refused_not_substituted(self):
+        self.right(self.agent_id, 'read_file')
+        self.say(self.agent_id, call('delete_file'))
+        self.assertIn('delete_file', self.refusal())
+        self.assertTrue(self.notifications(self.kernel, code='recognizer.call_refused', severity='INFO'))
+
+    def test_unknown_tool_without_candidates(self):
+        self.say(self.agent_id, call('zzz_frobnicate'))
+        self.assertIn('zzz_frobnicate', self.refusal())
+
+    def test_missing_attachment(self):
+        self.right(self.agent_id, 'show')
+        self.say(self.agent_id, call('show', '{"files": "нет-такого.png"}'))
+        self.assertIn('нет-такого.png', self.refusal())
+
+
+class AttachmentTest(PipelineCase):
+    def test_attachment_by_name_and_by_feed_point(self):
+        self.right(self.agent_id, 'show')
+        message = Message((TextChunk('содержимое', extension='txt'),), author=self.root)
+        with as_module(TESTER):
+            self.acts.kernel_add_message_atomic(self.agent_id, message)
+        name = message.chunks_non_atomic()[0].visible_name
+        self.say(self.agent_id, call('show', '{"files": "/mnt/feed/%s"}' % name))
+        self.assertEqual(len(self.children()), 1)
+        self.assertEqual(self.meta_of(self.answers()[0])['recognizer.args'], f'files={name}')
+
+
+class GateTest(PipelineCase):
+    def test_foreign_author_gets_nothing(self):
+        self.right(self.agent_id, 'read_file')
+        self.say(self.agent_id, call('read_file'), author=self.root)
+        self.assertEqual(self.answers(), [])
+        self.assertEqual(self.children(), ())
+
+    def test_vetoed_answer_rolls_the_launch_back(self):
+        self.right(self.agent_id, 'read_file')
+
+        def veto(payload):
+            message = getattr(payload, 'message', None)
+            if message is not None and message.meta.find_visible('answer')[1] is True and not message.chunks_non_atomic():
+                return HandlerResult.veto('проверка вето слота')
+            return None
+        with as_module(TESTER):
+            self.kernel.events.kernel_subscribe_atomic('before_kernel_insert_message_after_atomic', veto, FORM_SYNC)
+        self.say(self.agent_id, call('read_file'))
+        answers = self.answers()
+        self.assertEqual(len(answers), 1)
+        self.assertTrue(self.meta_of(answers[0])['recognizer.refused'])
+        self.assertEqual(self.children(), (), 'активность запуска удалена')

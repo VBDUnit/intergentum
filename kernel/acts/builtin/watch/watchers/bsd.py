@@ -9,7 +9,7 @@
 import os
 import select
 
-from kernel.acts.builtin.block.watchers import FileSystemWatcherBase
+from kernel.acts.builtin.watch.watchers import FileSystemWatcherBase
 from sync.threads import spawn_thread
 
 VNODE_FLAGS = (select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND | select.KQ_NOTE_ATTRIB | select.KQ_NOTE_DELETE
@@ -33,7 +33,7 @@ class KqueueWatcher(FileSystemWatcherBase):
         except BaseException:
             self._kq.close()
             raise
-        self._thread = spawn_thread(self._reader, sanity=self._wanted, name='block-watch-kqueue')
+        self._thread = spawn_thread(self._reader, sanity=self._wanted, name='watch-kqueue')
 
     def _wanted(self):
         return not self._stopping

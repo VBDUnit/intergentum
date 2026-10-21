@@ -16,6 +16,10 @@ from tools.lint.core import (
 KERNEL_AREAS = (AREA_KERNEL, AREA_KERNEL_ACT_BODIES)
 #: Постфикс → декоратор, которым такая функция обязана быть обёрнута (`040` §2: лок берёт декоратор, не руки).
 DECORATOR_BY_POSTFIX = {'_atomic': 'atomic_operation', '_long_atomic': 'long_atomic_operation'}
+#: Чистая утилита ядра — `_atomic` без замка (ТЗ `TZ_kernel_tool_call_text`, решение архитектора 20.10): постфикс
+#: обещает «можно звать отовсюду, микросекунды», декоратор `pure_operation` — что тело только от своих аргументов.
+PURE_DECORATOR = 'pure_operation'
+SRC_PURE = 'TZ_kernel_tool_call_text (решение архитектора 20.10: чистая утилита ядра — _atomic без замка)'
 #: Постфиксы функций, которые держат лок ядра: их тела — микросекунды без ожиданий.
 LOCKED_POSTFIXES = ('_atomic', '_long_atomic')
 #: Постфиксы «долгого»: вызвать такое из-под лока — заморозить мир.
@@ -69,11 +73,14 @@ def _check_decorator_matches(unit):
         decorators = decorator_names(func)
         wanted = DECORATOR_BY_POSTFIX.get(postfix)
         # Приватные функции без декоратора — правило `private_atomic_decorator`; здесь двери `kernel_*`.
+        if wanted == 'atomic_operation' and PURE_DECORATOR in decorators:
+            continue
         if wanted and func.name.startswith('kernel_') and wanted not in decorators:
             out.append(Violation(unit.rel, func.lineno, func.col_offset, RULE_DECORATOR_MATCH,
                                  f'{func.name}: нет @{wanted}'))
             continue
-        for name, need_postfix in (('atomic_operation', '_atomic'), ('long_atomic_operation', '_long_atomic')):
+        for name, need_postfix in (('atomic_operation', '_atomic'), ('long_atomic_operation', '_long_atomic'),
+                                   (PURE_DECORATOR, '_atomic')):
             if name in decorators and postfix != need_postfix:
                 out.append(Violation(unit.rel, func.lineno, func.col_offset, RULE_DECORATOR_MATCH,
                                      f'{func.name}: @{name} без постфикса {need_postfix}'))
@@ -94,7 +101,8 @@ def _check_private_atomic_decorator(unit):
             continue
         postfix = postfix_of(name)
         wanted = DECORATOR_BY_POSTFIX.get(postfix)
-        if wanted and wanted not in decorator_names(func):
+        names = decorator_names(func)
+        if wanted and wanted not in names and not (wanted == 'atomic_operation' and PURE_DECORATOR in names):
             out.append(Violation(unit.rel, func.lineno, func.col_offset, RULE_PRIVATE_ATOMIC_DECORATOR,
                                  f'{name}: нет @{wanted}'))
     return out
@@ -217,6 +225,23 @@ def _check_kernel_class_outside(unit):
     return out
 
 
+def _check_pure_body(unit):
+    """Тело чистой операции — только от своих аргументов: ни `self.<что-то>` (подсистемы, замок, состояние), ни
+    вызова функций ядра `kernel_*`."""
+    out = []
+    for func in ast.walk(unit.tree):
+        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) or PURE_DECORATOR not in decorator_names(func):
+            continue
+        for node in own_nodes(func):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == 'self':
+                out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_PURE_BODY,
+                                     f'{func.name}: self.{node.attr}'))
+            elif isinstance(node, ast.Call) and (call_name(node) or '').split('.')[-1].startswith('kernel_'):
+                out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_PURE_BODY,
+                                     f'{func.name}: {call_name(node)}'))
+    return out
+
+
 RULE_POSTFIX_PRESENT = Rule(
     'kernel_function_postfix', SRC_000, KERNEL_AREAS,
     'функция ядра без классового постфикса: имя обязано нести _atomic / _long_atomic / _non_atomic / _async',
@@ -258,6 +283,10 @@ RULE_KERNEL_PREFIX = Rule(
     'kernel_prefix_outside_kernel', SRC_000_NAMES, (AREA_MODULES, AREA_MODULE_LIBS, AREA_SYNC),
     'префикс kernel_ вне ядра: по нему отличают функции микроядра от тулов и публичных функций',
     _check_kernel_prefix_outside)
+RULE_PURE_BODY = Rule(
+    'pure_operation_body', SRC_PURE, KERNEL_AREAS,
+    'чистая операция ходит в ядро: тело @pure_operation — только от своих аргументов и либ ядра, без self и kernel_*',
+    _check_pure_body)
 RULE_KERNEL_CLASS = Rule(
     'kernel_class_prefix_outside_kernel', SRC_000_NAMES, (AREA_MODULES, AREA_MODULE_LIBS, AREA_SYNC),
     'класс с префиксом Kernel вне ядра: префикс — привилегия ядра, по нему видно критическую подсистему',
@@ -266,5 +295,5 @@ RULE_KERNEL_CLASS = Rule(
 RULES = [
     RULE_POSTFIX_PRESENT, RULE_DECORATOR_MATCH, RULE_PRIVATE_ATOMIC_DECORATOR, RULE_ASYNC_DEF, RULE_NO_AWAIT,
     RULE_NO_CALLABLE_PARAM, RULE_NO_SLOW_CALL, RULE_NO_YIELD, RULE_ENTITY_METHOD_POSTFIX, RULE_KERNEL_PREFIX,
-    RULE_KERNEL_CLASS,
+    RULE_KERNEL_CLASS, RULE_PURE_BODY,
 ]

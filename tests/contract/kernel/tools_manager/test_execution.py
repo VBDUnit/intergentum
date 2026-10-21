@@ -292,26 +292,11 @@ class PrintCallTest(ToolsAsyncContractCase):
         self.kernel = self.make_tools_kernel()
         self.room_id, self.root = self.room(self.kernel)
 
-    def test_print_is_canonical_and_keeps_secrets(self):
-        self.register(self.kernel, 'login', arguments=(A('user'), A('password', secret=True)))
-        acts = self.kernel.activities
-        with as_module('caller'):
-            message_id = acts.kernel_add_tool_call_message_atomic(self.root, 'login', {'user': 'bob', 'password': 'pw'})
-        message = acts.kernel_get_message_atomic(self.root, message_id)
-        text = message.chunks_non_atomic()[0].text
-        self.assertEqual(strict_yaml.loads(text), [{'tool': 'login', 'user': 'bob', 'password': 'pw'}],
-                         'секреты в печати не заглушаются: заглушает распознаватель, разобрав вызов (вердикт Р7 20.10)')
-        self.assertIsNone(message.author, 'автор — из контекста (у модуля без активности — нет)')
-        with as_module('caller'):
-            message_id = acts.kernel_add_tool_call_message_atomic(self.root, 'unknown_tool', {'x': '1'})
-        text = acts.kernel_get_message_atomic(self.root, message_id).chunks_non_atomic()[0].text
-        self.assertEqual(text.rstrip('\n').split('\n'), ['tool: unknown_tool', 'x: 1'],
-                         'незарегистрированный — как есть; аргументы пишутся нетипизированно (по схеме — текст)')
-
     async def test_the_kernel_does_not_create_activities_from_printed_calls(self):
         self.register(self.kernel, 'x')
         with as_module('caller'):
-            self.kernel.activities.kernel_add_tool_call_message_atomic(self.root, 'x', {})
+            text = self.kernel.kernel_generate_tool_call_text_atomic('x', {})
+            self.kernel.activities.kernel_add_message_atomic(self.root, Message((TextChunk(text),)))
         await asyncio.sleep(0.02)
         self.assertEqual(self.kernel.activities.kernel_get_child_activities_atomic(self.root), ())
 
