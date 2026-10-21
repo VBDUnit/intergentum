@@ -133,7 +133,7 @@ kernel/blocks/
   policy.py        — чистая политика такта: старение статистики, выбор кандидатов (без ввода-вывода, тестируется unit)
   manager.py       — KernelBlockManager: реестры, учёт, фоновая задача, охлаждение/нагрев, чтение, сторож fs
 kernel/acts/builtin/block/__init__.py — тела приватных актов block.*
-kernel/acts/builtin/block/watchers/   — FileSystemWatcherBase и реализации Linux / macOS-BSD / Windows (внутри тел block.watch.*)
+kernel/acts/builtin/block/watchers/   — FileSystemWatcherBase и реализации Linux / macOS-BSD / Windows (внутри тел watch.*)
 kernel/acts/builtin/sys/__init__.py   — + акт sys.memory.info
 kernel/acts/builtin/fs/__init__.py    — файловые акты, трогающие содержимое файлов, становятся обёрнутыми (§3.7.6)
 kernel/settings.py                    — + настройки менеджера (§3.12)
@@ -337,7 +337,7 @@ timer.stop()           # флаг + побудка; задача заверша�
    кандидатов. В плане только ключи и размеры, ссылок на блоки план не держит.
 5. Исполнение плана последовательно: охлаждения (пока нагрузка > target), затем нагревы (пока помещается).
    Каждая операция — §3.6.3/§3.6.4; сбой операции — оповещение и отсрочка слота на `FAIL_BACKOFF_TICKS = 5`.
-6. Наблюдение за файлами (§3.7.5): забрать накопленные события наблюдателя актом `block.watch.next`.
+6. Наблюдение за файлами (§3.7.5): забрать накопленные события наблюдателя актом `watch.next`.
 7. Ошибочные при `raise` со своп-файлом → выбросить своп (§3.8).
 8. Бюджет двойников: сумма двойников горячих блоков > `block_swap_twin_budget` → удалять двойники, начиная с
    давно не охлаждавшихся (`slot.last_cool_tick`), пока не уложимся.
@@ -419,9 +419,9 @@ timer.stop()           # флаг + побудка; задача заверша�
 
 #### 3.7.5 Наблюдение за файлами — подписка на события ОС
 Вердикт: наблюдение — внешний мир, живёт внутри тел актов; делается **в конце захода**, после всего остального.
-Тройка приватных актов: `block.watch.begin(paths) → talon` создаёт платформенный наблюдатель и кладёт его в
-карантин; `block.watch.next(talon) → кортеж путей, по которым пришли события` (без ожидания: то, что
-накопилось); `block.watch.finish(talon)`; плюс `block.watch.add(talon, path)` / `block.watch.remove(talon,
+Тройка приватных актов: `watch.begin(paths) → talon` создаёт платформенный наблюдатель и кладёт его в
+карантин; `watch.next(talon) → кортеж путей, по которым пришли события` (без ожидания: то, что
+накопилось); `watch.finish(talon)`; плюс `watch.add(talon, path)` / `watch.remove(talon,
 path)` для живого реестра. Реализация — в поставщике `kernel/acts/builtin/block/watchers/`: класс
 `FileSystemWatcherBase` (интерфейс: `add`, `remove`, `drain`, `close`) и три наследника — Linux (inotify через
 ctypes: `IN_MODIFY | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF | IN_CLOSE_WRITE`, переполнение очереди →
@@ -430,7 +430,7 @@ EXTEND | ATTRIB | DELETE | RENAME`, один дескриптор на файл)
 каталогам, фильтр имени, размера и времени записи; переполнение буфера → «пересканировать всё»);
 `FileSystemWatcherBase.create()` выбирает реализацию по ОС, а где ни одна не работает — реализацию-опрос
 (`os.stat` по списку при каждом `drain`). Поток наблюдателя запускается обёрткой слоя 006 внутри тела акта.
-Менеджер каждый такт зовёт `block.watch.next`; по каждому пути сверяет отпечаток актом `block.stat`;
+Менеджер каждый такт зовёт `watch.next`; по каждому пути сверяет отпечаток актом `block.stat`;
 расхождение → WARNING `blocks.file_changed` и, если включена `block_watch_marks_corrupted` (выкл), пометка
 ошибочным. «Пересканировать всё» → отпечатки всех наблюдаемых файлов за такт. Сверка до и после каждого чтения
 остаётся главной защитой; наблюдение — ранний сигнал.
@@ -510,10 +510,10 @@ WARNING `blocks.corrupted` с ключом, категорией, причино
 | `block.link` | sync, private | `(path, shared_lock) → talon \| None` | лок файла-ссылки (Windows всегда; POSIX по флагу) |
 | `block.unlink` | sync, private | `(talon) → None` | снять лок |
 | `block.delete` | sync, private | `(path) → bool` | удалить своп-файл; отсутствие — `False`, не ошибка |
-| `block.watch.begin` | sync, private | `(paths) → talon` | создать платформенный наблюдатель (§3.7.5) |
-| `block.watch.add` / `block.watch.remove` | sync, private | `(talon, path) → None` | живой реестр наблюдаемых путей |
-| `block.watch.next` | sync, private | `(talon) → кортеж путей \| ('*',)` | накопленные события без ожидания; `'*'` — пересканировать всё |
-| `block.watch.finish` | sync, private | `(talon) → None` | остановить наблюдатель |
+| `watch.begin` | sync, private | `(paths) → talon` | создать платформенный наблюдатель (§3.7.5) |
+| `watch.add` / `watch.remove` | sync, private | `(talon, path) → None` | живой реестр наблюдаемых путей |
+| `watch.next` | sync, private | `(talon) → кортеж путей \| ('*',)` | накопленные события без ожидания; `'*'` — пересканировать всё |
+| `watch.finish` | sync, private | `(talon) → None` | остановить наблюдатель |
 | `sys.memory.info` | атомарный, public | `() → (total \| None, available \| None)` | ОЗУ машины без файла подкачки: Linux — `/proc/meminfo`; POSIX — `sysconf`; Windows — `GlobalMemoryStatusEx` через ctypes |
 
 Категории `block.*`: `filesystem, local`, у пишущих плюс `irreversible`. Все — голые, тела без замыканий,
@@ -656,7 +656,7 @@ False (POSIX).
    `block_hash_check` и размере ≤ потолка.
 5. **Лок файла-ссылки на POSIX.** Настройка `block_link_shared_lock`, по умолчанию выключена; на Windows лок
    обязателен (`msvcrt.locking`, неблокирующий режим). Дескриптор держится только пока лок включён.
-6. **Наблюдение за файлами.** Внешний мир — актами: `block.watch.begin/add/remove/next/finish`. Внутри —
+6. **Наблюдение за файлами.** Внешний мир — актами: `watch.begin/add/remove/next/finish`. Внутри —
    `FileSystemWatcherBase` и три платформенных реализации (Linux inotify через ctypes, macOS/BSD kqueue,
    Windows ReadDirectoryChangesW через ctypes) плюс опрос отпечатков как запасной вариант. Делается **в конце
    1.6**, после основного менеджера; сверка отпечатков до/после чтения — независимая защита и делается сразу.
@@ -695,7 +695,7 @@ False (POSIX).
   просящего: отмена просящего не рвёт операцию; все просящие ждут `TaskHandle.result_async`.
 - Задача, поставленная из-под `KernelLock`, получает копию контекста без флагов замка (`detached_context()` в
   `kernel/atomic.py`); тот же дефект был у асинхронной фазы менеджера событий — исправлен с contract-тестом.
-- Подписка наблюдателя (`block.watch.add`) — вне замка, у вызывающего после регистрации (акт из-под замка запрещён
+- Подписка наблюдателя (`watch.add`) — вне замка, у вызывающего после регистрации (акт из-под замка запрещён
   гейтом З-10); отказ подписки — WARNING `blocks.watch_failed`, чтение защищено сверкой отпечатков и без него.
 - Пустой диапазон (`size = 0`) — пустое readonly-представление у любого блока, не `None`.
 - Ответ обёрткам `fs.*` — `kernel_check_file_access_atomic(act_name, path, mutating)`; `kernel_is_file_used_by_block_atomic`
@@ -749,7 +749,7 @@ False (POSIX).
 5. Unit-тесты (`tests/unit/kernel/blocks/`), soak (`tests/soak/kernel/test_blocks_stress.py`, только под
    `--slow` / `FMAOS_TESTS_SLOW=1`; contract — ≤ 64 потоков, без тысячных стрессов в CI).
 6. В конце: наблюдатели `kernel/acts/builtin/block/watchers/` (база + Linux/macOS-BSD/Windows + опрос) и акты
-   `block.watch.*`; в CI проверяется Linux и опрос.
+   `watch.*`; в CI проверяется Linux и опрос.
 7. Навыки привести к факту: `block-manager` (имена функций, настройки, акты), `kernel` §3 (порядок старта),
    `acts-manager` (обёрнутые `fs.*`), `sync-primitives` (таймер). Канон не трогать; расхождения — в отчёт.
 8. Отчёт `docs_ru/dev/TZ/reports/phase1_06_report.md` по `general-coding` §11: сделано / не сделано / вопросы
