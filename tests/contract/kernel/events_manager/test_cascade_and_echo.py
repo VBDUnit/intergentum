@@ -3,7 +3,8 @@
 """Каскад, детектор повторений, анти-эхо (концепт 050 «Дисциплина»; арх 050 §3.1, §5; ТЗ §3 п.9–10)."""
 from kernel.action_context import action_context_snapshot
 from kernel.events import EventCascadeError, FORM_SYNC, cascade_depth
-from tests.contract.kernel.events_manager._support import UNDER, UNDER_2, EventsContractCase, Note, as_module
+from tests.contract.kernel.events_manager._support import (UNDER, UNDER_2, EventsAsyncContractCase, EventsContractCase,
+                                                       Note, as_module)
 from tests.contract.kernel.kernel_lock_and_context._support import settings
 
 #: Порог каскада в тестах — канонический дефолт (концепт 050: 16).
@@ -149,4 +150,40 @@ class AntiEchoTest(EventsContractCase):
             kernel.events.kernel_subscribe_atomic(UNDER_2, on_under_2, FORM_SYNC)
         kernel.subsystem('emitter').emit_atomic(UNDER, Note())
         self.assertEqual(seen, [UNDER, UNDER_2])
+        self.assert_no_warnings(kernel)
+
+
+class TaskBreaksCascadeTest(EventsAsyncContractCase):
+    """Задача начинает цепочку событий с нуля (ТЗ `TZ_kernel_cascade_yaml` К6; `cascade.py`: «асинхронное звено рвёт
+    цепочку по построению»): обработчик ставит задачу, задача эмитит — глубина там снова 1, хвост не копится, и
+    честная последовательность «событие → задача → событие → задача» любой длины не похожа на кольцо."""
+
+    HOPS = 100
+
+    async def test_event_from_a_task_starts_a_new_chain(self):
+        import asyncio
+        from kernel.tasks import spawn_detached_kernel_task
+        kernel = self.make_events_kernel()
+        depths = []
+        done = []
+
+        def relay(next_event):
+            def handler(payload):
+                depths.append(cascade_depth())
+                hop = int(payload.text)
+                if hop >= self.HOPS:
+                    done.append(True)
+                    return
+                async def emit_next():
+                    kernel.subsystem('emitter').emit_atomic(next_event, Note(text=str(hop + 1)))
+                spawn_detached_kernel_task(emit_next, name='relay', loop=asyncio.get_running_loop(), kernel=kernel)
+            return handler
+        with as_module('ma'):
+            kernel.events.kernel_subscribe_atomic(UNDER, relay(UNDER_2), FORM_SYNC)
+        with as_module('mb'):
+            kernel.events.kernel_subscribe_atomic(UNDER_2, relay(UNDER), FORM_SYNC)
+        kernel.subsystem('emitter').emit_atomic(UNDER, Note(text='0'))
+        from tests._support.waiting import wait_until_async
+        self.assertTrue(await wait_until_async(lambda: done, 10.0), f'дошли до {len(depths)} звеньев: {depths[:8]}')
+        self.assertEqual(set(depths), {1})
         self.assert_no_warnings(kernel)

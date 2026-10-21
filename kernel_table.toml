@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "ce19fc807b124c75b30f5ef2aae83492"
+kernel_hash = "0562f748d74a49446228f0c531e09920"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -95,7 +95,7 @@ kernel_hash = "ce19fc807b124c75b30f5ef2aae83492"
 "kernel/errors/policy.py" = "3bd0430d4c95cbac4a486181151dafe2"
 "kernel/errors/report.py" = "fe3e8f87b817eabfd64bd8bd0ddd6cee"
 "kernel/events/__init__.py" = "e037d1cf0c60fb2eab611dc7180532e9"
-"kernel/events/cascade.py" = "ad504ef4c1b824735c231ed09dee594a"
+"kernel/events/cascade.py" = "3a16c0cf092b0d9913edc6f1e6119085"
 "kernel/events/declared.py" = "a273ea7c9529c41d5536e20eef30165a"
 "kernel/events/errors.py" = "ff790fcdc70c6d121395bd7f72c1c350"
 "kernel/events/manager.py" = "5bc991039a41997d64448e1144e4dfef"
@@ -226,7 +226,7 @@ kernel_hash = "ce19fc807b124c75b30f5ef2aae83492"
 "kernel/snapshots/transport.py" = "b49821b393866fd0216d326e32f23e4d"
 "kernel/subsystem.py" = "69fd7b8820ce8ff971f1a32cd09f6bd6"
 "kernel/system_acts.py" = "0516272439de9610e5bc663c1924892d"
-"kernel/tasks.py" = "fc159a809d999de1107d3aec0392cbbb"
+"kernel/tasks.py" = "f2e44dac6f517b6144df6410d13bb6db"
 "kernel/toml_file.py" = "78f1835cffe2f1246c7754b8088c0afb"
 "kernel/tools/__init__.py" = "458292e6ef1745c9c9d8235bd2727b25"
 "kernel/tools/errors.py" = "3c7085720f1d8a90233c0271ff5e5708"
