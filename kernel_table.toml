@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "89e93acb5d16400ae97b7db6b9082e28"
+kernel_hash = "7a00ed928d9fc0105149731555b4abd9"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -230,7 +230,7 @@ kernel_hash = "89e93acb5d16400ae97b7db6b9082e28"
 "kernel/tools/__init__.py" = "458292e6ef1745c9c9d8235bd2727b25"
 "kernel/tools/errors.py" = "3c7085720f1d8a90233c0271ff5e5708"
 "kernel/tools/gates.py" = "ad930b1a4bf47ea76df9bde5e96f2752"
-"kernel/tools/manager.py" = "824629be4fd2063f22fac82ae2ff3624"
+"kernel/tools/manager.py" = "8367e77d15d90cf218b19fe9d2e488d3"
 "kernel/tools/model.py" = "1376e6ad446a42271bfcba9bd7db59fb"
 "kernel/tools/printing.py" = "3f93e27c50d79d3b02d8292ec6f6aaf2"
 "kernel/tools/texts.py" = "d8dae3a32567d6b14d3d976a6649b025"

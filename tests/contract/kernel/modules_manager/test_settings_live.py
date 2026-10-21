@@ -63,7 +63,7 @@ class LiveSettingsCase(ModulesAsyncContractCase):
         world.write_text(path, text.replace(old, new))
 
     async def changed(self, module=MODULE, count=1):
-        await wait_until_async(lambda: len([e for e in self.events if e.module == module]) >= count)
+        self.assertTrue(await wait_until_async(lambda: len([e for e in self.events if e.module == module]) >= count))
         return [e for e in self.events if e.module == module][count - 1]
 
 
@@ -97,12 +97,12 @@ class WatchTest(LiveSettingsCase):
 
     async def test_broken_toml_warns_without_an_event(self):
         self.edit('max_items = 3', 'max_items = = 3')
-        await wait_until_async(lambda: self.notifications(self.kernel, code='modules.settings_unreadable'))
+        self.assertTrue(await wait_until_async(lambda: self.notifications(self.kernel, code='modules.settings_unreadable')))
         self.assertEqual(self.events, [])
 
     async def test_passport_section_edit_warns_without_an_event(self):
         self.edit('name = "settings_writable"', 'name = "settings_writable"\npriority = 5')
-        await wait_until_async(lambda: self.notifications(self.kernel, code='modules.settings_passport_changed'))
+        self.assertTrue(await wait_until_async(lambda: self.notifications(self.kernel, code='modules.settings_passport_changed')))
         self.assertEqual(self.events, [])
 
 
@@ -115,8 +115,35 @@ class ToolTimeoutsLiveTest(LiveSettingsCase):
                                                           default_timeout=0)
         self.assertEqual(self.kernel.tools.kernel_get_tool_info_atomic('sleeper').effective_timeout, 7)
         self.edit('sleeper = 7', 'sleeper = 92')
-        await wait_until_async(
-            lambda: self.kernel.tools.kernel_get_tool_info_atomic('sleeper').effective_timeout == 92)
+        self.assertTrue(await wait_until_async(
+            lambda: self.kernel.tools.kernel_get_tool_info_atomic('sleeper').effective_timeout == 92))
+
+    async def test_running_body_gets_the_new_timeout(self):
+        """Решение архитектора 21.10: поднял таймаут — работающий вызов не падает по старому сроку."""
+        import asyncio
+        from kernel.entities.activity import ToolLaunchParams
+        release = asyncio.Event()
+
+        async def body(**kwargs):
+            await release.wait()
+            return 'done'
+        with as_module(MODULE):
+            self.kernel.tools.kernel_register_tool_atomic('sleeper', body, {'ru': 'тул', 'en': 'tool'},
+                                                          default_timeout=0)
+        _room, root = self.room(self.kernel)
+        with as_module('tester'):
+            activity_id = self.kernel.activities.kernel_create_tool_activity_atomic(root, ToolLaunchParams('sleeper'))
+        self.addCleanup(release.set)
+
+        def running_timeout():
+            for item in self.kernel.tools.kernel_get_running_tools_atomic():
+                if item.activity_id == activity_id:
+                    return item.timeout
+            return None
+        self.assertTrue(await wait_until_async(lambda: running_timeout() == 7))
+        self.edit('sleeper = 7', 'sleeper = 1992')
+        self.assertTrue(await wait_until_async(lambda: running_timeout() == 1992))
+        release.set()
 
 
 class KernelFileTest(LiveSettingsCase):

@@ -539,12 +539,19 @@ class KernelToolManager(KernelSubsystem):
 
     def set_module_timeout_overrides(self, module, overrides):
         """Служебный шов для менеджера модулей (приложение 1.10 §12): переопределения оператора из `[tool_timeouts]`
-        модуля; действуют только на новые вызовы. Зовётся при загрузке модуля, до его `init`, и при изменении файла
-        настроек на ходу (наблюдатель менеджера модулей)."""
+        модуля. Зовётся при загрузке модуля, до его `init`, и при изменении файла настроек на ходу (наблюдатель
+        менеджера модулей; под замком ядра) — тогда срок пересчитывается и у уже работающих исполнений тулов модуля
+        (решение архитектора 21.10: поднял таймаут — идущий вызов не падает по старому сроку): прошедшее время
+        сохраняется, новый срок — от старта; новый меньше прошедшего — остановка таймаутом на ближайшем такте."""
         checked = {}
         for tool_name, seconds in dict(overrides).items():
             checked[gates.check_name(tool_name)] = gates.check_timeout(tool_name, seconds, 'переопределение таймаута')
-        self._overrides.set(identity_of(module), checked)
+        identity = identity_of(module)
+        self._overrides.set(identity, checked)
+        for execution in self._executions.values_snapshot():
+            tool = execution.tool
+            if tool is not None and tool.owner == identity and execution.stop_reason is None:
+                execution.timeout = self._effective_timeout(tool)
 
     def _tools_of(self, identity):
         return tuple(tool for tool in self._registry.values() if tool.owner == identity)
