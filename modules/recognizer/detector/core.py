@@ -49,6 +49,8 @@ class Detector:
         self._localizers = tuple(Localizer(row.open, tuple(row.close), row.format_hint, tuple(row.name_templates),
                                            row.reliability) for row in localizers if row.open)
         self._normalizations = normalize.build(normalizations)
+        #: Колея формата пар → маркер открытия значения (склейку расклеивает оценщик по схеме тула).
+        self._glue = {rule.format: rule.glue for rule in self._normalizations if rule.glue is not None}
         self._zones = ZoneMapper(thinking_pairs)
         self._region_steps = max_steps_per_region
         self._message_steps = max_steps_per_message
@@ -95,7 +97,7 @@ class Detector:
                 extra = (Defect(FENCE),)
             for name, arguments, defects in items:
                 calls.append(DecodedCall(name, tuple(arguments), tuple(defects) + extra, segment.index, span, kind,
-                                         reliability, segment.call_id, track, marker))
+                                         reliability, segment.call_id, track, marker, self._glue.get(track)))
 
     # --- маркерные локализаторы ---
 

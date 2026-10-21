@@ -14,6 +14,7 @@ import dataclasses
 from modules.recognizer.detector.model import (ARG_MISSING, ARG_POSITIONAL, ARG_RENAMED_EDIT, ARG_RENAMED_TOKENS,
                                                ARG_UNKNOWN, DEFECT_KINDS, NAME_FAR, NAME_NORMALIZED, NAME_TOKENS,
                                                NAME_TYPO, Defect)
+from modules.recognizer.detector.normalize import unglue
 from modules.recognizer.detector.pycall import POSITIONAL
 from modules.recognizer.scoring import names
 
@@ -77,7 +78,13 @@ class FastCallScorer(CallScorer):
     def match(self, call, tool, base):
         defects = []
         factor = base * self._name_factor(call.name, tool, defects)
-        arguments, arg_factor = self._arguments(call.arguments, tool.arguments, defects)
+        written = call.arguments
+        if call.glue is not None:
+            written, glued = unglue(written, [argument.name for argument in tool.arguments], call.glue)
+            for defect in glued:
+                defects.append(defect)
+                factor *= self.penalty(defect.kind)
+        arguments, arg_factor = self._arguments(written, tool.arguments, defects)
         return Match(tool.name, factor * arg_factor, tuple(defects), arguments)
 
     # --- имя ---

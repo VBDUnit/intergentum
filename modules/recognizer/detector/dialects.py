@@ -8,8 +8,7 @@
 Аргументы — строки, как их написала модель; число и структура — текстом (вердикт Р25). Поиск — буквальный
 (`str.find`), регулярок нет."""
 from modules.recognizer.detector import loose_json
-from modules.recognizer.detector.model import (FAIL_NO_NAME, FAIL_SYNTAX, FAIL_TRUNCATED, GLUED_ARGUMENTS,
-                                               MISSING_CLOSE_TAG, Defect, ParseFailure)
+from modules.recognizer.detector.model import FAIL_NO_NAME, FAIL_SYNTAX, FAIL_TRUNCATED, MISSING_CLOSE_TAG, Defect, ParseFailure
 
 _NAME_CHARS = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-:')
 
@@ -185,26 +184,3 @@ def decode_xml_generic(text, known, budget):
         arguments.append((key, _strip_value(body[k + 1:end])))
         j = end + len(key) + 3
     return name, tuple(arguments), tuple(defects)
-
-
-def glued(arguments, schema_names):
-    """GLM: значение, в хвосте которого приклеен ключ следующего аргумента схемы (`…path<arg_value>src/main.js`),
-    расклеивается, если имя — известный недостающий аргумент схемы (Tumble-Code #813); иначе — как есть."""
-    present = {key for key, _ in arguments}
-    out = []
-    defects = []
-    for key, value in arguments:
-        if isinstance(value, str) and '<arg_value>' in value:
-            head, _, tail = value.rpartition('<arg_value>')
-            for candidate in schema_names:
-                if candidate not in present and head.endswith(candidate):
-                    out.append((key, head[:-len(candidate)].rstrip('\n')))
-                    out.append((candidate, tail))
-                    present.add(candidate)
-                    defects.append(Defect(GLUED_ARGUMENTS, candidate))
-                    break
-            else:
-                out.append((key, value))
-            continue
-        out.append((key, value))
-    return tuple(out), tuple(defects)

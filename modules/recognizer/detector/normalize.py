@@ -22,8 +22,8 @@
 import dataclasses
 
 from modules.recognizer.detector import loose_json, pycall
-from modules.recognizer.detector.model import (DEFECT_KINDS, FAIL_SYNTAX, FAIL_TRUNCATED, FOREIGN_MARKER, TRAILING_TEXT,
-                                               Defect, ParseFailure)
+from modules.recognizer.detector.model import (DEFECT_KINDS, FAIL_SYNTAX, FAIL_TRUNCATED, FOREIGN_MARKER,
+                                               GLUED_ARGUMENTS, TRAILING_TEXT, Defect, ParseFailure)
 
 TO_JSON = 'json'
 TO_PYTHON = 'python'
@@ -69,6 +69,11 @@ class Normalization:
             raise NormalizationError(f'{where}: вид дефекта «{row.defect}» неизвестен')
         return cls(row.format, parse_pattern(row.pattern, where), row.to, row.quote, row.bare_keys, tuple(row.pair),
                    frozenset(row.markers), row.defect)
+
+    @property
+    def glue(self):
+        """Маркер открытия значения формата пар — по нему оценщик расклеивает аргументы по схеме тула (`unglue`)."""
+        return self.pair[2] if self.to == TO_YAML else None
 
     def apply(self, text, marker, budget, max_nesting):
         """Участок → `[(имя, аргументы, дефекты)]`, если правило применимо; иначе `None`."""
@@ -190,6 +195,31 @@ class Normalization:
 
 def build(rows):
     return tuple(Normalization.build(row) for row in rows)
+
+
+def unglue(arguments, schema_names, token):
+    """Склейка соседних аргументов формата пар — только по схеме (арх §5а «Починки как у серверов»; Tumble-Code #813):
+    значение, в хвосте которого приклеен ключ следующего аргумента (`…path<arg_value>src/main.js`), расклеивается,
+    если этот ключ — аргумент схемы тула, ещё не названный в вызове; иначе значение остаётся как есть.
+    → `(аргументы, дефекты)`."""
+    present = {key for key, _ in arguments}
+    out = []
+    defects = []
+    for key, value in arguments:
+        if isinstance(value, str) and token in value:
+            head, _, tail = value.rpartition(token)
+            for candidate in schema_names:
+                if candidate not in present and head.endswith(candidate):
+                    out.append((key, head[:-len(candidate)].rstrip('\n')))
+                    out.append((candidate, tail))
+                    present.add(candidate)
+                    defects.append(Defect(GLUED_ARGUMENTS, candidate))
+                    break
+            else:
+                out.append((key, value))
+            continue
+        out.append((key, value))
+    return tuple(out), tuple(defects)
 
 
 def parse_pattern(pattern, where):

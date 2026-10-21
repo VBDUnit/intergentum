@@ -67,6 +67,21 @@ class LiteralTest(SecretsCase):
         self.assertTrue(self.meta_of(self.answers()[0])['recognizer.refused'])
         self.assertNotIn(SECRET, self.message_text(message_id))
 
+    async def test_refused_call_hides_a_secret_under_a_renamed_key(self):
+        """Ключ секрета написан не по схеме, но сопоставление с тулом его узнаёт (`PASS-WORD` — нормализация,
+        `user_password` — слова имени, `pasword` — опечатка): на отказе секрет ищется по аргументам, разложенным по
+        схеме тула, а не по ключам, как их написала модель."""
+        for key in ('PASS-WORD', 'user_password', 'pasword'):
+            message_id = self.say(self.agent_id, CALL.format(args='{"user": "bob", "%s": "%s"}' % (key, SECRET)))
+            self.assertNotIn(SECRET, self.message_text(message_id), key)
+
+    async def test_refused_glued_glm_call_hides_the_glued_secret(self):
+        written = ('<tool_call>login<arg_key>user</arg_key><arg_value>bob\npassword<arg_value>%s</arg_value>'
+                   '</tool_call>' % SECRET)
+        message_id = self.say(self.agent_id, written)
+        self.assertTrue(self.meta_of(self.answers()[0])['recognizer.refused'])
+        self.assertNotIn(SECRET, self.message_text(message_id))
+
     async def test_only_the_secret_call_changes(self):
         self.right(self.agent_id, 'login')
         self.right(self.agent_id, 'read_file')

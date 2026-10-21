@@ -138,8 +138,11 @@ def _resolve(turn, call, exact):
         tool = ctx.kernel_find_tool_atomic(exact, False)[0]
         verdict = machine.decide(ctx, tool, turn.rights, turn.aliases)
         if not verdict.allowed:
-            return _Link(call, REFUSE, tool, call.arguments, texts.text(f'refused.{verdict.reason}', tool=call.name),
-                         verdict.reason, secret_args.collect(call, tool, call.arguments))
+            # Секреты отказанного вызова — по аргументам, разложенным по схеме тула (переименованный ключ, склейка
+            # формата пар), а не по ключам, как их написала модель: секрет не переживает обработчик и при отказе.
+            arranged = state.SCORER.score(call, (tool,))[0].arguments
+            return _Link(call, REFUSE, tool, arranged, texts.text(f'refused.{verdict.reason}', tool=call.name),
+                         verdict.reason, secret_args.collect(call, tool, arranged))
         pool = (tool,) + tuple(item for item in turn.accessible if item.name != tool.name)
     else:
         pool = turn.accessible

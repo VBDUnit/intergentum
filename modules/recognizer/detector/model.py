@@ -116,6 +116,7 @@ class DecodedCall:
     call_id: str | None = None
     track: str | None = None                    # колея разбора (`json`, `python`, `xml`, `xml_function`, `yaml`, …)
     marker: tuple | None = None                 # маркер локализатора: (открывающий, закрывающий или '')
+    glue: str | None = None                     # маркер открытия значения у формата пар: склейка — по схеме тула
 
 
 @dataclasses.dataclass(frozen=True)

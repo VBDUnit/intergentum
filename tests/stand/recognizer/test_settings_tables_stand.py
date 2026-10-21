@@ -90,7 +90,9 @@ class PenaltiesTest(unittest.TestCase):
             self.algorithm.FastCallScorer(dict(self.penalties, fence=1.5))
 
 
-class NormalizationsTest(unittest.TestCase):
+class DetectorFromSettings(unittest.TestCase):
+    """Детектор, собранный из настроек модуля (как его собирает `init`)."""
+
     @classmethod
     def setUpClass(cls):
         cls.model = _code('detector.model')
@@ -120,6 +122,8 @@ class NormalizationsTest(unittest.TestCase):
     def rule(self, **fields):
         return self.schema.NormalizationSettings(**fields)
 
+
+class NormalizationsTest(DetectorFromSettings):
     def test_gemma_and_glm_rules_are_settings_rows(self):
         formats = [rule.format for rule in self.config.detector.normalizations]
         self.assertIn('gemma', formats)
@@ -162,6 +166,50 @@ class NormalizationsTest(unittest.TestCase):
                     self.rule(format='x', pattern='{name}', to='json', defect='no_such_kind')):
             with self.assertRaises(self.normalize.NormalizationError, msg=repr(bad)):
                 self.detector([bad])
+
+
+class GlueTest(DetectorFromSettings):
+    """Склейка соседних аргументов формата пар — только по схеме тула (арх §5а «Починки как у серверов»): ключ
+    следующего аргумента, приклеенный к хвосту значения, расклеивается при сопоставлении с тулом, у которого такой
+    аргумент есть и ещё не назван."""
+
+    GLUED = ('<tool_call>write_file<arg_key>content</arg_key><arg_value>print(1)\npath<arg_value>src/main.py'
+             '</arg_value></tool_call>')
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.algorithm = _code('scoring.algorithm')
+        cls.scorer = cls.algorithm.FastCallScorer(cls.config.detector.penalties)
+
+    def tool(self, *names):
+        argument = type('Arg', (), {})
+        arguments = []
+        for name in names:
+            item = argument()
+            item.name, item.optional = name, False
+            arguments.append(item)
+        info = type('Tool', (), {})()
+        info.name, info.aliases, info.arguments = 'write_file', (), tuple(arguments)
+        return info
+
+    def test_glued_key_is_split_by_the_schema(self):
+        call = self.one(self.GLUED)
+        match = self.scorer.score(call, (self.tool('content', 'path'),))[0]
+        self.assertEqual(dict(match.arguments), {'content': 'print(1)', 'path': 'src/main.py'})
+        self.assertIn(self.model.GLUED_ARGUMENTS, {defect.kind for defect in match.defects})
+        self.assertAlmostEqual(match.similarity, self.config.detector.penalties['glued_arguments'])
+
+    def test_without_such_argument_in_schema_the_value_stays_whole(self):
+        call = self.one(self.GLUED)
+        match = self.scorer.score(call, (self.tool('content'),))[0]
+        self.assertEqual(dict(match.arguments), {'content': 'print(1)\npath<arg_value>src/main.py'})
+        self.assertNotIn(self.model.GLUED_ARGUMENTS, {defect.kind for defect in match.defects})
+
+    def test_other_formats_are_never_unglued(self):
+        call = self.one('<tool_call>{"name": "write_file", "arguments": {"content": "x path<arg_value>y"}}</tool_call>')
+        match = self.scorer.score(call, (self.tool('content', 'path'),))[0]
+        self.assertEqual(dict(match.arguments).get('content'), 'x path<arg_value>y')
 
 
 class SecretStubTest(RecognizerStandCase):
