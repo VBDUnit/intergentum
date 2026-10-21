@@ -166,8 +166,9 @@ class ChainTest(ChainCase):
         self.right(self.agent_id, 'read_file')
         self.say(self.agent_id, call('run_later') + '\n<think>' + READ + '</think>')
         answers = self.answers()
-        self.assertEqual(len(answers), 2, 'обёртка без нагрузки и вопрос о вызове в рассуждении')
-        self.assertTrue(all(self.meta_of(m)['recognizer.refused'] for m in answers))
+        self.assertEqual(len(answers), 1, 'обёртка без нагрузки — отказ; вызов в рассуждении — вопрос в конце ленты')
+        self.assertTrue(self.meta_of(answers[0])['recognizer.refused'])
+        self.assertIn('read_file', self.text_of(self.feed(self.agent_id)[-1]))
         self.assertEqual(self.children(), ())
 
 

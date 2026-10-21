@@ -25,6 +25,11 @@ def _settings(ctx):
     state.SETTINGS = ctx.kernel_get_module_settings_atomic(schema.RecognizerSettings)
 
 
+def _texts(ctx):
+    from modules.recognizer import texts
+    texts.load(ctx)
+
+
 def _detector():
     from modules.recognizer.detector.core import Detector
     detector = state.SETTINGS.detector
@@ -57,6 +62,7 @@ def init(ctx):
     state.reset()
     state.CTX = ctx
     _settings(ctx)
+    _texts(ctx)
     _detector()
     _scoring()
     _subscriptions(ctx)

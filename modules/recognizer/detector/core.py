@@ -80,7 +80,7 @@ class Detector:
             self._localize(text, localizer, known, budget, taken, found, attempts, segment.index)
         self._react(text, known, budget, taken, found)
         self._self_localize(text, known, budget, taken, found)
-        for span, reliability, items in found:
+        for span, reliability, items, track, marker in found:
             # Маркер-фенс (```` ```tool_call ````) — сам маркер, а не блок кода вокруг вызова: его зона не в счёт.
             around = tuple(zone for zone in zones if not (zone.kind == ZONE_FENCE and zone.start == span[0]))
             zone = zone_of(around, span[0], span[1])
@@ -92,7 +92,7 @@ class Detector:
                 extra = (Defect(FENCE),)
             for name, arguments, defects in items:
                 calls.append(DecodedCall(name, tuple(arguments), tuple(defects) + extra, segment.index, span, kind,
-                                         reliability, segment.call_id))
+                                         reliability, segment.call_id, track, marker))
 
     # --- маркерные локализаторы ---
 
@@ -112,12 +112,13 @@ class Detector:
             taken.append(span)
             region = text[start:end]
             try:
-                items = self._decode_region(region, localizer, known)
+                track, items = self._decode_region(region, localizer, known)
             except ParseFailure as failure:
                 attempts.append(Attempt(index, span, failure.reason, localizer.reliability))
                 continue
             items = [(name, arguments, tuple(item_defects) + defects) for name, arguments, item_defects in items]
-            found.append((span, localizer.reliability, items))
+            marker = (localizer.open, localizer.closes[0] if localizer.closes else '')
+            found.append((span, localizer.reliability, items, track, marker))
             i = span[1]
 
     @staticmethod
@@ -149,13 +150,13 @@ class Detector:
                 raise ParseFailure(FAIL_NO_NAME)
             body, _ = _strip_fence(region)
             if not body.strip():
-                return [(name, (), ())]
+                return HINT_JSON_ARGS, [(name, (), ())]
             value, end, defects = loose_json.parse(body, _first_non_space(body), budget, self._nesting)
             if not isinstance(value, dict):
                 raise ParseFailure(FAIL_SYNTAX, 'аргументы — не объект')
             if body[end:].strip():
                 defects = defects + (Defect(TRAILING_TEXT),)
-            return [(name, _pairs(value), defects)]
+            return HINT_JSON_ARGS, [(name, _pairs(value), defects)]
         if localizer.hint == HINT_MISTRAL:
             calls = dialects.decode_mistral(region, budget, self._nesting)
             if calls is not None:
@@ -164,18 +165,18 @@ class Detector:
                     if not isinstance(value, dict):
                         raise ParseFailure(FAIL_SYNTAX, 'аргументы — не объект')
                     out.append((call_name, _pairs(value), defects))
-                return out
-            return self._decode_json(region, budget)
+                return HINT_MISTRAL, out
+            return HINT_JSON, self._decode_json(region, budget)
         if localizer.hint == HINT_GEMMA:
-            return [dialects.decode_gemma(region, budget, self._nesting)]
+            return HINT_GEMMA, [dialects.decode_gemma(region, budget, self._nesting)]
         if localizer.hint == HINT_XML_INVOKE:
-            return self._decode_invokes(region, budget)
+            return HINT_XML_INVOKE, self._decode_invokes(region, budget)
         if localizer.hint == HINT_JSON:
-            return self._decode_json(region, budget)
+            return HINT_JSON, self._decode_json(region, budget)
         if localizer.hint == HINT_PYTHON:
-            return pycall.decode_many(region, budget, self._nesting)
+            return HINT_PYTHON, pycall.decode_many(region, budget, self._nesting)
         if localizer.hint == HINT_YAML:
-            return loose_yaml.parse_documents(region, budget)
+            return HINT_YAML, loose_yaml.parse_documents(region, budget)
         return self._decode_any(region, known, budget)
 
     def _decode_any(self, region, known, budget):
@@ -187,7 +188,7 @@ class Detector:
         track, items = self._any_track(stripped, known, budget)
         if track not in _NATIVE_ANY:
             extra = extra + (Defect(FOREIGN_MARKER, track),)
-        return [(name, arguments, tuple(defects) + extra) for name, arguments, defects in items]
+        return track, [(name, arguments, tuple(defects) + extra) for name, arguments, defects in items]
 
     def _any_track(self, stripped, known, budget):
         if stripped[0] in '{[':
@@ -275,7 +276,7 @@ class Detector:
                 continue
             span = (at, end)
             taken.append(span)
-            found.append((span, None, [(name, arguments, defects)]))
+            found.append((span, None, [(name, arguments, defects)], 'react', None))
 
     # --- самолокализация ---
 
@@ -287,8 +288,8 @@ class Detector:
         self._xml(text, known, budget, taken, found)
 
     def _missing_openers(self, text, budget, taken, found):
-        for opener, closer, decode in (('<function=', '</function>', dialects.decode_xml_function),
-                                       ('<invoke name=', '</invoke>', dialects.decode_xml_invoke)):
+        for opener, closer, decode, track in (('<function=', '</function>', dialects.decode_xml_function, 'xml_function'),
+                                              ('<invoke name=', '</invoke>', dialects.decode_xml_invoke, 'xml_invoke')):
             i = 0
             while True:
                 budget.charge()
@@ -306,7 +307,7 @@ class Detector:
                     continue
                 span = (at, stop)
                 taken.append(span)
-                found.append((span, None, [(name, arguments, defects + (Defect(MISSING_OPEN),))]))
+                found.append((span, None, [(name, arguments, defects + (Defect(MISSING_OPEN),))], track, None))
                 i = stop
 
     def _yaml(self, text, known, budget, taken, found):
@@ -333,7 +334,7 @@ class Detector:
                         continue
                     span = (start, stop)
                     taken.append(span)
-                    found.append((span, None, items))
+                    found.append((span, None, items, 'yaml', None))
                     index = end
                     continue
             index += 1
@@ -363,7 +364,7 @@ class Detector:
                 continue
             span = (at, end)
             taken.append(span)
-            found.append((span, None, items))
+            found.append((span, None, items, 'json', None))
             i = end
 
     def _python(self, text, known, budget, taken, found):
@@ -381,7 +382,7 @@ class Detector:
                 continue
             span = (at, end)
             taken.append(span)
-            found.append((span, None, items))
+            found.append((span, None, items, 'python', None))
 
     def _xml(self, text, known, budget, taken, found):
         i = 0
@@ -409,7 +410,7 @@ class Detector:
                 continue
             span = (at, stop)
             taken.append(span)
-            found.append((span, None, items))
+            found.append((span, None, items, 'xml', None))
             i = stop
 
 

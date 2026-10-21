@@ -91,6 +91,10 @@ class CanonicalTest(SecretsCase):
         self.assertNotIn(SECRET, text)
         self.assertIn('tool: login', text, 'кривой вызов с секретом — эталоном ядра')
         self.assertIn('user: bob', text)
+        remark = self.feed(self.agent_id)[-1]
+        self.assertEqual(self.meta_of(remark).get('inference.author_override'), 'user', 'замечание: текст заменён')
+        self.assertIn('tool: login', self.text_of(remark), 'образец — тот же эталон')
+        self.assertNotIn(SECRET, self.text_of(remark))
         await self.body_got(SECRET)
 
     async def test_ambiguous_literal_falls_back_to_the_reference_call(self):

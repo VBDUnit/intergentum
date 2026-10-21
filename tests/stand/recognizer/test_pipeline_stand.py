@@ -92,32 +92,6 @@ class RefuseTest(PipelineCase):
         self.say(self.agent_id, call('zzz_frobnicate'))
         self.assertIn('zzz_frobnicate', self.refusal())
 
-    def test_tie_asks_with_both_tools(self):
-        # `read_filez` — одна буква и от `read_file`, и от `read_files`: ничья, «X или Y?».
-        self.register_tool('read_files')
-        self.right(self.agent_id, 'read_file')
-        self.right(self.agent_id, 'read_files')
-        self.say(self.agent_id, call('read_filez'))
-        text = self.refusal()
-        self.assertIn('read_file /', text)
-        self.assertIn('read_files', text)
-
-    def test_close_second_is_offered_alone(self):
-        # `delete_file(paths=…)`: `delete_files` 0.8, `delete_file` 0.6 — отрыв 0.25, вопрос, в полосе только лучший.
-        self.right(self.agent_id, 'delete_file')
-        self.right(self.agent_id, 'delete_files')
-        self.say(self.agent_id, call('delete_file', '{"paths": "a"}'))
-        self.assertIn('delete_files', self.refusal())
-
-    def test_closed_thinking_asks(self):
-        self.right(self.agent_id, 'read_file')
-        self.say(self.agent_id, '<think>' + call('read_file') + '</think>Готово.')
-        self.refusal()
-
-    def test_truncated_call_is_an_attempt(self):
-        self.say(self.agent_id, '<tool_call>{"name": "read_file", "arguments": {"path": "обрыв')
-        self.refusal()
-
     def test_missing_attachment(self):
         self.right(self.agent_id, 'show')
         self.say(self.agent_id, call('show', '{"files": "нет-такого.png"}'))

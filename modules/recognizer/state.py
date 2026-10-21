@@ -12,6 +12,10 @@ SCORER = None
 #: Плоскости исходов оценки вызова: (с маркером, без маркера).
 PLANES = None
 TEXTS = None
+#: Банки шаблонов по языкам, запасные строки на пустую очередь, очереди в доливке (`texts.py`).
+BANKS = None
+FALLBACK = None
+REFILLING = None
 #: Кеш разобранных прав: (id сообщения, поколение) → разобранное право (деревья ограничений). Не канон, не в снимок.
 RIGHTS = ConcurrentDict()
 SUBSCRIPTIONS = ()
@@ -21,13 +25,17 @@ ASSERTIONS = ()
 
 
 def reset():
-    global CTX, SETTINGS, DETECTOR, SCORER, PLANES, TEXTS, RIGHTS, SUBSCRIPTIONS, TOOLS, PUBLIC, ASSERTIONS
+    global CTX, SETTINGS, DETECTOR, SCORER, PLANES, TEXTS, BANKS, FALLBACK, REFILLING, RIGHTS, SUBSCRIPTIONS, TOOLS, \
+        PUBLIC, ASSERTIONS
     CTX = None
     SETTINGS = None
     DETECTOR = None
     SCORER = None
     PLANES = None
     TEXTS = None
+    BANKS = None
+    FALLBACK = None
+    REFILLING = None
     RIGHTS = ConcurrentDict()
     SUBSCRIPTIONS = ()
     TOOLS = ()

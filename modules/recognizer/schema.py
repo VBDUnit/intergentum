@@ -48,6 +48,7 @@ class ZoneSettings:
 class RemarkSettings:
     language: str = 'auto'
     variants: int = 95
+    bank_low_water: int = 19
 
 
 @dataclasses.dataclass

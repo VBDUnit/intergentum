@@ -152,6 +152,10 @@ language = "auto"
 #@ help = { ru = "Сколько разных формулировок готовится при загрузке: одинаковый текст вырабатывает у модели привычку его не замечать.", en = "How many different wordings are prepared at load: the same text teaches the model to ignore it." }
 #@ default = 95
 variants = 95
+#@ title = { ru = "Порог доливки вариантов", en = "Variants refill threshold" }
+#@ help = { ru = "Сколько готовых строк должно остаться в очереди шаблона, чтобы фоновая задача начала её доливать; запас — на шторм вызовов между доливами.", en = "How many ready lines may remain in a template queue before a background task refills it; the reserve covers a storm of calls between refills." }
+#@ default = 19
+bank_low_water = 19
 
 [answer]
 #@ title = { ru = "Маркер ответа тула для инференса", en = "Tool answer marker for inference" }

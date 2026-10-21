@@ -25,9 +25,12 @@ from kernel.notifications import SEVERITY_INFO
 from kernel.tools.errors import ToolArgumentsError, ToolDisabledError, ToolNotFoundError
 from modules.recognizer import state, texts
 from modules.recognizer.detector import loose_json
-from modules.recognizer.detector.model import ZONE_FENCE, ZONE_QUOTE, ZONE_THINKING_CLOSED
+from modules.recognizer.detector.model import (FAIL_TRUNCATED, ZONE_FENCE, ZONE_QUOTE, ZONE_THINKING_CLOSED,
+                                               ZONE_THINKING_OPEN)
 from modules.recognizer.launch import answers, attachments, check, secret_args
-from modules.recognizer.launch.common import EXTENDED_KEY, SCANNED_KEY, TYPE_KEY, TYPE_TOOL, mark_scanned
+from modules.recognizer.launch.common import (EXTENDED_KEY, MALFORMED_KEY, SCANNED_KEY, TYPE_KEY, TYPE_TOOL,
+                                             mark_scanned)
+from modules.recognizer.remarks import notes, samples
 from modules.recognizer.rights import machine
 from modules.recognizer.scoring import outcome as outcomes
 
@@ -35,8 +38,10 @@ from modules.recognizer.scoring import outcome as outcomes
 ASK_ZONES = frozenset((ZONE_THINKING_CLOSED, ZONE_QUOTE, ZONE_FENCE))
 CHUNKS_KIND = 'chunks'
 ARGS_SEPARATOR = ', '
-#: Отказ звена — исход «не исполнять» с готовым текстом (права, вопрос, замечание).
+#: Отказ звена — исход «не исполнять» с готовым текстом на месте ответа (права, неизвестный тул).
 REFUSE = 'refuse'
+#: Вопрос или замечание с образцом — сообщение в конец ленты, не ответ на вызов (ТЗ §2.14).
+NOTE = 'note'
 
 
 class _Turn:
@@ -72,6 +77,8 @@ class _Link:
     text: str = ''
     reason: str = ''
     hidden: object = None
+    similarity: float = 1.0
+    defects: tuple = ()
 
     @property
     def wraps(self):
@@ -87,14 +94,15 @@ def respond(ctx, activity_id, message, report):
     items = [item[2] for item in items]
     links = {id(item): _resolve(turn, item, known(ctx, item.name)) for item in items if _is_call(item)}
     hidden = [link.hidden for link in links.values() if link.hidden is not None]
+    remarks = []                                         # замечания и вопросы — в конец ленты, после всех ответов
     index = 0
     position = 0
     while position < len(items):
         item = items[position]
         position += 1
         if not _is_call(item):
-            _refuse(turn, '?', index, None, texts.text('attempt', reason=item.reason), 'attempt')
-            index += 1
+            remarks.append(_attempt_text(item))         # потуга с маркером: замечание всегда, мимо накопителя
+            message.meta.set(AREA_SEMILOCAL, MALFORMED_KEY, True)
             continue
         chain = [links[id(item)]]
         if chain[0].kind == outcomes.SILENCE:
@@ -103,10 +111,20 @@ def respond(ctx, activity_id, message, report):
                 and items[position].zone == item.zone and links[id(items[position])].kind != outcomes.SILENCE:
             chain.append(links[id(items[position])])     # обёртка съедает следующий вызов той же зоны
             position += 1
-        _answer(turn, chain, index)
+        if chain[0].kind == NOTE:
+            remarks.append(chain[0].text)                # вопрос или замечание с образцом — не ответ на вызов
+            continue
+        if _answer(turn, chain, index):
+            remark = _after_execution(turn, chain[0])
+            if remark is not None:
+                remarks.append(remark)
         index += 1
-    secret_args.hide(ctx, activity_id, message, hidden)
+    for record in secret_args.hide(ctx, activity_id, message, hidden):
+        remarks.append(notes.remark(ctx, None, record.tool, record.arguments, 0.0, record.call.defects,
+                                    record.secrets, head=texts.text('remark.replaced', tool=record.call.name)))
     mark_scanned(message)
+    for text in remarks:
+        notes.put(ctx, activity_id, text)
 
 
 def _is_call(item):
@@ -137,41 +155,70 @@ def _resolve(turn, call, exact):
     hidden = secret_args.collect(call, tool, arguments)
     if kind == outcomes.EXECUTE and call.zone in ASK_ZONES:
         kind = outcomes.ASK
+    defects = tuple(call.defects) + tuple(best.defects) if best is not None else tuple(call.defects)
     if kind == outcomes.EXECUTE:
-        return _Link(call, kind, tool, arguments, hidden=hidden)
+        return _Link(call, kind, tool, arguments, hidden=hidden, similarity=decision.similarity, defects=defects)
     if kind == outcomes.ASK:
-        options = ' / '.join(match.tool for match in decision.band) or call.name
-        return _Link(call, REFUSE, tool, arguments, texts.text('question', options=options), 'ask', hidden)
-    key = 'refused.unknown' if exact is None and not matches else 'remark'
-    sample = best.tool if best is not None else call.name
-    return _Link(call, REFUSE, tool, arguments, texts.text(key, tool=call.name, sample=sample), 'remark', hidden)
+        return _Link(call, NOTE, tool, arguments, _question(ctx, call, decision.band), 'ask', hidden)
+    if best is None:
+        return _Link(call, REFUSE, None, (), texts.text('refused.unknown', tool=call.name), 'unknown')
+    return _Link(call, NOTE, tool, arguments, notes.remark(ctx, call, tool.name, arguments, decision.similarity, defects,
+                                                           notes.secrets_of(tool)), 'remark', hidden)
+
+
+def _question(ctx, call, band):
+    """Вопрос «ты хотел X?» со списком тулов полосы; у каждого — восстановленный вызов в правильном виде (ТЗ §2.6)."""
+    options = ' / '.join(match.tool for match in band) or call.name
+    lines = [texts.text('question', options=options)]
+    for match in band:
+        tool = ctx.kernel_find_tool_atomic(match.tool, False)[0]
+        lines.append(samples.sample(ctx, call, tool.name, match.arguments, notes.secrets_of(tool)))
+    return '\n'.join(lines)
+
+
+def _attempt_text(attempt):
+    if attempt.reason == FAIL_TRUNCATED:
+        return texts.text('attempt.truncated')
+    return texts.text('attempt', reason=attempt.reason)
+
+
+def _after_execution(turn, head):
+    """Замечание после исполнения: вызов в незакрытом рассуждении — всегда (вердикт Р20); иначе — по накопителю."""
+    call = head.call
+    if call.zone == ZONE_THINKING_OPEN:
+        return notes.remark(turn.ctx, call, head.tool.name, head.arguments, head.similarity, head.defects,
+                            notes.secrets_of(head.tool), head=texts.text('remark.thinking', tool=call.name))
+    if notes.owe(turn.ctx, turn.activity_id, head.similarity):
+        return notes.remark(turn.ctx, call, head.tool.name, head.arguments, head.similarity, head.defects,
+                            notes.secrets_of(head.tool))
+    return None
 
 
 def _answer(turn, chain, index):
-    """Ответ на один вызов или цепочку: первое неисполнимое звено отказывает за всю цепочку."""
+    """Ответ на один вызов или цепочку: первое неисполнимое звено отказывает за всю цепочку; `True` — исполнено."""
     head = chain[0]
     call = head.call
     limit = state.SETTINGS.detector.max_chain_depth
     if len(chain) > limit:
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.chain_depth', count=len(chain), limit=limit),
                 'chain_depth')
-        return
+        return False
     failed = next((link for link in chain if link.kind != outcomes.EXECUTE), None)
     if failed is not None:
         _refuse(turn, call.name, index, call.call_id, failed.text, failed.reason)
-        return
+        return False
     if chain[-1].wraps:
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.no_payload', tool=chain[-1].call.name),
                 'no_payload')
-        return
+        return False
     try:
         params = _params(turn, chain)
     except attachments.AttachmentNotFound as missing:
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.attachment', tool=call.name, name=missing.name),
                 'attachment')
-        return
+        return False
     links = check.links_of(params, lambda name: _right_refs(turn, name))
-    _execute(turn, chain, index, dataclasses.replace(params, launch_check=check.make(turn.ctx, links)), links)
+    return _execute(turn, chain, index, dataclasses.replace(params, launch_check=check.make(turn.ctx, links)), links)
 
 
 def _params(turn, chain):
@@ -241,11 +288,11 @@ def _execute(turn, chain, index, params, links):
     except ToolArgumentsError as error:
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.arguments', tool=call.name, detail=str(error)),
                 'arguments')
-        return
+        return False
     except (ToolDisabledError, ToolNotFoundError, EventVetoedError) as error:
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.unavailable', tool=call.name,
                                                                  detail=str(error)), 'unavailable')
-        return
+        return False
     _write_document(ctx, created, links)
     slot = answers.slot(created, params.tool_name, index, call.call_id, _args_text(chain, params))
     try:
@@ -254,6 +301,8 @@ def _execute(turn, chain, index, params, links):
         ctx.kernel_delete_activity_atomic(created)       # ответ не встал — запуска нет: откат
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.unavailable', tool=call.name,
                                                                  detail=str(error)), 'unavailable')
+        return False
+    return True
 
 
 def _refuse(turn, tool, index, call_id, text, reason):

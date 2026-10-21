@@ -59,13 +59,15 @@ def masked_pairs(hidden, arguments):
 
 def hide(ctx, activity_id, message, records):
     """Спрятать секреты всех вызовов сообщения: новые тексты чанков — по участкам с конца; замена — циклом
-    «сравнить и заменить» по тем же объектам чанков."""
+    «сравнить и заменить» по тем же объектам чанков. Вернуть записи вызовов, заменённых эталоном целиком: модели о них —
+    замечание «твой текст заменён правильным вызовом» (концепт «Кривой вызов с секретом»)."""
     if not records:
-        return
+        return ()
     while True:
         current = message.chunks_non_atomic()
         new = list(current)
-        for index, edits in _edits_by_chunk(ctx, records, current).items():
+        replaced = []
+        for index, edits in _edits_by_chunk(ctx, records, current, replaced).items():
             text = current[index].text
             for start, end, replacement in sorted(edits, reverse=True):
                 text = text[:start] + replacement + text[end:]
@@ -73,10 +75,10 @@ def hide(ctx, activity_id, message, records):
         exchanged, _ = ctx.kernel_compare_exchange_message_content_atomic(activity_id, message.id, tuple(new), current,
                                                                          comparison=SAME_CHUNKS)
         if exchanged:
-            return
+            return tuple(replaced)
 
 
-def _edits_by_chunk(ctx, records, chunks):
+def _edits_by_chunk(ctx, records, chunks, replaced):
     """Правки `(начало, конец, текст)` по номерам чанков. Вызовы одного участка (несколько вызовов под одним маркером)
     решаются вместе: хоть одному нужен эталон — эталоном заменяется участок целиком."""
     by_span = {}
@@ -89,6 +91,7 @@ def _edits_by_chunk(ctx, records, chunks):
         edits = None if any(record.call.defects for record in group) else _literal_edits(group, region, span[0], stub)
         if edits is None:
             edits = [(span[0], span[1], CALLS_SEPARATOR.join(_reference(ctx, record, stub) for record in group))]
+            replaced.extend(group)
         out.setdefault(segment, []).extend(edits)
     return out
 

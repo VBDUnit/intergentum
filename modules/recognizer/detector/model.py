@@ -104,7 +104,8 @@ class Segment:
 @dataclasses.dataclass(frozen=True)
 class DecodedCall:
     """Разобранный вызов: имя как написала модель, аргументы парами (значения — строки или структуры модели),
-    дефекты разбора, где лежит (чанк, спан), зона, надёжность маркера (`None` — без маркера), id вызова от инференса."""
+    дефекты разбора, где лежит (чанк, спан), зона, надёжность маркера (`None` — без маркера), id вызова от инференса,
+    колея и маркер — для образца правильного вызова в формате модели (вердикт Р23)."""
     name: str
     arguments: tuple
     defects: tuple
@@ -113,6 +114,8 @@ class DecodedCall:
     zone: str
     reliability: str | None = None
     call_id: str | None = None
+    track: str | None = None                    # колея разбора (`json`, `python`, `xml`, `xml_function`, `yaml`, …)
+    marker: tuple | None = None                 # маркер локализатора: (открывающий, закрывающий или '')
 
 
 @dataclasses.dataclass(frozen=True)
