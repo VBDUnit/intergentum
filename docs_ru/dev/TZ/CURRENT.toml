@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # заход 2.3: модуль распознавания вызовов тулов, часть Р и этап З
-tz = "TZ_phase2_03_recognizer"                    # TZ_phase2/TZ_phase2_03_recognizer.md
+area = "kernel"                                   # микрозаходы ядра К4–К5: таймаут работающих тулов на ходу, домен watch.*
+tz = "TZ_kernel_settings_live"                    # TZ_phase2/TZ_kernel_settings_live.md
