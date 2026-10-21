@@ -74,7 +74,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "c613167c95f187219918f5ecc3fa56e3"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "50b0573106674302f4e52cd90a068ee3"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "64e8aa615deec2a8877f538e5e3b0ba2"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "94f702cb4695de0d725e243cec136834"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "99efaa5acd7919881a43e67b6a49d905"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "184f8c3523f81bfbb403d05b285aeecf"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "0646f7223c9a6e51cc2dd8142fe89563"
@@ -535,4 +535,9 @@ files = 151
 [[history]]
 date = "2026-10-21"
 verdict = "Пачка 21.10: домен наблюдения watch.* вместо block.watch.* (вердикт (б)), лимит block_watch_limit — только менеджер блоков; генератор текста вызова kernel_generate_tool_call_text_atomic — чистая операция @pure_operation, двери печати сняты, секреты не заглушает (Р7); «сравнить и заменить» содержимое сообщения и копия чанка с другим содержимым; кольцо подписок одного модуля не отвергается, анти-эхо — до ближайшего кадра «задача»; fs.file.link_info; proc.terminate/priority/affinity по ручке pid+жетон, command_line; распознаватель — регламент сообщения-права (uses/ref), оценка вызова по похожести и плоскости исхода, локализаторы по ресерчу, каталог под правами (Р16), публичные функции (Р10), утверждения is_tool_call/is_tool_call_allowed, пауза без откладывания (Р8), _asked_regions снят (Р14), накопитель замечаний (Р22), образец в формате модели (Р23), рассуждения/блок кода/структурные значения (Р20, Р24, Р25), ссылки на права в документе отложенных проверок (Р2), приоритет 1992 и ответ первым (Р1); инференс — автор по затенённому (Р26); реестр 120 — remark_debt, malformed_suspect, extended_tool, process_after_resume снят — вердикты архитектора 20.10–21.10"
+files = 152
+
+[[history]]
+date = "2026-10-21"
+verdict = "Распознаватель: имена настроек по коду — name_templates (список узоров), [zones].thinking; [detector].max_nesting = 92 внесён — вердикт архитектора 21.10"
 files = 152
