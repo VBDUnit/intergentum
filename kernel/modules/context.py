@@ -394,6 +394,10 @@ class ModuleContext:
     def kernel_detect_text_encoding_non_atomic(self, sample):
         return self._invoke(self._kernel.kernel_detect_text_encoding_non_atomic, sample)
 
+    @non_atomic_door
+    def kernel_parse_strict_yaml_non_atomic(self, text):
+        return self._invoke(self._kernel.kernel_parse_strict_yaml_non_atomic, text)
+
     @async_door
     async def kernel_expand_includes_async(self, text, base_path, options=None, cache=None):
         return await self._invoke_async(self._kernel.kernel_expand_includes_async, text, base_path, options, cache)
@@ -1055,6 +1059,10 @@ class ModuleContext:
     @atomic_door
     def kernel_find_tool_atomic(self, text, include_aliases=False):
         return self._invoke(self._kernel.tools.kernel_find_tool_atomic, text, include_aliases)
+
+    @non_atomic_door
+    def kernel_format_tool_call_non_atomic(self, tool_name, arguments, *, payload=None):
+        return self._invoke(self._kernel.tools.kernel_format_tool_call_non_atomic, tool_name, arguments, payload=payload)
 
     @atomic_door
     def kernel_find_tools_atomic(self, pattern, max_results=64):

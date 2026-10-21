@@ -213,6 +213,7 @@ kernel_function = [
     "kernel_notify_atomic",
     "kernel_open_world_channel_non_atomic",
     "kernel_parse_assertion_tree_non_atomic",
+    "kernel_parse_strict_yaml_non_atomic",
     "kernel_parse_text_template_non_atomic",
     "kernel_pause_world_atomic",
     "kernel_pin_block_file_atomic",
@@ -1015,6 +1016,8 @@ event_semantic = [
     "worker_stopped_non_atomic",
     "worker_task_finished_non_atomic",
     "worker_task_started_non_atomic",
+    "world_paused_atomic",
+    "world_resumed_atomic",
 ]
 
 event_derived = [
@@ -1191,7 +1194,9 @@ event_module = [
     "before_kernel_delete_activity_atomic",
     "module_unloading_atomic",
     "snapshot_environment_changed_non_atomic",
+    "snapshot_loaded_atomic",
     "tool_activity_finished_atomic",
+    "world_resumed_atomic",
 ]
 
 meta_key = [
@@ -1223,6 +1228,8 @@ meta_key = [
     "idle_guard.policy",
     "images.frame_bounds",
     "images.generated",
+    "inference.adjust",
+    "inference.adjust.values",
     "inference.author_override",
     "inference.call_id",
     "inference.disable",
@@ -1235,6 +1242,7 @@ meta_key = [
     "inference.max_tokens_per_answer",
     "inference.provider",
     "inference.provider_stamp",
+    "inference.self_info",
     "inference.settings",
     "inference.signature",
     "inference.target_model",
@@ -1285,6 +1293,9 @@ setting = [
     "adaptive.coefficient",
     "adaptive.floor_sec",
     "adaptive.window_pairs",
+    "agents.imprint_on_birth",
+    "agents.tell_self",
+    "agents.templates.*",
     "announce.defective_mode",
     "answer.answer_meta_args",
     "answer.answer_meta_args_limit",
@@ -1386,10 +1397,16 @@ setting = [
     "gc.tick_min",
     "generation.cancel_powerless_policy",
     "generation.chunk_tokens",
+    "generation.connect_timeout_sec",
+    "generation.cooling_sec",
+    "generation.half_answer_on_retry",
     "generation.pause_queue_cap_mb",
-    "generation.retry_*",
+    "generation.read_timeout_sec",
+    "generation.retry_backoff_sec",
+    "generation.retry_max",
+    "generation.retry_policy",
     "generation.watchdog_pause_grace_sec",
-    "generation.watchdog_timeout",
+    "generation.watchdog_timeout_sec",
     "gost.default_style",
     "grant.skill_folder_auto",
     "grants_changed.markers",
@@ -1413,6 +1430,8 @@ setting = [
     "jpeg.default_quality",
     "kill.grace_seconds",
     "knowledge.*",
+    "knowledge.discovery_failure_ttl_sec",
+    "knowledge.models_ttl_sec",
     "limits.chunk_upload_max",
     "limits.command_body_max",
     "limits.commands_per_line",
@@ -1782,17 +1801,27 @@ notification = [
     "images.codec_crashed",
     "images.decode_failed",
     "images.limit_exceeded",
+    "inference.attempt_failed",
     "inference.call_id_reformatted",
     "inference.engine_died",
     "inference.engine_start_failed",
+    "inference.models_discovery_failed",
+    "inference.native_call_unparsed",
     "inference.pair_rendered_as_text",
+    "inference.pause_queue_overflow",
     "inference.policy_pass_cap",
     "inference.politics_addition_invalid",
     "inference.provider_cooling",
     "inference.provider_switch_refused",
+    "inference.provider_unavailable",
+    "inference.provider_unreachable",
+    "inference.public_event_handler_failed",
+    "inference.request_rejected",
     "inference.retry_exhausted",
     "inference.sampling_param_dropped",
     "inference.sampling_sanitized",
+    "inference.stream_body_error",
+    "inference.stream_interrupted",
     "inference.template_error",
     "inference.trailing_assistant_skipped",
     "inference.vram_blind",
@@ -1949,18 +1978,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 315
+kernel_function = 316
 kernel_class = 30
 global_variable = 5
 act = 123
 assertion = 202
 effector = 37
 tool = 239
-event_semantic = 41
+event_semantic = 43
 event_derived = 156
-event_module = 15
-meta_key = 80
-setting = 421
-notification = 198
+event_module = 17
+meta_key = 83
+setting = 432
+notification = 208
 module = 43
-conflicts = 40
+conflicts = 39

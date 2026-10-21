@@ -292,14 +292,15 @@ class PrintCallTest(ToolsAsyncContractCase):
         self.kernel = self.make_tools_kernel()
         self.room_id, self.root = self.room(self.kernel)
 
-    def test_print_is_canonical_and_masks_secrets_by_registration(self):
+    def test_print_is_canonical_and_keeps_secrets(self):
         self.register(self.kernel, 'login', arguments=(A('user'), A('password', secret=True)))
         acts = self.kernel.activities
         with as_module('caller'):
             message_id = acts.kernel_add_tool_call_message_atomic(self.root, 'login', {'user': 'bob', 'password': 'pw'})
         message = acts.kernel_get_message_atomic(self.root, message_id)
         text = message.chunks_non_atomic()[0].text
-        self.assertEqual(strict_yaml.loads(text), [{'tool': 'login', 'user': 'bob', 'password': SECRET_PLACEHOLDER['en']}])
+        self.assertEqual(strict_yaml.loads(text), [{'tool': 'login', 'user': 'bob', 'password': 'pw'}],
+                         'секреты в печати не заглушаются: заглушает распознаватель, разобрав вызов (вердикт Р7 20.10)')
         self.assertIsNone(message.author, 'автор — из контекста (у модуля без активности — нет)')
         with as_module('caller'):
             message_id = acts.kernel_add_tool_call_message_atomic(self.root, 'unknown_tool', {'x': '1'})

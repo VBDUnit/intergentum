@@ -1,0 +1,392 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Задача генерации (арх §6.2, канон v26.55; ТЗ 2.2 §2.5): по кругу, пока гейт взводил перепроверку, — выбор
+провайдера → снимок ленты → сборка (хвост-ассистент — генерации нет) → тройка актов → запись ответа → М-5.
+
+Задача — вне замка ядра; мутации ленты — одиночные атомарные операции. Одна задача на агента (замок `state.LOCKS`):
+конец круга снимает замок либо, если гейт взвёл перепроверку, переоценивает ленту заново по актуальному состоянию.
+Удаление агента отменяет задачу (обработчик «перед удалением»): поток закрывается `abort`, в мёртвую ленту не пишем.
+Ответ внешнего мира (`OSError` из акта) — обрыв: дописанное остаётся с пометкой `inference.interrupted` (М-5), дальше
+политика ретрая (`[generation].retry_policy`): `same` — повтор у того же с бэкоффом, `chain` — следующий кандидат
+цепочки селекторов, `leave` — оставить; судьба полуответа при повторе — `half_answer_on_retry`. Не ретраемые ответы
+(`pipeline/retry.py`) — оповещение и конец; генерации по этому триггеру нет до следующего события ленты.
+Четыре момента замера (арх §9.3) — отправка, порция, финал, обрыв — пишут банк метрик агента и зовут публичные
+события (арх §8а) в своих точках: `before_send` до `begin`, `after_send` — `begin` удался, `before_receive` — первая
+порция, `after_receive_completed` / `after_receive_interrupted` — конец."""
+import asyncio
+
+from kernel.notifications import SEVERITY_DEBUG, SEVERITY_ERROR, SEVERITY_WARNING
+from modules.inference import state
+from modules.inference.agents import regulations, self_info
+from modules.inference.build import request as request_builder
+from modules.inference.build import sampling
+from modules.inference.metrics import bank
+from modules.inference.pipeline import gate, retry
+from modules.inference.pipeline.answer import AnswerWriter
+from modules.inference.providers import knowledge, selection
+from modules.inference.providers.families import base as families
+from modules.inference.public import events
+
+BEGIN = 'inference.generation.begin'
+NEXT = 'inference.generation.next'
+FINISH = 'inference.generation.finish'
+MODE_COMPLETED = 'completed'
+MODE_ABORT = 'abort'
+FINISH_LENGTH = 'length'
+#: Причины обрыва в событии `after_receive_interrupted` (арх §8а): сеть, сторож, отмена, смерть движка.
+REASON_NETWORK = 'network'
+REASON_WATCHDOG = 'watchdog'
+REASON_CANCELLED = 'cancelled'
+REASON_PAUSE_OVERFLOW = 'pause_overflow'
+POLICY_SAME = 'same'
+POLICY_CHAIN = 'chain'
+POLICY_LEAVE = 'leave'
+POLICY_CONTINUATION = 'continuation'
+HALF_DROP = 'drop'
+FALLBACK_RESTART = 'restart'
+#: Исход попытки «поток кончился, а ответа нет»: по тому же якорю не повторяется (лента та же — ответ мира тот же).
+KIND_EMPTY = 'empty'
+
+
+async def run(ctx, agent_id, token):
+    """Круги генерации, пока гейт взводил перепроверку. Провалившаяся серия и пустой ответ запоминают последнее
+    сообщение, которое видел запрос (якорь): перепроверка по той же ленте их не повторяет — новых событий ленты не было,
+    ответ мира тот же."""
+    failed_at = None
+    epoch = state.EPOCH.get()
+    try:
+        while True:
+            failed_at = await _generate(ctx, agent_id, failed_at)
+            if not _release(agent_id):
+                break
+    finally:
+        state.TASKS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value[0] is token
+                                     else (found, value))
+        if state.EPOCH.get() == epoch:                  # замки новой жизни мира — не наши
+            state.LOCKS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value == state.BUSY
+                                         else (found, value))
+
+
+def _release(agent_id):
+    """Конец круга: перепроверка взведена — снова занять и переоценить; иначе снять замок."""
+    _found, previous = state.LOCKS.update_or_remove(
+        agent_id, lambda found, value: (True, state.BUSY) if value == state.RECHECK else (False, None))
+    return previous == state.RECHECK
+
+
+async def _generate(ctx, agent_id, failed_at):
+    """Одна генерация с политикой ретрая: кандидаты — цепочка селекторов; попытка — `_attempt`. Возврат — якорь
+    провалившейся серии или пустого ответа (`None` — серии не было или она удалась)."""
+    if ctx.kernel_is_world_paused_atomic():
+        gate.park(ctx, agent_id)                         # пауза мира: новая генерация — после снятия
+        return None
+    if not gate.wants_generation(ctx, agent_id):
+        return None
+    regs = regulations.of(ctx, agent_id)
+    now = bank.now(ctx)
+    fresh = await selection.discover(ctx, selection.lists_to_refresh(ctx, regs, now), now)
+    again = selection.lists_to_ask_again(ctx, regs, fresh, now)
+    if again:
+        await selection.discover(ctx, again, now, on_miss=True)
+    candidates, reason = selection.chain(ctx, regs)
+    if not candidates:
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.provider_unavailable',
+                                 f'инференс не настроен: {reason}; запустите LM Studio или выберите провайдера '
+                                 f'(агент {agent_id.value})')
+        return None
+    generation = state.SETTINGS.generation
+    position = 0
+    attempt = 0
+    while True:
+        provider, model = candidates[position]
+        failure = await _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at if attempt == 0 else None)
+        if failure is None:
+            return None
+        kind, error, message_id, anchor = failure
+        if kind == KIND_EMPTY:
+            return anchor
+        if kind in retry.FINAL:
+            _refused(ctx, agent_id, provider, model, kind, error)
+            return anchor
+        if generation.retry_policy == POLICY_LEAVE:
+            return anchor
+        last = attempt >= generation.retry_max or (generation.retry_policy == POLICY_CHAIN
+                                                   and position + 1 >= len(candidates))
+        if last:
+            _exhausted(ctx, agent_id, provider, kind, attempt + 1)
+            return anchor
+        if message_id is not None and generation.half_answer_on_retry == HALF_DROP \
+                and generation.retry_policy != POLICY_CONTINUATION and ctx.kernel_activity_exists_atomic(agent_id):
+            ctx.kernel_remove_message_atomic(agent_id, message_id)     # continuation полуответ доделывает
+        if generation.retry_policy == POLICY_CHAIN:
+            position += 1
+        await asyncio.sleep(_backoff(ctx, generation.retry_backoff_sec, attempt))
+        attempt += 1
+        if not gate.wants_generation(ctx, agent_id):
+            return None
+
+
+def _backoff(ctx, base, attempt):
+    """Пауза перед повтором: экспонента от попытки с джиттером до +50 % (повторы многих агентов не идут стеной).
+    Срок внешней среды — провайдеру наша пауза мира не указ."""
+    entropy = ctx.kernel_get_act_atomic('sys.random.bytes').run(2).value
+    spread = 1 + int.from_bytes(entropy, 'big') / 0xFFFF / 2
+    return base * (2 ** attempt) * spread
+
+
+def _refused(ctx, agent_id, provider, model, kind, error):
+    body = getattr(error, 'body', '')
+    if kind == retry.KIND_TEMPLATE:
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.template_error',
+                                 f'ошибка рендера шаблона на стороне движка: {provider.name}/{model}; {body}')
+    elif kind == retry.KIND_BODY:
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.stream_body_error',
+                                 f'событие ошибки в теле потока: {provider.name}/{model}; {body}')
+    else:
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.request_rejected',
+                                 f'запрос отвергнут: {provider.name}/{model}, HTTP {getattr(error, "status", "?")}; {body}')
+
+
+def _exhausted(ctx, agent_id, provider, kind, attempts):
+    if kind == retry.KIND_UNREACHABLE:
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.provider_unreachable',
+                                 f'инференс не настроен: провайдер «{provider.name}» не отвечает ({provider.base_url}) '
+                                 f'после {attempts} попыток; запустите LM Studio или выберите провайдера')
+    elif kind == retry.KIND_THROTTLED:
+        bank.cool(ctx, provider.name, state.SETTINGS.generation.cooling_sec)
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.provider_cooling',
+                                 f'провайдер «{provider.name}» остывает после {attempts} ответов 429')
+    else:
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.retry_exhausted',
+                                 f'генерация оставлена с ошибкой: провайдер «{provider.name}», попыток {attempts} '
+                                 f'(агент {agent_id.value})')
+
+
+async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
+    """Одна попытка генерации: `None` — дело сделано или делать нечего; иначе `(вид сбоя, ошибка, id полуответа,
+    якорь)`. `failed_at` — якорь прошлой провалившейся серии: лента не сдвинулась — делать нечего."""
+    quirks = state.DIALECTS.get(provider.dialect)
+    serialize = families.serializer(provider.family)
+    if quirks is None or serialize is None:
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.provider_unavailable',
+                                 f'провайдер «{provider.name}»: семейство {provider.family} / диалект '
+                                 f'{provider.dialect} не поддержаны этой сборкой модуля')
+        return None
+    info = knowledge.model_info(state.SETTINGS, quirks, model, state.CARDS)
+    if state.SETTINGS.agents.tell_self:
+        self_info.tell(ctx, agent_id, regs, provider, model)
+    request, reason, anchor, messages = _build(ctx, agent_id, provider, model, quirks, info, failed_at)
+    if request is None and reason == request_builder.REASON_CONTINUATION_UNAVAILABLE:
+        return KIND_EMPTY, None, None, anchor            # как пустой ответ: по тому же полуответу — не повторять
+    if request is None:
+        ctx.kernel_notify_atomic(SEVERITY_DEBUG, 'inference.trailing_assistant_skipped',
+                                 f'генерация не нужна: {reason} (агент {agent_id.value})')
+        return None
+    if failed_at is not None and anchor == failed_at:
+        return None
+    effective = sampling.effective(ctx, agent_id, regs, provider, quirks, messages, info)
+    if effective:
+        request['sampling'] = effective
+    limit = sampling.max_tokens(regs)
+    if limit is not None:
+        request['max_tokens'] = limit
+    stamp = provider.stamp(model)
+    common = {'activity_id': agent_id, 'provider': provider.name, 'model': model}
+    send = _sent(ctx, agent_id, stamp, request, messages, anchor, common)
+    if send is None:
+        return None
+    events.publish(ctx, events.BEFORE_SEND, send)
+    generation = state.SETTINGS.generation
+    request['stream'] = provider.streaming
+    options = {'chunk_tokens': generation.chunk_tokens, 'streaming': provider.streaming, 'extra': provider.extra,
+               'attempt': attempt, 'connect_timeout': generation.connect_timeout_sec,
+               'read_timeout': generation.read_timeout_sec, 'parser': families.parser_flags(provider.family, quirks),
+               'headers': dict(provider.extra.get('headers') or {}), 'transport': state.SETTINGS.transport.options()}
+    begin = ctx.kernel_get_act_atomic(BEGIN)
+    try:
+        talon = (await begin.run_async(provider.family, provider.dialect, provider.base_url, model,
+                                       serialize(request, quirks), options, provider.token)).value
+    except OSError as error:
+        return retry.classify(error, quirks), error, None, anchor
+    epoch = state.EPOCH.get()
+    record = state.StreamRecord(talon, ctx.kernel_create_stopwatch_atomic(state.SETTINGS.generation.watchdog_timeout_sec))
+    state.STREAMS.set(agent_id, record)
+    meter = bank.Meter(ctx, provider.name, model, bank.now(ctx))
+    writer = AnswerWriter(ctx, agent_id, stamp, anchor, alive=lambda: state.EPOCH.get() == epoch)
+    if request.get('continuation'):
+        writer.resume(anchor)                            # continuation: порции — в полуответ
+    else:
+        writer.open()                                    # ответ рождается при отправке (на паузе — после снятия)
+    record.message_id = writer.message_id
+    events.publish(ctx, events.AFTER_SEND, {**send, 'sent_at': meter.started})
+    context_tokens = sum(send['tokens'][part] for part in ('tools', 'system', 'messages'))
+    stream = _Stream(ctx, agent_id, record, writer, meter, common)
+    mode = MODE_ABORT
+    closed = False
+    try:
+        step = ctx.kernel_get_act_atomic(NEXT)
+        while True:
+            portion = (await step.run_async(talon)).value
+            record.stopwatch.restart()
+            meter.portion(portion['events'], bank.now(ctx))
+            if state.EPOCH.get() != epoch or not ctx.kernel_activity_exists_atomic(agent_id):
+                return None                              # мир сменился или агента нет: писать некуда
+            if ctx.kernel_is_world_paused_atomic():
+                # Накопление не паузится, изъятие в ленту — стоит; фору сторожу даёт событие «сняли паузу».
+                if stream.queue(portion['events']) and not portion['done']:
+                    await ctx.kernel_get_act_atomic(FINISH).run_async(talon, MODE_ABORT)
+                    closed = True
+                    break
+                if portion['done']:
+                    mode = MODE_COMPLETED
+                    break
+                continue
+            stream.pour(portion['events'])
+            if limit is not None and meter.output >= limit and not portion['done']:
+                meter.finish = FINISH_LENGTH                 # лимит ответа: «достаточно» провайдеру, не обрыв
+                break
+            if portion['done']:
+                mode = MODE_COMPLETED
+                break
+        if stream.queued or ctx.kernel_is_world_paused_atomic():
+            await ctx.kernel_wait_world_resumed_async()     # пауза: вставка в ленту ждёт снятия
+            if state.EPOCH.get() != epoch or not ctx.kernel_activity_exists_atomic(agent_id):
+                return None
+            stream.pour(())
+        if stream.overflow:
+            _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_PAUSE_OVERFLOW)
+            return None
+        passport = meter.passport(bank.now(ctx))
+        received = writer.received
+        writer.finish(passport)                          # без единой порции — пустое сообщение удаляется
+        _closed(ctx, agent_id, stamp, passport, context_tokens, interrupted=False)
+        events.publish(ctx, events.AFTER_RECEIVE_COMPLETED, {**common, 'message_id': writer.message_id,
+                                                             'usage': passport})
+        return None if received else (KIND_EMPTY, None, None, anchor)
+    except OSError as error:
+        kind = retry.classify(error, quirks)
+        if writer.received:
+            ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.stream_interrupted',
+                                     f'поток генерации оборван ответом мира: {type(error).__name__} '
+                                     f'(агент {agent_id.value})')
+        else:
+            ctx.kernel_notify_atomic(SEVERITY_DEBUG, 'inference.attempt_failed',
+                                     f'попытка {attempt + 1} не дала ни порции: {type(error).__name__} '
+                                     f'({provider.name}/{model}, агент {agent_id.value})')
+        _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_NETWORK)
+        return kind, error, writer.message_id, anchor
+    except asyncio.CancelledError:
+        hit, _value = state.WATCHDOG_HITS.try_remove(agent_id)
+        if state.CTX is not ctx:
+            raise                                        # модуль выгружен: писать нечем и некуда
+        if hit and state.EPOCH.get() == epoch:
+            # Отменил сторож (§6.4): обрыв — обычный сбой потока, дальше политика ретрая этой же задачи; отмену
+            # снимаем — её просили мы, и только чтобы прервать ожидание порции.
+            asyncio.current_task().uncancel()
+            _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_WATCHDOG)
+            return retry.KIND_NETWORK, TimeoutError('сторож: поток молчит'), writer.message_id, anchor
+        _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_CANCELLED)
+        raise
+    finally:
+        state.STREAMS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value is record
+                                       else (found, value))
+        if not closed and state.CTX is ctx:               # модуль выгружен — актов его уже нет
+            await ctx.kernel_get_act_atomic(FINISH).run_async(talon, mode)
+
+
+def _build(ctx, agent_id, provider, model, quirks, info, failed_at):
+    """Сборка по снимку ленты → `(запрос, причина, якорь, снимок)`. Политика `continuation` (арх §17а): оборванный ответ в хвосте доделывается; способа у
+    модели нет — `[generation].continuation_fallback`: `error` — полуответ цел, ERROR (раз на полуответ: тот же якорь
+    не повторяется), `restart` — полуответ прочь, сборка заново."""
+    generation = state.SETTINGS.generation
+    continuation = generation.retry_policy == POLICY_CONTINUATION
+    messages = ctx.kernel_get_feed_snapshot_non_atomic(agent_id).messages
+    request, reason, anchor = request_builder.build(ctx, messages, agent_id, provider, model, quirks, info,
+                                                    state.SETTINGS, continuation=continuation)
+    if reason != request_builder.REASON_CONTINUATION_UNAVAILABLE:
+        return request, reason, anchor, messages
+    if generation.continuation_fallback == FALLBACK_RESTART:
+        ctx.kernel_remove_message_atomic(agent_id, anchor)
+        messages = ctx.kernel_get_feed_snapshot_non_atomic(agent_id).messages
+        return (*request_builder.build(ctx, messages, agent_id, provider, model, quirks, info, state.SETTINGS),
+                messages)
+    if failed_at != anchor:
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.continuation_unavailable',
+                                 f'оборванный ответ не доделать: у модели {provider.name}/{model} нет способа '
+                                 f'continuation ({info.continuation_style}); полуответ оставлен как есть '
+                                 f'(агент {agent_id.value})')
+    return request, reason, anchor, messages
+
+
+class _Stream:
+    """Порции потока на пути в ленту: на паузе — в очередь (потолок `pause_queue_cap_mb`), после — в ленту по порядку."""
+
+    def __init__(self, ctx, agent_id, record, writer, meter, common):
+        self._ctx = ctx
+        self._agent = agent_id
+        self._record = record
+        self._writer = writer
+        self._meter = meter
+        self._common = common
+        self._cap = int(state.SETTINGS.generation.pause_queue_cap_mb * 1024 * 1024)
+        self.queued = []
+        self._bytes = 0
+        self.overflow = False
+
+    def queue(self, items):
+        """Принять порцию в очередь; переполнена — `True` (поток пора закрыть), оповещение один раз."""
+        self.queued.extend(items)
+        self._bytes += sum(len(str(item.get('text') or item.get('arguments') or '').encode('utf-8')) for item in items)
+        if self._bytes > self._cap and not self.overflow:
+            self.overflow = True
+            self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.pause_queue_overflow',
+                                           f'очередь потока на паузе мира переполнена ({self._bytes} байт): поток '
+                                           f'закрыт, накопленное ляжет после снятия (агент {self._agent.value})')
+        return self.overflow
+
+    def pour(self, items):
+        pending = self.queued + list(items)
+        self.queued = []
+        self._bytes = 0
+        first = self._writer.writes == 0
+        self._writer.apply(pending)
+        self._record.message_id = self._writer.message_id
+        if first and self._writer.writes:                # первая порция запроса (у продолжения — тоже своя)
+            events.publish(self._ctx, events.BEFORE_RECEIVE, {**self._common, 'message_id': self._writer.message_id,
+                                                              'ttft_ms': self._meter.ttft_ms})
+
+
+def _sent(ctx, agent_id, stamp, request, messages, anchor, common):
+    """Момент (а) — отправка: ссылки и счётчики сборки, новизна против прошлой отправки, запись в банк. Агента уже нет —
+    `None` (банк, заведённый после удаления агента, снимается тут же: обработчик удаления его уже не увидит)."""
+    at = bank.now(ctx)
+    refs, counts = bank.sent_refs(ctx, request, messages, anchor)
+    found, previous = state.BANKS.try_get(agent_id)
+    novelty = bank.novelty(previous.last_send if found else None, refs, at)
+    state.BANKS.update_or_remove(agent_id, lambda found, old: (True, bank.with_send(old if found else None, stamp,
+                                                                                    refs, counts, at)))
+    if not ctx.kernel_activity_exists_atomic(agent_id):
+        state.BANKS.try_remove(agent_id)
+        return None
+    return {**common, 'messages': messages, 'tokens': counts, 'novelty': novelty,
+            'cache_prediction': {'value': None, 'accuracy': bank.ABSENT}, 'timestamp': at}
+
+
+def _closed(ctx, agent_id, stamp, passport, context_tokens, *, interrupted):
+    """Моменты (в)/(г): паспорт — в банк агента (если агент ещё есть), кольца разреза, счётчики."""
+    ring = state.SETTINGS.metrics.averager_count
+    length_hit = passport.get('finish') == FINISH_LENGTH
+    state.BANKS.update_or_remove(agent_id, lambda found, old: (
+        (True, bank.with_generation(old, stamp, passport, context_tokens, interrupted=interrupted,
+                                    length_hit=length_hit, ring_size=ring)) if found else (False, None)))
+
+
+def _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, reason):
+    """Обрыв: дописанное остаётся, паспорт с накопленным (заплачено же) и причиной, М-5, событие обрыва."""
+    passport = {**meter.passport(bank.now(ctx)), 'interrupted_by': reason}
+    if ctx.kernel_activity_exists_atomic(agent_id):
+        writer.finish(passport, interrupted=True)
+    _closed(ctx, agent_id, stamp, passport, context_tokens, interrupted=True)
+    bank.count_failure(meter.provider)
+    events.publish(ctx, events.AFTER_RECEIVE_INTERRUPTED, {**common, 'message_id': writer.message_id,
+                                                           'usage': passport, 'reason': reason})

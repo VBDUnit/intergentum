@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Схема настроек модуля инференса (арх §13; ТЗ 2.2 §4) — валидирует ядро (`kernel_get_module_settings_atomic(schema)`).
+Провайдеры — словарь «имя → секция»; карточки моделей — «имя модели → оверрайд»; `extra` и `sampling` провайдера —
+словари семейства (у дамми — сценарий), модуль их не типизирует."""
+import dataclasses
+import typing
+
+
+@dataclasses.dataclass
+class ProviderSettings:
+    family: str = 'OPENAI_CHAT'
+    dialect: str = 'generic'
+    placement: str = 'local'
+    base_url: str = ''
+    token: str = ''
+    enabled: bool = True
+    advertise: bool = True
+    models: list[str] = dataclasses.field(default_factory=lambda: ['*'])
+    default_model: str = ''
+    streaming: bool = True
+    economy: int | None = None
+    sampling: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
+    extra: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class ModelSettings:
+    context_window: int = 0
+    max_output: int = 0
+    tools_placement: str = ''
+    continuation_style: str = ''
+    #: Рекомендованная выборка — запись оператора про модель (слой выше карточки, арх §7.1а).
+    sampling: dict[str, float] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class GenerationSettings:
+    chunk_tokens: int = 9
+    connect_timeout_sec: int = 19
+    read_timeout_sec: int = 95
+    retry_max: int = 5
+    retry_backoff_sec: float = 1.9
+    retry_policy: str = 'same'
+    continuation_fallback: str = 'error'
+    half_answer_on_retry: str = 'drop'
+    cooling_sec: int = 190
+    watchdog_timeout_sec: float = 92
+    watchdog_period_sec: float = 5
+    watchdog_pause_grace_sec: float = 19
+    pause_queue_cap_mb: float = 92
+
+
+@dataclasses.dataclass
+class TransportSettings:
+    step_margin_sec: float = 9
+    max_body_mb: float = 64
+    error_body_bytes: int = 0x1992
+
+    def options(self):
+        """Числа транспорта для опций актов: тело акта настроек не читает (навык `acts` §3 п.1)."""
+        return {'step_margin': float(self.step_margin_sec), 'max_body': int(self.max_body_mb * 1024 * 1024),
+                'error_body': int(self.error_body_bytes)}
+
+
+@dataclasses.dataclass
+class SamplingSettings:
+    delta_decay: float = 0.8
+    delta_snap: float = 0.05
+
+
+@dataclasses.dataclass
+class RenderSettings:
+    tool_result_prefix: str = '[результат тула {tool}{args}]'
+    tool_unavailable: str = '[тул {tool} недоступен]'
+    tool_names_batch: str = 'More tools are available: {names}. Full descriptions — the unpacking tool.'
+    continuation_instruction: str = ('Your previous answer was cut off. Continue it exactly from where it stopped, '
+                                     'without repeating anything. The answer so far:\n\n{answer}')
+    inline_data_instruction: str = ('Names like report.png are inline data of this conversation, not files of a working '
+                                    'folder; pass them as tool arguments. Which tools can open them is said in the tool '
+                                    'descriptions.')
+    tools_heading: str = 'Available tools:'
+
+
+@dataclasses.dataclass
+class ThinkingSettings:
+    history: str = 'drop'
+
+
+@dataclasses.dataclass
+class KnowledgeSettings:
+    models_ttl_sec: float = 905
+    models_failure_ttl_sec: float = 19
+    #: Пользовательские файлы карточек моделей (абсолютные пути) — стоят раньше встроенной базы (арх §4.1).
+    card_files: list[str] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class MetricsSettings:
+    averager_count: int = 128
+    economy_default_cloud: int = 1
+    economy_default_local: int = 0
+
+
+@dataclasses.dataclass
+class AgentTemplates:
+    """Шаблоны прозы регулировок и справки одного языка (концепт «Индивидуальные настройки агента»)."""
+    provider: str = ''
+    target_model: str = ''
+    max_tokens_per_answer: str = ''
+    sampling: str = ''
+    sampling_delta: str = ''
+    logit_bias: str = ''
+    logit_bias_mode: str = ''
+    economy: list[str] = dataclasses.field(default_factory=list)
+    self_info: str = ''
+
+
+@dataclasses.dataclass
+class AgentsSettings:
+    imprint_on_birth: bool = False
+    tell_self: bool = False
+    templates: dict[str, AgentTemplates] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class InferenceSettings:
+    default_provider: str = 'lmstudio'
+    providers: dict[str, ProviderSettings] = dataclasses.field(default_factory=dict)
+    models: dict[str, ModelSettings] = dataclasses.field(default_factory=dict)
+    generation: GenerationSettings = dataclasses.field(default_factory=GenerationSettings)
+    transport: TransportSettings = dataclasses.field(default_factory=TransportSettings)
+    agents: AgentsSettings = dataclasses.field(default_factory=AgentsSettings)
+    render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
+    thinking: ThinkingSettings = dataclasses.field(default_factory=ThinkingSettings)
+    metrics: MetricsSettings = dataclasses.field(default_factory=MetricsSettings)
+    knowledge: KnowledgeSettings = dataclasses.field(default_factory=KnowledgeSettings)
+    sampling: SamplingSettings = dataclasses.field(default_factory=SamplingSettings)

@@ -9,6 +9,10 @@ S-15 второго ревью): одна форма на каталог, пол
 """
 import collections
 
+#: Уровни приоритета `proc.priority` — одни на все ОС; объявлены в слое процессов, здесь — переиздание для актов.
+from sync.processes import (PRIORITY_ABOVE_NORMAL, PRIORITY_BELOW_NORMAL, PRIORITY_HIGH, PRIORITY_IDLE,
+                            PRIORITY_LEVELS, PRIORITY_NORMAL)
+
 #: `fs.file.info`: размер, время изменения и создания (`datetime` с поясом), признаки, права.
 FileInfo = collections.namedtuple('FileInfo', 'size modified created is_dir is_file mode')
 #: `fs.dir.list`: элемент перечня папки.
@@ -29,8 +33,15 @@ FileStamp = collections.namedtuple('FileStamp', 'size mtime_ns')
 #: `proc.spawn`: талоны процесса и трёх его потоков (ТЗ 1.11б §2.6) и pid процесса (перечень дочерних миров, 1.15б).
 ProcessHandles = collections.namedtuple('ProcessHandles', 'process stdin stdout stderr pid', defaults=(None,))
 #: `sys.process.list`: процесс машины — pid и имя всегда, жетон старта, родитель и путь — по запросу и по возможности.
-ProcessInfo = collections.namedtuple('ProcessInfo', 'pid name start parent path')
+ProcessInfo = collections.namedtuple('ProcessInfo', 'pid name start parent path command_line', defaults=(None,))
+
+#: `fs.file.link_info`: имя без разыменования ссылок — вид имени (`LINK_KIND_*`) и число имён файла.
+LinkInfo = collections.namedtuple('LinkInfo', 'kind links')
+LINK_KIND_FILE = 'file'
+LINK_KIND_DIR = 'dir'
+LINK_KIND_SYMLINK = 'link'
+LINK_KIND_OTHER = 'other'
 
 #: Все записи, которые граница типов пропускает и клонирует как записи (замкнутый перечень).
 RECORDS = frozenset((FileInfo, DirEntry, DriveInfo, LocalTime, PlatformInfo, MemoryInfo, FileStamp, ProcessHandles,
-                     ProcessInfo, MachinePassport))
+                     ProcessInfo, MachinePassport, LinkInfo))

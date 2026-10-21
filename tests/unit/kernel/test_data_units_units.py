@@ -6,7 +6,8 @@ import datetime
 import decimal
 import fractions
 
-from kernel.activities.model import first_message_parts, format_tool_call
+from kernel.activities.model import first_message_parts
+from kernel.tools.printing import call_chunks, format_tool_call
 from kernel.tools.texts import FIRST_MESSAGE
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
 from kernel.entities.chunks import TextChunk
@@ -76,7 +77,8 @@ class FormattingTest(FmaosTestCase):
     def test_tool_call_yaml_lane(self):
         # Без ядра идентификаторы не генерируются (актов времени нет) — готовая строка с хвостом «data» (base64url).
         chunk = TextChunk('x', extension='csv', identifier=ChunkId('chunk_cherry_1314223481_k9x_blue_orange__ZGF0YQ'))
-        text, chunks = format_tool_call('read_file', (('path', '/a'), ('note', 'l1\nl2'), ('files', (chunk,))))
+        arguments = (('path', '/a'), ('note', 'l1\nl2'), ('files', (chunk,)))
+        text, chunks = format_tool_call('read_file', arguments), call_chunks(arguments)
         self.assertEqual(text, 'tool: read_file\npath: /a\nnote: |-\n  l1\n  l2\nfiles: data.csv')
         self.assertEqual(chunks, (chunk,))
 

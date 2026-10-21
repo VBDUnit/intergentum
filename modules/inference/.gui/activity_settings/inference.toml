@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Инференс", en = "Inference" }
+#@ for = ["agent"]
+#@ order = 20
+
+#@ title = { ru = "Модель", en = "Model" }
+[model]
+
+#@ title = { ru = "Провайдер", en = "Provider" }
+#@ help.ru = "Кто отвечает агенту. Смена у живого агента сжигает кеш промпта."
+#@ help.en = "Who answers the agent. A change for a live agent burns the prompt cache."
+provider = ""
+
+#@ title = { ru = "Модель", en = "Model" }
+target_model = ""
+
+#@ title = { ru = "Уровень экономии", en = "Economy level" }
+#@ help.ru = "0 — не экономить, выше — жёстче. Наследуется подчинёнными агентами."
+#@ help.en = "0 — no economy, higher — stricter. Inherited by subordinate agents."
+economy_level = 0
+
+#@ title = { ru = "Ответ", en = "Answer" }
+[limits]
+
+#@ title = { ru = "Предел ответа", en = "Answer limit" }
+#@ help.ru = "Токенов в одном ответе. Пусто — по настройкам провайдера."
+#@ help.en = "Tokens per answer. Empty — as the provider is set up."
+#@ min = 1
+#@ unit = { ru = "токенов", en = "tokens" }
+max_tokens_per_answer = 8192
+
+#@ title = { ru = "Сэмплинг", en = "Sampling" }
+#@ help.ru = "Своё значение агента затеняет базу; «вернуть» — снова база: провайдер, запись оператора о модели или рекомендация производителя модели."
+#@ help.en = "The agent's own value shadows the base; “reset” brings the base back: the provider, the operator's record of the model or the model maker's recommendation."
+[sampling]
+
+#@ title = { ru = "Температура", en = "Temperature" }
+#@ min = 0.0
+#@ max = 2.0
+#@ step = 0.05
+temperature = 0.7
+
+#@ title = "top_p"
+#@ min = 0.0
+#@ max = 1.0
+#@ step = 0.01
+top_p = 0.95
+
+#@ title = "min_p"
+#@ min = 0.0
+#@ max = 1.0
+#@ step = 0.01
+min_p = 0.05
+
+#@ title = "top_k"
+#@ min = 0
+top_k = 40
+
+#@ title = { ru = "Штраф присутствия", en = "Presence penalty" }
+#@ min = -2.0
+#@ max = 2.0
+#@ step = 0.05
+presence_penalty = 0.0
+
+#@ title = { ru = "Штраф частоты", en = "Frequency penalty" }
+#@ min = -2.0
+#@ max = 2.0
+#@ step = 0.05
+frequency_penalty = 0.0
+
+#@ title = { ru = "Штраф повтора", en = "Repetition penalty" }
+#@ min = 1.0
+#@ max = 1.5
+#@ step = 0.01
+repetition_penalty = 1.0
+
+#@ title = { ru = "Поправки стражей", en = "Guard adjustments" }
+#@ help.ru = "Временные надбавки сэмплинга от других модулей (стражи зацикливания). Затухают сами с каждым ответом."
+#@ help.en = "Temporary sampling boosts from other modules (loop guards). They fade on their own with each answer."
+#@ readonly = true
+#@ advanced = true
+drift = ""
+
+#@ title = { ru = "DRY — подавление повторов", en = "DRY — repetition suppression" }
+#@ advanced = true
+[sampling.dry]
+
+#@ title = { ru = "Множитель", en = "Multiplier" }
+#@ min = 0.0
+#@ max = 2.0
+#@ step = 0.05
+multiplier = 0.0
+
+#@ title = { ru = "Основание", en = "Base" }
+base = 1.75
+
+#@ title = { ru = "Допустимая длина", en = "Allowed length" }
+#@ min = 0
+allowed_length = 2
+
+#@ title = { ru = "Смещение токенов", en = "Token bias" }
+#@ advanced = true
+[bias]
+
+#@ title = { ru = "Режим", en = "Mode" }
+#@ values = ["extend", "replace"]
+#@ labels.extend = { ru = "Дополнить список провайдера", en = "Extend the provider's list" }
+#@ labels.replace = { ru = "Заменить список провайдера", en = "Replace the provider's list" }
+mode = "extend"
+
+#@ title = "logit_bias"
+#@ type = "raw"
+logit_bias = {}

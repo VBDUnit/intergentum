@@ -40,8 +40,7 @@ from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MER
                                      PUBLIC_REPLACE_REST_MERGE, REPLACE_ALL, ActivityDeletePayload, ActivityPayload,
                                      FEED_EDITED, FEED_INSERTED, FEED_REMOVED, FeedChange, MessageChangePayload,
                                      MetaChangePayload,
-                                     MessagePayload, MessagesPayload, MetaMergeReport, first_message_parts,
-                                     format_tool_call)
+                                     MessagePayload, MessagesPayload, MetaMergeReport, first_message_parts)
 from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
                            long_atomic_operation, tighten_deadline)
 from kernel.entities import epoch as world_epoch
@@ -62,6 +61,7 @@ from kernel.entities.random import process_random_bytes
 from kernel.events import declare_operation_events
 from kernel.events.errors import EventVetoedError
 from kernel.lib.names import KERNEL_PREFIX
+from kernel.tools import printing
 from kernel.notifications import SEVERITY_WARNING
 from kernel.registry import emit_registry_after, emit_registry_before
 from kernel.activities.run import RunHold
@@ -703,8 +703,7 @@ class KernelActivityManager(KernelSubsystem):
         """Первое сообщение инструментальной активности пишет ядро — всегда, нейтрально, валидным строгим YAML
         (арх 020 §1; приложение к ТЗ 1.10 §6); секретные аргументы — заглушкой; вложения — чанками сразу за именем."""
         tools = self._tools
-        parts = first_message_parts(activity.tool_name, arguments, tools.feed_texts(), tools.secret_names(tool),
-                                    tools.secret_placeholder())
+        parts = first_message_parts(activity.tool_name, tools.masked_arguments(tool, arguments), tools.feed_texts())
         chunks = tuple(TextChunk(part) if isinstance(part, str) else part for part in parts)
         message = Message(chunks, author=activity.id)
         self._place(activity, message, None)
@@ -2142,10 +2141,12 @@ class KernelActivityManager(KernelSubsystem):
             raise ValueError(f'имя тула — непустая строка без префикса kernel_, получено {tool_name!r}')
         if isinstance(arguments, dict):
             arguments = tuple(arguments.items())
-        arguments = check_arguments(arguments)
-        tools = self._tools
-        text, chunks = format_tool_call(tool_name, arguments, tools.secret_names_of(tool_name), tools.secret_placeholder())
-        message = Message((TextChunk(text),) + chunks)
+        # Секреты печатаются настоящими: заглушает распознаватель, разобрав напечатанный вызов под этим же замком, —
+        # одна механика с текстом модели (вердикт Р7 20.10; правка арх 044 §5а — после захода 2.3). Печать —
+        # единственная (`printing`).
+        arguments, payload = printing.split_payload(check_arguments(arguments))
+        text = printing.format_tool_call(tool_name, arguments, payload)
+        message = Message((TextChunk(text),) + printing.call_chunks(arguments, payload))
         for area, key, value in check_meta_pairs(meta if meta is not None else ()):
             message.meta.set(area, key, value)
         return self._add(TOOL_CALL, activity_id, message, None)

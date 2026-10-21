@@ -1,0 +1,374 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`OPENAI_CHAT` сквозь настоящий сокет (ТЗ 2.2 §2.6, §7.2; арх инференса §8.1–§8.2): тройка актов генерации и опрос
+моделей поверх транспорта `acts/http_sse/`, поставщик — заглушка HTTP на 127.0.0.1. Поток SSE → ответ в ленте и
+паспорт `usage`; токен — заголовком только если задан; нативные вызовы; ошибка шаблона — без ретрая; 429 — ретрай;
+сервер не запущен — «инференс не настроен» без подмены; пустая модель LM Studio — загруженная; обрыв потока —
+сетевой сбой и ретрай; прерывание снаружи будит читающий поток сразу; акты `net.http_client.*` — временный поставщик."""
+import json
+import os
+import socket
+
+from kernel.entities.meta import AREA_GLOBAL
+from kernel.notifications import SEVERITY_ERROR
+from tests._support import world
+from tests.stand.inference._http_stub import HttpStub, Reply, sse_parts
+from tests.stand.inference._support import BEGIN_ACT, InferenceStandCase, MODULE, TESTER, as_module, toml_value
+
+FIXTURES = os.path.join(os.path.dirname(__file__), 'fixtures')
+FAST = {('generation', 'retry_backoff_sec'): 0.01, ('generation', 'retry_max'): 1}
+
+
+def fixture(name):
+    with open(os.path.join(FIXTURES, name), encoding='utf-8', newline='') as stream:
+        return stream.read()
+
+
+def free_port():
+    """Порт, на котором никто не слушает (сервер «не запущен»)."""
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        return probe.getsockname()[1]
+
+
+def lab_section(base_url, *, dialect='lmstudio', model='qwen-905', token='', streaming=True, extra=None):
+    return '\n'.join(['', '[providers.lab]', 'family = "OPENAI_CHAT"', f'dialect = {toml_value(dialect)}',
+                      'placement = "local"', f'base_url = {toml_value(base_url)}', f'token = {toml_value(token)}',
+                      'models = ["*"]', f'default_model = {toml_value(model)}', f'streaming = {toml_value(streaming)}',
+                      f'extra = {toml_value(extra or {})}'])
+
+
+class OpenAIStandCase(InferenceStandCase):
+    OVERRIDES = FAST
+    LAB = {}
+
+    async def asyncSetUp(self):
+        self.stub = HttpStub()
+        self.addCleanup(self.stub.close)
+        self.SETTINGS_TAIL = lab_section(self.base_url(), **self.LAB)
+        await super().asyncSetUp()
+
+    def base_url(self):
+        return self.stub.base_url
+
+    def lab_agent(self):
+        return self.agent(adjust={'provider': 'lab'})
+
+    def posted(self, index=-1):
+        posts = [r for r in self.stub.requests if r[0] == 'POST']
+        method, path, headers, body = posts[index]
+        return path, headers, json.loads(body)
+
+
+class StreamTest(OpenAIStandCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+
+    async def test_a_stream_becomes_the_answer_with_its_usage(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        answer = self.answers(agent)[0]
+        self.assertEqual(self.text_of(answer), 'Hello, мир')
+        usage = self.meta_of(answer)['inference.usage']
+        self.assertEqual(usage['input'], {'value': 19, 'accuracy': 'exact'})
+        path, headers, body = self.posted()
+        self.assertEqual(path, '/v1/chat/completions')
+        self.assertNotIn('Authorization', headers, 'токена нет — заголовка нет (LM Studio)')
+        self.assertEqual((body['model'], body['stream']), ('qwen-905', True))
+        self.assertEqual(body['messages'][-1]['role'], 'user')
+        self.assertTrue(body['messages'][-1]['content'].endswith('hi'),
+                        'регулировка провайдера — реплика на своём месте (диалект склеивает подряд идущие)')
+        self.assert_no_warnings(self.kernel)
+
+
+class TokenTest(OpenAIStandCase):
+    LAB = {'dialect': 'openai', 'token': 'sk-1992'}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+
+    async def test_the_token_is_a_bearer_header(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        _path, headers, body = self.posted()
+        self.assertEqual(headers.get('Authorization'), 'Bearer sk-1992')
+        self.assertEqual(body['stream_options'], {'include_usage': True})
+
+
+class NativeCallsTest(OpenAIStandCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('tool_calls.sse'))))
+
+    async def test_native_calls_become_reference_chunks(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        chunks = self.answers(agent)[0].chunks
+        self.assertEqual([self.field_of(c) for c in chunks], ['tool_calls', 'tool_calls'])
+        self.assertEqual([self.chunk_meta(c, 'inference.call_id') for c in chunks], ['call_a1992', 'call_b0905'])
+        with as_module(TESTER):
+            expected = self.kernel.tools.kernel_format_tool_call_non_atomic('read_file', (('path', 'a.txt'),))
+        self.assertEqual(chunks[0].text, expected, 'байт-в-байт с печатью ядра')
+
+
+class TemplateErrorTest(OpenAIStandCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/v1/chat/completions',
+                     Reply(500, ['{"error":"Error rendering prompt with jinja template: roles must alternate"}'],
+                           content_type='application/json'))
+
+    async def test_a_template_error_is_not_retried(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        ok = await self.wait_for(lambda: self.notifications(self.kernel, 'inference.template_error'), 5.0)
+        self.assertTrue(ok)
+        await self.quiet()
+        self.assertEqual(len([r for r in self.stub.requests if r[0] == 'POST']), 1)
+        self.assertEqual(self.answers(agent), [], 'ошибка до первой порции — следов нет')
+
+
+class ThrottledTest(OpenAIStandCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/v1/chat/completions', Reply(429, ['{"error":"rate limited"}'], content_type='application/json'),
+                     Reply(200, sse_parts(fixture('content.sse'))))
+
+    async def test_429_is_retried(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        self.assertEqual(self.text_of(self.answers(agent)[0]), 'Hello, мир')
+        self.assertEqual(len([r for r in self.stub.requests if r[0] == 'POST']), 2)
+
+
+class UnreachableTest(OpenAIStandCase):
+    def base_url(self):
+        return f'http://127.0.0.1:{free_port()}/v1'
+
+    async def test_a_server_that_is_not_running_is_reported_once_without_substitution(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        ok = await self.wait_for(lambda: self.notifications(self.kernel, 'inference.provider_unreachable'), 10.0)
+        self.assertTrue(ok)
+        await self.quiet()
+        reports = self.notifications(self.kernel, 'inference.provider_unreachable')
+        self.assertEqual([n.severity for n in reports], [SEVERITY_ERROR], 'один раз на серию')
+        self.assertIn('инференс не настроен', str(reports[0].payload))
+        self.assertEqual(self.requests[-1][0], 'OPENAI_CHAT', 'подмены другим провайдером нет')
+        self.assertEqual(self.answers(agent), [])
+
+
+class CutStreamTest(OpenAIStandCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('cut.sse')), cut=True),
+                     Reply(200, sse_parts(fixture('content.sse'))))
+
+    async def test_a_cut_stream_is_a_network_break_and_is_retried(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        self.assertEqual([self.text_of(m) for m in self.answers(agent)], ['Hello, мир'], 'полуответ сброшен (drop)')
+
+
+class DefaultModelTest(OpenAIStandCase):
+    LAB = {'model': ''}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/api/v0/models', Reply(200, [fixture('models_v0.json')], content_type='application/json'))
+        self.stub.on('/v1/models', Reply(200, [fixture('models.json')], content_type='application/json'))
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+
+    async def test_an_empty_model_is_the_loaded_one(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        _path, _headers, body = self.posted()
+        self.assertEqual(body['model'], 'qwen-905', 'пусто — та, что загружена в LM Studio')
+
+
+class AbortTest(OpenAIStandCase):
+    OVERRIDES = {**FAST, ('generation', 'chunk_tokens'): 1}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse')), pause=2.0))
+
+    async def test_abort_wakes_the_reading_thread_at_once(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        ok = await self.wait_for(lambda: self.answers(agent) and self.answers(agent)[0].chunks, 9.0)
+        self.assertTrue(ok, 'первая порция пришла')
+        started = world.monotonic()
+        with as_module(TESTER):
+            done = await self.kernel.modules.kernel_call_module_function_async(MODULE, 'inference_abort_generation',
+                                                                              agent)
+        self.assertIs(done, True)
+        self.assertLess(world.monotonic() - started, 1.5, 'прерывание не ждёт паузы поставщика')
+        self.assertIs(self.meta_of(self.answers(agent)[0]).get('inference.interrupted'), True)
+
+
+class NetActsTest(OpenAIStandCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/v1/models', Reply(200, [fixture('models.json')], content_type='application/json'))
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+
+    def act(self, name):
+        with as_module(TESTER):
+            return self.kernel.acts.kernel_get_act_atomic(name)
+
+    async def test_request_returns_status_headers_and_body(self):
+        reply = (await self.act('net.http_client.request').run_async(
+            'GET', self.stub.base_url + '/models', {'Authorization': 'Bearer x'}, b'')).value
+        self.assertEqual(reply['status'], 200)
+        self.assertEqual(json.loads(reply['body'].decode('utf-8'))['data'][0]['id'], 'qwen-905')
+        self.assertEqual(self.stub.requests[-1][2].get('Authorization'), 'Bearer x')
+
+    async def test_a_stream_reads_the_body_in_pieces(self):
+        begin = (await self.act('net.http_client.stream.begin').run_async(
+            'POST', self.stub.base_url + '/chat/completions', {'Content-Type': 'application/json'}, b'{}')).value
+        self.assertEqual(begin['status'], 200)
+        body = b''
+        while True:
+            piece = (await self.act('net.http_client.stream.next').run_async(begin['talon'])).value
+            body += piece['data']
+            if piece['done']:
+                break
+        await self.act('net.http_client.stream.finish').run_async(begin['talon'])
+        self.assertEqual(body.decode('utf-8'), fixture('content.sse'))
+
+    async def test_net_acts_carry_their_categories(self):
+        for name in ('net.http_client.request', 'net.http_client.stream.begin', 'net.http_client.stream.next',
+                     'net.http_client.stream.finish'):
+            act = self.act(name)
+            self.assertEqual(set(act.categories), {'network', 'external'}, name)
+
+
+class OneShotTest(OpenAIStandCase):
+    LAB = {'streaming': False}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/v1/chat/completions', Reply(200, [fixture('whole.json')], content_type='application/json'))
+
+    async def test_a_whole_answer_is_one_portion(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        chunks = self.answers(agent)[0].chunks
+        self.assertEqual([self.field_of(c) for c in chunks], ['thinking', 'content', 'tool_calls'])
+        _path, _headers, body = self.posted()
+        self.assertIs(body['stream'], False)
+
+
+class ProxyTest(OpenAIStandCase):
+    """Вердикт 6 (б) к отчёту второй половины 2.2: транспорт ходит через прокси — `extra.proxy` провайдера либо
+    окружение (`HTTP_PROXY` / `HTTPS_PROXY`, `NO_PROXY`). HTTP — полным адресом в строке запроса, HTTPS — туннелем."""
+    TARGET = 'http://lmstudio.invalid:1234/v1'
+
+    async def asyncSetUp(self):
+        self.stub = HttpStub()
+        self.addCleanup(self.stub.close)
+        self.SETTINGS_TAIL = lab_section(self.TARGET, extra={'proxy': self.stub.base_url[:-len('/v1')]})
+        await InferenceStandCase.asyncSetUp(self)
+        self.stub.on(self.TARGET + '/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+
+    async def test_http_goes_through_the_proxy_with_the_full_address(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        self.assertEqual(self.text_of(self.answers(agent)[0]), 'Hello, мир')
+        method, path, headers, _body = self.stub.requests[-1]
+        self.assertEqual((method, path), ('POST', self.TARGET + '/chat/completions'))
+        self.assertEqual(headers.get('Host'), 'lmstudio.invalid:1234')
+
+
+class ProxyTunnelTest(ProxyTest):
+    TARGET = 'https://cloud.invalid/v1'
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+
+    async def test_http_goes_through_the_proxy_with_the_full_address(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        ok = await self.wait_for(lambda: any(r[0] == 'CONNECT' for r in self.stub.requests), 5.0)
+        self.assertTrue(ok, 'HTTPS — туннелем CONNECT через прокси')
+        connect = next(r for r in self.stub.requests if r[0] == 'CONNECT')
+        self.assertEqual(connect[1], 'cloud.invalid:443')
+        await self.quiet()
+
+
+class ProxyChoiceTest(OpenAIStandCase):
+    async def test_the_proxy_comes_from_the_provider_then_the_environment_and_no_proxy_skips_it(self):
+        import importlib
+        from unittest import mock
+        transport = importlib.import_module('modules.inference.acts.http_sse.transport')
+        environment = {'HTTPS_PROXY': 'http://corp:3128', 'HTTP_PROXY': 'http://plain:8080', 'NO_PROXY': 'localhost,.lan'}
+        with mock.patch.dict(os.environ, environment, clear=True):
+            self.assertEqual(transport.proxy_for('https://api.openai.com/v1', None), 'http://corp:3128')
+            self.assertEqual(transport.proxy_for('http://box:1234/v1', None), 'http://plain:8080')
+            self.assertIsNone(transport.proxy_for('http://localhost:1234/v1', None))
+            self.assertIsNone(transport.proxy_for('http://lm.lan:1234/v1', None))
+            self.assertEqual(transport.proxy_for('http://localhost:1234/v1', 'http://mine:9050'), 'http://mine:9050',
+                             'прокси провайдера — сильнее окружения')
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(transport.proxy_for('https://api.openai.com/v1', None))
+
+
+class ErrorBodyHeadTest(OpenAIStandCase):
+    """Сколько тела ответа с кодом ошибки читать — настройка `[transport].error_body_bytes`, не число в теле акта."""
+    OVERRIDES = {**FAST, ('transport', 'error_body_bytes'): 40}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        late_sign = '{"error":"' + 'x' * 60 + ' Error rendering prompt with jinja template"}'
+        self.stub.on('/v1/chat/completions', Reply(500, [late_sign], content_type='application/json'))
+
+    async def test_the_sign_past_the_head_is_not_seen(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.quiet()
+        self.assertEqual(list(self.notifications(self.kernel, 'inference.template_error')), [],
+                         'признак шаблона дальше прочитанного начала — не виден')
+        self.assertEqual(len([r for r in self.stub.requests if r[0] == 'POST']), 2, 'обычный сбой 5xx — повтор')
+
+
+class MaxBodyTest(OpenAIStandCase):
+    """Потолок тела в память — настройка `[transport].max_body_mb`; больше — отказ опроса, не падение генерации."""
+    LAB = {'model': ''}
+    OVERRIDES = {**FAST, ('transport', 'max_body_mb'): 0.0001}            # ≈ 105 байт: оба списка моделей больше
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/api/v0/models', Reply(200, [fixture('models_v0.json')], content_type='application/json'))
+        self.stub.on('/v1/models', Reply(200, [fixture('models.json')], content_type='application/json'))
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+
+    async def test_an_oversized_list_is_a_failed_discovery(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        ok = await self.wait_for(lambda: self.notifications(self.kernel, 'inference.models_discovery_failed'), 5.0)
+        self.assertTrue(ok, 'список больше потолка — опрос не удался')
+        await self.quiet()
+        self.assertEqual(list(self.notifications(self.kernel, 'modules.task_failed')), [], 'генерация не падает')
+
+
+class ActOptionsTest(OpenAIStandCase):
+    """Числа тела акта приходят опциями от модуля; без них акт отказывает, а не берёт своё."""
+
+    async def test_begin_without_transport_options_is_refused(self):
+        from kernel.acts.errors import ActRefusedValueError
+        with as_module(MODULE):
+            begin = self.kernel.acts.kernel_get_act_atomic(BEGIN_ACT)
+            with self.assertRaises(ActRefusedValueError):
+                await begin.run_async('OPENAI_CHAT', 'lmstudio', self.stub.base_url, 'qwen-905', '{}', {}, '')
+        self.assertEqual(self.stub.requests, [], 'до сети не дошло')

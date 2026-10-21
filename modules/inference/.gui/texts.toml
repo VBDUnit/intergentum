@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Тексты договора инференса с GUI (письмо писателя GUI §4): пояснения «только чтение» и ошибки записи вкладки
+# «Инференс». Ключи — с приставкой `inference.`; язык — `context["language"]` окна.
+
+["inference.note.cache_cost"]
+ru = "Смена у живого агента применится со следующей генерации и сожжёт кеш промпта: беседа пересчитается заново."
+en = "A change for a live agent applies from the next generation and burns the prompt cache: the conversation is recomputed."
+
+["inference.note.global"]
+ru = "Значение задано через глобальную переменную ({source}) — правится там."
+en = "The value is set through a global variable ({source}) — change it there."
+
+["inference.note.unsupported"]
+ru = "Провайдер «{provider}» не поддерживает {key}."
+en = "Provider “{provider}” does not support {key}."
+
+["inference.note.drift"]
+ru = "Временные поправки стражей: затухают сами после каждой генерации."
+en = "Temporary guard adjustments: they fade on their own after each generation."
+
+["inference.error.range"]
+ru = "{key} — от {min} до {max}."
+en = "{key} — from {min} to {max}."
+
+["inference.error.type"]
+ru = "{key} — нужно {kind}."
+en = "{key} — {kind} is needed."
+
+["inference.error.unsupported"]
+ru = "Провайдер «{provider}» не поддерживает {key}."
+en = "Provider “{provider}” does not support {key}."
+
+["inference.error.readonly"]
+ru = "Только чтение: поправки стражей задают другие модули."
+en = "Read only: guard adjustments are set by other modules."
+
+["inference.error.busy"]
+ru = "Идёт генерация, дождитесь её окончания."
+en = "A generation is in progress, wait for it to end."
+
+["inference.error.unknown_key"]
+ru = "Такой настройки на вкладке нет: {key}."
+en = "There is no such setting on the tab: {key}."
+
+["inference.error.values"]
+ru = "{key} — одно из: {values}."
+en = "{key} — one of: {values}."
+
+["inference.kind.number"]
+ru = "число"
+en = "a number"
+
+["inference.kind.integer"]
+ru = "целое число"
+en = "an integer"
+
+["inference.kind.table"]
+ru = "таблица «токен = смещение»"
+en = "a table “token = bias”"
+
+["inference.kind.text"]
+ru = "непустой текст"
+en = "non-empty text"

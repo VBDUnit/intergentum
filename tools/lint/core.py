@@ -92,6 +92,19 @@ def read_unsafe_setting(root):
         return bool(tomllib.load(f).get(UNSAFE_SETTING, False))
 
 
+#: Тела актов модуля (навык `modules` §3: `acts/` — тела актов внешнего взаимодействия; концепт 041 правило 1, навык
+#: `acts` §8 п.1 — тело акта общается с аргументами, карантином и внешней средой): под `modules/<модуль>/acts/` правила
+#: внешней среды молчат, как у тел встроенных актов ядра; остальные правила модуля действуют
+#: (ТЗ `TZ_tools_lint_module_act_bodies`).
+ACTS_DIR = 'acts'
+
+
+def is_module_act_body_rel(rel):
+    """Файл лежит под папкой тел актов модуля (`modules/<модуль>/acts/…`)."""
+    parts = rel.split('/')
+    return len(parts) >= 4 and parts[0] == AREA_MODULES and parts[2] == ACTS_DIR
+
+
 def is_unsafe_module_rel(rel):
     """Файл лежит в папке небезопасного модуля (`modules/unsafe_*/…` или `modules/*_unsafe/…`)."""
     parts = rel.split('/')
@@ -148,13 +161,14 @@ class Rule:
         self.scope = tuple(scope)
         self.message = message
         self.check = check
-        #: Правило внешней среды: на небезопасном модуле при разрешении молчит (ТЗ 1.13 §1 п.10).
+        #: Правило внешней среды: на небезопасном модуле при разрешении молчит (ТЗ 1.13 §1 п.10) и в телах актов
+        #: модуля — всегда (ТЗ `TZ_tools_lint_module_act_bodies`).
         self.world = world
         #: Правило о внешней среде: действует и внутри участков внешней среды (правила системы там молчат).
         self.external = external
 
     def applies_to(self, unit):
-        if self.world and getattr(unit, 'unsafe', False):
+        if self.world and (getattr(unit, 'unsafe', False) or getattr(unit, 'module_act_body', False)):
             return False
         return unit.area in self.scope
 
@@ -171,6 +185,7 @@ class FileUnit:
         self.tree = tree
         self.fragments, self.fragment_errors = scan_fragments(self.lines) if area in MODULE_AREAS else ((), ())
         self.unsafe = area in MODULE_AREAS and unsafe_modules_allowed() and is_unsafe_module_rel(rel)
+        self.module_act_body = area == AREA_MODULES and is_module_act_body_rel(rel)
 
     @property
     def root(self):

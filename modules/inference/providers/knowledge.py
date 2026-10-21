@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Знание о моделях и диалектах (арх §4.1–§4.2; ТЗ 2.2 §2.6): таблица диалектов `data/dialects.toml` — данные, не код;
+слитая карточка модели — слой (1) ручного оверрайда `[models.<имя>]`, слой (3) карточной базы (рекомендованная выборка
+производителя: пользовательские файлы `[knowledge].card_files`, затем встроенная `data/models.toml`; заход 2.2в) и
+слой (4) консервативного умолчания диалекта. Слой (2) живого опроса — впереди."""
+import dataclasses
+import os
+import tomllib
+
+from kernel.acts import names as act_names
+
+DIALECTS_FILE = os.path.join('data', 'dialects.toml')
+#: Консервативное окно контекста, когда о модели не известно ничего (арх §4.1 слой 4).
+DEFAULT_CONTEXT_WINDOW = 8192
+
+
+@dataclasses.dataclass(frozen=True)
+class DialectQuirks:
+    name: str
+    tools_placement: str = 'system_text'
+    mid_system: str = 'to_user'
+    merge_consecutive: bool = True
+    requires_reasoning_echo: bool = False
+    tool_result_error_flag: bool = False
+    call_id_prefix: str = 'call_'
+    call_id_length: int = 0
+    max_tokens_field: str = 'max_tokens'
+    reasoning_style: str = 'none'
+    tool_choice_mode: str = ''
+    template_error_is_client: bool = False
+    stream_error_in_body: bool = False
+    keep_special_tokens: bool = False
+    stream_usage_optin: bool = False
+    sse_comment_skip: bool = False
+    field_whitelist: tuple = ()           # пусто — диалект берёт любые поля сэмплинга (Groq: неизвестное поле → 400)
+
+
+@dataclasses.dataclass(frozen=True)
+class ModelInfo:
+    name: str
+    context_window: int
+    max_output: int
+    tools_placement: str
+    continuation_style: str
+    #: Рекомендованная выборка: параметр → значение (запись оператора поверх карточки), параметр → `model` | `card`.
+    sampling: dict = dataclasses.field(default_factory=dict)
+    sampling_sources: dict = dataclasses.field(default_factory=dict)
+    #: Адрес карточки производителя, давшей выборку; пусто — карточка не подошла.
+    card_source: str = ''
+
+
+def load_dialects(ctx, folder):
+    """Таблица диалектов из файла модуля синхронным актом (`init` — вне замка); неизвестное поле — ошибка загрузки."""
+    path = os.path.join(folder, DIALECTS_FILE)
+    raw = ctx.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME).run(path).value
+    table = tomllib.loads(raw.decode('utf-8'))
+    known = {field.name for field in dataclasses.fields(DialectQuirks)} - {'name'}
+    out = {}
+    for name, values in table.items():
+        unknown = set(values) - known
+        if unknown:
+            raise ValueError(f'{DIALECTS_FILE}: диалект «{name}» — неизвестные поля {sorted(unknown)}')
+        out[name] = DialectQuirks(name=name, **{key: tuple(value) if isinstance(value, list) else value
+                                                for key, value in values.items()})
+    return out
+
+
+SAMPLING_FILE = os.path.join('data', 'sampling.toml')
+
+
+@dataclasses.dataclass(frozen=True)
+class SamplingRange:
+    name: str
+    min: float
+    max: float
+    integer: bool = False
+
+
+def load_sampling(ctx, folder):
+    """Параметры сэмплинга и их диапазоны из файла модуля (порядок файла — порядок в запросе)."""
+    path = os.path.join(folder, SAMPLING_FILE)
+    raw = ctx.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME).run(path).value
+    return tuple(SamplingRange(name=name, **values) for name, values in tomllib.loads(raw.decode('utf-8')).items())
+
+
+CARDS_FILE = os.path.join('data', 'models.toml')
+CARD_FIELDS = frozenset({'match', 'source', 'note', 'sampling'})
+SOURCE_MODEL = 'model'
+SOURCE_CARD = 'card'
+
+
+@dataclasses.dataclass(frozen=True)
+class Card:
+    """Карточка модели или семейства: шаблоны имени (деревья `str.matches_wildcard`), адрес карточки производителя,
+    пояснение, рекомендованная выборка."""
+    match: tuple
+    source: str
+    note: str
+    sampling: dict
+    trees: tuple
+
+    def fits(self, name):
+        return any(tree.check(name) is True for tree in self.trees)
+
+
+def check_sampling(where, values, ranges):
+    """Выборка карточки или записи оператора: известные параметры в своих диапазонах (`data/sampling.toml`)."""
+    if not isinstance(values, dict):
+        raise ValueError(f'{where}: sampling — таблица «параметр → значение», получено {type(values).__name__}')
+    known = {spec.name: spec for spec in ranges}
+    for name, value in values.items():
+        spec = known.get(name)
+        if spec is None:
+            raise ValueError(f'{where}: параметра выборки «{name}» нет (есть: {", ".join(known)})')
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not spec.min <= value <= spec.max:
+            raise ValueError(f'{where}: {name} = {value!r} — нужно число от {spec.min} до {spec.max}')
+    return dict(values)
+
+
+def _cards_of(ctx, path, where, ranges):
+    raw = ctx.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME).run(path).value
+    out = []
+    for index, card in enumerate(tomllib.loads(raw.decode('utf-8')).get('cards', ())):
+        label = f'{where}, карточка №{index + 1}'
+        unknown = set(card) - CARD_FIELDS
+        if unknown:
+            raise ValueError(f'{label}: неизвестные поля {sorted(unknown)}')
+        match = card.get('match')
+        if not match or not isinstance(match, list) or not all(isinstance(item, str) and item for item in match):
+            raise ValueError(f'{label}: match — непустой список шаблонов имени модели')
+        source = card.get('source')
+        if not isinstance(source, str) or not source:
+            raise ValueError(f'{label}: нет source — адреса карточки производителя')
+        trees = tuple(ctx.kernel_parse_assertion_tree_non_atomic(
+            {'assert': 'str.matches_wildcard', 'pattern': pattern.lower()}, 'structure') for pattern in match)
+        out.append(Card(match=tuple(match), source=source, note=str(card.get('note', '')),
+                        sampling=check_sampling(label, card.get('sampling', {}), ranges), trees=trees))
+    return out
+
+
+def load_cards(ctx, folder, settings, ranges):
+    """Карточная база (`init`, синхронными актами): пользовательские файлы по порядку, затем встроенная; записи
+    оператора `[models.<имя>].sampling` проверяются здесь же. Битая карточка — ошибка загрузки с её номером."""
+    for name, override in settings.models.items():
+        check_sampling(f'[models.{name}]', override.sampling, ranges)
+    out = []
+    for path in settings.knowledge.card_files:
+        out += _cards_of(ctx, path, path, ranges)
+    out += _cards_of(ctx, os.path.join(folder, CARDS_FILE), CARDS_FILE, ranges)
+    return tuple(out)
+
+
+def card_of(cards, model):
+    """Первая подошедшая карточка (имя — без регистра) либо `None`."""
+    name = model.lower()
+    for card in cards:
+        if card.fits(name):
+            return card
+    return None
+
+
+def model_info(settings, quirks, model, cards=()):
+    """Слитая карточка: оверрайд оператора поверх карточной базы и умолчаний диалекта."""
+    override = settings.models.get(model)
+    card = card_of(cards, model) if model else None
+    sampling = dict(card.sampling) if card else {}
+    sources = dict.fromkeys(sampling, SOURCE_CARD)
+    if override:
+        sampling.update(override.sampling)
+        sources.update(dict.fromkeys(override.sampling, SOURCE_MODEL))
+    window = override.context_window if override and override.context_window else DEFAULT_CONTEXT_WINDOW
+    return ModelInfo(name=model, context_window=window,
+                     max_output=override.max_output if override else 0,
+                     tools_placement=(override.tools_placement if override and override.tools_placement
+                                      else quirks.tools_placement),
+                     continuation_style=(override.continuation_style if override and override.continuation_style
+                                         else 'none'),
+                     sampling=sampling, sampling_sources=sources, card_source=card.source if card else '')

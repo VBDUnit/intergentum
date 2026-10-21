@@ -130,13 +130,13 @@ def _pause_flag(quarantine):
 
 def pause_observe(*, quarantine):
     """Наблюдение паузы мира (ТЗ 1.15з §2.1–2.2): прочитать флаг своего хранилища и отметить переход в рабочих часах
-    процесса (карантин ядра, `PAUSE_CLOCK_KEY`) → флаг. Момент — монотонные часы ОС, тот же источник, что у тела
-    `sys.time.work`: чтение часов — арифметика, переходы отмечает только это наблюдение."""
+    процесса (карантин ядра, `PAUSE_CLOCK_KEY`) → `(флаг, переход)`; переход — `True` (встали), `False` (пошли), `None`
+    (нет). Момент — монотонные часы ОС, тот же источник, что у тела `sys.time.work`: чтение часов — арифметика,
+    переходы отмечает только это наблюдение."""
     paused = _pause_flag(quarantine)
     found, clock = quarantine.try_get(PAUSE_CLOCK_KEY)
-    if found:
-        clock.observe(time.monotonic(), paused)
-    return paused
+    changed = clock.observe(time.monotonic(), paused) if found else None
+    return paused, changed
 
 
 # --- публичные атомарные акты ---
@@ -461,7 +461,8 @@ def _acts(kernel=None):
               visibility=PRIVATE),
         _spec(act_names.GLOBAL_VAR_STATS_ACT_NAME, stats, 'снимок хранилищ для отладочной панели', visibility=PRIVATE),
         _spec(act_names.GLOBAL_VAR_PAUSE_OBSERVE_ACT_NAME, pause_observe,
-              'флаг паузы мира своего хранилища; переход — в рабочие часы процесса', visibility=PRIVATE),
+              'флаг паузы мира своего хранилища; переход — в рабочие часы процесса → (флаг, переход)',
+              visibility=PRIVATE),
     )
 
 

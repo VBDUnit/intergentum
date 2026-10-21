@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Состояние модуля инференса — только то, чего нет в сущностях ядра (арх §4: всё о беседе выводимо из лент):
+контекст, настройки, провайдеры и таблица диалектов, замок генерации на активность и ручки идущих задач.
+
+Замок — `ConcurrentDict` «активность → BUSY | RECHECK» (арх §6.1): одна генерация на ленту, пачка событий во время
+генерации — одна догоняющая. Ручки задач — для отмены при удалении агента (ТЗ 2.2 И9). Открытые потоки (агент →
+`StreamRecord`) — признак «генерация идёт» для прерывания снаружи и пища сторожа (§6.4). Эпоха — номер жизни мира в
+глазах модуля: вливание снимка её сдвигает, и задача прошлой жизни в новую ленту не пишет (§8б). Банки метрик агентов
+и счётчики провайдеров — оперативная память (арх §9: в снимок не входят); подписки публичных событий — `EVENTS`."""
+import collections
+
+from sync.atomic import Atomic
+from sync.collections_concurrent import ConcurrentDict
+
+BUSY = 'busy'
+RECHECK = 'recheck'
+#: Список моделей поставщика (`DISCOVERED`, вердикт 9 к отчёту 2.2): имена, момент опроса (монотонные секунды —
+#: срок внешней среды), был ли опрос перезапросом по промаху селектора (такой — раз за срок).
+ModelList = collections.namedtuple('ModelList', ('names', 'at', 'on_miss'))
+
+
+class StreamRecord:
+    """Открытый поток агента: талон, секундомер молчания, пережил ли паузу мира, сообщение ответа. Пишет задача
+    генерации (одна на агента), читает сторож — поля простые, замена значений атомарна по построению языка."""
+
+    __slots__ = ('talon', 'stopwatch', 'saw_pause', 'message_id')
+
+    def __init__(self, talon, stopwatch):
+        self.talon = talon
+        self.stopwatch = stopwatch
+        self.saw_pause = False
+        self.message_id = None
+
+
+CTX = None
+SETTINGS = None
+PROVIDERS = None
+DIALECTS = {}
+LOCKS = ConcurrentDict('inference-generation-locks')
+TASKS = ConcurrentDict('inference-generation-tasks')
+SUBSCRIPTIONS = ()
+ACTS = ()
+TOOLS = ()
+FUNCTIONS = ()
+EVENTS = None
+BANKS = ConcurrentDict('inference-metric-banks')
+PROVIDER_STATS = ConcurrentDict('inference-provider-stats')
+SAMPLING = ()
+#: Карточки моделей (`providers/knowledge.py::Card`) по порядку сопоставления: пользовательские, затем встроенные.
+CARDS = ()
+DROPPED = ConcurrentDict('inference-sampling-dropped')
+DISCOVERED = ConcurrentDict('inference-discovered-models')
+DISCOVERY_FAILED = ConcurrentDict('inference-discovery-failed')
+STREAMS = ConcurrentDict('inference-open-streams')
+GUI_TEMPLATE = {}
+GUI_TEXTS = {}
+EPOCH = Atomic(0)
+WATCHDOG_HITS = ConcurrentDict('inference-watchdog-hits')
+ORPHANS = ConcurrentDict('inference-orphan-streams')
+PAUSED = ConcurrentDict('inference-paused-agents')
+RESUME_WAITER = Atomic(0)
+RESTORED = ConcurrentDict('inference-restored-agents')
+WATCHDOG = None
+#: Модуль выгружается (стадия подготовки, арх 060): новых генераций гейт не ставит.
+CLOSING = Atomic(0)
+
+
+def reset():
+    global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
+    global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
+    global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG, CLOSING
+    CTX = None
+    SETTINGS = None
+    PROVIDERS = None
+    DIALECTS = {}
+    LOCKS = ConcurrentDict('inference-generation-locks')
+    TASKS = ConcurrentDict('inference-generation-tasks')
+    SUBSCRIPTIONS = ()
+    ACTS = ()
+    TOOLS = ()
+    FUNCTIONS = ()
+    EVENTS = None
+    BANKS = ConcurrentDict('inference-metric-banks')
+    PROVIDER_STATS = ConcurrentDict('inference-provider-stats')
+    SAMPLING = ()
+    CARDS = ()
+    DROPPED = ConcurrentDict('inference-sampling-dropped')
+    DISCOVERED = ConcurrentDict('inference-discovered-models')
+    DISCOVERY_FAILED = ConcurrentDict('inference-discovery-failed')
+    STREAMS = ConcurrentDict('inference-open-streams')
+    GUI_TEMPLATE = {}
+    GUI_TEXTS = {}
+    EPOCH = Atomic(EPOCH.get() + 1)              # новая жизнь модуля: задачи прежней ничего не пишут
+    WATCHDOG_HITS = ConcurrentDict('inference-watchdog-hits')
+    ORPHANS = ConcurrentDict('inference-orphan-streams')
+    PAUSED = ConcurrentDict('inference-paused-agents')
+    RESUME_WAITER = Atomic(0)
+    RESTORED = ConcurrentDict('inference-restored-agents')
+    WATCHDOG = None
+    CLOSING = Atomic(0)

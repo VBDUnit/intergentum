@@ -1,0 +1,12 @@
+: OPENROUTER PROCESSING
+
+data: {"id":"chatcmpl-1992","object":"chat.completion.chunk","created":1992,"model":"qwen-905","choices":[{"index":0,"delta":{"content":"a"},"finish_reason":null}]}
+
+: OPENROUTER PROCESSING
+
+data: {"id":"chatcmpl-1992","object":"chat.completion.chunk","created":1992,"model":"qwen-905","choices":[{"index":0,"delta":{"content":"b"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1992","object":"chat.completion.chunk","created":1992,"model":"qwen-905","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

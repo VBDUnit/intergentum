@@ -9,7 +9,7 @@ from kernel.language import check_language_bank
 from kernel.lib.callables import free_variables, is_nested
 from kernel.lib.names import check_identifier, check_not_kernel_name
 from kernel.tools.errors import ToolRegistrationError
-from kernel.tools.model import (ARGUMENT_KINDS, MAX_TIMEOUT, RESERVED_ARGUMENT_NAMES, TEXT, RoomAgentRootCreateParameters,
+from kernel.tools.model import (ARGUMENT_KINDS, MAX_TIMEOUT, MAX_TOOL_NAME_LENGTH, RESERVED_ARGUMENT_NAMES, TEXT, RoomAgentRootCreateParameters,
                                 RoomToolRootCreateParameters, ToolArgument)
 
 
@@ -22,8 +22,18 @@ def check_name(name, what='имя тула'):
     return key
 
 
+def check_tool_name(name, what='имя тула'):
+    """Имя тула или алиас: общий гейт имён (`check_name`) и потолок длины `MAX_TOOL_NAME_LENGTH` (арх 044 §2, v26.55);
+    на имена аргументов потолок не распространяется."""
+    key = check_name(name, what)
+    if len(key) > MAX_TOOL_NAME_LENGTH:
+        raise ToolRegistrationError(f'{what} «{name}»: длина {len(key)} больше {MAX_TOOL_NAME_LENGTH} — потолок протоколов '
+                                    f'провайдеров инференса (адаптеры имена не переименовывают)')
+    return key
+
+
 def check_aliases(name, aliases):
-    keys = tuple(check_name(alias, f'алиас тула «{name}»') for alias in aliases)
+    keys = tuple(check_tool_name(alias, f'алиас тула «{name}»') for alias in aliases)
     if len(set(keys)) != len(keys):
         raise ToolRegistrationError(f'тул «{name}»: алиасы повторяются')
     if name in keys:

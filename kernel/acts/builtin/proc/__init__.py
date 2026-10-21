@@ -8,8 +8,12 @@
 рубильника у домена нет. `proc.wait` с полученным кодом гасит талон
 процесса (зомби убран, ручка больше не нужна; владелец помнит код сам). Тела — функции без замыканий;
 единственное место ядра, где `subprocess` легален. Категории: `process`, `local`, у `spawn`/`kill` — `irreversible`.
+
+Процесс, которого система не запускала (талона нет), — по ручке «pid + жетон старта» (`sys.process.start_token`):
+`proc.terminate`, `proc.priority`, `proc.affinity` (письмо №4 пачки A, ТЗ `TZ_kernel_proc_control`). Устаревшая
+ручка — `False`, не действие над чужим процессом; платформенные ответы — `sync/processes.py`.
 """
-from kernel.acts.errors import ActRefusedValueError
+from kernel.acts.errors import ActRefusedRuntimeError, ActRefusedValueError
 import functools
 import os
 import subprocess
@@ -17,7 +21,8 @@ import subprocess
 from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import step_sanity
 from kernel.acts.model import ASYNC, KIND_BARE, PUBLIC, SYNC, ActArgument
-from kernel.acts.results import ProcessHandles
+from kernel.acts.results import PRIORITY_LEVELS, ProcessHandles
+from sync.processes import ProcessControlUnsupportedError, process_inspector
 from sync.threads import run_blocking
 
 CATEGORIES = ('process', 'local')
@@ -135,6 +140,51 @@ async def container_kill(runtime, name):
     return await run_blocking(_container_kill_step, runtime, name, sanity=step_sanity(CONTAINER_KILL_DEADLINE))
 
 
+# --- процесс, которого система не запускала: по ручке «pid + жетон старта» ---
+
+def _check_handle(act, pid, start_token):
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        raise ActRefusedValueError(f'{act}: pid — целое > 0, получено {pid!r}')
+    if not isinstance(start_token, int) or isinstance(start_token, bool):
+        raise ActRefusedValueError(f'{act}: start_token — жетон старта из sys.process.start_token (целое), '
+                                   f'получено {start_token!r}')
+
+
+def _control(act, method, *args):
+    try:
+        return method(*args)
+    except ProcessControlUnsupportedError as error:
+        raise ActRefusedRuntimeError(f'{act}: платформа не умеет — {error}') from None
+
+
+def terminate(pid, start_token, hard=False):
+    """Снять процесс по ручке: `hard=False` — мягко (POSIX SIGTERM), `True` — жёстко (SIGKILL / TerminateProcess).
+    `True` — сигнал послан; `False` — процесса с этой ручкой нет (вышел или pid достался другому)."""
+    _check_handle('proc.terminate', pid, start_token)
+    if not isinstance(hard, bool):
+        raise ActRefusedValueError(f'proc.terminate: hard — булево, получено {hard!r}')
+    return _control('proc.terminate', process_inspector().terminate, pid, start_token, hard)
+
+
+def priority(pid, start_token, level):
+    """Приоритет процесса по ручке — именованный уровень из `PRIORITY_LEVELS`; `False` — процесса нет. Повышение без
+    прав ОС — её `PermissionError`."""
+    _check_handle('proc.priority', pid, start_token)
+    if level not in PRIORITY_LEVELS:
+        raise ActRefusedValueError(f'proc.priority: уровень — один из {PRIORITY_LEVELS}, получено {level!r}')
+    return _control('proc.priority', process_inspector().set_priority, pid, start_token, level)
+
+
+def affinity(pid, start_token, cpus):
+    """Привязка процесса к ядрам по ручке — непустой список номеров ядер; `False` — процесса нет; macOS привязки не
+    имеет — отказ «платформа не умеет»."""
+    _check_handle('proc.affinity', pid, start_token)
+    if isinstance(cpus, str) or not isinstance(cpus, (list, tuple)) or not cpus or \
+            not all(isinstance(cpu, int) and not isinstance(cpu, bool) and cpu >= 0 for cpu in cpus):
+        raise ActRefusedValueError(f'proc.affinity: cpus — непустой список номеров ядер (целые ≥ 0), получено {cpus!r}')
+    return _control('proc.affinity', process_inspector().set_affinity, pid, start_token, sorted(set(cpus)))
+
+
 # --- асинхронные двойники (как у `fs.*`): то же тело в пуле слоя 006 ---
 
 async def spawn_async(argv, cwd=None, env=None, new_group=False, *, quarantine):
@@ -151,9 +201,22 @@ async def kill_async(talon, tree=False, *, quarantine):
                               sanity=step_sanity(STEP_DEADLINE))
 
 
+async def terminate_async(pid, start_token, hard=False):
+    return await run_blocking(terminate, pid, start_token, hard, sanity=step_sanity(STEP_DEADLINE))
+
+
+async def priority_async(pid, start_token, level):
+    return await run_blocking(priority, pid, start_token, level, sanity=step_sanity(STEP_DEADLINE))
+
+
+async def affinity_async(pid, start_token, cpus):
+    return await run_blocking(affinity, pid, start_token, cpus, sanity=step_sanity(STEP_DEADLINE))
+
+
 def _acts(kernel=None):
     from kernel.acts.builtin.providers import ActSpec
     T = ActArgument('talon', kind='talon')
+    H = (ActArgument('pid', kind='int'), ActArgument('start_token', kind='int'))
     spawn_arguments = (ActArgument('argv', kind='list'), ActArgument('cwd', kind='path'), ActArgument('env', kind='dict'),
                        ActArgument('new_group', kind='bool'))
     specs = (
@@ -167,6 +230,12 @@ def _acts(kernel=None):
         ActSpec(act_names.PROC_CONTAINER_KILL_ACT_NAME, container_kill, IRREVERSIBLE,
                 (ActArgument('runtime', kind='str'), ActArgument('name', kind='str')), ASYNC,
                 'остановить контейнер у демона по имени → код выхода команды', KIND_BARE, PUBLIC),
+        ActSpec(act_names.PROC_TERMINATE_ACT_NAME, terminate, IRREVERSIBLE, H + (ActArgument('hard', kind='bool'),), SYNC,
+                'снять процесс по ручке pid + жетон старта (hard — жёстко); False — процесса нет', KIND_BARE, PUBLIC),
+        ActSpec(act_names.PROC_PRIORITY_ACT_NAME, priority, CATEGORIES, H + (ActArgument('level', kind='str'),), SYNC,
+                'приоритет процесса по ручке — именованный уровень; False — процесса нет', KIND_BARE, PUBLIC),
+        ActSpec(act_names.PROC_AFFINITY_ACT_NAME, affinity, CATEGORIES, H + (ActArgument('cpus', kind='list'),), SYNC,
+                'привязка процесса к ядрам по ручке; False — процесса нет', KIND_BARE, PUBLIC),
     )
     twins = tuple(ActSpec(act_names.async_twin(s.name), globals()[f'{s.body.__name__}_async'], s.categories, s.arguments, ASYNC,
                           f'{s.description} (асинхронно)', s.kind, PUBLIC, s.wrapper)

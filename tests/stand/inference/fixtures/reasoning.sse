@@ -1,0 +1,12 @@
+data: {"id":"chatcmpl-1992","object":"chat.completion.chunk","created":1992,"model":"qwen-905","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1992","object":"chat.completion.chunk","created":1992,"model":"qwen-905","choices":[{"index":0,"delta":{"reasoning_content":"думаю"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1992","object":"chat.completion.chunk","created":1992,"model":"qwen-905","choices":[{"index":0,"delta":{"reasoning_content":"…"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1992","object":"chat.completion.chunk","created":1992,"model":"qwen-905","choices":[{"index":0,"delta":{"content":"ответ"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1992","object":"chat.completion.chunk","created":1992,"model":"qwen-905","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

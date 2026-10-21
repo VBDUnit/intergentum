@@ -1,0 +1,226 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль инференса (архитектура модуля inference §13; ТЗ 2.2 §4).
+# Ключи верхнего уровня — до первой секции (TOML).
+#@ title = { ru = "Провайдер по умолчанию", en = "Default provider" }
+#@ help = { ru = "Кто отвечает агентам, у которых провайдер не задан. Поставка — LM Studio на этой машине: другого умолчания нет.", en = "Who answers agents that have no provider set. Shipped default — LM Studio on this machine: there is no other default." }
+#@ type = "ref"
+#@ ref = "inference.provider"
+#@ default = "lmstudio"
+default_provider = "lmstudio"
+
+[module]
+name = "inference"
+priority = 199
+
+#@ type = "entities"
+#@ title = { ru = "Провайдеры", en = "Providers" }
+#@ item = { ru = "провайдер", en = "provider" }
+#@ label = "base_url"
+#@ template.family = { default = "OPENAI_CHAT", values = ["OPENAI_CHAT"] }
+#@ template.dialect = { default = "generic", values = ["lmstudio", "openrouter", "openai", "generic"] }
+#@ template.placement = { default = "local", values = ["local", "cloud"] }
+#@ template.base_url = { default = "" }
+#@ template.token = { type = "secret", default = "" }
+#@ template.enabled = { default = true }
+[providers]
+
+#@ title = { ru = "LM Studio на этой машине", en = "LM Studio on this machine" }
+[providers.lmstudio]
+family = "OPENAI_CHAT"
+dialect = "lmstudio"
+placement = "local"
+base_url = "http://localhost:1234/v1"
+#@ type = "secret"
+#@ default = ""
+token = ""
+models = ["*"]
+#@ help = { ru = "Пусто — модель, загруженная в LM Studio.", en = "Empty — the model loaded in LM Studio." }
+default_model = ""
+
+#@ title = { ru = "OpenRouter (бесплатные модели)", en = "OpenRouter (free models)" }
+#@ help = { ru = "Выключен, пока не задан токен: включает мастер первого запуска.", en = "Off until a token is set: the first-run wizard turns it on." }
+[providers.openrouter]
+family = "OPENAI_CHAT"
+dialect = "openrouter"
+placement = "cloud"
+base_url = "https://openrouter.ai/api/v1"
+#@ type = "secret"
+#@ default = ""
+token = ""
+enabled = false
+models = ["*:free"]
+default_model = ""
+
+#@ title = { ru = "Карточки моделей", en = "Model cards" }
+#@ help = { ru = "Ручной оверрайд знаний о модели (слой 1 арх §4.1).", en = "Manual override of model knowledge (layer 1, arch §4.1)." }
+#@ advanced = true
+[models]
+
+[generation]
+#@ title = { ru = "Слов в порции стрима (дамми)", en = "Words per stream portion (dummy)" }
+#@ default = 9
+chunk_tokens = 9
+#@ title = { ru = "Таймаут соединения, с", en = "Connect timeout, s" }
+#@ default = 19
+connect_timeout_sec = 19
+#@ title = { ru = "Таймаут чтения, с", en = "Read timeout, s" }
+#@ default = 95
+read_timeout_sec = 95
+#@ title = { ru = "Повторов генерации", en = "Generation retries" }
+#@ default = 5
+retry_max = 5
+#@ title = { ru = "Пауза перед повтором, с", en = "Retry backoff, s" }
+#@ default = 1.9
+retry_backoff_sec = 1.9
+#@ title = { ru = "Что делать при сбое генерации", en = "What to do on a generation failure" }
+#@ help = { ru = "same — повтор у того же провайдера; chain — следующий провайдер цепочки агента; leave — оставить как есть; continuation — доделать оборванный ответ новым запросом в то же сообщение (способ — по карточке модели).", en = "same — retry with the same provider; chain — the next provider of the agent chain; leave — keep as is; continuation — finish the cut answer with a new request into the same message (the way is per the model card)." }
+#@ values = ["same", "chain", "leave", "continuation"]
+#@ default = "same"
+retry_policy = "same"
+#@ title = { ru = "Если доделать нельзя", en = "When it cannot be continued" }
+#@ help = { ru = "Для continuation: у модели нет способа доделать. error — оставить полуответ целым и сообщить об ошибке; restart — удалить полуответ и ответить заново.", en = "For continuation: the model has no way to continue. error — keep the half answer whole and report an error; restart — remove the half answer and answer anew." }
+#@ values = ["error", "restart"]
+#@ default = "error"
+continuation_fallback = "error"
+#@ title = { ru = "Полуответ при повторе", en = "Half answer on retry" }
+#@ help = { ru = "drop — удалить и ответить заново; keep — оставить помеченным оборванным.", en = "drop — remove and answer anew; keep — keep it marked interrupted." }
+#@ values = ["drop", "keep"]
+#@ default = "drop"
+half_answer_on_retry = "drop"
+#@ title = { ru = "Остывание после 429, с", en = "Cooling after 429, s" }
+#@ help = { ru = "Сколько провайдер не выбирается после устойчивых ответов «слишком много запросов».", en = "How long the provider is not selected after stubborn “too many requests” answers." }
+#@ default = 190
+cooling_sec = 190
+#@ title = { ru = "Сторож потока: молчание, с", en = "Stream watchdog: silence, s" }
+#@ help = { ru = "Сколько рабочих секунд поток может молчать, прежде чем сторож его оборвёт. Пауза мира не считается.", en = "How many working seconds a stream may stay silent before the watchdog cuts it. The world pause does not count." }
+#@ default = 92
+watchdog_timeout_sec = 92
+#@ title = { ru = "Сторож потока: период проверки, с", en = "Stream watchdog: check period, s" }
+#@ default = 5
+watchdog_period_sec = 5
+#@ title = { ru = "Сторож потока: фора после паузы, с", en = "Stream watchdog: grace after pause, s" }
+#@ help = { ru = "Добавка к сроку молчания потока, пережившего паузу мира (движку бывает нужно перестроить кеш).", en = "Extra silence allowed to a stream that lived through a world pause (an engine may need to rebuild its cache)." }
+#@ default = 19
+watchdog_pause_grace_sec = 19
+#@ title = { ru = "Очередь потока на паузе, МБ", en = "Stream queue on pause, MB" }
+#@ help = { ru = "Сколько порций ответа копить, пока мир стоит; больше — поток обрывается.", en = "How much of the answer to queue while the world stands; more — the stream is cut." }
+#@ default = 92
+pause_queue_cap_mb = 92
+
+[transport]
+#@ title = { ru = "Запас шага сверх сроков сокета, с", en = "Step margin over socket timeouts, s" }
+#@ help = { ru = "Сколько ждать шаг акта сверх сроков соединения и чтения: сначала срабатывает сам сокет.", en = "How long to wait for an act step beyond the connect and read timeouts: the socket fires first." }
+#@ default = 9
+step_margin_sec = 9
+#@ title = { ru = "Потолок тела ответа в память, МБ", en = "Response body cap in memory, MB" }
+#@ help = { ru = "Список моделей и строка потока больше потолка — отказ, не усечение.", en = "A model list or a stream line above the cap is refused, not truncated." }
+#@ default = 64
+max_body_mb = 64
+#@ title = { ru = "Сколько тела ответа с ошибкой читать, байт", en = "Error response body to read, bytes" }
+#@ help = { ru = "По началу тела узнаётся вид ошибки (например, ошибка шаблона движка).", en = "The kind of error (e.g. an engine template error) is recognized by the start of the body." }
+#@ default = 6546
+error_body_bytes = 6546
+
+#@ title = { ru = "Агенты", en = "Agents" }
+#@ help = { ru = "Индивидуальные настройки агента живут в его ленте регулировками; здесь — как они пишутся.", en = "Individual agent settings live in its feed as adjustments; here — how they are written." }
+[agents]
+#@ title = { ru = "Запечатлевать параметры при рождении", en = "Imprint parameters at birth" }
+#@ help = { ru = "Вкл — при рождении агент получает регулировку с действующими параметрами, и смена настроек модуля его не трогает.", en = "On — at birth the agent gets an adjustment with the current parameters, and changes of the module settings do not touch it." }
+#@ default = false
+imprint_on_birth = false
+#@ title = { ru = "Рассказывать модели о себе", en = "Tell the model about itself" }
+#@ help = { ru = "Перед ответом — справка, какая модель фактически отвечает (когда она сменилась).", en = "Before an answer — a note on which model actually answers (when it changed)." }
+#@ default = false
+tell_self = false
+
+#@ title = { ru = "Шаблоны регулировок (русский)", en = "Adjustment templates (Russian)" }
+#@ help = { ru = "Проза регулировок; по ним же разбирается правленый текст. {value} — значение, {name} — параметр выборки.", en = "Adjustment prose; edited text is parsed by them too. {value} — the value, {name} — the sampling parameter." }
+[agents.templates.ru]
+provider = "Отвечай через провайдера {value}."
+target_model = "Отвечай моделью {value}."
+max_tokens_per_answer = "Пожалуйста, укладывай ответ примерно в {value} токенов."
+sampling = "Параметры инференса: {name} = {value}."
+sampling_delta = "Попробуй ответить иначе, свежим взглядом ({name} {value})."
+logit_bias = "Параметры инференса: logit_bias = {value}."
+logit_bias_mode = "Параметры инференса: режим logit_bias — {value}."
+economy = ["Пиши так подробно, как считаешь нужным.", "Пожалуйста, пиши покороче.", "Пожалуйста, пиши не так подробно.", "Пожалуйста, пиши максимально кратко."]
+self_info = "Ты — модель {model}, провайдер {provider} (диалект {dialect}).{parameters}"
+
+#@ title = { ru = "Шаблоны регулировок (английский)", en = "Adjustment templates (English)" }
+[agents.templates.en]
+provider = "Answer through the provider {value}."
+target_model = "Answer with the model {value}."
+max_tokens_per_answer = "Please keep each answer within about {value} tokens."
+sampling = "Inference parameters: {name} = {value}."
+sampling_delta = "Try to answer differently, with a fresh look ({name} {value})."
+logit_bias = "Inference parameters: logit_bias = {value}."
+logit_bias_mode = "Inference parameters: logit_bias mode — {value}."
+economy = ["Write as fully as you see fit.", "Please write shorter.", "Please write less detailed.", "Please write as briefly as possible."]
+self_info = "You are the model {model}, provider {provider} (dialect {dialect}).{parameters}"
+
+[render]
+#@ title = { ru = "Префикс текстового результата тула", en = "Text tool result prefix" }
+#@ help = { ru = "{tool} — имя тула, {args} — « (аргументы)» либо пусто.", en = "{tool} — tool name, {args} — ' (arguments)' or empty." }
+#@ default = "[результат тула {tool}{args}]"
+tool_result_prefix = "[результат тула {tool}{args}]"
+#@ title = { ru = "Заметка «тул недоступен»", en = "“Tool unavailable” note" }
+#@ default = "[тул {tool} недоступен]"
+tool_unavailable = "[тул {tool} недоступен]"
+#@ title = { ru = "Пачка имён тулов", en = "Tool names batch" }
+#@ default = "More tools are available: {names}. Full descriptions — the unpacking tool."
+tool_names_batch = "More tools are available: {names}. Full descriptions — the unpacking tool."
+#@ title = { ru = "Инструкция «доделай ответ»", en = "“Continue the answer” instruction" }
+#@ help = { ru = "Способ continuation user_instruction: реплика пользователя вместо полуответа; {answer} — полуответ.", en = "The user_instruction continuation way: a user turn instead of the half answer; {answer} — the half answer." }
+#@ default = "Your previous answer was cut off. Continue it exactly from where it stopped, without repeating anything. The answer so far:\n\n{answer}"
+continuation_instruction = "Your previous answer was cut off. Continue it exactly from where it stopped, without repeating anything. The answer so far:\n\n{answer}"
+#@ title = { ru = "Инструкция «инлайн-данные»", en = "“Inline data” instruction" }
+#@ default = "Names like report.png are inline data of this conversation, not files of a working folder; pass them as tool arguments. Which tools can open them is said in the tool descriptions."
+inline_data_instruction = "Names like report.png are inline data of this conversation, not files of a working folder; pass them as tool arguments. Which tools can open them is said in the tool descriptions."
+#@ title = { ru = "Блок тулов в system", en = "Tools block in system" }
+#@ default = "Available tools:"
+tools_heading = "Available tools:"
+
+[thinking]
+#@ title = { ru = "Рассуждения прошлых ходов", en = "Past turns reasoning" }
+#@ values = ["drop"]
+#@ default = "drop"
+history = "drop"
+
+[sampling]
+#@ title = { ru = "Затухание дельт сэмплинга", en = "Sampling delta decay" }
+#@ help = { ru = "Множитель дельт агента после каждой его генерации.", en = "Multiplier of agent deltas after each of its generations." }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.8
+delta_decay = 0.8
+#@ title = { ru = "Порог снапа дельт", en = "Delta snap threshold" }
+#@ help = { ru = "Затухшая надбавка меньше по модулю — считается нулём.", en = "A decayed delta smaller in magnitude counts as zero." }
+#@ default = 0.05
+delta_snap = 0.05
+
+[knowledge]
+#@ title = { ru = "Срок списка моделей поставщика, с", en = "Provider model list lifetime, s" }
+#@ help = { ru = "Сколько живёт список моделей, полученный опросом поставщика, для селекторов-словарей. Модели не нашлось — список перезапрашивается раз за срок.", en = "How long the model list obtained by asking the provider lives for dictionary selectors. A missing model asks again once per lifetime." }
+#@ default = 905
+models_ttl_sec = 905
+#@ title = { ru = "Память неудачного опроса моделей, с", en = "Failed model list memory, s" }
+#@ help = { ru = "Поставщик не ответил на опрос моделей — столько секунд опрос не повторяется и предупреждение не пишется.", en = "The provider did not answer the model list request — for this many seconds it is not asked again and no warning is written." }
+#@ default = 19
+models_failure_ttl_sec = 19
+#@ title = { ru = "Свои файлы карточек моделей", en = "Own model card files" }
+#@ help = { ru = "Абсолютные пути к файлам карточек в формате встроенной базы (data/models.toml); стоят раньше неё — первая подошедшая карточка выигрывает.", en = "Absolute paths to card files in the format of the built-in base (data/models.toml); they come before it — the first matching card wins." }
+#@ default = []
+card_files = []
+
+[metrics]
+#@ title = { ru = "Размер кольца усреднения", en = "Averaging ring size" }
+#@ help = { ru = "Сколько последних замеров помнит каждая метрика (медиана, среднее).", en = "How many last samples each metric keeps (median, average)." }
+#@ default = 128
+averager_count = 128
+#@ title = { ru = "Уровень экономии облачных по умолчанию", en = "Default economy level, cloud" }
+#@ default = 1
+economy_default_cloud = 1
+#@ title = { ru = "Уровень экономии локальных по умолчанию", en = "Default economy level, local" }
+#@ default = 0
+economy_default_local = 0

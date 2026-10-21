@@ -136,6 +136,48 @@ class EmitsGraphTest(EventsContractCase):
         self.assertIn(UNDER, str(warned[0].payload))
         self.assert_no_warnings(kernel, allowed=('events.emits_ring_async',))
 
+    def test_own_ring_passes_foreign_ring_refused(self):
+        """Кольцо целиком из подписок одного модуля — проходит (его обрывает анти-эхо); с ребром чужого модуля —
+        отказ, как раньше (ТЗ микрозахода `TZ_kernel_events_own_ring`)."""
+        kernel = self.make_events_kernel()
+        events = kernel.events
+
+        def on_under(payload):
+            return None
+
+        def on_under_2(payload):
+            return None
+
+        def on_foreign(payload):
+            return None
+
+        with as_module('alpha'):
+            events.kernel_subscribe_atomic(UNDER, on_under, FORM_SYNC, emits=(UNDER, UNDER_2))   # прямо на себя
+            events.kernel_subscribe_atomic(UNDER_2, on_under_2, FORM_SYNC, emits=(UNDER,))       # через своё второе
+        with as_module('beta'), self.assertRaises(SubscriptionRingError) as caught:
+            events.kernel_subscribe_atomic(UNDER_2, on_foreign, FORM_SYNC, emits=(UNDER,))
+        self.assertIn(UNDER, str(caught.exception))
+        self.assertEqual([sub.owner for sub in events.kernel_get_subscriptions_atomic(UNDER_2)], ['alpha'])
+        self.assert_no_warnings(kernel, allowed=('kernel.lock.long_hold',))
+
+    def test_own_ring_fires_once_at_run(self):
+        """Обработчик, порождающий своё же событие, срабатывает ровно раз: анти-эхо обрывает кольцо в работе."""
+        kernel = self.make_events_kernel()
+        calls = []
+
+        def on_under(payload):
+            calls.append(payload)
+            kernel.subsystem('emitter').emit_atomic(UNDER, Note(text='own'))
+            return None
+
+        with as_module('alpha'):
+            kernel.events.kernel_subscribe_atomic(UNDER, on_under, FORM_SYNC, emits=(UNDER,))
+        result = kernel.subsystem('emitter').emit_atomic(UNDER, Note(text='root'))
+        self.assertEqual([payload.text for payload in calls], ['root'])
+        self.assertEqual(result.echoes, ())
+        self.assertEqual(kernel.events.debug_snapshot()['echoes'], 1)
+        self.assert_no_warnings(kernel, allowed=('kernel.lock.long_hold',))
+
     def test_emits_must_name_existing_kinds(self):
         kernel = self.make_events_kernel()
         with as_module('alpha'), self.assertRaises(SubscriptionError):

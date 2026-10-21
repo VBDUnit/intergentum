@@ -47,7 +47,7 @@ from kernel.lib import wildcards
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
-from kernel.tools import gates, texts
+from kernel.tools import gates, printing, texts
 from kernel.tools.errors import (ExecutionAliveError, NotInToolBodyError, RestoredBodyError, ToolArgumentsError,
                                  ToolDeletingError, ToolDisabledError, ToolInUseError, ToolNotFoundError,
                                  ToolRegistrationError)
@@ -287,7 +287,7 @@ class KernelToolManager(KernelSubsystem):
 
     def _build(self, name, body, description, arguments, *, aliases, group, external, meta, visible, required,
                wraps_next_call, default_timeout, timeout_text, owner, room_root=None):
-        key = gates.check_name(name)
+        key = gates.check_tool_name(name)
         aliases = gates.check_aliases(key, aliases)
         if room_root is None:
             gates.check_body(key, body)
@@ -378,7 +378,7 @@ class KernelToolManager(KernelSubsystem):
         """Упрощённая регистрация (арх 044 §5): внутренний — только тул; внешний — приватный акт модуля
         `act_for_tool.<имя>.<суффикс>` с телом автора и тул, чьё тело зовёт этот акт; ключи меты по канону."""
         owner = current_identity()
-        key = gates.check_name(name)
+        key = gates.check_tool_name(name)
         categories = gates.check_categories(key, categories)
         meta = list(gates.check_meta(key, meta))
         if compress_prompt is not None:
@@ -707,15 +707,18 @@ class KernelToolManager(KernelSubsystem):
     def feed_texts(self):
         return texts.pick(texts.FIRST_MESSAGE, self._language())
 
+    def kernel_format_tool_call_non_atomic(self, tool_name, arguments, *, payload=None):
+        """Эталонная печать вызова тула (арх 044 §5а, v26.55): текст строгим YAML; `payload` — разобранный вызов-нагрузка
+        тула высшего порядка, вторым документом после `---`. Чистая: ленты и реестр не трогает, секреты не заглушает
+        (забота вызывающего). Дверь для модулей; внутри ядра — `kernel.tools.printing` напрямую."""
+        arguments = printing.check_call(tool_name, arguments, payload)
+        return printing.format_tool_call(tool_name, arguments, payload)
+
     def secret_placeholder(self):
         return texts.pick(texts.SECRET_PLACEHOLDER, self._language())
 
-    @staticmethod
-    def secret_names(tool):
-        return tool.secret_names
-
     def secret_names_of(self, tool_name):
-        """Секретные аргументы по регистрации для печати вызова; тул не зарегистрирован — пусто (печать как есть)."""
+        """Секретные аргументы тула по регистрации (заглушка нагрузки в `masked_pairs`); не зарегистрирован — пусто."""
         found = self._lookup(tool_name, include_aliases=True)
         return found[0].secret_names if found is not None else frozenset()
 
@@ -768,19 +771,20 @@ class KernelToolManager(KernelSubsystem):
         return given
 
     def masked_arguments(self, tool, arguments):
-        """Аргументы для записи активности и первого сообщения: секреты — заглушкой по регистрации; у нагрузки —
-        по регистрации её тула (незарегистрированный — как есть)."""
+        """Аргументы для записи активности и первого сообщения: секреты — заглушкой по регистрации (`masked_pairs`)."""
+        return self.masked_pairs(tool.secret_names, arguments)
+
+    def masked_pairs(self, secret_names, arguments):
+        """Пары вызова с заглушками секретов: на этом уровне — по `secret_names` (имя без регистра, как в схеме), у
+        нагрузки под `tool` — по регистрации её тула, на любую глубину цепочки (незарегистрированный — как есть)."""
         placeholder = self.secret_placeholder()
-        secret = tool.secret_names
         out = []
         for name, value in arguments:
             if name == PAYLOAD_ARGUMENT and isinstance(value, ToolLaunchParams):
-                inner = self.secret_names_of(value.tool_name)
-                masked = tuple((key, placeholder if key.casefold() in inner and isinstance(item, str) else item)
-                               for key, item in value.arguments)
-                out.append((name, dataclasses.replace(value, arguments=masked)))
+                inner = self.masked_pairs(self.secret_names_of(value.tool_name), value.arguments)
+                out.append((name, dataclasses.replace(value, arguments=inner)))
                 continue
-            out.append((name, placeholder if name.casefold() in secret and isinstance(value, str) else value))
+            out.append((name, placeholder if name.casefold() in secret_names and isinstance(value, str) else value))
         return tuple(out)
 
     def room_call_parameters(self, tool, params, select_isolation=True):

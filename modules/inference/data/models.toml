@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Встроенная карточная база моделей (арх инференса §4.1, слой 3; §7.1а — рекомендованная выборка производителя).
+# Данные, не код. Карточка: `match` — шаблоны имени модели (`*`, `?`; нижний регистр; имя сравнивается без регистра,
+# целиком — поэтому впереди `*`: поставщики пишут `qwen/qwen3-8b`, `qwen3:8b`, `unsloth/Qwen3-8B-GGUF`); `source` —
+# адрес официальной карточки производителя (обязателен); `note` — пояснение; `sampling` — параметры из
+# `data/sampling.toml` в их диапазонах. Выигрывает ПЕРВАЯ подошедшая карточка: частное — выше общего.
+# Пользовательские файлы `[knowledge].card_files` стоят раньше этого файла. Слои выше карточки: регулировка агента,
+# `[providers.*].sampling`, `[models.<имя>].sampling`. Модели, для которых производитель выборку не советует или
+# совет не подтверждён по его странице (Qwen2.5, Gemma 3, GLM-4.5, Phi-4), сюда не внесены.
+
+# --- Qwen (Alibaba) ---
+
+[[cards]]
+match = ["*qwen3-coder*"]
+source = "https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct"
+sampling = { temperature = 0.7, top_p = 0.8, top_k = 20, repetition_penalty = 1.05 }
+
+[[cards]]
+match = ["*qwen3-*-instruct-2507*"]
+source = "https://github.com/QwenLM/Qwen3/blob/main/docs/source/getting_started/quickstart.md"
+note = "presence_penalty 0–2 — по желанию, против повторов"
+sampling = { temperature = 0.7, top_p = 0.8, top_k = 20, min_p = 0.0 }
+
+[[cards]]
+match = ["*qwen3-*-thinking-2507*"]
+source = "https://github.com/QwenLM/Qwen3/blob/main/docs/source/getting_started/quickstart.md"
+note = "presence_penalty 0–2 — по желанию, против повторов"
+sampling = { temperature = 0.6, top_p = 0.95, top_k = 20, min_p = 0.0 }
+
+[[cards]]
+match = ["*qwq*"]
+source = "https://github.com/QwenLM/QwQ"
+note = "top_k 20–40; без штрафа за повтор; presence_penalty 0–2 — по желанию"
+sampling = { temperature = 0.6, top_p = 0.95, top_k = 40, min_p = 0.0 }
+
+[[cards]]
+match = ["*qwen3-*", "*qwen3:*"]
+source = "https://github.com/QwenLM/Qwen3/blob/main/docs/source/getting_started/quickstart.md"
+note = "режим размышлений (умолчание модели); без размышлений производитель советует temperature 0.7, top_p 0.8; жадный выбор не использовать"
+sampling = { temperature = 0.6, top_p = 0.95, top_k = 20, min_p = 0.0 }
+
+# --- DeepSeek ---
+
+[[cards]]
+match = ["*deepseek-r1-0528*"]
+source = "https://huggingface.co/deepseek-ai/DeepSeek-R1-0528"
+sampling = { temperature = 0.6, top_p = 0.95 }
+
+[[cards]]
+match = ["*deepseek-r1*"]
+source = "https://github.com/deepseek-ai/DeepSeek-R1"
+note = "temperature 0.5–0.7; исходная R1 — без системного промпта"
+sampling = { temperature = 0.6, top_p = 0.95 }
+
+[[cards]]
+match = ["*deepseek-v3.1*"]
+source = "https://huggingface.co/deepseek-ai/DeepSeek-V3.1/blob/main/generation_config.json"
+sampling = { temperature = 0.6, top_p = 0.95 }
+
+[[cards]]
+match = ["*deepseek-v3*"]
+source = "https://huggingface.co/deepseek-ai/DeepSeek-V3-0324"
+note = "температура самой модели; API DeepSeek пересчитывает свою (1.0 у API — 0.3 у модели)"
+sampling = { temperature = 0.3 }
+
+# --- Llama (Meta) ---
+
+[[cards]]
+match = ["*llama-3.1-*instruct*", "*llama-3.2-*instruct*", "*llama-3.3-*instruct*", "*llama3.1*", "*llama3.2*", "*llama3.3*"]
+source = "https://github.com/meta-llama/llama-models/blob/main/models/llama3/generation.py"
+note = "умолчания эталонного кода производителя"
+sampling = { temperature = 0.6, top_p = 0.9 }
+
+# --- Mistral ---
+
+[[cards]]
+match = ["*mistral-small-3.1*", "*mistral-small-3.2*", "*mistral-small3.1*", "*mistral-small3.2*", "*mistral-small-24b-instruct-2501*"]
+source = "https://huggingface.co/mistralai/Mistral-Small-3.2-24B-Instruct-2506"
+sampling = { temperature = 0.15 }
+
+[[cards]]
+match = ["*mistral-nemo*"]
+source = "https://huggingface.co/mistralai/Mistral-Nemo-Instruct-2407"
+sampling = { temperature = 0.3 }
+
+[[cards]]
+match = ["*devstral*"]
+source = "https://huggingface.co/mistralai/Devstral-Small-2507"
+sampling = { temperature = 0.15 }
+
+[[cards]]
+match = ["*magistral*"]
+source = "https://huggingface.co/mistralai/Magistral-Small-2509"
+sampling = { temperature = 0.7, top_p = 0.95 }
+
+# --- OpenAI (открытые веса) ---
+
+[[cards]]
+match = ["*gpt-oss*"]
+source = "https://github.com/openai/gpt-oss"
+sampling = { temperature = 1.0, top_p = 1.0 }
+
+# --- Phi (Microsoft) ---
+
+[[cards]]
+match = ["*phi-4-mini-flash-reasoning*"]
+source = "https://huggingface.co/microsoft/Phi-4-mini-flash-reasoning"
+sampling = { temperature = 0.6, top_p = 0.95 }
+
+[[cards]]
+match = ["*phi-4-mini-reasoning*"]
+source = "https://huggingface.co/microsoft/Phi-4-mini-reasoning"
+sampling = { temperature = 0.8, top_p = 0.95 }
+
+[[cards]]
+match = ["*phi-4-reasoning*"]
+source = "https://huggingface.co/microsoft/Phi-4-reasoning"
+sampling = { temperature = 0.8, top_p = 0.95, top_k = 50 }
+
+# --- GLM (Z.ai) ---
+
+[[cards]]
+match = ["*glm-4.6*"]
+source = "https://huggingface.co/zai-org/GLM-4.6"
+note = "для кода производитель добавляет top_p 0.95, top_k 40"
+sampling = { temperature = 1.0 }
