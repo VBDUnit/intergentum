@@ -5,8 +5,8 @@
 Признак объективный — спрашивается у ОС в момент обращения; собственного учёта «кто чей» модуль не ведёт.
 
 Два способа узнать «свой ли»:
-- **подъём по родителям** (`belongs`) — от процесса вверх, атомарными актами `sys.process.parent` и
-  `sys.process.start_token`, до процесса системы или до корня; несколько системных вызовов на уровень, поэтому
+- **подъём по родителям** (`belongs`) — от процесса вверх, атомарными актами `sys.process.parent` (акт модуля) и
+  `sys.process.start_token` (акт ядра), до процесса системы или до корня; несколько системных вызовов на уровень, поэтому
   годится и для синхронного утверждения;
 - **перечень машины** (`snapshot` → `descendants`) — один асинхронный обход всех процессов, из него — потомки корня;
   для перечня своих и для снятия веток.
@@ -22,6 +22,7 @@ from sync.world import ProcessIdentity
 #: Предел подъёма по родителям: глубже деревья процессов не бывают, а цикл в ответах ОС не должен стать вечным.
 MAX_DEPTH = 4096
 LIST_FIELDS = ('parent',)
+COMMAND_LINE_FIELD = 'command_line'
 
 
 def act(name):
@@ -67,9 +68,11 @@ def belongs(identity):
     return False
 
 
-async def snapshot():
-    """Процессы машины словарём `pid → ProcessInfo(pid, name, start, parent, path)`."""
-    listing = await act(act_names.async_twin(act_names.PROCESS_LIST_ACT_NAME)).run_async(LIST_FIELDS)
+async def snapshot(command_line=False):
+    """Процессы машины словарём `pid → ProcessInfo(pid, name, start, parent, path, command_line)`; командные строки —
+    только по просьбе (`command_line=True`)."""
+    fields = LIST_FIELDS + (COMMAND_LINE_FIELD,) if command_line else LIST_FIELDS
+    listing = await act(act_names.async_twin(act_names.PROCESS_LIST_ACT_NAME)).run_async(fields)
     return {info.pid: info for info in listing.value}
 
 

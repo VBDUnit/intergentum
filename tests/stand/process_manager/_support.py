@@ -125,11 +125,10 @@ class ProcessStandCase(ToolsAsyncContractCase):
     def find(self, marker, parent=None):
         """Номера процессов, в командной строке которых есть метка (и у которых такой родитель, если задан)."""
         out = []
-        for info in self.run_act(act_names.PROCESS_LIST_ACT_NAME, ('parent',)):
+        for info in self.run_act(act_names.PROCESS_LIST_ACT_NAME, ('parent', 'command_line')):
             if parent is not None and info.parent != parent or info.start is None:
                 continue
-            command = self.run_act('sys.process.command_line', info.pid, info.start)
-            if command and marker in command:
+            if info.command_line and marker in info.command_line:
                 out.append(info.pid)
         return out
 

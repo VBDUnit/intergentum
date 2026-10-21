@@ -5,16 +5,32 @@
 import sys
 import unittest
 
-from kernel.acts.model import ACT_RUN_AFTER, ATOMIC_ACT_RUN_AFTER, KIND_ATOMIC
+from kernel.acts.model import ACT_RUN_AFTER, ASYNC_ACT_RUN_AFTER, ATOMIC_ACT_RUN_AFTER, KIND_ATOMIC
 from kernel.rules import CheckContext
 from tests.stand.process_manager._support import MODULE, ProcessStandCase
 
 TOOLS = {'list_my_processes', 'list_processes', 'kill_my_process', 'kill_process', 'kill_my_process_tree',
          'kill_process_tree', 'set_priority', 'set_affinity'}
 ACTING = TOOLS - {'list_my_processes', 'list_processes'}
-ACTS = {'sys.process.parent', 'sys.process.kill', 'sys.process.priority', 'sys.process.affinity',
-        'sys.process.command_line'}
+ACTS = {'sys.process.parent'}
+#: Акты ядра, которыми модуль снимает и настраивает процесс по ручке (вместо своих прежних `sys.process.*`).
+KERNEL_ACTS = ('proc.terminate', 'proc.priority', 'proc.affinity')
 LINUX = sys.platform.startswith('linux')
+
+
+async def _terminate_without_soft(pid, start_token, hard=False, *, original):
+    """Затенение `proc.terminate_async` как на Windows: мягкого сигнала чужому процессу нет — отказ ядра «платформа
+    не умеет»; жёсткий — тело ядра."""
+    from kernel.acts.errors import ActRefusedRuntimeError
+    if not hard:
+        raise ActRefusedRuntimeError('proc.terminate: платформа не умеет — мягкое снятие')
+    return await original(pid, start_token, hard)
+
+
+async def _affinity_unsupported(pid, start_token, cpus, *, original):
+    """Затенение `proc.affinity_async` как на macOS: привязки к ядрам нет — отказ ядра «платформа не умеет»."""
+    from kernel.acts.errors import ActRefusedRuntimeError
+    raise ActRefusedRuntimeError('proc.affinity: платформа не умеет — привязки к ядрам нет')
 FOREIGN = 1     # init: не потомок процесса тестов
 
 
@@ -35,7 +51,10 @@ class RegistrationsTest(ProcessStandCase):
             act = self.act(name)
             self.assertEqual(act.kind, KIND_ATOMIC, name)
             self.assertIn('process', act.categories, name)
-            self.assertEqual('irreversible' in act.categories, name == 'sys.process.kill', name)
+            self.assertNotIn('irreversible', act.categories, name)
+            self.assertEqual(self.act(name).owner, MODULE, name)
+        for name in KERNEL_ACTS:
+            self.assertNotEqual(self.act(name).owner, MODULE, f'{name}: акт ядра, модуль его не затеняет')
         assertions = [a for a in self.kernel.rules.kernel_get_assertions_atomic() if a.owner == MODULE]
         self.assertEqual([(a.name, a.sync_allowed) for a in assertions], [('process.belongs_to_our_tree', True)])
         self.assert_no_warnings(self.kernel)
@@ -110,6 +129,19 @@ class KillTest(ProcessStandCase):
         self.assertFalse(self.alive(pid, token))
         self.assert_no_warnings(self.kernel)
 
+    async def test_platform_without_soft_signal_kills_hard_with_a_note(self):
+        """Мягкого снятия у платформы нет (Windows) — процесс снимается жёстко сразу, агенту — пометка, оператору —
+        тишина: это ответ платформы, не сбой."""
+        from tests._support.frames import as_module
+        with as_module('windows-like'):
+            self.kernel.acts.kernel_shadow_act_atomic('proc.terminate_async', _terminate_without_soft)
+        pid = await self.spawn()
+        token = self.token(pid)
+        answer = await self.call('kill_my_process', process=f'{pid}:{token}')
+        self.assertIn('no way to end the process softly', answer)
+        self.assertFalse(self.alive(pid, token))
+        self.assert_no_warnings(self.kernel)
+
     async def test_stubborn_child_is_killed_hard_after_grace(self):
         self.module_state.SETTINGS.kill.grace_seconds = 0.3
         pid = await self.spawn('stubborn')
@@ -163,15 +195,24 @@ class KillTest(ProcessStandCase):
 
     async def test_every_os_call_goes_through_acts(self):
         seen = []
-        for event in (ACT_RUN_AFTER, ATOMIC_ACT_RUN_AFTER):
+        for event in (ACT_RUN_AFTER, ATOMIC_ACT_RUN_AFTER, ASYNC_ACT_RUN_AFTER):
             self.subscribe(self.kernel, event, lambda payload: seen.append(payload.act), module='act-watcher')
         pid = await self.spawn()
         await self.call('kill_my_process', process=self.handle(pid))
-        for name in ('sys.process.kill', 'sys.process.parent', 'sys.process.start_token', 'sys.process.alive'):
+        for name in ('proc.terminate_async', 'sys.process.parent', 'sys.process.start_token', 'sys.process.alive'):
             self.assertIn(name, seen)
 
 
 class TuningTest(ProcessStandCase):
+    async def test_platform_without_affinity_answers_plainly(self):
+        from tests._support.frames import as_module
+        with as_module('mac-like'):
+            self.kernel.acts.kernel_shadow_act_atomic('proc.affinity_async', _affinity_unsupported)
+        pid = await self.spawn()
+        answer = await self.call('set_affinity', process=self.handle(pid), cores='0')
+        self.assertIn('not done: the operating system cannot do this', answer)
+        self.assert_no_warnings(self.kernel)
+
     async def test_priority_named_levels(self):
         pid = await self.spawn()
         self.assertIn('below_normal', await self.call('set_priority', process=self.handle(pid), priority='below_normal'))

@@ -8,11 +8,10 @@
 за время обхода у ещё живых членов ветки, подбираются одним повторным проходом, затем — отчёт, что осталось.
 
 Ожидание — секундомером ядра квантами с проверкой актуальности модуля (Правило 3), не голым сном."""
-import errno
-
+from kernel.acts import names as act_names
+from kernel.acts.errors import ActRefusedRuntimeError
 from kernel.notifications import SEVERITY_WARNING
 from modules.process_manager import handle, state, texts, tree
-from modules.process_manager.acts import process as acts
 from modules.process_manager.tools.common import ACT_META, CONTEXT, PROCESS, descriptor, reason_of, refuse_outside_tree, resolve
 
 #: Квант опроса «завершился ли»: процессу на мягкий сигнал нужны доли секунды, чаще спрашивать ОС незачем.
@@ -23,14 +22,22 @@ HARD_SETTLE_SECONDS = 2.0
 GONE, SOFT, HARD, FAILED, ALIVE = 'gone', 'soft', 'hard', 'failed', 'alive'
 
 
-def _signal(member, hard):
-    """Сигнал актом → `(доставлен ли, текст ошибки ОС | None, мягкого нет на платформе)`."""
+async def _signal(member, hard):
+    """Сигнал актом ядра `proc.terminate` → `(доставлен ли, текст ошибки | None, мягкого нет на платформе)`.
+
+    Отказ «платформа не умеет» на мягком сигнале — штатный исход (Windows: сигнала завершения чужому процессу у неё
+    нет), процесс снимется жёстко; на жёстком — причина неудачи. Аргументы проверены до вызова (ручка разобрана,
+    `hard` — булево), поэтому иного отказа у акта нет."""
     try:
-        return tree.act(acts.KILL_ACT).run(member.pid, member.start_token, hard).value, None, False
-    except OSError as error:
-        if not hard and error.errno == errno.ENOTSUP:
+        outcome = await tree.act(act_names.async_twin(act_names.PROC_TERMINATE_ACT_NAME)).run_async(
+            member.pid, member.start_token, hard)
+    except ActRefusedRuntimeError:
+        if not hard:
             return False, None, True
+        return False, texts.text('platform_cannot'), False
+    except OSError as error:
         return False, reason_of(error), False
+    return outcome.value, None, False
 
 
 async def _wait_gone(members, seconds):
@@ -59,9 +66,9 @@ async def _kill_members(members):
     for member in members:
         if grace <= 0:
             break
-        delivered, reason, unsupported = _signal(member, False)
+        delivered, reason, unsupported = await _signal(member, False)
         if unsupported:
-            no_soft = True          # у этого процесса мягкого способа нет (Windows без окон) — снимется жёстко
+            no_soft = True          # мягкого способа на платформе нет (Windows) — снимется жёстко
             continue
         if reason is not None:
             outcome[member] = (FAILED, reason)
@@ -75,7 +82,7 @@ async def _kill_members(members):
     for member in members:
         if member in outcome:
             continue
-        delivered, reason, _ = _signal(member, True)
+        delivered, reason, _ = await _signal(member, True)
         if reason is not None:
             outcome[member] = (FAILED, reason)
         elif delivered:

@@ -6,8 +6,9 @@
 «только свои» выражается утверждением над аргументом. Платформа не умеет — явный отказ: агент просил именно эту
 настройку, и молчаливое «как будто получилось» построило бы его дальнейшие действия на неправде."""
 from kernel.acts import names as act_names
+from kernel.acts.errors import ActRefusedRuntimeError
+from kernel.acts.results import PRIORITY_LEVELS
 from modules.process_manager import handle, texts, tree
-from modules.process_manager.acts import process as acts
 from modules.process_manager.tools.common import ACT_META, CONTEXT, PROCESS, argument, descriptor, reason_of, resolve
 
 CORES_SEPARATOR = ','
@@ -15,7 +16,7 @@ CORES_SEPARATOR = ','
 
 def _level(value):
     level = (value or '').strip().casefold().replace('-', '_').replace(' ', '_')
-    return level if level in acts.PRIORITY_LEVELS else None
+    return level if level in PRIORITY_LEVELS else None
 
 
 def _cores(value):
@@ -32,17 +33,20 @@ async def _tune(process, act_name, argument_value, done_text):
     if answer is not None:
         return answer
     try:
-        applied = tree.act(act_name).run(target.pid, target.start_token, argument_value).value
+        outcome = await tree.act(act_names.async_twin(act_name)).run_async(target.pid, target.start_token,
+                                                                          argument_value)
+    except ActRefusedRuntimeError:
+        return texts.text('tune_failed', reason=texts.text('platform_cannot'))      # macOS — привязки к ядрам нет
     except OSError as error:
         return texts.text('tune_failed', reason=reason_of(error))
-    return done_text(handle.to_text(target)) if applied else texts.variant('already_gone')
+    return done_text(handle.to_text(target)) if outcome.value else texts.variant('already_gone')
 
 
 async def set_priority(process, priority, context=None):
     level = _level(priority)
     if level is None:
-        return texts.text('bad_level', value=priority, known=', '.join(acts.PRIORITY_LEVELS))
-    return await _tune(process, acts.PRIORITY_ACT, level,
+        return texts.text('bad_level', value=priority, known=', '.join(PRIORITY_LEVELS))
+    return await _tune(process, act_names.PROC_PRIORITY_ACT_NAME, level,
                        lambda text: texts.text('priority_set', handle=text, level=level))
 
 
@@ -50,12 +54,12 @@ async def set_affinity(process, cores, context=None):
     chosen, total = _cores(cores)
     if chosen is None:
         return texts.text('bad_cores', value=cores, last=total - 1)
-    return await _tune(process, acts.AFFINITY_ACT, chosen,
+    return await _tune(process, act_names.PROC_AFFINITY_ACT_NAME, list(chosen),
                        lambda text: texts.text('affinity_set', handle=text, cores=', '.join(map(str, chosen))))
 
 
-PRIORITY = argument('priority', 'уровень: ' + ', '.join(acts.PRIORITY_LEVELS),
-                    'level: ' + ', '.join(acts.PRIORITY_LEVELS))
+PRIORITY = argument('priority', 'уровень: ' + ', '.join(PRIORITY_LEVELS),
+                    'level: ' + ', '.join(PRIORITY_LEVELS))
 CORES = argument('cores', 'номера ядер процессора через запятую, с нуля', 'comma-separated processor core numbers, from zero')
 
 TOOLS = (

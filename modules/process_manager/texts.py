@@ -39,8 +39,8 @@ FIXED = {
     'killed_soft': {'ru': 'процесс {handle} завершился по мягкому сигналу', 'en': 'process {handle} exited on the soft signal'},
     'killed_hard': {'ru': 'процесс {handle} не завершился за {grace} с и снят жёстко',
                     'en': 'process {handle} did not exit within {grace} s and was killed hard'},
-    'soft_unsupported': {'ru': 'мягко завершить процесс нечем (на Windows — у процесса нет окон) — снят жёстко',
-                         'en': 'there is no way to end the process softly (on Windows — it has no windows) — killed hard'},
+    'soft_unsupported': {'ru': 'мягко завершить процесс на этой платформе нечем — снят жёстко',
+                         'en': 'this platform has no way to end the process softly — killed hard'},
     'kill_failed': {'ru': 'процесс {handle} снять не удалось: {reason}', 'en': 'process {handle} could not be killed: {reason}'},
     'still_alive': {'ru': 'процесс {handle} всё ещё жив после жёсткого снятия', 'en': 'process {handle} is still alive after a hard kill'},
     'tree_summary': {'ru': 'ветка {handle}: снято {killed}, уже завершились {gone}, не удалось {failed}',
@@ -51,6 +51,7 @@ FIXED = {
     'priority_set': {'ru': 'приоритет процесса {handle}: {level}', 'en': 'priority of process {handle}: {level}'},
     'affinity_set': {'ru': 'процесс {handle} привязан к ядрам {cores}', 'en': 'process {handle} is bound to cores {cores}'},
     'tune_failed': {'ru': 'не сделано: {reason}', 'en': 'not done: {reason}'},
+    'platform_cannot': {'ru': 'операционная система этого не умеет', 'en': 'the operating system cannot do this'},
     # --- отказы по аргументам ---
     'bad_handle': {'ru': 'ручка процесса — «номер:жетон» из перечня процессов, получено «{value}»',
                    'en': 'a process handle is «number:token» from a process list, got «{value}»'},

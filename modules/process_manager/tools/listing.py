@@ -7,7 +7,6 @@
 Командные строки — только при `[list].include_command_line` (в чужой строке бывают ключи и токены)."""
 from kernel.notifications import SEVERITY_INFO
 from modules.process_manager import handle, state, texts, tree
-from modules.process_manager.acts import process as acts
 from modules.process_manager.tools.common import CONTEXT, OBSERVE_META, descriptor
 
 
@@ -17,9 +16,7 @@ def _handle_text(info):
 
 
 def _command(info):
-    if not state.SETTINGS.list.include_command_line or info.start is None:
-        return ''
-    command = tree.act(acts.COMMAND_LINE_ACT).run(info.pid, info.start).value
+    command = info.command_line if state.SETTINGS.list.include_command_line else None
     return texts.text('command_line', command=' '.join(command)) if command else ''
 
 
@@ -33,7 +30,7 @@ def _cut(tool, rows, total):
 
 
 async def _listing(tool, own_only):
-    infos = await tree.snapshot()
+    infos = await tree.snapshot(command_line=state.SETTINGS.list.include_command_line)
     if own_only:
         root = tree.own_pid()
         ordered = tree.descendants(infos, root)
