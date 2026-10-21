@@ -6,6 +6,7 @@
 Детектор не знает реестра тулов: `known(имя)` — вопрос «есть ли такой тул» от вызывающего (самолокализация без
 известного имени кандидата не даёт — защита от примеров данных). Выбор тула, похожесть и права — дальше по
 конвейеру. Неизменяем после сборки, читается из обработчиков без замков; на одном тексте исход всегда один."""
+import bisect
 import dataclasses
 import re
 
@@ -79,7 +80,7 @@ class Detector:
     def _segment(self, segment, thinking, known, budget, calls, attempts):
         text = segment.text
         zones = self._zones.map(text, thinking)
-        taken = []
+        taken = TakenSpans()
         found = []
         for localizer in self._localizers:
             self._localize(text, localizer, known, budget, taken, found, attempts, segment.index)
@@ -114,7 +115,7 @@ class Detector:
             start = at + len(localizer.open)
             end, close_len, defects = self._region_end(text, start, localizer)
             span = (at, end + close_len)
-            taken.append(span)
+            taken.add(span)
             region = text[start:end]
             try:
                 track, items = self._decode_region(region, localizer, known)
@@ -292,7 +293,7 @@ class Detector:
             except ParseFailure:
                 continue
             span = (at, end)
-            taken.append(span)
+            taken.add(span)
             found.append((span, None, [(name, arguments, defects)], 'react', None))
 
     # --- самолокализация ---
@@ -323,7 +324,7 @@ class Detector:
                 except ParseFailure:
                     continue
                 span = (at, stop)
-                taken.append(span)
+                taken.add(span)
                 found.append((span, None, [(name, arguments, defects + (Defect(MISSING_OPEN),))], track, None))
                 i = stop
 
@@ -350,7 +351,7 @@ class Detector:
                         index += 1
                         continue
                     span = (start, stop)
-                    taken.append(span)
+                    taken.add(span)
                     found.append((span, None, items, 'yaml', None))
                     index = end
                     continue
@@ -380,7 +381,7 @@ class Detector:
                 i = end
                 continue
             span = (at, end)
-            taken.append(span)
+            taken.add(span)
             found.append((span, None, items, 'json', None))
             i = end
 
@@ -398,7 +399,7 @@ class Detector:
             except ParseFailure:
                 continue
             span = (at, end)
-            taken.append(span)
+            taken.add(span)
             found.append((span, None, items, 'python', None))
 
     def _xml(self, text, known, budget, taken, found):
@@ -426,15 +427,44 @@ class Detector:
             except ParseFailure:
                 continue
             span = (at, stop)
-            taken.append(span)
+            taken.add(span)
             found.append((span, None, items, 'xml', None))
             i = stop
 
 
 # --- помощники ---
 
+class TakenSpans:
+    """Занятые участки сегмента — то, что уже стало вызовом или потугой: объединение полуинтервалов `[начало,
+    конец)`, хранимое непересекающимися отрезками по возрастанию. Участки вкладываются и перекрываются (самолокализация
+    начинает участок до уже найденного маркера), «внутри занятого» — по объединению. Проверка — двоичный поиск:
+    тысячи участков в сообщении не делают детекцию квадратичной. Живёт внутри одного вызова `detect`."""
+
+    __slots__ = ('_starts', '_ends')
+
+    def __init__(self):
+        self._starts = []
+        self._ends = []
+
+    def covers(self, position):
+        at = bisect.bisect_right(self._starts, position) - 1
+        return at >= 0 and position < self._ends[at]
+
+    def add(self, span):
+        start, end = span
+        if end <= start:
+            return
+        left = bisect.bisect_left(self._ends, start)            # первый отрезок, кончающийся не раньше начала
+        right = bisect.bisect_right(self._starts, end)           # первый отрезок, начинающийся позже конца
+        if left < right:
+            start = min(start, self._starts[left])
+            end = max(end, self._ends[right - 1])
+        self._starts[left:right] = [start]
+        self._ends[left:right] = [end]
+
+
 def _inside(taken, position):
-    return any(start <= position < end for start, end in taken)
+    return taken.covers(position)
 
 
 def _first_non_space(text):

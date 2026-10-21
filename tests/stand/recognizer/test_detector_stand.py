@@ -310,6 +310,31 @@ class LiveSamplesTest(DetectorCase):
         self.assertEqual(call.zone, self.model.ZONE_FENCE)
 
 
+class TakenSpansTest(DetectorCase):
+    """Занятые участки сообщения (что уже стало вызовом или потугой): проверка «позиция внутри занятого» — по
+    объединению участков, участки могут вкладываться и перекрываться (самолокализация начинает участок до уже
+    найденного маркера). Число участков не делает детекцию квадратичной."""
+
+    def test_membership_is_the_union_of_spans(self):
+        core = _code('detector.core')
+        taken = core.TakenSpans()
+        for span in ((10, 20), (30, 40), (5, 35), (50, 60), (60, 70), (100, 101)):
+            taken.add(span)
+        covered = {position for start, end in ((10, 20), (30, 40), (5, 35), (50, 60), (60, 70), (100, 101))
+                   for position in range(start, end)}
+        for position in range(0, 120):
+            self.assertEqual(taken.covers(position), position in covered, position)
+
+    def test_thousands_of_markers_finish(self):
+        report = self.detect('<tool_call>{}</tool_call>' * 7900)
+        self.assertEqual(report.calls, ())
+        self.assertEqual(len(report.attempts), 7900)
+
+    def test_thousands_of_bare_calls_finish(self):
+        report = self.detect('read_file("x") ' * 13000)
+        self.assertEqual(len(report.calls), 13000)
+
+
 class DeterminismTest(DetectorCase):
     def test_same_text_same_report(self):
         text = ('<think>x</think><tool_call>{"name": "read_file", "arguments": {"path": "a",}}</tool_call>\n'
