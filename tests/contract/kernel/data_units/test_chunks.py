@@ -49,28 +49,63 @@ class ChunkImmutabilityTest(UnitsContractCase):
         self.assertEqual(TextChunk('x').extension, 'txt', 'текст по умолчанию txt')
         self.assertTrue(kernel.is_alive())
 
-    def test_busy_tail_in_feed_gets_a_suffix_forever(self):
+    def test_busy_name_in_feed_gets_a_suffix_forever(self):
         kernel = self.make_units_kernel()
         acts = kernel.activities
         _, root = self.room(kernel)
 
         def named(text):
             return TextChunk(text, extension='txt', identifier=new_identifier_with_custom_tail(ChunkId, 'report'))
+
+        def name(mid):
+            return acts.kernel_get_message_atomic(root, mid).chunks_non_atomic()[0].visible_name
         with as_module('a'):
             first = acts.kernel_add_message_atomic(root, Message((named('1'),)))
             second = acts.kernel_add_message_atomic(root, Message((named('2'),)))
             third = acts.kernel_add_message_atomic(root, Message((named('3'),)))
-            names = [acts.kernel_get_message_atomic(root, mid).chunks_non_atomic()[0].visible_name for mid in (first, second, third)]
-            self.assertEqual(names, ['report.txt', 'report (2).txt', 'report (3).txt'])
-            # Удалили соседа — никто не переименовался, а новый занимает следующий номер, не освободившийся.
+            self.assertEqual([name(m) for m in (first, second, third)], ['report.txt', 'report (2).txt', 'report (3).txt'])
+            # Удалили соседа — никто не переименовался; его имя свободно, новый берёт наименьший свободный номер.
             acts.kernel_remove_message_atomic(root, second)
             fourth = acts.kernel_add_message_atomic(root, Message((named('4'),)))
-            self.assertEqual(acts.kernel_get_message_atomic(root, fourth).chunks_non_atomic()[0].visible_name, 'report (4).txt')
-            self.assertEqual(acts.kernel_get_message_atomic(root, third).chunks_non_atomic()[0].visible_name, 'report (3).txt')
+            self.assertEqual(name(fourth), 'report (2).txt')
+            self.assertEqual(name(third), 'report (3).txt')
             # Приписка — часть хвоста идентификатора навсегда, содержимое то же.
             copy = acts.kernel_get_message_atomic(root, fourth).chunks_non_atomic()[0]
-            self.assertEqual(custom_tail(copy.id), 'report (4)')
+            self.assertEqual(custom_tail(copy.id), 'report (2)')
             self.assertEqual(copy.text, '4')
+
+    def test_name_is_free_again_once_nobody_holds_it(self):
+        """Имя занято, пока его держит чанк ленты (решение архитектора 22.10): удалили — создаётся заново тем же."""
+        kernel = self.make_units_kernel()
+        acts = kernel.activities
+        _, root = self.room(kernel)
+
+        def named():
+            return TextChunk('x', extension='txt', identifier=new_identifier_with_custom_tail(ChunkId, 'x'))
+        with as_module('a'):
+            first = acts.kernel_add_message_atomic(root, Message((named(),)))
+            acts.kernel_remove_message_atomic(root, first)
+            again = acts.kernel_add_message_atomic(root, Message((named(),)))
+            self.assertEqual(acts.kernel_get_message_atomic(root, again).chunks_non_atomic()[0].visible_name, 'x.txt')
+            holder = acts.kernel_add_message_atomic(root, Message((named(), named())))
+            chunks = acts.kernel_get_message_atomic(root, holder).chunks_non_atomic()
+            self.assertEqual([c.visible_name for c in chunks], ['x (2).txt', 'x (3).txt'], 'в одном сообщении — тоже')
+            acts.kernel_remove_chunk_atomic(root, holder, 0)
+            third = acts.kernel_add_message_atomic(root, Message((named(),)))
+            self.assertEqual(acts.kernel_get_message_atomic(root, third).chunks_non_atomic()[0].visible_name,
+                             'x (2).txt', 'удалённый чанком из сообщения — тоже освободил имя')
+
+    def test_same_tail_with_another_extension_is_another_name(self):
+        """Имя — хвост и расширение вместе: `report.txt` и `report.pdf` в одной ленте — оба без приписки."""
+        kernel = self.make_units_kernel()
+        acts = kernel.activities
+        _, root = self.room(kernel)
+        with as_module('a'):
+            mid = acts.kernel_add_message_atomic(root, Message(tuple(
+                TextChunk('x', extension=ext, identifier=new_identifier_with_custom_tail(ChunkId, 'report'))
+                for ext in ('txt', 'pdf', 'txt'))))
+            names = [c.visible_name for c in acts.kernel_get_message_atomic(root, mid).chunks_non_atomic()]
+            self.assertEqual(names, ['report.txt', 'report.pdf', 'report (2).txt'])
 
     def test_text_chunk_has_no_body_reading_methods(self):
         chunk = TextChunk('t')

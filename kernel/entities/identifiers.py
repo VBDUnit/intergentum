@@ -60,8 +60,10 @@ def _encode_tail(text):
         raise ValueError('кастомный хвост — непустая строка')
     if '__' in text:
         raise ValueError(f'кастомный хвост не может содержать «__»: {text!r}')
-    if '.' in text:
-        raise ValueError(f'точка в кастомном хвосте запрещена (расширение — отдельное поле чанка): {text!r}')
+    if text.strip('.') == '':
+        # Точка внутри хвоста законна (`a.tar` + расширение `gz`, `v1.2` + `txt`): расширение — отдельное поле чанка,
+        # потребитель отрезает его по последней точке. Хвост из одних точек — это `.` и `..` путей, не имя.
+        raise ValueError(f'кастомный хвост из одних точек — не имя: {text!r}')
     for char in text:
         if char in CUSTOM_TAIL_FORBIDDEN or ord(char) < 32 or char == '\x7f':
             raise ValueError(f'символ {char!r} недопустим в именах файлов — кастомный хвост отвергнут: {text!r}')
