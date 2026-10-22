@@ -115,7 +115,7 @@ async def finish_existing(ctx, agent_id, task_text, attachments, *, author=None)
     return True
 
 
-def _aim(provider, model, generation_params):
+def aim(provider, model, generation_params):
     changes = dict(generation_params)
     for name, key in AIM:
         value = {'provider': provider, 'model': model}[name]
@@ -124,7 +124,7 @@ def _aim(provider, model, generation_params):
     return changes
 
 
-async def _adjust(ctx, agent_id, changes):
+async def adjust_async(ctx, agent_id, changes):
     """Регулировка инференса по процедуре 060 → заметка для ответа или `None`."""
     if not changes:
         return None
@@ -157,13 +157,13 @@ async def _create(role, task, provider, model, attachments, generation_params, e
         built = await assemble.build_async(ctx, role, {'task': task} if task else None, author=me_activity.id)
     except RoleBuildError as error:
         return await texts.say(ctx, 'refused_role', reason=error)
-    task_text = await _task_text(ctx, built, task) if task else None
+    task_text = await task_text_async(ctx, built, task) if task else None
     if existing is not None:
         await finish_existing(ctx, existing.id, task_text, attachments, author=me_activity.id)
         return await texts.say(ctx, 'created_before', agent=existing.id.value, role=built.name)
     start = built.messages + (extra.messages if extra is not None else ())
     agent_id = ctx.kernel_create_agent_activity_atomic(me_activity.room_id, AgentActivityParams(start_messages=start))
-    notes = [note for note in (await _adjust(ctx, agent_id, _aim(provider, model, params)),) if note]
+    notes = [note for note in (await adjust_async(ctx, agent_id, aim(provider, model, params)),) if note]
     if task or attachments:
         await finish_existing(ctx, agent_id, task_text, attachments, author=me_activity.id)
         answer = await texts.say(ctx, 'created', agent=agent_id.value, role=built.name)
@@ -176,7 +176,7 @@ async def _create(role, task, provider, model, attachments, generation_params, e
     return '\n'.join([answer] + notes)
 
 
-async def _task_text(ctx, built, task):
+async def task_text_async(ctx, built, task):
     """Текст задачи: `task_in_prose` — задача уже в прозе, будит нейтральное стартовое."""
     return await texts.say(ctx, 'start') if built.task_in_prose else task
 

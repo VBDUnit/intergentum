@@ -8,6 +8,11 @@
 лентами — функции состояния отдают `None`."""
 from modules.roles import schema, state
 
+#: Рождение агента — в том числе восстановленного при вливании снимка (доделка комнат `create_agent_room`).
+AGENT_CREATED = ('after_kernel_create_agent_activity_atomic', 'after_kernel_create_agent_room_atomic')
+SNAPSHOT_LOADING = 'snapshot_loading_atomic'
+SNAPSHOT_LOADED = 'snapshot_loaded_atomic'
+
 
 class RolesSettingsError(ValueError):
     """Значение настройки модуля ролей вне допустимых."""
@@ -36,10 +41,11 @@ def _public_functions(ctx):
 
 
 def _tools(ctx):
-    from modules.roles.tools import agents, roles
+    from modules.roles.tools import agent_room, agents, roles
     names = []
     for descriptor, body in roles.TOOLS + agents.TOOLS:
         names.append(ctx.kernel_register_tool_atomic(body=body, **descriptor).name)
+    names.append(ctx.kernel_register_agent_room_tool_atomic(**agent_room.TOOL).name)
     state.TOOLS = tuple(names)
 
 
@@ -50,6 +56,16 @@ def _request_handlers(ctx):
         (ASSIGN_KIND, requests.on_assign_request), (REVOKE_KIND, requests.on_revoke_request)))
 
 
+def _subscriptions(ctx):
+    from kernel.events import FORM_SYNC
+    from modules.roles.tools import agent_room
+    subscriptions = [ctx.kernel_subscribe_atomic(event, agent_room.on_agent_created, FORM_SYNC, 0)
+                     for event in AGENT_CREATED]
+    subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADING, agent_room.on_snapshot_loading, FORM_SYNC, 0))
+    subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, agent_room.on_snapshot_loaded, FORM_SYNC, 0))
+    state.SUBSCRIPTIONS = tuple(subscriptions)
+
+
 def init(ctx):
     state.reset()
     state.CTX = ctx
@@ -58,11 +74,14 @@ def init(ctx):
     _public_functions(ctx)
     _tools(ctx)
     _request_handlers(ctx)
+    _subscriptions(ctx)
     return None
 
 
 def unload(ctx):
     from kernel.tools import ToolInUseError
+    for subscription in state.SUBSCRIPTIONS:
+        ctx.kernel_unsubscribe_atomic(subscription)
     for handler in state.REQUEST_HANDLERS:
         ctx.kernel_unregister_request_handler_atomic(handler)
     for name in state.TOOLS:
