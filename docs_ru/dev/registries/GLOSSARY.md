@@ -7,7 +7,7 @@
 | Функции ядра | 323 |
 | Классы ядра | 30 |
 | Глобальные переменные ядерного сегмента | 5 |
-| Акты внешнего взаимодействия | 129 |
+| Акты внешнего взаимодействия | 131 |
 | Утверждения | 202 |
 | Эффекторы | 37 |
 | Тулы | 239 |
@@ -460,6 +460,7 @@ _`домен.объект.операция`_
 | `fs.volume.format` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `fs.volume.restore` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `fs.volume.update` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `global_settings.toml` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `hw.audio.play` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md, docs_ru/canon/architecture/modules/architecture_module_peripherals.md | — |  |
 | `hw.camera.capture` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md, docs_ru/canon/architecture/modules/architecture_module_peripherals.md | — |  |
 | `hw.devices.list` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md, docs_ru/canon/architecture/modules/architecture_module_peripherals.md | — |  |
@@ -502,6 +503,7 @@ _`домен.объект.операция`_
 | `proc.spawn` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `proc.terminate` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `proc.wait` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `settings.toml` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `shttp.request.send` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `shttp.server.begin` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `shttp.server.finish` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |

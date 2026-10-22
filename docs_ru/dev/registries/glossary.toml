@@ -415,6 +415,7 @@ act = [
     "fs.volume.format",
     "fs.volume.restore",
     "fs.volume.update",
+    "global_settings.toml",
     "hw.audio.play",
     "hw.camera.capture",
     "hw.devices.list",
@@ -457,6 +458,7 @@ act = [
     "proc.spawn",
     "proc.terminate",
     "proc.wait",
+    "settings.toml",
     "shttp.request.send",
     "shttp.server.begin",
     "shttp.server.finish",
@@ -2004,7 +2006,7 @@ module = [
 kernel_function = 323
 kernel_class = 30
 global_variable = 5
-act = 129
+act = 131
 assertion = 202
 effector = 37
 tool = 239
