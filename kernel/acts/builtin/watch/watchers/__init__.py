@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Наблюдатели изменений файлов для тел актов `block.watch.*` (концепт 010 «Меры защиты»; вердикт 1.6 п.6).
+"""Наблюдатели изменений файлов для тел актов `watch.*` (концепт 010 «Меры защиты»; вердикт 1.6 п.6).
 
 `FileSystemWatcherBase` — интерфейс: `add(path)`, `remove(path)`, `drain() → кортеж путей` (накопленные события
 без ожидания; `('*',)` — «пересканировать всё»: очередь ОС переполнилась), `close()`. Реализации по ОС —
@@ -132,13 +132,13 @@ class PollingWatcher(FileSystemWatcherBase):
 
 def _native_class():
     if sys.platform.startswith('linux'):
-        from kernel.acts.builtin.block.watchers.linux import InotifyWatcher
+        from kernel.acts.builtin.watch.watchers.linux import InotifyWatcher
         return InotifyWatcher
     if sys.platform == 'darwin' or 'bsd' in sys.platform:
-        from kernel.acts.builtin.block.watchers.bsd import KqueueWatcher
+        from kernel.acts.builtin.watch.watchers.bsd import KqueueWatcher
         return KqueueWatcher
     if sys.platform == 'win32':
-        from kernel.acts.builtin.block.watchers.windows import DirectoryChangesWatcher
+        from kernel.acts.builtin.watch.watchers.windows import DirectoryChangesWatcher
         return DirectoryChangesWatcher
     return None
 

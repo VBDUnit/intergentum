@@ -9,11 +9,12 @@ from kernel.modules.errors import (ModuleContextDeadError, ModuleContextTransfer
 from kernel.modules.manager import KernelModuleManager
 from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES,
                                   FUNCTION_NON_ATOMIC, LIFECYCLE_EVENTS, MODULE_LOADED, MODULE_LOADING,
-                                  MODULE_UNLOADED, MODULE_UNLOADING, OPTIONAL_FUNCTIONS, PREPARE_UNLOAD, PROTOCOL_FUNCTIONS,
+                                  MODULE_SETTINGS_CHANGED, MODULE_UNLOADED, MODULE_UNLOADING, OPTIONAL_FUNCTIONS, PREPARE_UNLOAD, PROTOCOL_FUNCTIONS,
                                   STATE_DISABLED,
                                   STATE_DISCOVERED, STATE_FAILED, STATE_LOADED, STATE_LOADING, STATE_UNLOADED, STATE_UNLOADING,
                                   STATES, SYSTEM_SHUTTING_DOWN, LoadReport, ModuleEventPayload, ModuleInfo,
-                                  ModuleManifest, ModulesPayload, ModulesTable, ModuleTableEntry,
+                                  ModuleManifest, ModuleSettingsChangedPayload, ModulesPayload, ModulesTable,
+                                  ModuleTableEntry,
                                   PublicFunctionInfo, SettingsStamp, SettingsText, SettingsWriteOutcome)
 from kernel.modules.protocol import ModuleContextProtocol
 
@@ -27,6 +28,7 @@ __all__ = (
     'OPTIONAL_FUNCTIONS', 'PREPARE_UNLOAD',
     'STATE_DISCOVERED', 'STATE_DISABLED', 'STATE_LOADING', 'STATE_FAILED', 'STATE_LOADED', 'STATE_UNLOADING', 'STATE_UNLOADED',
     'STATES', 'MODULE_LOADING', 'MODULE_LOADED', 'MODULE_UNLOADING', 'MODULE_UNLOADED', 'ALL_MODULES_LOADED',
-    'SYSTEM_SHUTTING_DOWN', 'LIFECYCLE_EVENTS', 'ModuleEventPayload', 'ModulesPayload', 'ModuleManifest',
+    'SYSTEM_SHUTTING_DOWN', 'LIFECYCLE_EVENTS', 'MODULE_SETTINGS_CHANGED', 'ModuleSettingsChangedPayload',
+    'ModuleEventPayload', 'ModulesPayload', 'ModuleManifest',
     'ModulesTable', 'ModuleTableEntry', 'ModuleInfo', 'PublicFunctionInfo', 'LoadReport',
 )

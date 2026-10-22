@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Машина прав (ТЗ 2.3 §2.9, арх модуля §5 п.2–4) — одна функция для вызова, каталога, публичных функций и утверждений.
+
+Сообщение-право опознаётся метой `type=tool`; под замком разбирается только шапка — имя тула и признак запрета
+(`tool`, `deny` — ключи верхнего уровня строгого YAML), без деревьев. Порядок решения: снимок всех прав по родословной
+одним восходящим поиском → отбор по имени (имя или алиас права резолвится в тул) → запрет где угодно — отказ → сильное
+в своей ленте — можно → только слабое (мета `extended_tool`): у тула `only_direct_resolution` — отказ, иначе сильное
+по родословной — можно, нет — отказ. Исключений нет: тулы каталога — под теми же правилами (вердикт Р16)."""
+import dataclasses
+
+from kernel.entities.chunks import TextChunk
+from kernel.entities.predicates import COND_EQUALS, MessagePredicate, SearchOptions
+from modules.recognizer.launch.common import EXTENDED_KEY, ONLY_DIRECT_KEY, TYPE_KEY, TYPE_TOOL, snapshot_meta
+
+ALLOWED = 'allowed'
+DENIED = 'denied'                                   # запрет на тул где угодно по родословной
+NO_RIGHT = 'no_right'                               # в своей ленте права на тул нет
+ONLY_DIRECT = 'only_direct'                         # только слабое право, а тулу нужно прямое сильное
+NO_STRONG = 'no_strong'                             # только слабое право, сильного по родословной нет
+
+HEADER_TOOL = 'tool'
+HEADER_DENY = 'deny'
+_TRUE = frozenset(('true', 'yes', 'on'))
+
+
+@dataclasses.dataclass(frozen=True)
+class Right:
+    """Сообщение-право из снимка: чья лента, сообщение (снимок), имя тула из шапки как написано, запрет, слабое,
+    в своей ли ленте."""
+    activity_id: object
+    message: object
+    tool: str
+    deny: bool
+    extended: bool
+    own: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class Verdict:
+    """Решение по тулу: `ALLOWED` или причина отказа; права снимка на этот тул (для функции-проверки и копий)."""
+    reason: str
+    rights: tuple
+
+    @property
+    def allowed(self):
+        return self.reason == ALLOWED
+
+
+def snapshot(ctx, activity_id):
+    """Когерентные снимки всех сообщений-прав по родословной (своя лента первой, ближние раньше)."""
+    found = ctx.kernel_collect_messages_ascending_atomic(
+        activity_id, MessagePredicate(meta_key=TYPE_KEY, meta_condition=COND_EQUALS, meta_value=TYPE_TOOL),
+        SearchOptions(backwards=True, snapshot=True))
+    out = []
+    for owner, message in found:
+        header = parse_header(text_of(message))
+        if header is None:
+            continue                                     # шапки нет — не право (битое сообщение не даёт и не запрещает)
+        tool, deny = header
+        meta = snapshot_meta(message)
+        out.append(Right(owner, message, tool, deny, meta.get(EXTENDED_KEY) is True, owner == activity_id))
+    return tuple(out)
+
+
+def parse_header(text):
+    """Шапка права: ключи верхнего уровня `tool` и `deny` → `(имя, запрет)` или `None`, если имени нет."""
+    tool = None
+    deny = False
+    for line in text.split('\n'):
+        if not line or line[0] in ' \t#-':
+            continue
+        key, colon, value = line.partition(':')
+        if not colon:
+            continue
+        value = value.split(' #', 1)[0].strip().strip('"\'')
+        key = key.strip()
+        if key == HEADER_TOOL and value:
+            tool = value
+        elif key == HEADER_DENY:
+            deny = value.lower() in _TRUE
+    return (tool, deny) if tool else None
+
+
+def decide(ctx, tool, rights, aliases):
+    """Решение по туле `tool` (сведения ядра) над снимком `rights`."""
+    mine = tuple(right for right in rights if _names(ctx, right.tool, aliases) == tool.name)
+    if any(right.deny for right in mine):
+        return Verdict(DENIED, mine)
+    allows = [right for right in mine if not right.deny]
+    if any(right.own and not right.extended for right in allows):
+        return Verdict(ALLOWED, mine)
+    if not any(right.own for right in allows):
+        return Verdict(NO_RIGHT, mine)
+    if dict(tool.meta).get(ONLY_DIRECT_KEY) is True:
+        return Verdict(ONLY_DIRECT, mine)
+    if any(not right.extended for right in allows):
+        return Verdict(ALLOWED, mine)
+    return Verdict(NO_STRONG, mine)
+
+
+def accessible(ctx, rights, aliases):
+    """Тулы, доступные по снимку (кандидаты нечёткого сопоставления, каталог): сведения ядра по имени."""
+    out = {}
+    for right in rights:
+        name = _names(ctx, right.tool, aliases)
+        if name is None or name in out:
+            continue
+        found = ctx.kernel_find_tool_atomic(name, False)
+        if found is not None and decide(ctx, found[0], rights, aliases).allowed:
+            out[name] = found[0]
+    return tuple(out[name] for name in sorted(out))
+
+
+def _names(ctx, written, aliases):
+    found = ctx.kernel_find_tool_atomic(written, aliases)
+    return found[0].name if found is not None else None
+
+
+def text_of(message):
+    """Текст снимка сообщения-права: текстовые чанки подряд."""
+    return ''.join(chunk.text for chunk in message.chunks if isinstance(chunk, TextChunk))

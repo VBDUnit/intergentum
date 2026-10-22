@@ -7,8 +7,8 @@
 Кольцо затухает на первом шаге; `emits=()` у всех подписок.
 
 Автор — как его видит инференс: `inference.author_override` затеняет поле автора (`view.author`); сообщение агента с
-пометкой `user` (замечание распознавателя) — реплика собеседника. Добавление: сообщение собеседника (не сам агент, не
-идущий чужой стрим) → гейт. Правка: заполнился ответ тула (`answer`,
+пометкой `user` (замечание распознавателя) — реплика собеседника. Добавление и вставка под сообщение (ответ
+распознавателя встаёт под вызовом): сообщение собеседника (не сам агент, не идущий чужой стрим) → гейт. Правка: заполнился ответ тула (`answer`,
 ≥ 1 чанк, автор — инструментальная активность) → сначала `finish_task` (агент завершён — генерации нет), иначе гейт;
 правки сообщений самого агента и чужих стримов — мимо. Повторная генерация по правке старого ответа (сжатие) отсекается
 правилом хвоста: запрос, кончающийся репликой агента, не отправляется. Рождение агента со стартовыми сообщениями
@@ -17,7 +17,7 @@
 Регулировки и справки (канон v26.57) генерацию не запускают. Правка текста регулировки чужой рукой — строгий разбор по
 шаблонам: совпал — значения обновляются; нет — WARNING `inference.adjust_broken`, метки сняты, сообщение — обычный
 текст. Своя правка (`inference_reset`) даёт тот же текст, что в значениях, — разбор совпадает, ничего не меняется."""
-from kernel.activities import FEED_EDITED, MessageChangePayload, added_messages, feed_changes
+from kernel.activities import FEED_EDITED, FEED_INSERTED, MessageChangePayload, added_messages, feed_changes
 from kernel.entities.activity import AgentActivity, ToolActivity
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_WARNING
@@ -33,15 +33,21 @@ def on_message_added(payload):
     if isinstance(payload, MessageChangePayload):
         return on_message_changed(payload)              # «заменить или добавить», ветка замены — правка (заполнение слота)
     for activity_id, message in added_messages(payload):
-        if view.is_own(message, activity_id):
-            continue                                     # автор — сам агент (с учётом затенения автора)
-        found, receiving = message.meta.find_visible(TOKEN_RECEIVING_KEY)
-        if found and receiving is True:
-            continue
-        if _labelled(message):
-            continue                                     # регулировка или справка — не реплика собеседника
-        gate.consider(state.CTX, activity_id)
+        if _wakes(message, activity_id):
+            gate.consider(state.CTX, activity_id)
     return None
+
+
+def _wakes(message, activity_id):
+    """Новое сообщение будит агента — реплика собеседника (вердикт Р26): автор по затенению — не сам агент, не чужой
+    недописанный стрим, не регулировка и не справка. Одно правило для добавления в конец и для вставки под сообщение
+    (ответ распознавателя на вызов — заполненный отказ, вопрос — встаёт под вызовом дверью «вставить после»)."""
+    if view.is_own(message, activity_id):
+        return False                                     # автор — сам агент (с учётом затенения автора)
+    found, receiving = message.meta.find_visible(TOKEN_RECEIVING_KEY)
+    if found and receiving is True:
+        return False
+    return not _labelled(message)                        # регулировка или справка — не реплика собеседника
 
 
 def _labelled(message):
@@ -74,6 +80,10 @@ def on_message_changed(payload):
     ctx = state.CTX
     for activity_id, change in feed_changes(payload):
         message = change.message
+        if change.kind == FEED_INSERTED and message is not None:
+            if _wakes(message, activity_id):
+                gate.consider(ctx, activity_id)
+            continue
         if change.kind != FEED_EDITED or message is None or view.is_own(message, activity_id):
             continue
         if message.meta.find_visible(regulations.ADJUST_KEY)[1] is True:

@@ -23,6 +23,9 @@ from sync import context as sync_context
 
 ATOMIC_MARKER = 'atomic'
 LONG_ATOMIC_MARKER = 'long_atomic'
+#: Чистая операция (ТЗ `TZ_kernel_tool_call_text`, решение архитектора 20.10): функция своих аргументов — замка не
+#: берёт, флагов не ставит, к подсистемам ядра не ходит; поэтому зовётся отовсюду, в том числе из-под замка.
+PURE_MARKER = 'pure'
 
 #: Категории, стоящие за гейтом (навык `kernel-lock` §4): акты кроме атомарных, ожидания примитивов, рендер,
 #: итеративный поиск по лентам, `_long_atomic`/`_async` из-под замка, фоновые задачи с ожиданием результата.
@@ -312,6 +315,21 @@ def atomic_operation(name):
         if not fn.__name__.endswith('_atomic') or fn.__name__.endswith('_long_atomic'):
             raise AtomicPostfixError(f'{fn.__qualname__}: @atomic_operation требует имя на _atomic (не _long_atomic)')
         return _wrap(fn, name, ATOMIC_MARKER, None)
+    return decorator
+
+
+def pure_operation(name):
+    """`@pure_operation("имя")` для чистых утилит ядра с постфиксом `_atomic`: замок не берётся — функция только от
+    своих аргументов (линтер `pure_operation_body` держит тело чистым). Имя — для диагностики и реестров."""
+    if not isinstance(name, str) or not name:
+        raise ValueError('имя чистой операции — непустая строка')
+
+    def decorator(fn):
+        if not fn.__name__.endswith('_atomic') or fn.__name__.endswith('_long_atomic'):
+            raise AtomicPostfixError(f'{fn.__qualname__}: @pure_operation требует имя на _atomic (не _long_atomic)')
+        fn.__fmaos_operation__ = PURE_MARKER
+        fn.__fmaos_operation_name__ = name
+        return fn
     return decorator
 
 

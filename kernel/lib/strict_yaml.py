@@ -21,6 +21,10 @@ _DOCUMENT_SEPARATOR = '---'
 _SPECIAL_LEADING = frozenset('&*[{!"\'%@`|>')
 
 
+#: Хвост блок-литерала (YAML «chomping»): `|-` — без перевода строки, `|` — один, `|+` — все.
+_STRIP, _CLIP, _KEEP = 'strip', 'clip', 'keep'
+
+
 class StrictYamlError(ValueError):
     """Текст вне строгого подмножества или неверная структура; `line` и `column` — с единицы."""
 
@@ -43,12 +47,11 @@ class _Line:
 
 def _scan(text):
     """Строки текста с отступом; комментарии и пустые строки выброшены (кроме содержимого блок-литералов —
-    их читатель берёт из `raw`)."""
+    их читатель берёт из `raw`). Таб в строке — не ошибка сканера: внутри блок-литерала это содержимое; таб в отступе
+    строки разметки ловит читатель (`_Reader.structural`)."""
     raw = text.split('\n')
     lines = []
     for number, line in enumerate(raw, 1):
-        if '\t' in line:
-            raise StrictYamlError('табуляция запрещена: отступы — пробелами', number, line.index('\t') + 1)
         stripped = line.strip()
         if not stripped or stripped.startswith('#'):
             continue
@@ -94,6 +97,13 @@ class _Reader:
     def peek(self):
         return self.lines[self.position] if self.position < len(self.lines) else None
 
+    @staticmethod
+    def structural(line):
+        """Строка разметки (ключ, элемент списка) не начинается с таба: отступы — только пробелами."""
+        if line.text.startswith('\t'):
+            raise StrictYamlError('табуляция запрещена: отступы — пробелами', line.number, line.indent + 1)
+        return line
+
     def take(self):
         line = self.lines[self.position]
         self.position += 1
@@ -101,7 +111,7 @@ class _Reader:
 
     def block(self, indent):
         """Узел на отступе `indent`: отображение или список — по первой строке."""
-        line = self.peek()
+        line = self.structural(self.peek())
         if line.text.startswith('- ') or line.text == '-':
             return self.sequence(indent)
         return self.mapping(indent)
@@ -112,6 +122,7 @@ class _Reader:
             line = self.peek()
             if line is None or line.indent < indent:
                 return out
+            self.structural(line)
             if line.indent > indent:
                 raise StrictYamlError('лишний отступ: строка не принадлежит ни одному ключу', line.number,
                                       line.indent + 1)
@@ -141,10 +152,8 @@ class _Reader:
 
     def value(self, value, line, indent):
         """Значение после `ключ:` — скаляр, блок-литерал или вложенный узел на следующих строках."""
-        if value in ('|', '|-'):
-            return self.literal(line, indent, keep_newline=value == '|')
         if value.startswith('|'):
-            raise StrictYamlError('блок-литерал — только «|» или «|-»', line.number, line.indent + 1)
+            return self.literal(line, indent, *_literal_header(value, line))
         if value:
             return _scalar(_strip_comment(value), line.number, line.indent + len(line.text) - len(value) + 1)
         following = self.peek()
@@ -158,6 +167,7 @@ class _Reader:
             line = self.peek()
             if line is None or line.indent < indent:
                 return out
+            self.structural(line)
             if line.indent > indent:
                 raise StrictYamlError('лишний отступ в списке', line.number, line.indent + 1)
             if not (line.text.startswith('- ') or line.text == '-'):
@@ -171,8 +181,8 @@ class _Reader:
                 else:
                     out.append('')
                 continue
-            if rest in ('|', '|-'):
-                out.append(self.literal(line, indent, keep_newline=rest == '|'))
+            if rest.startswith('|'):
+                out.append(self.literal(line, indent, *_literal_header(rest, line)))
                 continue
             if self.looks_like_pair(rest):
                 # Отображение внутри элемента: первая пара — на строке элемента, остальные — на отступе элемента + 2.
@@ -189,17 +199,19 @@ class _Reader:
         position = text.find(': ')
         return position > 0 and text[0] not in _SPECIAL_LEADING
 
-    def literal(self, line, indent, keep_newline):
-        """Блок-литерал: строки исходного текста с отступом больше `indent`, до первой не такой; общий отступ —
-        по первой строке содержимого; пустые строки внутри — содержимое."""
+    def literal(self, line, indent, chomp, step):
+        """Блок-литерал: строки исходного текста с отступом больше `indent`, до первой не такой. Отступ содержимого —
+        `indent + step` по индикатору (`|2`), без него — по первой непустой строке; строка из одних пробелов длиннее
+        отступа — содержимое. Хвост: `-` — без перевода строки, по умолчанию — один, `+` — все, как написаны."""
         start = line.number                      # номер строки с «|» (с единицы)
         content = []
         number = start
-        content_indent = None
+        content_indent = indent + step if step else None
         while number < len(self.raw):
             raw = self.raw[number]
             if raw.strip() == '':
-                content.append('')
+                keep = content_indent is not None and len(raw) > content_indent
+                content.append(raw[content_indent:] if keep else '')
                 number += 1
                 continue
             current = len(raw) - len(raw.lstrip(' '))
@@ -211,13 +223,33 @@ class _Reader:
                 break
             content.append(raw[content_indent:])
             number += 1
+        lines = len(content)
         while content and content[-1] == '':
             content.pop()
         # Сдвинуть позицию читателя за строки, вошедшие в литерал.
-        while self.position < len(self.lines) and self.lines[self.position].number <= number:
+        last = start + lines
+        while self.position < len(self.lines) and self.lines[self.position].number <= last:
             self.position += 1
+        if chomp == _KEEP:
+            return '\n'.join(content + [''] * (lines - len(content))) + ('\n' if lines else '')
         text = '\n'.join(content)
-        return text + '\n' if keep_newline and content else text
+        return text + '\n' if chomp == _CLIP and content else text
+
+
+def _literal_header(value, line):
+    """Заголовок блок-литерала `|` + необязательные индикатор отступа (цифра 1–9) и хвоста (`-`, `+`) в любом
+    порядке → `(хвост, шаг отступа или 0)`; комментарий после — допустим."""
+    body = _strip_comment(value)[1:]
+    chomp, step = _CLIP, 0
+    for ch in body:
+        if ch in '-+' and chomp == _CLIP:
+            chomp = _STRIP if ch == '-' else _KEEP
+        elif ch in '123456789' and not step:
+            step = int(ch)
+        else:
+            raise StrictYamlError(f'заголовок блок-литерала «{value}»: после «|» — только цифра отступа и «-» или «+»',
+                                  line.number, line.indent + 1)
+    return chomp, step
 
 
 def loads(text):
@@ -227,8 +259,9 @@ def loads(text):
     documents = []
     chunk = []
     parts = []
-    for line in text.split('\n'):
-        if line.strip() == _DOCUMENT_SEPARATOR:
+    source = text[:-1] if text.endswith('\n') else text    # за последним переводом строки строки нет
+    for line in source.split('\n'):
+        if line.rstrip() == _DOCUMENT_SEPARATOR:            # разделитель — с нулевой колонки, как в YAML
             parts.append('\n'.join(chunk))
             chunk = []
         else:
@@ -267,15 +300,24 @@ def _needs_literal(text, typed):
 
 
 def _literal(text, indent):
+    """Блок-литерал без потерь: хвост — `|-` (без перевода строки), `|` (один), `|+` (больше одного); индикатор
+    отступа (`|2`) — когда первую строку содержимого начинают пробелы или есть строка из одних пробелов, иначе общий
+    отступ значения читатель принял бы за отступ блока."""
     pad = ' ' * indent
-    if text.endswith('\n'):
-        head, body = '|', text[:-1]
+    if not text.endswith('\n'):
+        chomp, body = '-', text
+    elif text.endswith('\n\n') or text == '\n':
+        chomp, body = '+', text[:-1]
     else:
-        head, body = '|-', text
-    lines = [head]
-    for line in body.split('\n'):
-        lines.append(pad + line if line else '')
-    return '\n'.join(lines)
+        chomp, body = '', text[:-1]
+    lines = body.split('\n')
+    first = next((line for line in lines if line), '')
+    marked = first[:1].isspace() or any(line and not line.strip() for line in lines)
+    head = '|' + (str(_INDENT_STEP) if marked else '') + chomp
+    out = [head]
+    for line in lines:
+        out.append(pad + line if line else '')
+    return '\n'.join(out)
 
 
 def _scalar_text(value, indent, typed=True):

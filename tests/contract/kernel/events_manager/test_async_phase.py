@@ -239,3 +239,53 @@ class AttachOutsideLoopTest(EventsContractCase):
         with self.assertRaises(RuntimeError):
             kernel.kernel_attach_event_loop_non_atomic()
         self.assertIsNone(kernel.event_loop)
+
+
+class TaskBoundaryEchoTest(EventsAsyncContractCase):
+    """Анти-эхо — про текущее исполнение (арх 050 §3.1; навык `event-handlers` §7): кадры ниже кадра «задача» —
+    происхождение задачи, не исполнение. Обработчик, поставивший задачу, событие из неё получает: так тело тула,
+    запущенного обработчиком распознавателя, печатает вызов, и распознаватель его видит."""
+
+    async def test_event_from_a_task_spawned_by_the_handler_reaches_it(self):
+        from kernel.tasks import spawn_detached_kernel_task
+        kernel = self.make_events_kernel()
+        kernel.kernel_attach_event_loop_non_atomic()
+        seen = []
+        spawned = []
+
+        async def from_task():
+            return kernel.events.kernel_emit_non_atomic(FREE, Note(text='from_task'))
+
+        def echoing(payload):
+            seen.append(payload.text)
+            if payload.text == 'root':
+                spawned.append(spawn_detached_kernel_task(from_task, name='echo:offspring', loop=kernel.event_loop,
+                                                          kernel=kernel))
+
+        with as_module('echo'):
+            kernel.events.kernel_subscribe_atomic(FREE, echoing, FORM_SYNC)
+        kernel.events.kernel_emit_non_atomic(FREE, Note(text='root'))
+        result = await spawned[0].result_async(deadline_sanity(), QUANTUM)
+        self.assertEqual(seen, ['root', 'from_task'])
+        self.assertEqual(result.echoes, ())
+        self.assert_no_warnings(kernel)
+
+    async def test_echo_above_the_task_frame_still_holds(self):
+        # Асинхронный обработчик — тоже задача, но его кадр выше кадра «задача»: своё порождение он не получает.
+        kernel = self.make_events_kernel()
+        kernel.kernel_attach_event_loop_non_atomic()
+        seen = []
+        offspring = {}
+
+        async def echoing(payload):
+            seen.append(payload.text)
+            if payload.text == 'root':
+                offspring['result'] = kernel.events.kernel_emit_non_atomic(FREE, Note(text='offspring'))
+
+        with as_module('echo'):
+            kernel.events.kernel_subscribe_atomic(FREE, echoing, FORM_ASYNC_TASK)
+        result = kernel.events.kernel_emit_non_atomic(FREE, Note(text='root'))
+        for task in result.tasks:
+            await task.result_async(deadline_sanity(), QUANTUM)
+        self.assertEqual(seen, ['root'])
+        self.assertEqual(offspring['result'].echoes, ('echo',))

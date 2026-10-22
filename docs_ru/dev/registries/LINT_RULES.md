@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 61. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
+Правил: 62. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать.
 
 | Правило | Уровень | Области | Источник канона | Что запрещает |
 |---|---|---|---|---|
@@ -61,6 +61,7 @@
 | `postfix_decorator_match` | ошибка | `kernel/`, `kernel/acts/builtin/` | architecture_040_kernel §2 (декоратор atomic_operation; З-10) | постфикс и декоратор расходятся: лок берёт декоратор, а не руки — одна точка правды |
 | `print_or_logging` | ошибка | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `modules/lib/`, `launch/` | discipline_plate п.8 (оповещения ядра вместо print/логов; логгера в системе нет) | print или logging в коде системы: логгера в системе нет, есть оповещения ядра с кодом |
 | `private_atomic_decorator` | ошибка | `kernel/`, `kernel/acts/builtin/` | architecture_040_kernel §2 (декоратор atomic_operation; З-10) | приватная функция с постфиксом _atomic / _long_atomic без декоратора своего класса: постфикс обещает замок, замок берёт декоратор — и у приватных тоже |
+| `pure_operation_body` | ошибка | `kernel/`, `kernel/acts/builtin/` | TZ_kernel_tool_call_text (решение архитектора 20.10: чистая утилита ядра — _atomic без замка) | чистая операция ходит в ядро: тело @pure_operation — только от своих аргументов и либ ядра, без self и kernel_* |
 | `sync_private_access` | ошибка | `kernel/`, `kernel/acts/builtin/`, `modules/` | architecture_006_sync_primitives §5 (составные операции — методами коллекции, никогда замком снаружи) | приватное поле коллекции или замка слоя снаружи слоя: нет нужного метода — расширение слоя с contract-тестом, не обход |
 | `sync_world_outside_provider` | ошибка | `sync/` | architecture_006_sync_primitives «Межпроцессный этаж» / вердикт по вопросу 6 второго ревью (мир — поставщиком) | сведения о мире (pid, живость процесса, жетон старта, часы heartbeat) примитив слоя спрашивает у поставщика World, данного при создании; прямые вопросы к ОС — только в sync/os_world.py и sync/processes.py |
 | `tests_outside_world` | ошибка | `tests/` | general-coding §13.3 п.3 (внешний мир и в тестах только через акты) / discipline_plate п.6 / ТЗ 1.15ж пакет 6.20 | прямой внешний мир в тесте: файлы, время, pid, окружение, процессы, случайность, сеть — только актами ядра либо помощниками из tests/_support/ (прямой внешний мир в tests/ живёт лишь в tests/_support/ и стендах tests/stand/; тесты не образец: копировать код из tests/ в ядро и модули запрещено) |

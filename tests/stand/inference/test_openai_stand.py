@@ -112,7 +112,7 @@ class NativeCallsTest(OpenAIStandCase):
         self.assertEqual([self.field_of(c) for c in chunks], ['tool_calls', 'tool_calls'])
         self.assertEqual([self.chunk_meta(c, 'inference.call_id') for c in chunks], ['call_a1992', 'call_b0905'])
         with as_module(TESTER):
-            expected = self.kernel.tools.kernel_format_tool_call_non_atomic('read_file', (('path', 'a.txt'),))
+            expected = self.kernel.kernel_generate_tool_call_text_atomic('read_file', (('path', 'a.txt'),))
         self.assertEqual(chunks[0].text, expected, 'байт-в-байт с печатью ядра')
 
 

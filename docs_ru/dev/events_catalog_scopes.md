@@ -15,7 +15,7 @@
 | **Ленты и активности (040 §4)** |||||
 | 1 | перед добавлением сообщения | `kernel_add_message_atomic`, пачечная вставка, вставка после якоря | под замком | да | мутация ленты — атомарная операция |
 | 2 | после добавления сообщения | те же | под замком | — | эмит в конце той же атомарной операции |
-| 3 | перед изменением сообщения | `kernel_replace_message_content_atomic`, `kernel_append_chunk_atomic` / `kernel_insert_chunk_at_atomic` / `kernel_remove_chunk_atomic` / `kernel_attach_chunk_by_id_atomic`, операции меты сообщения — `kernel_change_message_meta_atomic` (дверь привязки `Meta`, 1.7) | под замком | да | у каждой операции своя производная пара; нагрузка общая — `MessageChangePayload` с флагами `data_changed`/`meta_changed` |
+| 3 | перед изменением сообщения | `kernel_replace_message_content_atomic`, `kernel_append_chunk_atomic` / `kernel_insert_chunk_at_atomic` / `kernel_remove_chunk_atomic` / `kernel_attach_chunk_by_id_atomic`, «сравнить и заменить» (v26.62: `kernel_compare_exchange_message_content_atomic`, `kernel_compare_exchange_message_content_and_meta_atomic`, `kernel_exchange_message_content_atomic`, `kernel_exchange_message_content_and_meta_atomic` — четыре пары, все в `MESSAGE_CHANGED_EVENTS`), операции меты сообщения — `kernel_change_message_meta_atomic` (дверь привязки `Meta`, 1.7) | под замком | да | у каждой операции своя производная пара; нагрузка общая — `MessageChangePayload` с флагами `data_changed`/`meta_changed` |
 | 4 | после изменения сообщения (`data_changed`/`meta_changed`) | те же | под замком | — | |
 | 5 | перед удалением сообщения | `kernel_remove_message_atomic` | под замком | да | |
 | 6 | после удаления сообщения | тот же | под замком | — | |
@@ -75,6 +75,7 @@
 | **Настройки ядра извне (ТЗ 1.15е-0 §3)** |||||
 | 36 | настройки ядра сейчас изменятся (`config_changing_atomic`) | `kernel_config_async` до записи файла | под замком | да | нагрузка: пары «имя, значение» без `fixed`, инициатор из контекста; вето — отказ целиком с причиной (права решает модуль безопасности) |
 | 37 | настройки ядра изменены (`config_changed_atomic`) | `kernel_config_async` после записи, под замком | под замком | нет | нагрузка: пары, применено сразу (`live`), после перезапуска (`restart`), записано ли в файл |
+| 37а | файл настроек модуля или ядра изменился (`module_settings_changed_atomic`) | такт наблюдателя настроек менеджера модулей (правка руками или запись дверью ядра) | под замком | нет | нагрузка `ModuleSettingsChangedPayload`: `module` (`kernel` — `global_settings.toml`), `values` — новые значения без секций ядра, `changed` — ключи `секция.ключ`, `validated(schema)`; ядро копию модуля не подменяет — модуль принимает дверью `kernel_accept_module_settings_atomic`; `[tool_timeouts]` и файл ядра ядро применяет само до события; паспорт `[module]` изменён или TOML битый — WARNING, события нет (ТЗ `TZ_kernel_settings_live` К3) |
 
 * - горячая выгрузка модуля пока заморожена, но событие пусть будет
  

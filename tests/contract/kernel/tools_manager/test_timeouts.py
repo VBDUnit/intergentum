@@ -75,7 +75,9 @@ class TimeoutsTest(ToolsAsyncContractCase):
         self.gate.append(True)
         await self.wait_gone(self.kernel, children[0].activity_id)
 
-    async def test_operator_override_applies_to_new_calls_only(self):
+    async def test_operator_override_applies_to_new_and_running_calls(self):
+        """Решение архитектора 21.10 (ТЗ `TZ_kernel_settings_live` К4): переопределение оператора действует и на новые
+        вызовы, и на уже работающие — срок пересчитывается, прошедшее время сохраняется."""
         self.register(self.kernel, 'short', self.waiting, default_timeout=0, module='m')
         first = self.launch(self.kernel, self.root, 'short')
         self.kernel.tools.set_module_timeout_overrides('m', {'short': 1})
@@ -84,6 +86,4 @@ class TimeoutsTest(ToolsAsyncContractCase):
         self.assertEqual(self.kernel.tools.kernel_get_tool_info_atomic('short').effective_timeout, 1)
         second = self.launch(self.kernel, self.root, 'short')
         await self.wait_gone(self.kernel, second, seconds=5)
-        self.assertTrue(self.kernel.activities.kernel_activity_exists_atomic(first), 'живой доживает со старым')
-        self.gate.append(True)
-        await self.wait_gone(self.kernel, first)
+        await self.wait_gone(self.kernel, first, seconds=5)

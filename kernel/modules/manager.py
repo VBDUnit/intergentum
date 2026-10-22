@@ -33,7 +33,9 @@ from kernel.lib.settings_text import join_text, parse_toml, split_text
 from kernel.lib.toml_update import TomlUpdateError
 from kernel.lib.validation import ValidationError, validate
 from kernel.integrity import IntegrityChecker, digest
+from kernel.acts import names as act_names
 from kernel.modules import discovery, loader
+from kernel.modules.settings_watch import SettingsWatcher
 from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPTURE_CONTEXT, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
                                     JOURNAL_REQUEST_HANDLER, JOURNAL_RUN_HOLD, JOURNAL_ACT_BLOCK, JOURNAL_STDIO_HANDLE,
                                     JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
@@ -42,7 +44,7 @@ from kernel.modules.errors import (ModuleContextTransferError, ModuleLoadError, 
                                    ModuleSettingsError, ModuleUnloadingError, ModulesAlreadyLoadedError,
                                    PublicFunctionClassError, PublicFunctionNotFoundError,
                                    PublicFunctionRegistrationError)
-from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES, PREPARE_UNLOAD, SettingsStamp, SettingsText, SettingsWriteOutcome,
+from kernel.modules.model import (ALL_MODULES_LOADED, KERNEL_SETTINGS_TARGET, MODULE_SETTINGS_CHANGED, ModuleSettingsChangedPayload, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES, PREPARE_UNLOAD, SettingsStamp, SettingsText, SettingsWriteOutcome,
                                   FUNCTION_NON_ATOMIC, KERNEL_SECTIONS, MODULE_LOADED, MODULE_LOADING,
                                   MODULE_UNLOADED, MODULE_UNLOADING, SETTINGS_FILE, STATE_DISABLED, STATE_DISCOVERED, STATE_LOADING,
                                   STATE_FAILED, STATE_LOADED, STATE_MISSING, STATE_UNLOADED, STATE_UNLOADING, STATES,
@@ -164,10 +166,14 @@ class KernelModuleManager(KernelSubsystem):
         self._calls_changed = AsyncAutoResetEvent(name='modules.calls_changed')
         #: Записи `settings.toml` модулей — одна процедура с замком на путь (ТЗ 1.15ж, пакет 1.12).
         self._settings_files = TomlFileUpdater(kernel, 'modules.settings_files')
+        #: Наблюдатель файлов настроек (ТЗ `TZ_kernel_settings_live` К3): изменение → событие, решает модуль.
+        self._settings_watch = SettingsWatcher(kernel, self._settings_files, self._settings_file_changed_async,
+                                               self._notify)
 
     # --- сборка ---
 
     def _start(self):
+        self._settings_watch.bind_acts()
         self._kernel.events.set_owner_criticality_resolver(self._is_critical)
         errors = self._kernel.errors_or_none
         if errors is not None:
@@ -190,7 +196,12 @@ class KernelModuleManager(KernelSubsystem):
                                                       changes=tuple(changes)), self._notify, 'modules.veto_ignored')
         return result
 
+    def _on_event_loop_attached(self, loop):
+        self._settings_watch.start(loop)
+        return 0
+
     def _shutdown(self):
+        self._settings_watch.stop()
         if meta_route(CARRIER_MODULE) == self.kernel_change_module_meta_atomic:
             set_meta_route(CARRIER_MODULE, None)
         loaded = [record.name for record in self._registry.values() if record.state == STATE_LOADED]
@@ -260,8 +271,85 @@ class KernelModuleManager(KernelSubsystem):
         report = self._run_passes(records, fatal)
         if fatal:
             raise ModuleLoadError(fatal)
+        self._watch_settings(records)
         self._finish_loading_atomic()
         return report
+
+    # --- настройки на ходу (ТЗ `TZ_kernel_settings_live` К3; решение архитектора 21.10) ---
+
+    def _watch_settings(self, records):
+        """Поставить под наблюдение файлы настроек загруженных модулей и файл ядра (если у процесса он есть); с чем
+        сравнивать — с тем, что прочитано при загрузке (у ядра — прочитать сейчас)."""
+        exists = self._kernel.acts.kernel_get_act_atomic(act_names.FS_FILE_EXISTS_ACT_NAME)
+        for record in records.values():
+            path = os.path.join(record.path, SETTINGS_FILE)
+            if record.state == STATE_LOADED and exists.run(path).value:
+                self._settings_watch.watch(path, record.name, copy.deepcopy(record.settings))
+        launch = self._kernel.launch_configuration
+        path = launch.settings_path if launch is not None else None
+        if path is not None and exists.run(path).value:
+            data = self._kernel.acts.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME).run(path).value
+            values, failure = parse_toml(split_text(bytes(data))[0])
+            if failure is None:
+                self._settings_watch.watch(path, None, values)
+
+    async def _settings_file_changed_async(self, target, values, previous):
+        """Файл изменился и разобран: у ядра — применить своё (`KernelConfig`), затем событие; у модуля — под замком."""
+        if target is None:
+            await self._kernel.config.apply_file_values_async(values)
+            self._kernel_settings_changed_atomic(values, previous)
+        else:
+            self._module_settings_changed_atomic(target, values, previous)
+
+    @atomic_operation('modules.kernel_settings_changed')
+    def _kernel_settings_changed_atomic(self, values, previous):
+        changed = tuple(sorted(_changed_keys(previous, values)))
+        self._kernel.events.kernel_emit_atomic(MODULE_SETTINGS_CHANGED, ModuleSettingsChangedPayload(
+            module=KERNEL_SETTINGS_TARGET, values=copy.deepcopy(values), changed=changed))
+
+    @atomic_operation('modules.module_settings_changed')
+    def _module_settings_changed_atomic(self, name, values, previous):
+        """Файл модуля изменился: паспорт `[module]` — только перезапуском (WARNING, ничего не применяется);
+        `[tool_timeouts]` — ядра, применяется сразу; остальное — событием, копию модуль подменит сам («принял»)."""
+        record = self._registry.get(name.casefold())
+        if record is None or record.state != STATE_LOADED:
+            return
+        if values.get('module', {}) != record.settings.get('module', {}):
+            self._notify(SEVERITY_WARNING, 'modules.settings_passport_changed',
+                         f'в настройках модуля «{name}» изменена секция [module] — паспорт модуля меняется только '
+                         f'перезапуском; изменения файла не применены')
+            return
+        timeouts = values.get('tool_timeouts', {})
+        if timeouts != record.tool_timeouts:
+            try:
+                timeouts = discovery.tool_timeouts_of(values)
+            except ValueError as error:
+                self._notify(SEVERITY_WARNING, 'modules.settings_timeouts_rejected',
+                             f'настройки модуля «{name}»: {error} — прежние таймауты тулов остаются')
+            else:
+                record.tool_timeouts = dict(timeouts)
+                record.settings['tool_timeouts'] = dict(timeouts)
+                self._kernel.tools.set_module_timeout_overrides(name, timeouts)
+        own_before = {key: value for key, value in previous.items() if key not in KERNEL_SECTIONS}
+        own_after = {key: value for key, value in values.items() if key not in KERNEL_SECTIONS}
+        changed = tuple(sorted(_changed_keys(own_before, own_after)))
+        if changed:
+            self._kernel.events.kernel_emit_atomic(MODULE_SETTINGS_CHANGED, ModuleSettingsChangedPayload(
+                module=name, values=copy.deepcopy(own_after), changed=changed))
+
+    @atomic_operation('modules.accept_settings')
+    def kernel_accept_module_settings_atomic(self, name, values):
+        """Модуль принял новые значения своих настроек (обычно — из события изменения файла): копия ядра, которую
+        отдаёт `kernel_get_module_settings_atomic`, становится ими; секции ядра (`[module]`, `[tool_timeouts]`)
+        остаются ядра."""
+        record = self._record(name)
+        if not isinstance(values, dict):
+            raise ModuleSettingsError(f'настройки модуля «{name}»: принимается словарь значений, получено '
+                                      f'{type(values).__name__}')
+        kept = {key: value for key, value in record.settings.items() if key in KERNEL_SECTIONS}
+        accepted = {key: copy.deepcopy(value) for key, value in values.items() if key not in KERNEL_SECTIONS}
+        accepted.update(kept)
+        record.settings = accepted
 
     @atomic_operation('modules.register_records')
     def _register_records_atomic(self, candidates, winners):
@@ -806,8 +894,9 @@ class KernelModuleManager(KernelSubsystem):
 
     async def kernel_update_module_settings_async(self, name, changes):
         """Заменить значения `settings.toml` модуля по месту (ТЗ §1 п.7) актами от имени вызывающего
-        (`kernel/toml_file.py`: замок на путь, временный файл и переименование); кеш менеджера обновляется под тем же
-        замком — в порядке записей; секции ядра (`[module]`, `[tool_timeouts]`) не пишутся."""
+        (`kernel/toml_file.py`: замок на путь, временный файл и переименование); копию модуля ядро не подменяет —
+        запись ловит наблюдатель настроек, и модуль решает по событию (К3); секции ядра (`[module]`,
+        `[tool_timeouts]`) не пишутся."""
         record = self._record(name)
         changes = dict(changes)
         for section, key in changes:
@@ -815,8 +904,7 @@ class KernelModuleManager(KernelSubsystem):
                 raise ModuleSettingsError(f'секция [{section}] принадлежит ядру — через настройки модуля не пишется')
         path = os.path.join(record.path, SETTINGS_FILE)
         try:
-            await self._settings_files.update_async(path, changes,
-                                                    after=lambda: self._settings_updated_atomic(record, changes))
+            await self._settings_files.update_async(path, changes)
         except TomlUpdateError as error:
             raise ModuleSettingsError(f'настройки модуля «{name}»: {error}') from None
 
@@ -888,19 +976,8 @@ class KernelModuleManager(KernelSubsystem):
                 now = self._settings_stamp(path, bom, newline)
                 if not expect.same_file(now):
                     raise SettingsChangedError(f'файл настроек «{path}» изменился с момента чтения — запись отменена', now)
-        info = await self._settings_files.write_bytes_async(path, join_text(text, bom, newline), check=check,
-                                                            after=lambda: self._settings_replaced_atomic(record, values))
+        info = await self._settings_files.write_bytes_async(path, join_text(text, bom, newline), check=check)
         return SettingsWriteOutcome(target, SettingsStamp(info.size, info.modified, bom, newline), (), pending, ())
-
-    @atomic_operation('modules.settings_replaced')
-    def _settings_replaced_atomic(self, record, values):
-        record.settings = copy.deepcopy(values)
-
-    @atomic_operation('modules.settings_updated')
-    def _settings_updated_atomic(self, record, changes):
-        for (section, key), value in changes.items():
-            target = record.settings.setdefault(section, {}) if section else record.settings
-            target[key] = list(value) if isinstance(value, tuple) else value
 
     # --- публичные функции (арх 060 «Публичные функции модуля») ---
 

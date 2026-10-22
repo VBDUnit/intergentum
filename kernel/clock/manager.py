@@ -4,7 +4,7 @@
 
 Зачем. Время — внешний мир, его ядро узнаёт только актами `sys.time.*`, а тело тула без флага внешнего взаимодействия
 актов не зовёт вовсе (В1: «атомарный акт» не значит «безобидный»). При этом сроки нужны всем: таймаут ожидания,
-прогресс «прошло N из M секунд», интервал правки сообщения. Решение — ядро само раз в период зовёт акты времени и кладёт
+прогресс «прошло N из M секунд», интервал правки сообщения, календарное «сейчас» для проверок по дате. Решение — ядро само раз в период зовёт акты времени и кладёт
 результат в одно поле; читатели берут поле без актов. Объявленная точность — ± период (настройка
 `kernel_clock_period_ms`, по умолчанию 1000 мс).
 
@@ -23,6 +23,7 @@
 """
 #: MECHANISM: Грубые часы ядра и секундомер
 import dataclasses
+import datetime
 
 from kernel import system_acts
 from kernel.atomic import atomic_operation
@@ -40,12 +41,17 @@ MS_PER_SECOND = 1000
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class CoarseTime:
-    """Снимок грубых часов: монотонные секунды, рабочие секунды (без паузы мира), номер такта, период в секундах.
-    Точность — ± период; номер такта растёт на единицу за такт и годится как «часы» там, где важен порядок."""
+    """Снимок грубых часов: монотонные секунды, рабочие секунды (без паузы мира), номер такта, период в секундах и
+    календарное местное время с поясом (`local`, тот же такт). Точность — ± период; номер такта растёт на единицу за
+    такт и годится как «часы» там, где важен порядок. Сроки и длительности — по `monotonic` / `work` (секундомер):
+    календарное время прыгает (синхронизация, ручной перевод часов), сроки по нему ломаются; `local` — для «какое
+    сейчас число и время» без акта (деревья `dt.*` у тех, кому акт времени не положен). Штамп момента в ленту —
+    по-прежнему актом: грубость ± период там не нужна."""
     monotonic: float
     work: float
     tick: int
     period: float
+    local: datetime.datetime | None             # `None` — только до старта подсистемы (актов ещё нет)
 
 
 class KernelStopwatch:
@@ -142,7 +148,7 @@ class KernelClock(KernelSubsystem):
     def __init__(self, kernel):
         super().__init__(kernel, 'clock')
         self._period = kernel.settings.kernel_clock_period_ms / MS_PER_SECOND
-        self._now = CoarseTime(0.0, 0.0, 0, self._period)
+        self._now = CoarseTime(0.0, 0.0, 0, self._period, None)     # до `_start` актов нет: календарного времени тоже
         #: Секундомеры, ждущие точки отсчёта: очередь «писатель → такт», такт выгребает целиком.
         self._pending = ConcurrentQueue('clock.pending')
         self._timer = None
@@ -169,7 +175,8 @@ class KernelClock(KernelSubsystem):
         # Рабочие — первыми: они считаются из монотонных вычитанием простоя, и снятые раньше монотонных никогда их не
         # обгоняют — читатель не увидит «рабочих больше монотонных».
         work = system_acts.work()
-        return CoarseTime(system_acts.monotonic(), work, tick, self._period)
+        monotonic = system_acts.monotonic()
+        return CoarseTime(monotonic, work, tick, self._period, system_acts.local_datetime())
 
     async def _tick_async(self, woken):
         now = self._sample(self._now.tick + 1)
@@ -189,7 +196,7 @@ class KernelClock(KernelSubsystem):
 
     @atomic_operation('clock.get_coarse_time')
     def kernel_get_coarse_time_atomic(self):
-        """Снимок грубых часов `CoarseTime(monotonic, work, tick, period)` — без обращения к внешнему миру,
+        """Снимок грубых часов `CoarseTime(monotonic, work, tick, period, local)` — без обращения к внешнему миру,
         точность ± период. Для записи момента в ленту время берётся актами, не отсюда."""
         return self._now
 

@@ -2,11 +2,11 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд базовых тулов, часть «настройки и заглушки» (ТЗ 2.6 часть II §1, §2.10, §2.12, §5): `change_language`
 через ручку ядра; `read_settings` — текст как есть со штампом; `write_settings` со штампом чтения, устаревший штамп,
-битый TOML, неизвестный адресат; `run_in_background` — заглушка с исходом «ошибка»; `tool_room` — комната с
+битый TOML, неизвестный адресат; `run_in_background` — печать нагрузки в свою ленту и рестарт с двойной сверкой; `tool_room` — комната с
 корнем-тулом из следующего вызова."""
 import os
 
-from tests.stand.basic_tools._support import MODULE, OUTCOME_ERROR, BasicToolsStandCase, settings_path
+from tests.stand.basic_tools._support import MODULE, BasicToolsStandCase, settings_path
 
 
 class SettingsToolsTest(BasicToolsStandCase):
@@ -53,13 +53,60 @@ class SettingsToolsTest(BasicToolsStandCase):
 
 
 class RunInBackgroundTest(BasicToolsStandCase):
-    """Исключение тела — ошибка этого вызова, не останов системы, и у критического модуля (вердикт 19.10)."""
+    """Тело (арх `run_in_background`, концепт 110 §7.1): нагрузка — эталонный текст вызова генератором ядра в своей
+    ленте, отметкой `tool_state`; возврат сразу. Распознавателя на стенде нет — ребёнка не будет, ответ честно говорит
+    «пока не запущен». Рестарт с двойной сверкой: живой ребёнок есть — «запущено» с его id; вызов уже в своей ленте —
+    повтора нет."""
 
-    async def test_stub_raises_not_implemented(self):
-        outcome = await self.call(self.root, 'run_in_background')
-        self.assertEqual(outcome.outcome, OUTCOME_ERROR)
-        self.assertIn('NotImplementedError', outcome.error_text)
-        self.assertIn('roles', outcome.error_text)
+    def background(self):
+        import importlib
+        return importlib.import_module('modules.basic_tools.tools.background').run_in_background
+
+    def payload(self):
+        from kernel.entities.activity import ToolLaunchParams
+        return ToolLaunchParams('instant', (('answer', 'x1992'),))
+
+    async def test_prints_the_payload_call_into_the_own_feed_and_returns_at_once(self):
+        body, seen = self.background(), []
+        payload = self.payload()
+
+        async def twice():
+            first = await body(tool=payload)
+            second = await body(tool=payload)                 # рестарт той же активности: вызов уже в ленте
+            me = self.tools.kernel_get_current_activity_atomic()
+            seen.append((first, second, [(self.text_of(m), 'tool_state' in self.meta_of(m))
+                                         for m in me.feed_snapshot_non_atomic().messages]))
+            return 'ok'
+        self.register(self.kernel, 'twice', twice, (), module=MODULE)    # отметка — от имени модуля, как у его тула
+        await self.ok(self.root, 'twice')
+        first, second, feed = seen[0]
+        call = self.kernel.kernel_generate_tool_call_text_atomic('instant', (('answer', 'x1992'),))
+        self.assertEqual([item for item in feed if item[1]], [(call, True)], 'один вызов, отметкой состояния тула')
+        self.assertIn('instant', first)
+        self.assertIn('not started yet', first)
+        self.assertIn('already', second)
+
+    async def test_restart_with_a_live_child_answers_started_with_its_id(self):
+        body, seen = self.background(), []
+        payload = self.payload()
+
+        async def with_child():
+            me = self.tools.kernel_get_current_activity_atomic()
+            child = self.launch(self.kernel, me.id, 'waiting')
+            text = await body(tool=payload)
+            seen.append((child, text, len(me.feed_snapshot_non_atomic().messages)))
+            return 'ok'
+        self.register(self.kernel, 'with_child', with_child, (), module=MODULE)
+        await self.ok(self.root, 'with_child')
+        child, text, count = seen[0]
+        self.assertIn(child.value, text)
+        self.assertIn('started', text)
+        self.assertNotIn('not started', text)
+        self.open_gate()
+
+    async def test_tool_answer_without_recognizer_is_a_result_not_an_error(self):
+        text = await self.ok(self.root, 'run_in_background', (('tool', self.payload()),))
+        self.assertIn('instant', text)
 
 
 class ToolRoomTest(BasicToolsStandCase):

@@ -10,7 +10,7 @@
 import importlib
 import unittest
 
-from tests.stand.typhon_heavy._support import MODULE, TOOL, HeavyStandCase
+from tests.stand.typhon_heavy._support import HAS_IMAGES, MODULE, TOOL, HeavyStandCase
 
 
 
@@ -78,6 +78,7 @@ class RunTest(HeavyStandCase):
         self.assertTrue(self.notifications(self.kernel, code='typhon_heavy.script_stopped'))
 
 
+@unittest.skipUnless(HAS_IMAGES, 'модуль изображений не внесён в репозиторий')
 class CatalogTest(HeavyStandCase):
     async def test_facade_of_another_module_is_in_the_catalog(self):
         catalog = await self.catalog_ready()
@@ -190,7 +191,8 @@ class SnapshotTest(HeavyStandCase):
         self.assertIn('restart', text)
         await self.catalog_ready()
         message = await snapshot.restore_body(Activity('list_packages', ()))()
-        self.assertIn('Pillow (module images)', self.text_of(message))
+        if HAS_IMAGES:
+            self.assertIn('Pillow (module images)', self.text_of(message))
 
 
 if __name__ == '__main__':

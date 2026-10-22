@@ -72,8 +72,26 @@ def check_arguments(name, arguments):
             raise ToolRegistrationError(f'тул «{name}»: вид аргумента «{argument.name}» — одно из {ARGUMENT_KINDS}, '
                                         f'получено {argument.kind!r}')
         description = check_description(name, argument.description, f'описание аргумента «{argument.name}» тула')
-        out.append(ToolArgument(key, argument.kind, description, bool(argument.optional), bool(argument.secret)))
+        check_default(name, argument)
+        out.append(ToolArgument(key, argument.kind, description, bool(argument.optional), bool(argument.secret),
+                                argument.default))
     return tuple(out)
+
+
+def check_default(name, argument):
+    """Умолчание — только у необязательного текстового несекретного аргумента и только строкой: обязательный
+    передаётся всегда, у вложений нет текстового значения, секрет не лежит в сведениях о туле, которые видят все."""
+    if argument.default is None:
+        return
+    where = f'тул «{name}»: умолчание аргумента «{argument.name}»'
+    if not argument.optional:
+        raise ToolRegistrationError(f'{where} — только у необязательного аргумента')
+    if argument.kind != TEXT:
+        raise ToolRegistrationError(f'{where} — только у текстового аргумента (у вложений текстового значения нет)')
+    if argument.secret:
+        raise ToolRegistrationError(f'{where} — не у секретного: сведения о туле видят все')
+    if not isinstance(argument.default, str):
+        raise ToolRegistrationError(f'{where} — строка, получено {type(argument.default).__name__}')
 
 
 def check_timeout(name, value, what='таймаут'):

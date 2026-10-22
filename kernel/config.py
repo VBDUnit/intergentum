@@ -143,6 +143,53 @@ class KernelConfig(KernelSubsystem):
             return SettingsWriteOutcome(None, SettingsStamp(info.size, info.modified, bom, newline), applied,
                                         tuple(pending) + tuple(fixed), ())
 
+    async def apply_file_values_async(self, values):
+        """`global_settings.toml` изменился (наблюдатель настроек менеджера модулей; ТЗ `TZ_kernel_settings_live` К3):
+        разобранные значения собираются в `KernelSettings` целиком, как при запуске (не собираются — WARNING
+        `config.file_rejected`, ничего не меняется); изменения против текущих, ещё не ждущие перезапуска с тем же
+        значением: `fixed` — WARNING, `live` — сразу, `restart` — в ожидающие. Вето `config_changing_atomic` здесь не
+        спрашивается: файл уже изменён оператором — отказать нечему. Записи ручками ядра (`kernel_config_async`,
+        текст настроек) приходят сюда же и уже применены — повторно ничего не делается. Вернуть `(applied, pending)`."""
+        try:
+            KernelSettings(**values)
+        except (TypeError, ValueError) as error:
+            self._notify(SEVERITY_WARNING, 'config.file_rejected',
+                         f'файл настроек ядра изменён, но не принят: {error} — действуют прежние настройки')
+            return (), ()
+        async with self._calls.held(self._kernel.is_alive):
+            return self._apply_file_atomic(values)
+
+    @atomic_operation('config.apply_file')
+    def _apply_file_atomic(self, values):
+        current, pending = self._kernel.settings, self._pending
+        changes = {}
+        for name, value in values.items():
+            if name not in KernelSettings.__slots__ or getattr(current, name) == value:
+                continue
+            found, waiting = pending.try_get(name)
+            if found and waiting == value:
+                continue
+            changes[name] = value
+        if not changes:
+            return (), ()
+        try:
+            current.with_changes(**changes)
+        except (TypeError, ValueError) as error:
+            self._notify(SEVERITY_WARNING, 'config.file_rejected',
+                         f'файл настроек ядра изменён, но не принят: {error} — действуют прежние настройки')
+            return (), ()
+        fixed = sorted(name for name in changes if config_class_of(name) == CONFIG_FIXED)
+        if fixed:
+            self._notify(SEVERITY_WARNING, 'config.refused',
+                         f'в файле настроек ядра изменены настройки, которые на ходу не меняются: {", ".join(fixed)} — '
+                         f'вступят после перезапуска')
+            for name in fixed:
+                self._pending.set(name, changes.pop(name))
+        if not changes:
+            return (), tuple(fixed)
+        applied, waiting = self._commit_atomic(changes, True)
+        return applied, tuple(waiting) + tuple(fixed)
+
     @atomic_operation('config.check')
     def _check_atomic(self, changes, accepted):
         """Проверки текста до записи: валидаторы и инварианты целиком («текущие + изменения»), вето на принятые."""

@@ -27,7 +27,7 @@ from kernel.lib import wildcards
 #: хранилище глобальных переменных (`global.var.*` — вердикт архитектора 19.10 к отчёту К-4: глобальные переменные —
 #: сущность системы, которая содержит в себе внешний мир (в общую память пишет кто угодно), и флаг внешнего
 #: взаимодействия тула к ним не относится). Расширение перечня — решение архитектора по каждой находке.
-KERNEL_VITAL_ACTS = ('sys.time.*', 'sys.random.*', 'sys.pid', 'sys.locale', 'block.*', 'global.var.*')
+KERNEL_VITAL_ACTS = ('sys.time.*', 'sys.random.*', 'sys.pid', 'sys.locale', 'block.*', 'watch.*', 'global.var.*')
 
 _restriction = contextvars.ContextVar('fmaos_allowed_acts', default=None)
 #: Ограничение вызвавшего, запомненное внешней операцией ядра: `_NO_CALLER` — операции нет (ограничение — в

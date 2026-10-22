@@ -70,7 +70,8 @@ def _read_settings(acts, path):
         raise ValueError(f'{SETTINGS_FILE} не читается: {error}') from None
 
 
-def _tool_timeouts(raw):
+def tool_timeouts_of(raw):
+    """Секция `[tool_timeouts]` разобранного `settings.toml`: «тул → секунды» (целые ≥ 0); иначе `ValueError`."""
     section = raw.get('tool_timeouts', {})
     if not isinstance(section, dict):
         raise ValueError('[tool_timeouts]: ожидается таблица «тул = секунды»')
@@ -99,7 +100,7 @@ def discover(acts, directory):
             raw = _read_settings(acts, path)
             candidate.settings = raw
             candidate.manifest = validate(raw.get('module', {}), ModuleManifest, where='[module]')
-            candidate.tool_timeouts = _tool_timeouts(raw)
+            candidate.tool_timeouts = tool_timeouts_of(raw)
             source = candidate.manifest.name if candidate.manifest.name is not None else entry.name
             candidate.name = canonical_name(source, 'имя модуля' if candidate.manifest.name is not None
                                             else 'имя папки модуля (секции [module].name нет)')

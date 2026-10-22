@@ -40,19 +40,20 @@ from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MER
                                      PUBLIC_REPLACE_REST_MERGE, REPLACE_ALL, ActivityDeletePayload, ActivityPayload,
                                      FEED_EDITED, FEED_INSERTED, FEED_REMOVED, FeedChange, MessageChangePayload,
                                      MetaChangePayload,
-                                     MessagePayload, MessagesPayload, MetaMergeReport, first_message_parts)
+                                     MessagePayload, MessagesPayload, MetaMergeReport, CONTENT_COMPARISON,
+                                     ContentComparison, chunks_equal, first_message_parts)
 from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
                            long_atomic_operation, tighten_deadline)
 from kernel.entities import epoch as world_epoch
 from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, SHELL_STATES, TOOL,
                                       Activity, AgentActivity, AgentActivityParams, RemoteRoomActivity, RoomActivity,
-                                      ToolActivity, ToolLaunchParams, check_arguments, check_meta_pairs)
+                                      ToolActivity, ToolLaunchParams, check_meta_pairs)
 from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk, concatenate_text_chunks
 from kernel.entities.feed import Feed, FeedSnapshot
 from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
                                          ToolActivityId, custom_tail, new_identifier_with_custom_tail)
 from kernel.entities.message import ChunkStub, Message, MessageSnapshot
-from kernel.entities.meta import (AREA_GLOBAL, CARRIER_ACTIVITY, CARRIER_CHUNK, CARRIER_MESSAGE, OP_REPLACE_OWN,
+from kernel.entities.meta import (AREA_GLOBAL, CARRIER_ACTIVITY, CARRIER_CHUNK, CARRIER_MESSAGE, DOOR_DETACHED, OP_REPLACE_OWN,
                                   OP_SET, OP_TRY_DELETE, Meta, MetaMutation, meta_route, set_leak_reporter,
                                   set_meta_route)
 from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, MessagePredicate, SearchOptions,
@@ -60,8 +61,6 @@ from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, MessagePredica
 from kernel.entities.random import process_random_bytes
 from kernel.events import declare_operation_events
 from kernel.events.errors import EventVetoedError
-from kernel.lib.names import KERNEL_PREFIX
-from kernel.tools import printing
 from kernel.notifications import SEVERITY_WARNING
 from kernel.registry import emit_registry_after, emit_registry_before
 from kernel.activities.run import RunHold
@@ -81,6 +80,11 @@ ADD_MULTI = declare_operation_events('kernel_add_multi_messages_atomic')
 INSERT_AFTER = declare_operation_events('kernel_insert_message_after_atomic')
 INSERT_AT = declare_operation_events('kernel_insert_message_at_atomic')
 REPLACE_CONTENT = declare_operation_events('kernel_replace_message_content_atomic')
+#: «Сравнить и заменить» содержимое сообщения (ТЗ `TZ_kernel_message_compare_exchange`): у каждой двери — своя пара.
+COMPARE_EXCHANGE_CONTENT = declare_operation_events('kernel_compare_exchange_message_content_atomic')
+COMPARE_EXCHANGE_CONTENT_META = declare_operation_events('kernel_compare_exchange_message_content_and_meta_atomic')
+EXCHANGE_CONTENT = declare_operation_events('kernel_exchange_message_content_atomic')
+EXCHANGE_CONTENT_META = declare_operation_events('kernel_exchange_message_content_and_meta_atomic')
 REPLACE_OR_ADD = declare_operation_events('kernel_replace_or_add_message_atomic')
 REPLACE_RANGE = declare_operation_events('kernel_replace_feed_range_atomic')
 REPLACE_BY_META = declare_operation_events('kernel_replace_messages_by_meta_atomic')
@@ -91,7 +95,6 @@ APPEND_CHUNK = declare_operation_events('kernel_append_chunk_atomic')
 INSERT_CHUNK = declare_operation_events('kernel_insert_chunk_at_atomic')
 REMOVE_CHUNK = declare_operation_events('kernel_remove_chunk_atomic')
 ATTACH_CHUNK = declare_operation_events('kernel_attach_chunk_by_id_atomic')
-TOOL_CALL = declare_operation_events('kernel_add_tool_call_message_atomic')
 CHANGE_META = declare_operation_events('kernel_change_message_meta_atomic')
 #: Метасловари носителей вне лент (ТЗ 1.15и, пакет В): у каждого словаря — своё событие ядра.
 CHANGE_ACTIVITY_META = declare_operation_events('kernel_change_activity_meta_atomic')
@@ -110,14 +113,16 @@ DELETE_ROOM = declare_operation_events('kernel_delete_room_long_atomic')
 #: процессных комнат, выход бутстрапа): выводится из объявлений, не из литералов, и дополняется вместе с ними
 #: (ТЗ 1.15ж, пакет 1.5: CH-08, B-02, N-02). Замены и удаления — не добавления. Нагрузка одиночных — `MessagePayload`,
 #: пачки — `MessagesPayload`; разбирать их одинаково — `added_messages` из `kernel.activities.model`.
-MESSAGE_ADDED_EVENTS = (ADD[1], ADD_IF_ABSENT[1], ADD_MULTI[1], REPLACE_OR_ADD[1], TOOL_CALL[1])
+MESSAGE_ADDED_EVENTS = (ADD[1], ADD_IF_ABSENT[1], ADD_MULTI[1], REPLACE_OR_ADD[1])
 #: События «после» всех прочих операций, меняющих ленту или сообщение (ТЗ 1.15и, пакет А): правки, удаления, вставки в
 #: середину (позиция у ленты и зеркала разная — вставка едет вторым уровнем с якорем), пачечные замены. Разбор нагрузок —
 #: `feed_changes`. «Заменить или добавить» — в обоих перечнях: ветка добавления — добавление, ветка замены — правка (по
 #: виду нагрузки). Замена зеркала целиком — не здесь: её применил собеседник, обратно она не едет.
 MESSAGE_CHANGED_EVENTS = (INSERT_AFTER[1], INSERT_AT[1], REPLACE_CONTENT[1], REPLACE_OR_ADD[1], REPLACE_RANGE[1],
                           REPLACE_BY_META[1], REPLACE_BY_INDEXES[1], REMOVE[1], APPEND_CHUNK[1], INSERT_CHUNK[1],
-                          REMOVE_CHUNK[1], ATTACH_CHUNK[1], CHANGE_META[1], CONCATENATE[1], CHANGE_CHUNK_META[1])
+                          REMOVE_CHUNK[1], ATTACH_CHUNK[1], CHANGE_META[1], CONCATENATE[1], CHANGE_CHUNK_META[1],
+                          COMPARE_EXCHANGE_CONTENT[1], COMPARE_EXCHANGE_CONTENT_META[1], EXCHANGE_CONTENT[1],
+                          EXCHANGE_CONTENT_META[1])
 def feed_changes(payload):
     """Пары `(activity_id, FeedChange)` события из `MESSAGE_CHANGED_EVENTS`, в порядке операции. Один разбор на всех
     подписчиков: правка сообщения (нагрузка изменения) — конечный вид; удаление и вставка (нагрузка сообщения) — по
@@ -187,6 +192,21 @@ class _MessageBinding:
         self.manager = manager
         self.activity_id = activity_id
         self.message_id = message_id
+
+
+def _writable_triples(meta, owner):
+    """Мета, которую `owner` вправе писать, тройками `(область, имя, значение)`: глобальное и своё."""
+    return tuple((key.area, key.name, value) for key, value in meta.all_pairs_raw()
+                 if key.area == AREA_GLOBAL or key.owner == owner)
+
+
+def _tail_of(chunk):
+    """Хвост видимого имени чанка или `None` (id ещё не родился или хвоста нет): рождать id ради вопроса нельзя."""
+    return custom_tail(chunk.id) if chunk.identifier_generated else None
+
+
+def _triples_equal(left, right):
+    return {(area, name): value for area, name, value in left} == {(area, name): value for area, name, value in right}
 
 
 class KernelActivityManager(KernelSubsystem):
@@ -492,6 +512,34 @@ class KernelActivityManager(KernelSubsystem):
 
     # --- создание чанков (бинарный чанк рождается только здесь: блок — internal) ---
 
+    @atomic_operation('activities.copy_chunk_with_content')
+    def kernel_copy_chunk_with_content_atomic(self, chunk, content, *, identifier=None):
+        """Копия чанка с другим содержимым (ТЗ `TZ_kernel_message_compare_exchange`): текстовый + `str` — текстовый,
+        бинарный + `bytes` — бинарный (новый блок); подсказка типа, расширение и мета — как у исходного, мета с её
+        владельцами переносится как есть (это перенос, не подделка: значения и владельцы не меняются). Видимое имя — то же
+        (решение архитектора 21.10: модель не должна путаться): новый id с прежним хвостом имени (у исходного без своего
+        хвоста — с его прежним id целиком); id исходного ещё не родился — имени никто не видел, родится свой. Явный
+        `identifier` — по воле вызывающего."""
+        if identifier is None and chunk.identifier_generated:
+            tail = custom_tail(chunk.id)
+            identifier = new_identifier_with_custom_tail(ChunkId, tail if tail is not None else chunk.id.value)
+        if isinstance(chunk, TextChunk):
+            if not isinstance(content, str):
+                raise TypeError(f'содержимое текстового чанка — str, получено {type(content).__name__}')
+            copy = TextChunk(content, type_hint=chunk.type_hint, extension=chunk.extension, identifier=identifier)
+        elif isinstance(chunk, BinaryChunk):
+            if not isinstance(content, (bytes, bytearray, memoryview)):
+                raise TypeError(f'содержимое бинарного чанка — bytes, получено {type(content).__name__}')
+            block = self._blocks.kernel_create_block_from_bytes_atomic(bytes(content))
+            copy = BinaryChunk(block, self._blocks, type_hint=chunk.type_hint, extension=chunk.extension,
+                               identifier=identifier)
+        else:
+            raise TypeError(f'чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
+        pairs = chunk.meta.all_pairs_raw()
+        if pairs:
+            copy.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
+        return copy
+
     @atomic_operation('activities.create_binary_chunk')
     def kernel_create_binary_chunk_from_bytes_atomic(self, data, *, type_hint=None, extension='bin', want_cold=False,
                                                      identifier=None):
@@ -759,6 +807,7 @@ class KernelActivityManager(KernelSubsystem):
         room_id = emitter.id if isinstance(emitter, RoomActivity) else emitter.room_id
         tools = self._tools
         tool = tools.resolve_for_launch(params.tool_name)
+        params = tools.with_defaults(tool, params)
         if tool.is_room_tool:
             payload, isolation, arguments = tools.room_call_parameters(tool, params)
             if payload is None:
@@ -797,6 +846,8 @@ class KernelActivityManager(KernelSubsystem):
         tools = self._tools
         tool_rooted = isinstance(root_params, ToolLaunchParams)
         root_tool = tools.resolve_root_tool(root_params.tool_name) if tool_rooted else None
+        if tool_rooted:
+            root_params = tools.with_defaults(root_tool, root_params)
         events = CREATE_TOOL_ROOM if tool_rooted else CREATE_AGENT_ROOM
         caller = _identity()
         emitter_id = emitter.id if emitter is not None else None
@@ -1996,6 +2047,110 @@ class KernelActivityManager(KernelSubsystem):
         return self._change(REPLACE_CONTENT, activity, message, f'replace content ({meta_mode})', apply,
                             data=True, meta=meta_mode != KEEP_META)
 
+    @atomic_operation('activities.compare_exchange_message_content')
+    def kernel_compare_exchange_message_content_atomic(self, activity_id, message_id, new_chunks, comparand_chunks, *,
+                                                       comparison=None):
+        """Заменить чанки сообщения на `new_chunks`, если текущие равны образцу по `comparison` → `(заменено,
+        прежние_чанки)`; не равны — ничего не меняется, событий нет (ТЗ `TZ_kernel_message_compare_exchange`).
+        `comparison=None` — `CONTENT_COMPARISON` (всё, кроме тождества)."""
+        exchanged, chunks, _meta = self._exchange_content(COMPARE_EXCHANGE_CONTENT, activity_id, message_id, new_chunks,
+                                                          comparand_chunks, None, None, comparison)
+        return exchanged, chunks
+
+    @atomic_operation('activities.compare_exchange_message_content_and_meta')
+    def kernel_compare_exchange_message_content_and_meta_atomic(self, activity_id, message_id, new_chunks,
+                                                                comparand_chunks, new_meta, comparand_meta, *,
+                                                                comparison=None):
+        """Равны образцу и чанки, и мета — заменить и то, и другое одной операцией → `(заменено, прежние_чанки,
+        прежняя_мета)`. Мета — тройки `(область, ключ, значение)` того, что вызывающий вправе писать (глобальное, своё
+        полулокальное и локальное); чужое закрытое не сравнивается и остаётся как было."""
+        return self._exchange_content(COMPARE_EXCHANGE_CONTENT_META, activity_id, message_id, new_chunks,
+                                      comparand_chunks, new_meta, comparand_meta, comparison)
+
+    @atomic_operation('activities.exchange_message_content')
+    def kernel_exchange_message_content_atomic(self, activity_id, message_id, new_chunks):
+        """Заменить чанки сообщения безусловно → прежние чанки."""
+        return self._exchange_content(EXCHANGE_CONTENT, activity_id, message_id, new_chunks, None, None, None,
+                                      CONTENT_COMPARISON)[1]
+
+    @atomic_operation('activities.exchange_message_content_and_meta')
+    def kernel_exchange_message_content_and_meta_atomic(self, activity_id, message_id, new_chunks, new_meta):
+        """Заменить безусловно чанки и мету, которую вызывающий вправе писать → `(прежние_чанки, прежняя_мета)`."""
+        return self._exchange_content(EXCHANGE_CONTENT_META, activity_id, message_id, new_chunks, None, new_meta, None,
+                                      CONTENT_COMPARISON)[1:]
+
+    def _exchange_content(self, pair, activity_id, message_id, new_chunks, comparand_chunks, new_meta, comparand_meta,
+                          comparison):
+        """Общее тело четырёх дверей: сравнение с образцом (если он дан) и замена одной операцией `_change`."""
+        if comparison is None:
+            comparison = CONTENT_COMPARISON
+        if not isinstance(comparison, ContentComparison):
+            raise TypeError(f'сравнение — ContentComparison, получено {type(comparison).__name__}')
+        activity = self._activity(activity_id)
+        message = self._message(activity, message_id)
+        new_chunks = self._chunks_argument(new_chunks, 'новые чанки')
+        owner = _identity()
+        source_meta = self._detached_meta(new_meta, 'новая мета') if new_meta is not None else None
+        previous_chunks = message.chunks_non_atomic()
+        previous_meta = _writable_triples(message.meta, owner)
+        if comparand_chunks is not None:
+            comparand_chunks = self._chunks_argument(comparand_chunks, 'образец чанков')
+            equal = chunks_equal(previous_chunks, comparand_chunks, comparison)
+            if equal and comparand_meta is not None:
+                expected = _writable_triples(self._detached_meta(comparand_meta, 'образец меты'), owner)
+                equal = _triples_equal(previous_meta, expected)
+            if not equal:
+                return False, previous_chunks, previous_meta
+
+        def apply():
+            released = self._released_tails(activity._feed, message, previous_chunks, new_chunks)
+            chunks = tuple(chunk if _tail_of(chunk) in released else self._unique_chunk(activity._feed, chunk)
+                           for chunk in new_chunks)
+            message._replace_chunks(chunks)
+            if source_meta is not None:
+                return self._merge_meta(message.meta, source_meta, REPLACE_ALL, owner)
+            return None
+        self._change(pair, activity, message, pair[0].removeprefix('before_kernel_'), apply, data=True,
+                     meta=source_meta is not None)
+        return True, previous_chunks, previous_meta
+
+    @staticmethod
+    def _released_tails(feed, message, previous, new):
+        """Хвосты имён, которые освобождает эта замена: их держат в ленте только уходящие из этого сообщения чанки.
+        Новый чанк с таким хвостом встаёт под тем же видимым именем, без ` (2)` (решение архитектора 21.10)."""
+        staying = {id(chunk) for chunk in new}
+        leaving = {_tail_of(chunk) for chunk in previous if id(chunk) not in staying} - {None}
+        if not leaving:
+            return frozenset()
+        for other in feed.messages():
+            for chunk in other.chunks_non_atomic():
+                if other is message and id(chunk) not in staying:
+                    continue
+                leaving.discard(_tail_of(chunk))
+        return frozenset(leaving)
+
+    @staticmethod
+    def _chunks_argument(chunks, what):
+        if not isinstance(chunks, (tuple, list)):
+            raise TypeError(f'{what} — кортеж чанков, получено {type(chunks).__name__}')
+        for chunk in chunks:
+            if not isinstance(chunk, Chunk):
+                raise TypeError(f'{what}: чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
+        return tuple(chunks)
+
+    @staticmethod
+    def _detached_meta(triples, what):
+        """Тройки `(область, ключ, значение)` → словарь вне сущностей с владельцем-вызывающим (проверка имён и
+        значений — обычной записью словаря; чужого владельца так не положить)."""
+        if not isinstance(triples, (tuple, list)):
+            raise TypeError(f'{what} — кортеж троек (область, ключ, значение), получено {type(triples).__name__}')
+        meta = Meta(DOOR_DETACHED)
+        for item in triples:
+            if not isinstance(item, tuple) or len(item) != 3:
+                raise TypeError(f'{what}: элемент — тройка (область, ключ, значение), получено {item!r}')
+            meta.set(*item)
+        return meta
+
     @staticmethod
     def _merge_plan(target, source_meta, owner):
         """Отбор для слияния меты без записи: `(writable, invisible, current, collisions)` — пары источника, на
@@ -2133,23 +2288,6 @@ class KernelActivityManager(KernelSubsystem):
                 or isinstance(count, bool) or start_index < 0 or count < 0 or start_index + count > length):
             raise FeedRangeError(f'диапазон {start_index!r}+{count!r} вне ленты {activity_id.value} длиной {length}')
         return self._replace_span(REPLACE_BY_INDEXES, activity, start_index, count, new_messages)
-
-    @atomic_operation('activities.add_tool_call_message')
-    def kernel_add_tool_call_message_atomic(self, activity_id, tool_name, arguments, meta=None):
-        """Единственная дверь печати вызова тула (арх 044 §5а): канонический текст + мета вызывающего одной операцией."""
-        if not isinstance(tool_name, str) or not tool_name or tool_name.casefold().startswith(KERNEL_PREFIX):
-            raise ValueError(f'имя тула — непустая строка без префикса kernel_, получено {tool_name!r}')
-        if isinstance(arguments, dict):
-            arguments = tuple(arguments.items())
-        # Секреты печатаются настоящими: заглушает распознаватель, разобрав напечатанный вызов под этим же замком, —
-        # одна механика с текстом модели (вердикт Р7 20.10; правка арх 044 §5а — после захода 2.3). Печать —
-        # единственная (`printing`).
-        arguments, payload = printing.split_payload(check_arguments(arguments))
-        text = printing.format_tool_call(tool_name, arguments, payload)
-        message = Message((TextChunk(text),) + printing.call_chunks(arguments, payload))
-        for area, key, value in check_meta_pairs(meta if meta is not None else ()):
-            message.meta.set(area, key, value)
-        return self._add(TOOL_CALL, activity_id, message, None)
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()

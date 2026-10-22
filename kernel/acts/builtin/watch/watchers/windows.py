@@ -12,7 +12,7 @@ import ctypes
 import ctypes.wintypes as wintypes
 import os
 
-from kernel.acts.builtin.block.watchers import RESCAN, FileSystemWatcherBase
+from kernel.acts.builtin.watch.watchers import RESCAN, FileSystemWatcherBase
 from sync.base import LEVEL_DEFAULT, holders_alive_sanity
 from sync.locks import Lock
 from sync.threads import spawn_thread
@@ -67,7 +67,7 @@ class DirectoryChangesWatcher(FileSystemWatcherBase):
                 watch = _DirectoryWatch(directory)
                 self._dirs[directory] = watch
                 watch.thread = spawn_thread(self._reader, sanity=lambda: not watch.stopping,
-                                            name=f'block-watch-dir:{directory}', args=(watch,))
+                                            name=f'watch-dir:{directory}', args=(watch,))
             watch.names.add(name)
 
     def _on_remove(self, path):

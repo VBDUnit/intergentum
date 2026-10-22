@@ -16,11 +16,14 @@ import tempfile
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
-__all__ = ('HeavyStandCase', 'MODULE', 'TOOL', 'module_set')
+__all__ = ('HAS_IMAGES', 'HeavyStandCase', 'MODULE', 'TOOL', 'module_set')
 
 MODULE = 'typhon_heavy'
 IMAGES = 'images'
 TOOL = 'run_python'
+#: Модуль изображений в репозиторий пока не внесён: без него набор собирается из одного TyphonHeavy, а тесты фасада
+#: Pillow пропускаются.
+HAS_IMAGES = os.path.isfile(os.path.join(ROOT, 'modules', IMAGES, 'main.py'))
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
 _SET = []
 #: Папка тестового фасада-щупа файлов: копия модуля получает её доп-каталогом фасадов.
@@ -33,7 +36,7 @@ def module_set():
         import atexit
         folder = tempfile.mkdtemp(prefix='fmaos-typhon-heavy-')
         atexit.register(shutil.rmtree, folder, True)
-        for name in (MODULE, IMAGES):
+        for name in (MODULE, IMAGES) if HAS_IMAGES else (MODULE,):
             shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name),
                             ignore=shutil.ignore_patterns('__pycache__', 'tests'))
         settings = os.path.join(folder, MODULE, 'settings.toml')
@@ -50,7 +53,9 @@ class HeavyStandCase(ToolsAsyncContractCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.kernel = self.make_tools_kernel()
-        table = {MODULE: {'critical': True}, IMAGES: {'critical': False}}
+        table = {MODULE: {'critical': True}}
+        if HAS_IMAGES:
+            table[IMAGES] = {'critical': False}
         self.kernel.modules.kernel_load_modules_non_atomic(module_set(), table)
         self.room_id, self.root = self.room(self.kernel)
         self.module_state = importlib.import_module(f'modules.{MODULE}.state')

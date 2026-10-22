@@ -6,6 +6,7 @@
 События — смысловые, под замком (ТЗ §1 п.1): эмитятся атомарными тактами менеджера, объявляются при импорте —
 менеджер событий заводит типы при своём старте (он стартует раньше менеджера модулей).
 """
+import copy
 import dataclasses
 
 from kernel.events import EventPayload, SCOPE_UNDER_LOCK, declare_event_kind
@@ -83,6 +84,31 @@ class ModuleEventPayload(EventPayload):
     module: str = ''
     state: str = ''
     reason: str | None = None
+
+
+#: Файл настроек изменился (ТЗ `TZ_kernel_settings_live` К3; решение архитектора 21.10): правка руками или запись
+#: дверью ядра. Ядро копию модуля не подменяет — решает модуль (дверь «принял»); секцию `[tool_timeouts]` ядро
+#: применяет само. Модуль `kernel` — файл `global_settings.toml` ядра. Под замком, без вето.
+MODULE_SETTINGS_CHANGED = declare_event_kind('module_settings_changed_atomic', SCOPE_UNDER_LOCK,
+                                             'файл настроек модуля (или ядра — модуль «kernel») изменился')
+
+
+#: Имя «модуля» в событии изменения файла настроек ядра (`global_settings.toml`).
+KERNEL_SETTINGS_TARGET = 'kernel'
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class ModuleSettingsChangedPayload(EventPayload):
+    """Новые значения файла настроек (копия без секций ядра), изменённые ключи `секция.ключ`; `validated(schema)` —
+    те же значения через валидатор ядра, как у `kernel_get_module_settings_atomic(schema)`."""
+
+    module: str = ''
+    values: dict = dataclasses.field(default_factory=dict)
+    changed: tuple = ()
+
+    def validated(self, schema):
+        from kernel.lib.validation import validate
+        return validate(copy.deepcopy(self.values), schema, where=SETTINGS_FILE)
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)

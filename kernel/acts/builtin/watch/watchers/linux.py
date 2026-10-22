@@ -12,7 +12,7 @@ import os
 import select
 import struct
 
-from kernel.acts.builtin.block.watchers import RESCAN, FileSystemWatcherBase
+from kernel.acts.builtin.watch.watchers import RESCAN, FileSystemWatcherBase
 from sync.threads import spawn_thread
 
 IN_MODIFY = 0x00000002
@@ -65,7 +65,7 @@ class InotifyWatcher(FileSystemWatcherBase):
         except BaseException:
             os.close(self._fd)
             raise
-        self._thread = spawn_thread(self._reader, sanity=self._wanted, name='block-watch-inotify')
+        self._thread = spawn_thread(self._reader, sanity=self._wanted, name='watch-inotify')
 
     def _wanted(self):
         return not self._stopping

@@ -47,7 +47,7 @@ from kernel.lib import wildcards
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
-from kernel.tools import gates, printing, texts
+from kernel.tools import gates, texts
 from kernel.tools.errors import (ExecutionAliveError, NotInToolBodyError, RestoredBodyError, ToolArgumentsError,
                                  ToolDeletingError, ToolDisabledError, ToolInUseError, ToolNotFoundError,
                                  ToolRegistrationError)
@@ -63,6 +63,7 @@ from sync.async_floor import AsyncAutoResetEvent
 from sync.tasks import TaskHandle
 from sync.busy_cell import BusyCell
 from sync.collections_concurrent import ConcurrentDict
+from sync.collections_rw import ReadWriteDict
 from kernel.registry import EntityRegistry, emit_registry_after, emit_registry_before, wait_idle_async
 from sync.timers import AsyncPeriodicTimer
 
@@ -170,7 +171,9 @@ class KernelToolManager(KernelSubsystem):
         #: Опубликованные снимки реестров (casefold → …): подменяются целиком под `KernelLock`, читаются безлоково.
         self._state = ConcurrentDict('tools.state')
         self._executions = ConcurrentDict('tools.executions')
-        self._overrides = {}                   # модуль → {имя тула → секунды} (оператор, `[tool_timeouts]`; шов 1.13)
+        #: Модуль → {имя тула → секунды} (оператор, `[tool_timeouts]`; шов 1.13); меняется и на ходу (наблюдатель
+        #: настроек менеджера модулей, ТЗ `TZ_kernel_settings_live` К3) — RW-словарь слоя.
+        self._overrides = ReadWriteDict('tools.timeout_overrides')
         self._tick = settings.tools_timeout_tick
         self._quantum = settings.tools_wait_quantum
         self._changes = AsyncAutoResetEvent(name='tools.changes')
@@ -238,8 +241,8 @@ class KernelToolManager(KernelSubsystem):
         return state if found else None
 
     def _effective_timeout(self, tool):
-        overrides = self._overrides.get(tool.owner)
-        if overrides and tool.name in overrides:
+        found, overrides = self._overrides.try_get(tool.owner)
+        if found and tool.name in overrides:
             return overrides[tool.name]
         return tool.default_timeout
 
@@ -536,11 +539,19 @@ class KernelToolManager(KernelSubsystem):
 
     def set_module_timeout_overrides(self, module, overrides):
         """Служебный шов для менеджера модулей (приложение 1.10 §12): переопределения оператора из `[tool_timeouts]`
-        модуля; действуют только на новые вызовы. Зовётся при загрузке модуля, до его `init`."""
+        модуля. Зовётся при загрузке модуля, до его `init`, и при изменении файла настроек на ходу (наблюдатель
+        менеджера модулей; под замком ядра) — тогда срок пересчитывается и у уже работающих исполнений тулов модуля
+        (решение архитектора 21.10: поднял таймаут — идущий вызов не падает по старому сроку): прошедшее время
+        сохраняется, новый срок — от старта; новый меньше прошедшего — остановка таймаутом на ближайшем такте."""
         checked = {}
         for tool_name, seconds in dict(overrides).items():
             checked[gates.check_name(tool_name)] = gates.check_timeout(tool_name, seconds, 'переопределение таймаута')
-        self._overrides[identity_of(module)] = checked
+        identity = identity_of(module)
+        self._overrides.set(identity, checked)
+        for execution in self._executions.values_snapshot():
+            tool = execution.tool
+            if tool is not None and tool.owner == identity and execution.stop_reason is None:
+                execution.timeout = self._effective_timeout(tool)
 
     def _tools_of(self, identity):
         return tuple(tool for tool in self._registry.values() if tool.owner == identity)
@@ -707,13 +718,6 @@ class KernelToolManager(KernelSubsystem):
     def feed_texts(self):
         return texts.pick(texts.FIRST_MESSAGE, self._language())
 
-    def kernel_format_tool_call_non_atomic(self, tool_name, arguments, *, payload=None):
-        """Эталонная печать вызова тула (арх 044 §5а, v26.55): текст строгим YAML; `payload` — разобранный вызов-нагрузка
-        тула высшего порядка, вторым документом после `---`. Чистая: ленты и реестр не трогает, секреты не заглушает
-        (забота вызывающего). Дверь для модулей; внутри ядра — `kernel.tools.printing` напрямую."""
-        arguments = printing.check_call(tool_name, arguments, payload)
-        return printing.format_tool_call(tool_name, arguments, payload)
-
     def secret_placeholder(self):
         return texts.pick(texts.SECRET_PLACEHOLDER, self._language())
 
@@ -769,6 +773,18 @@ class KernelToolManager(KernelSubsystem):
             raise ToolArgumentsError(f'комнатный тул «{tool.name}»: корень-тул берётся из следующего вызова, а нагрузки '
                                      f'под «{PAYLOAD_ARGUMENT}» нет')
         return given
+
+    @staticmethod
+    def with_defaults(tool, params):
+        """Параметры запуска с умолчаниями (ТЗ `TZ_kernel_settings_live` К2): необязательный аргумент с умолчанием,
+        не переданный вызовом (имя без регистра), дописывается в конец пар — дальше он идёт в запись активности,
+        первое сообщение и тело как переданный. Переданное значение не трогается."""
+        given = {name.casefold() for name, _value in params.arguments}
+        missing = tuple((argument.name, argument.default) for argument in tool.arguments
+                        if argument.default is not None and argument.name not in given)
+        if not missing:
+            return params
+        return dataclasses.replace(params, arguments=tuple(params.arguments) + missing)
 
     def masked_arguments(self, tool, arguments):
         """Аргументы для записи активности и первого сообщения: секреты — заглушкой по регистрации (`masked_pairs`)."""

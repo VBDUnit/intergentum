@@ -108,6 +108,7 @@
 | `tighten_deadline` | `kernel/atomic.py` | Подтянуть дедлайн текущей долгой операции до `seconds` от этого момента, если он дальше (дедлайн параметром |
 | `detached_context` | `kernel/atomic.py` | Копия текущего контекста без флагов замка и обработчика — для задач, которые ставятся из-под замка. |
 | `atomic_operation` | `kernel/atomic.py` | `@atomic_operation("имя")` для `*_atomic`: захват замка, флаг, имя, кадр; тело — микросекунды. |
+| `pure_operation` | `kernel/atomic.py` | `@pure_operation("имя")` для чистых утилит ядра с постфиксом `_atomic`: замок не берётся — функция только от |
 | `long_atomic_operation` | `kernel/atomic.py` | `@long_atomic_operation("имя", deadline)` для `*_long_atomic`: то же плюс дедлайн и `check_deadline()`. |
 | `allowed_acts_scope` | `kernel/acts/scope.py` | `with allowed_acts_scope(("fs.*", "sys.time"))`: внутри разрешены только такие акты; `()` — никаких. |
 | `unrestricted_acts_scope` | `kernel/acts/scope.py` | `with unrestricted_acts_scope()`: ограничение снято на время блока. |
@@ -194,7 +195,7 @@
 
 | Имя | Файл | Что это |
 |---|---|---|
-| `CoarseTime` | `kernel/clock/manager.py` | Снимок грубых часов: монотонные секунды, рабочие секунды (без паузы мира), номер такта, период в секундах. |
+| `CoarseTime` | `kernel/clock/manager.py` | Снимок грубых часов: монотонные секунды, рабочие секунды (без паузы мира), номер такта, период в секундах и |
 | `KernelStopwatch` | `kernel/clock/manager.py` | Секундомер по грубым рабочим часам: `elapsed` — нижняя оценка прошедшего (никогда не завышает), `remaining`, |
 | `KernelClock` | `kernel/clock/manager.py` | Подсистема грубых часов: один снимок `CoarseTime`, такт — `AsyncPeriodicTimer` с периодом из настройки; |
 
