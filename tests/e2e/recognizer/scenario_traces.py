@@ -33,8 +33,8 @@ TRACE_SECONDS = 15.0
 _COPIED = []
 
 
-def _traces():
-    return {trace['name']: trace for trace in world.read_toml(TRACES)['trace']}
+def _traces(path=TRACES):
+    return {trace['name']: trace for trace in world.read_toml(path)['trace']}
 
 
 def _module_set():
@@ -56,8 +56,11 @@ def right_text(tool, deny=False):
 
 
 class TracesCase(InferenceStandCase):
+    #: Файл эталонов трасс класса (трассы ролей — свой файл, `scenario_role_traces.py`).
+    TRACES_FILE = TRACES
+
     async def asyncSetUp(self):
-        self.trace = _traces()[self._testMethodName[len('test_'):]]
+        self.trace = _traces(self.TRACES_FILE)[self._testMethodName[len('test_'):]]
         self.SCRIPT = tuple(tuple(step) for step in self.trace['script'])
         self.gate = []
         await super().asyncSetUp()
@@ -124,7 +127,9 @@ class TracesCase(InferenceStandCase):
             if meta.get('escalated_from_chain'):                 # цепочка мёртвых — значение
                 out.append(f'escalated:{text}')
             elif meta.get('type') == 'tool':
-                out.append('deny' if 'deny: true' in text else 'right')
+                out.append('deny' if 'deny: true' in text else 'weak' if meta.get('extended_tool') else 'right')
+            elif meta.get('type') == 'system':
+                out.append('system')
             elif meta.get('answer') is True:
                 tool = meta.get('recognizer.tool')
                 out.append(f'refused:{tool}' if meta.get('recognizer.refused') else f'answer:{tool}:{text}')
