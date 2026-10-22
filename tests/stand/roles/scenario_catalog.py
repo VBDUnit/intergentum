@@ -68,6 +68,7 @@ class CatalogTest(RolesStandCase):
         self.assertEqual(sorted(entry.address for entry in catalog.roles), sorted(catalog.ambiguous('coding')))
 
     async def test_invalid_file_is_skipped_and_warned_once(self):
+        self.allow_loud('roles.role_file_invalid')
         path = self.put_role('broken.md', role_text('bro..ken'))
         self.put_role('good.md', role_text('good'))
         for _ in range(3):
@@ -81,6 +82,7 @@ class CatalogTest(RolesStandCase):
         self.assertEqual(len(self.warnings()), 2, 'файл изменился — новое предупреждение')
 
     async def test_duplicate_name_in_one_folder_keeps_the_first_file(self):
+        self.allow_loud('roles.duplicate_role_name')
         first = self.put_role('a.md', role_text('coding'))
         second = self.put_role('b.md', role_text('CODING'))
         for _ in range(2):

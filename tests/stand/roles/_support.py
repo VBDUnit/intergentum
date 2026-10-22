@@ -222,8 +222,18 @@ class RolesStandCase(ToolsAsyncContractCase):
             self.kernel.globals.kernel_global_set_atomic('working_dir', self.workdir)
         self.room_id, self.root = self.room(self.kernel)
         self._last, self._finished = {}, {}
+        self._loud_allowed = set()
         self.subscribe(self.kernel, BEFORE_DELETE, self._keep_last, module='stand-last')
         self.subscribe(self.kernel, TOOL_FINISHED, self._keep_finished, module='stand-finished')
+
+    async def asyncTearDown(self):
+        """Тишина (ТЗ 2.5 §7, general-coding §13.5): WARNING и громче — только те коды, что тест вызвал нарочно."""
+        self.assert_no_warnings(self.kernel, tuple(self._loud_allowed))
+        await super().asyncTearDown()
+
+    def allow_loud(self, *codes):
+        """Тест вызывает эти оповещения нарочно: тишина их не считает."""
+        self._loud_allowed.update(codes)
 
     def _keep_last(self, payload):
         if payload.last_message is not None:

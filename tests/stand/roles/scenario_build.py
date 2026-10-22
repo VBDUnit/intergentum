@@ -74,6 +74,7 @@ class ProseTest(BuildCase):
         self.assertEqual(text((await self.build())[0]), f'Work in {self.workdir}.\n')
 
     async def test_missing_key_is_kept_and_warned(self):
+        self.allow_loud('roles.render_missing_key')
         self.put_role('coding.md', role_text('coding', prose='Hello {{nobody}}.\n'))
         self.assertEqual(text((await self.build())[0]), 'Hello {{nobody}}.\n')
         self.assertEqual(len(self.notifications(self.kernel, code='roles.render_missing_key')), 1)
@@ -143,6 +144,7 @@ class RightsTest(BuildCase):
         self.assertEqual(len(self.notifications(self.kernel, code='roles.description_resolver_missing')), 1)
 
     async def test_unknown_tool_is_a_note_not_a_right(self):
+        self.allow_loud('roles.unknown_tool_in_role')
         self.put_role('coding.md', role_text('coding', tools='tools:\n  - tool: no_such_tool\n'))
         right = self.rights(await self.build())[0]
         self.assertIn('no_such_tool', text(right))
@@ -151,6 +153,7 @@ class RightsTest(BuildCase):
         self.assertEqual(len(self.notifications(self.kernel, code='roles.unknown_tool_in_role')), 1)
 
     async def test_required_argument_without_constraint_is_a_dead_right(self):
+        self.allow_loud('roles.role_file_invalid')
         self.put_role('coding.md', role_text('coding', tools='tools:\n  - tool: shelf_read\n'))
         document = self.yaml(self.rights(await self.build())[0])
         self.assertEqual(document['tool'], 'shelf_read')
@@ -158,6 +161,7 @@ class RightsTest(BuildCase):
         self.assertEqual(len(self.notifications(self.kernel, code='roles.role_file_invalid')), 1)
 
     async def test_broken_tree_is_a_dead_right(self):
+        self.allow_loud('roles.role_file_invalid')
         broken = RIGHT_READ.replace('assert: str.starts_with', 'assert: no.such_assertion')
         self.put_role('coding.md', role_text('coding', tools=broken))
         document = self.yaml(self.rights(await self.build())[0])
@@ -214,6 +218,7 @@ class TabooTest(BuildCase):
         self.assertEqual(len(self.rights(await self.build())), 1)
 
     async def test_budget_warning(self):
+        self.allow_loud('roles.grouping_overflow')
         self.code('state').SETTINGS.grouping.token_budget = 1
         self.put_role('coding.md', role_text('coding', tools=RIGHT_READ))
         await self.build()
@@ -266,12 +271,14 @@ class LocateTest(BuildCase):
         self.assertEqual((built.name, built.path), ('Coding', path))
 
     async def test_not_found(self):
+        self.allow_loud('roles.role_not_found')
         errors = self.code('build.errors')
         with self.assertRaises(errors.RoleNotFoundError):
             await self.build('nobody')
         self.assertEqual(len(self.notifications(self.kernel, code='roles.role_not_found')), 1)
 
     async def test_ambiguous_name_names_the_addresses(self):
+        self.allow_loud('roles.role_not_found')
         self.put_role('coding.md', role_text('coding'))
         self.put_role('coding.md', role_text('coding'), folder=self.own_shelf)
         with self.assertRaises(self.code('build.errors').RoleNotFoundError) as caught:

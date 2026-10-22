@@ -85,6 +85,7 @@ class OwnRoleTest(ToolsCase):
         self.assertTrue(noop(await self.ok(self.worker, 'remove_role')))
 
     async def test_refusals_are_answers(self):
+        self.allow_loud('roles.role_not_found')
         outcome = await self.ok(self.worker, 'set_role', (('role', 'nobody'),))
         self.assertIn('nobody', outcome.text)
         bad = await self.ok(self.worker, 'set_role', (('role', 'coding'), ('params', '[not a dict]')))

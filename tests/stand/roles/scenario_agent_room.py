@@ -50,6 +50,7 @@ class AgentRoomTest(RolesStandCase):
         self.assertTrue(self.acts.kernel_activity_exists_atomic(room_id), 'комната живёт, пока жив корень')
 
     async def test_role_error_ends_the_room_with_the_text(self):
+        self.allow_loud('roles.role_not_found')
         room_id = self.launch(self.kernel, self.root, 'create_agent_room', (('role', 'nobody'), ('task', 'x')))
         await self.wait_gone(self.kernel, room_id)
         last = self._last.get(room_id)

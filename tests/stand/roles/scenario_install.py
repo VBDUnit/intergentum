@@ -97,6 +97,7 @@ class InstallTest(RolesStandCase):
             self.assertEqual(len(names), sizes[names[0]], f'набор целиком: {names}')
 
     async def test_unknown_role_changes_nothing(self):
+        self.allow_loud('roles.role_not_found')
         await self.call_async('roles_set', self.agent_id, 'coding')
         with self.assertRaises(self.code('build.errors').RoleNotFoundError):
             await self.call_async('roles_set', self.agent_id, 'nobody')

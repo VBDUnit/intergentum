@@ -102,6 +102,7 @@ class CreateTest(CreateAgentCase):
         self.assertEqual(self.agents_created(), [])
 
     async def test_unknown_role_creates_nothing(self):
+        self.allow_loud('roles.role_not_found')
         outcome = await self.create(('role', 'nobody'), ('task', 't'))
         self.assertIn('nobody', outcome.text)
         self.assertEqual(self.agents_created(), [])
@@ -135,7 +136,8 @@ class ExtendedTest(CreateAgentCase):
         self.assertTrue(outcome.text)
 
     async def test_only_direct_tool_is_reported_useless(self):
-        rights = '- tool: assign_role\n  arguments:\n    target_activity_id:\n      constraint: |\n        assert: const.true\n'
+        rights = ('- tool: assign_role\n  arguments:\n    target_activity_id:\n      constraint: |\n        assert: const.true\n'
+                  '    role:\n      constraint: |\n        assert: const.true\n')
         outcome = await self.create(('role', 'coding'), ('extra_rights', rights), tool='create_agent_extended')
         self.assertIn('assign_role', outcome.text)
         self.assertIn('useless', outcome.text)
