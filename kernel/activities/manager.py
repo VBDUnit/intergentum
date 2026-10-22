@@ -2250,21 +2250,33 @@ class KernelActivityManager(KernelSubsystem):
         return self._replace_span(REPLACE_RANGE, activity, start, end - start + 1, new_messages)
 
     @atomic_operation('activities.replace_messages_by_meta')
-    def kernel_replace_messages_by_meta_atomic(self, activity_id, meta_key, new_messages, stop_when_key_not_found=True):
-        """Сообщения с мета-ключом заменяются пачкой (позиция — место первого заменённого); `stop_when_key_not_found`
-        — с начала ленты до первого сообщения без ключа (префикс роли), иначе по всей ленте."""
+    def kernel_replace_messages_by_meta_atomic(self, activity_id, meta_key, new_messages, stop_when_key_not_found=True,
+                                               *, meta_value=None, insert_at=None):
+        """Сообщения с мета-ключом (при `meta_value` — с ключом, равным значению) заменяются пачкой; позиция — место
+        первого вынутого. `stop_when_key_not_found` — с начала ленты до первого несовпавшего сообщения (префикс),
+        иначе по всей ленте. Не нашлось: без `insert_at` лента не меняется и событий нет; с `insert_at` пачка ложится
+        по этому индексу (0 — начало, длина ленты — конец; вне ленты — `FeedRangeError`). Вернуть вынутые сообщения
+        в порядке ленты (пустой кортеж — не нашлось)."""
         activity = self._activity(activity_id)
         new_messages = tuple(self._check_message(message) for message in new_messages)
+        if insert_at is not None and (not isinstance(insert_at, int) or isinstance(insert_at, bool)):
+            raise TypeError(f'insert_at — целый индекс ленты или None, получено {insert_at!r}')
         matched = []
-        predicate = self._meta_key_predicate(meta_key, None)
+        predicate = self._meta_key_predicate(meta_key, meta_value)
         for message in activity._feed.messages():
             if predicate.matches(message):
                 matched.append(message)
             elif stop_when_key_not_found:
                 break
         if not matched:
-            return ()
-        first = activity._feed.index_of(matched[0].id)
+            if insert_at is None:
+                return ()
+            length = activity._feed.length()
+            if not 0 <= insert_at <= length:
+                raise FeedRangeError(f'индекс вставки {insert_at} вне ленты {activity_id.value} длиной {length}')
+            first = insert_at
+        else:
+            first = activity._feed.index_of(matched[0].id)
         matched_ids = tuple(message.id for message in matched)
         self._emit_before(REPLACE_BY_META, lambda: MessagesPayload(activity_id=activity_id, message_ids=matched_ids,
                                                                    items=tuple((activity_id, m) for m in new_messages)))
@@ -2278,7 +2290,7 @@ class KernelActivityManager(KernelSubsystem):
                                                                   items=tuple((activity_id, m) for m in new_messages),
                                                                   removed_ids=matched_ids,
                                                                   anchor_id=self._id_before(activity, first)))
-        return new_ids
+        return tuple(matched)
 
     @atomic_operation('activities.replace_messages_by_indexes')
     def kernel_replace_messages_by_indexes_atomic(self, activity_id, start_index, count, new_messages):

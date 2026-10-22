@@ -375,9 +375,11 @@ class Activity(MutableObjectWithSubscribers):
     def replace_feed_range_atomic(self, from_message_id, to_message_id, new_messages):
         return self._manager.kernel_replace_feed_range_atomic(self._id, from_message_id, to_message_id, new_messages)
 
-    def replace_messages_by_meta_atomic(self, meta_key, new_messages, stop_when_key_not_found=True):
+    def replace_messages_by_meta_atomic(self, meta_key, new_messages, stop_when_key_not_found=True, *, meta_value=None,
+                                        insert_at=None):
         return self._manager.kernel_replace_messages_by_meta_atomic(self._id, meta_key, new_messages,
-                                                                    stop_when_key_not_found)
+                                                                    stop_when_key_not_found, meta_value=meta_value,
+                                                                    insert_at=insert_at)
 
     def replace_messages_by_indexes_atomic(self, start_index, count, new_messages):
         return self._manager.kernel_replace_messages_by_indexes_atomic(self._id, start_index, count, new_messages)

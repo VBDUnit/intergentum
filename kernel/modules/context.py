@@ -409,6 +409,10 @@ class ModuleContext:
     def kernel_parse_strict_yaml_non_atomic(self, text):
         return self._invoke(self._kernel.kernel_parse_strict_yaml_non_atomic, text)
 
+    @non_atomic_door
+    def kernel_dump_strict_yaml_non_atomic(self, value, *, documents=False):
+        return self._invoke(self._kernel.kernel_dump_strict_yaml_non_atomic, value, documents=documents)
+
     @async_door
     async def kernel_expand_includes_async(self, text, base_path, options=None, cache=None):
         return await self._invoke_async(self._kernel.kernel_expand_includes_async, text, base_path, options, cache)
@@ -857,8 +861,10 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_replace_messages_by_indexes_atomic, activity_id, start_index, count, new_messages)
 
     @atomic_door
-    def kernel_replace_messages_by_meta_atomic(self, activity_id, meta_key, new_messages, stop_when_key_not_found=True):
-        return self._invoke(self._kernel.activities.kernel_replace_messages_by_meta_atomic, activity_id, meta_key, new_messages, stop_when_key_not_found)
+    def kernel_replace_messages_by_meta_atomic(self, activity_id, meta_key, new_messages, stop_when_key_not_found=True,
+                                               *, meta_value=None, insert_at=None):
+        return self._invoke(self._kernel.activities.kernel_replace_messages_by_meta_atomic, activity_id, meta_key, new_messages, stop_when_key_not_found,
+                            meta_value=meta_value, insert_at=insert_at)
 
     @atomic_door
     def kernel_replace_or_add_message_atomic(self, activity_id, message_id_or_none, message):

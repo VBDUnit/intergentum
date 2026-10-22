@@ -655,6 +655,13 @@ class Kernel:
         `ValueError` со строкой и колонкой; не строка — `TypeError`. Дверь для модулей к либе `kernel.lib.strict_yaml`."""
         return tuple(strict_yaml.loads(text))
 
+    def kernel_dump_strict_yaml_non_atomic(self, value, *, documents=False):
+        """Утилита ядра (040 §6.3; ТЗ 2.5 §6 К-2): структура → текст строгого YAML — пара к
+        `kernel_parse_strict_yaml_non_atomic`, тот же писатель, что у эталонной печати вызова тула; разбор текста
+        возвращает ту же структуру. `documents=True` — список документов через `---`. Чистая: замка не берёт, лент не
+        трогает. Дверь для модулей к либе `kernel.lib.strict_yaml`."""
+        return strict_yaml.dumps(value, documents=documents)
+
     def kernel_detect_text_encoding_non_atomic(self, sample):
         """Утилита ядра (арх 040 §6.3): `(имя кодека, уверенность 0–1)` по образцу до 2 КБ; дверь для модулей
         к либе `kernel.lib.encoding`."""
