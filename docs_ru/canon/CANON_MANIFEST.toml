@@ -6,13 +6,13 @@
 [files]
 "docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "d880e362fc8a67c7d231a89c90aef452"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "a36abd4016a418407e868542abd0f93c"
-"docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "38dbaaab9ed13babcc8eea261f40c5f3"
+"docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
-"docs_ru/canon/architecture/kernel/architecture_010_message.md" = "c01972782713e62b651da0e72b014cba"
+"docs_ru/canon/architecture/kernel/architecture_010_message.md" = "68a2676a0348fdc2b31c762702120b71"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "a719345c802695e69dfad80d0994bb56"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "4ed7155722de3972eca03d47d7ebf2fd"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "e85d7ee262796b440abcfc6cfb6d5d12"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "36c3d99ad0474c1e956339e3639c77c6"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "120bc5f684fb7ca102f2efe1b872f4db"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "e3865ad442a814bd7c9eb3e2dac4360d"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -586,4 +586,9 @@ files = 153
 [[history]]
 date = "2026-10-22"
 verdict = "078: метки записей — ядро 0x0000–0xFFFF (занято до 0x040A), модулям — от 0x10000 блоками по 0x1000, выдача навсегда, только для собственных каналов модуля, ядро не толкует; блок 0x10000–0x10FFF выдан gui — вердикт архитектора 22.10"
+files = 153
+
+[[history]]
+date = "2026-10-22"
+verdict = "Новое правило имён чанков (вердикт 22.10): точка внутри хвоста законна, расширение отрезается по последней точке, запрет — строка из одних точек; имя — хвост вместе с расширением, занято, пока держится, приписка — наименьший свободный номер навсегда, имя удалённого освобождается; учёт держателей имён ленты — 005, 010, 040"
 files = 153
