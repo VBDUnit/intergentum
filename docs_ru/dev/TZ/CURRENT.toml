@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # заход 2.3: колея YAML по К7, run_in_background, трассы, сдача
-tz = "TZ_phase2_03_recognizer"                    # TZ_phase2/TZ_phase2_03_recognizer.md
+area = "modules"                                  # заход 2.5: модуль ролей; микрозаход ядра Ро2 — маркер "kernel" на время
+tz = "TZ_phase2_05_roles"                         # TZ_phase2/TZ_phase2_05_roles.md
