@@ -370,7 +370,7 @@ def _identifier(name, path):
     stem, extension = _split_name(name, path)
     try:
         return new_identifier_with_custom_tail(ChunkId, stem), extension
-    except ValueError:              # запреты хвоста ядра (арх 005): точка, `__`, символ, длина — имя не годится
+    except ValueError:              # запреты хвоста ядра (арх 005): `__`, символ, длина, одни точки — имя не годится
         raise os_errors.invalid(path) from None
 
 
@@ -441,10 +441,6 @@ def write(place, data, overwrite=True):
             return len(data)
     else:
         raise os_errors.again(place.path)
-    # CANON-QUESTION: хвосты имён в ленте (арх 005 «Коллизии хвостов», код ядра `Feed._tails`) — (1) уникальны без
-    # учёта расширения: `report.pdf` рядом с `report.txt` ляжет как `report (2).pdf`; (2) не освобождаются: имя
-    # удалённого или переименованного файла новый получает с « (2)»; (3) точка в хвосте запрещена: `a.tar.gz`,
-    # `v1.2.txt`, `.bashrc` на точку не положить. Вопросы — в отчёте захода.
     identifier, extension = _identifier(place.name, place.path)
     chunk = state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, extension=extension, identifier=identifier)
     message = Message((chunk,), author=_current_activity())

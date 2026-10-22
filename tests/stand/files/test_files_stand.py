@@ -156,17 +156,16 @@ class FeedStand(FilesStandCase):
 
     async def test_file_without_extension(self):
         """Файл без расширения: в ленте — чанк с меткой `__missing_extension__`, в точке — имя как записано; имя с меткой
-        явно и имя, которое хвост ядра не примет (точка внутри), — «Invalid argument»."""
+        явно — «Invalid argument»."""
         async def scenario():
             self.act(WRITE).run('/mnt/temp/Makefile', b'all:')
             names = [e.name for e in self.act(LIST).run('/mnt/temp').value]
             body = self.act(READ).run('/mnt/temp/Makefile').value
-            refused = []
-            for bad in ('x.__missing_extension__', 'a.tar.gz'):
-                try:
-                    self.act(WRITE).run('/mnt/temp/' + bad, b'?')
-                except OSError as error:
-                    refused.append(error.errno)
+            try:
+                self.act(WRITE).run('/mnt/temp/x.__missing_extension__', b'?')
+                refused = None
+            except OSError as error:
+                refused = error.errno
             return names, body, refused
 
         value, error, feed = await self.in_tool(scenario)
@@ -174,8 +173,30 @@ class FeedStand(FilesStandCase):
         names, body, refused = value
         self.assertEqual(names, ['Makefile'])
         self.assertEqual(body, b'all:')
-        self.assertEqual(refused, [errno.EINVAL, errno.EINVAL])
+        self.assertEqual(refused, errno.EINVAL)
         self.assertEqual(self.binary_names(feed), ['Makefile.__missing_extension__'])
+
+    async def test_names_behave_like_file_names(self):
+        """Имена на точке ведут себя как имена файлов (имена вложений ядра, решение архитектора 22.10): одно имя с
+        разными расширениями, точки внутри имени, удалить и создать снова, переименовать туда и обратно."""
+        names = ('report.txt', 'report.pdf', 'Makefile', 'Makefile.bin', 'a.tar.gz', 'v1.2.txt', '.bashrc')
+
+        async def scenario():
+            for name in names:
+                self.act(WRITE).run('/mnt/temp/' + name, name.encode())
+            self.act(DELETE).run('/mnt/temp/report.txt')
+            self.act(WRITE).run('/mnt/temp/report.txt', b'again')
+            self.act(RENAME).run('/mnt/temp/a.tar.gz', '/mnt/temp/b.tar.gz')
+            self.act(RENAME).run('/mnt/temp/b.tar.gz', '/mnt/temp/a.tar.gz')
+            listed = sorted(e.name for e in self.act(LIST).run('/mnt/temp').value)
+            bodies = {name: self.act(READ).run('/mnt/temp/' + name).value for name in names}
+            return listed, bodies
+
+        value, error, _feed = await self.in_tool(scenario)
+        self.assertIsNone(error, repr(error))
+        listed, bodies = value
+        self.assertEqual(listed, sorted(names))
+        self.assertEqual(bodies, {name: (b'again' if name == 'report.txt' else name.encode()) for name in names})
 
     async def test_mnt_listing_includes_points(self):
         async def scenario():
