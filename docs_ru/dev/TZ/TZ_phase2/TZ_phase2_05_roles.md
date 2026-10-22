@@ -68,6 +68,7 @@
 5. **Установка, снятие, опознание** (§2.7) — асинхронно, финал — одна атомарная операция ядра.
 6. **Задача агента** (§2.8) — необязательна.
 7. **Тулы** (§2.9): `list_roles`, `set_role`, `assign_role`, `assign_role_interroom`, `remove_role`, `revoke_role`,
+   `revoke_role_interroom`,
    `get_role`, `get_agent_role`, `find_agents_by_role`, `create_agent` (алиас `spawn_agent`), `create_agent_extended`,
    комнатный `create_agent_room`.
 8. **Анонсы ролей** в описании `create_agent` (§2.10) — свой резолвер `get_tool_description_variable_value`.
@@ -278,6 +279,7 @@ You are …   (проза роли — по-английски)
 | `set_role` | `roles` | да | рестарт (замена идемпотентна) | 600 | цель — вызвавший (эмиттер тела) |
 | `assign_role` | `roles` | да | рестарт | 600 | `only_direct_resolution` |
 | `assign_role_interroom` | `roles` | да | рестарт | 600 | `only_direct_resolution`; цель — в любой комнате дерева |
+| `revoke_role_interroom` | `roles` | да | рестарт | 600 | `only_direct_resolution`; цель — в любой комнате дерева |
 | `remove_role` | `roles` | нет | рестарт | 600 | цель — вызвавший |
 | `revoke_role` | `roles` | нет | рестарт | 600 | `only_direct_resolution` |
 | `get_role` | `roles` | нет | рестарт | 600 | — |
@@ -294,6 +296,9 @@ You are …   (проза роли — по-английски)
   (общая функция модуля), нет проверки границы комнаты; цель в своём мире — напрямую, в другом мире — слоем запросов
   ядра (`kernel_request_module_async('roles.assign', …)`, обработчик `roles.assign` установит роль в мире цели своим
   модулем ролей и своими файлами); рек. ограничение — `interroom.activity_in_own_subtree`.
+- **`revoke_role_interroom`** (решение архитектора 22.10) — межкомнатный близнец `revoke_role` тем же образцом; запрос
+  в другой мир — `roles.revoke`. Действия GUI над чужими активностями — межкомнатными тулами: человек работает с
+  активностью любой комнаты, а активность-тул бекенда GUI лежит в своей.
 - **`find_agents_by_role`** — только своя комната, без аргумента глубины: тул не видит вложенных комнат (навык `tools`
   §1 п.5). Режимы обхода вложенных — только у публичной функции `roles_find_by` (для модулей). Арх §7 даёт тулу
   `scope` — в §9.
