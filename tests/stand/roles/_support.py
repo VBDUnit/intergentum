@@ -26,14 +26,53 @@ _SET = []
 
 _SHELF_MAIN = '''# SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Модуль-полка стенда ролей: ничего не делает, только носит папку `.roles`."""
+"""Модуль-полка стенда ролей: носит папку `.roles`, регистрирует тулы с ключами `{{…}}` в описаниях и резолвер
+описаний `get_tool_description_variable_value` (запоминает вызовы — тест их читает)."""
+from kernel.modules import FUNCTION_NON_ATOMIC
+from kernel.tools import ToolArgument
+
+CALLS = []
+VALUES = {'shelf.count': 7, 'shelf.root': '/data'}
+SLASHES = 'Paths use forward slashes.'
+SLOW = 'The network is slow.'
+
+
+async def body(**arguments):
+    return None
+
+
+def get_tool_description_variable_value(keys, tool_name, argument_name, argument_constraints):
+    CALLS.append((tuple(keys), tool_name, argument_name, argument_constraints))
+    return {key: VALUES[key] for key in keys if key in VALUES}
+
+
+TOOLS = (
+    dict(name='shelf_read', description={'en': 'Read a file. Known files: {{shelf.count}}.',
+                                         'ru': 'Прочитать файл. Известно файлов: {{shelf.count}}.'},
+         arguments=(ToolArgument('path', description={'en': 'Path under {{shelf.root}}.', 'ru': 'Путь в {{shelf.root}}.'}),
+                    ToolArgument('mode', optional=True, description={'en': 'Read mode.', 'ru': 'Режим.'})),
+         meta=(('additionalmessages', (SLASHES,)),)),
+    dict(name='shelf_net', description={'en': 'Fetch a page.', 'ru': 'Скачать страницу.'}, external=True,
+         arguments=(ToolArgument('url', description={'en': 'Address.', 'ru': 'Адрес.'}),),
+         meta=(('additionalmessages', (SLASHES, SLOW)),)),
+    dict(name='shelf_plain', aliases=('shelf_alias',), description={'en': 'Do nothing.', 'ru': 'Ничего.'}),
+)
 
 
 def init(ctx):
+    CALLS.clear()
+    for tool in TOOLS:
+        ctx.kernel_register_tool_atomic(body=body, default_timeout=60, **tool)
+    ctx.kernel_register_public_function_atomic('get_tool_description_variable_value',
+                                               get_tool_description_variable_value, 'резолвер описаний тулов полки',
+                                               FUNCTION_NON_ATOMIC)
     return None
 
 
 def unload(ctx):
+    ctx.kernel_unregister_public_function_atomic('get_tool_description_variable_value')
+    for tool in TOOLS:
+        ctx.kernel_delete_tool_atomic(tool['name'])
     return None
 
 
@@ -120,6 +159,11 @@ class RolesStandCase(ToolsAsyncContractCase):
     def code(name):
         """Модуль кода ролей из той же копии, что загрузил стенд (`modules.roles.<name>`)."""
         return importlib.import_module(f'modules.{MODULE}.{name}')
+
+    @staticmethod
+    def shelf_code():
+        """Код модуля-полки той копии, что загрузил стенд (`modules.role_shelf.main`)."""
+        return importlib.import_module(f'modules.{SHELF}.main')
 
     def put_role(self, file_name, text, *, folder=None):
         """Положить файл роли на полку (или в `.roles` рабочей папки) — путь файла."""

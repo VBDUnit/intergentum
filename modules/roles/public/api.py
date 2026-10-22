@@ -6,6 +6,7 @@
 самим, ни знать конвенцию. `roles_list` — асинхронная: поиск читает диск при каждом вызове."""
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
 from modules.roles import catalog, names, state
+from modules.roles.build import assemble
 
 
 def roles_name_depth(name):
@@ -31,6 +32,12 @@ async def roles_list(search_working_dir):
                  for entry in found.roles)
 
 
+async def roles_build(role, params=None):
+    """Набор сообщений роли, не ставя его (ТЗ §2.6): кортеж свободных сообщений «права и запреты → проза →
+    additionalmessages»; не роль — `RoleBuildError` с причиной."""
+    return (await assemble.build_async(state.CTX, role, params)).messages
+
+
 FUNCTIONS = (
     ('roles_name_depth', roles_name_depth, FUNCTION_ATOMIC,
      'Уровень вложенности имени роли — число точек в нём; не имя роли — ValueError.'),
@@ -41,4 +48,7 @@ FUNCTIONS = (
     ('roles_list', roles_list, FUNCTION_ASYNC,
      'Роли с диска (.roles модулей и, по настройке и просьбе, рабочей папки): кортеж (адрес, источник, путь, '
      'названия, описание); коллизия двух модулей — адрес «модуль:имя».'),
+    ('roles_build', roles_build, FUNCTION_ASYNC,
+     'Собрать набор сообщений роли (по имени или абсолютному пути), не ставя его: кортеж свободных сообщений — права '
+     'и запреты, проза роли, additionalmessages тулов; params — данные рендера прозы (task и др.).'),
 )
