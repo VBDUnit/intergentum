@@ -33,6 +33,20 @@ critical = true
 "tools/wait.py" = "db3930d5aee7f8e694a91f43c9ea3f87"
 "wildcards.py" = "060404016d892bdd59fad3a06a5e862d"
 
+[bootstrap]
+critical = true
+
+[bootstrap.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"handlers/__init__.py" = "8fc542cba4a4122a975ee7b707497925"
+"handlers/lifecycle.py" = "aad933826293ba403eae578126d786d6"
+"handlers/projection.py" = "62d0cf3a1aa2d4d818c40f003fc838d2"
+"main.py" = "6c0d621cc2dd6e8d2808e850b283302f"
+"public/__init__.py" = "cb50a48c4426685bd3498f60c3c964b5"
+"public/api.py" = "dd93b9ab46cf8f91a2c12603a3c849b4"
+"schema.py" = "740f31b5758dcb8181e682f3556f822c"
+"state.py" = "63ff62d49fde453647655f3583ae033b"
+
 [forwarding]
 critical = true
 
@@ -214,9 +228,9 @@ critical = true
 critical = true
 
 [roles.files]
-"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 ".gui/activity_settings/rights.toml" = "ed858bcb4a08691d3147d405cff133a8"
 ".gui/palettes/roles.toml" = "bd1aea0b958572f7fd038a49c6692a3b"
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/names.py" = "484c46487d05a2fdd97b752654aeec33"
 "build/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
