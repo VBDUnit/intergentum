@@ -108,6 +108,25 @@ def inference_get_provider_budget_info(provider):
             'cooling': bank.is_cooling(state.CTX, known.name), 'quotas': {}, 'billing': {}}
 
 
+def _announced():
+    """Провайдеры, которые можно назвать агенту: пригодные (включён, у облачного — токен) и рекламируемые."""
+    return tuple(provider for provider in map(state.PROVIDERS.get, state.PROVIDERS.names())
+                 if provider.usable and provider.advertise)
+
+
+def inference_get_provider_count():
+    """Сколько провайдеров можно назвать агенту (анонс в описаниях тулов, ключ `inference.provider_count`)."""
+    return len(_announced())
+
+
+def inference_get_provider_list():
+    """Провайдеры для анонса (ключ `inference.provider_list`): имя, семейство, размещение, модель по умолчанию, явный
+    список моделей, умолчание ли это системы. Карточки моделей не сливаются — это селекция, не анонс."""
+    return tuple({'name': provider.name, 'family': provider.family, 'placement': provider.placement,
+                  'default_model': provider.default_model, 'models': provider.models,
+                  'default': provider.name == state.PROVIDERS.default} for provider in _announced())
+
+
 #: (имя, делегат, описание, класс) — регистрирует `main.py`.
 FUNCTIONS = (
     ('inference_get_provider_for', inference_get_provider_for,
@@ -128,4 +147,10 @@ FUNCTIONS = (
      'разрезы по провайдеру и модели; агент ещё не генерировал — пустой словарь', 'atomic'),
     ('inference_get_provider_metrics', inference_get_provider_metrics,
      'не-агентные метрики провайдера по имени: остывание после 429, остатки лимитов, счёт обрывов', 'atomic'),
+    ('inference_get_provider_count', inference_get_provider_count,
+     'сколько провайдеров можно назвать агенту: пригодные (включён, у облачного есть токен) и рекламируемые '
+     '(advertise) — для анонса в описаниях тулов', 'atomic'),
+    ('inference_get_provider_list', inference_get_provider_list,
+     'провайдеры, которые можно назвать агенту, кортежем словарей: name, family, placement, default_model, models, '
+     'default (умолчание системы) — для анонса в описаниях тулов', 'atomic'),
 )

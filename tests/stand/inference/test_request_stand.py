@@ -75,21 +75,20 @@ class AuthorshipTest(_FeedBuilder):
 
 
 class ToolsDeclarationTest(_FeedBuilder):
-    async def test_rights_become_declarations_from_the_registry(self):
-        self.register_tool('read_file', arguments=(A('path'), A('files', 'chunks', optional=True)))
+    """Права читает распознаватель (`recognizer_parse_right`; решение 22.10): здесь его нет — тулы модели не
+    объявляются (вызвать их всё равно некому), WARNING один раз на жизнь модуля. С распознавателем — сценарий
+    `scenario_rights.py` (свой интерпретатор: копия пакета распознавателя в процессе тестов одна)."""
+    async def test_without_recognizer_no_tools_are_declared_and_one_warning(self):
+        self.register_tool('read_file', arguments=(A('path'),))
         agent = self.quiet_agent()
         self.add(agent, 'tool: read_file\ndescription: Reads a file from disk.', meta=((AREA_GLOBAL, TYPE, 'tool'),))
-        self.add(agent, 'tool: ghost', meta=((AREA_GLOBAL, TYPE, 'tool'),))
         request = await self.wake(agent)
-        self.assertEqual(request['tools'], [{
-            'name': 'read_file', 'description': 'Reads a file from disk.',
-            'parameters': {'type': 'object', 'properties': {
-                'path': {'type': 'string', 'description': 'argument path'},
-                'files': {'type': 'string', 'description': 'argument files'}}, 'required': ['path']}}])
-        notes = [m['content'] for m in request['messages'] if 'ghost' in m['content']]
-        self.assertEqual(len(notes), 1, 'тул недоступен — заметкой в потоке, не в system')
-        self.assertEqual(request['messages'][0]['role'], 'user')
-        self.assertNotIn('ghost', request['system'])
+        self.assertNotIn('tools', request)
+        self.assertNotIn('read_file', request['system'])
+        self.add(agent, 'again')
+        await self.settle(agent, 2)
+        self.assertNotIn('tools', self.request())
+        self.assertEqual(len(self.notifications(self.kernel, 'inference.recognizer_unavailable')), 1)
 
 
 class PairsTest(_FeedBuilder):
@@ -190,6 +189,6 @@ class HistoryTest(_FeedBuilder):
         self.add(agent, 'two')
         await self.settle(agent, 2)
         second = self.request()
-        self.assertEqual(first['tools'], second['tools'])
+        self.assertEqual(first.get('tools'), second.get('tools'))
         self.assertEqual(first['system'], second['system'])
         self.assertEqual(second['messages'][:len(first['messages'])], first['messages'], 'префикс — байт в байт')
