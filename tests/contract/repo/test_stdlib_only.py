@@ -58,6 +58,22 @@ def _python_files():
                 yield path, rel
 
 
+def _own_external_names():
+    """Имена собственных модулей либ модулей и кода внешней среды (`modules/<модуль>/lib/**`,
+    `modules/<модуль>/**/external_environment/**`): процесс внешней среды кладёт их папки в `sys.path` и импортирует
+    по голому имени (`import milieu_fs`, `from fs_rules import …`). Это файлы репозитория, не сторонние пакеты."""
+    names = set()
+    for path, rel in _python_files():
+        parts = rel.split('/')
+        if parts[0] != 'modules' or not (parts[2:3] == ['lib'] or 'external_environment' in parts[:-1]):
+            continue
+        names.add(parts[-1][:-3])
+        if parts[2] == 'lib' and len(parts) >= 5:
+            names.add(parts[3])                 # пакет либы целиком
+    names.discard('__init__')
+    return names
+
+
 def _imported_roots(tree):
     """Корневые имена всех импортов файла; относительные импорты — свои по определению."""
     roots = []
@@ -77,11 +93,12 @@ class StdlibOnlyTest(FmaosTestCase):
     def test_every_import_is_stdlib_or_repo(self):
         """Каждый импорт в областях кода — из stdlib или из пакета репозитория."""
         stdlib = set(sys.stdlib_module_names)
+        own = _own_external_names()
         offences = []
         for path, rel in _python_files():
             tree = ast.parse(world.read_text(path), filename=rel)
             for root in _imported_roots(tree):
-                if root not in stdlib and root not in REPO_PACKAGES:
+                if root not in stdlib and root not in REPO_PACKAGES and root not in own:
                     offences.append(f'{rel}: сторонний импорт `{root}`')
         self.assertEqual(offences, [], 'плашка п.5: сторонних библиотек не существует')
 
