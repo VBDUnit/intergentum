@@ -4,7 +4,7 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "f5801a66f769a6aa697a161901aa1260"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "785da4c59680aa4e8fbf2444e9689ff6"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "a36abd4016a418407e868542abd0f93c"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "38dbaaab9ed13babcc8eea261f40c5f3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
@@ -73,7 +73,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_net.md" = "0333858527080ede60e96c7d750e62d2"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "c613167c95f187219918f5ecc3fa56e3"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
-"docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "50b0573106674302f4e52cd90a068ee3"
+"docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "42c2368d635fab3735b6905cd1f98380"
 "docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "441f525c9543aef84cf2e0158ea0e5f5"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "99efaa5acd7919881a43e67b6a49d905"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "184f8c3523f81bfbb403d05b285aeecf"
@@ -141,7 +141,7 @@
 "docs_ru/canon/concept/modules/concept_module_peripherals.md" = "dacc668cac69f476c44d6d40a597e09c"
 "docs_ru/canon/concept/modules/concept_module_process_manager.md" = "74cdbd2253708d29e118575671f93d66"
 "docs_ru/canon/concept/modules/concept_module_processes.md" = "64f5919c4ad2981d23a443e3f1eba545"
-"docs_ru/canon/concept/modules/concept_module_python_scripts.md" = "6f79d1c67647e7a9eff577d2cdc7db99"
+"docs_ru/canon/concept/modules/concept_module_python_scripts.md" = "94d052f4456fc323b83a9faa5c1186a8"
 "docs_ru/canon/concept/modules/concept_module_recognizer.md" = "c774602c3466695d07a24348b89417b8"
 "docs_ru/canon/concept/modules/concept_module_recorder.md" = "dda992e166eff83fbc7a97098b6e8ecc"
 "docs_ru/canon/concept/modules/concept_module_resource_locks.md" = "b645774c9fb31a05867805a595be43f7"
@@ -550,4 +550,9 @@ files = 152
 [[history]]
 date = "2026-10-21"
 verdict = "Заход 2.3, сдача: нормализации распознавателя — таблица правил [[detector.normalizations]] данными, штрафы — полностью в настройках (неполная таблица — отказ загрузки), полный список видов дефектов, заглушка секрета — [secrets].stub_template; К6 — задача ядра начинает цепочку событий с нуля; К7 — эталонный YAML без потерь (|2, |+, табы в значении, --- с нулевой колонки); run_in_background — ответ с id ребёнка (В12) или «пока не запущен» (21.10 (а)), права копирует распознаватель (Р6), отметка tool_state; инференс — вставленный под вызовом ответ будит агента как добавленное — вердикты архитектора"
+files = 152
+
+[[history]]
+date = "2026-10-22"
+verdict = "python_scripts: транспорт sfs — три провода процесса рамками 078 вместо именованного канала (вердикт 21.10); группа executable, file_hash с [hash], режим auto без оповещения при отсутствии контейнеров, оповещение hash_mismatch, новые настройки, резолвер описания — публичная функция FUNCTION_NON_ATOMIC, ключ produced снят, события горячей загрузки/среды/паузы сняты, сборка каталога задачей с отменой в prepare_unload_async, proc.alive не нужен, запуск синхронным proc.spawn (письмо №8), таймаут run_python_unsandboxed 1800 — вердикты архитектора 21–22.10"
 files = 152
