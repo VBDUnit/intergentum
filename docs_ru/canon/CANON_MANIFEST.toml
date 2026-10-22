@@ -24,7 +24,7 @@
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "61ea874ee33662d270a3e7c5c8e006e6"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
-"docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "070e272e66fc0b4b45d39a1ee898c9ee"
+"docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9be444a08a45bee222a15a1dbbb34610"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
 "docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "8e51bfab422639f57cbcd4c089b72aba"
@@ -581,4 +581,9 @@ files = 153
 [[history]]
 date = "2026-10-22"
 verdict = "Модуль файлов: фраза агенту без «это не настоящие файлы» (не врём, но и не говорим правду); раскладка пакета по канону 060; акты томов vdisk.* в 041_builtin вместо fs.volume.*; свои акты fs.known_dir.get и fs.link.read, ссылка §12; виртуальные диски не видны комнатам в контейнерах; файл без расширения — метка __missing_extension__ — вердикты архитектора 22.10"
+files = 153
+
+[[history]]
+date = "2026-10-22"
+verdict = "078: метки записей — ядро 0x0000–0xFFFF (занято до 0x040A), модулям — от 0x10000 блоками по 0x1000, выдача навсегда, только для собственных каналов модуля, ядро не толкует; блок 0x10000–0x10FFF выдан gui — вердикт архитектора 22.10"
 files = 153
