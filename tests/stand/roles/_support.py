@@ -106,6 +106,60 @@ def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
 '''
 
 
+_FAKE_INFERENCE = '''# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Поддельный модуль инференса стенда ролей: только `inference_adjust` (атомарно-быстрая), запоминает вызовы;
+параметр `bad` — отказ `ValueError`, как у настоящего."""
+from kernel.modules import FUNCTION_ATOMIC
+
+ADJUSTED = []
+
+
+def inference_adjust(activity_id, changes):
+    if 'bad' in changes:
+        raise ValueError('регулировки «bad» нет')
+    ADJUSTED.append((activity_id, dict(changes)))
+    return None
+
+
+def init(ctx):
+    ADJUSTED.clear()
+    ctx.kernel_register_public_function_atomic('inference_adjust', inference_adjust, 'регулировка агента (подделка)',
+                                               FUNCTION_ATOMIC)
+    return None
+
+
+def unload(ctx):
+    ctx.kernel_unregister_public_function_atomic('inference_adjust')
+    return None
+
+
+def get_i_state(ctx, capture, tool_activities):
+    return None
+
+
+def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
+    return None
+
+
+def restore_state(ctx, i_state, p_state_list, load_params):
+    return None
+
+
+def get_tool_i_state(ctx, capture, tool_activity):
+    return None
+
+
+def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
+    return None
+
+
+def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
+    return None
+'''
+INFERENCE = 'inference'
+
+
 def module_set():
     """Папка набора: копия модуля ролей и модуль-полка — одна на процесс тестов."""
     if not _SET:
@@ -117,6 +171,9 @@ def module_set():
         os.makedirs(os.path.join(shelf, '.roles'))
         with open(os.path.join(shelf, 'main.py'), 'w', encoding='utf-8') as handle:
             handle.write(_SHELF_MAIN)
+        os.makedirs(os.path.join(folder, INFERENCE))
+        with open(os.path.join(folder, INFERENCE, 'main.py'), 'w', encoding='utf-8') as handle:
+            handle.write(_FAKE_INFERENCE)
         _SET.append(folder)
     return _SET[0]
 
@@ -190,6 +247,11 @@ class RolesStandCase(ToolsAsyncContractCase):
     def shelf_code():
         """Код модуля-полки той копии, что загрузил стенд (`modules.role_shelf.main`)."""
         return importlib.import_module(f'modules.{SHELF}.main')
+
+    @staticmethod
+    def inference_code():
+        """Код поддельного модуля инференса стенда (`modules.inference.main`)."""
+        return importlib.import_module(f'modules.{INFERENCE}.main')
 
     def put_role(self, file_name, text, *, folder=None):
         """Положить файл роли на полку (или в `.roles` рабочей папки) — путь файла."""

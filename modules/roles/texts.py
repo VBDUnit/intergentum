@@ -31,6 +31,16 @@ BANK = {
     'refused_silent': 'The agent {target} was not found here, and these worlds did not reply in {seconds} s: {silent}.',
     'refused_request': 'The other worlds could not be asked: {error}',
     'refused_max': 'max_results is a positive integer, got {value}.',
+    'created': 'Agent {agent} is {created|started} with the role {role}.',
+    'created_no_task': 'Agent {agent} is {created|started} with the role {role}; it has no task yet and waits for a message.',
+    'created_before': 'Agent {agent} with the role {role} was already created by this call.',
+    'start': '{Begin|Start} working on your task.',
+    'aim_not_applied': 'The model aim was not applied: {reason}',
+    'aim_no_inference': 'there is no inference module to apply it',
+    'refused_generation_params': 'The generation_params argument is not valid: {reason}. Give one «key=value» per line.',
+    'refused_extra_rights': 'The extra_rights argument is not valid: {reason}',
+    'extra_useless': 'Granting {tools} is useless: these tools accept only a direct strong right, a weak one does not work.',
+    'extra_unknown': 'There are no tools {tools}: these grants give nothing.',
 }
 
 

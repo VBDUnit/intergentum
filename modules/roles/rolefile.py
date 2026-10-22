@@ -60,7 +60,8 @@ def _strings(value, what):
     return tuple(value)
 
 
-def _right(right, index):
+def check_right(right, index):
+    """Право в формате файла роли (`tool`, `taboo_kept`, `arguments`) → оно же; иначе `RoleFileError` с причиной."""
     where = f'право №{index + 1} в «tools»'
     if not isinstance(right, dict):
         raise RoleFileError(f'{where} — отображение')
@@ -112,4 +113,4 @@ def parse(ctx, text):
         raise RoleFileError('«tools» — блочный список прав')
     deny = _strings(header['deny'], '«deny»') if 'deny' in header else ()
     return RoleFile(name, _languages(header, 'titles'), _languages(header, 'description'), task_in_prose,
-                    tuple(_right(right, index) for index, right in enumerate(tools)), deny, prose)
+                    tuple(check_right(right, index) for index, right in enumerate(tools)), deny, prose)

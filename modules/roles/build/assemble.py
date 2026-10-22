@@ -30,6 +30,7 @@ ADDITIONAL = 'additionalmessages'
 #: Параметры, с которыми роль собрана (полулокальный ключ модуля): «та же роль с теми же параметрами» — повтор
 #: назначения ничего не делает (идемпотентность `assign_role`, канон v26.69).
 PARAMS_KEY = 'roles.params'
+ONLY_DIRECT = 'only_direct_resolution'
 INVALID = 'roles.role_file_invalid'
 UNKNOWN_TOOL = 'roles.unknown_tool_in_role'
 MISSING_KEY = 'roles.render_missing_key'
@@ -44,6 +45,7 @@ class RoleSet:
     name: str
     path: str
     params: dict
+    task_in_prose: bool
     messages: tuple
 
 
@@ -89,6 +91,45 @@ def _check_triad(role_name, kept_by_tool):
                              f'{", ".join(rights.TABOOS)} is broken by some tool) and the triad is denied')
 
 
+@dataclasses.dataclass
+class _Rights:
+    """Собранные права одного источника (роль или `extra_rights`): тексты по порядку, соблюдённые табу по тулу,
+    `additionalmessages` без повторов, имена тулов с `only_direct_resolution`."""
+    texts: list = dataclasses.field(default_factory=list)
+    kept_by_tool: dict = dataclasses.field(default_factory=dict)
+    additional: list = dataclasses.field(default_factory=list)
+    only_direct: list = dataclasses.field(default_factory=list)
+    unknown: list = dataclasses.field(default_factory=list)
+
+
+async def _rights_async(ctx, rights_list, source_name, path, missing_owners):
+    """Права в формате файла роли → тексты сообщений-прав (`rights.py`); тул, которого нет, — заметка и WARNING;
+    мёртвое право — пометка и WARNING. `source_name` и `path` — для оповещений и заметок (у `extra_rights` пути нет)."""
+    settings = state.SETTINGS
+    language = settings.descriptions.inference_language
+    out = _Rights()
+    for right in rights_list:
+        found = ctx.kernel_find_tool_atomic(right['tool'], True)
+        if found is None:
+            out.texts.append(rights.unknown_text(source_name, right['tool']))
+            out.unknown.append(right['tool'])
+            _notify(ctx, UNKNOWN_TOOL, f'роль {source_name} ({path}) даёт право на тул {right["tool"]}, а такого тула '
+                                       f'нет', role=source_name, path=path, tool=right['tool'])
+            continue
+        info = found[0]
+        kept = rights.taboo_kept(right, info, settings.taboo.auto_external)
+        out.kept_by_tool[info.name] = kept
+        text, broken = await rights.right_async(ctx, right, info, language, kept, missing_owners)
+        if broken:
+            _notify(ctx, INVALID, f'роль {source_name} ({path}): право на тул {right["tool"]} ничего не даст: '
+                                  f'{"; ".join(broken)}', role=source_name, path=path, tool=right['tool'])
+        if (ONLY_DIRECT, True) in info.meta:
+            out.only_direct.append(right['tool'])
+        out.texts.append(text)
+        out.additional.extend(item for item in _additional(info) if item not in out.additional)
+    return out
+
+
 async def build_async(ctx, role, params=None, *, author=None):
     """Аргумент «роль» (имя или абсолютный путь) и параметры рендера → `RoleSet`; не роль — `RoleBuildError`."""
     if params is not None and not isinstance(params, dict):
@@ -97,33 +138,38 @@ async def build_async(ctx, role, params=None, *, author=None):
     path, parsed = await locate_async(ctx, role)
     params = dict(params or {})
     prose = await _prose_async(ctx, parsed, path, params)
-    language = settings.descriptions.inference_language
-    texts, kept_by_tool, additional, missing_owners = [], {}, [], set()
-    for right in parsed.tools:
-        found = ctx.kernel_find_tool_atomic(right['tool'], True)
-        if found is None:
-            texts.append(rights.unknown_text(parsed.name, right['tool']))
-            _notify(ctx, UNKNOWN_TOOL, f'роль {parsed.name} ({path}) даёт право на тул {right["tool"]}, а такого тула '
-                                       f'нет', role=parsed.name, path=path, tool=right['tool'])
-            continue
-        info = found[0]
-        kept = rights.taboo_kept(right, info, settings.taboo.auto_external)
-        kept_by_tool[info.name] = kept
-        text, broken = await rights.right_async(ctx, right, info, language, kept, missing_owners)
-        if broken:
-            _notify(ctx, INVALID, f'роль {parsed.name} ({path}): право на тул {right["tool"]} ничего не даст: '
-                                  f'{"; ".join(broken)}', role=parsed.name, path=path, tool=right['tool'])
-        texts.append(text)
-        additional.extend(item for item in _additional(info) if item not in additional)
-    if settings.taboo.deny_lethal_triad and kept_by_tool:
-        _check_triad(parsed.name, kept_by_tool)
-    texts.extend(rights.deny_text(ctx, name) for name in parsed.deny)
+    built = await _rights_async(ctx, parsed.tools, parsed.name, path, set())
+    if settings.taboo.deny_lethal_triad and built.kept_by_tool:
+        _check_triad(parsed.name, built.kept_by_tool)
+    texts = built.texts + [rights.deny_text(ctx, name) for name in parsed.deny]
     messages = [_message(text, TYPE_TOOL, parsed.name, path, params, author) for text in texts]
     messages.append(_message(prose, TYPE_SYSTEM, parsed.name, path, params, author))
-    messages.extend(_message(text, TYPE_SYSTEM, parsed.name, path, params, author) for text in additional)
+    messages.extend(_message(text, TYPE_SYSTEM, parsed.name, path, params, author) for text in built.additional)
     tokens, _uncounted = ctx.kernel_get_messages_tokens_non_atomic(messages)
     if tokens > settings.grouping.token_budget:
         _notify(ctx, OVERFLOW, f'набор роли {parsed.name} — {tokens} токенов, больше бюджета '
                                f'[grouping].token_budget = {settings.grouping.token_budget}', role=parsed.name,
                 tokens=tokens)
-    return RoleSet(parsed.name, path, params, tuple(messages))
+    return RoleSet(parsed.name, path, params, parsed.task_in_prose, tuple(messages))
+
+
+@dataclasses.dataclass(frozen=True)
+class ExtraRights:
+    """Слабые права `create_agent_extended`: свободные сообщения и тулы, раздача которых бесполезна или невозможна."""
+    messages: tuple
+    only_direct: tuple
+    unknown: tuple
+
+
+async def extra_rights_async(ctx, rights_list, *, author=None):
+    """Доп-права (формат права файла роли, уже проверенный) → сообщения `type=tool` с `extended_tool=true` **без**
+    `role` / `role_filepath`: переживают смену роли (задумано). Слабое право работает только при сильном выше по
+    родословной — раздать больше, чем есть у раздающего, невозможно по построению (пояс 1 арх модуля)."""
+    built = await _rights_async(ctx, rights_list, 'extra_rights', '-', set())
+    messages = []
+    for text in built.texts:
+        message = Message((TextChunk(text),), author=author)
+        message.meta.set_many(AREA_GLOBAL, [('type', TYPE_TOOL), ('extended_tool', True), ('compress.disable', 1),
+                                            ('no_forward', True)])
+        messages.append(message)
+    return ExtraRights(tuple(messages), tuple(built.only_direct), tuple(built.unknown))

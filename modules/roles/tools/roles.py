@@ -238,12 +238,14 @@ TOOLS = (
            argument('max_results', 'не больше стольких', 'at most this many', optional=True)), external=True),
 )
 
-BODIES = {descriptor['name']: body for descriptor, body in TOOLS}
+def _bodies():
+    from modules.roles.tools import agents
+    return {descriptor['name']: body for descriptor, body in TOOLS + agents.TOOLS}
 
 
 def restart_body(tool_activity):
     """Тело воскрешённой из снимка активности — рестарт с аргументами записи (снапшот-контракт РЕСТАРТ)."""
-    body = BODIES[tool_activity.tool_name]
+    body = _bodies()[tool_activity.tool_name]
     arguments = dict(tool_activity.arguments)
 
     async def restarted():

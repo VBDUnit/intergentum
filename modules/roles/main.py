@@ -36,9 +36,9 @@ def _public_functions(ctx):
 
 
 def _tools(ctx):
-    from modules.roles.tools import roles
+    from modules.roles.tools import agents, roles
     names = []
-    for descriptor, body in roles.TOOLS:
+    for descriptor, body in roles.TOOLS + agents.TOOLS:
         names.append(ctx.kernel_register_tool_atomic(body=body, **descriptor).name)
     state.TOOLS = tuple(names)
 
