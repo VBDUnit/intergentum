@@ -232,6 +232,10 @@
 
 - **`get_tool_link_semantics(tool_name)`** — конвенция `060`. `send_message`, `send_message_interroom`, `send_to_descendant` → `{kind: message, target_argument: target_activity_id}` ; `wait_activity` / `wait_agent` / `wait_tool` → `{kind: wait, target_argument: target_activity_id}`; `send_to_parent` / `send_to_parent_agent` / `send_to_parent_tool` → `{kind: message, target_argument: None}` (адресата находит сам тул; потребитель берёт его по факту — из ленты, куда легло сообщение, автор которого — вызвавшая активность); `send_to_all` / `send_to_all_interroom` → `None` (рассылка — не связь «один к одному»); прочие тулы модуля → `None`.
 
+### Вклад в интерфейс (`.gui`) **[🔧 v26.69: карта вкладов модулей в GUI — письмо сессии фронтенда 22.10]**
+
+Своих файлов `.gui` у модуля нет (кроме общей разметки `#@` настроек и рассказов о себе) — GUI пользуется его тулами лентой GUI-активности: `send_message` — сообщение человека агенту, стрелки связей рисуются по праву на этот тул; `wait_*` и `cancel_wait` — линии ожидания и «прервать ожидание» щелчком по линии; `change_language` — смена языка системы из переключателя языка; `read_settings` / `write_settings` — окно «Настройки».
+
 ## 8а. Публичные события
 
 Не объявляет.

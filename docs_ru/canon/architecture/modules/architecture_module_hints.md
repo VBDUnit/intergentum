@@ -90,6 +90,12 @@
 - **`hints_remove_declaration(message_id) → None`**: `kernel_remove_message_atomic` + сброс кеша вариантов.
 - **`hints_list_declarations(activity_id) → кортеж снимков`**: `kernel_collect_messages_ascending_atomic(activity_id, предикат «мета hint.declaration=true», snapshot=true)` → разобрать прозу каждой → отдать структуры (текст, частота, область, автор-лента, «своя/унаследована»).
 
+### Вклад в интерфейс (`.gui`) **[🔧 v26.69: карта вкладов модулей в GUI — письмо сессии фронтенда 22.10]**
+
+Форматы файлов и функций — арх gui §8 и справочный блок «Папка `.gui`»; разметка — `appendix_gui_settings_markup.md`. Всем модулям доступны разметка `#@` своего `settings.toml`, `.gui/about.toml` и `.gui/subtitles/` (рассказы о себе); ниже — сверх этого.
+
+- **Вкладка «Напоминания»** (агентам) — `.gui/activity_settings/hints.toml` + `gui_activity_settings_*`: фразы, которые модуль подмешивает агенту, и как часто.
+
 ## 8а. Публичные события
 
 Не объявляет.
