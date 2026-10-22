@@ -10,9 +10,12 @@
 
 Причина отказа — слово машины прав (`denied`, `no_right`, `only_direct`, `no_strong`) либо `unknown` (тула нет),
 `constraint` (не пропустило ограничение аргумента), `not_checked` (проверить здесь нельзя)."""
+from kernel.entities.message import MessageNotInFeedError
 from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.recognizer import state, texts
 from modules.recognizer.launch import check
+from modules.recognizer.launch.common import EXTENDED_KEY, TYPE_KEY, TYPE_TOOL, snapshot_meta
+from modules.recognizer.rights import body as bodies
 from modules.recognizer.rights import machine
 
 UNKNOWN = 'unknown'
@@ -103,6 +106,44 @@ def recognizer_tool_targets(activity_id, tool_name, argument_name, candidates, k
 
 
 #: Регистрации: (имя, делегат, класс, описание) — `main.py` раскладывает их в `kernel_register_public_function_atomic`.
+def _view(message):
+    """Живое сообщение или его снимок → `(мета «имя → значение», текст, поколение)`."""
+    if hasattr(message, 'generation_atomic'):
+        found, kind = message.meta.find_visible(TYPE_KEY)
+        extended_found, extended = message.meta.find_visible(EXTENDED_KEY)
+        meta = {TYPE_KEY: kind} if found else {}
+        if extended_found:
+            meta[EXTENDED_KEY] = extended
+        if meta.get(TYPE_KEY) != TYPE_TOOL:
+            return meta, '', None
+        text = ''.join(chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text'))
+        try:
+            return meta, text, message.generation_atomic()
+        except MessageNotInFeedError:
+            return meta, text, None                      # свободное сообщение: вне ленты не меняется — ключ (id, None)
+    return snapshot_meta(message), machine.text_of(message), message.generation
+
+
+def recognizer_parse_right(message):
+    """Разбор сообщения-права (ТЗ 2.5 §5; решение архитектора 22.10: разбор права — зона распознавателя) → `{tool,
+    deny, extended, description, arguments: {имя: описание}}` или `None` — не право (нет `type=tool`, нет шапки, битый
+    текст). Тот же разбор и кеш «id сообщения + поколение», что у проверок вызова; деревья наружу не отдаются. Функция на
+    сообщение, а не «все права активности»: вызывающий читает права по своему снимку ленты."""
+    meta, text, generation = _view(message)
+    if meta.get(TYPE_KEY) != TYPE_TOOL:
+        return None
+    header = machine.parse_header(text)
+    if header is None:
+        return None
+    try:
+        parsed = bodies.parse(state.CTX, message.id, generation, text)
+    except bodies.RightParseError:
+        return None
+    tool, deny = header
+    return {'tool': tool, 'deny': deny, 'extended': meta.get(EXTENDED_KEY) is True, 'description': parsed.description,
+            'arguments': {name: rule.description for name, rule in parsed.arguments.items()}}
+
+
 FUNCTIONS = (
     ('recognizer_is_tool_allowed', recognizer_is_tool_allowed, FUNCTION_ATOMIC,
      'Можно ли активности тул: машина прав распознавателя без проверки аргументов → {allowed, reason}.'),
@@ -116,6 +157,9 @@ FUNCTIONS = (
      'Имена тулов, разрешённых активности здесь и сейчас.'),
     ('recognizer_get_tool_grants_chain', recognizer_get_tool_grants_chain, FUNCTION_ATOMIC,
      'Все права и запреты на тул по родословной активности, от корневой к ней: кто выдал, вид, сырой текст.'),
+    ('recognizer_parse_right', recognizer_parse_right, FUNCTION_NON_ATOMIC,
+     'Разбор сообщения-права: {tool, deny, extended, description, arguments: {имя: описание}} или None — не право. '
+     'Деревья ограничений наружу не отдаются.'),
     ('recognizer_tool_targets', recognizer_tool_targets, FUNCTION_NON_ATOMIC,
      'К каким активностям из кандидатов активность может применить тул через аргумент — список; права или '
      'ограничения на аргумент нет — пустой (у необязательного без ограничения — только его умолчание). Подсказка '
