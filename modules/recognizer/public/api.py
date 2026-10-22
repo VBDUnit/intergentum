@@ -18,7 +18,6 @@ from modules.recognizer.rights import machine
 UNKNOWN = 'unknown'
 CONSTRAINT = 'constraint'
 NOT_CHECKED = 'not_checked'
-MAX_GRANTS = 65536
 
 
 def _verdict(ctx, activity_id, tool_name):
@@ -77,16 +76,17 @@ def recognizer_list_allowed_tools(activity_id):
     return [tool.name for tool in machine.accessible(ctx, rights, state.SETTINGS.detector.allow_aliases)]
 
 
-def recognizer_get_tool_grants_chain(activity_id, tool_name, max_results=MAX_GRANTS):
+def recognizer_get_tool_grants_chain(activity_id, tool_name, max_results=None):
     """Все права и запреты на тул по родословной — от корневой к активности: чья лента, сообщение, запрет, слабое,
-    своя ли лента, сырой текст права (отладка и подсветка в GUI). Тула нет — пустой список."""
+    своя ли лента, сырой текст права (отладка и подсветка в GUI). Тула нет — пустой список. Не задан `max_results` —
+    предел из `[rights].max_grants`."""
     tool, verdict = _verdict(state.CTX, activity_id, tool_name)
     if tool is None:
         return []
     ordered = tuple(reversed(verdict.rights))            # снимок — своя лента первой, новые раньше; здесь — от корня
     return [{'activity': right.activity_id, 'message': right.message.id, 'deny': right.deny,
              'extended': right.extended, 'own': right.own, 'text': machine.text_of(right.message)}
-            for right in ordered[:max(0, max_results)]]
+            for right in ordered[:max(0, state.SETTINGS.rights.max_grants if max_results is None else max_results)]]
 
 
 def recognizer_tool_targets(activity_id, tool_name, argument_name, candidates, known_args=None):
