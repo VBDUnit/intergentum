@@ -495,6 +495,38 @@ def parse_template(source, *, jinja, variants, estimate, parse_tree):
     return TextTemplate(source, nodes, jinja, variants, tuple(parser.globals), tuple(parser.nows), parser.has_iif)
 
 
+def data_names(template):
+    """Имена мира данных, которые шаблон спросит у вызывающего (ТЗ 2.5, К-3): пути `{{…}}` верхнего уровня — в
+    подстановках, условиях (`if`, `iif`) и их ветках, у `each` — только сам перебираемый путь; тело `each`
+    относительно элемента и вызывающему не принадлежит; `this`, `@index`, `@key`, `../`, `global.*`, `now.*` — не
+    данные вызывающего. Порядок — по месту в тексте, без повторов."""
+    found = []
+
+    def walk(nodes, top):
+        for node in nodes:
+            if isinstance(node, (Var, If, Each, Iif)) and top and node.path.kind == 'data' and node.path.up == 0:
+                found.append((node.offset, node.path.text))
+            if isinstance(node, (If, Iif)):
+                walk(node.body, top)
+                walk(node.otherwise, top)
+            elif isinstance(node, Each):
+                walk(node.body, False)
+                walk(node.otherwise, top)
+            elif isinstance(node, Lod):
+                for branch in node.branches:
+                    walk(branch, top)
+            elif isinstance(node, Variants):
+                for _weight, option in node.options:
+                    walk(option, top)
+
+    walk(template.nodes, True)
+    names = []
+    for _offset, name in sorted(found):
+        if name not in names:
+            names.append(name)
+    return tuple(names)
+
+
 def tree_parse_error(error, line, column):
     """Ошибка разбора дерева `{{#iif}}` (превышение лимитов и т.п.) — ошибкой рендера с местом тега."""
     return RenderAssertionError(f'дерево {{{{#iif}}}} не загружается: {error}', line, column)

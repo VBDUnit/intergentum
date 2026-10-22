@@ -433,6 +433,10 @@ class ModuleContext:
     def kernel_parse_text_template_non_atomic(self, template, options=None):
         return self._invoke(self._kernel.kernel_parse_text_template_non_atomic, template, options)
 
+    @non_atomic_door
+    def kernel_get_template_data_names_non_atomic(self, template, options=None):
+        return self._invoke(self._kernel.kernel_get_template_data_names_non_atomic, template, options)
+
     @async_door
     async def kernel_render_text_async(self, template, data=None, options=None):
         return await self._invoke_async(self._kernel.kernel_render_text_async, template, data, options)
