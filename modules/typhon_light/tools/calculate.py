@@ -5,7 +5,7 @@
 Вывод `print` идёт в ленту тула по мере работы — сообщениями с меткой `import`; в конце дублируется в финальное
 сообщение отдельным блоком с потолком `[limits].max_console_chars` (лента тула умирает с активностью, наружу уезжает
 только ответ). Значение: строка — текстом, байты — бинарным чанком (`bin`, подсказки типа нет), кортеж — поэлементно
-по порядку (арх §6). К каждому ответу — короткое напоминание «это не CPython» из банка вариантов. Остатка запаса в
+по порядку (арх §6). К каждому ответу — короткое напоминание «здесь разрешена только часть Python» из банка вариантов. Остатка запаса в
 ответе нет ни числом, ни словами (арх §7).
 
 Аргумента `inputs` пока нет: его YAML разбирается строгим YAML ядра, а двери к нему у модулей ещё нет (заявка
@@ -62,12 +62,14 @@ async def calculate(expression, context=None):
 
 
 DESCRIPTION_HEAD = {
-    'ru': 'Посчитать выражение или выполнить короткий алгоритм на Typhon — маленьком языке, похожем на Python, но это '
-          'НЕ CPython: подпрограммы урезаны; нет файлов, сети, времени и случайности. Результат — значение последнего '
-          'выражения или exit(значение); печать print видна в ответе.',
-    'en': 'Calculate an expression or run a short algorithm in Typhon, a small language that looks like Python but is '
-          'NOT CPython: subroutines are cut down; there are no files, network, time or randomness. The result is the '
-          'value of the last expression or exit(value); print output is shown in the answer.',
+    'ru': 'Посчитать выражение или выполнить короткий алгоритм на Python. Запрещено всё, кроме: значений, if/for/'
+          'while, включений, f-строк, `def` верхнего уровня с вызовом по имени, встроенных функций, `math` и `tre` '
+          'без импорта, `print` и `exit(значение)`. Результат — значение последнего выражения или exit(значение); '
+          'печать print видна в ответе.',
+    'en': 'Calculate an expression or run a short algorithm in Python. Everything is forbidden except: values, if/for/'
+          'while, comprehensions, f-strings, top-level `def` called by name, the built-in functions, `math` and `tre` '
+          'without import, `print` and `exit(value)`. The result is the value of the last expression or exit(value); '
+          'print output is shown in the answer.',
 }
 DESCRIPTION_MEDIUM = {
     'ru': 'Есть: целые произвольной длины, float, Decimal, строки, байты, списки, словари, множества, кортежи; if/while/'
@@ -108,7 +110,7 @@ def build_descriptor():
     return dict(
         name=NAME,
         description=description,
-        arguments=(argument('expression', 'код на Typhon: что посчитать; результат — последнее выражение либо exit(значение)',
-                            'Typhon code: what to compute; the result is the last expression or exit(value)'),
+        arguments=(argument('expression', 'код на Python: что посчитать; результат — последнее выражение либо exit(значение)',
+                            'Python code: what to compute; the result is the last expression or exit(value)'),
                    CONTEXT_ARGUMENT),
-        group='typhon', external=True, meta=META, required=False, default_timeout=DEFAULT_TIMEOUT)
+        group='python', external=True, meta=META, required=False, default_timeout=DEFAULT_TIMEOUT)

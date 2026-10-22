@@ -69,7 +69,7 @@ class RunTest(ShellStandCase):
                                             'cat, grep, ls', paths=f'{self.work} rw'))
         self.assertIn('b.txt', text)
         self.assertEqual(self.read('b.txt'), b'two\nthree\n')
-        for name in ('proc.spawn_async', 'fs.binary.read', 'fs.file.write', 'fs.dir.list', 'fs.file.link_info'):
+        for name in ('proc.spawn', 'fs.binary.read', 'fs.file.write', 'fs.dir.list', 'fs.file.link_info'):
             self.assertIn(name, seen)
 
     async def test_undeclared_path_does_not_exist_for_commands(self):
@@ -115,8 +115,8 @@ class PoolTest(ShellStandCase):
 
     def count_spawns(self):
         spawned = []
-        self.subscribe(self.kernel, ASYNC_ACT_RUN_AFTER,
-                       lambda payload: spawned.append(1) if payload.act == 'proc.spawn_async' else None,
+        self.subscribe(self.kernel, ACT_RUN_AFTER,
+                       lambda payload: spawned.append(1) if payload.act == 'proc.spawn' else None,
                        module='spawn-counter')
         return spawned
 

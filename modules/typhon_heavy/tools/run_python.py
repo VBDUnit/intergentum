@@ -47,40 +47,41 @@ STOPPED_KINDS = frozenset((lib.ErrorKind.BURNOUT, lib.ErrorKind.TIMEOUT, lib.Err
 BROKEN_KINDS = frozenset((lib.ErrorKind.PROTOCOL_VIOLATION, lib.ErrorKind.INTERNAL))
 
 DESCRIPTION = {
-    'en': 'Run a script in a sandboxed language that looks like Python but is NOT CPython. There is no `import`, '
-          '`lambda`, `class` or `try`/`except`; `def` exists but only at top level, a function is not a value and '
-          'there are no closures. `math` and `tre` (regular expressions) are built in. The value of the last '
-          'expression is returned; `print` output is returned too.\n'
-          'Libraries are connected only through the packages argument; declared packages look like well-known '
-          'libraries but are separate implementations — only what their description lists exists.\n'
+    'en': 'Run a Python script. Everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
+          'list, dict, set, tuple), if/elif/else, for, while, comprehensions, f-strings, top-level `def` called by '
+          'name, the built-in functions, `math` and `tre` (regular expressions) ready without import, `print` and '
+          '`exit(value)`. The value of the last expression is returned; `print` output is returned too.\n'
+          'Libraries: everything is forbidden except the packages declared in the packages argument, under their '
+          'usual names; in a package everything is forbidden except what its description lists.\n'
           '{{#if package_count}}Available packages ({{package_count}}):\n{{package_list}}\n'
           '{{#lod}}Declare every package the script uses, separated by `;`, e.g. packages: "Pillow". An undeclared '
-          'package does not exist for the script. describe_package shows the full API of a package.'
+          'package does not exist for the script. describe_package shows everything a package allows.'
           '{{#or}}Declare used packages in packages, `;`-separated; details via describe_package.{{/lod}}\n'
           '{{else}}No packages are installed: scripts can only compute.\n{{/if}}'
-          'There is no ordinary file system. /mnt/feed holds attachments of the caller\'s feed, read only; files there '
-          'are yours alone — other agents, including ones you spawned, do not see them, and you do not see theirs. '
-          '/mnt/temp is scratch space for this run only. What you put in /mnt/results returns to the caller. Real '
-          'paths exist only if listed in the paths argument.\n'
+          'Files: every path is forbidden except /mnt/feed — attachments of the caller\'s feed, read only, yours '
+          'alone (other agents, including ones you spawned, do not see them, and you do not see theirs); /mnt/temp — '
+          'scratch space for this run only; /mnt/results — what you put there returns to the caller; and the paths '
+          'listed in the paths argument.\n'
           '{{#lod}}To pass data to another agent, attach a chunk to send_message; a file name means nothing to it. '
           'Two runs never see each other\'s folders, and the folders vanish when the script ends: to keep something, '
           'put it in /mnt/results, return it as the value, or write it to a declared path.'
           '{{#or}}Folders vanish after the run: keep results in /mnt/results, the value, or a declared path.'
           '{{#or}}{{/lod}}',
-    'ru': 'Исполнить скрипт на песочном языке, похожем на Python, но НЕ CPython. Нет `import`, `lambda`, `class` и '
-          '`try`/`except`; `def` есть, но только на верхнем уровне, функция — не значение, замыканий нет. Встроены '
-          '`math` и `tre` (регулярные выражения). Возвращается значение последнего выражения и вывод `print`.\n'
-          'Библиотеки подключаются только аргументом packages; пакеты похожи на известные библиотеки, но это '
-          'отдельные реализации — есть только то, что перечислено в их описании.\n'
+    'ru': 'Выполнить скрипт на Python. Запрещено всё, кроме: значений (int, float, Decimal, str, bytes, bool, None, '
+          'list, dict, set, tuple), if/elif/else, for, while, включений, f-строк, `def` верхнего уровня с вызовом по '
+          'имени, встроенных функций, `math` и `tre` (регулярные выражения) без импорта, `print` и `exit(значение)`. '
+          'Возвращается значение последнего выражения и вывод `print`.\n'
+          'Библиотеки: запрещено всё, кроме пакетов, объявленных в аргументе packages, под их привычными именами; в '
+          'пакете запрещено всё, кроме перечисленного в его описании.\n'
           '{{#if package_count}}Доступные пакеты ({{package_count}}):\n{{package_list}}\n'
           '{{#lod}}Объяви каждый пакет, который использует скрипт, через `;`, например packages: "Pillow". '
-          'Необъявленного пакета для скрипта не существует. Полный API пакета — describe_package.'
+          'Необъявленного пакета для скрипта не существует. Всё, что разрешает пакет, — describe_package.'
           '{{#or}}Используемые пакеты — в packages через `;`; подробности — describe_package.{{/lod}}\n'
           '{{else}}Пакетов нет: скрипт может только вычислять.\n{{/if}}'
-          'Обычной файловой системы нет. /mnt/feed — вложения ленты вызвавшего, только чтение; файлы там только твои '
-          '— другие агенты, включая порождённых тобой, их не видят, и ты не видишь их файлов. /mnt/temp — черновики '
-          'только на этот запуск. Что положишь в /mnt/results, вернётся вызвавшему. Реальные пути есть, только если '
-          'перечислены в аргументе paths.\n'
+          'Файлы: запрещены все пути, кроме /mnt/feed — вложения ленты вызвавшего, только чтение, только твои (другие '
+          'агенты, включая порождённых тобой, их не видят, и ты не видишь их файлов); /mnt/temp — черновики только на '
+          'этот запуск; /mnt/results — что положишь, вернётся вызвавшему; и путей, перечисленных в аргументе '
+          'paths.\n'
           '{{#lod}}Чтобы передать данные другому агенту, приложи чанк к send_message; имя файла ему ничего не даст. '
           'Два запуска не видят папок друг друга, и папки исчезают с концом скрипта: чтобы сохранить, положи в '
           '/mnt/results, верни значением или запиши по объявленному пути.'
@@ -89,13 +90,14 @@ DESCRIPTION = {
 }
 
 ADDITIONAL_MESSAGES = (
-    'The language is Python-like but not CPython: `import`, `lambda`, `class` are absent; `def` is top level only, '
-    'a function is not a value, there are no closures, call depth is limited. Libraries come through the packages '
-    'argument; packages resemble well-known libraries but are separate implementations with a limited set of '
-    'features — only what the package description lists is available.',
-    'Instead of a file system the script sees three folders, none of them a disk: /mnt/feed — attachments of the '
-    'caller\'s feed, read only; /mnt/temp — drafts for this run; /mnt/results — what returns to the caller. Plus '
-    'the paths listed in the paths argument — those are real.',
+    'In run_python scripts everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
+    'list, dict, set, tuple), if/elif/else, for, while, comprehensions, f-strings, top-level `def` called by name '
+    '(call depth is limited), the built-in functions, `math`, `tre`, `print` and `exit(value)`. Libraries: everything '
+    'is forbidden except the declared packages; in a package everything is forbidden except what its description '
+    'lists.',
+    'Files: every path is forbidden except three folders — /mnt/feed (attachments of the caller\'s feed, read only), '
+    '/mnt/temp (drafts for this run), /mnt/results (what returns to the caller) — and the paths listed in the paths '
+    'argument.',
     'The inputs folder is private both ways: files there are yours, other agents do not see them, and you do not see '
     'theirs — including agents you spawned. To hand data to another agent, attach a chunk to send_message.',
     'Folders are private to the run: two parallel scripts do not see each other\'s files, and the folders vanish when '
@@ -111,7 +113,7 @@ def _argument(name, kind, ru, en, *, optional=False):
 
 
 ARGUMENTS = (
-    _argument('script', 'text', 'код скрипта на Typhon', 'the Typhon script code'),
+    _argument('script', 'text', 'код скрипта на Python', 'the Python script code'),
     _argument('packages', 'text', 'пакеты, которые использует скрипт, через `;`',
               'packages the script uses, separated by `;`', optional=True),
     _argument('attachments', 'chunks', 'вложения своей ленты, нужные скрипту', 'attachments of your feed the script needs',

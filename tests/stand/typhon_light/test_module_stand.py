@@ -15,7 +15,7 @@ PUBLIC = {'typhon_regex_fullmatch', 'typhon_regex_match', 'typhon_regex_search',
 EFFECTORS = {'analyzer_any_typhon_code', 'analyzer_any_typhon_expression', 'processor_any_typhon_code',
              'processor_any_typhon_expression', 'analyzer_text_regex_count', 'processor_text_regex_sub',
              'processor_text_regex_split', 'processor_text_regex_filter_lines'}
-PROCESS_ACTS = ('proc.spawn_async', 'stdio.write', 'stdio.read.begin', 'stdio.read.next')
+PROCESS_ACTS = ('proc.spawn', 'stdio.write', 'stdio.read.begin', 'stdio.read.next')
 
 
 class RegistrationsTest(TyphonStandCase):
@@ -26,7 +26,7 @@ class RegistrationsTest(TyphonStandCase):
             self.assertTrue(tool.external, tool.name)
             self.assertFalse(tool.required, tool.name)
             self.assertEqual(tool.default_timeout, 300, tool.name)
-            self.assertEqual(tool.group, 'typhon' if tool.name == 'calculate' else 'regex', tool.name)
+            self.assertEqual(tool.group, 'python' if tool.name == 'calculate' else 'regex', tool.name)
             self.assertEqual(dict(tool.meta).get('auto_export_mark'), [], tool.name)
             self.assertNotIn('only_direct_resolution', dict(tool.meta), tool.name)
             self.assertIn('ru', tool.description)
@@ -63,7 +63,9 @@ class RegistrationsTest(TyphonStandCase):
         self.assertEqual(description.count('{{#lod}}'), 1)
         self.assertEqual(description.count('{{#or}}'), 2)
         self.assertIn(self.lib.get_language_prompt(), description)
-        self.assertIn('NOT CPython', description.split('{{#lod}}')[0], 'критичное для корректности — вне блоков')
+        head = description.split('{{#lod}}')[0]
+        self.assertIn('Everything is forbidden except', head, 'критичное для корректности — вне блоков')
+        self.assertNotIn('CPython', head, 'контур виртуальной реальности: «настоящий/не настоящий» агенту не говорят')
 
 
 class ProcessesThroughActsTest(TyphonStandCase):
@@ -77,12 +79,12 @@ class ProcessesThroughActsTest(TyphonStandCase):
         names = [name for name, _ in seen]
         for act in PROCESS_ACTS:
             self.assertIn(act, names)
-        self.assertEqual(names.count('proc.spawn_async'), 1, 'один воркер на один прогон с пустым пулом')
+        self.assertEqual(names.count('proc.spawn'), 1, 'один воркер на один прогон с пустым пулом')
 
     async def test_unload_closes_the_pool(self):
         spawned = []
-        self.subscribe(self.kernel, 'async_act_run_after_non_atomic',
-                       lambda payload: spawned.append(payload.result) if payload.act == 'proc.spawn_async' else None,
+        self.subscribe(self.kernel, 'act_run_after_non_atomic',
+                       lambda payload: spawned.append(payload.result) if payload.act == 'proc.spawn' else None,
                        module='spawn-watcher')
         await self.answer('re_search', pattern='b+', text='abbbc')
         self.assertEqual(len(spawned), 1)
@@ -95,8 +97,8 @@ class ProcessesThroughActsTest(TyphonStandCase):
 class UnloadTest(TyphonStandCase):
     async def test_unload_closes_pool_and_leaves_no_registrations(self):
         spawned = []
-        self.subscribe(self.kernel, 'async_act_run_after_non_atomic',
-                       lambda payload: spawned.append(payload.result) if payload.act == 'proc.spawn_async' else None,
+        self.subscribe(self.kernel, 'act_run_after_non_atomic',
+                       lambda payload: spawned.append(payload.result) if payload.act == 'proc.spawn' else None,
                        module='spawn-watcher')
         await self.answer('calculate', expression='1')
         await self.kernel.kernel_shutdown_async(0)

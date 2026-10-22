@@ -150,8 +150,10 @@ class ActsHost:
     # --- процессы ---
 
     async def spawn(self, command, env):
-        talons = (await self._act(act_names.async_twin(act_names.PROC_SPAWN_ACT_NAME)).run_async(
-            list(command), None, dict(env), True)).value
+        # Синхронный акт, а не двойник `_async`: отмена ожидания двойника прерывает лишь ожидание, а процесс в
+        # потоке пула рождается всё равно — талоны пропали бы, и процесс некому было бы снять (найдено стендом
+        # python_scripts 21.10). Запуск — миллисекунды; точки `await` между рождением процесса и талонами нет.
+        talons = self._act(act_names.PROC_SPAWN_ACT_NAME).run(list(command), None, dict(env), True).value
         process = _Process(talons, _Stream('safe_shell.stdout', self._alive), _Stream('safe_shell.stderr', self._alive))
         self._ctx.kernel_spawn_task_non_atomic(self._pump, talons.stdout, process.stdout, process.pumped[0],
                                                name='оболочка: stdout')

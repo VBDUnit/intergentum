@@ -28,7 +28,7 @@ class RegistrationsTest(HeavyStandCase):
         for name in ('list_packages', 'describe_package'):
             tool = self.kernel.tools.kernel_get_tool_info_atomic(name)
             self.assertFalse(tool.external or tool.required)
-            self.assertEqual(tool.group, 'typhon')
+            self.assertEqual(tool.group, 'python')
         functions = self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)
         self.assertEqual({f.name for f in functions}, {'get_tool_description_variable_value'})
         await self.catalog_ready()
@@ -46,7 +46,7 @@ class RunTest(HeavyStandCase):
         text = self.text_of(answer)
         self.assertIn('42', text)
         self.assertIn('HELLO', text, 'печать продублирована в ответ')
-        self.assertIn('Python', text, 'напоминание о природе языка')
+        self.assertIn('forbidden', text, 'напоминание о разрешённой части языка: «запрещено всё, кроме …»')
         self.assertEqual(self.meta_of(answer, 'import'), MODULE)
         streamed = [m for m in messages[1:-1] if 'HELLO' in self.text_of(m)]
         self.assertTrue(streamed, 'печать пришла в ленту тула по ходу')

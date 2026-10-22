@@ -14,7 +14,7 @@ from kernel.entities.meta import AREA_GLOBAL
 from kernel.tools import ToolArgument
 from modules.typhon_heavy import state, texts
 
-GROUP = 'typhon'
+GROUP = 'python'
 MODULE = 'typhon_heavy'
 IMPORT_KEY = 'import'
 #: Таймаут жизни тулов чтения каталога, секунды: чтение готового каталога в памяти мгновенно; минута — с запасом на

@@ -30,22 +30,20 @@ COMMANDS_SEPARATOR = ','
 TEXT_ENCODING = 'utf-8'
 
 DESCRIPTION = {
-    'ru': 'Выполнить строку в безопасной оболочке: знакомые команды и конвейеры (`|`, `>`, `$(…)`, `&&`), но за каждым '
-          'именем стоит своя реализация, а не системная программа, и запускать программы нельзя. Вернёт вывод, '
-          'диагностику и код завершения. В аргументе commands перечисли команды, которые понадобятся.\n'
+    'ru': 'Выполнить строку в командной оболочке. Запрещено всё, кроме команд из перечня ниже, и в каждой команде '
+          'запрещено всё, кроме сказанного в её описании. Вернёт вывод, диагностику и код завершения. В аргументе '
+          'commands перечисли команды, которые понадобятся.\n'
           'Доступные команды ({{command_count}}):\n{{commands}}\n'
-          '{{#lod}} Отличия от привычной оболочки: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
-          'Вложения сообщений доступны как файлы: /mnt/feed — лента вызвавшего, только чтение; /mnt/temp — своя '
-          'рабочая, пропадёт вместе с прогоном; /mnt/results — что положишь, вернётся вызвавшему. Это не настоящие '
-          'файлы, а вложения, с которыми можно обращаться как с файлами.',
-    'en': 'Run a line in a safe shell: familiar commands and pipelines (`|`, `>`, `$(…)`, `&&`), but each name is its '
-          'own implementation, not a system program, and programs cannot be launched. Returns the output, the '
-          'diagnostics and the exit code. List the commands you will need in the commands argument.\n'
+          '{{#lod}} Правила синтаксиса: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
+          'Файлы: /mnt/feed — вложения ленты вызвавшего, только чтение; /mnt/temp — своя рабочая папка, пропадёт '
+          'вместе с прогоном; /mnt/results — что положишь, вернётся вызвавшему.',
+    'en': 'Run a line in a command shell. Everything is forbidden except the commands listed below, and in each command '
+          'everything is forbidden except what its description says. Returns the output, the diagnostics and the exit '
+          'code. List the commands you will need in the commands argument.\n'
           'Available commands ({{command_count}}):\n{{commands}}\n'
-          '{{#lod}} Differences from a usual shell: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
-          'Message attachments are available as files: /mnt/feed — the caller\'s feed, read only; /mnt/temp — your own '
-          'scratch space, gone with the run; /mnt/results — what you put there returns to the caller. These are not '
-          'real files but attachments you can treat as files.',
+          '{{#lod}} Syntax rules: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
+          'Files: /mnt/feed — attachments of the caller\'s feed, read only; /mnt/temp — your own working folder, gone '
+          'with the run; /mnt/results — what you put there returns to the caller.',
 }
 
 

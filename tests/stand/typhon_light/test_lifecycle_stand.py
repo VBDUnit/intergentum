@@ -20,8 +20,8 @@ HEAVY_SEROTONIN = 4_000_000_000
 class PauseTest(TyphonStandCase):
     async def test_tool_born_on_pause_starts_after_resume(self):
         spawned = []
-        self.subscribe(self.kernel, 'async_act_run_after_non_atomic',
-                       lambda payload: spawned.append(1) if payload.act == 'proc.spawn_async' else None, module='w')
+        self.subscribe(self.kernel, 'act_run_after_non_atomic',
+                       lambda payload: spawned.append(1) if payload.act == 'proc.spawn' else None, module='w')
         with as_module('tester'):
             self.kernel.globals.kernel_pause_world_atomic()
         activity_id = self.launch(self.kernel, self.root, 'calculate', (('expression', '1 + 1'),))
@@ -50,12 +50,13 @@ class CrashAndResponsivenessTest(TyphonStandCase):
         pids, writes = [], []
 
         def watch(payload):
-            if payload.act == 'proc.spawn_async':
+            if payload.act == 'proc.spawn':
                 pids.append(payload.result.pid)
             elif payload.act == 'stdio.write':
                 writes.append(1)        # задание ушло воркеру — он занят счётом
 
-        self.subscribe(self.kernel, 'async_act_run_after_non_atomic', watch, module='w')
+        self.subscribe(self.kernel, 'act_run_after_non_atomic', watch, module='w')          # запуск — синхронный акт
+        self.subscribe(self.kernel, 'async_act_run_after_non_atomic', watch, module='w2')
         self.module_state.SETTINGS.limits.serotonin_tools = HEAVY_SEROTONIN
         activity_id = self.launch(self.kernel, self.root, 'calculate', (('expression', HEAVY * 4),))
         self.assertTrue(await self.wait_for(lambda: writes))

@@ -16,6 +16,8 @@
 **Ссылки.** Слою правил библиотеки нужен `lstat` — сведения без разыменования ссылки (арх II.6.5 «Ссылки проверяет
 слой»): базовый акт ядра `fs.file.link_info` (письмо №7, вердикт архитектора 20.10; модуль файлов его затеняет). Имя
 не видно ему, но видно `fs.file.info` — виртуальная точка, ссылок там нет по построению."""
+import errno
+
 from kernel.acts import names as act_names
 from kernel.acts.errors import ActRefusedError
 from kernel.serialization import kernel_deserialize_value_non_atomic, kernel_serialize_value_non_atomic
@@ -25,6 +27,26 @@ from modules.typhon_heavy import state
 LINK_KIND = 'link'
 #: Номер ошибки ОС «доступ запрещён» (POSIX `EACCES`): отказ акта по смыслу аргументов уезжает скрипту так.
 EACCES = 13
+#: Текст отказа ОС «доступ запрещён» — его и видит скрипт при отказе акта по смыслу аргументов. Текст отказа ядра
+#: (имя акта, служебная формулировка) в скрипт не уходит: агенту — ответ, как от обычной ФС (вердикт 22.10).
+PERMISSION_DENIED = 'Permission denied'
+
+
+#: Стандартные тексты ошибок ОС по имени кода (POSIX): их и видит скрипт. Служебный текст акта (имя акта, своя
+#: формулировка) в скрипт не уходит — агенту ответ, как от обычной файловой системы (вердикт 22.10). Таблица своя, а не
+#: `os.strerror`: тот читает локаль процесса, а это внешняя среда; номер берётся у `errno` — имена кодов одни на ОС.
+STANDARD_TEXTS = {'ENOENT': 'No such file or directory', 'EACCES': 'Permission denied',
+                  'EPERM': 'Operation not permitted', 'EEXIST': 'File exists', 'ENOTDIR': 'Not a directory',
+                  'EISDIR': 'Is a directory', 'EINVAL': 'Invalid argument', 'ENOTEMPTY': 'Directory not empty',
+                  'ENOSPC': 'No space left on device', 'EROFS': 'Read-only file system',
+                  'ENAMETOOLONG': 'File name too long', 'EBADF': 'Bad file descriptor', 'EXDEV': 'Invalid cross-device link',
+                  'EBUSY': 'Device or resource busy', 'EIO': 'Input/output error'}
+#: Текст для кода вне таблицы — общий ответ ОС «ошибка ввода-вывода».
+FALLBACK_TEXT = STANDARD_TEXTS['EIO']
+
+
+def _standard_text(number):
+    return STANDARD_TEXTS.get(errno.errorcode.get(number, ''), FALLBACK_TEXT)
 
 
 def _act(name):
@@ -109,9 +131,10 @@ async def serve(request):
     try:
         value = await OPERATIONS[operation](*args)
     except OSError as error:
-        answer = ('error', error.errno or EACCES, error.strerror or str(error))
-    except ActRefusedError as error:
-        answer = ('error', EACCES, str(error))
+        number = error.errno or EACCES
+        answer = ('error', number, _standard_text(number))
+    except ActRefusedError:
+        answer = ('error', EACCES, PERMISSION_DENIED)
     else:
         answer = ('ok', value)
     return kernel_serialize_value_non_atomic(answer)

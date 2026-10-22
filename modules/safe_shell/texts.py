@@ -29,10 +29,12 @@ FIXED = {
                   'en': 'argument paths is lines «path mode»: a path without «.» and «..», mode r, w or rw; '
                         'error in «{line}»'},
     'paths_rejected': {'ru': 'перечень путей не принят: {reason}', 'en': 'the path list was not accepted: {reason}'},
-    'syntax_notes': {'ru': 'нет циклов, ветвлений, функций и фонового запуска; запустить программу нельзя; обращение к '
-                           'необъявленной переменной — ошибка, а не пустая строка.',
-                     'en': 'no loops, conditionals, functions or background jobs; programs cannot be launched; an '
-                           'undeclared variable is an error, not an empty string.'},
+    'syntax_notes': {'ru': 'запрещено всё, кроме: конвейера `|`, связок `&&`, `||`, `;` и перевода строки, '
+                           'перенаправлений `>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `&>`, переменных `$ИМЯ`, подстановки '
+                           '`$(…)` и кавычек; необъявленная переменная — ошибка, а не пустая строка.',
+                     'en': 'everything is forbidden except: the pipe `|`, the links `&&`, `||`, `;` and a newline, '
+                           'redirections `>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `&>`, variables `$NAME`, substitution '
+                           '`$(…)` and quotes; an undeclared variable is an error, not an empty string.'},
     'command_line': {'ru': '- {name}: {description}', 'en': '- {name}: {description}'},
 }
 

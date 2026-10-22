@@ -4,7 +4,7 @@
 # No wording names the protection mechanism, its counters or ceilings, and none tells how close a run came (arch II.3.5).
 
 [templates]
-reminder = "{Reminder|Keep in mind|Note}: {this is not real Python|the language only looks like Python}. There is no `import`, `lambda`, `class`, `try`/`except`; `def` is top level only, a function is not a value, there are no closures. Libraries come only through the packages argument."
+reminder = "{Reminder|Keep in mind|Note}: {everything is forbidden here except|here everything is forbidden except} values, if/for/while, comprehensions, f-strings, top-level `def` called by name, built-in functions, `math`, `tre`, `print`, `exit(value)` — and the declared packages, each only within what its description lists."
 stopped = "{The script was stopped|Execution was interrupted}: too much work, too much data or too deep a structure. {Simplify the algorithm or split the task into parts|Cut the number of steps or the amount of data, or split the task}."
 internal = "{Internal execution error|The executor failed}: no result was produced. The script itself is not at fault."
 aborted = "{The script was interrupted by a system restart|A system restart interrupted the script}: files it was writing may be left half-done. {Check them and run the script again if needed|Check those files and rerun the script if needed}."

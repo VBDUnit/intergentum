@@ -55,7 +55,7 @@ class CalculateTest(TyphonStandCase):
         final = await self.answer('calculate', expression='lambda x: x')
         text = self.text_of(final)
         self.assertIn('lambda', text)
-        self.assertIn('Python', text)
+        self.assertIn('forbidden', text)
 
 
 class RegexToolsTest(TyphonStandCase):

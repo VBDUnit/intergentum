@@ -139,8 +139,10 @@ class Execution:
     async def start(self):
         """Поднять процесс в своей группе, закрыть вход, пустить насосы. Сбой запуска — `started=False` и причина."""
         try:
-            self._talons = (await self._act(act_names.async_twin(act_names.PROC_SPAWN_ACT_NAME)).run_async(
-                self._argv, self._cwd, None, True)).value
+            # Синхронный акт, а не двойник `_async`: отмена ожидания двойника прерывает лишь ожидание, а процесс в
+            # потоке пула рождается всё равно — талоны пропали бы, и процесс некому было бы снять (найдено стендом
+            # python_scripts 21.10). Запуск — миллисекунды; точки `await` между рождением процесса и талонами нет.
+            self._talons = self._act(act_names.PROC_SPAWN_ACT_NAME).run(self._argv, self._cwd, None, True).value
         except OSError as error:
             self.launch_error = str(error)
             return False

@@ -61,7 +61,7 @@ KIND_TEXTS = {
     'index': 'an index out of range',
     'key': 'a missing dictionary key',
     'zero_division': 'division by zero',
-    'python_mismatch': 'a Python construct that this language does not have',
+    'python_mismatch': 'a Python construct that is forbidden here',
 }
 GENERIC_KIND = 'a runtime error'
 
