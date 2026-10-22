@@ -2,9 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Описания тулов для права (ТЗ 2.5 §2.6 п.4; арх 060 «Функция-резолвер подстановок в описаниях тулов»).
 
-Текст описания — у тула на языке настройки; ключи `{{…}}` в нём (и внутри условий `{{#iif}}`) находятся разбором
-шаблона ядром, значения отдаёт владелец тула своей публичной функцией `get_tool_description_variable_value` пачкой —
-по обязательной процедуре 060 (загружен? функция есть? класс «неатомарная синхронная»?), с деревьями ограничений этого
+Текст описания — у тула на языке настройки; ключи `{{…}}` в нём (и внутри условий `{{#iif}}`) называет ядро
+(`kernel_get_template_data_names_non_atomic`), значения отдаёт владелец тула своей публичной функцией
+`get_tool_description_variable_value` пачкой — по обязательной процедуре 060 (загружен? функция есть? класс «неатомарная синхронная»?), с деревьями ограничений этого
 права; затем один рендер режимом «только данные». Функции нет — нейтральная заглушка на месте ключей и INFO
 `roles.description_resolver_missing` (раз на владельца за сборку)."""
 import types
@@ -17,30 +17,6 @@ RESOLVER = 'get_tool_description_variable_value'
 RESOLVER_MISSING = 'roles.description_resolver_missing'
 #: Нейтральная заглушка на месте ключа без значения — без внутренней кухни (арх 060).
 STUB = '(not available)'
-_DATA = 'data'
-_CONTAINERS = ('body', 'otherwise')
-
-
-def data_names(template):
-    """Имена данных верхнего уровня шаблона (`{{ключ}}`, `{{#if ключ}}`, `{{#each ключ}}`, `{{#iif ключ …}}`), в
-    порядке появления; имена внутри тела `{{#each}}` — относительно элемента и наружу не идут."""
-    found = []
-
-    def walk(nodes, top):
-        for node in nodes:
-            path = getattr(node, 'path', None)
-            if top and path is not None and path.kind == _DATA and path.up == 0 and path.text not in found:
-                found.append(path.text)
-            inner = top and type(node).__name__ != 'Each'
-            for field in _CONTAINERS:
-                walk(getattr(node, field, ()), inner)
-            for branch in getattr(node, 'branches', ()):
-                walk(branch, top)
-            for _weight, option in getattr(node, 'options', ()):
-                walk(option, top)
-
-    walk(template.nodes, True)
-    return tuple(found)
 
 
 def _nested(values):
@@ -70,7 +46,7 @@ def _ask_owner(ctx, owner, keys, tool_name, argument_name, constraints):
 async def render_async(ctx, info, text, argument_name, trees, missing_owners):
     """Готовый текст описания тула (`argument_name=None`) или его аргумента."""
     template = ctx.kernel_parse_text_template_non_atomic(text, TEMPLATE_ONLY)
-    keys = data_names(template)
+    keys = ctx.kernel_get_template_data_names_non_atomic(template)
     if not keys:
         return text
     values = _ask_owner(ctx, info.owner, keys, info.name, argument_name, types.MappingProxyType(dict(trees)))
