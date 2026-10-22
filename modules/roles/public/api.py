@@ -5,7 +5,7 @@
 Функции имени — атомарно-быстрые и чистые (разбор короткой строки): соседям не нужно ни считать точки в имени роли
 самим, ни знать конвенцию. `roles_list` — асинхронная: поиск читает диск при каждом вызове."""
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
-from modules.roles import catalog, names, state
+from modules.roles import catalog, install, names, state
 from modules.roles.build import assemble
 
 
@@ -38,6 +38,21 @@ async def roles_build(role, params=None):
     return (await assemble.build_async(state.CTX, role, params)).messages
 
 
+async def roles_set(activity_id, role, params=None):
+    """Собрать роль и поставить её активности одной операцией ядра → `(имя, путь)`."""
+    return await install.set_async(state.CTX, activity_id, role, params)
+
+
+def roles_remove(activity_id):
+    """Снять роль активности одной операцией → было ли что снимать."""
+    return install.remove(state.CTX, activity_id)
+
+
+def roles_identify(activity_id):
+    """`(имя, путь)` роли активности или `None`."""
+    return install.identify(state.CTX, activity_id)
+
+
 FUNCTIONS = (
     ('roles_name_depth', roles_name_depth, FUNCTION_ATOMIC,
      'Уровень вложенности имени роли — число точек в нём; не имя роли — ValueError.'),
@@ -51,4 +66,11 @@ FUNCTIONS = (
     ('roles_build', roles_build, FUNCTION_ASYNC,
      'Собрать набор сообщений роли (по имени или абсолютному пути), не ставя его: кортеж свободных сообщений — права '
      'и запреты, проза роли, additionalmessages тулов; params — данные рендера прозы (task и др.).'),
+    ('roles_set', roles_set, FUNCTION_ASYNC,
+     'Собрать роль (имя или абсолютный путь в папке модуля) и поставить её активности одной атомарной операцией: '
+     'все сообщения прежней роли заменяются набором → (имя, путь).'),
+    ('roles_remove', roles_remove, FUNCTION_ATOMIC,
+     'Снять роль активности одной операцией → было ли что снимать; права extended_tool не трогаются.'),
+    ('roles_identify', roles_identify, FUNCTION_ATOMIC,
+     'Роль активности по её ленте: (имя, путь) или None — без роли.'),
 )
