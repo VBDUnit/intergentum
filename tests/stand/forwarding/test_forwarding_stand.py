@@ -96,6 +96,19 @@ class SlotTest(ForwardingStandCase):
         self.assertEqual((meta['source'], meta['export']), ('https://example.test', 'net'))
         self.assertNotIn('secret_key', meta, 'не из белого списка — не переносится')
 
+    async def test_tool_noop_mark_is_carried_to_the_caller(self):
+        """Канон v26.69 (реестр 120): «ничего не сделано — уже было» доезжает до слота вызвавшего (палитра GUI)."""
+        async def already():
+            message = Message((TextChunk('already so'),))
+            message.meta.set(AREA_GLOBAL, 'tool_noop', True)
+            return message
+
+        self.register(self.kernel, 'already', already)
+        tool_id = self.launch(self.kernel, self.root, 'already')
+        slot_id = self.put_slot(self.root, tool_id)
+        await self.wait_gone(self.kernel, tool_id)
+        self.assertIs(self.meta_of(self.message(self.root, slot_id)).get('tool_noop'), True)
+
     async def test_conflicting_whitelist_value_is_replaced_with_an_info(self):
         async def marked():
             message = Message((TextChunk('data'),))
