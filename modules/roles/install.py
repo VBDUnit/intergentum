@@ -10,6 +10,7 @@
 Снятие — та же операция с пустым набором. Опознание — первое сообщение ленты с `role_filepath`."""
 import dataclasses
 
+from modules.roles import names as names_lib
 from modules.roles.build import assemble
 
 KEY_PATH = 'role_filepath'
@@ -60,3 +61,43 @@ def identify(ctx, activity_id):
     """`(имя, путь)` роли активности или `None` — без роли (в том числе агент, собранный без модуля ролей)."""
     found = current(ctx, activity_id)
     return None if found is None else found[:2]
+
+
+#: Режимы поиска агентов по роли (ТЗ 2.5 §2.11): жильцы комнаты; и вложенных комнат процесса; всё дерево комнат.
+FIND_CURRENT = 'current'
+FIND_NESTED = 'nested'
+FIND_ALL = 'all'
+FIND_MODES = (FIND_CURRENT, FIND_NESTED, FIND_ALL)
+
+
+def find(ctx, room_id, mode, limit, names, path):
+    """Агенты с ролью (имя — без учёта регистра из `names`, или путь `path`) → кортеж id, не больше `limit`.
+    Обход — жильцы комнаты ядра (вложенная комната для неё — лист); `nested` заходит во вложенные комнаты своего
+    процесса, `all` начинает от верхней комнаты дерева. Процессные и контейнерные комнаты не сканируются: их жильцы — в
+    другом мире. Между шагами обхода мир меняется (GIL может быть выключен): ответ — честный снимок «на ходу»."""
+    from kernel.entities.activity import ISOLATION_LOCAL, AgentActivity, RoomActivity
+    if mode not in FIND_MODES:
+        raise ValueError(f'режим поиска «{mode}» неизвестен (известны: {", ".join(FIND_MODES)})')
+    wanted = {names_lib.key(name) for name in names if names_lib.is_valid(name)}
+    if mode == FIND_ALL:
+        while True:
+            parent = ctx.kernel_find_activity_atomic(room_id)
+            if parent is None or parent.room_id is None:
+                break
+            room_id = parent.room_id
+    hits, rooms = [], [room_id]
+    while rooms and len(hits) < limit:
+        for activity_id in ctx.kernel_get_descendants_atomic(rooms.pop(0)):
+            activity = ctx.kernel_find_activity_atomic(activity_id)
+            if isinstance(activity, RoomActivity):
+                if mode != FIND_CURRENT and activity.isolation == ISOLATION_LOCAL:
+                    rooms.append(activity_id)
+                continue
+            if not isinstance(activity, AgentActivity):
+                continue
+            role = identify(ctx, activity_id)
+            if role is not None and (names_lib.key(role[0]) in wanted or role[1] == path):
+                hits.append(activity_id)
+                if len(hits) >= limit:
+                    break
+    return tuple(hits)

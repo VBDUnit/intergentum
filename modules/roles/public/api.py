@@ -55,6 +55,12 @@ def roles_identify(activity_id):
     return install.identify(state.CTX, activity_id)
 
 
+def roles_find_by(role, room_id, mode, limit):
+    """Агенты с ролью (имя без учёта регистра или путь к файлу) в комнате: режимы `current` / `nested` / `all` →
+    кортеж id, не больше `limit`; процессные комнаты не сканируются. Диска не читает: сравнение по меткам набора."""
+    return install.find(state.CTX, room_id, mode, limit, (role,), role)
+
+
 FUNCTIONS = (
     ('roles_name_depth', roles_name_depth, FUNCTION_ATOMIC,
      'Уровень вложенности имени роли — число точек в нём; не имя роли — ValueError.'),
@@ -80,4 +86,8 @@ FUNCTIONS = (
      'Снять роль активности одной операцией → было ли что снимать; права extended_tool не трогаются.'),
     ('roles_identify', roles_identify, FUNCTION_ATOMIC,
      'Роль активности по её ленте: (имя, путь) или None — без роли.'),
+    ('roles_find_by', roles_find_by, FUNCTION_NON_ATOMIC,
+     'Агенты с ролью (имя без учёта регистра или путь к файлу) в комнате: mode current — её жильцы, nested — и '
+     'вложенных комнат процесса, all — всё дерево комнат процесса; процессные комнаты не сканируются → кортеж id, не '
+     'больше limit.'),
 )

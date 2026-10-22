@@ -242,11 +242,11 @@ critical = true
 "catalog.py" = "d72bcfb25c0a221dd47d911f8e7009d4"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/requests.py" = "a39152de73383b509f981c08f3a2dd24"
-"install.py" = "bb65e0a83e5c61b3e22ce68f156b16a6"
+"install.py" = "f9e21756b778ab565a98bec4f6fa2aa0"
 "main.py" = "9ac9e92c0b7dcfb5b0127ebd149a0fa1"
 "names.py" = "8f64ab91a648f68634c3aabf4309b2de"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"public/api.py" = "373a2e18ae6dc3207fccddb4cf486c63"
+"public/api.py" = "36cf13d489f78511d90e265f4e74d3a3"
 "public/describe.py" = "8a2123c575544ab97add867eb73c4965"
 "public/gui.py" = "7fc00fb3bec156e9d356a432358c30ac"
 "rolefile.py" = "632b089c05c2c5f0877a4fe5b8305080"
@@ -257,7 +257,7 @@ critical = true
 "tools/agent_room.py" = "d718792337f688a5ba9865e44bcc373a"
 "tools/agents.py" = "c1c6461a833b949881e9f7e356e31eec"
 "tools/common.py" = "6ad51f5b09e31817c14c387c1cb6d6d2"
-"tools/roles.py" = "5e044fbc8222a157c764df0dc524a0d8"
+"tools/roles.py" = "a342a4847da7217ca700b5da8700cb1f"
 
 [safe_shell]
 critical = true

@@ -6,6 +6,7 @@
 текстом ответа, не ошибкой тела; повтор той же роли с теми же параметрами — ничего не делать и пометить ответ
 `tool_noop=true` (реестр 120); тулы без `_interroom` не видят за границу своей комнаты."""
 from kernel.entities.activity import AgentActivityParams
+from kernel.modules import FUNCTION_NON_ATOMIC
 from kernel.tools.model import OUTCOME_RESULT, OUTCOME_VOID
 from tests.stand.roles._support import MODULE, TESTER, RolesStandCase, as_module, role_text
 
@@ -143,6 +144,29 @@ class ListAndFindTest(ToolsCase):
         self.assertNotIn(far.value, text, 'вложенная комната — горизонт')
         limited = (await self.ok(self.root, 'find_agents_by_role', (('role', 'coding'), ('max_results', '1')))).text
         self.assertEqual(sum(agent.value in limited for agent in (self.worker, other)), 1)
+
+    def find_by(self, *args):
+        with as_module(TESTER):
+            return self.kernel.modules.kernel_call_module_function_non_atomic(MODULE, 'roles_find_by', *args)
+
+    async def test_roles_find_by_modes(self):
+        """ТЗ 2.5 §2.11: `current` — жильцы комнаты; `nested` — и вложенных комнат процесса; `all` — всё дерево
+        комнат процесса, в котором эта комната; имя роли без учёта регистра или путь; лимит; без роли — мимо."""
+        far = self.nested_agent()
+        bare = self.agent(self.kernel, self.room_id)
+        for agent in (self.worker, far):
+            await self.call_async('roles_set', agent, 'coding')
+        far_room = self.acts.kernel_find_activity_atomic(far).room_id
+        self.assertEqual(self.find_by('coding', self.room_id, 'current', 10), (self.worker,))
+        self.assertEqual(set(self.find_by('CODING', self.room_id, 'nested', 10)), {self.worker, far})
+        self.assertEqual(self.find_by(self.coding, far_room, 'current', 10), (far,), 'путь к файлу роли')
+        self.assertEqual(set(self.find_by('coding', far_room, 'all', 10)), {self.worker, far}, 'от верха дерева')
+        self.assertEqual(len(self.find_by('coding', self.room_id, 'nested', 1)), 1)
+        self.assertNotIn(bare, self.find_by('coding', self.room_id, 'nested', 10))
+        with self.assertRaises(ValueError):
+            self.find_by('coding', self.room_id, 'everywhere', 10)
+        functions = {item.name: item for item in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
+        self.assertEqual(functions['roles_find_by'].function_class, FUNCTION_NON_ATOMIC)
 
 
 class UnloadTest(ToolsCase):

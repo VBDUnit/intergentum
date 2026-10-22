@@ -186,17 +186,10 @@ async def find_agents_by_role(role, max_results=None):
         limit = int(max_results)
     found = await catalog.scan_async(ctx, True)
     entry = found.find(role)
-    wanted = entry.path if entry is not None else None
-    hits = []
-    for activity_id in ctx.kernel_get_descendants_atomic(me_activity.room_id):
-        activity = ctx.kernel_find_activity_atomic(activity_id)
-        if not isinstance(activity, AgentActivity):
-            continue
-        current = install.identify(ctx, activity_id)
-        if current is not None and (current[1] == wanted or current[0].casefold() == role.casefold()):
-            hits.append(f'- {activity_id.value}: {current[0]}')
-        if len(hits) >= limit:
-            break
+    names = (role, entry.name) if entry is not None else (role,)
+    hits = [f'- {activity_id.value}: {install.identify(ctx, activity_id)[0]}'
+            for activity_id in install.find(ctx, me_activity.room_id, install.FIND_CURRENT, limit, names,
+                                            entry.path if entry is not None else None)]
     return '\n'.join(hits) if hits else await texts.say(ctx, 'found_none', role=role)
 
 
