@@ -9,10 +9,12 @@
 | microplotlib | documents |  |  | ready | да |  |
 | microqrdetect | documents | 0.1 |  | checking | да |  |
 | microimg | images |  |  | ready | да |  |
-| safeshell | safe_shell |  |  | checking | да |  |
-| typhon_heavy | typhon_heavy | 0.6.0 |  | ready | да |  |
-| typhon_light | typhon_light | 0.6.0 |  | ready | да |  |
-| typhon_regex | typhon_light |  |  | ready | да |  |
+| facade_kit | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), файл typhon_heavy/facade_kit.py | ready | да |  |
+| milieu_fs | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), папка facades/ | ready | да |  |
+| safeshell | safe_shell | 0.2.0 | поставка SafeShell 0.2.0 (20.10.2026) | ready | да |  |
+| milieu_fs | typhon_heavy | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), папка facades/ | ready | да |  |
+| typhon_heavy | typhon_heavy | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026) | ready | да |  |
+| typhon_light | typhon_light | 0.6.6 | поставка TyphonLight 0.6.6 (21.10.2026) | ready | да |  |
 
 ## Ожидаемые либы (план; переезжают в таблицу по мере появления папок)
 

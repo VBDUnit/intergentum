@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль запуска команд оболочки (архитектура модуля shell_commands §13).
+
+[module]
+name = "shell_commands"
+
+[pool]
+#@ title = { ru = "Одновременных команд", en = "Concurrent commands" }
+#@ help = { ru = "Сколько команд оболочки идут одновременно. Сверх потолка вызовы ждут очереди в пределах таймаута тула. От 1 до 64.", en = "How many shell commands run at once. Above the cap calls wait in a queue within the tool timeout. From 1 to 64." }
+#@ default = 4
+max_concurrent = 4
+
+[shells]
+#@ title = { ru = "Оболочка по умолчанию на Windows", en = "Default shell on Windows" }
+#@ help = { ru = "cmd или powershell. На Linux и macOS по умолчанию bash (или sh, если bash нет).", en = "cmd or powershell. On Linux and macOS the default is bash (or sh if there is no bash)." }
+#@ default = "powershell"
+windows_default = "powershell"
+#@ title = { ru = "Предлагать bash через WSL", en = "Offer bash via WSL" }
+#@ help = { ru = "Если на Windows найден wsl.exe — добавить bash через WSL в перечень оболочек. У него другие пути (/mnt/c/…).", en = "If wsl.exe is found on Windows, add bash via WSL to the shell list. Its paths differ (/mnt/c/…)." }
+#@ default = true
+allow_wsl = true
+#@ title = { ru = "Дополнительные оболочки", en = "Extra shells" }
+#@ help = { ru = "Строки «имя=путь»; без «=» — имя берётся из пути. Добавляются к найденным автоматически.", en = "Lines «name=path»; without «=» the name is taken from the path. Added to the automatically found ones." }
+#@ default = []
+extra = []
+
+[limits]
+#@ title = { ru = "Таймаут тула run_shell_command_full, секунд", en = "Timeout of run_shell_command_full, seconds" }
+#@ help = { ru = "Значение, объявляемое менеджеру тулов; оператор переопределяет его в [tool_timeouts]. Команды бывают долгими (сборки, установки). От 10 до 86400.", en = "The value declared to the tool manager; the operator overrides it in [tool_timeouts]. Commands can be long (builds, installs). From 10 to 86400." }
+#@ default = 600
+tool_timeout_sec = 600
+#@ title = { ru = "Потолок вывода в ответе, символов", en = "Output cap in the answer, characters" }
+#@ help = { ru = "Превышение обрезается с пометкой (голова и хвост); полный вывод остаётся в ленте тула. От 0 до 1000000.", en = "The excess is trimmed with a mark (head and tail); the full output stays in the tool feed. From 0 to 1000000." }
+#@ default = 20000
+max_output_chars = 20000
+
+[hash]
+#@ title = { ru = "Алгоритм хеша запускаемого файла", en = "Hash algorithm of the launched file" }
+#@ help = { ru = "Имя алгоритма hashlib (sha256, sha512, …).", en = "A hashlib algorithm name (sha256, sha512, …)." }
+#@ default = "sha256"
+algorithm = "sha256"
+#@ title = { ru = "Предел размера файла для проверки хешем, байт", en = "File size limit for hash check, bytes" }
+#@ help = { ru = "Файл тяжелее не запускается с защитой хешем — отказ, а не молчаливый пропуск проверки. По умолчанию 1 ГБ.", en = "A heavier file is not launched with hash protection — a refusal, not a silent skip of the check. Default 1 GB." }
+#@ default = 1073741824
+max_file_bytes = 1073741824
+
+[texts]
+#@ title = { ru = "Банк служебных текстов (русский)", en = "Service texts bank (Russian)" }
+#@ default = "texts/ru.toml"
+bank_ru = "texts/ru.toml"
+#@ title = { ru = "Банк служебных текстов (английский)", en = "Service texts bank (English)" }
+#@ default = "texts/en.toml"
+bank_en = "texts/en.toml"
+#@ title = { ru = "Вариантов каждого текста", en = "Variants of each text" }
+#@ default = 8
+variants = 8

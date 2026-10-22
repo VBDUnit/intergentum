@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль запуска Python (архитектура модуля python_scripts §13).
+
+[module]
+name = "python_scripts"
+
+[pool]
+#@ title = { ru = "Скриптов одновременно, не больше", en = "Scripts at a time, at most" }
+#@ help = { ru = "Потолок одновременно живых процессов Python; сверх потолка вызовы ждут очереди.", en = "Ceiling of simultaneously alive Python processes; calls above it wait in line." }
+#@ default = 4
+max_workers = 4
+
+[runtime]
+#@ title = { ru = "Интерпретатор Python", en = "Python interpreter" }
+#@ help = { ru = "Путь к интерпретатору (например, из папки окружения). Пусто — искать python3 / python по PATH, не нашли — интерпретатор самой системы.", en = "Path to the interpreter (for example, from an environment folder). Empty — look for python3 / python on PATH, otherwise the system's own interpreter." }
+#@ default = ""
+interpreter = ""
+#@ title = { ru = "Без буферизации вывода", en = "Unbuffered output" }
+#@ help = { ru = "Вывод скрипта приходит в ленту по ходу, а не пачкой в конце.", en = "Script output reaches the feed as it goes, not in one batch at the end." }
+#@ default = true
+unbuffered = true
+#@ title = { ru = "Отпечаток окружения", en = "Environment fingerprint" }
+#@ help = { ru = "Перед запуском снимать состав установленных библиотек и сообщать оператору о переменах.", en = "Before a run, take the list of installed libraries and tell the operator about changes." }
+#@ default = true
+fingerprint = true
+
+[isolation]
+#@ title = { ru = "Где исполнять скрипт", en = "Where to run the script" }
+#@ help = { ru = "process — отдельный процесс; docker — контейнер; auto — контейнер, если доступен. Контейнер пока не поддерживается: docker и auto откатываются на процесс.", en = "process — a separate process; docker — a container; auto — a container when available. Containers are not supported yet: docker and auto fall back to a process." }
+#@ type = "enum"
+#@ values = ["process", "docker", "auto"]
+#@ default = "auto"
+mode = "auto"
+#@ title = { ru = "Образ контейнера", en = "Container image" }
+#@ default = ""
+image = ""
+#@ title = { ru = "Сеть в контейнере", en = "Network inside the container" }
+#@ type = "enum"
+#@ values = ["none", "host"]
+#@ default = "none"
+network = "none"
+
+[limits]
+#@ title = { ru = "Потолок памяти процесса скрипта, МБ", en = "Script process memory ceiling, MB" }
+#@ help = { ru = "Стена ОС на адресное пространство процесса (POSIX). 0 — выключено.", en = "OS wall on the process address space (POSIX). 0 turns it off." }
+#@ default = 2048
+memory_cap_mb = 2048
+#@ title = { ru = "Объём через sfs за запуск, байт", en = "Volume through sfs per run, bytes" }
+#@ help = { ru = "Защита системы от объёма, не защита от скрипта: обычными средствами Python его обойдёт. -1 — без предела.", en = "Protects the system from volume, not from the script: ordinary Python means bypass it. -1 — no limit." }
+#@ default = 536870912
+sfs_max_bytes = 536870912
+#@ title = { ru = "Записей через sfs за запуск", en = "Writes through sfs per run" }
+#@ help = { ru = "-1 — без предела.", en = "-1 — no limit." }
+#@ default = 1000
+sfs_max_writes = 1000
+#@ title = { ru = "Одна запись через sfs, байт", en = "One write through sfs, bytes" }
+#@ help = { ru = "-1 — без предела.", en = "-1 — no limit." }
+#@ default = -1
+sfs_max_operation_bytes = -1
+#@ title = { ru = "Вложений на запуск, не больше", en = "Attachments per run, at most" }
+#@ default = 16
+max_attachments = 16
+#@ title = { ru = "Потолок вывода в ответе тула, символов", en = "Output ceiling in a tool answer, characters" }
+#@ help = { ru = "Сколько напечатанного скриптом повторяется в финальном сообщении; полный вывод остаётся в ленте тула.", en = "How much of the script's printed output is repeated in the final message; the full output stays in the tool feed." }
+#@ default = 20000
+max_console_chars = 20000
+#@ title = { ru = "Таймаут тула по умолчанию, секунд", en = "Default tool timeout, seconds" }
+#@ help = { ru = "Сроки тулов — механика ядра: оператор переопределяет их в [tool_timeouts].", en = "Tool deadlines are a kernel mechanism: the operator overrides them in [tool_timeouts]." }
+#@ default = 1800
+tool_timeout_sec = 1800
+
+[mounts]
+#@ title = { ru = "Папка входов", en = "Inputs folder" }
+#@ default = "/mnt/feed"
+uploads_name = "/mnt/feed"
+#@ title = { ru = "Папка черновиков", en = "Drafts folder" }
+#@ default = "/mnt/temp"
+temp_name = "/mnt/temp"
+#@ title = { ru = "Папка результатов", en = "Results folder" }
+#@ default = "/mnt/results"
+outputs_name = "/mnt/results"
+#@ title = { ru = "Окно чтения крупных файлов через sfs, байт", en = "Read window for large files through sfs, bytes" }
+#@ default = 1048576
+read_window_bytes = 1048576
+#@ title = { ru = "Порог файла «целиком за раз», байт", en = "Threshold of a file fetched whole, bytes" }
+#@ default = 1048576
+inline_threshold_bytes = 1048576
+
+[facades]
+#@ title = { ru = "Дополнительные каталоги пакетов", en = "Extra package folders" }
+#@ help = { ru = "Абсолютные пути к папкам с фасадами помимо .facades загруженных модулей. Фасад — исполняемый код: только доверенные папки.", en = "Absolute paths to folders with facades besides .facades of loaded modules. A facade is executable code: trusted folders only." }
+#@ default = []
+extra_dirs = []
+
+[hash]
+#@ title = { ru = "Алгоритм хеша файла-скрипта", en = "Script file hash algorithm" }
+#@ default = "sha256"
+algorithm = "sha256"
+#@ title = { ru = "Файл-скрипт с проверкой хеша, байт, не больше", en = "Script file with hash check, bytes, at most" }
+#@ default = 1073741824
+max_file_bytes = 1073741824
+
+[prompt]
+#@ title = { ru = "Порог сворачивания описаний пакетов, токенов", en = "Package description folding threshold, tokens" }
+#@ default = 2000
+inline_limit_tokens = 2000
+
+[texts]
+#@ title = { ru = "Банк служебных текстов (русский)", en = "Service texts bank (Russian)" }
+#@ default = "texts/ru.toml"
+bank_ru = "texts/ru.toml"
+#@ title = { ru = "Банк служебных текстов (английский)", en = "Service texts bank (English)" }
+#@ default = "texts/en.toml"
+bank_en = "texts/en.toml"
+#@ title = { ru = "Вариантов каждого текста", en = "Variants of each text" }
+#@ default = 8
+variants = 8

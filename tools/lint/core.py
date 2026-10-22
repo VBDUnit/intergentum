@@ -51,6 +51,12 @@ FIXTURES_PREFIX = 'tests/lint/'
 EXTERNAL_DIR = 'external_environment'
 #: Папка либ модуля (навык `modules` §3): `modules/<модуль>/lib/<либа>/…` — область либ.
 LIB_DIR = 'lib'
+#: Папка тел актов модуля — `modules/<модуль>/acts/**` (навык `modules` §2, шаг 5 `init`; навык `acts` §8): дверь
+#: модуля наружу, как `kernel/acts/builtin/` у ядра. Внешний мир в ней — норма; остальные правила модулей действуют.
+ACTS_DIR = 'acts'
+#: Служебные подпапки модуля для других модулей (`.safe_shell/`, `.gui/`, `.search/` …; навык `modules` §11) — код,
+#: который потребитель загружает по пути. Линтер проходит и их: загрузка по пути разрешена именно потому, что
+#: загружаемый файл сам под линтером (`rules_imports.DYNAMIC_IMPORT_BY_PATH`).
 EXTERNAL_FILE_MARK = '# external-environment'
 FRAGMENT_BEGIN = '# begin-external-environment-fragment'
 FRAGMENT_END = '# end-external-environment-fragment'
@@ -258,6 +264,12 @@ def is_external_rel(rel):
     return parts[0] == AREA_MODULES and EXTERNAL_DIR in parts[:-1]
 
 
+def is_module_act_body_rel(rel):
+    """Файл лежит в папке тел актов модуля: `modules/<модуль>/acts/**`."""
+    parts = rel.split('/')
+    return len(parts) >= 4 and parts[0] == AREA_MODULES and parts[2] == ACTS_DIR
+
+
 def is_module_lib_rel(rel):
     """Файл лежит в папке либ модуля: `modules/<модуль>/lib/**` (вердикт архитектора: вся папка, не только пакеты)."""
     parts = rel.split('/')
@@ -280,7 +292,9 @@ def collect(root=ROOT, scope=None):
     """Собрать и разобрать файлы кода; `scope` — имя области или `None` (все области)."""
     units = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith('.')]
+        inside_module = os.path.relpath(dirpath, root).replace(os.sep, '/').split('/')[0] == AREA_MODULES
+        dirnames[:] = [d for d in dirnames
+                       if d not in SKIP_DIRS and (not d.startswith('.') or (inside_module and dirpath != root))]
         for name in sorted(filenames):
             if not name.endswith('.py'):
                 continue

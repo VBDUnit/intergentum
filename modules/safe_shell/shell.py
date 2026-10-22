@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Прогон строки: правила доступа к файлам, хост библиотеки, исход (арх §0.6, §7; решение архитектора 20.10 по
+доступу к файлам).
+
+**Правила доступа** — как у TyphonHeavy (одна механика вместо двух): лентовые точки ставит модуль сам — `/mnt/feed`
+только чтение, `/mnt/temp` и `/mnt/results` чтение и запись; реальные пути агент объявляет аргументом `paths` строками
+«путь режим» (`r` / `w` / `rw` → режимы библиотеки `ro` / `wo` / `rw`), роль ограничивает этот аргумент обычным
+утверждением. Всё, о чём перечень молчит, для команд не существует. Относительный путь достраивается от рабочей папки
+(глобальная `working_dir` модуля файлов). Стартовое место прогона — рабочая папка, если перечень её открывает, иначе
+`/mnt/temp`.
+
+**Хост — один на модуль** (решение архитектора 20.10: допустимые пути — часть задачи; библиотека 0.2.0). Хост
+создаётся в `init` без правил и держит пул процессов (`[pool].size`; процессы поднимаются по первому вызову, а не в
+`init`); перечень и стартовое место приходят с каждым прогоном (`run(..., rules=, base=)`), и прогон, не принёсший
+правил, библиотека отвергает — молча открытым доступ не становится. Пределы разбора — настройки модуля, одни у хоста,
+процесса оболочки и утверждений (`limits()`). Сбои снятия и завершения, накопленные хостом, уходят оператору
+оповещениями."""
+from kernel.notifications import SEVERITY_WARNING
+from modules.safe_shell import catalog, state
+from modules.safe_shell.lib.safeshell.guarded import GuardSetupError, build_rules, normalize
+from modules.safe_shell.lib.safeshell.host import Host
+from modules.safe_shell.lib.safeshell.lexer import Limits
+
+FEED, TEMP, RESULTS = '/mnt/feed', '/mnt/temp', '/mnt/results'
+VIRTUAL_RULES = ((FEED, 'ro'), (TEMP, 'rw'), (RESULTS, 'rw'))
+#: Режимы аргумента `paths` (как у TyphonHeavy) → режимы библиотеки.
+MODES = {'r': 'ro', 'w': 'wo', 'rw': 'rw'}
+CLOSED = ('deny', 'hide_and_deny')
+DOT_SEGMENTS = frozenset(('.', '..'))
+WORKING_DIR_VARIABLE = 'working_dir'
+#: Потолок ожидания снятия процесса, секунды: дверь хоста после сигнала ждёт конец двух насосов и уборку — до трёх
+#: сроков `host.KILL_REAP_WAIT` по 5 с; меньший потолок оборвал бы уборку на середине и оставил талоны сиротами.
+KILL_WAIT = 20.0
+
+
+class PathsError(ValueError):
+    """Аргумент `paths` не разобран или перечень не собрался; `line` — строка агента, `reason` — причина."""
+
+    def __init__(self, line=None, reason=None):
+        super().__init__(line or reason)
+        self.line = line
+        self.reason = reason
+
+
+def working_dir():
+    found, value = state.CTX.kernel_global_try_get_atomic(WORKING_DIR_VARIABLE)
+    return value if found and isinstance(value, str) and value.startswith('/') else None
+
+
+def rules_for(paths_text):
+    """Перечень правил и стартовое место прогона по аргументу `paths` → `(правила, место)`; иначе `PathsError`."""
+    base_dir = working_dir()
+    declared = []
+    for raw in (paths_text or '').splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        path, _, mode = line.rpartition(' ')
+        path = path.strip()
+        if not path or mode not in MODES or DOT_SEGMENTS & set(path.split('/')):
+            # `.` и `..` — отказ, а не нормализация: роль проверяет строку как написана, и `/tmp/.. rw`, прошедший
+            # ограничение «начинается с /tmp», после нормализации открыл бы всю файловую систему (правила TyphonHeavy).
+            raise PathsError(line=line)
+        if not path.startswith('/'):
+            if base_dir is None:
+                raise PathsError(line=line)
+            path = base_dir.rstrip('/') + '/' + path
+        normalized = normalize(path, '/')
+        if normalized is None:
+            raise PathsError(line=line)     # не сводится к пути: «/» на его месте открыл бы всю файловую систему
+        declared.append((normalized, MODES[mode]))
+    rules = list(VIRTUAL_RULES) + declared
+    try:
+        built = build_rules(rules)
+    except GuardSetupError as error:
+        raise PathsError(reason=str(error)) from None
+    place = normalize(base_dir, '/') if base_dir else None
+    if place is None or built.набор.resolve(place) in CLOSED:
+        place = TEMP
+    return rules, place
+
+
+def report_faults(host):
+    for fault in host.drain_teardown_faults():
+        state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'safe_shell.teardown_failed',
+                                       {'command': fault.get('command'), 'error': fault.get('error')})
+    for fault in host.drain_faults():
+        state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'safe_shell.teardown_failed',
+                                       {'kind': fault.get('kind'), 'error': fault.get('error')})
+
+
+def limits():
+    """Пределы разбора из настроек модуля — тем же объектом их получают хост и утверждения."""
+    settings = state.SETTINGS.limits
+    return Limits(max_input=settings.input_bytes, max_word=settings.word_bytes, max_depth=settings.nesting,
+                  max_pipeline_links=settings.pipeline_links, max_commands=settings.commands_per_line)
+
+
+def open_host():
+    """Хост модуля без правил: правила приносит каждый прогон. Процессов ноль до первого вызова (пул ленивый)."""
+    host = Host(list(state.COMMAND_PATHS), access=state.ACCESS, door=state.DOOR, pool_size=state.SETTINGS.pool.size,
+                services=catalog.SERVICES, limits=limits())
+    host.kill_wait = KILL_WAIT
+    return host
+
+
+async def run_line(line, allowed, rules, place):
+    """Исполнить строку на хосте модуля с правилами этого прогона → `RunOutcome` библиотеки; смерть процесса —
+    `WorkerDied` вызывающему."""
+    host = state.HOST
+    try:
+        return await host.run(line, allowed, location=place, rules=rules, base=place)
+    finally:
+        report_faults(host)

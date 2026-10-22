@@ -1,0 +1,543 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+
+"""Промпт языка: что агент может вызвать, собранное ИЗ БЕЛЫХ СПИСКОВ.
+
+# ─────────────────────────── зачем ───────────────────────────
+
+Живой прогон вскрыл дыру. Модели дали промпт фасада и попросили нарисовать картинку — она
+написала **весь пейзаж без тригонометрии**: свечение солнца собирала стопкой эллипсов,
+случайность — самописным конгруэнтным генератором.
+
+`math` всё это время был доступен. Полный, 55 функций, без импорта. Плюс `tre`.
+
+Промпт фасада — про библиотеку; про язык там нет ни слова, и модель судила по общему
+описанию: «есть арифметика», «нет импорта». Единственный вывод отсюда — модулей нет.
+
+**Единственный способ узнать проходил через нарушение запрета:** написать `import math` и
+прочитать в отказе «Модули math и tre доступны сразу». Дисциплинированный агент, прочитавший
+«import НЕТ» и не пробовавший, не узнавал никогда.
+
+Промах при этом тихий: ошибки нет, картинка получается — просто хуже, длиннее и корявее. Ни
+в тестах, ни в логах такое не всплывает.
+
+# ─────────── ⚠ ГЛАВНОЕ СВОЙСТВО: промпт не может соврать ───────────
+
+Списки собираются **не из текста здесь**, а из тех же словарей, по которым интерпретатор
+решает, что существует:
+
+    builtins._REGISTRY        имя → реализация. Нет в нём → «имя не определено»
+    builtins._MODULES         is_module() смотрит СЮДА, других мест нет
+    DANGER_math._DISPATCH     math.sin есть, потому что он здесь
+    DANGER_math._CONSTS       math.pi читается отсюда
+    DANGER_regex._RE_DISPATCH члены tre
+
+Отсюда двусторонняя гарантия: **имя в промпте → оно вызывается; вызывается → оно в промпте.**
+Ровно как у промпта фасада, который собирается из белого списка `@typhon_visible`.
+
+Появится третий модуль — попадёт в промпт сам, без правки этого файла. Иначе повторился бы
+ровно тот промах, что уже случился: список, написанный руками, оторвался от кода, и `math`
+потерялся.
+
+# ─────────────────────────── что рукописное ───────────────────────────
+
+Того, чего в реестрах нет и вывести неоткуда: подпрограммы и их границы, `exit` против
+`return`, что заблокировано и чем заменить, отсутствие случайности, цена операций. Это правила
+языка, а не списки имён — их неоткуда извлечь машинно, и они меняются вместе с языком, а не
+вместе с реестрами.
+"""
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# РУКОПИСНЫЕ ЧАСТИ.
+#
+# Вынесены константами, а не собираются в коде: это ТЕКСТ, который читает языковая модель, и
+# править его будут именно как текст — читая целиком, а не выковыривая строки из функции.
+# ─────────────────────────────────────────────────────────────────────────────
+
+_ШАПКА_ШАБЛОН = """# THE LANGUAGE
+
+You are writing a script in a small language. It looks like a subset of Python and behaves
+like Python where it exists at all.
+
+## WHAT IS THERE
+
+```
+values          int, float, str, bytes, bool, none, Decimal
+                list, dict, set, tuple
+control         if / elif / else, for, while, break, continue, pass
+                ternary:  a if cond else b
+operators       + - * / // % **, comparisons, and / or / not, in / not in
+                bitwise:  & | ^ ~ << >>
+                chained comparisons:  0 < x < 10
+                walrus:  if (n := len(xs)) > 3:
+                slicing:  s[1:5], s[::-1], s[::2]
+comprehensions  [f(x) for x in xs if cond], and the dict/set forms, nested
+f-strings       f"{x}", f"{x:>10}", f"{x!r}", f"{x:05d}", f"{x:,}"
+methods         every method of the built-in types, as in Python
+```
+
+Identifiers may be in any language, including Cyrillic.
+
+`Decimal` is exact decimal arithmetic, up to {DIGITS} significant digits: `Decimal(1) /
+Decimal(3)` gives {DIGITS} threes. Past that the last digit is rounded half to even, as in
+Python's `decimal`, so do not rely on more precision than this. Use it where float rounding
+would show; plain `float` is far cheaper."""
+
+
+# ⚠ Врезка про модули стоит СРАЗУ ПОСЛЕ их перечисления и написана заметно.
+#
+# Это то самое место, где промахнулась живая модель, и промах был не от невнимательности:
+# цепочка «импорта нет → значит модулей нет» выглядит безупречно, пока кто-нибудь не скажет
+# обратное прямым текстом. Поэтому здесь не «модули доступны», а «естественный вывод
+# НЕВЕРЕН» — удар по самой цепочке рассуждения.
+_ВРЕЗКА_ПРО_МОДУЛИ = """> **This is the single most common thing people miss.** There is no `import` in this
+> language, and the natural conclusion — "so there are no modules" — is WRONG. The modules
+> listed above are always present, fully working, and need no import."""
+
+
+_ЧЕГО_НЕТ = """## WHAT IS NOT THERE
+
+```
+import        does not exist. It is not needed: the modules above are already here
+class         no classes
+lambda        blocked: a function is not a value here
+try / except  blocked: any error ends the run at once, so check the condition first
+files         no open(), no paths, no file system of any kind
+network       none
+time          no clock, no date, no sleep
+randomness    no random module and no seed — see below
+```
+
+### Subroutines: `def` works, with limits
+
+```
+def area(w, h):
+    return w * h
+
+def draw_row(y, count):
+    for i in range(count):
+        draw_something(100 + i * 60, y)      # no return: the last expression is the value
+
+area(3, 4)
+```
+
+Think of these as **VB6 procedures, not Python functions**. What is there:
+
+```
+def name(a, b):    positional parameters only
+return value       optional — without it, the LAST EXPRESSION is the value
+global name        write to an outer variable; without it, assignment makes a local one
+```
+
+**Several values come back in a list, unpacked at the call site:**
+
+```
+def size(w, h):
+    return [w * 2, h * 2]
+
+x, y = size(3, 4)
+```
+
+**Order does not matter: a function may call one defined below it.** Names are resolved before
+the script runs, so mutual recursion works and you never need to sort functions by call order.
+
+What is NOT there, and asking «but Python has it» does not help:
+
+```
+nested def         functions live only at the top level
+default values     def f(a=1) — pass every argument explicitly
+keyword args       f(a=1) at the call — pass arguments by position
+*args / **kwargs   list the parameters by name
+f without ()       a function is not a value: it cannot be passed or stored
+decorators         none
+closures           none
+```
+
+**`exit(value)` ends the WHOLE script**, even from inside a function. `return` leaves only the
+current call. The difference matters.
+
+⚠ **EVERY LEVEL OF RECURSION ROUGHLY DOUBLES THE COST, even for a linear algorithm.** In
+practice this hits the ceiling around twenty levels, sooner if the body is heavy.
+
+This is not a configured limit — it follows from the doubling. Measured here:
+20 levels with a plain body, 15 with heavy nested arithmetic in the body.
+
+When it stops, the message names the nesting depth, not the amount of work: do not go
+optimising the loops inside. **Reduce the depth.**
+
+**Write deep traversals as a loop with an explicit stack in a list.** Not elegant, but it
+runs; the recursive version dies before it finishes:
+
+```
+stack = [root]
+while stack:
+    node = stack.pop()
+    handle(node)
+    for child in children(node):
+        stack.append(child)
+```
+
+### No randomness: use a sine hash
+
+⚠ **`hash()` will NOT do.** In this language `hash(5)` is `5`, and `hash("a1")`, `hash("a2")`
+come out adjacent too — the hash is deterministic and order-preserving, so consecutive inputs
+give consecutive outputs. Used as noise it produces straight rows.
+
+**Use the sine trick instead** — the classic shader one-liner, and `math` is right here:
+
+```
+for i in range(200):
+    x = int(math.sin(i * 12.9898) * 43758.5453) % 800
+    y = int(math.sin(i * 78.2330) * 12345.6789) % 600
+```
+
+```
+hash(i) % 100        ->  [0, 1, 2, 3, 4, 5]       useless
+sine hash            ->  [0, 79, 84, 97, 28, 88]  usable
+```
+
+Do not hand-roll a linear congruential generator either: it produces visible regular
+patterns, and you will spend attempts tuning the multipliers.
+
+### Functions are not values — not even the built-in ones
+
+```
+sorted(items, key=abs)     ERROR: abs is a function, not a value
+sorted(items)              fine — plain sort works
+map(abs, items)            map is blocked
+```
+
+There is nothing to pass a function into, because a function cannot be a value here. To sort
+by a computed key, or to apply an operation to every element, write the loop:
+
+```
+result = []
+for x in items:
+    result.append(abs(x))
+```
+
+⚠ This is the single most common Python habit that fails here, and the one that costs the
+most to work around. Plan for it before writing a script that sorts or transforms lists.
+
+## TYPES ARE VALUES
+
+```
+type(x)                     returns a TYPE, not a string
+type(x) == int              works
+isinstance(x, int)          works
+isinstance(x, (int, str))   works -- a tuple of types, as in Python
+str(int)                    "<class 'int'>"
+int("5")                    same name, called: type and conversion are one thing
+```
+
+Types are ordinary values: compare them, print them, put them in a variable or a list. What
+they cannot do is anything class-like -- there is no inheritance, no attributes, no way to
+make your own. `isinstance` here means exactly "the type matches", nothing more.
+
+**The full set of type names:**
+
+```
+none  bool  int  float  str  bytes  list  tuple  dict  set  decimal
+range  enumerate  zip  reversed  Pattern  Match
+```
+
+WARNING: **two of those names are not what you might reach for.**
+
+```
+none         the name of the EMPTY TYPE. The empty value is `None` (capital N)
+decimal      the name of the decimal TYPE. A number is `Decimal("1.5")` (capital D)
+```
+
+Both are valid values -- `x = none` assigns the type -- but if you wanted the empty value or
+an exact number, you wanted the capitalised name.
+
+**Objects from packages have types too.** `type(img)` gives the type named by the package,
+and `isinstance(img, type(other))` compares them. The name comes from the package itself, so
+it is whatever that package calls it.
+
+**Returned as the script's result, a type becomes a string with a prefix:** returning `int`
+gives `"typhon_int"`, and a package object type gives `"typhon_Image"`. The prefix keeps it
+apart from a plain `"int"` string you might have returned on purpose.
+
+### The value of a script
+
+The script's value is its **last expression** — the same convention as inside a function.
+Write the value on its own line at the end:
+
+```
+png = picture.to_png()
+picture.close()
+png                      <- this is the result
+```
+
+`return` at the top level is an error: it belongs inside a function. To finish a script early,
+use `exit(value)`.
+
+### `print` — for watching a long run, not for debugging
+
+```
+print("step", i, "of", total)
+print("a", "b", sep="-", end="")
+```
+
+Output appears live, while the script runs, and all of it also comes back with the result.
+`print` takes only `sep` and `end`.
+
+⚠ **PRINT SPARINGLY — the price grows with the total volume printed.** Not per call: every
+further kilobyte costs more than the previous one, so a print inside a tight loop is expensive
+in a way a print at the end of a phase is not.
+
+Measured here: printing a short line on every iteration of a 20 000-step loop makes it cost
+more than twice as much as the same loop without it. Print at phase boundaries, not on every
+step."""
+
+
+_ЦЕНА = """## THE AMOUNT OF WORK IS LIMITED
+
+A run cannot go on forever: an infinite loop does not hang the machine, it is stopped.
+
+**What runs into the limit first:**
+
+**Deep nesting.** Each level of nesting makes an operation cost more, and it grows faster than
+linearly. A flat loop is far cheaper than the same work nested five deep.
+
+**Large data.** Size counts: a string of a million characters is not the same as a string of
+ten, and the difference is charged.
+
+**Stubborn repetition.** Doing the same thing over and over gets more expensive as you go.
+
+**An error ends the run, and what was already spent is not returned.** Trying a method to see
+whether it exists costs you everything up to that point. Read the available list instead of
+probing.
+
+⚠ **Ordinary work has room: straightforward scripts finish with plenty to spare. Do not
+micro-optimise** — what runs into the limit is depth, size and stubborn repetition, not the
+number of plain steps. Clear code with named intermediate values is cheaper than one clever
+deeply nested expression."""
+
+
+_ОШИБКИ = """## ERRORS TELL YOU WHAT TO DO
+
+When something is missing, the message says so plainly and usually suggests the way around
+it: what to write instead of `lambda`, that the modules need no import, how to check a
+condition instead of catching an error.
+
+Read them: they are written to be acted on, not just to refuse."""
+
+
+# Как показывать модуль, если про него нечего сказать сверх списка членов. Ключ — имя модуля
+# из `_MODULES`; отсутствие ключа не ошибка: модуль всё равно попадёт в промпт со своими
+# членами, просто без пояснения. Так новый модуль виден сразу, а описание к нему можно
+# дописать потом.
+_ПОЯСНЕНИЯ_МОДУЛЕЙ = {
+    "math": "works exactly as in Python",
+    # ⚠ Раньше здесь стояло «behaves like Python's `re`» — преуменьшение того же рода, что было
+    # с `math`: сказали меньше, чем есть. И это преуменьшение ПРО БЕЗОПАСНОСТЬ, а не про
+    # полноту: атомарные группы и притяжательные кванторы — защита от катастрофического
+    # бэктрекинга. Модель, прочитавшая «как `re`», их не напишет (в `re` их нет) и сделает
+    # уязвимую регулярку там, где могла бы безопасную. А у нас движок со своей ВМ и растущим
+    # тарифом за шаг: злая регулярка потратит весь запас, а не просто отработает медленно.
+    #
+    # Список ниже собран из парсера и ПРОВЕРЕН ЗАПУСКОМ, все 21 конструкция. Обещать в
+    # промпте то, чего нет, хуже, чем промолчать: первое даёт потерянный прогон, второе —
+    # просто менее эффективный код.
+    "tre": ("regular expressions: everything Python's `re` has, PLUS PCRE features "
+            "(see below)"),
+}
+
+# Раздел про PCRE — рукописный, потому что это не список имён, а рассказ о возможностях.
+# Ставится сразу после членов `tre`.
+_PCRE = """**`tre` is stronger than Python's `re`.** These all work and are worth using:
+
+```
+(?>...)          atomic group: no backtracking into it
+a*+  a++  a?+    possessive quantifiers: match greedily, never give back
+a{1,3}+          possessive counted repeat
+(?(1)yes|no)     conditional: branch on whether group 1 matched
+(?R)             recurse the whole pattern
+(?1)  (?&name)   call group by number or by name
+(?P>name)        same, Python-style spelling
+(?(DEFINE)...)   define subpatterns without matching them
+\\K              reset match start: everything before it is not part of the result
+(?i:...)         flags scoped to a group; (?-i:...) turns them off
+```
+
+⚠ **The first two lines are about SAFETY, not convenience.** Atomic groups and possessive
+quantifiers are the standard defence against catastrophic backtracking. This engine charges a
+GROWING price per step, so a pattern that backtracks exponentially does not merely run slow —
+it COSTS THE WHOLE RUN and the run dies.
+
+If a quantifier does not need to give characters back, make it possessive. If a group does not
+need to be re-entered, make it atomic. `(?>\\w+)@` instead of `\\w+@` costs nothing extra and
+removes a whole class of failure."""
+
+# Сколько имён в строке при перечислении. Читателю-модели удобнее плотные строки, но слишком
+# длинные ломают перенос в чужих просмотрщиках.
+_В_СТРОКЕ = 7
+
+
+def _столбцами(имена, ширина=_В_СТРОКЕ):
+    """Разложить имена по строкам. Сортировка — чтобы вывод был устойчивым между прогонами:
+    иначе дифф промпта показывал бы перестановки вместо изменений."""
+    имена = sorted(имена)
+    строки = []
+    for н in range(0, len(имена), ширина):
+        строки.append("  " + "  ".join(имена[н:н + ширина]))
+    return строки
+
+
+def _встроенные_функции():
+    """Имена из `builtins._REGISTRY` — того самого словаря, по которому язык решает,
+    определено имя или нет."""
+    from . import builtins as _b
+    return sorted(_b._REGISTRY)
+
+
+def _модули():
+    """Модули из `builtins._MODULES` и их члены из диспетчеров.
+
+    ⚠ Члены берутся у КАЖДОГО модуля по его собственному устройству, а не по общему
+    интерфейсу: у `math` это `_DISPATCH` плюс `_CONSTS`, у `tre` — `_RE_DISPATCH`. Общего
+    способа спросить «что у тебя есть» модули не имеют, и выдумывать его ради промпта не
+    стоило: он появился бы только здесь и разошёлся бы с настоящей диспетчеризацией.
+
+    Модуль, для которого способ неизвестен, всё равно попадает в промпт — с пустым списком
+    членов и пометкой. Это лучше, чем промолчать: агент хотя бы узнает, что модуль есть, а
+    мы увидим пометку в тексте и допишем разбор.
+    """
+    from . import builtins as _b
+    from .values import DANGER_math as _math
+    from .values import DANGER_regex as _re
+
+    найденные = []
+    for имя in sorted(_b._MODULES):
+        if имя == "math":
+            члены = sorted(set(_math._DISPATCH) | set(_math._CONSTS))
+        elif имя == "tre":
+            члены = sorted(_re._RE_DISPATCH)
+        else:
+            члены = []
+        найденные.append((имя, члены))
+    return найденные
+
+
+# Встроенные, поведение которых НЕОЧЕВИДНО и потому названо отдельно. Имени в списке
+# недостаточно: модель судит по питоновскому смыслу и промахивается.
+#
+# Всё проверено запуском, каждая строка:
+#     eval("2+2")            → 4          исполняет код НА ЭТОМ ЖЕ ЯЗЫКЕ
+#     eval("import os")      → отказ      запреты внутри те же, что снаружи
+#     eval("open(...)")      → отказ      имени open не существует и внутри eval
+#     x=1; exec("x = 5"); x  → 5          работает с теми же переменными
+#     exec("def f(): ...")   → объявляет f   (было «ERROR» — неправда: def есть и внутри)
+#     exit(7)                → 7          значение прогона; остаток скрипта не выполняется
+#     quit(3)                → 3          то же самое
+_НЕОЧЕВИДНЫЕ = """### `eval`, `exec` — code in this same language
+
+```
+eval("2 + 2")              -> 4       evaluates code IN THIS LANGUAGE, not Python
+eval("x * 2")              -> uses your variables
+exec("x = 5")              -> assigns to your x
+exec("def f(): return 7")  -> declares f; f() then gives 7
+eval("import os")          -> ERROR   blocked inside eval too
+eval("open('/etc/pw')")    -> ERROR   `open` is blocked inside eval too
+```
+
+They are NOT an escape hatch. Whatever is blocked outside is blocked inside.
+
+### `exit(value)` — end the whole script early
+
+`return` leaves only the current call; `exit(value)` ends the WHOLE script, even from inside a
+function, and its argument becomes the script's value. In Python `exit()` terminates the
+process, so you would not reach for it — here it is the way to stop early.
+
+```
+exit(7)                       the script's value becomes 7; nothing after it runs
+for i in range(10):
+    if i == 3:
+        exit(i)               the script's value is 3
+exit()                        stops with the value None
+quit(value)                   exactly the same as exit
+```"""
+
+
+def _статики():
+    """Статические методы типов из `builtins._STATICS` — `str.maketrans` и подобные.
+
+    Было: в промпте их не было вовсе, хотя они работают; так же, как у TyphonLight, они
+    теперь перечислены машинно из того словаря, по которому язык их и вызывает."""
+    from . import builtins as _b
+    return ["%s.%s" % (тип, метод) for тип in _b._STATICS for метод in _b._STATICS[тип]]
+
+
+def _раздел_встроенных():
+    строки = ["## BUILT-IN FUNCTIONS", "", "Available immediately, no import:", "", "```"]
+    строки.extend(_столбцами(_встроенные_функции()))
+    строки.append("```")
+    строки.append("")
+    статики = _статики()
+    if статики:
+        строки.extend(["Plus these type-level helpers, called on the type itself:", "", "```"])
+        строки.extend(_столбцами(статики, 4))
+        строки.append("```")
+        строки.append("")
+    строки.append(_НЕОЧЕВИДНЫЕ)
+    return "\n".join(строки)
+
+
+def _раздел_модулей():
+    модули = _модули()
+    имена = [и for и, _ in модули]
+    заголовок = "## ⚠ MODULES: %s — ALREADY HERE, NO IMPORT" % (
+        " AND ".join("`%s`" % и for и in имена) if имена else "none")
+
+    строки = [заголовок, ""]
+    if not модули:
+        # Модулей может не оказаться вовсе — например, в сборке, где их отключили. Текст
+        # обязан оставаться правдой и в этом случае.
+        строки.append("There are no modules in this build.")
+        return "\n".join(строки)
+
+    for имя, члены in модули:
+        пояснение = _ПОЯСНЕНИЯ_МОДУЛЕЙ.get(имя)
+        строки.append("**`%s`**%s:" % (имя, " — " + пояснение if пояснение else ""))
+        строки.append("")
+        строки.append("```")
+        if члены:
+            строки.extend(_столбцами(["%s.%s" % (имя, ч) for ч in члены], 5))
+        else:
+            строки.append("  (members not listed here — call them as documented)")
+        строки.append("```")
+        строки.append("")
+    строки.append(_ВРЕЗКА_ПРО_МОДУЛИ)
+    if any(и == "tre" for и, _ in модули):
+        строки.append("")
+        строки.append(_PCRE)
+    return "\n".join(строки)
+
+
+def build():
+    """Собрать промпт языка целиком.
+
+    Порядок разделов не случаен: сначала что ЕСТЬ (включая модули — раньше, чем читатель
+    успеет сделать вывод «модулей нет»), потом чего нет, потом цена и ошибки. Врезка про
+    модули стоит сразу после их списка, а не в конце: в конце длинного текста она
+    проскальзывает — это уже проверено на хвосте промпта фасада.
+    """
+    from .config import DECIMAL_MAX_DIGITS
+    # ⚠ Число берётся из конфига, а не вписано в текст: оно может измениться, и тогда промпт
+    # соврёт. Это ровно та ошибка, от которой сборка из белых списков и защищает.
+    # Подстановка по метке, а не через `%`: в тексте есть `%` от оператора остатка и `*`
+    # от кванторов, и форматная строка на них ломается.
+    шапка = _ШАПКА_ШАБЛОН.replace("{DIGITS}", str(DECIMAL_MAX_DIGITS))
+
+    части = [
+        шапка,
+        _раздел_встроенных(),
+        _раздел_модулей(),
+        _ЧЕГО_НЕТ,
+        _ЦЕНА,
+        _ОШИБКИ,
+    ]
+    return "\n\n---\n\n".join(части)

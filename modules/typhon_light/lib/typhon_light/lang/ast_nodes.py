@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+
+"""
+Узлы дерева разбора (слой 4).
+
+Парсер строит из токенов дерево из этих узлов, интерпретатор (слой 5) его обходит.
+У каждого узла есть позиция `pos` (откуда он в исходнике) — по ней показываются ошибки.
+
+Узлы намеренно «глупые»: только хранят поля, никакой логики. У каждого класса есть
+кортеж `_fields` с именами полей — по нему работает общий `repr` (он же годится как
+устойчивый слепок дерева для тестов; позиция в слепок не входит).
+"""
+
+
+class Node:
+    _fields = ()
+
+    def __init__(self, *args, pos=None):
+        if len(args) != len(self._fields):
+            raise TypeError("%s ждёт поля %r, дано %d" % (type(self).__name__, self._fields, len(args)))
+        for name, value in zip(self._fields, args):
+            setattr(self, name, value)
+        self.pos = pos
+
+    def __repr__(self):
+        inner = ", ".join("%s=%r" % (f, getattr(self, f)) for f in self._fields)
+        return "%s(%s)" % (type(self).__name__, inner)
+
+    def __eq__(self, other):
+        if type(self) is not type(other):
+            return NotImplemented
+        return all(getattr(self, f) == getattr(other, f) for f in self._fields)
+
+    def __ne__(self, other):
+        result = self.__eq__(other)
+        return result if result is NotImplemented else not result
+
+
+# ─────────────────────────── верх ───────────────────────────
+
+class Module(Node):
+    _fields = ("body",)            # список инструкций
+
+
+# ─────────────────────────── инструкции ───────────────────────────
+
+class Assign(Node):
+    _fields = ("targets", "value")  # targets: список целей (a = b = value); value: выражение
+
+class AugAssign(Node):
+    _fields = ("target", "op", "value")   # a += b ; op — строка вроде "+="
+
+class If(Node):
+    _fields = ("test", "body", "orelse")  # body, orelse — списки инструкций (orelse может быть пуст)
+
+class While(Node):
+    _fields = ("test", "body")
+
+class For(Node):
+    _fields = ("target", "iter", "body")  # target — Name или Tuple имён
+
+class FunctionDef(Node):
+    """Объявление подпрограммы.
+
+    `params` — список имён (только позиционные, без значений по умолчанию, без `*args`
+    и `**kwargs`): цель языка — процедурное программирование в духе VB6, а не полный
+    питоновский зоопарк параметров.
+
+    Объявления бывают ТОЛЬКО на нулевом уровне — вложенных функций нет, поэтому нет и
+    захвата переменных объемлющей функции: захватывать нечего."""
+    _fields = ("name", "params", "body")
+
+class Return(Node):
+    """Возврат из подпрограммы. `value` может быть None — тогда функция вернёт `none`.
+
+    Необязателен: без него значением функции становится ЕЁ ПОСЛЕДНЕЕ ВЫРАЖЕНИЕ, как у
+    скрипта целиком. Так уже устроен язык, и модель напишет `return` инстинктивно —
+    поддержаны оба способа."""
+    _fields = ("value",)
+
+class Global(Node):
+    """`global a, b` — писать во внешние имена.
+
+    Без него присваивание внутри функции создаёт локальную переменную, как в Python.
+    Эта семантика у языковых моделей в весах, поэтому следуем ей, а не VB6, где
+    присваивание внутри процедуры пишет в модульную переменную."""
+    _fields = ("names",)
+
+class Break(Node):
+    _fields = ()
+
+class Continue(Node):
+    _fields = ()
+
+class Pass(Node):
+    _fields = ()
+
+class ExprStmt(Node):
+    _fields = ("value",)           # выражение как инструкция
+
+
+# ─────────────────────────── выражения ───────────────────────────
+
+class BinOp(Node):
+    _fields = ("left", "op", "right")     # op — строка: "+", "*", "**", "<<" и т.д.
+
+class UnaryOp(Node):
+    _fields = ("op", "operand")           # op — "+", "-", "~", "not"
+
+class BoolOp(Node):
+    _fields = ("op", "values")            # op — "and"/"or"; values — список (>=2)
+
+class Compare(Node):
+    _fields = ("left", "ops", "comparators")   # цепочка: a<b<=c → left=a, ops=["<","<="], comparators=[b,c]
+
+class IfExp(Node):
+    _fields = ("body", "test", "orelse")  # body if test else orelse (тернарник)
+
+class Call(Node):
+    _fields = ("func", "args", "keywords")  # args — позиционные; keywords — список Keyword
+
+class Keyword(Node):
+    _fields = ("arg", "value")            # именованный аргумент: arg=value ; arg — строка-имя
+    # Именованные аргументы принимают только встроенные функции и методы, по своей
+    # спецификации; у своих подпрограмм их нет (отказ в интерпретаторе).
+
+class Subscript(Node):
+    _fields = ("value", "index")          # value[index]; index — выражение, Slice или Tuple
+
+class Slice(Node):
+    _fields = ("lower", "upper", "step")  # value[lower:upper:step]; части могут быть None
+
+class Attribute(Node):
+    _fields = ("value", "attr")           # value.attr ; attr — строка-имя
+
+class Name(Node):
+    _fields = ("id",)                     # идентификатор
+
+class Const(Node):
+    _fields = ("value",)                  # True / False / None
+
+class Num(Node):
+    _fields = ("value",)                  # готовое int или float
+
+class Str(Node):
+    _fields = ("value",)                  # готовая строка
+
+class Bytes(Node):
+    _fields = ("value",)                  # готовые bytes
+
+class FString(Node):
+    _fields = ("parts",)                  # список: строки-литералы и узлы FormattedValue вперемешку
+
+class FormattedValue(Node):
+    _fields = ("value", "conversion", "format_spec")
+    # value — выражение; conversion — None/"r"/"s"/"a" (из !r и т.п.); format_spec — строка или None (из :…)
+
+class List(Node):
+    _fields = ("elts",)
+
+class Tuple(Node):
+    _fields = ("elts",)
+
+class Starred(Node):
+    _fields = ("value",)                  # *value в распаковке: a, *b = …  (только внутри () или [])
+    # При присваивании первые цели получают по одному элементу, звёздочка — СПИСОК из
+    # остатка, хвостовые цели — последние (Evaluator._unpack).
+
+class Dict(Node):
+    _fields = ("keys", "values")          # параллельные списки
+
+class NamedExpr(Node):
+    _fields = ("target", "value")         # морж: target := value ; target — Name
+
+class ListComp(Node):
+    _fields = ("elt", "generators")       # [elt for ... ] ; generators — список Comprehension
+
+class DictComp(Node):
+    _fields = ("key", "value", "generators")   # {key: value for ...}
+
+class Set(Node):
+    _fields = ("elements",)               # {e1, e2, ...} ; пустого set-литерала нет — {} это словарь
+
+class SetComp(Node):
+    _fields = ("elt", "generators")       # {elt for ...}
+
+class Comprehension(Node):
+    _fields = ("target", "iter", "ifs")   # for target in iter [if cond ...]

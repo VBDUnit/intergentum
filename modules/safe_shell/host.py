@@ -1,0 +1,274 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Дверь хоста библиотеки SafeShell над актами и дверями ядра (контракт `safeshell.host_door.HostMethods`).
+
+Хостовая часть библиотеки (пул рабочих процессов, ответчик канала, вторые половины команд) касается внешнего мира,
+времени и фоновой работы только через дверь; модуль передаёт её каждому хосту (`Host(..., door=)`). Методы ложатся так:
+
+- процессы — акты ядра `proc.*` / `stdio.*` (талоны — в карантине ядра, от имени модуля);
+- данные запуска воркера — `sys.executable`, `sys.env.get`; запуск через `runpy` с путём либы первым — не `-m`
+  (пакет с именем либы в текущем каталоге системы исполнился бы вместо неё);
+- файлы команд — загрузка по пути `importlib.util` (решение архитектора 20.10: код служебных подпапок модулей
+  грузится по пути, загружаемый файл сам под линтером);
+- часы — грубые рабочие часы ядра, сон и ожидание с пределом — секундомер ядра;
+- фон — задачи модуля (`kernel_spawn_task_non_atomic`), условие и замок — `AsyncMonitor` слоя `sync/`.
+
+Выход каждого потока воркера читает одна задача-насос: единственный читатель `stdio.read.*` складывает байты в
+очередь, из которой берут методы чтения двери.
+
+Устройство повторяет дверь модуля TyphonLight: код между модулями не общий (модули самодостаточны, импорт чужого модуля
+запрещён), контракт у двух библиотек один."""
+import importlib.util
+import itertools
+import os
+
+from kernel.acts import names as act_names
+from sync.async_floor import AsyncManualResetEvent, AsyncMonitor, AsyncQueue
+
+#: Байт за одно чтение насоса: размер трубы ОС по умолчанию (Linux — 64 КиБ); больше за раз всё равно не придёт.
+PUMP_CHUNK = 65536
+#: Предел одного ожидания данных насосом, секунды: данные отдаются сразу по приходу, предел лишь задаёт, как часто
+#: простаивающий воркер стоит одного вызова акта; выход по закрытию трубы приходит сразу.
+PUMP_WAIT = 10.0
+#: Срок дождаться уборки процесса после жёсткого снятия, секунды: убитый сигналом процесс ОС прибирает за миллисекунды.
+KILL_REAP_WAIT = 5.0
+#: Переменные окружения хозяина, без которых интерпретатор воркера не стартует: на Windows без `SYSTEMROOT` не
+#: инициализируется источник случайности Python. Остальное окружение воркеру не передаётся.
+INHERITED_ENV = ('SYSTEMROOT',)
+#: Префикс имён модулей, под которыми грузятся файлы команд: имя обязано быть своим у каждого файла (реестр отличает
+#: классы файла от импортированных по `__module__`).
+COMMAND_MODULE_PREFIX = 'safe_shell_command_'
+
+_END = object()
+
+
+class _Stream:
+    """Поток байт воркера: насос кладёт порции в очередь, чтение дверью отдаёт не больше `size` байт."""
+
+    __slots__ = ('_queue', '_rest', '_ended', '_alive')
+
+    def __init__(self, name, alive):
+        self._queue = AsyncQueue(name)
+        self._rest = b''
+        self._ended = False
+        self._alive = alive
+
+    def feed(self, data):
+        self._queue.enqueue(data)
+
+    def end(self):
+        self._queue.enqueue(_END)
+
+    async def read(self, size):
+        if not self._rest:
+            if self._ended:
+                return b''
+            item = await self._queue.dequeue(self._alive)
+            if item is _END:
+                self._ended = True
+                self._queue.enqueue(_END)          # метку видит и второй читатель
+                return b''
+            self._rest = item
+        out, self._rest = self._rest[:size], self._rest[size:]
+        return out
+
+
+class _Process:
+    """Ручка воркера для библиотеки: талоны `proc.spawn`, два потока выхода и признаки конца их насосов."""
+
+    __slots__ = ('talons', 'stdout', 'stderr', 'pumped', 'reaped')
+
+    def __init__(self, talons, stdout, stderr):
+        self.talons = talons
+        self.stdout = stdout
+        self.stderr = stderr
+        self.pumped = (AsyncManualResetEvent('safe_shell.stdout_pumped'),
+                       AsyncManualResetEvent('safe_shell.stderr_pumped'))
+        self.reaped = False
+
+
+class _Condition:
+    """Условие пула библиотеки (`async with`, `wait`, `notify`, `notify_all`) над `AsyncMonitor` слоя `sync/`."""
+
+    __slots__ = ('_monitor', '_alive')
+
+    def __init__(self, alive, name):
+        self._monitor = AsyncMonitor(name)
+        self._alive = alive
+
+    async def __aenter__(self):
+        await self._monitor.acquire(self._alive)
+        return self
+
+    async def __aexit__(self, *exc):
+        self._monitor.release()
+        return False
+
+    async def wait(self):
+        await self._monitor.wait(self._alive)
+
+    def notify(self):
+        self._monitor.pulse()
+
+    def notify_all(self):
+        self._monitor.pulse_all()
+
+
+class _Background:
+    """Хендл фоновой работы для библиотеки: `cancel()` и `await` поверх ручки задачи модуля."""
+
+    __slots__ = ('_handle', '_alive')
+
+    def __init__(self, handle, alive):
+        self._handle = handle
+        self._alive = alive
+
+    def cancel(self):
+        self._handle.cancel()
+
+    def __await__(self):
+        return self._handle.result_async(self._alive).__await__()
+
+
+async def _await(awaitable):
+    return await awaitable
+
+
+class ActsHost:
+    """Дверь хоста библиотеки SafeShell (методы зовутся библиотекой по именам)."""
+
+    def __init__(self, ctx):
+        self._ctx = ctx
+        self._loaded = itertools.count(1)
+
+    def _alive(self):
+        return self._ctx.is_alive
+
+    def _act(self, name):
+        return self._ctx.kernel_get_act_atomic(name)
+
+    # --- процессы ---
+
+    async def spawn(self, command, env):
+        # Синхронный акт, а не двойник `_async`: отмена ожидания двойника прерывает лишь ожидание, а процесс в
+        # потоке пула рождается всё равно — талоны пропали бы, и процесс некому было бы снять (найдено стендом
+        # python_scripts 21.10). Запуск — миллисекунды; точки `await` между рождением процесса и талонами нет.
+        talons = self._act(act_names.PROC_SPAWN_ACT_NAME).run(list(command), None, dict(env), True).value
+        process = _Process(talons, _Stream('safe_shell.stdout', self._alive), _Stream('safe_shell.stderr', self._alive))
+        self._ctx.kernel_spawn_task_non_atomic(self._pump, talons.stdout, process.stdout, process.pumped[0],
+                                               name='оболочка: stdout')
+        self._ctx.kernel_spawn_task_non_atomic(self._pump, talons.stderr, process.stderr, process.pumped[1],
+                                               name='оболочка: stderr')
+        return process
+
+    async def _pump(self, stream_talon, stream, pumped):
+        """Единственный читатель потока воркера: порции — в очередь, конец потока — меткой и закрытием потока, конец
+        работы насоса — событием (`kill` ждёт его до уборки, которая гасит талоны потоков)."""
+        try:
+            reader = (await self._act(act_names.STDIO_READ_BEGIN_ACT_NAME).run_async(stream_talon, PUMP_CHUNK)).value
+            try:
+                while self._alive():
+                    data = (await self._act(act_names.STDIO_READ_NEXT_ACT_NAME).run_async(reader, PUMP_WAIT)).value
+                    if data is None:
+                        break
+                    if data:
+                        stream.feed(data)
+            finally:
+                stream.end()
+                if self._alive():
+                    await self._act(act_names.STDIO_READ_FINISH_ACT_NAME).run_async(reader)
+                    await self._act(act_names.async_twin(act_names.STDIO_CLOSE_ACT_NAME)).run_async(stream_talon)
+        finally:
+            pumped.set()
+
+    async def write(self, handle, data):
+        await self._act(act_names.STDIO_WRITE_ACT_NAME).run_async(handle.talons.stdin, bytes(data))
+
+    async def read_stdout(self, handle, size):
+        return await handle.stdout.read(size)
+
+    async def read_stderr(self, handle, size):
+        return await handle.stderr.read(size)
+
+    def is_alive(self, handle):
+        if handle.reaped:
+            return False
+        return self._act(act_names.PROC_ALIVE_ACT_NAME).run(handle.talons.process).value
+
+    async def kill(self, handle):
+        """Снять воркер вместе с группой, дождаться насосов, закрыть вход и прибрать; уже снятый — не ошибка."""
+        if handle.reaped:
+            return
+        process = handle.talons.process
+        await self._act(act_names.async_twin(act_names.PROC_KILL_ACT_NAME)).run_async(process, True)
+        for pumped in handle.pumped:       # трубы убитого закрыты — насосы дочитывают конец сразу
+            await self._ctx.kernel_create_stopwatch_atomic(KILL_REAP_WAIT).wait_async(pumped, sanity=self._alive)
+        await self._act(act_names.async_twin(act_names.STDIO_CLOSE_ACT_NAME)).run_async(handle.talons.stdin)
+        code = (await self._act(act_names.PROC_WAIT_ACT_NAME).run_async(process, KILL_REAP_WAIT)).value
+        if code is not None:
+            handle.reaped = True
+
+    def worker_launch(self, launch):
+        executable = self._act(act_names.EXECUTABLE_ACT_NAME).run().value
+        env = {'PYTHONPATH': launch['package_root']}
+        for name in INHERITED_ENV:
+            value = self._act(act_names.ENV_GET_ACT_NAME).run(name).value
+            if value is not None:
+                env[name] = value
+        env.update(launch.get('env') or {})
+        bootstrap = (f'import sys, runpy; sys.path[0] = {launch["package_root"]!r}; '
+                     f'runpy.run_module({launch["module"]!r}, run_name="__main__", alter_sys=True)')
+        return [executable, '-c', bootstrap], env
+
+    # --- файлы команд ---
+
+    def load_command_file(self, path):
+        """Файл команды по пути — модулем под своим именем у каждого файла; нет файла — `FileNotFoundError`, упал при
+        загрузке — его исключение как есть (реестр библиотеки превратит его в отказ регистрации с причиной)."""
+        name = f'{COMMAND_MODULE_PREFIX}{next(self._loaded)}_{os.path.splitext(os.path.basename(path))[0]}'
+        spec = importlib.util.spec_from_file_location(name, path)
+        if spec is None or spec.loader is None:
+            raise FileNotFoundError(path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    # --- время, ожидание, фон, синхронизация ---
+
+    def monotonic(self):
+        return self._ctx.kernel_get_coarse_time_atomic().work
+
+    async def sleep(self, seconds):
+        await self._ctx.kernel_create_stopwatch_atomic(seconds).wait_async(sanity=self._alive)
+
+    async def wait_for(self, awaitable, seconds):
+        """Дождаться `awaitable` не дольше `seconds` рабочих секунд; не дождались — отменить и поднять `TimeoutError`."""
+        done = AsyncManualResetEvent('safe_shell.wait_for')
+
+        async def watched():
+            try:
+                return await awaitable
+            finally:
+                done.set()
+
+        handle = self._ctx.kernel_spawn_task_non_atomic(watched, name='ожидание с пределом', awaited=True)
+        finished = False
+        try:
+            finished = await self._ctx.kernel_create_stopwatch_atomic(seconds).wait_async(done, sanity=self._alive)
+        finally:
+            if not finished:
+                handle.cancel()
+        if not finished:
+            await done.wait(self._alive)
+            raise TimeoutError()
+        return await handle.result_async(self._alive)
+
+    def start_background(self, coroutine, name):
+        return _Background(self._ctx.kernel_spawn_task_non_atomic(_await, coroutine, name=name), self._alive)
+
+    def make_condition(self):
+        return _Condition(self._alive, 'safe_shell.pool')
+
+    def make_lock(self):
+        """Замок (`async with`) — то же условие слоя `sync/` без ожидания сигналов."""
+        return _Condition(self._alive, 'safe_shell.lock')

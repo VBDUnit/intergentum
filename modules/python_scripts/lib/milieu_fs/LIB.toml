@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "milieu_fs"
+version = "0.7.1"
+source_repo = "поставка TyphonHeavy 0.7.1 (21.10.2026), папка facades/"
+source_commit = ""
+status = "ready"
+mirrors = []
+binary_paths = []

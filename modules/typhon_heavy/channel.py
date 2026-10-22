@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Обработчик канала ядра файловой системы песочницы (арх II.6.6, II.6.7, II.8.1) — в процессе системы.
+
+Ядро в воркере (`external_environment/chunk_core.py`) своих данных не имеет и спрашивает нас посреди работы скрипта;
+библиотека — курьер: доставляет байты запроса и возвращает байты ответа. Формат — договор ядра и обработчика:
+базовый слой сериализации системы (078), запрос `(операция, аргументы…)`, ответ `('ok', значение)` либо
+`('error', номер ошибки ОС, текст)`.
+
+**Здесь — только обращение наружу, файловыми актами по имени** (асинхронные двойники `fs.*`): кто их завёл — ядро или
+модуль работы с файлами, затеняющий их ради лентовых точек `/mnt/*` и виртуальных дисков, — обработчику знать не надо
+(арх II.7.2). Обработчик исполняется в контексте тела тула (библиотека зовёт его изнутри ожидания результата), поэтому
+затенённый акт знает, чья это лента. Ответ ОС (`OSError` и наследники) уезжает в воркер номером и текстом, и ядро
+поднимает тот же класс; прочее — поломка, пусть летит (библиотека превратит её в отказ канала, ядро — в доклад).
+
+**Ссылки.** Слою правил библиотеки нужен `lstat` — сведения без разыменования ссылки (арх II.6.5 «Ссылки проверяет
+слой»): базовый акт ядра `fs.file.link_info` (письмо №7, вердикт архитектора 20.10; модуль файлов его затеняет). Имя
+не видно ему, но видно `fs.file.info` — виртуальная точка, ссылок там нет по построению."""
+import errno
+
+from kernel.acts import names as act_names
+from kernel.acts.errors import ActRefusedError
+from kernel.serialization import kernel_deserialize_value_non_atomic, kernel_serialize_value_non_atomic
+from modules.typhon_heavy import state
+
+#: Вид имени без разыменования, при котором слою правил нужна только пометка «ссылка» (акт ядра `fs.file.link_info`).
+LINK_KIND = 'link'
+#: Номер ошибки ОС «доступ запрещён» (POSIX `EACCES`): отказ акта по смыслу аргументов уезжает скрипту так.
+EACCES = 13
+#: Текст отказа ОС «доступ запрещён» — его и видит скрипт при отказе акта по смыслу аргументов. Текст отказа ядра
+#: (имя акта, служебная формулировка) в скрипт не уходит: агенту — ответ, как от обычной ФС (вердикт 22.10).
+PERMISSION_DENIED = 'Permission denied'
+
+
+#: Стандартные тексты ошибок ОС по имени кода (POSIX): их и видит скрипт. Служебный текст акта (имя акта, своя
+#: формулировка) в скрипт не уходит — агенту ответ, как от обычной файловой системы (вердикт 22.10). Таблица своя, а не
+#: `os.strerror`: тот читает локаль процесса, а это внешняя среда; номер берётся у `errno` — имена кодов одни на ОС.
+STANDARD_TEXTS = {'ENOENT': 'No such file or directory', 'EACCES': 'Permission denied',
+                  'EPERM': 'Operation not permitted', 'EEXIST': 'File exists', 'ENOTDIR': 'Not a directory',
+                  'EISDIR': 'Is a directory', 'EINVAL': 'Invalid argument', 'ENOTEMPTY': 'Directory not empty',
+                  'ENOSPC': 'No space left on device', 'EROFS': 'Read-only file system',
+                  'ENAMETOOLONG': 'File name too long', 'EBADF': 'Bad file descriptor', 'EXDEV': 'Invalid cross-device link',
+                  'EBUSY': 'Device or resource busy', 'EIO': 'Input/output error'}
+#: Текст для кода вне таблицы — общий ответ ОС «ошибка ввода-вывода».
+FALLBACK_TEXT = STANDARD_TEXTS['EIO']
+
+
+def _standard_text(number):
+    return STANDARD_TEXTS.get(errno.errorcode.get(number, ''), FALLBACK_TEXT)
+
+
+def _act(name):
+    return state.CTX.kernel_get_act_atomic(name)
+
+
+async def _run(name, *args):
+    return (await _act(act_names.async_twin(name)).run_async(*args)).value
+
+
+def _stat_record(info, nlink):
+    kind = 'dir' if info.is_dir else ('file' if info.is_file else 'other')
+    return {'size': info.size, 'kind': kind, 'mtime': info.modified.timestamp(), 'atime': None,
+            'btime': None, 'metatime': None, 'nlink': nlink}
+
+
+async def _stat(path):
+    try:
+        info = await _run(act_names.FS_FILE_INFO_ACT_NAME, path)
+    except FileNotFoundError:
+        return None
+    return _stat_record(info, 1 if info.is_file else None)
+
+
+async def _lstat(path):
+    found = await _run(act_names.FS_FILE_LINK_INFO_ACT_NAME, path)
+    if found is None:
+        return await _stat(path)
+    if found.kind == LINK_KIND:
+        return {'size': 0, 'kind': 'link', 'mtime': None, 'atime': None, 'btime': None, 'metatime': None,
+                'nlink': found.links}
+    record = await _stat(path)
+    if record is not None:
+        record['nlink'] = found.links
+    return record
+
+
+async def _list(path):
+    return [entry.name for entry in await _run(act_names.FS_DIR_LIST_ACT_NAME, path)]
+
+
+async def _config():
+    mounts = state.SETTINGS.mounts
+    return {'window': mounts.read_window_bytes, 'inline': mounts.inline_threshold_bytes}
+
+
+async def _read(path, offset, size):
+    return await _run(act_names.FS_BINARY_READ_ACT_NAME, path, offset, size)
+
+
+async def _write(path, data):
+    await _run(act_names.FS_FILE_WRITE_ACT_NAME, path, data)
+
+
+async def _append(path, data):
+    await _run(act_names.FS_FILE_APPEND_ACT_NAME, path, data)
+
+
+async def _mkdir(path):
+    await _run(act_names.FS_DIR_CREATE_ACT_NAME, path, False)
+
+
+async def _rmdir(path):
+    await _run(act_names.FS_DIR_DELETE_ACT_NAME, path, False)
+
+
+async def _unlink(path):
+    await _run(act_names.FS_FILE_DELETE_ACT_NAME, path)
+
+
+async def _rename(source, target):
+    await _run(act_names.FS_FILE_RENAME_ACT_NAME, source, target)
+
+
+OPERATIONS = {'config': _config, 'stat': _stat, 'lstat': _lstat, 'list': _list, 'read': _read, 'write': _write,
+              'append': _append, 'mkdir': _mkdir, 'rmdir': _rmdir, 'unlink': _unlink, 'rename': _rename}
+
+
+async def serve(request):
+    """Обработчик запроса ядра (`on_core_request` библиотеки): байты запроса → байты ответа."""
+    operation, *args = kernel_deserialize_value_non_atomic(request)
+    try:
+        value = await OPERATIONS[operation](*args)
+    except OSError as error:
+        number = error.errno or EACCES
+        answer = ('error', number, _standard_text(number))
+    except ActRefusedError:
+        answer = ('error', EACCES, PERMISSION_DENIED)
+    else:
+        answer = ('ok', value)
+    return kernel_serialize_value_non_atomic(answer)

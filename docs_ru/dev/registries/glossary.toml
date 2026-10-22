@@ -156,7 +156,6 @@ kernel_function = [
     "kernel_get_effector_atomic",
     "kernel_get_effectors_atomic",
     "kernel_get_emitter_atomic",
-    "kernel_get_environment_diff_atomic",
     "kernel_get_error_counters_atomic",
     "kernel_get_event_kinds_atomic",
     "kernel_get_feed_generations_atomic",
@@ -763,6 +762,7 @@ tool = [
     "archive_tree",
     "ask_user",
     "assign_role",
+    "assign_role_interroom",
     "calculate",
     "calculate_file_hash",
     "cancel_wait",
@@ -897,6 +897,7 @@ tool = [
     "listen_audio",
     "load_older",
     "load_skill",
+    "load_skill_for",
     "mail_mirror",
     "mark_email",
     "markitdown",
@@ -1212,7 +1213,6 @@ event_module = [
     "all_modules_loaded_atomic",
     "before_kernel_delete_activity_atomic",
     "module_unloading_atomic",
-    "snapshot_environment_changed_non_atomic",
     "snapshot_loaded_atomic",
     "tool_activity_finished_atomic",
     "tool_activity_restoring_atomic",
@@ -1282,7 +1282,6 @@ meta_key = [
     "module.key",
     "python_scripts.env_hash",
     "python_scripts.isolation",
-    "python_scripts.produced",
     "recognizer.args",
     "recognizer.call_id",
     "recognizer.call_index",
@@ -1516,6 +1515,7 @@ setting = [
     "limits.serotonin_effectors",
     "limits.serotonin_tools",
     "limits.sfs_max_bytes",
+    "limits.sfs_max_operation_bytes",
     "limits.sfs_max_writes",
     "limits.source_max_chars",
     "limits.timeout_seconds",
@@ -1903,6 +1903,7 @@ notification = [
     "python_scripts.docker_unavailable",
     "python_scripts.env_changed",
     "python_scripts.facade_load_failed",
+    "python_scripts.hash_mismatch",
     "python_scripts.interpreter_missing",
     "python_scripts.memory_cap_hit",
     "python_scripts.sfs_limit_hit",
@@ -2005,18 +2006,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 325
+kernel_function = 324
 kernel_class = 30
 global_variable = 5
 act = 131
 assertion = 202
 effector = 37
-tool = 239
+tool = 241
 event_semantic = 44
 event_derived = 157
-event_module = 18
-meta_key = 84
-setting = 438
-notification = 208
+event_module = 17
+meta_key = 83
+setting = 439
+notification = 209
 module = 43
 conflicts = 41

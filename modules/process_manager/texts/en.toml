@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Variant service texts bank of the process manager module (English). Kernel renderer variant syntax: {a|b}.
+
+[templates]
+already_gone = "{The process has already exited|This process no longer exists}: the handle is stale, nothing was done. {Take a fresh handle from the list|A fresh handle is in a new list}."
+outside_tree = "{Refused|Not done}: the process was not started by the agent system, and this tool works only with its own processes."
+aborted = "{The work was interrupted by a state load|Execution was cut off by a snapshot load}: the process from the call surely does not exist after the restart, and a repeat could hit a foreign process."

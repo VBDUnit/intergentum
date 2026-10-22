@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль безопасной оболочки (архитектура модуля safe_shell §13).
+
+[module]
+name = "safe_shell"
+
+[pool]
+#@ title = { ru = "Процессов оболочки", en = "Shell processes" }
+#@ help = { ru = "Сколько процессов держит хост — столько строк исполняется одновременно. Процессы поднимаются по первому вызову. От 1 до 32.", en = "How many processes the host keeps — that many lines run at once. Processes start on the first call. From 1 to 32." }
+#@ default = 4
+size = 4
+
+[limits]
+#@ title = { ru = "Таймаут тула run_shell_command, секунд", en = "Timeout of run_shell_command, seconds" }
+#@ help = { ru = "Значение, объявляемое менеджеру тулов; оператор переопределяет его в [tool_timeouts]. От 10 до 86400.", en = "The value declared to the tool manager; the operator overrides it in [tool_timeouts]. From 10 to 86400." }
+#@ default = 600
+tool_timeout_sec = 600
+#@ title = { ru = "Предел длины строки, байт", en = "Line length limit, bytes" }
+#@ help = { ru = "Длиннее — отказ разбора. Тот же предел у утверждений над строкой. От 4096 до 4194304.", en = "Longer is a parse refusal. The same limit applies to the line assertions. From 4096 to 4194304." }
+#@ default = 262144
+input_bytes = 262144
+#@ title = { ru = "Предел длины слова, байт", en = "Word length limit, bytes" }
+#@ help = { ru = "От 256 до 65536.", en = "From 256 to 65536." }
+#@ default = 8192
+word_bytes = 8192
+#@ title = { ru = "Глубина вложенности кавычек и скобок", en = "Nesting depth of quotes and brackets" }
+#@ help = { ru = "От 4 до 128.", en = "From 4 to 128." }
+#@ default = 32
+nesting = 32
+#@ title = { ru = "Звеньев в конвейере", en = "Pipeline links" }
+#@ help = { ru = "От 2 до 256.", en = "From 2 to 256." }
+#@ default = 64
+pipeline_links = 64
+#@ title = { ru = "Команд в строке", en = "Commands per line" }
+#@ help = { ru = "От 4 до 1024.", en = "From 4 to 1024." }
+#@ default = 256
+commands_per_line = 256
+
+[commands]
+#@ title = { ru = "Служебная подпапка команд у модулей", en = "Service folder of commands in modules" }
+#@ help = { ru = "Модули кладут в неё файлы своих команд; оболочка обходит папки загруженных модулей.", en = "Modules put their command files there; the shell walks the folders of loaded modules." }
+#@ default = ".safe_shell"
+folder = ".safe_shell"
+
+[texts]
+#@ title = { ru = "Банк служебных текстов (русский)", en = "Service texts bank (Russian)" }
+#@ default = "texts/ru.toml"
+bank_ru = "texts/ru.toml"
+#@ title = { ru = "Банк служебных текстов (английский)", en = "Service texts bank (English)" }
+#@ default = "texts/en.toml"
+bank_en = "texts/en.toml"
+#@ title = { ru = "Вариантов каждого текста", en = "Variants of each text" }
+#@ default = 8
+variants = 8

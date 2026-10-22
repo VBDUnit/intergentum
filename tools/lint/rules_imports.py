@@ -5,7 +5,7 @@
 Три запрета канона, которые видны по тексту программы: многопоточность мимо слоя примитивов, внешний
 мир мимо актов, сторонние пакеты. Исключения — только названные каноном и оформленные областью:
 `sync/` (сам слой примитивов), `kernel/acts/builtin/` (тела встроенных актов — единственная дверь
-наружу), `tools/` и `tests/` (оснастка разработки: вердикт архитектора фазы 0, заход 01).
+наружу), `modules/<модуль>/acts/` (тела актов модуля — его дверь наружу, навык `modules` §2), `tools/` и `tests/` (оснастка разработки: вердикт архитектора фазы 0, заход 01).
 """
 import ast
 import sys
@@ -14,7 +14,7 @@ from tools.lint import outside_world_whitelist as whitelist
 from tools.lint.core import (
     AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_LAUNCH, AREA_MODULE_LIBS, AREA_MODULES, AREA_SYNC, AREA_TESTS, ALL_AREAS,
     SYSTEM_AREAS,
-    Rule, Violation, dotted, import_nodes, is_under,
+    Rule, Violation, dotted, import_nodes, is_module_act_body_rel, is_under,
 )
 
 #: Области, где код системы живёт по полным правилам: без голых потоков и без двери наружу мимо актов.
@@ -217,7 +217,10 @@ def _is_world_module(name):
 def _check_outside_world(unit):
     """Четыре слоя одного запрета: импорт модуля внешнего мира; `os` вне чистых функций путей; вызовы-двери и
     встроенные `open`/`input`; потоки процесса. Исключений в диагностике нет — всё внешнее идёт актами; сторона без
-    ядра и прочие места мимо актов — только поимённым белым списком (функция, не файл; `outside_world_whitelist`)."""
+    ядра и прочие места мимо актов — только поимённым белым списком (функция, не файл; `outside_world_whitelist`).
+    Тела актов модуля (`modules/<модуль>/acts/**`) — сами акты: внешний мир в них и есть их работа."""
+    if is_module_act_body_rel(unit.rel):
+        return []
     out = []
     for node, name in _imports(unit.tree):
         if _is_world_module(name):
@@ -299,6 +302,14 @@ DYNAMIC_IMPORT_FILES = ('kernel/acts/__init__.py', 'kernel/modules/loader.py')
 DYNAMIC_IMPORT_FUNCTIONS = {'kernel/workers/executor.py': ('resolve_callable',)}
 DYNAMIC_IMPORT_CALLS = ('importlib.import_module', '__import__', 'importlib.util.module_from_spec',
                         'importlib.util.spec_from_file_location')
+#: Загрузка кода по ПУТИ в модулях и их либах (решение архитектора 20.10; навык `modules` §11: потребитель волен
+#: импортировать и исполнять код служебных подпапок других модулей — команды `.safe_shell/`, просмотрщики `.gui/`,
+#: провайдеры `.search/`). Обхода запретов здесь нет: загружаемый файл лежит в папке модуля и сам проходит линтер (он
+#: идёт и по служебным подпапкам, `core.collect`). Загрузка по ИМЕНИ (`import_module`, `__import__`) — по-прежнему
+#: обход и по-прежнему нарушение; `import importlib` целиком — тоже: нужен только `importlib.util`.
+DYNAMIC_IMPORT_BY_PATH = ('importlib.util.module_from_spec', 'importlib.util.spec_from_file_location')
+DYNAMIC_IMPORT_BY_PATH_MODULE = 'importlib.util'
+DYNAMIC_IMPORT_BY_PATH_AREAS = (AREA_MODULES, AREA_MODULE_LIBS)
 
 
 def _check_dynamic_import_in_functions(unit, allowed_functions):
@@ -328,13 +339,16 @@ def _check_dynamic_import(unit):
         return []
     if unit.rel in DYNAMIC_IMPORT_FUNCTIONS:
         return _check_dynamic_import_in_functions(unit, DYNAMIC_IMPORT_FUNCTIONS[unit.rel])
+    by_path = unit.area in DYNAMIC_IMPORT_BY_PATH_AREAS
     out = []
     for node, name in _imports(unit.tree):
         if name.split('.')[0] == 'importlib':
+            if by_path and isinstance(node, ast.Import) and name == DYNAMIC_IMPORT_BY_PATH_MODULE:
+                continue
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DYNAMIC_IMPORT, f'import {name}'))
     for node in _calls(unit.tree):
         full = dotted(node.func) or (node.func.id if isinstance(node.func, ast.Name) else None)
-        if full in DYNAMIC_IMPORT_CALLS:
+        if full in DYNAMIC_IMPORT_CALLS and not (by_path and full in DYNAMIC_IMPORT_BY_PATH):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_DYNAMIC_IMPORT, full))
     return out
 

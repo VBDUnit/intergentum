@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# external-environment
+"""Ядро файловой системы `sfs` скрипта Python (арх II.6.1) — исполняется В ПРОЦЕССЕ СКРИПТА, где ядра системы нет.
+
+Тот же код, что у ядра песочницы TyphonHeavy (`modules/typhon_heavy/external_environment/chunk_core.py`), — другой
+только транспорт (арх II.6.1 «Ядро и фронтенд отличаются только транспортом»): запросы уходят не курьером библиотеки,
+а рамками 078 по тем же трём проводам процесса — `('ask', запрос)` в настоящий stdout, ответ `('reply', ответ)` из
+stdin (`worker.Link`). Модули независимы, общего кода нет: файл скопирован, а не импортирован (арх §3).
+
+Семнадцать примитивов ядра (`milieu_fs.Core`). Своих данных у ядра нет, и само оно никуда не ходит: `normalize` /
+`split` / `join` считаются на месте, остальное — запросами к хозяину (обработчик `modules/python_scripts/channel.py`
+в процессе системы; за ним файловые акты, а лентовые точки `/mnt/*` — затенения модуля работы с файлами). Правила
+доступа и ссылки проверяет слой правил над этим ядром (`fs_layer.RuledCore`), потолки объёма — фронтенд (`Milieu`).
+
+**Тянуть крупно, а не по кускам.** Файл не больше порога едет одним обменом целиком, дальше чтение — по памяти.
+Больший, открытый только на чтение, — окном: промах мимо окна — один диапазонный запрос. Открытый на запись
+держится в памяти целиком и уезжает при закрытии или сбросе — окнами: первое записью, остальные дозаписью.
+
+Запрос — кортеж `(операция, аргументы…)`, ответ — `('ok', значение)` либо `('error', номер ошибки ОС, текст)`;
+ошибка поднимается питоновским `OSError` с тем же номером (`FileNotFoundError` и родня), чтобы код, написанный под
+обычную ФС, работал как есть."""
+
+#: Флаги открытия `milieu_fs.OpenFlags` (повторены числами: ядро не импортирует фронтенд, которому служит).
+READ, WRITE, CREATE, EXCLUSIVE, TRUNCATE, APPEND = 1, 2, 4, 8, 16, 32
+SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
+
+
+class _Open:
+    """Открытый файл: путь, буфер (целиком) либо окно (крупный файл на чтение), позиция, признаки записи."""
+
+    __slots__ = ('path', 'data', 'size', 'pos', 'dirty', 'append', 'window_start', 'window')
+
+    def __init__(self, path, data, size, append):
+        self.path = path
+        self.data = data            # bytearray — файл целиком в памяти; None — окнами
+        self.size = size
+        self.pos = 0
+        self.dirty = False
+        self.append = append
+        self.window_start = 0
+        self.window = b''
+
+
+class StdioCore:
+    """Ядро над рамками stdio к хозяину (контракт `milieu_fs.Core`). `ask(запрос) → ответ` — дверь `worker.Link`;
+    `window` / `inline` — пороги из задания."""
+
+    def __init__(self, ask, base, window, inline):
+        self._ask_link = ask
+        self._base = base or '/'
+        self._window = window
+        self._inline = inline
+        self._open = {}
+        self._next = 1
+
+    # --- канал ---
+
+    def _ask(self, *request):
+        answer = self._ask_link(request)
+        if answer[0] == 'ok':
+            return answer[1]
+        _status, number, text = answer
+        raise OSError(number, text, request[1] if len(request) > 1 else None)
+
+    # --- пути ---
+
+    def normalize(self, path):
+        text = str(path).replace('\\', '/')
+        if not text.startswith('/'):
+            text = self._base.replace('\\', '/').rstrip('/') + '/' + text
+        parts = []
+        for piece in text.split('/'):
+            if not piece or piece == '.':
+                continue
+            if piece == '..':
+                if parts:
+                    parts.pop()
+                continue
+            parts.append(piece)
+        return '/' + '/'.join(parts)
+
+    def split(self, path):
+        return '/', [piece for piece in self.normalize(path).split('/') if piece]
+
+    def join(self, anchor, components):
+        return '/' + '/'.join(components)
+
+    # --- содержимое ---
+
+    def open(self, path, flags):
+        writes = bool(flags & (WRITE | APPEND | TRUNCATE | CREATE))
+        info = self.stat(path)
+        if info is None:
+            if not flags & CREATE:
+                raise FileNotFoundError(2, 'No such file or directory', path)
+            state = _Open(path, bytearray(), 0, bool(flags & APPEND))
+            state.dirty = True                              # создать файл, даже если в него ничего не напишут
+        elif info['kind'] == 'dir':
+            raise IsADirectoryError(21, 'Is a directory', path)
+        elif flags & CREATE and flags & EXCLUSIVE:
+            raise FileExistsError(17, 'File exists', path)
+        elif flags & TRUNCATE:
+            state = _Open(path, bytearray(), 0, bool(flags & APPEND))
+            state.dirty = True
+        elif writes or info['size'] <= self._inline:
+            data = self._ask('read', path, 0, None)
+            state = _Open(path, bytearray(data), len(data), bool(flags & APPEND))
+        else:
+            state = _Open(path, None, info['size'], False)
+        handle = self._next
+        self._next += 1
+        self._open[handle] = state
+        return handle
+
+    def _state(self, handle):
+        state = self._open.get(handle)
+        if state is None:
+            raise OSError(9, 'Bad file descriptor')
+        return state
+
+    def _push(self, state):
+        data = bytes(state.data)
+        self._ask('write', state.path, data[:self._window])
+        for start in range(self._window, len(data), self._window):
+            self._ask('append', state.path, data[start:start + self._window])
+        state.dirty = False
+
+    def close(self, handle):
+        state = self._open.pop(handle, None)
+        if state is not None and state.dirty:
+            self._push(state)
+
+    def readinto(self, handle, mv):
+        state = self._state(handle)
+        if state.pos >= state.size:
+            return 0
+        if state.data is not None:
+            piece = state.data[state.pos:state.pos + len(mv)]
+        else:
+            offset = state.pos - state.window_start
+            if not (0 <= offset < len(state.window)):
+                state.window = self._ask('read', state.path, state.pos, self._window)
+                state.window_start = state.pos
+                offset = 0
+            piece = state.window[offset:offset + len(mv)]
+        mv[:len(piece)] = piece
+        state.pos += len(piece)
+        return len(piece)
+
+    def write(self, handle, data):
+        state = self._state(handle)
+        if state.data is None:
+            raise OSError(9, 'Bad file descriptor', state.path)
+        if state.append:
+            state.pos = len(state.data)
+        if state.pos > len(state.data):
+            state.data.extend(b'\x00' * (state.pos - len(state.data)))
+        state.data[state.pos:state.pos + len(data)] = bytes(data)
+        state.pos += len(data)
+        state.size = len(state.data)
+        state.dirty = True
+        return len(data)
+
+    def seek(self, handle, offset, whence):
+        state = self._state(handle)
+        origin = 0 if whence == SEEK_SET else (state.pos if whence == SEEK_CUR else state.size)
+        state.pos = max(0, origin + offset)
+        return state.pos
+
+    def truncate(self, handle, size):
+        state = self._state(handle)
+        if state.data is None:
+            raise OSError(9, 'Bad file descriptor', state.path)
+        if size < len(state.data):
+            del state.data[size:]
+        else:
+            state.data.extend(b'\x00' * (size - len(state.data)))
+        state.size = len(state.data)
+        state.dirty = True
+
+    def flush(self, handle):
+        state = self._state(handle)
+        if state.dirty:
+            self._push(state)
+
+    # --- метаданные ---
+
+    def stat(self, path):
+        return self._ask('stat', path)
+
+    def lstat(self, path):
+        return self._ask('lstat', path)
+
+    # --- пространство имён ---
+
+    def listdir(self, path):
+        return list(self._ask('list', path))
+
+    def mkdir(self, path):
+        self._ask('mkdir', path)
+
+    def rmdir(self, path):
+        self._ask('rmdir', path)
+
+    def unlink(self, path):
+        self._ask('unlink', path)
+
+    def rename(self, src, dst):
+        self._ask('rename', src, dst)

@@ -1,0 +1,202 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд модуля безопасной оболочки: регистрации по канону, прогон строк, файлы под объявленными путями и мимо них,
+отказы, утверждения, публичные функции, резолвер описания, состав команд, снимок, всё — актами."""
+import asyncio
+import os
+import types
+import unittest
+
+from kernel.acts.model import ACT_RUN_AFTER, ASYNC_ACT_RUN_AFTER
+from kernel.modules.model import FUNCTION_NON_ATOMIC
+from kernel.rules import CheckContext
+from tests._support.frames import as_module
+from tests.stand.safe_shell._support import MODULE, ShellStandCase
+
+ASSERTIONS = {'safe_shell.line_uses_only_listed', 'safe_shell.line_is_single_listed', 'safe_shell.line_has_no_constructs'}
+PUBLIC = {'safe_shell_parse_line', 'get_tool_description_variable_value'}
+BUILTIN = {'echo', 'wc', 'head', 'tail', 'sort', 'uniq', 'grep', 'sed', 'cat', 'ls', 'find', 'mkdir', 'mv', 'cp', 'rm',
+           'cut'}
+
+
+class RegistrationsTest(ShellStandCase):
+    async def test_registrations_follow_the_canon(self):
+        tool = self.kernel.tools.kernel_get_tool_info_atomic('run_shell_command')
+        meta = dict(tool.meta)
+        self.assertEqual((tool.owner, tool.group, tool.external, tool.required, tool.default_timeout),
+                         (MODULE, 'shell', True, True, 600))
+        self.assertEqual(meta['auto_export_mark'], ('external_code', 'filesystem'))
+        self.assertEqual(meta['auto_import_mark'], ('external_code', 'filesystem'))
+        self.assertEqual([a.name for a in tool.arguments], ['line', 'commands', 'paths', 'context'])
+        self.assertIn('/mnt/results', tool.description['en'].split('{{#lod}}')[-1])
+        assertions = {a.name: a for a in self.kernel.rules.kernel_get_assertions_atomic() if a.owner == MODULE}
+        self.assertEqual(set(assertions), ASSERTIONS)
+        self.assertTrue(all(a.sync_allowed for a in assertions.values()))
+        functions = self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)
+        self.assertEqual({f.name for f in functions}, PUBLIC)
+        self.assertTrue(all(f.function_class == FUNCTION_NON_ATOMIC for f in functions))
+        self.assertIsNotNone(self.kernel.acts.kernel_get_act_atomic('fs.file.link_info'))
+        self.assertTrue(BUILTIN <= set(self.module_state.COMMANDS))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_unload_leaves_no_registrations_behind(self):
+        await self.kernel.kernel_shutdown_async(0)
+        self.assertEqual(self.notifications(self.kernel, code='modules.registration_auto_removed'), ())
+
+
+class RunTest(ShellStandCase):
+    async def test_pipeline_output_exit_code_and_marks(self):
+        answer = await self.call('echo hello | wc -c', 'echo, wc')
+        text = self.text_of(answer)
+        self.assertEqual(text.splitlines()[0].strip(), '6')
+        self.assertIn('[exit code: 0]', text)
+        self.assertEqual(self.meta_of(answer, 'import'), MODULE)
+        self.assertEqual(self.meta_of(answer, 'safe_shell.exit_code'), 0)
+        self.assertEqual(self.meta_of(answer, 'safe_shell.commands_used'), ['echo', 'wc'])
+        self.assert_no_warnings(self.kernel)
+
+    async def test_command_outside_the_list_is_refused(self):
+        text = self.text_of(await self.call('echo hello | wc -c', 'echo'))
+        self.assertNotIn('[exit code: 0]', text)
+        self.assertIn('wc', text)
+
+    async def test_files_under_declared_paths_through_acts(self):
+        self.put('a.txt', b'one\ntwo\nthree\n')
+        seen = []
+        for event in (ACT_RUN_AFTER, ASYNC_ACT_RUN_AFTER):
+            self.subscribe(self.kernel, event, lambda payload: seen.append(payload.act), module='act-watcher')
+        text = self.text_of(await self.call(f'cat {self.work}/a.txt | grep t > {self.work}/b.txt && ls {self.work}',
+                                            'cat, grep, ls', paths=f'{self.work} rw'))
+        self.assertIn('b.txt', text)
+        self.assertEqual(self.read('b.txt'), b'two\nthree\n')
+        for name in ('proc.spawn', 'fs.binary.read', 'fs.file.write', 'fs.dir.list', 'fs.file.link_info'):
+            self.assertIn(name, seen)
+
+    async def test_undeclared_path_does_not_exist_for_commands(self):
+        self.put('secret.txt', b'secret')
+        text = self.text_of(await self.call(f'cat {self.work}/secret.txt', 'cat'))
+        self.assertNotIn('secret\n', text.replace('secret.txt', ''))
+        self.assertIn('There is no', text, 'скрытое неотличимо от несуществующего')
+
+    async def test_read_only_path_refuses_writing(self):
+        text = self.text_of(await self.call(f'echo x > {self.work}/new.txt', 'echo', paths=f'{self.work} r'))
+        self.assertNotIn('[exit code: 0]', text)
+
+    async def test_bad_paths_argument_is_a_refusal(self):
+        self.assertIn('mode r, w or rw', self.text_of(await self.call('echo x', 'echo', paths='/tmp sideways')))
+
+    async def test_dot_segments_in_paths_are_refused(self):
+        """`/tmp/.. rw` прошёл бы ограничение роли «начинается с /tmp» и открыл бы весь диск."""
+        for paths in (f'{self.work}/.. rw', f'{self.work}/./x r'):
+            with self.subTest(paths=paths):
+                self.assertIn('mode r, w or rw', self.text_of(await self.call('ls /', 'ls', paths=paths)))
+
+
+class RulesTest(ShellStandCase):
+    def check(self, spec, line):
+        tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(spec, format='structure', strict=True)
+        return tree.check(line, CheckContext(reason_depth=-1, language='en'))
+
+    async def test_three_assertions(self):
+        only = {'assert': 'safe_shell.line_uses_only_listed', 'allowed': ['echo', 'wc']}
+        self.assertIs(self.check(only, 'echo a | wc -l'), True)
+        self.assertIn('outside the list', str(self.check(only, 'echo a | grep a')))
+        self.assertIn('does not parse', str(self.check(only, 'echo "a')))
+        single = {'assert': 'safe_shell.line_is_single_listed', 'allowed': ['echo']}
+        self.assertIs(self.check(single, 'echo a'), True)
+        self.assertIsNot(self.check(single, 'echo a | echo b'), True)
+        plain = {'assert': 'safe_shell.line_has_no_constructs', 'forbidden': ['pipeline', 'redirection']}
+        self.assertIs(self.check(plain, 'echo a'), True)
+        self.assertIn('pipeline', str(self.check(plain, 'echo a | wc')))
+
+
+class PoolTest(ShellStandCase):
+    """Один хост на модуль: процесс оболочки переживает вызов, правила доступа — у каждого прогона свои."""
+
+    def count_spawns(self):
+        spawned = []
+        self.subscribe(self.kernel, ACT_RUN_AFTER,
+                       lambda payload: spawned.append(1) if payload.act == 'proc.spawn' else None,
+                       module='spawn-counter')
+        return spawned
+
+    def folder(self, name, files):
+        path = os.path.join(self.work, name)
+        os.mkdir(path)
+        for file_name, data in files.items():
+            with open(os.path.join(path, file_name), 'wb') as f:
+                f.write(data)
+        return path
+
+    async def test_second_call_on_the_same_process_does_not_see_the_paths_of_the_first(self):
+        spawned = self.count_spawns()
+        first = self.folder('first', {'mine.txt': b'first\n'})
+        second = self.folder('second', {'other.txt': b'second\n'})
+        self.assertIn('first', self.text_of(await self.call(f'cat {first}/mine.txt', 'cat', paths=f'{first} r')))
+        text = self.text_of(await self.call(f'cat {first}/mine.txt', 'cat', paths=f'{second} r'))
+        self.assertNotIn('[exit code: 0]', text)
+        self.assertIn('There is no', text, 'путь прошлого прогона неотличим от несуществующего')
+        self.assertEqual(len(spawned), 1, 'процесс оболочки один на оба вызова')
+        self.assert_no_warnings(self.kernel)
+
+    async def test_simultaneous_calls_each_see_only_their_own_paths(self):
+        spawned = self.count_spawns()
+        one = self.folder('one', {'f.txt': b'one\n'})
+        two = self.folder('two', {'f.txt': b'two\n'})
+        answers = await asyncio.gather(self.call(f'cat {one}/f.txt; cat {two}/f.txt', 'cat', paths=f'{one} r'),
+                                       self.call(f'cat {two}/f.txt', 'cat', paths=f'{two} r'))
+        self.assertNotIn('two', self.text_of(answers[0]).replace(f'{two}', ''))
+        self.assertIn('two', self.text_of(answers[1]).replace(f'{two}', ''))
+        self.assertLessEqual(len(spawned), 2)
+
+    async def test_limits_from_settings_are_the_same_for_assertion_and_run(self):
+        limits = self.module_state.HOST.limits
+        self.assertEqual(limits.max_input, self.module_state.SETTINGS.limits.input_bytes)
+        line = 'echo ' + 'a' * limits.max_input
+        tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
+            {'assert': 'safe_shell.line_uses_only_listed', 'allowed': ['echo']}, format='structure', strict=True)
+        self.assertIn('does not parse', str(tree.check(line, CheckContext(reason_depth=-1, language='en'))))
+        self.assertNotIn('[exit code: 0]', self.text_of(await self.call(line, 'echo')))
+
+
+class PublicTest(ShellStandCase):
+    async def test_parse_line_by_the_procedure(self):
+        with as_module('tester'):
+            self.assertTrue(self.kernel.modules.kernel_module_exists_atomic(MODULE))
+            result = self.kernel.modules.kernel_call_module_function_non_atomic(
+                MODULE, 'safe_shell_parse_line', 'cat a | wc -l > b')
+        self.assertEqual((result['ok'], result['command_names'], result['link_count']), (True, ['cat', 'wc'], 2))
+        self.assertIn('redirection', result['constructs'])
+
+    async def test_resolver_filters_by_the_constraint_tree(self):
+        with as_module('tester'):
+            call = self.kernel.modules.kernel_call_module_function_non_atomic
+            everything = call(MODULE, 'get_tool_description_variable_value', ['commands', 'command_count'],
+                              'run_shell_command', None, None)
+            tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
+                {'assert': 'str.value_in', 'values': ['cat', 'ls']}, format='structure', strict=True)
+            narrowed = call(MODULE, 'get_tool_description_variable_value', ['commands', 'command_count'],
+                            'run_shell_command', None, {'commands': tree})
+        self.assertGreaterEqual(everything['command_count'], len(BUILTIN))
+        self.assertEqual(narrowed['command_count'], 2)
+        self.assertIn('- cat:', narrowed['commands'])
+
+
+class CompositionTest(ShellStandCase):
+    async def test_conflicting_file_is_refused_and_reported(self):
+        from modules.safe_shell import catalog
+        paths, commands = catalog.compose((('intruder', catalog.builtin_paths()[0]),))
+        self.assertEqual(paths, catalog.builtin_paths())
+        self.assertEqual(len(self.notifications(self.kernel, 'safe_shell.command_conflict')), 1)
+
+
+class SnapshotTest(ShellStandCase):
+    async def test_restore_aborts(self):
+        activity = types.SimpleNamespace(tool_name='run_shell_command', arguments=(('line', 'echo a'),))
+        self.assertIsNone(self.module.get_tool_i_state(None, None, activity))
+        body = self.module.restore_tool_state(None, activity, None, (), None)
+        self.assertIn('unknown what part of the line was done', await body())
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль TyphonLight (архитектура модуля typhon_light §13).
+
+[module]
+name = "typhon_light"
+
+[limits]
+#@ title = { ru = "Запас для тулов", en = "Allowance for tools" }
+#@ help = { ru = "Сколько работы может сделать скрипт тула за один запуск (единицы вегетативной защиты библиотеки). Не больше 4294967295.", en = "How much work a tool script may do in one run (units of the library's vegetative protection). At most 4294967295." }
+#@ default = 10000000
+serotonin_tools = 10000000
+#@ title = { ru = "Запас для утверждений", en = "Allowance for assertions" }
+#@ help = { ru = "Меньше, чем у тулов: утверждения гоняются на каждой проверке прав, тяжёлое утверждение — почти наверняка ошибка автора роли.", en = "Smaller than for tools: assertions run on every rights check; a heavy assertion is almost certainly a role author's mistake." }
+#@ default = 2000000
+serotonin_assertions = 2000000
+#@ title = { ru = "Запас для эффекторов", en = "Allowance for effectors" }
+#@ default = 10000000
+serotonin_effectors = 10000000
+#@ title = { ru = "Потолок вывода в ответе тула, символов", en = "Output ceiling in a tool answer, characters" }
+#@ help = { ru = "Сколько напечатанного скриптом повторяется в финальном сообщении тула.", en = "How much of the script's printed output is repeated in the final tool message." }
+#@ default = 8000
+max_console_chars = 8000
+
+[tools]
+#@ title = { ru = "Замен по умолчанию у re_sub", en = "Default replacements of re_sub" }
+#@ help = { ru = "0 — заменять все совпадения.", en = "0 replaces every match." }
+#@ default = 0
+default_sub_count = 0
+#@ title = { ru = "Разбиений по умолчанию у re_split", en = "Default splits of re_split" }
+#@ help = { ru = "0 — без предела.", en = "0 means no limit." }
+#@ default = 0
+default_maxsplit = 0
+#@ title = { ru = "Потолок шаблонов у re_multipattern_search", en = "Pattern ceiling of re_multipattern_search" }
+#@ default = 8
+max_patterns = 8
+
+[texts]
+#@ title = { ru = "Банк служебных текстов (русский)", en = "Service texts bank (Russian)" }
+#@ default = "texts/ru.toml"
+bank_ru = "texts/ru.toml"
+#@ title = { ru = "Банк служебных текстов (английский)", en = "Service texts bank (English)" }
+#@ default = "texts/en.toml"
+bank_en = "texts/en.toml"
+#@ title = { ru = "Вариантов каждого текста", en = "Variants of each text" }
+#@ help = { ru = "Сколько разных формулировок заготовить при загрузке модуля.", en = "How many different wordings to prepare when the module loads." }
+#@ default = 8
+variants = 8
