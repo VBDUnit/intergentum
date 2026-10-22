@@ -154,6 +154,29 @@ class FeedStand(FilesStandCase):
         pieces = sorted(body.decode().strip('[]').split(']['))
         self.assertEqual(pieces, sorted(f'{index}.{i}' for index in range(appenders) for i in range(rounds)))
 
+    async def test_file_without_extension(self):
+        """Файл без расширения: в ленте — чанк с меткой `__missing_extension__`, в точке — имя как записано; имя с меткой
+        явно и имя, которое хвост ядра не примет (точка внутри), — «Invalid argument»."""
+        async def scenario():
+            self.act(WRITE).run('/mnt/temp/Makefile', b'all:')
+            names = [e.name for e in self.act(LIST).run('/mnt/temp').value]
+            body = self.act(READ).run('/mnt/temp/Makefile').value
+            refused = []
+            for bad in ('x.__missing_extension__', 'a.tar.gz'):
+                try:
+                    self.act(WRITE).run('/mnt/temp/' + bad, b'?')
+                except OSError as error:
+                    refused.append(error.errno)
+            return names, body, refused
+
+        value, error, feed = await self.in_tool(scenario)
+        self.assertIsNone(error, repr(error))
+        names, body, refused = value
+        self.assertEqual(names, ['Makefile'])
+        self.assertEqual(body, b'all:')
+        self.assertEqual(refused, [errno.EINVAL, errno.EINVAL])
+        self.assertEqual(self.binary_names(feed), ['Makefile.__missing_extension__'])
+
     async def test_mnt_listing_includes_points(self):
         async def scenario():
             return sorted(e.name for e in self.act(LIST).run('/mnt').value)

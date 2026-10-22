@@ -364,7 +364,7 @@ def _filled(window, value):
 def _rename_prepare(targets):
     source, target = targets[0].place, targets[1].place
     found = feed.check_rename(source, target)
-    if feed.name_matches(found.chunk, target.name) or found.chunk.visible_name == target.name:
+    if feed.name_matches(found.chunk, target.name):
         return source, target, found, True
     feed.check_edit_size(found, source.path)
     return source, target, found, False

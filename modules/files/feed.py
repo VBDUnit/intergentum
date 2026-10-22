@@ -21,7 +21,7 @@ import stat
 from kernel.acts.results import DirEntry, FileInfo, LINK_KIND_DIR, LINK_KIND_FILE, LinkInfo
 from kernel.activities.errors import ActivityNotFoundError, MessageGenerationMismatchError, MessageNotFoundError
 from kernel.entities.chunks import BinaryChunk, TextChunk
-from kernel.entities.identifiers import ChunkId, IdentifierError, new_identifier_with_custom_tail
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
 from modules.files import os_errors, state
@@ -29,8 +29,10 @@ from modules.files import os_errors, state
 #: Метка внешнего происхождения сообщения (пересылка ставит `import` по `auto_import_mark` тула): чтение такого
 #: вложения поднимает флаг «внешний мир затронут» (арх §12, v26.53-dg — перенос происхождения).
 IMPORT_KEY = 'import'
-#: Расширение чанка без своего (поле обязательно у бинарного; арх 010 §6).
-DEFAULT_EXTENSION = 'bin'
+#: Расширение чанка файла без расширения (`Makefile`, `README`): поле обязательно у бинарного (арх 010 §6), а имя
+#: вроде `bin` столкнуло бы `Makefile` с настоящим `Makefile.bin` (решение архитектора 22.10). В точке такой файл виден
+#: и адресуется без расширения; имя с этим расширением явно — отказ.
+MISSING_EXTENSION = '__missing_extension__'
 #: Права файлов и папок точки для `fs.file.info` (как у `stat`): только чтение / чтение и запись.
 FILE_MODE = {'ro': stat.S_IFREG | 0o444, 'rw': stat.S_IFREG | 0o644}
 DIR_MODE = {'ro': stat.S_IFDIR | 0o555, 'rw': stat.S_IFDIR | 0o755}
@@ -143,15 +145,17 @@ def _chunk_visible(point, chunk):
     return isinstance(chunk, (BinaryChunk, TextChunk))
 
 
+def file_name(chunk):
+    """Имя файла в точке: видимая форма чанка; у файла без расширения — хвост (или id) без метки расширения."""
+    if chunk.extension == MISSING_EXTENSION:
+        tail = chunk.custom_tail
+        return tail if tail is not None else chunk.id.value
+    return chunk.visible_name
+
+
 def name_matches(chunk, name):
-    """Видимая форма чанка совпала с именем побайтно. Имя без расширения (`Makefile`) хранится хвостом с расширением
-    по умолчанию — и читается обратно тем же именем, каким записано."""
-    # CANON-QUESTION: у бинарного чанка расширение обязательно (арх 010 §6), а у файлов его бывает нет (`Makefile`,
-    # `README`): видимая форма тогда `Makefile.bin`. Временно имя без точки сопоставляется с хвостом при
-    # расширении по умолчанию; вопрос — в отчёте захода.
-    if chunk.visible_name == name:
-        return True
-    return '.' not in name and chunk.extension == DEFAULT_EXTENSION and chunk.custom_tail == name
+    """Имя файла в точке совпало с именем побайтно."""
+    return file_name(chunk) == name
 
 
 def visible_files(place, activity):
@@ -215,7 +219,7 @@ def entries(place, raise_external_touched):
     out = []
     seen = set()
     for found in visible_files(place, activity_of(place)):
-        name = found.chunk.visible_name
+        name = file_name(found.chunk)
         if name in seen:
             continue
         seen.add(name)
@@ -352,10 +356,13 @@ def writable(place):
 
 
 def _split_name(name, path):
-    """Имя файла → (хвост, расширение): `отчёт.csv` → (`отчёт`, `csv`); без расширения — расширение по умолчанию."""
+    """Имя файла → (хвост, расширение): `отчёт.csv` → (`отчёт`, `csv`); без расширения — `MISSING_EXTENSION`; имя с
+    этой меткой явно — отказ (иначе `x.__missing_extension__` и `x` были бы одним файлом)."""
     stem, dot, extension = name.rpartition('.')
+    if extension == MISSING_EXTENSION:
+        raise os_errors.invalid(path)
     if not dot or not stem or not extension:
-        return name, DEFAULT_EXTENSION
+        return name, MISSING_EXTENSION
     return stem, extension
 
 
@@ -363,7 +370,7 @@ def _identifier(name, path):
     stem, extension = _split_name(name, path)
     try:
         return new_identifier_with_custom_tail(ChunkId, stem), extension
-    except IdentifierError:
+    except ValueError:              # запреты хвоста ядра (арх 005): точка, `__`, символ, длина — имя не годится
         raise os_errors.invalid(path) from None
 
 
@@ -434,8 +441,10 @@ def write(place, data, overwrite=True):
             return len(data)
     else:
         raise os_errors.again(place.path)
-    # CANON-QUESTION: индекс занятых хвостов ленты не убывает (арх 005 «Коллизии хвостов»): имя файла, который был в
-    # этой ленте и удалён (или переименован), новый файл получает с припиской « (2)». Вопрос — в отчёте захода.
+    # CANON-QUESTION: хвосты имён в ленте (арх 005 «Коллизии хвостов», код ядра `Feed._tails`) — (1) уникальны без
+    # учёта расширения: `report.pdf` рядом с `report.txt` ляжет как `report (2).pdf`; (2) не освобождаются: имя
+    # удалённого или переименованного файла новый получает с « (2)»; (3) точка в хвосте запрещена: `a.tar.gz`,
+    # `v1.2.txt`, `.bashrc` на точку не положить. Вопросы — в отчёте захода.
     identifier, extension = _identifier(place.name, place.path)
     chunk = state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, extension=extension, identifier=identifier)
     message = Message((chunk,), author=_current_activity())
