@@ -10,6 +10,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
+from kernel.snapshots import CaptureSettings
 from tests.stand.roles._support import MODULE, TESTER, RolesStandCase, as_module, role_text
 
 RIGHT_PLAIN = 'tools:\n  - tool: shelf_plain\n'
@@ -50,6 +51,27 @@ class InstallTest(RolesStandCase):
 
     def roles_in_feed(self):
         return [meta(message, 'role') for message in self.feed() if meta(message, 'role_filepath') is not None]
+
+    async def test_role_survives_a_snapshot_round_trip(self):
+        """Роль — только мета набора в ленте (полулокальные ключи модуля): после снимка и загрузки замещением роль
+        опознаётся, а новая установка заменяет прежний набор, а не кладёт второй рядом."""
+        await self.call_async('roles_set', self.agent_id, 'coding')
+        self.say('hello')
+        with as_module(TESTER):
+            context = self.kernel.snapshots.kernel_create_capture_context_atomic(CaptureSettings())
+            try:
+                frame = context.capture_frame()
+            finally:
+                self.kernel.snapshots.kernel_release_capture_context_atomic(context)
+            await self.call_async('roles_set', self.agent_id, 'review')
+            review_set = self.roles_in_feed()
+            materialized = await self.kernel.snapshots.kernel_materialize_snapshot_async(frame, (), None, None)
+            self.kernel.snapshots.kernel_set_snapshot_long_atomic(materialized, None)
+        self.assertEqual(self.call_atomic('roles_identify', self.agent_id), ('coding', self.coding))
+        await self.call_async('roles_set', self.agent_id, 'review')
+        self.assertEqual(self.roles_in_feed(), review_set, 'набор заменён, не удвоен')
+        self.assertEqual(set(review_set), {'review'})
+        self.assertEqual(text(self.feed()[-1]), 'hello')
 
     async def test_first_role_goes_to_the_start_of_the_feed(self):
         self.say('hello')
