@@ -20,10 +20,9 @@ from sync.errors import WaitExhaustedError
 
 #: Код выхода процесса, когда корневую поднять не удалось (настройки, заказ не пришёл, канал умер до заказа).
 EXIT_ROOT_FAILED = 1
-#: Модуль ролей и его публичная функция установки роли (мягкая зависимость; арх модуля ролей §8): `(активность, роль)`.
+#: Модуль ролей и его публичная функция сборки набора роли (мягкая зависимость; ТЗ 2.5 §5): `(роль, params)`.
 ROLES_MODULE = 'roles'
-ROLES_SET = 'roles_set'
-ROLES_SET_PARAMETERS = 2
+ROLES_BUILD = 'roles_build'
 
 
 def spawn(fn, *args, name):
@@ -117,11 +116,12 @@ async def _root_from(root):
         placed = 1 + len(start_messages)            # запись вызова + стартовые
     else:
         task = (Message((TextChunk(root.task),)),) if root.task else ()
+        role_set = await _role_set(root.role, root.task) if root.role else ()
         # CANON-QUESTION: селектор модели корневого агента (`[root].target_model`) не применяется — доделать вместе с
         # модулем инференса (у него не модели, а провайдеры: модель + подключение). Вердикт по вопросу 3 отчёта 1.14.
-        params = AgentActivityParams((), start_messages=task + start_messages)
+        params = AgentActivityParams((), start_messages=role_set + task + start_messages)
         room_id = ctx.kernel_create_agent_room_atomic(None, params, 'local')
-        placed = len(task) + len(start_messages)
+        placed = len(role_set) + len(task) + len(start_messages)
     state.ROOM_ID = room_id
     root_id = ctx.kernel_get_activity_atomic(room_id).root_id
     _project(root_id, placed)
@@ -129,8 +129,6 @@ async def _root_from(root):
         ctx.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.target_model_ignored',
                                  'селектор корневого агента ([root].target_model) пока не применяется — будет доделан '
                                  'вместе с модулем инференса (провайдеры)')
-    if root.kind == schema.ROOT_AGENT and root.role:
-        await _apply_role(root_id, root.role)
 
 
 def _project(root_id, placed):
@@ -229,27 +227,23 @@ def _root_rooms(materialized):
     return roots
 
 
-async def _apply_role(root_id, role):
-    """Роль голому агенту — публичной функцией модуля ролей по обязательной процедуре: модуль есть? функция есть?
-    класс? сигнатура (два параметра: активность и роль)? Нет — голый агент с предупреждением."""
-    from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+async def _role_set(role, task):
+    """Набор роли корневому агенту до его рождения — публичной функцией модуля ролей по обязательной процедуре: модуль
+    есть? функция есть и асинхронная? Нет — пустой набор (голый агент) с предупреждением; отказ сборки — исключение
+    вызывающему (корневую по названной роли не поднять)."""
+    from kernel.modules import FUNCTION_ASYNC
     ctx = state.CTX
     if not ctx.kernel_module_exists_atomic(ROLES_MODULE):
         ctx.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.role_unavailable',
                                  f'роль «{role}» не установлена: модуля ролей нет — корневая остаётся голым агентом')
-        return
-    info = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(ROLES_MODULE)}.get(ROLES_SET)
-    if info is None or parameter_count(info.signature) != ROLES_SET_PARAMETERS:
+        return ()
+    info = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(ROLES_MODULE)}.get(ROLES_BUILD)
+    if info is None or info.function_class != FUNCTION_ASYNC:
         ctx.kernel_notify_atomic(SEVERITY_WARNING, 'bootstrap.role_unavailable',
-                                 f'роль «{role}» не установлена: у модуля ролей нет функции {ROLES_SET}(активность, '
-                                 f'роль) — {info.signature if info is not None else "функции нет"}')
-        return
-    if info.function_class == FUNCTION_ASYNC:
-        await ctx.kernel_call_module_function_async(ROLES_MODULE, ROLES_SET, root_id, role)
-    elif info.function_class == FUNCTION_NON_ATOMIC:
-        ctx.kernel_call_module_function_non_atomic(ROLES_MODULE, ROLES_SET, root_id, role)
-    elif info.function_class == FUNCTION_ATOMIC:
-        ctx.kernel_call_module_function_atomic(ROLES_MODULE, ROLES_SET, root_id, role)
+                                 f'роль «{role}» не установлена: у модуля ролей нет асинхронной функции {ROLES_BUILD} — '
+                                 f'{info.function_class if info is not None else "функции нет"}')
+        return ()
+    return tuple(await ctx.kernel_call_module_function_async(ROLES_MODULE, ROLES_BUILD, role, {'task': task}))
 
 
 def parameter_count(signature):
