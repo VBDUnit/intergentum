@@ -112,10 +112,13 @@ async def complete_async(ctx, roots):
 
 TOOL = dict(
     name=NAME,
-    description={'ru': agents.DESCRIPTION['ru'].replace('в своей комнате', 'в отдельной комнате') +
-                 ' Тул живёт, пока живёт комната; ответ комнаты — ответ агента.',
-                 'en': agents.DESCRIPTION['en'].replace('in your room', 'in a separate room') +
-                 ' The tool lives as long as the room; the room answer is the agent answer.'},
+    description={language: text + agents.ANNOUNCES[language] for language, text in {
+        'ru': 'Создать агента в отдельной комнате: роль (что он умеет), задача (будит его), по желанию прицел модели и '
+              'вложения, изоляция комнаты. Тул живёт, пока живёт комната, и отвечает ответом агента — дожидаться не '
+              'нужно, ответ придёт сам.',
+        'en': 'Create an agent in a separate room: a role (what it can do), a task (wakes it up), optionally a model '
+              'aim, attachments and the room isolation. The tool lives as long as the room and answers with the agent '
+              'answer — no need to wait for it, the answer comes by itself.'}.items()},
     arguments=agents.ARGUMENTS + (argument('isolation', 'изоляция комнаты: local или process',
                                            'room isolation: local or process', optional=True),),
     root=RoomAgentRootCreateParameters(configure=configure_agent_room, isolation_argument='isolation', allow_local=True,

@@ -16,6 +16,10 @@ ASSERTIONS = ()
 TOOLS = ()
 REQUEST_HANDLERS = ()
 SUBSCRIPTIONS = ()
+#: Список ролей последней сборки набора (`catalog.Catalog`): сборка перечитывает диск перед описаниями тулов, резолвер
+#: анонсов ролей берёт готовое — сам за данными не ходит (060; решение архитектора 22.10). Не кеш поиска: тулы и
+#: публичные функции читают диск при каждом вызове.
+CATALOG = None
 #: Эпоха мира: сдвигается на «загрузка снимка началась» — задача прошлой жизни (настройка корня комнаты) в новую ленту
 #: не пишет (ленты заменены, id сообщений те же — урок навыка modules, заход 2.2).
 EPOCH = Atomic(0)
@@ -24,7 +28,8 @@ RESTORED_ROOTS = ConcurrentDict()
 
 
 def reset():
-    global CTX, SETTINGS, WARNED, PUBLIC, ASSERTIONS, TOOLS, REQUEST_HANDLERS, SUBSCRIPTIONS, EPOCH, RESTORED_ROOTS
+    global CTX, SETTINGS, WARNED, PUBLIC, ASSERTIONS, TOOLS, REQUEST_HANDLERS, SUBSCRIPTIONS, CATALOG, EPOCH, \
+        RESTORED_ROOTS
     CTX = None
     SETTINGS = None
     WARNED = ConcurrentDict()
@@ -33,5 +38,6 @@ def reset():
     TOOLS = ()
     REQUEST_HANDLERS = ()
     SUBSCRIPTIONS = ()
+    CATALOG = None
     EPOCH = Atomic(EPOCH.get() + 1)
     RESTORED_ROOTS = ConcurrentDict()

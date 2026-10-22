@@ -4,8 +4,9 @@
 
 Функции имени — атомарно-быстрые и чистые (разбор короткой строки): соседям не нужно ни считать точки в имени роли
 самим, ни знать конвенцию. `roles_list` — асинхронная: поиск читает диск при каждом вызове."""
-from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.roles import catalog, install, names, state
+from modules.roles.public import describe
 from modules.roles.build import assemble
 
 
@@ -67,6 +68,9 @@ FUNCTIONS = (
     ('roles_build', roles_build, FUNCTION_ASYNC,
      'Собрать набор сообщений роли (по имени или абсолютному пути), не ставя его: кортеж свободных сообщений — права '
      'и запреты, проза роли, additionalmessages тулов; params — данные рендера прозы (task и др.).'),
+    ('get_tool_description_variable_value', describe.get_tool_description_variable_value, FUNCTION_NON_ATOMIC,
+     'Резолвер подстановок в описаниях тулов модуля ролей (конвенция 060): role_announces — роли, разрешённые '
+     'ограничением аргумента role права, адрес и описание.'),
     ('roles_set', roles_set, FUNCTION_ASYNC,
      'Собрать роль (имя или абсолютный путь в папке модуля) и поставить её активности одной атомарной операцией: '
      'все сообщения прежней роли заменяются набором → (имя, путь).'),

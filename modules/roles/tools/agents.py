@@ -196,14 +196,22 @@ DESCRIPTION = {
     'en': 'Create an agent in your room: a role (what it can do), a task (wakes it up), optionally a model aim and '
           'attachments. Returns the agent id — wait for it with wait_agent, write to it with send_message. Does not '
           'wait for the agent.'}
+#: Хвост описаний тулов создания агента: анонсы ролей, отфильтрованные правом (резолвер `public/describe.py`).
+ANNOUNCES = {'ru': '\nРоли, доступные тебе:\n{{role_announces}}', 'en': '\nRoles available to you:\n{{role_announces}}'}
+
+
+def described(extra=None):
+    """Описание тула создания агента: база, своя добавка, анонсы ролей последними."""
+    return {language: DESCRIPTION[language] + ((' ' + extra[language]) if extra else '') + ANNOUNCES[language]
+            for language in DESCRIPTION}
 
 TOOLS = (
-    (dict(name='create_agent', aliases=('spawn_agent',), description=DESCRIPTION, arguments=ARGUMENTS, group=None,
+    (dict(name='create_agent', aliases=('spawn_agent',), description=described(), arguments=ARGUMENTS, group=None,
           external=True, required=True, default_timeout=TIMEOUT), create_agent),
     (dict(name='create_agent_extended',
-          description={'ru': DESCRIPTION['ru'] + ' Плюс доп-права агенту (слабые: работают при сильном праве выше).',
-                       'en': DESCRIPTION['en'] + ' Plus extra rights for the agent (weak: they work only with a strong '
-                                                 'right above).'},
+          description=described({'ru': 'Плюс доп-права агенту (слабые: работают при сильном праве выше).',
+                                 'en': 'Plus extra rights for the agent (weak: they work only with a strong right '
+                                       'above).'}),
           arguments=ARGUMENTS[:1] + (EXTRA_RIGHTS,) + ARGUMENTS[1:], group='roles', external=True, required=False,
           meta=(('only_direct_resolution', True),), default_timeout=TIMEOUT), create_agent_extended),
 )
