@@ -17,7 +17,7 @@ from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 __all__ = ('ShellStandCase', 'MODULE', 'TOOL')
 
 MODULE = 'shell_commands'
-TOOL = 'run_shell_command_unsandboxed'
+TOOL = 'run_shell_command_full'
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
 SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
 _SET = []

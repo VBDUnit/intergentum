@@ -89,7 +89,7 @@ def compose(folders, records):
     by_name = {}
     for module, _folder, files in folders:
         for path in files:
-            record = records.get(path) or {'error': 'процесс Python не вернул запись'}
+            record = records.get(path) or {'error': 'the Python process returned no record'}
             if record.get('error'):
                 failed(module, path, record['error'])
                 continue
@@ -114,13 +114,13 @@ async def _describe(paths):
     runtime = state.RUNTIME
     worker = worker_link.WorkerLink(state.CTX)
     if not await worker.start(runtime.argv(state.SETTINGS.runtime.unbuffered), None):
-        return {path: {'error': f'процесс Python не запустился: {worker.launch_error}'} for path in paths}
+        return {path: {'error': f'the Python process did not start: {worker.launch_error}'} for path in paths}
     try:
         await worker.send(('catalog', {'paths': list(paths)}))
         while True:
             frame = await worker.receive()
             if frame is None:
-                reason = worker.diagnostics.strip() or 'процесс Python завершился без ответа'
+                reason = worker.diagnostics.strip() or 'the Python process ended without an answer'
                 return {path: {'error': reason} for path in paths}
             if frame[0] == 'catalog':
                 await worker.reap()

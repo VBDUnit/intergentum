@@ -121,7 +121,7 @@ class WorkerLink:
                 raise WorkerProtocolError(str(error)) from None
             for unit in units:
                 if unit.kind != KIND_OBJECT:
-                    raise WorkerProtocolError(f'рамка процесса не восстановилась: {unit.value}')
+                    raise WorkerProtocolError(f'a frame from the script process could not be restored: {unit.value}')
                 self._pending.append(unit.value)
         return self._pending.popleft()
 

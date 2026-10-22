@@ -26,7 +26,7 @@ allow_wsl = true
 extra = []
 
 [limits]
-#@ title = { ru = "Таймаут тула run_shell_command_unsandboxed, секунд", en = "Timeout of run_shell_command_unsandboxed, seconds" }
+#@ title = { ru = "Таймаут тула run_shell_command_full, секунд", en = "Timeout of run_shell_command_full, seconds" }
 #@ help = { ru = "Значение, объявляемое менеджеру тулов; оператор переопределяет его в [tool_timeouts]. Команды бывают долгими (сборки, установки). От 10 до 86400.", en = "The value declared to the tool manager; the operator overrides it in [tool_timeouts]. Commands can be long (builds, installs). From 10 to 86400." }
 #@ default = 600
 tool_timeout_sec = 600

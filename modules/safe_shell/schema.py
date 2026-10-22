@@ -11,7 +11,7 @@ import dataclasses
 
 def _in_range(section, name, value, low, high):
     if not low <= value <= high:
-        raise ValueError(f'[{section}].{name} — от {low} до {high}, получено {value}')
+        raise ValueError(f'[{section}].{name} must be from {low} to {high}, got {value}')
 
 
 @dataclasses.dataclass

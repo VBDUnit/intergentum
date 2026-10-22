@@ -10,7 +10,7 @@ import dataclasses
 
 def _in_range(section, name, value, low, high):
     if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
-        raise ValueError(f'[{section}].{name} — целое от {low} до {high}, получено {value!r}')
+        raise ValueError(f'[{section}].{name} must be an integer from {low} to {high}, got {value!r}')
 
 
 @dataclasses.dataclass
@@ -33,9 +33,9 @@ class ShellsSettings:
 
     def __post_init__(self):
         if self.windows_default not in ('cmd', 'powershell'):
-            raise ValueError(f'[shells].windows_default — cmd или powershell, получено {self.windows_default!r}')
+            raise ValueError(f'[shells].windows_default must be cmd or powershell, got {self.windows_default!r}')
         if not isinstance(self.allow_wsl, bool):
-            raise ValueError(f'[shells].allow_wsl — булево, получено {self.allow_wsl!r}')
+            raise ValueError(f'[shells].allow_wsl must be a boolean, got {self.allow_wsl!r}')
 
 
 @dataclasses.dataclass
@@ -59,7 +59,7 @@ class HashSettings:
 
     def __post_init__(self):
         if not isinstance(self.algorithm, str) or not self.algorithm:
-            raise ValueError(f'[hash].algorithm — непустая строка, получено {self.algorithm!r}')
+            raise ValueError(f'[hash].algorithm must be a non-empty string, got {self.algorithm!r}')
         _in_range('hash', 'max_file_bytes', self.max_file_bytes, 1, 1024 * 1024 * 1024 * 1024)
 
 

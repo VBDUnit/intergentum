@@ -91,12 +91,12 @@ def _check_prompt(prompt):
         elif char == '}':
             depth = max(0, depth - 1)
         elif char == '|' and depth:
-            raise ValueError('промпт языка библиотеки содержит группу вариативности рендерера ({…|…}) — описание '
-                             'calculate было бы испорчено; нужна правка библиотеки или экранирование')
+            raise ValueError('the library language prompt contains a renderer variant group ({…|…}) — the calculate '
+                             'description would be corrupted; the library must be fixed or the text escaped')
     for mark in RENDER_MARKS:
         if mark in prompt:
-            raise ValueError(f'промпт языка библиотеки содержит «{mark}» — конструкцию рендерера ядра; описание '
-                             f'calculate было бы испорчено')
+            raise ValueError(f'the library language prompt contains «{mark}», a kernel renderer construct — the '
+                             f'calculate description would be corrupted')
 
 
 def build_descriptor():

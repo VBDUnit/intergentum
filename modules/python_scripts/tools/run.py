@@ -257,7 +257,7 @@ class _Run:
                 self.result = frame[1]
                 return
             else:
-                raise worker_link.WorkerProtocolError(f'неизвестная рамка {kind!r}')
+                raise worker_link.WorkerProtocolError(f'unknown frame {kind!r}')
 
 
 def _value_chunks(value):

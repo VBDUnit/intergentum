@@ -16,7 +16,7 @@ class ListSettings:
 
     def __post_init__(self):
         if not 10 <= self.max_rows <= 10000:
-            raise ValueError(f'[list].max_rows — от 10 до 10000, получено {self.max_rows}')
+            raise ValueError(f'[list].max_rows must be from 10 to 10000, got {self.max_rows}')
 
 
 @dataclasses.dataclass
@@ -26,7 +26,7 @@ class KillSettings:
 
     def __post_init__(self):
         if not 0 <= self.grace_seconds <= 60:
-            raise ValueError(f'[kill].grace_seconds — от 0 до 60, получено {self.grace_seconds}')
+            raise ValueError(f'[kill].grace_seconds must be from 0 to 60, got {self.grace_seconds}')
 
 
 @dataclasses.dataclass

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тул `run_shell_command_unsandboxed` (арх §7): выполнить команду настоящей системной оболочки в отдельном процессе.
+"""Тул `run_shell_command_full` (арх §7): выполнить команду настоящей системной оболочки в отдельном процессе.
 
 Самый опасный тул системы: команда может сделать с машиной что угодно. Поэтому `only_direct_resolution` (слабым правом
 и наследованием не получить), метки потоков `external_code` + `filesystem` в обе стороны (команда — чужой код, плюс
@@ -19,7 +19,7 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.tools import ToolArgument
 from modules.shell_commands import environment, launch, state, texts
 
-NAME = 'run_shell_command_unsandboxed'
+NAME = 'run_shell_command_full'
 GROUP = 'executable'
 MODULE = 'shell_commands'
 MARKS = ('external_code', 'filesystem')
@@ -145,7 +145,7 @@ def _build_answer(execution, shell, command):
     return _answer(parts, code, shell.kind)
 
 
-async def run_shell_command_unsandboxed(command, shell=None, working_directory=None, file_hash=None, context=None):
+async def run_shell_command_full(command, shell=None, working_directory=None, file_hash=None, context=None):
     ctx = state.CTX
     env = state.ENVIRONMENT
     activity_id = ctx.kernel_get_current_activity_atomic().id
@@ -174,4 +174,4 @@ async def run_shell_command_unsandboxed(command, shell=None, working_directory=N
     return _build_answer(execution, chosen, command)
 
 
-TOOLS = ((build_descriptor, run_shell_command_unsandboxed),)
+TOOLS = ((build_descriptor, run_shell_command_full),)

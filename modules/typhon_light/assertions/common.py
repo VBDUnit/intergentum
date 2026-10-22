@@ -33,7 +33,7 @@ def never(argument, **params):
 
 def unreachable(argument, ctx=None, **params):
     """Синхронное тело листа асинхронного вида: движок зовёт его только после «да» от `can_run_sync`, а его не бывает."""
-    raise RuntimeError('синхронный прогон утверждения TyphonLight недостижим: can_run_sync всегда отвечает «нет»')
+    raise RuntimeError('a synchronous run of a TyphonLight assertion is unreachable: can_run_sync always answers no')
 
 
 def not_ready():

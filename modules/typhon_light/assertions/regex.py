@@ -69,7 +69,7 @@ async def none_of_async(argument, patterns, ctx=None):
 
 async def bytes_search_async(argument, pattern, ctx=None):
     if not isinstance(argument, bytes):
-        raise TypeError(f'typhon.regex_bytes_search: значение — байты, получено {type(argument).__name__}')
+        raise TypeError(f'typhon.regex_bytes_search: the value must be bytes, got {type(argument).__name__}')
     snapshot = await _regex('typhon.regex_bytes_search', 'search', pattern.decode(BYTES_AS_TEXT),
                             argument.decode(BYTES_AS_TEXT), ASCII_FLAG)
     return True if snapshot is not None else kit.fail(ctx, 'совпадений с байтовым шаблоном нет',
@@ -101,7 +101,7 @@ def named_group_body(argument, pattern, group, inner, ctx):
     if snapshot is None:
         return kit.fail(ctx, 'совпадений с шаблоном нет', 'no match with the pattern')
     if group not in snapshot['groupdict']:
-        raise ValueError(f'typhon.regex_named_group_asserts: в шаблоне {pattern!r} нет именованной группы «{group}»')
+        raise ValueError(f'typhon.regex_named_group_asserts: pattern {pattern!r} has no named group «{group}»')
     return (yield from kit.transform(snapshot['groupdict'][group], inner, ctx,
                                      (f'группы «{group}»', f'the group «{group}»')))
 

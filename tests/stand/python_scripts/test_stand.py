@@ -115,6 +115,7 @@ class FileSystemTest(PythonStandCase):
         _, answer = await self.call(script='sfs.read_bytes("/etc/hostname")')
         text = self.text_of(answer)
         self.assertIn('PermissionError', text)
+        self.assertIn('Permission denied', text)
 
     async def test_sfs_reads_and_writes_declared_paths(self):
         self.put('in.txt', b'payload')

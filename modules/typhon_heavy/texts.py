@@ -108,7 +108,7 @@ def load(ctx, folder, settings):
         for key in VARIANT_KEYS:
             template = templates.get(key)
             if not isinstance(template, str) or not template:
-                raise ValueError(f'банк текстов {relative}: нет шаблона «{key}» в секции [templates]')
+                raise ValueError(f'text bank {relative}: no template «{key}» in section [templates]')
             variants = []
             for _ in range(settings.variants):
                 text = ctx.kernel_try_render_text_non_atomic(template, None, VARIANTS_ONLY)

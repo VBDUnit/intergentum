@@ -84,10 +84,10 @@ class Link:
         while not self._pending:
             data = os.read(self._in, READ_CHUNK)
             if not data:
-                raise EOFError('хозяин закрыл канал')
+                raise EOFError('the host closed the channel')
             for unit in self._decoder.feed(data):
                 if unit.kind != 'object':
-                    raise ValueError(f'рамка хозяина не восстановилась: {unit.value!r}')
+                    raise ValueError(f'a host frame could not be restored: {unit.value!r}')
                 self._pending.append(unit.value)
         return self._pending.pop(0)
 
@@ -96,7 +96,7 @@ class Link:
         self.send(('ask', request))
         kind, answer = self.receive()
         if kind != 'reply':
-            raise ValueError(f'вместо ответа на запрос пришла рамка {kind!r}')
+            raise ValueError(f'frame {kind!r} arrived instead of a reply')
         return answer
 
 
@@ -157,14 +157,14 @@ class ClosedFileSystem:
 
     def __getattr__(self, name):
         def refused(*_args, **_kwargs):
-            raise PermissionError(13, 'file access through sfs is not configured for this run')
+            raise PermissionError(13, 'Permission denied')
         return refused
 
 
 def _load_file(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise ImportError(f'не читается как модуль Python: {path}')
+        raise ImportError(f'cannot be read as a Python module: {path}')
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -176,7 +176,7 @@ def _declaration(module, path):
         found = getattr(module, attribute, None)
         if found is not None:
             return found
-    raise ImportError(f'файл не объявляет фасад ({" / ".join(FACADE_ATTRS)}): {path}')
+    raise ImportError(f'the file declares no facade ({" / ".join(FACADE_ATTRS)}): {path}')
 
 
 def _facade(index, path):

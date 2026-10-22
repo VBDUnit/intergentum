@@ -29,7 +29,7 @@ _MAX_PATH = 260
 
 def _check_pid(act, pid):
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-        raise ActRefusedValueError(f'{act}: pid — целое больше нуля, получено {pid!r}')
+        raise ActRefusedValueError(f'{act}: pid must be an integer greater than zero, got {pid!r}')
 
 
 def _win_parent(pid):
