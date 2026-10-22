@@ -12,12 +12,16 @@ SETTINGS = None
 WARNED = ConcurrentDict()
 PUBLIC = ()
 ASSERTIONS = ()
+TOOLS = ()
+REQUEST_HANDLERS = ()
 
 
 def reset():
-    global CTX, SETTINGS, WARNED, PUBLIC, ASSERTIONS
+    global CTX, SETTINGS, WARNED, PUBLIC, ASSERTIONS, TOOLS, REQUEST_HANDLERS
     CTX = None
     SETTINGS = None
     WARNED = ConcurrentDict()
     PUBLIC = ()
     ASSERTIONS = ()
+    TOOLS = ()
+    REQUEST_HANDLERS = ()

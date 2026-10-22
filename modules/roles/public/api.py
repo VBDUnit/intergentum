@@ -40,7 +40,8 @@ async def roles_build(role, params=None):
 
 async def roles_set(activity_id, role, params=None):
     """Собрать роль и поставить её активности одной операцией ядра → `(имя, путь)`."""
-    return await install.set_async(state.CTX, activity_id, role, params)
+    installed = await install.set_async(state.CTX, activity_id, role, params)
+    return installed.name, installed.path
 
 
 def roles_remove(activity_id):

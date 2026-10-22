@@ -18,6 +18,14 @@ include_working_dir = false
 #@ default = 20
 max_results = 20
 
+[interroom]
+#@ title = { ru = "Срок ответа других миров, с", en = "Other worlds reply deadline, s" }
+#@ help = { ru = "Сколько межкомнатные тулы ролей ждут ответа миров, когда агент не в этом процессе.", en = "How long the inter-room role tools wait for the worlds to reply when the agent is not in this process." }
+#@ type = "duration"
+#@ unit = "s"
+#@ default = 30
+reply_timeout_sec = 30
+
 [grouping]
 #@ title = { ru = "Бюджет набора роли, токенов", en = "Role set budget, tokens" }
 #@ help = { ru = "Набор сообщений роли больше этого — предупреждение оператору.", en = "A role message set larger than this warns the operator." }

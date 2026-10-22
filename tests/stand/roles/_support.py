@@ -7,6 +7,7 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import collections
 import importlib
 import os
 import shutil
@@ -14,9 +15,13 @@ import tempfile
 
 from tests._support.frames import as_module
 from tests.base import ROOT
-from tests.contract.kernel.tools_manager._support import A, ToolsAsyncContractCase, as_activity
+from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, A, ToolsAsyncContractCase, as_activity
 
-__all__ = ('RolesStandCase', 'A', 'as_module', 'as_activity', 'MODULE', 'SHELF', 'TESTER', 'role_text')
+__all__ = ('RolesStandCase', 'A', 'as_module', 'as_activity', 'MODULE', 'SHELF', 'TESTER', 'role_text', 'Outcome')
+
+#: Исход вызова тула: id активности, исход ядра, текст ошибки тела, текст и само последнее сообщение ленты (ответ).
+Outcome = collections.namedtuple('Outcome', 'activity_id outcome error_text text message')
+BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
 
 MODULE = 'roles'
 SHELF = 'role_shelf'
@@ -154,6 +159,27 @@ class RolesStandCase(ToolsAsyncContractCase):
         with as_module(TESTER):
             self.kernel.globals.kernel_global_set_atomic('working_dir', self.workdir)
         self.room_id, self.root = self.room(self.kernel)
+        self._last, self._finished = {}, {}
+        self.subscribe(self.kernel, BEFORE_DELETE, self._keep_last, module='stand-last')
+        self.subscribe(self.kernel, TOOL_FINISHED, self._keep_finished, module='stand-finished')
+
+    def _keep_last(self, payload):
+        if payload.last_message is not None:
+            self._last[payload.activity_id] = payload.last_message
+        return None
+
+    def _keep_finished(self, payload):
+        self._finished[payload.activity_id] = payload
+        return None
+
+    async def tool(self, emitter_id, name, arguments=()):
+        """Запустить тул от имени «распознавателя» и дождаться смерти → `Outcome` (ответ — последнее сообщение)."""
+        activity_id = self.launch(self.kernel, emitter_id, name, tuple(arguments))
+        await self.wait_gone(self.kernel, activity_id)
+        payload = self._finished[activity_id]
+        message = self._last.get(activity_id)
+        text = ''.join(chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text')) if message else ''
+        return Outcome(activity_id, payload.outcome, payload.error_text, text, message)
 
     @staticmethod
     def code(name):

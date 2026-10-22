@@ -20,6 +20,11 @@ class SearchSettings:
 
 
 @dataclasses.dataclass
+class InterroomSettings:
+    reply_timeout_sec: int = 30
+
+
+@dataclasses.dataclass
 class GroupingSettings:
     token_budget: int = 9050
 
@@ -44,6 +49,7 @@ class RenderSettings:
 class RolesSettings:
     scan: ScanSettings = dataclasses.field(default_factory=ScanSettings)
     search: SearchSettings = dataclasses.field(default_factory=SearchSettings)
+    interroom: InterroomSettings = dataclasses.field(default_factory=InterroomSettings)
     grouping: GroupingSettings = dataclasses.field(default_factory=GroupingSettings)
     taboo: TabooSettings = dataclasses.field(default_factory=TabooSettings)
     descriptions: DescriptionsSettings = dataclasses.field(default_factory=DescriptionsSettings)

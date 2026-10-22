@@ -27,6 +27,9 @@ from modules.roles.build.locate import locate_async
 TYPE_TOOL = 'tool'
 TYPE_SYSTEM = 'system'
 ADDITIONAL = 'additionalmessages'
+#: Параметры, с которыми роль собрана (полулокальный ключ модуля): «та же роль с теми же параметрами» — повтор
+#: назначения ничего не делает (идемпотентность `assign_role`, канон v26.69).
+PARAMS_KEY = 'roles.params'
 INVALID = 'roles.role_file_invalid'
 UNKNOWN_TOOL = 'roles.unknown_tool_in_role'
 MISSING_KEY = 'roles.render_missing_key'
@@ -37,9 +40,10 @@ _PROSE_KEEP = TextRenderOptions(substitute_globals=True, missing_policy='keep')
 
 @dataclasses.dataclass(frozen=True)
 class RoleSet:
-    """Собранная роль: имя из шапки, абсолютный путь файла, свободные сообщения набора."""
+    """Собранная роль: имя из шапки, абсолютный путь файла, параметры рендера, свободные сообщения набора."""
     name: str
     path: str
+    params: dict
     messages: tuple
 
 
@@ -64,10 +68,10 @@ async def _prose_async(ctx, role, path, params):
     return await ctx.kernel_render_text_async(prose, params, _PROSE_KEEP)
 
 
-def _message(text, kind, role_name, path, author):
+def _message(text, kind, role_name, path, params, author):
     message = Message((TextChunk(text),), author=author)
     message.meta.set_many(AREA_GLOBAL, [('type', kind), ('compress.disable', 1), ('no_forward', True)])
-    message.meta.set_many(AREA_SEMILOCAL, [('role', role_name), ('role_filepath', path)])
+    message.meta.set_many(AREA_SEMILOCAL, [('role', role_name), ('role_filepath', path), (PARAMS_KEY, params)])
     return message
 
 
@@ -91,7 +95,8 @@ async def build_async(ctx, role, params=None, *, author=None):
         raise RoleBuildError('the role parameters are a dictionary «name → value»')
     settings = state.SETTINGS
     path, parsed = await locate_async(ctx, role)
-    prose = await _prose_async(ctx, parsed, path, dict(params or {}))
+    params = dict(params or {})
+    prose = await _prose_async(ctx, parsed, path, params)
     language = settings.descriptions.inference_language
     texts, kept_by_tool, additional, missing_owners = [], {}, [], set()
     for right in parsed.tools:
@@ -113,12 +118,12 @@ async def build_async(ctx, role, params=None, *, author=None):
     if settings.taboo.deny_lethal_triad and kept_by_tool:
         _check_triad(parsed.name, kept_by_tool)
     texts.extend(rights.deny_text(ctx, name) for name in parsed.deny)
-    messages = [_message(text, TYPE_TOOL, parsed.name, path, author) for text in texts]
-    messages.append(_message(prose, TYPE_SYSTEM, parsed.name, path, author))
-    messages.extend(_message(text, TYPE_SYSTEM, parsed.name, path, author) for text in additional)
+    messages = [_message(text, TYPE_TOOL, parsed.name, path, params, author) for text in texts]
+    messages.append(_message(prose, TYPE_SYSTEM, parsed.name, path, params, author))
+    messages.extend(_message(text, TYPE_SYSTEM, parsed.name, path, params, author) for text in additional)
     tokens, _uncounted = ctx.kernel_get_messages_tokens_non_atomic(messages)
     if tokens > settings.grouping.token_budget:
         _notify(ctx, OVERFLOW, f'набор роли {parsed.name} — {tokens} токенов, больше бюджета '
                                f'[grouping].token_budget = {settings.grouping.token_budget}', role=parsed.name,
                 tokens=tokens)
-    return RoleSet(parsed.name, path, tuple(messages))
+    return RoleSet(parsed.name, path, params, tuple(messages))
