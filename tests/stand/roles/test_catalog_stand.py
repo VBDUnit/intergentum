@@ -8,6 +8,7 @@ import os
 from tests.stand.roles._support import MODULE, SHELF, RolesStandCase, role_text
 
 INVALID = 'roles.role_file_invalid'
+DUPLICATE = 'roles.duplicate_role_name'
 
 
 class CatalogTest(RolesStandCase):
@@ -81,11 +82,18 @@ class CatalogTest(RolesStandCase):
 
     async def test_duplicate_name_in_one_folder_keeps_the_first_file(self):
         first = self.put_role('a.md', role_text('coding'))
-        self.put_role('b.md', role_text('CODING'))
-        catalog = await self.scan()
-        self.assertEqual(catalog.find('coding').path, first)
-        self.assertEqual(len(catalog.roles), 1)
-        self.assertEqual(len(self.warnings()), 1)
+        second = self.put_role('b.md', role_text('CODING'))
+        for _ in range(2):
+            catalog = await self.scan()
+            self.assertEqual(catalog.find('coding').path, first)
+            self.assertEqual(len(catalog.roles), 1)
+        self.assertEqual(self.warnings(), (), 'дубль — не «битый файл»')
+        duplicates = self.notifications(self.kernel, code=DUPLICATE)
+        self.assertEqual(len(duplicates), 1, 'один раз на файл и время изменения')
+        text = duplicates[0].payload['text']
+        self.assertEqual((duplicates[0].payload['kept'], duplicates[0].payload['skipped']), (first, second))
+        for part in ('дубль', 'CODING', first, second):
+            self.assertIn(part, text)
 
     async def test_roles_list_public_function(self):
         path = self.put_role('coding.md', role_text('coding'))

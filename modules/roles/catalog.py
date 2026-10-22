@@ -8,7 +8,8 @@
 
 Коллизии имён (без учёта регистра): модуль сильнее рабочей папки — роль рабочей папки недоступна (подсунуть файл в
 рабочую папку — не способ подменить стоковую роль); два модуля — ни одна не берётся по голому имени, обе адресуются
-`модуль:имя`. Битый файл пропускается с WARNING `roles.role_file_invalid` один раз на пару «путь, время изменения».
+`модуль:имя`. Битый файл пропускается с WARNING `roles.role_file_invalid`, дубль имени в одной папке — второй по алфавиту
+пропускается с WARNING `roles.duplicate_role_name`; оба — один раз на пару «путь, время изменения».
 
 Обход написан один раз — генератором запросов к файловой системе; синхронный поиск (функции без замка) и асинхронный
 (тела тулов, задачи) — два исполнителя одного обхода актами `fs.*` и их асинхронными двойниками."""
@@ -25,6 +26,7 @@ WORKING_DIR = 'Working dir'
 WORKING_DIR_GLOBAL = 'working_dir'
 QUALIFIER = ':'
 INVALID = 'roles.role_file_invalid'
+DUPLICATE = 'roles.duplicate_role_name'
 
 _LIST, _READ, _INFO = act_names.FS_DIR_LIST_ACT_NAME, act_names.FS_FILE_READ_ACT_NAME, act_names.FS_FILE_INFO_ACT_NAME
 
@@ -82,6 +84,17 @@ def _warn(ctx, path, stamp, reason):
         ctx.kernel_notify_atomic(SEVERITY_WARNING, INVALID, f'файл роли {path} пропущен: {reason}')
 
 
+def _warn_duplicate(ctx, name, kept, path, stamp):
+    """Два файла одной папки называют одну роль: взят первый по алфавиту, второй пропущен (вердикт архитектора 22.10)
+    — оператору дубль словами и обоими путями, один раз на пару «путь, время изменения»."""
+    if state.WARNED.try_add((path, stamp), True):
+        text = (f'дубль роли {name}: файлы {kept} и {path} в одной папке называют одну и ту же роль (имя без учёта '
+                f'регистра); взят {kept} — первый по алфавиту, {path} пропущен. Удалите дубль или дайте ему другое имя '
+                f'в шапке (name)')
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, DUPLICATE, {'text': text, 'name': name, 'kept': kept,
+                                                               'skipped': path})
+
+
 def _walk(ctx, folders):
     """Обход: отдаёт запросы `(акт, путь)`, получает их значения (или исключение «нет такого»); итог — роли по
     источникам в порядке папок."""
@@ -111,7 +124,7 @@ def _walk(ctx, folders):
                 continue
             key = names.key(role.name)
             if key in seen:
-                _warn(ctx, path, stamp, f'имя роли {role.name} уже занято файлом {seen[key]} той же папки')
+                _warn_duplicate(ctx, role.name, seen[key], path, stamp)
                 continue
             seen[key] = path
             found.append((source, role, path))
