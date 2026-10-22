@@ -5,6 +5,7 @@
 повторов; описания тулов — у тула на языке настройки, ключи `{{…}}` — пачкой у резолвера владельца, проза ограничений
 — движком правил; мета набора; табу, триада, бюджет; ошибки — с причиной."""
 import os
+import shutil
 
 from kernel.modules import FUNCTION_ASYNC
 from tests.stand.roles._support import MODULE, TESTER, RolesStandCase, as_module, role_text
@@ -220,14 +221,44 @@ class TabooTest(BuildCase):
 
 
 class LocateTest(BuildCase):
-    async def test_role_by_absolute_path(self):
-        folder = self.tmp_dir('roles-elsewhere-')
+    async def test_role_by_absolute_path_inside_a_module_folder(self):
+        folder = os.path.join(os.path.dirname(self.shelf), '.skills', 'free')
+        os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, 'free.md')
         with open(path, 'w', encoding='utf-8') as handle:
             handle.write(role_text('free.agent', prose='Free.\n'))
+        self.addCleanup(os.remove, path)
         built = await self.build_set(path)
         self.assertEqual((built.name, built.path), ('free.agent', path))
         self.assertEqual(meta(built.messages[0], 'role_filepath'), path)
+
+    def write_outside(self, folder):
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, 'evil.md')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write(role_text('evil', tools=RIGHT_NET, prose='Anything goes.\n'))
+        return path
+
+    async def test_path_outside_module_folders_is_refused(self):
+        """Решение 22.10 (вариант Б): файл, который мог написать агент, ролью не становится."""
+        path = self.write_outside(self.tmp_dir('roles-elsewhere-'))
+        with self.assertRaises(self.code('build.errors').RoleBuildError) as caught:
+            await self.build(path)
+        self.assertIn('outside', str(caught.exception))
+
+    async def test_working_dir_role_by_path_is_refused(self):
+        path = self.put_workdir_role('local.md', role_text('local'))
+        with self.assertRaises(self.code('build.errors').RoleBuildError):
+            await self.build(path)
+
+    async def test_dot_dot_and_name_prefix_do_not_escape(self):
+        module = os.path.dirname(self.shelf)
+        sibling = self.write_outside(module + '_evil')
+        self.addCleanup(shutil.rmtree, module + '_evil', True)
+        for path in (sibling, os.path.join(module, '..', os.path.basename(module) + '_evil', 'evil.md')):
+            with self.subTest(path):
+                with self.assertRaises(self.code('build.errors').RoleBuildError):
+                    await self.build(path)
 
     async def test_role_by_name_ignores_case(self):
         path = self.put_role('coding.md', role_text('Coding'))
