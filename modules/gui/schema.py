@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Схема настроек модуля gui (арх gui §13) — типы проверяет валидатор ядра (`kernel_get_module_settings_atomic(schema)`),
+диапазоны — `check` модуля: у валидатора ядра диапазонов нет, а таблица §13 их задаёт."""
+import dataclasses
+
+#: Первое сообщение агенту, созданному без задачи (арх gui §13 `[create_agent].empty_task`): язык — условием по
+#: глобальной `kernel_language`, разнообразие — вариантами. Совпадает с `#@ default` в `settings.toml`.
+EMPTY_TASK = ('{{#iif global.kernel_language\nassert = "str.value_in"\nvalues = ["ru"]\n}}'
+              '{Привет!|Ку!|Как дела?}{{else}}{Hi!|Hey!|How are you?}{{/iif}}')
+
+
+@dataclasses.dataclass
+class UserSettings:
+    name: str = ''
+    token: str = ''
+
+
+@dataclasses.dataclass
+class ServerSettings:
+    bind: str = '127.0.0.1'
+    port: int = 8080
+    tls_cert: str = ''
+    tls_key: str = ''
+    #: Умолчание «да» — решение владельца 22.10 (арх gui §13 пишет «нет»): запустил — сразу увидел интерфейс.
+    open_browser: bool = True
+    users: list[UserSettings] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class StreamSettings:
+    tick_ms: int = 500
+    ring_size: int = 512
+    session_buffer_max: int = 8 * 1024 * 1024
+    write_timeout_s: int = 5
+
+
+@dataclasses.dataclass
+class LimitsSettings:
+    command_body_max: int = 1024 * 1024
+    chunk_upload_max: int = 64 * 1024 * 1024
+
+
+@dataclasses.dataclass
+class FeedSettings:
+    keep_last: int = 200
+
+
+@dataclasses.dataclass
+class MenuSettings:
+    state_timeout_s: int = 3
+
+
+@dataclasses.dataclass
+class CreateAgentSettings:
+    empty_task: str = EMPTY_TASK
+    empty_max: int = 3
+
+
+@dataclasses.dataclass
+class NodesSettings:
+    agent_w: int = 336
+    agent_h: int = 485
+    tool_w: int = 220
+    tool_h: int = 293
+
+
+@dataclasses.dataclass
+class OperatorSettings:
+    allow_meta_edit: bool = True
+
+
+@dataclasses.dataclass
+class GuiSettings:
+    server: ServerSettings = dataclasses.field(default_factory=ServerSettings)
+    stream: StreamSettings = dataclasses.field(default_factory=StreamSettings)
+    limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
+    feed: FeedSettings = dataclasses.field(default_factory=FeedSettings)
+    menu: MenuSettings = dataclasses.field(default_factory=MenuSettings)
+    create_agent: CreateAgentSettings = dataclasses.field(default_factory=CreateAgentSettings)
+    nodes: NodesSettings = dataclasses.field(default_factory=NodesSettings)
+    operator: OperatorSettings = dataclasses.field(default_factory=OperatorSettings)
+
+
+#: Нижние (и верхние) границы таблицы §13: путь → (минимум, максимум | None).
+RANGES = (
+    ('server.port', 1, 65535),
+    ('stream.tick_ms', 50, None),
+    ('stream.ring_size', 16, None),
+    ('stream.session_buffer_max', 64 * 1024, None),
+    ('stream.write_timeout_s', 1, None),
+    ('limits.command_body_max', 4 * 1024, None),
+    ('limits.chunk_upload_max', 64 * 1024, None),
+    ('feed.keep_last', 0, None),
+    ('menu.state_timeout_s', 1, None),
+    ('create_agent.empty_max', 0, None),
+    ('nodes.agent_w', 1, None),
+    ('nodes.agent_h', 1, None),
+    ('nodes.tool_w', 1, None),
+    ('nodes.tool_h', 1, None),
+)
+
+
+def check(settings):
+    """Диапазоны таблицы §13 и форма списка пользователей; не по таблице — `ValueError` с путём ключа."""
+    for path, low, high in RANGES:
+        section, key = path.split('.')
+        value = getattr(getattr(settings, section), key)
+        if value < low or (high is not None and value > high):
+            bound = f'{low}–{high}' if high is not None else f'не меньше {low}'
+            raise ValueError(f'настройка [{section}].{key} = {value}: допустимо {bound}')
+    if bool(settings.server.tls_cert) != bool(settings.server.tls_key):
+        raise ValueError('настройки [server].tls_cert и [server].tls_key задаются парой: HTTPS нужен и сертификат, и ключ')
+    names = set()
+    for index, user in enumerate(settings.server.users):
+        if not user.name or not user.token:
+            raise ValueError(f'настройка [[server.users]] №{index + 1}: нужны и имя, и токен')
+        if user.name in names:
+            raise ValueError(f'настройка [[server.users]]: имя «{user.name}» повторяется')
+        names.add(user.name)
+    return settings
