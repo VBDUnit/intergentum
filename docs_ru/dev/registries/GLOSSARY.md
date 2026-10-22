@@ -131,7 +131,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_detect_text_encoding_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_files.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | kernel/kernel.py:658, kernel/modules/context.py:401, kernel/modules/protocol.py:101 |  |
 | `kernel_discard_effector_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/multimodal/manager.py:293 |  |
 | `kernel_discard_tool_atomic` | — | kernel/tools/manager.py:603 |  |
-| `kernel_drop_quarantine_atomic` | — | kernel/acts/manager.py:499 |  |
+| `kernel_drop_quarantine_atomic` | — | kernel/acts/manager.py:506 |  |
 | `kernel_effector_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:1188, kernel/modules/protocol.py:412, kernel/multimodal/manager.py:315 |  |
 | `kernel_emit_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:322, kernel/modules/context.py:527, kernel/modules/protocol.py:147 |  |
 | `kernel_emit_lazy_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:330, kernel/modules/context.py:531, kernel/modules/protocol.py:149 |  |
@@ -345,8 +345,8 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_unregister_public_function_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:272, kernel/modules/manager.py:1015, kernel/modules/protocol.py:47 |  |
 | `kernel_unregister_request_handler_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/channels/manager.py:597, kernel/modules/context.py:985, kernel/modules/protocol.py:325 |  |
 | `kernel_unregister_request_handlers_of_atomic` | — | kernel/channels/manager.py:612 |  |
-| `kernel_unshadow_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:473, kernel/modules/context.py:515, kernel/modules/protocol.py:145 |  |
-| `kernel_unshadow_all_of_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:487 |  |
+| `kernel_unshadow_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:480, kernel/modules/context.py:515, kernel/modules/protocol.py:145 |  |
+| `kernel_unshadow_all_of_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:494 |  |
 | `kernel_unsubscribe_all_of_atomic` | — | kernel/events/manager.py:301 |  |
 | `kernel_unsubscribe_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:279, kernel/modules/context.py:575, kernel/modules/protocol.py:167 |  |
 | `kernel_update_module_settings_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:251, kernel/modules/manager.py:895, kernel/modules/protocol.py:36 |  |
@@ -2102,7 +2102,7 @@ _канонические имена по именам арх-доков_
 - `kernel_delete_room_if_exists_long_atomic` — есть в коде (kernel/activities/manager.py:1531), нет в доках
 - `kernel_deserialize_first_non_atomic` — есть в коде (kernel/serialization/reader.py:303), нет в доках
 - `kernel_discard_tool_atomic` — есть в коде (kernel/tools/manager.py:603), нет в доках
-- `kernel_drop_quarantine_atomic` — есть в коде (kernel/acts/manager.py:499), нет в доках
+- `kernel_drop_quarantine_atomic` — есть в коде (kernel/acts/manager.py:506), нет в доках
 - `kernel_find_chunk_anywhere_long_atomic` — есть в коде (kernel/activities/manager.py:1312), нет в доках
 - `kernel_get_effector_atomic` — есть в коде (kernel/modules/context.py:1212, kernel/modules/protocol.py:424, kernel/multimodal/manager.py:339), нет в доках
 - `kernel_get_feed_state_atomic` — есть в коде (kernel/activities/manager.py:1630), нет в доках

@@ -5,7 +5,7 @@
 отказ по настройке (концепт 010 «Работа с файловой системой и блоки»; арх 040 §6.2; вердикт 1.6 п.7)."""
 import os
 
-from kernel.acts import KIND_WRAPPED
+from kernel.acts import KIND_BARE, KIND_WRAPPED
 from kernel.blocks import COLD, BlockLinkedFileError, BlockSourceError, BlockSwapFileError
 from tests._support import world
 from tests.contract.kernel.block_manager._support import (BlocksAsyncContractCase, THRESHOLD, as_module, payload)
@@ -15,6 +15,24 @@ GUARDED = ('fs.file.read', 'fs.file.write', 'fs.file.append', 'fs.file.rename', 
            'fs.file.session.open', 'fs.binary.read', 'fs.binary.write', 'fs.binary.append', 'fs.binary.patch',
            'fs.binary.probe', 'fs.binary.hash', 'fs.binary.scan_signature', 'fs.binary.check_filled',
            'fs.binary.stream_read.begin', 'fs.binary.stream_write.begin', 'fs.file.read_async', 'fs.file.write_async')
+
+
+def passthrough_read(path, *, original):
+    """Затеняющее тело «как есть»: путь — оригиналу ядра целиком (с его обёрткой)."""
+    return original(path)
+
+
+async def passthrough_read_async(path, *, original):
+    return await original(path)
+
+
+def passthrough_wrapper(path, *, call_body, raise_external_touched, original):
+    """Маршрутизатор затенителя: реальный путь — оригинал ядра целиком из обёртки, своё тело не зовётся."""
+    return original(path)
+
+
+def own_body(path):
+    return b'virtual'
 
 
 class FsIntegrationTest(BlocksAsyncContractCase):
@@ -57,6 +75,29 @@ class FsIntegrationTest(BlocksAsyncContractCase):
         self.assertEqual(bytes(await kernel.blocks.kernel_read_block_async(block, 0, 1000)), payload(1000))
         use = kernel.blocks.kernel_is_file_used_by_block_atomic(swap_path)
         self.assertEqual((use.used, use.kind), (True, 'swap'))
+        self.assert_no_warnings(kernel)
+
+    async def test_swap_file_stays_closed_through_a_shadow(self):
+        """Находка 22.10: затенение подставляло затенителю голое тело акта ядра, и обёртка ядра (защита своп-файла)
+        пропадала у всех потребителей. Оригинал — акт целиком: из тела и из обёртки затенителя своп закрыт."""
+        kernel = self.make_blocks_kernel()
+        block = kernel.blocks.kernel_create_block_from_bytes_atomic(payload(1000))
+        await kernel.blocks.kernel_request_temperature_async(block, COLD)
+        swap_path = self.swap_path_of(block)
+        with as_module('shadowy'):
+            kernel.acts.kernel_shadow_act_atomic('fs.file.read', passthrough_read, kind=KIND_BARE)
+            kernel.acts.kernel_shadow_act_atomic('fs.file.read_async', passthrough_read_async, kind=KIND_BARE)
+            kernel.acts.kernel_shadow_act_atomic('fs.binary.probe', own_body, wrapper=passthrough_wrapper)
+        with as_module('user'):
+            get = kernel.acts.kernel_get_act_atomic
+            with self.assertRaises(BlockSwapFileError):
+                get('fs.file.read').run(swap_path)
+            with self.assertRaises(BlockSwapFileError):
+                await get('fs.file.read_async').run_async(swap_path)
+            with self.assertRaises(BlockSwapFileError):
+                get('fs.binary.probe').run(swap_path)
+            plain = self.write_file('plain.bin', b'hello')
+            self.assertEqual(get('fs.file.read').run(plain).value, b'hello', 'обычный файл читается сквозь затенение')
         self.assert_no_warnings(kernel)
 
     async def test_link_on_swap_file_is_refused(self):
