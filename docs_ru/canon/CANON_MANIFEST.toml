@@ -4,7 +4,7 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "48bc56086cf6ec387db24d3d1d52c496"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "d880e362fc8a67c7d231a89c90aef452"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "a36abd4016a418407e868542abd0f93c"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "38dbaaab9ed13babcc8eea261f40c5f3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "a10fa791606d395276158625b060bc81"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "c9c2aa15b14fc7280173a22a40780c16"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "85a58c4271be11ed3d505c3adce2106d"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "5b39d67fb5ff8278094fecc5af04c477"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "ebb4d7eee2a164aeaf7c5a4ee793be22"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "86838aa6bac93848d20ebe45c5348489"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "4470d059660b18e9941bd70d1cb97a06"
@@ -75,10 +75,10 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "c613167c95f187219918f5ecc3fa56e3"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "56b9bebcdd4e7d3a15b3d3073b0cc3b2"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "441f525c9543aef84cf2e0158ea0e5f5"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "d527c1d35a77b986fa1eebcbe9d0fa2a"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "99efaa5acd7919881a43e67b6a49d905"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "184f8c3523f81bfbb403d05b285aeecf"
-"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "b50fc027358a92cd0665d1a4515873f2"
+"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "b3cedcfb92e3ccaa249de1d8816881c7"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "7396268dc0b5ff4ab4d5cba14e7f2840"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "8c75fbcec682fec4aff28bd4850a8fa2"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "8350b6f571a7d5a82fab8e95bf92808c"
@@ -123,7 +123,7 @@
 "docs_ru/canon/concept/modules/concept_module_files.md" = "50a56301355ac2591ef7057d0c0a6f9b"
 "docs_ru/canon/concept/modules/concept_module_forwarding.md" = "7d9eb52b21c7e3a355ffbf0f306bddf4"
 "docs_ru/canon/concept/modules/concept_module_graphs.md" = "2c47b008fbfab28e35aa3a66ca4f6be5"
-"docs_ru/canon/concept/modules/concept_module_gui.md" = "9f146d825b4779a97fca9ecbc61f82ef"
+"docs_ru/canon/concept/modules/concept_module_gui.md" = "5e0dadde51a4b259a6a10b4e6c847429"
 "docs_ru/canon/concept/modules/concept_module_hints.md" = "f57d91028b842d6312ee04edeefda7b7"
 "docs_ru/canon/concept/modules/concept_module_idle_guard.md" = "6d3f26b9aa3f7e0abb6716faf992da90"
 "docs_ru/canon/concept/modules/concept_module_images.md" = "0d9ddd82a406f2b3b3c30666091a9553"
@@ -571,4 +571,9 @@ files = 152
 [[history]]
 date = "2026-10-22"
 verdict = "GUI (письма сессии фронтенда 22.10, К-Г9): палитры — договор gui_palette_items/targets/drop, вызовы лентой GUI по очереди, $N — id рождённой активности, «уже было» — tool_noop (Г, белый список пересылки), смена набора — публичное событие palette_items_changed модуля-владельца; скан .gui в init и по all_modules_loaded_atomic; о себе и субтитры (about.toml, subtitles/); свой вид ноды — замысел; справочник разметки #@ — appendix_gui_settings_markup.md, override снят; секреты в браузер не уходят — маска модуля gui, при записи маска = не менять; новые тулы бросков load_skill_for(_interroom), assign_role_interroom, идемпотентность assign_role; карта вкладов модулей в GUI по арх-докам модулей — вердикты архитектора 22.10"
+files = 153
+
+[[history]]
+date = "2026-10-22"
+verdict = "«Завершить немедленно» в GUI — прямая ручка ядра kernel_delete_activity_async из модуля gui, тул сноса запрещён (сознательное исключение из «всё есть тул» ради безопасности); «Заблокировать все права» — в TODO распознавателя (возможно deny по шаблону *), из вклада ролей снято; таймауты load_skill_for 95, load_skill_for_interroom 300 — вердикты архитектора 22.10"
 files = 153
