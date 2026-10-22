@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд TyphonLight: пауза мира, рестарт тула после снимка, крах воркера, отзывчивость системы, пока песочница
 считает (ТЗ §13 п.8–10)."""
+import asyncio
 import os
 import signal
 import time
@@ -78,6 +79,38 @@ class CrashAndResponsivenessTest(TyphonStandCase):
         total = time.monotonic() - started
         self.assertGreater(total, 1.0, 'скрипт должен считать заметно дольше одного шага наблюдения')
         self.assertLess(max(gaps), 0.5, f'цикл событий стоял {max(gaps):.2f} с, пока песочница считала')
+
+
+class DoorWaitTest(TyphonStandCase):
+    """Ожидание с пределом двери хоста — в задаче вызывающего, срок стережёт сторож хоста (выгружающемуся модулю ядро
+    новых задач не даёт)."""
+
+    async def test_deadline_raises_timeout_and_the_task_lives_on(self):
+        door = self.module_state.HOST
+        with self.assertRaises(TimeoutError):
+            await door.wait_for(door.sleep(30), 1)
+        await asyncio.sleep(0)                      # отмена снята: следующая точка ожидания не падает
+        self.assertEqual(asyncio.current_task().cancelling(), 0)
+        self.assertEqual(await door.wait_for(asyncio.sleep(0, result='done'), 5), 'done')
+
+    async def test_parallel_waits_keep_their_own_deadlines(self):
+        door = self.module_state.HOST
+
+        async def short():
+            with self.assertRaises(TimeoutError):
+                await door.wait_for(door.sleep(30), 1)
+            return 'short'
+
+        async def long():
+            return await door.wait_for(door.sleep(2), 20)
+
+        self.assertEqual(await asyncio.gather(short(), long()), ['short', None])
+        self.assert_no_warnings(self.kernel)
+
+    async def test_shutdown_after_a_call_is_quiet(self):
+        await self.answer('calculate', expression='6 * 7')
+        await self.kernel.kernel_shutdown_async(0)
+        self.assert_no_warnings(self.kernel)
 
 
 if __name__ == '__main__':
