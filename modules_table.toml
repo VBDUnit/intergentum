@@ -152,3 +152,19 @@ critical = true
 "texts.py" = "097d7064b555c8643a2391b448040c96"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/catalog.py" = "8bee42eaf3bff5117ff9c83aae3b4017"
+
+[roles]
+critical = true
+
+[roles.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"assertions/names.py" = "484c46487d05a2fdd97b752654aeec33"
+"catalog.py" = "96be0a800d7de3b96bcaf4fdfb569b25"
+"main.py" = "a3f7068bd80a1077ba7877bdc7b225aa"
+"names.py" = "8f64ab91a648f68634c3aabf4309b2de"
+"public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"public/api.py" = "d3283eb6b9d5f43a023c90f92259d3eb"
+"rolefile.py" = "a5e6bd8767a2a5b53a1959996aea6ec6"
+"schema.py" = "7938b22c1855634716c4a1592477fbaf"
+"state.py" = "5750472784651fcbca59b959a2a6cc76"

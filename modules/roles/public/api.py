@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Публичные функции модуля ролей (ТЗ 2.5 §2.11; арх модуля §8): имя роли по конвенции и поиск ролей.
+
+Функции имени — атомарно-быстрые и чистые (разбор короткой строки): соседям не нужно ни считать точки в имени роли
+самим, ни знать конвенцию. `roles_list` — асинхронная: поиск читает диск при каждом вызове."""
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
+from modules.roles import catalog, names, state
+
+
+def roles_name_depth(name):
+    """Уровень вложенности имени роли (число точек); не имя — `ValueError`."""
+    return names.depth(name)
+
+
+def roles_name_chain(name):
+    """Полные имена предков и самого имени, от верхнего; не имя — `ValueError`."""
+    return names.chain(name)
+
+
+def roles_name_is_valid(name):
+    """Имя роли по конвенции."""
+    return names.is_valid(name)
+
+
+async def roles_list(search_working_dir):
+    """Роли с диска: кортеж (адрес, источник, путь, названия, описание); рабочая папка — при включённой настройке и
+    `search_working_dir`."""
+    found = await catalog.scan_async(state.CTX, bool(search_working_dir))
+    return tuple((entry.address, entry.source, entry.path, dict(entry.titles), dict(entry.description))
+                 for entry in found.roles)
+
+
+FUNCTIONS = (
+    ('roles_name_depth', roles_name_depth, FUNCTION_ATOMIC,
+     'Уровень вложенности имени роли — число точек в нём; не имя роли — ValueError.'),
+    ('roles_name_chain', roles_name_chain, FUNCTION_ATOMIC,
+     'Полные имена предков имени роли и само имя, от верхнего: a.b.c → (a, a.b, a.b.c); не имя роли — ValueError.'),
+    ('roles_name_is_valid', roles_name_is_valid, FUNCTION_ATOMIC,
+     'Имя роли по конвенции: сегменты через точку, сегмент — латиница, цифры и «_», первый символ не цифра.'),
+    ('roles_list', roles_list, FUNCTION_ASYNC,
+     'Роли с диска (.roles модулей и, по настройке и просьбе, рабочей папки): кортеж (адрес, источник, путь, '
+     'названия, описание); коллизия двух модулей — адрес «модуль:имя».'),
+)

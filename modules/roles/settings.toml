@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль ролей (архитектура модуля roles §13; ТЗ 2.5 §2.12).
+
+[module]
+name = "roles"
+priority = 509
+
+[scan]
+#@ title = { ru = "Искать роли в рабочей папке", en = "Search roles in the working folder" }
+#@ help = { ru = "Папка .roles в рабочей папке системы. Выключено по умолчанию: роль оттуда — права, которые мог написать любой, кто пишет в рабочую папку.", en = "The .roles folder in the system working folder. Off by default: a role from there is rights anyone who can write to the working folder could have written." }
+#@ default = false
+include_working_dir = false
+
+[search]
+#@ title = { ru = "Лимит поиска агентов по роли", en = "Agent search limit by role" }
+#@ help = { ru = "Сколько агентов отдаёт поиск по роли, если вызывающий не назвал лимит.", en = "How many agents a search by role returns when the caller names no limit." }
+#@ default = 20
+max_results = 20
+
+[grouping]
+#@ title = { ru = "Бюджет набора роли, токенов", en = "Role set budget, tokens" }
+#@ help = { ru = "Набор сообщений роли больше этого — предупреждение оператору.", en = "A role message set larger than this warns the operator." }
+#@ default = 9050
+token_budget = 9050
+
+[taboo]
+#@ title = { ru = "Табу внешней среды само", en = "External taboo automatically" }
+#@ help = { ru = "Тул без флага внешнего взаимодействия получает в праве соблюдённое табу external сам.", en = "A tool without the external interaction flag gets the kept taboo external in its right automatically." }
+#@ default = false
+auto_external = false
+#@ title = { ru = "Запрет смертельной триады", en = "Deny the lethal triad" }
+#@ help = { ru = "Если для каждого из трёх табу в роли есть тул, который его нарушает, роль не собирается.", en = "If for each of the three taboos the role has a tool breaking it, the role is not built." }
+#@ default = false
+deny_lethal_triad = false
+
+[descriptions]
+#@ title = { ru = "Язык описаний для модели", en = "Description language for the model" }
+#@ help = { ru = "На каком языке описания тулов и аргументов уходят в сообщения-права и анонсы ролей; нет перевода — английский.", en = "Language of tool and argument descriptions in right messages and role announces; no translation means English." }
+#@ default = "en"
+inference_language = "en"
+
+[render]
+#@ title = { ru = "Ненайденный ключ в прозе роли", en = "Missing key in role prose" }
+#@ help = { ru = "keep — оставить как есть и предупредить оператора; error — роль не собирается.", en = "keep leaves it as is and warns the operator; error refuses to build the role." }
+#@ values = ["keep", "error"]
+#@ default = "keep"
+missing_policy = "keep"
