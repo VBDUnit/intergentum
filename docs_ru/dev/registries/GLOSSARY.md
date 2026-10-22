@@ -7,7 +7,7 @@
 | Функции ядра | 322 |
 | Классы ядра | 30 |
 | Глобальные переменные ядерного сегмента | 5 |
-| Акты внешнего взаимодействия | 131 |
+| Акты внешнего взаимодействия | 132 |
 | Утверждения | 202 |
 | Эффекторы | 37 |
 | Тулы | 241 |
@@ -453,12 +453,6 @@ _`домен.объект.операция`_
 | `fs.file.session.truncate` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `fs.file.session.write` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `fs.file.write` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
-| `fs.volume.create` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
-| `fs.volume.delete` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
-| `fs.volume.dump` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
-| `fs.volume.format` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
-| `fs.volume.restore` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
-| `fs.volume.update` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `global_settings.toml` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `hw.audio.play` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md, docs_ru/canon/architecture/modules/architecture_module_peripherals.md | — |  |
 | `hw.camera.capture` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md, docs_ru/canon/architecture/modules/architecture_module_peripherals.md | — |  |
@@ -539,6 +533,13 @@ _`домен.объект.операция`_
 | `sys.time.local` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `sys.time.monotonic` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `sys.time.now` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `vdisk.fs.copy_in` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `vdisk.fs.copy_out` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `vdisk.volume.create` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `vdisk.volume.delete` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `vdisk.volume.dump` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `vdisk.volume.list` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
+| `vdisk.volume.load` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `watch.add` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `watch.begin` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |
 | `watch.finish` | docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md | — |  |

@@ -408,12 +408,6 @@ act = [
     "fs.file.session.truncate",
     "fs.file.session.write",
     "fs.file.write",
-    "fs.volume.create",
-    "fs.volume.delete",
-    "fs.volume.dump",
-    "fs.volume.format",
-    "fs.volume.restore",
-    "fs.volume.update",
     "global_settings.toml",
     "hw.audio.play",
     "hw.camera.capture",
@@ -494,6 +488,13 @@ act = [
     "sys.time.local",
     "sys.time.monotonic",
     "sys.time.now",
+    "vdisk.fs.copy_in",
+    "vdisk.fs.copy_out",
+    "vdisk.volume.create",
+    "vdisk.volume.delete",
+    "vdisk.volume.dump",
+    "vdisk.volume.list",
+    "vdisk.volume.load",
     "watch.add",
     "watch.begin",
     "watch.finish",
@@ -2007,7 +2008,7 @@ module = [
 kernel_function = 322
 kernel_class = 30
 global_variable = 5
-act = 131
+act = 132
 assertion = 202
 effector = 37
 tool = 241
