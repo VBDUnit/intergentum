@@ -13,7 +13,7 @@
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "4ed7155722de3972eca03d47d7ebf2fd"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
 "docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "e85d7ee262796b440abcfc6cfb6d5d12"
-"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "89aeb913451492ed45059368894cd93d"
+"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "120bc5f684fb7ca102f2efe1b872f4db"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "e3865ad442a814bd7c9eb3e2dac4360d"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "667ce3bd9f1db3bfdb4a32312b2c0720"
@@ -53,7 +53,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "f825bf7716287415bbcd8503367b0755"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "8a3895a4e04ad67cb595c5e3d5008403"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "669a2365a59950f4c45f110d9ed18230"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "a10fa791606d395276158625b060bc81"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "893219db06ba12bd094152f0fdb43c0c"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "c9c2aa15b14fc7280173a22a40780c16"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "5b39d67fb5ff8278094fecc5af04c477"
@@ -576,4 +576,9 @@ files = 153
 [[history]]
 date = "2026-10-22"
 verdict = "«Завершить немедленно» в GUI — прямая ручка ядра kernel_delete_activity_async из модуля gui, тул сноса запрещён (сознательное исключение из «всё есть тул» ради безопасности); «Заблокировать все права» — в TODO распознавателя (возможно deny по шаблону *), из вклада ролей снято; таймауты load_skill_for 95, load_skill_for_interroom 300 — вердикты архитектора 22.10"
+files = 153
+
+[[history]]
+date = "2026-10-22"
+verdict = "Модуль файлов: фраза агенту без «это не настоящие файлы» (не врём, но и не говорим правду); раскладка пакета по канону 060; акты томов vdisk.* в 041_builtin вместо fs.volume.*; свои акты fs.known_dir.get и fs.link.read, ссылка §12; виртуальные диски не видны комнатам в контейнерах; файл без расширения — метка __missing_extension__ — вердикты архитектора 22.10"
 files = 153
