@@ -33,6 +33,24 @@ critical = true
 "tools/wait.py" = "db3930d5aee7f8e694a91f43c9ea3f87"
 "wildcards.py" = "060404016d892bdd59fad3a06a5e862d"
 
+[files]
+critical = true
+
+[files.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"acts/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"acts/known_dir.py" = "274d9348ebc50ff55ab1eb152e3261a8"
+"acts/links.py" = "8d17867e82dba876c814931e0dff7421"
+"acts/shadow.py" = "347fd40ec028e1abd3d580747506c316"
+"feed.py" = "14e964116c12125e77fb9cd4d7ca8ee8"
+"main.py" = "6b7d7b49ae271edf49dfc9f7e3c77bcf"
+"os_errors.py" = "f712daac1b4a314bde6b1ace0c0fcd7b"
+"public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"public/api.py" = "0bf1577f1a3afa5c47fd0315945d3dac"
+"router.py" = "aa33c47b97f7bd9d540c462d833f1777"
+"schema.py" = "1828d9fb426fb62074e9d6ec09e0da64"
+"state.py" = "5f6996cd82bce57ba0f0a0ed5ebfa01e"
+
 [forwarding]
 critical = true
 

@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль работы с файлами (архитектура модуля files §13). Заход 1: затенение fs-актов, лентовые точки, рабочая папка.
+
+[module]
+name = "files"
+# Раньше других: подменённые файловые акты нужны всем, кто ходит в файлы с первой минуты (роли, навыки, скрипты).
+priority = 100
+
+[working_dir]
+#@ title = { ru = "Рабочая папка агентов", en = "Agents working folder" }
+#@ help = { ru = "Абсолютный путь. Пусто — папка agent_system_workspace в «Документах» пользователя.", en = "Absolute path. Empty means the agent_system_workspace folder in the user's Documents." }
+#@ default = ""
+override = ""
+#@ title = { ru = "Имя папки по умолчанию в «Документах»", en = "Default folder name in Documents" }
+#@ default = "agent_system_workspace"
+default_name = "agent_system_workspace"
+
+[feed_projection]
+#@ title = { ru = "Группа пересылки для /mnt/results", en = "Forward group for /mnt/results" }
+#@ help = { ru = "Заголовок, под которым положенное в /mnt/results доедет до вызвавшего.", en = "Heading under which what is put into /mnt/results reaches the caller." }
+#@ default = "Результаты"
+default_group = "Результаты"
+
+# Лентовые точки (арх §13 `[feed_projection].points`): какая лента, префикс, доступ, какие чанки видны, что делать
+# при записи. Лямбд нет — только данные, которые переваривают акты.
+[[feed_projection.points]]
+path = "/mnt/feed"
+activity = "emitter"
+access = "ro"
+chunk_types = "binary"
+visible_when = "any"
+visible_key = ""
+on_write = "none"
+
+[[feed_projection.points]]
+path = "/mnt/temp"
+activity = "current"
+access = "rw"
+chunk_types = "binary"
+visible_when = "absent"
+visible_key = "forward_group"
+on_write = "unset"
+
+[[feed_projection.points]]
+path = "/mnt/results"
+activity = "current"
+access = "rw"
+chunk_types = "binary"
+visible_when = "present"
+visible_key = "forward_group"
+on_write = "set_group"
+
+[safety]
+#@ title = { ru = "Запрет записи в папки на точку", en = "Forbid writing into dot folders" }
+#@ help = { ru = "Запись и правка там, где в пути есть папка с именем на точку (.git, .skills, .venv), отклоняется.", en = "Writing and editing where the path has a folder named with a leading dot (.git, .skills, .venv) is refused." }
+#@ default = true
+deny_dot_write = true
+
+[real_fs]
+#@ title = { ru = "Только виртуальные носители", en = "Virtual drives only" }
+#@ help = { ru = "Включено — обращения к настоящим дискам отклоняются; работают лентовые точки и виртуальные диски.", en = "When on, access to real drives is refused; feed points and virtual drives work." }
+#@ default = false
+deny_real = false
+
+[canonize]
+#@ title = { ru = "Потолок развёртки ссылок", en = "Link expansion ceiling" }
+#@ help = { ru = "Сколько ссылок подряд разворачивается при канонизации пути; петля ссылок гибнет на потолке. От 1 до 255.", en = "How many links in a row are expanded while canonizing a path; a link loop stops at the ceiling. From 1 to 255." }
+#@ default = 40
+max_link_depth = 40
+
+[feed_io]
+#@ title = { ru = "Окно чтения вложения, байт", en = "Attachment read window, bytes" }
+#@ help = { ru = "Тело большого вложения читается окнами такого размера и в память целиком не поднимается.", en = "A large attachment body is read in windows of this size and is never lifted into memory whole." }
+#@ default = 1048576
+window_bytes = 1048576
+#@ title = { ru = "Потолок вложения для правки целиком, байт", en = "Ceiling of an attachment edited whole, bytes" }
+#@ help = { ru = "Дописывание и замена диапазона во вложении собирают новое тело в памяти; больше — отказ «файл слишком велик».", en = "Appending and patching an attachment build the new body in memory; larger ones are refused as too large." }
+#@ default = 268435456
+max_edit_bytes = 268435456
+#@ title = { ru = "Повторы правки при параллельной правке ленты", en = "Edit retries on concurrent feed edits" }
+#@ help = { ru = "Сколько раз правка файла лентовой точки повторяется, если ту же ленту в этот миг правит кто-то ещё. От 1 до 10000.", en = "How many times an edit of a feed point file is retried when someone else edits the same feed at that moment. From 1 to 10000." }
+#@ default = 64
+conflict_retries = 64
