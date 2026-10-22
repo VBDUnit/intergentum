@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Опора стенда модуля ролей (ТЗ 2.5 §7): настоящее ядро с менеджером тулов, настоящий модуль `modules/roles` и
-модуль-полка `role_shelf` с папкой `.roles` — их загружают явной дверью из набора (копии папок — одна на процесс
+модуль-полка `role_shelf` с папкой `.roles`, поддельный инференс (`inference_adjust`) и копия настоящего
+распознавателя (разбор права) — их загружают явной дверью из набора (копии папок — одна на процесс
 тестов: пакет `modules.roles` живёт в процессе один раз, правило менеджера модулей). Файлы ролей тест пишет в полку и в
 рабочую папку сам: поиск ролей читает диск заново при каждом вызове.
 
@@ -158,6 +159,7 @@ def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
     return None
 '''
 INFERENCE = 'inference'
+RECOGNIZER = 'recognizer'
 
 
 def module_set():
@@ -167,6 +169,9 @@ def module_set():
         folder = tempfile.mkdtemp(prefix='fmaos-roles-')
         atexit.register(shutil.rmtree, folder, True)
         shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        # Настоящий распознаватель: разбор права — его публичная функция (вкладка «Права»; решение 22.10).
+        shutil.copytree(os.path.join(ROOT, 'modules', RECOGNIZER), os.path.join(folder, RECOGNIZER),
+                        ignore=shutil.ignore_patterns('__pycache__', 'tests'))
         shelf = os.path.join(folder, SHELF)
         os.makedirs(os.path.join(shelf, '.roles'))
         with open(os.path.join(shelf, 'main.py'), 'w', encoding='utf-8') as handle:

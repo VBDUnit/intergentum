@@ -215,6 +215,8 @@ critical = true
 
 [roles.files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+".gui/activity_settings/rights.toml" = "ed858bcb4a08691d3147d405cff133a8"
+".gui/palettes/roles.toml" = "bd1aea0b958572f7fd038a49c6692a3b"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/names.py" = "484c46487d05a2fdd97b752654aeec33"
 "build/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -230,8 +232,9 @@ critical = true
 "main.py" = "9ac9e92c0b7dcfb5b0127ebd149a0fa1"
 "names.py" = "8f64ab91a648f68634c3aabf4309b2de"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"public/api.py" = "c68cd6c41c7c6387e7ddb0021fed059c"
+"public/api.py" = "373a2e18ae6dc3207fccddb4cf486c63"
 "public/describe.py" = "8a2123c575544ab97add867eb73c4965"
+"public/gui.py" = "7fc00fb3bec156e9d356a432358c30ac"
 "rolefile.py" = "632b089c05c2c5f0877a4fe5b8305080"
 "schema.py" = "cbdebaaebacc886d43b0dbf9cebd3a6d"
 "state.py" = "7e5a8d600c458a36bde81a644d012cd1"

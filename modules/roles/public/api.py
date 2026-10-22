@@ -6,7 +6,7 @@
 самим, ни знать конвенцию. `roles_list` — асинхронная: поиск читает диск при каждом вызове."""
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.roles import catalog, install, names, state
-from modules.roles.public import describe
+from modules.roles.public import describe, gui
 from modules.roles.build import assemble
 
 
@@ -71,6 +71,8 @@ FUNCTIONS = (
     ('get_tool_description_variable_value', describe.get_tool_description_variable_value, FUNCTION_NON_ATOMIC,
      'Резолвер подстановок в описаниях тулов модуля ролей (конвенция 060): role_announces — роли, разрешённые '
      'ограничением аргумента role права, адрес и описание.'),
+    *((name, function, FUNCTION_ASYNC, 'Договор с модулем GUI (арх gui §8): палитра «Роли» и вкладка «Права».')
+      for name, function in gui.FUNCTIONS),
     ('roles_set', roles_set, FUNCTION_ASYNC,
      'Собрать роль (имя или абсолютный путь в папке модуля) и поставить её активности одной атомарной операцией: '
      'все сообщения прежней роли заменяются набором → (имя, путь).'),
