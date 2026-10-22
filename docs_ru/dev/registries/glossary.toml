@@ -155,7 +155,6 @@ kernel_function = [
     "kernel_get_effector_atomic",
     "kernel_get_effectors_atomic",
     "kernel_get_emitter_atomic",
-    "kernel_get_environment_diff_atomic",
     "kernel_get_error_counters_atomic",
     "kernel_get_event_kinds_atomic",
     "kernel_get_feed_generations_atomic",
@@ -409,12 +408,6 @@ act = [
     "fs.file.session.truncate",
     "fs.file.session.write",
     "fs.file.write",
-    "fs.volume.create",
-    "fs.volume.delete",
-    "fs.volume.dump",
-    "fs.volume.format",
-    "fs.volume.restore",
-    "fs.volume.update",
     "global_settings.toml",
     "hw.audio.play",
     "hw.camera.capture",
@@ -495,6 +488,13 @@ act = [
     "sys.time.local",
     "sys.time.monotonic",
     "sys.time.now",
+    "vdisk.fs.copy_in",
+    "vdisk.fs.copy_out",
+    "vdisk.volume.create",
+    "vdisk.volume.delete",
+    "vdisk.volume.dump",
+    "vdisk.volume.list",
+    "vdisk.volume.load",
     "watch.add",
     "watch.begin",
     "watch.finish",
@@ -761,6 +761,7 @@ tool = [
     "archive_tree",
     "ask_user",
     "assign_role",
+    "assign_role_interroom",
     "calculate",
     "calculate_file_hash",
     "cancel_wait",
@@ -895,6 +896,7 @@ tool = [
     "listen_audio",
     "load_older",
     "load_skill",
+    "load_skill_for",
     "mail_mirror",
     "mark_email",
     "markitdown",
@@ -1210,7 +1212,6 @@ event_module = [
     "all_modules_loaded_atomic",
     "before_kernel_delete_activity_atomic",
     "module_unloading_atomic",
-    "snapshot_environment_changed_non_atomic",
     "snapshot_loaded_atomic",
     "tool_activity_finished_atomic",
     "tool_activity_restoring_atomic",
@@ -2004,16 +2005,16 @@ module = [
 ]
 
 [counts]
-kernel_function = 323
+kernel_function = 322
 kernel_class = 30
 global_variable = 5
-act = 131
+act = 132
 assertion = 202
 effector = 37
-tool = 239
+tool = 241
 event_semantic = 44
 event_derived = 157
-event_module = 18
+event_module = 17
 meta_key = 83
 setting = 439
 notification = 209

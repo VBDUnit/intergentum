@@ -6,7 +6,14 @@
 и кадр «акт» → 3 гейт З-10 → 4 граница входа → 5 событие «перед» (вето, подмена) → 6 обёртка/тело с
 карантином и `external_touched` → 7 граница выхода → 8 событие «после» (вето, подмена) → 9 возврат со
 сведениями. Голый акт — обёрнутый с тождественной обёрткой; атомарный — тот же конвейер плюс сторож
-честности. Затенение подставляет телу оригинал (0 или 1 вызов) и меняет владельца, паспорт — от оригинала.
+честности.
+
+Затенение (концепт 041 «Затенение актов»: как override виртуального метода) ставит поверх акта ядра слой модуля и
+меняет владельца; паспорт — от оригинала. Оригинал — акт ядра ЦЕЛИКОМ: его обёртка (если есть) и тело, как при
+незатенённом вызове тем же вызывающим (как `base.Method()` — с тем же `this`). Звать его можно из обёртки и из тела
+затеняющего — 0 или 1 раз на вызов в сумме. Вызов оригинала — внутренность акта: вторых событий, проверок скоупа и
+блокировки нет; флаг «внешний мир затронут» оригинала переходит наружу; исключение, вылетевшее из оригинала, судится
+по владельцу оригинала, а не затенителя.
 """
 import asyncio
 import inspect
@@ -29,12 +36,27 @@ _TRIVIAL_RESULTS = frozenset((int, float, bool, type(None)))
 #: Имена параметров, которые конвейер подставляет телу по объявлению в сигнатуре (не глобальной переменной).
 QUARANTINE_PARAMETER = 'quarantine'
 ORIGINAL_PARAMETER = 'original'
+#: Метка на исключении, вылетевшем из оригинала затенённого акта: оно уже рассужено по владельцу оригинала (честный
+#: отказ ядра или доклад поломки ядра), и граница затеняющего его повторно не судит.
+_JUDGED_BY_ORIGINAL = '_fmaos_judged_by_original'
 
 
 def wants_parameter(fn, name):
     """Есть ли у функции параметр `name` (позиционный или только-ключевой) — по объекту кода, без `inspect`."""
     code = fn.__code__
     return name in code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]
+
+
+def accepts_keyword(fn, name):
+    """Принимает ли вызываемое ключевой параметр `name` — для обёрток (бывают `functools.partial`, у них нет
+    `__code__`); зовётся один раз при затенении, не на горячем пути."""
+    try:
+        parameters = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    parameter = parameters.get(name)
+    return parameter is not None and parameter.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                                                        inspect.Parameter.KEYWORD_ONLY)
 
 
 
@@ -44,9 +66,9 @@ def _kernel_defined(error):
     return type(error).__module__.split('.', 1)[0] in ('kernel', 'sync')
 
 class _Shadow:
-    """Слой затенения: чьё тело стоит поверх оригинала и что ему подставлять."""
+    """Слой затенения: чьи обёртка и тело стоят поверх оригинала и что им подставлять."""
 
-    __slots__ = ('owner', 'body', 'wrapper', 'kind', 'wants_original', 'wants_quarantine')
+    __slots__ = ('owner', 'body', 'wrapper', 'kind', 'wants_original', 'wrapper_wants_original', 'wants_quarantine')
 
     def __init__(self, owner, body, wrapper, kind):
         self.owner = owner
@@ -54,6 +76,7 @@ class _Shadow:
         self.wrapper = wrapper
         self.kind = kind
         self.wants_original = wants_parameter(body, ORIGINAL_PARAMETER)
+        self.wrapper_wants_original = wrapper is not None and accepts_keyword(wrapper, ORIGINAL_PARAMETER)
         self.wants_quarantine = wants_parameter(body, QUARANTINE_PARAMETER)
 
 
@@ -202,46 +225,89 @@ class ExternalAct:
     def _quarantine_owner(self):
         return self._shadow.owner if self._shadow is not None else self._owner
 
-    def _make_original(self):
-        """Ссылка на оригинальное тело для затеняющего: 0 или 1 вызов, второй — ошибка протокола."""
-        state = [False]
-        act = self
+    def _own_kwargs(self):
+        """Подстановки телу собственного слоя акта (оригинала): карантин его владельца."""
+        if self._body_wants_quarantine:
+            return {QUARANTINE_PARAMETER: self._manager._quarantine_for(self._owner, self.visibility == PRIVATE)}
+        return None
 
-        def original(*args):
-            if state[0]:
-                raise ActProtocolError(f'затеняющее тело акта «{act.name}» позвало оригинал второй раз: '
-                                       f'оригинал зовётся 0 или 1 раз (арх 041 §3.1)')
-            state[0] = True
-            kwargs = {}
-            if act._body_wants_quarantine:
-                kwargs[QUARANTINE_PARAMETER] = act._manager._quarantine_for(act._owner, act.visibility == PRIVATE)
-            return act._body(*args, **kwargs)
-        return original
-
-    def _body_kwargs(self):
-        shadow = self._shadow
-        if shadow is None:
-            if self._body_wants_quarantine:
-                return {QUARANTINE_PARAMETER: self._manager._quarantine_for(self._owner, self.visibility == PRIVATE)}
-            return None
+    def _shadow_kwargs(self, shadow, original):
+        """Подстановки телу затеняющего слоя: карантин затенителя и оригинал — по объявлению в сигнатуре тела."""
         kwargs = {}
         if shadow.wants_quarantine:
             kwargs[QUARANTINE_PARAMETER] = self._manager._quarantine_for(shadow.owner, self.visibility == PRIVATE)
         if shadow.wants_original:
-            kwargs[ORIGINAL_PARAMETER] = self._make_original()
+            kwargs[ORIGINAL_PARAMETER] = original
         return kwargs or None
 
-    def _current_body(self):
-        return self._shadow.body if self._shadow is not None else self._body
+    def _make_original(self, touched):
+        """Оригинал для затеняющего слоя (концепт 041 «Затенение актов»): акт ядра целиком — его обёртка и тело, как
+        при незатенённом вызове тем же вызывающим. Один объект на вызов затеняющего: обёртка и тело затеняющего зовут
+        его 0 или 1 раз в сумме, второй вызов — ошибка протокола. Флаг «внешний мир затронут» оригинала пишется в
+        `touched[0]`. Синхронного акта оригинал синхронный, асинхронного — корутина."""
+        state = [False]
+        act = self
+        manager = self._manager
 
-    def _current_wrapper(self):
-        return self._shadow.wrapper if self._shadow is not None else self._wrapper
+        def enter():
+            if state[0]:
+                raise ActProtocolError(f'затеняющий слой акта «{act.name}» позвал оригинал второй раз: оригинал '
+                                       f'зовётся 0 или 1 раз на вызов (концепт 041 «Затенение актов»)')
+            state[0] = True
+
+        def failed(error):
+            # Исключение из оригинала судится по его владельцу: честный отказ ядра — ответ, поломка кода ядра —
+            # доклад на ядро; затенитель за чужой код не отвечает. Метка — чтобы граница затеняющего не судила снова.
+            act._judge(error, act._owner)
+            try:
+                setattr(error, _JUDGED_BY_ORIGINAL, True)
+            except AttributeError:
+                pass                # исключение с __slots__ без места под метку: граница затенителя рассудит сама
+
+        if self.sync == SYNC:
+            def original(*args):
+                enter()
+                bare = act._wrapper is None
+                if bare:
+                    args = manager._inner_boundary(act, args)
+                # Обёртка оригинала и суд над его исключением — внутренняя среда, не тело затенителя (доклад воронки
+                # рождает событие, а из тела акта событий не бывает).
+                with act_body_scope(None):
+                    try:
+                        value, inner_touched = act._run_layer(act._wrapper, act._body, act._own_kwargs(), args)
+                    except Exception as error:
+                        failed(error)
+                        raise
+                touched[0] = touched[0] or inner_touched
+                return manager._inner_boundary(act, value) if bare else value
+            return original
+
+        async def original_async(*args):
+            enter()
+            bare = act._wrapper is None
+            if bare:
+                args = manager._inner_boundary(act, args)
+            with act_body_scope(None):
+                try:
+                    value, inner_touched = await act._run_layer_async(act._wrapper, act._body, act._own_kwargs(), args)
+                except Exception as error:
+                    failed(error)
+                    raise
+            touched[0] = touched[0] or inner_touched
+            return manager._inner_boundary(act, value) if bare else value
+        return original_async
 
     def _invoke_body_direct(self, args):
-        """Тело как есть, без конвейера — внутренняя механика ядра (энтропия талонов, замер тиков)."""
-        kwargs = self._body_kwargs()
+        """Тело как есть, без конвейера — внутренняя механика ядра (энтропия талонов, замер тиков). Затеняющее тело
+        получает оригинал по объявлению, как в конвейере."""
+        shadow = self._shadow
+        if shadow is None:
+            body, kwargs = self._body, self._own_kwargs()
+        else:
+            body = shadow.body
+            kwargs = self._shadow_kwargs(shadow, self._make_original([False]) if shadow.wants_original else None)
         with act_body_scope(self.name):
-            return self._current_body()(*args) if kwargs is None else self._current_body()(*args, **kwargs)
+            return body(*args) if kwargs is None else body(*args, **kwargs)
 
     # --- конвейер ---
 
@@ -355,10 +421,17 @@ class ExternalAct:
         `act_error` с владельцем акта (у затенённого — затеняющим). У актов самого ядра (вердикт (б) к вопросу 1
         отчёта 1.16) намеренный отказ — `ActRefusedError` или собственный класс ошибки ядра; прочее — поломка ядра,
         `internal_kernel_error`. Намеренный отказ акта модуля — тот же `ActRefusedError` (вердикт (б) к вопросу 2
-        отчёта 1.16): отказ по делу, не поломка."""
+        отчёта 1.16): отказ по делу, не поломка. Исключение, вылетевшее из оригинала затенённого акта, уже рассужено
+        по владельцу оригинала — второй раз не судится."""
+        if getattr(error, _JUDGED_BY_ORIGINAL, False):
+            return
+        self._judge(error, self.owner)
+
+    def _judge(self, error, owner):
+        """Суд над исключением слоя акта по его владельцу: ответ мира и намеренный отказ — без доклада; поломка —
+        доклад воронки (`internal_kernel_error` у ядра, `act_error` у модуля)."""
         if isinstance(error, (OSError, ActRefusedError)):
             return
-        owner = self.owner
         if owner == KERNEL_IDENTITY:
             if _kernel_defined(error):
                 return                  # намеренный отказ тела ядра — честный ответ вызывающему
@@ -386,16 +459,35 @@ class ExternalAct:
             raise KernelGateError(f'акт «{self.name}» (ступень {self.kind}): {error}') from None
 
     def _invoke(self, args):
-        """Шаг 6 для синхронного акта: голый/атомарный — тело; обёрнутый — обёртка с `call_body`."""
-        wrapper = self._current_wrapper()
-        if wrapper is None:
-            kwargs = self._body_kwargs()
-            with act_body_scope(self.name):
-                body = self._current_body()
-                return (body(*args) if kwargs is None else body(*args, **kwargs)), True
-        return self._invoke_wrapped(wrapper, args)
+        """Шаг 6 для синхронного акта: слой затенителя поверх оригинала либо собственный слой акта."""
+        shadow = self._shadow
+        if shadow is None:
+            return self._run_layer(self._wrapper, self._body, self._own_kwargs(), args)
+        touched = [False]
+        original = self._make_original(touched) if shadow.wants_original or shadow.wrapper_wants_original else None
+        value, layer_touched = self._run_layer(shadow.wrapper, shadow.body, self._shadow_kwargs(shadow, original), args,
+                                               original if shadow.wrapper_wants_original else None)
+        return value, layer_touched or touched[0]
 
-    def _invoke_wrapped(self, wrapper, args):
+    async def _invoke_async(self, args):
+        """Шаг 6 для асинхронного акта — то же, что `_invoke`."""
+        shadow = self._shadow
+        if shadow is None:
+            return await self._run_layer_async(self._wrapper, self._body, self._own_kwargs(), args)
+        touched = [False]
+        original = self._make_original(touched) if shadow.wants_original or shadow.wrapper_wants_original else None
+        value, layer_touched = await self._run_layer_async(shadow.wrapper, shadow.body,
+                                                           self._shadow_kwargs(shadow, original), args,
+                                                           original if shadow.wrapper_wants_original else None)
+        return value, layer_touched or touched[0]
+
+    def _run_layer(self, wrapper, body, body_kwargs, args, original=None):
+        """Один слой акта, синхронно: голый — тело (внешний мир затронут всегда); обёрнутый — обёртка с `call_body`
+        (тело 0 или 1 раз, между ними граница) и `raise_external_touched`; `original` — подстановка обёртке слоя
+        затенителя. → (значение, затронут ли внешний мир)."""
+        if wrapper is None:
+            with act_body_scope(self.name):
+                return (body(*args) if body_kwargs is None else body(*args, **body_kwargs)), True
         state = [0, False]                                    # [вызовов тела, external_touched]
         manager = self._manager
         act = self
@@ -406,25 +498,25 @@ class ExternalAct:
             state[0] = 1
             state[1] = True
             body_args = manager._inner_boundary(act, body_args)
-            kwargs = act._body_kwargs()
             with act_body_scope(act.name):
-                body = act._current_body()
-                result = body(*body_args) if kwargs is None else body(*body_args, **kwargs)
+                result = body(*body_args) if body_kwargs is None else body(*body_args, **body_kwargs)
             return manager._inner_boundary(act, result)
 
         def raise_external_touched():
             state[1] = True
 
-        value = wrapper(*args, call_body=call_body, raise_external_touched=raise_external_touched)
+        if original is None:
+            value = wrapper(*args, call_body=call_body, raise_external_touched=raise_external_touched)
+        else:
+            value = wrapper(*args, call_body=call_body, raise_external_touched=raise_external_touched,
+                            original=original)
         return value, state[1]
 
-    async def _invoke_async(self, args):
-        wrapper = self._current_wrapper()
+    async def _run_layer_async(self, wrapper, body, body_kwargs, args, original=None):
+        """Один слой асинхронного акта — то же, что `_run_layer`; тело и обёртка вправе вернуть ожидаемое."""
         if wrapper is None:
-            kwargs = self._body_kwargs()
             with act_body_scope(self.name):
-                body = self._current_body()
-                return (await (body(*args) if kwargs is None else body(*args, **kwargs))), True
+                return (await (body(*args) if body_kwargs is None else body(*args, **body_kwargs))), True
         state = [0, False]
         manager = self._manager
         act = self
@@ -435,10 +527,8 @@ class ExternalAct:
             state[0] = 1
             state[1] = True
             body_args = manager._inner_boundary(act, body_args)
-            kwargs = act._body_kwargs()
             with act_body_scope(act.name):
-                body = act._current_body()
-                result = body(*body_args) if kwargs is None else body(*body_args, **kwargs)
+                result = body(*body_args) if body_kwargs is None else body(*body_args, **body_kwargs)
                 if inspect.isawaitable(result):
                     result = await result
             return manager._inner_boundary(act, result)
@@ -446,7 +536,11 @@ class ExternalAct:
         def raise_external_touched():
             state[1] = True
 
-        value = wrapper(*args, call_body=call_body, raise_external_touched=raise_external_touched)
+        if original is None:
+            value = wrapper(*args, call_body=call_body, raise_external_touched=raise_external_touched)
+        else:
+            value = wrapper(*args, call_body=call_body, raise_external_touched=raise_external_touched,
+                            original=original)
         if inspect.isawaitable(value):
             value = await value
         return value, state[1]
