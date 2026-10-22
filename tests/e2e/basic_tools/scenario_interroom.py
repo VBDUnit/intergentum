@@ -35,21 +35,29 @@ _SET = []
 
 
 class InterroomProcessCase(BootstrapStandCase):
+    #: Модуль, который едет в набор родителя и ребёнка, и табель набора (сценарии других модулей задают свои).
+    COMPANION_DIR = BASIC_TOOLS_DIR
+    TABLE = TABLE
+
+    def prepare_set(self, modules):
+        """Дополнить набор после копии модуля (файлы для модуля-потребителя); по умолчанию — ничего."""
+
     async def parent_kernel(self, **overrides):
-        """Родитель со своим набором: bootstrap с корнем-тулом, фикстуры стендов и копия базовых тулов; тот же набор
+        """Родитель со своим набором: bootstrap с корнем-тулом, фикстуры стендов и копия модуля сценария; тот же набор
         получает ребёнок (`--modules`)."""
         if not _SET:                                   # набор — один на процесс (одна папка модуля на процесс)
             modules, settings = self.module_set(extra=('stand_rooms',), keep=True,
                                                 settings_extra={'globals_cluster_bytes': CLUSTER}, root=PARENT_ROOT)
-            world.copy_tree(BASIC_TOOLS_DIR, os.path.join(modules, 'basic_tools'),
+            world.copy_tree(self.COMPANION_DIR, os.path.join(modules, os.path.basename(self.COMPANION_DIR)),
                             ignore=world.ignore_patterns('__pycache__', 'tests'))
+            self.prepare_set(modules)
             unittest.addModuleCleanup(world.remove_tree, os.path.dirname(modules), ignore_errors=True)
             _SET.append((modules, settings))
         modules, settings = _SET[0]
         launch = LaunchConfiguration.parse([f'--modules={modules}', f'--settings={settings}'])
         overrides.setdefault('globals_cluster_bytes', CLUSTER)
         kernel, _ = self.make_channels_kernel(launch=launch, **overrides)
-        kernel.modules.kernel_load_modules_non_atomic(modules, TABLE)
+        kernel.modules.kernel_load_modules_non_atomic(modules, self.TABLE)
         self.addAsyncCleanup(self._stop, kernel)
         self.assertTrue(await wait_until_async(
             lambda: kernel.modules.kernel_call_module_function_atomic('bootstrap', 'get_root_room') is not None,
