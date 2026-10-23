@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль сетевых протоколов (архитектура модуля net §13).
+
+[module]
+name = "net"
+# Поставщик транспорта грузится раньше потребителей (gui, mcp_server), но после bootstrap (1000) и пересылки (905):
+# выгрузка идёт в обратном порядке, и сеть уходит после тех, кто ею пользуется.
+priority = 900
+
+#@ title = { ru = "HTTP-сервер", en = "HTTP server" }
+[server]
+#@ title = { ru = "Адрес слушателей по умолчанию", en = "Default listener address" }
+#@ help = { ru = "На каком адресе поднимаются слушатели, если потребитель адрес не задал. 127.0.0.1 — слышит только эта машина; наружу — только явным аргументом.", en = "The address listeners bind to when the consumer gives none. 127.0.0.1 — only this machine hears; outside — by an explicit argument only." }
+#@ default = "127.0.0.1"
+default_bind = "127.0.0.1"
+#@ title = { ru = "Потолок входящих соединений", en = "Incoming connections cap" }
+#@ help = { ru = "Сколько входящих соединений держат все слушатели вместе; сверх — 503 и закрытие.", en = "How many incoming connections all listeners hold together; beyond — 503 and close." }
+#@ default = 256
+max_connections = 256
+#@ title = { ru = "Потолок соединений слушателя", en = "Per-listener connections cap" }
+#@ help = { ru = "Потолок одного слушателя; аргумент потребителя может его только сузить.", en = "One listener's cap; the consumer's argument can only narrow it." }
+#@ default = 64
+max_connections_per_listener = 64
+#@ title = { ru = "Простой сессии, с", en = "Session idle, s" }
+#@ help = { ru = "Ни байта ни в одну сторону столько секунд — закрыть. 0 — без срока.", en = "No byte either way for this many seconds — close. 0 — no limit." }
+#@ default = 120
+idle_timeout_sec = 120
+#@ title = { ru = "Молчание клиента, с", en = "Client silence, s" }
+#@ help = { ru = "Пока читается запрос, от клиента ни байта столько секунд — закрыть. В фазе ответа не действует. 0 — без срока.", en = "While a request is read, no byte from the client for this many seconds — close. Not applied while answering. 0 — no limit." }
+#@ default = 120
+inbound_idle_timeout_sec = 120
+#@ title = { ru = "Молчание к клиенту, с", en = "Silence towards the client, s" }
+#@ help = { ru = "Пока идёт ответ, к клиенту ни байта столько секунд — закрыть; это же — срок записи порции по умолчанию. 0 — без срока.", en = "While answering, no byte towards the client for this many seconds — close; also the default write deadline of a portion. 0 — no limit." }
+#@ default = 120
+outbound_idle_timeout_sec = 120
+#@ title = { ru = "Рукопожатие и первая строка, с", en = "Handshake and first line, s" }
+#@ help = { ru = "Сколько ждать TLS-рукопожатия и первой строки запроса от нового соединения.", en = "How long to wait for the TLS handshake and the first request line of a new connection." }
+#@ default = 15
+handshake_timeout_sec = 15
+
+#@ title = { ru = "Пределы", en = "Limits" }
+[limits]
+#@ title = { ru = "Потолок тела в память, МБ", en = "Body cap in memory, MB" }
+#@ help = { ru = "Тело запроса или ответа, которое собирается в память целиком; больше — потоком или отказ.", en = "A request or response body gathered into memory whole; beyond — as a stream or refused." }
+#@ default = 64
+max_body_mb = 64
+#@ title = { ru = "Потолок строки запроса, КБ", en = "Request line cap, KB" }
+#@ help = { ru = "Метод, путь с query-строкой и версия; больше — ответ 414.", en = "Method, path with the query string and version; beyond — answer 414." }
+#@ default = 8
+max_request_line_kb = 8
+#@ title = { ru = "Потолок заголовков запроса, КБ", en = "Request headers cap, KB" }
+#@ help = { ru = "Все поля заголовков запроса вместе; больше — ответ 431.", en = "All request header fields together; beyond — answer 431." }
+#@ default = 64
+max_header_kb = 64

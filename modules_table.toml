@@ -123,6 +123,30 @@ critical = true
 "tools/finish_task.py" = "7242883896b886e29e9c298515ea5d4b"
 "tools/open_attachment.py" = "c2c2bd286bc2e38f465d053e3131922a"
 
+[net]
+critical = true
+
+[net.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"acts/__init__.py" = "9f953fcc7286beb1b9a85746cefdd134"
+"acts/owners.py" = "9b3d54d973fbae3e11009389aa5eac90"
+"acts/resources.py" = "ed6faa9a50ef1271f48ccb9f12f39da4"
+"acts/server/__init__.py" = "4c8930ef577881695d00a9e5ef4ecda2"
+"acts/server/bodies.py" = "f3713d3d2f8b7a6069b16f1705957573"
+"acts/server/core.py" = "923f6914d846f01c1ba3901351ce5e19"
+"handlers/__init__.py" = "b5108642d65cec9c43a984037d846f13"
+"handlers/owners.py" = "6537dd174288d3091261b09397d36d6f"
+"lib/httpwire/__init__.py" = "5c519b006cd88c625aa0c435a32af3b3"
+"lib/httpwire/body.py" = "4353517d18bbfad256651e80205de311"
+"lib/httpwire/errors.py" = "9d9831f8a7870cb7c813bbc3218181ce"
+"lib/httpwire/head.py" = "512346ad02a6ee8e61fec4c37321a248"
+"lib/httpwire/LIB.toml" = "d37d679611632787317cd682270e5c9a"
+"lib/httpwire/status.py" = "87d1bdc8ac812f1300fe2673cf3db918"
+"main.py" = "22f10220f167bbe18bf5366ca93e6bc0"
+"schema.py" = "397ec6e52f69f7a93187341bb4ccf78f"
+"snapshot.py" = "0e7b7849c0b59f60e8aa12ddf8e13ccd"
+"state.py" = "dc5a7ce6d8f3489beb3499c762a865b3"
+
 [process_manager]
 critical = true
 
