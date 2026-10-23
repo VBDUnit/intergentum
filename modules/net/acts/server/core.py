@@ -13,6 +13,7 @@
 import socket
 import time
 
+from modules.net.acts.resources import IDLE_QUANTUM
 from modules.net.lib import httpwire
 from sync.atomic import Atomic
 from sync.base import holders_alive_sanity
@@ -68,8 +69,8 @@ class Session:
         self.keep_alive = keep_alive
         self.talon = None
         self.taken = ManualResetEvent(f'net.session.{connection.id}.taken')
-        self.outbox = Mailbox(f'net.session.{connection.id}.outbox')
-        self.drained = Mailbox(f'net.session.{connection.id}.drained')
+        self.outbox = Mailbox(f'net.session.{connection.id}.outbox', quantum=IDLE_QUANTUM)
+        self.drained = Mailbox(f'net.session.{connection.id}.drained', quantum=IDLE_QUANTUM)
         self.queued = Atomic(0)
         self._lock = Lock(f'net.session.{connection.id}', floor_check=False)
         self.started = False             # голова ответа поставлена
@@ -376,8 +377,8 @@ class Listener:
         self.owner_module = owner_module
         self.owner_activity = owner_activity
         self.tls = tls
-        self.incoming = Mailbox(f'net.listener.{self.id}.incoming')
-        self.gone = Mailbox(f'net.listener.{self.id}.gone')
+        self.incoming = Mailbox(f'net.listener.{self.id}.incoming', quantum=IDLE_QUANTUM)
+        self.gone = Mailbox(f'net.listener.{self.id}.gone', quantum=IDLE_QUANTUM)
         self.connections = {}
         self._connections_lock = Lock(f'net.listener.{self.id}.connections', floor_check=False)
         self.closed = False

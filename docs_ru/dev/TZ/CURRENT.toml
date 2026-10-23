@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "tools"                                    # оснастка: tools/sync_libs.py — оригинал либы в модуле
-tz = "tools_sync_libs_from_module"                # по итогам захода net (решение архитектора 23.10)
+area = "modules"                                  # модуль net: soak-тест, кванты долгих ожиданий
+tz = "module_net"                                 # ТЗ модуля net, §8 «Soak»

@@ -152,7 +152,8 @@ def _read_sanity(numbers):
 async def _open(hub, method, target, head, body, numbers, owner_module=None, owner_activity=None):
     exchange = hub.add(Exchange(hub, method, target, numbers, owner_module, owner_activity))
     try:
-        await run_blocking(exchange.perform, head, body, hub.pool, sanity=_perform_sanity(numbers))
+        await run_blocking(exchange.perform, head, body, hub.pool, sanity=_perform_sanity(numbers),
+                           quantum=resources.IDLE_QUANTUM)
     except BaseException:
         exchange.close()
         hub.remove(exchange)
@@ -174,7 +175,8 @@ async def request(method, url, headers=None, body=b'', timeout=None, connect_tim
     try:
         data = b''
         while not exchange.done:
-            piece, _done = await run_blocking(exchange.read_piece, sanity=_read_sanity(numbers))
+            piece, _done = await run_blocking(exchange.read_piece, sanity=_read_sanity(numbers),
+                                              quantum=resources.IDLE_QUANTUM)
             data += piece
             if len(data) > numbers['max_body']:
                 raise ResponseTooLargeError(f'тело ответа больше потолка {numbers["max_body"]} байт: нужно больше — '
@@ -215,7 +217,8 @@ async def stream_next(talon, *, quarantine):
     """Следующая порция тела → `{data, done}`; `done` — тело кончилось (порция при этом может нести последние байты;
     талон жив до `finish`)."""
     exchange = _exchange(quarantine, talon, 'stream.next')
-    data, done = await run_blocking(exchange.read_piece, sanity=_read_sanity(exchange.numbers))
+    data, done = await run_blocking(exchange.read_piece, sanity=_read_sanity(exchange.numbers),
+                                    quantum=resources.IDLE_QUANTUM)
     return {'data': data, 'done': done}
 
 
