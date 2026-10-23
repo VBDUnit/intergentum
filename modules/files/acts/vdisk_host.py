@@ -142,8 +142,8 @@ class SystemHost:
     def segment_unlink(self, name):
         segment = self._owned.pop(f'{PREFIX}{name}', None)
         if segment is None:
-            # CANON-QUESTION: роль владельца диска передаётся между процессами (vbdisk 0.14), а сегмент слоя `sync`
-            # удаляет только процесс-создатель — удаление чужого по имени слой не умеет (заход дисков между процессами).
+            # Так и задумано (решение владельца 23.10): хозяин диска — процесс, который его создал; другие процессы
+            # читают и пишут, но снести диск не могут. Передача роли владельца (vbdisk 0.14) системой не используется.
             raise PermissionError(f'segment {name!r} was not created by this process; removing it here is not '
                                   f'supported yet')
         segment.unlink()

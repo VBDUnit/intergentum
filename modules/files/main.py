@@ -147,9 +147,9 @@ def _public_functions(ctx):
         ('unregister_virtual_alias', api.unregister_virtual_alias, 'Снять каталог-алиас по префиксу → был ли он.',
          FUNCTION_ATOMIC),
     )
-    from modules.files.public import binary
+    from modules.files.public import binary, disks
     functions += tuple((name, function, description, FUNCTION_ASYNC if asynchronous else FUNCTION_NON_ATOMIC)
-                       for name, function, description, asynchronous in binary.FUNCTIONS)
+                       for name, function, description, asynchronous in binary.FUNCTIONS + disks.FUNCTIONS)
     for name, function, description, function_class in functions:
         ctx.kernel_register_public_function_atomic(name, function, description, function_class)
     state.PUBLIC_FUNCTIONS = tuple(name for name, *_ in functions)
