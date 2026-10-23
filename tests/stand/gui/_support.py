@@ -4,26 +4,38 @@
 модуль `net` (`tests/_dummies/gui_stand/net`) в одном наборе — копия папок одна на процесс тестов (пакет
 `modules.gui` живёт в процессе один раз, правило менеджера модулей).
 
+Тест играет браузер: `request` шлёт запрос на порт «проводом» подставного `net` и ждёт ответ. Фронтенда в модуле пока
+нет (перенос — этап Э10): в копию модуля кладётся папка `frontend/` стенда — страница, скрипт и большой файл.
+Системный браузер — внешний мир: `webbrowser.open` в процессе тестов подменён записью вызовов.
+
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import importlib
 import os
 import shutil
 import tempfile
+import unittest.mock
 
+from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
 
-__all__ = ('GuiStandCase', 'MODULE', 'NET')
+__all__ = ('GuiStandCase', 'MODULE', 'NET', 'INDEX', 'SCRIPT', 'BIG', 'as_module')
 
 MODULE = 'gui'
 NET = 'net'
 SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
 NET_DIR = os.path.join(ROOT, 'tests', '_dummies', 'gui_stand', NET)
+#: Файлы фронтенда стенда.
+INDEX = b'<!doctype html><title>gui stand</title>'
+SCRIPT = b'console.log("gui stand");\n'
+BIG = bytes(range(256)) * 600                       # 150 КиБ — больше окна чтения: ответ несколькими порциями
+CLOCK_PERIOD_MS = 50
 _SET = []
 
 
 def module_set():
-    """Папка набора: копия модуля gui и подставной `net` — одна на процесс тестов."""
+    """Папка набора: копия модуля gui (с фронтендом стенда) и подставной `net` — одна на процесс тестов."""
     if not _SET:
         import atexit
         folder = tempfile.mkdtemp(prefix='gui-stand-')
@@ -31,15 +43,72 @@ def module_set():
         ignore = shutil.ignore_patterns('__pycache__', 'tests')
         shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=ignore)
         shutil.copytree(NET_DIR, os.path.join(folder, NET), ignore=ignore)
+        frontend = os.path.join(folder, MODULE, 'frontend')
+        os.makedirs(os.path.join(frontend, 'js'), exist_ok=True)
+        for name, data in (('index.html', INDEX), (os.path.join('js', 'app.js'), SCRIPT), ('big.bin', BIG)):
+            with open(os.path.join(frontend, name), 'wb') as stream:
+                stream.write(data)
         _SET.append(folder)
     return _SET[0]
+
+
+class Response:
+    def __init__(self, exchange, status, headers, body):
+        self.exchange = exchange
+        self.status = status
+        self.headers = headers
+        self.body = body
 
 
 class GuiStandCase(SnapshotsAsyncContractCase):
     #: Табель: оба критические, как в поставке (арх gui §3, арх net §3).
     TABLE = {MODULE: {'critical': True}, NET: {'critical': True}}
+    #: Что отвечает «системный браузер» на `webbrowser.open`.
+    BROWSER_OPENS = True
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.kernel = self.make_snapshot_kernel()
+        self.browser_calls = []
+        patcher = unittest.mock.patch('webbrowser.open', side_effect=self._browser_open)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS)
         self.report = self.kernel.modules.kernel_load_modules_non_atomic(module_set(), self.TABLE)
+        self.wire = importlib.import_module('modules.net.wire')
+        self.state = importlib.import_module('modules.gui.state')
+        self.room_id, self.root = self.room(self.kernel)
+
+    def _browser_open(self, url, *args, **kwargs):
+        self.browser_calls.append(url)
+        return self.BROWSER_OPENS
+
+    # --- тул ---
+
+    def start_gui(self, *arguments):
+        """Запустить `launch_gui` от имени «распознавателя» → id GUI-активности."""
+        return self.launch(self.kernel, self.root, 'launch_gui', tuple(arguments))
+
+    async def gui_up(self, *arguments, port=8080):
+        """Запустить и дождаться слушателя на порту и ссылки в ленте → (id активности, текст ссылки)."""
+        activity_id = self.start_gui(('port', str(port)), *arguments)
+        ok = await self.wait_for(lambda: port in self.wire.LISTENERS and len(self.texts(self.kernel, activity_id)) > 1)
+        self.assertTrue(ok, f'интерфейс не поднялся: {self.texts(self.kernel, activity_id)}')
+        return activity_id, self.texts(self.kernel, activity_id)[-1]
+
+    def token_of(self, activity_id):
+        found, server = self.state.SERVERS.try_get(activity_id)
+        self.assertTrue(found, 'сервера исполнения нет')
+        return server.config.auto_token
+
+    # --- браузер ---
+
+    def send(self, method, path, headers=None, body=b'', *, parts=None, port=8080, client=('127.0.0.1', 50000)):
+        return self.wire.connect(port, method, path, headers, body, parts=parts, client=client)
+
+    async def request(self, method, path, headers=None, body=b'', *, parts=None, port=8080,
+                      client=('127.0.0.1', 50000)):
+        """Запрос → ответ целиком (`Response`)."""
+        exchange = self.send(method, path, headers, body, parts=parts, port=port, client=client)
+        ok = await self.wait_for(lambda: exchange.finished.is_set())
+        self.assertTrue(ok, f'нет ответа на {method} {path}')
+        return Response(exchange, exchange.status, dict(exchange.response_headers or {}), bytes(exchange.body))

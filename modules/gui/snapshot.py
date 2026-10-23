@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Пер-туловая тройка снимков (арх gui §7 «Снапшот-контракт»; ТЗ gui §4). Имена протокола носят только функции
+`main.py`, которые сюда делегируют.
+
+`launch_gui`: I-состояние — конфиг исполнения (порт, адрес, TLS, пользователи с токенами, автотокен); живое (слушатель,
+сессии, контекст захвата) не едет. P — `None`: конфиг по ходу не меняется. Восстановление — **рестарт обвязки**: тело
+поднимает сервер заново тем же конфигом (браузеры переподключаются тем же токеном), браузер не открывает, ссылку не
+печатает. Конфига в кадре нет (снят до старта сервера) — первый старт заново по аргументам из записи активности, без
+`users`: секретный аргумент в записи — заглушка, пользователи берутся из настроек."""
+from modules.gui import state
+from modules.gui.server.config import ServerConfig
+from modules.gui.tools import launch_gui
+
+SECRET_ARGUMENTS = ('users',)
+
+
+def tool_i_state(ctx, capture, tool_activity):
+    found, server = state.SERVERS.try_get(tool_activity.id)
+    return server.config.to_state() if found else None
+
+
+def tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
+    return None
+
+
+def tool_restore_body(ctx, tool_activity, i_state, p_states, load_params):
+    if tool_activity.tool_name != launch_gui.NAME:
+        raise LookupError(f'модуль gui: тула «{tool_activity.tool_name}» у модуля нет — восстанавливать нечего')
+    if i_state is not None:
+        config = ServerConfig.from_state(i_state)
+
+        async def restart():
+            return await launch_gui.run(config, fresh=False)
+        return restart
+    arguments = {name: value for name, value in tool_activity.arguments if name not in SECRET_ARGUMENTS}
+
+    async def again():
+        return await launch_gui.body(**arguments)
+    return again
+
+
+__all__ = ('tool_i_state', 'tool_p_state', 'tool_restore_body')

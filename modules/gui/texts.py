@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тексты модуля gui в ленты и ответы тула — на двух языках (навык `tools` §9а: тул сам ничего не переводит — банк и
+язык системы). Язык — глобальная переменная `kernel_language`; нет языка в банке — английский. Тексты окна браузера
+здесь не живут: у окна свой язык, его тексты — фронтенд и `.gui/texts.toml`."""
+from modules.gui import state
+
+LANGUAGE_VARIABLE = 'kernel_language'
+DEFAULT_LANGUAGE = 'en'
+
+BANK = {
+    'refused': {'ru': 'отказ: {reason}', 'en': 'refused: {reason}'},
+    'bad_port': {'ru': 'порт — целое 1–65535, получено «{value}»', 'en': 'port is an integer 1–65535, got «{value}»'},
+    'bad_flag': {'ru': 'аргумент {name} — true или false, получено «{value}»',
+                 'en': 'argument {name} is true or false, got «{value}»'},
+    'tls_pair': {'ru': 'tls_cert и tls_key задаются парой', 'en': 'tls_cert and tls_key go together'},
+    'bad_users': {'ru': 'users — список записей {{name, token}} строгим YAML: {error}',
+                  'en': 'users is a strict YAML list of {{name, token}} entries: {error}'},
+    'port_busy': {'ru': 'порт {port} не открыть: {error}', 'en': 'port {port} cannot be opened: {error}'},
+    'link': {'ru': 'Интерфейс открыт: {url}', 'en': 'The interface is up: {url}'},
+    'link_users': {'ru': 'Интерфейс открыт: {url} — вход по токену пользователя ({names})',
+                   'en': 'The interface is up: {url} — sign in with a user token ({names})'},
+    'lan_hint': {'ru': 'С другого устройства — по адресу этой машины в сети вместо {host}.',
+                 'en': 'From another device, use this machine’s network address instead of {host}.'},
+    'browser_failed': {'ru': 'Системный браузер не открылся — откройте ссылку сами.',
+                       'en': 'The system browser did not open — open the link yourself.'},
+}
+
+
+def language():
+    found, value = state.CTX.kernel_global_try_get_atomic(LANGUAGE_VARIABLE)
+    return value if found and isinstance(value, str) and value in BANK['refused'] else DEFAULT_LANGUAGE
+
+
+def text(_key, **values):
+    """Строка банка на языке системы с подстановкой."""
+    bank = BANK[_key]
+    template = bank.get(language()) or bank[DEFAULT_LANGUAGE]
+    return template.format(**values) if values else template
+
+
+def refusal(_key, **values):
+    """Отказ по вине вызвавшего — текст ответа, не исключение (навык `tools` §15)."""
+    return text('refused', reason=text(_key, **values))

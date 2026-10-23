@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тул `launch_gui` (арх gui §7; ТЗ gui §5): поднять веб-интерфейс — долгоживущая GUI-активность, бекенд браузера.
+Тело — тонкая обвязка над `GuiServer`: конфиг → старт → ссылка в свою ленту → браузер → жить до отмены → стоп.
+
+Тело void: ответом эмерджентно становится последнее сообщение ленты (ссылка). Отказ по вине вызвавшего (порт не число,
+TLS без пары, битый список пользователей, порт занят) — текстом ответа. Снапшот-контракт — рестарт обвязки тем же
+конфигом из I-состояния тула (`snapshot.py`): тот же автотокен, браузер повторно не открывается, ссылка повторно не
+печатается (лента приехала со снимком)."""
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from kernel.notifications import SEVERITY_WARNING
+from kernel.tools import ToolArgument
+
+from modules.gui import state
+from modules.gui import texts
+from modules.gui.server import auth
+from modules.gui.server.config import build
+from modules.gui.server.server import GuiServer
+
+NAME = 'launch_gui'
+GROUP = 'gui'
+BROWSER_ACT = 'gui.browser.open'
+#: Сколько квантов ожидания (слой 006) рестарт ждёт, пока прежний сервер на том же порту погаснет.
+RELEASE_QUANTA = 30
+def _say(text):
+    activity = state.CTX.kernel_get_current_activity_atomic()
+    activity.add_message_atomic(Message((TextChunk(text),), author=activity.id))
+
+
+def link(server):
+    config = server.config
+    host = '127.0.0.1' if config.bind in ('0.0.0.0', '::', '') else config.bind
+    base = f'{server.scheme}://{host}:{config.port}/'
+    return base, (f'{base}?token={config.auto_token}' if config.auto_token else base)
+
+
+def _link_text(server):
+    base, url = link(server)
+    names = ', '.join(name for name, _ in server.config.users)
+    lines = [texts.text('link_users', url=base, names=names) if names else texts.text('link', url=url)]
+    if not server.config.loopback:
+        lines.append(texts.text('lan_hint', host='127.0.0.1'))
+    return '\n'.join(lines), url
+
+
+def _forget(registry, key, server):
+    """Снять запись, только если она — этот сервер (рестарт того же исполнения мог уже положить свой)."""
+    registry.update_or_remove(key, lambda found, value: (found and value is not server, value))
+
+
+async def _port_released(port):
+    """Прежний сервер этого процесса на том же порту ещё гаснет (вливание снимка заменило мир: старое тело отменено,
+    новое уже стартует) — дождаться, пока он закроет слушатель; иначе порт «занят» самим собой."""
+    found, previous = state.PORTS.try_get(port)
+    if not found:
+        return
+    quanta = [0]
+
+    def sane():
+        quanta[0] += 1
+        return quanta[0] <= RELEASE_QUANTA
+    await previous.stopped.wait(sane)
+
+
+async def run(config, *, fresh):
+    """Поднять сервер конфигом и жить; `fresh` — первый старт (ссылка в ленту, браузер), иначе рестарт обвязки."""
+    ctx = state.CTX
+    server = GuiServer(ctx, config, state.SETTINGS)
+    activity_id = ctx.kernel_get_current_activity_atomic().id
+    try:
+        if not fresh:
+            await _port_released(config.port)
+        try:
+            await server.start()
+        except OSError as error:
+            return texts.refusal('port_busy', port=config.port, error=error)
+        state.SERVERS.set(activity_id, server)
+        state.PORTS.set(config.port, server)
+        if fresh:
+            text, url = _link_text(server)
+            _say(text)
+            if config.open_browser and not _open_browser(url):
+                ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.browser_failed', {'port': config.port})
+                _say(texts.text('browser_failed'))
+        await server.serve()
+        return None
+    finally:
+        _forget(state.SERVERS, activity_id, server)
+        await server.stop()
+        _forget(state.PORTS, config.port, server)
+
+
+def _open_browser(url):
+    return bool(state.CTX.kernel_get_act_atomic(BROWSER_ACT).run(url).value)
+
+
+async def body(port, bind, open_browser, tls_cert=None, tls_key=None, users=None, context=None):
+    config, refusal = build(port, bind, open_browser, tls_cert, tls_key, users)
+    if refusal:
+        return refusal
+    if not config.users:
+        config = config.with_auto_token(await auth.auto_token(state.CTX))
+    return await run(config, fresh=True)
+
+
+def _argument(name, ru, en, *, default=None, secret=False):
+    return ToolArgument(name, 'text', {'ru': ru, 'en': en}, optional=True, secret=secret, default=default)
+
+
+def descriptor(settings):
+    """Регистрация тула; умолчания необязательных аргументов — из настроек модуля (навык `tools` §4)."""
+    server = settings.server
+    return dict(
+        name=NAME,
+        description={
+            'ru': 'Поднять веб-интерфейс системы для человека: сервер в браузер с живой картиной мира и руками для '
+                  'действий. Живёт, пока его не остановят. Ответ — ссылка для браузера с паролем.',
+            'en': 'Start the web interface of the system for a human: a browser server with a live picture of the '
+                  'world and hands for actions. Lives until stopped. The answer is a browser link with a password.'},
+        arguments=(
+            _argument('port', 'порт 1–65535', 'port 1–65535', default=str(server.port)),
+            _argument('bind', 'адрес «уха»: 127.0.0.1 — только этот компьютер, 0.0.0.0 — сеть',
+                      'listening address: 127.0.0.1 — this computer only, 0.0.0.0 — the network',
+                      default=server.bind),
+            _argument('open_browser', 'открыть системный браузер ссылкой: true / false',
+                      'open the system browser with the link: true / false',
+                      default='true' if server.open_browser else 'false'),
+            _argument('tls_cert', 'путь к сертификату HTTPS (вместе с tls_key)', 'HTTPS certificate path (with tls_key)',
+                      default=server.tls_cert or None),
+            _argument('tls_key', 'путь к ключу HTTPS (вместе с tls_cert)', 'HTTPS key path (with tls_cert)',
+                      default=server.tls_key or None),
+            _argument('users', 'именованные токены: строгий YAML-список {name, token}; нет — один автотокен',
+                      'named tokens: a strict YAML list of {name, token}; none — one automatic token', secret=True),
+            _argument('context', 'зачем поднимается интерфейс', 'why the interface is started'),
+        ),
+        group=GROUP, required=False, external=True, meta={'only_direct_resolution': True},
+        # Вечный: слушатель живёт до остановки (ответ архитектора 23.10 на В5; строка APPENDIX_tool_timeouts — за ним).
+        default_timeout=0)
+
+
+TOOLS = ((NAME, descriptor, body),)
