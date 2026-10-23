@@ -996,6 +996,8 @@ svg в pdf            svgtopdf (ряд XtoY: pdftoppm/pdftotext)
 | `extractor_application_vnd_openxmlformats_officedocument_wordprocessingml_document` | Processor (мультивыход) | docx → `text/markdown` + вложения | `pool_only` | false | false | 100 | да |
 | `extractor_application_vnd_openxmlformats_officedocument_presentationml_presentation` | Processor (мультивыход) | pptx → `text/markdown` + вложения | `pool_only` | false | false | 100 | да |
 | `extractor_application_vnd_openxmlformats_officedocument_spreadsheetml_sheet` | Processor (мультивыход) | xlsx → `text/markdown` + вложения | `pool_only` | false | false | 100 | да |
+| `analyzer_document_is_content` **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}`; офис по первым байтам — zip: синхронно семейный отвечает `document` только когда уверен | `in_process_only` | false | — | — | нет (синхронный, только шапка) |
+| `analyzer_application_pdf_is_content` и офисные `analyzer_<подсказка формата>_is_content` **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}`; точный формат офиса — асинхронный анализатор (имена частей внутри пакета) | pdf — `in_process_only`; офисные — по реализации | false | — | — | pdf — нет; офисные — да |
 | `analyzer_document_{pages,format,encrypted}` | Analyzer | документ → число | `in_process_only` | false | — | — | нет |
 | `get_<подсказка>_tokens` ×4 (имена ниже) | Analyzer | документ → число токенов | `in_process_only` | false | — | — | нет |
 | `generator_document_chart` | Generator | данные → `image/svg+xml` | `in_process_only` | false | — | 100 | нет |
