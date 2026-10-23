@@ -17,6 +17,12 @@ progress_interval_sec = 10
 #@ default = 5
 restore_grace_sec = 5
 
+[background]
+#@ title = { ru = "Группа результата фоновой нагрузки", en = "Background payload result group" }
+#@ help = { ru = "Имя группы forward_group, которой run_in_background помечает слот своей нагрузки: если нагрузка закончит раньше, чем run_in_background, её результат уйдёт вызвавшему вместе с ответом «запущено» под этим заголовком.", en = "The forward_group name run_in_background marks its payload slot with: if the payload finishes before run_in_background does, its result goes to the caller along with the «started» answer under this heading." }
+#@ default = "background result"
+result_group = "background result"
+
 [interroom]
 #@ title = { ru = "Срок ответа миров, с", en = "Worlds reply deadline, s" }
 #@ help = { ru = "Умолчание срока ответа миров у межкомнатной отправки и рассылки; он же — срок запроса дальней правки.", en = "Default reply deadline of the worlds for inter-room send and broadcast; also the deadline of a remote edit request." }

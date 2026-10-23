@@ -113,3 +113,13 @@ feed = ["right", "task",
         "call:echo", "answer:echo:шаг 10",
         "call:echo", "answer:echo:шаг 11",
         "text:готово"]
+
+[[trace]]
+name = "run_in_background_fast_child"
+canon = "110 §7.1, §7.2 (ТЗ TZ_kernel_cas §6: метка forward_group на слоте нагрузки)"
+rights = ["run_in_background", "echo"]
+task = "запусти эхо в фоне"
+# Нагрузка «успевает» раньше, чем run_in_background завершится (её сносят сразу при рождении — ворота теста):
+# пересылка кладёт её результат в слот в ленте run_in_background, слот помечен forward_group — результат уходит
+# агенту вместе с «запущено», под заголовком группы; эскалации потом нет.
+script = [[{ content = "tool: run_in_background\n---\ntool: echo\ntext: привет" }], [{ content = "готово" }]]
