@@ -4,7 +4,7 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "5852dad815c66ecb47af5e35455dca27"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "f6e8e00914679fb26143b3ddd8599e9a"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "ee2d980c3179b42916a564b117781b12"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
@@ -12,8 +12,8 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "2f4e7f09d0991ad7f4c2383b29302b0f"
-"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "ad272af88bb43546327b6bfbe059bd6d"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "eeb6ef899f502a5b43b522bda51f8ba3"
+"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "3c5dd0689fbb3e8e652657d2676340e5"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "4592f5fe8f770263cafbb5cb02e4464f"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "667ce3bd9f1db3bfdb4a32312b2c0720"
@@ -21,7 +21,7 @@
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "a0f01646c815fb8e0cc70f637964aca2"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
-"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "61ea874ee33662d270a3e7c5c8e006e6"
+"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "b30b374899fab0d0354058cd71f947a3"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
@@ -45,22 +45,22 @@
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "1f055f91e6de549d0f2fce59dd8430a0"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "a6725eaa5e0dd878d55b3f1dd41f9d0c"
-"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "c3fac05e21b5cb7ccffc44c3b62a3b11"
-"docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "c8578bacf76c493e7b5f6995f414cc7b"
+"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "341aedf8507b2da34958f12a89cf7dc2"
+"docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "d09d61fcacaa5aa3a92e3196ac15237f"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "f6393c60fb86d99c27467b38c7e90a1b"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "36864a48a850108513684269fbe2f614"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "12a761ee3396cee201b340d600ca818f"
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "f22ff53df8f5b78d21b4616231249b42"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "8a3895a4e04ad67cb595c5e3d5008403"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "669a2365a59950f4c45f110d9ed18230"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "68fcc07a2195d058d0f81c240330dfd0"
-"docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "c9c2aa15b14fc7280173a22a40780c16"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "4eb6d7bb889077917407ae8d5aa8c858"
+"docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "6f980bea71ca08fbdc4d27e0dfd1c833"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "5b39d67fb5ff8278094fecc5af04c477"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "2976c1d3ec7ea49dc5ed6cbe0d12d441"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "ebb4d7eee2a164aeaf7c5a4ee793be22"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "86838aa6bac93848d20ebe45c5348489"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "c2f9633749683c00bc4d40824d5f6e25"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "4e0bb70457fec6f5a9ca06037f7d5cfb"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "286a76d9977bcf77bc56e61e2164d569"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "c09cfcb5aa2b422385e406447aff8c82"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "7f03276ac3f79afcc4d5482f8ae0d33b"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "2cf58c00d7196afb7a34bba4910793f5"
@@ -69,16 +69,16 @@
 "docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "93d16c6ef2a803ff485c44ccdd66aa64"
 "docs_ru/canon/architecture/modules/architecture_module_mail.md" = "d49653c98df4c1cc291241fbe29e9c6c"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "d2ae65d8d8861dcc52c74ee8391df607"
-"docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "44beff93b14c18c895fd296ebf4a3ea7"
-"docs_ru/canon/architecture/modules/architecture_module_messengers.md" = "6b3d363a2e10cafddba589706878175a"
-"docs_ru/canon/architecture/modules/architecture_module_net.md" = "016058804ff11e08e505030a369c97b8"
+"docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "46fe4d70c2e7d941eed966422b9b50db"
+"docs_ru/canon/architecture/modules/architecture_module_messengers.md" = "35668b52928ecd9cef5c8f49b9d8f8c1"
+"docs_ru/canon/architecture/modules/architecture_module_net.md" = "ddc6852879bb4e7e390fc0dd69a11458"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "c613167c95f187219918f5ecc3fa56e3"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "56b9bebcdd4e7d3a15b3d3073b0cc3b2"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "d527c1d35a77b986fa1eebcbe9d0fa2a"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "ec85ee32fd9663e1c173f33550d20b06"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "99efaa5acd7919881a43e67b6a49d905"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "184f8c3523f81bfbb403d05b285aeecf"
-"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "b3cedcfb92e3ccaa249de1d8816881c7"
+"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "4b31534b5ab4fe032a81a3a020dc2fd7"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "7396268dc0b5ff4ab4d5cba14e7f2840"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "8c75fbcec682fec4aff28bd4850a8fa2"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "2fa34b132837ce3158b16075780991cb"
@@ -106,8 +106,8 @@
 "docs_ru/canon/concept/kernel/concept_080_errors.md" = "e194e3848e5121f5d76f07fe7dcb28b9"
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
-"docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "ea543733c72ed520773a19562ee0f47a"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "7d475bf5f0f18808d5532f88864d9be2"
+"docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "b30de81eed70a8ed2b9aa1191becd6ac"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "4ad4f20be13624fc4313218cb2b37878"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "9b39278d4e2d76e1622948e1ac516eaf"
@@ -123,7 +123,7 @@
 "docs_ru/canon/concept/modules/concept_module_files.md" = "50a56301355ac2591ef7057d0c0a6f9b"
 "docs_ru/canon/concept/modules/concept_module_forwarding.md" = "7d9eb52b21c7e3a355ffbf0f306bddf4"
 "docs_ru/canon/concept/modules/concept_module_graphs.md" = "2c47b008fbfab28e35aa3a66ca4f6be5"
-"docs_ru/canon/concept/modules/concept_module_gui.md" = "5e0dadde51a4b259a6a10b4e6c847429"
+"docs_ru/canon/concept/modules/concept_module_gui.md" = "2d3aa40d16c0e15bd73006b0ebaeb3b1"
 "docs_ru/canon/concept/modules/concept_module_hints.md" = "f57d91028b842d6312ee04edeefda7b7"
 "docs_ru/canon/concept/modules/concept_module_idle_guard.md" = "6d3f26b9aa3f7e0abb6716faf992da90"
 "docs_ru/canon/concept/modules/concept_module_images.md" = "0d9ddd82a406f2b3b3c30666091a9553"
@@ -138,7 +138,7 @@
 "docs_ru/canon/concept/modules/concept_module_mcp_server.md" = "4469e44f13aabaec17bb4c0435501393"
 "docs_ru/canon/concept/modules/concept_module_mcp_tools.md" = "6fc66a0ee070512ee69c930cf6577d09"
 "docs_ru/canon/concept/modules/concept_module_messengers.md" = "11aeaff6cf374edf76a6af8119da5989"
-"docs_ru/canon/concept/modules/concept_module_net.md" = "b0d34f8be82ded2291a101954180a96c"
+"docs_ru/canon/concept/modules/concept_module_net.md" = "71af446525d850e8f18da87340996958"
 "docs_ru/canon/concept/modules/concept_module_peripherals.md" = "dacc668cac69f476c44d6d40a597e09c"
 "docs_ru/canon/concept/modules/concept_module_process_manager.md" = "74cdbd2253708d29e118575671f93d66"
 "docs_ru/canon/concept/modules/concept_module_processes.md" = "64f5919c4ad2981d23a443e3f1eba545"
@@ -626,4 +626,64 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "v26.79: модуль файлов по ответам владельца 23.10 (п.10) — двойники virt_ под скоупом with virtual_drives_only(), голая пара begin/end снята из §7, §8 и ссылки 041_builtin (пережиток до v26.53-y)"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.80: анонсы GUI — toml [[line]] ru/en (решение архитектора 23.10); головная: 110 §5 — create_agent пишет «агент создан» до задачи и завершается без значения, 110 §7.1 — ранний результат run_in_background в слот с forward_group [background].result_group; роли create_agent, базовые тулы (слот нагрузки, настройка), пересылка — пустое помеченное сообщение пропускается"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.81: по письму сессии ядра 23.10 — К-1 kernel_replace_messages_by_meta_atomic(meta_value, insert_at), К-2 kernel_dump_strict_yaml_non_atomic, К-3 kernel_get_template_data_names_non_atomic, таймаут create_agent 600, мета roles.params / roles.task, roles_build и конвенция имени роли, roles_list с названиями и описанием, оповещения ролей, bootstrap через roles_build, recognizer_parse_right, инференс — разбор права распознавателем и список провайдеров. GUI (решения архитектора 23.10): объект контекста действия action (run_tool, живёт только на время вызова), поле tool у пункта меню снято; 060 — живой объект договора передаётся"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.82: решение архитектора 23.10 — права GUI-активности на тулы модулей: .gui/rights/*.yaml (только свои тулы модуля, разбор recognizer_parse_right), сила — настройка [rights].strength: strong / weak / room_root (умолчание: корень комнаты — сильное, иначе слабое)"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.83: решение архитектора 23.10 — GUI выдаёт себе права сам через публичную функцию модуля ролей roles_set_tool_grant по обязательной процедуре (тул — доверенный детерминированный код): на свои тулы ([rights].tools) и на тулы модулей из .gui/rights/, сила — [rights].strength; §5 — прежнее «поднявший GUI не может дать человеку больше своего» заменено описанием по факту"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.84: решение архитектора 23.10 — roles_set_tool_grant(..., extended=False): сила права только аргументом (мета extended_tool), не текстом grant_spec"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.85: решение владельца 23.10 (В12 модуля файлов) — утилиты ядра «маска имени» и «сходство строк» (kernel_match_wildcard_atomic, kernel_edit_distance_atomic, kernel_string_similarity_atomic; либы wildcards.py, similarity.py) в 040 §6.3; модуль файлов берёт их у ядра, своих копий нет"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.86: по письму сессии net 23.10 — 041_builtin домен net по арх net §10 (сняты net.conn/session/request/download/resource), либа протокола httpwire (оригинал в net, копия у инференса), владение ресурсами; арх net — все акты асинхронные, сессия = один запрос, accept.next с порциями и done, коды net сам, семантика send, клиент — пул, прокси, connect_timeout, приватные net.resources.release / status.read / port.check, prepare_unload_async, подписки сторожа утечек, новые настройки, net.resources_released; инференс на копии httpwire; мессенджеры и mcp_tools — net.http_client.*; 040 §6.3 — генератор случайности и кодеки base-N (поручение архитектора)"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.87: решение архитектора 23.10 — кодеки base-N ядра только для стыка с внешними протоколами; внутри системы — только 078"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.88: решения владельца 23.10, заход 3 модуля файлов — виртуальные диски: держатели вместо скелетов, save_policy none|on_delete + dump_path, in_snapshot, временное снятие томов ≤16 МБ актом vdisk.volume.capture, шифрование образа, публичные функции дисков (чанк вместо карантина, копирование композицией файловых актов), все vdisk.volume.* приватные, новые capture/restore, удалены vdisk.fs.copy_in/out, настройки сохранения при удалении, оповещения подъёма из снимка, подписки на создание/удаление активностей и снос комнат"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.89: решения архитектора 23.10 — пауза в модуле файлов §8б сформулирована по 041 «Акты и пауза» (акты не паузятся, их не зовут вызывающие + тулы не рождаются); CaptureInfo несёт bodies_limit (060)"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.90: решения владельца 23.10, заход 3 модуля файлов — диски между процессами (хозяин — процесс-создатель, волны files.vdisk_created/deleted, запрос files.vdisk_list, акты vdisk.volume.share/attach, оповещения, подписки); bodies_limit в CaptureInfo — модуль пока не смотрит"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.91: решения владельца 23.10, заход 3 модуля файлов (замена п.16 и п.17) — глобальные диски общие, живут у головного процесса: запрос files.vdisk_global охватом root, волны created/modified/deleted, стартовые диски у головного, квоты на машину считает головной; вложенная комната — не держатель; публичные функции глобальных — асинхронные у головного; limit — если том влезает в bodies_limit; 040 §5а — охват root открыт модулям"
 files = 153
