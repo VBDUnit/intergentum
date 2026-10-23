@@ -36,11 +36,11 @@ TEXTS = {
     'status_header': {'ru': 'слушателей: {count}', 'en': 'listeners: {count}'},
     'status_none': {'ru': 'слушателей нет', 'en': 'no listeners'},
     'status_totals': {'ru': 'входящих соединений всего: {connections} · открытых ответов клиента: {responses} · '
-                            'соединений в пуле клиента: {pool}',
+                            'исходящих соединений TCP: {tcp} · соединений в пуле клиента: {pool}',
                       'en': 'incoming connections in total: {connections} · open client responses: {responses} · '
-                            'client pool connections: {pool}'},
+                            'outgoing TCP connections: {tcp} · client pool connections: {pool}'},
 }
-DOMAINS = {'http_server': 'HTTP'}
+DOMAINS = {'http_server': 'HTTP', 'tcp': 'TCP'}
 
 
 def _language():
@@ -89,7 +89,7 @@ async def get_net_status(context=None):
     lines = [text('status_header', count=len(listeners)) if listeners else text('status_none')]
     lines += [f'- {_listener_text(row)}' for row in listeners]
     lines.append(text('status_totals', connections=found['connections'], responses=found['client_responses'],
-                      pool=found['pool_idle']))
+                      tcp=found['outgoing_tcp'], pool=found['pool_idle']))
     return '\n'.join(lines)
 
 

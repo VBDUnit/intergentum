@@ -12,12 +12,14 @@ from modules.net.acts import resources
 from modules.net.acts.client.core import Exchange
 from modules.net.acts.server.bodies import bind_socket
 from modules.net.acts.server.core import Listener
+from modules.net.acts.tcp.core import TcpConnection, TcpListener
 from sync.base import deadline_sanity
 from sync.threads import run_blocking
 
 #: Срок пробного bind в пуле: локальная операция ОС — секунды с запасом.
 STEP_DEADLINE = 30.0
 
+LISTENERS = (Listener, TcpListener)
 PORT_FREE = 'free'
 PORT_BUSY = 'busy'
 PORT_OURS = 'ours'
@@ -31,18 +33,22 @@ def _listener_row(listener):
 
 
 async def status_read(*, quarantine):
-    """Снимок: слушатели, входящие соединения всего, открытые ответы клиента, соединения в пуле."""
+    """Снимок: слушатели (HTTP и TCP), входящие соединения всего, открытые ответы клиента, исходящие соединения TCP,
+    соединения в пуле."""
     hub = resources.hub(quarantine)
     listeners = []
     responses = 0
+    outgoing_tcp = 0
     for _key, resource in hub.resources.snapshot():
-        if isinstance(resource, Listener) and not resource.closed:
+        if isinstance(resource, LISTENERS) and not resource.closed:
             listeners.append(_listener_row(resource))
         elif isinstance(resource, Exchange):
             responses += 1
+        elif isinstance(resource, TcpConnection) and resource.listener is None:
+            outgoing_tcp += 1
     listeners.sort(key=lambda row: (row['port'], row['address']))
     return {'listeners': listeners, 'connections': hub.connections.get(), 'client_responses': responses,
-            'pool_idle': hub.pool.size()}
+            'outgoing_tcp': outgoing_tcp, 'pool_idle': hub.pool.size()}
 
 
 def _probe(address, port):
@@ -62,7 +68,7 @@ async def port_check(port, bind, *, quarantine):
     if not isinstance(bind, str) or not bind:
         raise ActRefusedTypeError('адрес — непустая строка')
     for _key, resource in resources.hub(quarantine).resources.snapshot():
-        if isinstance(resource, Listener) and not resource.closed and resource.port == port:
+        if isinstance(resource, LISTENERS) and not resource.closed and resource.port == port:
             return {'state': PORT_OURS, 'address': bind, 'port': port, 'reason': '',
                     'listener': _listener_row(resource)}
     free, reason = await run_blocking(_probe, bind, port, sanity=deadline_sanity(STEP_DEADLINE, time.monotonic))

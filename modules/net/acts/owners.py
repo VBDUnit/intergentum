@@ -88,3 +88,24 @@ async def stream_begin_wrapper(*args, call_body, raise_external_touched):
     module, activity = owner()
     settings = state.SETTINGS
     return await call_body(*args, settings.client_numbers(), settings.client.proxy, module, activity)
+
+
+async def tcp_connect_wrapper(*args, call_body, raise_external_touched):
+    """`net.tcp.connect`: числа клиента (срок по умолчанию) и владелец соединения."""
+    args = fill(args, 4, 'net.tcp.connect')
+    module, activity = owner()
+    return await call_body(*args, state.SETTINGS.client_numbers(), module, activity)
+
+
+async def tcp_listen_wrapper(*args, call_body, raise_external_touched):
+    """`net.tcp.listen`: числа сервера, адрес по умолчанию, владелец; порт не занят — оповещение оператору."""
+    args = fill(args, 3, 'net.tcp.listen')
+    module, activity = owner()
+    settings = state.SETTINGS
+    try:
+        return await call_body(*args, settings.server_numbers(), settings.server.default_bind, module, activity)
+    except OSError as error:
+        state.CTX.kernel_notify_atomic(SEVERITY_ERROR, 'net.port_bind_failed',
+                                       f'порт TCP {args[0]} ({args[1] or settings.server.default_bind}) занять не '
+                                       f'удалось: {type(error).__name__}: {error.strerror or error}')
+        raise

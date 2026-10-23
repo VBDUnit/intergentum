@@ -9,6 +9,7 @@ from kernel.acts.model import KIND_BARE, KIND_WRAPPED, PRIVATE, PUBLIC
 from modules.net.acts import local, owners, status
 from modules.net.acts.client import bodies as client
 from modules.net.acts.server import bodies as server
+from modules.net.acts.tcp import bodies as tcp
 
 EXTERNAL = ('network', 'external')
 LOCAL = ('network', 'local')
@@ -57,6 +58,32 @@ ACTS = (
          'следующая порция тела ответа (как пришла, ≤ 64 КБ) → {data, done}'),
     _act('net.http_client.stream.finish', client.stream_finish, (ActArgument('talon', kind='talon'),),
          'закрыть ответ: дочитан — соединение в пул, иначе закрыть; висящий next просыпается'),
+    _act('net.tcp.connect', tcp.connect,
+         (ActArgument('host', kind='str'), ActArgument('port', kind='int'), ActArgument('timeout', kind='float'),
+          ActArgument('tls', kind='bool')),
+         'подключиться по TCP (TLS — по желанию): хост, порт, срок → талон соединения',
+         wrapper=owners.tcp_connect_wrapper),
+    _act('net.tcp.listen', tcp.listen,
+         (ActArgument('port', kind='int'), ActArgument('bind', kind='str'), ActArgument('max_connections', kind='int')),
+         'поднять TCP-слушатель: порт, адрес, потолок соединений → талон слушателя', wrapper=owners.tcp_listen_wrapper),
+    _act('net.tcp.accept.begin', tcp.accept_begin, (ActArgument('listener', kind='talon'),),
+         'итератор входящих соединений TCP-слушателя → талон итератора'),
+    _act('net.tcp.accept.next', tcp.accept_next, (ActArgument('iterator', kind='talon'),),
+         'следующее входящее соединение: {connection, peer: {address, port}} или {done}'),
+    _act('net.tcp.accept.finish', tcp.accept_finish, (ActArgument('iterator', kind='talon'),),
+         'закрыть итератор входящих TCP'),
+    _act('net.tcp.read.begin', tcp.read_begin, (ActArgument('connection', kind='talon'),),
+         'итератор чтения соединения TCP → талон итератора'),
+    _act('net.tcp.read.next', tcp.read_next, (ActArgument('iterator', kind='talon'),),
+         'следующая порция байт как пришла (≤ 64 КБ) → {data, done}; done — собеседник закрыл передачу'),
+    _act('net.tcp.read.finish', tcp.read_finish, (ActArgument('iterator', kind='talon'),),
+         'закрыть итератор чтения TCP (соединение живёт)'),
+    _act('net.tcp.write', tcp.write,
+         (ActArgument('connection', kind='talon'), ActArgument('data', kind='bytes'),
+          ActArgument('timeout', kind='float')),
+         'записать байты в соединение TCP целиком'),
+    _act('net.tcp.close', tcp.close, (ActArgument('talon', kind='talon'),),
+         'закрыть соединение, слушатель или итератор TCP'),
     _act('net.local.addresses', local.addresses, (),
          'сетевые адреса этой машины → [{address, family, loopback, private, interface}]; основной исходящий — '
          'первым', categories=LOCAL),
