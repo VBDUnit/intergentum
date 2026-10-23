@@ -527,6 +527,28 @@ def data_names(template):
     return tuple(names)
 
 
+def lod_branch_counts(template):
+    """Число веток каждого блока `{{#lod}}` шаблона — и вложенного — по месту в тексте (решение 23.10, В2): подбору
+    детализации нужен шаг спуска уровня = 1 / наибольшее число веток. Блоков нет — пустой кортеж."""
+    found = []
+
+    def walk(nodes):
+        for node in nodes:
+            if isinstance(node, (If, Each, Iif)):
+                walk(node.body)
+                walk(node.otherwise)
+            elif isinstance(node, Lod):
+                found.append((node.offset, len(node.branches)))
+                for branch in node.branches:
+                    walk(branch)
+            elif isinstance(node, Variants):
+                for _weight, option in node.options:
+                    walk(option)
+
+    walk(template.nodes)
+    return tuple(count for _offset, count in sorted(found))
+
+
 def tree_parse_error(error, line, column):
     """Ошибка разбора дерева `{{#iif}}` (превышение лимитов и т.п.) — ошибкой рендера с местом тега."""
     return RenderAssertionError(f'дерево {{{{#iif}}}} не загружается: {error}', line, column)

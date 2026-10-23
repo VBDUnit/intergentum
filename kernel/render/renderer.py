@@ -16,7 +16,7 @@ from kernel.entities.random import IdentifierRandom, process_random
 from kernel.render import engine
 from kernel.render.errors import RenderAssertionError, RenderReservedNameError
 from kernel.render.options import DEFAULT, AsyncDecision, TextRenderOptions
-from kernel.render.parser import TextTemplate, data_names, parse_template, tree_parse_error
+from kernel.render.parser import TextTemplate, data_names, lod_branch_counts, parse_template, tree_parse_error
 from kernel.rules import NOT_PROVIDED, AssertionCheckError, AssertionTreeError, AsyncAssertionInSyncCheckError
 from kernel.rules import CheckContext
 
@@ -65,6 +65,12 @@ class TextRenderer:
         if not isinstance(template, TextTemplate):
             template = self.parse(template, options)
         return data_names(template)
+
+    def lod_branch_counts(self, template, options=None):
+        """Число веток блоков `{{#lod}}` (`parser.lod_branch_counts`): разобранный — как есть, текст — разбором."""
+        if not isinstance(template, TextTemplate):
+            template = self.parse(template, options)
+        return lod_branch_counts(template)
 
     # --- подготовка прохода ---
 

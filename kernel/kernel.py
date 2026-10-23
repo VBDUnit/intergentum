@@ -634,6 +634,12 @@ class Kernel:
         Чтобы собрать данные заранее одной пачкой (ключи описаний тулов → резолвер владельца)."""
         return self._text_renderer.data_names(template, options)
 
+    def kernel_get_template_lod_branch_counts_non_atomic(self, template, options=None):
+        """Число веток каждого блока `{{#lod}}` шаблона — и вложенного — по месту в тексте (арх 040 §6.4; решение
+        архитектора 23.10): шаг спуска уровня детализации = 1 / наибольшее число. Блоков нет — пустой кортеж. Шаблон —
+        текст (разбор с `options`) или `TextTemplate`."""
+        return self._text_renderer.lod_branch_counts(template, options)
+
     async def kernel_collect_includes_async(self, text=None, *, path=None, base_path=None, options=None):
         """Включения файлов (арх 040 §6.3): построить граф всех включений текста (с `base_path`) или файла `path` и
         вернуть кеш `IncludeCache` (путь → текст + отпечаток). Читает актами `fs.file.*` от имени вызывающего."""

@@ -201,6 +201,7 @@ kernel_function = [
     "kernel_get_subscriptions_atomic",
     "kernel_get_swap_state_atomic",
     "kernel_get_template_data_names_non_atomic",
+    "kernel_get_template_lod_branch_counts_non_atomic",
     "kernel_get_tool_info_atomic",
     "kernel_get_tools_atomic",
     "kernel_get_tools_in_group_atomic",
@@ -2053,7 +2054,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 342
+kernel_function = 343
 kernel_class = 30
 global_variable = 5
 act = 132
@@ -2067,4 +2068,4 @@ meta_key = 83
 setting = 442
 notification = 209
 module = 43
-conflicts = 42
+conflicts = 43

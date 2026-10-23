@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модули: роли (дозаход 2.5), files — переезд на двери cas_
-tz = "TZ_phase2_05_roles"                         # TZ_phase2/TZ_phase2_05_roles.md
+area = "kernel"                                   # микрозаход ядра: дверь числа веток {{#lod}} (решение 23.10, В2)
+tz = "TZ_phase2_05_roles"                         # TZ_phase2/TZ_phase2_05_roles.md — подбор детализации ролей
