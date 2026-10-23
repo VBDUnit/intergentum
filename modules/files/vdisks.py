@@ -22,6 +22,7 @@ import hashlib
 import unicodedata
 
 from kernel.entities.activity import TOOL as TOOL_KIND
+from kernel.entities.identifiers import RoomId
 from modules.files import feed, state
 from sync.atomic import Atomic
 
@@ -356,7 +357,8 @@ def modify(volume, changes):
 # --- держатели приватного диска (решение владельца 23.10) ---
 #
 # Приватный диск живёт, пока у него есть держатели: хозяин и — при `children_visible` — любой его потомок в комнате
-# хозяина (вложенная комната — один держатель: внутрь неё горизонт не заходит). Потомок часто переживает родителя, и
+# хозяина, кто может с диском работать: агент или тул. Вложенная комната диск не держит (решение владельца 23.10): её
+# жильцы диск не видят — горизонт комнаты, родословная внутри начинается заново. Потомок часто переживает родителя, и
 # диск от этого не умирает. Держатели — неизменяемое множество id в ячейке `Atomic`: синхронные обработчики рождений и
 # смертей (`handlers/vdisk_lifecycle.py`) меняют его сравнением-с-обменом, пустое множество — снос.
 
@@ -384,14 +386,17 @@ def holders_now(volume):
         return frozenset((volume.owner,)) if alive else frozenset()
     if alive:
         try:
-            return frozenset((volume.owner,) + ctx.kernel_get_descendants_atomic(volume.owner))
+            return frozenset((volume.owner,) + tuple(member for member in
+                                                     ctx.kernel_get_descendants_atomic(volume.owner)
+                                                     if not isinstance(member, RoomId)))
         except LookupError:
             pass                                        # хозяин умер между вопросами — обход по комнате
     try:
         members = ctx.kernel_get_descendants_atomic(volume.room)
     except LookupError:
         return frozenset()
-    return frozenset(member for member in members if _has_ancestor(member, volume.owner))
+    return frozenset(member for member in members
+                     if not isinstance(member, RoomId) and _has_ancestor(member, volume.owner))
 
 
 def track(volume):

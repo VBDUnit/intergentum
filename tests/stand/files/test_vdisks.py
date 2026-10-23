@@ -123,17 +123,17 @@ class VdiskStand(FilesStandCase):
         self.assertTrue(await self.gone(volume), 'потомок диск не видит — и не держит')
         self.kill(child)
 
-    async def test_nested_room_is_one_holder_and_owner_room_takes_all(self):
-        """Вложенная комната — один держатель (внутрь горизонт не заходит); снос комнаты хозяина уносит все тома
-        её жильцов — их смерти ядро не объявляет поштучно."""
+    async def test_nested_room_does_not_hold_and_owner_room_takes_all(self):
+        """Вложенная комната диск не держит — её жильцы диск не видят (решение владельца 23.10); снос комнаты хозяина
+        уносит все тома её жильцов — их смерти ядро не объявляет поштучно."""
         owner = self.agent(self.kernel, self.room_id)
         inner, _root = self.room(self.kernel, emitter=owner)
         volume = self.private('/nested', owner, True)
+        self.assertEqual(self.module_state.VDISK_HOLDERS.try_get(volume.mount)[1].get(), {owner})
         self.kill(owner)
-        self.assertTrue(self.alive(volume), 'держит вложенная комната')
+        self.assertTrue(await self.gone(volume), 'вложенная комната жива, но диск не держит')
         with as_module('tester'):
             self.kernel.activities.kernel_delete_room_long_atomic(inner)
-        self.assertTrue(await self.gone(volume))
 
         outer, _root = self.room(self.kernel, emitter=self.root)
         tenant = self.agent(self.kernel, outer)
