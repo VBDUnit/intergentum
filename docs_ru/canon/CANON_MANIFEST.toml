@@ -13,7 +13,7 @@
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
 "docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "2f4e7f09d0991ad7f4c2383b29302b0f"
-"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "120bc5f684fb7ca102f2efe1b872f4db"
+"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "ad272af88bb43546327b6bfbe059bd6d"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "4592f5fe8f770263cafbb5cb02e4464f"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "667ce3bd9f1db3bfdb4a32312b2c0720"
@@ -53,7 +53,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "f22ff53df8f5b78d21b4616231249b42"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "8a3895a4e04ad67cb595c5e3d5008403"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "669a2365a59950f4c45f110d9ed18230"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "7dbe3d54c0ad1a23e361182691bfbb5d"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "68fcc07a2195d058d0f81c240330dfd0"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "c9c2aa15b14fc7280173a22a40780c16"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "5b39d67fb5ff8278094fecc5af04c477"
@@ -621,4 +621,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "v26.78: решение архитектора 23.10 — лента живой объект activity.feed (вид ленты FeedView; хранилище приватно); семейство cas_ — «сравнить поколение и изменить» отдельными дверями, ожидаемое поколение первым, исход CasOutcome (в т.ч. kernel_cas_change_message_meta_atomic в 011/090); expected_generation и MessageGenerationMismatchError сняты; универсальная kernel_get_generation_atomic заменена двумя явными (лента / сообщение). Файлы по ответам владельца 23.10 (В4, В6, В7, В10, В11, В14, В15, В16): patch.each_target, скоуп virt-only, конвертеры in_process_only, штамп лентовой точки, двойники не на актах, [binary].max_size int, таймауты тулов. net: таймауты сессий раздельно — общий / входящий / исходящий, 0 — без таймаута"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.79: модуль файлов по ответам владельца 23.10 (п.10) — двойники virt_ под скоупом with virtual_drives_only(), голая пара begin/end снята из §7, §8 и ссылки 041_builtin (пережиток до v26.53-y)"
 files = 153
