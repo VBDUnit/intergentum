@@ -40,7 +40,7 @@ critical = true
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "handlers/__init__.py" = "8fc542cba4a4122a975ee7b707497925"
 "handlers/lifecycle.py" = "aad933826293ba403eae578126d786d6"
-"handlers/projection.py" = "62d0cf3a1aa2d4d818c40f003fc838d2"
+"handlers/projection.py" = "a13bba4c192a12ee043edc33e32cf87a"
 "main.py" = "6c0d621cc2dd6e8d2808e850b283302f"
 "public/__init__.py" = "cb50a48c4426685bd3498f60c3c964b5"
 "public/api.py" = "dd93b9ab46cf8f91a2c12603a3c849b4"
@@ -83,9 +83,9 @@ critical = true
 critical = true
 
 [inference.files]
-"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 ".gui/activity_settings/inference.toml" = "4b40a9a9ecd9951a1f3b098a2097bfc7"
 ".gui/texts.toml" = "bdccde362bdcff10ad98b25b5ebcbe73"
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "acts/__init__.py" = "be4c287d256e416eec6ce35fb8980497"
 "acts/generation.py" = "a41c10ff628674122105567c5fb65f56"
 "acts/http_sse/__init__.py" = "7ffbd451eed5acdecd511e1a9cc72885"
@@ -246,9 +246,9 @@ critical = true
 critical = true
 
 [roles.files]
-"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 ".gui/activity_settings/rights.toml" = "ed858bcb4a08691d3147d405cff133a8"
 ".gui/palettes/roles.toml" = "bd1aea0b958572f7fd038a49c6692a3b"
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/names.py" = "484c46487d05a2fdd97b752654aeec33"
 "build/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"

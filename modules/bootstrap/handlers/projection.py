@@ -12,8 +12,9 @@
 - **Вход**: сообщение собеседника — доставкой `deliver`, штатно «в ленту корневой с автором `stdin`, тот же
   идентификатор» («добавить, если нет»: у ребёнка перекачка родителя дедупится по id).
 - **Затенение** обеих сторон — публичной функцией `override_stdio_integration(send=, deliver=)`: затеняющий даёт пару
-  «модуль, имя своей публичной функции» на сторону и получает затенённое как `base` — зовёт его 0..n раз, с прежним
-  или изменённым сообщением (цепочка, как override при наследовании). Зовётся через ядро
+  «модуль, имя своей публичной функции» на сторону и получает затенённое как `base` — пульт (арх 060 «Пульты»:
+  `base.send_atomic(message)` / `await base.deliver_async(message)`), жмёт его 0..n раз во время своего вызова, с
+  прежним или изменённым сообщением (цепочка, как override при наследовании). Зовётся через ядро
   (`kernel_call_module_function_*`) — кадр затеняющего, виновник ошибки — он.
 - **Второй уровень** (ТЗ 1.15и, пакет А): правки, удаления, вставки и пачечные замены ленты корневой — изменениями
   ленты ядра (`feed_changes` над `MESSAGE_CHANGED_EVENTS`) в ту же проекцию `offer_change`, тем же правилом автора
@@ -29,6 +30,7 @@ import dataclasses
 from kernel.activities import FEED_EDITED, FEED_REMOVED, added_messages, feed_changes
 from kernel.channels.projection import OVERFLOW_EVICT_OLDEST, OVERFLOW_REFUSE_NEW, OutboxPolicy, ProjectionReports
 from kernel.entities.message import Message, ServiceAuthor
+from kernel.modules import remote_control
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from modules.bootstrap import schema, state
 
@@ -106,6 +108,30 @@ def remove_overrides(predicate):
             return len(current) - len(kept)
 
 
+@remote_control
+class SendBase:
+    """Пульт затенённой отправки (арх 060 «Пульты»): затеняющая `send(message, base)` жмёт `base.send_atomic(message)`
+    0..n раз — во время своего вызова; после него пульт погашен ядром."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def send_atomic(self, message):
+        return self._inner(message)
+
+
+@remote_control
+class DeliverBase:
+    """Пульт затенённой доставки: затеняющая `deliver(message, base)` ждёт `await base.deliver_async(message)` 0..n
+    раз — во время своего вызова."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    async def deliver_async(self, message):
+        return await self._inner(message)
+
+
 def _base_send(message):
     """Штатная отправка: в очередь вывода проекции (потолок, анти-эхо — у неё)."""
     state.PROJECTION.offer(message)
@@ -118,8 +144,8 @@ def _send_chain():
     ctx = state.CTX
     for entry in state.OVERRIDES.get():
         if entry.send is not None:
-            send = (lambda shadow, base: lambda message: ctx.kernel_call_module_function_atomic(
-                shadow.module, shadow.name, message, base))(entry.send, send)
+            send = (lambda shadow, inner: lambda message: ctx.kernel_call_module_function_atomic(
+                shadow.module, shadow.name, message, SendBase(inner)))(entry.send, send)
     return send
 
 
@@ -136,7 +162,7 @@ def _deliver_chain():
     deliver = base
     for shadow in shadows:
         async def layer(message, shadow=shadow, inner=deliver):
-            return await ctx.kernel_call_module_function_async(shadow.module, shadow.name, message, inner)
+            return await ctx.kernel_call_module_function_async(shadow.module, shadow.name, message, DeliverBase(inner))
         deliver = layer
     return deliver
 

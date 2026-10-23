@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # микрозаход ядра: пульты (решения 23.10, В-П1 — только пульты)
+area = "modules"                                  # модули: bootstrap — затенение канала на пультах (060 «Пульты»)
 tz = "TZ_kernel_remote_controls"                  # TZ_phase2/TZ_kernel_remote_controls.md
