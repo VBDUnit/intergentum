@@ -119,6 +119,7 @@ kernel_function = [
     "kernel_discard_tool_atomic",
     "kernel_drop_quarantine_atomic",
     "kernel_dump_strict_yaml_non_atomic",
+    "kernel_edit_distance_atomic",
     "kernel_effector_exists_atomic",
     "kernel_emit_atomic",
     "kernel_emit_lazy_atomic",
@@ -205,6 +206,7 @@ kernel_function = [
     "kernel_get_subscriptions_atomic",
     "kernel_get_swap_state_atomic",
     "kernel_get_template_data_names_non_atomic",
+    "kernel_get_template_lod_branch_counts_non_atomic",
     "kernel_get_tool_info_atomic",
     "kernel_get_tools_atomic",
     "kernel_get_tools_in_group_atomic",
@@ -237,6 +239,7 @@ kernel_function = [
     "kernel_load_modules_non_atomic",
     "kernel_mark_block_corrupted_atomic",
     "kernel_mark_chunk_corrupted_atomic",
+    "kernel_match_wildcard_atomic",
     "kernel_materialize_snapshot_async",
     "kernel_module_exists_atomic",
     "kernel_normalize_type_hint_atomic",
@@ -324,6 +327,7 @@ kernel_function = [
     "kernel_spawn_task_non_atomic",
     "kernel_start_broadcast_atomic",
     "kernel_stop_tool_executions_of_atomic",
+    "kernel_string_similarity_atomic",
     "kernel_subscribe_atomic",
     "kernel_take_deferred_files_atomic",
     "kernel_tool_exists_atomic",
@@ -395,6 +399,7 @@ global_variable = [
 ]
 
 act = [
+    "architecture_module_net.md",
     "block.delete",
     "block.link",
     "block.stat",
@@ -453,21 +458,21 @@ act = [
     "messenger.action",
     "messenger.chat_info",
     "messenger.send",
-    "net.conn.close",
-    "net.conn.open",
-    "net.download.begin",
-    "net.download.finish",
-    "net.download.next",
-    "net.request.send",
+    "net.http_client.request",
+    "net.http_client.stream.begin",
+    "net.http_server.accept.begin",
+    "net.http_server.close",
+    "net.http_server.listen",
+    "net.http_server.send",
+    "net.http_server.upgrade_ws",
+    "net.local.addresses",
     "net.resource.info",
-    "net.session.close",
-    "net.session.open",
-    "net.session.request",
-    "net.session.stream.begin",
-    "net.session.stream.finish",
-    "net.session.stream.next",
+    "net.tcp.close",
+    "net.tcp.connect",
+    "net.tcp.listen",
+    "net.tcp.write",
     "net.ws.close",
-    "net.ws.open",
+    "net.ws.connect",
     "net.ws.send",
     "os.listdir",
     "proc.affinity",
@@ -1023,6 +1028,7 @@ tool = [
     "send_to_all",
     "send_to_descendant",
     "send_to_parent",
+    "send_to_parent_interroom",
     "set_affinity",
     "set_priority",
     "set_role",
@@ -1101,6 +1107,8 @@ event_derived = [
     "after_kernel_concatenate_text_chunks_atomic",
     "after_kernel_create_agent_activity_atomic",
     "after_kernel_create_agent_room_atomic",
+    "after_kernel_create_base_decoder_non_atomic",
+    "after_kernel_create_base_encoder_non_atomic",
     "after_kernel_create_binary_chunk_from_bytes_atomic",
     "after_kernel_create_binary_chunk_from_file_async",
     "after_kernel_create_binary_chunk_from_held_file_async",
@@ -1180,6 +1188,8 @@ event_derived = [
     "before_kernel_concatenate_text_chunks_atomic",
     "before_kernel_create_agent_activity_atomic",
     "before_kernel_create_agent_room_atomic",
+    "before_kernel_create_base_decoder_non_atomic",
+    "before_kernel_create_base_encoder_non_atomic",
     "before_kernel_create_binary_chunk_from_bytes_atomic",
     "before_kernel_create_binary_chunk_from_file_async",
     "before_kernel_create_binary_chunk_from_held_file_async",
@@ -1255,6 +1265,13 @@ event_module = [
     "after_kernel_add_message_if_absent_atomic",
     "after_kernel_add_multi_messages_atomic",
     "after_kernel_change_message_meta_atomic",
+    "after_kernel_create_agent_activity_atomic",
+    "after_kernel_create_agent_room_atomic",
+    "after_kernel_create_launched_room_atomic",
+    "after_kernel_create_tool_activity_atomic",
+    "after_kernel_create_tool_room_atomic",
+    "after_kernel_delete_activity_atomic",
+    "after_kernel_delete_room_long_atomic",
     "after_kernel_global_set_atomic",
     "after_kernel_insert_message_after_atomic",
     "after_kernel_insert_message_at_atomic",
@@ -1263,6 +1280,8 @@ event_module = [
     "after_kernel_unload_module_async",
     "all_modules_loaded_atomic",
     "before_kernel_delete_activity_atomic",
+    "before_kernel_delete_room_long_atomic",
+    "broadcast_arrived_atomic",
     "module_unloading_atomic",
     "snapshot_loaded_atomic",
     "tool_activity_finished_atomic",
@@ -1344,6 +1363,7 @@ meta_key = [
     "recognizer.remark_debt",
     "recognizer.scanned",
     "recognizer.tool",
+    "roles.additional",
     "roles.budget_left",
     "roles.lod",
     "roles.params",
@@ -1393,7 +1413,12 @@ setting = [
     "cancel.grace_ms",
     "canonize.max_link_depth",
     "channel.launch_params_timeout_sec",
+    "client.connect_timeout_sec",
+    "client.pool_idle_sec",
+    "client.pool_max_idle_per_host",
+    "client.proxy",
     "client.request_timeout_sec",
+    "client.stale_retries",
     "commands.folder",
     "compress.canvas_pixels",
     "compress.max_images_in_answer",
@@ -1406,6 +1431,10 @@ setting = [
     "configs.prefix.<сервер>",
     "connections.<имя>.params",
     "connections.<имя>.provider",
+    "convention.child_tools",
+    "convention.parent_tools",
+    "convention.spawn_tools",
+    "convention.user_tools",
     "create.default_compression",
     "create.default_type",
     "create_agent.empty_max",
@@ -1533,6 +1562,7 @@ setting = [
     "limits.max_console_chars",
     "limits.max_duration_sec",
     "limits.max_edges_per_graph",
+    "limits.max_header_kb",
     "limits.max_hint_tokens",
     "limits.max_llm_requests",
     "limits.max_notification_len",
@@ -1541,11 +1571,13 @@ setting = [
     "limits.max_parallel_sources",
     "limits.max_per_insert",
     "limits.max_request_bytes",
+    "limits.max_request_line_kb",
     "limits.max_requests",
     "limits.max_result_bytes",
     "limits.max_results",
     "limits.max_rows",
     "limits.max_search_results",
+    "limits.max_ws_message_mb",
     "limits.memory_cap_mb",
     "limits.memory_hard_headroom_mb",
     "limits.min_every_ktokens",
@@ -1706,6 +1738,7 @@ setting = [
     "send.draft_by_default",
     "server.bind",
     "server.default_bind",
+    "server.handshake_timeout_sec",
     "server.idle_timeout_sec",
     "server.inbound_idle_timeout_sec",
     "server.max_connections",
@@ -1775,6 +1808,10 @@ setting = [
     "transaction.on_lost_anchor",
     "triad.deny_lethal_triad",
     "vdisks.cluster",
+    "vdisks.dump_decrypt",
+    "vdisks.dump_max_size",
+    "vdisks.dump_on_delete",
+    "vdisks.dump_per_agent_per_hour",
     "vdisks.encryption",
     "vdisks.max_disk_size",
     "vdisks.max_disks_per_agent",
@@ -1854,8 +1891,13 @@ notification = [
     "external_db.name_collision",
     "external_db.provider_invalid",
     "files.canonize_link_depth",
+    "files.vdisk_attach_failed",
     "files.vdisk_dump_failed",
     "files.vdisk_quota_denied",
+    "files.vdisk_remote_clash",
+    "files.vdisk_restore_failed",
+    "files.vdisk_restore_skipped",
+    "files.vdisk_startup_failed",
     "files.watcher_backend_fallback",
     "forwarding.meta_conflict",
     "graphs.compensation_failed",
@@ -1953,6 +1995,8 @@ notification = [
     "net.connection_limit",
     "net.listener_died",
     "net.port_bind_failed",
+    "net.resources_released",
+    "net.settings_rejected",
     "net.tls_config_error",
     "peripherals.device_error",
     "peripherals.no_devices",
@@ -1980,9 +2024,11 @@ notification = [
     "recorder.trigger_fired",
     "resource_locks.double_release",
     "resource_locks.evict_deadline_exceeded",
+    "roles.convention",
     "roles.description_resolver_missing",
     "roles.duplicate_role_name",
     "roles.grouping_overflow",
+    "roles.lod_floor",
     "roles.role_file_invalid",
     "roles.role_not_found",
     "roles.unknown_tool_in_role",
@@ -2067,18 +2113,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 349
+kernel_function = 353
 kernel_class = 30
 global_variable = 5
-act = 132
+act = 133
 assertion = 223
 effector = 41
-tool = 241
+tool = 242
 event_semantic = 44
-event_derived = 157
-event_module = 17
-meta_key = 85
-setting = 444
-notification = 212
+event_derived = 161
+event_module = 26
+meta_key = 86
+setting = 461
+notification = 221
 module = 43
-conflicts = 47
+conflicts = 40
