@@ -585,7 +585,7 @@
 | `path.canonical_assert` | «строка …, канонизированная от базы …, удовлетворяет [вложенному]» | value(text,обяз); base(text,необяз=working_dir) | false | **да** (комбинатор) |
 | `path.starts_with` | «строка …, приведённая к абсолютному пути от базы …, начинается с …» | value(обяз); base(необяз); prefix(обяз); case(enum важен\|не важен\|авто; необяз, деф. авто — по ОС) | false | нет |
 | `path.no_case_twins` | «на всём протяжении канонизированного пути … нет регистровых двойников» | value(обяз); base(необяз) | false | нет |
-| `path.inside` | «путь … внутри каталога …» (канонизация обоих + starts_with + no_case_twins при включённом deny_case_twins) | value(обяз); dir(обяз); case(необяз, авто) | false | нет |
+| `path.inside` | «путь … внутри каталога …» (канонизация обоих + `path.starts_with` + `path.no_case_twins` при включённом deny_case_twins) | value(обяз); dir(обяз); case(необяз, авто) | false | нет |
 | `path.exists` | «путь … существует» | value(обяз); base(необяз) | false | нет |
 | `path.is_file` | «путь … является файлом» | value; base | false | нет |
 | `path.is_dir` | «путь … является каталогом» | value; base | false | нет |

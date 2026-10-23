@@ -53,7 +53,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "f22ff53df8f5b78d21b4616231249b42"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "8a3895a4e04ad67cb595c5e3d5008403"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "669a2365a59950f4c45f110d9ed18230"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "7c74945a4dde7dcd0b5be95bc5f5640c"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "77074342b0e03c57ceb99fd21ece4cb0"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "c9c2aa15b14fc7280173a22a40780c16"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "5b39d67fb5ff8278094fecc5af04c477"
@@ -601,4 +601,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "Утверждения модуля файлов — имена с пространством имён (path.*, file.*, binary.*) по образцу контент-модулей; ссылки в рекомендованных ограничениях тулов files и shell_commands обновлены — вердикт архитектора 23.10 (а)"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "Формулировка path.inside ссылается на path.starts_with и path.no_case_twins по новым именам — вердикт архитектора 23.10"
 files = 153
