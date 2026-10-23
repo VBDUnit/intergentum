@@ -159,6 +159,9 @@ class WebSocket:
             if not data:
                 data = self._recv()
                 if not data:
+                    if self.closed:
+                        # Закрыли мы сами: `shutdown` своего сокета будит чтение «концом» — это не обрыв собеседником.
+                        raise ConnectionAbortedError('веб-сокет закрыт, пока шло чтение')
                     self._shutdown()
                     return self._end(ABNORMAL, 'соединение оборвано без кадра закрытия')
             try:

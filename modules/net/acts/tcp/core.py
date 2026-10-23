@@ -88,6 +88,9 @@ class TcpConnection:
                         raise ConnectionAbortedError('соединение закрыто, пока шло чтение') from None
                     raise
                 if not data:
+                    if self.closed:
+                        # Закрыли мы сами: `shutdown` своего сокета будит чтение «концом» — это не конец передачи.
+                        raise ConnectionAbortedError('соединение закрыто, пока шло чтение')
                     self.eof = True
                     return b'', True
                 return data, False
