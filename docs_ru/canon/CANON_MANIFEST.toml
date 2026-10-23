@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "68fcc07a2195d058d0f81c240330dfd0"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "6f980bea71ca08fbdc4d27e0dfd1c833"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "7f884581d3a25af8c8e0af1d5f1642e3"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "3befe9e425a6187165de65c63628f85b"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "ebb4d7eee2a164aeaf7c5a4ee793be22"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "86838aa6bac93848d20ebe45c5348489"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "c2f9633749683c00bc4d40824d5f6e25"
@@ -636,4 +636,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "v26.81: по письму сессии ядра 23.10 — К-1 kernel_replace_messages_by_meta_atomic(meta_value, insert_at), К-2 kernel_dump_strict_yaml_non_atomic, К-3 kernel_get_template_data_names_non_atomic, таймаут create_agent 600, мета roles.params / roles.task, roles_build и конвенция имени роли, roles_list с названиями и описанием, оповещения ролей, bootstrap через roles_build, recognizer_parse_right, инференс — разбор права распознавателем и список провайдеров. GUI (решения архитектора 23.10): объект контекста действия action (run_tool, живёт только на время вызова), поле tool у пункта меню снято; 060 — живой объект договора передаётся"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.82: решение архитектора 23.10 — права GUI-активности на тулы модулей: .gui/rights/*.yaml (только свои тулы модуля, разбор recognizer_parse_right), сила — настройка [rights].strength: strong / weak / room_root (умолчание: корень комнаты — сильное, иначе слабое)"
 files = 153
