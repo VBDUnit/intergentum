@@ -17,6 +17,7 @@ from sync.async_floor import AsyncManualResetEvent
 from sync.collections_concurrent import ConcurrentDict
 
 from modules.gui import texts
+from modules.gui.contributions.contracts import Contracts
 from modules.gui.server.auth import TokenGate
 from modules.gui.server.commands import Commands
 from modules.gui.server.live import LiveRoutes
@@ -41,6 +42,7 @@ class GuiServer:
         self._transport = Transport(ctx)
         self._listener = None
         self._alive = False
+        self._group = None
         #: Сервер погашен целиком (слушатель закрыт) — по нему ждёт рестарт обвязки на том же порту.
         self.stopped = AsyncManualResetEvent(name=f'gui-server-stopped:{config.port}')
         #: Запросы, чьё тело ещё приходит порциями: талон сессии → `Request`.
@@ -51,9 +53,17 @@ class GuiServer:
         LiveRoutes(ctx, self._transport, self.broadcaster, settings, self._timeout, self.hello).register(self.routes)
         self.commands = Commands(self._transport, self.broadcaster, self._timeout)
         self.commands.register(self.routes)
+        Contracts(ctx, self).register(self.commands)
 
     def is_alive(self):
         return self._alive
+
+    def spawn(self, coroutine, name):
+        """Работа сервера вне одного запроса (опрос модулей, ответ — уведомлением) — ребёнком тела тула, как всё."""
+        if self._group is None:
+            coroutine.close()
+            raise RuntimeError('сервер интерфейса не принимает запросы — ставить работу некуда')
+        return self._group.create_task(coroutine, name=name)
 
     @property
     def scheme(self):
@@ -86,6 +96,7 @@ class GuiServer:
         iterator = await self._transport.accept_begin(self._listener)
         try:
             async with asyncio.TaskGroup() as group:
+                self._group = group
                 group.create_task(self.broadcaster.run_ticker(), name='gui-ticker')
                 while True:
                     item = await self._transport.accept_next(iterator)
@@ -104,6 +115,7 @@ class GuiServer:
                     group.create_task(self._handle(request), name=f'gui-request:{request.method} {request.path}')
         finally:
             self._alive = False
+            self._group = None
             for request in self._requests.values_snapshot():
                 request.stop()
             await self._transport.accept_finish(iterator)

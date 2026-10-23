@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Сведения", en = "Info" }
+#@ for = ["tool"]
+#@ order = 0
+
+#@ title = { ru = "Тул", en = "Tool" }
+#@ readonly = true
+#@ default = ""
+tool = ""
+
+#@ title = { ru = "Кто вызвал", en = "Called by" }
+#@ readonly = true
+#@ default = ""
+caller = ""
+
+#@ title = { ru = "Работает, секунд", en = "Running, seconds" }
+#@ readonly = true
+#@ default = 0
+running = 0

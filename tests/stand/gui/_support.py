@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Опора стенда модуля gui: настоящее ядро с менеджером тулов и снимками, настоящий модуль `modules/gui` и подставной
-модуль `net` (`tests/_dummies/gui_stand/net`) в одном наборе — копия папок одна на процесс тестов (пакет
+модуль `net` (`tests/_dummies/gui_stand/net`) и модуль-пробник со своей папкой `.gui` (`gui_probe`) в одном наборе — копия папок одна на процесс тестов (пакет
 `modules.gui` живёт в процессе один раз, правило менеджера модулей).
 
 Тест играет браузер: `request` шлёт запрос на порт «проводом» подставного `net` и ждёт ответ. Фронтенда в модуле пока
@@ -20,12 +20,14 @@ from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
 
-__all__ = ('GuiStandCase', 'MODULE', 'NET', 'INDEX', 'SCRIPT', 'BIG', 'as_module')
+__all__ = ('GuiStandCase', 'MODULE', 'NET', 'PROBE', 'INDEX', 'SCRIPT', 'BIG', 'as_module')
 
 MODULE = 'gui'
 NET = 'net'
 SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
 NET_DIR = os.path.join(ROOT, 'tests', '_dummies', 'gui_stand', NET)
+PROBE = 'gui_probe'
+PROBE_DIR = os.path.join(ROOT, 'tests', '_dummies', 'gui_stand', PROBE)
 #: Файлы фронтенда стенда.
 INDEX = b'<!doctype html><title>gui stand</title>'
 SCRIPT = b'console.log("gui stand");\n'
@@ -43,6 +45,7 @@ def module_set():
         ignore = shutil.ignore_patterns('__pycache__', 'tests')
         shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=ignore)
         shutil.copytree(NET_DIR, os.path.join(folder, NET), ignore=ignore)
+        shutil.copytree(PROBE_DIR, os.path.join(folder, PROBE), ignore=ignore)
         frontend = os.path.join(folder, MODULE, 'frontend')
         os.makedirs(os.path.join(frontend, 'js'), exist_ok=True)
         for name, data in (('index.html', INDEX), (os.path.join('js', 'app.js'), SCRIPT), ('big.bin', BIG)):
@@ -62,7 +65,7 @@ class Response:
 
 class GuiStandCase(SnapshotsAsyncContractCase):
     #: Табель: оба критические, как в поставке (арх gui §3, арх net §3).
-    TABLE = {MODULE: {'critical': True}, NET: {'critical': True}}
+    TABLE = {MODULE: {'critical': True}, NET: {'critical': True}, PROBE: {'critical': False}}
     #: Что отвечает «системный браузер» на `webbrowser.open`.
     BROWSER_OPENS = True
 
@@ -77,6 +80,13 @@ class GuiStandCase(SnapshotsAsyncContractCase):
         self.wire = importlib.import_module('modules.net.wire')
         self.state = importlib.import_module('modules.gui.state')
         self.room_id, self.root = self.room(self.kernel)
+        self.assertTrue(await self.wait_for(lambda: self.state.CONTRIBUTIONS is not None), 'скан .gui не прошёл')
+
+    #: Пробник нарочно несёт битый файл `.gui` — это его ожидаемое предупреждение.
+    EXPECTED = ('gui.gui_file_invalid',)
+
+    def assert_no_warnings(self, kernel, allowed=()):
+        super().assert_no_warnings(kernel, tuple(allowed) + self.EXPECTED)
 
     def _browser_open(self, url, *args, **kwargs):
         self.browser_calls.append(url)

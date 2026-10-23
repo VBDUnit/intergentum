@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Подставной модуль-пробник стенда модуля gui: вклад в интерфейс через `.gui` и функции договора.
+
+[module]
+name = "gui_probe"

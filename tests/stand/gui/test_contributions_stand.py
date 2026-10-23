@@ -1,0 +1,191 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд модуля gui, этап Э4 (ТЗ gui §11, §17): скан `.gui` всех модулей (свой вклад и пробника, отклонение битого
+файла); вкладки, меню, палитры, рассказы и анонсы — намерениями; обязательная процедура вызова (`no_function`,
+`failed`, срок ответа меню); зона и рубильник оператора; своя вкладка «Внешний вид» пишет мету `gui.*`;
+«Завершить немедленно» — ручкой ядра."""
+import importlib
+
+from kernel.entities.activity import AgentActivityParams
+from kernel.entities.meta import AREA_SEMILOCAL
+from tests.stand.gui._support import MODULE, PROBE, as_module
+from tests.stand.gui.test_commands_stand import command, reply_of
+from tests.stand.gui.test_stream_stand import NOTICE, StreamCase, records
+
+
+class ContributionsCase(StreamCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stream = await self.open_stream()
+        self.session = records(bytes(self.stream.body), NOTICE)[0].fields[3]['session']
+        self.probe = importlib.import_module(f'modules.{PROBE}.main')
+        self.agent_id = self.agent()
+        self.counter = 0
+
+    async def intent(self, name, **args):
+        self.counter += 1
+        headers = {'X-Token': self.token, 'X-Session': self.session}
+        response = await self.request('POST', '/api/command', headers, command(self.counter, name, args))
+        _, status, reason, text, value = reply_of(response)
+        return status, reason, text, value
+
+    async def done(self, name, **args):
+        status, reason, text, value = await self.intent(name, **args)
+        self.assertEqual((status, reason), ('done', None), text)
+        return value
+
+
+class ScanTest(ContributionsCase):
+    async def test_own_and_probe_contributions_found_broken_refused(self):
+        found = self.state.CONTRIBUTIONS
+        self.assertEqual([(tab.module, tab.tab) for tab in found.tabs],
+                         [(MODULE, 'info'), (MODULE, 'look'), (PROBE, 'probe')])
+        self.assertEqual([(group.module, group.group) for group in found.menus], [(MODULE, 'finish'), (PROBE, 'probe')])
+        self.assertEqual(found.texts, {'gui_probe.hello': {'ru': 'Привет', 'en': 'Hello'}})
+        invalid = self.notifications(self.kernel, code='gui.gui_file_invalid')
+        self.assertEqual([(n.payload['module'], n.payload['file']) for n in invalid], [(PROBE, 'broken.toml')])
+
+    async def test_tabs_menus_palettes_about_announcements(self):
+        tabs = (await self.done('activity_tabs', language='ru'))['tabs']
+        probe = next(tab for tab in tabs if tab['module'] == PROBE)
+        self.assertEqual((probe['title'], probe['for'], probe['order']), ('Пробник', ['agent'], 50))
+        self.assertIn('level = 1', probe['template'])
+        groups = (await self.done('activity_menu_groups'))['groups']
+        self.assertEqual([item['id'] for item in groups[1]['items'] if item['kind'] == 'item'], ['poke', 'more'])
+        palettes = (await self.done('palette_list', language='en'))['palettes']
+        self.assertEqual((palettes[0]['title'], palettes[0]['help'], palettes[0]['color'], palettes[0]['icon_type']),
+                         ('Probes', 'Drag onto an agent', '#336699', 'image/svg+xml'))
+        self.assertTrue(palettes[0]['icon'].startswith(b'<svg'))
+        about = (await self.done('about', language='ru'))['modules']
+        self.assertIn({'module': PROBE, 'title': 'Пробник', 'summary': 'Проверяет интерфейс.', 'lines': ['Пробник тут.']},
+                      about)
+        self.assertEqual((await self.done('announcements', language='en'))['lines'], ['Check the interface'])
+
+
+class SettingsTabTest(ContributionsCase):
+    async def test_probe_tab_get_and_set_through_the_procedure(self):
+        value = await self.done('activity_settings_get', activity=self.agent_id.value, module=PROBE, tab='probe',
+                                language='ru')
+        self.assertEqual(value['settings'], {'level': {'value': 3, 'source': 'own', 'base': 1}})
+        call = self.probe.CALLS[-1]
+        self.assertEqual((call[0], call[1], call[2]), ('get', self.agent_id, 'probe'))
+        self.assertEqual((call[3]['gui'], call[3]['session'], call[3]['language'], call[3]['user']),
+                         (self.activity_id.value, self.session, 'ru', None))
+        value = await self.done('activity_settings_set', activity=self.agent_id.value, module=PROBE, tab='probe',
+                                changes={'level': 5}, reset=[])
+        self.assertEqual(value['result'], {'level': None})
+
+    async def test_zone_tab_and_floor_refusals(self):
+        other_room, other_root = self.room(self.kernel)
+        with as_module('tester'):
+            stranger = self.kernel.activities.kernel_create_agent_activity_atomic(other_room, AgentActivityParams())
+        args = dict(module=PROBE, tab='probe', changes={'level': 2}, reset=[])
+        self.assertEqual((await self.intent('activity_settings_set', activity=stranger.value, **args))[:2],
+                         ('refused', 'out_of_zone'))
+        self.assertEqual((await self.intent('activity_settings_get', activity='agent_no_such', module=PROBE,
+                                            tab='probe'))[:2], ('refused', 'activity_gone'))
+        self.assertEqual((await self.intent('activity_settings_get', activity=self.agent_id.value, module=PROBE,
+                                            tab='nope'))[:2], ('refused', 'no_tab'))
+        self.state.SETTINGS.operator.allow_meta_edit = False
+        try:
+            self.assertEqual((await self.intent('activity_settings_set', activity=self.agent_id.value, **args))[:2],
+                             ('refused', 'floor_off'))
+        finally:
+            self.state.SETTINGS.operator.allow_meta_edit = True
+
+    async def test_own_look_tab_writes_gui_meta(self):
+        args = dict(activity=self.agent_id.value, module=MODULE, tab='look')
+        value = await self.done('activity_settings_set', changes={'color': '#123abc', 'detached': True,
+                                                                  'link_to_emitter': 'nowhere'}, reset=[], **args)
+        self.assertEqual((value['result']['color'], value['result']['detached']), (None, None))
+        self.assertIsNotNone(value['result']['link_to_emitter'], 'вариант не из списка — ошибка поля')
+        with as_module(MODULE):
+            meta = self.kernel.activities.kernel_get_activity_meta_atomic(self.agent_id)
+        self.assertEqual(meta.try_get(AREA_SEMILOCAL, 'gui.color'), (True, '#123abc'))
+        got = (await self.done('activity_settings_get', **args))['settings']
+        self.assertEqual((got['color']['value'], got['detached']['value'], got['link_to_emitter']['value']),
+                         ('#123abc', True, 'attached'))
+        await self.done('activity_settings_set', changes={}, reset=['color'], **args)
+        self.assertEqual(meta.try_get(AREA_SEMILOCAL, 'gui.color'), (False, None))
+
+    async def test_own_info_tab_is_read_only(self):
+        got = (await self.done('activity_settings_get', activity=self.activity_id.value, module=MODULE,
+                               tab='info'))['settings']
+        self.assertEqual((got['tool']['value'], got['caller']['value'], got['tool']['readonly']),
+                         ('launch_gui', self.root.value, True))
+
+
+class MenuTest(ContributionsCase):
+    async def menu_states(self, count):
+        ok = await self.wait_for(lambda: len([r for r in records(bytes(self.stream.body), NOTICE)
+                                              if r.fields[2] == 'menu_state']) >= count)
+        self.assertTrue(ok)
+        return [r.fields[3] for r in records(bytes(self.stream.body), NOTICE) if r.fields[2] == 'menu_state']
+
+    async def test_states_come_by_readiness_slow_one_times_out(self):
+        self.state.SETTINGS.menu.state_timeout_s = 1
+        try:
+            value = await self.done('activity_menu_state', activity=self.agent_id.value,
+                                    modules=[{'module': MODULE, 'items': ['ask_finish', 'finish_now']},
+                                             {'module': PROBE, 'items': ['slow']}])
+            self.assertEqual(value, {})
+            states = await self.menu_states(2)
+        finally:
+            self.state.SETTINGS.menu.state_timeout_s = 3
+            self.probe.SLOW.set()
+        own = next(item for item in states if item['module'] == MODULE)
+        self.assertEqual((own['items']['finish_now']['visible'], own['items']['ask_finish']['visible']), (True, False))
+        slow = next(item for item in states if item['module'] == PROBE)
+        self.assertEqual(slow['error'], 'timeout')
+
+    async def test_gui_activity_itself_has_no_items(self):
+        await self.done('activity_menu_state', activity=self.activity_id.value,
+                        modules=[{'module': MODULE, 'items': ['finish_now']}])
+        states = await self.menu_states(1)
+        self.assertFalse(states[0]['items']['finish_now']['visible'])
+
+    async def test_probe_clicks(self):
+        self.assertEqual(await self.done('activity_menu_click', activity=self.agent_id.value, module=PROBE,
+                                         item='poke'), {'error': None})
+        self.assertEqual(await self.done('activity_menu_click', activity=self.agent_id.value, module=PROBE,
+                                         item='refuse'), {'error': 'refused by probe'})
+        status, reason, text, _ = await self.intent('activity_menu_click', activity=self.agent_id.value, module=PROBE,
+                                                    item='broken')
+        self.assertEqual((status, reason), ('refused', 'failed'))
+        self.assertIn('probe bug', text)
+        self.assertEqual(len(self.notifications(self.kernel, code='gui.menu_click_failed')), 2)
+        self.assertEqual((await self.intent('activity_menu_click', activity=self.agent_id.value, module=PROBE,
+                                            item='printed'))[:2], ('refused', 'unavailable'))
+
+    async def test_finish_now_deletes_through_the_kernel_handle(self):
+        self.assertEqual(await self.done('activity_menu_click', activity=self.agent_id.value, module=MODULE,
+                                         item='finish_now'), {'error': None})
+        self.assertFalse(self.kernel.activities.kernel_activity_exists_atomic(self.agent_id))
+
+    async def test_finish_now_respects_floor_and_spares_the_gui(self):
+        value = await self.done('activity_menu_click', activity=self.activity_id.value, module=MODULE,
+                                item='finish_now')
+        self.assertIsNotNone(value['error'])
+        self.assertTrue(self.kernel.activities.kernel_activity_exists_atomic(self.activity_id))
+        self.state.SETTINGS.operator.allow_meta_edit = False
+        try:
+            value = await self.done('activity_menu_click', activity=self.agent_id.value, module=MODULE,
+                                    item='finish_now')
+        finally:
+            self.state.SETTINGS.operator.allow_meta_edit = True
+        self.assertIsNotNone(value['error'])
+        self.assertTrue(self.kernel.activities.kernel_activity_exists_atomic(self.agent_id))
+
+
+class PaletteTest(ContributionsCase):
+    async def test_items_and_targets_only_in_zone(self):
+        items = (await self.done('palette_items', module=PROBE, palette='probe'))['items']
+        self.assertEqual(items[0]['id'], 'one')
+        other_room, _ = self.room(self.kernel)
+        with as_module('tester'):
+            stranger = self.kernel.activities.kernel_create_agent_activity_atomic(other_room, AgentActivityParams())
+        allow = (await self.done('palette_targets', module=PROBE, palette='probe', item='one',
+                                 candidates=[self.agent_id.value, stranger.value]))['allow']
+        self.assertEqual(allow, [self.agent_id.value], 'вне зоны — не кандидат; чужие id из ответа — мимо')
+        self.assertEqual((await self.intent('palette_items', module=PROBE, palette='nope'))[:2],
+                         ('refused', 'no_palette'))

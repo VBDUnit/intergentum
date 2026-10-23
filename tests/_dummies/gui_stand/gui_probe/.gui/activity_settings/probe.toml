@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Пробник", en = "Probe" }
+#@ for = ["agent"]
+#@ order = 50
+
+#@ title = { ru = "Уровень", en = "Level" }
+level = 1

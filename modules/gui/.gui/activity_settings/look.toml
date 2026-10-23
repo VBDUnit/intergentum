@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Внешний вид", en = "Look" }
+#@ for = ["agent", "tool"]
+#@ order = 0
+
+#@ title = { ru = "Цвет ноды", en = "Node color" }
+#@ help.ru = "Пусто — цвет подбирает интерфейс."
+#@ help.en = "Empty — the interface picks the color."
+#@ type = "color"
+#@ node_highlight = false
+#@ default = ""
+color = ""
+
+#@ title = { ru = "Линия к родителю", en = "Line to the parent" }
+#@ type = "enum"
+#@ values = ["attached", "shown", "hidden", "hover"]
+#@ labels.attached = { ru = "пока рядом", en = "while attached" }
+#@ labels.shown = { ru = "всегда", en = "always" }
+#@ labels.hidden = { ru = "никогда", en = "never" }
+#@ labels.hover = { ru = "при наведении", en = "on hover" }
+#@ node_highlight = false
+#@ default = "attached"
+link_to_emitter = "attached"
+
+#@ title = { ru = "Не выравнивать относительно родителя", en = "Do not align to the parent" }
+#@ node_highlight = false
+#@ default = false
+detached = false

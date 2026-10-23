@@ -6,7 +6,8 @@
 `server/`, тело тула — тонкая обвязка в `tools/`). Публичные функции, скан `.gui` всех модулей и подписки придут
 следующими этапами — каждый своей функцией-шагом в порядке `init` навыка `modules` §5.
 
-`init`: состояние → транспорт есть (модуль `net`) → настройки → акты → тулы. Состояния модуля в кадре пока нет: реестр
+`init`: состояние → транспорт есть (модуль `net`) → настройки → акты → публичные функции (свой договор вкладок и
+меню) → тулы → подписки (скан `.gui` всех модулей по «все модули загружены»). Состояния модуля в кадре пока нет: реестр
 просмотрщиков (единственная кухня модуля для снимка, арх §4) появится с ними; пер-туловая тройка — `snapshot.py`.
 """
 from modules.gui import schema, state
@@ -36,11 +37,27 @@ def _acts(ctx):
     state.ACTS = tuple(name for name, *_ in acts.ACTS)
 
 
+def _public_functions(ctx):
+    from kernel.modules import FUNCTION_ASYNC
+    from modules.gui.public import own
+    for name, function, description in own.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ASYNC)
+    state.FUNCTIONS = tuple(name for name, *_ in own.FUNCTIONS)
+
+
 def _tools(ctx):
     from modules.gui.tools import launch_gui
     for name, descriptor, body in launch_gui.TOOLS:
         ctx.kernel_register_tool_atomic(body=body, **descriptor(state.SETTINGS))
     state.TOOLS = tuple(name for name, *_ in launch_gui.TOOLS)
+
+
+def _subscriptions(ctx):
+    from kernel.events import FORM_ASYNC_TASK
+    from kernel.modules import ALL_MODULES_LOADED
+    from modules.gui.handlers import contributions
+    state.SUBSCRIPTIONS = (ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, contributions.on_all_modules_loaded,
+                                                       FORM_ASYNC_TASK),)
 
 
 def init(ctx):
@@ -49,14 +66,21 @@ def init(ctx):
     _transport(ctx)
     _settings(ctx)
     _acts(ctx)
+    _public_functions(ctx)
     _tools(ctx)
+    _subscriptions(ctx)
     return None
 
 
 def unload(ctx):
-    """Снятие в обратном порядке регистрации: тулы (живые исполнения ядро остановило до `unload`) → акты."""
+    """Снятие в обратном порядке регистрации: подписки → тулы (живые исполнения ядро остановило до `unload`) →
+    публичные функции → акты."""
+    for subscription in reversed(state.SUBSCRIPTIONS):
+        ctx.kernel_unsubscribe_atomic(subscription)
     for name in reversed(state.TOOLS):
         ctx.kernel_delete_tool_atomic(name)
+    for name in reversed(state.FUNCTIONS):
+        ctx.kernel_unregister_public_function_atomic(name)
     for name in reversed(state.ACTS):
         ctx.kernel_delete_act_atomic(name)
     state.reset()

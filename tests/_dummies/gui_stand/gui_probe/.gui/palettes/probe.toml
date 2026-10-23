@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Пробы", en = "Probes" }
+#@ help = { ru = "Перетащи на агента", en = "Drag onto an agent" }
+#@ icon = "probe.svg"
+#@ order = 5
+#@ color = "#336699"

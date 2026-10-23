@@ -15,12 +15,17 @@ TOOLS = ()
 SERVERS = ConcurrentDict(name='gui-servers')
 #: Порт → сервер, который его держит (рестарт после вливания ждёт, пока прежний погаснет).
 PORTS = ConcurrentDict(name='gui-ports')
+#: Вклады модулей из `.gui` (неизменяемый `Contributions`; пересборка подменяет целиком). `None` — скана ещё не было.
+CONTRIBUTIONS = None
+#: Свои публичные функции и подписки — `unload` снимает их в обратном порядке.
+FUNCTIONS = ()
+SUBSCRIPTIONS = ()
 #: Словарь автотокенов (`data/token_words.txt`) — данные поставки, читаются один раз.
 TOKEN_WORDS = None
 
 
 def reset():
-    global CTX, SETTINGS, ACTS, TOOLS, SERVERS, PORTS, TOKEN_WORDS
+    global CTX, SETTINGS, ACTS, TOOLS, SERVERS, PORTS, TOKEN_WORDS, CONTRIBUTIONS, FUNCTIONS, SUBSCRIPTIONS
     CTX = None
     SETTINGS = None
     ACTS = ()
@@ -28,3 +33,6 @@ def reset():
     SERVERS = ConcurrentDict(name='gui-servers')
     PORTS = ConcurrentDict(name='gui-ports')
     TOKEN_WORDS = None
+    CONTRIBUTIONS = None
+    FUNCTIONS = ()
+    SUBSCRIPTIONS = ()

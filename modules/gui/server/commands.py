@@ -24,9 +24,7 @@ TOOL = 'tool'
 
 #: Намерения, которые знает протокол, но которые ещё не сделаны (этап по ТЗ §18) или отложены каноном (§19).
 NOT_YET = frozenset((
-    'activity_tabs', 'activity_menu_groups', 'palette_list', 'about', 'announcements',
-    'activity_settings_get', 'activity_settings_set', 'activity_menu_state', 'activity_menu_click', 'palette_items',
-    'palette_targets', 'palette_drop', 'send_message', 'create_agent', 'change_language', 'wait_cancel',
+    'palette_drop', 'send_message', 'create_agent', 'change_language', 'wait_cancel',
     'message_targets', 'message_reach', 'message_all', 'upload_start', 'upload_part', 'upload_discard',
     'settings_list', 'read_settings', 'write_settings',
     'link_targets', 'link_add', 'link_remove', 'fs_list', 'fs_read', 'fs_read_text', 'fs_write_text',

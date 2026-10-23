@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Интерфейс", en = "Interface" }
+summary = { ru = "Окно человека в систему: живая картина мира и руки — каждое действие человека становится вызовом тула со своими правами.", en = "A human's window into the system: a live picture of the world and hands — every human action becomes a tool call with its own rights." }

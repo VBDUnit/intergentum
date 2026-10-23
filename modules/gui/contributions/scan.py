@@ -1,0 +1,364 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Скан папок `.gui` всех загруженных модулей (арх gui §4, справочный блок «Папка `.gui`»; ТЗ gui §11.1).
+
+Модуль про интерфейс не знает: он кладёт файлы в `.gui`, gui сам их находит. Скан — по «все модули загружены»:
+горячей загрузки модулей нет, набор вкладов приходит один раз. Файлы читаются актами `fs.*` (затенение модуля файлов
+прозрачно); TOML — `tomllib` (это чужие файлы данных, не свои настройки); шапка — первый блок строк `#@` файла.
+
+Тексты человеку — на всех языках модуля (`texts.LANGUAGES`): строкой (одна на все языки) или таблицей языков. Нет
+языка, текст пуст, TOML битый, нет обязательного поля, повтор id пункта — вклад отклонён, WARNING
+`gui.gui_file_invalid` (модуль, файл, причина); остальные вклады модуля живут.
+
+Итог — неизменяемый `Contributions`: читатели берут его одним чтением `state.CONTRIBUTIONS`, пересборка подменяет
+целиком (полусобранного реестра никто не видит)."""
+import dataclasses
+import os
+import tomllib
+
+from kernel.modules import STATE_LOADED
+from kernel.notifications import SEVERITY_WARNING
+
+from modules.gui import texts
+
+GUI_DIR = '.gui'
+LIST_ACT = 'fs.dir.list_async'
+INFO_ACT = 'fs.file.info_async'
+READ_ACT = 'fs.file.read_async'
+FOR_KINDS = ('agent', 'tool')
+ITEM_KINDS = ('item', 'divider', 'header')
+ICON_TYPES = {'.svg': 'image/svg+xml', '.png': 'image/png'}
+
+
+class InvalidContribution(ValueError):
+    """Файл `.gui` не по форме — причина словами (уходит в оповещение)."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Tab:
+    module: str
+    tab: str
+    title: dict
+    for_: tuple
+    tools: tuple
+    order: int
+    template: str
+
+
+@dataclasses.dataclass(frozen=True)
+class MenuGroup:
+    module: str
+    group: str
+    order: int
+    items: tuple          # кортеж словарей пунктов (как в файле, тексты проверены)
+
+
+@dataclasses.dataclass(frozen=True)
+class Palette:
+    module: str
+    palette: str
+    title: dict
+    help: dict
+    hint: dict
+    icon: bytes | None
+    icon_type: str | None
+    order: int
+    color: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class About:
+    module: str
+    title: dict
+    summary: dict
+
+
+@dataclasses.dataclass(frozen=True)
+class Contributions:
+    tabs: tuple = ()
+    menus: tuple = ()
+    palettes: tuple = ()
+    about: tuple = ()
+    #: Строки субтитров и анонсов: кортежи `(модуль, {язык: текст})`.
+    subtitles: tuple = ()
+    announcements: tuple = ()
+    #: Тексты модулей: ключ → {язык: текст}.
+    texts: dict = dataclasses.field(default_factory=dict)
+
+    def tab(self, module, tab):
+        return next((item for item in self.tabs if item.module == module and item.tab == tab), None)
+
+    def palette(self, module, palette):
+        return next((item for item in self.palettes if item.module == module and item.palette == palette), None)
+
+    def menu_item(self, module, item_id):
+        for group in self.menus:
+            if group.module == module:
+                found = _find_item(group.items, item_id)
+                if found is not None:
+                    return found
+        return None
+
+
+def _find_item(items, item_id):
+    for item in items:
+        if item.get('id') == item_id:
+            return item
+        found = _find_item(item.get('items', ()), item_id)
+        if found is not None:
+            return found
+    return None
+
+
+# --- разбор ------------------------------------------------------------------------------------------------------------
+
+def text_bank(value, what):
+    """Текст человеку: строка (одна на все языки) или таблица языков → {язык: текст}; нет языка или пусто — отказ."""
+    if isinstance(value, str) and value.strip():
+        return {language: value for language in texts.LANGUAGES}
+    if isinstance(value, dict):
+        missing = [language for language in texts.LANGUAGES
+                   if not isinstance(value.get(language), str) or not value[language].strip()]
+        if not missing:
+            return {language: value[language] for language in texts.LANGUAGES}
+        raise InvalidContribution(f'{what}: нет текста на языках {missing}')
+    raise InvalidContribution(f'{what}: текст — строка или таблица языков {list(texts.LANGUAGES)}')
+
+
+def header_of(text):
+    """Шапка — первый блок строк `#@` файла (до пустой строки или не-`#@`) → словарь TOML."""
+    lines = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith('#@'):
+            lines.append(stripped[2:].strip())
+        elif lines or (stripped and not stripped.startswith('#')):
+            break
+    try:
+        return tomllib.loads('\n'.join(lines))
+    except tomllib.TOMLDecodeError as error:
+        raise InvalidContribution(f'шапка #@ не разобрана: {error}') from None
+
+
+def _toml(text):
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise InvalidContribution(f'TOML не разобран: {error}') from None
+
+
+def _order(value):
+    if value is None:
+        return 0
+    if type(value) is not int:
+        raise InvalidContribution(f'order — целое, получено {value!r}')
+    return value
+
+
+def _kinds(value):
+    kinds = tuple(value) if isinstance(value, list) else ((value,) if isinstance(value, str) else ())
+    if not kinds or any(kind not in FOR_KINDS for kind in kinds):
+        raise InvalidContribution(f'for — {list(FOR_KINDS)} (можно оба), получено {value!r}')
+    return kinds
+
+
+def _masks(value):
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+        raise InvalidContribution('tools — список масок имён тулов')
+    return tuple(value)
+
+
+def parse_tab(module, tab, text):
+    header = header_of(text)
+    _toml(text)                                            # тело — валидный TOML (шаблон уходит фронтенду текстом)
+    if 'title' not in header:
+        raise InvalidContribution('в шапке нет title')
+    return Tab(module, tab, text_bank(header['title'], 'title'), _kinds(header.get('for')), _masks(header.get('tools')),
+               _order(header.get('order')), text)
+
+
+def _items(items, ids, what):
+    out = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise InvalidContribution(f'{what}[{index}]: пункт — таблица')
+        kind = item.get('kind', 'item')
+        if kind not in ITEM_KINDS:
+            raise InvalidContribution(f'{what}[{index}]: kind — одно из {list(ITEM_KINDS)}')
+        clean = dict(item, kind=kind)
+        if kind != 'divider':
+            item_id = item.get('id')
+            if not isinstance(item_id, str) or not item_id:
+                raise InvalidContribution(f'{what}[{index}]: нет id')
+            if item_id in ids:
+                raise InvalidContribution(f'{what}: id «{item_id}» повторяется в модуле')
+            ids.add(item_id)
+            clean['title'] = text_bank(item.get('title'), f'{item_id}.title')
+            if 'help' in item:
+                clean['help'] = text_bank(item['help'], f'{item_id}.help')
+            if 'for' in item:
+                clean['for'] = list(_kinds(item['for']))
+            if 'tools' in item:
+                clean['tools'] = list(_masks(item['tools']))
+            if 'tool' in item and (not isinstance(item['tool'], str) or not item['tool']):
+                raise InvalidContribution(f'{item_id}: tool — имя тула')
+            if 'items' in item:
+                clean['items'] = _items(item['items'], ids, f'{item_id}.items')
+        out.append(clean)
+    return out
+
+
+def parse_menu(module, group, text, ids):
+    header = header_of(text)
+    body = _toml(text)
+    items = body.get('item', [])
+    if not isinstance(items, list):
+        raise InvalidContribution('[[item]] — массив таблиц')
+    return MenuGroup(module, group, _order(header.get('order')), tuple(_items(items, ids, 'item')))
+
+
+def parse_palette(module, palette, text):
+    header = header_of(text)
+    if 'title' not in header:
+        raise InvalidContribution('в шапке нет title')
+    color = header.get('color')
+    if color is not None and (not isinstance(color, str) or len(color) != 7 or not color.startswith('#')):
+        raise InvalidContribution('color — #rrggbb')
+    return Palette(module, palette, text_bank(header['title'], 'title'),
+                   text_bank(header['help'], 'help') if 'help' in header else {},
+                   text_bank(header['hint'], 'hint') if 'hint' in header else {}, None, None,
+                   _order(header.get('order')), color), header.get('icon')
+
+
+def parse_lines(text, what):
+    body = _toml(text)
+    lines = body.get('line', [])
+    if not isinstance(lines, list):
+        raise InvalidContribution('[[line]] — массив таблиц')
+    return [text_bank(line, f'{what}[{index}]') for index, line in enumerate(lines)]
+
+
+def parse_about(module, text):
+    body = _toml(text)
+    for key in ('title', 'summary'):
+        if key not in body:
+            raise InvalidContribution(f'нет {key}')
+    return About(module, text_bank(body['title'], 'title'), text_bank(body['summary'], 'summary'))
+
+
+def parse_texts(module, text):
+    body = _toml(text)
+    out = {}
+    for key, value in body.items():
+        if not key.startswith(module + '.'):
+            raise InvalidContribution(f'ключ «{key}» — без приставки имени модуля «{module}.»')
+        out[key] = text_bank(value, key)
+    return out
+
+
+# --- обход ------------------------------------------------------------------------------------------------------------
+
+class Scanner:
+    def __init__(self, ctx):
+        self._ctx = ctx
+
+    async def _run(self, act, *args):
+        return (await self._ctx.kernel_get_act_atomic(act).run_async(*args)).value
+
+    async def _is_dir(self, path):
+        try:
+            return (await self._run(INFO_ACT, path))[3]
+        except OSError:
+            return False
+
+    async def _files(self, folder, extension):
+        """Файлы папки с расширением, по имени; папки нет — пусто."""
+        if not await self._is_dir(folder):
+            return []
+        entries = await self._run(LIST_ACT, folder)
+        return sorted(entry[0] for entry in entries if entry[2] and entry[0].endswith(extension))
+
+    async def _read_text(self, path):
+        return (await self._run(READ_ACT, path)).decode('utf-8')
+
+    def _invalid(self, module, path, reason):
+        self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.gui_file_invalid',
+                                       {'module': module, 'file': path, 'reason': str(reason)})
+
+    async def _each(self, module, folder, extension, parse):
+        """Разобрать каждый файл папки; битый — оповещение и мимо."""
+        out = []
+        for name in await self._files(folder, extension):
+            path = os.path.join(folder, name)
+            try:
+                out.append(await parse(name[:-len(extension)], await self._read_text(path), path))
+            except (ValueError, OSError) as error:
+                # Не по форме (в том числе путь значка вне папки, битая кодировка) или файл не читается — вклада нет.
+                self._invalid(module, os.path.relpath(path, folder), error)
+        return out
+
+    async def scan(self):
+        found = Contributions()
+        tabs, menus, palettes, about, subtitles, announcements, bank = [], [], [], [], [], [], {}
+        for info in self._ctx.kernel_get_modules_atomic(STATE_LOADED):
+            root = os.path.join(info.path, GUI_DIR)
+            if not await self._is_dir(root):
+                continue
+            module = info.name
+
+            async def tab(name, text, path):
+                return parse_tab(module, name, text)
+            tabs += await self._each(module, os.path.join(root, 'activity_settings'), '.toml', tab)
+
+            ids = set()
+
+            async def menu(name, text, path):
+                return parse_menu(module, name, text, ids)
+            menus += await self._each(module, os.path.join(root, 'activity_menu'), '.toml', menu)
+
+            folder = os.path.join(root, 'palettes')
+
+            async def palette(name, text, path):
+                parsed, icon = parse_palette(module, name, text)
+                if icon is None:
+                    return parsed
+                icon_path = self._ctx.kernel_sanitize_path_atomic(str(icon), folder)
+                kind = ICON_TYPES.get(os.path.splitext(icon_path)[1].lower())
+                if kind is None:
+                    raise InvalidContribution('icon — SVG или PNG')
+                data = await self._run(READ_ACT, icon_path)
+                return dataclasses.replace(parsed, icon=bytes(data), icon_type=kind)
+            palettes += await self._each(module, folder, '.toml', palette)
+
+            async def subtitle(name, text, path):
+                return [(module, line) for line in parse_lines(text, name)]
+            for lines in await self._each(module, os.path.join(root, 'subtitles'), '.toml', subtitle):
+                subtitles += lines
+
+            async def announcement(name, text, path):
+                return [(module, line) for line in parse_lines(text, name)]
+            for lines in await self._each(module, os.path.join(root, 'announcements'), '.toml', announcement):
+                announcements += lines
+
+            for name, parse, target in (('about.toml', parse_about, about), ('texts.toml', parse_texts, None)):
+                path = os.path.join(root, name)
+                try:
+                    text = await self._read_text(path)
+                except OSError:
+                    continue                                     # нет файла — нет вклада
+                try:
+                    value = parse(module, text)
+                except ValueError as error:
+                    self._invalid(module, name, error)
+                    continue
+                if target is None:
+                    bank.update(value)
+                else:
+                    target.append(value)
+        return dataclasses.replace(found, tabs=tuple(sorted(tabs, key=lambda t: (t.order, t.module, t.tab))),
+                                   menus=tuple(sorted(menus, key=lambda m: (m.order, m.module, m.group))),
+                                   palettes=tuple(sorted(palettes, key=lambda p: (p.order, p.module, p.palette))),
+                                   about=tuple(about), subtitles=tuple(subtitles), announcements=tuple(announcements),
+                                   texts=bank)

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ order = 0
+
+[[item]]
+id = "ask_finish"
+title = { ru = "Попросить закончить", en = "Ask to finish" }
+help = { ru = "Сообщение агенту: заверши работу и отчитайся.", en = "A message to the agent: wrap up and report." }
+for = ["agent"]
+
+[[item]]
+id = "finish_now"
+title = { ru = "Завершить немедленно", en = "Finish now" }
+help = { ru = "Остановить сразу, без отчёта.", en = "Stop at once, without a report." }
+for = ["agent", "tool"]
