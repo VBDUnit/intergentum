@@ -402,6 +402,34 @@ class ModuleContext:
         return self._invoke(self._kernel.kernel_detect_text_encoding_non_atomic, sample)
 
     @atomic_door
+    def kernel_random_bytes_atomic(self, count):
+        return self._invoke(self._kernel.kernel_random_bytes_atomic, count)
+
+    @atomic_door
+    def kernel_random_below_atomic(self, bound):
+        return self._invoke(self._kernel.kernel_random_below_atomic, bound)
+
+    @atomic_door
+    def kernel_random_float_atomic(self):
+        return self._invoke(self._kernel.kernel_random_float_atomic)
+
+    @non_atomic_door
+    def kernel_encode_base_non_atomic(self, data, scheme, **options):
+        return self._invoke(self._kernel.kernel_encode_base_non_atomic, data, scheme, **options)
+
+    @non_atomic_door
+    def kernel_decode_base_non_atomic(self, text, scheme, **options):
+        return self._invoke(self._kernel.kernel_decode_base_non_atomic, text, scheme, **options)
+
+    @non_atomic_door
+    def kernel_create_base_encoder_non_atomic(self, scheme, **options):
+        return self._invoke(self._kernel.kernel_create_base_encoder_non_atomic, scheme, **options)
+
+    @non_atomic_door
+    def kernel_create_base_decoder_non_atomic(self, scheme, **options):
+        return self._invoke(self._kernel.kernel_create_base_decoder_non_atomic, scheme, **options)
+
+    @atomic_door
     def kernel_generate_tool_call_text_atomic(self, tool_name, arguments, *, payload=None):
         return self._invoke(self._kernel.kernel_generate_tool_call_text_atomic, tool_name, arguments, payload=payload)
 

@@ -203,6 +203,14 @@
 
 | Имя | Файл | Что это |
 |---|---|---|
+| `BaseDecodeError` | `kernel/lib/base_codecs.py` | Битая кодировка: что не так (`kind`: `alphabet` / `padding` / `length` / `range` / `framing` / `state`) и где |
+| `BaseLimitError` | `kernel/lib/base_codecs.py` | Вход или ожидаемый результат больше потолка: отказ до работы, не усечение. |
+| `encode` | `kernel/lib/base_codecs.py` | `data` (bytes) → текст схемы (str ASCII). |
+| `decode` | `kernel/lib/base_codecs.py` | Текст схемы (str ASCII или bytes) → bytes; битый вход — `BaseDecodeError` с позицией и видом. |
+| `BaseEncoder` | `kernel/lib/base_codecs.py` | Потоковое кодирование: `feed(bytes) → str` отдаёт закодированные полные группы, хвост держит; `finish() → str` |
+| `BaseDecoder` | `kernel/lib/base_codecs.py` | Потоковый разбор: `feed(str \| bytes) → bytes` отдаёт байты полных групп, хвост держит; `finish() → bytes` |
+| `create_encoder` | `kernel/lib/base_codecs.py` | Потоковый кодировщик схемы (`feed` / `finish`). |
+| `create_decoder` | `kernel/lib/base_codecs.py` | Потоковый декодировщик схемы (`feed` / `finish`). |
 | `free_variables` | `kernel/lib/callables.py` | Имена переменных, которые функция захватила из объемлющей области (замыкание); пусто — не захватывает. |
 | `is_nested` | `kernel/lib/callables.py` | Функция объявлена внутри другой функции: путь к ней снаружи не ведёт. |
 | `is_lambda` | `kernel/lib/callables.py` | Функция — лямбда: имени, по которому её найти, нет. |

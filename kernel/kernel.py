@@ -38,7 +38,8 @@ from kernel.multimodal.manager import KernelMultimodalManager
 from kernel.snapshots.manager import KernelSnapshotManager
 from kernel.modules.manager import KernelModuleManager
 from kernel.workers import events as _worker_events  # noqa: F401 — объявление событий пула до старта менеджера событий
-from kernel.entities.random import process_random_bytes
+from kernel.entities.random import process_random, process_random_bytes
+from kernel.lib import base_codecs
 from kernel.lib.encoding import detect_text_encoding
 from kernel.lib import strict_yaml
 from kernel.lib.paths import sanitize_path
@@ -74,6 +75,11 @@ class KernelNotAliveError(RuntimeError):
 
 #: Уровень замка цикла: внутри `KernelLock`, снаружи коллекций слоя.
 LEVEL_EVENT_LOOP = (LEVEL_KERNEL_LOCK + LEVEL_COLLECTION) // 2
+#: Потолок одного обращения к генератору случайности за байтами: 65 536 байт — 8192 слова генератора по четыре
+#: сложения и сдвига, порядка миллисекунды под замком ядра; больше — уже поток, которого никто не просил.
+RANDOM_BYTES_MAX = 65536
+#: Шаг сетки `[0, 1)` у `kernel_random_float_atomic`: 2⁻⁵³ — мантисса double.
+_FLOAT_STEP = 1.0 / (1 << 53)
 
 
 class Kernel:
@@ -659,6 +665,51 @@ class Kernel:
         """Утилита ядра (арх 040 §6.3): `(имя кодека, уверенность 0–1)` по образцу до 2 КБ; дверь для модулей
         к либе `kernel.lib.encoding`."""
         return detect_text_encoding(sample)
+
+    # --- генератор случайности ядра для модулей (арх 040 §6.3) ---
+
+    @atomic_operation('kernel.random_bytes')
+    def kernel_random_bytes_atomic(self, count):
+        """Утилита ядра: `count` случайных байт из процессного генератора ядра (тот же, что даёт id и талоны; засеян
+        один раз актом `sys.random.bytes`, дальше актов нет). Не криптостойкий: ключи, токены, соли — актом."""
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise TypeError(f'число байт — целое, получено {type(count).__name__}')
+        if not 0 <= count <= RANDOM_BYTES_MAX:
+            raise ValueError(f'число байт — 0…{RANDOM_BYTES_MAX}, получено {count}')
+        return process_random().next_bytes(count)
+
+    @atomic_operation('kernel.random_below')
+    def kernel_random_below_atomic(self, bound):
+        """Утилита ядра: равномерное целое в `[0, bound)` без смещения (отбрасывание хвоста, не остаток)."""
+        if isinstance(bound, bool) or not isinstance(bound, int):
+            raise TypeError(f'граница — целое, получено {type(bound).__name__}')
+        return process_random().next_below(bound)
+
+    @atomic_operation('kernel.random_float')
+    def kernel_random_float_atomic(self):
+        """Утилита ядра: равномерное `float` в `[0, 1)` — 53 старших бита слова генератора × 2⁻⁵³ (мантисса double:
+        все значения сетки равновероятны, 1.0 недостижимо)."""
+        return (process_random().next_u64() >> 11) * _FLOAT_STEP
+
+    # --- кодеки base-N для модулей (арх 040 §6.3; либа `kernel.lib.base_codecs`) ---
+
+    def kernel_encode_base_non_atomic(self, data, scheme, **options):
+        """Утилита ядра: байты → текст схемы (`base16` / `base32` / `base32hex` / `base64` / `base64url` / `base85` /
+        `ascii85`); параметры схемы — по `kernel.lib.base_codecs`. Неатомарная: данные бывают мегабайтами."""
+        return base_codecs.encode(data, scheme, **options)
+
+    def kernel_decode_base_non_atomic(self, text, scheme, **options):
+        """Утилита ядра: текст схемы → байты; битый вход — `BaseDecodeError` (наследник `ValueError`) с позицией и
+        видом ошибки; вход или результат сверх потолка — `BaseLimitError`."""
+        return base_codecs.decode(text, scheme, **options)
+
+    def kernel_create_base_encoder_non_atomic(self, scheme, **options):
+        """Утилита ядра: потоковый кодировщик схемы — `feed(bytes) → str`, `finish() → str`."""
+        return base_codecs.create_encoder(scheme, **options)
+
+    def kernel_create_base_decoder_non_atomic(self, scheme, **options):
+        """Утилита ядра: потоковый декодировщик схемы — `feed(str | bytes) → bytes`, `finish() → bytes`."""
+        return base_codecs.create_decoder(scheme, **options)
 
     def _seal_boot_record(self):
         lines = self._bootlog.stop_remembering() if self._boot_writes else ()

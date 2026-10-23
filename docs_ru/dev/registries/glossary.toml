@@ -31,6 +31,20 @@ kernel_function = [
     "kernel_call_module_function_async",
     "kernel_call_module_function_atomic",
     "kernel_call_module_function_non_atomic",
+    "kernel_cas_add_message_atomic",
+    "kernel_cas_append_chunk_atomic",
+    "kernel_cas_attach_chunk_by_id_atomic",
+    "kernel_cas_change_message_meta_atomic",
+    "kernel_cas_concatenate_text_chunks_atomic",
+    "kernel_cas_insert_chunk_at_atomic",
+    "kernel_cas_insert_message_after_atomic",
+    "kernel_cas_insert_message_at_atomic",
+    "kernel_cas_remove_chunk_atomic",
+    "kernel_cas_remove_message_atomic",
+    "kernel_cas_replace_feed_range_atomic",
+    "kernel_cas_replace_message_content_atomic",
+    "kernel_cas_replace_messages_by_indexes_atomic",
+    "kernel_cas_replace_messages_by_meta_atomic",
     "kernel_change_activity_meta_atomic",
     "kernel_change_chunk_meta_atomic",
     "kernel_change_free_message_meta_atomic",
@@ -55,6 +69,8 @@ kernel_function = [
     "kernel_copy_chunk_with_content_atomic",
     "kernel_create_agent_activity_atomic",
     "kernel_create_agent_room_atomic",
+    "kernel_create_base_decoder_non_atomic",
+    "kernel_create_base_encoder_non_atomic",
     "kernel_create_binary_chunk_from_bytes_atomic",
     "kernel_create_binary_chunk_from_file_async",
     "kernel_create_binary_chunk_from_held_file_async",
@@ -71,6 +87,7 @@ kernel_function = [
     "kernel_create_tool_activity_atomic",
     "kernel_create_tool_room_atomic",
     "kernel_decide_temperature_atomic",
+    "kernel_decode_base_non_atomic",
     "kernel_delete_act_atomic",
     "kernel_delete_activity_async",
     "kernel_delete_activity_atomic",
@@ -95,15 +112,19 @@ kernel_function = [
     "kernel_deserialize_value_non_atomic",
     "kernel_detach_block_file_atomic",
     "kernel_detach_world_channel_atomic",
+    "kernel_detect_content_type_or_ambiguity_async",
+    "kernel_detect_content_type_or_ambiguity_non_atomic",
     "kernel_detect_text_encoding_non_atomic",
     "kernel_discard_effector_atomic",
     "kernel_discard_tool_atomic",
     "kernel_drop_quarantine_atomic",
+    "kernel_dump_strict_yaml_non_atomic",
     "kernel_effector_exists_atomic",
     "kernel_emit_atomic",
     "kernel_emit_lazy_atomic",
     "kernel_emit_lazy_non_atomic",
     "kernel_emit_non_atomic",
+    "kernel_encode_base_non_atomic",
     "kernel_event_kind_exists_atomic",
     "kernel_exchange_message_content_and_meta_atomic",
     "kernel_exchange_message_content_atomic",
@@ -157,6 +178,7 @@ kernel_function = [
     "kernel_get_emitter_atomic",
     "kernel_get_error_counters_atomic",
     "kernel_get_event_kinds_atomic",
+    "kernel_get_feed_generation_atomic",
     "kernel_get_feed_generations_atomic",
     "kernel_get_feed_length_atomic",
     "kernel_get_feed_messages_non_atomic",
@@ -168,6 +190,7 @@ kernel_function = [
     "kernel_get_main_room_atomic",
     "kernel_get_message_at_atomic",
     "kernel_get_message_atomic",
+    "kernel_get_message_generation_atomic",
     "kernel_get_message_tokens_non_atomic",
     "kernel_get_messages_tokens_non_atomic",
     "kernel_get_module_hashes_atomic",
@@ -181,6 +204,7 @@ kernel_function = [
     "kernel_get_running_tools_atomic",
     "kernel_get_subscriptions_atomic",
     "kernel_get_swap_state_atomic",
+    "kernel_get_template_data_names_non_atomic",
     "kernel_get_tool_info_atomic",
     "kernel_get_tools_atomic",
     "kernel_get_tools_in_group_atomic",
@@ -230,6 +254,9 @@ kernel_function = [
     "kernel_pour_meta_atomic",
     "kernel_pour_room_atomic",
     "kernel_pour_text_extension_atomic",
+    "kernel_random_below_atomic",
+    "kernel_random_bytes_atomic",
+    "kernel_random_float_atomic",
     "kernel_read_block_async",
     "kernel_read_frame_passport_hash_non_atomic",
     "kernel_read_settings_text_async",
@@ -520,6 +547,11 @@ assertion = [
     "archive.type_in",
     "assertion.has_nested",
     "assertion.registered_by",
+    "binary.contains_signature",
+    "binary.content_type_is",
+    "binary.filled_with",
+    "binary.head_contains_signature",
+    "binary.signature_matches",
     "bool.all",
     "bool.at_least_n",
     "bool.at_most_n",
@@ -578,6 +610,10 @@ assertion = [
     "dt.year_asserts",
     "error.always_raise",
     "error.missing_assertion",
+    "file.crc32_equals",
+    "file.is_binary",
+    "file.is_text",
+    "file.size_le",
     "image.colorspace_in",
     "image.frame_count_in_range",
     "image.has_alpha",
@@ -661,6 +697,18 @@ assertion = [
     "num.is_number",
     "num.less_or_equal",
     "num.less_than",
+    "patch.each_target",
+    "path.canonical_assert",
+    "path.exists",
+    "path.ext_in",
+    "path.inside",
+    "path.is_dir",
+    "path.is_file",
+    "path.matches_glob",
+    "path.no_case_twins",
+    "path.on_real",
+    "path.on_virtual",
+    "path.starts_with",
     "str.alternation_as_list",
     "str.as_number",
     "str.at_least_n_words",
@@ -710,6 +758,10 @@ assertion = [
 effector = [
     "analyzer_any_typhon_code",
     "analyzer_any_typhon_expression",
+    "analyzer_application_pdf_is_content",
+    "analyzer_archive_is_content",
+    "analyzer_document_is_content",
+    "analyzer_image_is_content",
     "analyzer_text_regex_count",
     "converter_document_qr_read",
     "converter_image_colorspace",
@@ -1294,6 +1346,8 @@ meta_key = [
     "recognizer.tool",
     "roles.budget_left",
     "roles.lod",
+    "roles.params",
+    "roles.task",
     "safe_shell.commands_used",
     "safe_shell.exit_code",
     "safe_shell.produced",
@@ -1321,6 +1375,7 @@ setting = [
     "answer.author_override",
     "answer.refusal_banks",
     "ask.timeout_s",
+    "background.result_group",
     "banks.*",
     "banks.cat_images",
     "banks.heal_texts",
@@ -1621,6 +1676,8 @@ setting = [
     "resources.<имя>.copies",
     "resources.<имя>.vector",
     "rights.cache_size",
+    "rights.strength",
+    "rights.tools",
     "root.args",
     "root.kind",
     "root.name",
@@ -1649,11 +1706,13 @@ setting = [
     "send.draft_by_default",
     "server.bind",
     "server.default_bind",
+    "server.idle_timeout_sec",
+    "server.inbound_idle_timeout_sec",
     "server.max_connections",
     "server.max_connections_per_listener",
     "server.open_browser",
+    "server.outbound_idle_timeout_sec",
     "server.port",
-    "server.request_timeout_sec",
     "server.tls_cert",
     "server.users",
     "shells.allow_wsl",
@@ -1842,6 +1901,7 @@ notification = [
     "inference.provider_unavailable",
     "inference.provider_unreachable",
     "inference.public_event_handler_failed",
+    "inference.recognizer_unavailable",
     "inference.request_rejected",
     "inference.retry_exhausted",
     "inference.sampling_param_dropped",
@@ -1920,6 +1980,8 @@ notification = [
     "recorder.trigger_fired",
     "resource_locks.double_release",
     "resource_locks.evict_deadline_exceeded",
+    "roles.description_resolver_missing",
+    "roles.duplicate_role_name",
     "roles.grouping_overflow",
     "roles.role_file_invalid",
     "roles.role_not_found",
@@ -2005,18 +2067,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 322
+kernel_function = 349
 kernel_class = 30
 global_variable = 5
 act = 132
-assertion = 202
-effector = 37
+assertion = 223
+effector = 41
 tool = 241
 event_semantic = 44
 event_derived = 157
 event_module = 17
-meta_key = 83
-setting = 439
-notification = 209
+meta_key = 85
+setting = 444
+notification = 212
 module = 43
-conflicts = 39
+conflicts = 47
