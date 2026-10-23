@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "tools"                                    # оснастка: линтер пультов (ТЗ TZ_kernel_remote_controls §4)
-tz = "TZ_kernel_remote_controls"                  # TZ_phase2/TZ_kernel_remote_controls.md
+area = "modules"                                  # модули: навык «как писать роль» (решение 23.10)
+tz = "TZ_phase2_05_roles"                         # TZ_phase2/TZ_phase2_05_roles.md
