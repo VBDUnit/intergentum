@@ -3,14 +3,17 @@
 """Нечёткое попадание (арх §7, v26.54 — обязательно): агенты промахиваются в именах файлов, заголовках разделов и
 кусках текста; тул попадает туда, куда целились, и говорит, куда попал.
 
-Механика одна на модуль: своё расстояние Левенштейна с отсечением по порогу (без зависимостей), сходство
-`1 − расстояние / длина длинной строки`. Попадание однозначно, если лучший кандидат не ниже `[fuzzy].threshold` и
+Механика одна на модуль: сходство `1 − расстояние / длина длинной строки` — утилита ядра
+`kernel_string_similarity_atomic` с отсечением по порогу (арх 040 §6.3; решение владельца 23.10 — своей копии
+расстояния Левенштейна в модуле нет). Попадание однозначно, если лучший кандидат не ниже `[fuzzy].threshold` и
 второй хуже лучшего не меньше чем на `[fuzzy].margin`; иначе — отказ с до `[fuzzy].suggest_count` похожими.
 
 Чистые функции над строками: кандидатов (листинг папки, заголовки файла) готовит вызывающий. Применяется только в
 телах тулов — акты, их обёртки, публичные функции и утверждения сравнивают строго (арх §7 «Где НЕ применяется»)."""
 import dataclasses
 import re
+
+from modules.files import state
 
 #: Номер раздела в начале заголовка: `2.`, `2.1.`, `2.1`, `IV.` не трогаем (римские — часть имени).
 _NUMBERING = re.compile(r'^\d+(?:\.\d+)*\.?\s+')
@@ -29,37 +32,9 @@ class Pick:
     similar: tuple = ()
 
 
-def distance(left, right, limit=None):
-    """Расстояние Левенштейна; `limit` — отсечение: больше — вернуть `limit + 1` (дальше считать незачем)."""
-    if left == right:
-        return 0
-    if len(left) < len(right):
-        left, right = right, left
-    if limit is not None and len(left) - len(right) > limit:
-        return limit + 1
-    previous = list(range(len(right) + 1))
-    for row, char in enumerate(left, 1):
-        current = [row]
-        best = row
-        for column, other in enumerate(right, 1):
-            value = min(previous[column] + 1, current[column - 1] + 1, previous[column - 1] + (char != other))
-            current.append(value)
-            if value < best:
-                best = value
-        if limit is not None and best > limit:
-            return limit + 1
-        previous = current
-    return previous[-1]
-
-
 def similarity(left, right, threshold=0.0):
     """Сходство 0–1; ниже `threshold` считать точно не нужно — тогда ответ лишь «меньше порога»."""
-    longest = max(len(left), len(right))
-    if longest == 0:
-        return 1.0
-    limit = int((1.0 - threshold) * longest) if threshold > 0 else None
-    found = distance(left, right, limit)
-    return max(0.0, 1.0 - found / longest)
+    return state.CTX.kernel_string_similarity_atomic(left, right, threshold=threshold)
 
 
 def percent(value):

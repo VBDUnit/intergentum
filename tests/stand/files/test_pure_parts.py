@@ -19,13 +19,11 @@ def part(name):
 
 
 class FuzzyTest(FilesStandCase):
-    async def test_distance_with_cutoff(self):
+    async def test_similarity_by_the_kernel_utility(self):
         fuzzy = part('fuzzy')
-        self.assertEqual(fuzzy.distance('kitten', 'sitting'), 3)
-        self.assertEqual(fuzzy.distance('', 'abc'), 3)
-        self.assertEqual(fuzzy.distance('same', 'same'), 0)
-        self.assertGreater(fuzzy.distance('a' * 50, 'b' * 50, limit=5), 5)
+        self.assertFalse(hasattr(fuzzy, 'distance'), 'своего Левенштейна у модуля нет — утилита ядра')
         self.assertAlmostEqual(fuzzy.similarity('config.yaml', 'confg.yaml'), 10 / 11)
+        self.assertLess(fuzzy.similarity('a' * 50, 'b' * 50, 0.9), 0.9)
 
     async def test_pick_exact_fuzzy_ambiguous_none(self):
         fuzzy = part('fuzzy')
