@@ -109,11 +109,16 @@ def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
 
 _FAKE_INFERENCE = '''# SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Поддельный модуль инференса стенда ролей: только `inference_adjust` (атомарно-быстрая), запоминает вызовы;
-параметр `bad` — отказ `ValueError`, как у настоящего."""
+"""Поддельный модуль инференса стенда ролей: `inference_adjust` (атомарно-быстрая) запоминает вызовы, параметр
+`bad` — отказ `ValueError`, как у настоящего; `inference_get_provider_count` / `inference_get_provider_list` отдают
+`PROVIDERS` (тест кладёт свои), `drop_provider_functions()` снимает обе — «инференс без функций провайдеров»."""
 from kernel.modules import FUNCTION_ATOMIC
 
 ADJUSTED = []
+PROVIDERS = []
+#: Контекст, пока функции провайдеров зарегистрированы (пусто — сняты `drop_provider_functions`).
+CTX = []
+PROVIDER_FUNCTIONS = ('inference_get_provider_count', 'inference_get_provider_list')
 
 
 def inference_adjust(activity_id, changes):
@@ -123,15 +128,38 @@ def inference_adjust(activity_id, changes):
     return None
 
 
+def inference_get_provider_count():
+    return len(PROVIDERS)
+
+
+def inference_get_provider_list():
+    return tuple(dict(provider) for provider in PROVIDERS)
+
+
+def drop_provider_functions():
+    for name in PROVIDER_FUNCTIONS:
+        CTX[0].kernel_unregister_public_function_atomic(name)
+    CTX[:] = []
+
+
 def init(ctx):
     ADJUSTED.clear()
+    PROVIDERS.clear()
+    CTX[:] = [ctx]
     ctx.kernel_register_public_function_atomic('inference_adjust', inference_adjust, 'регулировка агента (подделка)',
                                                FUNCTION_ATOMIC)
+    ctx.kernel_register_public_function_atomic('inference_get_provider_count', inference_get_provider_count,
+                                               'число провайдеров для анонса (подделка)', FUNCTION_ATOMIC)
+    ctx.kernel_register_public_function_atomic('inference_get_provider_list', inference_get_provider_list,
+                                               'провайдеры для анонса (подделка)', FUNCTION_ATOMIC)
     return None
 
 
 def unload(ctx):
     ctx.kernel_unregister_public_function_atomic('inference_adjust')
+    if CTX:                                       # функции провайдеров не сняты тестом
+        for name in PROVIDER_FUNCTIONS:
+            ctx.kernel_unregister_public_function_atomic(name)
     return None
 
 

@@ -20,7 +20,7 @@ from kernel.includes import IncludeError
 from kernel.notifications import SEVERITY_WARNING
 from kernel.render import RenderMissingKeyError, TextRenderError, TextRenderOptions
 from modules.roles import catalog, schema, state
-from modules.roles.build import rights
+from modules.roles.build import providers, rights
 from modules.roles.build.errors import RoleBuildError
 from modules.roles.build.locate import locate_async
 
@@ -139,6 +139,7 @@ async def build_async(ctx, role, params=None, *, author=None):
     params = dict(params or {})
     prose = await _prose_async(ctx, parsed, path, params)
     state.CATALOG = await catalog.scan_async(ctx, True)  # резолвер анонсов ролей берёт готовое (060)
+    state.PROVIDERS = providers.collect(ctx)            # и резолвер ключей провайдеров (060)
     built = await _rights_async(ctx, parsed.tools, parsed.name, path, set())
     if settings.taboo.deny_lethal_triad and built.kept_by_tool:
         _check_triad(parsed.name, built.kept_by_tool)

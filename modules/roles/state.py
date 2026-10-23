@@ -20,6 +20,9 @@ SUBSCRIPTIONS = ()
 #: анонсов ролей берёт готовое — сам за данными не ходит (060; решение архитектора 22.10). Не кеш поиска: тулы и
 #: публичные функции читают диск при каждом вызове.
 CATALOG = None
+#: Провайдеры инференса последней сборки набора (`build.providers.Providers`, `None` — спросить было не у кого):
+#: резолвер ключей `inference.provider_*` берёт готовое, как и список ролей (060).
+PROVIDERS = None
 #: Эпоха мира: сдвигается на «загрузка снимка началась» — задача прошлой жизни (настройка корня комнаты) в новую ленту
 #: не пишет (ленты заменены, id сообщений те же — урок навыка modules, заход 2.2).
 EPOCH = Atomic(0)
@@ -28,8 +31,8 @@ RESTORED_ROOTS = ConcurrentDict()
 
 
 def reset():
-    global CTX, SETTINGS, WARNED, PUBLIC, ASSERTIONS, TOOLS, REQUEST_HANDLERS, SUBSCRIPTIONS, CATALOG, EPOCH, \
-        RESTORED_ROOTS
+    global CTX, SETTINGS, WARNED, PUBLIC, ASSERTIONS, TOOLS, REQUEST_HANDLERS, SUBSCRIPTIONS, CATALOG, PROVIDERS, \
+        EPOCH, RESTORED_ROOTS
     CTX = None
     SETTINGS = None
     WARNED = ConcurrentDict()
@@ -39,5 +42,6 @@ def reset():
     REQUEST_HANDLERS = ()
     SUBSCRIPTIONS = ()
     CATALOG = None
+    PROVIDERS = None
     EPOCH = Atomic(EPOCH.get() + 1)
     RESTORED_ROOTS = ConcurrentDict()
