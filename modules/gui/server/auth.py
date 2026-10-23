@@ -88,7 +88,9 @@ class TokenGate:
         found, failure = self._failures.try_get(address)
         if found and failure[1] > self._now():
             return VERDICT_PAUSED, None
-        offered = (token or '').encode('utf-8')
+        if not token:
+            return VERDICT_DENIED, None                         # без пароля — не попытка подбора: паузы нет
+        offered = token.encode('utf-8')
         matched = None
         for name, expected in self._tokens:                     # все сравнения — время не выдаёт, какой совпал
             if hmac.compare_digest(offered, expected) and matched is None:

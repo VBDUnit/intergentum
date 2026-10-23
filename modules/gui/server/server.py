@@ -18,6 +18,7 @@ from sync.collections_concurrent import ConcurrentDict
 
 from modules.gui import texts
 from modules.gui.server.auth import TokenGate
+from modules.gui.server.commands import Commands
 from modules.gui.server.live import LiveRoutes
 from modules.gui.server.request import Request
 from modules.gui.server.routes import Routes
@@ -48,6 +49,8 @@ class GuiServer:
                              settings, self._timeout)
         self.broadcaster = Broadcaster(ctx, room_id, settings, self.is_alive)
         LiveRoutes(ctx, self._transport, self.broadcaster, settings, self._timeout, self.hello).register(self.routes)
+        self.commands = Commands(self._transport, self.broadcaster, self._timeout)
+        self.commands.register(self.routes)
 
     def is_alive(self):
         return self._alive
