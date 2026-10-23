@@ -4,7 +4,7 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "503e4db4df070fb74de3b3188f660854"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "56f8758d5a936d0963afaf458c9b4305"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "ee2d980c3179b42916a564b117781b12"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
@@ -12,7 +12,7 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "eeb6ef899f502a5b43b522bda51f8ba3"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "84fcbadccd5102b43a79e9f66b4b2716"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "cdf783f0b6f1f1b8c25b08c10b2eb30a"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "4592f5fe8f770263cafbb5cb02e4464f"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -45,7 +45,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "1f055f91e6de549d0f2fce59dd8430a0"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "a6725eaa5e0dd878d55b3f1dd41f9d0c"
-"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "341aedf8507b2da34958f12a89cf7dc2"
+"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "b616a0413f67a29b3626e2f145bed600"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "d09d61fcacaa5aa3a92e3196ac15237f"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "f6393c60fb86d99c27467b38c7e90a1b"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "36864a48a850108513684269fbe2f614"
@@ -60,7 +60,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "ebb4d7eee2a164aeaf7c5a4ee793be22"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "86838aa6bac93848d20ebe45c5348489"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "c2f9633749683c00bc4d40824d5f6e25"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "5d5d19f6a3e94ec817073c4b11c5891f"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "5994c58dded1f416bcc7da22e2246f97"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "c09cfcb5aa2b422385e406447aff8c82"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "7f03276ac3f79afcc4d5482f8ae0d33b"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "2cf58c00d7196afb7a34bba4910793f5"
@@ -78,7 +78,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "ec85ee32fd9663e1c173f33550d20b06"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "99efaa5acd7919881a43e67b6a49d905"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "184f8c3523f81bfbb403d05b285aeecf"
-"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "4b31534b5ab4fe032a81a3a020dc2fd7"
+"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "d2eecd19ef15782b4c5fca8ff2fc534d"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "7396268dc0b5ff4ab4d5cba14e7f2840"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "8c75fbcec682fec4aff28bd4850a8fa2"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "2fa34b132837ce3158b16075780991cb"
@@ -107,7 +107,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "b30de81eed70a8ed2b9aa1191becd6ac"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "4ad4f20be13624fc4313218cb2b37878"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "ab284f19bbbec52b2f2a27041a620934"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "9b39278d4e2d76e1622948e1ac516eaf"
@@ -691,4 +691,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "v26.92: по итогам реализации net 23.10 — уточнения к v26.86 по коду: владение дочерними ресурсами и «закрыто» у талона, upgrade_ws (101, рукопожатие), close с веб-сокетами, клиент (заголовки ответа, прокси с паролем, CONNECT, TLS с проверкой), stream порциями ≤64 КБ, формы tcp.* и ws.* (коды закрытия), приватные служебные, настройки на ходу и net.settings_rejected, TODO; инференс — транспорт с пулом, приватный inference.transport.release, prepare_unload_async; таймауты check_port / get_net_status 60; навык acts — голый или обёрнутый решает исполнитель"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.93: решения 23.10 по ролям — мета roles.additional, roles.lod/budget_left на сообщениях основной пачки; additional_roles в set_role/assign_role(_interroom)/create_agent(_extended); create_agent: окно → роль → активность с набором → прицел → задача; доп-роли снимаются с основной, отказ всей установке при не-роли; roles_build_rights; подбор LOD — kernel_get_template_lod_branch_counts_non_atomic и inference_get_child_context_window; конвенция ролей ([convention], roles.convention, roles.lod_floor в §14а); send_to_parent_interroom и запрос basic_tools.deliver_parent, таймаут 300"
 files = 153
