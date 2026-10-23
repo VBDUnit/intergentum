@@ -18,7 +18,11 @@ from kernel.acts.results import LINK_KIND_DIR, LINK_KIND_FILE, DirEntry, FileInf
 from modules.files import feed, os_errors, vdisk_address
 from modules.files.acts import vdisk_host
 from modules.files.lib.vbdisk import DiskConfig, VirtualDisk
+from modules.files.lib.vbdisk import dump as vbdisk_dump
 from modules.files.lib.vbdisk import errors as vbdisk_errors
+from sync.base import deadline_sanity
+from sync.os_world import os_world
+from sync.threads import run_blocking
 
 KEY_PREFIX = 'vdisk:'
 FILE_MODE = stat.S_IFREG | 0o666
@@ -259,3 +263,61 @@ def volume_list(*, quarantine):
         if isinstance(key, str) and key.startswith(KEY_PREFIX):
             out.append(_summary(key[len(KEY_PREFIX):], disk))
     return out
+
+
+# --- образы томов: дамп и подъём (акты `vdisk.volume.dump` / `vdisk.volume.load`) ---
+
+#: Форматы образа: свой дамп либы (сжатие, шифрование ключом, проверка целостности) и образы диска — голый том,
+#: том с MBR, VHD (Windows монтирует сам). Выбор — по расширению пути или явно (решение владельца 23.10).
+FORMAT_DUMP = 'vbdump'
+FORMATS = (FORMAT_DUMP, 'img', 'img-mbr', 'vhd')
+#: Потолок одного дампа или подъёма, секунды (том до 2 ТБ — часы; живые диски — сотни МБ).
+IMAGE_DEADLINE = 3600.0
+
+
+def _dump(volume, image_format, compress, key, quarantine):
+    """Образ тома байтами (тело `vdisk.volume.dump`). Образ диска (img, img-mbr, vhd) — всегда открытый: его читает
+    чужой софт; дамп — открытый без ключа, с ключом — зашифрован им (пароль). Решает, можно ли так, обёртка."""
+    disk = disk_of(volume, quarantine, volume)
+    try:
+        if image_format == FORMAT_DUMP:
+            return disk.save_dump(password=key, compress=bool(compress)) if key else \
+                disk.save_dump(compress=bool(compress))
+        return bytes(disk.export_image(fmt=image_format, decrypt=True))
+    except vbdisk_errors.VBDiskError as error:
+        raise _translated(error, volume) from None
+
+
+def _load(data, volume, encryption, key, quarantine):
+    """Новый том из байтов образа (тело `vdisk.volume.load`): дамп либы узнаётся по сигнатуре (ключ — если дамп
+    зашифрован), иначе образ диска (img, img-mbr, vhd — либа узнаёт сама). Вход недоверенный: структуру либа
+    обходит под бюджетом до того, как том станет живым."""
+    vdisk_host.install()
+    if quarantine.contains(key_of(volume)):
+        raise os_errors.exists(volume)
+    try:
+        if bytes(data[:len(vbdisk_dump.DUMP_MAGIC)]) == vbdisk_dump.DUMP_MAGIC:
+            data = vbdisk_dump.load_dump(bytes(data), password=key) if key else vbdisk_dump.load_dump(bytes(data))
+        disk = VirtualDisk.import_image(data, mlock=False, encryption=encryption, name=volume)
+    except FileExistsError:
+        raise os_errors.exists(volume) from None
+    except vbdisk_errors.VBDiskError as error:
+        raise _translated(error, volume) from None
+    except ValueError as error:                         # не образ FAT32: заголовок, геометрия
+        raise OSError(errno.EINVAL, f'Not a disk image or dump ({error})', volume) from None
+    if not quarantine.try_add(key_of(volume), disk):
+        disk.destroy()
+        raise os_errors.exists(volume)
+    return _summary(volume, disk)
+
+
+async def volume_dump(volume, image_format, compress, key, *, quarantine):
+    """Тело `vdisk.volume.dump` (асинхронный акт, арх §10): либа — в пуле потоков, цикл событий не ждёт."""
+    return await run_blocking(_dump, volume, image_format, compress, key, quarantine,
+                              sanity=deadline_sanity(IMAGE_DEADLINE, os_world().monotonic))
+
+
+async def volume_load(data, volume, encryption, key, *, quarantine):
+    """Тело `vdisk.volume.load` (асинхронный акт, арх §10): либа — в пуле потоков."""
+    return await run_blocking(_load, data, volume, encryption, key, quarantine,
+                              sanity=deadline_sanity(IMAGE_DEADLINE, os_world().monotonic))

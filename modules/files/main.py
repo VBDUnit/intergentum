@@ -15,7 +15,7 @@
 виртуальные диски (`vdisks.py`, `acts/vdisk*.py`). Файловые события — следующим заходом."""
 import types
 
-from kernel.acts.model import KIND_BARE, KIND_WRAPPED, PRIVATE, PUBLIC, SYNC
+from kernel.acts.model import ASYNC, KIND_BARE, KIND_WRAPPED, PRIVATE, PUBLIC, SYNC
 from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.files import router, schema, state
 
@@ -58,14 +58,28 @@ def _vdisk_acts(ctx):
     ctx.kernel_register_act_atomic(vdisks.ACT_LIST, vdisk.volume_list, categories, (), SYNC,
                                    'перечень живых томов (видимые вызывающему)', kind=KIND_WRAPPED,
                                    visibility=PRIVATE, wrapper=vdisks.list_wrapper)
-    return [vdisks.ACT_CREATE, vdisks.ACT_DELETE, vdisks.ACT_LIST]
+    key = ActArgument('key', secret=True, kind='str', description='ключ (пароль) дампа; пусто — открытый')
+    ctx.kernel_register_act_atomic(
+        vdisks.ACT_DUMP, vdisk.volume_dump, categories,
+        (volume, ActArgument('format', kind='str'), ActArgument('compress', kind='bool'), key), ASYNC,
+        'образ тома байтами: дамп либы или образ диска (img, img-mbr, vhd)', kind=KIND_BARE, visibility=PRIVATE)
+    ctx.kernel_register_act_atomic(
+        vdisks.ACT_LOAD, vdisk.volume_load, categories,
+        (ActArgument('data', kind='bytes'), volume, ActArgument('encryption', kind='str'), key), ASYNC,
+        'поднять том из байтов образа', kind=KIND_BARE, visibility=PRIVATE)
+    return [vdisks.ACT_CREATE, vdisks.ACT_DELETE, vdisks.ACT_LIST, vdisks.ACT_DUMP, vdisks.ACT_LOAD]
 
 
 def _subscriptions(ctx):
-    from kernel.events import FORM_ASYNC_TASK
-    from modules.files.handlers import vdisk_lifecycle
-    state.SUBSCRIPTIONS = (ctx.kernel_subscribe_atomic(vdisk_lifecycle.BEFORE_ACTIVITY_DELETED,
-                                                       vdisk_lifecycle.on_activity_deleting, FORM_ASYNC_TASK, 0),)
+    """Жизнь приватных дисков: учёт держателей — синхронно под замком ядра, снос томов — задачей после удаления."""
+    from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
+    from modules.files.handlers import vdisk_lifecycle as life
+    pairs = [(name, life.on_activity_created, FORM_SYNC) for name in life.CREATED]
+    pairs += [(life.DELETED, life.on_activity_deleted, FORM_SYNC),
+              (life.ROOM_DELETING, life.on_room_deleting, FORM_SYNC),
+              (life.ROOM_DELETED, life.on_room_deleted, FORM_SYNC),
+              (life.DELETED, life.reap, FORM_ASYNC_TASK), (life.ROOM_DELETED, life.reap, FORM_ASYNC_TASK)]
+    state.SUBSCRIPTIONS = tuple(ctx.kernel_subscribe_atomic(name, handler, form, 0) for name, handler, form in pairs)
 
 
 def _startup_disks(ctx):
@@ -190,7 +204,9 @@ def unload(ctx):
     for name in reversed(state.ASSERTIONS):
         ctx.kernel_delete_assertion_atomic(name)
     from modules.files import vdisks
-    for volume in state.VDISKS.values_snapshot():
+    # CANON-QUESTION: арх §2 — «unload: финальные дампы по save_policy», но unload синхронный, а дамп — асинхронный
+    # акт (арх §10): при выгрузке тома сносятся без сохранения.
+    for volume in state.VDISK_DYING.values_snapshot() + state.VDISKS.values_snapshot():
         vdisks.delete(volume)                   # сегменты разделяемой памяти не переживают модуль
     for name in reversed(state.SHADOWED):
         ctx.kernel_unshadow_act_atomic(name)

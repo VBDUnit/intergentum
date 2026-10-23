@@ -23,6 +23,12 @@ ALIASES = None
 #: Виртуальные диски (арх §12 «теневая копия параметров томов»): точка монтирования (casefold) → `vdisks.Volume`.
 #: Источник для маршрутной проверки видимости и снимков; живые тома — в карантине тел актов.
 VDISKS = None
+#: Держатели приватных томов: точка монтирования → `Atomic(frozenset id активностей)` (`vdisks.track`).
+VDISK_HOLDERS = None
+#: Обречённые тома (держателей не осталось): точка монтирования → `Volume`; снос актом — задачей.
+VDISK_DYING = None
+#: Дампы при удалении в окне лимита: хозяин диска (`None` — глобальные) → кортеж моментов грубых часов ядра.
+VDISK_DUMPS = None
 #: Соль имён томов в либе на эту загрузку модуля: два процесса системы (и два ядра в одном процессе тестов) не
 #: сталкиваются именами сегментов. Подключение к чужому глобальному диску — по ручке, не по имени.
 VDISK_SALT = ''
@@ -65,13 +71,16 @@ PROJECTION = contextvars.ContextVar('files_feed_projection', default=None)
 
 def reset():
     global CTX, SETTINGS, PLATFORM, POINTS, ALIASES, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
-        TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_SALT, SUBSCRIPTIONS
+        TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_SALT, SUBSCRIPTIONS
     CTX = None
     SETTINGS = None
     PLATFORM = None
     POINTS = ()
     ALIASES = ReadWriteDict('files.aliases')
     VDISKS = ReadWriteDict('files.vdisks')
+    VDISK_HOLDERS = ReadWriteDict('files.vdisk_holders')
+    VDISK_DYING = ReadWriteDict('files.vdisk_dying')
+    VDISK_DUMPS = ReadWriteDict('files.vdisk_dumps')
     VDISK_SALT = ''
     SUBSCRIPTIONS = ()
     SHADOWED = ()

@@ -102,8 +102,8 @@ def world_text(error):
     return texts.text('os_error', path=path, reason=reason) if path else reason
 
 
-def argument(name, ru, en, *, optional=False, default=None, kind='text'):
-    return ToolArgument(name, kind, {'ru': ru, 'en': en}, optional=optional,
+def argument(name, ru, en, *, optional=False, default=None, kind='text', secret=False):
+    return ToolArgument(name, kind, {'ru': ru, 'en': en}, optional=optional, secret=secret,
                         default=None if default is None else str(default).lower() if isinstance(default, bool) else
                         str(default))
 

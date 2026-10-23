@@ -215,6 +215,12 @@ FIXED = {
                    'en': 'the size «{value}» is not understood: bytes or a number with a unit (KB, MB, GB, TB)'},
     'vdisk_params': {'ru': 'параметры «{value}» не разобраны: пары ключ=значение через запятую; ключи: {keys}',
                      'en': 'the params «{value}» are not understood: key=value pairs separated by commas; keys: {keys}'},
+    'vdisk_image': {'ru': 'образ диска — отказ: {reason}', 'en': 'disk image refused: {reason}'},
+    'vdisk_image_open': {'ru': 'открытый', 'en': 'open'},
+    'vdisk_image_keyed': {'ru': 'зашифрован твоим ключом', 'en': 'encrypted with your key'},
+    'vdisk_dumped': {'ru': 'образ диска «{name}» сохранён: {path} ({format}, {size}, {secrecy})',
+                     'en': 'the image of the disk «{name}» was saved: {path} ({format}, {size}, {secrecy})'},
+    'vdisk_mounted': {'ru': 'диск «{name}» поднят из образа: {size}', 'en': 'the disk «{name}» was mounted from the image: {size}'},
 
 }
 

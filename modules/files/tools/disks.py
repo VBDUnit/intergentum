@@ -1,17 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Тулы виртуальных дисков (арх §7, группы `vdisk` и `vdisk_global`): создать, затенить настоящее имя, удалить,
-изменить, перечень, сведения. Диск — FAT32 в оперативной памяти; файлы на нём читают и пишут все файловые тулы и любой
+изменить, перечень, сведения, сохранить образ в файл, поднять диск из образа. Диск — FAT32 в оперативной памяти; файлы на нём читают и пишут все файловые тулы и любой
 код системы обычными путями (`Ъ:\\отчёт.txt`, `/vol1/data.csv`).
 
 Хозяин приватного диска — агент, вызвавший тул (тул действует от его имени, `vdisks.acting`): его тулы видят диск;
 с `children_visible` — ещё и его потомки; эмиттер — никогда. Глобальный диск видят все; его тулы — только по прямому
 сильному разрешению (`only_direct_resolution`, арх §15). Чужой приватный диск для вызывающего не существует — ответ
-«диска нет», не «чужой» (факт существования не раскрывается).
+«диска нет», не «чужой» (факт существования не раскрывается). Приватный диск живёт, пока жив хозяин или (с
+`children_visible`) кто-то из его потомков (`vdisks.track`).
 
 Снапшот-контракты (арх §16): создать и удалить — РЕСТАРТ СО СВЕРКОЙ по собственным сущностям (диск с именем есть и
-хозяин — я → успех; диска нет → «удалён»), изменить, перечень, сведения — РЕСТАРТ."""
-from modules.files import state, texts, vdisks
+хозяин — я → успех; диска нет → «удалён»), изменить, перечень, сведения — РЕСТАРТ; сохранить образ — передамп (образ текущего состояния — валидный образ);
+поднять из образа — сверка по имени тома."""
+from modules.files import state, texts, vdisk_images, vdisks
+from modules.files.tools import paths as pathing
 from modules.files.tools.common import (GROUP_VDISK, GROUP_VDISK_GLOBAL, RESTART, RESTARTED, argument, as_bool,
                                         as_choice, as_int, context_argument, joined, refuse, tool)
 
@@ -47,7 +50,8 @@ def _sort_text(volume):
     return texts.text('vdisk_private' if volume.sort == vdisks.PRIVATE else 'vdisk_global')
 
 
-async def _create(name, size, sort, owner, cluster, encryption, children_visible, visible, save_policy, shading):
+async def _create(name, size, sort, owner, cluster, encryption, children_visible, visible, save_policy, shading,
+                  dump_path=None):
     if RESTARTED.get():
         existing = vdisks.by_name(name)
         if existing is not None and existing.sort == sort and existing.owner == owner:
@@ -61,7 +65,10 @@ async def _create(name, size, sort, owner, cluster, encryption, children_visible
             children_visible=as_bool('children_visible', children_visible) if children_visible is not None else False,
             visible=as_bool('visible', visible) if visible is not None else True,
             save_policy=as_choice('save_policy', save_policy, vdisks.SAVE_POLICIES) if save_policy is not None
-            else 'none', shading=shading)
+            else 'none', shading=shading,
+            dump_path=(await pathing.locate_async(dump_path, pathing.NEW, 'dump_path')).path if dump_path else None)
+    except vdisks.DumpRefused as error:
+        raise refuse('vdisk_image', reason=str(error)) from None
     except vdisks.DiskNameError as error:
         raise refuse('vdisk_name', name=name, reason=str(error)) from None
     except FileExistsError as error:
@@ -74,23 +81,27 @@ async def _create(name, size, sort, owner, cluster, encryption, children_visible
 
 
 async def create_virtual_disk(name, size, children_visible, cluster=None, encryption=None, visible=None,
-                              save_policy=None):
+                              save_policy=None, dump_path=None):
     return await _create(name, size, vdisks.PRIVATE, _owner(), cluster, encryption, children_visible, visible,
-                         save_policy, False)
+                         save_policy, False, dump_path)
 
 
 async def create_shading_virtual_disk(name, size, children_visible, cluster=None, encryption=None, visible=None,
-                                      save_policy=None):
+                                      save_policy=None, dump_path=None):
     return await _create(name, size, vdisks.PRIVATE, _owner(), cluster, encryption, children_visible, visible,
-                         save_policy, True)
+                         save_policy, True, dump_path)
 
 
-async def create_global_disk(name, size, cluster=None, encryption=None, visible=None, save_policy=None):
-    return await _create(name, size, vdisks.GLOBAL, None, cluster, encryption, None, visible, save_policy, False)
+async def create_global_disk(name, size, cluster=None, encryption=None, visible=None, save_policy=None,
+                             dump_path=None):
+    return await _create(name, size, vdisks.GLOBAL, None, cluster, encryption, None, visible, save_policy, False,
+                         dump_path)
 
 
-async def create_shading_global_disk(name, size, cluster=None, encryption=None, visible=None, save_policy=None):
-    return await _create(name, size, vdisks.GLOBAL, None, cluster, encryption, None, visible, save_policy, True)
+async def create_shading_global_disk(name, size, cluster=None, encryption=None, visible=None, save_policy=None,
+                                     dump_path=None):
+    return await _create(name, size, vdisks.GLOBAL, None, cluster, encryption, None, visible, save_policy, True,
+                         dump_path)
 
 
 def _own(name, sort, owner, other_tool):
@@ -108,7 +119,7 @@ async def _delete(name, sort, other_tool):
     if RESTARTED.get() and vdisks.by_name(name) is None:
         return texts.text('vdisk_deleted', name=name)             # повтор после сноса: цель достигнута
     volume = _own(name, sort, owner, other_tool)
-    vdisks.delete(volume)
+    await vdisk_images.delete_saving(volume)
     return texts.text('vdisk_deleted', name=volume.name)
 
 
@@ -192,6 +203,50 @@ async def get_virtual_disk_info(name):
                       save_policy=volume.save_policy, flags=_flags(volume, summary))
 
 
+async def dump_virtual_disk(name, image_path, decrypt=None, compress=None, encryption_key=None, format=None):
+    """Образ своего (видимого) диска в файл: формат по расширению или явно; шифрование — `vdisk_images`."""
+    owner = _owner()
+    volume = _find(name, owner)
+    target = (await pathing.locate_async(image_path, pathing.NEW, 'image_path')).path
+    decrypt = as_bool('decrypt', decrypt) if decrypt is not None else state.SETTINGS.vdisks.dump_decrypt
+    try:
+        image_format = vdisk_images.format_of(target, format)
+        vdisk_images.check_secrecy(volume, image_format, decrypt, encryption_key)
+        data = await vdisk_images.dump(volume, image_format,
+                                       compress=as_bool('compress', compress) if compress is not None else False,
+                                       key=encryption_key)
+    except vdisks.DumpRefused as error:
+        raise refuse('vdisk_image', reason=str(error)) from None
+    except OSError as error:                            # без имени тома в либе
+        raise refuse('vdisk_image', reason=error.strerror or str(error)) from None
+    await vdisk_images.write(target, data)
+    secrecy = texts.text('vdisk_image_keyed' if encryption_key else 'vdisk_image_open')
+    return texts.text('vdisk_dumped', name=volume.name, path=target, size=vdisks.human_size(len(data)),
+                      format=image_format, secrecy=secrecy)
+
+
+async def mount_virtual_disk(image_path, name, encryption_key=None):
+    """Поднять свой приватный диск из файла-образа (любого формата — узнаётся по содержимому)."""
+    owner = _owner()
+    if RESTARTED.get():
+        existing = vdisks.by_name(name)
+        if existing is not None and existing.owner == owner:
+            return texts.text('vdisk_mounted', name=existing.name, size=vdisks.human_size(existing.size))
+    source = (await pathing.locate_async(image_path, pathing.EXISTING, 'image_path')).path
+    data = await vdisk_images.read(source)
+    try:
+        volume = await vdisk_images.mount(data, name, sort=vdisks.PRIVATE, owner=owner, key=encryption_key)
+    except vdisks.DiskNameError as error:
+        raise refuse('vdisk_name', name=name, reason=str(error)) from None
+    except FileExistsError as error:
+        raise refuse('vdisk_exists', name=name, reason=str(error)) from None
+    except vdisks.QuotaExceeded as error:
+        raise refuse('vdisk_quota', reason=str(error)) from None
+    except OSError as error:                            # без имени тома в либе: оно агенту ничего не говорит
+        raise refuse('vdisk_image', reason=error.strerror or str(error)) from None
+    return texts.text('vdisk_mounted', name=volume.name, size=vdisks.human_size(volume.size))
+
+
 # --- регистрация ---
 
 NAME_RU = 'имя диска: буква (Ъ:\\), путь (/vol1) или слово'
@@ -210,8 +265,13 @@ def _create_arguments(private):
                      default=state.SETTINGS.vdisks.encryption),
             argument('visible', 'виден ли диск в списке дисков (true/false)', 'whether the disk is listed (true/false)',
                      optional=True, default=True),
-            argument('save_policy', 'сохранение образа: none, on_delete, periodic',
-                     'image saving: none, on_delete, periodic', optional=True, default='none')]
+            argument('save_policy', 'сохранять ли диск в файл при удалении: none или on_delete (нужен dump_path; '
+                     'может быть выключено настройками)', 'whether to save the disk to a file when it is deleted: none '
+                     'or on_delete (needs dump_path; may be turned off by the settings)', optional=True,
+                     default='none'),
+            argument('dump_path', 'куда сохранить диск при удалении; формат — по расширению (.vhd, .img, иначе дамп)',
+                     'where to save the disk on delete; the format follows the extension (.vhd, .img, else a dump)',
+                     optional=True)]
     return tuple(out)
 
 
@@ -222,10 +282,12 @@ def descriptors():
                       'children_visible, save_policy)')
     create_ru = ('Создать приватный виртуальный диск в оперативной памяти (FAT32): файлы на нём читают и пишут все '
                  'файловые тулы по пути вида «Ъ:\\файл» или «/vol1/файл». Диск твой: видят его ты и твои тулы, с '
-                 'children_visible — ещё твои потомки; живёт, пока жив ты. Имя настоящего диска или папки — отказ.')
+                 'children_visible — ещё твои потомки; живёт, пока жив ты или (с children_visible) кто-то из твоих '
+                 'потомков. Имя настоящего диска или папки — отказ.')
     create_en = ('Create a private virtual disk in RAM (FAT32): every file tool reads and writes files on it by a path '
                  'like «Ъ:\\file» or «/vol1/file». The disk is yours: you and your tools see it, with children_visible '
-                 'also your descendants; it lives as long as you do. The name of a real drive or folder is refused.')
+                 'also your descendants; it lives while you or (with children_visible) any of your descendants live. '
+                 'The name of a real drive or folder is refused.')
     shading_ru = ' Близнец-затенитель: если настоящий диск или папка с таким именем есть — виртуальный перехватывает имя.'
     shading_en = ' Shading twin: if a real drive or folder with this name exists, the virtual one takes the name over.'
     global_ru = ('Создать глобальный виртуальный диск в оперативной памяти (FAT32): его видят все агенты. Только по '
@@ -247,6 +309,30 @@ def descriptors():
         tool(get_virtual_disk_info, GROUP_VDISK, 'Сведения о виртуальном диске: объём, занятость, кластер, '
              'шифрование, видимость, сохранение.', 'Details of a virtual disk: size, usage, cluster, encryption, '
              'visibility, saving.', (name,), reading=True, contract=RESTART),
+        tool(dump_virtual_disk, GROUP_VDISK, 'Сохранить образ виртуального диска в файл (путь настоящий или на '
+             'виртуальном диске). Формат — по расширению: .vhd (Windows монтирует сам), .img (голый том), иначе дамп '
+             '(сжатие, шифрование твоим ключом); format задаёт явно. Зашифрованный диск: образ .vhd/.img — только с '
+             'decrypt=true; дамп — с decrypt=true (открытый) или с encryption_key (зашифрован им).',
+             'Save an image of a virtual disk to a file (a real path or one on a virtual disk). The format follows the '
+             'extension: .vhd (Windows mounts it), .img (a bare volume), else a dump (compression, encryption with '
+             'your key); format sets it explicitly. An encrypted disk: a .vhd/.img image only with decrypt=true; a '
+             'dump with decrypt=true (open) or with encryption_key (encrypted with it).',
+             (name, argument('image_path', 'путь файла-образа', 'path of the image file'),
+              argument('decrypt', 'сохранить открытым (true/false)', 'save it open (true/false)', optional=True,
+                       default=state.SETTINGS.vdisks.dump_decrypt),
+              argument('compress', 'сжать дамп (true/false)', 'compress the dump (true/false)', optional=True,
+                       default=False),
+              argument('encryption_key', 'ключ (пароль) дампа', 'key (password) of the dump', optional=True,
+                       secret=True),
+              argument('format', 'формат явно: vbdump, img, img-mbr, vhd', 'explicit format: vbdump, img, img-mbr, '
+                       'vhd', optional=True)), reading=True, contract=RESTART),
+        tool(mount_virtual_disk, GROUP_VDISK, 'Поднять свой приватный виртуальный диск из файла-образа (.vhd, .img '
+             'или дамп — узнаётся по содержимому). Зашифрованный дамп — с encryption_key.', 'Mount your private '
+             'virtual disk from an image file (.vhd, .img or a dump — recognised by content). An encrypted dump needs '
+             'encryption_key.',
+             (argument('image_path', 'путь файла-образа', 'path of the image file'), name,
+              argument('encryption_key', 'ключ (пароль) зашифрованного дампа', 'key (password) of an encrypted dump',
+                       optional=True, secret=True)), reading=True, contract=RESTART),
         tool(create_global_disk, GROUP_VDISK_GLOBAL, global_ru, global_en, _create_arguments(False), reading=False,
              contract=RESTART, direct=True),
         tool(create_shading_global_disk, GROUP_VDISK_GLOBAL, global_ru + shading_ru, global_en + shading_en,
