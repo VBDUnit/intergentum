@@ -9,7 +9,7 @@
 import os
 import unittest
 
-from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from tests._support.frames import as_module
 from tests.stand.files._support import MODULE, FilesStandCase
 
@@ -20,6 +20,12 @@ DECLARED = {
     'register_virtual_alias': FUNCTION_ATOMIC,
     'unregister_virtual_alias': FUNCTION_ATOMIC,
 }
+#: Бинарные (арх §8): синхронная форма — долгая, `_async` — асинхронная.
+BINARY = ('read_binary_file_pf', 'write_binary_file_pf', 'append_binary_file_pf', 'edit_binary_file_pf',
+          'search_binary_file_pf', 'calculate_file_hash_pf', 'get_file_encoding_pf', 'check_binary_filled_pf',
+          'detect_binary_content_type_pf')
+DECLARED.update({name: FUNCTION_NON_ATOMIC for name in BINARY})
+DECLARED.update({name + '_async': FUNCTION_ASYNC for name in BINARY})
 
 
 class PublicFunctionsStand(FilesStandCase):
@@ -110,3 +116,32 @@ class PublicFunctionsStand(FilesStandCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BinaryPublicFunctionsTest(FilesStandCase):
+    async def test_round_trip_both_forms(self):
+        path = os.path.join(self.workspace, 'pf_round.bin')
+        data = bytes(range(256)) * 10
+        with open(path, 'wb') as handle:
+            handle.write(data)
+        modules = self.kernel.modules
+        classes = {item.name: item.function_class for item in modules.kernel_get_module_public_functions_atomic('files')}
+        self.assertEqual(classes['read_binary_file_pf'], FUNCTION_NON_ATOMIC)
+        self.assertEqual(classes['read_binary_file_pf_async'], FUNCTION_ASYNC)
+        with as_module('tester'):
+            chunk = modules.kernel_call_module_function_non_atomic('files', 'read_binary_file_pf', path)
+            self.assertEqual(chunk.visible_name, 'pf_round.bin')
+            again = await modules.kernel_call_module_function_async('files', 'read_binary_file_pf_async', path)
+            self.assertEqual(bytes(await again.read_all_async()), data)
+            copy = os.path.join(self.workspace, 'pf_copy.bin')
+            await modules.kernel_call_module_function_async('files', 'write_binary_file_pf_async', again, copy)
+            with self.assertRaises(FileExistsError):
+                await modules.kernel_call_module_function_async('files', 'write_binary_file_pf_async', again, copy)
+            self.assertEqual(modules.kernel_call_module_function_non_atomic(
+                'files', 'calculate_file_hash_pf', copy, 'crc32'),
+                await modules.kernel_call_module_function_async('files', 'calculate_file_hash_pf_async', path, 'crc32'))
+            hits = modules.kernel_call_module_function_non_atomic('files', 'search_binary_file_pf', copy, b'\x10\x11', 3)
+            self.assertEqual(hits, [16, 272, 528])
+            self.assertEqual(modules.kernel_call_module_function_non_atomic('files', 'get_file_encoding_pf', copy),
+                             'binary')
+            self.assertFalse(modules.kernel_call_module_function_non_atomic('files', 'check_binary_filled_pf', copy))

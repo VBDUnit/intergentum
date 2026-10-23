@@ -3,7 +3,8 @@
 """Схема настроек модуля работы с файлами (арх §13) — валидирует ядро (`kernel_get_module_settings_atomic`).
 
 Заход 1: рабочая папка, лентовые точки, гейты записи и настоящих носителей, канонизация, окна чтения вложений.
-Настройки виртуальных дисков, тулов, кодировок, нечёткого попадания — следующими заходами."""
+Заход 2: тулы (`[tools]`), кодировки (`[encoding]`), бинарные тулы (`[binary]`), нечёткое попадание (`[fuzzy]`).
+Настройки виртуальных дисков и файловых событий — следующими заходами."""
 import dataclasses
 
 #: Какой ленте принадлежит точка (арх §13): вызывающая активность, её эмиттер.
@@ -77,6 +78,8 @@ class SafetySettings:
 @dataclasses.dataclass
 class RealFsSettings:
     deny_real: bool = False
+    # Запрет путей с регистровыми двойниками (`Foo` и `foo` в одной папке, арх §13): тулы и `path.inside`.
+    deny_case_twins: bool = True
 
 
 @dataclasses.dataclass
@@ -108,6 +111,102 @@ class FeedIoSettings:
             raise ValueError(f'[feed_io].conflict_retries must be from 1 to 10000, got {self.conflict_retries}')
 
 
+#: Алгоритмы хеша `calculate_file_hash` (арх §7): имена `hashlib` плюс `crc32` (`zlib`).
+HASH_ALGORITHMS = ('md5', 'sha1', 'sha256', 'sha512', 'blake2b', 'crc32')
+#: Переводы строк новых файлов (арх §13 `[encoding].newline_new`): как у ОС, LF, CRLF.
+NEWLINES = ('os', 'lf', 'crlf')
+
+
+def _range(section, name, value, low, high):
+    if not low <= value <= high:
+        raise ValueError(f'[{section}].{name} must be from {low} to {high}, got {value}')
+
+
+@dataclasses.dataclass
+class ToolsSettings:
+    # Умолчания аргументов тулов (арх §13): лимиты чтения, листингов и поиска; дефолт кладётся в регистрацию тула.
+    read_max_len: int = 10000
+    read_line_numbers: bool = True
+    # Потолок файла для операций над текстом целиком (строки, разделы markdown, правки), байты; больше — read_file_part.
+    text_max_size: int = 33554432
+    tree_max_entries: int = 2000
+    get_markdown_toc_level: int = 5
+    list_filter: str = '*'
+    search_content_ext: str = '*text'
+    search_content_max_size: int = 524288
+    search_max_depth: int = 16
+    search_max_scan_names: int = 128000
+    search_max_scan_content: int = 8000
+    search_max_seconds: int = 30
+    search_max_results: int = 1
+    search_content_max_results: int = 50
+    edit_snippet_lines: int = 3
+    patch_fuzz: int = 2
+
+    def __post_init__(self):
+        for name, low, high in (('read_max_len', 100, 10 ** 7), ('tree_max_entries', 10, 10 ** 6),
+                                ('get_markdown_toc_level', 1, 6), ('search_max_depth', 1, 64),
+                                ('search_max_seconds', 1, 3600), ('edit_snippet_lines', 0, 20), ('patch_fuzz', 0, 3)):
+            _range('tools', name, getattr(self, name), low, high)
+        for name in ('text_max_size', 'search_content_max_size', 'search_max_scan_names', 'search_max_scan_content',
+                     'search_max_results', 'search_content_max_results'):
+            if getattr(self, name) < 1:
+                raise ValueError(f'[tools].{name} must be at least 1, got {getattr(self, name)}')
+        if not self.list_filter:
+            raise ValueError('[tools].list_filter must not be empty')
+
+
+@dataclasses.dataclass
+class EncodingSettings:
+    # Канон кодировок (арх §7, v26.14): детект при чтении, правке, перезаписи, дописывании; новые файлы.
+    auto_detect_read: bool = True
+    auto_detect_modify: bool = True
+    auto_detect_overwrite: bool = True
+    auto_detect_append: bool = True
+    write_new: str = 'utf8'
+    newline_new: str = 'os'
+    sample_size: int = 2048
+
+    def __post_init__(self):
+        if not self.write_new:
+            raise ValueError('[encoding].write_new must not be empty')
+        if self.newline_new not in NEWLINES:
+            raise ValueError(f'[encoding].newline_new must be one of {NEWLINES}, got {self.newline_new!r}')
+        _range('encoding', 'sample_size', self.sample_size, 256, 8192)
+
+
+@dataclasses.dataclass
+class BinarySettings:
+    # Потолок чтения файла в чанк `read_binary_file`, байты (больше — «работай путём»).
+    max_size: int = 134217728
+    # Сколько байт шапки смотреть, распознавая тип и «бинарный ли» файл.
+    probe_size: int = 512
+    hash_default: str = 'sha256'
+    search_max_hits: int = 1
+
+    def __post_init__(self):
+        if self.max_size < 1:
+            raise ValueError(f'[binary].max_size must be at least 1, got {self.max_size}')
+        _range('binary', 'probe_size', self.probe_size, 16, 65536)
+        if self.hash_default not in HASH_ALGORITHMS:
+            raise ValueError(f'[binary].hash_default must be one of {HASH_ALGORITHMS}, got {self.hash_default!r}')
+        if self.search_max_hits < 1:
+            raise ValueError(f'[binary].search_max_hits must be at least 1, got {self.search_max_hits}')
+
+
+@dataclasses.dataclass
+class FuzzySettings:
+    # Нечёткое попадание (арх §7): порог сходства, запас однозначности, сколько похожих показать в ошибке.
+    threshold: float = 0.85
+    margin: float = 0.05
+    suggest_count: int = 3
+
+    def __post_init__(self):
+        _range('fuzzy', 'threshold', self.threshold, 0.7, 0.99)
+        _range('fuzzy', 'margin', self.margin, 0.01, 0.3)
+        _range('fuzzy', 'suggest_count', self.suggest_count, 1, 10)
+
+
 @dataclasses.dataclass
 class FilesSettings:
     working_dir: WorkingDirSettings = dataclasses.field(default_factory=WorkingDirSettings)
@@ -116,3 +215,7 @@ class FilesSettings:
     real_fs: RealFsSettings = dataclasses.field(default_factory=RealFsSettings)
     canonize: CanonizeSettings = dataclasses.field(default_factory=CanonizeSettings)
     feed_io: FeedIoSettings = dataclasses.field(default_factory=FeedIoSettings)
+    tools: ToolsSettings = dataclasses.field(default_factory=ToolsSettings)
+    encoding: EncodingSettings = dataclasses.field(default_factory=EncodingSettings)
+    binary: BinarySettings = dataclasses.field(default_factory=BinarySettings)
+    fuzzy: FuzzySettings = dataclasses.field(default_factory=FuzzySettings)

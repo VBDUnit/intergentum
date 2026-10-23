@@ -6,8 +6,10 @@
 Лент и файлов модуль у себя не держит: список лентовой точки — каждый раз сканирование ленты заново (словарей нет —
 иначе «файл в списке есть, а не открывается»). Скоупы «только виртуальные носители» и «своя конфигурация точек» —
 переменные контекста исполнения (переживают `await`, в потоки переезжают обёртками слоя `sync/`)."""
+import contextlib
 import contextvars
 
+from sync.async_floor import AsyncLock
 from sync.collections_rw import ReadWriteDict
 
 CTX = None
@@ -22,16 +24,40 @@ ALIASES = None
 SHADOWED = ()
 #: Имена своих актов и публичных функций.
 ACTS = ()
+ASSERTIONS = ()
+EFFECTORS = ()
 PUBLIC_FUNCTIONS = ()
+#: Тулы (заход 2): имена зарегистрированных (с `virt_`-двойниками), тела оригиналов по имени (двойник зовёт тело
+#: оригинала), контракт восстановления по имени оригинала (`restart` / `abort`).
+TOOLS = ()
+TOOL_BODIES = {}
+TOOL_CONTRACTS = {}
+#: Замки файлов для записи «только если файл ещё такой» (`expect`, арх §7): набор фиксированный, замок — по хешу
+#: канонического пути (память не растёт с числом путей; совпадение хешей двух путей — лишь общая очередь).
+FILE_LOCK_COUNT = 64
+FILE_LOCKS = ()
 
 #: «Только виртуальные носители» (арх §8): `None` — запрета нет; `True` — любые виртуальные; имя диска — только он.
 VIRTUAL_ONLY = contextvars.ContextVar('files_virtual_only', default=None)
+
+
+@contextlib.contextmanager
+def virtual_drives_only(disk=True):
+    """Скоуп «только виртуальные носители» (арх §8, v26.53-y): единственная форма — `with`; выход гарантирован и при
+    исключении, голой пары «войти / выйти» нет. `disk` — `True` (любые виртуальные) или имя диска."""
+    token = VIRTUAL_ONLY.set(disk)
+    try:
+        yield
+    finally:
+        VIRTUAL_ONLY.reset(token)
+
 #: Своя конфигурация лентовых точек на вызов (арх §13 `with feed_projection(config)`); `None` — из настроек.
 PROJECTION = contextvars.ContextVar('files_feed_projection', default=None)
 
 
 def reset():
-    global CTX, SETTINGS, PLATFORM, POINTS, ALIASES, SHADOWED, ACTS, PUBLIC_FUNCTIONS
+    global CTX, SETTINGS, PLATFORM, POINTS, ALIASES, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
+        TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS
     CTX = None
     SETTINGS = None
     PLATFORM = None
@@ -39,7 +65,25 @@ def reset():
     ALIASES = ReadWriteDict('files.aliases')
     SHADOWED = ()
     ACTS = ()
+    ASSERTIONS = ()
+    EFFECTORS = ()
     PUBLIC_FUNCTIONS = ()
+    TOOLS = ()
+    TOOL_BODIES = {}
+    TOOL_CONTRACTS = {}
+    FILE_LOCKS = tuple(AsyncLock(f'files.file_lock.{index}') for index in range(FILE_LOCK_COUNT))
+
+
+def file_lock(path):
+    """Замок записи файла по каноническому пути."""
+    return FILE_LOCKS[hash(path) % FILE_LOCK_COUNT]
+
+
+def file_locks(*paths):
+    """Замки нескольких путей (перенос, копирование) — без повторов и в одном порядке на всех: встречные операции
+    над той же парой не держат друг друга."""
+    indexes = sorted({hash(path) % FILE_LOCK_COUNT for path in paths})
+    return tuple(FILE_LOCKS[index] for index in indexes)
 
 
 def alive():

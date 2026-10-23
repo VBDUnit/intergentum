@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Модуль работы с файлами — `files` (арх `architecture_module_files.md`), заход 1.
+"""Модуль работы с файлами — `files` (арх `architecture_module_files.md`), заходы 1–2.
 
 Затеняет всё семейство файловых актов ядра (`fs.*`, `fs.binary.*`, синхронные и `_async`) обёрнутыми актами:
 обёртка-маршрутизатор (`router.py`) ведёт лентовые точки `/mnt/feed`, `/mnt/temp`, `/mnt/results` над лентами
@@ -8,10 +8,14 @@
 оригиналу ядра целиком. Любой тул любого модуля, скрипт TyphonHeavy или Python, команда оболочки получают вложения
 лент как файлы бесплатно. Плюс рабочая папка `{{global.working_dir}}`, известные папки ОС, канонизация путей.
 
-`init`: состояние → настройки → платформа → свои акты → затенения → публичные функции → рабочая папка. Подписок
-нет. Виртуальные диски, тулы, утверждения, эффекторы, файловые события — следующими заходами."""
+Заход 2 — тулы агентов (арх §7), каждый с `virt_`-двойником: листинг и чтение.
+
+`init`: состояние → настройки → платформа → свои акты → затенения → публичные функции → рабочая папка → тулы.
+Подписок нет. Виртуальные диски, утверждения, эффекторы, файловые события — следующими заходами."""
+import types
+
 from kernel.acts.model import KIND_BARE, PUBLIC, SYNC
-from kernel.modules.model import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.files import router, schema, state
 
 PLATFORMS = {'Windows': 'win32', 'Darwin': 'darwin'}
@@ -45,6 +49,22 @@ def _shadows(ctx):
     state.SHADOWED = tuple(names)
 
 
+def _assertions(ctx):
+    from modules.files.assertions import files
+    for descriptor in files.ASSERTIONS:
+        ctx.kernel_register_assertion_atomic(**descriptor)
+    state.ASSERTIONS = tuple(descriptor['name'] for descriptor in files.ASSERTIONS)
+
+
+def _effectors(ctx):
+    from modules.files.effectors import converters
+    names = []
+    for effector in converters.effectors():
+        ctx.kernel_register_effector_atomic(effector)
+        names.append(effector.name)
+    state.EFFECTORS = tuple(names)
+
+
 def _public_functions(ctx):
     from modules.files.public import api
     functions = (
@@ -59,9 +79,33 @@ def _public_functions(ctx):
         ('unregister_virtual_alias', api.unregister_virtual_alias, 'Снять каталог-алиас по префиксу → был ли он.',
          FUNCTION_ATOMIC),
     )
+    from modules.files.public import binary
+    functions += tuple((name, function, description, FUNCTION_ASYNC if asynchronous else FUNCTION_NON_ATOMIC)
+                       for name, function, description, asynchronous in binary.FUNCTIONS)
     for name, function, description, function_class in functions:
         ctx.kernel_register_public_function_atomic(name, function, description, function_class)
     state.PUBLIC_FUNCTIONS = tuple(name for name, *_ in functions)
+
+
+def _tools(ctx):
+    """Каждый тул и его `virt_`-двойник (тело двойника одно на всех — `common.virtual_twin`)."""
+    from modules.files.tools import binary, common, editing, listing, reading, search, writing
+    names = []
+    bodies = {}
+    contracts = {}
+    every = (listing.descriptors() + reading.descriptors() + writing.descriptors() + editing.descriptors()
+             + search.descriptors() + binary.descriptors())
+    for descriptor, body, contract in every:
+        ctx.kernel_register_tool_atomic(body=body, **descriptor)
+        names.append(descriptor['name'])
+        bodies[descriptor['name']] = body
+        contracts[descriptor['name']] = contract
+        twin = common.virtual_twin_descriptor(descriptor)
+        ctx.kernel_register_tool_atomic(body=common.virtual_twin, **twin)
+        names.append(twin['name'])
+    state.TOOL_BODIES = types.MappingProxyType(bodies)
+    state.TOOL_CONTRACTS = types.MappingProxyType(contracts)
+    state.TOOLS = tuple(names)
 
 
 def _working_dir(ctx):
@@ -79,15 +123,29 @@ def init(ctx):
     state.PLATFORM = _platform(ctx)
     _acts(ctx)
     _shadows(ctx)
+    _assertions(ctx)
+    _effectors(ctx)
     _public_functions(ctx)
     _working_dir(ctx)
+    _tools(ctx)
     return None
 
 
 def unload(ctx):
-    """Обратный порядок: публичные функции → затенения (акты ядра возвращаются) → свои акты."""
+    """Обратный порядок: тулы (живые исполнения ядро уже остановило) → публичные функции → затенения (акты ядра
+    возвращаются) → свои акты."""
+    from kernel.tools import ToolInUseError
+    for name in reversed(state.TOOLS):
+        try:
+            ctx.kernel_delete_tool_atomic(name)
+        except ToolInUseError:
+            pass        # живое исполнение держит имя до своего конца — остаток снимет ядро по журналу
     for name in reversed(state.PUBLIC_FUNCTIONS):
         ctx.kernel_unregister_public_function_atomic(name)
+    for name in reversed(state.EFFECTORS):
+        ctx.kernel_delete_effector_atomic(name)
+    for name in reversed(state.ASSERTIONS):
+        ctx.kernel_delete_assertion_atomic(name)
     for name in reversed(state.SHADOWED):
         ctx.kernel_unshadow_act_atomic(name)
     for name in reversed(state.ACTS):
@@ -109,7 +167,7 @@ def restore_state(ctx, i_state, p_state_list, load_params):
 
 
 def get_tool_i_state(ctx, capture, tool_activity):
-    return None         # тулов в заходе 1 нет
+    return None         # всё для повтора — в записи активности: аргументы вызова
 
 
 def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
@@ -117,4 +175,5 @@ def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
 
 
 def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
-    raise RuntimeError(f'files has no tools in this build: {tool_activity.tool_name!r}')
+    from modules.files import snapshot
+    return snapshot.restore_body(tool_activity)

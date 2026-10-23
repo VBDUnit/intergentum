@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Вкладка «Запись» (арх §8 «Вклад в интерфейс»): только тулам записи. Функций договора gui_activity_settings_* у модуля
+# пока нет — GUI показывает вкладку выключенной (поведение «спросить перед записью» ждёт решения архитектора).
+#@ title = { ru = "Запись", en = "Writing" }
+#@ for = ["tool"]
+#@ tools = ["write*"]
+#@ order = 30
+
+#@ title = { ru = "Запись", en = "Writing" }
+[write]
+
+#@ title = { ru = "Спрашивать перед записью", en = "Ask before writing" }
+#@ help.ru = "Перед тем как записать файл, тул ждёт подтверждения человека."
+#@ help.en = "Before writing a file the tool waits for a person to confirm."
+ask_before_write = false
+
+#@ title = { ru = "Резервная копия", en = "Backup copy" }
+#@ help.ru = "Перед перезаписью прежнее содержимое файла сохраняется рядом."
+#@ help.en = "Before overwriting, the previous content of the file is kept next to it."
+backup = false

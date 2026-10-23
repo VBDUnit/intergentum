@@ -105,6 +105,29 @@ class FilesStandCase(ToolsAsyncContractCase):
         await self.wait_gone(self.kernel, launched[0], seconds=seconds)
         return OUTCOME.get('value'), OUTCOME.get('error'), feeds.get('feed', ())
 
+    async def call(self, name, seconds=60, **arguments):
+        """Вызвать тул модуля от корневой комнаты → текст финального сообщения его ленты."""
+        feeds = {}
+        launched = []
+
+        def grab(payload):
+            if launched and payload.activity_id == launched[0]:
+                feeds['feed'] = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(payload.activity_id).messages
+
+        self.subscribe(self.kernel, BEFORE_DELETE, grab, module=f'grab-{name}')
+        launched.append(self.launch(self.kernel, self.root, name, tuple(arguments.items())))
+        await self.wait_gone(self.kernel, launched[0], seconds=seconds)
+        last = feeds['feed'][-1]
+        return ''.join(chunk.text for chunk in last.chunks if hasattr(chunk, 'text'))
+
+    def write(self, relative, data):
+        """Файл стенда в рабочей папке (оснастка пишет напрямую: это подготовка мира, не код модуля)."""
+        path = os.path.join(self.workspace, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'wb') as handle:
+            handle.write(data if isinstance(data, bytes) else data.encode('utf-8'))
+        return path
+
     @staticmethod
     def binary_names(messages):
         return [chunk.visible_name for message in messages for chunk in message.chunks_non_atomic()

@@ -62,6 +62,10 @@ deny_dot_write = true
 #@ help = { ru = "Включено — обращения к настоящим дискам отклоняются; работают лентовые точки и виртуальные диски.", en = "When on, access to real drives is refused; feed points and virtual drives work." }
 #@ default = false
 deny_real = false
+#@ title = { ru = "Запрет регистровых двойников", en = "Deny case twins" }
+#@ help = { ru = "Включено — путь, у компонента которого в той же папке есть имя, отличающееся только регистром (Foo и foo), отклоняется тулами и утверждением path.inside: на регистронезависимом диске это был бы один файл.", en = "When on, a path whose component has a name in the same folder that differs only in case (Foo and foo) is refused by the tools and the path.inside assertion: on a case-insensitive drive it would be one file." }
+#@ default = true
+deny_case_twins = true
 
 [canonize]
 #@ title = { ru = "Потолок развёртки ссылок", en = "Link expansion ceiling" }
@@ -82,3 +86,162 @@ max_edit_bytes = 268435456
 #@ help = { ru = "Сколько раз правка файла лентовой точки повторяется, если ту же ленту в этот миг правит кто-то ещё. От 1 до 10000.", en = "How many times an edit of a feed point file is retried when someone else edits the same feed at that moment. From 1 to 10000." }
 #@ default = 64
 conflict_retries = 64
+
+#@ title = { ru = "Тулы агентов", en = "Agent tools" }
+#@ help = { ru = "Умолчания аргументов файловых тулов: агент может указать своё значение в вызове.", en = "Defaults of file tool arguments: an agent may pass its own value in a call." }
+[tools]
+#@ group = { ru = "Чтение", en = "Reading" }
+#@ title = { ru = "Лимит знаков при чтении файла", en = "Characters per file read" }
+#@ help = { ru = "Сколько знаков read_file отдаёт за раз; дальше — read_file_lines или read_file_part. От 100 до 10 000 000.", en = "How many characters read_file returns at once; beyond that — read_file_lines or read_file_part. From 100 to 10,000,000." }
+#@ default = 10000
+read_max_len = 10000
+#@ title = { ru = "Номера строк при чтении", en = "Line numbers when reading" }
+#@ help = { ru = "Показывать номер строки слева от каждой строки файла.", en = "Show the line number to the left of each line of a file." }
+#@ default = true
+read_line_numbers = true
+#@ title = { ru = "Потолок файла для работы с текстом целиком", en = "File ceiling for whole-text work" }
+#@ help = { ru = "Чтение строк, разделы markdown и правки поднимают файл в память целиком; файл больше — только read_file_part.", en = "Reading lines, markdown sections and edits load the whole file into memory; a larger file — read_file_part only." }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 33554432
+text_max_size = 33554432
+#@ title = { ru = "Глубина содержания markdown", en = "Markdown table of contents depth" }
+#@ help = { ru = "До какого уровня заголовков get_markdown_toc строит содержание.", en = "Down to which heading level get_markdown_toc builds the table of contents." }
+#@ min = 1
+#@ max = 6
+#@ default = 5
+get_markdown_toc_level = 5
+
+#@ group = { ru = "Листинги", en = "Listings" }
+#@ title = { ru = "Фильтр имён по умолчанию", en = "Default name filter" }
+#@ help = { ru = "Маска имён для list_files и list_directories, если агент свою не дал.", en = "Name mask for list_files and list_directories when the agent gives none." }
+#@ default = "*"
+list_filter = "*"
+#@ title = { ru = "Лимит узлов дерева каталогов", en = "Directory tree node limit" }
+#@ help = { ru = "Сколько файлов и папок directory_tree показывает самое большее. От 10 до 1 000 000.", en = "At most how many files and folders directory_tree shows. From 10 to 1,000,000." }
+#@ default = 2000
+tree_max_entries = 2000
+
+#@ group = { ru = "Поиск", en = "Search" }
+#@ title = { ru = "Расширения поиска по содержимому", en = "Extensions for content search" }
+#@ help = { ru = "Список через «;» (например «*.py;*.md») или «*text» — все файлы, которые выглядят текстовыми.", en = "A «;»-separated list (for example «*.py;*.md») or «*text» — every file that looks like text." }
+#@ default = "*text"
+search_content_ext = "*text"
+#@ title = { ru = "Потолок размера файла при поиске по содержимому", en = "File size ceiling for content search" }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 524288
+search_content_max_size = 524288
+#@ title = { ru = "Глубина обхода папок", en = "Folder walk depth" }
+#@ help = { ru = "На сколько уровней вглубь заходят поиск и дерево каталогов. От 1 до 64.", en = "How many levels deep search and directory tree go. From 1 to 64." }
+#@ default = 16
+search_max_depth = 16
+#@ title = { ru = "Перебор имён при поиске", en = "Names scanned per search" }
+#@ default = 128000
+search_max_scan_names = 128000
+#@ title = { ru = "Перебор файлов при поиске по содержимому", en = "Files scanned per content search" }
+#@ default = 8000
+search_max_scan_content = 8000
+#@ title = { ru = "Время поиска", en = "Search time" }
+#@ type = "duration"
+#@ unit = "s"
+#@ default = 30
+search_max_seconds = 30
+#@ title = { ru = "Сколько найти по именам", en = "Name matches to find" }
+#@ default = 1
+search_max_results = 1
+#@ title = { ru = "Сколько найти по содержимому", en = "Content matches to find" }
+#@ default = 50
+search_content_max_results = 50
+
+#@ group = { ru = "Правка", en = "Editing" }
+#@ title = { ru = "Строк вокруг правки в отчёте", en = "Lines around an edit in the report" }
+#@ help = { ru = "Сколько строк до и после каждой правки показывает отчёт пишущего тула.", en = "How many lines before and after each edit the report of a writing tool shows." }
+#@ min = 0
+#@ max = 20
+#@ default = 3
+edit_snippet_lines = 3
+#@ title = { ru = "Допуск контекста патча", en = "Patch context fuzz" }
+#@ help = { ru = "Сколько крайних строк контекста ханка apply_patch может не совпасть, как у команды patch.", en = "How many outer context lines of an apply_patch hunk may mismatch, as with the patch command." }
+#@ min = 0
+#@ max = 3
+#@ default = 2
+patch_fuzz = 2
+
+#@ title = { ru = "Кодировки", en = "Encodings" }
+#@ help = { ru = "Как тулы определяют и сохраняют кодировку текстовых файлов.", en = "How the tools detect and keep the encoding of text files." }
+[encoding]
+#@ title = { ru = "Определять кодировку при чтении", en = "Detect the encoding when reading" }
+#@ default = true
+auto_detect_read = true
+#@ title = { ru = "Определять кодировку при правке", en = "Detect the encoding when editing" }
+#@ help = { ru = "Правка пишет файл в его же кодировке, с его переводами строк.", en = "An edit writes the file in its own encoding, with its own line breaks." }
+#@ default = true
+auto_detect_modify = true
+#@ title = { ru = "Определять кодировку при перезаписи", en = "Detect the encoding when overwriting" }
+#@ help = { ru = "Перезапись существующего файла целиком сохраняет его кодировку, переводы строк и BOM.", en = "Overwriting an existing file keeps its encoding, line breaks and BOM." }
+#@ default = true
+auto_detect_overwrite = true
+#@ title = { ru = "Определять кодировку при дописывании", en = "Detect the encoding when appending" }
+#@ default = true
+auto_detect_append = true
+#@ title = { ru = "Кодировка новых файлов", en = "Encoding of new files" }
+#@ help = { ru = "utf8 (без BOM), utf8_bom или имя кодировки Python (cp1251, koi8-r…).", en = "utf8 (no BOM), utf8_bom or a Python codec name (cp1251, koi8-r…)." }
+#@ default = "utf8"
+write_new = "utf8"
+#@ title = { ru = "Переводы строк новых файлов", en = "Line breaks of new files" }
+#@ type = "enum"
+#@ values = ["os", "lf", "crlf"]
+#@ labels.os = { ru = "Как у системы", en = "As the OS" }
+#@ default = "os"
+newline_new = "os"
+#@ title = { ru = "Размер образца для определения кодировки", en = "Sample size for encoding detection" }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 2048
+sample_size = 2048
+
+#@ title = { ru = "Бинарные файлы", en = "Binary files" }
+[binary]
+#@ title = { ru = "Потолок чтения файла во вложение", en = "Ceiling of reading a file into an attachment" }
+#@ help = { ru = "Файл больше — read_binary_file откажет и посоветует работать с ним по пути.", en = "A larger file — read_binary_file refuses and advises working with it by path." }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 134217728
+max_size = 134217728
+#@ title = { ru = "Шапка для распознавания", en = "Head bytes for recognition" }
+#@ help = { ru = "Сколько первых байт смотреть, распознавая тип файла и бинарный ли он.", en = "How many leading bytes to look at when recognising the file type and whether it is binary." }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 512
+probe_size = 512
+#@ title = { ru = "Алгоритм хеша по умолчанию", en = "Default hash algorithm" }
+#@ type = "enum"
+#@ values = ["md5", "sha1", "sha256", "sha512", "blake2b", "crc32"]
+#@ default = "sha256"
+hash_default = "sha256"
+#@ title = { ru = "Вхождений сигнатуры по умолчанию", en = "Signature hits by default" }
+#@ default = 1
+search_max_hits = 1
+
+#@ title = { ru = "Нечёткое попадание", en = "Fuzzy matching" }
+#@ help = { ru = "Агенты промахиваются в именах, заголовках и кусках текста; тул попадает туда, куда целились, и говорит, куда попал.", en = "Agents miss in names, headings and pieces of text; the tool lands where they aimed and says where it landed." }
+[fuzzy]
+#@ title = { ru = "Порог сходства", en = "Similarity threshold" }
+#@ type = "percent"
+#@ min = 0.7
+#@ max = 0.99
+#@ default = 0.85
+threshold = 0.85
+#@ title = { ru = "Запас однозначности", en = "Unambiguity margin" }
+#@ help = { ru = "Насколько лучший кандидат должен обгонять второй, чтобы попадание считалось однозначным.", en = "How far the best candidate must lead the second for a match to count as unambiguous." }
+#@ type = "percent"
+#@ min = 0.01
+#@ max = 0.3
+#@ default = 0.05
+margin = 0.05
+#@ title = { ru = "Сколько похожих показывать", en = "How many similar ones to show" }
+#@ min = 1
+#@ max = 10
+#@ default = 3
+suggest_count = 3

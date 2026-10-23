@@ -8,6 +8,7 @@
 | microimg | documents |  |  | ready | да |  |
 | microplotlib | documents |  |  | ready | да |  |
 | microqrdetect | documents | 0.1 |  | checking | да |  |
+| patchlib | files | 0.1.0 | поставка patchlib 0.1.0 (22.10.2026) | ready | да |  |
 | microimg | images |  |  | ready | да |  |
 | facade_kit | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), файл typhon_heavy/facade_kit.py | ready | да |  |
 | milieu_fs | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), папка facades/ | ready | да |  |

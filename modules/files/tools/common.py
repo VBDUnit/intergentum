@@ -1,0 +1,186 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Общее тулов модуля работы с файлами (арх §7, «Общие свойства всех тулов»): аргументы, разбор чисел и флагов,
+мета, группы, таймауты, `virt_`-двойники, ответ агенту отказом.
+
+Все тулы опциональные, с флагом внешнего взаимодействия, регистрация обычная. Метки потоков: всем —
+`auto_export_mark=("filesystem",)` (путь утекает в драйвер ФС всегда), читающим ещё `auto_import_mark` (прочитанное
+пришло снаружи). Сжатие большого ответа — пометкой-шаблоном `compress.result_prompt` (тул сам не жмёт).
+
+Отказ по вине вызвавшего — ТЕКСТОМ ответа (навык `tools` §15): тело поднимает `Refusal(текст)`, обёртка `answers`
+возвращает текст; ответ мира от актов (`OSError`) — тоже текстом с путём. Прочее — баг тела: пусть падает."""
+import contextlib
+import contextvars
+import functools
+
+from kernel.tools import ToolArgument
+from modules.files import state, texts
+
+MARK = ('filesystem',)
+GROUP_LISTING = 'file_listing'
+GROUP_READING = 'file_reading'
+GROUP_WRITING = 'file_writing'
+GROUP_SEARCH = 'file_search'
+GROUP_BINARY = 'binary'
+#: Двойник тула только для виртуальных носителей (арх §7): `virt_<имя>`, аргументы те же.
+VIRTUAL_PREFIX = 'virt_'
+#: Таймауты жизни по `APPENDIX_tool_timeouts`: локальные файловые — 300 с, тяжёлые (деревья, гигабайты) — 3600 с.
+TIMEOUT_LOCAL = 300
+TIMEOUT_HEAVY = 3600
+#: Восстановление тула после загрузки снимка (арх §16): рестарт либо обрыв; «со сверкой» — рестарт, тело знает.
+RESTART = 'restart'
+ABORT = 'abort'
+#: Тело запущено повтором после загрузки снимка (рестарт со сверкой: `delete_file` «нет пути» → удалён).
+RESTARTED = contextvars.ContextVar('files_tool_restarted', default=False)
+
+VIRTUAL_NOTE = {
+    'ru': ' Двойник только для виртуальных носителей: вложения ленты (/mnt/feed, /mnt/temp, /mnt/results) и '
+          'виртуальные диски; настоящие диски ему недоступны.',
+    'en': ' Twin for virtual media only: feed attachments (/mnt/feed, /mnt/temp, /mnt/results) and virtual drives; '
+          'real disks are not available to it.',
+}
+FEED_NOTE = {
+    'ru': ' Вложения сообщений ленты доступны как файлы: /mnt/feed — то, что дал вызвавший (только чтение), /mnt/temp '
+          '— твои черновики, /mnt/results — что положишь, вернётся вызвавшему. Относительный путь — от рабочей папки.',
+    'en': ' Feed message attachments are available as files: /mnt/feed — what the caller gave (read only), /mnt/temp — '
+          'your drafts, /mnt/results — what you put there goes back to the caller. A relative path is taken from the '
+          'working folder.',
+}
+
+
+class Refusal(Exception):
+    """Отказ по вине вызвавшего: текст — ответ агенту."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.text = text
+
+
+def refuse(key, **values):
+    return Refusal(texts.text(key, **values))
+
+
+def answers(body):
+    """Тело тула: `Refusal` и ответ мира `OSError` → текст ответа агенту; остальное — как есть (баг тела)."""
+    @functools.wraps(body)
+    async def wrapper(**arguments):
+        try:
+            return await body(**arguments)
+        except Refusal as refusal:
+            return refusal.text
+        except OSError as error:
+            return world_text(error)
+    return wrapper
+
+
+@contextlib.asynccontextmanager
+async def locked(*targets):
+    """Замки файлов целей модуля (`state.file_locks`: без повторов, в одном порядке) на время операции: сверка
+    штампа `expect` и запись — без окна между ними."""
+    held = []
+    try:
+        for lock in state.file_locks(*targets):
+            await lock.acquire(state.alive)
+            held.append(lock)
+        yield
+    finally:
+        for lock in reversed(held):
+            lock.release()
+
+
+def joined(*parts):
+    """Части ответа построчно; пустые (`None`, '') — пропускаются (отчёт о попадании бывает не всегда)."""
+    return '\n'.join(part for part in parts if part)
+
+
+def world_text(error):
+    """Ответ ОС агенту: путь и текст системы, без класса исключения."""
+    path = error.filename or ''
+    reason = error.strerror or str(error)
+    return texts.text('os_error', path=path, reason=reason) if path else reason
+
+
+def argument(name, ru, en, *, optional=False, default=None, kind='text'):
+    return ToolArgument(name, kind, {'ru': ru, 'en': en}, optional=optional,
+                        default=None if default is None else str(default).lower() if isinstance(default, bool) else
+                        str(default))
+
+
+def context_argument():
+    return argument('context', 'зачем — что хотим узнать (для сжатия большого ответа)',
+                    'why — what we want to learn (used to compress a large answer)', optional=True)
+
+
+# --- разбор аргументов ---
+
+def as_int(name, value, *, low=None, high=None):
+    try:
+        number = int(str(value).strip())
+    except ValueError:
+        number = None
+    if number is None or (low is not None and number < low) or (high is not None and number > high):
+        bounds = ''
+        if low is not None and high is not None:
+            bounds = texts.text('bounds_range', low=low, high=high)
+        elif low is not None:
+            bounds = texts.text('bounds_ge', low=low)
+        raise refuse('bad_int', name=name, bounds=bounds, value=value)
+    return number
+
+
+TRUE = frozenset(('true', 'yes', '1', 'on', 'да'))
+FALSE = frozenset(('false', 'no', '0', 'off', 'нет'))
+
+
+def as_bool(name, value):
+    text = str(value).strip().casefold()
+    if text in TRUE:
+        return True
+    if text in FALSE:
+        return False
+    raise refuse('bad_bool', name=name, value=value)
+
+
+def as_choice(name, value, choices):
+    text = str(value).strip().casefold()
+    if text not in choices:
+        raise refuse('bad_choice', name=name, choices=', '.join(choices), value=value)
+    return text
+
+
+# --- регистрация ---
+
+def meta(*, reading, compress=None):
+    pairs = [('auto_export_mark', MARK)]
+    if reading:
+        pairs.append(('auto_import_mark', MARK))
+    if compress is not None:
+        pairs.append(('compress.result_prompt', compress))
+    return tuple(pairs)
+
+
+def tool(body, group, ru, en, arguments, *, reading, contract, timeout=TIMEOUT_LOCAL, compress=None):
+    """Пара «дескриптор регистрации, тело» и контракт восстановления; описание — со справкой о лентовых точках."""
+    description = {'ru': ru + FEED_NOTE['ru'], 'en': en + FEED_NOTE['en']}
+    descriptor = dict(name=body.__name__, description=description, arguments=tuple(arguments), group=group,
+                      external=True, meta=meta(reading=reading, compress=compress), required=False,
+                      default_timeout=timeout)
+    return descriptor, answers(body), contract
+
+
+def virtual_twin_descriptor(descriptor):
+    """Дескриптор `virt_`-двойника: имя с приставкой, описание с пометкой «только виртуальное», остальное то же."""
+    twin = dict(descriptor)
+    twin['name'] = VIRTUAL_PREFIX + descriptor['name']
+    twin['description'] = {language: text + VIRTUAL_NOTE[language]
+                           for language, text in descriptor['description'].items()}
+    return twin
+
+
+async def virtual_twin(**arguments):
+    """Тело всех `virt_`-двойников: тело оригинала под скоупом «только виртуальные носители» (арх §8, §12 —
+    обёртка затенённых актов отказывает настоящим носителям)."""
+    name = state.CTX.kernel_find_current_tool_atomic()
+    body = state.TOOL_BODIES[name[len(VIRTUAL_PREFIX):]]
+    with state.virtual_drives_only():
+        return await body(**arguments)
