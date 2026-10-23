@@ -53,7 +53,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "f22ff53df8f5b78d21b4616231249b42"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "8a3895a4e04ad67cb595c5e3d5008403"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "669a2365a59950f4c45f110d9ed18230"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "89e112125ef87ac3ec5ad8c9f2c29410"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "7c74945a4dde7dcd0b5be95bc5f5640c"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "c9c2aa15b14fc7280173a22a40780c16"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "5b39d67fb5ff8278094fecc5af04c477"
@@ -81,7 +81,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "b3cedcfb92e3ccaa249de1d8816881c7"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "7396268dc0b5ff4ab4d5cba14e7f2840"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "8c75fbcec682fec4aff28bd4850a8fa2"
-"docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "8350b6f571a7d5a82fab8e95bf92808c"
+"docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "2fa34b132837ce3158b16075780991cb"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "34bcef3dc4cae0358219dfce5db4f592"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "216256e3a717168c4476d7373b6d4761"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "fcbf1c0117330a4cecc40187be0999a4"
@@ -596,4 +596,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "Распознавание типа контента (решение владельца 23.10): анализаторы analyzer_*_is_content отвечают типом {value, extensions} или отказом (False, None, {value: False}, {value: None}); ручка менеджера kernel_detect_content_type_or_ambiguity_non_atomic/_async → ContentTypeDetection, формат побеждает семейство, спор форматов решает расширение, иначе честная неоднозначность; сначала бинарные чанки; анализаторы распознавания в images/documents/archives; модуль файлов — подсказка типа ручкой менеджера, binary.content_type_is"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "Утверждения модуля файлов — имена с пространством имён (path.*, file.*, binary.*) по образцу контент-модулей; ссылки в рекомендованных ограничениях тулов files и shell_commands обновлены — вердикт архитектора 23.10 (а)"
 files = 153
