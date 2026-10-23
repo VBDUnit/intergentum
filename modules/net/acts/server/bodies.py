@@ -215,7 +215,8 @@ def _frame(session, body, more):
         return httpwire.encode_chunk(body) + (b'' if more else httpwire.last_chunk())
     session.sent_length += len(body)
     if session.expected_length is not None:
-        if session.sent_length > session.expected_length or (not more and session.sent_length != session.expected_length):
+        expected = session.expected_length
+        if session.sent_length > expected or (not more and session.sent_length != expected):
             session.abort()
             raise ActRefusedValueError(f'тело ответа {session.sent_length} байт не совпало с Content-Length '
                                        f'{session.expected_length}: соединение закрыто')

@@ -129,8 +129,7 @@ async def _generate(ctx, agent_id, failed_at):
 def _backoff(ctx, base, attempt):
     """Пауза перед повтором: экспонента от попытки с джиттером до +50 % (повторы многих агентов не идут стеной).
     Срок внешней среды — провайдеру наша пауза мира не указ."""
-    entropy = ctx.kernel_get_act_atomic('sys.random.bytes').run(2).value
-    spread = 1 + int.from_bytes(entropy, 'big') / 0xFFFF / 2
+    spread = 1 + ctx.kernel_random_float_atomic() / 2
     return base * (2 ** attempt) * spread
 
 

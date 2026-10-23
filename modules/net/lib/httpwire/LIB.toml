@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-# Протокол HTTP/1.1 без ввода-вывода. Оригинал — эта папка (модуль net); копии у модулей с собственными сетевыми актами
-# раскладывает tools/sync_libs.py.
 name = "httpwire"
-version = "0.2.0"
+version = "0.3.0"
 source_repo = "оригинал — modules/net/lib/httpwire"
-status = "in_progress"    # ready / checking / in_progress / frozen
+source_commit = ""
+status = "in_progress"
 mirrors = []
 binary_paths = []

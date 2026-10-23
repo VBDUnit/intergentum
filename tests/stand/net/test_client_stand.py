@@ -150,7 +150,8 @@ class RequestTest(ClientStandCase):
 
     async def test_status_is_data_and_bodies_of_every_framing(self):
         answers = iter((reply(404, b'nope', reason='Not Found'),
-                        b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=y\r\nde\r\n0\r\nT: 1\r\n\r\n',
+                        b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'
+                        b'3\r\nabc\r\n2;x=y\r\nde\r\n0\r\nT: 1\r\n\r\n',
                         b'HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok',
                         b'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nuntil close'))
 
@@ -315,7 +316,8 @@ class ProxyTest(ClientStandCase):
         result = await self.request('GET', f'https://localhost:{tls_port}/inside', None, b'', None, None,
                                     f'http://127.0.0.1:{proxy.port}')
         self.assertEqual(result['body'], b'secure /inside')
-        self.assertEqual((proxy.requests[0]['method'], proxy.requests[0]['target']), ('CONNECT', f'localhost:{tls_port}'))
+        connect = proxy.requests[0]
+        self.assertEqual((connect['method'], connect['target']), ('CONNECT', f'localhost:{tls_port}'))
         direct = await self.request('GET', f'https://localhost:{tls_port}/direct', proxy='')
         self.assertEqual(direct['body'], b'secure /direct', 'net ↔ net по TLS напрямую')
         task.cancel()

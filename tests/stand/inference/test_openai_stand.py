@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """`OPENAI_CHAT` сквозь настоящий сокет (ТЗ 2.2 §2.6, §7.2; арх инференса §8.1–§8.2): тройка актов генерации и опрос
-моделей поверх транспорта `acts/http_sse/`, поставщик — заглушка HTTP на 127.0.0.1. Поток SSE → ответ в ленте и
+моделей поверх транспорта `acts/transport.py`, поставщик — заглушка HTTP на 127.0.0.1. Поток SSE → ответ в ленте и
 паспорт `usage`; токен — заголовком только если задан; нативные вызовы; ошибка шаблона — без ретрая; 429 — ретрай;
 сервер не запущен — «инференс не настроен» без подмены; пустая модель LM Studio — загруженная; обрыв потока —
 сетевой сбой и ретрай; прерывание снаружи будит читающий поток сразу."""
@@ -274,7 +274,7 @@ class ProxyChoiceTest(OpenAIStandCase):
     async def test_the_proxy_comes_from_the_provider_then_the_environment_and_no_proxy_skips_it(self):
         import importlib
         from unittest import mock
-        transport = importlib.import_module('modules.inference.acts.http_sse.transport')
+        transport = importlib.import_module('modules.inference.acts.transport')
         environment = {'HTTPS_PROXY': 'http://corp:3128', 'HTTP_PROXY': 'http://plain:8080', 'NO_PROXY': 'localhost,.lan'}
         with mock.patch.dict(os.environ, environment, clear=True):
             self.assertEqual(transport.proxy_for('https://api.openai.com/v1', None), 'http://corp:3128')
@@ -323,6 +323,29 @@ class MaxBodyTest(OpenAIStandCase):
         self.assertTrue(ok, 'список больше потолка — опрос не удался')
         await self.quiet()
         self.assertEqual(list(self.notifications(self.kernel, 'modules.task_failed')), [], 'генерация не падает')
+
+
+class PoolTest(OpenAIStandCase):
+    """ТЗ модуля net §7 п.2: дочитанный ответ возвращает соединение в пул модуля — следующий запрос к тому же
+    провайдеру идёт по нему; выгрузка модуля пул закрывает."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/v1/models', Reply(200, [fixture('models.json')], content_type='application/json'))
+
+    async def test_a_finished_answer_returns_its_connection_to_the_pool(self):
+        options = {'connect_timeout': 5, 'read_timeout': 5,
+                   'transport': {'step_margin': 9, 'max_body': 1 << 20, 'error_body': 1024}}
+        with as_module(MODULE):
+            act = self.kernel.acts.kernel_get_act_atomic('inference.models.list')
+            before = self.stub.connections
+            for _ in range(3):
+                names = (await act.run_async('OPENAI_CHAT', 'generic', self.stub.base_url, options, '')).value
+                self.assertEqual(names[0], 'qwen-905')
+        self.assertEqual(self.stub.connections - before, 1, 'три опроса — по одному соединению')
+        with as_module(MODULE):
+            closed = (await self.kernel.acts.kernel_get_act_atomic('inference.transport.release').run_async()).value
+        self.assertGreaterEqual(closed, 1, 'пул закрывается приватным актом выгрузки')
 
 
 class ActOptionsTest(OpenAIStandCase):

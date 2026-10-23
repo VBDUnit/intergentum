@@ -81,6 +81,45 @@ class HttpwireTest(NetStandCase):
         self.assertEqual(self.wire.encode_chunk(b''), b'', 'пустой кусок не превращается в конец тела')
 
 
+    async def test_line_splitter(self):
+        splitter = self.wire.LineSplitter(8)
+        self.assertEqual(splitter.feed(b'data: a\r\nda'), [b'data: a'])
+        self.assertEqual(splitter.feed(b'ta: b\n\nlast'), [b'data: b', b''])
+        self.assertEqual((splitter.finish(), splitter.finish()), (b'last', None))
+        with self.assertRaises(self.wire.LineTooLongError):
+            self.wire.LineSplitter(4).feed(b'12345')
+        self.assertTrue(issubclass(self.wire.LineTooLongError, ConnectionError), 'для повторов — обрыв')
+
+    async def test_response_head_and_framing(self):
+        response = self.wire.parse_response_head(b'HTTP/1.1 200 OK\r\nContent-Length: 3\r\nSet-Cookie: a\r\n'
+                                                 b'Set-Cookie: b', max_line=100, max_headers=1000)
+        self.assertEqual((response.status, response.reason, response.headers['set-cookie']), (200, 'OK', 'a\nb'))
+        self.assertEqual(self.wire.response_body_framing('GET', response), ('length', 3))
+        self.assertEqual(self.wire.response_body_framing('HEAD', response), ('none', None))
+        for raw in (b'HTTP/1.1 20 OK', b'HTTP/2 200 OK', b'HTTP/1.1 200 OK\r\nBad Name: 1'):
+            with self.assertRaises(self.wire.ProtocolError):
+                self.wire.parse_response_head(raw, max_line=100, max_headers=1000)
+        gzip = self.wire.parse_response_head(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip', max_line=100,
+                                             max_headers=1000)
+        with self.assertRaises(self.wire.ProtocolError):
+            self.wire.response_body_framing('GET', gzip)
+        self.assertEqual(self.wire.build_request_head('GET', '/x', {'Host': 'h'}),
+                         b'GET /x HTTP/1.1\r\nHost: h\r\n\r\n')
+
+    async def test_proxy_rules(self):
+        proxy = self.wire.proxy
+        environ = {'HTTPS_PROXY': 'http://upper:1', 'https_proxy': 'http://lower:2', 'HTTP_PROXY': 'http://plain:3',
+                   'NO_PROXY': '.lan, localhost:8080'}
+        self.assertEqual(proxy.environment_proxy('https', environ), 'http://lower:2', 'нижний регистр сильнее')
+        self.assertIsNone(proxy.environment_proxy('http', dict(environ, REQUEST_METHOD='GET')), 'httpoxy')
+        self.assertTrue(proxy.bypass('box.lan', 80, proxy.bypass_list(environ)))
+        self.assertTrue(proxy.bypass('localhost', 8080, proxy.bypass_list(environ)))
+        self.assertFalse(proxy.bypass('localhost', 80, proxy.bypass_list(environ)))
+        self.assertEqual((proxy.choose(None, ''), proxy.choose('', 'http://s'), proxy.choose(None, 'http://s')),
+                         (None, '', 'http://s'))
+        self.assertEqual(proxy.connect_request('::1', 443), b'CONNECT [::1]:443 HTTP/1.1\r\nHost: [::1]:443\r\n\r\n')
+
+
 class PassportsTest(NetStandCase):
     async def test_act_passports(self):
         """Паспорта актов (contract): все асинхронные; категории; открывающий — обёрнутый; заголовки — секрет."""
