@@ -54,7 +54,7 @@ critical = true
 "fuzzy.py" = "d5db7396f56c6bb77df7d4daa01f63c9"
 "globbing.py" = "883f9c50117a0ea9a7c9e4e38f2190bc"
 "handlers/__init__.py" = "e33e47a1e05b41cd69b87422b9c1f3bf"
-"handlers/vdisk_lifecycle.py" = "d0e3387db7cf860a4cf2f7dda65532b8"
+"handlers/vdisk_lifecycle.py" = "c7b6c6e80b50472507179b4b887187c0"
 "lib/patchlib/__init__.py" = "370c8fd1e2e95e3745386ab176098141"
 "lib/patchlib/_engine.py" = "6c8a2fc44f8f670079a637c7ddd20465"
 "lib/patchlib/_fuzzy.py" = "78903a2b9a5f1913d61c7677b23e2549"
@@ -124,7 +124,7 @@ critical = true
 "vdisk_images.py" = "3e6640d62fbb098cbc872b46ce9d27ea"
 "vdisk_shared.py" = "0993b94e61298f6c351bbce8a52e6ed6"
 "vdisk_snapshots.py" = "c912269a89b870f31a6f585d7650e546"
-"vdisks.py" = "08079ed099bfdf08dda31a52af63619e"
+"vdisks.py" = "b2e45fbf3bf3c996f50822f5db7c1edf"
 
 [forwarding]
 critical = true
