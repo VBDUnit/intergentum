@@ -4,15 +4,15 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "d880e362fc8a67c7d231a89c90aef452"
-"docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "a36abd4016a418407e868542abd0f93c"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "5852dad815c66ecb47af5e35455dca27"
+"docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "ee2d980c3179b42916a564b117781b12"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "68a2676a0348fdc2b31c762702120b71"
-"docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "a719345c802695e69dfad80d0994bb56"
-"docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "4ed7155722de3972eca03d47d7ebf2fd"
+"docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
+"docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "36c3d99ad0474c1e956339e3639c77c6"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "2f4e7f09d0991ad7f4c2383b29302b0f"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "120bc5f684fb7ca102f2efe1b872f4db"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "4592f5fe8f770263cafbb5cb02e4464f"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -27,7 +27,7 @@
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9be444a08a45bee222a15a1dbbb34610"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
-"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "8e51bfab422639f57cbcd4c089b72aba"
+"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "0ba8b925c49e78392c5c625bf6973c07"
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "0ccb498f49b194178134ee790b86e64b"
 "docs_ru/canon/architecture/modules/appendix_budget_guard_research_tokens.md" = "9e6401ff13c9613262dd040ffd9c2aa5"
 "docs_ru/canon/architecture/modules/appendix_draft_agent_model_selection_methodology.md" = "0b3a82e78ed7e7cc85dfd5fdd0c4b91c"
@@ -44,8 +44,8 @@
 "docs_ru/canon/architecture/modules/appendix_research_model_routing_selection.md" = "a09020c452dd5637e47cfe5a449cc50e"
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "1f055f91e6de549d0f2fce59dd8430a0"
-"docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "ac7c77e45c008207101bfa1f74f62055"
-"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "f136282032d143e37b5783c82a595172"
+"docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "a6725eaa5e0dd878d55b3f1dd41f9d0c"
+"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "c3fac05e21b5cb7ccffc44c3b62a3b11"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "c8578bacf76c493e7b5f6995f414cc7b"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "f6393c60fb86d99c27467b38c7e90a1b"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "36864a48a850108513684269fbe2f614"
@@ -53,7 +53,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "f22ff53df8f5b78d21b4616231249b42"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "8a3895a4e04ad67cb595c5e3d5008403"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "669a2365a59950f4c45f110d9ed18230"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "77074342b0e03c57ceb99fd21ece4cb0"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "7dbe3d54c0ad1a23e361182691bfbb5d"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "c9c2aa15b14fc7280173a22a40780c16"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "5b39d67fb5ff8278094fecc5af04c477"
@@ -71,7 +71,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "d2ae65d8d8861dcc52c74ee8391df607"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "44beff93b14c18c895fd296ebf4a3ea7"
 "docs_ru/canon/architecture/modules/architecture_module_messengers.md" = "6b3d363a2e10cafddba589706878175a"
-"docs_ru/canon/architecture/modules/architecture_module_net.md" = "6ac47a0c8926ae89b7da79e82f01dd9f"
+"docs_ru/canon/architecture/modules/architecture_module_net.md" = "016058804ff11e08e505030a369c97b8"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "c613167c95f187219918f5ecc3fa56e3"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "56b9bebcdd4e7d3a15b3d3073b0cc3b2"
@@ -616,4 +616,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "v26.77: вердикт 23.10 — акты паузе не подчиняются (041 концепт/арх §6б), net §8б; по письму gui: формы listen/accept.next/send, net.local.addresses, gui в зависимых"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.78: решение архитектора 23.10 — лента живой объект activity.feed (вид ленты FeedView; хранилище приватно); семейство cas_ — «сравнить поколение и изменить» отдельными дверями, ожидаемое поколение первым, исход CasOutcome (в т.ч. kernel_cas_change_message_meta_atomic в 011/090); expected_generation и MessageGenerationMismatchError сняты; универсальная kernel_get_generation_atomic заменена двумя явными (лента / сообщение). Файлы по ответам владельца 23.10 (В4, В6, В7, В10, В11, В14, В15, В16): patch.each_target, скоуп virt-only, конвертеры in_process_only, штамп лентовой точки, двойники не на актах, [binary].max_size int, таймауты тулов. net: таймауты сессий раздельно — общий / входящий / исходящий, 0 — без таймаута"
 files = 153
