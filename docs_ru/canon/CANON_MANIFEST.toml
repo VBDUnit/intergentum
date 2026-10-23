@@ -21,7 +21,7 @@
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "a0f01646c815fb8e0cc70f637964aca2"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
-"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "b30b374899fab0d0354058cd71f947a3"
+"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "21c1a0514fc8344797c7cd79869bc747"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
@@ -46,7 +46,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "1f055f91e6de549d0f2fce59dd8430a0"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "a6725eaa5e0dd878d55b3f1dd41f9d0c"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "b616a0413f67a29b3626e2f145bed600"
-"docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "d09d61fcacaa5aa3a92e3196ac15237f"
+"docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "f501926844c55c9c1a6281348b991409"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "f6393c60fb86d99c27467b38c7e90a1b"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "36864a48a850108513684269fbe2f614"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "12a761ee3396cee201b340d600ca818f"
@@ -696,4 +696,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "v26.93: решения 23.10 по ролям — мета roles.additional, roles.lod/budget_left на сообщениях основной пачки; additional_roles в set_role/assign_role(_interroom)/create_agent(_extended); create_agent: окно → роль → активность с набором → прицел → задача; доп-роли снимаются с основной, отказ всей установке при не-роли; roles_build_rights; подбор LOD — kernel_get_template_lod_branch_counts_non_atomic и inference_get_child_context_window; конвенция ролей ([convention], roles.convention, roles.lod_floor в §14а); send_to_parent_interroom и запрос basic_tools.deliver_parent, таймаут 300"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.94: решение архитектора 23.10 — пульты (060: объект обратного вызова между модулями, П1–П7, @remote_control, RemoteControl, линтеры); bootstrap — base затенения — пульт (send_atomic / deliver_async)"
 files = 153
