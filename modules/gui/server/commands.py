@@ -46,6 +46,7 @@ class CommandContext:
     session: object
     user: str | None
     language: str | None
+    request_id: int = 0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -89,7 +90,7 @@ class Commands:
             reason = 'unavailable' if name in NOT_YET else 'unknown_intent'
             return await self._reply(request, channel.reply(request_id, REFUSED, reason))
         language = args.get('language') if isinstance(args.get('language'), str) else None
-        context = CommandContext(session, session.user, language)
+        context = CommandContext(session, session.user, language, request_id)
         try:
             value = await intent.handler(args, context)
         except Refused as refusal:

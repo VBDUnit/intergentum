@@ -84,6 +84,8 @@ class Contributions:
     announcements: tuple = ()
     #: Тексты модулей: ключ → {язык: текст}.
     texts: dict = dataclasses.field(default_factory=dict)
+    #: Права для GUI-активности из `.gui/rights/`: кортежи `(модуль, тул, текст права)`.
+    rights: tuple = ()
 
     def tab(self, module, tab):
         return next((item for item in self.tabs if item.module == module and item.tab == tab), None)
@@ -258,6 +260,27 @@ def parse_texts(module, text):
     return out
 
 
+def parse_right(ctx, module, text):
+    """Готовое сообщение-право (приложение распознавателя): строгий YAML ядра, шапка `tool`; тул — **свой** у модуля
+    (модуль выдаёт GUI права только на свои тулы — иначе любой модуль раздал бы GUI права на чужие опасные тулы)."""
+    try:
+        documents = ctx.kernel_parse_strict_yaml_non_atomic(text)
+    except ValueError as error:
+        raise InvalidContribution(f'право — не строгий YAML: {error}') from None
+    head = documents[0] if documents else None
+    tool = head.get('tool') if isinstance(head, dict) else None
+    if not isinstance(tool, str) or not tool:
+        raise InvalidContribution('у права нет шапки «tool»')
+    from kernel.tools import ToolNotFoundError
+    try:
+        owner = ctx.kernel_get_tool_info_atomic(tool).owner
+    except ToolNotFoundError:
+        raise InvalidContribution(f'тула «{tool}» нет') from None
+    if owner != module:
+        raise InvalidContribution(f'тул «{tool}» — модуля «{owner}», не «{module}»: права только на свои тулы')
+    return module, tool, text
+
+
 # --- обход ------------------------------------------------------------------------------------------------------------
 
 class Scanner:
@@ -301,7 +324,7 @@ class Scanner:
 
     async def scan(self):
         found = Contributions()
-        tabs, menus, palettes, about, subtitles, announcements, bank = [], [], [], [], [], [], {}
+        tabs, menus, palettes, about, subtitles, announcements, bank, rights = [], [], [], [], [], [], {}, []
         for info in self._ctx.kernel_get_modules_atomic(STATE_LOADED):
             root = os.path.join(info.path, GUI_DIR)
             if not await self._is_dir(root):
@@ -342,6 +365,10 @@ class Scanner:
             for lines in await self._each(module, os.path.join(root, 'announcements'), '.toml', announcement):
                 announcements += lines
 
+            async def right(name, text, path):
+                return parse_right(self._ctx, module, text)
+            rights += await self._each(module, os.path.join(root, 'rights'), '.yaml', right)
+
             for name, parse, target in (('about.toml', parse_about, about), ('texts.toml', parse_texts, None)):
                 path = os.path.join(root, name)
                 try:
@@ -361,4 +388,4 @@ class Scanner:
                                    menus=tuple(sorted(menus, key=lambda m: (m.order, m.module, m.group))),
                                    palettes=tuple(sorted(palettes, key=lambda p: (p.order, p.module, p.palette))),
                                    about=tuple(about), subtitles=tuple(subtitles), announcements=tuple(announcements),
-                                   texts=bank)
+                                   texts=bank, rights=tuple(rights))

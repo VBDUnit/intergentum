@@ -55,6 +55,30 @@ class MenuSettings:
 class CreateAgentSettings:
     empty_task: str = EMPTY_TASK
     empty_max: int = 3
+    #: Роль агента, которого создаёт кнопка «Создать агента» (замысел 23.10: консьерж — встречает задачу человека и
+    #: раздаёт указания субагентам; роль — земля модуля ролей).
+    role: str = 'concierge'
+
+
+#: Тулы, которые gui зовёт сам, — на них GUI-активность выдаёт себе права при старте (ответ архитектора на В2).
+OWN_TOOLS = ['send_message', 'send_message_interroom', 'send_to_all', 'send_to_all_interroom', 'cancel_wait',
+             'change_language', 'create_agent']
+
+
+@dataclasses.dataclass
+class RightsSettings:
+    tools: list[str] = dataclasses.field(default_factory=lambda: list(OWN_TOOLS))
+
+
+ACTION_MODES = ('interroom', 'plain')
+
+
+@dataclasses.dataclass
+class ActionsSettings:
+    """Каким из пары тулов действует GUI (решение архитектора 23.10): `interroom` — межкомнатный близнец, `plain` —
+    обычный (чужие комнаты GUI-активности не видны: горизонт комнаты закрывает их сам)."""
+    send_message: str = 'interroom'
+    send_to_all: str = 'interroom'
 
 
 @dataclasses.dataclass
@@ -80,6 +104,8 @@ class GuiSettings:
     create_agent: CreateAgentSettings = dataclasses.field(default_factory=CreateAgentSettings)
     nodes: NodesSettings = dataclasses.field(default_factory=NodesSettings)
     operator: OperatorSettings = dataclasses.field(default_factory=OperatorSettings)
+    rights: RightsSettings = dataclasses.field(default_factory=RightsSettings)
+    actions: ActionsSettings = dataclasses.field(default_factory=ActionsSettings)
 
 
 #: Нижние (и верхние) границы таблицы §13: путь → (минимум, максимум | None).
@@ -111,6 +137,11 @@ def check(settings):
             raise ValueError(f'настройка [{section}].{key} = {value}: допустимо {bound}')
     if bool(settings.server.tls_cert) != bool(settings.server.tls_key):
         raise ValueError('настройки [server].tls_cert и [server].tls_key задаются парой: HTTPS нужен и сертификат, и ключ')
+    for name in ('send_message', 'send_to_all'):
+        if getattr(settings.actions, name) not in ACTION_MODES:
+            raise ValueError(f'настройка [actions].{name}: одно из {ACTION_MODES}')
+    if not settings.create_agent.role:
+        raise ValueError('настройка [create_agent].role: имя роли не пустое')
     names = set()
     for index, user in enumerate(settings.server.users):
         if not user.name or not user.token:

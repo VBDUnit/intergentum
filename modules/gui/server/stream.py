@@ -49,8 +49,10 @@ class Session:
 
 
 class Broadcaster:
-    def __init__(self, ctx, room_id, settings, alive):
+    def __init__(self, ctx, room_id, settings, alive, on_tick=None):
         self._ctx = ctx
+        #: Что ещё делать каждым тактом (ловля итогов вызовов — из потока тактов, не событиями).
+        self._on_tick = on_tick
         self._room_id = room_id
         self._settings = settings
         self._alive = alive
@@ -142,7 +144,14 @@ class Broadcaster:
             frame.release()
 
     async def tick(self):
-        """Один такт: P (или вырожденный), а если базы нет — I."""
+        """Один такт: P (или вырожденный), а если базы нет — I; затем — работа такта сервера (итоги вызовов)."""
+        try:
+            await self._capture_tick()
+        finally:
+            if self._on_tick is not None:
+                self._on_tick()
+
+    async def _capture_tick(self):
         async with self._lock.held(self._alive):
             self._drain_pending()
             if self._streams.size() == 0:

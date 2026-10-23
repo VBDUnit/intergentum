@@ -71,7 +71,7 @@
 | `palette_targets` | Ф | `module, palette, item, candidates` | `gui_palette_targets` (кандидаты — в зоне) | `{allow: [id]}` | `no_palette`, `no_function` | Э4 |
 | `palette_drop` | Т | `module, palette, item, activity, language` | `gui_palette_drop` → цепочка `calls` | итог цепочки | `no_target`, `already`, `denied`, … | Э5 |
 | `send_message` | Т | `activity, chunks: ({kind:'text', text} \| {kind:'upload', upload, name, hint})` | `send_message` / `send_message_interroom` (§9.4 ТЗ), вложения за текстом | — | `empty_message`, `activity_gone`, `out_of_zone`, `upload_missing`, `denied` | Э5 |
-| `create_agent` | Т | `task, chunks?` | тул `create_agent` модуля ролей; пустая задача — цепочка `create_agent` + `send_message("$1", шаблон [create_agent].empty_task)` | `{activity: id}` | `task_required`, `bad_empty_task`, `upload_missing`, `denied` | Э5 |
+| `create_agent` | Т | `task, chunks?` | тул `create_agent` модуля ролей с ролью `[create_agent].role` (консьерж); пустая задача — задачей идёт отрендеренный шаблон `[create_agent].empty_task` (один вызов: `task` у `create_agent` обязателен) | `{activity: id}` | `task_required`, `bad_empty_task`, `upload_missing`, `denied`, `unrecognized` | Э5 |
 | `change_language` | Т | `language` | тул `change_language`; после итога — `system` всем | — | `language_unsupported`, `denied` | Э5 |
 | `wait_cancel` | Т | `tool` | тул `cancel_wait(target_activity_id=tool)` | — | `not_waiting`, `denied` | Э5 |
 | `message_targets` | Ф | `activities` | `recognizer_tool_targets` по тулам смысла `message` | `{rights: {id: {any, targets, cross_any, cross, except}}}` | — | Э7 |
@@ -115,4 +115,6 @@
 `bad_command`, `unknown_intent`, `no_session`, `failed`, `unavailable`, `out_of_zone`, `activity_gone`, `floor_off`,
 `no_tab`, `no_function`, `no_palette`, `no_target`, `already`, `denied`, `empty_message`, `task_required`,
 `bad_empty_task`, `upload_missing`, `upload_too_large`, `upload_offset`, `language_unsupported`, `not_waiting`,
-`changed`, `timeout`. Новый код — строкой сюда; фронтенд показывает незнакомый код текстом `text`.
+`changed`, `timeout`, `out_of_room` (выбран обычный тул, а цель в другой комнате), `unrecognized` (под вызовом нет
+ответа распознавателя: его нет или вызов не опознан — например, тула нет), `no_answer` (тул кончился, слот не заполнен —
+пересылки нет). Новый код — строкой сюда; фронтенд показывает незнакомый код текстом `text`.

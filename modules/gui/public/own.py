@@ -7,8 +7,8 @@
 «Внешний вид» — полулокальная мета владельца gui на активности (`gui.color`, `gui.link_to_emitter`, `gui.detached`,
 реестр `120`): чистое отображение, ни ядро, ни другие модули её не читают. «Сведения» — только чтение.
 «Завершить немедленно» — **не тул**: ручка ядра `kernel_delete_activity_async(id, cancel=True)` (вердикт 22.10: тул
-сноса делать запрещено). «Попросить закончить» печатает `send_message` лентой GUI-активности — этап Э5; до него пункт
-скрыт."""
+сноса делать запрещено). «Попросить закончить» — просьба сообщением: печать `send_message` (или межкомнатного близнеца
+по `[actions].send_message`) лентой GUI-активности через контекст действия пользователя `action`."""
 import re
 
 from kernel.entities.meta import AREA_SEMILOCAL
@@ -33,6 +33,9 @@ ERRORS = {
     'unknown': {'ru': 'такой настройки на вкладке нет', 'en': 'the tab has no such setting'},
     'readonly': {'ru': 'только чтение', 'en': 'read only'},
     'gui': {'ru': 'у самого интерфейса этого пункта нет', 'en': 'the interface itself has no such item'},
+    'ask_finish': {'ru': 'Пожалуйста, заверши работу: подведи итог и отчитайся.',
+                   'en': 'Please wrap up your work: sum up and report.'},
+    'not_agent': {'ru': 'попросить закончить можно только агента', 'en': 'only an agent can be asked to finish'},
     'floor': {'ru': 'оператор этого интерфейса выключил операторский этаж', 'en': 'the operator of this interface turned the operator floor off'},
 }
 
@@ -123,19 +126,36 @@ def _is_gui(activity_id):
     return getattr(_info(activity_id), 'tool_name', None) == LAUNCH_GUI
 
 
+def _is_agent(activity_id):
+    return _info(activity_id).kind == 'agent'
+
+
 async def gui_activity_menu_state(activity_id, items, context):
     gui = _is_gui(activity_id)
+    agent = _is_agent(activity_id)
     out = {}
     for item in items:
-        # «Попросить закончить» печатает тул — этап Э5; самой GUI-активности пунктов нет (арх gui §8).
-        visible = not gui and item == FINISH_NOW
+        # Самой GUI-активности пунктов нет (арх gui §8); «попросить закончить» — только агенту.
+        visible = not gui and (item == FINISH_NOW or (item == ASK_FINISH and agent))
         out[item] = {'visible': visible, 'enabled': visible, 'note': None}
     return {'items': out}
 
 
-async def gui_activity_menu_click(activity_id, item, context):
+def _language():
+    from modules.gui import texts
+    return texts.language()
+
+
+async def gui_activity_menu_click(activity_id, item, context, *, action=None):
     if _is_gui(activity_id):
         return _text('gui', context)
+    if item == ASK_FINISH:
+        if not _is_agent(activity_id):
+            return _text('not_agent', context)
+        tool = 'send_message_interroom' if state.SETTINGS.actions.send_message == 'interroom' else 'send_message'
+        request = ERRORS['ask_finish'].get(_language()) or ERRORS['ask_finish']['en']   # агенту — язык системы
+        outcome = await action.run_tool(tool, {'target_activity_id': activity_id.value, 'text': request})
+        return None if outcome['status'] == 'done' else (outcome['text'] or outcome['reason'])
     if item == FINISH_NOW:
         if not ((context or {}).get('operator') or {}).get('allow_meta_edit'):
             return _text('floor', context)                   # рубильник [operator] — до ручки ядра (арх gui §8)

@@ -56,6 +56,18 @@ async def gui_palette_targets(palette, item, candidates, context):
     return {'allow': list(candidates) + ['agent_from_nowhere']}
 
 
+async def gui_palette_drop(palette, item, activity, context):
+    """Бросок: `say` — одно сообщение цели; `chain` — сообщение и следующий вызов со ссылкой на рождённого первым
+    (`send_message` никого не рождает — цепочка честно остановится на `"$1"`); `nope` — отказ модуля."""
+    CALLS.append(('drop', palette, item, activity))
+    send = {'tool': 'send_message_interroom', 'args': {'target_activity_id': activity.value, 'text': f'dropped {item}'}}
+    if item == 'say':
+        return {'calls': [send]}
+    if item == 'chain':
+        return {'calls': [send, {'tool': 'send_message_interroom', 'args': {'target_activity_id': '$1', 'text': 'x'}}]}
+    return {'error': 'probe says no'}
+
+
 def subscribe_palette_items_changed_event_atomic(handler):
     LISTENERS.append(handler)
 
@@ -71,7 +83,7 @@ def fire(palette):
 
 
 FUNCTIONS = (gui_activity_settings_get, gui_activity_setting_get, gui_activity_settings_set, gui_activity_menu_state,
-             gui_activity_menu_click, gui_palette_items, gui_palette_targets)
+             gui_activity_menu_click, gui_palette_items, gui_palette_targets, gui_palette_drop)
 
 
 ATOMIC = (subscribe_palette_items_changed_event_atomic, unsubscribe_palette_items_changed_event_atomic)

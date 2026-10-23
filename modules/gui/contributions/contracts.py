@@ -88,12 +88,23 @@ class Contracts:
         return any(info.name == name and info.function_class == FUNCTION_ASYNC
                    for info in self._ctx.kernel_get_module_public_functions_atomic(module))
 
-    async def call(self, module, name, *args):
-        """Процедура целиком: нет функции — `no_function`; упала — `failed` (текст без стека)."""
+    def accepts_action(self, module, name):
+        """Принимает ли функция контекст действия пользователя (именованный параметр `action` в её сигнатуре)."""
+        for info in self._ctx.kernel_get_module_public_functions_atomic(module):
+            if info.name == name:
+                names = [part.strip().lstrip('*').split('=')[0].split(':')[0].strip()
+                         for part in info.signature.strip('()').split(',')]
+                return 'action' in names
+        return False
+
+    async def call(self, module, name, *args, action=None):
+        """Процедура целиком: нет функции — `no_function`; упала — `failed` (текст без стека). `action` — контекст
+        действия пользователя: передаётся, только если функция его принимает."""
         if not self.has_function(module, name):
             raise Refused('no_function')
+        kwargs = {'action': action} if action is not None and self.accepts_action(module, name) else {}
         try:
-            return await self._ctx.kernel_call_module_function_async(module, name, *args)
+            return await self._ctx.kernel_call_module_function_async(module, name, *args, **kwargs)
         except Exception as error:
             # Функция чужого модуля упала: для интерфейса это «вкладка / пункты не работают» с причиной, не поломка gui.
             raise Refused('failed', f'{type(error).__name__}: {error}') from None
@@ -170,17 +181,34 @@ class Contracts:
         if item is None:
             raise Refused('no_function')
         if 'tool' in item:
-            raise Refused('unavailable')                   # пункт печатает тул — Э5 (печать вызовов и ловля итога)
+            return self._print_item(command, item)
+        from modules.gui.server.actions import Action
+        action = Action(self._server.calls)
         try:
-            error = await self.call(module, MENU_CLICK, activity_id, item_id, self.context(command))
+            error = await self.call(module, MENU_CLICK, activity_id, item_id, self.context(command), action=action)
         except Refused as refusal:
             if refusal.reason == 'failed':
                 self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.menu_click_failed',
                                                {'module': module, 'item': item_id})
             raise
+        finally:
+            action.close()
         if error is not None:
             self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.menu_click_failed', {'module': module, 'item': item_id})
         return {'error': error}
+
+    def _print_item(self, command, item):
+        """Пункт с `tool` (+ `args`): щелчок печатает вызов лентой GUI-активности; итог — `command_result`."""
+        tool = item['tool']
+        arguments = tuple((str(name), str(value)) for name, value in dict(item.get('args') or {}).items())
+
+        async def run():
+            outcome = await self._server.calls.run(tool, arguments)
+            value = {'request': command.request_id, 'status': outcome.status, 'reason': outcome.reason,
+                     'text': outcome.text, 'value': {'activity': outcome.activity} if outcome.activity else None}
+            self._server.broadcaster.send_personal(command.session, channel.notice(None, 'command_result', value))
+        self._server.spawn(run(), f'gui-menu-tool:{tool}')
+        return {'error': None, 'accepted': True}
 
     # --- палитры ---
 
@@ -191,18 +219,18 @@ class Contracts:
                               'icon': item.icon, 'icon_type': item.icon_type, 'order': item.order,
                               'color': item.color} for item in contributions().palettes]}
 
-    def _palette(self, args):
+    def palette_of(self, args):
         palette = contributions().palette(args.get('module'), args.get('palette'))
         if palette is None:
             raise Refused('no_palette')
         return palette
 
     async def palette_items(self, args, command):
-        palette = self._palette(args)
+        palette = self.palette_of(args)
         return {'items': await self.call(palette.module, PALETTE_ITEMS, palette.palette, self.context(command))}
 
     async def palette_targets(self, args, command):
-        palette = self._palette(args)
+        palette = self.palette_of(args)
         candidates = []
         for value in args.get('candidates') or ():
             try:

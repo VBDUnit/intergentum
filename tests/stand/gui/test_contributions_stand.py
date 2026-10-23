@@ -134,7 +134,7 @@ class MenuTest(ContributionsCase):
             self.state.SETTINGS.menu.state_timeout_s = 3
             self.probe.SLOW.set()
         own = next(item for item in states if item['module'] == MODULE)
-        self.assertEqual((own['items']['finish_now']['visible'], own['items']['ask_finish']['visible']), (True, False))
+        self.assertEqual((own['items']['finish_now']['visible'], own['items']['ask_finish']['visible']), (True, True))
         slow = next(item for item in states if item['module'] == PROBE)
         self.assertEqual(slow['error'], 'timeout')
 
@@ -154,8 +154,9 @@ class MenuTest(ContributionsCase):
         self.assertEqual((status, reason), ('refused', 'failed'))
         self.assertIn('probe bug', text)
         self.assertEqual(len(self.notifications(self.kernel, code='gui.menu_click_failed')), 2)
-        self.assertEqual((await self.intent('activity_menu_click', activity=self.agent_id.value, module=PROBE,
-                                            item='printed'))[:2], ('refused', 'unavailable'))
+        status, reason, text, value = await self.intent('activity_menu_click', activity=self.agent_id.value,
+                                                        module=PROBE, item='printed')
+        self.assertEqual((status, value), ('done', {'error': None, 'accepted': True}), 'пункт с tool — печать вызова')
 
     async def test_finish_now_deletes_through_the_kernel_handle(self):
         self.assertEqual(await self.done('activity_menu_click', activity=self.agent_id.value, module=MODULE,

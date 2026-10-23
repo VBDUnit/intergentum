@@ -18,6 +18,8 @@ from sync.collections_concurrent import ConcurrentDict
 
 from modules.gui import state, texts
 from modules.gui.contributions.contracts import Contracts
+from modules.gui.server.actions import ToolIntents
+from modules.gui.server.calls import Calls
 from modules.gui.server.auth import TokenGate
 from modules.gui.server.commands import Commands
 from modules.gui.server.live import LiveRoutes
@@ -49,11 +51,14 @@ class GuiServer:
         self._requests = ConcurrentDict(name='gui-requests-with-body')
         self.routes = Routes(self._transport, StaticFiles(ctx, self._transport, self._timeout), TokenGate(ctx, config),
                              settings, self._timeout)
-        self.broadcaster = Broadcaster(ctx, room_id, settings, self.is_alive)
+        self.calls = Calls(ctx, activity_id, self.is_alive)
+        self.broadcaster = Broadcaster(ctx, room_id, settings, self.is_alive, on_tick=self.calls.check)
         LiveRoutes(ctx, self._transport, self.broadcaster, settings, self._timeout, self.hello).register(self.routes)
         self.commands = Commands(self._transport, self.broadcaster, self._timeout)
         self.commands.register(self.routes)
-        Contracts(ctx, self).register(self.commands)
+        contracts = Contracts(ctx, self)
+        contracts.register(self.commands)
+        ToolIntents(ctx, self, contracts).register(self.commands)
 
     def is_alive(self):
         return self._alive

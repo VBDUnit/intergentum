@@ -27,6 +27,8 @@ NET = 'net'
 SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
 NET_DIR = os.path.join(ROOT, 'tests', '_dummies', 'gui_stand', NET)
 PROBE = 'gui_probe'
+#: Настоящие модули трассы действий человека (ТЗ §17 Э5): распознаватель, пересылка, базовые тулы.
+REAL = ('recognizer', 'forwarding', 'basic_tools')
 PROBE_DIR = os.path.join(ROOT, 'tests', '_dummies', 'gui_stand', PROBE)
 #: Файлы фронтенда стенда.
 INDEX = b'<!doctype html><title>gui stand</title>'
@@ -46,6 +48,8 @@ def module_set():
         shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=ignore)
         shutil.copytree(NET_DIR, os.path.join(folder, NET), ignore=ignore)
         shutil.copytree(PROBE_DIR, os.path.join(folder, PROBE), ignore=ignore)
+        for name in REAL:
+            shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name), ignore=ignore)
         frontend = os.path.join(folder, MODULE, 'frontend')
         os.makedirs(os.path.join(frontend, 'js'), exist_ok=True)
         for name, data in (('index.html', INDEX), (os.path.join('js', 'app.js'), SCRIPT), ('big.bin', BIG)):
@@ -65,7 +69,8 @@ class Response:
 
 class GuiStandCase(SnapshotsAsyncContractCase):
     #: Табель: оба критические, как в поставке (арх gui §3, арх net §3).
-    TABLE = {MODULE: {'critical': True}, NET: {'critical': True}, PROBE: {'critical': False}}
+    TABLE = {MODULE: {'critical': True}, NET: {'critical': True}, PROBE: {'critical': False},
+             **{name: {'critical': True} for name in REAL}}
     #: Что отвечает «системный браузер» на `webbrowser.open`.
     BROWSER_OPENS = True
 
