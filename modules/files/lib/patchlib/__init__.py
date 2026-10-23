@@ -27,7 +27,7 @@ from ._reverse import reverse
 from ._types import (LEVELS, MODES, STRICT_LEVELS, Candidate, FileOp, FilePlan, Hunk, HunkResult, Limits, Note, Options,
                      Patch, Result, make_options)
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "__version__", "parse", "check", "apply", "str_replace", "insert", "reverse", "render_gnu",

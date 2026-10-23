@@ -356,9 +356,17 @@ def digit_anchors(text: str, pattern: str) -> list[int] | None:
     sample = sorted(nums, key=lambda x: (-len(x), x))[:20]
     rarest = min(sample, key=lambda x: text.count(x))
     # every place the tokenizer could read this number (glued to letters too: "w13"); a few
-    # extra places only cost time, a missing one would hide the match
-    rx = re.compile(r"(?<!\d)" + re.escape(rarest) + r"(?!\d)")
-    return [mt.start() for mt in rx.finditer(text)]
+    # extra places only cost time, a missing one would hide the match. A plain substring
+    # search: no pattern is built from the data (isdecimal is exactly what \d matches)
+    out = []
+    k = len(rarest)
+    start = text.find(rarest)
+    while start != -1:
+        end = start + k
+        if (start == 0 or not text[start - 1].isdecimal()) and (end == len(text) or not text[end].isdecimal()):
+            out.append(start)
+        start = text.find(rarest, start + 1)
+    return out
 
 
 @dataclass(order=True)
