@@ -7,7 +7,7 @@
 следующими этапами — каждый своей функцией-шагом в порядке `init` навыка `modules` §5.
 
 `init`: состояние → транспорт есть (модуль `net`) → настройки → акты → публичные функции (свой договор вкладок и
-меню) → тулы → подписки (скан `.gui` всех модулей по «все модули загружены»). Состояния модуля в кадре пока нет: реестр
+меню) → тулы → подписки (скан `.gui` всех модулей по «все модули загружены»; свои настройки на ходу). Состояния модуля в кадре пока нет: реестр
 просмотрщиков (единственная кухня модуля для снимка, арх §4) появится с ними; пер-туловая тройка — `snapshot.py`.
 """
 from modules.gui import schema, state
@@ -54,10 +54,11 @@ def _tools(ctx):
 
 def _subscriptions(ctx):
     from kernel.events import FORM_ASYNC_TASK
-    from kernel.modules import ALL_MODULES_LOADED
-    from modules.gui.handlers import contributions
-    state.SUBSCRIPTIONS = (ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, contributions.on_all_modules_loaded,
-                                                       FORM_ASYNC_TASK),)
+    from kernel.modules import ALL_MODULES_LOADED, MODULE_SETTINGS_CHANGED
+    from modules.gui.handlers import contributions, settings
+    state.SUBSCRIPTIONS = (
+        ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, contributions.on_all_modules_loaded, FORM_ASYNC_TASK),
+        ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK))
 
 
 def init(ctx):
@@ -75,6 +76,8 @@ def init(ctx):
 def unload(ctx):
     """Снятие в обратном порядке регистрации: подписки → тулы (живые исполнения ядро остановило до `unload`) →
     публичные функции → акты."""
+    from modules.gui.handlers import contributions
+    contributions.unsubscribe_palettes(ctx)
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
     for name in reversed(state.TOOLS):

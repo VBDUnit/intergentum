@@ -8,6 +8,8 @@
 from sync.async_floor import AsyncManualResetEvent
 
 CALLS = []
+#: Подписчики на «набор элементов палитры изменился» (пара функций — атомарная, решение архитектора 23.10).
+LISTENERS = []
 #: Медленный ответ о состоянии меню: ждёт, пока тест взведёт.
 SLOW = AsyncManualResetEvent(name='gui-probe-slow')
 _NAMES = []
@@ -54,17 +56,38 @@ async def gui_palette_targets(palette, item, candidates, context):
     return {'allow': list(candidates) + ['agent_from_nowhere']}
 
 
+def subscribe_palette_items_changed_event_atomic(handler):
+    LISTENERS.append(handler)
+
+
+def unsubscribe_palette_items_changed_event_atomic(handler):
+    LISTENERS.remove(handler)
+
+
+def fire(palette):
+    """Тест: набор элементов палитры изменился."""
+    for handler in tuple(LISTENERS):
+        handler(palette)
+
+
 FUNCTIONS = (gui_activity_settings_get, gui_activity_setting_get, gui_activity_settings_set, gui_activity_menu_state,
              gui_activity_menu_click, gui_palette_items, gui_palette_targets)
 
 
+ATOMIC = (subscribe_palette_items_changed_event_atomic, unsubscribe_palette_items_changed_event_atomic)
+
+
 def init(ctx):
-    from kernel.modules import FUNCTION_ASYNC
+    from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
     CALLS.clear()
+    LISTENERS.clear()
     SLOW.clear()
     _NAMES.clear()
     for function in FUNCTIONS:
         ctx.kernel_register_public_function_atomic(function.__name__, function, 'пробник', FUNCTION_ASYNC)
+        _NAMES.append(function.__name__)
+    for function in ATOMIC:
+        ctx.kernel_register_public_function_atomic(function.__name__, function, 'пробник', FUNCTION_ATOMIC)
         _NAMES.append(function.__name__)
     return None
 

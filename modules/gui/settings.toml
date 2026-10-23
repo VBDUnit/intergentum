@@ -97,6 +97,7 @@ chunk_upload_max = 67108864
 #@ title = { ru = "Хвост ленты", en = "Feed tail" }
 #@ help = { ru = "Сколько последних пар «вызов + ответ» держит лента GUI-активности; остальное сервер убирает сам. 0 — не держать.", en = "How many last «call + answer» pairs the GUI activity feed keeps; the server removes the rest. 0 — keep none." }
 #@ default = 200
+#@ apply = "hot"
 keep_last = 200
 
 #@ title = { ru = "Меню активности", en = "Activity menu" }
@@ -107,6 +108,7 @@ keep_last = 200
 #@ type = "duration"
 #@ unit = "s"
 #@ default = 3
+#@ apply = "hot"
 state_timeout_s = 3
 
 #@ title = { ru = "Новый агент", en = "New agent" }
@@ -116,6 +118,7 @@ state_timeout_s = 3
 #@ help.en = "What to write to an agent created with an empty field: a kernel render template; language — by a condition on global.kernel_language, variety — by variants {a|b|c}."
 #@ type = "text"
 #@ default = "{{#iif global.kernel_language\nassert = \"str.value_in\"\nvalues = [\"ru\"]\n}}{Привет!|Ку!|Как дела?}{{else}}{Hi!|Hey!|How are you?}{{/iif}}"
+#@ apply = "hot"
 empty_task = '''{{#iif global.kernel_language
 assert = "str.value_in"
 values = ["ru"]
@@ -123,6 +126,7 @@ values = ["ru"]
 #@ title = { ru = "Агентов без задачи", en = "Agents without a task" }
 #@ help = { ru = "Сколько живых агентов в зоне интерфейса допускает «создать без задачи»; больше — задача обязательна.", en = "How many live agents in the interface zone allow «create without a task»; more — a task is required." }
 #@ default = 3
+#@ apply = "hot"
 empty_max = 3
 
 #@ title = { ru = "Размер нод при рождении", en = "Node size at birth" }
@@ -131,15 +135,19 @@ empty_max = 3
 [nodes]
 #@ title = { ru = "Агент: ширина", en = "Agent: width" }
 #@ default = 336
+#@ apply = "hot"
 agent_w = 336
 #@ title = { ru = "Агент: высота", en = "Agent: height" }
 #@ default = 485
+#@ apply = "hot"
 agent_h = 485
 #@ title = { ru = "Тул: ширина", en = "Tool: width" }
 #@ default = 220
+#@ apply = "hot"
 tool_w = 220
 #@ title = { ru = "Тул: высота", en = "Tool: height" }
 #@ default = 293
+#@ apply = "hot"
 tool_h = 293
 
 #@ title = { ru = "Оператор", en = "Operator" }
@@ -148,4 +156,5 @@ tool_h = 293
 #@ help.ru = "Запись настроек активности через модуль-хозяина и немедленное завершение агентов и тулов. Выключено — интерфейс только показывает."
 #@ help.en = "Writing activity settings through the owning module and immediate stop of agents and tools. Off — the interface only shows."
 #@ default = true
+#@ apply = "hot"
 allow_meta_edit = true

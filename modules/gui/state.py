@@ -20,12 +20,14 @@ CONTRIBUTIONS = None
 #: Свои публичные функции и подписки — `unload` снимает их в обратном порядке.
 FUNCTIONS = ()
 SUBSCRIPTIONS = ()
+#: Подписки у модулей с палитрами: пары (модуль, обработчик) — для отписки в `unload`.
+PALETTE_SUBSCRIPTIONS = ()
 #: Словарь автотокенов (`data/token_words.txt`) — данные поставки, читаются один раз.
 TOKEN_WORDS = None
 
 
 def reset():
-    global CTX, SETTINGS, ACTS, TOOLS, SERVERS, PORTS, TOKEN_WORDS, CONTRIBUTIONS, FUNCTIONS, SUBSCRIPTIONS
+    global CTX, SETTINGS, ACTS, TOOLS, SERVERS, PORTS, TOKEN_WORDS, CONTRIBUTIONS, FUNCTIONS, SUBSCRIPTIONS, PALETTE_SUBSCRIPTIONS
     CTX = None
     SETTINGS = None
     ACTS = ()
@@ -36,3 +38,4 @@ def reset():
     CONTRIBUTIONS = None
     FUNCTIONS = ()
     SUBSCRIPTIONS = ()
+    PALETTE_SUBSCRIPTIONS = ()

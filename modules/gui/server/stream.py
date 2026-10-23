@@ -22,7 +22,7 @@ import weakref
 from kernel.notifications import SEVERITY_INFO
 from kernel.snapshots import FRAME_I, CaptureSettings
 from sync.async_floor import AsyncLock, AsyncManualResetEvent, AsyncQueue
-from sync.collections_concurrent import ConcurrentDict
+from sync.collections_concurrent import ConcurrentDict, ConcurrentQueue
 
 from modules.gui.server import channel
 
@@ -66,6 +66,8 @@ class Broadcaster:
         self._streams = ConcurrentDict(name='gui-streams')
         #: Знак тела → слабая ссылка на чанк (тела по знаку из своих кадров, ТЗ §8.5).
         self.bodies = ConcurrentDict(name='gui-bodies')
+        #: Общие уведомления из синхронного мира (обработчики событий модулей): уходят в кольцо ближайшим тактом.
+        self._pending = ConcurrentQueue(name='gui-pending-notices')
 
     # --- позиция и кольцо ---
 
@@ -98,6 +100,14 @@ class Broadcaster:
         if found and chunk is None:
             self.bodies.try_remove(token)
         return chunk
+
+    def queue_notice(self, kind, value):
+        """Общее уведомление из синхронного кода (ждать замка снятий нельзя): ляжет в кольцо ближайшим тактом."""
+        self._pending.enqueue((kind, value))
+
+    def _drain_pending(self):
+        for kind, value in self._pending.drain():
+            self._publish(channel.notice(self._position + 1, kind, value))
 
     async def publish_notice(self, kind, value):
         """Общее уведомление — через кольцо, всем."""
@@ -134,6 +144,7 @@ class Broadcaster:
     async def tick(self):
         """Один такт: P (или вырожденный), а если базы нет — I."""
         async with self._lock.held(self._alive):
+            self._drain_pending()
             if self._streams.size() == 0:
                 self._release_context()                 # потоков нет — кадры копить незачем
                 return

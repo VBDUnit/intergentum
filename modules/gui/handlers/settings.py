@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Настройки модуля на ходу (навык `modules` §7; `TZ_kernel_settings_live` К3): ядро следит за `settings.toml` и
+выпускает «настройки модуля изменились». Новые значения проходят ту же проверку диапазонов, что при старте; не прошли —
+WARNING и всё по-старому. Прошли — модуль их принимает и применяет:
+- умолчания аргументов `launch_gui` — `kernel_update_tool_atomic` (следующий запуск интерфейса возьмёт новые);
+- то, что помечено `apply = "hot"` (вид нод, меню, рубильник оператора, новый агент, хвост ленты), живые серверы читают
+  из `state.SETTINGS` в момент действия; размер нод — ещё и уведомлением `look` всем окнам;
+- адрес, трансляция, пределы живого сервера — его конфиг на время жизни: новые значения возьмёт следующий запуск."""
+from kernel.notifications import SEVERITY_WARNING
+from kernel.tools import ToolChanges
+
+from modules.gui import schema, state
+
+MODULE = 'gui'
+
+
+async def on_settings_changed(payload):
+    if payload.module != MODULE:
+        return
+    ctx = state.CTX
+    try:
+        settings = schema.check(payload.validated(schema.GuiSettings))
+    except ValueError as error:
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.settings_rejected', {'reason': str(error)})
+        return
+    ctx.kernel_accept_module_settings_atomic(payload.values)
+    state.SETTINGS = settings
+    from modules.gui.tools import launch_gui
+    ctx.kernel_update_tool_atomic(launch_gui.NAME,
+                                  ToolChanges(arguments=launch_gui.descriptor(settings)['arguments']))
+    look = {'agent_size': [settings.nodes.agent_w, settings.nodes.agent_h],
+            'tool_size': [settings.nodes.tool_w, settings.nodes.tool_h]}
+    for server in state.SERVERS.values_snapshot():
+        server.broadcaster.queue_notice('look', look)

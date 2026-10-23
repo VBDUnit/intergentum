@@ -16,7 +16,7 @@ from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from sync.async_floor import AsyncManualResetEvent
 from sync.collections_concurrent import ConcurrentDict
 
-from modules.gui import texts
+from modules.gui import state, texts
 from modules.gui.contributions.contracts import Contracts
 from modules.gui.server.auth import TokenGate
 from modules.gui.server.commands import Commands
@@ -82,7 +82,7 @@ class GuiServer:
 
     def hello(self, session, position):
         """Личное уведомление нового потока (`protocol.md` §6 `hello`)."""
-        settings = self._settings
+        settings = state.SETTINGS                          # вид нод — «на ходу»: всегда свежие значения модуля
         pending = self._ctx.kernel_config_pending_atomic()
         return {'session': session.id, 'gui': self.activity_id.value, 'room': self.room_id.value, 'user': session.user,
                 'position': position, 'kernel_language': texts.language(), 'languages': list(texts.LANGUAGES),

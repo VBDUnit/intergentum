@@ -189,3 +189,48 @@ class PaletteTest(ContributionsCase):
         self.assertEqual(allow, [self.agent_id.value], 'вне зоны — не кандидат; чужие id из ответа — мимо')
         self.assertEqual((await self.intent('palette_items', module=PROBE, palette='nope'))[:2],
                          ('refused', 'no_palette'))
+
+
+class PaletteEventTest(ContributionsCase):
+    async def test_items_changed_reaches_windows_and_unload_unsubscribes(self):
+        self.assertEqual(len(self.probe.LISTENERS), 1, 'gui подписался у модуля с палитрой')
+        self.probe.fire('probe')
+        await self.broadcaster.tick()
+        ok = await self.wait_for(lambda: any(r.fields[2] == 'palette_items_changed' and r.fields[1] is not None
+                                             for r in records(bytes(self.stream.body), NOTICE)))
+        self.assertTrue(ok, 'общее уведомление — через кольцо, всем окнам')
+        notice = next(r for r in records(bytes(self.stream.body), NOTICE) if r.fields[2] == 'palette_items_changed')
+        self.assertEqual(notice.fields[3], {'module': PROBE, 'palette': 'probe'})
+        await self.kernel.kernel_shutdown_async(0)
+        self.assertEqual(self.probe.LISTENERS, [], 'выгрузка gui отписалась синхронно')
+
+
+class LiveSettingsTest(ContributionsCase):
+    async def change(self, changes):
+        state = self.state
+        await state.CTX.kernel_update_module_settings_async(changes)
+
+    async def test_node_size_and_tool_defaults_apply_on_the_fly(self):
+        try:
+            await self.change({('nodes', 'agent_w'): 400, ('server', 'port'): 9090})
+            ok = await self.wait_for(lambda: self.state.SETTINGS.nodes.agent_w == 400, 10)
+            self.assertTrue(ok, 'настройки приняты на ходу')
+            with as_module(MODULE):
+                info = self.kernel.tools.kernel_get_tool_info_atomic('launch_gui')
+            self.assertEqual({a.name: a.default for a in info.arguments}['port'], '9090')
+            await self.broadcaster.tick()
+            ok = await self.wait_for(lambda: any(r.fields[2] == 'look' for r in records(bytes(self.stream.body), NOTICE)))
+            self.assertTrue(ok, 'размер нод — уведомлением look')
+        finally:
+            await self.change({('nodes', 'agent_w'): 336, ('server', 'port'): 8080})
+            await self.wait_for(lambda: self.state.SETTINGS.nodes.agent_w == 336, 10)
+
+    async def test_out_of_range_is_rejected(self):
+        try:
+            await self.change({('stream', 'tick_ms'): 10})
+            ok = await self.wait_for(lambda: self.notifications(self.kernel, code='gui.settings_rejected'), 10)
+            self.assertTrue(ok)
+            self.assertEqual(self.state.SETTINGS.stream.tick_ms, 500)
+        finally:
+            await self.change({('stream', 'tick_ms'): 500})
+            await self.wait_for(lambda: len(self.notifications(self.kernel, code='gui.settings_rejected')) >= 1, 2)

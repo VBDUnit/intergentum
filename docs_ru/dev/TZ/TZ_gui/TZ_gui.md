@@ -143,8 +143,8 @@ modules/gui/
 7. Подписки (последними): `all_modules_loaded_atomic` (async) — скан `.gui`, подписка на палитры (Э4);
    `after_kernel_create_tool_activity_atomic`, `after_kernel_delete_activity_atomic` (async) — связи (Э7);
    `module_settings_changed_atomic` своего модуля (async) — принять настройки на ходу и уведомить фронтенды `look` (Э4).
-   Скан `.gui` в самом `init` (канон: «в `init` и по `all_modules_loaded_atomic`») — только своей папки; чужие модули
-   в `init` ещё не собраны (навык `modules` §5 п.13).
+   Скан `.gui` — **только по `all_modules_loaded_atomic`** (решение архитектора 23.10; своя папка — в том же обходе;
+   правка канона «в `init` и по …» — за архитектором).
 
 **`unload(ctx)`** — строго обратно: отписки → снять тулы → снять публичные функции → снять акты → `state.reset()`. Живые
 исполнения `launch_gui` к этому моменту ядро уже остановило (тело ловит отмену и гасит сервер в `finally`, §5.3).
@@ -484,9 +484,9 @@ async → `kernel_call_module_function_async`. Нет модуля или фун
   `gui_activity_menu_click(activity_id, item, context)`. Пункт с `tool` — не функция, а вызов тула лентой GUI (§9.3);
   как в его `args` попадает id активности — вопрос В8.
 - Палитры: `gui_palette_items(palette, context)`, `gui_palette_targets(palette, item, candidates, context)` (быстро:
-  зовут на каждый перенос), `gui_palette_drop(palette, item, activity, context)` → `calls` → цепочка (§9.3). Подписка на
-  `subscribe_palette_items_changed_event_async` модулей с палитрами — по процедуре; уведомление
-  `palette_items_changed {module, palette}`. Пока провайдер инференса не выбран — GUI-активность не предлагается в
+  зовут на каждый перенос), `gui_palette_drop(palette, item, activity, context)` → `calls` → цепочка (§9.3). Подписка у модулей с палитрами — по процедуре; уведомление
+  `palette_items_changed {module, palette}`. **Решение архитектора 23.10:** пара
+  `subscribe_/unsubscribe_palette_items_changed_event_atomic` — атомарная (отписка — из синхронного `unload`). Пока провайдер инференса не выбран — GUI-активность не предлагается в
   кандидатах (письмо о провайдере; вопрос В9).
 
 ### 11.4 Собственный вклад модуля gui (той же механикой, что у всех)
