@@ -20,6 +20,14 @@ PLATFORM = None
 POINTS = ()
 #: Префикс алиаса → (модуль-постоялец, резолвер «виртуальный путь → реальный»), арх §8 «Реестр каталогов-алиасов».
 ALIASES = None
+#: Виртуальные диски (арх §12 «теневая копия параметров томов»): точка монтирования (casefold) → `vdisks.Volume`.
+#: Источник для маршрутной проверки видимости и снимков; живые тома — в карантине тел актов.
+VDISKS = None
+#: Соль имён томов в либе на эту загрузку модуля: два процесса системы (и два ядра в одном процессе тестов) не
+#: сталкиваются именами сегментов. Подключение к чужому глобальному диску — по ручке, не по имени.
+VDISK_SALT = ''
+#: Подписки модуля на события (снимает сам модуль в `unload`).
+SUBSCRIPTIONS = ()
 #: Имена затенённых актов ядра — для расстенения в `unload`.
 SHADOWED = ()
 #: Имена своих актов и публичных функций.
@@ -57,12 +65,15 @@ PROJECTION = contextvars.ContextVar('files_feed_projection', default=None)
 
 def reset():
     global CTX, SETTINGS, PLATFORM, POINTS, ALIASES, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
-        TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS
+        TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_SALT, SUBSCRIPTIONS
     CTX = None
     SETTINGS = None
     PLATFORM = None
     POINTS = ()
     ALIASES = ReadWriteDict('files.aliases')
+    VDISKS = ReadWriteDict('files.vdisks')
+    VDISK_SALT = ''
+    SUBSCRIPTIONS = ()
     SHADOWED = ()
     ACTS = ()
     ASSERTIONS = ()

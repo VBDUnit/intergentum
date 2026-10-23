@@ -68,6 +68,7 @@ class FilesStandCase(ToolsAsyncContractCase):
         self.kernel = self.make_tools_kernel(**self.KERNEL_OVERRIDES)
         folder, self.workspace = module_set()
         self.kernel.modules.kernel_load_modules_non_atomic(folder, {MODULE: {'critical': True}})
+        self.addAsyncCleanup(self.kernel.kernel_shutdown_async)    # выгрузка модуля: тома снимаются
         self.room_id, self.root = self.room(self.kernel)
         self.module_state = importlib.import_module(f'modules.{MODULE}.state')
         self.register(self.kernel, 'probe', probe_body, external=True)
@@ -105,7 +106,7 @@ class FilesStandCase(ToolsAsyncContractCase):
         await self.wait_gone(self.kernel, launched[0], seconds=seconds)
         return OUTCOME.get('value'), OUTCOME.get('error'), feeds.get('feed', ())
 
-    async def call(self, name, seconds=60, **arguments):
+    async def call(self, name, /, seconds=60, **arguments):
         """Вызвать тул модуля от корневой комнаты → текст финального сообщения его ленты."""
         feeds = {}
         launched = []

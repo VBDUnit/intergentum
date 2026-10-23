@@ -185,6 +185,37 @@ FIXED = {
                       'Проверь файл и повтори, если нужно.',
                 'en': 'The work was interrupted by a state load: a repeat could apply the edit twice or in the wrong '
                       'place. Check the file and repeat if needed.'},
+    # --- виртуальные диски ---
+    'vdisk_created': {'ru': 'диск «{name}» создан: {size}, кластер {cluster} Б, шифрование {encryption}{shading}',
+                      'en': 'the disk «{name}» was created: {size}, cluster {cluster} B, encryption {encryption}{shading}'},
+    'vdisk_shading': {'ru': '; затеняет настоящий «{name}»: пути с этим именем теперь ведут на виртуальный диск',
+                      'en': '; it shades the real «{name}»: paths with this name now lead to the virtual disk'},
+    'vdisk_deleted': {'ru': 'диск «{name}» удалён', 'en': 'the disk «{name}» was deleted'},
+    'vdisk_modified': {'ru': 'диск «{name}»: {changes}', 'en': 'the disk «{name}»: {changes}'},
+    'vdisk_none': {'ru': 'виртуальных дисков нет', 'en': 'there are no virtual disks'},
+    'vdisk_line': {'ru': '{name} — {sort}, {size}, занято {used}{flags}', 'en': '{name} — {sort}, {size}, {used} used{flags}'},
+    'vdisk_info': {'ru': 'диск «{name}»: {sort}; объём {size}; занято {used}; кластер {cluster} Б; шифрование {cipher}; '
+                         'виден в списке: {visible}; потомкам: {children}; сохранение: {save_policy}{flags}',
+                   'en': 'the disk «{name}»: {sort}; size {size}; used {used}; cluster {cluster} B; encryption {cipher}; '
+                         'visible in the list: {visible}; to descendants: {children}; saving: {save_policy}{flags}'},
+    'vdisk_private': {'ru': 'приватный', 'en': 'private'},
+    'vdisk_global': {'ru': 'глобальный', 'en': 'global'},
+    'vdisk_flag_hidden': {'ru': ', скрыт', 'en': ', hidden'},
+    'vdisk_flag_shading': {'ru': ', затеняет настоящий', 'en': ', shades a real one'},
+    'vdisk_flag_suspect': {'ru': ', под подозрением после сбоя записи ({state})',
+                           'en': ', suspect after a broken write ({state})'},
+    'vdisk_name': {'ru': 'имя диска «{name}» не годится: {reason}', 'en': 'the disk name «{name}» is not usable: {reason}'},
+    'vdisk_exists': {'ru': '«{name}» уже занято: {reason}', 'en': '«{name}» is already taken: {reason}'},
+    'vdisk_quota': {'ru': 'диск не создан — квота: {reason}', 'en': 'the disk was not created — quota: {reason}'},
+    'vdisk_not_found': {'ru': 'диска «{name}» нет; видимые: {names}', 'en': 'there is no disk «{name}»; visible: {names}'},
+    'vdisk_not_owner': {'ru': 'диск «{name}» не твой: менять и удалять его может только создатель',
+                        'en': 'the disk «{name}» is not yours: only its creator may change or delete it'},
+    'vdisk_wrong_sort': {'ru': '«{name}» — {sort} диск: для него тул {tool}', 'en': '«{name}» is a {sort} disk: use {tool}'},
+    'vdisk_size': {'ru': 'объём «{value}» не разобран: число байт или с единицей (KB, MB, GB, TB)',
+                   'en': 'the size «{value}» is not understood: bytes or a number with a unit (KB, MB, GB, TB)'},
+    'vdisk_params': {'ru': 'параметры «{value}» не разобраны: пары ключ=значение через запятую; ключи: {keys}',
+                     'en': 'the params «{value}» are not understood: key=value pairs separated by commas; keys: {keys}'},
+
 }
 
 

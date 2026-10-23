@@ -10,11 +10,12 @@
 
 Заход 2 — тулы агентов (арх §7), каждый с `virt_`-двойником: листинг и чтение.
 
-`init`: состояние → настройки → платформа → свои акты → затенения → публичные функции → рабочая папка → тулы.
-Подписок нет. Виртуальные диски, утверждения, эффекторы, файловые события — следующими заходами."""
+`init`: состояние → настройки → платформа → свои акты (с актами томов) → затенения → утверждения → эффекторы →
+публичные функции → рабочая папка → тулы → стартовые диски → подписки (жизнь приватных дисков). Заход 3 —
+виртуальные диски (`vdisks.py`, `acts/vdisk*.py`). Файловые события — следующим заходом."""
 import types
 
-from kernel.acts.model import KIND_BARE, PUBLIC, SYNC
+from kernel.acts.model import KIND_BARE, KIND_WRAPPED, PRIVATE, PUBLIC, SYNC
 from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.files import router, schema, state
 
@@ -35,7 +36,45 @@ def _acts(ctx):
         ctx.kernel_register_act_atomic(name, body, categories, (argument,), SYNC, description, kind=KIND_BARE,
                                        visibility=PUBLIC)
         names.append(name)
+    names += _vdisk_acts(ctx)
     state.ACTS = tuple(names)
+
+
+def _vdisk_acts(ctx):
+    """Акты томов (арх §10): приватные — их зовут только тулы и публичные функции модуля (квоты, хозяин, теневая
+    копия — в коде модуля); тела — в карантине (`acts/vdisk.py`)."""
+    from kernel.acts import ActArgument
+    from modules.files import vdisks
+    from modules.files.acts import vdisk
+    categories = ('local', 'filesystem')
+    volume = ActArgument('name', kind='str', description='имя тома в либе')
+    ctx.kernel_register_act_atomic(
+        vdisks.ACT_CREATE, vdisk.volume_create, categories,
+        (volume, ActArgument('size', kind='int'), ActArgument('cluster', kind='int'),
+         ActArgument('encryption', kind='str'), ActArgument('label', kind='str')),
+        SYNC, 'создать том: сегмент разделяемой памяти и FAT32', kind=KIND_BARE, visibility=PRIVATE)
+    ctx.kernel_register_act_atomic(vdisks.ACT_DELETE, vdisk.volume_delete, categories, (volume,), SYNC,
+                                   'снести том и освободить сегмент', kind=KIND_BARE, visibility=PRIVATE)
+    ctx.kernel_register_act_atomic(vdisks.ACT_LIST, vdisk.volume_list, categories, (), SYNC,
+                                   'перечень живых томов (видимые вызывающему)', kind=KIND_WRAPPED,
+                                   visibility=PRIVATE, wrapper=vdisks.list_wrapper)
+    return [vdisks.ACT_CREATE, vdisks.ACT_DELETE, vdisks.ACT_LIST]
+
+
+def _subscriptions(ctx):
+    from kernel.events import FORM_ASYNC_TASK
+    from modules.files.handlers import vdisk_lifecycle
+    state.SUBSCRIPTIONS = (ctx.kernel_subscribe_atomic(vdisk_lifecycle.BEFORE_ACTIVITY_DELETED,
+                                                       vdisk_lifecycle.on_activity_deleting, FORM_ASYNC_TASK, 0),)
+
+
+def _startup_disks(ctx):
+    """Соль имён томов на эту загрузку (акт случайности) и стартовые диски `[vdisks].startup` (арх §13): глобальные,
+    хозяина нет (модуль)."""
+    from modules.files import vdisks
+    state.VDISK_SALT = ctx.kernel_get_act_atomic('sys.random.bytes').run(8).value.hex()
+    for disk in state.SETTINGS.vdisks.startup:
+        vdisks.create(disk.name, disk.size, sort=vdisks.GLOBAL, cluster=disk.cluster, visible=disk.visible)
 
 
 def _shadows(ctx):
@@ -89,12 +128,12 @@ def _public_functions(ctx):
 
 def _tools(ctx):
     """Каждый тул и его `virt_`-двойник (тело двойника одно на всех — `common.virtual_twin`)."""
-    from modules.files.tools import binary, common, editing, listing, reading, search, writing
+    from modules.files.tools import binary, common, disks, editing, listing, reading, search, writing
     names = []
     bodies = {}
     contracts = {}
     every = (listing.descriptors() + reading.descriptors() + writing.descriptors() + editing.descriptors()
-             + search.descriptors() + binary.descriptors())
+             + search.descriptors() + binary.descriptors() + disks.descriptors())
     for descriptor, body, contract in every:
         ctx.kernel_register_tool_atomic(body=body, **descriptor)
         names.append(descriptor['name'])
@@ -128,6 +167,8 @@ def init(ctx):
     _public_functions(ctx)
     _working_dir(ctx)
     _tools(ctx)
+    _startup_disks(ctx)
+    _subscriptions(ctx)
     return None
 
 
@@ -135,6 +176,8 @@ def unload(ctx):
     """Обратный порядок: тулы (живые исполнения ядро уже остановило) → публичные функции → затенения (акты ядра
     возвращаются) → свои акты."""
     from kernel.tools import ToolInUseError
+    for subscription in state.SUBSCRIPTIONS:
+        ctx.kernel_unsubscribe_atomic(subscription)
     for name in reversed(state.TOOLS):
         try:
             ctx.kernel_delete_tool_atomic(name)
@@ -146,6 +189,9 @@ def unload(ctx):
         ctx.kernel_delete_effector_atomic(name)
     for name in reversed(state.ASSERTIONS):
         ctx.kernel_delete_assertion_atomic(name)
+    from modules.files import vdisks
+    for volume in state.VDISKS.values_snapshot():
+        vdisks.delete(volume)                   # сегменты разделяемой памяти не переживают модуль
     for name in reversed(state.SHADOWED):
         ctx.kernel_unshadow_act_atomic(name)
     for name in reversed(state.ACTS):

@@ -4,7 +4,7 @@
 
 Заход 1: рабочая папка, лентовые точки, гейты записи и настоящих носителей, канонизация, окна чтения вложений.
 Заход 2: тулы (`[tools]`), кодировки (`[encoding]`), бинарные тулы (`[binary]`), нечёткое попадание (`[fuzzy]`).
-Настройки виртуальных дисков и файловых событий — следующими заходами."""
+Заход 3: виртуальные диски (`[vdisks]`). Настройки файловых событий — следующим заходом."""
 import dataclasses
 
 #: Какой ленте принадлежит точка (арх §13): вызывающая активность, её эмиттер.
@@ -207,6 +207,59 @@ class FuzzySettings:
         _range('fuzzy', 'suggest_count', self.suggest_count, 1, 10)
 
 
+#: Шифрование новых дисков (арх §13): выкл / вкл (шифр — умолчание либы).
+VDISK_ENCRYPTION = ('off', 'on')
+#: Предел FAT32 — 2 ТБ.
+FAT32_MAX = 2 * 1024 ** 4
+
+
+@dataclasses.dataclass
+class VdiskStartupSettings:
+    # Стартовый диск (арх §13 `[vdisks].startup`): имя, объём в байтах, кластер, видимость в списке дисков.
+    name: str = ''
+    size: int = 134217728
+    cluster: int = 4096
+    visible: bool = False
+
+    def __post_init__(self):
+        if not self.name.strip():
+            raise ValueError('[vdisks].startup: name must not be empty')
+        if not 1024 * 1024 <= self.size <= FAT32_MAX:
+            raise ValueError(f'[vdisks].startup {self.name}: size must be 1 MiB – 2 TiB, got {self.size}')
+        _range('vdisks', 'startup.cluster', self.cluster, 512, 65536)
+
+
+@dataclasses.dataclass
+class VdisksSettings:
+    # Виртуальные диски (арх §13): умолчания новых дисков, квоты (агент / процесс / хост), стартовые диски.
+    cluster: int = 4096
+    encryption: str = 'on'
+    max_disks_per_agent: int = 2
+    max_disks_per_process: int = 128
+    max_disks_per_host: int = 256
+    max_disk_size: int = FAT32_MAX
+    max_total_per_agent: int = 1024 ** 3
+    max_total_per_process: int = 2 * 1024 ** 3
+    max_total_per_host: int = 8 * 1024 ** 3
+    dump_decrypt: bool = False
+    startup: list[VdiskStartupSettings] = dataclasses.field(default_factory=list)
+
+    def __post_init__(self):
+        _range('vdisks', 'cluster', self.cluster, 512, 65536)
+        if self.encryption not in VDISK_ENCRYPTION:
+            raise ValueError(f'[vdisks].encryption must be one of {VDISK_ENCRYPTION}, got {self.encryption!r}')
+        _range('vdisks', 'max_disks_per_agent', self.max_disks_per_agent, 0, 1024)
+        _range('vdisks', 'max_disks_per_process', self.max_disks_per_process, 1, 4096)
+        _range('vdisks', 'max_disks_per_host', self.max_disks_per_host, 1, 8192)
+        _range('vdisks', 'max_disk_size', self.max_disk_size, 1024 * 1024, FAT32_MAX)
+        for field in ('max_total_per_agent', 'max_total_per_process', 'max_total_per_host'):
+            if getattr(self, field) < 1024 * 1024:
+                raise ValueError(f'[vdisks].{field} must be at least 1 MiB, got {getattr(self, field)}')
+        names = [disk.name.casefold() for disk in self.startup]
+        if len(set(names)) != len(names):
+            raise ValueError(f'[vdisks].startup: duplicate names {names}')
+
+
 @dataclasses.dataclass
 class FilesSettings:
     working_dir: WorkingDirSettings = dataclasses.field(default_factory=WorkingDirSettings)
@@ -219,3 +272,4 @@ class FilesSettings:
     encoding: EncodingSettings = dataclasses.field(default_factory=EncodingSettings)
     binary: BinarySettings = dataclasses.field(default_factory=BinarySettings)
     fuzzy: FuzzySettings = dataclasses.field(default_factory=FuzzySettings)
+    vdisks: VdisksSettings = dataclasses.field(default_factory=VdisksSettings)

@@ -32,6 +32,10 @@ apt install
 
 #: Пишущие бинарные тулы: метка потока `import` им не ставится (прочитанного извне в ответе нет).
 WRITERS = frozenset(('write_binary_file', 'create_binary_file', 'append_binary_file', 'edit_binary_file'))
+#: Тулы управления дисками, которые ничего с дисков не читают (сведения и перечень — читают тома).
+DISK_MANAGERS = frozenset(('create_virtual_disk', 'create_shading_virtual_disk', 'delete_virtual_disk',
+                           'modify_virtual_disk', 'create_global_disk', 'create_shading_global_disk',
+                           'delete_global_disk', 'modify_global_disk'))
 
 
 class ToolsCase(FilesStandCase):
@@ -63,7 +67,7 @@ class RegistrationTest(ToolsCase):
             self.assertFalse(info.required)
             meta = dict(info.meta)
             self.assertEqual(meta['auto_export_mark'], ('filesystem',))
-            if info.group == 'file_writing' or name in WRITERS:
+            if info.group == 'file_writing' or name in WRITERS or name in DISK_MANAGERS:
                 self.assertNotIn('auto_import_mark', meta)
             else:
                 self.assertEqual(meta['auto_import_mark'], ('filesystem',))

@@ -10,7 +10,7 @@ import unicodedata
 
 from kernel.acts import names as act_names
 from kernel.notifications import SEVERITY_WARNING
-from modules.files import state
+from modules.files import state, vdisks
 from modules.files.acts import known_dir as known_dir_act
 from modules.files.acts import links as links_act
 
@@ -45,7 +45,11 @@ def _windows():
 
 
 def split_path(path):
-    """→ (корень, компоненты): POSIX `/`, Windows `C:/`, UNC `//сервер/шар`; относительный — корень пуст."""
+    """→ (корень, компоненты): POSIX `/`, Windows `C:/`, UNC `//сервер/шар`, видимый том с меткой `метка:/`;
+    относительный — корень пуст."""
+    hit = vdisks.locate(path)
+    if hit is not None and not hit[0].mount.startswith('/'):
+        return vdisks.root_text(hit[0]) + '/', [part for part in hit[1].split('/') if part]    # `метка:/` тома
     text = path.replace('\\', '/')
     if text.startswith('//'):
         if text.startswith('//?/') or text.startswith('//./'):
@@ -140,6 +144,9 @@ def canonize_path(base, path):
     по одному компоненту; Windows-специфика — отказ; несуществующий хвост — текстом. Прав не проверяет."""
     if not isinstance(base, str) or not isinstance(path, str) or not path:
         raise PathInvalid('base and path must be non-empty strings')
+    on_volume = vdisks.canonical(path)
+    if on_volume is not None:
+        return on_volume                     # путь на видимом виртуальном диске (арх §12 ветка 2): ссылок там нет
     base_root, base_parts = split_path(unicodedata.normalize('NFC', base))
     if not base_root:
         raise PathInvalid(f'base must be absolute: {base!r}')

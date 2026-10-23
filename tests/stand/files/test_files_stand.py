@@ -40,7 +40,8 @@ class RegistrationStand(FilesStandCase):
             act = self.act(name)
             self.assertTrue(act.is_shadowed, name)
             self.assertEqual(act.owner, MODULE, name)
-        self.assertEqual(set(state.ACTS), {'fs.known_dir.get', 'fs.link.read'})
+        self.assertEqual(set(state.ACTS), {'fs.known_dir.get', 'fs.link.read', 'vdisk.volume.create',
+                                           'vdisk.volume.delete', 'vdisk.volume.list'})
         functions = self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)
         self.assertEqual({f.name for f in functions}, set(state.PUBLIC_FUNCTIONS))
 

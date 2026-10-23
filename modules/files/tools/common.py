@@ -22,6 +22,8 @@ GROUP_READING = 'file_reading'
 GROUP_WRITING = 'file_writing'
 GROUP_SEARCH = 'file_search'
 GROUP_BINARY = 'binary'
+GROUP_VDISK = 'vdisk'
+GROUP_VDISK_GLOBAL = 'vdisk_global'
 #: Двойник тула только для виртуальных носителей (арх §7): `virt_<имя>`, аргументы те же.
 VIRTUAL_PREFIX = 'virt_'
 #: Таймауты жизни по `APPENDIX_tool_timeouts`: локальные файловые — 300 с, тяжёлые (деревья, гигабайты) — 3600 с.
@@ -150,8 +152,10 @@ def as_choice(name, value, choices):
 
 # --- регистрация ---
 
-def meta(*, reading, compress=None):
+def meta(*, reading, compress=None, direct=False):
     pairs = [('auto_export_mark', MARK)]
+    if direct:
+        pairs.append(('only_direct_resolution', True))
     if reading:
         pairs.append(('auto_import_mark', MARK))
     if compress is not None:
@@ -159,11 +163,11 @@ def meta(*, reading, compress=None):
     return tuple(pairs)
 
 
-def tool(body, group, ru, en, arguments, *, reading, contract, timeout=TIMEOUT_LOCAL, compress=None):
+def tool(body, group, ru, en, arguments, *, reading, contract, timeout=TIMEOUT_LOCAL, compress=None, direct=False):
     """Пара «дескриптор регистрации, тело» и контракт восстановления; описание — со справкой о лентовых точках."""
     description = {'ru': ru + FEED_NOTE['ru'], 'en': en + FEED_NOTE['en']}
     descriptor = dict(name=body.__name__, description=description, arguments=tuple(arguments), group=group,
-                      external=True, meta=meta(reading=reading, compress=compress), required=False,
+                      external=True, meta=meta(reading=reading, compress=compress, direct=direct), required=False,
                       default_timeout=timeout)
     return descriptor, answers(body), contract
 

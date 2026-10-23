@@ -245,3 +245,65 @@ margin = 0.05
 #@ max = 10
 #@ default = 3
 suggest_count = 3
+
+#@ title = { ru = "Виртуальные диски", en = "Virtual disks" }
+#@ help = { ru = "Диски FAT32 в оперативной памяти: умолчания новых дисков, квоты и стартовые диски.", en = "FAT32 disks in RAM: defaults of new disks, quotas and startup disks." }
+[vdisks]
+#@ title = { ru = "Кластер новых дисков", en = "Cluster of new disks" }
+#@ type = "size"
+#@ unit = "B"
+#@ min = 512
+#@ max = 65536
+#@ default = 4096
+cluster = 4096
+#@ title = { ru = "Шифрование новых дисков", en = "Encryption of new disks" }
+#@ type = "enum"
+#@ values = ["off", "on"]
+#@ default = "on"
+encryption = "on"
+#@ title = { ru = "Приватных дисков на агента", en = "Private disks per agent" }
+#@ min = 0
+#@ max = 1024
+#@ default = 2
+max_disks_per_agent = 2
+#@ title = { ru = "Дисков на процесс", en = "Disks per process" }
+#@ min = 1
+#@ max = 4096
+#@ default = 128
+max_disks_per_process = 128
+#@ title = { ru = "Дисков на машину", en = "Disks per machine" }
+#@ min = 1
+#@ max = 8192
+#@ default = 256
+max_disks_per_host = 256
+#@ title = { ru = "Объём одного диска", en = "Size of one disk" }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 2199023255552
+max_disk_size = 2199023255552
+#@ title = { ru = "Суммарный объём у агента", en = "Total size per agent" }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 1073741824
+max_total_per_agent = 1073741824
+#@ title = { ru = "Суммарный объём на процесс", en = "Total size per process" }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 2147483648
+max_total_per_process = 2147483648
+#@ title = { ru = "Суммарный объём на машину", en = "Total size per machine" }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 8589934592
+max_total_per_host = 8589934592
+#@ title = { ru = "Дамп расшифрованным", en = "Dump decrypted" }
+#@ help = { ru = "Умолчание аргумента decrypt у dump_virtual_disk: образ без шифрования (ключ не нужен — диск живой).", en = "Default of the decrypt argument of dump_virtual_disk: an image without encryption (no key needed — the disk is live)." }
+#@ default = false
+dump_decrypt = false
+
+# Стартовые диски (арх §13 `[vdisks].startup`): поднимаются при загрузке модуля, глобальные, хозяин — модуль.
+[[vdisks.startup]]
+name = "Ъ:\\"
+size = 134217728
+cluster = 4096
+visible = false
