@@ -80,3 +80,24 @@ class ToolsTest(NetStandCase):
         activity = types.SimpleNamespace(tool_name='check_port', arguments=(('port', 'x'),))
         restart = snapshot.tool_restore_body(None, activity, None, (), None)
         self.assertEqual(await restart(), self.texts.text('bad_port', value='x'), 'тело заново с теми же аргументами')
+
+
+class LiveSettingsTest(NetStandCase):
+    async def test_new_settings_reach_new_resources_and_bad_ones_are_rejected(self):
+        """Настройки на ходу: событие `module_settings_changed_atomic` — новые числа идут новым ресурсам."""
+        import copy
+        from kernel.modules.model import ModuleSettingsChangedPayload
+        state = importlib.import_module('modules.net.state')
+        handler = importlib.import_module('modules.net.handlers.settings')
+        values = copy.deepcopy(state.CTX.kernel_get_module_settings_atomic())
+        values['server']['max_connections_per_listener'] = 3
+        changed = ('server.max_connections_per_listener',)
+        await handler.on_settings_changed(ModuleSettingsChangedPayload(module='net', values=values, changed=changed))
+        self.assertEqual(state.SETTINGS.server.max_connections_per_listener, 3)
+        self.assertEqual(state.CTX.kernel_get_module_settings_atomic()['server']['max_connections_per_listener'], 3)
+        broken = copy.deepcopy(values)
+        broken['limits']['max_body_mb'] = 0
+        await handler.on_settings_changed(ModuleSettingsChangedPayload(module='net', values=broken,
+                                                                        changed=('limits.max_body_mb',)))
+        self.assertEqual(state.SETTINGS.limits.max_body_mb, 64, 'невалидное не принято')
+        self.assertEqual(len(self.notifications(self.kernel, code='net.settings_rejected')), 1)

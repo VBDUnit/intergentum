@@ -12,6 +12,7 @@ from modules.net import schema, snapshot, state
 TOOL_FINISHED = 'tool_activity_finished_atomic'
 TOOL_FINISHED_AFTER_DELETE = 'tool_body_finished_after_delete_atomic'
 MODULE_UNLOADED = 'module_unloaded_atomic'
+SETTINGS_CHANGED = 'module_settings_changed_atomic'
 
 
 def _settings(ctx):
@@ -42,8 +43,9 @@ def _tools(ctx):
 
 def _subscriptions(ctx):
     from kernel.events import FORM_ASYNC_TASK
-    from modules.net.handlers import owners
+    from modules.net.handlers import owners, settings
     state.SUBSCRIPTIONS = (
+        ctx.kernel_subscribe_atomic(SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK, 0, settings.EMITS),
         ctx.kernel_subscribe_atomic(TOOL_FINISHED, owners.on_tool_finished, FORM_ASYNC_TASK, 0, owners.EMITS),
         ctx.kernel_subscribe_atomic(TOOL_FINISHED_AFTER_DELETE, owners.on_tool_finished, FORM_ASYNC_TASK, 0,
                                     owners.EMITS),
