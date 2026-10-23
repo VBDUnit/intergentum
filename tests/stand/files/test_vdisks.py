@@ -150,3 +150,78 @@ class VdiskStand(FilesStandCase):
         import os
         self.assertFalse(any(library in name for name in os.listdir('/dev/shm')), 'сегмент тома снят')
         self.assertIsNotNone(vdisks)
+
+
+class VdiskSnapshotStand(FilesStandCase):
+    """Диски в снимках мира (арх §4, решения владельца 23.10): параметры — всегда; содержимое — по `in_snapshot`
+    (`per_context` — по политике тел контекста); тома крупнее 16 МБ — только параметры (временное решение до реформы
+    ядра); P — только изменившиеся тома или ничего; загрузка заменяет том с тем же именем."""
+
+    def make(self, name, size, in_snapshot):
+        vdisks = importlib.import_module(f'modules.{MODULE}.vdisks')
+        with as_module(MODULE):
+            return vdisks.create(name, size, sort=vdisks.GLOBAL, in_snapshot=in_snapshot)[0]
+
+    def put(self, path, data):
+        with as_module('tester'):
+            self.act(WRITE).run(path, data)
+
+    def get(self, path):
+        with as_module('tester'):
+            return self.act(READ).run(path).value
+
+    def context(self, bodies):
+        from kernel.snapshots.settings import CaptureSettings
+        with as_module('tester'):
+            context = self.kernel.snapshots.kernel_create_capture_context_atomic(CaptureSettings(bodies=bodies))
+        self.addCleanup(self.release, context)
+        return context
+
+    def release(self, context):
+        with as_module('tester'):
+            self.kernel.snapshots.kernel_release_capture_context_atomic(context)
+
+    @staticmethod
+    def state(frame):
+        from kernel.snapshots import records
+        found = [record.fields[3] for record in frame.records
+                 if record.label == records.LABEL_MODULE_STATE and record.fields[1] == MODULE]
+        return found[0] if found else None
+
+    async def test_content_by_in_snapshot_and_policy(self):
+        mb = 1024 * 1024
+        self.make('/yes', 2 * mb, 'yes')
+        self.make('/ctx', 2 * mb, 'per_context')
+        self.make('/no', 2 * mb, 'no')
+        self.make('/big', 32 * mb, 'yes')
+        embed = self.context('embed').capture_frame()
+        skip = self.context('skip').capture_frame()
+        self.addCleanup(embed.release)
+        self.addCleanup(skip.release)
+        mounts = {params['mount'] for params in self.state(embed)['volumes']}
+        self.assertTrue({'/yes', '/ctx', '/no', '/big'} <= mounts, 'параметры — у всех томов')
+        self.assertEqual(set(self.state(embed)['images']), {'/yes', '/ctx'}, 'крупнее 16 МБ — без содержимого')
+        self.assertEqual(set(self.state(skip)['images']), {'/yes'}, 'skip — per_context без содержимого')
+
+    async def test_p_frames_and_load_replace(self):
+        self.make('/disk', 2 * 1024 * 1024, 'yes')
+        self.put('/disk/a.txt', b'one')
+        context = self.context('embed')
+        i_frame = context.capture_frame()
+        quiet = context.capture_frame()
+        self.assertIsNone(self.state(quiet), 'ничего не менялось — записи модуля нет')
+        self.put('/disk/a.txt', b'two')
+        p_frame = context.capture_frame()
+        self.assertEqual(set(self.state(p_frame)['images']), {'/disk'})
+        self.put('/disk/a.txt', b'three')
+        for frame in (i_frame, quiet, p_frame):
+            self.addCleanup(frame.release)
+        from kernel.snapshots.settings import LoadParams
+        with as_module('tester'):
+            materialized = await self.kernel.snapshots.kernel_materialize_snapshot_async(
+                i_frame, (quiet, p_frame), None, LoadParams())
+            self.kernel.snapshots.kernel_set_snapshot_long_atomic(materialized, LoadParams())
+        self.assertTrue(await wait_until_async(lambda: self.module_state.VDISK_RESTORE.get() is None and
+                                               self.module_state.VDISKS.contains('/disk')))
+        self.assertTrue(await wait_until_async(lambda: self.get('/disk/a.txt') == b'two'),
+                        'том заменён содержимым снимка (I + P)')

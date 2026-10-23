@@ -321,3 +321,47 @@ async def volume_load(data, volume, encryption, key, *, quarantine):
     """Тело `vdisk.volume.load` (асинхронный акт, арх §10): либа — в пуле потоков."""
     return await run_blocking(_load, data, volume, encryption, key, quarantine,
                               sanity=deadline_sanity(IMAGE_DEADLINE, os_world().monotonic))
+
+
+# --- кадры тома для снимков мира (акты `vdisk.volume.capture` / `vdisk.volume.restore`) ---
+#
+# ВРЕМЕННОЕ РЕШЕНИЕ ДО РЕФОРМЫ ЯДРА ПО ОБЯЗАТЕЛЬНЫМ ФУНКЦИЯМ МОДУЛЯ (решение владельца 23.10): кадр тома снимается под
+# замком ядра (функции состояния модуля), поэтому только у томов не больше `vdisks.SNAPSHOT_LIMIT` и без сжатия —
+# сырой снимок тома либы (метаданные и шифротекст, копия памяти) и ключ, без которого его не поднять.
+
+def volume_capture(volume, known_generation, *, quarantine):
+    """Тело атомарного акта `vdisk.volume.capture`: поколение тома и — если оно не равно `known_generation` — сырой
+    снимок тома и его ключ; тома нет — `None`."""
+    found, disk = quarantine.try_get(key_of(volume))
+    if not found:
+        return None
+    generation = disk.generation()
+    if generation == known_generation:
+        return {'generation': generation}
+    try:
+        return {'generation': generation, 'image': disk.snapshot(),
+                'key': disk.export_key() if disk.encrypted else None}
+    except vbdisk_errors.VBDiskError as error:
+        raise _translated(error, volume) from None
+
+
+def _restore(image, volume, key, quarantine):
+    vdisk_host.install()
+    if quarantine.contains(key_of(volume)):
+        raise os_errors.exists(volume)
+    try:
+        disk = VirtualDisk.restore_from_snapshot(image, key=key, mlock=False, name=volume)
+    except FileExistsError:
+        raise os_errors.exists(volume) from None
+    except vbdisk_errors.VBDiskError as error:
+        raise _translated(error, volume) from None
+    if not quarantine.try_add(key_of(volume), disk):
+        disk.destroy()
+        raise os_errors.exists(volume)
+    return _summary(volume, disk)
+
+
+async def volume_restore(image, volume, key, *, quarantine):
+    """Тело `vdisk.volume.restore` (асинхронный акт): том из сырого снимка либы — в пуле потоков."""
+    return await run_blocking(_restore, image, volume, key, quarantine,
+                              sanity=deadline_sanity(IMAGE_DEADLINE, os_world().monotonic))

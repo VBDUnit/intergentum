@@ -15,7 +15,7 @@
 виртуальные диски (`vdisks.py`, `acts/vdisk*.py`). Файловые события — следующим заходом."""
 import types
 
-from kernel.acts.model import ASYNC, KIND_BARE, KIND_WRAPPED, PRIVATE, PUBLIC, SYNC
+from kernel.acts.model import ASYNC, KIND_ATOMIC, KIND_BARE, KIND_WRAPPED, PRIVATE, PUBLIC, SYNC
 from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.files import router, schema, state
 
@@ -67,18 +67,33 @@ def _vdisk_acts(ctx):
         vdisks.ACT_LOAD, vdisk.volume_load, categories,
         (ActArgument('data', kind='bytes'), volume, ActArgument('encryption', kind='str'), key), ASYNC,
         'поднять том из байтов образа', kind=KIND_BARE, visibility=PRIVATE)
-    return [vdisks.ACT_CREATE, vdisks.ACT_DELETE, vdisks.ACT_LIST, vdisks.ACT_DUMP, vdisks.ACT_LOAD]
+    # ВРЕМЕННОЕ РЕШЕНИЕ ДО РЕФОРМЫ ЯДРА ПО ОБЯЗАТЕЛЬНЫМ ФУНКЦИЯМ МОДУЛЯ: кадр тома для снимков — атомарным актом под
+    # замком ядра (тома до `vdisks.SNAPSHOT_LIMIT`), см. `vdisk_snapshots`.
+    ctx.kernel_register_act_atomic(
+        vdisks.ACT_CAPTURE, vdisk.volume_capture, categories,
+        (volume, ActArgument('known_generation', description='поколение, которое уже есть в цепочке; None — нет')),
+        SYNC, 'кадр тома для снимка мира: поколение и, если изменился, сырой снимок с ключом', kind=KIND_ATOMIC,
+        visibility=PRIVATE)
+    ctx.kernel_register_act_atomic(
+        vdisks.ACT_RESTORE, vdisk.volume_restore, categories,
+        (ActArgument('image', kind='bytes'), volume, ActArgument('key', secret=True, kind='bytes')), ASYNC,
+        'поднять том из сырого снимка (загрузка снимка мира)', kind=KIND_BARE, visibility=PRIVATE)
+    return [vdisks.ACT_CREATE, vdisks.ACT_DELETE, vdisks.ACT_LIST, vdisks.ACT_DUMP, vdisks.ACT_LOAD,
+            vdisks.ACT_CAPTURE, vdisks.ACT_RESTORE]
 
 
 def _subscriptions(ctx):
     """Жизнь приватных дисков: учёт держателей — синхронно под замком ядра, снос томов — задачей после удаления."""
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
+    from kernel.snapshots.model import SNAPSHOT_LOADED
+    from modules.files import vdisk_snapshots
     from modules.files.handlers import vdisk_lifecycle as life
     pairs = [(name, life.on_activity_created, FORM_SYNC) for name in life.CREATED]
     pairs += [(life.DELETED, life.on_activity_deleted, FORM_SYNC),
               (life.ROOM_DELETING, life.on_room_deleting, FORM_SYNC),
               (life.ROOM_DELETED, life.on_room_deleted, FORM_SYNC),
-              (life.DELETED, life.reap, FORM_ASYNC_TASK), (life.ROOM_DELETED, life.reap, FORM_ASYNC_TASK)]
+              (life.DELETED, life.reap, FORM_ASYNC_TASK), (life.ROOM_DELETED, life.reap, FORM_ASYNC_TASK),
+              (SNAPSHOT_LOADED, vdisk_snapshots.apply_pending, FORM_ASYNC_TASK)]
     state.SUBSCRIPTIONS = tuple(ctx.kernel_subscribe_atomic(name, handler, form, 0) for name, handler, form in pairs)
 
 
@@ -217,14 +232,19 @@ def unload(ctx):
 
 
 def get_i_state(ctx, capture, tool_activities):
-    return None         # заход 1: кухни вне мира нет — лентовые точки живут в лентах, алиасы регистрируются заново
+    """Виртуальные диски (лентовые точки живут в лентах, алиасы регистрируются заново)."""
+    from modules.files import vdisk_snapshots
+    return vdisk_snapshots.i_state(capture)
 
 
 def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
-    return None
+    from modules.files import vdisk_snapshots
+    return vdisk_snapshots.p_state(capture, prev_i, prev_p_list)
 
 
 def restore_state(ctx, i_state, p_state_list, load_params):
+    from modules.files import vdisk_snapshots
+    vdisk_snapshots.restore(i_state, p_state_list)
     return None
 
 

@@ -10,6 +10,7 @@ import contextlib
 import contextvars
 
 from sync.async_floor import AsyncLock
+from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
 
 CTX = None
@@ -29,6 +30,8 @@ VDISK_HOLDERS = None
 VDISK_DYING = None
 #: Дампы при удалении в окне лимита: хозяин диска (`None` — глобальные) → кортеж моментов грубых часов ядра.
 VDISK_DUMPS = None
+#: Итог цепочки состояний снимка (параметры томов, содержимое) до «загрузка кончилась» — `Atomic` (`vdisk_snapshots`).
+VDISK_RESTORE = None
 #: Соль имён томов в либе на эту загрузку модуля: два процесса системы (и два ядра в одном процессе тестов) не
 #: сталкиваются именами сегментов. Подключение к чужому глобальному диску — по ручке, не по имени.
 VDISK_SALT = ''
@@ -71,7 +74,7 @@ PROJECTION = contextvars.ContextVar('files_feed_projection', default=None)
 
 def reset():
     global CTX, SETTINGS, PLATFORM, POINTS, ALIASES, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
-        TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_SALT, SUBSCRIPTIONS
+        TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_RESTORE, VDISK_SALT, SUBSCRIPTIONS
     CTX = None
     SETTINGS = None
     PLATFORM = None
@@ -81,6 +84,7 @@ def reset():
     VDISK_HOLDERS = ReadWriteDict('files.vdisk_holders')
     VDISK_DYING = ReadWriteDict('files.vdisk_dying')
     VDISK_DUMPS = ReadWriteDict('files.vdisk_dumps')
+    VDISK_RESTORE = Atomic(None)
     VDISK_SALT = ''
     SUBSCRIPTIONS = ()
     SHADOWED = ()

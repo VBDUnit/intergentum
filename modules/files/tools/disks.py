@@ -18,8 +18,9 @@ from modules.files.tools import paths as pathing
 from modules.files.tools.common import (GROUP_VDISK, GROUP_VDISK_GLOBAL, RESTART, RESTARTED, argument, as_bool,
                                         as_choice, as_int, context_argument, joined, refuse, tool)
 
-#: Что можно менять у диска (арх §7 `modify_*`): видимость в списке, видимость потомкам, политика сохранения.
-MODIFIABLE = ('visible', 'children_visible', 'save_policy')
+#: Что можно менять у диска (арх §7 `modify_*`): видимость в списке, видимость потомкам, политика сохранения,
+#: содержимое в снимках мира.
+MODIFIABLE = ('visible', 'children_visible', 'save_policy', 'in_snapshot')
 
 
 def _owner():
@@ -51,7 +52,7 @@ def _sort_text(volume):
 
 
 async def _create(name, size, sort, owner, cluster, encryption, children_visible, visible, save_policy, shading,
-                  dump_path=None):
+                  dump_path=None, in_snapshot=None):
     if RESTARTED.get():
         existing = vdisks.by_name(name)
         if existing is not None and existing.sort == sort and existing.owner == owner:
@@ -66,7 +67,9 @@ async def _create(name, size, sort, owner, cluster, encryption, children_visible
             visible=as_bool('visible', visible) if visible is not None else True,
             save_policy=as_choice('save_policy', save_policy, vdisks.SAVE_POLICIES) if save_policy is not None
             else 'none', shading=shading,
-            dump_path=(await pathing.locate_async(dump_path, pathing.NEW, 'dump_path')).path if dump_path else None)
+            dump_path=(await pathing.locate_async(dump_path, pathing.NEW, 'dump_path')).path if dump_path else None,
+            in_snapshot=as_choice('in_snapshot', in_snapshot, vdisks.IN_SNAPSHOT) if in_snapshot is not None
+            else 'no')
     except vdisks.DumpRefused as error:
         raise refuse('vdisk_image', reason=str(error)) from None
     except vdisks.DiskNameError as error:
@@ -81,27 +84,27 @@ async def _create(name, size, sort, owner, cluster, encryption, children_visible
 
 
 async def create_virtual_disk(name, size, children_visible, cluster=None, encryption=None, visible=None,
-                              save_policy=None, dump_path=None):
+                              save_policy=None, dump_path=None, in_snapshot=None):
     return await _create(name, size, vdisks.PRIVATE, _owner(), cluster, encryption, children_visible, visible,
-                         save_policy, False, dump_path)
+                         save_policy, False, dump_path, in_snapshot)
 
 
 async def create_shading_virtual_disk(name, size, children_visible, cluster=None, encryption=None, visible=None,
-                                      save_policy=None, dump_path=None):
+                                      save_policy=None, dump_path=None, in_snapshot=None):
     return await _create(name, size, vdisks.PRIVATE, _owner(), cluster, encryption, children_visible, visible,
-                         save_policy, True, dump_path)
+                         save_policy, True, dump_path, in_snapshot)
 
 
 async def create_global_disk(name, size, cluster=None, encryption=None, visible=None, save_policy=None,
-                             dump_path=None):
+                             dump_path=None, in_snapshot=None):
     return await _create(name, size, vdisks.GLOBAL, None, cluster, encryption, None, visible, save_policy, False,
-                         dump_path)
+                         dump_path, in_snapshot)
 
 
 async def create_shading_global_disk(name, size, cluster=None, encryption=None, visible=None, save_policy=None,
-                                     dump_path=None):
+                                     dump_path=None, in_snapshot=None):
     return await _create(name, size, vdisks.GLOBAL, None, cluster, encryption, None, visible, save_policy, True,
-                         dump_path)
+                         dump_path, in_snapshot)
 
 
 def _own(name, sort, owner, other_tool):
@@ -142,6 +145,8 @@ def _params(value):
             raise refuse('vdisk_params', value=value, keys=', '.join(MODIFIABLE))
         if key == 'save_policy':
             changes[key] = as_choice(key, raw.strip(), vdisks.SAVE_POLICIES)
+        elif key == 'in_snapshot':
+            changes[key] = as_choice(key, raw.strip(), vdisks.IN_SNAPSHOT)
         else:
             changes[key] = as_bool(key, raw.strip())
     if not changes:
@@ -271,15 +276,19 @@ def _create_arguments(private):
                      default='none'),
             argument('dump_path', 'куда сохранить диск при удалении; формат — по расширению (.vhd, .img, иначе дамп)',
                      'where to save the disk on delete; the format follows the extension (.vhd, .img, else a dump)',
-                     optional=True)]
+                     optional=True),
+            argument('in_snapshot', 'содержимое диска в снимках системы: no, yes или per_context (решает съёмка); '
+                     'диски крупнее 16 МБ — только параметры', 'disk content in system snapshots: no, yes or '
+                     'per_context (the capture decides); disks above 16 MB — parameters only', optional=True,
+                     default='no')]
     return tuple(out)
 
 
 def descriptors():
     name = argument('name', NAME_RU, NAME_EN)
     params = argument('params', 'что менять: пары ключ=значение через запятую (visible, children_visible, '
-                      'save_policy)', 'what to change: key=value pairs separated by commas (visible, '
-                      'children_visible, save_policy)')
+                      'save_policy, in_snapshot)', 'what to change: key=value pairs separated by commas (visible, '
+                      'children_visible, save_policy, in_snapshot)')
     create_ru = ('Создать приватный виртуальный диск в оперативной памяти (FAT32): файлы на нём читают и пишут все '
                  'файловые тулы по пути вида «Ъ:\\файл» или «/vol1/файл». Диск твой: видят его ты и твои тулы, с '
                  'children_visible — ещё твои потомки; живёт, пока жив ты или (с children_visible) кто-то из твоих '

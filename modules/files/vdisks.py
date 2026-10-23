@@ -28,6 +28,12 @@ from sync.atomic import Atomic
 PRIVATE = 'private'
 GLOBAL = 'global'
 SORTS = (PRIVATE, GLOBAL)
+#: Содержимое диска в снимках мира (арх §4, решённый пункт v26.52): `per_context` — по политике тел контекста съёмки
+#: (решение владельца 23.10).
+IN_SNAPSHOT = ('no', 'yes', 'per_context')
+#: ВРЕМЕННОЕ РЕШЕНИЕ ДО РЕФОРМЫ ЯДРА ПО ОБЯЗАТЕЛЬНЫМ ФУНКЦИЯМ МОДУЛЯ: кадр тома снимается под замком ядра, поэтому
+#: тома крупнее этого в снимки не попадают (только параметры).
+SNAPSHOT_LIMIT = 16 * 1024 * 1024
 SAVE_POLICIES = ('none', 'on_delete')         # periodic снят решением владельца 23.10: свежесть даёт трасса
 
 
@@ -48,6 +54,7 @@ class Volume:
     encryption: str = 'on'
     room: object = None                 # комната хозяина приватного диска — горизонт его держателей
     dump_path: str | None = None        # куда сохранить диск при удалении (save_policy=on_delete)
+    in_snapshot: str = 'no'             # едет ли содержимое в снимки мира: no / yes / per_context
 
 
 class DiskNameError(ValueError):
@@ -197,6 +204,8 @@ ACT_DELETE = 'vdisk.volume.delete'
 ACT_LIST = 'vdisk.volume.list'
 ACT_DUMP = 'vdisk.volume.dump'
 ACT_LOAD = 'vdisk.volume.load'
+ACT_CAPTURE = 'vdisk.volume.capture'
+ACT_RESTORE = 'vdisk.volume.restore'
 #: Шифр нового диска по настройке «вкл / выкл» (арх §13): вкл — умолчание либы.
 CIPHERS = {'on': 'shake256', 'off': 'off'}
 #: Метка тома FAT32 (11 знаков ASCII).
@@ -275,14 +284,14 @@ def quotas(name, sort, owner, size):
 
 
 def adopt(name, mount, library, summary, *, sort, owner, children_visible, visible, real, save_policy, dump_path,
-          encryption):
+          encryption, in_snapshot='no'):
     """Живой том (уже в карантине) → теневая копия и учёт держателей → `Volume`; гонка имени или хозяин умер —
     том сносится, ошибка."""
     room = state.CTX.kernel_get_activity_info_atomic(owner).room_id if sort == PRIVATE else None
     volume = Volume(name=name.strip(), mount=mount, library=library, sort=sort, owner=owner,
                     children_visible=children_visible, visible=visible, shading=real, save_policy=save_policy,
                     size=summary['size'], cluster=summary['cluster'], encryption=encryption, room=room,
-                    dump_path=dump_path)
+                    dump_path=dump_path, in_snapshot=in_snapshot)
     if not state.VDISKS.try_add(mount, volume):        # гонка двух создателей одного имени
         _run(ACT_DELETE, library)
         raise FileExistsError(f'a virtual disk named {name!r} already exists')
@@ -293,20 +302,23 @@ def adopt(name, mount, library, summary, *, sort, owner, children_visible, visib
 
 
 def create(name, size, *, sort, owner=None, cluster=None, encryption=None, children_visible=False, visible=True,
-           shading=False, save_policy='none', dump_path=None):
+           shading=False, save_policy='none', dump_path=None, in_snapshot='no'):
     """Создать диск (тулы, публичная функция, стартовые диски) → `(Volume, затенил ли настоящий)`."""
     settings = state.SETTINGS.vdisks
     cluster = settings.cluster if cluster is None else cluster
     encryption = settings.encryption if encryption is None else encryption
     if encryption not in CIPHERS:
         raise ValueError(f'encryption must be one of {tuple(CIPHERS)}, got {encryption!r}')
+    if in_snapshot not in IN_SNAPSHOT:
+        raise ValueError(f'in_snapshot must be one of {IN_SNAPSHOT}, got {in_snapshot!r}')
     mount, real = prepare(name, sort=sort, owner=owner, shading=shading, save_policy=save_policy,
                           dump_path=dump_path)
     quotas(name, sort, owner, size)
     library = library_name(mount)
     summary = _run(ACT_CREATE, library, size, cluster, CIPHERS[encryption], LABEL)
     volume = adopt(name, mount, library, summary, sort=sort, owner=owner, children_visible=children_visible,
-                   visible=visible, real=real, save_policy=save_policy, dump_path=dump_path, encryption=encryption)
+                   visible=visible, real=real, save_policy=save_policy, dump_path=dump_path, encryption=encryption,
+                   in_snapshot=in_snapshot)
     return volume, real
 
 
