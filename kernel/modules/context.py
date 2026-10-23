@@ -1188,6 +1188,14 @@ class ModuleContext:
     def kernel_effector_exists_atomic(self, name):
         return self._invoke(self._kernel.multimodal.kernel_effector_exists_atomic, name)
 
+    @non_atomic_door
+    def kernel_detect_content_type_or_ambiguity_non_atomic(self, chunk, extension=None):
+        return self._invoke(self._kernel.multimodal.kernel_detect_content_type_or_ambiguity_non_atomic, chunk, extension)
+
+    @async_door
+    async def kernel_detect_content_type_or_ambiguity_async(self, chunk, extension=None):
+        return await self._invoke_async(self._kernel.multimodal.kernel_detect_content_type_or_ambiguity_async, chunk, extension)
+
     @atomic_door
     def kernel_find_effectors_atomic(self, pattern, max_results=1):
         return self._invoke(self._kernel.multimodal.kernel_find_effectors_atomic, pattern, max_results)
