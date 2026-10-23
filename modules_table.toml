@@ -228,9 +228,9 @@ critical = true
 critical = true
 
 [roles.files]
-"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 ".gui/activity_settings/rights.toml" = "ed858bcb4a08691d3147d405cff133a8"
 ".gui/palettes/roles.toml" = "bd1aea0b958572f7fd038a49c6692a3b"
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/names.py" = "484c46487d05a2fdd97b752654aeec33"
 "build/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
