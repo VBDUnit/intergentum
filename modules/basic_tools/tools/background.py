@@ -37,7 +37,7 @@ async def run_in_background(tool):
 
 def _answer_after(me_activity, call_id):
     """Что легло в свою ленту после вызова (ответ мира на него) — текстом; пусто — ответа ещё нет."""
-    messages = me_activity.feed_snapshot_non_atomic().messages
+    messages = me_activity.feed.snapshot_non_atomic().messages
     ids = [message.id for message in messages]
     after = messages[ids.index(call_id) + 1:] if call_id in ids else ()
     return ' '.join(text for text in (message_text(message) for message in after) if text) or '—'

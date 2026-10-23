@@ -4,10 +4,10 @@
 `search_feed`.
 
 Монтаж — защита устройством: сообщение читается вместе с поколением, мета сверяется со списком защищённых ключей
-(`[protected].meta_keys`, `only_if_empty` — только при нуле чанков), ядро зовётся с `expected_generation`; поколение
-не совпало — честный отказ «перечитай», повтора нет. Близнецы: в своём мире — то же тело без границы комнаты; активности
+(`[protected].meta_keys`, `only_if_empty` — только при нуле чанков), правка — CAS-дверью ядра по поколению сообщения
+(ТЗ `TZ_kernel_cas`); поколение не совпало — честный отказ «перечитай», повтора нет. Близнецы: в своём мире — то же тело без границы комнаты; активности
 нет — запрос модулю в другие миры под мировым локом (К-4)."""
-from kernel.activities.errors import ActivityNotFoundError, MessageGenerationMismatchError, MessageNotFoundError
+from kernel.activities.errors import ActivityNotFoundError, MessageNotFoundError
 from kernel.activities.model import MERGE_KEEP
 from kernel.channels import RequestError
 from kernel.entities.chunks import TextChunk
@@ -46,20 +46,20 @@ def edit_local(activity, message_id, op, text, chunks):
         message = ctx.kernel_get_message_atomic(activity.id, message_id)
     except (MessageNotFoundError, ActivityNotFoundError):
         return False, texts.refusal('no_message', target=activity.id.value, message=message_id.value)
-    generation = ctx.kernel_get_generation_atomic(message)
+    generation = message.generation_atomic()
     key = protected_key(message)
     if key is not None:
         return False, texts.refusal('protected', key=key)
     try:
         if op == OP_DELETE:
-            ctx.kernel_remove_message_atomic(activity.id, message_id, expected_generation=generation)
+            if not message.cas_remove_atomic(generation):
+                return False, texts.refusal('generation_changed')
             return True, texts.text('removed', message=message_id.value)
         parts = ((TextChunk(text),) if text else ()) + tuple(chunks or ())
-        ctx.kernel_replace_message_content_atomic(activity.id, message_id, Message(parts), MERGE_KEEP,
-                                                  expected_generation=generation)
+        if not ctx.kernel_cas_replace_message_content_atomic(generation, activity.id, message_id, Message(parts),
+                                                             MERGE_KEEP):
+            return False, texts.refusal('generation_changed')
         return True, texts.text('replaced', message=message_id.value)
-    except MessageGenerationMismatchError:
-        return False, texts.refusal('generation_changed')
     except (MessageNotFoundError, ActivityNotFoundError):
         return False, texts.refusal('no_message', target=activity.id.value, message=message_id.value)
 

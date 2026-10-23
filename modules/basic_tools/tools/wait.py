@@ -145,7 +145,7 @@ async def wait_for(me_activity, target, total, *, progress_id=None, already=0, w
         stopwatch = state.CTX.kernel_create_stopwatch_atomic(remaining)
         interval = state.SETTINGS.wait.progress_interval_sec
         if progress_id is None:
-            progress_id = me_activity.add_message_atomic(mark(me_activity, progress_text(target.id, already, total)))
+            progress_id = me_activity.feed.add_message_atomic(mark(me_activity, progress_text(target.id, already, total)))
         while True:
             quantum = interval if remaining is None else min(interval, max(0, remaining - stopwatch.elapsed))
             slice_watch = state.CTX.kernel_create_stopwatch_atomic(quantum if quantum > 0 else interval)
@@ -160,7 +160,7 @@ async def wait_for(me_activity, target, total, *, progress_id=None, already=0, w
                 waiting.event.clear()
             if remaining is not None and stopwatch.expired:
                 return texts.text('timed_out', target=target.id.value, seconds=int(total))
-            me_activity.replace_message_content_atomic(
+            me_activity.feed.replace_message_content_atomic(
                 progress_id, Message((TextChunk(progress_text(target.id, already + stopwatch.elapsed, total)),)), MERGE_KEEP)
     finally:
         unregister(waiting)
