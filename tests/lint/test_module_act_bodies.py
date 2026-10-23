@@ -11,6 +11,8 @@ from tools.lint import core, run
 
 HEADER = '# SPDX-License-Identifier: Apache-2.0\n# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)\n'
 WORLD = 'import socket\n\n\ndef body(path):\n    with open(path, "rb") as f:\n        return socket, f.read()\n'
+SEGMENT = 'from sync.shared_memory import SharedSegment\n\n\ndef body(name):\n    return SharedSegment, name\n'
+STORE = 'import importlib\n\n\ndef body():\n    return importlib.import_module("kernel.acts.builtin.global.store")\n'
 OTHERS = 'import importlib\nimport json\nimport threading\n\n\ndef body(text):\n    return importlib, threading, json.loads(text)\n'
 
 
@@ -41,3 +43,11 @@ class ModuleActBodiesLintTest(FmaosTestCase):
         rules = self._rules('modules/demo/acts/other.py', OTHERS)
         for rule in ('dynamic_import', 'json_outside_protocol', 'bare_thread_primitives'):
             self.assertIn(rule, rules)
+
+    def test_shared_memory_is_legal_only_in_act_bodies(self):
+        self.assertNotIn('globals_segment_outside_acts', self._rules('modules/demo/acts/host.py', SEGMENT))
+        for rel in ('modules/demo/vdisks.py', 'modules/demo/tools/host.py'):
+            self.assertIn('globals_segment_outside_acts', self._rules(rel, SEGMENT), rel)
+
+    def test_kernel_globals_store_stays_closed_to_act_bodies(self):
+        self.assertIn('globals_segment_outside_acts', self._rules('modules/demo/acts/store.py', STORE))
