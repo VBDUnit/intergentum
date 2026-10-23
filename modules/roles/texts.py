@@ -23,6 +23,8 @@ BANK = {
     'found_none': 'No agent of your room has the role {role}.',
     'refused_role': 'The role was not set: {reason}',
     'refused_params': 'The params argument is not valid: {reason}. Give a YAML mapping, one «name: value» per line.',
+    'refused_additional': 'The additional_roles argument is not valid: {reason}. Give one role name, or a YAML list '
+                          'of role names, one «- name» per line.',
     'refused_target': 'The target activity id {target} is not valid: {reason}',
     'refused_gone': 'There is no live activity {target}.',
     'refused_not_agent': 'The activity {target} is not an agent: roles are set only on agents.',

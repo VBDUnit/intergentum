@@ -42,9 +42,13 @@ async def on_assign_request(request):
     params = payload.get('params')
     if params is not None and not isinstance(params, dict):
         raise ValueError(f'поле «params» запроса {kind} — словарь')
+    additional = payload.get('additional') or []
+    if not isinstance(additional, list) or not all(isinstance(item, str) for item in additional):
+        raise ValueError(f'поле «additional» запроса {kind} — список строк')
     try:
         done = await install.set_async(state.CTX, target.id, payload.get('role'), params,
-                                       author=_identifier(payload, 'author', kind), if_changed=True)
+                                       author=_identifier(payload, 'author', kind), if_changed=True,
+                                       additional=tuple(additional))
     except RoleBuildError as error:
         return {'found': True, 'error': str(error)}
     return {'found': True, 'name': done.name, 'path': done.path, 'changed': done.changed}

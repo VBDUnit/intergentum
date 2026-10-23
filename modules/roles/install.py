@@ -31,13 +31,15 @@ def _meta(message, key):
     return value if found else None
 
 
-async def set_async(ctx, activity_id, role, params=None, *, author=None, if_changed=False):
-    """Собрать роль и поставить её активности одной операцией → `Installed`; не роль — `RoleBuildError`.
-    `if_changed` — идемпотентное назначение (канон v26.69): та же роль (путь) с теми же параметрами уже стоит — ничего
+async def set_async(ctx, activity_id, role, params=None, *, author=None, if_changed=False, additional=()):
+    """Собрать роль (с доп-ролями) и поставить её активности одной операцией → `Installed`; не роль —
+    `RoleBuildError`. Пачки доп-ролей — под своими `role_filepath`, поэтому та же замена по ключу снимает и их: смена
+    основной роли без доп-ролей оставляет агента без прежних (решение архитектора 23.10). `if_changed` — идемпотентное
+    назначение (канон v26.69): та же роль (путь) с теми же параметрами и тем же составом доп-ролей уже стоит — ничего
     не делать. Сравнение и замена — не одна операция: параллельная смена между ними даст замену или пропуск, но не
     смесь наборов — замена неделима."""
-    built = await assemble.build_async(ctx, role, params, author=author)
-    if if_changed and current(ctx, activity_id) == (built.name, built.path, built.params):
+    built = await assemble.build_async(ctx, role, params, author=author, additional=additional)
+    if if_changed and current(ctx, activity_id) == (built.name, built.path, built.params, built.additional):
         return Installed(built.name, built.path, False)
     ctx.kernel_replace_messages_by_meta_atomic(activity_id, KEY_PATH, built.messages, False, insert_at=0)
     return Installed(built.name, built.path, True)
@@ -49,12 +51,13 @@ def remove(ctx, activity_id):
 
 
 def current(ctx, activity_id):
-    """`(имя, путь, параметры)` роли активности или `None`."""
+    """`(имя, путь, параметры, пути доп-ролей)` роли активности или `None`; основная пачка — первой в ленте."""
     found = ctx.kernel_find_messages_atomic(activity_id, KEY_PATH, None, False)
     if not found:
         return None
     _message_id, message = found[0]
-    return _meta(message, KEY_NAME), _meta(message, KEY_PATH), _meta(message, assemble.PARAMS_KEY)
+    return (_meta(message, KEY_NAME), _meta(message, KEY_PATH), _meta(message, assemble.PARAMS_KEY),
+            tuple(_meta(message, assemble.ADDITIONAL_KEY) or ()))
 
 
 def identify(ctx, activity_id):

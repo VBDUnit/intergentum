@@ -48,6 +48,14 @@
 - bootstrap (`837d74b`): корневой агент рождается с набором роли — `roles_build` до создания комнаты, набор + задача
   одной операцией; табель — bootstrap критический с md5 (`53d59bb`).
 
+**Дозаход 23.10 (решения архитектора)**
+- Доп-роли (арх §8, v26.53-d): аргумент `additional_roles` у `set_role`, `assign_role`, `assign_role_interroom`,
+  `create_agent`, `create_agent_extended`, у `roles_build` / `roles_set` и в запросе `roles.assign`; одно имя строкой или
+  YAML-список. От доп-роли — только права и запреты (и `additionalmessages` их тулов без повторов), каждая пачка под
+  своим `role_filepath`; основная пачка первой; смена и снятие роли снимают все пачки (решение 23.10, вариант а);
+  повтор с тем же составом — «уже такая» (ключ `roles.additional` на основной пачке); смертельная триада — по
+  объединению прав. Не роль среди доп-ролей — отказ всей установке.
+
 **Регламенты:** навык `modules` — таблица служебных субкаталогов, договор `.gui`, разметка `#@` (`45e99d7`); GIL и
 концепт 110 (`fceda8c`, `1fcaf3d`).
 
@@ -93,7 +101,7 @@
 ## Новые имена
 
 - Ядро: `kernel_get_template_data_names_non_atomic` (К-3), `kernel_dump_strict_yaml_non_atomic` (К-2), параметры К-1.
-- Роли: `roles_find_by` (по ТЗ), обработчики `roles.assign`/`roles.revoke`, ключи `roles.params`, `roles.task`, код
+- Роли: `roles_find_by` (по ТЗ), обработчики `roles.assign`/`roles.revoke`, ключи `roles.params`, `roles.task`, `roles.additional`, аргумент `additional_roles`, код
   `roles.duplicate_role_name`.
 - Распознаватель: `recognizer_parse_right`. Инференс: `inference_get_provider_count`, `inference_get_provider_list`,
   код `inference.recognizer_unavailable`.

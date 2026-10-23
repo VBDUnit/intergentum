@@ -13,7 +13,8 @@ from kernel.channels import RequestError
 from kernel.entities.activity import AgentActivity
 from modules.roles import catalog, install, state, texts
 from modules.roles.build.errors import RoleBuildError
-from modules.roles.tools.common import argument, local_target, me, noop_answer, parse_params, parse_target
+from modules.roles.tools.common import (ADDITIONAL_ARGUMENT, argument, local_target, me, noop_answer, parse_additional,
+                                       parse_params, parse_target)
 
 GROUP = 'roles'
 TIMEOUT = 600
@@ -31,16 +32,17 @@ CONTEXT_ARGUMENT = argument('context', 'зачем', 'what for', optional=True)
 
 # --- общие тела пар ---
 
-async def _assign(target_id, role, params, *, interroom):
+async def _assign(target_id, role, params, additional, *, interroom):
     ctx, me_activity = state.CTX, me()
     target, refusal = await local_target(target_id, me_activity, interroom=interroom)
     if refusal is not None:
         return refusal
     if target is None:
         return await _far(ASSIGN_KIND, {'target': target_id.value, 'role': role, 'params': params,
-                                        'author': me_activity.id.value}, target_id)
+                                        'additional': list(additional), 'author': me_activity.id.value}, target_id)
     try:
-        done = await install.set_async(ctx, target.id, role, params, author=me_activity.id, if_changed=True)
+        done = await install.set_async(ctx, target.id, role, params, author=me_activity.id, if_changed=True,
+                                       additional=additional)
     except RoleBuildError as error:
         return await texts.say(ctx, 'refused_role', reason=error)
     return await _assigned_answer(me_activity, done.name, target.id.value, done.changed)
@@ -101,14 +103,17 @@ async def list_roles(search_working_dir=None, context=None):
     return '\n'.join(lines) if lines else await texts.say(state.CTX, 'roles_none')
 
 
-async def set_role(role, params=None):
+async def set_role(role, params=None, additional_roles=None):
     ctx, me_activity = state.CTX, me()
     values, refusal = await parse_params(params)
     if refusal is not None:
         return refusal
+    additional, refusal = await parse_additional(additional_roles)
+    if refusal is not None:
+        return refusal
     try:
         done = await install.set_async(ctx, me_activity.emitter_id, role, values, author=me_activity.id,
-                                       if_changed=True)
+                                       if_changed=True, additional=additional)
     except RoleBuildError as error:
         return await texts.say(ctx, 'refused_role', reason=error)
     if done.changed:
@@ -116,22 +121,25 @@ async def set_role(role, params=None):
     return noop_answer(me_activity, await texts.say(ctx, 'set_same', role=done.name))
 
 
-async def assign_role(target_activity_id, role, params=None):
-    return await _assign_body(target_activity_id, role, params, interroom=False)
+async def assign_role(target_activity_id, role, params=None, additional_roles=None):
+    return await _assign_body(target_activity_id, role, params, additional_roles, interroom=False)
 
 
-async def assign_role_interroom(target_activity_id, role, params=None):
-    return await _assign_body(target_activity_id, role, params, interroom=True)
+async def assign_role_interroom(target_activity_id, role, params=None, additional_roles=None):
+    return await _assign_body(target_activity_id, role, params, additional_roles, interroom=True)
 
 
-async def _assign_body(target_text, role, params, *, interroom):
+async def _assign_body(target_text, role, params, additional_roles, *, interroom):
     target_id, refusal = await parse_target(target_text)
     if refusal is not None:
         return refusal
     values, refusal = await parse_params(params)
     if refusal is not None:
         return refusal
-    return await _assign(target_id, role, values, interroom=interroom)
+    additional, refusal = await parse_additional(additional_roles)
+    if refusal is not None:
+        return refusal
+    return await _assign(target_id, role, values, additional, interroom=interroom)
 
 
 async def remove_role(context=None):
@@ -206,14 +214,15 @@ TOOLS = (
            CONTEXT_ARGUMENT), external=True),
     _tool('set_role', set_role, 'Сменить роль себе: прежняя снимается целиком, ставится указанная.',
           'Change your own role: the previous one is removed entirely, the given one is set.',
-          (ROLE_ARGUMENT, PARAMS_ARGUMENT), external=True),
+          (ROLE_ARGUMENT, PARAMS_ARGUMENT, ADDITIONAL_ARGUMENT), external=True),
     _tool('assign_role', assign_role, 'Сменить роль другому агенту своей комнаты.',
-          'Change the role of another agent of your room.', (TARGET_ARGUMENT, ROLE_ARGUMENT, PARAMS_ARGUMENT),
+          'Change the role of another agent of your room.',
+          (TARGET_ARGUMENT, ROLE_ARGUMENT, PARAMS_ARGUMENT, ADDITIONAL_ARGUMENT),
           external=True, meta=ONLY_DIRECT),
     _tool('assign_role_interroom', assign_role_interroom,
           'Сменить роль агенту любой комнаты любого мира дерева.',
           'Change the role of an agent of any room of any world of the tree.',
-          (TARGET_ARGUMENT, ROLE_ARGUMENT, PARAMS_ARGUMENT), external=True, meta=ONLY_DIRECT),
+          (TARGET_ARGUMENT, ROLE_ARGUMENT, PARAMS_ARGUMENT, ADDITIONAL_ARGUMENT), external=True, meta=ONLY_DIRECT),
     _tool('remove_role', remove_role, 'Снять свою роль (права роли уходят, делегированные остаются).',
           'Remove your own role (the role rights go away, delegated rights stay).', (CONTEXT_ARGUMENT,)),
     _tool('revoke_role', revoke_role, 'Снять роль другого агента своей комнаты.',

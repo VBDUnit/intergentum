@@ -20,7 +20,7 @@ from kernel.tools import ToolArgument
 from modules.roles import rolefile, state, texts
 from modules.roles.build import assemble
 from modules.roles.build.errors import RoleBuildError
-from modules.roles.tools.common import answer, argument, me
+from modules.roles.tools.common import ADDITIONAL_ARGUMENT, answer, argument, me, parse_additional
 
 TIMEOUT = 600
 TASK_KEY = 'roles.task'
@@ -41,6 +41,7 @@ ARGUMENTS = (
                  optional=True),
     argument('generation_params', 'параметры генерации построчно key=value', 'generation parameters, key=value per line',
              optional=True),
+    ADDITIONAL_ARGUMENT,
 )
 EXTRA_RIGHTS = argument('extra_rights', 'доп-права списком в формате прав файла роли (слабые)',
                         'extra rights as a list in the role file right format (weak)')
@@ -141,11 +142,14 @@ async def adjust_async(ctx, agent_id, changes):
     return None
 
 
-async def _create(role, task, provider, model, attachments, generation_params, extra_text=None):
+async def _create(role, task, provider, model, attachments, generation_params, additional_roles, extra_text=None):
     ctx, me_activity = state.CTX, me()
     params, refusal = parse_generation_params(generation_params)
     if refusal is not None:
         return await texts.say(ctx, 'refused_generation_params', reason=refusal)
+    additional, refusal = await parse_additional(additional_roles)
+    if refusal is not None:
+        return refusal
     extra = None
     if extra_text is not None:
         rights_list, refusal = parse_extra_rights(ctx, extra_text)
@@ -154,7 +158,8 @@ async def _create(role, task, provider, model, attachments, generation_params, e
         extra = await assemble.extra_rights_async(ctx, rights_list, author=me_activity.id)
     existing = _existing_child(ctx, me_activity)
     try:
-        built = await assemble.build_async(ctx, role, {'task': task} if task else None, author=me_activity.id)
+        built = await assemble.build_async(ctx, role, {'task': task} if task else None, author=me_activity.id,
+                                           additional=additional)
     except RoleBuildError as error:
         return await texts.say(ctx, 'refused_role', reason=error)
     task_text = await task_text_async(ctx, built, task) if task else None
@@ -184,13 +189,15 @@ async def task_text_async(ctx, built, task):
     return await texts.say(ctx, 'start') if built.task_in_prose else task
 
 
-async def create_agent(role, task=None, provider=None, model=None, attachments=(), generation_params=None):
-    return await _create(role, task, provider, model, attachments, generation_params)
+async def create_agent(role, task=None, provider=None, model=None, attachments=(), generation_params=None,
+                       additional_roles=None):
+    return await _create(role, task, provider, model, attachments, generation_params, additional_roles)
 
 
 async def create_agent_extended(role, extra_rights, task=None, provider=None, model=None, attachments=(),
-                                generation_params=None):
-    return await _create(role, task, provider, model, attachments, generation_params, extra_rights)
+                                generation_params=None, additional_roles=None):
+    return await _create(role, task, provider, model, attachments, generation_params, additional_roles,
+                         extra_rights)
 
 
 DESCRIPTION = {

@@ -30,6 +30,9 @@ ADDITIONAL = 'additionalmessages'
 #: Параметры, с которыми роль собрана (полулокальный ключ модуля): «та же роль с теми же параметрами» — повтор
 #: назначения ничего не делает (идемпотентность `assign_role`, канон v26.69).
 PARAMS_KEY = 'roles.params'
+#: Доп-роли установки (полулокальный ключ модуля, на сообщениях основной пачки): пути файлов по порядку — «та же роль»
+#: значит и тот же состав доп-ролей.
+ADDITIONAL_KEY = 'roles.additional'
 ONLY_DIRECT = 'only_direct_resolution'
 INVALID = 'roles.role_file_invalid'
 UNKNOWN_TOOL = 'roles.unknown_tool_in_role'
@@ -47,6 +50,7 @@ class RoleSet:
     params: dict
     task_in_prose: bool
     messages: tuple
+    additional: tuple = ()
 
 
 def _notify(ctx, code, text, **fields):
@@ -70,10 +74,13 @@ async def _prose_async(ctx, role, path, params):
     return await ctx.kernel_render_text_async(prose, params, _PROSE_KEEP)
 
 
-def _message(text, kind, role_name, path, params, author):
+def _message(text, kind, role_name, path, *, params, author, additional=None):
     message = Message((TextChunk(text),), author=author)
     message.meta.set_many(AREA_GLOBAL, [('type', kind), ('compress.disable', 1), ('no_forward', True)])
-    message.meta.set_many(AREA_SEMILOCAL, [('role', role_name), ('role_filepath', path), (PARAMS_KEY, params)])
+    pairs = [('role', role_name), ('role_filepath', path), (PARAMS_KEY, params)]
+    if additional is not None:
+        pairs.append((ADDITIONAL_KEY, list(additional)))
+    message.meta.set_many(AREA_SEMILOCAL, pairs)
     return message
 
 
@@ -130,8 +137,9 @@ async def _rights_async(ctx, rights_list, source_name, path, missing_owners):
     return out
 
 
-async def build_async(ctx, role, params=None, *, author=None):
-    """Аргумент «роль» (имя или абсолютный путь) и параметры рендера → `RoleSet`; не роль — `RoleBuildError`."""
+async def build_async(ctx, role, params=None, *, author=None, additional=()):
+    """Аргумент «роль» (имя или абсолютный путь), параметры рендера и доп-роли → `RoleSet`; не роль (основная или любая
+    доп-) — `RoleBuildError`."""
     if params is not None and not isinstance(params, dict):
         raise RoleBuildError('the role parameters are a dictionary «name → value»')
     settings = state.SETTINGS
@@ -140,19 +148,50 @@ async def build_async(ctx, role, params=None, *, author=None):
     prose = await _prose_async(ctx, parsed, path, params)
     state.CATALOG = await catalog.scan_async(ctx, True)  # резолвер анонсов ролей берёт готовое (060)
     state.PROVIDERS = providers.collect(ctx)            # и резолвер ключей провайдеров (060)
-    built = await _rights_async(ctx, parsed.tools, parsed.name, path, set())
-    if settings.taboo.deny_lethal_triad and built.kept_by_tool:
-        _check_triad(parsed.name, built.kept_by_tool)
+    missing = set()
+    built = await _rights_async(ctx, parsed.tools, parsed.name, path, missing)
+    extras = []
+    for extra_path, extra in await _extras_async(ctx, additional, path):
+        extras.append((extra_path, extra, await _rights_async(ctx, extra.tools, extra.name, extra_path, missing)))
+    if settings.taboo.deny_lethal_triad:
+        kept = {(parsed.name, tool): value for tool, value in built.kept_by_tool.items()}
+        for _extra_path, extra, extra_built in extras:
+            kept.update(((extra.name, tool), value) for tool, value in extra_built.kept_by_tool.items())
+        if kept:
+            _check_triad(parsed.name, kept)
+    extra_paths = tuple(extra_path for extra_path, _extra, _built in extras)
     texts = built.texts + [rights.deny_text(ctx, name) for name in parsed.deny]
-    messages = [_message(text, TYPE_TOOL, parsed.name, path, params, author) for text in texts]
-    messages.append(_message(prose, TYPE_SYSTEM, parsed.name, path, params, author))
-    messages.extend(_message(text, TYPE_SYSTEM, parsed.name, path, params, author) for text in built.additional)
+    main = dict(params=params, author=author, additional=extra_paths)
+    messages = [_message(text, TYPE_TOOL, parsed.name, path, **main) for text in texts]
+    messages.append(_message(prose, TYPE_SYSTEM, parsed.name, path, **main))
+    messages.extend(_message(text, TYPE_SYSTEM, parsed.name, path, **main) for text in built.additional)
+    seen = list(built.additional)
+    for extra_path, extra, extra_built in extras:
+        # Доп-роль — только права и запреты (проза — нет: идентичность одна, арх §8 v26.53-d), своей пачкой.
+        pack = dict(params={}, author=author)
+        texts = extra_built.texts + [rights.deny_text(ctx, name) for name in extra.deny]
+        messages.extend(_message(text, TYPE_TOOL, extra.name, extra_path, **pack) for text in texts)
+        fresh = [item for item in extra_built.additional if item not in seen]
+        seen.extend(fresh)
+        messages.extend(_message(text, TYPE_SYSTEM, extra.name, extra_path, **pack) for text in fresh)
     tokens, _uncounted = ctx.kernel_get_messages_tokens_non_atomic(messages)
     if tokens > settings.grouping.token_budget:
         _notify(ctx, OVERFLOW, f'набор роли {parsed.name} — {tokens} токенов, больше бюджета '
                                f'[grouping].token_budget = {settings.grouping.token_budget}', role=parsed.name,
                 tokens=tokens)
-    return RoleSet(parsed.name, path, params, parsed.task_in_prose, tuple(messages))
+    return RoleSet(parsed.name, path, params, parsed.task_in_prose, tuple(messages), extra_paths)
+
+
+async def _extras_async(ctx, additional, main_path):
+    """Доп-роли по порядку без повторов (по пути файла) и без основной → кортеж `(путь, разбор)`; не роль —
+    `RoleBuildError` всей установке."""
+    out, seen = [], {main_path}
+    for item in additional or ():
+        found = await locate_async(ctx, item)
+        if found[0] not in seen:
+            seen.add(found[0])
+            out.append(found)
+    return tuple(out)
 
 
 @dataclasses.dataclass(frozen=True)

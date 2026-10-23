@@ -20,6 +20,12 @@ def argument(name, ru, en, *, optional=False):
     return ToolArgument(name, 'text', {'ru': ru, 'en': en}, optional=optional)
 
 
+#: Доп-роли установки (арх модуля §8, v26.53-d): у тулов смены роли и создания агента.
+ADDITIONAL_ARGUMENT = argument('additional_roles', 'доп-роли: имя или YAML-список имён — от них только права и запреты',
+                               'additional roles: a name or a YAML list of names — only their rights and denials are '
+                               'taken', optional=True)
+
+
 def me():
     """Своя инструментальная активность (живой объект ядра)."""
     return state.CTX.kernel_get_current_activity_atomic()
@@ -36,6 +42,25 @@ async def parse_params(text):
     if len(documents) != 1 or not isinstance(documents[0], dict):
         return None, await texts.say(state.CTX, 'refused_params', reason='not a mapping')
     return documents[0], None
+
+
+async def parse_additional(text):
+    """Аргумент `additional_roles` (одно имя или путь строкой либо строгий YAML-список «- имя» построчно) →
+    `(кортеж | (), отказ | None)`."""
+    if text is None or not text.strip():
+        return (), None
+    if '\n' not in text.strip() and not text.strip().startswith('-'):
+        return (text.strip(),), None
+    try:
+        documents = state.CTX.kernel_parse_strict_yaml_non_atomic(text)
+    except ValueError as error:
+        return (), await texts.say(state.CTX, 'refused_additional', reason=error)
+    value = documents[0] if len(documents) == 1 else None
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
+        return (), await texts.say(state.CTX, 'refused_additional', reason='not a role name or a list of role names')
+    return tuple(item.strip() for item in value), None
 
 
 async def parse_target(text):

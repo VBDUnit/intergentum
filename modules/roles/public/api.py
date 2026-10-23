@@ -33,15 +33,15 @@ async def roles_list(search_working_dir):
                  for entry in found.roles)
 
 
-async def roles_build(role, params=None):
+async def roles_build(role, params=None, additional_roles=None):
     """Набор сообщений роли, не ставя его (ТЗ §2.6): кортеж свободных сообщений «права и запреты → проза →
-    additionalmessages»; не роль — `RoleBuildError` с причиной."""
-    return (await assemble.build_async(state.CTX, role, params)).messages
+    additionalmessages», затем пачки доп-ролей (права и запреты); не роль — `RoleBuildError` с причиной."""
+    return (await assemble.build_async(state.CTX, role, params, additional=additional_roles or ())).messages
 
 
-async def roles_set(activity_id, role, params=None):
-    """Собрать роль и поставить её активности одной операцией ядра → `(имя, путь)`."""
-    installed = await install.set_async(state.CTX, activity_id, role, params)
+async def roles_set(activity_id, role, params=None, additional_roles=None):
+    """Собрать роль (с доп-ролями) и поставить её активности одной операцией ядра → `(имя, путь)`."""
+    installed = await install.set_async(state.CTX, activity_id, role, params, additional=additional_roles or ())
     return installed.name, installed.path
 
 
@@ -73,7 +73,8 @@ FUNCTIONS = (
      'названия, описание); коллизия двух модулей — адрес «модуль:имя».'),
     ('roles_build', roles_build, FUNCTION_ASYNC,
      'Собрать набор сообщений роли (по имени или абсолютному пути), не ставя его: кортеж свободных сообщений — права '
-     'и запреты, проза роли, additionalmessages тулов; params — данные рендера прозы (task и др.).'),
+     'и запреты, проза роли, additionalmessages тулов, затем права и запреты доп-ролей additional_roles (список '
+     'имён или путей; проза доп-ролей не ставится); params — данные рендера прозы (task и др.).'),
     ('get_tool_description_variable_value', describe.get_tool_description_variable_value, FUNCTION_NON_ATOMIC,
      'Резолвер подстановок в описаниях тулов модуля ролей (конвенция 060): role_announces — роли, разрешённые '
      'ограничением аргумента role права, адрес и описание.'),
@@ -81,7 +82,8 @@ FUNCTIONS = (
       for name, function in gui.FUNCTIONS),
     ('roles_set', roles_set, FUNCTION_ASYNC,
      'Собрать роль (имя или абсолютный путь в папке модуля) и поставить её активности одной атомарной операцией: '
-     'все сообщения прежней роли заменяются набором → (имя, путь).'),
+     'все сообщения прежней роли (и её доп-ролей) заменяются набором; additional_roles — доп-роли (только права '
+     'и запреты) → (имя, путь).'),
     ('roles_remove', roles_remove, FUNCTION_ATOMIC,
      'Снять роль активности одной операцией → было ли что снимать; права extended_tool не трогаются.'),
     ('roles_identify', roles_identify, FUNCTION_ATOMIC,
