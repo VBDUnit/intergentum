@@ -78,7 +78,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "ec85ee32fd9663e1c173f33550d20b06"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "99efaa5acd7919881a43e67b6a49d905"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "184f8c3523f81bfbb403d05b285aeecf"
-"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "7add4982d27df807bf09d5d36a52aaaa"
+"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "4b31534b5ab4fe032a81a3a020dc2fd7"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "7396268dc0b5ff4ab4d5cba14e7f2840"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "8c75fbcec682fec4aff28bd4850a8fa2"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "2fa34b132837ce3158b16075780991cb"
@@ -646,4 +646,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "v26.83: решение архитектора 23.10 — GUI выдаёт себе права сам через публичную функцию модуля ролей roles_set_tool_grant по обязательной процедуре (тул — доверенный детерминированный код): на свои тулы ([rights].tools) и на тулы модулей из .gui/rights/, сила — [rights].strength; §5 — прежнее «поднявший GUI не может дать человеку больше своего» заменено описанием по факту"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.84: решение архитектора 23.10 — roles_set_tool_grant(..., extended=False): сила права только аргументом (мета extended_tool), не текстом grant_spec"
 files = 153
