@@ -101,6 +101,7 @@ kernel_function = [
     "kernel_discard_effector_atomic",
     "kernel_discard_tool_atomic",
     "kernel_drop_quarantine_atomic",
+    "kernel_edit_distance_atomic",
     "kernel_effector_exists_atomic",
     "kernel_emit_atomic",
     "kernel_emit_lazy_atomic",
@@ -215,6 +216,7 @@ kernel_function = [
     "kernel_load_modules_non_atomic",
     "kernel_mark_block_corrupted_atomic",
     "kernel_mark_chunk_corrupted_atomic",
+    "kernel_match_wildcard_atomic",
     "kernel_materialize_snapshot_async",
     "kernel_module_exists_atomic",
     "kernel_normalize_type_hint_atomic",
@@ -299,6 +301,7 @@ kernel_function = [
     "kernel_spawn_task_non_atomic",
     "kernel_start_broadcast_atomic",
     "kernel_stop_tool_executions_of_atomic",
+    "kernel_string_similarity_atomic",
     "kernel_subscribe_atomic",
     "kernel_take_deferred_files_atomic",
     "kernel_tool_exists_atomic",
@@ -2031,7 +2034,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 324
+kernel_function = 327
 kernel_class = 30
 global_variable = 5
 act = 132
@@ -2045,4 +2048,4 @@ meta_key = 83
 setting = 439
 notification = 209
 module = 43
-conflicts = 39
+conflicts = 42
