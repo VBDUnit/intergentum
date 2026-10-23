@@ -175,7 +175,7 @@ async def recv_begin(ws_talon, *, quarantine):
 async def _step(ws, fn, *args, sanity):
     """Шаг в пуле; веб-сокет закрыли, пока шаг шёл (дедлайна нет — ждём, пока живо), — «закрыт», как у сокета."""
     try:
-        return await run_blocking(fn, *args, sanity=sanity)
+        return await run_blocking(fn, *args, sanity=sanity, quantum=resources.IDLE_QUANTUM)
     except WaitExhaustedError:
         if not ws.alive():
             raise ConnectionAbortedError('веб-сокет закрыт, пока шёл шаг') from None

@@ -152,7 +152,7 @@ def _read_sanity(connection):
 async def _step(connection, fn, *args, sanity):
     """Шаг в пуле; соединение закрыли, пока шаг шёл (дедлайна нет — ждём, пока живо), — «закрыто», как у сокета."""
     try:
-        return await run_blocking(fn, *args, sanity=sanity)
+        return await run_blocking(fn, *args, sanity=sanity, quantum=resources.IDLE_QUANTUM)
     except WaitExhaustedError:
         if not connection.alive():
             raise ConnectionAbortedError('соединение закрыто, пока шёл шаг') from None

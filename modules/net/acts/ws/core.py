@@ -15,6 +15,7 @@ import socket
 import time
 
 from kernel.acts.errors import ActRefusedValueError
+from modules.net.acts.resources import IDLE_QUANTUM
 from modules.net.lib import httpwire
 from sync.base import deadline_sanity, holders_alive_sanity
 from sync.locks import Lock
@@ -46,7 +47,7 @@ class WebSocket:
         self.owner_activity = owner_activity
         self.connection = connection             # соединение HTTP-сервера, отдавшее сокет (для счёта потолка)
         self.sock = None
-        self.attached = Mailbox(f'net.ws.{self.id}.attached')
+        self.attached = Mailbox(f'net.ws.{self.id}.attached', quantum=IDLE_QUANTUM)
         self.closed = False
         self.close_sent = False
         self.reading = False

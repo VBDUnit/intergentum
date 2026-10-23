@@ -11,6 +11,7 @@ import socket
 import time
 
 from kernel.acts.errors import ActRefusedValueError
+from modules.net.acts.resources import IDLE_QUANTUM
 from sync.atomic import Atomic
 from sync.base import holders_alive_sanity
 from sync.locks import Lock
@@ -140,7 +141,7 @@ class TcpListener:
         self.owner_module = owner_module
         self.owner_activity = owner_activity
         self.tls = None
-        self.incoming = Mailbox(f'net.tcp.{self.id}.incoming')
+        self.incoming = Mailbox(f'net.tcp.{self.id}.incoming', quantum=IDLE_QUANTUM)
         self.connections = {}
         self._connections_lock = Lock(f'net.tcp.{self.id}.connections', floor_check=False)
         self.closed = False
