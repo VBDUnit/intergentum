@@ -31,8 +31,16 @@ SRC_040 = 'architecture_040_kernel §2 (декоратор atomic_operation; З-
 SRC_000_TODO = 'architecture_000_overview TODO «линтер вызовов по контекстам»'
 SRC_ENTITIES = 'architecture_000_overview §«Контракт модуль ↔ ядро» (живые объекты; вердикт 1.7: методы сущностей носят класс операции)'
 #: Файлы живых сущностей ядра, чьи публичные методы — операции и носят постфикс класса (вердикт 1.7).
-#: `Meta` — структура данных как коллекции слоя 006, без постфиксов (вердикт 1.7, вариант «а»); `Feed` приватна.
-ENTITY_FILES = ('kernel/entities/chunks.py', 'kernel/entities/message.py', 'kernel/entities/activity.py')
+#: `Meta` — структура данных как коллекции слоя 006, без постфиксов (вердикт 1.7, вариант «а»). Лента наружу — вид
+#: `FeedView` (ТЗ `TZ_kernel_cas` §2, решение архитектора 23.10); хранилище `Feed` приватно и не проверяется.
+ENTITY_FILES = ('kernel/entities/chunks.py', 'kernel/entities/message.py', 'kernel/entities/activity.py',
+                'kernel/entities/feed.py')
+#: Приватные классы в файлах сущностей: внутренние хранилища ядра, у модулей их нет.
+PRIVATE_ENTITY_CLASSES = frozenset(('Feed',))
+SRC_CAS = ('TZ_kernel_cas §3 (решение архитектора 23.10: семейство cas_ — двери kernel_cas_* и методы cas_*, '
+           'первым аргументом ожидаемое поколение меняемого объекта)')
+#: Имя первого параметра CAS-операции: поколение того объекта, который она меняет.
+CAS_EXPECTED = 'expected_generation'
 
 
 def _kernel_funcs(unit):
@@ -177,6 +185,8 @@ def _entity_methods(unit):
             continue
         if any(name in ('dataclass', 'dataclasses.dataclass') for name in decorator_names(node)):
             continue                      # снимки, карточки, параметры — значения, не живые сущности
+        if node.name in PRIVATE_ENTITY_CLASSES:
+            continue
         for member in node.body:
             if not isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -206,6 +216,43 @@ def _check_entity_method_postfix(unit):
         if postfix_of(method.name) is None:
             out.append(Violation(unit.rel, method.lineno, method.col_offset, RULE_ENTITY_METHOD_POSTFIX,
                                  f'{cls.name}.{method.name}'))
+    return out
+
+
+def _all_functions(unit):
+    for node in ast.walk(unit.tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node
+
+
+def _is_cas_name(name):
+    return name.startswith('kernel_cas_') or name.startswith('cas_')
+
+
+def _positional(func):
+    names = [arg.arg for arg in func.args.posonlyargs + func.args.args]
+    return names[1:] if names and names[0] == 'self' else names
+
+
+def _check_cas_first_parameter(unit):
+    out = []
+    for func in _all_functions(unit):
+        if not _is_cas_name(func.name):
+            continue
+        params = _positional(func)
+        if not params or params[0] != CAS_EXPECTED:
+            out.append(Violation(unit.rel, func.lineno, func.col_offset, RULE_CAS_FIRST, func.name))
+    return out
+
+
+def _check_expected_generation_outside_cas(unit):
+    out = []
+    for func in _all_functions(unit):
+        if _is_cas_name(func.name):
+            continue
+        names = [arg.arg for arg in func.args.posonlyargs + func.args.args + func.args.kwonlyargs]
+        if CAS_EXPECTED in names:
+            out.append(Violation(unit.rel, func.lineno, func.col_offset, RULE_EXPECTED_OUTSIDE_CAS, func.name))
     return out
 
 
@@ -279,6 +326,16 @@ RULE_ENTITY_METHOD_POSTFIX = Rule(
     'entity_method_postfix', SRC_ENTITIES, KERNEL_AREAS,
     'публичный метод живой сущности ядра без классового постфикса: метод объекта — операция ядра, класс читается из имени; чтение неизменяемого поля — свойство',
     _check_entity_method_postfix)
+RULE_CAS_FIRST = Rule(
+    'cas_expected_generation_first', SRC_CAS, KERNEL_AREAS,
+    'CAS-операция без ожидаемого поколения первым параметром: kernel_cas_* и методы cas_* берут первым '
+    'expected_generation — поколение того объекта, который меняют',
+    _check_cas_first_parameter)
+RULE_EXPECTED_OUTSIDE_CAS = Rule(
+    'expected_generation_outside_cas', SRC_CAS, KERNEL_AREAS,
+    'expected_generation у операции без cas_ в имени: проверка поколением — только отдельными дверями семейства cas_, '
+    'не необязательным параметром',
+    _check_expected_generation_outside_cas)
 RULE_KERNEL_PREFIX = Rule(
     'kernel_prefix_outside_kernel', SRC_000_NAMES, (AREA_MODULES, AREA_MODULE_LIBS, AREA_SYNC),
     'префикс kernel_ вне ядра: по нему отличают функции микроядра от тулов и публичных функций',
@@ -295,5 +352,5 @@ RULE_KERNEL_CLASS = Rule(
 RULES = [
     RULE_POSTFIX_PRESENT, RULE_DECORATOR_MATCH, RULE_PRIVATE_ATOMIC_DECORATOR, RULE_ASYNC_DEF, RULE_NO_AWAIT,
     RULE_NO_CALLABLE_PARAM, RULE_NO_SLOW_CALL, RULE_NO_YIELD, RULE_ENTITY_METHOD_POSTFIX, RULE_KERNEL_PREFIX,
-    RULE_KERNEL_CLASS, RULE_PURE_BODY,
+    RULE_KERNEL_CLASS, RULE_PURE_BODY, RULE_CAS_FIRST, RULE_EXPECTED_OUTSIDE_CAS,
 ]

@@ -136,38 +136,71 @@ class Message(MutableObjectWithSubscribers):
             raise MessageNotInFeedError(f'сообщение {self._diagnostic_id} не лежит в ленте: мутации — только через ленту')
         return binding
 
-    def append_chunk_atomic(self, chunk, *, concatenate=False, expected_generation=None):
-        """Добавить чанк в конец; `concatenate=True` — текстовый чанк вливается в последний текстовый (вердикт 1.15б).
-        `expected_generation` у всех операций ниже — «изменить, если не менялось» (040 §3)."""
+    def append_chunk_atomic(self, chunk, *, concatenate=False):
+        """Добавить чанк в конец; `concatenate=True` — текстовый чанк вливается в последний текстовый (вердикт 1.15б)."""
         binding = self._bound()
-        return binding.manager.kernel_append_chunk_atomic(binding.activity_id, self.id, chunk, concatenate=concatenate,
-                                                          expected_generation=expected_generation)
+        return binding.manager.kernel_append_chunk_atomic(binding.activity_id, self.id, chunk, concatenate=concatenate)
 
-    def concatenate_text_chunks_atomic(self, *, expected_generation=None):
+    def concatenate_text_chunks_atomic(self):
         """Склеить соседние текстовые чанки сообщения (`concatenate_text_chunks`); вернуть число ушедших чанков."""
         binding = self._bound()
-        return binding.manager.kernel_concatenate_text_chunks_atomic(binding.activity_id, self.id,
-                                                                     expected_generation=expected_generation)
+        return binding.manager.kernel_concatenate_text_chunks_atomic(binding.activity_id, self.id)
 
-    def insert_chunk_at_atomic(self, index, chunk, *, expected_generation=None):
+    def insert_chunk_at_atomic(self, index, chunk):
         binding = self._bound()
-        return binding.manager.kernel_insert_chunk_at_atomic(binding.activity_id, self.id, index, chunk,
-                                                             expected_generation=expected_generation)
+        return binding.manager.kernel_insert_chunk_at_atomic(binding.activity_id, self.id, index, chunk)
 
-    def remove_chunk_atomic(self, index, *, expected_generation=None):
+    def remove_chunk_atomic(self, index):
         binding = self._bound()
-        return binding.manager.kernel_remove_chunk_atomic(binding.activity_id, self.id, index,
-                                                          expected_generation=expected_generation)
+        return binding.manager.kernel_remove_chunk_atomic(binding.activity_id, self.id, index)
 
-    def attach_chunk_by_id_atomic(self, chunk_id, position=None, *, expected_generation=None):
+    def attach_chunk_by_id_atomic(self, chunk_id, position=None):
         binding = self._bound()
-        return binding.manager.kernel_attach_chunk_by_id_atomic(binding.activity_id, self.id, chunk_id, position,
-                                                                expected_generation=expected_generation)
+        return binding.manager.kernel_attach_chunk_by_id_atomic(binding.activity_id, self.id, chunk_id, position)
 
-    def replace_content_atomic(self, source_message, meta_mode, *, expected_generation=None):
+    def replace_content_atomic(self, source_message, meta_mode):
         binding = self._bound()
         return binding.manager.kernel_replace_message_content_atomic(binding.activity_id, self.id, source_message,
-                                                                     meta_mode, expected_generation=expected_generation)
+                                                                     meta_mode)
+
+    # --- «сравнить поколение и изменить» (ТЗ `TZ_kernel_cas`): первым — ожидаемое поколение этого сообщения;
+    # исход — `CasOutcome` (отказ — ничего не тронуто, событий нет) ---
+
+    def cas_append_chunk_atomic(self, expected_generation, chunk, *, concatenate=False):
+        binding = self._bound()
+        return binding.manager.kernel_cas_append_chunk_atomic(expected_generation, binding.activity_id, self.id, chunk,
+                                                              concatenate=concatenate)
+
+    def cas_concatenate_text_chunks_atomic(self, expected_generation):
+        binding = self._bound()
+        return binding.manager.kernel_cas_concatenate_text_chunks_atomic(expected_generation, binding.activity_id,
+                                                                         self.id)
+
+    def cas_insert_chunk_at_atomic(self, expected_generation, index, chunk):
+        binding = self._bound()
+        return binding.manager.kernel_cas_insert_chunk_at_atomic(expected_generation, binding.activity_id, self.id,
+                                                                 index, chunk)
+
+    def cas_remove_chunk_atomic(self, expected_generation, index):
+        binding = self._bound()
+        return binding.manager.kernel_cas_remove_chunk_atomic(expected_generation, binding.activity_id, self.id, index)
+
+    def cas_attach_chunk_by_id_atomic(self, expected_generation, chunk_id, position=None):
+        binding = self._bound()
+        return binding.manager.kernel_cas_attach_chunk_by_id_atomic(expected_generation, binding.activity_id, self.id,
+                                                                    chunk_id, position)
+
+    def cas_replace_content_atomic(self, expected_generation, source_message, meta_mode):
+        binding = self._bound()
+        return binding.manager.kernel_cas_replace_message_content_atomic(expected_generation, binding.activity_id,
+                                                                         self.id, source_message, meta_mode)
+
+    def cas_remove_atomic(self, expected_generation):
+        """Убрать себя из ленты, если поколение сообщения не менялось (вердикт В3: «если лента не менялась» —
+        у ленты, `feed.cas_remove_message_atomic`)."""
+        binding = self._bound()
+        return binding.manager.kernel_cas_remove_unchanged_message_atomic(expected_generation, binding.activity_id,
+                                                                          self.id)
 
     def compare_exchange_content_atomic(self, new_chunks, comparand_chunks, *, comparison=None):
         """«Сравнить и заменить» чанки; `comparison=None` — сравнение по умолчанию (всё, кроме тождества)."""
@@ -190,15 +223,15 @@ class Message(MutableObjectWithSubscribers):
         return binding.manager.kernel_exchange_message_content_and_meta_atomic(binding.activity_id, self.id,
                                                                                new_chunks, new_meta)
 
-    def remove_atomic(self, *, expected_generation=None):
+    def remove_atomic(self):
         """Убрать себя из ленты; объект остаётся живым у держателей с флагом `is_deleted`."""
         binding = self._bound()
-        return binding.manager.kernel_remove_message_atomic(binding.activity_id, self.id,
-                                                            expected_generation=expected_generation)
+        return binding.manager.kernel_remove_message_atomic(binding.activity_id, self.id)
 
     def generation_atomic(self):
+        """Поколение сообщения — ожидание для его CAS-методов."""
         binding = self._bound()
-        return binding.manager.kernel_get_generation_atomic(self)
+        return binding.manager.kernel_get_message_generation_atomic(binding.activity_id, self.id)
 
     def __repr__(self):
         return f'Message({self._diagnostic_id}, chunks={self._chunks.size()}{", deleted" if self._deleted else ""})'

@@ -31,6 +31,7 @@ import inspect
 
 from kernel.entities.base import MutableObjectWithSubscribers
 from kernel.entities.chunks import Chunk
+from kernel.entities.feed import FeedView
 from kernel.entities.message import Message
 from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, ToolActivityId
 from kernel.entities.meta import AREAS, DOOR_ACTIVITY, Meta, validate_key_name, validate_value
@@ -283,6 +284,11 @@ class Activity(MutableObjectWithSubscribers):
         return self._lineage
 
     @property
+    def feed(self):
+        """Лента — живой объект (ТЗ `TZ_kernel_cas` §2): вид, привязанный к этой активности."""
+        return FeedView(self._manager, self._id)
+
+    @property
     def is_root(self):
         """Признак корневой: эмиттер равен родительской комнате (концепт 030); отдельного флага нет."""
         return self._emitter_id is not None and self._emitter_id == self._room_id
@@ -314,31 +320,6 @@ class Activity(MutableObjectWithSubscribers):
     def top_room_atomic(self):
         return self._manager.kernel_find_top_room_atomic(self._id)
 
-    def generation_atomic(self):
-        return self._manager.kernel_get_generation_atomic(self._id)
-
-    def feed_generations_atomic(self):
-        return self._manager.kernel_get_feed_generations_atomic(self._id)
-
-    def feed_length_atomic(self):
-        return self._manager.kernel_get_feed_length_atomic(self._id)
-
-    def get_message_atomic(self, message_id):
-        return self._manager.kernel_get_message_atomic(self._id, message_id)
-
-    def get_message_at_atomic(self, index):
-        return self._manager.kernel_get_message_at_atomic(self._id, index)
-
-    def messages_non_atomic(self, from_index=0, max_count=None):
-        """Живая выборка: кортеж живых сообщений на момент; `max_count` — потолок."""
-        return self._manager.kernel_get_feed_messages_non_atomic(self._id, from_index, max_count)
-
-    def feed_snapshot_non_atomic(self, from_index=0, max_count=None, light=False):
-        return self._manager.kernel_get_feed_snapshot_non_atomic(self._id, from_index, max_count, light)
-
-    def find_messages_atomic(self, meta_key, meta_value=None, backwards=True):
-        return self._manager.kernel_find_messages_atomic(self._id, meta_key, meta_value, backwards)
-
     def find_in_lineage_atomic(self, meta_key, meta_value=None, first_only=False):
         return self._manager.kernel_find_in_lineage_atomic(self._id, meta_key, meta_value, first_only)
 
@@ -347,42 +328,6 @@ class Activity(MutableObjectWithSubscribers):
 
     def collect_messages_ascending_atomic(self, predicate, options):
         return self._manager.kernel_collect_messages_ascending_atomic(self._id, predicate, options)
-
-    def find_messages_iterative_non_atomic(self, predicate, batch=None, limit=None):
-        if batch is None:
-            return self._manager.kernel_find_messages_iterative_non_atomic(self._id, predicate, limit=limit)
-        return self._manager.kernel_find_messages_iterative_non_atomic(self._id, predicate, batch, limit)
-
-    def add_message_atomic(self, message):
-        return self._manager.kernel_add_message_atomic(self._id, message)
-
-    def insert_message_after_atomic(self, anchor_message_id, message):
-        return self._manager.kernel_insert_message_after_atomic(self._id, anchor_message_id, message)
-
-    def insert_message_at_atomic(self, index, message):
-        return self._manager.kernel_insert_message_at_atomic(self._id, index, message)
-
-    def remove_message_atomic(self, message_id, *, expected_generation=None):
-        return self._manager.kernel_remove_message_atomic(self._id, message_id, expected_generation=expected_generation)
-
-    def replace_message_content_atomic(self, message_id, source_message, meta_mode, *, expected_generation=None):
-        return self._manager.kernel_replace_message_content_atomic(self._id, message_id, source_message, meta_mode,
-                                                                   expected_generation=expected_generation)
-
-    def replace_or_add_message_atomic(self, message_id_or_none, message):
-        return self._manager.kernel_replace_or_add_message_atomic(self._id, message_id_or_none, message)
-
-    def replace_feed_range_atomic(self, from_message_id, to_message_id, new_messages):
-        return self._manager.kernel_replace_feed_range_atomic(self._id, from_message_id, to_message_id, new_messages)
-
-    def replace_messages_by_meta_atomic(self, meta_key, new_messages, stop_when_key_not_found=True, *, meta_value=None,
-                                        insert_at=None):
-        return self._manager.kernel_replace_messages_by_meta_atomic(self._id, meta_key, new_messages,
-                                                                    stop_when_key_not_found, meta_value=meta_value,
-                                                                    insert_at=insert_at)
-
-    def replace_messages_by_indexes_atomic(self, start_index, count, new_messages):
-        return self._manager.kernel_replace_messages_by_indexes_atomic(self._id, start_index, count, new_messages)
 
     def create_tool_activity_atomic(self, params):
         """Инструментальная активность с этой активностью как эмиттером."""

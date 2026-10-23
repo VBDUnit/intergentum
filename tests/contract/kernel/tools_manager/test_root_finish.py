@@ -31,7 +31,7 @@ class RootFinishTest(ToolsAsyncContractCase):
         async def worker():
             activity = self.tools.kernel_get_current_activity_atomic()
             self.worker_ids.append(activity.id)
-            activity.add_message_atomic(text('partial result'))
+            activity.feed.add_message_atomic(text('partial result'))
             while not self.gate:                     # «run_in_background»: живёт, пока его не снесут
                 await self.wait_for(lambda: self.gate, 0.05)
             return 'never'

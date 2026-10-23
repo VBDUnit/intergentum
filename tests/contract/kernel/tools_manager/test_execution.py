@@ -51,8 +51,8 @@ class HarnessTest(ToolsAsyncContractCase):
 
         async def result(**kwargs):
             activity = self.kernel.tools.kernel_get_current_activity_atomic()
-            activity.add_message_atomic(Message((TextChunk('progress'),)))
-            feeds['before'] = activity.feed_length_atomic()
+            activity.feed.add_message_atomic(Message((TextChunk('progress'),)))
+            feeds['before'] = activity.feed.length_atomic()
             return 'final answer'
 
         async def void(**kwargs):
@@ -179,7 +179,7 @@ class LaunchCheckTest(ToolsAsyncContractCase):
         async def deny():
             self.calls.append('check')
             activity = self.kernel.tools.kernel_get_current_activity_atomic()
-            activity.add_message_atomic(Message((TextChunk('argument path is not allowed here'),)))
+            activity.feed.add_message_atomic(Message((TextChunk('argument path is not allowed here'),)))
             return False
 
         texts = {}

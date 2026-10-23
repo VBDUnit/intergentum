@@ -31,6 +31,20 @@ kernel_function = [
     "kernel_call_module_function_async",
     "kernel_call_module_function_atomic",
     "kernel_call_module_function_non_atomic",
+    "kernel_cas_add_message_atomic",
+    "kernel_cas_append_chunk_atomic",
+    "kernel_cas_attach_chunk_by_id_atomic",
+    "kernel_cas_concatenate_text_chunks_atomic",
+    "kernel_cas_insert_chunk_at_atomic",
+    "kernel_cas_insert_message_after_atomic",
+    "kernel_cas_insert_message_at_atomic",
+    "kernel_cas_remove_chunk_atomic",
+    "kernel_cas_remove_message_atomic",
+    "kernel_cas_remove_unchanged_message_atomic",
+    "kernel_cas_replace_feed_range_atomic",
+    "kernel_cas_replace_message_content_atomic",
+    "kernel_cas_replace_messages_by_indexes_atomic",
+    "kernel_cas_replace_messages_by_meta_atomic",
     "kernel_change_activity_meta_atomic",
     "kernel_change_chunk_meta_atomic",
     "kernel_change_free_message_meta_atomic",
@@ -158,6 +172,7 @@ kernel_function = [
     "kernel_get_emitter_atomic",
     "kernel_get_error_counters_atomic",
     "kernel_get_event_kinds_atomic",
+    "kernel_get_feed_generation_atomic",
     "kernel_get_feed_generations_atomic",
     "kernel_get_feed_length_atomic",
     "kernel_get_feed_messages_non_atomic",
@@ -169,6 +184,7 @@ kernel_function = [
     "kernel_get_main_room_atomic",
     "kernel_get_message_at_atomic",
     "kernel_get_message_atomic",
+    "kernel_get_message_generation_atomic",
     "kernel_get_message_tokens_non_atomic",
     "kernel_get_messages_tokens_non_atomic",
     "kernel_get_module_hashes_atomic",
@@ -2006,7 +2022,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 324
+kernel_function = 340
 kernel_class = 30
 global_variable = 5
 act = 131
@@ -2020,4 +2036,4 @@ meta_key = 83
 setting = 439
 notification = 209
 module = 43
-conflicts = 41
+conflicts = 57

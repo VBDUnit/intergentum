@@ -77,6 +77,8 @@ REL_BY_RULE = {
     'event_exists_in_registry': ('kernel/demo.py', 'kernel/demo.py'),
     'event_derived_from_operation': ('kernel/demo.py', 'kernel/demo.py'),
     'entity_method_postfix': ('kernel/entities/message.py', 'kernel/entities/message.py'),
+    'cas_expected_generation_first': ('kernel/demo.py', 'kernel/demo.py'),
+    'expected_generation_outside_cas': ('kernel/demo.py', 'kernel/demo.py'),
     'globals_segment_outside_acts': ('kernel/globals/manager.py', 'kernel/globals/manager.py'),
     'sync_private_access': ('kernel/demo.py', 'kernel/demo.py'),
     'launch_reads_through_reader': ('launch/main.py', 'launch/small_file_reader.py'),
