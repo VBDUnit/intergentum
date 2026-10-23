@@ -7,8 +7,10 @@ Value-совместимые: имена, объёмы, пути — текст�
 Квоты, видимость, держатели, формат образа по расширению, правило шифрования образа — те же, что у тулов
 (`vdisks`, `vdisk_images`): тулы и публичные функции — две двери к одной механике.
 
-Синхронная форма сноса диска с `save_policy=on_delete` и включённым сохранением — `BlockingIOError`: дамп — асинхронный
-акт, для этого есть асинхронная форма (как у записи холодного чанка, `public/binary.py`).
+Синхронные формы — `BlockingIOError`, когда нужна асинхронная работа (как у записи холодного чанка,
+`public/binary.py`): снос с сохранением при удалении (дамп — асинхронный акт) и любые операции с глобальными дисками —
+их создаёт, меняет и сносит головной процесс по запросу (решение владельца 23.10, `vdisk_shared`). Глобальный диск из
+образа не поднимается: создать глобальный и скопировать внутрь.
 
 **Копирование** между настоящей файловой системой и диском — композиция обычных файловых актов (решение владельца
 23.10: отдельных актов `vdisk.fs.copy_in` / `copy_out` нет — маршрутизатор и так ведёт любой путь, со всеми гейтами
@@ -17,7 +19,7 @@ import errno
 
 from kernel.acts import names as act_names
 from kernel.entities.identifiers import Identifier
-from modules.files import state, vdisk_images, vdisks
+from modules.files import state, vdisk_images, vdisk_shared, vdisks
 from modules.files.public.binary import _async, _chunk_of, canonical
 
 
@@ -47,7 +49,11 @@ def _visible(name):
 def vdisk_create_pf(name, size, sort=vdisks.PRIVATE, owner=None, cluster=None, encryption=None,
                     children_visible=False, visible=True, shading=False, save_policy='none', dump_path=None,
                     in_snapshot='no'):
-    """Создать диск → сводка `{name, mount, sort, size, shading}` (`shading` — затенил ли настоящий носитель)."""
+    """Создать приватный диск → сводка `{name, mount, sort, size, shading}` (`shading` — затенил ли настоящий
+    носитель); глобальный — `BlockingIOError` (асинхронная форма)."""
+    if sort == vdisks.GLOBAL:
+        raise BlockingIOError(errno.EAGAIN, 'global disks are created by the head process — use vdisk_create_pf_async',
+                              name)
     volume, shaded = vdisks.create(
         name, vdisks.parse_size(size), sort=sort, owner=_owner(sort, owner), cluster=cluster, encryption=encryption,
         children_visible=children_visible, visible=visible, shading=shading, save_policy=save_policy,
@@ -55,11 +61,28 @@ def vdisk_create_pf(name, size, sort=vdisks.PRIVATE, owner=None, cluster=None, e
     return _summary(volume, shaded)
 
 
+async def vdisk_create_pf_async(name, size, sort=vdisks.PRIVATE, owner=None, cluster=None, encryption=None,
+                                children_visible=False, visible=True, shading=False, save_policy='none',
+                                dump_path=None, in_snapshot='no'):
+    """Создать диск → сводка; глобальный — у головного процесса, здесь — подключение."""
+    if sort != vdisks.GLOBAL:
+        return vdisk_create_pf(name, size, sort, owner, cluster, encryption, children_visible, visible, shading,
+                               save_policy, dump_path, in_snapshot)
+    volume = await vdisk_shared.create(name=name, size=vdisks.parse_size(size), cluster=cluster, encryption=encryption,
+                                       visible=visible, shading=shading, save_policy=save_policy,
+                                       dump_path=canonical(dump_path) if dump_path else None, in_snapshot=in_snapshot)
+    if volume is None:
+        raise OSError(errno.EIO, 'the global disk was created but could not be attached in this process', name)
+    return _summary(volume, volume.shading)
+
+
 def vdisk_delete_pf(name):
-    """Снести видимый диск без сохранения; с сохранением при удалении — `BlockingIOError` (асинхронная форма)."""
+    """Снести видимый приватный диск без сохранения; с сохранением при удалении и глобальный — `BlockingIOError`
+    (асинхронная форма)."""
     volume = _visible(name)
-    if volume.remote:
-        raise PermissionError(errno.EPERM, 'the disk was created by another process: only it can delete it', name)
+    if volume.sort == vdisks.GLOBAL:
+        raise BlockingIOError(errno.EAGAIN, 'global disks are deleted by the head process — use vdisk_delete_pf_async',
+                              name)
     if volume.save_policy == 'on_delete' and state.SETTINGS.vdisks.dump_on_delete:
         raise BlockingIOError(errno.EAGAIN, 'the disk is saved on delete — use vdisk_delete_pf_async', name)
     vdisks.delete(volume)
@@ -67,10 +90,13 @@ def vdisk_delete_pf(name):
 
 
 async def vdisk_delete_pf_async(name):
-    """Снести видимый диск; при `save_policy=on_delete` — сначала сохранить (в пределах настроек и лимитов)."""
+    """Снести видимый диск; при `save_policy=on_delete` — сначала сохранить (в пределах настроек и лимитов);
+    глобальный сносит головной процесс."""
     volume = _visible(name)
-    if volume.remote:
-        raise PermissionError(errno.EPERM, 'the disk was created by another process: only it can delete it', name)
+    if volume.sort == vdisks.GLOBAL:
+        await vdisk_shared.ask('delete', name=volume.name)
+        vdisk_shared.detach(volume.mount, volume.library)
+        return True
     await vdisk_images.delete_saving(volume)
     return True
 
@@ -93,6 +119,8 @@ async def vdisk_dump_pf(name, image_path=None, decrypt=False, compress=False, re
 
 async def vdisk_load_pf(source, name, encryption_key=None, sort=vdisks.PRIVATE, owner=None, children_visible=False):
     """Поднять диск из образа: путь файла или бинарный чанк (формат — по содержимому) → имя диска."""
+    if sort == vdisks.GLOBAL:
+        raise ValueError('a global disk is not mounted from an image: create it (head process) and copy in')
     if isinstance(source, str):
         data = await vdisk_images.read(canonical(source))
     else:
@@ -153,6 +181,8 @@ async def vdisk_copy_out_pf(src, dst, progress=None):
 FUNCTIONS = (
     ('vdisk_create_pf', vdisk_create_pf, 'создать виртуальный диск (name, size, sort, owner, cluster, encryption, '
      'children_visible, visible, shading, save_policy, dump_path, in_snapshot) → сводка', False),
+    ('vdisk_create_pf_async', vdisk_create_pf_async, 'создать виртуальный диск; глобальный — у головного процесса '
+     '(те же аргументы) → сводка', True),
     ('vdisk_delete_pf', vdisk_delete_pf, 'снести видимый диск без сохранения (name); с сохранением при удалении — '
      'BlockingIOError', False),
     ('vdisk_delete_pf_async', vdisk_delete_pf_async, 'снести видимый диск, по save_policy — с сохранением (name)',

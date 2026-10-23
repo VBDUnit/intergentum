@@ -105,17 +105,15 @@ def _subscriptions(ctx):
               (vdisk_shared.BROADCAST_ARRIVED, vdisk_shared.on_wave, FORM_ASYNC_TASK),
               (vdisk_shared.ALL_MODULES_LOADED, vdisk_shared.on_ready, FORM_ASYNC_TASK)]
     state.SUBSCRIPTIONS = tuple(ctx.kernel_subscribe_atomic(name, handler, form, 0) for name, handler, form in pairs)
-    state.REQUEST_HANDLERS = (ctx.kernel_register_request_handler_atomic(vdisk_shared.LIST_KIND, vdisk_shared.on_list),)
+    state.REQUEST_HANDLERS = (ctx.kernel_register_request_handler_atomic(vdisk_shared.GLOBAL_KIND,
+                                                                         vdisk_shared.on_global),)
 
 
 def _startup_disks(ctx):
-    """Соль имён томов на эту загрузку (акт случайности) и стартовые диски `[vdisks].startup` (арх §13): глобальные,
-    хозяина нет (модуль)."""
-    from modules.files import vdisks
+    """Соль имён томов на эту загрузку (акт случайности). Стартовые диски `[vdisks].startup` (арх §13) — глобальные,
+    их обеспечивает головной процесс, когда загрузились все модули (`vdisk_shared.on_ready`): есть — подключиться,
+    нет — создать (решение владельца 23.10)."""
     state.VDISK_SALT = ctx.kernel_get_act_atomic('sys.random.bytes').run(8).value.hex()
-    for disk in state.SETTINGS.vdisks.startup:
-        vdisks.create(disk.name, disk.size, sort=vdisks.GLOBAL, cluster=disk.cluster, visible=disk.visible,
-                      shared=False)            # стартовый диск у каждого процесса свой
 
 
 def _shadows(ctx):

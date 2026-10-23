@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Опора стенда модуля работы с файлами: настоящее ядро с менеджером тулов и настоящий модуль `modules/files`,
 загруженный явной дверью из набора одного модуля. Рабочая папка копии модуля — временный каталог стенда (настоящие
-«Документы» стенд не трогает).
+«Документы» стенд не трогает). Стартовые диски поднимаются асинхронно, когда загрузились все модули (их обеспечивает
+головной процесс — здесь он сам): опора ждёт их до начала теста.
 
 Сценарий лентовых точек исполняется внутри тела тестового тула `probe` с флагом внешнего взаимодействия: у кадра тела
 тула есть активность — по ней маршрутизатор находит «свою» ленту и ленту эмиттера (корневой агент комнаты).
@@ -18,6 +19,7 @@ from kernel.entities.chunks import BinaryChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from tests._support.frames import as_module
+from tests._support.waiting import wait_until_async
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
@@ -71,6 +73,9 @@ class FilesStandCase(ToolsAsyncContractCase):
         self.addAsyncCleanup(self.kernel.kernel_shutdown_async)    # выгрузка модуля: тома снимаются
         self.room_id, self.root = self.room(self.kernel)
         self.module_state = importlib.import_module(f'modules.{MODULE}.state')
+        vdisks = importlib.import_module(f'modules.{MODULE}.vdisks')
+        startup = [vdisks.mount_of(disk.name) for disk in self.module_state.SETTINGS.vdisks.startup]
+        await wait_until_async(lambda: all(self.module_state.VDISKS.contains(mount) for mount in startup))
         self.register(self.kernel, 'probe', probe_body, external=True)
         SCENARIO.clear()
         OUTCOME.clear()

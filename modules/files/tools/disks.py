@@ -13,7 +13,7 @@
 Снапшот-контракты (арх §16): создать и удалить — РЕСТАРТ СО СВЕРКОЙ по собственным сущностям (диск с именем есть и
 хозяин — я → успех; диска нет → «удалён»), изменить, перечень, сведения — РЕСТАРТ; сохранить образ — передамп (образ текущего состояния — валидный образ);
 поднять из образа — сверка по имени тома."""
-from modules.files import state, texts, vdisk_images, vdisks
+from modules.files import state, texts, vdisk_images, vdisk_shared, vdisks
 from modules.files.tools import paths as pathing
 from modules.files.tools.common import (GROUP_VDISK, GROUP_VDISK_GLOBAL, RESTART, RESTARTED, argument, as_bool,
                                         as_choice, as_int, context_argument, joined, refuse, tool)
@@ -59,17 +59,25 @@ async def _create(name, size, sort, owner, cluster, encryption, children_visible
             return texts.text('vdisk_created', name=existing.name, size=vdisks.human_size(existing.size),
                               cluster=existing.cluster, encryption=existing.encryption, shading='')
     try:
-        volume, real = vdisks.create(
-            name, _size(size), sort=sort, owner=owner,
+        fields = dict(
             cluster=as_int('cluster', cluster, low=512, high=65536) if cluster is not None else None,
             encryption=as_choice('encryption', encryption, tuple(vdisks.CIPHERS)) if encryption is not None else None,
-            children_visible=as_bool('children_visible', children_visible) if children_visible is not None else False,
             visible=as_bool('visible', visible) if visible is not None else True,
             save_policy=as_choice('save_policy', save_policy, vdisks.SAVE_POLICIES) if save_policy is not None
             else 'none', shading=shading,
             dump_path=(await pathing.locate_async(dump_path, pathing.NEW, 'dump_path')).path if dump_path else None,
             in_snapshot=as_choice('in_snapshot', in_snapshot, vdisks.IN_SNAPSHOT) if in_snapshot is not None
             else 'no')
+        if sort == vdisks.GLOBAL:                       # глобальные создаёт головной процесс; здесь — подключение
+            volume = await vdisk_shared.create(name=name, size=_size(size), **fields)
+            if volume is None:
+                raise refuse('vdisk_exists', name=name, reason='the disk was created but could not be attached here')
+            real = volume.shading
+        else:
+            volume, real = vdisks.create(
+                name, _size(size), sort=sort, owner=owner,
+                children_visible=as_bool('children_visible', children_visible) if children_visible is not None
+                else False, **fields)
     except vdisks.DumpRefused as error:
         raise refuse('vdisk_image', reason=str(error)) from None
     except vdisks.DiskNameError as error:
@@ -110,8 +118,6 @@ async def create_shading_global_disk(name, size, cluster=None, encryption=None, 
 def _own(name, sort, owner, other_tool):
     """Диск для изменения или удаления: видимый, нужного сорта, у приватного — хозяин вызывающий."""
     volume = _find(name, owner)
-    if volume.remote:
-        raise refuse('vdisk_remote', name=volume.name)
     if volume.sort != sort:
         raise refuse('vdisk_wrong_sort', name=volume.name, sort=_sort_text(volume), tool=other_tool)
     if sort == vdisks.PRIVATE and volume.owner != owner:
@@ -124,7 +130,11 @@ async def _delete(name, sort, other_tool):
     if RESTARTED.get() and vdisks.by_name(name) is None:
         return texts.text('vdisk_deleted', name=name)             # повтор после сноса: цель достигнута
     volume = _own(name, sort, owner, other_tool)
-    await vdisk_images.delete_saving(volume)
+    if sort == vdisks.GLOBAL:                           # глобальный сносит головной процесс; здесь — отцепиться
+        await vdisk_shared.ask('delete', name=volume.name)
+        vdisk_shared.detach(volume.mount, volume.library)
+    else:
+        await vdisk_images.delete_saving(volume)
     return texts.text('vdisk_deleted', name=volume.name)
 
 
@@ -160,7 +170,11 @@ async def _modify(name, params, sort, other_tool):
     owner = _owner()
     volume = _own(name, sort, owner, other_tool)
     changes = _params(params)
-    vdisks.modify(volume, changes)
+    if sort == vdisks.GLOBAL:                           # параметры глобального меняет головной процесс
+        await vdisk_shared.ask('modify', name=volume.name, changes=changes)
+        vdisk_shared.apply_modified(volume.mount, volume.library, changes)
+    else:
+        vdisks.modify(volume, changes)
     return texts.text('vdisk_modified', name=volume.name,
                       changes=', '.join(f'{key}={value}' for key, value in changes.items()))
 

@@ -5,8 +5,8 @@
 
 **Что едет.** Параметры всех томов — всегда (имя, сорт, хозяин, видимость, политики, объём). Содержимое тома — по его
 `in_snapshot`: `yes` — всегда, `no` — никогда, `per_context` — по политике тел контекста съёмки: `embed` и `hot_only`
-(том всегда в памяти) — едет, `skip` — нет, `limit` — нет (# CANON-QUESTION: лимита тел в `CaptureInfo` нет —
-«влезает ли» модулю не узнать; записка головной сессии).
+(том всегда в памяти) — едет, `skip` — нет, `limit` — если том влезает в лимит тел контекста (`CaptureInfo.bodies_limit`;
+решение владельца 23.10).
 
 **ВРЕМЕННОЕ РЕШЕНИЕ ДО РЕФОРМЫ ЯДРА ПО ОБЯЗАТЕЛЬНЫМ ФУНКЦИЯМ МОДУЛЯ.** Функции состояния модуля зовутся под замком
 ядра, а кадр тома — копия его памяти. Поэтому содержимое снимают только тома не больше `vdisks.SNAPSHOT_LIMIT` (16 МБ),
@@ -26,7 +26,7 @@
 иначе каждая перемотка рожает новый диск), хозяин — по карте переименования загрузки; приватный том, чей хозяин не
 влит, не поднимается (`files.vdisk_restore_skipped`)."""
 from kernel.entities.identifiers import Identifier
-from kernel.snapshots.model import BODIES_EMBED, BODIES_HOT_ONLY
+from kernel.snapshots.model import BODIES_EMBED, BODIES_HOT_ONLY, BODIES_LIMIT
 from modules.files import state, vdisks
 
 #: Политики тел контекста, при которых содержимое `per_context`-тома едет.
@@ -38,7 +38,11 @@ def _wanted(volume, capture):
         return False
     if volume.in_snapshot == 'yes':
         return True
-    return volume.in_snapshot == 'per_context' and capture.bodies in CONTENT_POLICIES
+    if volume.in_snapshot != 'per_context':
+        return False
+    if capture.bodies == BODIES_LIMIT:
+        return capture.bodies_limit is not None and volume.size <= capture.bodies_limit
+    return capture.bodies in CONTENT_POLICIES
 
 
 def _own_volumes():

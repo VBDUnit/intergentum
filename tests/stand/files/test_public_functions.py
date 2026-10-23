@@ -27,7 +27,8 @@ BINARY = ('read_binary_file_pf', 'write_binary_file_pf', 'append_binary_file_pf'
 DECLARED.update({name: FUNCTION_NON_ATOMIC for name in BINARY})
 DECLARED.update({name + '_async': FUNCTION_ASYNC for name in BINARY})
 #: Виртуальные диски (арх §8): создание и снос без сохранения — долгие синхронные, остальное — асинхронные.
-DECLARED.update({'vdisk_create_pf': FUNCTION_NON_ATOMIC, 'vdisk_delete_pf': FUNCTION_NON_ATOMIC,
+DECLARED.update({'vdisk_create_pf': FUNCTION_NON_ATOMIC, 'vdisk_create_pf_async': FUNCTION_ASYNC,
+                 'vdisk_delete_pf': FUNCTION_NON_ATOMIC,
                  'vdisk_delete_pf_async': FUNCTION_ASYNC, 'vdisk_dump_pf': FUNCTION_ASYNC,
                  'vdisk_load_pf': FUNCTION_ASYNC, 'vdisk_copy_in_pf': FUNCTION_ASYNC,
                  'vdisk_copy_out_pf': FUNCTION_ASYNC})
@@ -170,7 +171,9 @@ class DiskPublicFunctionsTest(FilesStandCase):
         for relative, data in (('a.txt', b'alpha'), ('sub/b.txt', b'beta')):
             with open(os.path.join(source, relative), 'wb') as handle:
                 handle.write(data)
-        summary = self.sync('vdisk_create_pf', '/pf', '4MB', 'global')
+        with self.assertRaises(BlockingIOError):
+            self.sync('vdisk_create_pf', '/pf', '4MB', 'global')        # глобальный — у головного процесса
+        summary = await self.run_async('vdisk_create_pf_async', '/pf', '4MB', 'global')
         self.assertEqual((summary['mount'], summary['shading']), ('/pf', False))
         seen = []
         copied = await self.run_async('vdisk_copy_in_pf', source, '/pf/tree', lambda done, total: seen.append(done))
@@ -185,11 +188,18 @@ class DiskPublicFunctionsTest(FilesStandCase):
         self.assertEqual(chunk.visible_name, 'pf.vbdump')
         image = await self.run_async('vdisk_dump_pf', '/pf', os.path.join(self.workspace, 'pf.img'), True)
         self.assertTrue(image.endswith('pf.img'))
-        self.assertTrue(self.sync('vdisk_delete_pf', '/pf'))
-        self.assertEqual(await self.run_async('vdisk_load_pf', chunk, '/again', 'key', 'global'), '/again')
-        self.assertEqual(await self.run_async('vdisk_load_pf', image, '/third', None, 'global'), '/third')
-        for name in ('/again', '/third'):
-            with as_module('tester'):
-                body = self.kernel.acts.kernel_get_act_atomic('fs.file.read').run(f'{name}/tree/a.txt').value
-            self.assertEqual(body, b'alpha')
-            self.assertTrue(await self.run_async('vdisk_delete_pf_async', name))
+        with self.assertRaises(BlockingIOError):
+            self.sync('vdisk_delete_pf', '/pf')
+        self.assertTrue(await self.run_async('vdisk_delete_pf_async', '/pf'))
+        with self.assertRaises(ValueError):
+            await self.run_async('vdisk_load_pf', chunk, '/again', 'key', 'global')
+        owner = self.root.value
+        self.assertEqual(await self.run_async('vdisk_load_pf', chunk, '/again', 'key', 'private', owner), '/again')
+        self.assertEqual(await self.run_async('vdisk_load_pf', image, '/third', None, 'private', owner), '/third')
+
+        async def read_both():
+            act = self.kernel.acts.kernel_get_act_atomic('fs.file.read')
+            return [act.run(f'{name}/tree/a.txt').value for name in ('/again', '/third')]
+        value, error, _feed = await self.in_tool(read_both)
+        self.assertIsNone(error, repr(error))
+        self.assertEqual(value, [b'alpha', b'alpha'], 'приватные диски хозяина видны его тулу')

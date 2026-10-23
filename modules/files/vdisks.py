@@ -56,8 +56,7 @@ class Volume:
     room: object = None                 # комната хозяина приватного диска — горизонт его держателей
     dump_path: str | None = None        # куда сохранить диск при удалении (save_policy=on_delete)
     in_snapshot: str = 'no'             # едет ли содержимое в снимки мира: no / yes / per_context
-    shared: bool = True                 # глобальный том виден другим процессам системы (стартовые — нет)
-    remote: bool = False                # подключение к тому другого процесса (снести его может только тот процесс)
+    remote: bool = False                # подключение к глобальному тому головного процесса (хозяин — он)
 
 
 class DiskNameError(ValueError):
@@ -248,6 +247,12 @@ def _check_quotas(sort, owner, size):
         raise QuotaExceeded(f'{settings.max_disks_per_process} disks per process at most')
     if sum(volume.size for volume in volumes) + size > settings.max_total_per_process:
         raise QuotaExceeded(f'{settings.max_total_per_process} bytes of disks per process at most')
+    if sort == GLOBAL:                                  # глобальные живут у головного процесса — его счёт и есть машинный
+        shared = [volume for volume in volumes if volume.sort == GLOBAL]
+        if len(shared) + 1 > settings.max_disks_per_host:
+            raise QuotaExceeded(f'{settings.max_disks_per_host} global disks per machine at most')
+        if sum(volume.size for volume in shared) + size > settings.max_total_per_host:
+            raise QuotaExceeded(f'{settings.max_total_per_host} bytes of global disks per machine at most')
     if sort == PRIVATE:
         own = [volume for volume in volumes if volume.sort == PRIVATE and volume.owner == owner]
         if len(own) + 1 > settings.max_disks_per_agent:
@@ -289,28 +294,28 @@ def quotas(name, sort, owner, size):
 
 
 def adopt(name, mount, library, summary, *, sort, owner, children_visible, visible, real, save_policy, dump_path,
-          encryption, in_snapshot='no', shared=True):
+          encryption, in_snapshot='no'):
     """Живой том (уже в карантине) → теневая копия и учёт держателей → `Volume`; гонка имени или хозяин умер —
     том сносится, ошибка."""
     room = state.CTX.kernel_get_activity_info_atomic(owner).room_id if sort == PRIVATE else None
     volume = Volume(name=name.strip(), mount=mount, library=library, sort=sort, owner=owner,
                     children_visible=children_visible, visible=visible, shading=real, save_policy=save_policy,
                     size=summary['size'], cluster=summary['cluster'], encryption=encryption, room=room,
-                    dump_path=dump_path, in_snapshot=in_snapshot, shared=shared)
+                    dump_path=dump_path, in_snapshot=in_snapshot)
     if not state.VDISKS.try_add(mount, volume):        # гонка двух создателей одного имени
         _run(ACT_DELETE, library)
         raise FileExistsError(f'a virtual disk named {name!r} already exists')
     if sort == PRIVATE and not track(volume):
         delete(volume)                                  # хозяин умер, пока диск создавался: держать некому
         raise FileNotFoundError(f'the owner of the disk {name!r} is gone')
-    if sort == GLOBAL and shared:
+    if sort == GLOBAL:                                  # том головного процесса: остальные подключатся волной
         from modules.files import vdisk_shared
         vdisk_shared.announce_created(volume)
     return volume
 
 
 def create(name, size, *, sort, owner=None, cluster=None, encryption=None, children_visible=False, visible=True,
-           shading=False, save_policy='none', dump_path=None, in_snapshot='no', shared=True):
+           shading=False, save_policy='none', dump_path=None, in_snapshot='no'):
     """Создать диск (тулы, публичная функция, стартовые диски) → `(Volume, затенил ли настоящий)`."""
     settings = state.SETTINGS.vdisks
     cluster = settings.cluster if cluster is None else cluster
@@ -326,7 +331,7 @@ def create(name, size, *, sort, owner=None, cluster=None, encryption=None, child
     summary = _run(ACT_CREATE, library, size, cluster, CIPHERS[encryption], LABEL)
     volume = adopt(name, mount, library, summary, sort=sort, owner=owner, children_visible=children_visible,
                    visible=visible, real=real, save_policy=save_policy, dump_path=dump_path, encryption=encryption,
-                   in_snapshot=in_snapshot, shared=shared)
+                   in_snapshot=in_snapshot)
     return volume, real
 
 
@@ -338,7 +343,7 @@ def delete(volume):
         _run(ACT_DELETE, volume.library)                # у подключения — только отцепиться
     except FileNotFoundError:
         pass                                            # том уже снесён — цель достигнута
-    if volume.sort == GLOBAL and volume.shared and not volume.remote:
+    if volume.sort == GLOBAL and not volume.remote:
         from modules.files import vdisk_shared
         vdisk_shared.announce_deleted(volume)
 
