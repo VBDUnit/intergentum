@@ -71,7 +71,7 @@ class ProviderKeysTest(RolesStandCase):
         values = self.resolve()
         self.assertEqual(values[COUNT], 1, 'функций нет — умолчание, не данные прошлой сборки')
         self.assertNotIn('cloud', values[LIST])
-        self.assert_no_warnings(self.kernel)
+        self.assert_no_warnings(self.kernel, tuple(self._loud_allowed))
 
     async def test_only_own_keys(self):
         values = self.resolve((COUNT, 'inference.other', 'role_announces'))

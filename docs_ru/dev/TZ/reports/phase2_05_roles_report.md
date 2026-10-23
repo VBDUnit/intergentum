@@ -66,6 +66,11 @@
   роли → свободные сообщения-права, ничего не ставя; кладёт их в свою ленту сам вызывающий (доверенный код
   инструментальной активности, 110 §4) — тула раздачи прав нет. Обобщена готовая сборка слабых прав
   `create_agent_extended` (сильные — без `extended_tool`), второй сборки не заведено.
+- Конвенция ролей (решение 23.10, «вопросы вверх по лестнице»): при сборке — мягкое WARNING `roles.convention`, если
+  у роли нет права написать родителю и нет права спросить человека, или создание агентов и «написать детям» не
+  парой; раз на состав прав, права доп-ролей считаются; имена тулов — `[convention]`. Роли стенда и эталонов трасс
+  писаны до конвенции — в их ассертах тишины код разрешён. Базовым тулам — `send_to_parent_interroom` (отдельный
+  коммит модуля).
 
 **Регламенты:** навык `modules` — таблица служебных субкаталогов, договор `.gui`, разметка `#@` (`45e99d7`); GIL и
 концепт 110 (`fceda8c`, `1fcaf3d`).
@@ -112,7 +117,7 @@
 ## Новые имена
 
 - Ядро: `kernel_get_template_data_names_non_atomic` (К-3), `kernel_dump_strict_yaml_non_atomic` (К-2), параметры К-1.
-- Роли: `roles_find_by` (по ТЗ), обработчики `roles.assign`/`roles.revoke`, ключи `roles.params`, `roles.task`, `roles.additional`, `roles.lod` и `roles.budget_left` (на сообщениях пачки), аргумент `additional_roles`, настройка `[lod].budget_fraction`, код `roles.lod_floor`, код
+- Роли: `roles_find_by` (по ТЗ), обработчики `roles.assign`/`roles.revoke`, ключи `roles.params`, `roles.task`, `roles.additional`, `roles.lod` и `roles.budget_left` (на сообщениях пачки), аргумент `additional_roles`, настройки `[lod].budget_fraction`, `[convention]`, коды `roles.lod_floor`, `roles.convention`, код
   `roles.duplicate_role_name`.
 - Распознаватель: `recognizer_parse_right`. Инференс: `inference_get_provider_count`, `inference_get_provider_list`,
   код `inference.recognizer_unavailable`.

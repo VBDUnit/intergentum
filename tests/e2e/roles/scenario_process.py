@@ -123,7 +123,7 @@ class RolesProcessTest(InterroomProcessCase):
         nowhere = await self.call(kernel, sender, 'assign_role_interroom',
                                   (('target_activity_id', AgentActivityId.generate().value), ('role', 'worker')))
         self.assertIn('not found in any world', nowhere)
-        self.assert_no_warnings(kernel)
+        self.assert_no_warnings(kernel, ('roles.convention',))   # роль сценария писана не под конвенцию — мягко
 
 
 if __name__ == '__main__':

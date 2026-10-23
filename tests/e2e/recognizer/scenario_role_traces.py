@@ -43,6 +43,9 @@ def _module_set():
 
 class RoleTracesTest(TracesCase):
     TRACES_FILE = TRACES
+    #: Роли эталонов — данные канона, писаны до конвенции ролей 23.10 (вопросы вверх по лестнице): её мягкое
+    #: предупреждение здесь законно; саму конвенцию проверяет стенд ролей (`scenario_convention.py`).
+    ALLOWED_LOUD = ('roles.convention',)
 
     async def asyncSetUp(self):
         trace = scenario_traces._traces(TRACES)[self._testMethodName[len('test_'):]]
@@ -99,7 +102,7 @@ class RoleTracesTest(TracesCase):
         exists = self.acts.kernel_activity_exists_atomic
         self.assertTrue(await self.wait_for(lambda: not exists(agent), TRACE_SECONDS), 'агент завершён')
         self.assertEqual(self.text_of(self.feed(self.root)[-1]), self.trace['root_last'])
-        self.assert_no_warnings(self.kernel)
+        self.assert_no_warnings(self.kernel, self.ALLOWED_LOUD)
 
     async def test_role_change(self):
         agent = await self.start()
@@ -133,7 +136,7 @@ class RoleTracesTest(TracesCase):
         kid_requests = [r for r in self.requests if r[2] == 'dummy://kid']
         self.assertEqual((len(self.requests) - len(kid_requests), len(kid_requests)),
                          (len(self.trace['script']), len(self.trace['kid_script'])), 'ровно одна генерация на ход')
-        self.assert_no_warnings(self.kernel)
+        self.assert_no_warnings(self.kernel, self.ALLOWED_LOUD)
 
 
     async def test_create_agent_fast(self):

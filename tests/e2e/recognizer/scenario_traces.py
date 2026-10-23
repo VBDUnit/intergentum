@@ -58,6 +58,8 @@ def right_text(tool, deny=False):
 class TracesCase(InferenceStandCase):
     #: Файл эталонов трасс класса (трассы ролей — свой файл, `scenario_role_traces.py`).
     TRACES_FILE = TRACES
+    #: Коды оповещений, которые трассы класса допускают в ассерте тишины (по умолчанию — никаких).
+    ALLOWED_LOUD = ()
 
     async def asyncSetUp(self):
         self.trace = _traces(self.TRACES_FILE)[self._testMethodName[len('test_'):]]
@@ -149,7 +151,7 @@ class TracesCase(InferenceStandCase):
         self.assertTrue(await self.wait_for(lambda: self.marks(agent) == expected, TRACE_SECONDS),
                         f'{self.marks(agent)} ≠ {expected}')
         self.assertEqual(len(self.requests), len(self.trace['script']), 'ровно одна генерация на ход')
-        self.assert_no_warnings(self.kernel)
+        self.assert_no_warnings(self.kernel, self.ALLOWED_LOUD)
 
 
 class Traces110Test(TracesCase):
@@ -224,7 +226,7 @@ class Traces110Test(TracesCase):
         self.assertIn('background result:', answers[0])
         self.assertTrue(answers[0].endswith(slot_texts[0]), answers[0])
         self.assertFalse([m for m in self.feed(agent) if self.meta_of(m).get('escalated_from_chain')], 'эскалации нет')
-        self.assert_no_warnings(self.kernel)
+        self.assert_no_warnings(self.kernel, self.ALLOWED_LOUD)
 
     def children(self, agent):
         return self.acts.kernel_find_activity_atomic(agent).children_atomic()
@@ -235,7 +237,7 @@ class Traces110Test(TracesCase):
         self.assertTrue(await self.wait_for(lambda: not exists(agent), TRACE_SECONDS), 'агент завершён')
         last = self.feed(self.root)[-1]
         self.assertEqual(self.text_of(last), self.trace['root_last'])
-        self.assert_no_warnings(self.kernel)
+        self.assert_no_warnings(self.kernel, self.ALLOWED_LOUD)
 
     async def test_twelve_calls(self):
         await self.run_to_end(self.start())

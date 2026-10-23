@@ -38,6 +38,7 @@ ADDITIONAL_KEY = 'roles.additional'
 LOD_KEY = 'roles.lod'
 BUDGET_LEFT_KEY = 'roles.budget_left'
 LOD_FLOOR = 'roles.lod_floor'
+CONVENTION = 'roles.convention'
 ONLY_DIRECT = 'only_direct_resolution'
 INVALID = 'roles.role_file_invalid'
 UNKNOWN_TOOL = 'roles.unknown_tool_in_role'
@@ -171,6 +172,7 @@ async def build_async(ctx, role, params=None, *, author=None, additional=(), win
     state.PROVIDERS = providers.collect(ctx)            # и резолвер ключей провайдеров (060)
     extras = await _extras_async(ctx, additional, path)
     found = dict(parsed=parsed, path=path, params=params, author=author, extras=extras, missing=set())
+    _check_convention(ctx, parsed, path, extras)
     detail = _Detail()
     messages, main_count = await _assemble_async(ctx, detail, **found)
     tokens, _uncounted = ctx.kernel_get_messages_tokens_non_atomic(messages)
@@ -198,6 +200,29 @@ async def build_async(ctx, role, params=None, *, author=None, additional=(), win
                 tokens=tokens)
     return RoleSet(parsed.name, path, params, parsed.task_in_prose, tuple(messages),
                    tuple(extra_path for extra_path, _extra in extras))
+
+
+def _check_convention(ctx, parsed, path, extras):
+    """Конвенция ролей (решение архитектора 23.10): у каждой роли — право написать родителю, у верхней вместо него —
+    спросить человека; создание агентов и «написать детям» — парой. Мягко: WARNING `roles.convention`, роль ставится;
+    раз на состав прав (права доп-ролей — тоже права агента). Имена тулов — `[convention]`."""
+    rule = state.SETTINGS.convention
+    denied = set(parsed.deny).union(*(extra.deny for _path, extra in extras))
+    granted = {right['tool'] for right in parsed.tools}.union(*({right['tool'] for right in extra.tools}
+                                                               for _path, extra in extras)) - denied
+    gaps = []
+    if not granted & set(rule.parent_tools) and not granted & set(rule.user_tools):
+        gaps.append(f'нет права написать родителю ({", ".join(rule.parent_tools)}) — и нет права спросить человека '
+                    f'({", ".join(rule.user_tools)}), как у верхней роли')
+    spawns, children = granted & set(rule.spawn_tools), granted & set(rule.child_tools)
+    if spawns and not children:
+        gaps.append(f'создаёт агентов ({", ".join(sorted(spawns))}), но не может им писать '
+                    f'({", ".join(rule.child_tools)})')
+    if children and not spawns:
+        gaps.append(f'пишет детям ({", ".join(sorted(children))}), но не создаёт агентов ({", ".join(rule.spawn_tools)})')
+    if gaps and state.WARNED.try_add(('convention', path, frozenset(granted)), True):
+        _notify(ctx, CONVENTION, f'роль {parsed.name} ({path}) — вне конвенции ролей: {"; ".join(gaps)}',
+                role=parsed.name, path=path)
 
 
 async def _assemble_async(ctx, detail, *, parsed, path, params, author, extras, missing):
