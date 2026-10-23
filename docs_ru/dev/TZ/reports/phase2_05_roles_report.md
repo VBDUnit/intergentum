@@ -55,6 +55,13 @@
   своим `role_filepath`; основная пачка первой; смена и снятие роли снимают все пачки (решение 23.10, вариант а);
   повтор с тем же составом — «уже такая» (ключ `roles.additional` на основной пачке); смертельная триада — по
   объединению прав. Не роль среди доп-ролей — отказ всей установке.
+- Подбор детализации (арх v26.53-cf; решения 23.10 В1–В3): окно модели — у инференса (живому агенту
+  `inference_get_context_window`, будущему ребёнку `create_agent` — новая `inference_get_child_context_window` с
+  прицелом, до рождения: роль ложится при рождении, живую ленту не будит); постоянка на lod=1 больше
+  `[lod].budget_fraction` окна — спуск шагом 1 / наибольшее число веток `{{#lod}}` (новая дверь ядра
+  `kernel_get_template_lod_branch_counts_non_atomic`), дно — WARNING `roles.lod_floor`; `roles.lod` и
+  `roles.budget_left` — на сообщениях основной пачки (едут той же заменой). Найдено и исправлено: описание тула без
+  ключей, но с блоком `{{#lod}}` уходило в право сырым текстом (тест падал до правки).
 
 **Регламенты:** навык `modules` — таблица служебных субкаталогов, договор `.gui`, разметка `#@` (`45e99d7`); GIL и
 концепт 110 (`fceda8c`, `1fcaf3d`).
@@ -101,7 +108,7 @@
 ## Новые имена
 
 - Ядро: `kernel_get_template_data_names_non_atomic` (К-3), `kernel_dump_strict_yaml_non_atomic` (К-2), параметры К-1.
-- Роли: `roles_find_by` (по ТЗ), обработчики `roles.assign`/`roles.revoke`, ключи `roles.params`, `roles.task`, `roles.additional`, аргумент `additional_roles`, код
+- Роли: `roles_find_by` (по ТЗ), обработчики `roles.assign`/`roles.revoke`, ключи `roles.params`, `roles.task`, `roles.additional`, `roles.lod` и `roles.budget_left` (на сообщениях пачки), аргумент `additional_roles`, настройка `[lod].budget_fraction`, код `roles.lod_floor`, код
   `roles.duplicate_role_name`.
 - Распознаватель: `recognizer_parse_right`. Инференс: `inference_get_provider_count`, `inference_get_provider_list`,
   код `inference.recognizer_unavailable`.

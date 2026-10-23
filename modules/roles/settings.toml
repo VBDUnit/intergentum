@@ -32,6 +32,14 @@ reply_timeout_sec = 30
 #@ default = 9050
 token_budget = 9050
 
+[lod]
+#@ title = { ru = "Доля окна на постоянку роли", en = "Window share for the role constant part" }
+#@ help = { ru = "Сколько окна контекста модели агента может занять набор роли (проза, права, описания тулов). Не влезает — роль ставится с меньшей детализацией.", en = "How much of the agent model context window the role set (prose, rights, tool descriptions) may take. If it does not fit, the role is set with less detail." }
+#@ min = 0.05
+#@ max = 1.0
+#@ default = 0.75
+budget_fraction = 0.75
+
 [taboo]
 #@ title = { ru = "Табу внешней среды само", en = "External taboo automatically" }
 #@ help = { ru = "Тул без флага внешнего взаимодействия получает в праве соблюдённое табу external сам.", en = "A tool without the external interaction flag gets the kept taboo external in its right automatically." }

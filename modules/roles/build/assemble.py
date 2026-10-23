@@ -33,6 +33,11 @@ PARAMS_KEY = 'roles.params'
 #: Доп-роли установки (полулокальный ключ модуля, на сообщениях основной пачки): пути файлов по порядку — «та же роль»
 #: значит и тот же состав доп-ролей.
 ADDITIONAL_KEY = 'roles.additional'
+#: Подбор детализации (арх модуля v26.53-cf; решение 23.10, В3 — на сообщениях основной пачки): выбранный уровень и
+#: остаток бюджета постоянки, токены (только когда окно модели известно).
+LOD_KEY = 'roles.lod'
+BUDGET_LEFT_KEY = 'roles.budget_left'
+LOD_FLOOR = 'roles.lod_floor'
 ONLY_DIRECT = 'only_direct_resolution'
 INVALID = 'roles.role_file_invalid'
 UNKNOWN_TOOL = 'roles.unknown_tool_in_role'
@@ -57,21 +62,33 @@ def _notify(ctx, code, text, **fields):
     ctx.kernel_notify_atomic(SEVERITY_WARNING, code, {'text': text, **fields})
 
 
-async def _prose_async(ctx, role, path, params):
+async def _prose_async(ctx, role, path, params, detail):
     try:
         prose = await ctx.kernel_expand_includes_async(role.prose, os.path.dirname(path))
     except IncludeError as error:
         raise RoleBuildError(f'the role {role.name}: an include of the prose fails ({error})') from None
+    strict = dataclasses.replace(_PROSE_STRICT, lod=detail.lod)
+    detail.counts.extend(ctx.kernel_get_template_lod_branch_counts_non_atomic(prose, strict))
     try:
-        return await ctx.kernel_render_text_async(prose, params, _PROSE_STRICT)
+        return await ctx.kernel_render_text_async(prose, params, strict)
     except RenderMissingKeyError as error:
         if state.SETTINGS.render.missing_policy == schema.MISSING_ERROR:
             raise RoleBuildError(f'the role {role.name}: the prose names a value nobody gave ({error})') from None
-        _notify(ctx, MISSING_KEY, f'роль {role.name} ({path}): в прозе ключ без значения, оставлен как есть: {error}',
-                role=role.name, path=path)
+        if not detail.quiet:
+            _notify(ctx, MISSING_KEY, f'роль {role.name} ({path}): в прозе ключ без значения, оставлен как есть: '
+                                      f'{error}', role=role.name, path=path)
     except TextRenderError as error:
         raise RoleBuildError(f'the role {role.name}: the prose does not render ({error})') from None
-    return await ctx.kernel_render_text_async(prose, params, _PROSE_KEEP)
+    return await ctx.kernel_render_text_async(prose, params, dataclasses.replace(_PROSE_KEEP, lod=detail.lod))
+
+
+@dataclasses.dataclass
+class _Detail:
+    """Проход сборки на уровне детализации `lod`: число веток блоков `{{#lod}}` всех шаблонов прохода — в `counts`;
+    `quiet` — проход спуска (первый проход уже предупредил оператора о битых правах и ключах)."""
+    lod: float = 1.0
+    quiet: bool = False
+    counts: list = dataclasses.field(default_factory=list)
 
 
 def _message(text, kind, role_name, path, *, params, author, additional=None):
@@ -109,25 +126,28 @@ class _Rights:
     unknown: list = dataclasses.field(default_factory=list)
 
 
-async def _rights_async(ctx, rights_list, source_name, path, missing_owners):
+async def _rights_async(ctx, rights_list, source_name, path, missing_owners, detail=None):
     """Права в формате файла роли → тексты сообщений-прав (`rights.py`); тул, которого нет, — заметка и WARNING;
     мёртвое право — пометка и WARNING. `source_name` и `path` — для оповещений и заметок (у `extra_rights` пути нет)."""
     settings = state.SETTINGS
     language = settings.descriptions.inference_language
+    detail = detail or _Detail()
     out = _Rights()
     for right in rights_list:
         found = ctx.kernel_find_tool_atomic(right['tool'], True)
         if found is None:
             out.texts.append(rights.unknown_text(source_name, right['tool']))
             out.unknown.append(right['tool'])
-            _notify(ctx, UNKNOWN_TOOL, f'роль {source_name} ({path}) даёт право на тул {right["tool"]}, а такого тула '
-                                       f'нет', role=source_name, path=path, tool=right['tool'])
+            if not detail.quiet:
+                _notify(ctx, UNKNOWN_TOOL, f'роль {source_name} ({path}) даёт право на тул {right["tool"]}, а такого '
+                                           f'тула нет', role=source_name, path=path, tool=right['tool'])
             continue
         info = found[0]
         kept = rights.taboo_kept(right, info, settings.taboo.auto_external)
         out.kept_by_tool[info.name] = kept
-        text, broken = await rights.right_async(ctx, right, info, language, kept, missing_owners)
-        if broken:
+        text, broken = await rights.right_async(ctx, right, info, language, kept, missing_owners, lod=detail.lod,
+                                                counts=detail.counts)
+        if broken and not detail.quiet:
             _notify(ctx, INVALID, f'роль {source_name} ({path}): право на тул {right["tool"]} ничего не даст: '
                                   f'{"; ".join(broken)}', role=source_name, path=path, tool=right['tool'])
         if (ONLY_DIRECT, True) in info.meta:
@@ -137,36 +157,71 @@ async def _rights_async(ctx, rights_list, source_name, path, missing_owners):
     return out
 
 
-async def build_async(ctx, role, params=None, *, author=None, additional=()):
+async def build_async(ctx, role, params=None, *, author=None, additional=(), window=None):
     """Аргумент «роль» (имя или абсолютный путь), параметры рендера и доп-роли → `RoleSet`; не роль (основная или любая
-    доп-) — `RoleBuildError`."""
+    доп-) — `RoleBuildError`. `window` — окно модели агента (`build/window.py`): подбор детализации (арх модуля,
+    v26.53-cf) — постоянка на lod=1 больше `[lod].budget_fraction` окна → спуск шагом 1 / наибольшее число веток
+    `{{#lod}}`; дно не влезло — минимум и WARNING `roles.lod_floor`. Окна нет — lod=1 без остатка."""
     if params is not None and not isinstance(params, dict):
         raise RoleBuildError('the role parameters are a dictionary «name → value»')
     settings = state.SETTINGS
     path, parsed = await locate_async(ctx, role)
     params = dict(params or {})
-    prose = await _prose_async(ctx, parsed, path, params)
     state.CATALOG = await catalog.scan_async(ctx, True)  # резолвер анонсов ролей берёт готовое (060)
     state.PROVIDERS = providers.collect(ctx)            # и резолвер ключей провайдеров (060)
-    missing = set()
-    built = await _rights_async(ctx, parsed.tools, parsed.name, path, missing)
-    extras = []
-    for extra_path, extra in await _extras_async(ctx, additional, path):
-        extras.append((extra_path, extra, await _rights_async(ctx, extra.tools, extra.name, extra_path, missing)))
-    if settings.taboo.deny_lethal_triad:
+    extras = await _extras_async(ctx, additional, path)
+    found = dict(parsed=parsed, path=path, params=params, author=author, extras=extras, missing=set())
+    detail = _Detail()
+    messages, main_count = await _assemble_async(ctx, detail, **found)
+    tokens, _uncounted = ctx.kernel_get_messages_tokens_non_atomic(messages)
+    left = None
+    if window is not None:
+        budget = int(window * settings.lod.budget_fraction)
+        widest = max(detail.counts, default=1)
+        while tokens > budget and widest > 1 and detail.lod > 0:
+            detail = _Detail(max(0.0, round(detail.lod - 1 / widest, 9)), quiet=True)
+            messages, main_count = await _assemble_async(ctx, detail, **found)
+            tokens, _uncounted = ctx.kernel_get_messages_tokens_non_atomic(messages)
+        if tokens > budget:
+            _notify(ctx, LOD_FLOOR, f'набор роли {parsed.name} — {tokens} токенов и на наименьшей детализации '
+                                    f'(lod={detail.lod}) не влез в {budget} ([lod].budget_fraction окна {window}): '
+                                    f'качество хуже — роль меньше расписана', role=parsed.name, tokens=tokens,
+                    budget=budget)
+        left = max(0, budget - tokens)
+    for message in messages[:main_count]:          # мета детализации — на основной пачке (решение 23.10, В3)
+        message.meta.set(AREA_SEMILOCAL, LOD_KEY, float(detail.lod))
+        if left is not None:
+            message.meta.set(AREA_SEMILOCAL, BUDGET_LEFT_KEY, left)
+    if tokens > settings.grouping.token_budget:
+        _notify(ctx, OVERFLOW, f'набор роли {parsed.name} — {tokens} токенов, больше бюджета '
+                               f'[grouping].token_budget = {settings.grouping.token_budget}', role=parsed.name,
+                tokens=tokens)
+    return RoleSet(parsed.name, path, params, parsed.task_in_prose, tuple(messages),
+                   tuple(extra_path for extra_path, _extra in extras))
+
+
+async def _assemble_async(ctx, detail, *, parsed, path, params, author, extras, missing):
+    """Один проход сборки на уровне `detail.lod` → `(сообщения, сколько из них — основная пачка)`; `missing` —
+    владельцы без резолвера описаний, общие на все проходы (оповещение — раз за сборку)."""
+    settings = state.SETTINGS
+    prose = await _prose_async(ctx, parsed, path, params, detail)
+    built = await _rights_async(ctx, parsed.tools, parsed.name, path, missing, detail)
+    extras_built = [(extra_path, extra, await _rights_async(ctx, extra.tools, extra.name, extra_path, missing, detail))
+                    for extra_path, extra in extras]
+    if settings.taboo.deny_lethal_triad and not detail.quiet:
         kept = {(parsed.name, tool): value for tool, value in built.kept_by_tool.items()}
-        for _extra_path, extra, extra_built in extras:
+        for _extra_path, extra, extra_built in extras_built:
             kept.update(((extra.name, tool), value) for tool, value in extra_built.kept_by_tool.items())
         if kept:
             _check_triad(parsed.name, kept)
-    extra_paths = tuple(extra_path for extra_path, _extra, _built in extras)
     texts = built.texts + [rights.deny_text(ctx, name) for name in parsed.deny]
-    main = dict(params=params, author=author, additional=extra_paths)
+    main = dict(params=params, author=author, additional=tuple(extra_path for extra_path, _extra in extras))
     messages = [_message(text, TYPE_TOOL, parsed.name, path, **main) for text in texts]
     messages.append(_message(prose, TYPE_SYSTEM, parsed.name, path, **main))
     messages.extend(_message(text, TYPE_SYSTEM, parsed.name, path, **main) for text in built.additional)
+    main_count = len(messages)
     seen = list(built.additional)
-    for extra_path, extra, extra_built in extras:
+    for extra_path, extra, extra_built in extras_built:
         # Доп-роль — только права и запреты (проза — нет: идентичность одна, арх §8 v26.53-d), своей пачкой.
         pack = dict(params={}, author=author)
         texts = extra_built.texts + [rights.deny_text(ctx, name) for name in extra.deny]
@@ -174,12 +229,7 @@ async def build_async(ctx, role, params=None, *, author=None, additional=()):
         fresh = [item for item in extra_built.additional if item not in seen]
         seen.extend(fresh)
         messages.extend(_message(text, TYPE_SYSTEM, extra.name, extra_path, **pack) for text in fresh)
-    tokens, _uncounted = ctx.kernel_get_messages_tokens_non_atomic(messages)
-    if tokens > settings.grouping.token_budget:
-        _notify(ctx, OVERFLOW, f'набор роли {parsed.name} — {tokens} токенов, больше бюджета '
-                               f'[grouping].token_budget = {settings.grouping.token_budget}', role=parsed.name,
-                tokens=tokens)
-    return RoleSet(parsed.name, path, params, parsed.task_in_prose, tuple(messages), extra_paths)
+    return messages, main_count
 
 
 async def _extras_async(ctx, additional, main_path):

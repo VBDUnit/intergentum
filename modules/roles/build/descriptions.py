@@ -7,6 +7,7 @@
 `get_tool_description_variable_value` пачкой — по обязательной процедуре 060 (загружен? функция есть? класс «неатомарная синхронная»?), с деревьями ограничений этого
 права; затем один рендер режимом «только данные». Функции нет — нейтральная заглушка на месте ключей и INFO
 `roles.description_resolver_missing` (раз на владельца за сборку)."""
+import dataclasses
 import types
 
 from kernel.modules import FUNCTION_NON_ATOMIC
@@ -43,12 +44,19 @@ def _ask_owner(ctx, owner, keys, tool_name, argument_name, constraints):
     return dict(values) if isinstance(values, dict) else {}
 
 
-async def render_async(ctx, info, text, argument_name, trees, missing_owners):
-    """Готовый текст описания тула (`argument_name=None`) или его аргумента."""
-    template = ctx.kernel_parse_text_template_non_atomic(text, TEMPLATE_ONLY)
+async def render_async(ctx, info, text, argument_name, trees, missing_owners, *, lod=1.0, counts=None):
+    """Готовый текст описания тула (`argument_name=None`) или его аргумента на уровне детализации `lod`; число веток
+    его блоков `{{#lod}}` дописывается в `counts` (подбор детализации). Нет ни ключей, ни блоков — текст как есть."""
+    options = dataclasses.replace(TEMPLATE_ONLY, lod=lod)
+    template = ctx.kernel_parse_text_template_non_atomic(text, options)
+    branches = ctx.kernel_get_template_lod_branch_counts_non_atomic(template)
+    if counts is not None:
+        counts.extend(branches)
     keys = ctx.kernel_get_template_data_names_non_atomic(template)
-    if not keys:
+    if not keys and not branches:
         return text
+    if not keys:
+        return await ctx.kernel_render_text_async(template, {}, options)
     values = _ask_owner(ctx, info.owner, keys, info.name, argument_name, types.MappingProxyType(dict(trees)))
     if values is None:
         values = {}
@@ -59,4 +67,4 @@ async def render_async(ctx, info, text, argument_name, trees, missing_owners):
                                               f'{info.name} есть ключи {", ".join(keys)}: на их месте заглушка',
                                       'owner': info.owner, 'tool': info.name})
     data = _nested({key: values.get(key, STUB) for key in keys})
-    return await ctx.kernel_render_text_async(template, data, TEMPLATE_ONLY)
+    return await ctx.kernel_render_text_async(template, data, options)

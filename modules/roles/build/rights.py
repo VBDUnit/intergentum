@@ -62,12 +62,15 @@ def _constraint_text(ctx, tree, source):
         return source
 
 
-async def right_async(ctx, right, info, language, kept, missing_owners):
-    """Право на найденный тул → `(текст строгим YAML, причины «мёртвое» или ())`."""
+async def right_async(ctx, right, info, language, kept, missing_owners, *, lod=1.0, counts=None):
+    """Право на найденный тул → `(текст строгим YAML, причины «мёртвое» или ())`; описания — на уровне `lod`, число
+    веток их блоков `{{#lod}}` — в `counts`."""
     arguments = right.get('arguments', {})
     trees, broken = _trees(ctx, info, arguments)
     label = CONSTRAINT_LABEL.get(language, CONSTRAINT_LABEL['en'])
-    description = await descriptions.render_async(ctx, info, info.describe(language), None, trees, missing_owners)
+    detail = dict(lod=lod, counts=counts)
+    description = await descriptions.render_async(ctx, info, info.describe(language), None, trees, missing_owners,
+                                                  **detail)
     if broken:
         description = (f'{description}\n[This grant is broken and gives nothing: {"; ".join(broken)}. Do not call '
                        f'{right["tool"]}.]')
@@ -80,7 +83,7 @@ async def right_async(ctx, right, info, language, kept, missing_owners):
         entry = {}
         if name in known:
             text = await descriptions.render_async(ctx, info, info.describe_argument(name, language), name, trees,
-                                                   missing_owners)
+                                                   missing_owners, **detail)
             if name in trees:
                 text = f'{text}\n{label}{trees[name].prose(language)}'
             entry['description'] = text

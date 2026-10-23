@@ -11,7 +11,7 @@
 import dataclasses
 
 from modules.roles import names as names_lib
-from modules.roles.build import assemble
+from modules.roles.build import assemble, window
 
 KEY_PATH = 'role_filepath'
 KEY_NAME = 'role'
@@ -38,7 +38,8 @@ async def set_async(ctx, activity_id, role, params=None, *, author=None, if_chan
     назначение (канон v26.69): та же роль (путь) с теми же параметрами и тем же составом доп-ролей уже стоит — ничего
     не делать. Сравнение и замена — не одна операция: параллельная смена между ними даст замену или пропуск, но не
     смесь наборов — замена неделима."""
-    built = await assemble.build_async(ctx, role, params, author=author, additional=additional)
+    built = await assemble.build_async(ctx, role, params, author=author, additional=additional,
+                                       window=window.of_agent(ctx, activity_id))
     if if_changed and current(ctx, activity_id) == (built.name, built.path, built.params, built.additional):
         return Installed(built.name, built.path, False)
     ctx.kernel_replace_messages_by_meta_atomic(activity_id, KEY_PATH, built.messages, False, insert_at=0)

@@ -62,6 +62,8 @@ TOOLS = (
          arguments=(ToolArgument('url', description={'en': 'Address.', 'ru': 'Адрес.'}),),
          meta=(('additionalmessages', (SLASHES, SLOW)),)),
     dict(name='shelf_plain', aliases=('shelf_alias',), description={'en': 'Do nothing.', 'ru': 'Ничего.'}),
+    dict(name='shelf_lod', description={'en': 'Look {{#lod}}very closely at everything{{#or}}closely{{/lod}}.',
+                                        'ru': 'Смотреть {{#lod}}очень внимательно на всё{{#or}}внимательно{{/lod}}.'}),
 )
 
 
@@ -111,11 +113,15 @@ _FAKE_INFERENCE = '''# SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Поддельный модуль инференса стенда ролей: `inference_adjust` (атомарно-быстрая) запоминает вызовы, параметр
 `bad` — отказ `ValueError`, как у настоящего; `inference_get_provider_count` / `inference_get_provider_list` отдают
-`PROVIDERS` (тест кладёт свои), `drop_provider_functions()` снимает обе — «инференс без функций провайдеров»."""
-from kernel.modules import FUNCTION_ATOMIC
+`PROVIDERS` (тест кладёт свои), `drop_provider_functions()` снимает обе — «инференс без функций провайдеров»;
+`inference_get_context_window` / `inference_get_child_context_window` отдают `WINDOW[0]` (пусто — `ValueError`, как у
+настоящего без провайдера) и запоминают вопросы в `WINDOW_ASKED`."""
+from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 
 ADJUSTED = []
 PROVIDERS = []
+WINDOW = []
+WINDOW_ASKED = []
 #: Контекст, пока функции провайдеров зарегистрированы (пусто — сняты `drop_provider_functions`).
 CTX = []
 PROVIDER_FUNCTIONS = ('inference_get_provider_count', 'inference_get_provider_list')
@@ -136,6 +142,22 @@ def inference_get_provider_list():
     return tuple(dict(provider) for provider in PROVIDERS)
 
 
+def _window():
+    if not WINDOW:
+        raise ValueError('окно контекста не определить: провайдер не выбран')
+    return WINDOW[0]
+
+
+def inference_get_context_window(activity_id):
+    WINDOW_ASKED.append(('agent', activity_id))
+    return _window()
+
+
+def inference_get_child_context_window(parent_activity_id, adjustments):
+    WINDOW_ASKED.append(('child', parent_activity_id, dict(adjustments)))
+    return _window()
+
+
 def drop_provider_functions():
     for name in PROVIDER_FUNCTIONS:
         CTX[0].kernel_unregister_public_function_atomic(name)
@@ -145,6 +167,8 @@ def drop_provider_functions():
 def init(ctx):
     ADJUSTED.clear()
     PROVIDERS.clear()
+    WINDOW.clear()
+    WINDOW_ASKED.clear()
     CTX[:] = [ctx]
     ctx.kernel_register_public_function_atomic('inference_adjust', inference_adjust, 'регулировка агента (подделка)',
                                                FUNCTION_ATOMIC)
@@ -152,11 +176,16 @@ def init(ctx):
                                                'число провайдеров для анонса (подделка)', FUNCTION_ATOMIC)
     ctx.kernel_register_public_function_atomic('inference_get_provider_list', inference_get_provider_list,
                                                'провайдеры для анонса (подделка)', FUNCTION_ATOMIC)
+    for name, function in (('inference_get_context_window', inference_get_context_window),
+                           ('inference_get_child_context_window', inference_get_child_context_window)):
+        ctx.kernel_register_public_function_atomic(name, function, 'окно контекста (подделка)', FUNCTION_NON_ATOMIC)
     return None
 
 
 def unload(ctx):
     ctx.kernel_unregister_public_function_atomic('inference_adjust')
+    for name in ('inference_get_context_window', 'inference_get_child_context_window'):
+        ctx.kernel_unregister_public_function_atomic(name)
     if CTX:                                       # функции провайдеров не сняты тестом
         for name in PROVIDER_FUNCTIONS:
             ctx.kernel_unregister_public_function_atomic(name)

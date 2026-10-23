@@ -30,6 +30,11 @@ class GroupingSettings:
 
 
 @dataclasses.dataclass
+class LodSettings:
+    budget_fraction: float = 0.75
+
+
+@dataclasses.dataclass
 class TabooSettings:
     auto_external: bool = False
     deny_lethal_triad: bool = False
@@ -51,6 +56,7 @@ class RolesSettings:
     search: SearchSettings = dataclasses.field(default_factory=SearchSettings)
     interroom: InterroomSettings = dataclasses.field(default_factory=InterroomSettings)
     grouping: GroupingSettings = dataclasses.field(default_factory=GroupingSettings)
+    lod: LodSettings = dataclasses.field(default_factory=LodSettings)
     taboo: TabooSettings = dataclasses.field(default_factory=TabooSettings)
     descriptions: DescriptionsSettings = dataclasses.field(default_factory=DescriptionsSettings)
     render: RenderSettings = dataclasses.field(default_factory=RenderSettings)

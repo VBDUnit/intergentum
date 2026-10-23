@@ -18,7 +18,7 @@ from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ATOMIC
 from kernel.tools import ToolArgument
 from modules.roles import rolefile, state, texts
-from modules.roles.build import assemble
+from modules.roles.build import assemble, window
 from modules.roles.build.errors import RoleBuildError
 from modules.roles.tools.common import ADDITIONAL_ARGUMENT, answer, argument, me, parse_additional
 
@@ -157,9 +157,14 @@ async def _create(role, task, provider, model, attachments, generation_params, a
             return await texts.say(ctx, 'refused_extra_rights', reason=refusal)
         extra = await assemble.extra_rights_async(ctx, rights_list, author=me_activity.id)
     existing = _existing_child(ctx, me_activity)
+    changes = aim(provider, model, params)
+    # Окно модели будущего агента — до рождения (решение архитектора 23.10, В1): роль ложится при рождении под это
+    # окно; поставленная позже в живую ленту от имени тула, она будила бы агента без задачи.
+    window_size = window.of_agent(ctx, existing.id) if existing is not None else window.of_child(ctx, me_activity.id,
+                                                                                                    changes)
     try:
         built = await assemble.build_async(ctx, role, {'task': task} if task else None, author=me_activity.id,
-                                           additional=additional)
+                                           additional=additional, window=window_size)
     except RoleBuildError as error:
         return await texts.say(ctx, 'refused_role', reason=error)
     task_text = await task_text_async(ctx, built, task) if task else None
@@ -169,7 +174,7 @@ async def _create(role, task, provider, model, attachments, generation_params, a
         return None
     start = built.messages + (extra.messages if extra is not None else ())
     agent_id = ctx.kernel_create_agent_activity_atomic(me_activity.room_id, AgentActivityParams(start_messages=start))
-    notes = [note for note in (await adjust_async(ctx, agent_id, aim(provider, model, params)),) if note]
+    notes = [note for note in (await adjust_async(ctx, agent_id, changes),) if note]
     key = 'created' if task or attachments else 'created_no_task'
     text = await texts.say(ctx, key, agent=agent_id.value, role=built.name)
     if extra is not None and extra.only_direct:
