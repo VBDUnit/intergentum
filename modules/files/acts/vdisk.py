@@ -55,6 +55,8 @@ def _translated(error, path):
         return OSError(errno.EDQUOT, f'Virtual disk quota exceeded ({error})', path)
     if isinstance(error, vbdisk_errors.LockError):
         return OSError(errno.EAGAIN, f'The virtual disk is busy ({error})', path)
+    if isinstance(error, vbdisk_errors.VolumeGone):
+        return OSError(errno.ENOENT, 'The virtual disk was deleted by the process that created it', path)
     return OSError(errno.EIO, f'Virtual disk error ({type(error).__name__}: {error})', path)
 
 
@@ -248,11 +250,15 @@ def volume_create(volume, size, cluster, encryption, label, *, quarantine):
 
 
 def volume_delete(volume, *, quarantine):
-    """Снести том и освободить сегмент (тело `vdisk.volume.delete`); тома нет — «нет такого»."""
+    """Снести том и освободить сегмент (тело `vdisk.volume.delete`); тома нет — «нет такого». Том чужого процесса
+    (подключение) — только отцепиться: снести диск может лишь процесс-создатель (решение владельца 23.10)."""
     found, disk = quarantine.try_remove(key_of(volume))
     if not found:
         raise os_errors.not_found(volume)
-    disk.destroy()
+    if disk.is_server:
+        disk.destroy()
+    else:
+        disk.close()
     return None
 
 
@@ -365,3 +371,32 @@ async def volume_restore(image, volume, key, *, quarantine):
     """Тело `vdisk.volume.restore` (асинхронный акт): том из сырого снимка либы — в пуле потоков."""
     return await run_blocking(_restore, image, volume, key, quarantine,
                               sanity=deadline_sanity(IMAGE_DEADLINE, os_world().monotonic))
+
+
+
+# --- диски между процессами (акты `vdisk.volume.share` / `vdisk.volume.attach`) ---
+#
+# Хозяин диска — процесс, который его создал: он отдаёт ручку либы (имя сегмента, размеры, идентификатор экземпляра —
+# простые данные) и ключ; другие процессы подключаются, читают и пишут, но снести диск не могут.
+
+def volume_share(volume, *, quarantine):
+    """Тело `vdisk.volume.share`: ручка тома и ключ для подключения другого процесса; тома нет — `None`."""
+    found, disk = quarantine.try_get(key_of(volume))
+    if not found:
+        return None
+    return {'handle': disk.handle.to_dict(), 'key': disk.export_key() if disk.encrypted else None}
+
+
+def volume_attach(volume, handle, key, *, quarantine):
+    """Тело `vdisk.volume.attach`: подключиться к тому другого процесса по ручке и ключу (тот же сегмент памяти)."""
+    vdisk_host.install()
+    if quarantine.contains(key_of(volume)):
+        raise os_errors.exists(volume)
+    try:
+        disk = VirtualDisk.attach(handle, key=key)
+    except vbdisk_errors.VBDiskError as error:
+        raise _translated(error, volume) from None
+    if not quarantine.try_add(key_of(volume), disk):
+        disk.close()
+        raise os_errors.exists(volume)
+    return _summary(volume, disk)

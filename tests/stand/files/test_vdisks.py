@@ -7,6 +7,7 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import importlib
+import types
 
 from kernel.acts import names as act_names
 from tests._support.frames import as_module
@@ -225,3 +226,66 @@ class VdiskSnapshotStand(FilesStandCase):
                                                self.module_state.VDISKS.contains('/disk')))
         self.assertTrue(await wait_until_async(lambda: self.get('/disk/a.txt') == b'two'),
                         'том заменён содержимым снимка (I + P)')
+
+
+class VdiskSharingStand(FilesStandCase):
+    """Глобальные диски между процессами (решения владельца 23.10): хозяин — процесс-создатель; объявляет диск и снос
+    волнами, отвечает перечнем на запрос; другой процесс подключается по ручке и ключу и не может снести диск. Второй
+    процесс изображён здесь: волна «прибыла сверху» с ручкой тома, созданного либой прямо в тесте (тот же сегмент
+    памяти машины)."""
+
+    def shared(self):
+        return importlib.import_module(f'modules.{MODULE}.vdisk_shared')
+
+    def waves(self):
+        seen = []
+        self.subscribe(self.kernel, 'broadcast_arrived_atomic', lambda payload: seen.append(payload), module='waves')
+        return seen
+
+    async def test_owner_announces_and_lists(self):
+        seen = self.waves()
+        vdisks = importlib.import_module(f'modules.{MODULE}.vdisks')
+        with as_module(MODULE):
+            volume = vdisks.create('/pub', 2 * 1024 * 1024, sort=vdisks.GLOBAL)[0]
+        created = [wave.payload for wave in seen if wave.kind == 'files.vdisk_created']
+        self.assertEqual([offer['mount'] for offer in created], ['/pub'])
+        self.assertEqual(created[0]['handle']['name'], volume.library)
+        self.assertEqual(len(created[0]['key']), 32, 'шифрованный диск — ключ в предложении')
+        with as_module(MODULE):
+            offers = await self.shared().on_list(None)
+        self.assertEqual([offer['mount'] for offer in offers], ['/pub'], 'стартовый диск у процесса свой')
+        with as_module(MODULE):
+            await self.shared().on_ready(None)                    # дерево из одного мира: свой том — мимо, тихо
+        self.assertEqual(self.module_state.VDISKS.try_get('/pub')[1], volume)
+        with as_module(MODULE):
+            vdisks.delete(volume)
+        self.assertIn({'mount': '/pub', 'library': volume.library},
+                      [wave.payload for wave in seen if wave.kind == 'files.vdisk_deleted'])
+
+    async def test_other_process_disk_is_attached_used_and_not_deleted(self):
+        from modules.files.acts import vdisk_host
+        from modules.files.lib.vbdisk import DiskConfig, VirtualDisk
+        vdisk_host.install()
+        foreign = VirtualDisk.create(DiskConfig(size_bytes=2 * 1024 * 1024, name='foreigntest'))
+        self.addCleanup(foreign.destroy)
+        foreign.format_fs(label='FOREIGN')
+        offer = {'name': '/far', 'mount': '/far', 'library': 'foreigntest', 'visible': True, 'encryption': 'on',
+                 'handle': foreign.handle.to_dict(), 'key': foreign.export_key()}
+        wave = types.SimpleNamespace(kind='files.vdisk_created', payload=offer, source='uplink')
+        with as_module(MODULE):
+            await self.shared().on_wave(wave)
+        with as_module('tester'):
+            self.act(WRITE).run('/far/hello.txt', b'from here')
+        self.assertEqual(foreign.fs.read_file('/HELLO.TXT'), b'from here', 'тот же сегмент памяти')
+        self.assertIn('another process', await self.call('delete_global_disk', name='/far'))
+        clash = dict(offer, library='otherlib')
+        with as_module(MODULE):
+            await self.shared().on_wave(types.SimpleNamespace(kind='files.vdisk_created', payload=clash,
+                                                              source='uplink'))
+        self.assertEqual(self.module_state.VDISKS.try_get('/far')[1].library, 'foreigntest', 'занятое имя — мимо')
+        gone = types.SimpleNamespace(kind='files.vdisk_deleted', payload={'mount': '/far', 'library': 'foreigntest'},
+                                     source='uplink')
+        with as_module(MODULE):
+            await self.shared().on_wave(gone)
+        self.assertFalse(self.module_state.VDISKS.contains('/far'))
+        self.assertEqual(foreign.fs.read_file('/HELLO.TXT'), b'from here', 'отцепился — диск хозяина цел')

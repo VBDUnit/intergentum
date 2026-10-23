@@ -42,7 +42,8 @@ class RegistrationStand(FilesStandCase):
             self.assertEqual(act.owner, MODULE, name)
         self.assertEqual(set(state.ACTS), {'fs.known_dir.get', 'fs.link.read', 'vdisk.volume.create',
                                            'vdisk.volume.delete', 'vdisk.volume.list', 'vdisk.volume.dump',
-                                           'vdisk.volume.load', 'vdisk.volume.capture', 'vdisk.volume.restore'})
+                                           'vdisk.volume.load', 'vdisk.volume.capture', 'vdisk.volume.restore',
+                                           'vdisk.volume.share', 'vdisk.volume.attach'})
         functions = self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)
         self.assertEqual({f.name for f in functions}, set(state.PUBLIC_FUNCTIONS))
 

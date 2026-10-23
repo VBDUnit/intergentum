@@ -110,6 +110,8 @@ async def create_shading_global_disk(name, size, cluster=None, encryption=None, 
 def _own(name, sort, owner, other_tool):
     """Диск для изменения или удаления: видимый, нужного сорта, у приватного — хозяин вызывающий."""
     volume = _find(name, owner)
+    if volume.remote:
+        raise refuse('vdisk_remote', name=volume.name)
     if volume.sort != sort:
         raise refuse('vdisk_wrong_sort', name=volume.name, sort=_sort_text(volume), tool=other_tool)
     if sort == vdisks.PRIVATE and volume.owner != owner:

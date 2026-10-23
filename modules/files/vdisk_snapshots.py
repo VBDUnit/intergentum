@@ -41,6 +41,11 @@ def _wanted(volume, capture):
     return volume.in_snapshot == 'per_context' and capture.bodies in CONTENT_POLICIES
 
 
+def _own_volumes():
+    """Тома этого процесса: подключения к дискам других процессов снимает их хозяин (канон владельца, арх §4)."""
+    return [volume for volume in state.VDISKS.values_snapshot() if not volume.remote]
+
+
 def _text(identifier):
     return None if identifier is None else identifier.value
 
@@ -68,7 +73,7 @@ def _fold(i_state, p_states):
 
 
 def i_state(capture):
-    volumes = state.VDISKS.values_snapshot()
+    volumes = _own_volumes()
     if not volumes:
         return None
     images = {}
@@ -82,7 +87,7 @@ def i_state(capture):
 
 def p_state(capture, prev_i, prev_p_list):
     known_volumes, known_images = _fold(prev_i, prev_p_list)
-    volumes = state.VDISKS.values_snapshot()
+    volumes = _own_volumes()
     params = [_params(volume) for volume in volumes]
     images = {}
     for volume in volumes:

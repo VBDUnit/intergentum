@@ -215,6 +215,8 @@ FIXED = {
                    'en': 'the size «{value}» is not understood: bytes or a number with a unit (KB, MB, GB, TB)'},
     'vdisk_params': {'ru': 'параметры «{value}» не разобраны: пары ключ=значение через запятую; ключи: {keys}',
                      'en': 'the params «{value}» are not understood: key=value pairs separated by commas; keys: {keys}'},
+    'vdisk_remote': {'ru': 'диск «{name}» создан другим процессом системы: удалить или изменить его может только он',
+                     'en': 'the disk «{name}» was created by another process of the system: only it can delete or change it'},
     'vdisk_image': {'ru': 'образ диска — отказ: {reason}', 'en': 'disk image refused: {reason}'},
     'vdisk_image_open': {'ru': 'открытый', 'en': 'open'},
     'vdisk_image_keyed': {'ru': 'зашифрован твоим ключом', 'en': 'encrypted with your key'},

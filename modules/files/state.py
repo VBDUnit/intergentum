@@ -35,8 +35,9 @@ VDISK_RESTORE = None
 #: Соль имён томов в либе на эту загрузку модуля: два процесса системы (и два ядра в одном процессе тестов) не
 #: сталкиваются именами сегментов. Подключение к чужому глобальному диску — по ручке, не по имени.
 VDISK_SALT = ''
-#: Подписки модуля на события (снимает сам модуль в `unload`).
+#: Подписки модуля на события и обработчики запросов между мирами (снимает сам модуль в `unload`).
 SUBSCRIPTIONS = ()
+REQUEST_HANDLERS = ()
 #: Имена затенённых актов ядра — для расстенения в `unload`.
 SHADOWED = ()
 #: Имена своих актов и публичных функций.
@@ -74,7 +75,8 @@ PROJECTION = contextvars.ContextVar('files_feed_projection', default=None)
 
 def reset():
     global CTX, SETTINGS, PLATFORM, POINTS, ALIASES, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
-        TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_RESTORE, VDISK_SALT, SUBSCRIPTIONS
+        TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_RESTORE, \
+        VDISK_SALT, SUBSCRIPTIONS, REQUEST_HANDLERS
     CTX = None
     SETTINGS = None
     PLATFORM = None
@@ -87,6 +89,7 @@ def reset():
     VDISK_RESTORE = Atomic(None)
     VDISK_SALT = ''
     SUBSCRIPTIONS = ()
+    REQUEST_HANDLERS = ()
     SHADOWED = ()
     ACTS = ()
     ASSERTIONS = ()

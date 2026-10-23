@@ -34,6 +34,8 @@ LAYOUT = SharedRWLockLayout(readers=64, writers=16)
 QUANTUM = 0.02
 #: Индекс байта служебного мьютекса в файле замков (один файл на замок — индекс один).
 STATE_MUTEX = 0
+#: Потолок ожидания реестра замков процесса, секунды (секции — микросекунды).
+REGISTRY_TIMEOUT = 5.0
 
 
 def _lock_path(name):
@@ -83,6 +85,11 @@ class _RWLock:
     def release_write(self):
         self._lock.release_write()
 
+    @property
+    def owns_name(self):
+        """Сегмент блока держателей создан этим процессом — снять его имя может только он."""
+        return self._segment.is_owner
+
     def close(self):
         self._segment.close()
 
@@ -108,16 +115,60 @@ class _ThreadLock:
         self._lock.release()
 
 
+class _SharedLock:
+    """Общий на процесс RW-замок тома и число ручек на нём."""
+
+    __slots__ = ('name', 'lock', 'users')
+
+    def __init__(self, name, lock):
+        self.name = name
+        self.lock = lock
+        self.users = 0
+
+
+class _RWLockHandle:
+    """Ручка замка тома, которую получает либа: у каждого объекта диска своя, замок по имени — общий на процесс и
+    закрывается с последней ручкой. Отцепившийся объект (подключение к диску) не ломает замок соседнему объекту того же
+    диска в этом процессе (отчёт поставки vbdisk 0.14 §5)."""
+
+    def __init__(self, shared, host):
+        self._shared = shared
+        self._host = host
+        self._closed = False
+
+    def acquire_read(self, timeout):
+        self._shared.lock.acquire_read(timeout)
+
+    def release_read(self):
+        self._shared.lock.release_read()
+
+    def acquire_write(self, timeout):
+        self._shared.lock.acquire_write(timeout)
+
+    def release_write(self):
+        self._shared.lock.release_write()
+
+    def close(self):
+        if not self._closed:
+            self._closed = True
+            self._host._release_lock(self._shared)
+
+
 class SystemHost:
     """Дверь хоста vbdisk в системе: сегменты и замки — слоем `sync`, случайность и время — ОС (тело акта)."""
 
     def __init__(self):
-        # Реестры — словари с атомарными операциями (`setdefault`, `pop`, присваивание по ключу): секций нет, замок
-        # процесса не нужен (как слот двери в самой либе).
+        # Реестры сегментов — словари с атомарными операциями (`pop`, присваивание по ключу): секций нет. Реестр
+        # замков — с числом ручек, поэтому под замком слоя (секции — микросекунды).
         self._world = os_world()
         self._segments = {}              # id(buffer) → сегмент
         self._owned = {}                 # имя → сегмент-владелец (для segment_unlink)
-        self._locks = {}                 # имя → _RWLock
+        self._locks = {}                 # имя → _SharedLock
+        self._retired = {}               # имя → закрытый _RWLock, чьё имя ещё снимет discard (сегмент создан здесь)
+        self._registry = Lock('vbdisk.locks', floor_check=False)
+
+    def _registry_held(self):
+        return self._registry.held(deadline_sanity(REGISTRY_TIMEOUT, self._world.monotonic), QUANTUM)
 
     # --- разделяемая память ---
 
@@ -151,18 +202,33 @@ class SystemHost:
     # --- замки ---
 
     def make_rw_lock(self, name):
-        lock = self._locks.get(name)
-        if lock is None:
-            candidate = _RWLock(name, self._world)
-            lock = self._locks.setdefault(name, candidate)
-            if lock is not candidate:               # проиграл гонку потоков — своя ручка лишняя
-                candidate.close()
-        return lock
+        with self._registry_held():
+            shared = self._locks.get(name)
+            if shared is None:
+                shared = self._locks[name] = _SharedLock(name, _RWLock(name, self._world))
+            shared.users += 1
+        return _RWLockHandle(shared, self)
+
+    def _release_lock(self, shared):
+        with self._registry_held():
+            shared.users -= 1
+            if shared.users:
+                return
+            if self._locks.get(shared.name) is shared:
+                del self._locks[shared.name]
+                if shared.lock.owns_name:
+                    self._retired[shared.name] = shared.lock     # либа закрывает ручки раньше, чем зовёт discard
+        shared.lock.close()
 
     def discard_rw_lock(self, name):
-        lock = self._locks.pop(name, None)
-        if lock is not None:
-            lock.discard()
+        """Владелец уничтожил диск: имя замка свободно (новый диск с тем же именем получит новый замок); ручки, что
+        ещё живы в процессе, держат прежний до своего закрытия — их операции либа сама закончит `VolumeGone`."""
+        with self._registry_held():
+            shared = self._locks.pop(name, None)
+            retired = self._retired.pop(name, None)
+        for lock in (shared.lock if shared is not None else None, retired):
+            if lock is not None:
+                lock.discard()
 
     def make_thread_lock(self):
         return _ThreadLock(self._world)

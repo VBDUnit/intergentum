@@ -78,23 +78,34 @@ def _vdisk_acts(ctx):
         vdisks.ACT_RESTORE, vdisk.volume_restore, categories,
         (ActArgument('image', kind='bytes'), volume, ActArgument('key', secret=True, kind='bytes')), ASYNC,
         'поднять том из сырого снимка (загрузка снимка мира)', kind=KIND_BARE, visibility=PRIVATE)
+    from modules.files import vdisk_shared
+    ctx.kernel_register_act_atomic(vdisk_shared.ACT_SHARE, vdisk.volume_share, categories, (volume,), SYNC,
+                                   'ручка тома и ключ для подключения другого процесса', kind=KIND_BARE,
+                                   visibility=PRIVATE)
+    ctx.kernel_register_act_atomic(
+        vdisk_shared.ACT_ATTACH, vdisk.volume_attach, categories,
+        (volume, ActArgument('handle', kind='dict'), ActArgument('key', secret=True, kind='bytes')), SYNC,
+        'подключиться к тому другого процесса', kind=KIND_BARE, visibility=PRIVATE)
     return [vdisks.ACT_CREATE, vdisks.ACT_DELETE, vdisks.ACT_LIST, vdisks.ACT_DUMP, vdisks.ACT_LOAD,
-            vdisks.ACT_CAPTURE, vdisks.ACT_RESTORE]
+            vdisks.ACT_CAPTURE, vdisks.ACT_RESTORE, vdisk_shared.ACT_SHARE, vdisk_shared.ACT_ATTACH]
 
 
 def _subscriptions(ctx):
     """Жизнь приватных дисков: учёт держателей — синхронно под замком ядра, снос томов — задачей после удаления."""
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.snapshots.model import SNAPSHOT_LOADED
-    from modules.files import vdisk_snapshots
+    from modules.files import vdisk_shared, vdisk_snapshots
     from modules.files.handlers import vdisk_lifecycle as life
     pairs = [(name, life.on_activity_created, FORM_SYNC) for name in life.CREATED]
     pairs += [(life.DELETED, life.on_activity_deleted, FORM_SYNC),
               (life.ROOM_DELETING, life.on_room_deleting, FORM_SYNC),
               (life.ROOM_DELETED, life.on_room_deleted, FORM_SYNC),
               (life.DELETED, life.reap, FORM_ASYNC_TASK), (life.ROOM_DELETED, life.reap, FORM_ASYNC_TASK),
-              (SNAPSHOT_LOADED, vdisk_snapshots.apply_pending, FORM_ASYNC_TASK)]
+              (SNAPSHOT_LOADED, vdisk_snapshots.apply_pending, FORM_ASYNC_TASK),
+              (vdisk_shared.BROADCAST_ARRIVED, vdisk_shared.on_wave, FORM_ASYNC_TASK),
+              (vdisk_shared.ALL_MODULES_LOADED, vdisk_shared.on_ready, FORM_ASYNC_TASK)]
     state.SUBSCRIPTIONS = tuple(ctx.kernel_subscribe_atomic(name, handler, form, 0) for name, handler, form in pairs)
+    state.REQUEST_HANDLERS = (ctx.kernel_register_request_handler_atomic(vdisk_shared.LIST_KIND, vdisk_shared.on_list),)
 
 
 def _startup_disks(ctx):
@@ -103,7 +114,8 @@ def _startup_disks(ctx):
     from modules.files import vdisks
     state.VDISK_SALT = ctx.kernel_get_act_atomic('sys.random.bytes').run(8).value.hex()
     for disk in state.SETTINGS.vdisks.startup:
-        vdisks.create(disk.name, disk.size, sort=vdisks.GLOBAL, cluster=disk.cluster, visible=disk.visible)
+        vdisks.create(disk.name, disk.size, sort=vdisks.GLOBAL, cluster=disk.cluster, visible=disk.visible,
+                      shared=False)            # стартовый диск у каждого процесса свой
 
 
 def _shadows(ctx):
@@ -207,6 +219,8 @@ def unload(ctx):
     from kernel.tools import ToolInUseError
     for subscription in state.SUBSCRIPTIONS:
         ctx.kernel_unsubscribe_atomic(subscription)
+    for kind in state.REQUEST_HANDLERS:
+        ctx.kernel_unregister_request_handler_atomic(kind)
     for name in reversed(state.TOOLS):
         try:
             ctx.kernel_delete_tool_atomic(name)

@@ -58,6 +58,8 @@ def vdisk_create_pf(name, size, sort=vdisks.PRIVATE, owner=None, cluster=None, e
 def vdisk_delete_pf(name):
     """Снести видимый диск без сохранения; с сохранением при удалении — `BlockingIOError` (асинхронная форма)."""
     volume = _visible(name)
+    if volume.remote:
+        raise PermissionError(errno.EPERM, 'the disk was created by another process: only it can delete it', name)
     if volume.save_policy == 'on_delete' and state.SETTINGS.vdisks.dump_on_delete:
         raise BlockingIOError(errno.EAGAIN, 'the disk is saved on delete — use vdisk_delete_pf_async', name)
     vdisks.delete(volume)
@@ -66,7 +68,10 @@ def vdisk_delete_pf(name):
 
 async def vdisk_delete_pf_async(name):
     """Снести видимый диск; при `save_policy=on_delete` — сначала сохранить (в пределах настроек и лимитов)."""
-    await vdisk_images.delete_saving(_visible(name))
+    volume = _visible(name)
+    if volume.remote:
+        raise PermissionError(errno.EPERM, 'the disk was created by another process: only it can delete it', name)
+    await vdisk_images.delete_saving(volume)
     return True
 
 

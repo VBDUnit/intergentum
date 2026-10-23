@@ -55,6 +55,8 @@ class Volume:
     room: object = None                 # комната хозяина приватного диска — горизонт его держателей
     dump_path: str | None = None        # куда сохранить диск при удалении (save_policy=on_delete)
     in_snapshot: str = 'no'             # едет ли содержимое в снимки мира: no / yes / per_context
+    shared: bool = True                 # глобальный том виден другим процессам системы (стартовые — нет)
+    remote: bool = False                # подключение к тому другого процесса (снести его может только тот процесс)
 
 
 class DiskNameError(ValueError):
@@ -238,7 +240,7 @@ def _real_exists(volume_mount, display):
 
 def _check_quotas(sort, owner, size):
     settings = state.SETTINGS.vdisks
-    volumes = state.VDISKS.values_snapshot()
+    volumes = [volume for volume in state.VDISKS.values_snapshot() if not volume.remote]   # чужая память — не наша
     if size > settings.max_disk_size:
         raise QuotaExceeded(f'the disk size {size} is above the {settings.max_disk_size}-byte ceiling')
     if len(volumes) + 1 > settings.max_disks_per_process:
@@ -286,25 +288,28 @@ def quotas(name, sort, owner, size):
 
 
 def adopt(name, mount, library, summary, *, sort, owner, children_visible, visible, real, save_policy, dump_path,
-          encryption, in_snapshot='no'):
+          encryption, in_snapshot='no', shared=True):
     """Живой том (уже в карантине) → теневая копия и учёт держателей → `Volume`; гонка имени или хозяин умер —
     том сносится, ошибка."""
     room = state.CTX.kernel_get_activity_info_atomic(owner).room_id if sort == PRIVATE else None
     volume = Volume(name=name.strip(), mount=mount, library=library, sort=sort, owner=owner,
                     children_visible=children_visible, visible=visible, shading=real, save_policy=save_policy,
                     size=summary['size'], cluster=summary['cluster'], encryption=encryption, room=room,
-                    dump_path=dump_path, in_snapshot=in_snapshot)
+                    dump_path=dump_path, in_snapshot=in_snapshot, shared=shared)
     if not state.VDISKS.try_add(mount, volume):        # гонка двух создателей одного имени
         _run(ACT_DELETE, library)
         raise FileExistsError(f'a virtual disk named {name!r} already exists')
     if sort == PRIVATE and not track(volume):
         delete(volume)                                  # хозяин умер, пока диск создавался: держать некому
         raise FileNotFoundError(f'the owner of the disk {name!r} is gone')
+    if sort == GLOBAL and shared:
+        from modules.files import vdisk_shared
+        vdisk_shared.announce_created(volume)
     return volume
 
 
 def create(name, size, *, sort, owner=None, cluster=None, encryption=None, children_visible=False, visible=True,
-           shading=False, save_policy='none', dump_path=None, in_snapshot='no'):
+           shading=False, save_policy='none', dump_path=None, in_snapshot='no', shared=True):
     """Создать диск (тулы, публичная функция, стартовые диски) → `(Volume, затенил ли настоящий)`."""
     settings = state.SETTINGS.vdisks
     cluster = settings.cluster if cluster is None else cluster
@@ -320,7 +325,7 @@ def create(name, size, *, sort, owner=None, cluster=None, encryption=None, child
     summary = _run(ACT_CREATE, library, size, cluster, CIPHERS[encryption], LABEL)
     volume = adopt(name, mount, library, summary, sort=sort, owner=owner, children_visible=children_visible,
                    visible=visible, real=real, save_policy=save_policy, dump_path=dump_path, encryption=encryption,
-                   in_snapshot=in_snapshot)
+                   in_snapshot=in_snapshot, shared=shared)
     return volume, real
 
 
@@ -329,9 +334,12 @@ def delete(volume):
     state.VDISKS.try_remove(volume.mount)
     state.VDISK_HOLDERS.try_remove(volume.mount)
     try:
-        _run(ACT_DELETE, volume.library)
+        _run(ACT_DELETE, volume.library)                # у подключения — только отцепиться
     except FileNotFoundError:
         pass                                            # том уже снесён — цель достигнута
+    if volume.sort == GLOBAL and volume.shared and not volume.remote:
+        from modules.files import vdisk_shared
+        vdisk_shared.announce_deleted(volume)
 
 
 def modify(volume, changes):
