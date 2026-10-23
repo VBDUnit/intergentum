@@ -14,7 +14,7 @@
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
 "docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "36c3d99ad0474c1e956339e3639c77c6"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "120bc5f684fb7ca102f2efe1b872f4db"
-"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "e3865ad442a814bd7c9eb3e2dac4360d"
+"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "4592f5fe8f770263cafbb5cb02e4464f"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "667ce3bd9f1db3bfdb4a32312b2c0720"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "8ecdc3efee957a8553bf5c356e2614fe"
@@ -71,7 +71,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "d2ae65d8d8861dcc52c74ee8391df607"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "44beff93b14c18c895fd296ebf4a3ea7"
 "docs_ru/canon/architecture/modules/architecture_module_messengers.md" = "6b3d363a2e10cafddba589706878175a"
-"docs_ru/canon/architecture/modules/architecture_module_net.md" = "0333858527080ede60e96c7d750e62d2"
+"docs_ru/canon/architecture/modules/architecture_module_net.md" = "6ac47a0c8926ae89b7da79e82f01dd9f"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "c613167c95f187219918f5ecc3fa56e3"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "56b9bebcdd4e7d3a15b3d3073b0cc3b2"
@@ -94,7 +94,7 @@
 "docs_ru/canon/concept/kernel/concept_020_activity.md" = "b9b976e24e9cf62f75671d8874413c35"
 "docs_ru/canon/concept/kernel/concept_030_room.md" = "c8bfe105d1dc8f9a11a043b9cb43d153"
 "docs_ru/canon/concept/kernel/concept_040_kernel.md" = "b3076b1572eb5e28c9cde99c99bf713b"
-"docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "f2764e54846b06054037a21b2356ee4f"
+"docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "5b2a0b55f91fcfd732f8b1cd5f40a825"
 "docs_ru/canon/concept/kernel/concept_042_kernel_rules_engine.md" = "dd859720779707dd2ee750d1050e23d7"
 "docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "213a151781cdb18df24198d0466cb0a7"
 "docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "aa123442f440b466fcd0f910079d1b3b"
@@ -138,7 +138,7 @@
 "docs_ru/canon/concept/modules/concept_module_mcp_server.md" = "4469e44f13aabaec17bb4c0435501393"
 "docs_ru/canon/concept/modules/concept_module_mcp_tools.md" = "6fc66a0ee070512ee69c930cf6577d09"
 "docs_ru/canon/concept/modules/concept_module_messengers.md" = "11aeaff6cf374edf76a6af8119da5989"
-"docs_ru/canon/concept/modules/concept_module_net.md" = "704f8a1344b7a0365bc3c6f0687e2474"
+"docs_ru/canon/concept/modules/concept_module_net.md" = "b0d34f8be82ded2291a101954180a96c"
 "docs_ru/canon/concept/modules/concept_module_peripherals.md" = "dacc668cac69f476c44d6d40a597e09c"
 "docs_ru/canon/concept/modules/concept_module_process_manager.md" = "74cdbd2253708d29e118575671f93d66"
 "docs_ru/canon/concept/modules/concept_module_processes.md" = "64f5919c4ad2981d23a443e3f1eba545"
@@ -611,4 +611,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "Распознавание типа, дополнение (ответы владельца 23.10): мусорный ответ анализатора — отказ с оповещением multimodal.content_type_bad_answer, не доклад 080; ключ кеша — с кругом опроса; голые False/None — единственное исключение из «структура — словарь», только у analyzer_*_is_content"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.77: вердикт 23.10 — акты паузе не подчиняются (041 концепт/арх §6б), net §8б; по письму gui: формы listen/accept.next/send, net.local.addresses, gui в зависимых"
 files = 153
