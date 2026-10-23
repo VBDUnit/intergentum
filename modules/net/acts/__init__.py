@@ -6,13 +6,15 @@
 Заголовки — секретный аргумент (могут нести токены). Открывающие ресурс акты — обёрнутые: обёртка пишет владельца."""
 from kernel.acts import ASYNC, ActArgument
 from kernel.acts.model import KIND_BARE, KIND_WRAPPED, PRIVATE, PUBLIC
-from modules.net.acts import local, owners
+from modules.net.acts import local, owners, status
 from modules.net.acts.client import bodies as client
 from modules.net.acts.server import bodies as server
 
 EXTERNAL = ('network', 'external')
 LOCAL = ('network', 'local')
 RELEASE_ACT = 'net.resources.release'
+STATUS_ACT = 'net.status.read'
+PORT_CHECK_ACT = 'net.port.check'
 
 
 def _act(name, body, arguments, description, *, categories=EXTERNAL, wrapper=None, visibility=PUBLIC):
@@ -60,6 +62,12 @@ ACTS = (
          'первым', categories=LOCAL),
     _act(RELEASE_ACT, server.release, (ActArgument('owner_kind', kind='str'), ActArgument('owner', kind='str')),
          'закрыть ресурсы владельца: activity / module / all → сколько закрыто', categories=LOCAL,
+         visibility=PRIVATE),
+    _act(STATUS_ACT, status.status_read, (),
+         'снимок живых ресурсов: слушатели (домен, адрес, порт, владелец, соединения, отказы потолком), входящие '
+         'соединения, открытые ответы клиента, соединения в пуле', categories=LOCAL, visibility=PRIVATE),
+    _act(PORT_CHECK_ACT, status.port_check, (ActArgument('port', kind='int'), ActArgument('bind', kind='str')),
+         'порт свободен / занят / занят нашим слушателем (чьим) — пробным bind', categories=LOCAL,
          visibility=PRIVATE),
 )
 SYNC_CLASS = ASYNC

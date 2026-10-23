@@ -44,7 +44,7 @@ def _number(value, name, *, minimum, integer):
     return value
 
 
-def _bind(address, port):
+def bind_socket(address, port):
     """Сокет слушателя: на Windows — эксклюзивный адрес (`SO_REUSEADDR` там отдаёт порт чужому), на прочих —
     повторное использование адреса после рестарта (иначе порт занят минуты в TIME_WAIT)."""
     family = socket.AF_INET6 if ':' in address else socket.AF_INET
@@ -96,7 +96,7 @@ async def listen(port, bind, tls_cert, tls_key, max_connections, idle_timeout, i
     tls = None
     if tls_cert:
         tls = await run_blocking(_tls_context, tls_cert, tls_key, sanity=_step_sanity())
-    sock = await run_blocking(_bind, address, port, sanity=_step_sanity())
+    sock = await run_blocking(bind_socket, address, port, sanity=_step_sanity())
     hub = resources.hub(quarantine)
     listener = hub.add(Listener(hub, sock, address, port, numbers, limit, owner_module, owner_activity, tls))
     listener.start()

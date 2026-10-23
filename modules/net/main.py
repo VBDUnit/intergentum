@@ -2,9 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Модуль сетевых протоколов — `net` (арх `architecture_module_net.md`; ТЗ модуля net).
 
-Поставщик «общественных» сетевых актов системы: HTTP-сервер (и далее клиент, TCP, веб-сокеты, адреса машины).
-Протокол — либа `httpwire` (оригинал здесь, `lib/httpwire/`); тела актов — обвязка сокетов. `init`: состояние →
-настройки → акты → подписки последними. Состояния модуля в кадре снимка нет: слушатели и соединения — свойства живого
+Поставщик «общественных» сетевых актов системы: HTTP-сервер и клиент, адреса машины (и далее TCP, веб-сокеты); тулы
+диагностики. Протокол — либа `httpwire` (оригинал здесь, `lib/httpwire/`); тела актов — обвязка сокетов. `init`:
+состояние → настройки → акты → тулы → подписки последними. Состояния модуля в кадре снимка нет: слушатели и соединения — свойства живого
 процесса, невосстановимы (арх §4); потребители переподнимают своё сами.
 """
 from modules.net import schema, snapshot, state
@@ -30,6 +30,16 @@ def _acts(ctx):
     state.ACTS = tuple(names)
 
 
+def _tools(ctx):
+    from modules.net.tools import diagnostics
+    names = []
+    for descriptor, body in diagnostics.TOOLS:
+        ctx.kernel_register_tool_atomic(body=body, **descriptor)
+        snapshot.BODIES[descriptor['name']] = body
+        names.append(descriptor['name'])
+    state.TOOLS = tuple(names)
+
+
 def _subscriptions(ctx):
     from kernel.events import FORM_ASYNC_TASK
     from modules.net.handlers import owners
@@ -46,6 +56,7 @@ def init(ctx):
     state.CTX = ctx
     _settings(ctx)
     _acts(ctx)
+    _tools(ctx)
     _subscriptions(ctx)
     return None
 
@@ -60,10 +71,15 @@ async def prepare_unload_async(ctx):
 
 
 def unload(ctx):
+    from kernel.tools import ToolInUseError
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
     for name in reversed(state.TOOLS):
-        ctx.kernel_delete_tool_atomic(name)
+        try:
+            ctx.kernel_delete_tool_atomic(name)
+        except ToolInUseError:
+            pass        # живое исполнение держит имя до своего конца — остаток снимет ядро по журналу
+    snapshot.BODIES.clear()
     for name in reversed(state.ACTS):
         ctx.kernel_delete_act_atomic(name)
     state.reset()

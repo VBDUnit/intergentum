@@ -46,7 +46,7 @@ async def listen_wrapper(*args, call_body, raise_external_touched):
         raise
     except OSError as error:
         state.CTX.kernel_notify_atomic(SEVERITY_ERROR, 'net.port_bind_failed',
-                                       f'порт {args[0]} ({args[1] or settings.server.default_bind}) не занят: '
+                                       f'порт {args[0]} ({args[1] or settings.server.default_bind}) занять не удалось: '
                                        f'{type(error).__name__}: {error.strerror or error}')
         raise
 

@@ -367,7 +367,8 @@ class Listener:
         self._connections_lock = Lock(f'net.listener.{self.id}.connections', floor_check=False)
         self.closed = False
         self.died = None                 # ошибка сокета, убившая приём (не `close`)
-        self.limit_hits = Atomic(0)
+        self.limit_hits = Atomic(0)      # с прошлого оповещения (обнуляет обёртка `accept.next`)
+        self.limit_total = Atomic(0)     # за жизнь слушателя (статус для диагностики)
         self._sequence = Atomic(0)
         self.thread = None
 
@@ -411,6 +412,7 @@ class Listener:
         if over:
             self.hub.connections.decrement()
             self.limit_hits.increment()
+            self.limit_total.increment()
             try:
                 client.settimeout(SOCKET_QUANTUM)
                 client.sendall(_quick_response(503))

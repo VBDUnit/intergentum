@@ -137,7 +137,7 @@ critical = true
 
 [net.files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
-"acts/__init__.py" = "a0eba8bfe565222c6fa52e717a73053d"
+"acts/__init__.py" = "ba732d3dc75bdff4cfcb2d7092a8592f"
 "acts/client/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "acts/client/bodies.py" = "800f510ec9f68ba64fab02e408da3797"
 "acts/client/core.py" = "994ecc9640aafce4073b8138ce61d87a"
@@ -145,8 +145,9 @@ critical = true
 "acts/owners.py" = "69622e275ecd81ef3b653fb7572ee049"
 "acts/resources.py" = "568ca7c20b3644c52abc6e3c7a7cd518"
 "acts/server/__init__.py" = "4c8930ef577881695d00a9e5ef4ecda2"
-"acts/server/bodies.py" = "611096f11136c4be67cc0fca8b669660"
-"acts/server/core.py" = "923f6914d846f01c1ba3901351ce5e19"
+"acts/server/bodies.py" = "b422522f14699347fe4ec2f111599993"
+"acts/server/core.py" = "43664cc86b5f298670b12a8b311fa072"
+"acts/status.py" = "84c31714c5b259d8e3d92a069d682ef6"
 "handlers/__init__.py" = "b5108642d65cec9c43a984037d846f13"
 "handlers/owners.py" = "6537dd174288d3091261b09397d36d6f"
 "lib/httpwire/__init__.py" = "45674533e40fdb5ec3360fadb8359a5f"
@@ -160,10 +161,12 @@ critical = true
 "lib/httpwire/request.py" = "4c0bee13c4e44c83031e289535e53436"
 "lib/httpwire/response.py" = "6cd9654713d22873f06deb7247a6bd85"
 "lib/httpwire/status.py" = "c4ee96b288f99a5d6a60bdb0da00a003"
-"main.py" = "22f10220f167bbe18bf5366ca93e6bc0"
+"main.py" = "d7f77fbac10a3584d08f142940dc8e5c"
 "schema.py" = "6122bc2609beca11985b1836bce20bab"
 "snapshot.py" = "0e7b7849c0b59f60e8aa12ddf8e13ccd"
 "state.py" = "dc5a7ce6d8f3489beb3499c762a865b3"
+"tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"tools/diagnostics.py" = "88520737b42478c4dbdb871788dca8e0"
 
 [process_manager]
 critical = true
