@@ -20,7 +20,7 @@ from kernel.tools import ToolArgument
 from modules.roles import rolefile, state, texts
 from modules.roles.build import assemble
 from modules.roles.build.errors import RoleBuildError
-from modules.roles.tools.common import argument, me
+from modules.roles.tools.common import answer, argument, me
 
 TIMEOUT = 600
 TASK_KEY = 'roles.task'
@@ -159,21 +159,24 @@ async def _create(role, task, provider, model, attachments, generation_params, e
         return await texts.say(ctx, 'refused_role', reason=error)
     task_text = await task_text_async(ctx, built, task) if task else None
     if existing is not None:
+        answer(me_activity, await texts.say(ctx, 'created_before', agent=existing.id.value, role=built.name))
         await finish_existing(ctx, existing.id, task_text, attachments, author=me_activity.id)
-        return await texts.say(ctx, 'created_before', agent=existing.id.value, role=built.name)
+        return None
     start = built.messages + (extra.messages if extra is not None else ())
     agent_id = ctx.kernel_create_agent_activity_atomic(me_activity.room_id, AgentActivityParams(start_messages=start))
     notes = [note for note in (await adjust_async(ctx, agent_id, aim(provider, model, params)),) if note]
-    if task or attachments:
-        await finish_existing(ctx, agent_id, task_text, attachments, author=me_activity.id)
-        answer = await texts.say(ctx, 'created', agent=agent_id.value, role=built.name)
-    else:
-        answer = await texts.say(ctx, 'created_no_task', agent=agent_id.value, role=built.name)
+    key = 'created' if task or attachments else 'created_no_task'
+    text = await texts.say(ctx, key, agent=agent_id.value, role=built.name)
     if extra is not None and extra.only_direct:
         notes.append(await texts.say(ctx, 'extra_useless', tools=', '.join(extra.only_direct)))
     if extra is not None and extra.unknown:
         notes.append(await texts.say(ctx, 'extra_unknown', tools=', '.join(extra.unknown)))
-    return '\n'.join([answer] + notes)
+    # Ответ — в свою ленту ДО задачи (110 §5, решение архитектора 23.10): без задачи субагент молчит, поэтому всё, что он
+    # пришлёт, пока тул жив, ляжет после «агент создан» и уйдёт вызвавшему вместо него; тело завершается без значения.
+    answer(me_activity, '\n'.join([text] + notes))
+    if task or attachments:
+        await finish_existing(ctx, agent_id, task_text, attachments, author=me_activity.id)
+    return None
 
 
 async def task_text_async(ctx, built, task):

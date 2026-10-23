@@ -60,9 +60,16 @@ async def local_target(target_id, me_activity, *, interroom):
     return target, None
 
 
-def noop_answer(me_activity, text):
-    """Ответ «ничего не сделано — уже было»: сообщение с `tool_noop=true` последним в своей ленте."""
+def answer(me_activity, text, *, noop=False):
+    """Ответ тула сообщением последним в своей ленте (тело затем завершается без значения); `noop` — «ничего не
+    сделано — уже было»: `tool_noop=true` (канон v26.69)."""
     message = Message((TextChunk(text),), author=me_activity.id)
-    message.meta.set(AREA_GLOBAL, NOOP_KEY, True)
+    if noop:
+        message.meta.set(AREA_GLOBAL, NOOP_KEY, True)
     me_activity.feed.add_message_atomic(message)
     return None
+
+
+def noop_answer(me_activity, text):
+    """Ответ «ничего не сделано — уже было»."""
+    return answer(me_activity, text, noop=True)

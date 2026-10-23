@@ -180,3 +180,50 @@ tools:
 ---
 You work.
 """
+
+[[trace]]
+name = "create_agent_fast"
+canon = "110 §5 (краевой случай шустрого агента)"
+role = "boss"
+task = "поручи"
+# Субагент заканчивает, пока тул create_agent ещё жив (ворота теста: ответ и снос субагента в момент, когда он получает
+# задачу): его ответ ложится в ленту тула после «агент создан» и уходит агенту вместо него. {answer} — ответ субагента.
+fast_answer = "итог шустрого"
+script = [[{ content = "tool: create_agent\nrole: worker\ntask: сделай\nprovider: kid" }], [{ content = "готово" }]]
+feed = ["right", "system", "task", "call:create_agent", "answer:create_agent:итог шустрого", "text:готово"]
+
+[trace.roles]
+boss = """---
+name: boss
+titles:
+  ru: Начальник
+  en: Boss
+description:
+  ru: Поручает работу.
+  en: Delegates work.
+tools:
+  - tool: create_agent
+    arguments:
+      role:
+        constraint: |
+          assert: const.true
+      task:
+        constraint: |
+          assert: const.true
+      provider:
+        constraint: |
+          assert: const.true
+---
+You delegate.
+"""
+worker = """---
+name: worker
+titles:
+  ru: Работник
+  en: Worker
+description:
+  ru: Делает работу.
+  en: Does the work.
+---
+You work.
+"""

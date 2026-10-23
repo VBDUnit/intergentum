@@ -136,5 +136,25 @@ class RoleTracesTest(TracesCase):
         self.assert_no_warnings(self.kernel)
 
 
+    async def test_create_agent_fast(self):
+        """110 §5, краевой случай: субагент закончил, пока тул `create_agent` жив. Ворота — в момент, когда субагент
+        получает задачу (сообщение с меткой `roles.task`), ему пишется ответ и он удаляется той же операцией."""
+        from kernel.entities.activity import AgentActivity
+        from kernel.entities.meta import AREA_SEMILOCAL
+        answer = self.trace['fast_answer']
+
+        def finish_at_once(payload):
+            activity = self.acts.kernel_find_activity_atomic(payload.activity_id)
+            if not isinstance(activity, AgentActivity) or payload.message is None:
+                return None
+            if not payload.message.meta.find_visible('roles.task')[0]:
+                return None
+            with as_module('tester'):
+                self.acts.kernel_add_message_atomic(activity.id, Message((TextChunk(answer),), author=activity.id))
+                self.acts.kernel_delete_activity_atomic(activity.id)
+            return None
+        self.subscribe(self.kernel, 'after_kernel_add_message_atomic', finish_at_once, module='gate')
+        await self.run_to_end(await self.start())
+
 if __name__ == '__main__':
     unittest.main()

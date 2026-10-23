@@ -7,7 +7,7 @@
 тул с `only_direct_resolution` — в ответе «раздача бесполезна». Рестарт из снимка — сверка: потомок есть — второго
 не создавать."""
 from kernel.entities.chunks import TextChunk
-from kernel.tools.model import OUTCOME_RESULT
+from kernel.tools.model import OUTCOME_RESULT, OUTCOME_VOID
 from tests.stand.roles._support import MODULE, RolesStandCase, role_text
 
 RIGHT_PLAIN = 'tools:\n  - tool: shelf_plain\n'
@@ -30,8 +30,11 @@ class CreateAgentCase(RolesStandCase):
         self.inference_code().ADJUSTED.clear()
 
     async def create(self, *arguments, tool='create_agent'):
+        """Вызов тула → исход. Создание отвечает сообщением в своей ленте и завершается без значения (`void`, 110 §5:
+        ответ ложится до задачи субагенту); отказы — значением (`result`)."""
         outcome = await self.tool(self.root, tool, arguments)
-        self.assertEqual((outcome.outcome, outcome.error_text), (OUTCOME_RESULT, None), outcome.text)
+        self.assertIn(outcome.outcome, (OUTCOME_RESULT, OUTCOME_VOID), outcome.text)
+        self.assertIsNone(outcome.error_text)
         return outcome
 
     def agents_created(self):
@@ -106,6 +109,26 @@ class CreateTest(CreateAgentCase):
         outcome = await self.create(('role', 'nobody'), ('task', 't'))
         self.assertIn('nobody', outcome.text)
         self.assertEqual(self.agents_created(), [])
+
+    async def test_answer_lies_in_the_tool_feed_before_the_task_wakes_the_subagent(self):
+        """110 §5, решение архитектора 23.10: всё, что субагент пришлёт, пока тул жив, ляжет ПОСЛЕ «агент создан» —
+        значит, в момент, когда задача ложится субагенту, ответ уже последний в ленте тула."""
+        from kernel.entities.activity import AgentActivity, ToolActivity
+        seen = []
+
+        def on_task(payload):
+            activity = self.acts.kernel_find_activity_atomic(payload.activity_id)
+            if isinstance(activity, AgentActivity) and payload.message is not None \
+                    and payload.message.meta.find_visible('roles.task')[0]:
+                tool = self.acts.kernel_find_activity_atomic(activity.emitter_id)
+                if isinstance(tool, ToolActivity):
+                    seen.append(text(tool.feed.messages_non_atomic()[-1]))
+            return None
+        self.subscribe(self.kernel, 'after_kernel_add_message_atomic', on_task, module='gate')
+        outcome = await self.create(('role', 'coding'), ('task', 'go'))
+        self.assertEqual(len(seen), 1)
+        self.assertIn('with the role coding', seen[0])
+        self.assertEqual(seen[0], outcome.text, 'ответ тула — то самое сообщение, его же получает вызвавший')
 
     async def test_alias_spawn_agent(self):
         info, by_alias = self.tools.kernel_find_tool_atomic('spawn_agent', True)

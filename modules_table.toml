@@ -255,8 +255,8 @@ critical = true
 "texts.py" = "1cd765975d25d287e81e3a792aacdb45"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/agent_room.py" = "d718792337f688a5ba9865e44bcc373a"
-"tools/agents.py" = "c1c6461a833b949881e9f7e356e31eec"
-"tools/common.py" = "34f2aa6ac98a7a0a751e09ba5adeca92"
+"tools/agents.py" = "d29d77915307a62c609dbc87e73788b5"
+"tools/common.py" = "58800197dbdff3f7a735d20146ebc91e"
 "tools/roles.py" = "a342a4847da7217ca700b5da8700cb1f"
 
 [safe_shell]
