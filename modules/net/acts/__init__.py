@@ -6,7 +6,7 @@
 Заголовки — секретный аргумент (могут нести токены). Открывающие ресурс акты — обёрнутые: обёртка пишет владельца."""
 from kernel.acts import ASYNC, ActArgument
 from kernel.acts.model import KIND_BARE, KIND_WRAPPED, PRIVATE, PUBLIC
-from modules.net.acts import owners
+from modules.net.acts import local, owners
 from modules.net.acts.server import bodies as server
 
 EXTERNAL = ('network', 'external')
@@ -40,6 +40,9 @@ ACTS = (
          'ответ в сессию порцией: статус и заголовки — в первой; more — будут ещё → байт в очереди сессии'),
     _act('net.http_server.close', server.close, (ActArgument('talon', kind='talon'),),
          'закрыть сессию или слушатель (живым сессиям — дописать текущий ответ)'),
+    _act('net.local.addresses', local.addresses, (),
+         'сетевые адреса этой машины → [{address, family, loopback, private, interface}]; основной исходящий — '
+         'первым', categories=LOCAL),
     _act(RELEASE_ACT, server.release, (ActArgument('owner_kind', kind='str'), ActArgument('owner', kind='str')),
          'закрыть ресурсы владельца: activity / module / all → сколько закрыто', categories=LOCAL,
          visibility=PRIVATE),

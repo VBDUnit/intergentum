@@ -10,16 +10,22 @@ import asyncio
 import os
 import shutil
 import socket
+import ssl
 import tempfile
 
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import A, ToolsAsyncContractCase
 
-__all__ = ('NetStandCase', 'A', 'as_module', 'MODULE', 'free_port', 'Client')
+__all__ = ('NetStandCase', 'A', 'as_module', 'MODULE', 'free_port', 'Client', 'TLS_CERT', 'TLS_KEY')
 
 MODULE = 'net'
 SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
+#: Самоподписанная пара для `localhost` / `127.0.0.1` (EC P-256, срок 100 лет): stdlib сертификатов не выпускает,
+#: пара выпущена `openssl req -x509` один раз и лежит в оснастке. Ключ — только для стенда, секретом не является.
+FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures')
+TLS_CERT = os.path.join(FIXTURES, 'localhost_cert.pem')
+TLS_KEY = os.path.join(FIXTURES, 'localhost_key.pem')
 #: Срок ожиданий клиента стенда: localhost отвечает за миллисекунды, 10 с — запас на нагруженную машину CI.
 CLIENT_DEADLINE = 10.0
 _SET = []
@@ -60,8 +66,13 @@ class Client:
         self.writer = writer
 
     @classmethod
-    async def connect(cls, port):
-        reader, writer = await asyncio.wait_for(asyncio.open_connection('127.0.0.1', port), CLIENT_DEADLINE)
+    async def connect(cls, port, tls=False):
+        """`tls` — доверять только паре стенда и проверять имя `localhost`."""
+        options = {}
+        if tls:
+            options = {'ssl': ssl.create_default_context(cafile=TLS_CERT), 'server_hostname': 'localhost'}
+        reader, writer = await asyncio.wait_for(asyncio.open_connection('127.0.0.1', port, **options),
+                                                CLIENT_DEADLINE)
         return cls(reader, writer)
 
     async def send(self, data):

@@ -128,7 +128,8 @@ critical = true
 
 [net.files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
-"acts/__init__.py" = "9f953fcc7286beb1b9a85746cefdd134"
+"acts/__init__.py" = "453058885fe08bda38d260e95aee7cb7"
+"acts/local.py" = "def59bd5305ac00ff367bf07f00161c9"
 "acts/owners.py" = "9b3d54d973fbae3e11009389aa5eac90"
 "acts/resources.py" = "ed6faa9a50ef1271f48ccb9f12f39da4"
 "acts/server/__init__.py" = "4c8930ef577881695d00a9e5ef4ecda2"
