@@ -12,7 +12,7 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "dff6dbd97f328f7c6b75ded2c0262364"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "6328b378a0b0790351ad250303f072dd"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "ad272af88bb43546327b6bfbe059bd6d"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "4592f5fe8f770263cafbb5cb02e4464f"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -53,7 +53,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "f22ff53df8f5b78d21b4616231249b42"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "8a3895a4e04ad67cb595c5e3d5008403"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "669a2365a59950f4c45f110d9ed18230"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "68fcc07a2195d058d0f81c240330dfd0"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "411366fb2e6097624cba372d61c55041"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "6f980bea71ca08fbdc4d27e0dfd1c833"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "2976c1d3ec7ea49dc5ed6cbe0d12d441"
@@ -651,4 +651,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "v26.84: решение архитектора 23.10 — roles_set_tool_grant(..., extended=False): сила права только аргументом (мета extended_tool), не текстом grant_spec"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.85: решение владельца 23.10 (В12 модуля файлов) — утилиты ядра «маска имени» и «сходство строк» (kernel_match_wildcard_atomic, kernel_edit_distance_atomic, kernel_string_similarity_atomic; либы wildcards.py, similarity.py) в 040 §6.3; модуль файлов берёт их у ядра, своих копий нет"
 files = 153
