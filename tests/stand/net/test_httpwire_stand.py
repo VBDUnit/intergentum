@@ -120,6 +120,54 @@ class HttpwireTest(NetStandCase):
         self.assertEqual(proxy.connect_request('::1', 443), b'CONNECT [::1]:443 HTTP/1.1\r\nHost: [::1]:443\r\n\r\n')
 
 
+    async def test_websocket_frames_and_handshake(self):
+        ws = self.wire.ws
+        self.assertEqual(ws.accept_for('dGhlIHNhbXBsZSBub25jZQ=='), 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=', 'RFC 6455 §1.3')
+        for size in (0, 125, 126, 65535, 65536):
+            with self.subTest(size=size):
+                payload = bytes(range(256)) * (size // 256) + bytes(range(size % 256))
+                reader = ws.MessageReader(expect_masked=True, max_message=1 << 20)
+                raw = ws.build_frame(ws.OP_BINARY, payload, mask_key=b'\x01\x02\x03\x04')
+                events = [event for cut in range(0, len(raw), 1000) for event in reader.feed(raw[cut:cut + 1000])]
+                self.assertEqual(events, [('binary', payload)])
+        reader = ws.MessageReader(expect_masked=False, max_message=10)
+        for raw, code in ((b'\xc1\x00', 1002), (b'\x89\x7e\x00\x7e', 1002), (b'\x82\x0b' + b'x' * 11, 1009),
+                          (b'\x81\x02\xff\xfe', 1007), (b'\x80\x00', 1002), (b'\x88\x01\x00', 1002)):
+            with self.subTest(raw=raw[:4]):
+                with self.assertRaises(ws.WsError) as caught:
+                    ws.MessageReader(expect_masked=False, max_message=10).feed(raw)
+                self.assertEqual(caught.exception.code, code)
+        self.assertEqual(reader.feed(b'\x88\x00'), [('close', 1005, '')])
+        with self.assertRaises(ValueError):
+            ws.close_payload(1005)
+        with self.assertRaises(ws.HandshakeError):
+            ws.check_client_request('GET', 'HTTP/1.1', {'upgrade': 'websocket', 'connection': 'Upgrade',
+                                                         'sec-websocket-version': '13', 'sec-websocket-key': 'short'})
+
+
+    async def test_fuzz_fails_diagnosably(self):
+        """Fuzz разбора (ТЗ §8): случайные и испорченные входы — только диагностируемые отказы либы."""
+        import random
+        rng = random.Random(905)
+        wire = self.wire
+        seeds = (b'GET /a HTTP/1.1\r\nHost: x\r\nContent-Length: 3', b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked',
+                 b'5\r\nhello\r\n0\r\n\r\n', wire.ws.build_frame(wire.ws.OP_TEXT, b'hi', mask_key=b'abcd'))
+        allowed = (wire.RequestError, wire.ProtocolError)
+        for _ in range(600):
+            seed = bytearray(rng.choice(seeds))
+            for _flip in range(rng.randint(1, 4)):
+                seed[rng.randrange(len(seed))] = rng.randrange(256)
+            data = bytes(seed) if rng.random() < 0.7 else rng.randbytes(rng.randint(0, 64))
+            for parse in (lambda: wire.request_body_framing(self.parse(data)),
+                          lambda: wire.parse_response_head(data, max_line=100, max_headers=1000),
+                          lambda: wire.ChunkedDecoder(max_trailers=100).feed(data),
+                          lambda: wire.ws.MessageReader(expect_masked=True, max_message=100).feed(data)):
+                try:
+                    parse()
+                except allowed:
+                    pass
+
+
 class PassportsTest(NetStandCase):
     async def test_act_passports(self):
         """Паспорта актов (contract): все асинхронные; категории; открывающий — обёрнутый; заголовки — секрет."""

@@ -171,5 +171,6 @@ class PassportsAndGuardTest(TcpStandCase):
         self.register(self.kernel, 'opener', opener, external=True)
         await self.run_tool(self.kernel, self.root, 'opener')
         accepted = (await self.act('net.tcp.accept.next', iterator))['connection']
-        self.assertEqual(await asyncio.wait_for(self.read_all(accepted), DEADLINE), b'', 'тул умер — соединение закрыто')
+        self.assertEqual(await asyncio.wait_for(self.read_all(accepted), DEADLINE), b'',
+                         'тул умер — соединение закрыто')
         self.assertTrue(await self.wait_for(lambda: self.notifications(self.kernel, code='net.resources_released')))

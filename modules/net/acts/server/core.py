@@ -79,6 +79,7 @@ class Session:
         self.sent_length = 0
         self.body_done = False           # тело запроса дочитано
         self.closed = False
+        self.ws = None                   # веб-сокет, которому отойдёт сокет после ответа 101 (`upgrade_ws`)
 
     def alive(self):
         return not self.closed and self.connection.alive()
@@ -121,12 +122,17 @@ class Connection:
         self._dead = False
         self._buffer = b''
         self.thread = None
+        self.ws = None                   # сокет отдан веб-сокету: поток соединения ушёл, сокет живёт у него
 
     def alive(self):
         return not self._dead
 
     def request_close(self):
-        """Вежливое закрытие: в фазе чтения — сразу; в фазе ответа — после последней порции."""
+        """Вежливое закрытие: в фазе чтения — сразу; в фазе ответа — после последней порции; сокет отдан
+        веб-сокету — закрыть его (ответа, после которого закрываться, у веб-сокета нет)."""
+        if self.ws is not None:
+            self.ws.force_close()
+            return
         self._closing = True
         if self.phase != PHASE_ANSWERING:
             self.shutdown()
@@ -152,15 +158,19 @@ class Connection:
             pass                                # обрыв, срок или закрытие — соединение кончилось, это ответ мира
         finally:
             self._dead = True
-            if self.session is not None:
-                self.session.closed = True
-                self.session.drained.wake()
-                self.session.taken.set()
-            try:
-                self.sock.close()
-            except OSError:
-                pass
-            self.listener.forget(self)
+            session = self.session
+            if session is not None:
+                session.closed = True
+                session.drained.wake()
+                session.taken.set()
+                if session.ws is not None and self.ws is None:
+                    session.ws.fail()               # ответ 101 не ушёл — сокета веб-сокету не будет
+            if self.ws is None:
+                try:
+                    self.sock.close()
+                except OSError:
+                    pass
+                self.listener.forget(self)          # отданное веб-сокету соединение забудет он сам, закрываясь
 
     def _handshake(self):
         """TLS-рукопожатие в потоке соединения со сроком (не в потоке приёма: медленный клиент не держит приём
@@ -304,6 +314,11 @@ class Connection:
             self.listener.post(Item('body', session, portion, more))
         self.phase = PHASE_ANSWERING
         if not self._write_answer(session, numbers):
+            return False
+        if session.ws is not None:
+            self.ws = session.ws                     # ответ 101 записан: сокет и пришедшие следом байты — веб-сокету
+            self.ws.attach(self.sock, self._buffer)
+            self._buffer = b''
             return False
         self.session = None
         return session.keep_alive and session.body_done and not self._closing

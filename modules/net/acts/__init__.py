@@ -10,6 +10,7 @@ from modules.net.acts import local, owners, status
 from modules.net.acts.client import bodies as client
 from modules.net.acts.server import bodies as server
 from modules.net.acts.tcp import bodies as tcp
+from modules.net.acts.ws import bodies as ws
 
 EXTERNAL = ('network', 'external')
 LOCAL = ('network', 'local')
@@ -84,6 +85,28 @@ ACTS = (
          'записать байты в соединение TCP целиком'),
     _act('net.tcp.close', tcp.close, (ActArgument('talon', kind='talon'),),
          'закрыть соединение, слушатель или итератор TCP'),
+    _act('net.http_server.upgrade_ws', ws.upgrade_ws,
+         (ActArgument('session', kind='talon'), ActArgument('headers', secret=True)),
+         'ответить 101 на рукопожатие веб-сокета и забрать соединение сессии → талон веб-сокета',
+         wrapper=owners.upgrade_ws_wrapper),
+    _act('net.ws.connect', ws.connect,
+         (ActArgument('url', kind='str'), ActArgument('headers', secret=True), ActArgument('timeout', kind='float'),
+          ActArgument('proxy', kind='str')),
+         'открыть веб-сокет: адрес ws(s)://, заголовки, срок, прокси → талон веб-сокета',
+         wrapper=owners.ws_connect_wrapper),
+    _act('net.ws.recv.begin', ws.recv_begin, (ActArgument('ws', kind='talon'),),
+         'итератор приёма сообщений веб-сокета → талон итератора'),
+    _act('net.ws.recv.next', ws.recv_next, (ActArgument('iterator', kind='talon'),),
+         'следующее сообщение {kind: text | binary, data, done}; конец — {done, code, reason}'),
+    _act('net.ws.recv.finish', ws.recv_finish, (ActArgument('iterator', kind='talon'),),
+         'закрыть итератор приёма (веб-сокет живёт)'),
+    _act('net.ws.send', ws.send,
+         (ActArgument('ws', kind='talon'), ActArgument('data'), ActArgument('kind', kind='str'),
+          ActArgument('timeout', kind='float')),
+         'отправить сообщение: text — строка, binary — байты'),
+    _act('net.ws.close', ws.close,
+         (ActArgument('ws', kind='talon'), ActArgument('code', kind='int'), ActArgument('reason', kind='str')),
+         'закрыть веб-сокет кадром закрытия с кодом и причиной'),
     _act('net.local.addresses', local.addresses, (),
          'сетевые адреса этой машины → [{address, family, loopback, private, interface}]; основной исходящий — '
          'первым', categories=LOCAL),

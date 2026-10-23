@@ -109,3 +109,17 @@ async def tcp_listen_wrapper(*args, call_body, raise_external_touched):
                                        f'порт TCP {args[0]} ({args[1] or settings.server.default_bind}) занять не '
                                        f'удалось: {type(error).__name__}: {error.strerror or error}')
         raise
+
+
+async def ws_connect_wrapper(*args, call_body, raise_external_touched):
+    """`net.ws.connect`: числа клиента, строка прокси настроек, владелец веб-сокета."""
+    args = fill(args, 4, 'net.ws.connect')
+    module, activity = owner()
+    settings = state.SETTINGS
+    return await call_body(*args, settings.client_numbers(), settings.client.proxy, module, activity)
+
+
+async def upgrade_ws_wrapper(*args, call_body, raise_external_touched):
+    """`net.http_server.upgrade_ws`: числа сервера (потолок сообщения); владелец — у слушателя сессии."""
+    args = fill(args, 2, 'net.http_server.upgrade_ws')
+    return await call_body(*args, state.SETTINGS.server_numbers())

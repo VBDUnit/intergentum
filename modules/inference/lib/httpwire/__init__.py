@@ -9,10 +9,10 @@
 Состав: `errors` — классы ошибок; `head` — общее для голов (конец головы, поля заголовков, keep-alive); `request` —
 запрос (разбор входящего, сборка исходящего); `response` — ответ (сборка, разбор входящего, способ передачи тела);
 `body` — тело по длине и `chunked` (порционный разбор и сборка); `lines` — нарезка тела на строки с потолком
-(построчные протоколы вроде SSE); `proxy` — выбор прокси по окружению, `CONNECT`,
-Basic; `pool` — правила пула соединений; `status` — тексты кодов ответа.
+(построчные протоколы вроде SSE); `proxy` — выбор прокси по окружению, `CONNECT`, Basic; `pool` — правила пула
+соединений; `ws` — веб-сокеты (рукопожатие, кадры, сообщения); `status` — тексты кодов ответа.
 """
-from . import pool, proxy
+from . import pool, proxy, ws
 from .body import ChunkedDecoder, LengthDecoder, encode_chunk, last_chunk
 from .errors import ProtocolError, RequestError
 from .head import find_head_end, keep_alive
@@ -21,9 +21,9 @@ from .request import Request, build_request_head, parse_request_head, request_bo
 from .response import Response, build_response_head, parse_response_head, response_body_framing
 from .status import reason
 
-__version__ = '0.3.0'
+__version__ = '0.4.0'
 
-__all__ = ('pool', 'proxy', 'ChunkedDecoder', 'LengthDecoder', 'encode_chunk', 'last_chunk', 'ProtocolError',
+__all__ = ('pool', 'proxy', 'ws', 'ChunkedDecoder', 'LengthDecoder', 'encode_chunk', 'last_chunk', 'ProtocolError',
            'RequestError', 'find_head_end', 'keep_alive', 'LineSplitter', 'LineTooLongError', 'Request',
            'build_request_head', 'parse_request_head', 'request_body_framing', 'Response', 'build_response_head',
            'parse_response_head', 'response_body_framing', 'reason')

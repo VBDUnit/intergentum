@@ -34,7 +34,7 @@ _DEFAULT_PORTS = {'http': 80, 'https': 443}
 STEP_MARGIN = 9
 
 
-def _seconds(value, name):
+def seconds(value, name):
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
@@ -42,7 +42,7 @@ def _seconds(value, name):
     return float(value)
 
 
-def _proxy(scheme, host, port, argument, setting):
+def proxy_of(scheme, host, port, argument, setting):
     """`(хост, порт, авторизация | None)` прокси запроса или `None`."""
     if argument is not None and not isinstance(argument, str):
         raise ActRefusedTypeError(f'proxy — строка, получено {type(argument).__name__}')
@@ -89,7 +89,7 @@ def _target(url, proxy_argument, proxy_setting):
     port = port or _DEFAULT_PORTS[parts.scheme]
     shown_host = f'[{host}]' if ':' in host else host
     authority = shown_host if port == _DEFAULT_PORTS[parts.scheme] else f'{shown_host}:{port}'
-    proxy = _proxy(parts.scheme, host, port, proxy_argument, proxy_setting)
+    proxy = proxy_of(parts.scheme, host, port, proxy_argument, proxy_setting)
     path = (parts.path or '/') + (f'?{parts.query}' if parts.query else '')
     if proxy is not None and parts.scheme == 'http':
         path = f'http://{authority}{path}'               # HTTP через прокси — полный адрес в строке запроса
@@ -111,7 +111,7 @@ def _prepare(method, url, headers, body, timeout, connect_timeout, proxy, number
         raise ActRefusedTypeError(f'тело — байты или строка, получено {type(body).__name__}')
     numbers = dict(numbers)
     for key, value in (('timeout', timeout), ('connect_timeout', connect_timeout)):
-        value = _seconds(value, key)
+        value = seconds(value, key)
         if value is not None:
             numbers[key] = value
     target = _target(url, proxy, proxy_setting)

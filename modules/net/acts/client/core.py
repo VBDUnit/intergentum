@@ -37,11 +37,13 @@ class StaleConnectionError(ConnectionResetError):
 
 
 class Target:
-    """Куда идёт запрос: схема, хост, порт, цель в строке запроса, поле `Host`, прокси `(хост, порт, авторизация)`."""
+    """Куда идёт запрос: схема, хост, порт, цель в строке запроса, поле `Host`, прокси `(хост, порт, авторизация)`;
+    `tunnel` — через прокси только туннелем `CONNECT` и для открытого HTTP (веб-сокет: прокси не видит кадров)."""
 
-    __slots__ = ('scheme', 'host', 'port', 'target', 'authority', 'proxy', 'key')
+    __slots__ = ('scheme', 'host', 'port', 'target', 'authority', 'proxy', 'key', 'tunnel')
 
-    def __init__(self, scheme, host, port, target, authority, proxy):
+    def __init__(self, scheme, host, port, target, authority, proxy, tunnel=False):
+        self.tunnel = tunnel
         self.scheme = scheme
         self.host = host
         self.port = port
@@ -125,6 +127,15 @@ def _read_head(wire, *, max_line, max_header):
             raise httpwire.ProtocolError('соединение закрыто посреди головы ответа')
 
 
+def read_response_head(wire, numbers):
+    """Голова ответа из соединения (промежуточные 1xx, кроме 101, пропускаются) → разобранный ответ."""
+    while True:
+        head = _read_head(wire, max_line=numbers['max_line'], max_header=numbers['max_header'])
+        response = httpwire.parse_response_head(head, max_line=numbers['max_line'], max_headers=numbers['max_header'])
+        if not (100 <= response.status < 200) or response.status == 101:
+            return response
+
+
 def connect(target, numbers):
     """Новое соединение к поставщику: напрямую или через прокси; HTTPS через прокси — туннель `CONNECT`, TLS — до
     самого поставщика (прокси видит только хост и порт)."""
@@ -132,7 +143,7 @@ def connect(target, numbers):
     sock = socket.create_connection(address, timeout=numbers['connect_timeout'])
     wire = Wire(sock, target.key)
     try:
-        if target.proxy and target.scheme == 'https':
+        if target.proxy and (target.scheme == 'https' or target.tunnel):
             wire.send_all(httpwire.proxy.connect_request(target.host, target.port, target.proxy[2]))
             head = _read_head(wire, max_line=numbers['max_line'], max_header=numbers['max_header'])
             response = httpwire.parse_response_head(head, max_line=numbers['max_line'],
@@ -288,13 +299,7 @@ class Exchange:
             raise ConnectionAbortedError('обмен закрыт до отправки запроса')
 
     def _read_final_head(self, wire):
-        while True:
-            head = _read_head(wire, max_line=self.numbers['max_line'], max_header=self.numbers['max_header'])
-            response = httpwire.parse_response_head(head, max_line=self.numbers['max_line'],
-                                                    max_headers=self.numbers['max_header'])
-            if 100 <= response.status < 200 and response.status != 101:
-                continue                             # промежуточный ответ (100 Continue, 103) — ждём окончательный
-            return response
+        return read_response_head(wire, self.numbers)
 
     # --- тело ---
 

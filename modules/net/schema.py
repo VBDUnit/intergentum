@@ -31,6 +31,7 @@ class LimitsSettings:
     max_body_mb: int = 64
     max_request_line_kb: int = 8
     max_header_kb: int = 64
+    max_ws_message_mb: int = 16
 
 
 @dataclasses.dataclass
@@ -49,7 +50,8 @@ class NetSettings:
                 'outbound_idle_timeout': float(server.outbound_idle_timeout_sec),
                 'handshake_timeout': float(server.handshake_timeout_sec),
                 'max_request_line': int(limits.max_request_line_kb) * 1024,
-                'max_header': int(limits.max_header_kb) * 1024}
+                'max_header': int(limits.max_header_kb) * 1024,
+                'max_ws_message': int(limits.max_ws_message_mb) * 1024 * 1024}
 
     def client_numbers(self):
         """Числа клиента для тел актов: сроки, пул, повторы, потолки (прокси — отдельно, это строка выбора)."""
@@ -57,7 +59,8 @@ class NetSettings:
         return {'timeout': float(client.request_timeout_sec), 'connect_timeout': float(client.connect_timeout_sec),
                 'pool_max_idle': int(client.pool_max_idle_per_host), 'pool_idle': float(client.pool_idle_sec),
                 'stale_retries': int(client.stale_retries), 'max_body': int(limits.max_body_mb) * 1024 * 1024,
-                'max_line': int(limits.max_request_line_kb) * 1024, 'max_header': int(limits.max_header_kb) * 1024}
+                'max_line': int(limits.max_request_line_kb) * 1024, 'max_header': int(limits.max_header_kb) * 1024,
+                'max_ws_message': int(limits.max_ws_message_mb) * 1024 * 1024}
 
 
 def check(settings):
@@ -71,7 +74,8 @@ def check(settings):
                         ('server.handshake_timeout_sec', server.handshake_timeout_sec),
                         ('limits.max_body_mb', limits.max_body_mb),
                         ('limits.max_request_line_kb', limits.max_request_line_kb),
-                        ('limits.max_header_kb', limits.max_header_kb)):
+                        ('limits.max_header_kb', limits.max_header_kb),
+                        ('limits.max_ws_message_mb', limits.max_ws_message_mb)):
         if value < 1:
             raise ValueError(f'настройка net {name} — не меньше 1, получено {value}')
     for name, value in (('server.idle_timeout_sec', server.idle_timeout_sec),

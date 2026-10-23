@@ -13,6 +13,7 @@ from modules.net.acts.client.core import Exchange
 from modules.net.acts.server.bodies import bind_socket
 from modules.net.acts.server.core import Listener
 from modules.net.acts.tcp.core import TcpConnection, TcpListener
+from modules.net.acts.ws.core import WebSocket
 from sync.base import deadline_sanity
 from sync.threads import run_blocking
 
@@ -34,11 +35,12 @@ def _listener_row(listener):
 
 async def status_read(*, quarantine):
     """Снимок: слушатели (HTTP и TCP), входящие соединения всего, открытые ответы клиента, исходящие соединения TCP,
-    соединения в пуле."""
+    веб-сокеты, соединения в пуле."""
     hub = resources.hub(quarantine)
     listeners = []
     responses = 0
     outgoing_tcp = 0
+    websockets = 0
     for _key, resource in hub.resources.snapshot():
         if isinstance(resource, LISTENERS) and not resource.closed:
             listeners.append(_listener_row(resource))
@@ -46,9 +48,11 @@ async def status_read(*, quarantine):
             responses += 1
         elif isinstance(resource, TcpConnection) and resource.listener is None:
             outgoing_tcp += 1
+        elif isinstance(resource, WebSocket):
+            websockets += 1
     listeners.sort(key=lambda row: (row['port'], row['address']))
     return {'listeners': listeners, 'connections': hub.connections.get(), 'client_responses': responses,
-            'outgoing_tcp': outgoing_tcp, 'pool_idle': hub.pool.size()}
+            'outgoing_tcp': outgoing_tcp, 'websockets': websockets, 'pool_idle': hub.pool.size()}
 
 
 def _probe(address, port):

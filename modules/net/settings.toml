@@ -80,3 +80,7 @@ max_request_line_kb = 8
 #@ help = { ru = "Все поля заголовков запроса вместе; больше — ответ 431.", en = "All request header fields together; beyond — answer 431." }
 #@ default = 64
 max_header_kb = 64
+#@ title = { ru = "Потолок сообщения веб-сокета, МБ", en = "WebSocket message cap, MB" }
+#@ help = { ru = "Одно сообщение веб-сокета собирается в память целиком; больше — соединение закрывается с кодом 1009.", en = "One WebSocket message is gathered into memory whole; beyond — the connection is closed with code 1009." }
+#@ default = 16
+max_ws_message_mb = 16
