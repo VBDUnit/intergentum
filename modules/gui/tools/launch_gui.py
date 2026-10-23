@@ -66,8 +66,9 @@ async def _port_released(port):
 async def run(config, *, fresh):
     """Поднять сервер конфигом и жить; `fresh` — первый старт (ссылка в ленту, браузер), иначе рестарт обвязки."""
     ctx = state.CTX
-    server = GuiServer(ctx, config, state.SETTINGS)
-    activity_id = ctx.kernel_get_current_activity_atomic().id
+    activity = ctx.kernel_get_current_activity_atomic()
+    activity_id = activity.id
+    server = GuiServer(ctx, config, state.SETTINGS, activity_id, activity.room_id)
     try:
         if not fresh:
             await _port_released(config.port)

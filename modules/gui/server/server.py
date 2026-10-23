@@ -16,17 +16,25 @@ from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from sync.async_floor import AsyncManualResetEvent
 from sync.collections_concurrent import ConcurrentDict
 
+from modules.gui import texts
 from modules.gui.server.auth import TokenGate
+from modules.gui.server.live import LiveRoutes
 from modules.gui.server.request import Request
 from modules.gui.server.routes import Routes
 from modules.gui.server.static import StaticFiles
+from modules.gui.server.stream import Broadcaster
 from modules.gui.server.transport import Transport
+
+#: Класс доклада о поломке обработки запроса (ответ архитектора на В14): это код тела тула `launch_gui`.
+REQUEST_ERROR_KIND = 'tool_body_error'
 
 
 class GuiServer:
-    def __init__(self, ctx, config, settings):
+    def __init__(self, ctx, config, settings, activity_id, room_id):
         self._ctx = ctx
         self.config = config
+        self.activity_id = activity_id
+        self.room_id = room_id
         self._settings = settings
         self._timeout = float(settings.stream.write_timeout_s)
         self._transport = Transport(ctx)
@@ -38,6 +46,8 @@ class GuiServer:
         self._requests = ConcurrentDict(name='gui-requests-with-body')
         self.routes = Routes(self._transport, StaticFiles(ctx, self._transport, self._timeout), TokenGate(ctx, config),
                              settings, self._timeout)
+        self.broadcaster = Broadcaster(ctx, room_id, settings, self.is_alive)
+        LiveRoutes(ctx, self._transport, self.broadcaster, settings, self._timeout, self.hello).register(self.routes)
 
     def is_alive(self):
         return self._alive
@@ -57,14 +67,28 @@ class GuiServer:
             self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.insecure_bind',
                                            {'bind': config.bind, 'port': config.port})
 
+    def hello(self, session, position):
+        """Личное уведомление нового потока (`protocol.md` §6 `hello`)."""
+        settings = self._settings
+        pending = self._ctx.kernel_config_pending_atomic()
+        return {'session': session.id, 'gui': self.activity_id.value, 'room': self.room_id.value, 'user': session.user,
+                'position': position, 'kernel_language': texts.language(), 'languages': list(texts.LANGUAGES),
+                'language_next': pending.get('kernel_language'), 'caps': {},
+                'look': {'agent_size': [settings.nodes.agent_w, settings.nodes.agent_h],
+                         'tool_size': [settings.nodes.tool_w, settings.nodes.tool_h]},
+                'lan_urls': [], 'qr': None}
+
     async def serve(self):
         """Принимать запросы, пока слушатель жив и тело не отменено."""
         iterator = await self._transport.accept_begin(self._listener)
         try:
             async with asyncio.TaskGroup() as group:
+                group.create_task(self.broadcaster.run_ticker(), name='gui-ticker')
                 while True:
                     item = await self._transport.accept_next(iterator)
                     if item.get('done'):
+                        self._alive = False
+                        self.broadcaster.shutdown()        # дети (тикер, потоки) кончаются — группа не ждёт вечно
                         break
                     if 'method' not in item:                       # порция тела уже принятого запроса
                         found, request = self._requests.try_get(item['session'])
@@ -88,12 +112,23 @@ class GuiServer:
             pass            # браузер ушёл — штатно: сессию просто забываем (ответ сессии net 23.10)
         except TimeoutError:
             pass            # срок записи вышел — net закрыл сессию сам; браузер переспросит
+        except Exception as error:
+            # Поломка кода обработки одного запроса не гасит интерфейс (ответ архитектора на В14): доклад ядру —
+            # реакцию решает политика ошибок по классу; браузеру — 500 без подробностей, если ответ не начат.
+            self._ctx.kernel_report_error_non_atomic(error, REQUEST_ERROR_KIND,
+                                                     f'launch_gui: {request.method} {request.path}')
+            if not request.started:
+                try:
+                    await self.routes.respond(request, 500)
+                except OSError:
+                    pass    # браузер уже ушёл — ответить некому
         finally:
             self._requests.try_remove(request.session)
 
     async def stop(self):
         """Закрыть слушатель (net закрыл бы его и сам за умершим тулом — закрываем явно)."""
         self._alive = False
+        self.broadcaster.shutdown()
         try:
             if self._listener is not None:
                 listener, self._listener = self._listener, None

@@ -43,7 +43,8 @@ class BodyTooLarge(Exception):
 
 
 class Request:
-    __slots__ = ('session', 'method', 'path', 'query', 'headers', 'address', 'first', 'more', '_portions', '_alive')
+    __slots__ = ('session', 'method', 'path', 'query', 'headers', 'address', 'first', 'more', 'started', '_portions',
+                 '_alive')
 
     def __init__(self, item, alive):
         self.session = item['session']
@@ -54,6 +55,8 @@ class Request:
         self.address = str(client[0])
         self.first = bytes(item.get('body') or b'')
         self.more = bool(item.get('more'))
+        #: Ответ начат (первая порция ушла) — 500 на поломку уже не послать.
+        self.started = False
         self._portions = AsyncQueue(name='gui-request-body') if self.more else None
         self._alive = alive
 

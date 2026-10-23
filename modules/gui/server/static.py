@@ -71,6 +71,7 @@ class StaticFiles:
             return False
         tag = f'"{size:x}-{modified.isoformat() if hasattr(modified, "isoformat") else modified}"'
         headers = dict(ISOLATION, etag=tag, **{'cache-control': 'no-cache'})
+        request.started = True
         if request.headers.get('if-none-match') == tag:
             await self._transport.send(request.session, 304, headers, b'', False, self._timeout)
             return True

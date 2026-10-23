@@ -7,6 +7,8 @@ from modules.gui import state
 
 LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
+#: Языки, на которых модуль говорит (у ядра нет двери «поддерживаемые языки» для модулей — свой перечень банка).
+LANGUAGES = ('ru', 'en')
 
 BANK = {
     'refused': {'ru': 'отказ: {reason}', 'en': 'refused: {reason}'},

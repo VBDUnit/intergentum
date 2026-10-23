@@ -4,7 +4,7 @@
 метод (405), токен на `/api/*` (401; пауза после отказов — 429), потолок тела `POST` (413, не дочитывая), неизвестный
 маршрут (404). Страница и файлы фронтенда — без токена (решение архитектора 23.10).
 
-Маршруты `/api/*` прибавляются этапами: поток кадров и снимок — Э2, команды — Э3."""
+Маршруты `/api/*` прибавляются этапами: поток кадров, снимок и тела — Э2 (`live.py`), команды — Э3."""
 from modules.gui.server import auth
 from modules.gui.server.request import BodyTooLarge
 
@@ -14,7 +14,7 @@ API_PREFIX = '/api/'
 TEXT = {'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff'}
 #: Тексты ответов без подробностей (кто стучится без токена, не узнаёт ничего о системе).
 REASONS = {401: 'unauthorized', 404: 'not found', 405: 'method not allowed', 413: 'payload too large',
-           429: 'too many attempts'}
+           429: 'too many attempts', 500: 'internal error'}
 
 
 class Routes:
@@ -24,12 +24,15 @@ class Routes:
         self._gate = gate
         self._settings = settings
         self._timeout = write_timeout
-        #: Маршруты API: (метод, путь) → `async def handler(request, user, body)`; заполняют следующие этапы.
+        #: Маршруты API: (метод, путь) → `async def handler(request, user, body)`; заполняют этапы.
         self.api = {}
+        #: Маршруты API по началу пути: (метод, начало, обработчик) — остаток пути обработчик берёт сам.
+        self.api_prefixes = []
 
     async def respond(self, request, status, body=None, headers=None):
         text = REASONS.get(status, '') if body is None else body
         data = text.encode('utf-8') if isinstance(text, str) else text
+        request.started = True
         await self._transport.send(request.session, status, dict(TEXT, **(headers or {})), data, False, self._timeout)
 
     async def dispatch(self, request):
@@ -60,6 +63,11 @@ class Routes:
             except BodyTooLarge:
                 return await self.respond(request, 413)
         handler = self.api.get((request.method, request.path))
+        if handler is None:
+            for method, prefix, candidate in self.api_prefixes:
+                if method == request.method and request.path.startswith(prefix):
+                    handler = candidate
+                    break
         if handler is None:
             return await self.respond(request, 404)
         return await handler(request, user, body)
