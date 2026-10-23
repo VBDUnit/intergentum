@@ -12,7 +12,7 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "9e84f55d30f80be71351207ecc3d9dfb"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "ba045588459368636f2157d60aed00cc"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "3c5dd0689fbb3e8e652657d2676340e5"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "4592f5fe8f770263cafbb5cb02e4464f"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -661,4 +661,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "v26.86: по письму сессии net 23.10 — 041_builtin домен net по арх net §10 (сняты net.conn/session/request/download/resource), либа протокола httpwire (оригинал в net, копия у инференса), владение ресурсами; арх net — все акты асинхронные, сессия = один запрос, accept.next с порциями и done, коды net сам, семантика send, клиент — пул, прокси, connect_timeout, приватные net.resources.release / status.read / port.check, prepare_unload_async, подписки сторожа утечек, новые настройки, net.resources_released; инференс на копии httpwire; мессенджеры и mcp_tools — net.http_client.*; 040 §6.3 — генератор случайности и кодеки base-N (поручение архитектора)"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.87: решение архитектора 23.10 — кодеки base-N ядра только для стыка с внешними протоколами; внутри системы — только 078"
 files = 153
