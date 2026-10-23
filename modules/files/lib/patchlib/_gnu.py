@@ -10,7 +10,8 @@ from __future__ import annotations
 from ._types import Result
 
 _FAILED = ("not-found", "ambiguous", "overlap", "context-not-found", "divider-ambiguous", "divider-not-found",
-           "placeholder", "too-expensive", "unencodable", "out-of-range", "count-mismatch", "no-change", "empty-search")
+           "placeholder", "too-expensive", "unencodable", "out-of-range", "count-mismatch", "no-change", "empty-search",
+           "indent-mismatch")
 
 
 def render_gnu(result: Result) -> tuple[str, int]:

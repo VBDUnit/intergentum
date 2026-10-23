@@ -27,21 +27,34 @@ class ToolsLoadTest(ToolsCase):
         return answer, world.monotonic() - started
 
     async def test_fuzzy_edit_on_big_files(self):
-        words = [hashlib.md5(str(index).encode()).hexdigest()[:8] for index in range(LINES * 3)]
+        # Слова из букв (цифры md5 → буквы): у patchlib 0.2 числа — якоря и обязаны совпадать точно (опечатка в
+        # числе — другое место, честный отказ), поэтому опечатка — в слове, как у модели в жизни.
+        letters = str.maketrans('0123456789', 'ghijklmnop')
+        words = [hashlib.md5(str(index).encode()).hexdigest()[:8].translate(letters) for index in range(LINES * 3)]
         lines = [' '.join(words[index * 3:index * 3 + 3]) + f' line {index}' for index in range(LINES)]
         self.put('varied.txt', '\n'.join(lines) + '\n')
-        typo = lines[15000][:-2] + 'X0\n' + lines[15001]
+        middle = words[15000 * 3 + 1]
+        typo = lines[15000].replace(middle, middle[:3] + middle[4] + middle[3] + middle[5:], 1) + '\n' + lines[15001]
         answer, seconds = await self.timed('edit_file', path=self.rel('varied.txt'), old_text=typo, new_text='CHANGED')
         self.assertIn('%', answer)
         self.assertLess(seconds, EDIT_CEILING)
         self.assertEqual(world.read_text(os.path.join(self.workspace, self.rel('varied.txt'))).split('\n')[15000],
                          'CHANGED')
+        # Почти одинаковые строки с уникальными числами: числа — якоря, правка ложится ровно в свою строку.
         same = [f'    value_{index} = compute_something(alpha_{index})  # n {index}' for index in range(LINES)]
         self.put('same.py', '\n'.join(same) + '\n')
         answer, seconds = await self.timed('edit_file', path=self.rel('same.py'),
                                            old_text=same[12345].replace('something', 'somthing'), new_text='x')
         self.assertLess(seconds, REPETITIVE_CEILING)
-        self.assertEqual(world.read_text(os.path.join(self.workspace, self.rel('same.py'))), '\n'.join(same) + '\n')
+        self.assertEqual(world.read_text(os.path.join(self.workspace, self.rel('same.py'))),
+                         '\n'.join(same[:12345] + ['x'] + same[12346:]) + '\n')
+        # Одинаковые строки без чисел: места неразличимы — честный отказ за секунды, файл не тронут.
+        twins = ['    value = compute_something(alpha)  # note'] * LINES
+        self.put('twins.py', '\n'.join(twins) + '\n')
+        answer, seconds = await self.timed('edit_file', path=self.rel('twins.py'),
+                                           old_text=twins[0].replace('something', 'somthing'), new_text='x')
+        self.assertLess(seconds, REPETITIVE_CEILING)
+        self.assertEqual(world.read_text(os.path.join(self.workspace, self.rel('twins.py'))), '\n'.join(twins) + '\n')
 
     async def test_search_and_copy_tree(self):
         for index in range(FILES):

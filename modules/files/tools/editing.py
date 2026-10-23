@@ -3,10 +3,11 @@
 """Тулы правки по тексту (арх §7, группа `file_writing`): `edit_file` (кусок → кусок или строки → текст),
 `apply_diff` (блоки SEARCH/REPLACE), `apply_patch` (unified / git / Codex, несколько файлов), `insert_into_file`.
 
-Движок — либа `patchlib` (копия в `lib/`): разбор форматов, ступени 1–4 лестницы нечёткого попадания, «всё или
-ничего», сохранение переводов строк и BOM. Ступени 0, 5, 6 — `fuzzy_edit` поверх разобранной правки: не легший ханк
-переписывается строками файла и прогоняется снова. Кодировку файла определяет модуль (канон кодировок, детект ядра) и
-отдаёт движку явно — либа сама различает только UTF-8 и cp1251.
+Движок — либа `patchlib` 0.2 (копия в `lib/`): разбор форматов, вся лестница нечёткого попадания (подписи номеров
+строк, точно, хвостовые пробелы, отступ, внутренние пробелы, юникод, `unescape`, `fuzzy` с порогом и запасом из
+`[fuzzy]`), «всё или ничего», сохранение переводов строк и BOM; куда и как легла правка — говорит отчёт либы. Кодировку
+файла определяет модуль (канон кодировок, детект ядра) и отдаёт движку явно — либа сама различает только UTF-8 и
+cp1251.
 
 Цели читаются и пишутся под замками файлов модуля одной операцией: сверка `expect`, разбор, запись — без окна. Тяжёлое
 (поиск по лестнице) — в пуле потоков слоя. Восстановление после снимка (арх §16): `apply_diff`, `apply_patch`,
@@ -14,9 +15,10 @@
 повторе (`RESTARTED`) отвечает обрывом сама, строчная повторяется."""
 import dataclasses
 import difflib
+import functools
 
 from kernel.acts import names as act_names
-from modules.files import fuzzy_edit, state, texts, textio
+from modules.files import state, texts, textio
 from modules.files.lib import patchlib
 from modules.files.tools import paths as pathing
 from modules.files.tools import textfile
@@ -24,11 +26,6 @@ from modules.files.tools.common import (ABORT, GROUP_WRITING, RESTART, RESTARTED
                                         locked, refuse, tool)
 from sync.threads import run_blocking
 
-#: Исходы ханка движка, после которых модуль пробует свои ступени (остальное — двусмысленность, перекрытие… — честный
-#: отказ движка).
-NOT_LANDED = ('not-found', 'context-not-found')
-#: Ступени модуля по порядку на один ханк.
-STEPS = ('unescape', 'levenshtein')
 DIFF_CONTEXT = 3
 
 
@@ -57,72 +54,16 @@ def _options(targets, fuzz=0):
     """Опции движка: кодировка — модулем (одна на правку: у целей с разными — по файлу, через `encoding` нельзя)."""
     codecs = {target.decoded.codec for target in targets if target.decoded is not None}
     encoding = codecs.pop() if len(codecs) == 1 else None
+    fuzzy = state.SETTINGS.fuzzy
     return patchlib.make_options('careful', max_fuzz=fuzz, encoding=encoding,
-                                 new_file_encoding=textio.resolve_codec(state.SETTINGS.encoding.write_new)[0])
+                                 new_file_encoding=textio.resolve_codec(state.SETTINGS.encoding.write_new)[0],
+                                 fuzzy_threshold=fuzzy.threshold, fuzzy_margin=fuzzy.margin)
 
 
 def _file_lines(target):
     if target.decoded is None:
         return []
     return target.decoded.text.replace('\r\n', '\n').replace('\r', '\n').split('\n')
-
-
-def _ladder(patch, targets, options):
-    """Движок + ступени модуля (синхронно, в пуле): → (исход движка, правка, посадки модуля, причины отказов)."""
-    landings = []
-    for file_index, op in enumerate(patch.files):
-        for hunk_index, hunk in enumerate(op.hunks):
-            stripped = fuzzy_edit.strip_numbers(hunk)
-            if stripped is not None:
-                patch = fuzzy_edit.replace_hunk(patch, file_index, hunk_index, stripped)
-                landings.append(fuzzy_edit.Landing(hunk.index, 'numbers'))
-    files = {path: target.data for path, target in targets.items()}
-    result = patchlib.apply(patch, files, options)
-    tried = {}
-    fuzzy_settings = state.SETTINGS.fuzzy
-    while not result.ok:
-        progressed = False
-        for file_index, (op, plan) in enumerate(zip(patch.files, result.files)):
-            target = targets.get(op.path)
-            if target is None or target.decoded is None:
-                continue
-            outcome = {hunk_result.index: hunk_result.status for hunk_result in plan.hunks}
-            for hunk_index, hunk in enumerate(op.hunks):
-                if outcome.get(hunk.index) not in NOT_LANDED:
-                    continue
-                done = tried.setdefault((file_index, hunk.index), set())
-                for step in STEPS:
-                    if step in done:
-                        continue
-                    done.add(step)
-                    if step == 'unescape':
-                        changed, landing = fuzzy_edit.unescape(hunk, target.decoded.text), \
-                            fuzzy_edit.Landing(hunk.index, 'unescape')
-                    else:
-                        changed, landing = fuzzy_edit.levenshtein(hunk, _file_lines(target), fuzzy_settings.threshold,
-                                                                  fuzzy_settings.margin)
-                    if changed is not None:
-                        patch = fuzzy_edit.replace_hunk(patch, file_index, hunk_index, changed)
-                        landings.append(landing)
-                        progressed = True
-                        break
-        if not progressed:
-            break
-        result = patchlib.apply(patch, files, options)
-    return result, patch, landings
-
-
-def _landing_notes(landings):
-    notes = []
-    for landing in landings:
-        if landing.step == 'numbers':
-            notes.append(texts.text('edit_numbers', hunk=landing.hunk))
-        elif landing.step == 'unescape':
-            notes.append(texts.text('edit_unescape', hunk=landing.hunk))
-        else:
-            notes.append(texts.text('edit_fuzzy', hunk=landing.hunk, percent=int(landing.similarity * 100),
-                                    first=landing.first, last=landing.last))
-    return notes
 
 
 def _decode_output(data, target):
@@ -167,12 +108,18 @@ async def _write_outputs(result):
             await textfile.run(act_names.FS_FILE_DELETE_ACT_NAME, path)
 
 
-async def _apply(patch, targets, dry_run, fuzz=0):
-    options = _options(targets.values(), fuzz)
-    result, _patch, landings = await run_blocking(_ladder, patch, targets, options, sanity=state.alive)
+async def _finish(result, targets, dry_run):
+    """Исход движка → запись (не `dry_run`) и отчёт. Либа файлов не пишет — только отдаёт новые байты."""
     if result.ok and not dry_run:
         await _write_outputs(result)
-    return joined(*_landing_notes(landings), _report(result, targets, dry_run))
+    return _report(result, targets, dry_run)
+
+
+async def _apply(patch, targets, dry_run, fuzz=0):
+    options = _options(targets.values(), fuzz)
+    files = {path: target.data for path, target in targets.items()}
+    return await _finish(await run_blocking(patchlib.apply, patch, files, options, sanity=state.alive), targets,
+                         dry_run)
 
 
 # --- edit_file ---
@@ -205,11 +152,10 @@ async def edit_file(path, old_text=None, new_text=None, replace_all=None, expect
     target_path = (await pathing.locate_async(path, pathing.EXISTING, 'path')).path
     async with locked(target_path):
         target = await _read_target(target_path, encoding, expect)
-        seed = patchlib.str_replace(target_path, target.data, old, new, replace_all=every, expected=count,
-                                    options=_options((target,)), dry_run=True)
-        if seed.patch is None or seed.patch.errors:
-            return seed.message
-        return await _apply(seed.patch, {target_path: target}, dry)
+        result = await run_blocking(functools.partial(patchlib.str_replace, replace_all=every, expected=count,
+                                                      options=_options((target,))),
+                                    target_path, target.data, old, new, sanity=state.alive)
+        return await _finish(result, {target_path: target}, dry)
 
 
 async def _edit_lines(path, from_line, to_line, text, dry, expect, encoding):

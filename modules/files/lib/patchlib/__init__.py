@@ -24,14 +24,14 @@ from . import _engine
 from ._gnu import render_gnu
 from ._parse import FORMATS, parse
 from ._reverse import reverse
-from ._types import (LEVELS, MODES, Candidate, FileOp, FilePlan, Hunk, HunkResult, Limits, Note, Options,
+from ._types import (LEVELS, MODES, STRICT_LEVELS, Candidate, FileOp, FilePlan, Hunk, HunkResult, Limits, Note, Options,
                      Patch, Result, make_options)
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__", "parse", "check", "apply", "str_replace", "insert", "reverse", "render_gnu",
-    "make_options", "Options", "Limits", "LEVELS", "MODES", "FORMATS",
+    "make_options", "Options", "Limits", "LEVELS", "STRICT_LEVELS", "MODES", "FORMATS",
     "Patch", "FileOp", "Hunk", "Note", "Result", "FilePlan", "HunkResult", "Candidate",
 ]
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Чистые части модуля работы с файлами без тулов: расстояние и выбор кандидата (`fuzzy`), маски имён (`globbing`),
-заголовки и разделы markdown (`markdown`), кодировки (`textio`), ступени лестницы правки модуля (`fuzzy_edit`).
+заголовки и разделы markdown (`markdown`), кодировки (`textio`).
 
 Код модуля — из копии, которую загрузил стенд (`importlib` после загрузки): прямой импорт из репозитория занял бы имя
 пакета другой папкой (навык `modules` §15а).
@@ -95,31 +95,3 @@ class TextIoTest(FilesStandCase):
         decoded = textio.decode(b'abc\xff\xfedef', 'utf-8')
         self.assertTrue(decoded.damaged)
         self.assertIn('�', decoded.text)
-
-
-class FuzzyEditTest(FilesStandCase):
-    def hunk(self, old, new, kind='pair'):
-        patchlib = importlib.import_module('modules.files.lib.patchlib')
-        ops = [('-', line) for line in old.split('\n')] + [('+', line) for line in new.split('\n')]
-        return patchlib.Hunk(index=1, ops=ops, kind=kind, old_text=old, new_text=new)
-
-    async def test_number_labels(self):
-        fuzzy_edit = part('fuzzy_edit')
-        stripped = fuzzy_edit.strip_numbers(self.hunk('   1→a\n   2→b', '   1→c'))
-        self.assertEqual((stripped.old_text, stripped.new_text), ('a\nb', 'c'))
-        self.assertIsNone(fuzzy_edit.strip_numbers(self.hunk('a\n   2→b', 'c')))
-
-    async def test_unescape_only_when_file_lacks_escapes(self):
-        fuzzy_edit = part('fuzzy_edit')
-        self.assertEqual(fuzzy_edit.unescape(self.hunk('a\\nb', 'c'), 'a\nb\n').old_text, 'a\nb')
-        self.assertIsNone(fuzzy_edit.unescape(self.hunk('a\\nb', 'c'), 'print("a\\nb")'))
-
-    async def test_levenshtein_margin_and_part_of_line(self):
-        fuzzy_edit = part('fuzzy_edit')
-        lines = ['alpha = 1', 'beta = 2', 'gamma = 3;']
-        changed, landing = fuzzy_edit.levenshtein(self.hunk('gama = 3', 'g = 3'), lines, 0.85, 0.05)
-        self.assertEqual(changed.old_text, 'gamma = 3')
-        self.assertEqual((landing.first, landing.last), (3, 3))
-        twins = ['value = 10', 'value = 11']
-        self.assertEqual(fuzzy_edit.levenshtein(self.hunk('valeu = 1', 'x'), twins, 0.85, 0.05)[1], 'none')
-        self.assertEqual(fuzzy_edit.levenshtein(self.hunk('value = 1x', 'x'), twins, 0.85, 0.05)[1], 'ambiguous')

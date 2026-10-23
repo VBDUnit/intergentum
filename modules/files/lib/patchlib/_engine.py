@@ -5,15 +5,18 @@ then rebuild the file keeping each untouched line's own bytes and ending."""
 
 from __future__ import annotations
 
+import copy
 import re
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
+from . import _fuzzy as Z
 from . import _messages as M
+from ._parse_sr import build_ops
 from ._search import (Budget, FileState, IndentMap, Span, TooExpensive, find_block, find_span,
-                      levels_up_to, nearest, pick_by_hint)
+                      indent_relation, levels_up_to, nearest, pick_by_hint)
 from ._text import Doc, TextError, check_encodable, decode, encode
-from ._types import FileOp, FilePlan, Hunk, HunkResult, Options, Patch, Result
+from ._types import LEVEL_INDEX, FileOp, FilePlan, Hunk, HunkResult, Options, Patch, Result
 
 _PLACEHOLDER = re.compile(
     r"^\s*(?:(?://|#|--|;|/\*|<!--|\*|\{/\*)\s*)?(?:\.\.\.|…)\s*"
@@ -83,7 +86,7 @@ def run(patch: Patch, files, opts: Options, write: bool) -> Result:
 
     initial = {k: v for k, v in files.items()}
     working: dict[str, bytes | None] = dict(initial)
-    budget = Budget(lim.max_comparisons)
+    budget = Budget(lim.max_comparisons, lim.max_fuzzy_windows, lim.max_fuzzy_changes)
     plans: list[FilePlan] = []
     rejects: dict[str, str] = {}
     for op in patch.files:
@@ -258,23 +261,49 @@ def _plan(doc: Doc, op: FileOp, opts: Options, budget: Budget, creating: bool) -
                         hint_line=hunk.hint_line)
         results.append(hr)
         try:
-            bad = _precheck(state, hunk, hr)
-            if bad:
-                continue
-            if hunk.kind == "pair":
-                _resolve_pair(state, hunk, hr, opts, budget, work, creating)
-            elif hunk.kind == "insert":
-                _resolve_insert(state, hunk, hr, work, order)
-            else:
-                _resolve_lines_or_alts(state, hunk, hr, opts, budget, work, order, prev_offset, creating)
-                if hr.status == "applied" and hr.offset is not None:
-                    prev_offset = hr.offset
+            original = None
+            if opts.strip_line_labels and hunk.kind in ("hunk", "block", "pair"):
+                keep = copy.deepcopy(hunk)
+                if _strip_line_labels(state, hunk, budget):
+                    original = keep
+                    hr.labels_removed = True
+                    hr.preview = hunk.preview
+                    if hr.hint_line is None:
+                        hr.hint_line = hunk.hint_line
+            tw = FileWork()
+            _resolve_one(state, hunk, hr, opts, budget, tw, order, prev_offset, creating)
+            if original is not None and hr.status == "not-found":
+                # the numbers might have been text after all: try with them kept
+                hr2 = HunkResult(index=hunk.index, status="applied", preview=original.preview, kind=hunk.kind,
+                                 hint_line=original.hint_line)
+                tw2 = FileWork()
+                _resolve_one(state, original, hr2, opts, budget, tw2, order, prev_offset, creating)
+                if hr2.status != "not-found":
+                    results[-1] = hr = hr2
+                    tw = tw2
+                else:
+                    hr.notes.append("labels")
+            work.edits.extend(tw.edits)
+            work.spans.extend(tw.spans)
+            if hr.status == "applied" and hr.offset is not None and hunk.kind not in ("pair", "insert"):
+                prev_offset = hr.offset
         except TooExpensive:
             hr.status = "too-expensive"
     _check_overlaps(state.doc, work, results, opts)
     _mark_noops(doc, work)
     _number_new_lines(work, results)
     return results, work
+
+
+def _resolve_one(state, hunk, hr, opts, budget, work, order, prev_offset, creating) -> None:
+    if _precheck(state, hunk, hr):
+        return
+    if hunk.kind == "pair":
+        _resolve_pair(state, hunk, hr, opts, budget, work, creating)
+    elif hunk.kind == "insert":
+        _resolve_insert(state, hunk, hr, work, order)
+    else:
+        _resolve_lines_or_alts(state, hunk, hr, opts, budget, work, order, prev_offset, creating)
 
 
 def _strip_bom_chars(hunk: Hunk) -> None:
@@ -331,10 +360,13 @@ def _resolve_lines_or_alts(state, hunk, hr, opts, budget, work, order, prev_offs
             h2 = Hunk(index=hunk.index, ops=ops, kind="block", hint_line=hunk.hint_line, source_line=hunk.source_line)
             if h2.old_lines == h2.new_lines:
                 continue
-            _resolve_lines(state, h2, trial, opts, budget, tw, order, prev_offset, creating, want_candidate=False)
+            _resolve_lines(state, h2, trial, opts, budget, tw, order, prev_offset, creating, want_candidate=False,
+                           allow_fuzzy=False)
             trials.append((trial, tw, h2))
             if trial.status == "applied":
                 winners.append((trial, tw, k))
+        if len(winners) == 1 and _divider_is_file_text(state, winners[0][1], hunk.alt_divs[winners[0][2]]):
+            winners = []  # the only matching split cuts through the file's own underline
         if len(winners) == 1:
             trial, tw, k = winners[0]
             _copy_result(hr, trial)
@@ -374,8 +406,9 @@ def _divider_is_file_text(state: FileState, tw: FileWork, div: str) -> bool:
 
 
 def _copy_result(dst: HunkResult, src: HunkResult) -> None:
-    for name in ("status", "found_line", "offset", "level", "fuzz", "by_line_hint", "reindented", "matches",
-                 "match_count", "candidate", "replacements"):
+    for name in ("status", "found_line", "end_line", "offset", "level", "fuzz", "by_line_hint", "reindented",
+                 "matches", "match_count", "candidate", "replacements", "similarity", "fuzzy_candidates",
+                 "fuzzy_cut", "respelled"):
         setattr(dst, name, getattr(src, name))
     dst.notes.extend(src.notes)
 
@@ -435,7 +468,12 @@ def _anchor_ends(state: FileState, anchors: tuple[str, ...], level: str, budget:
     return sorted(ends) or None
 
 
-def _resolve_lines(state, hunk, hr, opts, budget, work, order, prev_offset, creating, want_candidate=True):
+def _soft(opts: Options, stage: str) -> bool:
+    return LEVEL_INDEX[opts.max_level] >= LEVEL_INDEX[stage]
+
+
+def _resolve_lines(state, hunk, hr, opts, budget, work, order, prev_offset, creating, want_candidate=True,
+                   allow_unescape=True, allow_fuzzy=True):
     doc = state.doc
     n = len(doc.lines)
     ops = hunk.ops
@@ -479,6 +517,64 @@ def _resolve_lines(state, hunk, hr, opts, budget, work, order, prev_offset, crea
             hr.offset = at - (hunk.hint_line - 1)
         return
 
+    decided, anchors_missing = _ladder_lines(state, hunk, hr, opts, budget, work, order, prev_offset)
+    if decided:
+        return
+    # not found at any strict level: already applied? then a span (inside-a-line) match for blocks
+    if _already_applied_lines(state, hunk, hr, opts, budget):
+        return
+    if hunk.kind == "block":
+        search = "\n".join(old)
+        replace = "\n".join(hunk.new_lines)
+        st = _span_strict(state, search, replace, hr, opts, budget, work, hint=hunk.hint_line, whole_words="always")
+        if st == "applied":
+            hr.notes.append("matched inside a line")
+            return
+        if st:
+            return
+        if _applied_span(state, replace, hr, opts, budget):
+            return
+    # soft stages
+    fuzzy_src = hunk
+    if allow_unescape and _soft(opts, "unescape"):
+        h2 = _unescaped_hunk(state, hunk)
+        if h2 is not None:
+            trial = HunkResult(index=hr.index, status="applied", preview=hr.preview, kind=hr.kind,
+                               hint_line=hr.hint_line)
+            tw = FileWork()
+            _resolve_lines(state, h2, trial, opts, budget, tw, order, prev_offset, creating, want_candidate=False,
+                           allow_unescape=False, allow_fuzzy=False)
+            if trial.status != "not-found":
+                _copy_result(hr, trial)
+                if hr.status == "applied":
+                    hr.level = "unescape"
+                work.edits.extend(_rebind(tw.edits, hr))
+                work.spans.extend(SpanEdit(sp.span, sp.new_text, hr) for sp in tw.spans)
+                return
+            fuzzy_src = h2
+    if allow_fuzzy and _soft(opts, "fuzzy") and not hunk.alternatives and _enter_fuzzy(budget, hr):
+        got = _fuzzy_lines(state, fuzzy_src, hr, opts, budget, work, order, prev_offset)
+        if got:
+            return
+        if fuzzy_src.kind == "block" and got is not None:
+            if _fuzzy_span(state, "\n".join(fuzzy_src.old_lines), "\n".join(fuzzy_src.new_lines), hr, opts,
+                           budget, work, fuzzy_src.hint_line):
+                return
+    if anchors_missing:
+        hr.status = "context-not-found"
+        hr.notes = [hunk.anchors[0]]
+        return
+    hr.status = "not-found"
+    if want_candidate:
+        hr.candidate = nearest(state, old, budget)
+
+
+def _ladder_lines(state, hunk, hr, opts, budget, work, order, prev_offset) -> tuple[bool, bool]:
+    """Strict levels for whole-line changes. Return (decided, anchors_missing)."""
+    doc = state.doc
+    n = len(doc.lines)
+    ops = hunk.ops
+    lim = opts.limits
     lead = 0
     for tag, _ in ops:
         if tag != " ":
@@ -543,7 +639,7 @@ def _resolve_lines(state, hunk, hr, opts, budget, work, order, prev_offset, crea
                 hr.match_count = count
                 hr.matches = sorted(s - d1 + 1 for s, _ in matches)[: lim.max_matches]
                 hr.level = level
-                return
+                return True, anchors_missing
             s, imap = matches[pick]
             _emit_ops(doc, hunk, region, s, imap, opts, hr, work, order)
             hr.found_line = s - d1 + 1
@@ -552,26 +648,654 @@ def _resolve_lines(state, hunk, hr, opts, budget, work, order, prev_offset, crea
             hr.by_line_hint = by_hint
             if hunk.hint_line is not None:
                 hr.offset = (s - d1) - (hunk.hint_line - 1)
-            return
+            return True, anchors_missing
+    return False, anchors_missing
 
-    # not found at any level: already applied? then a span (inside-a-line) match for blocks
-    if _already_applied_lines(state, hunk, hr, opts, budget):
-        return
+
+# --- line-number labels ("  12→text") ---------------------------------------------------------------
+
+_LABEL_STYLES = (
+    re.compile(r"^ *(\d{1,7})→"),           # readers that print "    12→text"
+    re.compile(r"^ *(\d{1,7}) \|(?: |$)"),  # Roo read_file: "12 | text"
+    re.compile(r"^ *(\d{1,7})\t"),          # cat -n: "    12\ttext"
+)
+
+
+def _label_style(lines: list[str]):
+    """The label style carried by every non-empty line, with increasing numbers; else None."""
+    filled = [x for x in lines if x.strip()]
+    if not filled:
+        return None
+    for rx in _LABEL_STYLES:
+        nums = []
+        for x in filled:
+            mt = rx.match(x)
+            if not mt:
+                break
+            nums.append(int(mt.group(1)))
+        else:
+            if all(b > a for a, b in zip(nums, nums[1:])):
+                return rx, nums[0]
+    return None
+
+
+def _unlabel(rx, line: str) -> str:
+    mt = rx.match(line)
+    return line[mt.end():] if mt else line
+
+
+def _labels_are_file_text(state: FileState, hunk: Hunk, old_lines: list[str], budget: Budget) -> bool:
+    """The old side, labels included, matches the file at some strict level."""
+    for level in _levels(state.opts):
+        if hunk.kind == "pair":
+            if find_span(state, hunk.old_text, level, budget, 1)[1]:
+                return True
+        elif find_block(state, old_lines, level, budget, 1)[1]:
+            return True
+        elif hunk.kind == "block" and find_span(state, "\n".join(old_lines), level, budget, 1)[1]:
+            return True
+    return False
+
+
+def _strip_line_labels(state: FileState, hunk: Hunk, budget: Budget) -> bool:
+    """Remove line-number labels copied from a reader's output (before the exact level).
+
+    The old side loses its labels only when every non-empty line has one and the labelled
+    text is not literally in the file; the new side only when every non-empty line has one
+    (or, for a line copied unchanged from the old side, when that copy had one).
+    """
+    if hunk.kind == "pair":
+        old_lines = (hunk.old_text or "").split("\n")
+        new_lines = (hunk.new_text or "").split("\n")
+    else:
+        old_lines = [t for tag, t in hunk.ops if tag != "+"]
+        new_lines = [t for tag, t in hunk.ops if tag == "+"] if hunk.kind == "hunk" else hunk.new_lines
+    found = _label_style(old_lines)
+    if found is None:
+        return False
+    rx, first = found
+    # the labels might be real file text (TSV ids, "12 | x" tables): keep them if the old
+    # side, labels included, matches at any strict level
+    if _labels_are_file_text(state, hunk, old_lines, budget):
+        return False
+    labelled_old = {x for x in old_lines if rx.match(x)}
+    new_all = _label_style(new_lines) is not None and all(rx.match(x) for x in new_lines if x.strip())
+
+    def new_fix(x: str) -> str:
+        return _unlabel(rx, x) if (new_all or x in labelled_old) else x
+
+    if hunk.kind == "pair":
+        hunk.old_text = "\n".join(_unlabel(rx, x) for x in old_lines)
+        hunk.new_text = "\n".join(new_fix(x) for x in new_lines)
+        hunk.ops = [("-", x) for x in hunk.old_text.split("\n")] + [("+", x) for x in hunk.new_text.split("\n")]
+    elif hunk.kind == "block":
+        hunk.ops = build_ops([_unlabel(rx, x) for x in old_lines], [new_fix(x) for x in new_lines])
+    else:
+        hunk.ops = [(tag, _unlabel(rx, t) if tag != "+" else new_fix(t)) for tag, t in hunk.ops]
+    if hunk.hint_line is None:
+        hunk.hint_line = first
+    return True
+
+
+# --- extra escaping ("\n" written as two characters) -------------------------------------------------
+
+_ESC_RE = re.compile(r"""\\([nrt"'\\])""")
+_ESC_MAP = {"n": "\n", "r": "\n", "t": "\t", '"': '"', "'": "'", "\\": "\\"}
+
+
+def _unescape(s: str) -> str:
+    # an escaped CRLF is one line break; line endings are the file's business anyway
+    s = s.replace("\\r\\n", "\\n")
+    return _ESC_RE.sub(lambda mt: _ESC_MAP[mt.group(1)], s)
+
+
+def _unescape_applies(state: FileState, old_text: str) -> bool:
+    """Escapes in the old side that the file never contains: the model escaped once too often."""
+    seqs = {mt.group(0) for mt in _ESC_RE.finditer(old_text)}
+    if not seqs:
+        return False
+    view = state.view
+    return not any(q in view for q in seqs)
+
+
+def _unescaped_hunk(state: FileState, hunk: Hunk) -> Hunk | None:
+    old_text = "\n".join(t for tag, t in hunk.ops if tag != "+")
+    if not _unescape_applies(state, old_text):
+        return None
     if hunk.kind == "block":
-        search = "\n".join(old)
-        replace = "\n".join(hunk.new_lines)
-        if _resolve_span_text(state, search, replace, hr, opts, budget, work, hint=hunk.hint_line):
-            hr.notes.append("matched inside a line")
-            return
-        if hr.status == "ambiguous":
-            return
-    if anchors_missing:
-        hr.status = "context-not-found"
-        hr.notes = [hunk.anchors[0]]
-        return
-    hr.status = "not-found"
-    if want_candidate:
-        hr.candidate = nearest(state, old, budget)
+        ops = build_ops(_unescape("\n".join(hunk.old_lines)).split("\n"),
+                        _unescape("\n".join(hunk.new_lines)).split("\n"))
+    else:
+        ops = []
+        for tag, t in hunk.ops:
+            ops.extend((tag, x) for x in _unescape(t).split("\n"))
+    h2 = Hunk(index=hunk.index, ops=ops, kind=hunk.kind, hint_line=hunk.hint_line, end_hint=hunk.end_hint,
+              old_start=hunk.old_start, old_len=hunk.old_len, new_start=hunk.new_start, new_len=hunk.new_len,
+              anchors=tuple(_unescape(a) for a in hunk.anchors), at_eof=hunk.at_eof,
+              no_newline_old=hunk.no_newline_old, no_newline_new=hunk.no_newline_new,
+              source_line=hunk.source_line)
+    if state.opts.strip_line_labels:
+        _strip_line_labels(state, h2, Budget(10 ** 9))  # labels hidden inside an escaped one-liner
+    return h2
+
+
+# --- fuzzy: shared helpers ----------------------------------------------------------------------------
+
+
+def _enter_fuzzy(budget: Budget, hr: HunkResult) -> bool:
+    """One change starts a fuzzy search; a call has a limited number of them."""
+    if budget.fuzzy_changes_left <= 0 or budget.fuzzy_left <= 0:
+        hr.fuzzy_cut = "limit"
+        return False
+    budget.fuzzy_changes_left -= 1
+    return True
+
+
+def _fuzzy_text(state: FileState) -> Z.FuzzyText:
+    ft = getattr(state, "_fuzzy", None)
+    if ft is None:
+        ft = Z.FuzzyText(state.doc.lines, state.opts)
+        state._fuzzy = ft
+    return ft
+
+
+def _nonspace(s: str) -> int:
+    return sum(1 for ch in s if not ch.isspace())
+
+
+def _gap_ok(text: str) -> bool:
+    """A line the pattern has and the file lacks (or the other way round) that a typo-only
+    match may skip: blank, or one or two stray punctuation marks ("}", ");")."""
+    t = text.strip()
+    return not t or (len(t) <= 2 and not any(ch.isalnum() for ch in t))
+
+
+class _IndentUnknown(Exception):
+    pass
+
+
+def _indent_mapper(file_lines: list[str], pat_lines: list[str]):
+    """Function giving a new line the file's indentation, or None if the old side's
+    indentation does not correspond to the file's consistently.
+
+    One common shift (or tabs <-> spaces) when there is one; otherwise a table from each
+    indentation of the old side to the file's indentation at that place. A new line whose
+    indentation the table does not know raises _IndentUnknown.
+    """
+    consistent, imap = indent_relation(file_lines, pat_lines)
+    if consistent:
+        return (lambda t: imap.apply(t)) if imap is not None else (lambda t: t)
+    table: dict[str, str] = {}
+    for f, p in zip(file_lines, pat_lines):
+        if not f.strip() or not p.strip():
+            continue
+        pi, fi = _indent_of(p), _indent_of(f)
+        if table.setdefault(pi, fi) != fi:
+            return None
+
+    def apply(t: str) -> str:
+        if not t.strip():
+            return t
+        pi = _indent_of(t)
+        if pi not in table:
+            raise _IndentUnknown()
+        return table[pi] + t[len(pi):]
+
+    return apply
+
+
+def _indent_of(s: str) -> str:
+    return s[: len(s) - len(s.lstrip())]
+
+
+def _fuzzy_cut(hr: HunkResult, why: str) -> bool:
+    hr.fuzzy_cut = why
+    return False
+
+
+def _fuzzy_ambiguous(hr: HunkResult, group) -> None:
+    hr.status = "ambiguous"
+    hr.level = "fuzzy"
+    hr.fuzzy_candidates = sorted(((c.s + 1, c.sim) for c in group), key=lambda x: (-x[1], x[0]))
+    hr.matches = sorted(line for line, _ in hr.fuzzy_candidates)
+    hr.match_count = len(group)
+
+
+def _fuzzy_applied(hr: HunkResult, first: int, last: int, sim: float, hint_line, multi: bool,
+                   respelled) -> None:
+    hr.status = "applied"
+    hr.level = "fuzzy"
+    hr.similarity = sim
+    hr.found_line = first + 1
+    hr.end_line = last + 1
+    hr.by_line_hint = multi
+    hr.respelled = list(respelled)
+    if hint_line is not None:
+        hr.offset = first - (hint_line - 1)
+
+
+# --- fuzzy: whole lines --------------------------------------------------------------------------------
+
+MAX_WINDOW_SLACK_LINES = 60  # longer old sides are compared line by line only (no +-1 windows)
+
+
+def _check_line_match(lm, pn: list[str], ft: Z.FuzzyText, opts: Options) -> None:
+    maps = []
+    ok = True
+    for i, j in enumerate(lm.mapping):
+        if j is None:
+            ok = ok and _gap_ok(pn[i])
+            continue
+        pr = Z.typo_pairs(pn[i], ft.norm[j])
+        if pr is None:
+            ok = False
+            lm.numbers_differ = lm.numbers_differ or Z.numbers_differ(pn[i], ft.norm[j])
+        else:
+            maps.append(pr)
+    for j in lm.extra:
+        ok = ok and _gap_ok(ft.norm[j])
+    lm.valid = ok or not opts.fuzzy_typos_only
+    lm.pairs = Z.merge_pairs(maps)
+
+
+def _fuzzy_lines(state, hunk, hr, opts, budget, work, order, prev_offset) -> bool | None:
+    doc = state.doc
+    n = len(doc.lines)
+    old = hunk.old_lines
+    m = len(old)
+    if not m or not n:
+        return False
+    if budget.fuzzy_left <= 0:
+        return _fuzzy_cut(hr, "limit")
+    ft = _fuzzy_text(state)
+    pn = Z.normalize_lines(old, opts)
+    if _nonspace("".join(pn)) < opts.fuzzy_min_chars:
+        return False
+    positional = hunk.kind == "hunk"
+    sizes = [m] if positional or m > MAX_WINDOW_SLACK_LINES else [m, m - 1, m + 1]
+    anchor_ends = None
+    if hunk.anchors:
+        for level in _levels(opts):
+            anchor_ends = _anchor_ends(state, hunk.anchors, level, budget)
+            if anchor_ends:
+                break
+        if not anchor_ends:
+            return False
+    floor_s = anchor_ends[0] if anchor_ends else 0
+    at_eof = hunk.at_eof
+
+    def allowed(s, w):
+        return s >= floor_s and (not at_eof or s + w == n)
+
+    thr, margin = opts.fuzzy_threshold, opts.fuzzy_margin
+    anchor_lines = None
+    if opts.fuzzy_typos_only:
+        anchors = Z.digit_anchors(ft.text, "\n".join(pn))
+        if anchors is not None:
+            if not anchors:
+                return False  # a number of the old side is nowhere in the file
+            anchor_lines = sorted({ft.line_of(a) for a in anchors})
+    hint = hunk.hint_line - 1 + prev_offset if hunk.hint_line is not None else None
+    lenp = sum(len(x) for x in pn)
+    p_hist = [Z.char_hist(x) for x in pn]
+    p_lens = [len(x) for x in pn]
+    cache: dict = {}
+    found: dict = {}
+
+    def search(level: float) -> str | None:
+        """Evaluate windows that may reach ``level``; None, or why the search gave up."""
+        windows = Z.line_windows(ft, pn, sizes, level, budget, allowed, anchor_lines)
+        if windows is None:
+            return "similar"
+        best = None
+        k = 0
+        for win in windows:
+            floor = level if best is None else max(level, best - margin)
+            if win.ub < floor:
+                break
+            key = (win.s, win.w)
+            if key not in found and m <= MAX_WINDOW_SLACK_LINES:
+                # a cheap second bound: character counts, line by line
+                lenw = sum(ft.lens[win.s:win.s + win.w])
+                hb = Z.window_hist_bound(p_hist, p_lens, ft, win.s, win.w)
+                budget.tick(1 + 2 * m)
+                if 1 - max(hb, win.lb) / max(lenp, lenw, 1) < floor:
+                    continue
+            if k >= opts.fuzzy_budget or budget.fuzzy_left <= 0:
+                return "similar" if k >= opts.fuzzy_budget else "limit"
+            k += 1
+            if key in found:
+                lm = found[key]
+            else:
+                budget.fuzzy_left -= 1
+                lenw = sum(ft.lens[win.s:win.s + win.w])
+                cap = int((1 - floor) * max(lenp, lenw, 1)) + 1
+                lm = Z.eval_line_window(pn, ft, win.s, win.w, positional, cache, budget, cap)
+                if lm is None:
+                    continue
+                _check_line_match(lm, pn, ft, opts)
+                found[key] = lm
+            if lm.valid and lm.sim >= thr and (best is None or lm.sim > best):
+                best = lm.sim
+        return None
+
+    why = search(thr)
+    if why:
+        return _fuzzy_cut(hr, why)
+    best = max((c.sim for c in found.values() if c.valid and c.sim >= thr), default=None)
+    if best is None:
+        # None: whole lines this similar exist but are not typos of the old side; a span
+        # search over the same text would only find them again
+        return None if any(c.sim >= thr for c in found.values()) else False
+    if best - margin < thr:
+        # rivals may sit below the threshold: look again down to best - margin
+        why = search(best - margin)
+        if why:
+            return _fuzzy_cut(hr, why)
+    cands = list(found.values())
+    dec = Z.decide(cands, thr, margin, hint, opts.hint_near, opts.hint_far, opts.allow_ambiguous, pick_by_hint,
+                   prefer_w=m, anchor_ends=anchor_ends)
+    if dec.status == "none":
+        return False
+    if dec.status == "ambiguous":
+        _fuzzy_ambiguous(hr, dec.group)
+        return True
+    lm = dec.best
+    pairs_fp = [(doc.lines[j], old[i]) for i, j in enumerate(lm.mapping) if j is not None]
+    mapper = _indent_mapper([a for a, _ in pairs_fp], [b for _, b in pairs_fp]) if opts.reindent else (lambda t: t)
+    if mapper is None:
+        hr.status = "indent-mismatch"
+        hr.found_line = lm.s + 1
+        return True
+    respelled: list = []
+
+    def fix(t: str) -> str:
+        t2, used = Z.respell(t, lm.pairs)
+        for u in used:
+            if u not in respelled:
+                respelled.append(u)
+        t3 = mapper(t2)
+        if t3 != t2 and t2[:1].isspace():
+            hr.reindented = True
+        return t3
+
+    try:
+        items = _fuzzy_items(doc, hunk.ops, lm, fix)
+    except _IndentUnknown:
+        hr.status = "indent-mismatch"
+        hr.found_line = lm.s + 1
+        return True
+    end = lm.s + lm.w
+    work.edits.append(LineEdit(lm.s, end, items, [hr], _nl_change(hunk) if positional else None, order))
+    js = [j for j in lm.mapping if j is not None]
+    _fuzzy_applied(hr, js[0], js[-1], lm.sim, hunk.hint_line, len(dec.group) > 1, respelled)
+    return True
+
+
+def _fuzzy_items(doc: Doc, ops, lm, fix) -> list[tuple[str, str | None]]:
+    """New lines for a fuzzy window, following the line alignment.
+
+    Context lines keep the file's own text; a context line that is not in the file is not
+    written; a file line the old side does not mention is kept; removed lines go; added
+    lines take the file's spelling of words the old side misspelled, and its indentation.
+    """
+    items: list[tuple[str, str | None]] = []
+    ptr = lm.s
+    end = lm.s + lm.w
+    i = 0
+    pending: str | None = None
+
+    def keep_until(j):
+        nonlocal ptr
+        while ptr < j:
+            items.append((doc.lines[ptr], doc.eols[ptr]))
+            ptr += 1
+
+    for tag, t in ops:
+        if tag == " ":
+            j = lm.mapping[i]
+            i += 1
+            if j is None:
+                continue
+            keep_until(j)
+            items.append((doc.lines[j], doc.eols[j]))
+            ptr = j + 1
+            pending = None
+        elif tag == "-":
+            j = lm.mapping[i]
+            i += 1
+            if j is None:
+                continue
+            keep_until(j)
+            pending = doc.eols[j]
+            ptr = j + 1
+        else:
+            items.append((fix(t), pending))
+    keep_until(end)
+    return items
+
+
+# --- fuzzy: text spans (fragments of lines) ------------------------------------------------------------
+
+
+def _span_candidate(ft: Z.FuzzyText, opts: Options, pn: str, p_norm_lines: list[str], li, cs, lj, ce,
+                    tail_nl: bool, budget) -> Z.SpanMatch:
+    raw = ft.raw
+
+    def score(cs_, ce_):
+        sub = Z.raw_text(ft, li, cs_, lj, ce_)
+        sn = "\n".join(Z.normalize_lines(sub.split("\n"), opts))
+        budget.tick(1 + (len(pn) + len(sn)) // 32)
+        return 1 - Z.lev(pn, sn) / max(len(pn), len(sn), 1), sn
+
+    best_v = None
+    # the alignment may have traded an edge punctuation mark for a neighbouring letter:
+    # try moving each edge over up to two non-space, non-word characters
+    starts = [cs]
+    for k in (1, 2):
+        c = cs - k
+        if c >= 0 and not raw[li][c].isspace() and not Z._is_word(raw[li][c]):
+            starts.append(c)
+        else:
+            break
+    ends = [ce]
+    if not tail_nl:
+        for k in (1, 2):
+            c = ce + k
+            if c <= len(raw[lj]) and not raw[lj][c - 1].isspace() and not Z._is_word(raw[lj][c - 1]):
+                ends.append(c)
+            else:
+                break
+    if li != lj and len(p_norm_lines) == lj - li + 1:
+        # other numbers on some line: certainly another text, no need to measure it
+        sn0 = Z.normalize_lines(Z.raw_text(ft, li, cs, lj, ce).split("\n"), opts)
+        if any(Z.numbers_differ(x, y) for x, y in zip(p_norm_lines, sn0)):
+            sm = Z.SpanMatch(li, cs, lj, ce, 0.0, ft.raw_starts[li] + cs, ft.raw_starts[lj] + ce)
+            sm.valid = False
+            sm.numbers_differ = True
+            return sm
+    first_p, last_p = pn[:1], pn[-1:]
+    if li != lj and len(p_norm_lines) == lj - li + 1 and len(starts) * len(ends) > 1:
+        # the edges only change the first and the last line: choose each on its own line
+        def edge(c0, c1, k):
+            seg = raw[li][c0:] if k == 0 else raw[lj][:c1]
+            sn_ = Z.normalize_lines([seg], opts)[0]
+            pl = p_norm_lines[0] if k == 0 else p_norm_lines[-1]
+            ch = (sn_[:1] == first_p) if k == 0 else (sn_[-1:] == last_p)
+            return (-Z.lev(pl, sn_), ch, -len(seg))
+        starts = [max(starts, key=lambda c: edge(c, 0, 0))]
+        ends = [max(ends, key=lambda c: edge(0, c, 1))]
+    for c0 in starts:
+        for c1 in ends:
+            sim, sn = score(c0, c1)
+            edges = (sn[:1] == first_p) + (sn[-1:] == last_p)
+            key = (round(sim, 9), edges, -(c1 - c0))
+            if best_v is None or key > best_v[0]:
+                best_v = (key, c0, c1, sim, sn)
+    _, cs, ce, sim, sn = best_v
+    a = ft.raw_starts[li] + cs
+    b = ft.raw_starts[lj] + ce
+    sm = Z.SpanMatch(li, cs, lj, ce, sim, a, b)
+    s_norm_lines = sn.split("\n")
+    if len(s_norm_lines) != len(p_norm_lines):
+        sm.valid = False  # a different line structure: no line-by-line correspondence
+        return sm
+    maps = []
+    ok = True
+    for x, y in zip(p_norm_lines, s_norm_lines):
+        pr = Z.typo_pairs(x, y)
+        if pr is None:
+            ok = False
+            sm.numbers_differ = sm.numbers_differ or Z.numbers_differ(x, y)
+        else:
+            maps.append(pr)
+    sm.valid = ok or not opts.fuzzy_typos_only
+    sm.pairs = Z.merge_pairs(maps)
+    return sm
+
+
+def _fuzzy_span(state, old: str, new: str, hr, opts, budget, work, hint_line) -> bool:
+    doc = state.doc
+    if not doc.lines:
+        return False
+    # newlines the old and new side share at the edges are not part of the change
+    while old.startswith("\n") and new.startswith("\n"):
+        old, new = old[1:], new[1:]
+    if old.startswith("\n") or not old.strip():
+        return False
+    tail_nl = old.endswith("\n")
+    if tail_nl:
+        if not new.endswith("\n"):
+            return False  # the change joins lines: too much to guess approximately
+        old, new = old[:-1], new[:-1]
+        while old.endswith("\n") and new.endswith("\n"):
+            old, new = old[:-1], new[:-1]
+        if old.endswith("\n"):
+            return False
+    p_lines = old.split("\n")
+    p_norm_lines = Z.normalize_lines(p_lines, opts)
+    pn = "\n".join(p_norm_lines)
+    if _nonspace(pn) < opts.fuzzy_min_chars:
+        return False
+    thr, margin = opts.fuzzy_threshold, opts.fuzzy_margin
+    if int((1 - thr) / thr * len(pn)) < 1:
+        return False
+    if budget.fuzzy_left <= 0:
+        return _fuzzy_cut(hr, "limit")
+    ft = _fuzzy_text(state)
+    anchors = Z.digit_anchors(ft.text, pn) if opts.fuzzy_typos_only else None
+    if anchors is not None and not anchors:
+        return False  # a number of the old side is nowhere in the file
+    found: dict = {}
+    by_lines = len(p_norm_lines) >= 3
+
+    def search(level: float) -> str | None:
+        """Evaluate the pieces that may hold a candidate reaching ``level``."""
+        maxd = max(1, int((1 - level) / level * len(pn)))
+        intervals = Z.text_intervals(ft, pn, maxd, budget, anchors)
+        if intervals is None:
+            return "similar"
+        best = None
+        for k, iv in enumerate(intervals):
+            floor = level if best is None else max(level, best - margin)
+            if iv.ub < floor:
+                break
+            if k >= opts.fuzzy_budget or budget.fuzzy_left <= 0:
+                return "similar" if k >= opts.fuzzy_budget else "limit"
+            budget.fuzzy_left -= 1
+            lo = max(0, iv.a - maxd)
+            hi = min(len(ft.text), iv.b + maxd)
+            budget.tick(1 + (hi - lo) * (1 + len(pn) // 64) // 4)
+            for a, b, _ in Z.approx_occurrences(pn, ft.text[lo:hi], maxd, starts=not by_lines):
+                if by_lines:
+                    # several lines: the occurrence spans as many lines as the old side
+                    lj_ = ft.line_of(lo + b - 1)
+                    li_ = lj_ - (len(p_norm_lines) - 1)
+                    if li_ < 0:
+                        continue
+                    r = Z.to_raw_span(ft, ft.starts[li_] + Z.suffix_start(ft.norm[li_], p_norm_lines[0]), lo + b)
+                else:
+                    r = Z.to_raw_span(ft, lo + a, lo + b)
+                if r is None:
+                    continue
+                li, cs, lj, ce = r
+                if tail_nl:
+                    ce = len(ft.raw[lj])
+                key = (li, cs, lj, ce)
+                if key in found:
+                    sm = found[key]
+                else:
+                    sm = _span_candidate(ft, opts, pn, p_norm_lines, li, cs, lj, ce, tail_nl, budget)
+                    found[key] = sm
+                if sm.valid and sm.sim >= thr and (best is None or sm.sim > best):
+                    best = sm.sim
+        return None
+
+    why = search(thr)
+    if why:
+        return _fuzzy_cut(hr, why)
+    best = max((c.sim for c in found.values() if c.valid and c.sim >= thr), default=None)
+    if best is None:
+        return False
+    if best - margin < thr:
+        why = search(best - margin)  # rivals may sit below the threshold
+        if why:
+            return _fuzzy_cut(hr, why)
+    cands = [c for c in found.values() if c.sim >= best - margin]
+    hint = hint_line - 1 if hint_line is not None else None
+    dec = Z.decide(cands, thr, margin, hint, opts.hint_near, opts.hint_far, opts.allow_ambiguous, pick_by_hint)
+    if dec.status == "none":
+        return False
+    if dec.status == "ambiguous":
+        _fuzzy_ambiguous(hr, dec.group)
+        return True
+    sm = dec.best
+    whole_first = sm.cs == 0
+    s_lines = Z.raw_text(ft, sm.li, sm.cs, sm.lj, sm.ce).split("\n")
+    n_lines = new.split("\n")
+    idx = [k for k in range(len(p_lines)) if k > 0 or whole_first]
+    mapper = _indent_mapper([s_lines[k] for k in idx], [p_lines[k] for k in idx]) if (idx and opts.reindent) \
+        else (lambda t: t)
+    if mapper is None:
+        hr.status = "indent-mismatch"
+        hr.found_line = sm.li + 1
+        return True
+    respelled: list = []
+    out: list[str] = []
+    pi = 0
+    try:
+        # keep the file's own text on lines the edit leaves unchanged; added lines take the
+        # file's spelling of misspelled words and the file's indentation
+        for tag, t in build_ops(p_lines, n_lines):
+            if tag == " ":
+                out.append(s_lines[pi])
+                pi += 1
+            elif tag == "-":
+                pi += 1
+            else:
+                t2, used = Z.respell(t, sm.pairs)
+                for u in used:
+                    if u not in respelled:
+                        respelled.append(u)
+                if out or whole_first:
+                    t3 = mapper(t2)
+                    if t3 != t2 and t2[:1].isspace():
+                        hr.reindented = True
+                    t2 = t3
+                out.append(t2)
+    except _IndentUnknown:
+        hr.status = "indent-mismatch"
+        hr.found_line = sm.li + 1
+        return True
+    text = "\n".join(out)
+    end_li, end_ce = sm.lj, sm.ce
+    if tail_nl and (sm.lj + 1 < len(doc.lines) or doc.eols[-1]):
+        end_li, end_ce = sm.lj + 1, 0  # consume the line break, as the old side did
+        text += "\n"
+    work.spans.append(SpanEdit(Span(sm.li, sm.cs, end_li, end_ce, None, whole_first), text, hr))
+    _fuzzy_applied(hr, sm.li, sm.lj, sm.sim, hint_line, len(dec.group) > 1, respelled)
+    hr.replacements = 1
+    return True
 
 
 def _nl_change(hunk: Hunk) -> str | None:
@@ -640,16 +1364,66 @@ def _resolve_pair(state: FileState, hunk: Hunk, hr: HunkResult, opts: Options, b
             return
         hr.status = "empty-search"
         return
-    _resolve_span_text(state, old, new, hr, opts, budget, work, replace_all=hunk.replace_all,
-                       expected=hunk.expected, pair=True)
+    hint = hunk.hint_line
+    many = hunk.replace_all or hunk.expected is not None
+    if _span_strict(state, old, new, hr, opts, budget, work, hunk.replace_all, hunk.expected, hint):
+        return
+    unesc = None
+    if _soft(opts, "unescape") and _unescape_applies(state, old):
+        unesc = (_unescape(old), _unescape(new))
+        if opts.strip_line_labels:
+            hp = Hunk(index=hunk.index, ops=[], kind="pair", old_text=unesc[0], new_text=unesc[1])
+            if _strip_line_labels(state, hp, budget):
+                unesc = (hp.old_text, hp.new_text)
+                hr.labels_removed = True
+                if hint is None:
+                    hint = hp.hint_line
+        st = _span_strict(state, unesc[0], unesc[1], hr, opts, budget, work, hunk.replace_all, hunk.expected, hint)
+        if st == "applied":
+            hr.level = "unescape"
+        if st:
+            return
+    if _applied_span(state, new, hr, opts, budget):
+        return
+    if unesc and _applied_span(state, unesc[1], hr, opts, budget):
+        return
+    if not many and _soft(opts, "fuzzy") and _enter_fuzzy(budget, hr):
+        src = unesc or (old, new)
+        if _fuzzy_span(state, src[0], src[1], hr, opts, budget, work, hint):
+            return
+    hr.status = "not-found"
+    hr.candidate = nearest(state, old.split("\n"), budget)
 
 
-def _resolve_span_text(state: FileState, old: str, new: str, hr: HunkResult, opts: Options, budget: Budget,
-                       work: FileWork, replace_all: bool = False, expected: int | None = None,
-                       hint: int | None = None, pair: bool = False) -> bool:
+def _cuts_word(state: FileState, sp: Span) -> bool:
+    """A partial edge of the match splits a word ("esult" inside "result")."""
+    lines = state.doc.lines
+    if sp.cs > 0:
+        line = lines[sp.li]
+        if sp.cs < len(line) and _is_word(line[sp.cs - 1]) and _is_word(line[sp.cs]):
+            return True
+    if sp.lj < len(lines):
+        line = lines[sp.lj]
+        if 0 < sp.ce < len(line) and _is_word(line[sp.ce - 1]) and _is_word(line[sp.ce]):
+            return True
+    return False
+
+
+def _span_strict(state: FileState, old: str, new: str, hr: HunkResult, opts: Options, budget: Budget,
+                 work: FileWork, replace_all: bool = False, expected: int | None = None,
+                 hint: int | None = None, whole_words: str = "soft") -> str | None:
+    """Substring match at the strict levels. Return the decided status, or None if not found.
+
+    ``whole_words``: "always" — a partial edge must not split a word (SEARCH blocks, which
+    are written as whole lines); "soft" — only at the tolerant levels (str_replace keeps any
+    exact substring, as the str_replace tools do).
+    """
     lim = opts.limits
     for level in _levels(opts):
         spans, count = find_span(state, old, level, budget)
+        if count and (whole_words == "always" or level != "exact"):
+            spans = [sp for sp in spans if not _cuts_word(state, sp)]
+            count = len(spans)
         if count == 0:
             continue
         if replace_all or expected is not None:
@@ -659,7 +1433,7 @@ def _resolve_span_text(state: FileState, old: str, new: str, hr: HunkResult, opt
                 hr.match_count = len(chosen)
                 hr.matches = sorted({s.li + 1 for s in chosen})[: lim.max_matches]
                 hr.notes = [str(expected)]
-                return False
+                return hr.status
         elif count == 1:
             chosen = spans
         else:
@@ -669,9 +1443,9 @@ def _resolve_span_text(state: FileState, old: str, new: str, hr: HunkResult, opt
             if k is None:
                 hr.status = "ambiguous"
                 hr.match_count = count
-                hr.matches = sorted({s.li + 1 for s in spans})[: lim.max_matches]
+                hr.matches = sorted(s.li + 1 for s in spans)[: lim.max_matches]
                 hr.level = level
-                return False
+                return hr.status
             chosen = [spans[k]]
             hr.by_line_hint = True
         for sp in chosen:
@@ -684,21 +1458,23 @@ def _resolve_span_text(state: FileState, old: str, new: str, hr: HunkResult, opt
             hr.offset = chosen[0].li - (hint - 1)
         if any(sp.imap is not None for sp in chosen):
             hr.reindented = True
-        return True
-    # not found
-    if new and new.strip():
-        for level in _levels(opts):
-            spans, count = find_span(state, new, level, budget, 2)
-            if count == 1 and _bounded(state, spans[0], new):
-                hr.status = "already-applied"
-                hr.found_line = spans[0].li + 1
-                hr.level = level
-                return False
-            if count > 1:
-                break
-    if pair:
-        hr.status = "not-found"
-        hr.candidate = nearest(state, old.split("\n"), budget)
+        return hr.status
+    return None
+
+
+def _applied_span(state: FileState, new: str, hr: HunkResult, opts: Options, budget: Budget) -> bool:
+    """The new text is in the file exactly once (as a whole word run): already applied."""
+    if not new or not new.strip():
+        return False
+    for level in _levels(opts):
+        spans, count = find_span(state, new, level, budget, 2)
+        if count == 1 and _bounded(state, spans[0], new):
+            hr.status = "already-applied"
+            hr.found_line = spans[0].li + 1
+            hr.level = level
+            return True
+        if count > 1:
+            return False
     return False
 
 

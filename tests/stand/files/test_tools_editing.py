@@ -45,7 +45,7 @@ class EditFileTest(EditCase):
         answer = await self.call('edit_file', path=self.rel('a.py'), old_text='   3→    return name',
                                  new_text='   3→    return None')
         self.assertIn('    return None', self.read('a.py'))
-        self.assertIn('12→', answer)
+        self.assertIn('line number labels removed', answer, 'отчёт либы (patchlib 0.2) говорит, что подписи сняты')
 
     async def test_extra_escaping_is_removed(self):
         self.put('a.py', CODE)

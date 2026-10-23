@@ -10,17 +10,24 @@ from collections import Counter
 from dataclasses import dataclass
 
 from ._text import Doc, Normalizer, norm_with_map
-from ._types import LEVEL_INDEX, LEVELS, Candidate, Options
+from ._types import LEVEL_INDEX, STRICT_LEVELS, Candidate, Options
 
 
 class TooExpensive(Exception):
     pass
 
 
+NEAREST_PER_CALL = 24  # on files over NEAREST_BIG_FILE lines; later refusals go without the hint
+NEAREST_BIG_FILE = 2000
+
+
 class Budget:
-    def __init__(self, limit: int):
+    def __init__(self, limit: int, fuzzy_windows: int = 0, fuzzy_changes: int = 0):
         self.limit = limit
         self.used = 0
+        self.fuzzy_left = fuzzy_windows  # candidate windows the fuzzy level may still evaluate (whole call)
+        self.fuzzy_changes_left = fuzzy_changes  # changes that may still try the fuzzy level
+        self.nearest_left = NEAREST_PER_CALL  # "closest match" hints still affordable on big files
 
     def tick(self, n: int = 1) -> None:
         self.used += n
@@ -88,7 +95,8 @@ class FileState:
 
 
 def levels_up_to(max_level: str) -> list[str]:
-    return list(LEVELS[: LEVEL_INDEX[max_level] + 1])
+    """Strict levels up to ``max_level`` (the soft stages are run separately)."""
+    return [lv for lv in STRICT_LEVELS if LEVEL_INDEX[lv] <= LEVEL_INDEX[max_level]]
 
 
 # --- indentation ----------------------------------------------------------------
@@ -417,6 +425,10 @@ def nearest(state: FileState, pat: list[str], budget: Budget, max_diff_lines: in
     m = len(pat)
     if not n or not m or not any(p.strip() for p in pat):
         return None
+    if n > NEAREST_BIG_FILE:
+        if budget.nearest_left <= 0:
+            return None
+        budget.nearest_left -= 1
     try:
         F = state.lines("unicode")
         norm = state.normalizer("unicode")

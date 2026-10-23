@@ -9,7 +9,9 @@ from typing import Mapping
 
 # --- tolerance levels -------------------------------------------------------
 
-LEVELS = ("exact", "trailing-ws", "indent", "inner-ws", "unicode")
+# Strict levels compare normalized lines; "unescape" and "fuzzy" are the soft stages above them.
+STRICT_LEVELS = ("exact", "trailing-ws", "indent", "inner-ws", "unicode")
+LEVELS = STRICT_LEVELS + ("unescape", "fuzzy")
 LEVEL_INDEX = {name: i for i, name in enumerate(LEVELS)}
 
 LEVEL_TEXT = {
@@ -18,6 +20,8 @@ LEVEL_TEXT = {
     "indent": "matched ignoring indentation",
     "inner-ws": "matched ignoring extra spaces",
     "unicode": "matched ignoring quotes, dashes and similar characters",
+    "unescape": "matched after removing extra escaping",
+    "fuzzy": "approximate match",
 }
 
 
@@ -32,6 +36,8 @@ class Limits:
     max_fuzzy_line_chars: int = 1024 * 1024
     max_matches: int = 50
     max_comparisons: int = 20_000_000
+    max_fuzzy_windows: int = 60_000  # fuzzy candidates evaluated in one call, all changes together
+    max_fuzzy_changes: int = 16  # changes in one call that may go to the fuzzy level
 
 
 @dataclass(frozen=True)
@@ -39,7 +45,7 @@ class Options:
     """Call parameters. Use :func:`make_options` to start from a mode."""
 
     mode: str = "careful"
-    max_level: str = "unicode"
+    max_level: str = "fuzzy"
     max_fuzz: int = 0
     hint_near: int = 5
     hint_far: int = 20
@@ -54,6 +60,12 @@ class Options:
     fold_yo: bool = True
     fold_ellipsis: bool = True
     fold_spaces: bool = True
+    strip_line_labels: bool = True
+    fuzzy_threshold: float = 0.85
+    fuzzy_margin: float = 0.05
+    fuzzy_budget: int = 1500
+    fuzzy_min_chars: int = 8
+    fuzzy_typos_only: bool = True
     new_file_encoding: str = "utf-8"
     new_file_eol: str = "\n"
     limits: Limits = field(default_factory=Limits)
@@ -65,13 +77,19 @@ class Options:
             raise ValueError("max_fuzz must be >= 0")
         if self.hint_near < 0 or self.hint_far < self.hint_near:
             raise ValueError("need 0 <= hint_near <= hint_far")
+        if not 0.5 <= self.fuzzy_threshold <= 1.0:
+            raise ValueError("fuzzy_threshold must be between 0.5 and 1.0")
+        if not 0.0 <= self.fuzzy_margin <= 0.5:
+            raise ValueError("fuzzy_margin must be between 0.0 and 0.5")
+        if self.fuzzy_budget < 1 or self.fuzzy_min_chars < 1:
+            raise ValueError("fuzzy_budget and fuzzy_min_chars must be >= 1")
 
 
 MODES = {
     # Default for model-facing tools.
-    "careful": dict(max_level="unicode", max_fuzz=0),
+    "careful": dict(max_level="fuzzy", max_fuzz=0),
     # GNU patch compatible tolerance (fuzz 2), still refuses ambiguous matches.
-    "compat": dict(max_level="unicode", max_fuzz=2),
+    "compat": dict(max_level="fuzzy", max_fuzz=2),
 }
 
 
@@ -214,6 +232,11 @@ class HunkResult:
     replacements: int = 0
     kind: str = "hunk"
     notes: list[str] = field(default_factory=list)
+    similarity: float | None = None  # fuzzy level: similarity of the matched text, 0..1
+    fuzzy_candidates: list[tuple[int, float]] = field(default_factory=list)  # (line, similarity)
+    labels_removed: bool = False
+    fuzzy_cut: str | None = None  # why the fuzzy level gave up: "similar" (too many look-alikes) | "limit" (call budget)
+    respelled: list[tuple[str, str]] = field(default_factory=list)  # misspelled word -> file spelling written instead
 
     @property
     def ok(self) -> bool:
@@ -257,6 +280,6 @@ class Result:
 FilesMap = Mapping[str, "bytes | None"]
 
 __all__ = [
-    "LEVELS", "LEVEL_INDEX", "LEVEL_TEXT", "Limits", "Options", "MODES", "make_options",
+    "LEVELS", "STRICT_LEVELS", "LEVEL_INDEX", "LEVEL_TEXT", "Limits", "Options", "MODES", "make_options",
     "Note", "Hunk", "FileOp", "Patch", "Candidate", "HunkResult", "FilePlan", "Result",
 ]
