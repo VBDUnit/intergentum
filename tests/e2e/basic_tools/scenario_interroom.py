@@ -198,6 +198,28 @@ class InterroomProcessTest(InterroomProcessCase):
         self.assertEqual(sum('from_below' in t for t in mirror), 1,
                          f'в зеркале процессной комнаты — только команда, самой рассылки нет (её мир спросили запросом): {mirror}')
 
+    async def test_send_to_parent_interroom_from_the_child_reaches_the_creator_of_the_room(self):
+        """Решение архитектора 23.10: корень процессной комнаты пишет родителю — тому, кто её создал, в мире-родителе.
+        У ребёнка комната заказана без эмиттера и внешней родословной: родителя находит мир-родитель по зеркалу комнаты
+        (`basic_tools.deliver_parent`)."""
+        kernel = await self.parent_kernel()
+        sender = self.sender(kernel)
+        neighbour = self.sender(kernel)
+        room_id = await self.child_room(kernel, sender)
+        with as_module('neighbour'):
+            kernel.activities.kernel_add_message_atomic(
+                room_id, Message((TextChunk('тул send_to_parent_interroom text=to_my_creator'),)))
+        feed = kernel.activities.kernel_get_feed_snapshot_non_atomic
+
+        def arrived(activity_id):
+            return sum('to_my_creator' in ''.join(chunk.text for chunk in message.chunks if hasattr(chunk, 'text'))
+                       for message in feed(activity_id).messages)
+        self.assertTrue(await wait_until_async(lambda: arrived(sender) == 1, CHILD_DEADLINE),
+                        'письмо снизу дошло до создателя комнаты в мире-родителе')
+        await asyncio.sleep(0.5)
+        self.assertEqual(arrived(sender), 1, 'ровно один раз')
+        self.assertEqual(arrived(neighbour), 0, 'соседу — нет: это не рассылка')
+
     async def test_edit_message_interroom_edits_in_the_child_under_the_world_lock(self):
         kernel = await self.parent_kernel()
         sender = self.sender(kernel)

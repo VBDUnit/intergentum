@@ -40,10 +40,11 @@ def _tools(ctx):
 def _request_handlers(ctx):
     from modules.basic_tools.handlers import deliver, edit
     from modules.basic_tools.tools.broadcast import DELIVER_ALL_KIND
-    from modules.basic_tools.tools.deliver import DELIVER_KIND
+    from modules.basic_tools.tools.deliver import DELIVER_KIND, DELIVER_PARENT_KIND
     from modules.basic_tools.tools.feed import REQUEST_KIND
     state.REQUEST_HANDLERS = tuple(ctx.kernel_register_request_handler_atomic(kind, handler) for kind, handler in (
         (DELIVER_KIND, deliver.on_deliver_request), (DELIVER_ALL_KIND, deliver.on_deliver_all_request),
+        (DELIVER_PARENT_KIND, deliver.on_deliver_parent_request),
         (REQUEST_KIND, edit.on_edit_request)))
 
 

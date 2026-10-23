@@ -36,6 +36,8 @@ BANK = {
     'no_parent': {'ru': 'у корневой активности родителя внутри комнаты нет: наружу уходит только итог',
                   'en': 'the root activity has no parent inside the room: only the final result leaves'},
     'no_parent_kind': {'ru': 'подходящего живого предка в комнате нет', 'en': 'no suitable live ancestor inside the room'},
+    'no_parent_anywhere': {'ru': 'подходящего живого предка нет ни в этом мире, ни выше: ты в самом верху дерева',
+                           'en': 'no suitable live ancestor in this world or above: you are at the top of the tree'},
     'not_descendant': {'ru': '{target} — не твой потомок', 'en': '{target} is not your descendant'},
     'caller_gone': {'ru': 'вызвавшего уже нет', 'en': 'the caller no longer exists'},
     # --- межкомнатное ---
