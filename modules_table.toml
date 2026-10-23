@@ -174,7 +174,7 @@ critical = true
 "texts/en.toml" = "1aa19d8eb443bb95e2f3be5860d1583f"
 "texts/ru.toml" = "97041826a2de8e38c1886ae62891b022"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"tools/run.py" = "67f63a3987be55cc4bda20db0d23dfec"
+"tools/run.py" = "1eee762aee05abda41adc9d55fb6368f"
 
 [recognizer]
 critical = true
