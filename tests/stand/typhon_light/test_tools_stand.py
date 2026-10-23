@@ -18,8 +18,11 @@ class CalculateTest(TyphonStandCase):
         final = feed[-1]
         self.assertEqual(final.chunks[0].text, 'готово')
         self.assertIn('раз', self.text_of(final), 'вывод дублируется в финальное сообщение')
-        streamed = [m for m in feed[1:-1] if self.text_of(m) in ('раз\n', 'два\n')]
-        self.assertEqual(len(streamed), 2, 'вывод идёт в ленту по ходу отдельными сообщениями')
+        # Вывод идёт в ленту по ходу кусками, как его отдаёт процесс: под нагрузкой два print — один кусок, бывает и
+        # разрезанная строка; проверяется, что промежуточные сообщения есть и вместе дают весь вывод.
+        streamed = feed[1:-1]
+        self.assertTrue(streamed, 'вывод идёт в ленту по ходу, до финального сообщения')
+        self.assertEqual(''.join(self.text_of(m) for m in streamed), 'раз\nдва\n')
         for message in feed[1:]:
             self.assertTrue(self.imported(message), 'метка import на каждом сообщении с продуктом скрипта')
         self.assert_no_warnings(self.kernel)

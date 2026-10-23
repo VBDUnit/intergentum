@@ -1,0 +1,237 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тексты тулов модуля работы с файлами для агента на двух языках (навык `tools` §9а: тул сам ничего не переводит —
+банк и язык системы). Подстановка данных — `str.format`; язык — глобальная переменная `kernel_language`; нет текста
+на языке — английский.
+
+Тексты — ответы агенту: что сделано, почему отказ и что делать дальше. Исключения Python наружу не просачиваются
+текстом: ответ мира (`OSError`) пересказывается его `strerror` и путём."""
+from modules.files import state
+
+LANGUAGE_VARIABLE = 'kernel_language'
+DEFAULT_LANGUAGE = 'en'
+
+FIXED = {
+    # --- пути ---
+    'path_empty': {'ru': 'путь пуст', 'en': 'the path is empty'},
+    'path_escapes': {'ru': 'путь «{path}» выходит за базовую папку «{base}»',
+                     'en': 'the path «{path}» leaves the base folder «{base}»'},
+    'path_invalid': {'ru': 'путь «{path}» нельзя разобрать однозначно: {reason}',
+                     'en': 'the path «{path}» cannot be resolved unambiguously: {reason}'},
+    'path_link_loop': {'ru': 'путь «{path}»: слишком много ссылок подряд (возможна петля ссылок)',
+                       'en': 'the path «{path}»: too many links in a row (possibly a link loop)'},
+    'settings_file': {'ru': '«{path}» — файл настроек: его читают и меняют только тулы read_settings и write_settings',
+                      'en': '«{path}» is a settings file: only the read_settings and write_settings tools read and '
+                            'change it'},
+    'os_error': {'ru': '{path}: {reason}', 'en': '{path}: {reason}'},
+    'not_found': {'ru': '«{path}» не найден', 'en': '«{path}» not found'},
+    'not_found_similar': {'ru': '«{path}» не найден; похожие: {names}', 'en': '«{path}» not found; similar: {names}'},
+    'fuzzy_path': {'ru': '«{wanted}» нет; взят «{taken}» (сходство {percent}%)',
+                   'en': '«{wanted}» does not exist; took «{taken}» ({percent}% similar)'},
+    'no_parent': {'ru': 'папки «{path}» нет', 'en': 'the folder «{path}» does not exist'},
+    'no_parent_similar': {'ru': 'папки «{path}» нет; похожие: {names}',
+                          'en': 'the folder «{path}» does not exist; similar: {names}'},
+    'case_twin': {'ru': '«{path}»: рядом с «{part}» лежит «{twin}» — имена различаются только регистром; такой путь '
+                        'отклоняется (на регистронезависимом диске это был бы один файл)',
+                  'en': '«{path}»: «{twin}» lies next to «{part}» — the names differ only in case; such a path is '
+                        'refused (on a case-insensitive drive it would be one file)'},
+    'not_a_file': {'ru': '«{path}» — папка, а не файл', 'en': '«{path}» is a folder, not a file'},
+    'not_a_dir': {'ru': '«{path}» — файл, а не папка', 'en': '«{path}» is a file, not a folder'},
+    # --- аргументы ---
+    'bad_int': {'ru': 'аргумент {name}: ожидается целое число{bounds}, получено «{value}»',
+                'en': 'argument {name}: an integer{bounds} is expected, got «{value}»'},
+    'bad_bool': {'ru': 'аргумент {name}: ожидается true или false, получено «{value}»',
+                 'en': 'argument {name}: true or false is expected, got «{value}»'},
+    'bad_choice': {'ru': 'аргумент {name}: допустимо {choices}, получено «{value}»',
+                   'en': 'argument {name}: one of {choices} is expected, got «{value}»'},
+    'bounds_ge': {'ru': ' не меньше {low}', 'en': ' not below {low}'},
+    'bounds_range': {'ru': ' от {low} до {high}', 'en': ' from {low} to {high}'},
+    'bad_encoding': {'ru': 'кодировки «{value}» нет', 'en': 'there is no encoding «{value}»'},
+    # --- чтение ---
+    'binary_file': {'ru': '«{path}» выглядит бинарным файлом — для него read_binary_file или бинарные тулы',
+                    'en': '«{path}» looks like a binary file — use read_binary_file or the binary tools'},
+    'truncated': {'ru': '… показано {shown} из {total} знаков; дальше — read_file_lines (строки {next_line}+) или '
+                        'read_file_part', 'en': '… {shown} of {total} characters shown; for the rest — read_file_lines '
+                                                '(lines {next_line}+) or read_file_part'},
+    'damaged': {'ru': 'в файле есть байты не в кодировке {codec} — они показаны знаком «�»',
+                'en': 'the file has bytes outside the {codec} encoding — they are shown as «�»'},
+    'stamp': {'ru': 'кодировка: {codec}; переводы строк: {newline}; BOM: {bom}; штамп: {stamp}',
+              'en': 'encoding: {codec}; line breaks: {newline}; BOM: {bom}; stamp: {stamp}'},
+    'yes': {'ru': 'да', 'en': 'yes'},
+    'no': {'ru': 'нет', 'en': 'no'},
+    'empty_file': {'ru': '(файл пуст)', 'en': '(the file is empty)'},
+    'too_large': {'ru': '«{path}»: {size} байт — больше потолка {limit} байт для текста; читай по частям: '
+                        'read_file_part или read_binary_file',
+                  'en': '«{path}»: {size} bytes — above the {limit}-byte text ceiling; read it in parts: '
+                        'read_file_part or read_binary_file'},
+    'heading_at': {'ru': '«{heading}» (строка {line})', 'en': '«{heading}» (line {line})'},
+    'lines_range': {'ru': 'строки {first}–{last} из {total}', 'en': 'lines {first}–{last} of {total}'},
+    'lines_none': {'ru': 'в файле {total} строк — строк {first}+ нет', 'en': 'the file has {total} lines — no lines {first}+'},
+    'lines_pair': {'ru': 'укажи одну пару: from_line[+to_line] или offset[+limit]',
+                   'en': 'give one pair: from_line[+to_line] or offset[+limit]'},
+    'part': {'ru': 'примерно {from_percent}–{to_percent}% файла (байты {start}–{end} из {size})',
+             'en': 'about {from_percent}–{to_percent}% of the file (bytes {start}–{end} of {size})'},
+    # --- листинги и сведения ---
+    'listing_header': {'ru': '{path}: {count}', 'en': '{path}: {count}'},
+    'listing_empty': {'ru': '{path}: ничего', 'en': '{path}: nothing'},
+    'file_info': {'ru': 'файл {path}\nразмер: {size} байт\nизменён: {modified}\nсоздан: {created}\nправа: {mode}\nштамп: {stamp}',
+                  'en': 'file {path}\nsize: {size} bytes\nmodified: {modified}\ncreated: {created}\nmode: {mode}\nstamp: {stamp}'},
+    'dir_info': {'ru': 'папка {path}\nэлементов: {count}\nизменена: {modified}\nсоздана: {created}\nправа: {mode}',
+                 'en': 'folder {path}\nentries: {count}\nmodified: {modified}\ncreated: {created}\nmode: {mode}'},
+    'tree_cut': {'ru': '… дерево обрезано на {limit} узлах', 'en': '… the tree is cut at {limit} nodes'},
+    'tree_deep': {'ru': '… глубже {depth} уровней не показано', 'en': '… nothing deeper than {depth} levels is shown'},
+    # --- markdown ---
+    'no_headings': {'ru': 'в «{path}» нет заголовков markdown', 'en': '«{path}» has no markdown headings'},
+    'no_section': {'ru': 'раздела «{section}» в «{path}» нет', 'en': 'there is no section «{section}» in «{path}»'},
+    'no_section_similar': {'ru': 'раздела «{section}» в «{path}» нет; похожие: {names}',
+                           'en': 'there is no section «{section}» in «{path}»; similar: {names}'},
+    'ambiguous_section': {'ru': 'раздел «{section}» неоднозначен: {names}', 'en': 'the section «{section}» is ambiguous: {names}'},
+    'section_taken': {'ru': 'раздел: «{heading}» (строки {first}–{last})', 'en': 'section: «{heading}» (lines {first}–{last})'},
+    'section_fuzzy': {'ru': 'раздела «{section}» нет; взят «{heading}» (сходство {percent}%), строки {first}–{last}',
+                      'en': 'no section «{section}»; took «{heading}» ({percent}% similar), lines {first}–{last}'},
+    # --- хеши, кодировки, сравнение ---
+    'hash': {'ru': '{algorithm} {path}: {digest}', 'en': '{algorithm} {path}: {digest}'},
+    'encoding_answer': {'ru': '{path}: {codec} (уверенность {confidence}%){bom}',
+                        'en': '{path}: {codec} ({confidence}% confidence){bom}'},
+    'encoding_bom': {'ru': ', с BOM', 'en': ', with BOM'},
+    'encoding_binary': {'ru': '{path}: binary', 'en': '{path}: binary'},
+    'diff_same': {'ru': 'различий нет', 'en': 'no differences'},
+    'diff_one_of': {'ru': 'укажи ровно одно: other_path или text', 'en': 'give exactly one: other_path or text'},
+    # --- несколько файлов ---
+    'multiple_header': {'ru': '=== {path} ===', 'en': '=== {path} ==='},
+    # --- запись ---
+    'unencodable': {'ru': 'строка {line}: знака «{char}» нет в кодировке {codec} — файл не тронут; укажи encoding '
+                          '(например utf-8) или замени знак',
+                    'en': 'line {line}: the character «{char}» is not in the {codec} encoding — the file is untouched; '
+                          'give encoding (e.g. utf-8) or replace the character'},
+    'changed': {'ru': '«{path}» изменился после чтения (штамп {expect}, сейчас {stamp}, {size} байт) — файл не тронут; '
+                      'перечитай и повтори', 'en': '«{path}» changed since it was read (stamp {expect}, now {stamp}, '
+                                                   '{size} bytes) — the file is untouched; read it again and repeat'},
+    'exists': {'ru': '«{path}» уже существует', 'en': '«{path}» already exists'},
+    'written': {'ru': '{path}: записано {lines} строк, {size} байт ({codec})',
+                'en': '{path}: {lines} lines, {size} bytes written ({codec})'},
+    'appended': {'ru': '{path}: дописана строка {line}', 'en': '{path}: line {line} appended'},
+    'appended_big': {'ru': '{path}: дописано {size} байт, в файле {total} байт',
+                     'en': '{path}: {size} bytes appended, the file has {total} bytes'},
+    'section_replaced': {'ru': 'раздел «{heading}» заменён: строки {first}–{last}',
+                         'en': 'section «{heading}» replaced: lines {first}–{last}'},
+    'section_appended': {'ru': 'в раздел «{heading}» дописаны строки {first}–{last}',
+                         'en': 'lines {first}–{last} appended to the section «{heading}»'},
+    'busy': {'ru': '«{path}» уже занят — выбери другое имя или удали его',
+             'en': '«{path}» is already taken — choose another name or delete it'},
+    'same_path': {'ru': 'источник и цель — один путь «{path}»', 'en': 'the source and the target are one path «{path}»'},
+    'into_itself': {'ru': 'папку «{source}» нельзя положить внутрь неё самой («{target}»)',
+                    'en': 'the folder «{source}» cannot go inside itself («{target}»)'},
+    'holds_settings': {'ru': 'в «{path}» лежит файл настроек «{settings}» — его не трогают файловые тулы',
+                       'en': '«{path}» holds the settings file «{settings}» — the file tools do not touch it'},
+    'copied': {'ru': 'скопировано: файлов {files}, папок {dirs}, {size} байт → {path}',
+               'en': 'copied: {files} files, {dirs} folders, {size} bytes → {path}'},
+    'deleted_file': {'ru': 'удалён файл {path}', 'en': 'deleted the file {path}'},
+    'deleted_dir': {'ru': 'удалена папка {path}', 'en': 'deleted the folder {path}'},
+    'dir_not_empty': {'ru': 'папка «{path}» не пуста — удалить с содержимым: recursive=true',
+                      'en': 'the folder «{path}» is not empty — to delete it with its contents: recursive=true'},
+    # --- правка по тексту ---
+    'edit_forms': {'ru': 'укажи ровно одну форму: old_text + new_text или from_line + to_line + text',
+                   'en': 'give exactly one form: old_text + new_text or from_line + to_line + text'},
+    'edit_pair': {'ru': 'нужны оба: old_text и new_text', 'en': 'both are needed: old_text and new_text'},
+    'edit_old_empty': {'ru': 'old_text пуст: для вставки — insert_into_file, для нового файла — create_file',
+                       'en': 'old_text is empty: to insert — insert_into_file, for a new file — create_file'},
+    'edited_lines': {'ru': '{path}: строки {first}–{last} заменены, теперь {new_first}–{new_last}',
+                     'en': '{path}: lines {first}–{last} replaced, now {new_first}–{new_last}'},
+    'lines_shift': {'ru': 'номера строк ниже правки сдвинулись — перечитай перед следующей строчной правкой',
+                    'en': 'line numbers below the edit shifted — read again before the next edit by lines'},
+    'diff_one_file': {'ru': 'apply_diff правит один файл «{path}», а в блоках есть ещё: {other} — для нескольких '
+                            'файлов есть apply_patch',
+                      'en': 'apply_diff edits one file «{path}», but the blocks name more: {other} — apply_patch is for '
+                            'several files'},
+    'patch_empty': {'ru': 'нужен патч: аргумент patch', 'en': 'a patch is needed: the patch argument'},
+    'expect_one': {'ru': 'expect — только у патча на один файл', 'en': 'expect is only for a patch to one file'},
+    'insert_args': {'ru': 'нужны after_line и text', 'en': 'after_line and text are needed'},
+    # --- поиск ---
+    'query_empty': {'ru': 'запрос пуст', 'en': 'the query is empty'},
+    'regex_unavailable': {'ru': 'режим regex сейчас недоступен — ищи в режиме text или glob',
+                          'en': 'the regex mode is not available now — search in the text or glob mode'},
+    'regex_error': {'ru': 'регулярное выражение «{pattern}»: {reason}', 'en': 'the regular expression «{pattern}»: {reason}'},
+    'search_nothing': {'ru': 'ничего не найдено', 'en': 'nothing found'},
+    'search_similar': {'ru': 'ничего не найдено; похожие имена: {names}', 'en': 'nothing found; similar names: {names}'},
+    'search_cut_results': {'ru': '… показаны первые {results} найденных; больше — max_results',
+                           'en': '… the first {results} found are shown; for more — max_results'},
+    'search_cut_scan': {'ru': '… поиск остановлен: просмотрено {scan}; дальше — max_scan или path поуже',
+                        'en': '… the search stopped: {scan} looked at; to go on — max_scan or a narrower path'},
+    'search_cut_time': {'ru': '… поиск остановлен по времени ({seconds} с); дальше — max_seconds или path поуже',
+                        'en': '… the search stopped on time ({seconds} s); to go on — max_seconds or a narrower path'},
+    # --- бинарные ---
+    'one_binary_chunk': {'ru': 'content: нужно ровно одно бинарное вложение, получено {count}',
+                         'en': 'content: exactly one binary attachment is needed, got {count}'},
+    'binary_too_large': {'ru': '«{path}»: {size} байт — больше потолка {limit} байт для вложения; работай с файлом '
+                               'путём (search_binary_file, read_file_part, calculate_file_hash)',
+                         'en': '«{path}»: {size} bytes — above the {limit}-byte attachment ceiling; work with the '
+                               'file by path (search_binary_file, read_file_part, calculate_file_hash)'},
+    'beyond_end': {'ru': '«{path}»: байты {offset}+{length} за концом файла ({size} байт)',
+                   'en': '«{path}»: bytes {offset}+{length} are past the end of the file ({size} bytes)'},
+    'binary_resize_too_large': {'ru': '«{path}»: после правки было бы {size} байт — больше потолка {limit}; замени '
+                                      'столько же байт, сколько во вложении',
+                                'en': '«{path}»: the edit would make {size} bytes — above the {limit} ceiling; '
+                                      'replace as many bytes as the attachment has'},
+    'bad_hex': {'ru': 'signature: ожидаются hex-байты по два знака (например 89504e47), получено «{value}»',
+                'en': 'signature: hex bytes of two characters are expected (e.g. 89504e47), got «{value}»'},
+    'binary_none': {'ru': '{path}: вхождений нет', 'en': '{path}: no occurrences'},
+    'binary_hits': {'ru': '{path}: вхождений {count}: {positions}', 'en': '{path}: {count} occurrences: {positions}'},
+    'filled_yes': {'ru': '{path}: да — все {size} байт равны {value}', 'en': '{path}: yes — all {size} bytes equal {value}'},
+    'filled_no': {'ru': '{path}: нет — не все {size} байт равны {value}',
+                  'en': '{path}: no — not all {size} bytes equal {value}'},
+    # --- обрыв по снимку ---
+    'aborted': {'ru': 'Работа прервана загрузкой состояния: повтор мог бы сделать правку дважды или не туда. '
+                      'Проверь файл и повтори, если нужно.',
+                'en': 'The work was interrupted by a state load: a repeat could apply the edit twice or in the wrong '
+                      'place. Check the file and repeat if needed.'},
+    # --- виртуальные диски ---
+    'vdisk_created': {'ru': 'диск «{name}» создан: {size}, кластер {cluster} Б, шифрование {encryption}{shading}',
+                      'en': 'the disk «{name}» was created: {size}, cluster {cluster} B, encryption {encryption}{shading}'},
+    'vdisk_shading': {'ru': '; затеняет настоящий «{name}»: пути с этим именем теперь ведут на виртуальный диск',
+                      'en': '; it shades the real «{name}»: paths with this name now lead to the virtual disk'},
+    'vdisk_deleted': {'ru': 'диск «{name}» удалён', 'en': 'the disk «{name}» was deleted'},
+    'vdisk_modified': {'ru': 'диск «{name}»: {changes}', 'en': 'the disk «{name}»: {changes}'},
+    'vdisk_none': {'ru': 'виртуальных дисков нет', 'en': 'there are no virtual disks'},
+    'vdisk_line': {'ru': '{name} — {sort}, {size}, занято {used}{flags}', 'en': '{name} — {sort}, {size}, {used} used{flags}'},
+    'vdisk_info': {'ru': 'диск «{name}»: {sort}; объём {size}; занято {used}; кластер {cluster} Б; шифрование {cipher}; '
+                         'виден в списке: {visible}; потомкам: {children}; сохранение: {save_policy}{flags}',
+                   'en': 'the disk «{name}»: {sort}; size {size}; used {used}; cluster {cluster} B; encryption {cipher}; '
+                         'visible in the list: {visible}; to descendants: {children}; saving: {save_policy}{flags}'},
+    'vdisk_private': {'ru': 'приватный', 'en': 'private'},
+    'vdisk_global': {'ru': 'глобальный', 'en': 'global'},
+    'vdisk_flag_hidden': {'ru': ', скрыт', 'en': ', hidden'},
+    'vdisk_flag_shading': {'ru': ', затеняет настоящий', 'en': ', shades a real one'},
+    'vdisk_flag_suspect': {'ru': ', под подозрением после сбоя записи ({state})',
+                           'en': ', suspect after a broken write ({state})'},
+    'vdisk_name': {'ru': 'имя диска «{name}» не годится: {reason}', 'en': 'the disk name «{name}» is not usable: {reason}'},
+    'vdisk_exists': {'ru': '«{name}» уже занято: {reason}', 'en': '«{name}» is already taken: {reason}'},
+    'vdisk_quota': {'ru': 'диск не создан — квота: {reason}', 'en': 'the disk was not created — quota: {reason}'},
+    'vdisk_not_found': {'ru': 'диска «{name}» нет; видимые: {names}', 'en': 'there is no disk «{name}»; visible: {names}'},
+    'vdisk_not_owner': {'ru': 'диск «{name}» не твой: менять и удалять его может только создатель',
+                        'en': 'the disk «{name}» is not yours: only its creator may change or delete it'},
+    'vdisk_wrong_sort': {'ru': '«{name}» — {sort} диск: для него тул {tool}', 'en': '«{name}» is a {sort} disk: use {tool}'},
+    'vdisk_size': {'ru': 'объём «{value}» не разобран: число байт или с единицей (KB, MB, GB, TB)',
+                   'en': 'the size «{value}» is not understood: bytes or a number with a unit (KB, MB, GB, TB)'},
+    'vdisk_params': {'ru': 'параметры «{value}» не разобраны: пары ключ=значение через запятую; ключи: {keys}',
+                     'en': 'the params «{value}» are not understood: key=value pairs separated by commas; keys: {keys}'},
+    'vdisk_image': {'ru': 'образ диска — отказ: {reason}', 'en': 'disk image refused: {reason}'},
+    'vdisk_image_open': {'ru': 'открытый', 'en': 'open'},
+    'vdisk_image_keyed': {'ru': 'зашифрован твоим ключом', 'en': 'encrypted with your key'},
+    'vdisk_dumped': {'ru': 'образ диска «{name}» сохранён: {path} ({format}, {size}, {secrecy})',
+                     'en': 'the image of the disk «{name}» was saved: {path} ({format}, {size}, {secrecy})'},
+    'vdisk_mounted': {'ru': 'диск «{name}» поднят из образа: {size}', 'en': 'the disk «{name}» was mounted from the image: {size}'},
+
+}
+
+
+def language():
+    found, value = state.CTX.kernel_global_try_get_atomic(LANGUAGE_VARIABLE)
+    return value if found else DEFAULT_LANGUAGE
+
+
+def text(key, **values):
+    """Текст с данными на языке системы."""
+    entry = FIXED[key]
+    template = entry.get(language()) or entry[DEFAULT_LANGUAGE]
+    return template.format(**values)

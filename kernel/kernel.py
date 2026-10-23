@@ -43,6 +43,7 @@ from kernel.lib.encoding import detect_text_encoding
 from kernel.lib import strict_yaml
 from kernel.lib.paths import sanitize_path
 from kernel.lib.repetition import find_repetition
+from kernel.lib import similarity, wildcards
 from kernel.render.renderer import TextRenderer
 from kernel.includes.driver import Includes
 from kernel.integrity import IntegrityChecker, KernelIntegrityError, check_table_shape, listing_of_kernel, digest
@@ -648,6 +649,26 @@ class Kernel:
         обычной дверью добавления или правки; чанки вложений — тоже он (это его аргументы)."""
         arguments = printing.check_call(tool_name, arguments, payload)
         return printing.format_tool_call(tool_name, arguments, payload)
+
+    @pure_operation('kernel.match_wildcard')
+    def kernel_match_wildcard_atomic(self, pattern, text, *, case_sensitive=True, classes=False):
+        """Утилита ядра (арх 040 §6.3; решение владельца 23.10): подходит ли `text` под маску `pattern` целиком — `*`,
+        `?`, экранирование `\\`; с `classes` — ещё `[a-z]`, `[!a-z]`. Без регулярок (маска бывает от агента). Чистая:
+        дверь для модулей к либе `kernel.lib.wildcards`."""
+        return wildcards.matches(pattern, text, case_sensitive=case_sensitive, classes=classes)
+
+    @pure_operation('kernel.edit_distance')
+    def kernel_edit_distance_atomic(self, left, right, *, limit=None, transpositions=False):
+        """Утилита ядра (арх 040 §6.3; решение владельца 23.10): расстояние правки (Левенштейн; с `transpositions`
+        перестановка соседних — одна правка); `limit` — отсечение, больше — `limit + 1`. Чистая: дверь к либе
+        `kernel.lib.similarity`."""
+        return similarity.edit_distance(left, right, limit=limit, transpositions=transpositions)
+
+    @pure_operation('kernel.string_similarity')
+    def kernel_string_similarity_atomic(self, left, right, *, threshold=0.0, transpositions=False):
+        """Утилита ядра (арх 040 §6.3; решение владельца 23.10): сходство `1 − расстояние / длина длинной` (0…1);
+        ниже `threshold` точное значение не считается. Чистая: дверь к либе `kernel.lib.similarity`."""
+        return similarity.similarity(left, right, threshold=threshold, transpositions=transpositions)
 
     def kernel_parse_strict_yaml_non_atomic(self, text):
         """Утилита ядра (040 §6.3; ТЗ `TZ_kernel_strict_yaml_door`): документы строгого YAML кортежем — тем же парсером,

@@ -12,6 +12,7 @@ from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ON
                                          KIND_PROCESSOR, NOT_UNIVERSAL, PREFER_IN_PROCESS, PREFER_POOL, PREFERENCES,
                                          UNIVERSAL_BINARY, UNIVERSAL_BINARY_AND_TEXT, UNIVERSALITIES, Analyzer,
                                          Converter, Decoder, Effector, Encoder, ExternalClass, Generator, Processor)
+from kernel.multimodal.detection import ContentTypeCandidate, ContentTypeDetection
 from kernel.multimodal.errors import (EffectorChainError, EffectorExecutionError, EffectorInUseError,
                                       EffectorNotRegisteredError, EffectorRegistrationError, EffectorRouteError,
                                       MultimodalError, StructureError, SyncAttemptRefusedError)
@@ -24,6 +25,7 @@ __all__ = [
     'EffectorSession', 'AsyncEffectorSession', 'SingleShotSession', 'AsyncSingleShotSession', 'END_OF_STREAM',
     'read_all_or_refuse', 'SyncAttemptRefusedError',
     'Field', 'Schema', 'REQUIRED', 'check_structure',
+    'ContentTypeDetection', 'ContentTypeCandidate',
     'EXECUTION_IN_PROCESS_ONLY', 'EXECUTION_POOL_ONLY', 'EXECUTION_BOTH', 'EXECUTIONS',
     'PREFER_IN_PROCESS', 'PREFER_POOL', 'PREFERENCES',
     'KIND_ENCODER', 'KIND_DECODER', 'KIND_PROCESSOR', 'KIND_CONVERTER', 'KIND_GENERATOR', 'KIND_ANALYZER',

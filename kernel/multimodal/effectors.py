@@ -14,6 +14,7 @@
 
 Модуль ядра не импортирует: паспорта создают модули и стоковые эффекторы, исполнение берёт привязанный менеджер.
 """
+from kernel.lib import wildcards
 from kernel.multimodal.errors import EffectorExecutionError
 from kernel.multimodal.schema import Schema
 from kernel.multimodal.session import AsyncEffectorSession, EffectorSession, is_async_session
@@ -21,8 +22,8 @@ from kernel.multimodal.session import AsyncEffectorSession, EffectorSession, is_
 __all__ = ('EXECUTION_IN_PROCESS_ONLY', 'EXECUTION_POOL_ONLY', 'EXECUTION_BOTH', 'EXECUTIONS', 'PREFER_IN_PROCESS',
            'PREFER_POOL', 'PREFERENCES', 'KIND_ENCODER', 'KIND_DECODER', 'KIND_PROCESSOR', 'KIND_CONVERTER',
            'KIND_GENERATOR', 'KIND_ANALYZER', 'NOT_UNIVERSAL', 'UNIVERSAL_BINARY', 'UNIVERSAL_BINARY_AND_TEXT',
-           'UNIVERSALITIES', 'accepts_input', 'ExternalClass', 'Effector', 'Encoder', 'Decoder', 'Processor',
-           'Converter', 'Generator', 'Analyzer')
+           'UNIVERSALITIES', 'accepts_input', 'RECOGNITION_PATTERN', 'is_refusal', 'is_recognizer', 'ExternalClass',
+           'Effector', 'Encoder', 'Decoder', 'Processor', 'Converter', 'Generator', 'Analyzer')
 
 EXECUTION_IN_PROCESS_ONLY = 'in_process_only'
 EXECUTION_POOL_ONLY = 'pool_only'
@@ -86,6 +87,23 @@ def accepts_input(effector, hint, is_text):
     if universality == UNIVERSAL_BINARY and not is_text:
         return True
     return hint in effector.input_types
+
+
+#: Маска имён анализаторов распознавания типа (концепт 043 «Конвенция наличия простых анализаторов», арх 043 §7а).
+RECOGNITION_PATTERN = 'analyzer_*_is_content'
+
+
+def is_refusal(value):
+    """Отказ анализатора распознавания: `False`, `None` (голые — единственное, что такой анализатор отдаёт мимо правила
+    «структура — словарь»), `{'value': False}`, `{'value': None}` — равноправно (решение владельца 23.10)."""
+    if isinstance(value, dict):
+        value = value.get('value')
+    return value is False or value is None
+
+
+def is_recognizer(effector):
+    """Анализатор распознавания типа — по виду и маске имени."""
+    return effector.KIND == KIND_ANALYZER and wildcards.matches(RECOGNITION_PATTERN, effector.name.casefold())
 
 
 class Effector:

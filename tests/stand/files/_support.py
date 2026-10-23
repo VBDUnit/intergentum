@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Опора стенда модуля работы с файлами: настоящее ядро с менеджером тулов и настоящий модуль `modules/files`,
 загруженный явной дверью из набора одного модуля. Рабочая папка копии модуля — временный каталог стенда (настоящие
-«Документы» стенд не трогает).
+«Документы» стенд не трогает). Стартовые диски поднимаются асинхронно, когда загрузились все модули (их обеспечивает
+головной процесс — здесь он сам): опора ждёт их до начала теста.
 
 Сценарий лентовых точек исполняется внутри тела тестового тула `probe` с флагом внешнего взаимодействия: у кадра тела
 тула есть активность — по ней маршрутизатор находит «свою» ленту и ленту эмиттера (корневой агент комнаты).
@@ -18,6 +19,7 @@ from kernel.entities.chunks import BinaryChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from tests._support.frames import as_module
+from tests._support.waiting import wait_until_async
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
@@ -68,8 +70,12 @@ class FilesStandCase(ToolsAsyncContractCase):
         self.kernel = self.make_tools_kernel(**self.KERNEL_OVERRIDES)
         folder, self.workspace = module_set()
         self.kernel.modules.kernel_load_modules_non_atomic(folder, {MODULE: {'critical': True}})
+        self.addAsyncCleanup(self.kernel.kernel_shutdown_async)    # выгрузка модуля: тома снимаются
         self.room_id, self.root = self.room(self.kernel)
         self.module_state = importlib.import_module(f'modules.{MODULE}.state')
+        vdisks = importlib.import_module(f'modules.{MODULE}.vdisks')
+        startup = [vdisks.mount_of(disk.name) for disk in self.module_state.SETTINGS.vdisks.startup]
+        await wait_until_async(lambda: all(self.module_state.VDISKS.contains(mount) for mount in startup))
         self.register(self.kernel, 'probe', probe_body, external=True)
         SCENARIO.clear()
         OUTCOME.clear()
@@ -104,6 +110,29 @@ class FilesStandCase(ToolsAsyncContractCase):
         launched.append(self.launch(self.kernel, self.root, 'probe', ()))
         await self.wait_gone(self.kernel, launched[0], seconds=seconds)
         return OUTCOME.get('value'), OUTCOME.get('error'), feeds.get('feed', ())
+
+    async def call(self, name, /, seconds=60, **arguments):
+        """Вызвать тул модуля от корневой комнаты → текст финального сообщения его ленты."""
+        feeds = {}
+        launched = []
+
+        def grab(payload):
+            if launched and payload.activity_id == launched[0]:
+                feeds['feed'] = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(payload.activity_id).messages
+
+        self.subscribe(self.kernel, BEFORE_DELETE, grab, module=f'grab-{name}')
+        launched.append(self.launch(self.kernel, self.root, name, tuple(arguments.items())))
+        await self.wait_gone(self.kernel, launched[0], seconds=seconds)
+        last = feeds['feed'][-1]
+        return ''.join(chunk.text for chunk in last.chunks if hasattr(chunk, 'text'))
+
+    def write(self, relative, data):
+        """Файл стенда в рабочей папке (оснастка пишет напрямую: это подготовка мира, не код модуля)."""
+        path = os.path.join(self.workspace, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'wb') as handle:
+            handle.write(data if isinstance(data, bytes) else data.encode('utf-8'))
+        return path
 
     @staticmethod
     def binary_names(messages):

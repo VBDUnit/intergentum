@@ -95,10 +95,13 @@ kernel_function = [
     "kernel_deserialize_value_non_atomic",
     "kernel_detach_block_file_atomic",
     "kernel_detach_world_channel_atomic",
+    "kernel_detect_content_type_or_ambiguity_async",
+    "kernel_detect_content_type_or_ambiguity_non_atomic",
     "kernel_detect_text_encoding_non_atomic",
     "kernel_discard_effector_atomic",
     "kernel_discard_tool_atomic",
     "kernel_drop_quarantine_atomic",
+    "kernel_edit_distance_atomic",
     "kernel_effector_exists_atomic",
     "kernel_emit_atomic",
     "kernel_emit_lazy_atomic",
@@ -213,6 +216,7 @@ kernel_function = [
     "kernel_load_modules_non_atomic",
     "kernel_mark_block_corrupted_atomic",
     "kernel_mark_chunk_corrupted_atomic",
+    "kernel_match_wildcard_atomic",
     "kernel_materialize_snapshot_async",
     "kernel_module_exists_atomic",
     "kernel_normalize_type_hint_atomic",
@@ -297,6 +301,7 @@ kernel_function = [
     "kernel_spawn_task_non_atomic",
     "kernel_start_broadcast_atomic",
     "kernel_stop_tool_executions_of_atomic",
+    "kernel_string_similarity_atomic",
     "kernel_subscribe_atomic",
     "kernel_take_deferred_files_atomic",
     "kernel_tool_exists_atomic",
@@ -520,6 +525,11 @@ assertion = [
     "archive.type_in",
     "assertion.has_nested",
     "assertion.registered_by",
+    "binary.contains_signature",
+    "binary.content_type_is",
+    "binary.filled_with",
+    "binary.head_contains_signature",
+    "binary.signature_matches",
     "bool.all",
     "bool.at_least_n",
     "bool.at_most_n",
@@ -578,6 +588,10 @@ assertion = [
     "dt.year_asserts",
     "error.always_raise",
     "error.missing_assertion",
+    "file.crc32_equals",
+    "file.is_binary",
+    "file.is_text",
+    "file.size_le",
     "image.colorspace_in",
     "image.frame_count_in_range",
     "image.has_alpha",
@@ -661,6 +675,17 @@ assertion = [
     "num.is_number",
     "num.less_or_equal",
     "num.less_than",
+    "path.canonical_assert",
+    "path.exists",
+    "path.ext_in",
+    "path.inside",
+    "path.is_dir",
+    "path.is_file",
+    "path.matches_glob",
+    "path.no_case_twins",
+    "path.on_real",
+    "path.on_virtual",
+    "path.starts_with",
     "str.alternation_as_list",
     "str.as_number",
     "str.at_least_n_words",
@@ -710,6 +735,10 @@ assertion = [
 effector = [
     "analyzer_any_typhon_code",
     "analyzer_any_typhon_expression",
+    "analyzer_application_pdf_is_content",
+    "analyzer_archive_is_content",
+    "analyzer_document_is_content",
+    "analyzer_image_is_content",
     "analyzer_text_regex_count",
     "converter_document_qr_read",
     "converter_image_colorspace",
@@ -2005,12 +2034,12 @@ module = [
 ]
 
 [counts]
-kernel_function = 322
+kernel_function = 327
 kernel_class = 30
 global_variable = 5
 act = 132
-assertion = 202
-effector = 37
+assertion = 222
+effector = 41
 tool = 241
 event_semantic = 44
 event_derived = 157
@@ -2019,4 +2048,4 @@ meta_key = 83
 setting = 439
 notification = 209
 module = 43
-conflicts = 39
+conflicts = 42
