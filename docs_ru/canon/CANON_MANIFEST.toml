@@ -17,7 +17,7 @@
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "e3865ad442a814bd7c9eb3e2dac4360d"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "667ce3bd9f1db3bfdb4a32312b2c0720"
-"docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "b3be9d650e380a6aeff15a26ec8fb6c4"
+"docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "8ecdc3efee957a8553bf5c356e2614fe"
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "a0f01646c815fb8e0cc70f637964aca2"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
@@ -96,7 +96,7 @@
 "docs_ru/canon/concept/kernel/concept_040_kernel.md" = "b3076b1572eb5e28c9cde99c99bf713b"
 "docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "f2764e54846b06054037a21b2356ee4f"
 "docs_ru/canon/concept/kernel/concept_042_kernel_rules_engine.md" = "dd859720779707dd2ee750d1050e23d7"
-"docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "85cc3a47c2978a26d67075bd0c2ed58e"
+"docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "213a151781cdb18df24198d0466cb0a7"
 "docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "aa123442f440b466fcd0f910079d1b3b"
 "docs_ru/canon/concept/kernel/concept_050_events.md" = "baa9e623c804ef4c9c80cf6d0c3e5e26"
 "docs_ru/canon/concept/kernel/concept_060_modules.md" = "bbfc085a4576df8cf65337f7b17db05d"
@@ -606,4 +606,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "Формулировка path.inside ссылается на path.starts_with и path.no_case_twins по новым именам — вердикт архитектора 23.10"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "Распознавание типа, дополнение (ответы владельца 23.10): мусорный ответ анализатора — отказ с оповещением multimodal.content_type_bad_answer, не доклад 080; ключ кеша — с кругом опроса; голые False/None — единственное исключение из «структура — словарь», только у analyzer_*_is_content"
 files = 153
