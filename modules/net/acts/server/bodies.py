@@ -9,7 +9,7 @@ import socket
 import ssl
 import time
 
-from kernel.acts.errors import ActRefusedError, ActRefusedTypeError, ActRefusedValueError, TalonError
+from kernel.acts.errors import ActRefusedTypeError, ActRefusedValueError
 from modules.net.acts import resources
 from modules.net.acts.server.core import AcceptIterator, CLOSE_GRACE, HIGH_WATER, Listener, Session
 from modules.net.lib import httpwire
@@ -30,11 +30,6 @@ RESERVED_HEADERS = frozenset(('transfer-encoding', 'connection'))
 
 class TlsConfigError(OSError):
     """Пара TLS не поднялась (нет файла, битый ключ, не та пара): ответ мира с причиной."""
-
-
-class GoneTalonError(TalonError, ActRefusedError):
-    """Талон неизвестен или погашен (сессия завершена, слушатель закрыт потребителем): для вызывающего — `TalonError`,
-    для воронки ошибок — отказ по делу, а не поломка модуля `net` (вызывающий предъявил погашенное)."""
 
 
 # --- listen ---
@@ -110,15 +105,8 @@ async def listen(port, bind, tls_cert, tls_key, max_connections, idle_timeout, i
 
 # --- accept ---
 
-def _lookup(quarantine, talon):
-    try:
-        return quarantine.by_talon(talon)
-    except TalonError as error:
-        raise GoneTalonError(*error.args) from None
-
-
 def _resolve(quarantine, talon, kinds, what):
-    found = _lookup(quarantine, talon)
+    found = resources.lookup(quarantine, talon)
     if not isinstance(found, kinds):
         raise ActRefusedTypeError(f'{what}: талон не того вида')
     return found
@@ -270,7 +258,7 @@ async def send(session_talon, status=None, headers=None, body=b'', more=False, t
 # --- close ---
 
 async def close(talon, *, quarantine):
-    found = _lookup(quarantine, talon)
+    found = resources.lookup(quarantine, talon)
     if isinstance(found, Listener):
         found.close()
         await found.gone.wait_async(lambda _box: found.connection_count() == 0,
@@ -293,8 +281,12 @@ async def release(owner_kind, owner, *, quarantine):
     if owner_kind not in (resources.OWNER_ACTIVITY, resources.OWNER_MODULE, resources.OWNER_ALL):
         raise ActRefusedValueError(f'вид владельца — activity / module / all, получено {owner_kind!r}')
     closed = 0
-    for resource in resources.hub(quarantine).owned_by(owner_kind, owner):
+    hub = resources.hub(quarantine)
+    for resource in hub.owned_by(owner_kind, owner):
         resource.close()
         resource.force_close()
+        hub.remove(resource)
         closed += 1
+    if owner_kind == resources.OWNER_ALL:
+        hub.pool.clear()                                 # простаивающие соединения клиента — ничьи, уходят с модулем
     return closed

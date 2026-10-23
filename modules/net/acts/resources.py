@@ -9,6 +9,8 @@
 гасятся: погасить чужой талон тело приватного акта не может (карантин приватного тела выдаёт талоны от имени
 владельца — `041` §5); ресурс закрыт, и предъявивший его талон получает «закрыто» — ответ мира, как у сокета,
 закрытого собеседником."""
+from kernel.acts.errors import ActRefusedError, TalonError
+from modules.net.acts.client.core import Pool
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
 
@@ -20,12 +22,27 @@ OWNER_MODULE = 'module'
 OWNER_ALL = 'all'
 
 
+class GoneTalonError(TalonError, ActRefusedError):
+    """Талон неизвестен или погашен (сессия завершена, слушатель закрыт потребителем): для вызывающего — `TalonError`,
+    для воронки ошибок — отказ по делу, а не поломка модуля `net` (вызывающий предъявил погашенное)."""
+
+
+def lookup(quarantine, talon):
+    """Объект по талону вызывающего; неизвестный или погашенный — `GoneTalonError`."""
+    try:
+        return quarantine.by_talon(talon)
+    except TalonError as error:
+        raise GoneTalonError(*error.args) from None
+
+
 class Hub:
-    """Общий для всех тел реестр: ресурсы по id и счётчики на весь модуль (потолок входящих соединений — общий)."""
+    """Общий для всех тел реестр: ресурсы по id, счётчики на весь модуль (потолок входящих соединений — общий), пул
+    простаивающих соединений клиента (общий: соединение к хосту годно любому потребителю)."""
 
     def __init__(self):
         self.resources = ConcurrentDict('net.resources')
         self.connections = Atomic(0)
+        self.pool = Pool()
         self._ids = Atomic(0)
 
     def next_id(self, kind):

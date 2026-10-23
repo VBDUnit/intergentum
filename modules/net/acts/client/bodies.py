@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тела актов `net.http_client.*` (арх net §10; ТЗ модуля net §6.5 «HTTP-клиент»). Тело видит только аргументы,
+карантин и внешний мир (навык `acts` §8): числа настроек, строку прокси настроек и владельца приносит обёртка
+(`acts/owners.py`).
+
+Код ответа — данные, не ошибка: клиент общий, решает вызывающий; редиректы — тоже данные. Заголовки ответа — имена в
+нижнем регистре. Тело `request` целиком — не больше `[limits].max_body_mb` (больше — `ResponseTooLargeError`, это
+`OSError`; нужно больше — потоком). Отказы по смыслу аргументов — `ActRefused*Error`; ответ мира — `OSError` и
+наследники (`ConnectionError` — обрыв, `TimeoutError` — срок, `ssl.SSLError` — TLS).
+
+Прокси: аргумент акта сильнее настройки `[client].proxy`; оба пусты (`None` / `""` в настройке) — окружение процесса
+(`HTTPS_PROXY` / `HTTP_PROXY`, исключения `NO_PROXY`); аргумент `""` — без прокси. HTTP идёт к прокси полным адресом в
+строке запроса, HTTPS — туннелем `CONNECT`, TLS — до самого поставщика. Пользователь и пароль в адресе прокси — поле
+`Proxy-Authorization: Basic`."""
+import os
+import time
+import urllib.parse
+
+from kernel.acts.errors import ActRefusedTypeError, ActRefusedValueError
+from modules.net.acts import resources
+from modules.net.acts.client.core import Exchange, ResponseTooLargeError, Target
+from modules.net.lib import httpwire
+from sync.base import deadline_sanity
+from sync.threads import run_blocking
+
+METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
+#: Тело без `Content-Length` у этих методов сервер вправе счесть ошибкой (RFC 9110 §8.6): длина — и при пустом теле.
+_LENGTH_ALWAYS = ('POST', 'PUT', 'PATCH')
+#: Заголовки, которые ставит только `net`: способ передачи и судьба соединения — его забота (пул).
+RESERVED_HEADERS = frozenset(('transfer-encoding', 'connection'))
+_DEFAULT_PORTS = {'http': 80, 'https': 443}
+#: Секунды сверх срока сокета на шаг в пуле: сначала срабатывает сам сокет, дедлайн шага — страховка.
+STEP_MARGIN = 9
+
+
+def _seconds(value, name):
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        raise ActRefusedValueError(f'{name} — секунды > 0, получено {value!r}')
+    return float(value)
+
+
+def _proxy(scheme, host, port, argument, setting):
+    """`(хост, порт, авторизация | None)` прокси запроса или `None`."""
+    if argument is not None and not isinstance(argument, str):
+        raise ActRefusedTypeError(f'proxy — строка, получено {type(argument).__name__}')
+    chosen = httpwire.proxy.choose(argument, setting)
+    if chosen is None:
+        environ = dict(os.environ)
+        chosen = httpwire.proxy.environment_proxy(scheme, environ)
+        if chosen and httpwire.proxy.bypass(host, port, httpwire.proxy.bypass_list(environ)):
+            chosen = None
+    if not chosen:
+        return None
+    parts = urllib.parse.urlsplit(chosen if '://' in chosen else f'http://{chosen}')
+    if parts.scheme != 'http' or not parts.hostname:
+        raise ActRefusedValueError(f'прокси — http://[пользователь:пароль@]хост:порт, получено {_masked(chosen)}')
+    authorization = None
+    if parts.username is not None:
+        try:
+            authorization = httpwire.proxy.basic_authorization(urllib.parse.unquote(parts.username),
+                                                               urllib.parse.unquote(parts.password or ''))
+        except ValueError as error:
+            raise ActRefusedValueError(str(error)) from None
+    return parts.hostname, parts.port or 80, authorization
+
+
+def _masked(address):
+    """Адрес прокси для текста ошибки — без пароля."""
+    head, at, tail = address.rpartition('@')
+    return f'…@{tail}' if at else address
+
+
+def _target(url, proxy_argument, proxy_setting):
+    if not isinstance(url, str) or not url:
+        raise ActRefusedValueError('адрес — непустая строка http(s)://…')
+    parts = urllib.parse.urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        raise ActRefusedValueError(f'битый порт в адресе {parts.netloc!r}') from None
+    if parts.scheme not in _DEFAULT_PORTS or not parts.hostname:
+        raise ActRefusedValueError(f'адрес запроса — http(s)://хост/…, получено схема {parts.scheme!r}')
+    if parts.username is not None:
+        raise ActRefusedValueError('пользователь и пароль в адресе не передаются: авторизация — заголовком')
+    host = parts.hostname
+    port = port or _DEFAULT_PORTS[parts.scheme]
+    shown_host = f'[{host}]' if ':' in host else host
+    authority = shown_host if port == _DEFAULT_PORTS[parts.scheme] else f'{shown_host}:{port}'
+    proxy = _proxy(parts.scheme, host, port, proxy_argument, proxy_setting)
+    path = (parts.path or '/') + (f'?{parts.query}' if parts.query else '')
+    if proxy is not None and parts.scheme == 'http':
+        path = f'http://{authority}{path}'               # HTTP через прокси — полный адрес в строке запроса
+    return Target(parts.scheme, host, port, path, authority, proxy)
+
+
+def _prepare(method, url, headers, body, timeout, connect_timeout, proxy, numbers, proxy_setting):
+    if not isinstance(method, str) or method.upper() not in METHODS:
+        raise ActRefusedValueError(f'метод HTTP — одно из {METHODS}, получено {method!r}')
+    method = method.upper()
+    if headers is None:
+        headers = {}
+    if not isinstance(headers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in headers.items()):
+        raise ActRefusedTypeError('заголовки — словарь «строка → строка»')
+    body = b'' if body is None else body
+    if isinstance(body, str):
+        body = body.encode('utf-8')
+    if not isinstance(body, (bytes, bytearray)):
+        raise ActRefusedTypeError(f'тело — байты или строка, получено {type(body).__name__}')
+    numbers = dict(numbers)
+    for key, value in (('timeout', timeout), ('connect_timeout', connect_timeout)):
+        value = _seconds(value, key)
+        if value is not None:
+            numbers[key] = value
+    target = _target(url, proxy, proxy_setting)
+    fields = {}
+    for name, value in headers.items():
+        lowered = name.lower()
+        if lowered in RESERVED_HEADERS:
+            raise ActRefusedValueError(f'заголовок {name!r} ставит net сам (способ передачи и соединение — его забота)')
+        if lowered == 'content-length':
+            if value.strip() != str(len(body)):
+                raise ActRefusedValueError(f'Content-Length {value!r} не совпал с телом {len(body)} байт')
+            continue
+        fields[lowered] = (name, value)
+    pairs = [('Host', target.authority)] if 'host' not in fields else []
+    pairs += list(fields.values())
+    if body or method in _LENGTH_ALWAYS:
+        pairs.append(('Content-Length', str(len(body))))
+    if target.proxy is not None and target.proxy[2] and target.scheme == 'http':
+        pairs.append(('Proxy-Authorization', target.proxy[2]))
+    try:
+        head = httpwire.build_request_head(method, target.target, pairs)
+    except ValueError as error:
+        raise ActRefusedValueError(str(error)) from None
+    return method, target, head, bytes(body), numbers
+
+
+def _perform_sanity(numbers):
+    """Дедлайн шага «подключиться, отправить, получить голову»: подключение — до трёх сроков подключения (TCP,
+    `CONNECT`, TLS), обмен — срок молчания; столько раз, сколько попыток разрешают повторы."""
+    attempt = 3 * numbers['connect_timeout'] + numbers['timeout']
+    return deadline_sanity(attempt * (numbers['stale_retries'] + 1) + STEP_MARGIN, time.monotonic)
+
+
+def _read_sanity(numbers):
+    return deadline_sanity(numbers['timeout'] + STEP_MARGIN, time.monotonic)
+
+
+async def _open(hub, method, target, head, body, numbers, owner_module=None, owner_activity=None):
+    exchange = hub.add(Exchange(hub, method, target, numbers, owner_module, owner_activity))
+    try:
+        await run_blocking(exchange.perform, head, body, hub.pool, sanity=_perform_sanity(numbers))
+    except BaseException:
+        exchange.close()
+        hub.remove(exchange)
+        raise
+    return exchange
+
+
+def _headers_of(response):
+    return dict(response.headers)
+
+
+async def request(method, url, headers=None, body=b'', timeout=None, connect_timeout=None, proxy=None, numbers=None,
+                  proxy_setting='', *, quarantine):
+    """Запрос-ответ → `{status, headers, body}` (тело — байты, целиком)."""
+    method, target, head, body, numbers = _prepare(method, url, headers, body, timeout, connect_timeout, proxy,
+                                                   numbers, proxy_setting)
+    hub = resources.hub(quarantine)
+    exchange = await _open(hub, method, target, head, body, numbers)
+    try:
+        data = b''
+        while not exchange.done:
+            piece, _done = await run_blocking(exchange.read_piece, sanity=_read_sanity(numbers))
+            data += piece
+            if len(data) > numbers['max_body']:
+                raise ResponseTooLargeError(f'тело ответа больше потолка {numbers["max_body"]} байт: нужно больше — '
+                                            f'потоком (stream.*)')
+    except BaseException:
+        exchange.close()
+        raise
+    finally:
+        hub.remove(exchange)
+    exchange.finish(hub.pool)
+    return {'status': exchange.response.status, 'headers': _headers_of(exchange.response), 'body': data}
+
+
+async def stream_begin(method, url, headers=None, body=b'', timeout=None, connect_timeout=None, proxy=None,
+                       numbers=None, proxy_setting='', owner_module=None, owner_activity=None, *, quarantine):
+    """Открыть ответ для чтения порциями → `{talon, status, headers}`."""
+    method, target, head, body, numbers = _prepare(method, url, headers, body, timeout, connect_timeout, proxy,
+                                                   numbers, proxy_setting)
+    hub = resources.hub(quarantine)
+    exchange = await _open(hub, method, target, head, body, numbers, owner_module, owner_activity)
+    try:
+        talon = quarantine.issue_talon(exchange)
+    except BaseException:
+        exchange.close()
+        hub.remove(exchange)
+        raise
+    return {'talon': talon, 'status': exchange.response.status, 'headers': _headers_of(exchange.response)}
+
+
+def _exchange(quarantine, talon, act):
+    found = resources.lookup(quarantine, talon)
+    if not isinstance(found, Exchange):
+        raise ActRefusedTypeError(f'{act}: талон не того вида')
+    return found
+
+
+async def stream_next(talon, *, quarantine):
+    """Следующая порция тела → `{data, done}`; `done` — тело кончилось (порция при этом может нести последние байты;
+    талон жив до `finish`)."""
+    exchange = _exchange(quarantine, talon, 'stream.next')
+    data, done = await run_blocking(exchange.read_piece, sanity=_read_sanity(exchange.numbers))
+    return {'data': data, 'done': done}
+
+
+async def stream_finish(talon, *, quarantine):
+    """Закрыть ответ: дочитан и соединение можно держать — в пул, иначе закрыть; висящий `next` просыпается сразу."""
+    exchange = _exchange(quarantine, talon, 'stream.finish')
+    quarantine.try_revoke_talon(talon)
+    hub = resources.hub(quarantine)
+    hub.remove(exchange)
+    exchange.finish(hub.pool)
+    return None

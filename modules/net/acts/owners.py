@@ -73,3 +73,18 @@ def _limit_notice(notices):
     state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'net.connection_limit',
                                    f'слушатель {key[0]}:{key[1]}: отвергнуто входящих сверх потолка — '
                                    f'{notices["limit_hits"]}')
+
+
+async def request_wrapper(*args, call_body, raise_external_touched):
+    """`net.http_client.request`: числа клиента и строка прокси настроек (ресурс не переживает акт — владельца нет)."""
+    args = fill(args, 7, 'net.http_client.request')
+    settings = state.SETTINGS
+    return await call_body(*args, settings.client_numbers(), settings.client.proxy)
+
+
+async def stream_begin_wrapper(*args, call_body, raise_external_touched):
+    """`net.http_client.stream.begin`: числа клиента, строка прокси, владелец открытого ответа."""
+    args = fill(args, 7, 'net.http_client.stream.begin')
+    module, activity = owner()
+    settings = state.SETTINGS
+    return await call_body(*args, settings.client_numbers(), settings.client.proxy, module, activity)

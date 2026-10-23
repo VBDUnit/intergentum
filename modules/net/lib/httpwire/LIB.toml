@@ -3,7 +3,7 @@
 # Протокол HTTP/1.1 без ввода-вывода. Оригинал — эта папка (модуль net); копии у модулей с собственными сетевыми актами
 # раскладывает tools/sync_libs.py.
 name = "httpwire"
-version = "0.1.0"
+version = "0.2.0"
 source_repo = "оригинал — modules/net/lib/httpwire"
 status = "in_progress"    # ready / checking / in_progress / frozen
 mirrors = []

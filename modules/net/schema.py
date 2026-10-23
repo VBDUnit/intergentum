@@ -17,6 +17,16 @@ class ServerSettings:
 
 
 @dataclasses.dataclass
+class ClientSettings:
+    request_timeout_sec: int = 120
+    connect_timeout_sec: int = 30
+    proxy: str = ''
+    pool_max_idle_per_host: int = 8
+    pool_idle_sec: int = 50
+    stale_retries: int = 1
+
+
+@dataclasses.dataclass
 class LimitsSettings:
     max_body_mb: int = 64
     max_request_line_kb: int = 8
@@ -26,6 +36,7 @@ class LimitsSettings:
 @dataclasses.dataclass
 class NetSettings:
     server: ServerSettings = dataclasses.field(default_factory=ServerSettings)
+    client: ClientSettings = dataclasses.field(default_factory=ClientSettings)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
 
     def server_numbers(self):
@@ -40,11 +51,22 @@ class NetSettings:
                 'max_request_line': int(limits.max_request_line_kb) * 1024,
                 'max_header': int(limits.max_header_kb) * 1024}
 
+    def client_numbers(self):
+        """Числа клиента для тел актов: сроки, пул, повторы, потолки (прокси — отдельно, это строка выбора)."""
+        client, limits = self.client, self.limits
+        return {'timeout': float(client.request_timeout_sec), 'connect_timeout': float(client.connect_timeout_sec),
+                'pool_max_idle': int(client.pool_max_idle_per_host), 'pool_idle': float(client.pool_idle_sec),
+                'stale_retries': int(client.stale_retries), 'max_body': int(limits.max_body_mb) * 1024 * 1024,
+                'max_line': int(limits.max_request_line_kb) * 1024, 'max_header': int(limits.max_header_kb) * 1024}
+
 
 def check(settings):
     """Физика чисел: потолки ≥ 1, сроки ≥ 0; иначе — ошибка загрузки с именем ключа."""
-    server, limits = settings.server, settings.limits
+    server, client, limits = settings.server, settings.client, settings.limits
     for name, value in (('server.max_connections', server.max_connections),
+                        ('client.request_timeout_sec', client.request_timeout_sec),
+                        ('client.connect_timeout_sec', client.connect_timeout_sec),
+                        ('client.pool_idle_sec', client.pool_idle_sec),
                         ('server.max_connections_per_listener', server.max_connections_per_listener),
                         ('server.handshake_timeout_sec', server.handshake_timeout_sec),
                         ('limits.max_body_mb', limits.max_body_mb),
@@ -54,7 +76,9 @@ def check(settings):
             raise ValueError(f'настройка net {name} — не меньше 1, получено {value}')
     for name, value in (('server.idle_timeout_sec', server.idle_timeout_sec),
                         ('server.inbound_idle_timeout_sec', server.inbound_idle_timeout_sec),
-                        ('server.outbound_idle_timeout_sec', server.outbound_idle_timeout_sec)):
+                        ('server.outbound_idle_timeout_sec', server.outbound_idle_timeout_sec),
+                        ('client.pool_max_idle_per_host', client.pool_max_idle_per_host),
+                        ('client.stale_retries', client.stale_retries)):
         if value < 0:
             raise ValueError(f'настройка net {name} — не меньше 0, получено {value}')
     return settings

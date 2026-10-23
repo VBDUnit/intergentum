@@ -121,11 +121,37 @@ class Client:
         self.writer.close()
 
 
+def write_settings(overrides):
+    """`settings.toml` копии модуля: стоковый текст с заменой значений `{(секция, ключ): значение}` — перед каждым
+    ядром (копия одна на процесс, правки прошлого теста не переживают следующий)."""
+    with open(os.path.join(SOURCE_DIR, 'settings.toml'), encoding='utf-8') as stream:
+        lines = stream.read().splitlines()
+    section = None
+    left = dict(overrides)
+    for index, line in enumerate(lines):
+        if line.startswith('['):
+            section = line.strip('[]')
+        key = line.partition(' = ')[0]
+        if (section, key) in left:
+            value = left.pop((section, key))
+            lines[index] = f'{key} = ' + (f'"{value}"' if isinstance(value, str) else str(value))
+    if left:
+        raise KeyError(f'нет таких настроек net: {sorted(left)}')
+    with open(os.path.join(module_set(), MODULE, 'settings.toml'), 'w', encoding='utf-8') as stream:
+        stream.write('\n'.join(lines) + '\n')
+
+
 class NetStandCase(ToolsAsyncContractCase):
+    #: Правки настроек `net` этого класса тестов: `{(секция, ключ): значение}`.
+    OVERRIDES = {}
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
+        write_settings(self.OVERRIDES)
         self.kernel = self.make_tools_kernel()
         self.kernel.modules.kernel_load_modules_non_atomic(module_set(), {MODULE: {'critical': True}})
+        # Штатная выгрузка в конце: `net` закрывает слушатели, соединения и пул (иначе сокеты ждут сборщика).
+        self.addAsyncCleanup(self.kernel.kernel_shutdown_async, 0)
         self.room_id, self.root = self.room(self.kernel)
         self.port = free_port()
 

@@ -4,7 +4,7 @@
 моделей поверх транспорта `acts/http_sse/`, поставщик — заглушка HTTP на 127.0.0.1. Поток SSE → ответ в ленте и
 паспорт `usage`; токен — заголовком только если задан; нативные вызовы; ошибка шаблона — без ретрая; 429 — ретрай;
 сервер не запущен — «инференс не настроен» без подмены; пустая модель LM Studio — загруженная; обрыв потока —
-сетевой сбой и ретрай; прерывание снаружи будит читающий поток сразу; акты `net.http_client.*` — временный поставщик."""
+сетевой сбой и ретрай; прерывание снаружи будит читающий поток сразу."""
 import json
 import os
 import socket
@@ -213,43 +213,6 @@ class AbortTest(OpenAIStandCase):
         self.assertIs(done, True)
         self.assertLess(world.monotonic() - started, 1.5, 'прерывание не ждёт паузы поставщика')
         self.assertIs(self.meta_of(self.answers(agent)[0]).get('inference.interrupted'), True)
-
-
-class NetActsTest(OpenAIStandCase):
-    async def asyncSetUp(self):
-        await super().asyncSetUp()
-        self.stub.on('/v1/models', Reply(200, [fixture('models.json')], content_type='application/json'))
-        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
-
-    def act(self, name):
-        with as_module(TESTER):
-            return self.kernel.acts.kernel_get_act_atomic(name)
-
-    async def test_request_returns_status_headers_and_body(self):
-        reply = (await self.act('net.http_client.request').run_async(
-            'GET', self.stub.base_url + '/models', {'Authorization': 'Bearer x'}, b'')).value
-        self.assertEqual(reply['status'], 200)
-        self.assertEqual(json.loads(reply['body'].decode('utf-8'))['data'][0]['id'], 'qwen-905')
-        self.assertEqual(self.stub.requests[-1][2].get('Authorization'), 'Bearer x')
-
-    async def test_a_stream_reads_the_body_in_pieces(self):
-        begin = (await self.act('net.http_client.stream.begin').run_async(
-            'POST', self.stub.base_url + '/chat/completions', {'Content-Type': 'application/json'}, b'{}')).value
-        self.assertEqual(begin['status'], 200)
-        body = b''
-        while True:
-            piece = (await self.act('net.http_client.stream.next').run_async(begin['talon'])).value
-            body += piece['data']
-            if piece['done']:
-                break
-        await self.act('net.http_client.stream.finish').run_async(begin['talon'])
-        self.assertEqual(body.decode('utf-8'), fixture('content.sse'))
-
-    async def test_net_acts_carry_their_categories(self):
-        for name in ('net.http_client.request', 'net.http_client.stream.begin', 'net.http_client.stream.next',
-                     'net.http_client.stream.finish'):
-            act = self.act(name)
-            self.assertEqual(set(act.categories), {'network', 'external'}, name)
 
 
 class OneShotTest(OpenAIStandCase):

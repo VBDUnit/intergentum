@@ -37,9 +37,7 @@ def _acts(ctx):
     from modules.inference import acts
     for name, body, arguments, description in acts.ACTS:
         ctx.kernel_register_act_atomic(name, body, acts.CATEGORIES, arguments, acts.SYNC_CLASS, description)
-    for name, body, arguments, description in acts.NET_ACTS:              # временный поставщик `net` (вердикт Н1)
-        ctx.kernel_register_act_atomic(name, body, acts.NET_CATEGORIES, arguments, acts.SYNC_CLASS, description)
-    state.ACTS = tuple(name for name, *_ in acts.ACTS + acts.NET_ACTS)
+    state.ACTS = tuple(name for name, *_ in acts.ACTS)
 
 
 def _public_functions(ctx):

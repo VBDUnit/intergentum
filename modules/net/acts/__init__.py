@@ -7,6 +7,7 @@
 from kernel.acts import ASYNC, ActArgument
 from kernel.acts.model import KIND_BARE, KIND_WRAPPED, PRIVATE, PUBLIC
 from modules.net.acts import local, owners
+from modules.net.acts.client import bodies as client
 from modules.net.acts.server import bodies as server
 
 EXTERNAL = ('network', 'external')
@@ -18,6 +19,11 @@ def _act(name, body, arguments, description, *, categories=EXTERNAL, wrapper=Non
     return {'name': name, 'body': body, 'arguments': arguments, 'description': description, 'categories': categories,
             'kind': KIND_WRAPPED if wrapper is not None else KIND_BARE, 'wrapper': wrapper, 'visibility': visibility}
 
+
+_REQUEST_ARGUMENTS = (
+    ActArgument('method', kind='str'), ActArgument('url', kind='str'), ActArgument('headers', secret=True),
+    ActArgument('body'), ActArgument('timeout', kind='float'), ActArgument('connect_timeout', kind='float'),
+    ActArgument('proxy', kind='str'))
 
 ACTS = (
     _act('net.http_server.listen', server.listen,
@@ -40,6 +46,15 @@ ACTS = (
          'ответ в сессию порцией: статус и заголовки — в первой; more — будут ещё → байт в очереди сессии'),
     _act('net.http_server.close', server.close, (ActArgument('talon', kind='talon'),),
          'закрыть сессию или слушатель (живым сессиям — дописать текущий ответ)'),
+    _act('net.http_client.request', client.request, _REQUEST_ARGUMENTS,
+         'HTTP-запрос: метод, адрес, заголовки, тело, сроки, прокси → {status, headers, body} (тело целиком)',
+         wrapper=owners.request_wrapper),
+    _act('net.http_client.stream.begin', client.stream_begin, _REQUEST_ARGUMENTS,
+         'открыть ответ HTTP для чтения порциями → {talon, status, headers}', wrapper=owners.stream_begin_wrapper),
+    _act('net.http_client.stream.next', client.stream_next, (ActArgument('talon', kind='talon'),),
+         'следующая порция тела ответа (как пришла, ≤ 64 КБ) → {data, done}'),
+    _act('net.http_client.stream.finish', client.stream_finish, (ActArgument('talon', kind='talon'),),
+         'закрыть ответ: дочитан — соединение в пул, иначе закрыть; висящий next просыпается'),
     _act('net.local.addresses', local.addresses, (),
          'сетевые адреса этой машины → [{address, family, loopback, private, interface}]; основной исходящий — '
          'первым', categories=LOCAL),
