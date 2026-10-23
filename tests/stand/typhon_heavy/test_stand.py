@@ -7,6 +7,7 @@
 ошибок свои, а не библиотеки; каталог пакетов по `.facades` чужого модуля и тулы каталога; загрузку фасада в воркере
 по объявленному пакету (фасад сам находит свою либу); отказы по аргументам; файловый путь «ядро ФС песочницы →
 канал → обработчик модуля → акты» под правилами доступа; обрыв и рестарт по снимку."""
+import asyncio
 import importlib
 import unittest
 
@@ -193,6 +194,39 @@ class SnapshotTest(HeavyStandCase):
         message = await snapshot.restore_body(Activity('list_packages', ()))()
         if HAS_IMAGES:
             self.assertIn('Pillow (module images)', self.text_of(message))
+
+
+class DoorWaitTest(HeavyStandCase):
+    """Ожидание с пределом двери хоста — в задаче вызывающего, срок стережёт сторож хоста (выгружающемуся модулю ядро
+    новых задач не даёт)."""
+
+    async def test_deadline_raises_timeout_and_the_task_lives_on(self):
+        door = self.module_state.HOST
+        with self.assertRaises(TimeoutError):
+            await door.wait_for(door.sleep(30), 1)
+        await asyncio.sleep(0)                      # отмена снята: следующая точка ожидания не падает
+        self.assertEqual(asyncio.current_task().cancelling(), 0)
+        self.assertEqual(await door.wait_for(asyncio.sleep(0, result='done'), 5), 'done')
+
+    async def test_parallel_waits_keep_their_own_deadlines(self):
+        door = self.module_state.HOST
+
+        async def short():
+            with self.assertRaises(TimeoutError):
+                await door.wait_for(door.sleep(30), 1)
+            return 'short'
+
+        async def long():
+            return await door.wait_for(door.sleep(2), 20)
+
+        self.assertEqual(await asyncio.gather(short(), long()), ['short', None])
+        self.assert_no_warnings(self.kernel)
+
+    async def test_shutdown_after_a_call_is_quiet(self):
+        await self.catalog_ready()
+        await self.call(script='1 + 1')
+        await self.kernel.kernel_shutdown_async(0)
+        self.assert_no_warnings(self.kernel)
 
 
 if __name__ == '__main__':

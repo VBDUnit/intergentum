@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модули пачки A: typhon_heavy, safe_shell, typhon_light
-tz = "TZ_module_typhon_heavy"                     # пачка A, модуль TyphonHeavy (арх architecture_module_typhon_heavy.md)
+area = "tools"                                    # оснастка: сводка рассказов модулей о себе для GUI
+tz = "tool_gui_stories"                           # приказ архитектора 22.10: собрать в один md и разложить обратно

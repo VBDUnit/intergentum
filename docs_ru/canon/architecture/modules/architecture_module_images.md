@@ -818,6 +818,8 @@ image_vision_agent   то же для счёта и детекции: смотр
 | `converter_image_depth` | Converter | `image/bgra8` ↔ `image/bgra16` | `in_process_only` | true | true для 16→8 | 100 | нет |
 | `converter_image_colorspace` | Converter | цветное ↔ серое, с альфой ↔ без | `in_process_only` | true | true | 100 | нет |
 | `converter_image_to_ascii` | Converter | `image/bgra8` → `text/plain` | `in_process_only` | **true** | true | 100 | нет |
+| `analyzer_image_is_content` **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}` (семейство: подсказка формата или `image`) | `in_process_only` | false | — | — | нет (синхронный, только шапка) |
+| `analyzer_image_<формат>_is_content` для каждого сжатого формата из §6 **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}` | `in_process_only` | false | — | — | нет (синхронный, только шапка) |
 | `analyzer_image_{width,height,area,frames,has_alpha}` | Analyzer | `image/*` → число | `in_process_only` | false | — | — | нет |
 | `get_<подсказка>_tokens` ×20 (имена ниже) | Analyzer | `image/*` → число токенов | `in_process_only` | false | — | — | нет |
 | `generator_image_{canvas,diagram,chart}` | Generator | структура → `image/bgra8` | `in_process_only` | false | — | 100 | нет |
@@ -876,7 +878,7 @@ image_vision_agent   то же для счёта и детекции: смотр
 
 | имя | проверка | параметры | sync | prose("ru") | prose("en") |
 |---|---|---|---|---|---|
-| `image.is_content` | чанк хранит изображение любого поддержанного вида — по сигнатуре первых байтов; сырьё — по подсказке и мете размеров | `value` | да | «{value} — изображение» | "{value} is an image" |
+| `image.is_content` | чанк хранит изображение любого поддержанного вида — по сигнатуре первых байтов (**[🔧 v26.74]** опирается на `analyzer_image_is_content`); сырьё — по подсказке и мете размеров | `value` | да | «{value} — изображение» | "{value} is an image" |
 | `image.is_{png,jpeg,gif,bmp,tga,qoi,pnm,pcx,ico,tiff,xbm,xpm,apng,svg,emf,wmf}` | чанк хранит изображение указанного формата — по сигнатуре | `value` | да | «{value} — изображение {FMT}» | "{value} is a {FMT} image" |
 | `image.is_raw` | чанк хранит несжатые пиксели (`image/bgra8`, `bgra16`, `gray8`, `gray16`), а не сжатый поток | `value` | да | «{value} — несжатые пиксели» | "{value} holds raw pixels" |
 | `image.is_vector` | векторное изображение (svg, emf, wmf) | `value` | да | «{value} — векторное изображение» | "{value} is a vector image" |

@@ -205,6 +205,44 @@ def _tail_of(chunk):
     return custom_tail(chunk.id) if chunk.identifier_generated else None
 
 
+def _name_of(chunk):
+    """Имя вложения для учёта ленты — `(хвост, расширение)` — или `None` (хвоста нет / id не родился)."""
+    tail = _tail_of(chunk)
+    return (tail, chunk.extension) if tail is not None else None
+
+
+def _name_deltas(added, removed):
+    """`{имя: ±держатели}` одной мутации: легли `added`, ушли `removed` (кортежи чанков до и после)."""
+    deltas = {}
+    for chunks, sign in ((added, 1), (removed, -1)):
+        for chunk in chunks:
+            name = _name_of(chunk)
+            if name is not None:
+                deltas[name] = deltas.get(name, 0) + sign
+    return deltas
+
+
+class _NameClaims:
+    """Занятость имён в пределах одной операции над лентой (арх 005 «Коллизии хвостов»): имя занято, если его держат
+    чанки ленты, кроме уходящих этой операцией (`leaving` — прежние чанки заменяемого сообщения), либо его уже заняли
+    новые чанки этой же операции. Чанк, остающийся в сообщении, уходит и приходит обратно — своё имя сохраняет;
+    имя, которое держал только уходящий, достаётся новому без ` (2)` (решение архитектора 21.10)."""
+
+    __slots__ = ('_feed', '_delta')
+
+    def __init__(self, feed, leaving=()):
+        self._feed = feed
+        self._delta = {}
+        for name, count in _name_deltas((), leaving).items():
+            self._delta[name] = count
+
+    def taken(self, name):
+        return self._feed.name_holders(name) + self._delta.get(name, 0) > 0
+
+    def claim(self, name):
+        self._delta[name] = self._delta.get(name, 0) + 1
+
+
 def _triples_equal(left, right):
     return {(area, name): value for area, name, value in left} == {(area, name): value for area, name, value in right}
 
@@ -448,26 +486,31 @@ class KernelActivityManager(KernelSubsystem):
         copy.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in chunk.meta.all_pairs_raw()))
         return copy
 
-    def _unique_chunk(self, feed, chunk):
+    def _unique_chunk(self, feed, chunk, claims=None):
         """Вход чанка в ленту: id рождается здесь (ТЗ 1.15ж, пакет 6.8; вердикт 7.3(а)) — атомарная операция менеджера,
         атомарные акты разрешены; репортёр меты под замком ключа читает уже рождённый id (снимок не теряет мету
-        чанка). Хвост занят в ленте → чанк-копия по ссылке на то же содержимое с припиской ` (2)`, ` (3)`… (арх 005)."""
+        чанка). Имя `(хвост, расширение)` занято (`claims` — занятость в пределах операции) → чанк-копия по ссылке на
+        то же содержимое с припиской ` (2)`, ` (3)`… к хвосту (арх 005); номер — наименьший свободный."""
         tail = custom_tail(chunk.id)
         if tail is None:
             return chunk
-        if not feed.tail_taken(tail):
-            feed._take_tail(tail)
+        if claims is None:
+            claims = _NameClaims(feed)
+        extension = chunk.extension
+        if not claims.taken((tail, extension)):
+            claims.claim((tail, extension))
             return chunk
         number = 2
-        while feed.tail_taken(f'{tail} ({number})'):
+        while claims.taken((f'{tail} ({number})', extension)):
             number += 1
         final = f'{tail} ({number})'
-        feed._take_tail(final)
+        claims.claim((final, extension))
         return self._copy_chunk_with_tail(chunk, final)
 
     def _ensure_unique_tails(self, feed, message):
+        claims = _NameClaims(feed)
         for index, chunk in enumerate(message.chunks_non_atomic()):
-            unique = self._unique_chunk(feed, chunk)           # без хвоста чанк возвращается как есть
+            unique = self._unique_chunk(feed, chunk, claims)   # без хвоста чанк возвращается как есть
             if unique is not chunk:
                 message._replace_chunk_at(index, unique)
 
@@ -481,6 +524,7 @@ class KernelActivityManager(KernelSubsystem):
         feed._insert(index, message)
         message._bind(_MessageBinding(self, activity.id, message.id))
         self._place_chunks(activity.id, message.id, message.chunks_non_atomic(), ())
+        feed._count_names(_name_deltas(message.chunks_non_atomic(), ()))
         self._mutations.increment()
         hooks = self._snapshot_hooks
         if hooks is not None:
@@ -490,6 +534,7 @@ class KernelActivityManager(KernelSubsystem):
         message = activity._feed._remove(message_id)
         if message is not None:
             self._place_chunks(activity.id, message_id, (), message.chunks_non_atomic())
+            activity._feed._count_names(_name_deltas((), message.chunks_non_atomic()))
             message._unbind()
             message._mark_deleted()
             hooks = self._snapshot_hooks
@@ -1185,7 +1230,8 @@ class KernelActivityManager(KernelSubsystem):
         existing = self._message(activity, message.id)
 
         def apply():
-            existing._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk)
+            claims = _NameClaims(activity._feed, existing.chunks_non_atomic())
+            existing._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk, claims)
                                            for chunk in message.chunks_non_atomic()))
             self._restore_meta_view(existing.meta, message.meta)
         self._change(REPLACE_CONTENT, activity, existing, 'restore content from snapshot', apply, data=True, meta=True)
@@ -1210,9 +1256,10 @@ class KernelActivityManager(KernelSubsystem):
             merged.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
 
         def apply():
-            message._replace_chunk_at(position, self._unique_chunk(activity._feed, merged))
+            claims = _NameClaims(activity._feed, (old,))
+            message._replace_chunk_at(position, self._unique_chunk(activity._feed, merged, claims))
             for chunk in chunks_after:
-                message._append_chunk(self._unique_chunk(activity._feed, chunk))
+                message._append_chunk(self._unique_chunk(activity._feed, chunk, claims))
             message.notify_change()
         self._change(APPEND_CHUNK, activity, message, 'extend text from snapshot', apply,
                      extend=(position, len(old.text)))
@@ -1856,6 +1903,7 @@ class KernelActivityManager(KernelSubsystem):
         chunks_after = message.chunks_non_atomic()
         if chunks_after != chunks_before:
             self._place_chunks(activity.id, message.id, chunks_after, chunks_before)
+            activity._feed._count_names(_name_deltas(chunks_after, chunks_before))
         self._mutations.increment()
         if hooks is not None:
             hooks.note_message_changed(*self._feed_address(activity), message, before, meta, extend)
@@ -1892,7 +1940,8 @@ class KernelActivityManager(KernelSubsystem):
         merged = concatenate_text_chunks(chunks[-1:] + (chunk,)) if chunks else ()
         if len(merged) == 1:
             def apply():
-                message._replace_chunk_at(len(chunks) - 1, self._unique_chunk(activity._feed, merged[0]))
+                message._replace_chunk_at(len(chunks) - 1, self._unique_chunk(
+                    activity._feed, merged[0], _NameClaims(activity._feed, chunks[-1:])))
                 message.notify_change()
             self._change(APPEND_CHUNK, activity, message, lambda: f'append chunk {chunk.visible_name} (concatenated)', apply,
                          extend=(len(chunks) - 1, len(chunks[-1].text)))
@@ -1916,7 +1965,8 @@ class KernelActivityManager(KernelSubsystem):
             return 0
 
         def apply():
-            message._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk) for chunk in merged))
+            claims = _NameClaims(activity._feed, chunks)
+            message._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk, claims) for chunk in merged))
             return gone
         return self._change(CONCATENATE, activity, message, f'concatenate text chunks (-{gone})', apply)
 
@@ -1966,11 +2016,12 @@ class KernelActivityManager(KernelSubsystem):
             raise FeedRangeError(f'позиция {position!r} вне сообщения {message_id.value}')
 
         def apply():
-            tail = custom_tail(chunk.id)
+            name = _name_of(chunk)
             placed = chunk
-            if tail is not None:
+            if name is not None:
                 already = any(existing is chunk for existing in message.chunks_non_atomic())
-                if not already and activity._feed.tail_taken(tail) and not self._tail_belongs_here(activity._feed, chunk):
+                if (not already and activity._feed.name_holders(name)
+                        and not self._tail_belongs_here(activity._feed, chunk)):
                     placed = self._unique_chunk(activity._feed, chunk)
             if position is None:
                 message._append_chunk(placed)
@@ -2038,7 +2089,9 @@ class KernelActivityManager(KernelSubsystem):
         owner = _identity()
 
         def apply():
-            chunks = tuple(self._unique_chunk(activity._feed, chunk) for chunk in source_message.chunks_non_atomic())
+            claims = _NameClaims(activity._feed, message.chunks_non_atomic())
+            chunks = tuple(self._unique_chunk(activity._feed, chunk, claims)
+                           for chunk in source_message.chunks_non_atomic())
             message._replace_chunks(chunks)
             return self._merge_meta(message.meta, source_message.meta, meta_mode, owner)
         if meta_mode == MERGE_STRICT:
@@ -2103,9 +2156,8 @@ class KernelActivityManager(KernelSubsystem):
                 return False, previous_chunks, previous_meta
 
         def apply():
-            released = self._released_tails(activity._feed, message, previous_chunks, new_chunks)
-            chunks = tuple(chunk if _tail_of(chunk) in released else self._unique_chunk(activity._feed, chunk)
-                           for chunk in new_chunks)
+            claims = _NameClaims(activity._feed, previous_chunks)
+            chunks = tuple(self._unique_chunk(activity._feed, chunk, claims) for chunk in new_chunks)
             message._replace_chunks(chunks)
             if source_meta is not None:
                 return self._merge_meta(message.meta, source_meta, REPLACE_ALL, owner)
@@ -2113,21 +2165,6 @@ class KernelActivityManager(KernelSubsystem):
         self._change(pair, activity, message, pair[0].removeprefix('before_kernel_'), apply, data=True,
                      meta=source_meta is not None)
         return True, previous_chunks, previous_meta
-
-    @staticmethod
-    def _released_tails(feed, message, previous, new):
-        """Хвосты имён, которые освобождает эта замена: их держат в ленте только уходящие из этого сообщения чанки.
-        Новый чанк с таким хвостом встаёт под тем же видимым именем, без ` (2)` (решение архитектора 21.10)."""
-        staying = {id(chunk) for chunk in new}
-        leaving = {_tail_of(chunk) for chunk in previous if id(chunk) not in staying} - {None}
-        if not leaving:
-            return frozenset()
-        for other in feed.messages():
-            for chunk in other.chunks_non_atomic():
-                if other is message and id(chunk) not in staying:
-                    continue
-                leaving.discard(_tail_of(chunk))
-        return frozenset(leaving)
 
     @staticmethod
     def _chunks_argument(chunks, what):
@@ -2189,7 +2226,8 @@ class KernelActivityManager(KernelSubsystem):
         owner = _identity()
 
         def apply():
-            existing._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk)
+            claims = _NameClaims(activity._feed, existing.chunks_non_atomic())
+            existing._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk, claims)
                                            for chunk in message.chunks_non_atomic()))
             self._merge_meta(existing.meta, message.meta, MERGE_SILENT, owner)
             return existing.id
