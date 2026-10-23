@@ -428,7 +428,7 @@ class KernelSnapshotManager(KernelSubsystem):
         return CaptureInfo(context_id=context.id, owner=context.owner, kind=kind, number=context._number + 1,
                            base=None if kind == FRAME_I else context._number, through=bool(settings.through),
                            selection=None if settings.rooms is None else tuple(room.value for room in settings.rooms),
-                           bodies=settings.bodies, cascade_id=context.cascade_id)
+                           bodies=settings.bodies, cascade_id=context.cascade_id, bodies_limit=settings.bodies_limit)
 
     def _fact_records(self, context, kind):
         facts = self._facts.facts()
