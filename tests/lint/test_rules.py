@@ -100,6 +100,9 @@ REL_BY_RULE = {
     'module_work_clock_act': ('modules/demo/state.py', 'modules/demo/state.py'),
     'module_deadline_by_hand': ('modules/demo/state.py', 'modules/demo/state.py'),
     'lib_self_contained': ('modules/demo/lib/demolib/core.py', 'modules/demo/lib/demolib/core.py'),
+    'remote_control_shape': ('modules/demo/public/remote.py', 'modules/demo/public/remote.py'),
+    'public_call_argument': ('modules/demo/public/api.py', 'modules/demo/public/api.py'),
+    'remote_control_kept': ('modules/demo/public/api.py', 'modules/demo/public/api.py'),
 }
 
 
