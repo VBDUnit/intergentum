@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "httpwire"
+version = "0.4.0"
+source_repo = "оригинал — modules/net/lib/httpwire"
+source_commit = ""
+status = "in_progress"
+mirrors = []
+binary_paths = []
