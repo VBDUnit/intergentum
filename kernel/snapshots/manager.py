@@ -63,7 +63,9 @@ from kernel.events import FORM_SYNC
 #: События «после» всех дверей метасловарей (ТЗ 1.15и, пакет В) — источник журнала меты снимков.
 META_CHANGED_EVENTS = tuple(f'after_{operation}' for operation in (
     'kernel_change_activity_meta_atomic', 'kernel_change_message_meta_atomic', 'kernel_change_free_message_meta_atomic',
-    'kernel_change_chunk_meta_atomic', 'kernel_change_module_meta_atomic'))
+    'kernel_change_chunk_meta_atomic', 'kernel_change_module_meta_atomic',
+    # CAS-дверь меты сообщения (ТЗ `TZ_kernel_cas`, В4): та же правка метасловаря с проверкой поколения.
+    'kernel_cas_change_message_meta_atomic'))
 from kernel.channels.errors import ReplyError
 
 #: Потолок операции обхода мира (`_long_atomic`): физика — I на сотнях активностей с тысячами сообщений — секунды;

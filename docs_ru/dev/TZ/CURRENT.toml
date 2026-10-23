@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # переезд модулей на activity.feed и cas_ (ТЗ TZ_kernel_cas §6)
+area = "kernel"                                   # микрозаход ядра: cas-дверь меты сообщения (ТЗ TZ_kernel_cas, В4)
 tz = "TZ_kernel_cas"                              # TZ_phase2/TZ_kernel_cas.md

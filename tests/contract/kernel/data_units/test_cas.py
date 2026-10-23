@@ -238,3 +238,57 @@ class PlainDoorsTest(CasCase):
         kernel, acts, root, message, donor = self._feed()
         self.assertFalse(hasattr(acts, 'kernel_get_generation_atomic'))
         self.assertEqual(acts.kernel_get_message_generation_atomic(root, message.id), message.generation_atomic())
+
+
+class MessageMetaCasTest(CasCase):
+    """Вердикт В4 (а): `kernel_cas_change_message_meta_atomic(ожидаемое поколение сообщения, активность, сообщение,
+    мутация)` — сверка поколения сообщения и та же механика меты (мутация применяется как у обычной двери, в том
+    числе её `compare_exchange`); метода у `Meta` нет."""
+    DOOR = 'kernel_cas_change_message_meta_atomic'
+
+    def test_matching_generation_applies_the_mutation(self):
+        from kernel.entities.meta import MetaMutation, OP_SET
+        kernel, acts, root, message, donor = self._feed()
+        gen = message.generation_atomic()
+        with as_module('tester'):
+            outcome = acts.kernel_cas_change_message_meta_atomic(
+                gen, root, message.id, MetaMutation(OP_SET, AREA_GLOBAL, 'stage', 'tester', value=1992))
+        self.assertTrue(outcome)
+        self.assertEqual(message.meta.get(AREA_GLOBAL, 'stage'), 1992)
+        self.assertEqual(outcome.generation, message.generation_atomic())
+
+    def test_stale_generation_refuses_without_events(self):
+        from kernel.entities.meta import MetaMutation, OP_SET
+        kernel, acts, root, message, donor = self._feed()
+        seen = []
+        self.subscribe(kernel, f'before_{self.DOOR}', lambda payload: seen.append('before'))
+        self.subscribe(kernel, f'after_{self.DOOR}', lambda payload: seen.append('after'))
+        gen = message.generation_atomic()
+        with as_module('tester'):
+            outcome = acts.kernel_cas_change_message_meta_atomic(
+                gen - 1, root, message.id, MetaMutation(OP_SET, AREA_GLOBAL, 'stage', 'tester', value=1992))
+        self.assertEqual((outcome.applied, outcome.result, outcome.generation), (False, None, gen))
+        self.assertFalse(message.meta.has(AREA_GLOBAL, 'stage'))
+        self.assertEqual(seen, [])
+
+    def test_it_wraps_the_compare_exchange_of_the_meta(self):
+        """Мутация — `compare_exchange` меты: поколение совпало — мета решает сама по значению ключа."""
+        from kernel.entities.meta import MetaMutation, OP_COMPARE_EXCHANGE
+        kernel, acts, root, message, donor = self._feed()
+        with as_module('tester'):
+            message.meta.set(AREA_GLOBAL, 'stage', 509)
+            swap = MetaMutation(OP_COMPARE_EXCHANGE, AREA_GLOBAL, 'stage', 'tester', value=905, comparand=509)
+            self.assertTrue(acts.kernel_cas_change_message_meta_atomic(message.generation_atomic(), root, message.id,
+                                                                       swap))
+            self.assertEqual(message.meta.get(AREA_GLOBAL, 'stage'), 905)
+            stale_value = MetaMutation(OP_COMPARE_EXCHANGE, AREA_GLOBAL, 'stage', 'tester', value=1, comparand=509)
+            acts.kernel_cas_change_message_meta_atomic(message.generation_atomic(), root, message.id, stale_value)
+        self.assertEqual(message.meta.get(AREA_GLOBAL, 'stage'), 905, 'значение ключа не совпало — мета не тронула')
+
+    def test_events_join_the_feed_and_meta_sets_and_the_context_has_the_door(self):
+        from kernel.activities import MESSAGE_CHANGED_EVENTS
+        from kernel.modules.context import ModuleContext
+        from kernel.snapshots.manager import META_CHANGED_EVENTS
+        self.assertIn(f'after_{self.DOOR}', MESSAGE_CHANGED_EVENTS)
+        self.assertIn(f'after_{self.DOOR}', META_CHANGED_EVENTS, 'журнал меты снимков слышит и CAS-дверь')
+        self.assertTrue(callable(getattr(ModuleContext, self.DOOR)))

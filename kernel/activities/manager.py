@@ -123,6 +123,7 @@ CAS_INSERT_CHUNK = declare_operation_events('kernel_cas_insert_chunk_at_atomic')
 CAS_REMOVE_CHUNK = declare_operation_events('kernel_cas_remove_chunk_atomic')
 CAS_ATTACH_CHUNK = declare_operation_events('kernel_cas_attach_chunk_by_id_atomic')
 CAS_CONCATENATE = declare_operation_events('kernel_cas_concatenate_text_chunks_atomic')
+CAS_CHANGE_META = declare_operation_events('kernel_cas_change_message_meta_atomic')
 #: Удаления и вставки в середину — по имени события (`feed_changes`): обычные и CAS-двери вместе.
 _REMOVE_EVENTS = (REMOVE[1], CAS_REMOVE[1], CAS_REMOVE_UNCHANGED[1])
 _INSERT_EVENTS = (INSERT_AFTER[1], INSERT_AT[1], CAS_INSERT_AFTER[1], CAS_INSERT_AT[1])
@@ -143,7 +144,7 @@ MESSAGE_CHANGED_EVENTS = (INSERT_AFTER[1], INSERT_AT[1], REPLACE_CONTENT[1], REP
                           EXCHANGE_CONTENT_META[1], CAS_INSERT_AFTER[1], CAS_INSERT_AT[1], CAS_REMOVE[1],
                           CAS_REMOVE_UNCHANGED[1], CAS_REPLACE_RANGE[1], CAS_REPLACE_BY_META[1],
                           CAS_REPLACE_BY_INDEXES[1], CAS_REPLACE_CONTENT[1], CAS_APPEND_CHUNK[1], CAS_INSERT_CHUNK[1],
-                          CAS_REMOVE_CHUNK[1], CAS_ATTACH_CHUNK[1], CAS_CONCATENATE[1])
+                          CAS_REMOVE_CHUNK[1], CAS_ATTACH_CHUNK[1], CAS_CONCATENATE[1], CAS_CHANGE_META[1])
 def feed_changes(payload):
     """Пары `(activity_id, FeedChange)` события из `MESSAGE_CHANGED_EVENTS`, в порядке операции. Один разбор на всех
     подписчиков: правка сообщения (нагрузка изменения) — конечный вид; удаление и вставка (нагрузка сообщения) — по
@@ -1931,8 +1932,23 @@ class KernelActivityManager(KernelSubsystem):
         if message is None:
             # Ленты или сообщения уже нет (удалено между вызовом и замком) — отказ вызывающему, правка не применена.
             raise MessageNotFoundError(f'сообщения {message_id.value} в ленте {activity_id.value} больше нет')
+        return self._change_message_meta(CHANGE_META, activity, message, mutation)
+
+    @atomic_operation('activities.cas_change_message_meta')
+    def kernel_cas_change_message_meta_atomic(self, expected_generation, activity_id, message_id, mutation):
+        """Мутация меты сообщения в ленте, если поколение сообщения не менялось → `CasOutcome` (вердикт В4 (а)): сверка
+        поколения и та же механика меты — мутация применяется как у обычной двери, в том числе её `compare_exchange`
+        (решение по значению ключа остаётся за метой)."""
+        if not isinstance(mutation, MetaMutation):
+            raise TypeError('мутация меты — MetaMutation')
+        activity = self._activity(activity_id)
+        message = self._message(activity, message_id)
+        return self._cas(message, expected_generation,
+                         lambda: self._change_message_meta(CAS_CHANGE_META, activity, message, mutation))
+
+    def _change_message_meta(self, pair, activity, message, mutation):
         changes = []
-        return self._change(CHANGE_META, activity, message, mutation.description,
+        return self._change(pair, activity, message, mutation.description,
                             lambda: message.meta.apply_to_store(mutation, changes), data=False, meta=True,
                             meta_changes=changes)
 

@@ -863,6 +863,11 @@ class ModuleContext:
                             activity_id, message_id, chunk_id, position)
 
     @atomic_door
+    def kernel_cas_change_message_meta_atomic(self, expected_generation, activity_id, message_id, mutation):
+        return self._invoke(self._kernel.activities.kernel_cas_change_message_meta_atomic, expected_generation,
+                            activity_id, message_id, mutation)
+
+    @atomic_door
     def kernel_cas_concatenate_text_chunks_atomic(self, expected_generation, activity_id, message_id):
         return self._invoke(self._kernel.activities.kernel_cas_concatenate_text_chunks_atomic, expected_generation,
                             activity_id, message_id)
