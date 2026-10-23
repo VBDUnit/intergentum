@@ -64,5 +64,5 @@ def noop_answer(me_activity, text):
     """Ответ «ничего не сделано — уже было»: сообщение с `tool_noop=true` последним в своей ленте."""
     message = Message((TextChunk(text),), author=me_activity.id)
     message.meta.set(AREA_GLOBAL, NOOP_KEY, True)
-    me_activity.add_message_atomic(message)
+    me_activity.feed.add_message_atomic(message)
     return None
