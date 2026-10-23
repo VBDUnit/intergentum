@@ -53,7 +53,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "f22ff53df8f5b78d21b4616231249b42"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "8a3895a4e04ad67cb595c5e3d5008403"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "669a2365a59950f4c45f110d9ed18230"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "411366fb2e6097624cba372d61c55041"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "ec87df09bfe6438f66e7b698401c80bc"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "6f980bea71ca08fbdc4d27e0dfd1c833"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "2976c1d3ec7ea49dc5ed6cbe0d12d441"
@@ -666,4 +666,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "v26.87: решение архитектора 23.10 — кодеки base-N ядра только для стыка с внешними протоколами; внутри системы — только 078"
+files = 153
+
+[[history]]
+date = "2026-10-23"
+verdict = "v26.88: решения владельца 23.10, заход 3 модуля файлов — виртуальные диски: держатели вместо скелетов, save_policy none|on_delete + dump_path, in_snapshot, временное снятие томов ≤16 МБ актом vdisk.volume.capture, шифрование образа, публичные функции дисков (чанк вместо карантина, копирование композицией файловых актов), все vdisk.volume.* приватные, новые capture/restore, удалены vdisk.fs.copy_in/out, настройки сохранения при удалении, оповещения подъёма из снимка, подписки на создание/удаление активностей и снос комнат"
 files = 153
