@@ -204,8 +204,9 @@ def _items(items, ids, what):
                 clean['for'] = list(_kinds(item['for']))
             if 'tools' in item:
                 clean['tools'] = list(_masks(item['tools']))
-            if 'tool' in item and (not isinstance(item['tool'], str) or not item['tool']):
-                raise InvalidContribution(f'{item_id}: tool — имя тула')
+            if 'tool' in item:
+                # Канон v26.81: поля `tool` у пункта нет — действие только через контекст действия пользователя.
+                raise InvalidContribution(f'{item_id}: поля tool у пункта нет — действие делает функция модуля через action')
             if 'items' in item:
                 clean['items'] = _items(item['items'], ids, f'{item_id}.items')
         out.append(clean)
@@ -261,8 +262,9 @@ def parse_texts(module, text):
 
 
 def parse_right(ctx, module, text):
-    """Готовое сообщение-право (приложение распознавателя): строгий YAML ядра, шапка `tool`; тул — **свой** у модуля
-    (модуль выдаёт GUI права только на свои тулы — иначе любой модуль раздал бы GUI права на чужие опасные тулы)."""
+    """Готовое сообщение-право из `.gui/rights/`: шапка `tool` (строгий YAML ядра); тул — **свой** у модуля (модуль
+    выдаёт GUI права только на свои тулы — иначе любой модуль раздал бы GUI права на чужие опасные тулы). Полную
+    проверку текста делает распознаватель при выдаче (`server/rights.py`)."""
     try:
         documents = ctx.kernel_parse_strict_yaml_non_atomic(text)
     except ValueError as error:

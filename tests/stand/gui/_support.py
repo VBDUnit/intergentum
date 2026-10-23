@@ -30,6 +30,8 @@ PROBE = 'gui_probe'
 #: Настоящие модули трассы действий человека (ТЗ §17 Э5): распознаватель, пересылка, базовые тулы.
 REAL = ('recognizer', 'forwarding', 'basic_tools')
 PROBE_DIR = os.path.join(ROOT, 'tests', '_dummies', 'gui_stand', PROBE)
+ROLES = 'roles'
+ROLES_DIR = os.path.join(ROOT, 'tests', '_dummies', 'gui_stand', ROLES)
 #: Файлы фронтенда стенда.
 INDEX = b'<!doctype html><title>gui stand</title>'
 SCRIPT = b'console.log("gui stand");\n'
@@ -48,6 +50,7 @@ def module_set():
         shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=ignore)
         shutil.copytree(NET_DIR, os.path.join(folder, NET), ignore=ignore)
         shutil.copytree(PROBE_DIR, os.path.join(folder, PROBE), ignore=ignore)
+        shutil.copytree(ROLES_DIR, os.path.join(folder, ROLES), ignore=ignore)
         for name in REAL:
             shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name), ignore=ignore)
         frontend = os.path.join(folder, MODULE, 'frontend')
@@ -69,7 +72,7 @@ class Response:
 
 class GuiStandCase(SnapshotsAsyncContractCase):
     #: Табель: оба критические, как в поставке (арх gui §3, арх net §3).
-    TABLE = {MODULE: {'critical': True}, NET: {'critical': True}, PROBE: {'critical': False},
+    TABLE = {MODULE: {'critical': True}, NET: {'critical': True}, PROBE: {'critical': False}, ROLES: {'critical': False},
              **{name: {'critical': True} for name in REAL}}
     #: Что отвечает «системный браузер» на `webbrowser.open`.
     BROWSER_OPENS = True
@@ -103,9 +106,22 @@ class GuiStandCase(SnapshotsAsyncContractCase):
         """Запустить `launch_gui` от имени «распознавателя» → id GUI-активности."""
         return self.launch(self.kernel, self.root, 'launch_gui', tuple(arguments))
 
-    async def gui_up(self, *arguments, port=8080):
-        """Запустить и дождаться слушателя на порту и ссылки в ленте → (id активности, текст ссылки)."""
-        activity_id = self.start_gui(('port', str(port)), *arguments)
+    def start_gui_room(self, *arguments):
+        """Поднять GUI корнем своей комнаты (как старт системы поднимает главную) → (id комнаты, id GUI-активности)."""
+        from kernel.entities.activity import ToolLaunchParams
+        with as_module('tester'):
+            room = self.kernel.activities.kernel_create_tool_room_atomic(
+                self.root, ToolLaunchParams('launch_gui', tuple(arguments)))
+            info = self.kernel.activities.kernel_get_activity_info_atomic(room)
+        return room, info.root_activity_id
+
+    async def gui_up(self, *arguments, port=8080, root=False):
+        """Запустить и дождаться слушателя на порту и ссылки в ленте → (id активности, текст ссылки). `root` — GUI
+        корнем своей комнаты (агенты стенда тогда живут в ней: `self.gui_room`)."""
+        if root:
+            self.gui_room, activity_id = self.start_gui_room(('port', str(port)), *arguments)
+        else:
+            activity_id = self.start_gui(('port', str(port)), *arguments)
         ok = await self.wait_for(lambda: port in self.wire.LISTENERS and len(self.texts(self.kernel, activity_id)) > 1)
         self.assertTrue(ok, f'интерфейс не поднялся: {self.texts(self.kernel, activity_id)}')
         return activity_id, self.texts(self.kernel, activity_id)[-1]

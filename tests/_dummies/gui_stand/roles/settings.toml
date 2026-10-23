@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Подставной модуль ролей стенда модуля gui: только запись прав `roles_set_tool_grant` (настоящего модуля ролей в main нет).
+
+[module]
+name = "roles"

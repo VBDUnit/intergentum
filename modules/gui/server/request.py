@@ -51,8 +51,8 @@ class Request:
         self.method = str(item.get('method', '')).upper()
         self.path, self.query = split_target(str(item.get('path') or '/'))
         self.headers = {str(name).lower(): value for name, value in (item.get('headers') or {}).items()}
-        client = item.get('client') or ('', 0)
-        self.address = str(client[0])
+        client = item.get('client') or {}
+        self.address = str(client.get('address', ''))           # канон net §10 (v26.86): `client: {address, port}`
         self.first = bytes(item.get('body') or b'')
         self.more = bool(item.get('more'))
         #: Ответ начат (первая порция ушла) — 500 на поломку уже не послать.

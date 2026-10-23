@@ -60,14 +60,17 @@ class CreateAgentSettings:
     role: str = 'concierge'
 
 
-#: Тулы, которые gui зовёт сам, — на них GUI-активность выдаёт себе права при старте (ответ архитектора на В2).
+#: Тулы, которые gui зовёт сам, — на них GUI-активность выдаёт себе права при старте (арх gui §13, v26.83).
 OWN_TOOLS = ['send_message', 'send_message_interroom', 'send_to_all', 'send_to_all_interroom', 'cancel_wait',
-             'change_language', 'create_agent']
+             'change_language']
+STRENGTHS = ('strong', 'weak', 'room_root')
 
 
 @dataclasses.dataclass
 class RightsSettings:
     tools: list[str] = dataclasses.field(default_factory=lambda: list(OWN_TOOLS))
+    #: Сила прав, которые gui выдаёт себе сам (арх gui §13, v26.82): по умолчанию — по положению GUI-активности.
+    strength: str = 'room_root'
 
 
 ACTION_MODES = ('interroom', 'plain')
@@ -140,6 +143,8 @@ def check(settings):
     for name in ('send_message', 'send_to_all'):
         if getattr(settings.actions, name) not in ACTION_MODES:
             raise ValueError(f'настройка [actions].{name}: одно из {ACTION_MODES}')
+    if settings.rights.strength not in STRENGTHS:
+        raise ValueError(f'настройка [rights].strength: одно из {STRENGTHS}')
     if not settings.create_agent.role:
         raise ValueError('настройка [create_agent].role: имя роли не пустое')
     names = set()

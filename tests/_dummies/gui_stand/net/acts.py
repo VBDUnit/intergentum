@@ -73,7 +73,7 @@ async def accept_next(iterator, *, quarantine):
         if more:
             listener.incoming.enqueue(_Continuation(exchange, talon, 1))
         return {'session': talon, 'method': exchange.method, 'path': exchange.path, 'headers': dict(exchange.headers),
-                'body': bytes(exchange.parts[0]), 'more': more, 'client': [exchange.client[0], exchange.client[1]]}
+                'body': bytes(exchange.parts[0]), 'more': more, 'client': {'address': exchange.client[0], 'port': exchange.client[1]}}
 
 
 async def accept_finish(iterator, *, quarantine):
@@ -85,7 +85,8 @@ async def send(session, status, headers, body, more, timeout, *, quarantine):
     exchange = quarantine.by_talon(session).exchange
     if exchange.stall:
         exchange.close()
-        raise TimeoutError(f'net.http_server.send: срок записи {timeout} с вышел, сессия закрыта')
+        # Канон net §10 (v26.86): клиента нет — ушёл или сессию закрыл срок — `ConnectionError`.
+        raise ConnectionError(f'net.http_server.send: срок записи {timeout} с вышел, сессия закрыта')
     pending = exchange.write(status, headers, body, more)
     if not more:
         quarantine.revoke_talon(session)

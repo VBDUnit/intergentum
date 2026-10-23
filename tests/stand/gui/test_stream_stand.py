@@ -29,9 +29,14 @@ def records(data, label=None):
 
 
 class StreamCase(GuiStandCase):
+    #: Поднять GUI корнем своей комнаты (агенты стенда — в ней).
+    GUI_ROOT = False
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.activity_id, _ = await self.gui_up(('open_browser', 'false'))
+        self.activity_id, _ = await self.gui_up(('open_browser', 'false'), root=self.GUI_ROOT)
+        if self.GUI_ROOT:
+            self.room_id = self.gui_room
         self.token = self.token_of(self.activity_id)
         self.server = self.state.SERVERS.try_get(self.activity_id)[1]
         self.broadcaster = self.server.broadcaster
@@ -217,7 +222,7 @@ class PressureTest(StreamCase):
         slow.stall = True
         self.say(self.agent(), 'push')
         await self.broadcaster.tick()
-        ok = await self.wait_for(lambda: any(n.payload.get('reason') == 'write_timeout'
+        ok = await self.wait_for(lambda: any(n.payload.get('reason') in ('closed', 'write_timeout')
                                              for n in self.notifications(self.kernel, code='gui.session_dropped')))
         self.assertTrue(ok)
         self.assertFalse(fast.finished.is_set())

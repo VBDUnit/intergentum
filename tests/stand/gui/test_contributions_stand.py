@@ -14,6 +14,9 @@ from tests.stand.gui.test_stream_stand import NOTICE, StreamCase, records
 
 
 class ContributionsCase(StreamCase):
+    #: GUI — корень своей комнаты: её права сильные, пункты меню печатают вызовы по-настоящему.
+    GUI_ROOT = True
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.stream = await self.open_stream()
@@ -111,8 +114,9 @@ class SettingsTabTest(ContributionsCase):
     async def test_own_info_tab_is_read_only(self):
         got = (await self.done('activity_settings_get', activity=self.activity_id.value, module=MODULE,
                                tab='info'))['settings']
+        emitter = self.kernel.activities.kernel_get_activity_info_atomic(self.activity_id).emitter_id
         self.assertEqual((got['tool']['value'], got['caller']['value'], got['tool']['readonly']),
-                         ('launch_gui', self.root.value, True))
+                         ('launch_gui', emitter.value, True))
 
 
 class MenuTest(ContributionsCase):
@@ -156,7 +160,8 @@ class MenuTest(ContributionsCase):
         self.assertEqual(len(self.notifications(self.kernel, code='gui.menu_click_failed')), 2)
         status, reason, text, value = await self.intent('activity_menu_click', activity=self.agent_id.value,
                                                         module=PROBE, item='printed')
-        self.assertEqual((status, value), ('done', {'error': None, 'accepted': True}), 'пункт с tool — печать вызова')
+        self.assertEqual((status, value), ('done', {'error': None}), 'модуль печатает вызов через action')
+        self.assertIn('printed by probe', self.texts(self.kernel, self.agent_id))
 
     async def test_finish_now_deletes_through_the_kernel_handle(self):
         self.assertEqual(await self.done('activity_menu_click', activity=self.agent_id.value, module=MODULE,

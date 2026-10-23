@@ -180,8 +180,6 @@ class Contracts:
         item = contributions().menu_item(module, item_id)
         if item is None:
             raise Refused('no_function')
-        if 'tool' in item:
-            return self._print_item(command, item)
         from modules.gui.server.actions import Action
         action = Action(self._server.calls)
         try:
@@ -196,19 +194,6 @@ class Contracts:
         if error is not None:
             self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.menu_click_failed', {'module': module, 'item': item_id})
         return {'error': error}
-
-    def _print_item(self, command, item):
-        """Пункт с `tool` (+ `args`): щелчок печатает вызов лентой GUI-активности; итог — `command_result`."""
-        tool = item['tool']
-        arguments = tuple((str(name), str(value)) for name, value in dict(item.get('args') or {}).items())
-
-        async def run():
-            outcome = await self._server.calls.run(tool, arguments)
-            value = {'request': command.request_id, 'status': outcome.status, 'reason': outcome.reason,
-                     'text': outcome.text, 'value': {'activity': outcome.activity} if outcome.activity else None}
-            self._server.broadcaster.send_personal(command.session, channel.notice(None, 'command_result', value))
-        self._server.spawn(run(), f'gui-menu-tool:{tool}')
-        return {'error': None, 'accepted': True}
 
     # --- палитры ---
 

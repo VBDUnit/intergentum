@@ -1,68 +1,102 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Права GUI-активности (ответы архитектора на В2, 23.10; концепт 110 §4: инструментальная активность вправе писать
-себе права сама — у неё исполняется доверенный код модуля).
+"""Права GUI-активности (арх gui §5, справочный блок «Папка `.gui`», §13 — канон v26.82–v26.84).
 
-При первом старте `launch_gui` печатает в свою ленту сообщения-права (мета `type=tool`, формат — приложение
-распознавателя): на свои тулы (`[rights].tools`) и готовые права модулей из их `.gui/rights/` (только на тулы самого
-модуля — проверено при скане). Тул не зарегистрирован — права на него нет (механики нет — нет и кнопки).
+Права человека — права GUI-активности: то, что приходит ей по родословной от поднявшего, плюс права, которые gui при
+первом старте `launch_gui` выдаёт себе сам **через модуль ролей** — его публичной функцией `roles_set_tool_grant` по
+обязательной процедуре (модуля ролей или функции нет — прав нет):
+- на свои тулы `[rights].tools` (только зарегистрированные: механики нет — нет и права) — «можно всё» по каждому
+  аргументу схемы (`const.true`);
+- на тулы модулей из их `.gui/rights/` — готовые права, только на тулы самого модуля (проверено при скане); текст
+  проверяет распознаватель (`recognizer_parse_right`; распознавателя или функции нет — прав нет).
 
-Свои права — «можно всё» по каждому аргументу тула (`const.true`): ограничивать человека в его же интерфейсе нечем;
-что можно вообще, решают запреты по родословной (запрет где угодно сильнее права) и выбор тула (обычный — только своя
-комната). Автор права — не сама GUI-активность (иначе шапка `tool:` была бы её вызовом): тот, кто её поднял."""
+Сила — `[rights].strength`: `strong` / `weak` (`extended_tool`) / `room_root` (по умолчанию: GUI-активность — корень
+своей комнаты получает сильные, иначе — слабые; права проверяются в пределах комнаты). Сила передаётся только
+аргументом `extended` функции ролей, никогда текстом."""
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
+from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+from kernel.notifications import SEVERITY_WARNING
 from kernel.tools import ToolNotFoundError
 
 from modules.gui import state
 
-TYPE_KEY = 'type'
-TYPE_TOOL = 'tool'
+ROLES = 'roles'
+RECOGNIZER = 'recognizer'
+SET_GRANT = 'roles_set_tool_grant'
+PARSE_RIGHT = 'recognizer_parse_right'
+MODE = 'upsert'
 TABOOS = ('untrusted', 'confidential', 'external')
+STRONG, WEAK, ROOM_ROOT = 'strong', 'weak', 'room_root'
 
 
-def own_right_text(info):
-    """Право «можно всё» на тул: шапка, соблюдённые табу, `const.true` у каждого аргумента схемы. Строгий YAML ядра —
-    короткий шаблон из имён тула и аргументов (имена — snake_case по гейту ядра, экранировать нечего); печатной двери
-    строгого YAML у ядра пока нет (просьба головной 23.10)."""
-    lines = [f'tool: {info.name}', 'taboo_kept:'] + [f'  - {taboo}' for taboo in TABOOS]
-    if info.arguments:
-        lines.append('arguments:')
-        for argument in info.arguments:
-            lines += [f'  {argument.name}:', '    constraint: |', '      assert: const.true']
-    return '\n'.join(lines) + '\n'
+def own_grant(info):
+    """Право «можно всё» на тул — структурой права (ключи — как в тексте права приложения распознавателя)."""
+    return {'tool': info.name, 'taboo_kept': list(TABOOS),
+            'arguments': {argument.name: {'constraint': 'assert: const.true\n'} for argument in info.arguments}}
 
 
-def _message(text, author):
-    message = Message((TextChunk(text),), author=author)
-    message.meta.set(AREA_GLOBAL, TYPE_KEY, TYPE_TOOL)
-    # CANON-QUESTION: сильные или слабые права GUI печатает себе (В-П1 письма канонической сессии 23.10: сильные дают
-    # человеку больше, чем умеет поднявший GUI агент; слабые у корня главной комнаты не работают). До вердикта — сильные.
-    return message
+def extended(ctx, activity_id):
+    """Слабое ли право по `[rights].strength`."""
+    strength = state.SETTINGS.rights.strength
+    if strength == STRONG:
+        return False
+    if strength == WEAK:
+        return True
+    return not ctx.kernel_get_activity_info_atomic(activity_id).is_root
 
 
-def giver(ctx, activity):
-    """Автор прав — тот, кто поднял GUI (эмиттер): автор права — не сама получательница (приложение распознавателя
-    §1). GUI без эмиттера (её поднял старт системы) — автором ляжет она сама: ядро подставляет автора по кадру тула."""
-    # CANON-QUESTION: кто автор прав, которые инструментальная активность пишет себе сама (концепт 110 §4), когда
-    # эмиттера нет: приложение распознавателя запрещает автора-получателя, служебного автора для этого у ядра нет.
-    return ctx.kernel_get_activity_info_atomic(activity.id).emitter_id
+def _function_class(ctx, module, name):
+    """Шаги 1–2 процедуры: модуль загружен и функция есть → её класс; иначе `None`."""
+    if not ctx.kernel_module_exists_atomic(module):
+        return None
+    for info in ctx.kernel_get_module_public_functions_atomic(module):
+        if info.name == name:
+            return info.function_class
+    return None
 
 
-def grant(ctx, activity):
-    """Напечатать права в свою ленту → сколько прав легло."""
-    author = giver(ctx, activity)
+def _call(ctx, module, name, function_class, *args, **kwargs):
+    if function_class == FUNCTION_ATOMIC:
+        return ctx.kernel_call_module_function_atomic(module, name, *args, **kwargs)
+    return ctx.kernel_call_module_function_non_atomic(module, name, *args, **kwargs)
+
+
+def _checked(ctx, module, text):
+    """Право модуля проверено распознавателем → структура права (документ строгого YAML) или `None`."""
+    parse_class = _function_class(ctx, RECOGNIZER, PARSE_RIGHT)
+    if parse_class not in (FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC):
+        return None                                               # распознавателя нет — прав нет (канон)
+    message = Message((TextChunk(text),))
+    message.meta.set(AREA_GLOBAL, 'type', 'tool')
+    if _call(ctx, RECOGNIZER, PARSE_RIGHT, parse_class, message) is None:
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.gui_file_invalid',
+                                 {'module': module, 'file': 'rights', 'reason': 'распознаватель: не право'})
+        return None
+    documents = ctx.kernel_parse_strict_yaml_non_atomic(text)
+    return documents[0]
+
+
+def grant(ctx, activity_id):
+    """Выдать себе права через модуль ролей → сколько прав выдано (нет модуля ролей — 0)."""
+    set_class = _function_class(ctx, ROLES, SET_GRANT)
+    if set_class not in (FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC):
+        return 0                                                  # модуля ролей нет — прав нет (канон v26.83)
+    weak = extended(ctx, activity_id)
     count = 0
     for name in state.SETTINGS.rights.tools:
         try:
             info = ctx.kernel_get_tool_info_atomic(name)
         except ToolNotFoundError:
-            continue                                             # механики нет — права нет
-        activity.add_message_atomic(_message(own_right_text(info), author))
+            continue                                              # механики нет — права нет
+        _call(ctx, ROLES, SET_GRANT, set_class, activity_id, info.name, own_grant(info), MODE, extended=weak)
         count += 1
     contributions = state.CONTRIBUTIONS
     for module, tool, text in (contributions.rights if contributions is not None else ()):
-        activity.add_message_atomic(_message(text, author))
+        spec = _checked(ctx, module, text)
+        if spec is None:
+            continue
+        _call(ctx, ROLES, SET_GRANT, set_class, activity_id, tool, spec, MODE, extended=weak)
         count += 1
     return count

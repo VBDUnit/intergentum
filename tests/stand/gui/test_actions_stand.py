@@ -11,6 +11,9 @@ from tests.stand.gui.test_stream_stand import NOTICE, records
 
 
 class ActionsCase(ContributionsCase):
+    #: GUI — корень своей комнаты (как у старта системы): права по `room_root` — сильные.
+    GUI_ROOT = True
+
     def results(self):
         return {r.fields[3]['request']: r.fields[3] for r in records(bytes(self.stream.body), NOTICE)
                 if r.fields[2] == 'command_result'}
@@ -50,7 +53,30 @@ class RightsTest(ActionsCase):
         self.assertEqual(heads, ['tool: cancel_wait', 'tool: change_language', 'tool: send_message',
                                  'tool: send_message_interroom', 'tool: send_to_all', 'tool: send_to_all_interroom'],
                          'create_agent не зарегистрирован (модуля ролей нет) — права на него нет')
-        self.assertTrue(all(message.author == self.root for message in rights), 'автор права — тот, кто поднял GUI')
+        emitter = self.kernel.activities.kernel_get_activity_info_atomic(self.activity_id).emitter_id
+        self.assertTrue(all(message.author == emitter != self.activity_id for message in rights),
+                        'автор права — эмиттер GUI (у корня комнаты — сама комната), не получательница')
+        roles = __import__('modules.roles.main', fromlist=['main'])
+        self.assertTrue(roles.GRANTS and all(grant[0] == self.activity_id for grant in roles.GRANTS),
+                        'права выданы через модуль ролей')
+
+    async def test_strength_follows_position_in_the_room(self):
+        rights = [message for message in self.gui_feed() if self.meta(message).get('type') == 'tool']
+        root = self.kernel.activities.kernel_get_activity_info_atomic(self.activity_id).is_root
+        self.assertEqual(any(self.meta(message).get('extended_tool') for message in rights), not root,
+                         'room_root: корень комнаты — сильные, иначе — слабые')
+
+
+class NestedGuiTest(ActionsCase):
+    #: GUI, поднятая агентом (не корень комнаты): права слабые — без сильного права выше они не работают.
+    GUI_ROOT = False
+
+    async def test_weak_rights_without_a_strong_one_above_refuse(self):
+        rights = [message for message in self.gui_feed() if self.meta(message).get('type') == 'tool']
+        self.assertTrue(rights and all(self.meta(message).get('extended_tool') for message in rights))
+        result = await self.result_of('send_message', activity=self.agent_id.value,
+                                      chunks=[{'kind': 'text', 'text': 'не пройдёт'}])
+        self.assertEqual((result['status'], result['reason']), ('refused', 'denied'), result)
 
 
 class SendMessageTest(ActionsCase):

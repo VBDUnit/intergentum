@@ -16,5 +16,5 @@ items = [
   { id = "refuse", title = { ru = "Отказ", en = "Refuse" } },
   { id = "broken", title = { ru = "Поломка", en = "Broken" } },
   { id = "slow", title = { ru = "Медленно", en = "Slow" } },
-  { id = "printed", title = { ru = "Тулом", en = "By tool" }, tool = "send_message" },
+  { id = "printed", title = { ru = "Тулом", en = "By tool" } },
 ]
