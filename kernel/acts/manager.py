@@ -441,7 +441,9 @@ class KernelExternalActsManager(KernelSubsystem):
 
     @atomic_operation('acts.shadow')
     def kernel_shadow_act_atomic(self, name, body, *, wrapper=None, kind=None):
-        """Заменить тело видимого акта ЯДРА своим; телу подставляется `original` (0 или 1 вызов)."""
+        """Затенить видимый акт ЯДРА слоем модуля: тело (и обёртка — у ступени «wrapped»). Оригинал — акт ядра
+        целиком (его обёртка и тело): подставляется параметром `original` телу и обёртке, объявившим его; 0 или 1
+        вызов на вызов акта в сумме (концепт 041 «Затенение актов»)."""
         identity = current_identity()
         key = name.casefold() if isinstance(name, str) else name
         act = self._visible(key, identity)
@@ -452,7 +454,12 @@ class KernelExternalActsManager(KernelSubsystem):
                                        + (' (уже затенён)' if act.is_shadowed else ''))
         if identity == KERNEL_IDENTITY:
             raise ActRegistrationError(f'акт «{name}»: ядро само себя не затеняет — затенение делает модуль')
-        new_kind = act.kind if kind is None else kind
+        if kind is None:
+            # Ступень слоя затенителя — его собственная (концепт 041: «акт любого типа может затенять акт любого
+            # типа»): с обёрткой — обёрнутый; над атомарным — атомарный; иначе — голый. Оригинал целиком живёт под ним.
+            new_kind = KIND_WRAPPED if wrapper is not None else (KIND_ATOMIC if act.kind == KIND_ATOMIC else KIND_BARE)
+        else:
+            new_kind = kind
         if new_kind not in KINDS:
             raise ActRegistrationError(f'акт «{name}»: ступень — одно из {KINDS}, получено {kind!r}')
         if new_kind == KIND_WRAPPED and wrapper is None:

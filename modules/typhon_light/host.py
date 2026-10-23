@@ -8,7 +8,8 @@
 
 - процессы — акты ядра `proc.*` / `stdio.*` (талоны — в карантине ядра, от имени модуля);
 - данные запуска воркера — `sys.executable`, `sys.pid`, `sys.env.get`;
-- часы — грубые рабочие часы ядра, сон и ожидание с пределом — секундомер ядра (пауза мира их замораживает, вердикт
+- часы — грубые рабочие часы ядра, сон и срок ожидания с пределом — секундомер ядра (ожидание — в задаче
+  вызывающего, срок стережёт один сторож на хост; пауза мира их замораживает, вердикт
   19.10 «часы пула — рабочие»); квант и проверка актуальности — у секундомера и примитивов слоя `sync/`;
 - фон — задачи модуля (`kernel_spawn_task_non_atomic`), условие пула — `AsyncMonitor` слоя `sync/`;
 - `at_exit` — пусто: закрытие пула делает подготовка к выгрузке модуля (`aclose`);
@@ -21,8 +22,13 @@
 одновременных `stdio.read.next`.
 
 Адаптер не общий с модулем TyphonHeavy — ни строки общего кода (арх II.1.2)."""
+import asyncio
+import itertools
+
 from kernel.acts import names as act_names
+from kernel.clock import ClockWaitAbandonedError
 from sync.async_floor import AsyncManualResetEvent, AsyncMonitor, AsyncQueue
+from sync.collections_rw import ReadWriteDict
 
 #: Байт за одно чтение насоса: размер трубы ОС по умолчанию (Linux — 64 КиБ); больше за раз всё равно не придёт.
 PUMP_CHUNK = 65536
@@ -133,11 +139,37 @@ async def _await(awaitable):
     return await awaitable
 
 
+class _Deadline:
+    """Срок одного ожидания `wait_for`: задача вызывающего, секундомер, состояние. Состояние меняют только сторож и
+    сама задача, оба — в цикле событий ядра."""
+
+    WAITING = 'waiting'
+    FIRED = 'fired'
+    SETTLED = 'settled'
+
+    __slots__ = ('task', 'stopwatch', 'state')
+
+    def __init__(self, task, stopwatch):
+        self.task = task
+        self.stopwatch = stopwatch
+        self.state = self.WAITING
+
+    def settle(self):
+        """Ожидание кончилось → отменил ли его сторож по сроку."""
+        if self.state == self.WAITING:
+            self.state = self.SETTLED
+        return self.state == self.FIRED
+
+
 class ActsHost:
     """Дверь хоста библиотеки (контракт `typhon_light.HostMethods`; методы зовутся библиотекой по именам)."""
 
     def __init__(self, ctx):
         self._ctx = ctx
+        self._deadlines = ReadWriteDict('typhon_light.deadlines')
+        self._deadline_ids = itertools.count(1)
+        self._wake = AsyncManualResetEvent('typhon_light.deadlines.wake')
+        self._watchdog = None
 
     def _alive(self):
         return self._ctx.is_alive
@@ -239,26 +271,56 @@ class ActsHost:
 
     async def wait_for(self, awaitable, seconds):
         """Дождаться `awaitable` не дольше `seconds` рабочих секунд; не дождались — отменить и поднять `TimeoutError`
-        (контракт двери). Ожидаемое идёт задачей модуля, срок — секундомером ядра."""
-        done = AsyncManualResetEvent('typhon_light.wait_for')
-
-        async def watched():
-            try:
-                return await awaitable
-            finally:
-                done.set()
-
-        handle = self._ctx.kernel_spawn_task_non_atomic(watched, name='ожидание с пределом', awaited=True)
-        finished = False
+        (контракт двери). Ожидание идёт в задаче вызывающего, без новой задачи (выгружающемуся модулю ядро новых задач
+        не даёт, а двери зовут и из подготовки к выгрузке); срок стережёт один сторож на хост (`_watch`): вышел срок —
+        отменяет задачу вызывающего с пометкой, здесь отмена снимается и превращается в `TimeoutError`."""
+        self._ensure_watchdog()
+        task = asyncio.current_task()
+        deadline = _Deadline(task, self._ctx.kernel_create_stopwatch_atomic(seconds))
+        key = next(self._deadline_ids)
+        self._deadlines.set(key, deadline)
+        self._wake.set()
         try:
-            finished = await self._ctx.kernel_create_stopwatch_atomic(seconds).wait_async(done, sanity=self._alive)
+            value = await awaitable
+        except BaseException:
+            if not deadline.settle():
+                raise
+            task.uncancel()
+            raise TimeoutError() from None
         finally:
-            if not finished:
-                handle.cancel()             # срок вышел или ждущего отменили — ожидаемое не переживает ожидания
-        if not finished:
-            await done.wait(self._alive)
+            self._deadlines.try_remove(key)
+        if deadline.settle():          # отмену по сроку ожидаемое проглотило — срок вышел всё равно
+            task.uncancel()
             raise TimeoutError()
-        return await handle.result_async(self._alive)
+        return value
+
+    def _ensure_watchdog(self):
+        """Сторож сроков — задача модуля, одна на хост, ставится первым ожиданием (модуль жив). Проверка и постановка —
+        без `await` между ними: двери зовут в цикле событий ядра, двух сторожей не будет."""
+        if self._watchdog is None:
+            self._watchdog = self._ctx.kernel_spawn_task_non_atomic(self._watch, name='typhon_light: сторож сроков')
+
+    async def _watch(self):
+        """Сторож сроков `wait_for`: вышел срок ожидания — отменить задачу вызывающего, пока она стоит внутри ожидаемого
+        (сторож и вызывающий — в одном цикле событий: пока запись «ждёт», вызывающий не дошёл до её закрытия).
+        Спит до ближайшего срока либо до новой записи."""
+        try:
+            while self._alive():
+                self._wake.clear()
+                nearest = None
+                for deadline in self._deadlines.values_snapshot():
+                    if deadline.state != _Deadline.WAITING:
+                        continue
+                    if deadline.stopwatch.expired:
+                        deadline.state = _Deadline.FIRED
+                        deadline.task.cancel()
+                        continue
+                    left = deadline.stopwatch.remaining
+                    nearest = left if nearest is None or left < nearest else nearest
+                await self._ctx.kernel_create_stopwatch_atomic(nearest).wait_async(self._wake, sanity=self._alive)
+        except ClockWaitAbandonedError:
+            return None             # модуль выгружен или ядро завершено — стеречь больше нечего
+        return None
 
     def start_background(self, coroutine, name):
         return _Background(self._ctx.kernel_spawn_task_non_atomic(_await, coroutine, name=name), self._alive)

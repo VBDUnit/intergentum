@@ -469,6 +469,7 @@ unrar t a.rar        проверить
 | `extractor_application_x_cpio` | Processor (мультивыход) | `application/x-cpio` → члены архива | `pool_only` | false | false | 100 | да |
 | `extractor_application_x_archive` | Processor (мультивыход) | `application/x-archive` (ar) → члены архива | `pool_only` | false | false | 100 | да |
 | `encoder_archive_{zip,tar,7z,gzip,bzip2,xz,cpio,ar}` | Encoder | набор чанков → архив соответствующего формата | `pool_only` | false | false | 100 | да |
+| `analyzer_archive_is_content` и форматные `analyzer_<подсказка формата>_is_content` (`zip`, `rar`, `7z`…) **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}` | `in_process_only` | false | — | — | нет (синхронный, только шапка) |
 | `analyzer_archive_{member_count,total_size,encrypted}` | Analyzer | архив → число | `pool_only` | false | — | — | да |
 | `analyzer_archive_{types,structure}` | Analyzer | архив → набор типов / дерево членов | `pool_only` | false | — | — | да |
 | `get_<подсказка>_tokens` ×9 (имена ниже) | Analyzer | архив → число токенов | `in_process_only` | false | — | — | нет |

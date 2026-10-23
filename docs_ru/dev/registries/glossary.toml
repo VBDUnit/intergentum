@@ -110,6 +110,8 @@ kernel_function = [
     "kernel_deserialize_value_non_atomic",
     "kernel_detach_block_file_atomic",
     "kernel_detach_world_channel_atomic",
+    "kernel_detect_content_type_or_ambiguity_async",
+    "kernel_detect_content_type_or_ambiguity_non_atomic",
     "kernel_detect_text_encoding_non_atomic",
     "kernel_discard_effector_atomic",
     "kernel_discard_tool_atomic",
@@ -179,7 +181,6 @@ kernel_function = [
     "kernel_get_feed_messages_non_atomic",
     "kernel_get_feed_snapshot_non_atomic",
     "kernel_get_feed_state_atomic",
-    "kernel_get_generation_atomic",
     "kernel_get_group_info_atomic",
     "kernel_get_launch_configuration_atomic",
     "kernel_get_main_room_atomic",
@@ -427,12 +428,6 @@ act = [
     "fs.file.session.truncate",
     "fs.file.session.write",
     "fs.file.write",
-    "fs.volume.create",
-    "fs.volume.delete",
-    "fs.volume.dump",
-    "fs.volume.format",
-    "fs.volume.restore",
-    "fs.volume.update",
     "global_settings.toml",
     "hw.audio.play",
     "hw.camera.capture",
@@ -513,6 +508,13 @@ act = [
     "sys.time.local",
     "sys.time.monotonic",
     "sys.time.now",
+    "vdisk.fs.copy_in",
+    "vdisk.fs.copy_out",
+    "vdisk.volume.create",
+    "vdisk.volume.delete",
+    "vdisk.volume.dump",
+    "vdisk.volume.list",
+    "vdisk.volume.load",
     "watch.add",
     "watch.begin",
     "watch.finish",
@@ -538,6 +540,11 @@ assertion = [
     "archive.type_in",
     "assertion.has_nested",
     "assertion.registered_by",
+    "binary.contains_signature",
+    "binary.content_type_is",
+    "binary.filled_with",
+    "binary.head_contains_signature",
+    "binary.signature_matches",
     "bool.all",
     "bool.at_least_n",
     "bool.at_most_n",
@@ -596,6 +603,10 @@ assertion = [
     "dt.year_asserts",
     "error.always_raise",
     "error.missing_assertion",
+    "file.crc32_equals",
+    "file.is_binary",
+    "file.is_text",
+    "file.size_le",
     "image.colorspace_in",
     "image.frame_count_in_range",
     "image.has_alpha",
@@ -679,6 +690,18 @@ assertion = [
     "num.is_number",
     "num.less_or_equal",
     "num.less_than",
+    "patch.each_target",
+    "path.canonical_assert",
+    "path.exists",
+    "path.ext_in",
+    "path.inside",
+    "path.is_dir",
+    "path.is_file",
+    "path.matches_glob",
+    "path.no_case_twins",
+    "path.on_real",
+    "path.on_virtual",
+    "path.starts_with",
     "str.alternation_as_list",
     "str.as_number",
     "str.at_least_n_words",
@@ -728,6 +751,10 @@ assertion = [
 effector = [
     "analyzer_any_typhon_code",
     "analyzer_any_typhon_expression",
+    "analyzer_application_pdf_is_content",
+    "analyzer_archive_is_content",
+    "analyzer_document_is_content",
+    "analyzer_image_is_content",
     "analyzer_text_regex_count",
     "converter_document_qr_read",
     "converter_image_colorspace",
@@ -1339,6 +1366,7 @@ setting = [
     "answer.author_override",
     "answer.refusal_banks",
     "ask.timeout_s",
+    "background.result_group",
     "banks.*",
     "banks.cat_images",
     "banks.heal_texts",
@@ -1667,11 +1695,13 @@ setting = [
     "send.draft_by_default",
     "server.bind",
     "server.default_bind",
+    "server.idle_timeout_sec",
+    "server.inbound_idle_timeout_sec",
     "server.max_connections",
     "server.max_connections_per_listener",
     "server.open_browser",
+    "server.outbound_idle_timeout_sec",
     "server.port",
-    "server.request_timeout_sec",
     "server.tls_cert",
     "server.users",
     "shells.allow_wsl",
@@ -2023,18 +2053,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 341
+kernel_function = 342
 kernel_class = 30
 global_variable = 5
-act = 131
-assertion = 202
-effector = 37
+act = 132
+assertion = 223
+effector = 41
 tool = 241
 event_semantic = 44
 event_derived = 157
 event_module = 17
 meta_key = 83
-setting = 439
+setting = 442
 notification = 209
 module = 43
-conflicts = 58
+conflicts = 42

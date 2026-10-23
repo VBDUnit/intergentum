@@ -8,25 +8,28 @@
 замка (видят либо до, либо после). Поколение ленты — `change_counter` (`MutableObjectWithSubscribers`):
 сообщение подписано на ленту контейнерным ребром, лента — на активность.
 
-Индекс занятых кастомных хвостов растёт и не убывает: приписка ` (2)` — навсегда, удаление соседа никого не
-переименовывает (арх 005 «Коллизии хвостов»). Наружу лента не отдаётся ни в каком виде; итерации по ней нет.
+Учёт имён вложений (арх 005 «Коллизии хвостов»): имя — пара «кастомный хвост, расширение» (`report.txt` и
+`report.pdf` — разные имена), значение — сколько чанков ленты его держат сейчас. Имя занято, пока его держит хоть один
+чанк: удалили последнего — имя свободно для нового. Приписка ` (2)` — часть хвоста держащего её чанка навсегда:
+удаление соседа никого не переименовывает. Учёт ведёт менеджер активностей в той же точке, где места чанков (укладка,
+изъятие, изменение сообщения, снос активности). Наружу лента не отдаётся ни в каком виде; итерации по ней нет.
 """
 import dataclasses
 
 from kernel.entities.base import MutableObjectWithSubscribers
 from kernel.entities.identifiers import Identifier
-from sync.collections_rw import ReadWriteDict, ReadWriteList, ReadWriteSet
+from sync.collections_rw import ReadWriteDict, ReadWriteList
 
 
 class Feed(MutableObjectWithSubscribers):
-    __slots__ = ('_order', '_by_id', '_tails', '_name')
+    __slots__ = ('_order', '_by_id', '_names', '_name')
 
     def __init__(self, name):
         MutableObjectWithSubscribers.__init__(self)
         self._name = name
         self._order = ReadWriteList(f'feed.order:{name}')
         self._by_id = ReadWriteDict(f'feed.by_id:{name}')
-        self._tails = ReadWriteSet(f'feed.tails:{name}')
+        self._names = ReadWriteDict(f'feed.names:{name}')
 
     def __iter__(self):
         raise TypeError(f'итерации по живой ленте «{self._name}» не существует: живая выборка или снимок')
@@ -58,8 +61,10 @@ class Feed(MutableObjectWithSubscribers):
         index = self._order.index_where(lambda message: message.id == message_id)
         return None if index < 0 else index
 
-    def tail_taken(self, tail):
-        return self._tails.contains(tail)
+    def name_holders(self, name):
+        """Сколько чанков ленты держат имя `(хвост, расширение)` сейчас; 0 — имя свободно."""
+        found, count = self._names.try_get(name)
+        return count if found else 0
 
     # --- мутации (только под KernelLock, из менеджера активностей) ---
 
@@ -81,11 +86,19 @@ class Feed(MutableObjectWithSubscribers):
         self.notify_change()
         return message
 
-    def _take_tail(self, tail):
-        self._tails.add(tail)
+    def _count_names(self, deltas):
+        """Учесть держателей имён: `deltas` — `{(хвост, расширение): ±число}` одной мутации ленты."""
+        for name, delta in deltas.items():
+            if delta == 0:
+                continue
+            count = self.name_holders(name) + delta
+            if count > 0:
+                self._names.set(name, count)
+            else:
+                self._names.try_remove(name)
 
     def debug_snapshot(self):
-        return {'name': self._name, 'length': self._order.size(), 'tails': self._tails.size(),
+        return {'name': self._name, 'length': self._order.size(), 'names': self._names.size(),
                 'change_counter': self.change_counter}
 
 

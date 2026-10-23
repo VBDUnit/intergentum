@@ -3,9 +3,13 @@
 """Измерение объёма Python-кода по каталогам.
 
 Запуск:
-    python tools/measure_code.py            # всё репо (кроме modules/*/lib)
+    python tools/measure_code.py            # всё репо, включая код из modules/*/lib
     python tools/measure_code.py kernel     # только ядро
     python tools/measure_code.py --json     # вывод в JSON для отчёта
+
+Считаются ВСЕ .py-файлы репо (кроме __pycache__/.git/venv), включая код
+собственных либ из modules/<имя>/lib/... — он учитывается и приписывается
+строке своего модуля (modules/<имя>), а не выносится отдельной строкой.
 
 Метрики на файл:
     lines   — всего строк
@@ -53,7 +57,8 @@ def _top_zone(path: pathlib.Path, root: pathlib.Path) -> str:
     if first == "tests":
         return "tests"
     if first == "modules":
-        # modules/<name>/lib/... — внешние библиотеки, считаем отдельно по модулю
+        # modules/<name>/lib/... — код собственных либ: учитываем и приписываем
+        # строке своего модуля (modules/<name>), а не отдельной строкой.
         if len(parts) >= 3 and parts[2] == "lib":
             return f"modules/{parts[1]}"
         return "modules"

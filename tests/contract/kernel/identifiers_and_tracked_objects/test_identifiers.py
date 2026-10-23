@@ -145,12 +145,19 @@ class CustomTailTest(_WithKernel):
         self.assertNotEqual(custom_tail(other), custom_tail(lower))
 
     def test_forbidden_tails_are_refused_not_sanitised(self):
-        for bad in ('a/b', 'a\\b', 'a:b', 'a*b', 'a?b', 'a"b', 'a<b', 'a>b', 'a|b', 'a\x00b', 'a__b', 'report.png',
+        for bad in ('a/b', 'a\\b', 'a:b', 'a*b', 'a?b', 'a"b', 'a<b', 'a>b', 'a|b', 'a\x00b', 'a__b', '.', '..',
                     '', 'я' * 128):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
                     new_identifier_with_custom_tail(ChunkId, bad)
         self.assertEqual(custom_tail(new_identifier_with_custom_tail(ChunkId, 'я' * 127)), 'я' * 127)
+
+    def test_dots_inside_a_tail_are_names(self):
+        """Точка внутри хвоста — часть имени (`a.tar` + расширение `gz`); расширение — отдельное поле чанка (арх 005,
+        решение архитектора 22.10)."""
+        for text in ('a.tar', 'v1.2', '.bashrc', 'report.'):
+            with self.subTest(text=text):
+                self.assertEqual(custom_tail(new_identifier_with_custom_tail(ChunkId, text)), text)
 
 
 class ParseTest(_WithKernel):

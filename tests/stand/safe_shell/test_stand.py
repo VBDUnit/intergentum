@@ -43,6 +43,39 @@ class RegistrationsTest(ShellStandCase):
         await self.kernel.kernel_shutdown_async(0)
         self.assertEqual(self.notifications(self.kernel, code='modules.registration_auto_removed'), ())
 
+    async def test_shutdown_with_a_live_worker_closes_it_quietly(self):
+        """Настоящее завершение системы при живом процессе оболочки: подготовка к выгрузке закрывает хост и снимает
+        процесс с пределом ожидания — без новой задачи (выгружающемуся модулю ядро задач не даёт), без шума."""
+        self.assertIn('[exit code: 0]', self.text_of(await self.call('echo hi', 'echo')))
+        await self.kernel.kernel_shutdown_async(0)
+        self.assert_no_warnings(self.kernel)
+
+
+class DoorWaitTest(ShellStandCase):
+    """Ожидание с пределом двери хоста — в задаче вызывающего, срок стережёт сторож хоста."""
+
+    async def test_deadline_raises_timeout_and_the_task_lives_on(self):
+        door = self.module_state.DOOR
+        with self.assertRaises(TimeoutError):
+            await door.wait_for(door.sleep(30), 1)
+        await asyncio.sleep(0)                      # отмена снята: следующая точка ожидания не падает
+        self.assertEqual(asyncio.current_task().cancelling(), 0)
+        self.assertEqual(await door.wait_for(asyncio.sleep(0, result='done'), 5), 'done')
+
+    async def test_parallel_waits_keep_their_own_deadlines(self):
+        door = self.module_state.DOOR
+
+        async def short():
+            with self.assertRaises(TimeoutError):
+                await door.wait_for(door.sleep(30), 1)
+            return 'short'
+
+        async def long():
+            return await door.wait_for(door.sleep(2), 20)
+
+        self.assertEqual(await asyncio.gather(short(), long()), ['short', None])
+        self.assert_no_warnings(self.kernel)
+
 
 class RunTest(ShellStandCase):
     async def test_pipeline_output_exit_code_and_marks(self):
