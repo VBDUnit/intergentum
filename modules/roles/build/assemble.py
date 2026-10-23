@@ -252,15 +252,17 @@ class ExtraRights:
     unknown: tuple
 
 
-async def extra_rights_async(ctx, rights_list, *, author=None):
-    """Доп-права (формат права файла роли, уже проверенный) → сообщения `type=tool` с `extended_tool=true` **без**
-    `role` / `role_filepath`: переживают смену роли (задумано). Слабое право работает только при сильном выше по
-    родословной — раздать больше, чем есть у раздающего, невозможно по построению (пояс 1 арх модуля)."""
-    built = await _rights_async(ctx, rights_list, 'extra_rights', '-', set())
+async def extra_rights_async(ctx, rights_list, *, author=None, strong=False, source='extra_rights'):
+    """Права вне роли (формат права файла роли, уже проверенный) → сообщения `type=tool` **без** `role` /
+    `role_filepath`: переживают смену роли (задумано). По умолчанию слабые (`extended_tool=true`, доп-права
+    `create_agent_extended`): слабое работает только при сильном выше по родословной — раздать больше, чем есть у
+    раздающего, невозможно по построению (пояс 1 арх модуля). `strong` — сильные: их кладёт в свою ленту сам доверенный
+    код инструментальной активности (110 §4; `roles_build_rights`, решение 23.10)."""
+    built = await _rights_async(ctx, rights_list, source, '-', set())
+    labels = [('type', TYPE_TOOL)] + ([] if strong else [('extended_tool', True)])
     messages = []
     for text in built.texts:
         message = Message((TextChunk(text),), author=author)
-        message.meta.set_many(AREA_GLOBAL, [('type', TYPE_TOOL), ('extended_tool', True), ('compress.disable', 1),
-                                            ('no_forward', True)])
+        message.meta.set_many(AREA_GLOBAL, labels + [('compress.disable', 1), ('no_forward', True)])
         messages.append(message)
     return ExtraRights(tuple(messages), tuple(built.only_direct), tuple(built.unknown))

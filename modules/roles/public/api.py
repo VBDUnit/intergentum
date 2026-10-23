@@ -5,7 +5,7 @@
 Функции имени — атомарно-быстрые и чистые (разбор короткой строки): соседям не нужно ни считать точки в имени роли
 самим, ни знать конвенцию. `roles_list` — асинхронная: поиск читает диск при каждом вызове."""
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
-from modules.roles import catalog, install, names, state
+from modules.roles import catalog, install, names, rolefile, state
 from modules.roles.public import describe, gui
 from modules.roles.build import assemble
 
@@ -37,6 +37,20 @@ async def roles_build(role, params=None, additional_roles=None):
     """Набор сообщений роли, не ставя его (ТЗ §2.6): кортеж свободных сообщений «права и запреты → проза →
     additionalmessages», затем пачки доп-ролей (права и запреты); не роль — `RoleBuildError` с причиной."""
     return (await assemble.build_async(state.CTX, role, params, additional=additional_roles or ())).messages
+
+
+async def roles_build_rights(rights, strong=True):
+    """Права в формате секции `tools:` файла роли → свободные сообщения-права, ничего не ставя (решение 23.10 по письму
+    GUI §3): кладёт их в свою ленту сам вызывающий — доверенный код инструментальной активности (110 §4). Сильные —
+    без `extended_tool`; не список прав или битое право — `ValueError` с причиной."""
+    if not isinstance(rights, (list, tuple)):
+        raise ValueError(f'права — список прав в формате секции tools: файла роли, получено {type(rights).__name__}')
+    try:
+        checked = [rolefile.check_right(right, index) for index, right in enumerate(rights)]
+    except rolefile.RoleFileError as error:
+        raise ValueError(str(error)) from None
+    built = await assemble.extra_rights_async(state.CTX, checked, strong=bool(strong), source='build_rights')
+    return built.messages
 
 
 async def roles_set(activity_id, role, params=None, additional_roles=None):
@@ -80,6 +94,10 @@ FUNCTIONS = (
      'ограничением аргумента role права, адрес и описание.'),
     *((name, function, FUNCTION_ASYNC, 'Договор с модулем GUI (арх gui §8): палитра «Роли» и вкладка «Права».')
       for name, function in gui.FUNCTIONS),
+    ('roles_build_rights', roles_build_rights, FUNCTION_ASYNC,
+     'Собрать сообщения-права из списка прав в формате секции tools: файла роли (тул, ограничения аргументов, '
+     'taboo_kept), ничего не ставя: кладёт их в свою ленту сам вызывающий (доверенный код инструментальной '
+     'активности); strong — сильные (по умолчанию), иначе слабые extended_tool.'),
     ('roles_set', roles_set, FUNCTION_ASYNC,
      'Собрать роль (имя или абсолютный путь в папке модуля) и поставить её активности одной атомарной операцией: '
      'все сообщения прежней роли (и её доп-ролей) заменяются набором; additional_roles — доп-роли (только права '
