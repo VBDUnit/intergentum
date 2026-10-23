@@ -1,0 +1,118 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
+# Приложение к ТЗ модуля gui: протокол канала «браузер ↔ бекенд»
+
+> Редакция 1 (23.10.2026). Схема записей — у модуля gui (арх gui, справочный блок «Канал фронтенд ↔ бекенд»); метки —
+> блок модуля `0x10000–0x10FFF` (арх 078 §3, v26.72). Записи — `Record(метка, поля)` базового слоя 078; первое поле
+> каждой записи — версия раскладки (сейчас `1`). Меняется состав полей — новая версия записи, не тихий сдвиг.
+
+## 1. Общее
+
+- Всё, что ходит между браузером и бекендом, — блоки 078. Один блок — одна запись протокола (кроме пульса).
+- Кадры снимков едут **как есть**: байты блока кадра (`Frame.bytes`) — полем записи `FRAME` / `SNAPSHOT`, без
+  перекладки. Байты ≥ 64 КиБ писатель 078 кладёт сегментом без копии.
+- Строки — UTF-8; идентификаторы — строками (как в кадрах); словари — с ключами-строками.
+- Токен — заголовок `X-Token` (или `?token=`); сессия — `?session=` у потоковых маршрутов, заголовок `X-Session` у
+  команд.
+
+## 2. Метки
+
+| метка | запись | поля после версии | кто шлёт |
+|---|---|---|---|
+| `0x10000` | `COMMAND` | `request_id` (int, уникален в сессии), `intent` (str), `args` (dict) | браузер |
+| `0x10001` | `REPLY` | `request_id`, `status` (`done`/`accepted`/`refused`/`error`), `reason` (str \| None — код), `text` (str \| None — на языке окна, если кода мало), `value` (dict \| None) | бекенд |
+| `0x10010` | `FRAME` | `position` (int), `frame` (bytes — блок кадра 078) | бекенд, поток |
+| `0x10011` | `NOTICE` | `position` (int \| None — None у личных уведомлений сессии), `kind` (str), `value` (dict) | бекенд, поток |
+| `0x10012` | `RESYNC` | `position` (int — текущая позиция бекенда) | бекенд, поток |
+| `0x10013` | `SNAPSHOT` | `position` (int), `frame` (bytes — I-кадр) | бекенд, ответ `/api/snapshot` |
+| — | пульс | вырожденный блок 078 (`09 f8 2f 02`, 4 байта) — «связь жива, мир не изменился» | бекенд, поток |
+
+Раскладка блока: `0x10000–0x100FF` — канал (выше); `0x10100–0x101FF` — просмотрщики (Э9); `0x10200–0x10FFF` — запас.
+
+## 3. Поток вниз — `GET /api/stream?session=<id>&from=<позиция>`
+
+Ответ `200`, `Content-Type: application/octet-stream`, `Cache-Control: no-store`, тело — блоки подряд, без конца (серия
+`send` с `more=true`). Читатель режет поток по конверту 078 (магия, длина, свёртка); битый блок — ресинхронизация по
+магии (`kernel_deserialize_stream_non_atomic` у Python, тот же читатель у фронтенда).
+
+- **Позиция** — сквозной номер записей кольца бекенда (кадры и общие уведомления). Растёт на 1 с каждой такой записью.
+  Пульс и личные уведомления позиции не двигают.
+- **Без `from`** (новое подключение): первой записью — `NOTICE hello` (личное), дальше — живые записи. Фронтенд
+  параллельно берёт `/api/snapshot` и применяет записи потока с позицией больше позиции снимка.
+- **С `from=N`** (переподключение): `N` в кольце — сначала докат записей `N+1…`, потом живые; `N` старше кольца —
+  `RESYNC`, фронтенд берёт снимок.
+- **`session`** — id из `hello`; неизвестная сессия (бекенд перезапущен) — новая сессия и `hello`.
+
+## 4. Команды — `POST /api/command`
+
+Тело — блок с одной записью `COMMAND`; ответ `200` — блок с одной записью `REPLY`. Ошибки транспорта — коды HTTP (401,
+413); ошибки команды — внутри `REPLY`.
+
+- `done` — функция исполнена, `value` — результат.
+- `accepted` — команда-тул принята: вызов напечатан лентой GUI-активности; итог — `NOTICE command_result` с тем же
+  `request_id` в поток этой сессии.
+- `refused` — отказ по делу, `reason` — код (§7), `text` — по желанию.
+- `error` — поломка: `reason` — `bad_command` (запись не разобралась) или `failed` (функция упала; текст без стека).
+
+## 5. Намерения
+
+Класс: **Ф** — функция (ответ сразу), **Т** — команда-тул (`accepted` → `command_result`). Этап — по ТЗ §18.
+
+| намерение | класс | аргументы | что делает бекенд | `value` | отказы | этап |
+|---|---|---|---|---|---|---|
+| `activity_tabs` | Ф | — | вкладки из реестра вкладов | `{tabs: [{module, tab, title, for, tools, order, template}]}` | — | Э4 |
+| `activity_settings_get` | Ф | `activity, module, tab, language` | зона → процедура → `gui_activity_settings_get` | `{settings: {ключ: Setting}}` | `out_of_zone`, `activity_gone`, `no_tab`, `no_function`, `failed` | Э4 |
+| `activity_settings_set` | Ф | `activity, module, tab, changes, reset, language` | зона, рубильник → `gui_activity_settings_set` | `{result: {ключ: None \| текст}}` | + `floor_off` | Э4 |
+| `activity_menu_groups` | Ф | — | группы меню из реестра | `{groups: [{module, group, order, items}]}` | — | Э4 |
+| `activity_menu_state` | Ф | `activity, modules: [{module, items}], language` | параллельно `gui_activity_menu_state`; ответы — `menu_state` | `{}` (принято) | `out_of_zone`, `activity_gone` | Э4 |
+| `activity_menu_click` | Ф или Т | `activity, module, item, language` | пункт без `tool` — `gui_activity_menu_click` (Ф, `{error}`); с `tool` — вызов тула (Т) | `{error: None \| текст}` | `out_of_zone`, `activity_gone`, `no_function`, `floor_off` (для «Завершить немедленно») | Э4/Э5 |
+| `palette_list` | Ф | — | палитры из реестра (значок — содержимым с типом) | `{palettes: [{module, palette, title, help, hint, icon, order, color}]}` | — | Э4 |
+| `palette_items` | Ф | `module, palette, language` | `gui_palette_items` | `{items: [...]}` | `no_palette`, `no_function` | Э4 |
+| `palette_targets` | Ф | `module, palette, item, candidates` | `gui_palette_targets` (кандидаты — в зоне) | `{allow: [id]}` | `no_palette`, `no_function` | Э4 |
+| `palette_drop` | Т | `module, palette, item, activity, language` | `gui_palette_drop` → цепочка `calls` | итог цепочки | `no_target`, `already`, `denied`, … | Э5 |
+| `send_message` | Т | `activity, chunks: ({kind:'text', text} \| {kind:'upload', upload, name, hint})` | `send_message` / `send_message_interroom` (§9.4 ТЗ), вложения за текстом | — | `empty_message`, `activity_gone`, `out_of_zone`, `upload_missing`, `denied` | Э5 |
+| `create_agent` | Т | `task, chunks?` | тул `create_agent` модуля ролей; пустая задача — цепочка `create_agent` + `send_message("$1", шаблон [create_agent].empty_task)` | `{activity: id}` | `task_required`, `bad_empty_task`, `upload_missing`, `denied` | Э5 |
+| `change_language` | Т | `language` | тул `change_language`; после итога — `system` всем | — | `language_unsupported`, `denied` | Э5 |
+| `wait_cancel` | Т | `tool` | тул `cancel_wait(target_activity_id=tool)` | — | `not_waiting`, `denied` | Э5 |
+| `message_targets` | Ф | `activities` | `recognizer_tool_targets` по тулам смысла `message` | `{rights: {id: {any, targets, cross_any, cross, except}}}` | — | Э7 |
+| `message_reach` | Ф | `from` | то же, объединение | `{targets: [id]}` | — | Э7 |
+| `message_all` | Т | `targets, chunks` | каждому — свой тул отправки, каждого перепроверить | `{sent: [id], refused: {id: причина}}` | — | Э7 |
+| `upload_start` | Ф | `name, hint, size` | мешок | `{upload: id}` | `upload_too_large` | Э6 |
+| `upload_part` | Ф | `upload, offset, bytes` | мешок | `{}` | `upload_missing`, `upload_offset` | Э6 |
+| `upload_discard` | Ф | `upload` | мешок | `{}` | — | Э6 |
+| `settings_list` | Ф | — | файлы настроек | `{root, files: [...]}` | — | Э8 |
+| `read_settings` | Т | `target, limit` | тул `read_settings`; маска секретов | как в ТЗ §13 (В1) | `denied` | Э8 |
+| `write_settings` | Т | `target, text \| upload, expect` | обратная подстановка маски → тул `write_settings` | как в ТЗ §13 (В1) | `changed`, `denied` | Э8 |
+| `about` | Ф | `language` | рассказы модулей и строки субтитров из реестра вкладов | `{modules: [{module, title, summary, lines}]}` | — | Э4 |
+| `announcements` | Ф | `language` | анонсы из реестра вкладов | `{lines: [...]}` | — | Э4 |
+| `link_targets`, `link_add`, `link_remove` | — | — | модуль graphs отложен | — | `unavailable` | — |
+| `fs_list`, `fs_read`, `fs_read_text`, `fs_write_text` | — | — | тулов files нет; В1 | — | `unavailable` | — |
+| `set_default_provider` | — | — | В9 | — | `unavailable` | — |
+| `timeline_*`, `world_pause`, `world_resume` | — | — | recorder отложен | — | `unavailable` | — |
+
+`activity_menu_click` для собственных пунктов gui: «Попросить закончить» — функция gui печатает `send_message` с текстом
+просьбы лентой GUI (итог — `command_result`); «Завершить немедленно» — `kernel_delete_activity_async(id, cancel=True)`
+после зоны и рубильника.
+
+## 6. Уведомления (`NOTICE.kind`)
+
+| вид | общее / личное | `value` | когда | этап |
+|---|---|---|---|---|
+| `hello` | личное | `session, gui` (id своей GUI-активности), `room`, `user`, `position`, `kernel_language`, `languages`, `language_next`, `caps`, `look`, `lan_urls` (ссылки для входа из сети; пусто — сервер слушает только этот компьютер), `qr` (SVG-текст QR первой ссылки или None) | первой записью нового потока | Э2 |
+| `system` | общее | `kernel_language, languages, language_next` | после `change_language`, после смены настроек ядра | Э5 |
+| `caps` | личное | изменившиеся ключи: `draw_links, erase_links, cancel_waits, empty_task, note_one, note_two` | подключение, `grants_changed` своей GUI, смена числа агентов | Э7 (`empty_task` — Э5) |
+| `look` | общее | `agent_size: [w, h], tool_size: [w, h]` | подключение (в `hello`), правка `[nodes]` | Э4 |
+| `command_result` | личное | `request, status, reason, text, value` | итог команды-тула | Э5 |
+| `menu_state` | личное | `activity, module, items \| tree \| error, text?` | ответ модуля о своих пунктах | Э4 |
+| `palette_items_changed` | общее | `module, palette` | событие модуля-владельца палитры | Э4 |
+| `grants_changed` | общее | `activity` | событие модуля ролей | Э7 |
+| `pulse` | общее | `from, to, tool` | отправлено сообщение | Э7 |
+| `wait` | общее | `tool, from, target, on` | ожидание началось / кончилось | Э7 |
+| `waits` | личное | `list: [{tool, from, target}]` | подключение | Э7 |
+
+## 7. Коды отказов (`reason`)
+
+`bad_command`, `unknown_intent`, `no_session`, `failed`, `unavailable`, `out_of_zone`, `activity_gone`, `floor_off`,
+`no_tab`, `no_function`, `no_palette`, `no_target`, `already`, `denied`, `empty_message`, `task_required`,
+`bad_empty_task`, `upload_missing`, `upload_too_large`, `upload_offset`, `language_unsupported`, `not_waiting`,
+`changed`, `timeout`. Новый код — строкой сюда; фронтенд показывает незнакомый код текстом `text`.
