@@ -437,7 +437,7 @@ critical = true
 "texts/ru.toml" = "04f4d8422ed885bff323900c9eec1d7c"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/packages.py" = "a8777b26eac3d3cdd732f0921874cb45"
-"tools/run_python.py" = "f96f576c98f6b3fbf107a336b496ee2b"
+"tools/run_python.py" = "e9737ede5f2b065873ffae8b6fd4ce36"
 
 [typhon_light]
 critical = true
