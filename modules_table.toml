@@ -138,19 +138,19 @@ critical = true
 
 [net.files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
-"acts/__init__.py" = "3030206a3cbe2d97ef80abbd3836a3bd"
+"acts/__init__.py" = "02f09121e92d2004200582df09382252"
 "acts/client/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "acts/client/bodies.py" = "950c1c046c3945c10a7a0d6e2c726ad2"
 "acts/client/core.py" = "804b49d85d16c0d18691bb34fc5e56a1"
 "acts/local.py" = "def59bd5305ac00ff367bf07f00161c9"
-"acts/owners.py" = "bf665a407b8e6cbe2fc76e37d8853615"
+"acts/owners.py" = "50f410e48399c7df5af4fa924b66ea88"
 "acts/resources.py" = "568ca7c20b3644c52abc6e3c7a7cd518"
 "acts/server/__init__.py" = "4c8930ef577881695d00a9e5ef4ecda2"
 "acts/server/bodies.py" = "b422522f14699347fe4ec2f111599993"
 "acts/server/core.py" = "144fc135b028caa77c2489c54b85b488"
 "acts/status.py" = "78e4395a525d5e07c7bbe4b5ea1d5e83"
 "acts/tcp/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"acts/tcp/bodies.py" = "a5dd8e68e5b17d2e5a22f6f95138f148"
+"acts/tcp/bodies.py" = "eab2bdc747d35cc5d9e242f55d26af92"
 "acts/tcp/core.py" = "8866c067c0fa187ee70b3af1307fed35"
 "acts/ws/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "acts/ws/bodies.py" = "23873dfc8d86e57ecbd2ec4a40d07573"
@@ -175,7 +175,7 @@ critical = true
 "snapshot.py" = "0e7b7849c0b59f60e8aa12ddf8e13ccd"
 "state.py" = "dc5a7ce6d8f3489beb3499c762a865b3"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"tools/diagnostics.py" = "68888297b4f86dd12f9aba47543fdd41"
+"tools/diagnostics.py" = "e52782719848ddcccf7e51adb7b87c62"
 
 [process_manager]
 critical = true

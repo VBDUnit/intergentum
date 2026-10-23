@@ -78,7 +78,8 @@ async def connect(host, port, timeout, tls, numbers, owner_module, owner_activit
 
 # --- слушатель ---
 
-async def listen(port, bind, max_connections, numbers, default_bind, owner_module, owner_activity, *, quarantine):
+async def listen(port, bind, max_connections, idle_timeout, numbers, default_bind, owner_module, owner_activity, *,
+                 quarantine):
     port = _port(port)
     address = bind if bind else default_bind
     if not isinstance(address, str):
@@ -88,6 +89,10 @@ async def listen(port, bind, max_connections, numbers, default_bind, owner_modul
         if isinstance(max_connections, bool) or not isinstance(max_connections, int) or max_connections < 1:
             raise ActRefusedValueError(f'max_connections — целое ≥ 1, получено {max_connections!r}')
         limit = min(limit, max_connections)                 # аргумент только сужает настройку
+    if idle_timeout is not None:
+        if isinstance(idle_timeout, bool) or not isinstance(idle_timeout, (int, float)) or idle_timeout < 0:
+            raise ActRefusedValueError(f'idle_timeout — секунды ≥ 0 (0 — без срока), получено {idle_timeout!r}')
+        numbers = dict(numbers, idle_timeout=float(idle_timeout))   # у сырого TCP долгое молчание бывает протоколом
     sock = await run_blocking(bind_socket, address, port, sanity=deadline_sanity(STEP_DEADLINE, time.monotonic))
     hub = resources.hub(quarantine)
     listener = hub.add(TcpListener(hub, sock, address, port, numbers, limit, owner_module, owner_activity))

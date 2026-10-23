@@ -99,7 +99,7 @@ async def tcp_connect_wrapper(*args, call_body, raise_external_touched):
 
 async def tcp_listen_wrapper(*args, call_body, raise_external_touched):
     """`net.tcp.listen`: числа сервера, адрес по умолчанию, владелец; порт не занят — оповещение оператору."""
-    args = fill(args, 3, 'net.tcp.listen')
+    args = fill(args, 4, 'net.tcp.listen')
     module, activity = owner()
     settings = state.SETTINGS
     try:

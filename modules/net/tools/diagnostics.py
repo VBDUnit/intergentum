@@ -11,9 +11,9 @@ from modules.net import state
 from modules.net.acts import PORT_CHECK_ACT, STATUS_ACT
 
 GROUP = 'diagnostics'
-#: Таймаут жизни тулов, секунды: оба — мгновенные чтения своего реестра и один пробный bind; 30 с — запас на
-#: нагруженную машину (строка `APPENDIX_tool_timeouts` — правка канона, ТЗ §6.6).
-DEFAULT_TIMEOUT = 30
+#: Таймаут жизни тулов, секунды: оба — мгновенные чтения своего реестра и один пробный bind; класс «быстрые локальные»
+#: (`APPENDIX_tool_timeouts`: 60; принцип 19.10 — мгновенным 1–5 минут: таймаут ловит зависание, а не подгоняет работу).
+DEFAULT_TIMEOUT = 60
 LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
 

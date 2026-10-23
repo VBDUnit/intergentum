@@ -71,7 +71,7 @@ class ToolsTest(NetStandCase):
         for name in ('check_port', 'get_net_status'):
             info = self.kernel.tools.kernel_get_tool_info_atomic(name)
             self.assertEqual((info.group, info.required, info.external, info.default_timeout),
-                             ('diagnostics', False, True, 30), name)
+                             ('diagnostics', False, True, 60), name)
             self.assertEqual(set(info.description), {'ru', 'en'}, name)
 
     async def test_restore_is_a_restart(self):

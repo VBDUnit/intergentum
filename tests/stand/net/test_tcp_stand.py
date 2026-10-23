@@ -134,6 +134,18 @@ class LimitsTest(TcpStandCase):
         with self.assertRaises(TimeoutError):
             await self.act('net.tcp.read.next', silent)
 
+    async def test_listener_idle_timeout_argument(self):
+        listener = await self.tcp_listen(None, None, 0.5)
+        iterator = await self.act('net.tcp.accept.begin', listener)
+        client = await asyncio.wait_for(asyncio.open_connection('127.0.0.1', self.port), DEADLINE)
+        accepted = (await self.act('net.tcp.accept.next', iterator))['connection']
+        reader = await self.act('net.tcp.read.begin', accepted)
+        with self.assertRaises(TimeoutError):
+            await self.act('net.tcp.read.next', reader)          # клиент молчит дольше срока слушателя
+        client[1].close()
+        with self.assertRaises(ActRefusedValueError):
+            await self.act('net.tcp.listen', free_port(), None, None, -1)
+
     async def test_refused_and_wrong_arguments(self):
         with self.assertRaises(ConnectionRefusedError):
             await self.connect(free_port())
