@@ -250,6 +250,21 @@ class StubAndGroupsTest(ForwardingStandCase):
         _, slot_id = await self.run_slotted(self.root, 'filer')
         self.assertEqual([c.text for c in self.message(self.root, slot_id).chunks], ['f1'])
 
+    async def test_empty_marked_messages_bring_no_heading_and_no_separator(self):
+        """Помеченное сообщение без чанков (пустой слот нагрузки `run_in_background`, ТЗ TZ_kernel_cas §6) — пересылать
+        нечего: ни заголовка группы, ни разделителя; группа из одних пустых не появляется вовсе."""
+        async def filer():
+            me = self.tools.kernel_get_current_activity_atomic()
+            for text, group in ((None, 'background'), ('f1', 'files'), (None, 'files'), ('f2', 'files')):
+                message = Message((TextChunk(text),) if text else ())
+                message.meta.set(AREA_GLOBAL, 'forward_group', group)
+                me.feed.add_message_atomic(message)
+            return 'RESULT'
+
+        self.register(self.kernel, 'filer', filer)
+        _, slot_id = await self.run_slotted(self.root, 'filer')
+        self.assertEqual([c.text for c in self.message(self.root, slot_id).chunks], ['RESULT', 'files:', 'f1', '\n', 'f2'])
+
     async def test_auto_import_mark_sets_import_unless_present(self):
         async def fetch():
             return 'page'
