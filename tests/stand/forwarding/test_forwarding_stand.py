@@ -129,7 +129,7 @@ class SlotTest(ForwardingStandCase):
         tool_id = self.launch(self.kernel, self.root, 'gated')
         slot_id = self.put_slot(self.root, tool_id)
         with as_module('tester'):
-            live = [m for m in self.acts.kernel_get_activity_atomic(self.root).messages_non_atomic() if m.id == slot_id][0]
+            live = [m for m in self.acts.kernel_get_activity_atomic(self.root).feed.messages_non_atomic() if m.id == slot_id][0]
             live.meta.set(AREA_GLOBAL, 'source', 'old')
         gate.append(True)
         await self.wait_gone(self.kernel, tool_id)
@@ -177,7 +177,7 @@ class EscalationTest(ForwardingStandCase):
     async def test_author_of_the_delivered_message_stays_as_it_was(self):
         async def quiet():
             me = self.tools.kernel_get_current_activity_atomic()
-            me.add_message_atomic(Message((TextChunk('note from the root'),), author=self.root))
+            me.feed.add_message_atomic(Message((TextChunk('note from the root'),), author=self.root))
             return None
 
         self.register(self.kernel, 'quiet', quiet)
@@ -227,7 +227,7 @@ class StubAndGroupsTest(ForwardingStandCase):
             for text, group in (('f1', 'files'), ('l1', 'logs'), ('f2', 'files')):
                 message = Message((TextChunk(text),))
                 message.meta.set(AREA_GLOBAL, 'forward_group', group)
-                me.add_message_atomic(message)
+                me.feed.add_message_atomic(message)
                 chunk_ids[text] = message.chunks_non_atomic()[0].id
             return 'RESULT'
 
@@ -243,7 +243,7 @@ class StubAndGroupsTest(ForwardingStandCase):
             me = self.tools.kernel_get_current_activity_atomic()
             message = Message((TextChunk('f1'),))
             message.meta.set(AREA_GLOBAL, 'forward_group', 'files')
-            me.add_message_atomic(message)
+            me.feed.add_message_atomic(message)
             return None
 
         self.register(self.kernel, 'filer', filer)
