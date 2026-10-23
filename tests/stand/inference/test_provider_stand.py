@@ -239,6 +239,50 @@ class AnnounceTest(ProviderStandCase):
                 self.assertEqual(functions[name].function_class, FUNCTION_ATOMIC)
 
 
+class ChildWindowTest(ProviderStandCase):
+    """Решение архитектора 23.10 (В1): окно модели, которую получит ребёнок агента с такими регулировками, — до рождения
+    ребёнка (подбор детализации роли в `create_agent`). Селекция §3.1 по наследуемым регулировкам родословной родителя
+    и своим `adjustments`; без активности и без побочек."""
+    SETTINGS_TAIL = '\n'.join((
+        provider_section('second', base_url='dummy://second', models=('small-1', 'big-2'), default_model='small-1'),
+        '[models.dummy-model]\ncontext_window = 1992\n[models.small-1]\ncontext_window = 905\n'
+        '[models.big-2]\ncontext_window = 9005\n',
+    ))
+
+    def window(self, parent, adjustments):
+        with as_module(TESTER):
+            return self.kernel.modules.kernel_call_module_function_non_atomic(
+                MODULE, 'inference_get_child_context_window', parent, adjustments)
+
+    async def test_without_adjustments_the_default(self):
+        self.assertEqual(self.window(self.agent(), {}), 1992)
+
+    async def test_own_adjustments_aim_the_model(self):
+        parent = self.agent()
+        self.assertEqual(self.window(parent, {'provider': 'second'}), 905)
+        self.assertEqual(self.window(parent, {'provider': 'second', 'target_model': 'big-2'}), 9005)
+
+    async def test_parent_regulations_are_inherited(self):
+        parent = self.agent(adjust={'provider': 'second'})
+        self.assertEqual(self.window(parent, {}), 905)
+        self.assertEqual(self.window(parent, {'target_model': 'big-2'}), 9005, 'своё — поверх наследуемого')
+
+    async def test_no_side_effects(self):
+        parent = self.agent()
+        before = len(self.acts.kernel_get_feed_messages_non_atomic(parent))
+        self.window(parent, {'provider': 'second'})
+        self.assertEqual(len(self.acts.kernel_get_feed_messages_non_atomic(parent)), before)
+
+    async def test_bad_adjustment_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.window(self.agent(), {'no_such': 1})
+
+    async def test_registered_as_long_sync(self):
+        from kernel.modules import FUNCTION_NON_ATOMIC
+        functions = {item.name: item for item in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
+        self.assertEqual(functions['inference_get_child_context_window'].function_class, FUNCTION_NON_ATOMIC)
+
+
 class RetryBeforeFirstPortionTest(ProviderStandCase):
     SCRIPT = ([{'fail': 'refused', 'attempts': 2}, {'content': 'ok'}],)
     OVERRIDES = FAST_RETRY

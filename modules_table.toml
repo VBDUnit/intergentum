@@ -83,16 +83,16 @@ critical = true
 critical = true
 
 [inference.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 ".gui/activity_settings/inference.toml" = "4b40a9a9ecd9951a1f3b098a2097bfc7"
 ".gui/texts.toml" = "bdccde362bdcff10ad98b25b5ebcbe73"
-"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "acts/__init__.py" = "be4c287d256e416eec6ce35fb8980497"
 "acts/generation.py" = "a41c10ff628674122105567c5fb65f56"
 "acts/http_sse/__init__.py" = "7ffbd451eed5acdecd511e1a9cc72885"
 "acts/http_sse/transport.py" = "fc1a54ddfe154130eed437cfe535e1ef"
 "acts/net_http.py" = "3f9d02e746cff1c1f9d74e089809b62c"
 "agents/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"agents/regulations.py" = "b4e17f6aa07cc2d28abd58b01529c8ff"
+"agents/regulations.py" = "96e9149142d03ae8a8083e5fb7a816db"
 "agents/self_info.py" = "60583c06ee9a37982a5dde9350e9fc6a"
 "build/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "build/pairs.py" = "319e8e80903618285be08a4544fd8579"
@@ -127,7 +127,7 @@ critical = true
 "providers/selection.py" = "98226f2ded9cc13f7592c868cb784e73"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "public/adjust.py" = "6ac2bc3096510bd6553a27e06a00d301"
-"public/api.py" = "b1ef4704460d886e264a0cbd88745de7"
+"public/api.py" = "04c7223749c0a470043bd49c39385a92"
 "public/events.py" = "c2d22de7fcf1b981b1b2d7fb3181054d"
 "public/gui.py" = "dde8184fd76b02bc4b439e0bf3b02d52"
 "schema.py" = "9cc992511dceeb8a89281b0a6ad5f3e2"
