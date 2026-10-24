@@ -70,15 +70,15 @@
 | `palette_items` | Ф | `module, palette, language` | `gui_palette_items` | `{items: [...]}` | `no_palette`, `no_function` | Э4 |
 | `palette_targets` | Ф | `module, palette, item, candidates` | `gui_palette_targets` (кандидаты — в зоне) | `{allow: [id]}` | `no_palette`, `no_function` | Э4 |
 | `palette_drop` | Т | `module, palette, item, activity, language` | `gui_palette_drop` → цепочка `calls` | итог цепочки | `no_target`, `already`, `denied`, … | Э5 |
-| `send_message` | Т | `activity, chunks: ({kind:'text', text} \| {kind:'upload', upload, name, hint})` | `send_message` / `send_message_interroom` (§9.4 ТЗ), вложения за текстом | — | `empty_message`, `activity_gone`, `out_of_zone`, `upload_missing`, `denied` | Э5 |
-| `create_agent` | Т | `task, chunks?` | тул `create_agent` модуля ролей с ролью `[create_agent].role` (консьерж); пустая задача — задачей идёт отрендеренный шаблон `[create_agent].empty_task` (один вызов: `task` у `create_agent` обязателен) | `{activity: id}` | `task_required`, `bad_empty_task`, `upload_missing`, `denied`, `unrecognized` | Э5 |
+| `send_message` | Т | `activity, chunks: ({kind:'text', text} \| {kind:'upload', upload})` | `send_message` / `send_message_interroom` (§9.4 ТЗ), вложения за текстом | — | `empty_message`, `activity_gone`, `out_of_zone`, `upload_missing`, `upload_incomplete`, `denied` | Э5, вложения — Э6 |
+| `create_agent` | Т | `task, chunks?` | тул `create_agent` модуля ролей с ролью `[create_agent].role` (консьерж); пустая задача — задачей идёт отрендеренный шаблон `[create_agent].empty_task` (один вызов: `task` у `create_agent` обязателен); вложения `chunks` (только `{kind:'upload'}`) — аргументом `attachments` | `{activity: id}` | `task_required`, `bad_empty_task`, `upload_missing`, `denied`, `unrecognized` | Э5 |
 | `change_language` | Т | `language` | тул `change_language`; после итога — `system` всем | — | `language_unsupported`, `denied` | Э5 |
 | `wait_cancel` | Т | `tool` | тул `cancel_wait(target_activity_id=tool)` | — | `not_waiting`, `denied` | Э5 |
 | `message_targets` | Ф | `activities` | `recognizer_tool_targets` по тулам смысла `message` | `{rights: {id: {any, targets, cross_any, cross, except}}}` | — | Э7 |
 | `message_reach` | Ф | `from` | то же, объединение | `{targets: [id]}` | — | Э7 |
 | `message_all` | Т | `targets, chunks` | каждому — свой тул отправки, каждого перепроверить | `{sent: [id], refused: {id: причина}}` | — | Э7 |
-| `upload_start` | Ф | `name, hint, size` | мешок | `{upload: id}` | `upload_too_large` | Э6 |
-| `upload_part` | Ф | `upload, offset, bytes` | мешок | `{}` | `upload_missing`, `upload_offset` | Э6 |
+| `upload_start` | Ф | `name, hint, size` | мешок | `{upload: id}` | `upload_too_large` (текст `window` — превышен предел окна), `bad_command` | Э6 |
+| `upload_part` | Ф | `upload, offset, bytes` | мешок | `{}` | `upload_missing`, `upload_offset` (текст — сколько уже принято), `upload_too_large` (больше объявленного — загрузка выброшена) | Э6 |
 | `upload_discard` | Ф | `upload` | мешок | `{}` | — | Э6 |
 | `settings_list` | Ф | — | файлы настроек | `{root, files: [...]}` | — | Э8 |
 | `read_settings` | Т | `target, limit` | тул `read_settings`; маска секретов | как в ТЗ §13 (В1) | `denied` | Э8 |
@@ -117,4 +117,4 @@
 `bad_empty_task`, `upload_missing`, `upload_too_large`, `upload_offset`, `language_unsupported`, `not_waiting`,
 `changed`, `timeout`, `out_of_room` (выбран обычный тул, а цель в другой комнате), `unrecognized` (под вызовом нет
 ответа распознавателя: его нет или вызов не опознан — например, тула нет), `no_answer` (тул кончился, слот не заполнен —
-пересылки нет). Новый код — строкой сюда; фронтенд показывает незнакомый код текстом `text`.
+пересылки нет), `upload_incomplete` (вложение не догрузилось за `[uploads].wait_s`). Новый код — строкой сюда; фронтенд показывает незнакомый код текстом `text`.

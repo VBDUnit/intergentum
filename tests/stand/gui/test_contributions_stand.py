@@ -25,14 +25,14 @@ class ContributionsCase(StreamCase):
         self.agent_id = self.agent()
         self.counter = 0
 
-    async def intent(self, name, **args):
+    async def intent(self, name, /, **args):
         self.counter += 1
         headers = {'X-Token': self.token, 'X-Session': self.session}
         response = await self.request('POST', '/api/command', headers, command(self.counter, name, args))
         _, status, reason, text, value = reply_of(response)
         return status, reason, text, value
 
-    async def done(self, name, **args):
+    async def done(self, name, /, **args):
         status, reason, text, value = await self.intent(name, **args)
         self.assertEqual((status, reason), ('done', None), text)
         return value

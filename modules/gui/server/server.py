@@ -28,6 +28,7 @@ from modules.gui.server.routes import Routes
 from modules.gui.server.static import StaticFiles
 from modules.gui.server.stream import Broadcaster
 from modules.gui.server.transport import Transport
+from modules.gui.server.uploads import Uploads
 
 #: Класс доклада о поломке обработки запроса (ответ архитектора на В14): это код тела тула `launch_gui`.
 REQUEST_ERROR_KIND = 'tool_body_error'
@@ -52,13 +53,20 @@ class GuiServer:
         self.routes = Routes(self._transport, StaticFiles(ctx, self._transport, self._timeout), TokenGate(ctx, config),
                              settings, self._timeout)
         self.calls = Calls(ctx, activity_id, self.is_alive)
-        self.broadcaster = Broadcaster(ctx, room_id, settings, self.is_alive, on_tick=self.calls.check)
+        self.uploads = Uploads(ctx, self, settings)
+        self.broadcaster = Broadcaster(ctx, room_id, settings, self.is_alive, on_tick=self._on_tick)
         LiveRoutes(ctx, self._transport, self.broadcaster, settings, self._timeout, self.hello).register(self.routes)
         self.commands = Commands(self._transport, self.broadcaster, self._timeout)
         self.commands.register(self.routes)
         contracts = Contracts(ctx, self)
         contracts.register(self.commands)
         ToolIntents(ctx, self, contracts).register(self.commands)
+        self.uploads.register(self.commands)
+
+    def _on_tick(self):
+        """Такт трансляции: ловля итогов вызовов и выброс загрузок ушедших окон."""
+        self.calls.check()
+        self.uploads.sweep()
 
     def is_alive(self):
         return self._alive

@@ -90,6 +90,30 @@ command_body_max = 1048576
 #@ unit = "B"
 #@ default = 67108864
 chunk_upload_max = 67108864
+#@ title = { ru = "Вложения одного окна", en = "Attachments of one window" }
+#@ help = { ru = "Сколько всего вложений может ждать отправки у одного окна. Не меньше потолка одного вложения.", en = "How much in attachments in total may wait to be sent from one window. At least the ceiling of one attachment." }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 268435456
+window_uploads_max = 268435456
+
+#@ title = { ru = "Загрузки вложений", en = "Attachment uploads" }
+#@ advanced = true
+[uploads]
+#@ title = { ru = "Жизнь после ухода окна", en = "Life after the window leaves" }
+#@ help = { ru = "Сколько хранить загрузки окна, которое отключилось; потом они выбрасываются. Не меньше 1 с.", en = "How long to keep the uploads of a window that disconnected; then they are dropped. At least 1 s." }
+#@ type = "duration"
+#@ unit = "s"
+#@ default = 300
+#@ apply = "hot"
+keep_s = 300
+#@ title = { ru = "Ожидание загрузки", en = "Upload wait" }
+#@ help = { ru = "Сколько сообщение с вложением ждёт, пока вложение догрузится; не дождалось — отказ. Не меньше 1 с.", en = "How long a message with an attachment waits for the attachment to finish uploading; too late — refusal. At least 1 s." }
+#@ type = "duration"
+#@ unit = "s"
+#@ default = 60
+#@ apply = "hot"
+wait_s = 60
 
 #@ title = { ru = "Лента интерфейса", en = "Interface feed" }
 #@ advanced = true
@@ -186,8 +210,8 @@ tools = ["send_message", "send_message_interroom", "send_to_all", "send_to_all_i
 strength = "room_root"
 
 #@ title = { ru = "Действия интерфейса", en = "Interface actions" }
-#@ help.ru = "Каким из пары тулов действует интерфейс: межкомнатным (видит вложенные комнаты своей зоны) или обычным (только своя комната)."
-#@ help.en = "Which tool of a pair the interface acts with: the inter-room one (sees the nested rooms of its zone) or the plain one (its own room only)."
+#@ help.ru = "Каким из пары тулов действует интерфейс: межкомнатным (видит вложенные комнаты своей зоны) или обычным (только своя комната). Интерфейс, который не корень своей комнаты, всегда действует обычным."
+#@ help.en = "Which tool of a pair the interface acts with: the inter-room one (sees the nested rooms of its zone) or the plain one (its own room only). An interface that is not the root of its room always acts with the plain one."
 #@ advanced = true
 [actions]
 #@ title = { ru = "Сообщение агенту", en = "Message to an agent" }

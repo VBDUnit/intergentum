@@ -18,7 +18,7 @@ class ActionsCase(ContributionsCase):
         return {r.fields[3]['request']: r.fields[3] for r in records(bytes(self.stream.body), NOTICE)
                 if r.fields[2] == 'command_result'}
 
-    async def result_of(self, name, **args):
+    async def result_of(self, name, /, **args):
         """Команда-тул → `accepted` сразу → итог уведомлением (такты гонит тест)."""
         status, reason, text, value = await self.intent(name, **args)
         self.assertEqual((status, reason), ('accepted', None), text)
@@ -77,6 +77,8 @@ class NestedGuiTest(ActionsCase):
         result = await self.result_of('send_message', activity=self.agent_id.value,
                                       chunks=[{'kind': 'text', 'text': 'не пройдёт'}])
         self.assertEqual((result['status'], result['reason']), ('refused', 'denied'), result)
+        self.assertEqual(self.calls()[-1].chunks[0].text.split('\n')[0], 'tool: send_message',
+                         'не корень комнаты — обычный тул пары, не межкомнатный')
 
 
 class SendMessageTest(ActionsCase):
@@ -103,12 +105,12 @@ class SendMessageTest(ActionsCase):
         finally:
             self.state.SETTINGS.actions.send_message = 'interroom'
 
-    async def test_empty_message_and_uploads_wait(self):
+    async def test_empty_message_and_unknown_upload(self):
         self.assertEqual((await self.intent('send_message', activity=self.agent_id.value, chunks=[]))[:2],
                          ('refused', 'empty_message'))
         self.assertEqual((await self.intent('send_message', activity=self.agent_id.value,
                                             chunks=[{'kind': 'upload', 'upload': 'u1'}]))[:2],
-                         ('refused', 'unavailable'))
+                         ('refused', 'upload_missing'))
 
     async def test_without_right_the_recognizer_refuses(self):
         for message in self.gui_feed():

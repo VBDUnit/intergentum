@@ -10,7 +10,8 @@
 `{status, reason, text, activity}`. Объект действителен только во время вызова функции.
 
 Какой тул пары зовёт GUI (обычный или `_interroom`) — настройка `[actions]`, по умолчанию межкомнатный (решение
-архитектора 23.10)."""
+архитектора 23.10); GUI, которая не корень своей комнаты, всегда зовёт обычный (решение 24.10: её права слабые, а
+межкомнатным тулам нужно прямое сильное)."""
 from kernel.notifications import SEVERITY_WARNING
 
 from modules.gui import state
@@ -78,8 +79,11 @@ class ToolIntents:
         return outcome.status, outcome.reason, outcome.text, outcome_value(outcome)
 
     def _tool_for(self, action, plain, target=None):
-        """Тул пары по настройке `[actions]`; обычный тул чужую комнату не видит — отказ до печати."""
-        if getattr(state.SETTINGS.actions, action) == INTERROOM:
+        """Тул пары по настройке `[actions]`; межкомнатный — только у GUI-активности, которая корень своей комнаты
+        (решение архитектора 24.10: вложенной GUI — обычные тулы); обычный тул чужую комнату не видит — отказ до
+        печати."""
+        if getattr(state.SETTINGS.actions, action) == INTERROOM \
+                and self._ctx.kernel_get_activity_info_atomic(self._server.activity_id).is_root:
             return plain + '_interroom'
         if target is not None:
             room = self._ctx.kernel_get_activity_info_atomic(target).room_id
@@ -87,27 +91,46 @@ class ToolIntents:
                 raise Refused('out_of_room')
         return plain
 
-    @staticmethod
-    def _text_of(args):
-        parts = []
+    def _parts_of(self, args, command):
+        """Части сообщения окна → (текст, id загрузок). Загрузки проверяются сразу: нет или чужая — отказ до приёма
+        команды; дождаться их конца — уже в работе команды (`_attachments`)."""
+        texts_, uploads = [], []
         for chunk in args.get('chunks') or ():
             if not isinstance(chunk, dict):
                 continue
             if chunk.get('kind') == 'text':
-                parts.append(str(chunk.get('text', '')))
+                texts_.append(str(chunk.get('text', '')))
             elif chunk.get('kind') == 'upload':
-                raise Refused('unavailable')                     # мешок загрузок — Э6
-        return '\n'.join(part for part in parts if part)
+                self._server.uploads.check(chunk.get('upload'), command.session)
+                uploads.append(chunk.get('upload'))
+        return '\n'.join(part for part in texts_ if part), tuple(uploads)
+
+    async def _attachments(self, uploads, command):
+        """Чанки загрузок (дождаться конца каждой) → кортеж чанков; отказ — `Refused`."""
+        return tuple([await self._server.uploads.take(upload, command.session) for upload in uploads])
+
+    async def _call_with(self, tool, arguments, uploads, argument, command):
+        """Работа команды-тула с вложениями: дождаться загрузок → вызов с чанками за текстом; имена чанков — значением
+        аргумента-вложений (видимая форма, по одной на строку — канон подстановки чанков распознавателя)."""
+        try:
+            chunks = await self._attachments(uploads, command)
+        except Refused as refusal:
+            return REFUSED, refusal.reason, refusal.text or '', None
+        if chunks:
+            arguments = tuple(arguments) + ((argument, '\n'.join(chunk.visible_name for chunk in chunks)),)
+        outcome = await self._server.calls.run(tool, tuple(arguments), chunks)
+        return outcome.status, outcome.reason, outcome.text, outcome_value(outcome)
 
     # --- намерения ---
 
     async def send_message(self, args, command):
         target = self._contracts.activity(args.get('activity'))
-        text = self._text_of(args)
-        if not text:
+        text, uploads = self._parts_of(args, command)
+        if not text and not uploads:
             raise Refused('empty_message')
         tool = self._tool_for('send_message', 'send_message', target)
-        return self._accept(command, lambda: self._call(tool, (('target_activity_id', target.value), ('text', text))))
+        arguments = (('target_activity_id', target.value),) + ((('text', text),) if text else ())
+        return self._accept(command, lambda: self._call_with(tool, arguments, uploads, 'chunks', command))
 
     def _agents_in_zone(self):
         count = 0
@@ -118,6 +141,7 @@ class ToolIntents:
 
     async def create_agent(self, args, command):
         task = str(args.get('task') or '').strip()
+        _, uploads = self._parts_of(args, command)
         if not task:
             settings = state.SETTINGS.create_agent
             if self._agents_in_zone() > settings.empty_max:
@@ -127,7 +151,8 @@ class ToolIntents:
                 self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.empty_task_invalid', None)
                 raise Refused('bad_empty_task')
         role = state.SETTINGS.create_agent.role
-        return self._accept(command, lambda: self._call('create_agent', (('role', role), ('task', task))))
+        return self._accept(command, lambda: self._call_with('create_agent', (('role', role), ('task', task)), uploads,
+                                                             'attachments', command))
 
     async def change_language(self, args, command):
         language = str(args.get('language') or '')

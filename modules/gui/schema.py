@@ -39,6 +39,16 @@ class StreamSettings:
 class LimitsSettings:
     command_body_max: int = 1024 * 1024
     chunk_upload_max: int = 64 * 1024 * 1024
+    #: Сколько вложений всего (по объявленным размерам) может лежать в мешке одного окна (решение архитектора 24.10).
+    window_uploads_max: int = 4 * 64 * 1024 * 1024
+
+
+@dataclasses.dataclass
+class UploadsSettings:
+    """Мешок загрузок (ТЗ gui §14; ответ архитектора на В12): сколько живёт мешок ушедшей сессии и сколько команда
+    ждёт незаконченную загрузку."""
+    keep_s: int = 300
+    wait_s: int = 60
 
 
 @dataclasses.dataclass
@@ -79,7 +89,8 @@ ACTION_MODES = ('interroom', 'plain')
 @dataclasses.dataclass
 class ActionsSettings:
     """Каким из пары тулов действует GUI (решение архитектора 23.10): `interroom` — межкомнатный близнец, `plain` —
-    обычный (чужие комнаты GUI-активности не видны: горизонт комнаты закрывает их сам)."""
+    обычный (чужие комнаты GUI-активности не видны: горизонт комнаты закрывает их сам). GUI, которая не корень своей
+    комнаты, всегда зовёт обычный (решение 24.10)."""
     send_message: str = 'interroom'
     send_to_all: str = 'interroom'
 
@@ -102,6 +113,7 @@ class GuiSettings:
     server: ServerSettings = dataclasses.field(default_factory=ServerSettings)
     stream: StreamSettings = dataclasses.field(default_factory=StreamSettings)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
+    uploads: UploadsSettings = dataclasses.field(default_factory=UploadsSettings)
     feed: FeedSettings = dataclasses.field(default_factory=FeedSettings)
     menu: MenuSettings = dataclasses.field(default_factory=MenuSettings)
     create_agent: CreateAgentSettings = dataclasses.field(default_factory=CreateAgentSettings)
@@ -120,6 +132,8 @@ RANGES = (
     ('stream.write_timeout_s', 1, None),
     ('limits.command_body_max', 4 * 1024, None),
     ('limits.chunk_upload_max', 64 * 1024, None),
+    ('uploads.keep_s', 1, None),
+    ('uploads.wait_s', 1, None),
     ('feed.keep_last', 0, None),
     ('menu.state_timeout_s', 1, None),
     ('create_agent.empty_max', 0, None),
@@ -143,6 +157,8 @@ def check(settings):
     for name in ('send_message', 'send_to_all'):
         if getattr(settings.actions, name) not in ACTION_MODES:
             raise ValueError(f'настройка [actions].{name}: одно из {ACTION_MODES}')
+    if settings.limits.window_uploads_max < settings.limits.chunk_upload_max:
+        raise ValueError('настройка [limits].window_uploads_max: не меньше [limits].chunk_upload_max')
     if settings.rights.strength not in STRENGTHS:
         raise ValueError(f'настройка [rights].strength: одно из {STRENGTHS}')
     if not settings.create_agent.role:
