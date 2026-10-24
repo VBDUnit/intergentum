@@ -8,11 +8,11 @@
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "ee2d980c3179b42916a564b117781b12"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
-"docs_ru/canon/architecture/kernel/architecture_010_message.md" = "68a2676a0348fdc2b31c762702120b71"
+"docs_ru/canon/architecture/kernel/architecture_010_message.md" = "241559314ca6ea846e52978c574e9eeb"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "84fcbadccd5102b43a79e9f66b4b2716"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "bae39708bb85169c4a3a9a91c539f600"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "cdf783f0b6f1f1b8c25b08c10b2eb30a"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "4592f5fe8f770263cafbb5cb02e4464f"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "4eb6d7bb889077917407ae8d5aa8c858"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "6f980bea71ca08fbdc4d27e0dfd1c833"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "4e0831c1834d2abd2bd310e722692e06"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "35730e948f3d375f58c6d9d2e7ac2c39"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "ebb4d7eee2a164aeaf7c5a4ee793be22"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "86838aa6bac93848d20ebe45c5348489"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "c2f9633749683c00bc4d40824d5f6e25"
@@ -711,4 +711,9 @@ files = 153
 [[history]]
 date = "2026-10-24"
 verdict = "v26.96: решение архитектора 24.10 — метод пульта GUI action.run_tool → run_tool_async (060 «Пульты», П6)"
+files = 153
+
+[[history]]
+date = "2026-10-24"
+verdict = "v26.97: решение архитектора 24.10 — служебный автор universe (010 §7) и дверь ядра kernel_add_universe_message_atomic (040 §3.1); GUI без эмиттера подписывает права себе автором universe"
 files = 153
