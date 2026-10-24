@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "4eb6d7bb889077917407ae8d5aa8c858"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "6f980bea71ca08fbdc4d27e0dfd1c833"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "6d86ad71ef2136dab8b1a190fb2358cc"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "4e0831c1834d2abd2bd310e722692e06"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "ebb4d7eee2a164aeaf7c5a4ee793be22"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "86838aa6bac93848d20ebe45c5348489"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "c2f9633749683c00bc4d40824d5f6e25"
@@ -706,4 +706,9 @@ files = 153
 [[history]]
 date = "2026-10-23"
 verdict = "v26.95: решение архитектора 23.10 — права GUI на тулы модулей: .gui/rights/ в формате секции tools: файла роли, GUI склеивает их со своим [rights].tools и отдаёт roles_build_rights(rights, strong) модуля ролей, готовые сообщения кладёт в свою ленту сам (по коду модуля ролей)"
+files = 153
+
+[[history]]
+date = "2026-10-24"
+verdict = "v26.96: решение архитектора 24.10 — метод пульта GUI action.run_tool → run_tool_async (060 «Пульты», П6)"
 files = 153
