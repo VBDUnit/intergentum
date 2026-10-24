@@ -7,7 +7,7 @@
 import dataclasses
 
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
-from kernel.snapshots import BODIES_SKIP, FRAME_I, FRAME_P, CaptureInfo
+from kernel.snapshots import BODIES_LIMIT, BODIES_SKIP, FRAME_I, FRAME_P, CaptureInfo
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase, frame_records, module_state
 
 
@@ -154,6 +154,11 @@ class CaptureInfoTest(SnapshotsAsyncContractCase):
         self.assertTrue(info.through)
         self.assertEqual(info.selection, (room_id.value,))
         self.assertEqual(info.bodies, BODIES_SKIP)
+        self.assertIsNone(info.bodies_limit, 'лимит — только у политики limit')
+        limited = self.context(kernel, notifications=False, bodies=BODIES_LIMIT, bodies_limit=4096)
+        limited.capture_frame()
+        info = state.I_CALLS[-1][3]
+        self.assertEqual((info.bodies, info.bodies_limit), (BODIES_LIMIT, 4096), 'решение владельца 23.10')
         state.COUNT = 1
         plain.try_capture_p_frame()
         info = state.P_CALLS[-1][3]

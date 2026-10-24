@@ -8,6 +8,8 @@
 | microimg | documents |  |  | ready | да |  |
 | microplotlib | documents |  |  | ready | да |  |
 | microqrdetect | documents | 0.1 |  | checking | да |  |
+| patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
+| vbdisk | files | 0.14.0 | поставка vbdisk 0.14.0 (23.10.2026) | ready | да |  |
 | microimg | images |  |  | ready | да |  |
 | httpwire | inference | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | httpwire | net | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |

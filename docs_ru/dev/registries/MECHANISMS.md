@@ -231,6 +231,8 @@
 | `join_text` | `kernel/lib/settings_text.py` | Текст с переводами `\n` → байты файла в прежнем виде: BOM и стиль переводов строк как были. |
 | `toml_error_line` | `kernel/lib/settings_text.py` | Номер строки из ошибки `tomllib` («… (at line 2, column 12)»), либо `None`. |
 | `parse_toml` | `kernel/lib/settings_text.py` | `tomllib.loads` с одним типом ошибки наружу: `(значения, None)` либо `(None, (сообщение, строка))`. |
+| `edit_distance` | `kernel/lib/similarity.py` | Расстояние правки; `limit` — отсечение (больше — `limit + 1`); `transpositions` — перестановка соседних одной |
+| `similarity` | `kernel/lib/similarity.py` | Сходство `1 − расстояние / длина длинной` (0…1); ниже `threshold` точное значение не нужно — расстояние |
 | `StrictYamlError` | `kernel/lib/strict_yaml.py` | Текст вне строгого подмножества или неверная структура; `line` и `column` — с единицы. |
 | `loads` | `kernel/lib/strict_yaml.py` | Разобрать текст в список документов (пустые документы — только комментарии — опускаются). |
 | `format_pair` | `kernel/lib/strict_yaml.py` | Одна пара «ключ: значение» верхнего уровня (без завершающего перевода строки) — для сборки текста по частям. |
@@ -257,6 +259,6 @@
 | `ValidationError` | `kernel/lib/validation.py` | Значение не по схеме: `path` — путь до поля от корня (`where` вызывающего). |
 | `validate` | `kernel/lib/validation.py` | Проверить `value` по dataclass-схеме `schema`; вернуть экземпляр схемы. `where` — корень пути в ошибках. |
 | `values_equal` | `kernel/lib/values.py` | Равны ли два значения; `case_sensitive` касается только строк. |
-| `matches` | `kernel/lib/wildcards.py` | Подходит ли `text` под `pattern` целиком. |
+| `matches` | `kernel/lib/wildcards.py` | Подходит ли `text` под `pattern` целиком; `classes` — понимать классы `[...]`. |
 | `matches_any` | `kernel/lib/wildcards.py` | Подходит ли строка хотя бы под один шаблон кортежа (объединение по «или»). |
 | `check_patterns` | `kernel/lib/wildcards.py` | Проверить кортеж шаблонов: непустые строки; вернуть кортеж. |

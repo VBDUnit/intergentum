@@ -7,6 +7,7 @@
 """
 import asyncio
 import errno
+import importlib
 import os
 import unittest
 
@@ -39,7 +40,10 @@ class RegistrationStand(FilesStandCase):
             act = self.act(name)
             self.assertTrue(act.is_shadowed, name)
             self.assertEqual(act.owner, MODULE, name)
-        self.assertEqual(set(state.ACTS), {'fs.known_dir.get', 'fs.link.read'})
+        self.assertEqual(set(state.ACTS), {'fs.known_dir.get', 'fs.link.read', 'vdisk.volume.create',
+                                           'vdisk.volume.delete', 'vdisk.volume.list', 'vdisk.volume.dump',
+                                           'vdisk.volume.load', 'vdisk.volume.capture', 'vdisk.volume.restore',
+                                           'vdisk.volume.share', 'vdisk.volume.attach'})
         functions = self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)
         self.assertEqual({f.name for f in functions}, set(state.PUBLIC_FUNCTIONS))
 
@@ -97,6 +101,26 @@ class FeedStand(FilesStandCase):
 
         _value, error, _feed = await self.in_tool(scenario)
         self.assertIsInstance(error, FileNotFoundError)
+
+    async def test_stamp_of_a_feed_file_changes_on_same_length_overwrite(self):
+        """Штамп `expect` файла лентовой точки: время у него — время сообщения, а перезапись той же длины кладёт новый
+        чанк — штамп обязан стать другим (иначе «пиши, только если файл ещё такой» не заметит чужую запись)."""
+        textfile = importlib.import_module(f'modules.{MODULE}.tools.textfile')
+
+        async def scenario():
+            self.act(WRITE).run('/mnt/temp/s.txt', b'one')
+            first = textfile.stamp(self.act(INFO).run('/mnt/temp/s.txt').value, '/mnt/temp/s.txt')
+            again = textfile.stamp(self.act(INFO).run('/mnt/temp/s.txt').value, '/mnt/temp/s.txt')
+            self.act(WRITE).run('/mnt/temp/s.txt', b'two')
+            second = textfile.stamp(self.act(INFO).run('/mnt/temp/s.txt').value, '/mnt/temp/s.txt')
+            return first, again, second
+
+        value, error, _feed = await self.in_tool(scenario)
+        self.assertIsNone(error, repr(error))
+        first, again, second = value
+        self.assertEqual(first, again, 'файл не менялся — штамп тот же')
+        self.assertNotEqual(first, second)
+        self.assertEqual(first.split(':')[1], second.split(':')[1], 'размер тот же — различает отпечаток чанка')
 
     async def test_temp_and_results(self):
         async def scenario():

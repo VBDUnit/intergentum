@@ -433,6 +433,18 @@ class ModuleContext:
     def kernel_generate_tool_call_text_atomic(self, tool_name, arguments, *, payload=None):
         return self._invoke(self._kernel.kernel_generate_tool_call_text_atomic, tool_name, arguments, payload=payload)
 
+    @atomic_door
+    def kernel_match_wildcard_atomic(self, pattern, text, *, case_sensitive=True, classes=False):
+        return self._invoke(self._kernel.kernel_match_wildcard_atomic, pattern, text, case_sensitive=case_sensitive, classes=classes)
+
+    @atomic_door
+    def kernel_edit_distance_atomic(self, left, right, *, limit=None, transpositions=False):
+        return self._invoke(self._kernel.kernel_edit_distance_atomic, left, right, limit=limit, transpositions=transpositions)
+
+    @atomic_door
+    def kernel_string_similarity_atomic(self, left, right, *, threshold=0.0, transpositions=False):
+        return self._invoke(self._kernel.kernel_string_similarity_atomic, left, right, threshold=threshold, transpositions=transpositions)
+
     @non_atomic_door
     def kernel_parse_strict_yaml_non_atomic(self, text):
         return self._invoke(self._kernel.kernel_parse_strict_yaml_non_atomic, text)
@@ -1215,6 +1227,14 @@ class ModuleContext:
     @atomic_door
     def kernel_effector_exists_atomic(self, name):
         return self._invoke(self._kernel.multimodal.kernel_effector_exists_atomic, name)
+
+    @non_atomic_door
+    def kernel_detect_content_type_or_ambiguity_non_atomic(self, chunk, extension=None):
+        return self._invoke(self._kernel.multimodal.kernel_detect_content_type_or_ambiguity_non_atomic, chunk, extension)
+
+    @async_door
+    async def kernel_detect_content_type_or_ambiguity_async(self, chunk, extension=None):
+        return await self._invoke_async(self._kernel.multimodal.kernel_detect_content_type_or_ambiguity_async, chunk, extension)
 
     @atomic_door
     def kernel_find_effectors_atomic(self, pattern, max_results=1):

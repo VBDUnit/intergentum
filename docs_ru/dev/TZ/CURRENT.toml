@@ -6,4 +6,4 @@
 
 [session]
 area = "modules"                                  # модуль net: уборка под расширение, DEVELOPING.md
-tz = "module_net"                                 # ТЗ модуля net, §8 «Soak»
+tz = "module_net"                                 # ТЗ модуля net (слияние с main: модуль файлов)
