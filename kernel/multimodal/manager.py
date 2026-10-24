@@ -24,6 +24,7 @@ from kernel.events import EventPayload, declare_operation_events
 from kernel.lib import wildcards
 from kernel.lib.type_hints import normalize_type_hint
 from kernel.multimodal.chain import EffectorChain
+from kernel.multimodal.detection import ContentTypeDetector
 from kernel.multimodal.errors import (EffectorChainError, EffectorExecutionError, EffectorInUseError,
                                       EffectorNotRegisteredError, EffectorRegistrationError)
 from kernel.multimodal.execution import EffectorExecution
@@ -73,6 +74,7 @@ class KernelMultimodalManager(KernelSubsystem):
         #: `KernelLock`; кеш маршрутов и бинарный кеш токенов принимают запись только своего поколения.
         self.generation = Atomic(0)
         self.tokens = TokenCounter(self)
+        self.detection = ContentTypeDetector(self)
 
     # --- сборка ---
 
@@ -386,6 +388,17 @@ class KernelMultimodalManager(KernelSubsystem):
     def estimate_text_tokens(self, text, *, estimator=None, upper_bound=False):
         """Примерные токены строки оценщиком менеджера."""
         return self.tokens.estimate_text(text, estimator=estimator, upper_bound=upper_bound)
+
+    # --- распознавание типа (арх 043 §7а; неатомарная и асинхронная: опрашивают анализаторы) ---
+
+    def kernel_detect_content_type_or_ambiguity_non_atomic(self, chunk, extension=None):
+        """Тип бинарного чанка по анализаторам `analyzer_*_is_content`, отвечающим синхронно; `extension` решает спор
+        форматов. → `ContentTypeDetection` (подсказка или `None`, кандидаты, неоднозначность)."""
+        return self.detection.detect(chunk, extension)
+
+    async def kernel_detect_content_type_or_ambiguity_async(self, chunk, extension=None):
+        """То же всеми анализаторами распознавания — синхронными и асинхронными."""
+        return await self.detection.detect_async(chunk, extension)
 
     @atomic_operation('multimodal.normalize_type_hint')
     def kernel_normalize_type_hint_atomic(self, hint):

@@ -4,7 +4,9 @@
 
 Обёртка акта — внутренняя среда: контекст действия, функции ядра, ленты; внешнего мира и карантина нет. На каждый путь:
 рендер `{{global.*}}` → очистка текстом (`kernel_sanitize_path_atomic`) → ветки по порядку: **(1) лентовые точки**
-(операция целиком здесь, над лентой; тело акта не зовётся) → **(2) виртуальные диски** (заход 3) → **(3) каталоги-
+(операция целиком здесь, над лентой; тело акта не зовётся) → **(2) виртуальные диски** (видимый вызывающему
+том: гейты `virtual_drives_only` и `deny_dot_write`, тело затеняющего с адресом тома — FAT32 в разделяемой памяти,
+`acts/vdisk.py`) → **(3) каталоги-
 алиасы** чужих модулей (резолвер → реальный путь) → **(4) реальный путь**: гейты (`virtual_drives_only`,
 `[real_fs].deny_real`, `[safety].deny_dot_write` у пишущих) → тело затеняющего (`acts/shadow.py`), которое зовёт
 ОРИГИНАЛ ядра целиком — с его обёрткой (защита своп-файлов и файлов под блоками-ссылками цела).
@@ -17,7 +19,7 @@ import dataclasses
 from kernel.acts import names as act_names
 from kernel.acts.errors import ActRefusedTypeError
 from kernel.render import RULES_PARAMETERS
-from modules.files import feed, os_errors, state
+from modules.files import feed, os_errors, state, vdisk_address, vdisks
 
 READ = 'read'
 WRITE = 'write'
@@ -107,10 +109,13 @@ def base_name(name):
 
 @dataclasses.dataclass(frozen=True)
 class Target:
-    """Куда ведёт путь: лентовая точка (`place`) либо реальный путь (`path` — после рендера и алиаса)."""
+    """Куда ведёт путь: лентовая точка (`place`), виртуальный том (`volume` и путь внутри `inner`) либо реальный путь
+    (`path` — после рендера и алиаса)."""
     path: object
     clean: str | None
     place: object = None
+    volume: object = None
+    inner: str | None = None
 
 
 def normalize(path):
@@ -147,11 +152,15 @@ def _alias(clean):
 
 def target_of(path):
     rendered, clean = normalize(path)
+    if clean is not None:
+        place = feed.place_of(clean, path)
+        if place is not None:
+            return Target(rendered, clean, place)
+    hit = vdisks.locate(rendered if clean is None else clean)
+    if hit is not None:
+        return Target(rendered, clean, volume=hit[0], inner=hit[1])
     if clean is None:
         return Target(rendered, None)
-    place = feed.place_of(clean, path)
-    if place is not None:
-        return Target(rendered, clean, place)
     resolved = _alias(clean)
     if resolved is not None:
         _rendered, real_clean = normalize(resolved)
@@ -172,6 +181,15 @@ def gate_real(target, mutating):
     if state.VIRTUAL_ONLY.get() is not None or state.SETTINGS.real_fs.deny_real:
         raise os_errors.denied(target.path)
     if mutating and state.SETTINGS.safety.deny_dot_write and target.clean is not None and _dot_folder(target.clean):
+        raise os_errors.denied(target.path)
+
+
+def gate_volume(target, mutating):
+    """Гейты ветки тома: «только виртуальные» с именем диска пускает только на этот диск; запись в папки на точку."""
+    only = state.VIRTUAL_ONLY.get()
+    if isinstance(only, str) and vdisks.by_name(only) is not target.volume:
+        raise os_errors.denied(target.path)
+    if mutating and state.SETTINGS.safety.deny_dot_write and _dot_folder(target.inner.lstrip('/') or '.'):
         raise os_errors.denied(target.path)
 
 
@@ -403,11 +421,50 @@ def _route(spec, args):
         targets.append(target)
         new_args[position] = target.path
     feeds = [target for target in targets if target.place is not None]
+    volumes = [target for target in targets if target.volume is not None]
+    if volumes:
+        if len(volumes) != len(targets) or len({target.volume.mount for target in volumes}) != 1:
+            return 'mixed', targets, tuple(new_args)
+        return 'vdisk', targets, tuple(new_args)
     if not feeds:
         return 'real', targets, tuple(new_args)
     if len(feeds) != len(targets):
         return 'mixed', targets, tuple(new_args)
     return 'feed', targets, tuple(new_args)
+
+
+def _shown(error, targets):
+    """Ошибка тела тома — с путём, как его написал вызывающий (тело знает только путь внутри тома)."""
+    if isinstance(error, OSError) and error.errno is not None:
+        shown = type(error)(error.errno, error.strerror, targets[0].path)
+        return shown
+    return error
+
+
+def _volume_call(call_body, spec, args, targets):
+    try:
+        return call_body(*_volume_args(spec, args, targets))
+    except OSError as error:
+        raise _shown(error, targets) from None
+
+
+async def _volume_call_async(call_body, spec, args, targets):
+    try:
+        return await call_body(*_volume_args(spec, args, targets))
+    except OSError as error:
+        raise _shown(error, targets) from None
+
+
+def _volume_args(spec, args, targets):
+    """Аргументы тела для ветки тома: пути → адреса тома (`vdisk_address`) с операцией акта; гейты тома."""
+    operation = spec[0]
+    if operation == UNSUPPORTED:
+        raise os_errors.not_supported(args[0])
+    gate_volume(targets[0], _mutating(spec, args))
+    new_args = list(args)
+    for position, target in zip(spec[1], targets):
+        new_args[position] = vdisk_address.encode(operation, target.volume.library, target.inner)
+    return tuple(new_args)
 
 
 def _parent_of_points(operation, targets):
@@ -467,6 +524,8 @@ def make_wrapper(name):
             branch, targets, body_args = _route(spec, args)
             if branch == 'feed':
                 return await feed_async(operation, targets, args, raise_external_touched)
+            if branch == 'vdisk':
+                return await _volume_call_async(call_body, spec, args, targets)
             if branch == 'mixed':
                 raise os_errors.cross_device(args[0], args[1])
             for target in targets:
@@ -486,6 +545,8 @@ def make_wrapper(name):
         branch, targets, body_args = _route(spec, args)
         if branch == 'feed':
             return feed_sync(operation, targets, args, raise_external_touched)
+        if branch == 'vdisk':
+            return _volume_call(call_body, spec, args, targets)
         if branch == 'mixed':
             raise os_errors.cross_device(args[0], args[1])
         for target in targets:

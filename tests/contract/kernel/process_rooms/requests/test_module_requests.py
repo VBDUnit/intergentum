@@ -15,7 +15,7 @@ from kernel.channels.errors import ReplyError, RequestError, RequestHandlerError
 from kernel.channels.kinds import SCOPE_ROOT, SCOPE_TREE, SCOPE_WORLD
 from kernel.channels.requests import RequestOutcome
 from kernel.notifications import SEVERITY_INFO
-from tests.contract.kernel.process_rooms.requests._support import (RequestsAsyncContractCase, as_module, identity,
+from tests.contract.kernel.process_rooms.requests._support import (PROTOCOL_NATIVE, RequestsAsyncContractCase, as_module, identity,
                                                                    is_reply, is_request, reply_to, report, request)
 
 A = identity(201)
@@ -141,3 +141,24 @@ class ModuleRequestHandlersTest(RequestsAsyncContractCase):
         with as_module('alpha'):
             with self.assertRaises(RequestError):
                 await self.channels.kernel_request_module_async('world_lock.freeze', None, scope=SCOPE_TREE, deadline=1.0)
+
+    async def test_root_scope_runs_locally_at_the_root(self):
+        """Решение владельца 23.10: модулю доступен охват «корень» — головной процесс дерева; у корня запрос
+        исполняется обработчиком модуля у себя."""
+        with as_module('alpha'):
+            self.channels.kernel_register_request_handler_atomic('alpha.head', echo_handler)
+            outcome = await self.channels.kernel_request_module_async('alpha.head', 7, scope=SCOPE_ROOT, deadline=1.0)
+        self.assertEqual(outcome.replies, {self.channels.world_identity: {'echo': 7, 'kind': 'alpha.head'}})
+
+
+class ModuleRootScopeFromChildTest(RequestsAsyncContractCase):
+    async def test_root_scope_goes_up_from_a_child(self):
+        """У ребёнка запрос модуля охватом «корень» уходит вверх, без адресата; ответ корня — в итоге."""
+        child, up = self.make_requests_kernel(uplink=PROTOCOL_NATIVE)
+        with as_module('alpha'):
+            task = asyncio.ensure_future(child.channels.kernel_request_module_async('alpha.head', 8, scope=SCOPE_ROOT,
+                                                                                  deadline=1.0))
+        unit = await up.next_unit_async(lambda unit: is_request(unit, 'alpha.head'))
+        self.assertEqual((unit.value.scope, unit.value.target, unit.value.payload), (SCOPE_ROOT, None, 8))
+        up.send_object(reply_to(unit.value, A, result='root-ok'))
+        self.assertEqual((await task).replies, {A: 'root-ok'})

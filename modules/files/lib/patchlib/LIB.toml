@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "patchlib"
+version = "0.2.1"
+source_repo = "поставка patchlib 0.2.1 (23.10.2026)"
+source_commit = ""
+status = "ready"
+mirrors = []
+binary_paths = []

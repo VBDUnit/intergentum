@@ -436,6 +436,8 @@ BASE64_IDENTIFIER_FILES = (
     # (RFC 2397, base64) — там он неизбежен; внутри системы байты по-прежнему байтами (концепт 075: «бинарный чанк
     # замещается заглушкой … либо, до настраиваемого порога, data-URI»).
     ('kernel/transport/text_protocol.py', 'concept_075_stdio_protocol (текстовый протокол: data-URI бинарного чанка для чужой программы)'),
+    # Кодеки base-N ядра: единственное место системы, где модули получают base-N, — двери ядра поверх этой либы.
+    ('kernel/lib/base_codecs.py', 'architecture_040_kernel §6.3 «Кодеки base-N» (утилита ядра; модулям — двери)'),
 )
 
 
@@ -504,7 +506,10 @@ def _check_license_header(unit):
 
 #: Прямой доступ к сегменту глобальных переменных мимо актов `global.var.*` (навык `globals-manager`, догма 1:
 #: разделяемая память — внешняя среда). Межпроцессные примитивы «по имени» и хранилище живут в поставщике актов
-#: (`kernel/acts/builtin/global/`) и в `sync/`; из остального ядра и из модулей — только акты.
+#: (`kernel/acts/builtin/global/`) и в `sync/`; из остального ядра и из модулей — только акты. Тела актов модуля
+#: (`modules/<модуль>/acts/**`) — сами акты: разделяемая память в них законна, как остальной внешний мир (решение
+#: владельца 23.10: дверь хоста либы виртуальных дисков); глобальные переменные ядра они по-прежнему не трогают —
+#: хранилище `kernel.acts.builtin.global` закрыто и им.
 SRC_GLOBALS = 'globals-manager §1 догма 1 / architecture_040_kernel §5.2 (глобальные — только актами global.var.*)'
 GLOBALS_SEGMENT_MODULES = ('sync.shared_memory',)
 GLOBALS_STORE_PACKAGE = 'kernel.acts.builtin.global'
@@ -513,6 +518,8 @@ GLOBALS_STORE_PACKAGE = 'kernel.acts.builtin.global'
 def _check_globals_segment(unit):
     out = []
     for node, name in _imports(unit.tree):
+        if unit.module_act_body:
+            break
         if any(name == module or name.startswith(module + '.') for module in GLOBALS_SEGMENT_MODULES):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_GLOBALS_SEGMENT, f'import {name}'))
     for node in _calls(unit.tree):

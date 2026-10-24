@@ -9,7 +9,7 @@
 import os
 import unittest
 
-from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from tests._support.frames import as_module
 from tests.stand.files._support import MODULE, FilesStandCase
 
@@ -20,6 +20,18 @@ DECLARED = {
     'register_virtual_alias': FUNCTION_ATOMIC,
     'unregister_virtual_alias': FUNCTION_ATOMIC,
 }
+#: Бинарные (арх §8): синхронная форма — долгая, `_async` — асинхронная.
+BINARY = ('read_binary_file_pf', 'write_binary_file_pf', 'append_binary_file_pf', 'edit_binary_file_pf',
+          'search_binary_file_pf', 'calculate_file_hash_pf', 'get_file_encoding_pf', 'check_binary_filled_pf',
+          'detect_binary_content_type_pf')
+DECLARED.update({name: FUNCTION_NON_ATOMIC for name in BINARY})
+DECLARED.update({name + '_async': FUNCTION_ASYNC for name in BINARY})
+#: Виртуальные диски (арх §8): создание и снос без сохранения — долгие синхронные, остальное — асинхронные.
+DECLARED.update({'vdisk_create_pf': FUNCTION_NON_ATOMIC, 'vdisk_create_pf_async': FUNCTION_ASYNC,
+                 'vdisk_delete_pf': FUNCTION_NON_ATOMIC,
+                 'vdisk_delete_pf_async': FUNCTION_ASYNC, 'vdisk_dump_pf': FUNCTION_ASYNC,
+                 'vdisk_load_pf': FUNCTION_ASYNC, 'vdisk_copy_in_pf': FUNCTION_ASYNC,
+                 'vdisk_copy_out_pf': FUNCTION_ASYNC})
 
 
 class PublicFunctionsStand(FilesStandCase):
@@ -110,3 +122,84 @@ class PublicFunctionsStand(FilesStandCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BinaryPublicFunctionsTest(FilesStandCase):
+    async def test_round_trip_both_forms(self):
+        path = os.path.join(self.workspace, 'pf_round.bin')
+        data = bytes(range(256)) * 10
+        with open(path, 'wb') as handle:
+            handle.write(data)
+        modules = self.kernel.modules
+        classes = {item.name: item.function_class for item in modules.kernel_get_module_public_functions_atomic('files')}
+        self.assertEqual(classes['read_binary_file_pf'], FUNCTION_NON_ATOMIC)
+        self.assertEqual(classes['read_binary_file_pf_async'], FUNCTION_ASYNC)
+        with as_module('tester'):
+            chunk = modules.kernel_call_module_function_non_atomic('files', 'read_binary_file_pf', path)
+            self.assertEqual(chunk.visible_name, 'pf_round.bin')
+            again = await modules.kernel_call_module_function_async('files', 'read_binary_file_pf_async', path)
+            self.assertEqual(bytes(await again.read_all_async()), data)
+            copy = os.path.join(self.workspace, 'pf_copy.bin')
+            await modules.kernel_call_module_function_async('files', 'write_binary_file_pf_async', again, copy)
+            with self.assertRaises(FileExistsError):
+                await modules.kernel_call_module_function_async('files', 'write_binary_file_pf_async', again, copy)
+            self.assertEqual(modules.kernel_call_module_function_non_atomic(
+                'files', 'calculate_file_hash_pf', copy, 'crc32'),
+                await modules.kernel_call_module_function_async('files', 'calculate_file_hash_pf_async', path, 'crc32'))
+            hits = modules.kernel_call_module_function_non_atomic('files', 'search_binary_file_pf', copy, b'\x10\x11', 3)
+            self.assertEqual(hits, [16, 272, 528])
+            self.assertEqual(modules.kernel_call_module_function_non_atomic('files', 'get_file_encoding_pf', copy),
+                             'binary')
+            self.assertFalse(modules.kernel_call_module_function_non_atomic('files', 'check_binary_filled_pf', copy))
+
+
+class DiskPublicFunctionsTest(FilesStandCase):
+    """Публичные функции дисков (арх §8): создать, скопировать дерево внутрь и наружу обычными файловыми актами,
+    образ чанком и файлом, поднять из образа, снести."""
+
+    def sync(self, function, *args, **kwargs):
+        with as_module('tester'):
+            return self.kernel.modules.kernel_call_module_function_non_atomic(MODULE, function, *args, **kwargs)
+
+    async def run_async(self, function, *args, **kwargs):
+        with as_module('tester'):
+            return await self.kernel.modules.kernel_call_module_function_async(MODULE, function, *args, **kwargs)
+
+    async def test_create_copy_dump_load_delete(self):
+        source = os.path.join(self.workspace, 'pf_tree')
+        os.makedirs(os.path.join(source, 'sub'), exist_ok=True)
+        for relative, data in (('a.txt', b'alpha'), ('sub/b.txt', b'beta')):
+            with open(os.path.join(source, relative), 'wb') as handle:
+                handle.write(data)
+        with self.assertRaises(BlockingIOError):
+            self.sync('vdisk_create_pf', '/pf', '4MB', 'global')        # глобальный — у головного процесса
+        summary = await self.run_async('vdisk_create_pf_async', '/pf', '4MB', 'global')
+        self.assertEqual((summary['mount'], summary['shading']), ('/pf', False))
+        seen = []
+        copied = await self.run_async('vdisk_copy_in_pf', source, '/pf/tree', lambda done, total: seen.append(done))
+        self.assertEqual((copied, seen[-1]), (9, 9))
+        with self.assertRaises(ValueError):
+            await self.run_async('vdisk_copy_in_pf', '/pf/tree', source)             # направление — с диска внутрь нет
+        back = os.path.join(self.workspace, 'pf_back')
+        await self.run_async('vdisk_copy_out_pf', '/pf/tree', back)
+        with open(os.path.join(back, 'sub', 'b.txt'), 'rb') as handle:
+            self.assertEqual(handle.read(), b'beta')
+        chunk = await self.run_async('vdisk_dump_pf', '/pf', None, False, False, 'key')
+        self.assertEqual(chunk.visible_name, 'pf.vbdump')
+        image = await self.run_async('vdisk_dump_pf', '/pf', os.path.join(self.workspace, 'pf.img'), True)
+        self.assertTrue(image.endswith('pf.img'))
+        with self.assertRaises(BlockingIOError):
+            self.sync('vdisk_delete_pf', '/pf')
+        self.assertTrue(await self.run_async('vdisk_delete_pf_async', '/pf'))
+        with self.assertRaises(ValueError):
+            await self.run_async('vdisk_load_pf', chunk, '/again', 'key', 'global')
+        owner = self.root.value
+        self.assertEqual(await self.run_async('vdisk_load_pf', chunk, '/again', 'key', 'private', owner), '/again')
+        self.assertEqual(await self.run_async('vdisk_load_pf', image, '/third', None, 'private', owner), '/third')
+
+        async def read_both():
+            act = self.kernel.acts.kernel_get_act_atomic('fs.file.read')
+            return [act.run(f'{name}/tree/a.txt').value for name in ('/again', '/third')]
+        value, error, _feed = await self.in_tool(read_both)
+        self.assertIsNone(error, repr(error))
+        self.assertEqual(value, [b'alpha', b'alpha'], 'приватные диски хозяина видны его тулу')

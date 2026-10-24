@@ -402,8 +402,48 @@ class ModuleContext:
         return self._invoke(self._kernel.kernel_detect_text_encoding_non_atomic, sample)
 
     @atomic_door
+    def kernel_random_bytes_atomic(self, count):
+        return self._invoke(self._kernel.kernel_random_bytes_atomic, count)
+
+    @atomic_door
+    def kernel_random_below_atomic(self, bound):
+        return self._invoke(self._kernel.kernel_random_below_atomic, bound)
+
+    @atomic_door
+    def kernel_random_float_atomic(self):
+        return self._invoke(self._kernel.kernel_random_float_atomic)
+
+    @non_atomic_door
+    def kernel_encode_base_non_atomic(self, data, scheme, **options):
+        return self._invoke(self._kernel.kernel_encode_base_non_atomic, data, scheme, **options)
+
+    @non_atomic_door
+    def kernel_decode_base_non_atomic(self, text, scheme, **options):
+        return self._invoke(self._kernel.kernel_decode_base_non_atomic, text, scheme, **options)
+
+    @non_atomic_door
+    def kernel_create_base_encoder_non_atomic(self, scheme, **options):
+        return self._invoke(self._kernel.kernel_create_base_encoder_non_atomic, scheme, **options)
+
+    @non_atomic_door
+    def kernel_create_base_decoder_non_atomic(self, scheme, **options):
+        return self._invoke(self._kernel.kernel_create_base_decoder_non_atomic, scheme, **options)
+
+    @atomic_door
     def kernel_generate_tool_call_text_atomic(self, tool_name, arguments, *, payload=None):
         return self._invoke(self._kernel.kernel_generate_tool_call_text_atomic, tool_name, arguments, payload=payload)
+
+    @atomic_door
+    def kernel_match_wildcard_atomic(self, pattern, text, *, case_sensitive=True, classes=False):
+        return self._invoke(self._kernel.kernel_match_wildcard_atomic, pattern, text, case_sensitive=case_sensitive, classes=classes)
+
+    @atomic_door
+    def kernel_edit_distance_atomic(self, left, right, *, limit=None, transpositions=False):
+        return self._invoke(self._kernel.kernel_edit_distance_atomic, left, right, limit=limit, transpositions=transpositions)
+
+    @atomic_door
+    def kernel_string_similarity_atomic(self, left, right, *, threshold=0.0, transpositions=False):
+        return self._invoke(self._kernel.kernel_string_similarity_atomic, left, right, threshold=threshold, transpositions=transpositions)
 
     @non_atomic_door
     def kernel_parse_strict_yaml_non_atomic(self, text):
@@ -1187,6 +1227,14 @@ class ModuleContext:
     @atomic_door
     def kernel_effector_exists_atomic(self, name):
         return self._invoke(self._kernel.multimodal.kernel_effector_exists_atomic, name)
+
+    @non_atomic_door
+    def kernel_detect_content_type_or_ambiguity_non_atomic(self, chunk, extension=None):
+        return self._invoke(self._kernel.multimodal.kernel_detect_content_type_or_ambiguity_non_atomic, chunk, extension)
+
+    @async_door
+    async def kernel_detect_content_type_or_ambiguity_async(self, chunk, extension=None):
+        return await self._invoke_async(self._kernel.multimodal.kernel_detect_content_type_or_ambiguity_async, chunk, extension)
 
     @atomic_door
     def kernel_find_effectors_atomic(self, pattern, max_results=1):
