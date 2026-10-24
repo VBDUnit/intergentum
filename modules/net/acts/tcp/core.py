@@ -3,53 +3,31 @@
 """Обвязка сокетов TCP (арх net §10 «net.tcp.*»; ТЗ модуля net §6.5 «TCP»): сырые байты без протокола — соединение
 (исходящее или принятое), слушатель с потоком приёма, итераторы входящих и чтения.
 
-Модель — как у HTTP (ТЗ §6.2): блокирующие сокеты stdlib; поток приёма слушателя — поток слоя `sync/`; чтение и
-запись соединения — шаги в пуле (`run_blocking`) от тела акта. Вечного ожидания нет: сокет ждёт квантами
-`SOCKET_QUANTUM` и между квантами проверяет «соединение живо» и срок молчания. Закрыть из другого потока —
-`shutdown`: читающий просыпается сразу. Сроки — по часам ОС: это сроки внешнего мира (арх net §8б)."""
+Модель и обвязка сокета — общие для доменов (`acts/sockets.py`): поток приёма слушателя — поток слоя `sync/`;
+чтение и запись соединения — шаги в пуле (`run_blocking`) от тела акта."""
 import socket
-import time
 
 from kernel.acts.errors import ActRefusedValueError
-from modules.net.acts.resources import IDLE_QUANTUM
-from sync.atomic import Atomic
+from modules.net.acts import sockets
+from modules.net.acts.resource import (IDLE_QUANTUM, ROLE_INCOMING, ROLE_OUTGOING, ListenerResource,
+                                       Resource)
 from sync.base import holders_alive_sanity
 from sync.locks import Lock
 from sync.mailbox import Mailbox
 from sync.threads import spawn_thread
 
-#: Квант ожидания сокета, с: между квантами — проверка «живо» и срока; полсекунды — закрытие замечается быстро, а
-#: простой почти не стоит процессора.
-SOCKET_QUANTUM = 0.5
-#: Порция чтения: 64 КБ — окно чтения сокета без лишних копий.
-PIECE = 0x10000
-
-
-def _shutdown(sock):
-    try:
-        sock.shutdown(socket.SHUT_RDWR)
-    except OSError:
-        pass                                             # уже разорван — будить некого
-    try:
-        sock.close()
-    except OSError:
-        pass
-
-
-class TcpConnection:
+class TcpConnection(Resource):
     """Соединение: чтение порциями, запись целиком, закрытие из любого потока. `idle_timeout` — срок молчания на
     операцию (0 — без срока: ожидание квантами, пока соединение живо)."""
 
-    kind = 'tcp'
+    domain = 'tcp'
 
     def __init__(self, hub, sock, peer, idle_timeout, owner_module, owner_activity, listener=None):
-        self.hub = hub
-        self.id = hub.next_id('tcp')
+        super().__init__(hub, 'tcp', owner_module, owner_activity)
+        self.role = ROLE_INCOMING if listener is not None else ROLE_OUTGOING
         self.sock = sock
         self.peer = peer
         self.idle_timeout = idle_timeout
-        self.owner_module = owner_module
-        self.owner_activity = owner_activity
         self.listener = listener
         self.closed = False
         self.reading = False
@@ -73,28 +51,11 @@ class TcpConnection:
         try:
             if self.eof:
                 return b'', True
-            started = time.monotonic()
-            self.sock.settimeout(SOCKET_QUANTUM)
-            while True:
-                try:
-                    data = self.sock.recv(PIECE)
-                except (TimeoutError, socket.timeout):
-                    if self.closed:
-                        raise ConnectionAbortedError('соединение закрыто, пока шло чтение') from None
-                    if self.idle_timeout and time.monotonic() - started > self.idle_timeout:
-                        raise TimeoutError(f'собеседник молчит дольше {self.idle_timeout} с') from None
-                    continue
-                except OSError:
-                    if self.closed:
-                        raise ConnectionAbortedError('соединение закрыто, пока шло чтение') from None
-                    raise
-                if not data:
-                    if self.closed:
-                        # Закрыли мы сами: `shutdown` своего сокета будит чтение «концом» — это не конец передачи.
-                        raise ConnectionAbortedError('соединение закрыто, пока шло чтение')
-                    self.eof = True
-                    return b'', True
-                return data, False
+            data = sockets.receive(self.sock, closed=lambda: self.closed, idle_timeout=self.idle_timeout)
+            if not data:
+                self.eof = True
+                return b'', True
+            return data, False
         finally:
             with self._held():
                 self.reading = False
@@ -117,7 +78,7 @@ class TcpConnection:
             if self.closed:
                 return
             self.closed = True
-        _shutdown(self.sock)
+        sockets.close(self.sock)
         self.hub.remove(self)
         if self.listener is not None:
             self.listener.forget(self)
@@ -125,28 +86,20 @@ class TcpConnection:
     force_close = close
 
 
-class TcpListener:
+class TcpListener(ListenerResource):
     """Слушатель: сокет, поток приёма, очередь принятых соединений потребителю."""
 
-    kind = 'tcp'
+    domain = 'tcp'
 
     def __init__(self, hub, sock, address, port, numbers, max_connections, owner_module, owner_activity):
-        self.hub = hub
-        self.id = hub.next_id('tcp-listener')
+        super().__init__(hub, 'tcp-listener', address, port, owner_module, owner_activity)
         self.sock = sock
-        self.address = address
-        self.port = port
         self.numbers = numbers
         self.max_connections = max_connections
-        self.owner_module = owner_module
-        self.owner_activity = owner_activity
-        self.tls = None
         self.incoming = Mailbox(f'net.tcp.{self.id}.incoming', quantum=IDLE_QUANTUM)
         self.connections = {}
         self._connections_lock = Lock(f'net.tcp.{self.id}.connections', floor_check=False)
-        self.closed = False
         self.died = None
-        self.limit_total = Atomic(0)
         self.thread = None
 
     def alive(self):
@@ -168,7 +121,7 @@ class TcpListener:
                 self.hub.connections.decrement()
 
     def _accept_loop(self):
-        self.sock.settimeout(SOCKET_QUANTUM)
+        self.sock.settimeout(sockets.SOCKET_QUANTUM)
         while not self.closed:
             try:
                 client, peer = self.sock.accept()
@@ -188,7 +141,7 @@ class TcpListener:
         if over:
             self.hub.connections.decrement()
             self.limit_total.increment()
-            _shutdown(client)                            # сверх потолка — закрыть сразу (протокола нет, ответить нечем)
+            sockets.close(client)                    # сверх потолка — закрыть сразу (протокола нет, ответить нечем)
             return
         connection = TcpConnection(self.hub, client, (peer[0], peer[1]), self.numbers['idle_timeout'],
                                    self.owner_module, self.owner_activity, listener=self)
@@ -201,7 +154,7 @@ class TcpListener:
         """Перестать принимать; принятые и отданные соединения живут дальше (их владелец — тот же, сторож утечек
         закроет их с ним); принятые, но никому не отданные — закрываются."""
         self.closed = True
-        _shutdown(self.sock)
+        sockets.close(self.sock)
         self.incoming.wake()
         self.hub.remove(self)
         for _took, connection in iter(self.incoming.try_take, (False, None)):

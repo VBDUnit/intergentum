@@ -35,12 +35,20 @@ TEXTS = {
                        'en': 'module {module}, tool run {activity}'},
     'status_header': {'ru': 'слушателей: {count}', 'en': 'listeners: {count}'},
     'status_none': {'ru': 'слушателей нет', 'en': 'no listeners'},
-    'status_totals': {'ru': 'входящих соединений всего: {connections} · открытых ответов клиента: {responses} · '
-                            'исходящих соединений TCP: {tcp} · веб-сокетов: {ws} · соединений в пуле клиента: {pool}',
-                      'en': 'incoming connections in total: {connections} · open client responses: {responses} · '
-                            'outgoing TCP connections: {tcp} · WebSockets: {ws} · client pool connections: {pool}'},
+    'status_totals': {'ru': 'входящих соединений всего: {connections} · соединений в пуле клиента: {pool}',
+                      'en': 'incoming connections in total: {connections} · client pool connections: {pool}'},
+    'status_open': {'ru': '{label}: {count}', 'en': '{label}: {count}'},
 }
+#: Подписи доменов и строк «домен.роль» снимка; домен без подписи показывается своим именем (новый домен не ломает
+#: вывод — подпись ему добавляется сюда, `modules/net/DEVELOPING.md`).
 DOMAINS = {'http_server': 'HTTP', 'tcp': 'TCP'}
+OPEN_LABELS = {
+    'http_client.response': {'ru': 'открытых ответов клиента HTTP', 'en': 'open HTTP client responses'},
+    'tcp.outgoing': {'ru': 'исходящих соединений TCP', 'en': 'outgoing TCP connections'},
+    'tcp.incoming': {'ru': 'принятых соединений TCP', 'en': 'accepted TCP connections'},
+    'ws.outgoing': {'ru': 'веб-сокетов, открытых нами', 'en': 'WebSockets we opened'},
+    'ws.incoming': {'ru': 'веб-сокетов, принятых сервером', 'en': 'WebSockets accepted by the server'},
+}
 
 
 def _language():
@@ -88,8 +96,11 @@ async def get_net_status(context=None):
     listeners = found['listeners']
     lines = [text('status_header', count=len(listeners)) if listeners else text('status_none')]
     lines += [f'- {_listener_text(row)}' for row in listeners]
-    lines.append(text('status_totals', connections=found['connections'], responses=found['client_responses'],
-                      tcp=found['outgoing_tcp'], ws=found['websockets'], pool=found['pool_idle']))
+    language = _language()
+    for key, count in found['open'].items():
+        label = OPEN_LABELS.get(key, {})
+        lines.append(text('status_open', label=label.get(language) or label.get(DEFAULT_LANGUAGE) or key, count=count))
+    lines.append(text('status_totals', connections=found['connections'], pool=found['pool_idle']))
     return '\n'.join(lines)
 
 

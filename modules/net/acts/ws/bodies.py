@@ -13,7 +13,7 @@ import time
 import urllib.parse
 
 from kernel.acts.errors import ActRefusedTypeError, ActRefusedValueError
-from modules.net.acts import resources
+from modules.net.acts import resources, sockets
 from modules.net.acts.client import bodies as client_bodies
 from modules.net.acts.client import core as client_core
 from modules.net.acts.server.core import Session
@@ -172,20 +172,10 @@ async def recv_begin(ws_talon, *, quarantine):
     return quarantine.issue_talon(WsIterator(ws))
 
 
-async def _step(ws, fn, *args, sanity):
-    """Шаг в пуле; веб-сокет закрыли, пока шаг шёл (дедлайна нет — ждём, пока живо), — «закрыт», как у сокета."""
-    try:
-        return await run_blocking(fn, *args, sanity=sanity, quantum=resources.IDLE_QUANTUM)
-    except WaitExhaustedError:
-        if not ws.alive():
-            raise ConnectionAbortedError('веб-сокет закрыт, пока шёл шаг') from None
-        raise
-
-
 async def recv_next(iterator_talon, *, quarantine):
     iterator = _resolve(quarantine, iterator_talon, WsIterator, 'ws.recv.next')
     ws = iterator.ws
-    return await _step(ws, ws.receive, sanity=ws.alive)
+    return await sockets.step(ws, ws.receive, sanity=ws.alive)
 
 
 async def recv_finish(iterator_talon, *, quarantine):
@@ -198,7 +188,7 @@ async def recv_finish(iterator_talon, *, quarantine):
 async def send(ws_talon, data, kind=KIND_TEXT, timeout=None, *, quarantine):
     ws = _resolve(quarantine, ws_talon, WebSocket, 'ws.send')
     limit = client_bodies.seconds(timeout, 'timeout') or 0
-    await _step(ws, ws.send, data, kind or KIND_TEXT, limit,
+    await sockets.step(ws, ws.send, data, kind or KIND_TEXT, limit,
                 sanity=deadline_sanity(limit + STEP_MARGIN, time.monotonic) if limit else ws.alive)
     return None
 

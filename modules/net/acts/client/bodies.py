@@ -19,6 +19,7 @@ import urllib.parse
 
 from kernel.acts.errors import ActRefusedTypeError, ActRefusedValueError
 from modules.net.acts import resources
+from modules.net.acts.resource import IDLE_QUANTUM
 from modules.net.acts.client.core import Exchange, ResponseTooLargeError, Target
 from modules.net.lib import httpwire
 from sync.base import deadline_sanity
@@ -153,7 +154,7 @@ async def _open(hub, method, target, head, body, numbers, owner_module=None, own
     exchange = hub.add(Exchange(hub, method, target, numbers, owner_module, owner_activity))
     try:
         await run_blocking(exchange.perform, head, body, hub.pool, sanity=_perform_sanity(numbers),
-                           quantum=resources.IDLE_QUANTUM)
+                           quantum=IDLE_QUANTUM)
     except BaseException:
         exchange.close()
         hub.remove(exchange)
@@ -176,7 +177,7 @@ async def request(method, url, headers=None, body=b'', timeout=None, connect_tim
         data = b''
         while not exchange.done:
             piece, _done = await run_blocking(exchange.read_piece, sanity=_read_sanity(numbers),
-                                              quantum=resources.IDLE_QUANTUM)
+                                              quantum=IDLE_QUANTUM)
             data += piece
             if len(data) > numbers['max_body']:
                 raise ResponseTooLargeError(f'тело ответа больше потолка {numbers["max_body"]} байт: нужно больше — '
@@ -218,7 +219,7 @@ async def stream_next(talon, *, quarantine):
     талон жив до `finish`)."""
     exchange = _exchange(quarantine, talon, 'stream.next')
     data, done = await run_blocking(exchange.read_piece, sanity=_read_sanity(exchange.numbers),
-                                    quantum=resources.IDLE_QUANTUM)
+                                    quantum=IDLE_QUANTUM)
     return {'data': data, 'done': done}
 
 

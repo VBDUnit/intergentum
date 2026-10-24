@@ -11,19 +11,16 @@
 наш кадр закрытия с кодом (1002 / 1007 / 1009) и конец. Сроки — по часам ОС (арх net §8б)."""
 import collections
 import os
-import socket
 import time
 
 from kernel.acts.errors import ActRefusedValueError
-from modules.net.acts.resources import IDLE_QUANTUM
+from modules.net.acts import sockets
+from modules.net.acts.resource import IDLE_QUANTUM, ROLE_INCOMING, ROLE_OUTGOING, Resource
 from modules.net.lib import httpwire
 from sync.base import deadline_sanity, holders_alive_sanity
 from sync.locks import Lock
 from sync.mailbox import Mailbox
 
-#: Квант ожидания сокета, с: закрытие замечается быстро, простой почти не стоит процессора.
-SOCKET_QUANTUM = 0.5
-PIECE = 0x10000
 #: Срок записи служебного кадра (pong, закрытие), с: кадр до 127 байт — секунды с большим запасом.
 CONTROL_DEADLINE = 5.0
 #: Секунды сверх срока записи на ожидание замка записи и шаг: сначала срабатывает сам сокет.
@@ -34,17 +31,15 @@ KIND_TEXT = 'text'
 KIND_BINARY = 'binary'
 
 
-class WebSocket:
-    """Открытый веб-сокет; `role` — `client` (кадры маскирует) или `server` (ждёт маскированные)."""
+class WebSocket(Resource):
+    """Открытый веб-сокет; `side` — `client` (кадры маскирует) или `server` (ждёт маскированные)."""
 
-    kind = 'ws'
+    domain = 'ws'
 
-    def __init__(self, hub, role, max_message, owner_module, owner_activity, connection=None):
-        self.hub = hub
-        self.id = hub.next_id('ws')
-        self.role = role
-        self.owner_module = owner_module
-        self.owner_activity = owner_activity
+    def __init__(self, hub, side, max_message, owner_module, owner_activity, connection=None):
+        super().__init__(hub, 'ws', owner_module, owner_activity)
+        self.side = side
+        self.role = ROLE_OUTGOING if side == 'client' else ROLE_INCOMING
         self.connection = connection             # соединение HTTP-сервера, отдавшее сокет (для счёта потолка)
         self.sock = None
         self.attached = Mailbox(f'net.ws.{self.id}.attached', quantum=IDLE_QUANTUM)
@@ -52,7 +47,7 @@ class WebSocket:
         self.close_sent = False
         self.reading = False
         self._initial = b''
-        self._reader = httpwire.ws.MessageReader(expect_masked=role == 'server', max_message=max_message)
+        self._reader = httpwire.ws.MessageReader(expect_masked=side == 'server', max_message=max_message)
         self._events = collections.deque()
         self._lock = Lock(f'net.ws.{self.id}', floor_check=False)
         self._write_lock = Lock(f'net.ws.{self.id}.write', floor_check=False)
@@ -81,7 +76,7 @@ class WebSocket:
     # --- запись ---
 
     def _write(self, opcode, payload, timeout):
-        mask = os.urandom(4) if self.role == 'client' else None
+        mask = os.urandom(4) if self.side == 'client' else None
         frame = httpwire.ws.build_frame(opcode, payload, mask_key=mask)
         sanity = deadline_sanity(timeout + STEP_MARGIN, time.monotonic) if timeout else self.alive
         with self._write_lock.held(sanity):
@@ -158,11 +153,8 @@ class WebSocket:
             data = self._initial
             self._initial = b''
             if not data:
-                data = self._recv()
+                data = sockets.receive(self.sock, closed=lambda: self.closed, what='веб-сокет')
                 if not data:
-                    if self.closed:
-                        # Закрыли мы сами: `shutdown` своего сокета будит чтение «концом» — это не обрыв собеседником.
-                        raise ConnectionAbortedError('веб-сокет закрыт, пока шло чтение')
                     self._shutdown()
                     return self._end(ABNORMAL, 'соединение оборвано без кадра закрытия')
             try:
@@ -171,15 +163,6 @@ class WebSocket:
                 self._send_close(error.code, error.detail[:40])
                 self._shutdown()
                 return self._end(error.code, error.detail)
-
-    def _recv(self):
-        self.sock.settimeout(SOCKET_QUANTUM)
-        while True:
-            try:
-                return self.sock.recv(PIECE)
-            except (TimeoutError, socket.timeout):
-                if self.closed:
-                    raise ConnectionAbortedError('веб-сокет закрыт, пока шло чтение') from None
 
     @staticmethod
     def _end(code, reason):
@@ -192,16 +175,8 @@ class WebSocket:
             if self.closed:
                 return
             self.closed = True
-        sock = self.sock
-        if sock is not None:
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass                             # уже разорван — будить некого
-            try:
-                sock.close()
-            except OSError:
-                pass
+        if self.sock is not None:
+            sockets.close(self.sock)
         self.attached.wake()
         self.hub.remove(self)
         if self.connection is not None:
