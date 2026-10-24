@@ -47,9 +47,13 @@ JOURNAL_ACT_BLOCK = 'act_blocks'
 JOURNAL_RUN_HOLD = 'run_holds'
 #: Обработчики видов запросов между мирами (ТЗ 2.6, приложение 06b §2.4): ключ — вид «модуль.вид».
 JOURNAL_REQUEST_HANDLER = 'request_handlers'
+#: Наблюдатели файловой системы (ТЗ `TZ_kernel_fs_watcher` §1.4): ключ — номер наблюдателя; закрытый модулем
+#: вычёркивается сам, не закрытый к выгрузке закрывает ядро.
+JOURNAL_FS_WATCHER = 'fs_watchers'
 JOURNAL_KINDS = (JOURNAL_EVENT_KIND, JOURNAL_ACT, JOURNAL_SHADOW, JOURNAL_ASSERTION, JOURNAL_EFFECTOR,
                  JOURNAL_PUBLIC_FUNCTION, JOURNAL_TOOL, JOURNAL_SUBSCRIPTION, JOURNAL_STDIO_HANDLE,
-                 JOURNAL_CAPTURE_CONTEXT, JOURNAL_ACT_BLOCK, JOURNAL_RUN_HOLD, JOURNAL_REQUEST_HANDLER)
+                 JOURNAL_CAPTURE_CONTEXT, JOURNAL_ACT_BLOCK, JOURNAL_RUN_HOLD, JOURNAL_REQUEST_HANDLER,
+                 JOURNAL_FS_WATCHER)
 
 #: Двери ядра, которых у контекста нет по построению: сигнал цикла от `main`, дверь загрузки, швы автоснятия и
 #: внутренние операции менеджеров (ТЗ §1 п.16). Менеджер блоков — скрытая подсистема: наружу только двери без блока.
@@ -82,7 +86,8 @@ KERNEL_ONLY_DOORS = frozenset((
     'kernel_broadcast_received_atomic', 'kernel_release_stdio_handle_of_atomic', 'kernel_request_async',
     # Шаг рассылки с ожиданием и зачистка обработчиков запросов при выгрузке (ТЗ 2.6, приложение 06b §2.3–2.4).
     'kernel_start_broadcast_atomic', 'kernel_unregister_request_handlers_of_atomic',
-    'kernel_release_all_capture_contexts_of_atomic', 'kernel_run_holds_of_atomic', 'kernel_set_main_room_atomic',
+    'kernel_release_all_capture_contexts_of_atomic', 'kernel_close_fs_watcher_atomic',
+    'kernel_close_all_fs_watchers_of_atomic', 'kernel_run_holds_of_atomic', 'kernel_set_main_room_atomic',
     'kernel_replace_mirror_feed_atomic', 'kernel_rebuild_room_mirror_long_atomic',
     # Коллекция каналов миров (ТЗ 1.15 §1 п.28): присоединяет и исключает только тело процессной комнаты (ядро).
     'kernel_attach_world_channel_atomic', 'kernel_detach_world_channel_atomic', 'kernel_send_globals_snapshot_atomic',
@@ -108,13 +113,14 @@ KERNEL_ONLY_DOORS = frozenset((
 ))
 #: Двери, у которых форма на контексте своя: имя модуля подставляет контекст, источник оповещения — идентичность,
 #: прерывание ожидания снятия паузы — выгрузка самого модуля (ТЗ 1.15з, вердикт 5); доклад об ошибке — без виновника в
-#: аргументах: виновник — сам модуль (080 §1: «поймал чужое исключение, доложил, продолжил»; заход 1.16).
+#: аргументах: виновник — сам модуль (080 §1: «поймал чужое исключение, доложил, продолжил»; заход 1.16); наблюдатель ФС
+#: — вычёркивание из журнала при закрытии подставляет контекст (ТЗ `TZ_kernel_fs_watcher` §1.4).
 CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_settings_atomic',
                                   'kernel_accept_module_settings_atomic',
                                   'kernel_update_module_settings_async', 'kernel_register_public_function_atomic',
                                   'kernel_unregister_public_function_atomic', 'kernel_spawn_task_non_atomic',
                                   'kernel_wait_world_resumed_async', 'kernel_report_error_atomic',
-                                  'kernel_report_error_non_atomic'))
+                                  'kernel_report_error_non_atomic', 'kernel_create_fs_watcher_atomic'))
 
 
 def _registration(method):
@@ -1088,6 +1094,18 @@ class ModuleContext:
         """Секундомер по грубым рабочим часам: пауза мира его замораживает, срок не наступает раньше заказанного.
         Все сроки, таймауты и длительности мира в модуле — только им (навык `tools` §9, `modules` §8б)."""
         return self._invoke(self._kernel.clock.kernel_create_stopwatch_atomic, timeout)
+
+    @atomic_door
+    @_registration
+    def kernel_create_fs_watcher_atomic(self, path, recursive=False):
+        """Наблюдатель файловой системы от имени модуля (`on_change += async-обработчик`, `close()`); в журнал
+        регистраций — его номер: не закрытый к выгрузке закрывает ядро, закрытый вычёркивается сам."""
+        holder = []
+        watcher = self._invoke(self._kernel.file_watch.kernel_create_fs_watcher_atomic, path, recursive,
+                               on_closed=lambda: self._journal_drop(JOURNAL_FS_WATCHER, holder[0]))
+        holder.append(watcher.number)
+        self._journal_add(JOURNAL_FS_WATCHER, watcher.number)
+        return watcher
 
     def _unloading_error(self):
         if self._registrations.retired:

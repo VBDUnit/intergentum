@@ -8,18 +8,23 @@
 `fs.binary.*` по арх 041 §11), потоковые тройки — асинхронные (блокирующий шаг — в пуле слоя 006).
 """
 from kernel.acts.errors import ActRefusedValueError
-import datetime
 import functools
 import hashlib
+import inspect
 import os
 import shutil
 import stat
 
+from kernel.action_context import action_context_snapshot, current_module
 from kernel.acts import names as act_names
-from kernel.acts.builtin._shared import check_bytes, check_path, close_handle, step_sanity, diag, read_window
+from kernel.acts.builtin._shared import (check_bytes, check_path, close_handle, step_sanity, diag, local_time as _local,
+                                        read_window)
 from kernel.acts.model import ActArgument, KIND_BARE, KIND_WRAPPED, PUBLIC, SYNC, ASYNC
 from kernel.acts.results import (DirEntry, DriveInfo, FileInfo, LINK_KIND_DIR, LINK_KIND_FILE, LINK_KIND_OTHER,
-                                 LINK_KIND_SYMLINK, LinkInfo)
+                                 LINK_KIND_SYMLINK, LinkInfo, WATCH_CREATED, WATCH_DELETED, WATCH_MODIFIED,
+                                 WATCH_RENAMED)
+from kernel.acts.builtin.fs.tree_watch import (TREE_BATCH, tree_begin, tree_finish, tree_next, watch_begin,
+                                               watch_finish, watch_next)
 from sync.threads import run_blocking, run_blocking_acquire
 
 READ = ('filesystem', 'local')
@@ -29,11 +34,6 @@ STEP_DEADLINE = 60.0
 #: Окно потокового чтения и хеширования — одно число на домен.
 CHUNK_SIZE = 1 << 20
 _MODES = {'read': 'rb', 'write': 'wb', 'rw': 'r+b', 'append': 'ab'}
-
-
-def _local(timestamp):
-    """Время файла — `datetime` с местным поясом: одно представление времени на систему (второе ревью, S-02)."""
-    return datetime.datetime.fromtimestamp(timestamp).astimezone()
 
 
 # --- fs.file.* ---
@@ -157,16 +157,21 @@ def session_close(talon, *, quarantine):
 
 # --- fs.dir.* / fs.drive.* ---
 
-def dir_list(path):
+def dir_list(path, mtime=False):
+    """Перечень папки; `mtime=True` — ещё и время изменения каждого элемента (решение владельца 24.10: опция,
+    по умолчанию выключена — лишний `stat` на элемент)."""
     try:
         with os.scandir(check_path(path)) as entries:
             out = []
             for entry in entries:
+                modified = None
                 try:
                     size = entry.stat().st_size if entry.is_file() else 0
+                    if mtime:
+                        modified = _local(entry.stat().st_mtime)
                 except OSError:
                     size = None                      # размер не узнать (файл исчез, нет прав): «0» был бы ложью (R-02)
-                out.append(DirEntry(entry.name, entry.is_dir(), entry.is_file(), size))
+                out.append(DirEntry(entry.name, entry.is_dir(), entry.is_file(), size, modified))
             return out
     except OSError as error:
         raise diag(error, path) from None
@@ -431,8 +436,8 @@ async def session_flush_async(talon, *, quarantine):
 async def session_close_async(talon, *, quarantine):
     return await run_blocking(functools.partial(session_close, talon, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
 
-async def dir_list_async(path):
-    return await run_blocking(dir_list, path, sanity=step_sanity(STEP_DEADLINE))
+async def dir_list_async(path, mtime=False):
+    return await run_blocking(dir_list, path, mtime, sanity=step_sanity(STEP_DEADLINE))
 
 async def dir_create_async(path, parents=True):
     return await run_blocking(dir_create, path, parents, sanity=step_sanity(STEP_DEADLINE))
@@ -468,10 +473,30 @@ async def binary_check_filled_async(path, byte_value, chunk_size=CHUNK_SIZE):
     return await run_blocking(binary_check_filled, path, byte_value, chunk_size, sanity=step_sanity(STEP_DEADLINE))
 
 
+async def tree_begin_async(path, recursive=True, mtime=False, *, quarantine):
+    return await run_blocking(functools.partial(tree_begin, path, recursive, mtime, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
+
+async def tree_next_async(talon, *, quarantine):
+    return await run_blocking(functools.partial(tree_next, talon, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
+
+async def tree_finish_async(talon, *, quarantine):
+    return await run_blocking(functools.partial(tree_finish, talon, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
+
+async def watch_begin_async(path, recursive=False, *, quarantine):
+    return await run_blocking(functools.partial(watch_begin, path, recursive, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
+
+async def watch_next_async(talon, *, quarantine):
+    return await run_blocking(functools.partial(watch_next, talon, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
+
+async def watch_finish_async(talon, *, quarantine):
+    return await run_blocking(functools.partial(watch_finish, talon, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
+
+
 # --- обёртка актов, трогающих содержимое файлов: спросить менеджер блоков (арх 040 §6.2; концепт 010) ---
 
 #: Акты, трогающие СОДЕРЖИМОЕ файла, — обёрнутые: `(позиции аргументов-путей, изменяет ли файл)`; у сессии
-#: изменение зависит от режима (`'mode'`). Метаданные и папки (`fs.file.info/link_info/exists`, `fs.dir.*`) — голые.
+#: изменение зависит от режима (`'mode'`). Метаданные и папки (`fs.file.info/link_info/exists`, `fs.dir.*`) — без
+#: проверки блоков.
 GUARDED = {
     act_names.FS_FILE_READ_ACT_NAME: ((0,), False), act_names.FS_FILE_WRITE_ACT_NAME: ((0,), True), act_names.FS_FILE_APPEND_ACT_NAME: ((0,), True),
     act_names.FS_FILE_RENAME_ACT_NAME: ((0, 1), True), act_names.FS_FILE_DELETE_ACT_NAME: ((0,), True), act_names.FS_FILE_SESSION_OPEN_ACT_NAME: ((0,), 'mode'),
@@ -481,11 +506,30 @@ GUARDED = {
     act_names.FS_BINARY_STREAM_READ_BEGIN_ACT_NAME: ((0,), False), act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME: ((0,), True),
 }
 
+#: Учёт изменений для наблюдателя ФС ядра (ТЗ `TZ_kernel_fs_watcher` §1.3): акт → роль. `path` — пути из аргумента
+#: 0; `rename` — старый и новый; `dir_delete` — папка с поддеревом по флагу; `open` — пишущая сессия открывается
+#: (путь запомнить за талоном); `step` — шаг пишущей сессии по талону; `close` — закрытие (талон забыть). Каждый шаг —
+#: отдельная «запись в полёте»: отметка до тела, снятие при любом исходе, записка с отпечатком после — при успехе.
+WATCHED = {
+    act_names.FS_FILE_WRITE_ACT_NAME: 'path', act_names.FS_FILE_APPEND_ACT_NAME: 'path',
+    act_names.FS_FILE_DELETE_ACT_NAME: 'path', act_names.FS_FILE_RENAME_ACT_NAME: 'rename',
+    act_names.FS_BINARY_WRITE_ACT_NAME: 'path', act_names.FS_BINARY_APPEND_ACT_NAME: 'path',
+    act_names.FS_BINARY_PATCH_ACT_NAME: 'path', act_names.FS_DIR_CREATE_ACT_NAME: 'path',
+    act_names.FS_DIR_DELETE_ACT_NAME: 'dir_delete',
+    act_names.FS_FILE_SESSION_OPEN_ACT_NAME: 'open', act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME: 'open',
+    act_names.FS_FILE_SESSION_WRITE_ACT_NAME: 'step', act_names.FS_FILE_SESSION_TRUNCATE_ACT_NAME: 'step',
+    act_names.FS_FILE_SESSION_FLUSH_ACT_NAME: 'step', act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME: 'step',
+    act_names.FS_FILE_SESSION_CLOSE_ACT_NAME: 'close', act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME: 'close',
+}
 
-def _guard(kernel, act_name, positions, mutating, *args, call_body, raise_external_touched):
+
+def _guard(kernel, act_name, *args, call_body, raise_external_touched):
     """Обёртка акта (внутренняя среда, замыкание над ядром легально): своп-файл → отказ, файл под блоком-ссылкой
-    при изменении → предупреждение или отказ по настройке; затем тело с теми же аргументами (0 или 1 раз)."""
-    if kernel.is_started('blocks'):
+    при изменении → предупреждение или отказ по настройке; учёт записи для наблюдателя ФС; затем тело с теми же
+    аргументами (0 или 1 раз)."""
+    guarded = GUARDED.get(act_name)
+    if guarded is not None and kernel.is_started('blocks'):
+        positions, mutating = guarded
         blocks = kernel.subsystem('blocks')
         if mutating == 'mode':
             mutates = len(args) > 1 and args[1] != 'read'
@@ -494,15 +538,99 @@ def _guard(kernel, act_name, positions, mutating, *args, call_body, raise_extern
         for position in positions:
             if position < len(args) and isinstance(args[position], str):
                 blocks.kernel_check_file_access_atomic(act_name, args[position], mutates)
-    return call_body(*args)
+    role = WATCHED.get(act_name)
+    if role is None or not kernel.is_started('file_watch'):
+        return call_body(*args)
+    return _accounted(kernel.subsystem('file_watch'), act_name, role, args, call_body)
+
+
+def _accounted(watch, act_name, role, args, call_body):
+    """Тело под учётом наблюдателя: отпечатки до, отметка «в полёте», тело, записка и снятие отметки — и для
+    асинхронного тела (обёртка вернула ожидаемое — учёт кончается после его ожидания)."""
+    talon = args[0] if role in ('step', 'close') and args else None
+    if role == 'open':
+        writing = act_name != act_names.FS_FILE_SESSION_OPEN_ACT_NAME or (len(args) > 1 and args[1] != 'read')
+        if not writing:
+            return call_body(*args)
+        paths = (args[0],)
+    elif role in ('step', 'close'):
+        path = watch.session_path(talon) if isinstance(talon, str) else None
+        if path is None:
+            return call_body(*args)                    # читающая сессия — изменений нет
+        paths = (path,)
+    elif role == 'rename':
+        paths = tuple(args[:2])
+    else:
+        paths = (args[0],)
+    if not all(isinstance(path, str) for path in paths):
+        return call_body(*args)                        # тело само откажет на негодном аргументе
+    active = watch.active()
+    before = {path: watch.stamp(path) for path in paths} if active else None
+    if active:
+        watch.begin_write(paths)
+
+    def finished(result):
+        if role == 'open':
+            watch.remember_session(result, paths[0])
+        elif role == 'close':
+            watch.forget_session(talon)
+        if active:
+            watch.end_write(paths, _notes(watch, role, args, paths, before))
+
+    def failed():
+        if active:
+            watch.end_write(paths, ())
+
+    try:
+        result = call_body(*args)
+    except BaseException:
+        failed()
+        raise
+    if inspect.isawaitable(result):
+        return _await_accounted(result, finished, failed)
+    finished(result)
+    return result
+
+
+async def _await_accounted(awaitable, finished, failed):
+    try:
+        result = await awaitable
+    except BaseException:
+        failed()
+        raise
+    finished(result)
+    return result
+
+
+def _notes(watch, role, args, paths, before):
+    """Записки об изменениях по отпечаткам до и после; автор — кадр вызывающего акта."""
+    activity = next((frame.activity for frame in reversed(action_context_snapshot()) if frame.activity is not None),
+                    None)
+    author = (current_module(), None if activity is None else activity.value)
+    after = {path: watch.stamp(path) for path in paths}
+    if role == 'rename':
+        old, new = paths
+        stamp = after[new]
+        return (watch.note(new, WATCH_RENAMED, stamp is not None and tuple(stamp) == (None, None), stamp, author,
+                           old_path=old),)
+    if role == 'dir_delete':
+        recursive = len(args) > 1 and bool(args[1])
+        return (watch.note(paths[0], WATCH_DELETED, True, after[paths[0]], author, subtree=recursive),)
+    notes = []
+    for path in paths:
+        old, new = before[path], after[path]
+        if old == new:
+            continue                                   # шаг ничего не изменил на диске (запись осела в буфере)
+        kind = WATCH_CREATED if old is None else WATCH_DELETED if new is None else WATCH_MODIFIED
+        stamp = new if new is not None else old
+        notes.append(watch.note(path, kind, tuple(stamp) == (None, None), new, author))
+    return tuple(notes)
 
 
 def _wrapper_for(kernel, name):
-    guarded = GUARDED.get(name)
-    if guarded is None or kernel is None:
+    if kernel is None or (name not in GUARDED and name not in WATCHED):
         return None
-    positions, mutating = guarded
-    return functools.partial(_guard, kernel, name, positions, mutating)
+    return functools.partial(_guard, kernel, name)
 
 
 def _acts(kernel=None):
@@ -536,7 +664,8 @@ def _acts(kernel=None):
         spec(act_names.FS_FILE_SESSION_TRUNCATE_ACT_NAME, session_truncate, WRITE, 'усечение', (T, ActArgument('size', kind='int'))),
         spec(act_names.FS_FILE_SESSION_FLUSH_ACT_NAME, session_flush, WRITE, 'сброс буферов', (T,)),
         spec(act_names.FS_FILE_SESSION_CLOSE_ACT_NAME, session_close, READ, 'закрыть сессию', (T,)),
-        spec(act_names.FS_DIR_LIST_ACT_NAME, dir_list, READ, 'содержимое папки', (P,)),
+        spec(act_names.FS_DIR_LIST_ACT_NAME, dir_list, READ, 'содержимое папки; mtime — с временем изменения',
+             (P, ActArgument('mtime', kind='bool'))),
         spec(act_names.FS_DIR_CREATE_ACT_NAME, dir_create, WRITE, 'создать папку', (P, ActArgument('parents', kind='bool'))),
         spec(act_names.FS_DIR_DELETE_ACT_NAME, dir_delete, WRITE, 'удалить папку', (P, ActArgument('recursive', kind='bool'))),
         spec(act_names.FS_DRIVE_LIST_ACT_NAME, drive_list, READ, 'перечень носителей'),
@@ -559,6 +688,15 @@ def _acts(kernel=None):
              (P, ActArgument('overwrite', kind='bool')), ASYNC),
         spec(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME, stream_write_next, WRITE, 'записать кусок', (T, D), ASYNC),
         spec(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME, stream_write_finish, WRITE, 'завершить потоковую запись', (T,), ASYNC),
+        spec(act_names.FS_TREE_BEGIN_ACT_NAME, tree_begin, READ, 'начать обход дерева папки → талон',
+             (P, ActArgument('recursive', kind='bool'), ActArgument('mtime', kind='bool'))),
+        spec(act_names.FS_TREE_NEXT_ACT_NAME, tree_next, READ, f'следующие до {TREE_BATCH} записей обхода; пусто — конец',
+             (T,)),
+        spec(act_names.FS_TREE_FINISH_ACT_NAME, tree_finish, READ, 'завершить обход', (T,)),
+        spec(act_names.FS_WATCH_BEGIN_ACT_NAME, watch_begin, READ, 'нативное наблюдение за путём → талон; нет — ENOTSUP',
+             (P, ActArgument('recursive', kind='bool'))),
+        spec(act_names.FS_WATCH_NEXT_ACT_NAME, watch_next, READ, 'накопленные события наблюдения без ожидания', (T,)),
+        spec(act_names.FS_WATCH_FINISH_ACT_NAME, watch_finish, READ, 'остановить наблюдение', (T,)),
     )
     # Каждая синхронная операция существует и асинхронным двойником `<имя>_async` (то же тело в пуле); обёртка —
     # та же, что у синхронного (обёртка синхронна, тело двойника — async def, это допустимо у async-акта).

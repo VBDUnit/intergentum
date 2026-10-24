@@ -32,6 +32,9 @@ VDISK_DYING = None
 VDISK_DUMPS = None
 #: Итог цепочки состояний снимка (параметры томов, содержимое) до «загрузка кончилась» — `Atomic` (`vdisk_snapshots`).
 VDISK_RESTORE = None
+#: Наблюдения за путями на томах (затенённый `fs.watch.*`, ТЗ `TZ_kernel_fs_watcher` часть 2): метка-талон →
+#: `vdisk_watch.Watch` (том, путь внутри, рекурсия, очередь записок о наших записях с автором).
+VDISK_WATCHES = None
 #: Соль имён томов в либе на эту загрузку модуля: два процесса системы (и два ядра в одном процессе тестов) не
 #: сталкиваются именами сегментов. Подключение к чужому глобальному диску — по ручке, не по имени.
 VDISK_SALT = ''
@@ -76,7 +79,7 @@ PROJECTION = contextvars.ContextVar('files_feed_projection', default=None)
 def reset():
     global CTX, SETTINGS, PLATFORM, POINTS, ALIASES, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
         TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_RESTORE, \
-        VDISK_SALT, SUBSCRIPTIONS, REQUEST_HANDLERS
+        VDISK_SALT, VDISK_WATCHES, SUBSCRIPTIONS, REQUEST_HANDLERS
     CTX = None
     SETTINGS = None
     PLATFORM = None
@@ -87,6 +90,7 @@ def reset():
     VDISK_DYING = ReadWriteDict('files.vdisk_dying')
     VDISK_DUMPS = ReadWriteDict('files.vdisk_dumps')
     VDISK_RESTORE = Atomic(None)
+    VDISK_WATCHES = ReadWriteDict('files.vdisk_watches')
     VDISK_SALT = ''
     SUBSCRIPTIONS = ()
     REQUEST_HANDLERS = ()

@@ -231,6 +231,11 @@ def remove(path):
     os.remove(path)
 
 
+def rename(source, target):
+    """Переименовать (`os.replace`): внешняя программа, меняющая файл мимо актов системы."""
+    os.replace(source, target)
+
+
 def symlink(target, link):
     """Символическая ссылка `link` → `target` (`os.symlink`)."""
     os.symlink(target, link)

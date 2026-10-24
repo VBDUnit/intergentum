@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Архитектура модуля — hints (Модуль подсказок)
 
-> Парный концепт — `concept_module_hints.md`. Опоры: ленты и восходящий поиск (`040`: `kernel_find_message_ascending_atomic`, `kernel_collect_messages_ascending_atomic`), мутации сообщений (`kernel_insert_message_after_atomic`, `kernel_replace_message_content_atomic`, `kernel_remove_message_atomic`), события «после добавления сообщения» и «после создания активности» (`050`, sync-обработчики внутри операции), рендер `kernel_render_text_non_atomic` с гейтом «под локом запрещён» (`040`), PRNG слоя примитивов (`005`), ленивые кеши токенов чанков (`010`), мета `compress.disable` (`compress`), реестр `120`. Док соответствует `REGLAMENT_architecture_module.md`.
+> Парный концепт — `concept_module_hints.md`. Опоры: ленты и восходящий поиск (`040`: `kernel_find_message_ascending_atomic`, `kernel_collect_messages_ascending_atomic`), мутации сообщений (`kernel_insert_message_after_atomic`, `kernel_replace_message_content_atomic`, `kernel_remove_message_atomic`), события «после добавления сообщения» и «после создания активности» (`050`, sync-обработчики внутри операции), рендер `kernel_render_text_non_atomic` с гейтом «под локом запрещён» (`040`), PRNG слоя примитивов (`005`), ленивые кеши токенов чанков (`010`), мета `compress.disable` (`compress`), реестр `120`. Док соответствует навыку `modules` (структура арх-дока модуля; **[🔧 v26.99: решение архитектора 24.10]** отдельного регламента нет).
 
 ## 1. Имя модуля
 

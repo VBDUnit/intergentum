@@ -86,8 +86,21 @@ FS_FILE_SESSION_TELL_ACT_NAME = 'fs.file.session.tell'
 FS_FILE_SESSION_TRUNCATE_ACT_NAME = 'fs.file.session.truncate'
 FS_FILE_SESSION_WRITE_ACT_NAME = 'fs.file.session.write'
 FS_FILE_WRITE_ACT_NAME = 'fs.file.write'
-#: Все акты домена `fs` в алфавитном порядке.
+#: Акты домена `fs` в алфавитном порядке — без семейств `fs.tree` и `fs.watch` (ниже, своими перечнями): их
+#: модуль файлов затеняет отдельно (часть 2 ТЗ `TZ_kernel_fs_watcher`).
 FS_ACT_NAMES = (FS_BINARY_APPEND_ACT_NAME, FS_BINARY_CHECK_FILLED_ACT_NAME, FS_BINARY_HASH_ACT_NAME, FS_BINARY_PATCH_ACT_NAME, FS_BINARY_PROBE_ACT_NAME, FS_BINARY_READ_ACT_NAME, FS_BINARY_SCAN_SIGNATURE_ACT_NAME, FS_BINARY_STREAM_READ_BEGIN_ACT_NAME, FS_BINARY_STREAM_READ_FINISH_ACT_NAME, FS_BINARY_STREAM_READ_NEXT_ACT_NAME, FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME, FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME, FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME, FS_BINARY_WRITE_ACT_NAME, FS_DIR_CREATE_ACT_NAME, FS_DIR_DELETE_ACT_NAME, FS_DIR_LIST_ACT_NAME, FS_DRIVE_LIST_ACT_NAME, FS_FILE_APPEND_ACT_NAME, FS_FILE_DELETE_ACT_NAME, FS_FILE_EXISTS_ACT_NAME, FS_FILE_INFO_ACT_NAME, FS_FILE_LINK_INFO_ACT_NAME, FS_FILE_READ_ACT_NAME, FS_FILE_RENAME_ACT_NAME, FS_FILE_SESSION_CLOSE_ACT_NAME, FS_FILE_SESSION_FLUSH_ACT_NAME, FS_FILE_SESSION_OPEN_ACT_NAME, FS_FILE_SESSION_READ_ACT_NAME, FS_FILE_SESSION_SEEK_ACT_NAME, FS_FILE_SESSION_TELL_ACT_NAME, FS_FILE_SESSION_TRUNCATE_ACT_NAME, FS_FILE_SESSION_WRITE_ACT_NAME, FS_FILE_WRITE_ACT_NAME)
+
+#: Обход дерева пачками (решение владельца 24.10, ТЗ `TZ_kernel_fs_watcher` §1.1): сессия begin / next / finish.
+FS_TREE_BEGIN_ACT_NAME = 'fs.tree.begin'
+FS_TREE_NEXT_ACT_NAME = 'fs.tree.next'
+FS_TREE_FINISH_ACT_NAME = 'fs.tree.finish'
+FS_TREE_ACT_NAMES = (FS_TREE_BEGIN_ACT_NAME, FS_TREE_NEXT_ACT_NAME, FS_TREE_FINISH_ACT_NAME)
+#: Публичное наблюдение за изменениями (ТЗ `TZ_kernel_fs_watcher` §1.2): один путь — одно наблюдение. Приватный
+#: двойник ядра — домен `watch` ниже: внутренностям ядра нельзя идти через затенение модуля.
+FS_WATCH_BEGIN_ACT_NAME = 'fs.watch.begin'
+FS_WATCH_NEXT_ACT_NAME = 'fs.watch.next'
+FS_WATCH_FINISH_ACT_NAME = 'fs.watch.finish'
+FS_WATCH_ACT_NAMES = (FS_WATCH_BEGIN_ACT_NAME, FS_WATCH_NEXT_ACT_NAME, FS_WATCH_FINISH_ACT_NAME)
 
 # --- домен `block`: файлы менеджера блоков (своп, ссылки, наблюдение) ---
 BLOCK_STAT_ACT_NAME = 'block.stat'
@@ -110,9 +123,12 @@ WATCH_ADD_ACT_NAME = 'watch.add'
 WATCH_REMOVE_ACT_NAME = 'watch.remove'
 WATCH_NEXT_ACT_NAME = 'watch.next'
 WATCH_FINISH_ACT_NAME = 'watch.finish'
+#: Отпечаток пути `FileStamp | None` — атомарный: им обёртка файловых актов ядра снимает состояние до и после записи
+#: (учёт эха наблюдателя ФС, ТЗ `TZ_kernel_fs_watcher` §1.3), а наблюдатель — по сигналу ОС.
+WATCH_STAMP_ACT_NAME = 'watch.stamp'
 #: Все акты домена в порядке регистрации — потребители берут их пачкой при старте (приватные видны только ядру).
 WATCH_ACT_NAMES = (WATCH_BEGIN_ACT_NAME, WATCH_ADD_ACT_NAME, WATCH_REMOVE_ACT_NAME, WATCH_NEXT_ACT_NAME,
-                   WATCH_FINISH_ACT_NAME)
+                   WATCH_FINISH_ACT_NAME, WATCH_STAMP_ACT_NAME)
 
 # --- домен `global`: сегмент глобальных переменных (акты публичные и служебные) ---
 GLOBAL_VAR_OPEN_ACT_NAME = 'global.var.open'

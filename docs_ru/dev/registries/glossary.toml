@@ -58,6 +58,8 @@ kernel_function = [
     "kernel_check_stdio_handle_is_captured_atomic",
     "kernel_clear_world_atomic",
     "kernel_clear_world_long_atomic",
+    "kernel_close_all_fs_watchers_of_atomic",
+    "kernel_close_fs_watcher_atomic",
     "kernel_collect_includes_async",
     "kernel_collect_leaked_holds_atomic",
     "kernel_collect_messages_ascending_atomic",
@@ -82,6 +84,7 @@ kernel_function = [
     "kernel_create_block_from_remote_async",
     "kernel_create_capture_context_atomic",
     "kernel_create_feed_projection_atomic",
+    "kernel_create_fs_watcher_atomic",
     "kernel_create_launched_room_atomic",
     "kernel_create_room_async",
     "kernel_create_room_from_snapshot_long_atomic",
@@ -372,6 +375,8 @@ kernel_class = [
     "KernelErrorManager",
     "KernelEventManager",
     "KernelExternalActsManager",
+    "KernelFileSystemWatcher",
+    "KernelFileWatch",
     "KernelGateError",
     "KernelGlobalVariablesManager",
     "KernelIntegrityError",
@@ -441,6 +446,12 @@ act = [
     "fs.file.session.truncate",
     "fs.file.session.write",
     "fs.file.write",
+    "fs.tree.begin",
+    "fs.tree.finish",
+    "fs.tree.next",
+    "fs.watch.begin",
+    "fs.watch.finish",
+    "fs.watch.next",
     "global_settings.toml",
     "hw.audio.play",
     "hw.camera.capture",
@@ -533,6 +544,7 @@ act = [
     "watch.finish",
     "watch.next",
     "watch.remove",
+    "watch.stamp",
 ]
 
 assertion = [
@@ -1120,6 +1132,7 @@ event_derived = [
     "after_kernel_create_block_from_remote_async",
     "after_kernel_create_capture_context_atomic",
     "after_kernel_create_feed_projection_atomic",
+    "after_kernel_create_fs_watcher_atomic",
     "after_kernel_create_launched_room_atomic",
     "after_kernel_create_room_async",
     "after_kernel_create_room_from_snapshot_long_atomic",
@@ -1202,6 +1215,7 @@ event_derived = [
     "before_kernel_create_block_from_remote_async",
     "before_kernel_create_capture_context_atomic",
     "before_kernel_create_feed_projection_atomic",
+    "before_kernel_create_fs_watcher_atomic",
     "before_kernel_create_launched_room_atomic",
     "before_kernel_create_room_async",
     "before_kernel_create_room_from_snapshot_long_atomic",
@@ -1489,7 +1503,6 @@ setting = [
     "eof.demolish_after_cancel",
     "eof.demolish_immediately",
     "eof.finish_agent",
-    "events.poll_seconds",
     "extract.default_overwrite",
     "extract.max_chunks_per_call",
     "facades.extra_dirs",
@@ -1830,6 +1843,7 @@ setting = [
     "vdisks.max_total_per_host",
     "vdisks.max_total_per_process",
     "vdisks.startup",
+    "vdisks.watch_generation_ms",
     "viewer.cache_bytes",
     "viewer.call_timeout_s",
     "views.<имя>.*",
@@ -1907,7 +1921,6 @@ notification = [
     "files.vdisk_restore_failed",
     "files.vdisk_restore_skipped",
     "files.vdisk_startup_failed",
-    "files.watcher_backend_fallback",
     "forwarding.meta_conflict",
     "graphs.compensation_failed",
     "graphs.created",
@@ -2124,18 +2137,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 354
-kernel_class = 30
+kernel_function = 357
+kernel_class = 32
 global_variable = 5
-act = 133
+act = 140
 assertion = 223
 effector = 41
 tool = 242
 event_semantic = 44
-event_derived = 163
+event_derived = 165
 event_module = 26
 meta_key = 86
 setting = 467
-notification = 223
+notification = 222
 module = 43
-conflicts = 40
+conflicts = 42

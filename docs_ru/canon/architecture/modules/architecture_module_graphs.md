@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Архитектура модуля — graphs (Модуль статичных графов)
 
-> Парный концепт — `concept_module_graphs.md`. Опоры: `create_agent` и Grant-API/extend/retract модуля ролей (`architecture_module_roles.md` §7/§8), тул `send_message` модуля basic_tools (его док несёт канон «так строятся статичные графы»), метка `idle_guard.inactivity_expected` (контракт v26.42), реестр meta `120`. Решения — журнал решений архитектора (внутренний, не публикуется). Док соответствует `REGLAMENT_architecture_module.md`.
+> Парный концепт — `concept_module_graphs.md`. Опоры: `create_agent` и Grant-API/extend/retract модуля ролей (`architecture_module_roles.md` §7/§8), тул `send_message` модуля basic_tools (его док несёт канон «так строятся статичные графы»), метка `idle_guard.inactivity_expected` (контракт v26.42), реестр meta `120`. Решения — журнал решений архитектора (внутренний, не публикуется). Док соответствует навыку `modules` (структура арх-дока модуля; **[🔧 v26.99: решение архитектора 24.10]** отдельного регламента нет).
 
 ## 1. Имя модуля
 
