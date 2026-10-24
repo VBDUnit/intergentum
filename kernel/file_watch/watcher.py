@@ -15,7 +15,7 @@
 
 **Что сообщать — сравнением состояния, не временем** (§1.5). Сигнал ОС или такт опроса значит «пойди посмотри»:
 отпечаток пути сравнивается с последним известным; совпал — эхо (изменение уже известно), не совпал — `external`.
-Изменение, сделанное актом ядра, приходит запиской от обёртки файловых актов (`KernelFileWatchManager.end_write`)
+Изменение, сделанное актом ядра, приходит запиской от обёртки файловых актов (`KernelFileWatch.end_write`)
 с отпечатком после записи и автором — `internal`, и запоминается; его эхо от ОС потом глотается. Сигнал по пути, который
 наш акт пишет прямо сейчас, откладывается до конца записи. Порядок такта (перебрать состояния, плашка п.16):
 забрать сигналы → снять, какие пути «в полёте» → забрать записки → разобрать сигналы. Акт, кончивший запись между
@@ -124,12 +124,14 @@ class _Subscriber:
 
 
 class KernelFileSystemWatcher:
-    """Наблюдатель одного пути; создаёт `KernelFileWatchManager.kernel_create_fs_watcher_atomic`."""
+    """Наблюдатель одного пути; создаёт `KernelFileWatch.kernel_create_fs_watcher_atomic`."""
 
-    def __init__(self, manager, number, owner, root, recursive, on_closed=None):
+    def __init__(self, manager, number, owner, root, recursive, on_closed=None, *, activity=None, room=None):
         self._manager = manager
         self._number = number
         self._owner = owner
+        self._activity = activity                 # активность создания: от её имени идут акты (видимость)
+        self._room = room
         self._root = manager.normalize(root)
         self._recursive = recursive
         self._on_closed = on_closed
@@ -155,6 +157,15 @@ class KernelFileSystemWatcher:
     @property
     def owner(self):
         return self._owner
+
+    @property
+    def activity(self):
+        """Активность, в контексте которой наблюдатель создан (`None` — вне активности); от её имени идут акты."""
+        return self._activity
+
+    @property
+    def room(self):
+        return self._room
 
     @property
     def path(self):
@@ -245,7 +256,7 @@ class KernelFileSystemWatcher:
         if talon is None:
             return
         try:
-            await self._manager._run_act_async(self._owner, act_names.FS_WATCH_FINISH_ACT_NAME, talon)
+            await self._manager._run_act_async(self, act_names.FS_WATCH_FINISH_ACT_NAME, talon)
         except TalonError:
             pass                    # карантин владельца уже снят выгрузкой модуля — наблюдение ОС погашено с ним
 
@@ -261,7 +272,7 @@ class KernelFileSystemWatcher:
 
     async def _start_async(self):
         try:
-            self._talon = await self._manager._run_act_async(self._owner, act_names.FS_WATCH_BEGIN_ACT_NAME,
+            self._talon = await self._manager._run_act_async(self, act_names.FS_WATCH_BEGIN_ACT_NAME,
                                                              self._root, self._recursive)
             self._mode = MODE_NATIVE
         except OSError:
@@ -283,7 +294,7 @@ class KernelFileSystemWatcher:
             return True
         manager = self._manager
         if self._mode == MODE_NATIVE:
-            raw = await manager._run_act_async(self._owner, act_names.FS_WATCH_NEXT_ACT_NAME, self._talon)
+            raw = await manager._run_act_async(self, act_names.FS_WATCH_NEXT_ACT_NAME, self._talon)
             for event in raw:
                 event = event._replace(path=manager.normalize(event.path),
                                        old_path=None if event.old_path is None else manager.normalize(event.old_path))
@@ -417,7 +428,7 @@ class KernelFileSystemWatcher:
         с отбором по имени."""
         manager = self._manager
         try:
-            entries = await manager._tree_async(self._owner, self._root, self._recursive)
+            entries = await manager._tree_async(self, self._root, self._recursive)
             tree = {self._root: DIR_STAMP}
             base, only = self._root, None
         except NotADirectoryError:
@@ -428,7 +439,7 @@ class KernelFileSystemWatcher:
             entries = None
         if entries is None:
             try:
-                entries = await manager._tree_async(self._owner, base, False)
+                entries = await manager._tree_async(self, base, False)
             except (FileNotFoundError, NotADirectoryError):
                 return tree                                # нет и папки — пусто; появится — увидим
         for entry in entries:

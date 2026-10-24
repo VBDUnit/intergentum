@@ -44,6 +44,16 @@ async def _shadow_begin_refuses(path, recursive=False, *, original):
     raise OSError(errno.ENOTSUP, 'нативного наблюдения нет (тестовое затенение)', path)
 
 
+#: Активность, от имени которой затеняющий слой увидел вызов `fs.watch.begin`.
+SEEN_ACTIVITY = []
+
+
+async def _shadow_begin_records_activity(path, recursive=False, *, original):
+    from kernel.action_context import action_context_snapshot
+    SEEN_ACTIVITY.append(next((f.activity for f in reversed(action_context_snapshot()) if f.activity is not None), None))
+    return await original(path, recursive)
+
+
 def _veto_write(payload):
     if payload.act == act_names.FS_FILE_WRITE_ACT_NAME:
         return HandlerResult.veto('тестовое вето записи')
@@ -434,9 +444,31 @@ class WatcherOwnershipTest(_Base):
         self.watcher(module='alpha')
         self.assertEqual(self.kernel.file_watch.kernel_close_all_fs_watchers_of_atomic('alpha'), 2)
 
-    async def test_path_must_be_absolute(self):
-        with as_module('alpha'), self.assertRaises(ValueError):
-            self.kernel.file_watch.kernel_create_fs_watcher_atomic('relative/path', True)
+    async def test_path_is_any_nonempty_string(self):
+        """Путь — как у файловых актов: куда ведёт, решает затенение (диск модуля с буквой `Ъ:` по правилу ОС не
+        абсолютный)."""
+        for bad in ('', None, 5):
+            with as_module('alpha'), self.assertRaises(ValueError):
+                self.kernel.file_watch.kernel_create_fs_watcher_atomic(bad, True)
+        with as_module('alpha'):
+            watcher = self.kernel.file_watch.kernel_create_fs_watcher_atomic('Ъ:/proj/../src', True)
+        self.addCleanup(watcher._close)
+        self.assertEqual(watcher.path, os.path.normpath('Ъ:/src'))
+
+    async def test_acts_go_on_behalf_of_the_creating_activity(self):
+        """Решение владельца 24.10: наблюдатель зовёт акты от имени активности создания — видит то же, что создатель
+        (приватный диск агента)."""
+        from tests._support.frames import as_activity
+        room_id, root_id = self.room(self.kernel)
+        with as_module('shadowing'):
+            self.kernel.acts.kernel_shadow_act_atomic(act_names.async_twin(act_names.FS_WATCH_BEGIN_ACT_NAME),
+                                                      _shadow_begin_records_activity)
+        with as_activity('alpha', root_id, room_id):
+            watcher = self.kernel.file_watch.kernel_create_fs_watcher_atomic(self.root, True)
+        self.addCleanup(watcher._close)
+        self.assertEqual((watcher.activity, watcher.room), (root_id, room_id))
+        await self.settle(watcher)
+        self.assertEqual(SEEN_ACTIVITY, [root_id])
 
 
 class WatcherJournalTest(_Base):

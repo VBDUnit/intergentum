@@ -376,7 +376,7 @@ kernel_class = [
     "KernelEventManager",
     "KernelExternalActsManager",
     "KernelFileSystemWatcher",
-    "KernelFileWatchManager",
+    "KernelFileWatch",
     "KernelGateError",
     "KernelGlobalVariablesManager",
     "KernelIntegrityError",

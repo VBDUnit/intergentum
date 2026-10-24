@@ -20,7 +20,8 @@
 #: MECHANISM: Наблюдатель файловой системы ядра
 import os
 
-from kernel.action_context import FRAME_TASK, ActionFrame, current_identity, frame_scope, module_of_identity
+from kernel.action_context import (FRAME_TASK, ActionFrame, action_context_snapshot, current_identity, frame_scope,
+                                   module_of_identity)
 from kernel.acts import names as act_names
 from kernel.atomic import atomic_operation
 from kernel.file_watch.errors import FileWatchLimitError
@@ -42,7 +43,7 @@ MS_PER_SECOND = 1000
 WATCHER_FAILURES = (OSError, TalonError, ActRefusedError, ActVetoedError)
 
 
-class KernelFileWatchManager(KernelSubsystem):
+class KernelFileWatch(KernelSubsystem):
     """Реестр наблюдателей, такт, учёт записей «в полёте» и записок обёртки файловых актов."""
 
     def __init__(self, kernel):
@@ -100,17 +101,23 @@ class KernelFileWatchManager(KernelSubsystem):
     @atomic_operation('file_watch.create_watcher')
     def kernel_create_fs_watcher_atomic(self, path, recursive=False, *, on_closed=None):
         """Наблюдатель одного пути от имени вызывающего модуля: папка (`recursive` — с подпапками) или файл; путь —
-        абсолютный, может пока не существовать (тогда — запасной режим до появления). Наблюдение ставит первый такт."""
-        if not isinstance(path, str) or not path or not os.path.isabs(path):
-            raise ValueError(f'путь наблюдателя — абсолютный путь строкой, получено {path!r}')
+        любой непустой, как у файловых актов (куда он ведёт — решает затенение: диск с буквой `Ъ:` модуля файлов, путь
+        настоящей ФС), может пока не существовать (тогда — запасной режим до появления). Активность из контекста
+        создания запоминается: акты наблюдателя идут от её имени — видно ровно то, что видел создатель (приватный диск
+        агента; решение владельца 24.10). Наблюдение ставит первый такт."""
+        if not isinstance(path, str) or not path:
+            raise ValueError(f'путь наблюдателя — непустая строка, получено {path!r}')
         if not isinstance(recursive, bool):
             raise TypeError(f'recursive — bool, получено {type(recursive).__name__}')
         owner = current_identity()
         alive = sum(1 for w in self._watchers.values_snapshot() if w.owner == owner and not w.closed)
         if alive >= self._limit:
             raise FileWatchLimitError(f'модуль «{owner}»: потолок наблюдателей fs_watch_limit={self._limit} исчерпан')
+        creator = next((frame for frame in reversed(action_context_snapshot()) if frame.activity is not None), None)
         number = self._serial.increment() + 1
-        watcher = KernelFileSystemWatcher(self, number, owner, path, recursive, on_closed)
+        watcher = KernelFileSystemWatcher(self, number, owner, path, recursive, on_closed,
+                                          activity=None if creator is None else creator.activity,
+                                          room=None if creator is None else creator.room)
         self._watchers.set(number, watcher)
         self._open.increment()
         return watcher
@@ -141,10 +148,13 @@ class KernelFileWatchManager(KernelSubsystem):
         return self._stamp_act.run(path).value
 
     def normalize(self, path):
-        """Путь для сравнения (`normalize_path` менеджера блоков: без диска, регистр — по платформе); относительный
-        остаётся как есть — ни с одним наблюдателем (корни абсолютные) он не совпадёт."""
-        if not isinstance(path, str) or not os.path.isabs(path):
+        """Путь для сравнения (`normalize_path` менеджера блоков: без диска, регистр — по платформе); не абсолютный по
+        правилу ОС (диск модуля с буквой `Ъ:`, относительный) — только схлопнуть разделители и `..`, регистр не
+        трогается: такой путь ведёт затеняющий, его правила регистра ядру не известны."""
+        if not isinstance(path, str) or not path:
             return path
+        if not os.path.isabs(path):
+            return os.path.normpath(path)
         return normalize_path(path, self._case_insensitive_paths)
 
     def begin_write(self, paths):
@@ -220,24 +230,27 @@ class KernelFileWatchManager(KernelSubsystem):
 
     # --- акты в кадре владельца ---
 
-    async def _run_act_async(self, owner, name, *args):
-        """Публичный акт (асинхронный двойник) в кадре модуля-владельца: затенение, гейты и карантин — его."""
-        with frame_scope(ActionFrame(kind=FRAME_TASK, module=module_of_identity(owner), entity='file_watch')):
+    async def _run_act_async(self, watcher, name, *args):
+        """Публичный акт (асинхронный двойник) в кадре модуля-владельца и активности создания наблюдателя: затенение,
+        гейты, карантин и видимость (приватные диски) — его."""
+        frame = ActionFrame(kind=FRAME_TASK, module=module_of_identity(watcher.owner), activity=watcher.activity,
+                            room=watcher.room, entity='file_watch')
+        with frame_scope(frame):
             act = self._kernel.acts.kernel_get_act_atomic(act_names.async_twin(name))
             return (await act.run_async(*args)).value
 
-    async def _tree_async(self, owner, root, recursive):
+    async def _tree_async(self, watcher, root, recursive):
         """Весь обход `fs.tree.*` с отпечатками → список записей."""
-        talon = await self._run_act_async(owner, act_names.FS_TREE_BEGIN_ACT_NAME, root, recursive, True)
+        talon = await self._run_act_async(watcher, act_names.FS_TREE_BEGIN_ACT_NAME, root, recursive, True)
         entries = []
         try:
             while True:
-                batch = await self._run_act_async(owner, act_names.FS_TREE_NEXT_ACT_NAME, talon)
+                batch = await self._run_act_async(watcher, act_names.FS_TREE_NEXT_ACT_NAME, talon)
                 if not batch:
                     return entries
                 entries.extend(batch)
         finally:
-            await self._run_act_async(owner, act_names.FS_TREE_FINISH_ACT_NAME, talon)
+            await self._run_act_async(watcher, act_names.FS_TREE_FINISH_ACT_NAME, talon)
 
     def _report_handler_error(self, watcher, sub, error):
         """Обработчик `on_change` упал: доклад воронкой 080 с виновником-владельцем → продолжать ли доставку."""

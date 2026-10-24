@@ -19,7 +19,7 @@ from kernel.acts.manager import KernelExternalActsManager
 from kernel.atomic import atomic_operation, pure_operation, silent_acts_scope
 from kernel.blocks.manager import KernelBlockManager
 from kernel.clock.manager import KernelClock
-from kernel.file_watch.manager import KernelFileWatchManager
+from kernel.file_watch.manager import KernelFileWatch
 from kernel.boot_record import BootRecord, FileWrite
 from kernel.action_context import action_context_snapshot
 from kernel.events import KernelEventManager
@@ -106,7 +106,7 @@ class Kernel:
     SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('clock', KernelClock),
                   ('notifications', KernelNotifications),
                   ('events', KernelEventManager), ('config', KernelConfig), ('errors', KernelErrorManager),
-                  ('blocks', KernelBlockManager), ('file_watch', KernelFileWatchManager),
+                  ('blocks', KernelBlockManager), ('file_watch', KernelFileWatch),
                   ('activities', KernelActivityManager),
                   ('globals', KernelGlobalVariablesManager), ('channels', KernelChannelManager),
                   ('rooms', KernelRoomManager), ('world_lock', KernelWorldLockManager), ('rules', KernelRulesEngine),
