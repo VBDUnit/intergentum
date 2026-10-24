@@ -366,7 +366,8 @@ def _split_name(name, path):
     return stem, extension
 
 
-def _identifier(name, path):
+def chunk_identifier(name, path):
+    """Имя файла → (идентификатор чанка с хвостом из имени, расширение); имя, негодное в хвост, — `EINVAL`."""
     stem, extension = _split_name(name, path)
     try:
         return new_identifier_with_custom_tail(ChunkId, stem), extension
@@ -386,7 +387,7 @@ def _replacement(chunk, data, name, path):
     """Новый чанк с тем же видимым именем и новым телом (чанки неизменяемы — кеши по старому id протухают сами)."""
     if isinstance(chunk, BinaryChunk):
         return state.CTX.kernel_copy_chunk_with_content_atomic(chunk, data)
-    identifier, extension = _identifier(name, path)
+    identifier, extension = chunk_identifier(name, path)
     return state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, extension=extension, identifier=identifier)
 
 
@@ -443,7 +444,7 @@ def write(place, data, overwrite=True):
             return len(data)
     else:
         raise os_errors.again(place.path)
-    identifier, extension = _identifier(place.name, place.path)
+    identifier, extension = chunk_identifier(place.name, place.path)
     chunk = state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, extension=extension, identifier=identifier)
     message = Message((chunk,), author=_current_activity())
     _apply_on_write(place.point, message)
@@ -483,7 +484,7 @@ def rename_copy(source, target, found, data):
         found = find_in_feed(found.activity, source.name, source.path)
         if found is None:
             raise os_errors.not_found(source.path)
-    identifier, extension = _identifier(target.name, target.path)
+    identifier, extension = chunk_identifier(target.name, target.path)
     if isinstance(found.chunk, BinaryChunk) and extension == found.chunk.extension:
         chunk = state.CTX.kernel_copy_chunk_with_content_atomic(found.chunk, data, identifier=identifier)
     else:

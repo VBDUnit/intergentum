@@ -10,7 +10,7 @@ import unicodedata
 
 from kernel.acts import names as act_names
 from kernel.notifications import SEVERITY_WARNING
-from modules.files import state
+from modules.files import state, vdisks
 from modules.files.acts import known_dir as known_dir_act
 from modules.files.acts import links as links_act
 
@@ -44,8 +44,12 @@ def _windows():
     return state.PLATFORM == 'win32'
 
 
-def _split(path):
-    """→ (корень, компоненты): POSIX `/`, Windows `C:/`, UNC `//сервер/шар`; относительный — корень пуст."""
+def split_path(path):
+    """→ (корень, компоненты): POSIX `/`, Windows `C:/`, UNC `//сервер/шар`, видимый том с меткой `метка:/`;
+    относительный — корень пуст."""
+    hit = vdisks.locate(path)
+    if hit is not None and not hit[0].mount.startswith('/'):
+        return vdisks.root_text(hit[0]) + '/', [part for part in hit[1].split('/') if part]    # `метка:/` тома
     text = path.replace('\\', '/')
     if text.startswith('//'):
         if text.startswith('//?/') or text.startswith('//./'):
@@ -63,7 +67,7 @@ def _split(path):
     return '', text.split('/')
 
 
-def _join(root, parts):
+def join_path(root, parts):
     """Корень и компоненты → путь: `/` + `a/b`; `C:/` + `a`; UNC `//сервер/шар` + `/a`; без корня — относительный."""
     tail = '/'.join(parts)
     if not root:
@@ -109,7 +113,7 @@ def _resolve(root, parts, path, limit_root=None, limit_parts=None):
             continue
         component = unicodedata.normalize('NFC', component)
         _check_component(component, path)
-        candidate = _join(root, stack + [component])
+        candidate = join_path(root, stack + [component])
         found = _run(act_names.FS_FILE_LINK_INFO_ACT_NAME, candidate)
         target = None
         if found is not None and found.kind == 'link':
@@ -124,7 +128,7 @@ def _resolve(root, parts, path, limit_root=None, limit_parts=None):
             if limited and not _compatible(root, stack, limit_root, limit_parts):
                 raise PathEscapesBase(f'path leaves its base: {path!r}')
             continue
-        target_root, target_parts = _split(target)
+        target_root, target_parts = split_path(target)
         if target_root:
             root, stack = target_root, []
         pending = list(target_parts) + pending
@@ -140,16 +144,19 @@ def canonize_path(base, path):
     по одному компоненту; Windows-специфика — отказ; несуществующий хвост — текстом. Прав не проверяет."""
     if not isinstance(base, str) or not isinstance(path, str) or not path:
         raise PathInvalid('base and path must be non-empty strings')
-    base_root, base_parts = _split(unicodedata.normalize('NFC', base))
+    on_volume = vdisks.canonical(path)
+    if on_volume is not None:
+        return on_volume                     # путь на видимом виртуальном диске (арх §12 ветка 2): ссылок там нет
+    base_root, base_parts = split_path(unicodedata.normalize('NFC', base))
     if not base_root:
         raise PathInvalid(f'base must be absolute: {base!r}')
     base_root, base_parts = _resolve(base_root, base_parts, base)
-    root, parts = _split(unicodedata.normalize('NFC', path))
+    root, parts = split_path(unicodedata.normalize('NFC', path))
     if root:
         root, stack = _resolve(root, parts, path)
     else:
         root, stack = _resolve(base_root, list(base_parts) + parts, path, base_root, list(base_parts))
-    return _join(root, stack)
+    return join_path(root, stack)
 
 
 # --- известные папки и рабочая папка ---
@@ -164,7 +171,7 @@ def get_known_dir(kind):
     documents = _run(known_dir_act.NAME, 'documents')
     if documents is None:
         home = _run(known_dir_act.NAME, 'user_home')
-        documents = _join(*_split(home)) + '/Documents'
+        documents = join_path(*split_path(home)) + '/Documents'
         _run(act_names.FS_DIR_CREATE_ACT_NAME, documents, True)
     if kind == 'documents':
         return documents
@@ -189,6 +196,12 @@ def set_working_directory_pf(path):
         raise FileNotFoundError(f'not a folder: {target}')
     state.CTX.kernel_global_set_atomic(WORKING_DIR_VARIABLE, target)
     return previous if found else None
+
+
+def working_dir():
+    """Текущая рабочая папка `{{global.working_dir}}` (нет переменной — умолчание)."""
+    found, value = state.CTX.kernel_global_try_get_atomic(WORKING_DIR_VARIABLE)
+    return value if found and value else default_working_dir()
 
 
 def default_working_dir():

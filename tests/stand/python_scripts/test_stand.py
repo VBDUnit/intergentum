@@ -227,11 +227,14 @@ class StopTest(PythonStandCase):
         pid = []
 
         def started():
+            """Вывод скрипта приходит в ленту по мере поступления — строка «PID n» бывает разрезана на два сообщения
+            (`'PID'` и `' 123\n'`): склеиваем вывод после первого сообщения (аргументы вызова) и ждём целую строку."""
             if self.kernel.activities.kernel_activity_exists_atomic(activity):
-                for message in self.kernel.activities.kernel_get_feed_snapshot_non_atomic(activity).messages:
-                    text = self.text_of(message)
-                    if text.startswith('PID '):
-                        pid.append(int(text.split()[1]))
+                messages = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(activity).messages
+                output = ''.join(self.text_of(message) for message in messages[1:])
+                for line in output.splitlines(keepends=True):
+                    if line.startswith('PID ') and line.endswith('\n'):
+                        pid.append(int(line.split()[1]))
                         return True
             return False
 

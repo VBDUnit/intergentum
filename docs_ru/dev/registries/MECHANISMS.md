@@ -203,6 +203,14 @@
 
 | Имя | Файл | Что это |
 |---|---|---|
+| `BaseDecodeError` | `kernel/lib/base_codecs.py` | Битая кодировка: что не так (`kind`: `alphabet` / `padding` / `length` / `range` / `framing` / `state`) и где |
+| `BaseLimitError` | `kernel/lib/base_codecs.py` | Вход или ожидаемый результат больше потолка: отказ до работы, не усечение. |
+| `encode` | `kernel/lib/base_codecs.py` | `data` (bytes) → текст схемы (str ASCII). |
+| `decode` | `kernel/lib/base_codecs.py` | Текст схемы (str ASCII или bytes) → bytes; битый вход — `BaseDecodeError` с позицией и видом. |
+| `BaseEncoder` | `kernel/lib/base_codecs.py` | Потоковое кодирование: `feed(bytes) → str` отдаёт закодированные полные группы, хвост держит; `finish() → str` |
+| `BaseDecoder` | `kernel/lib/base_codecs.py` | Потоковый разбор: `feed(str \| bytes) → bytes` отдаёт байты полных групп, хвост держит; `finish() → bytes` |
+| `create_encoder` | `kernel/lib/base_codecs.py` | Потоковый кодировщик схемы (`feed` / `finish`). |
+| `create_decoder` | `kernel/lib/base_codecs.py` | Потоковый декодировщик схемы (`feed` / `finish`). |
 | `free_variables` | `kernel/lib/callables.py` | Имена переменных, которые функция захватила из объемлющей области (замыкание); пусто — не захватывает. |
 | `is_nested` | `kernel/lib/callables.py` | Функция объявлена внутри другой функции: путь к ней снаружи не ведёт. |
 | `is_lambda` | `kernel/lib/callables.py` | Функция — лямбда: имени, по которому её найти, нет. |
@@ -223,6 +231,8 @@
 | `join_text` | `kernel/lib/settings_text.py` | Текст с переводами `\n` → байты файла в прежнем виде: BOM и стиль переводов строк как были. |
 | `toml_error_line` | `kernel/lib/settings_text.py` | Номер строки из ошибки `tomllib` («… (at line 2, column 12)»), либо `None`. |
 | `parse_toml` | `kernel/lib/settings_text.py` | `tomllib.loads` с одним типом ошибки наружу: `(значения, None)` либо `(None, (сообщение, строка))`. |
+| `edit_distance` | `kernel/lib/similarity.py` | Расстояние правки; `limit` — отсечение (больше — `limit + 1`); `transpositions` — перестановка соседних одной |
+| `similarity` | `kernel/lib/similarity.py` | Сходство `1 − расстояние / длина длинной` (0…1); ниже `threshold` точное значение не нужно — расстояние |
 | `StrictYamlError` | `kernel/lib/strict_yaml.py` | Текст вне строгого подмножества или неверная структура; `line` и `column` — с единицы. |
 | `loads` | `kernel/lib/strict_yaml.py` | Разобрать текст в список документов (пустые документы — только комментарии — опускаются). |
 | `format_pair` | `kernel/lib/strict_yaml.py` | Одна пара «ключ: значение» верхнего уровня (без завершающего перевода строки) — для сборки текста по частям. |
@@ -249,6 +259,6 @@
 | `ValidationError` | `kernel/lib/validation.py` | Значение не по схеме: `path` — путь до поля от корня (`where` вызывающего). |
 | `validate` | `kernel/lib/validation.py` | Проверить `value` по dataclass-схеме `schema`; вернуть экземпляр схемы. `where` — корень пути в ошибках. |
 | `values_equal` | `kernel/lib/values.py` | Равны ли два значения; `case_sensitive` касается только строк. |
-| `matches` | `kernel/lib/wildcards.py` | Подходит ли `text` под `pattern` целиком. |
+| `matches` | `kernel/lib/wildcards.py` | Подходит ли `text` под `pattern` целиком; `classes` — понимать классы `[...]`. |
 | `matches_any` | `kernel/lib/wildcards.py` | Подходит ли строка хотя бы под один шаблон кортежа (объединение по «или»). |
 | `check_patterns` | `kernel/lib/wildcards.py` | Проверить кортеж шаблонов: непустые строки; вернуть кортеж. |

@@ -3,17 +3,19 @@
 """Тела актов генерации (арх §8.1; ТЗ 2.2 §2.6): тройка `inference.generation.begin/next/finish` и
 `inference.models.list`. Тело видит только аргументы, карантин и внешний мир (навык `acts` §8): конфигурация
 провайдера приезжает аргументами `begin` (вердикт И4). Семейства: `DUMMY` — без сети; `OPENAI_CHAT` — поверх транспорта
-`acts/http_sse/` (блокирующие шаги — в пуле потоков слоя, ожидание с дедлайном), разбор потока — парсер семейства.
+`acts/transport.py` на копии либы `httpwire` (блокирующие шаги — в пуле потоков слоя, ожидание с дедлайном), разбор
+потока — парсер семейства.
 
-`begin` кладёт поток в карантин и отдаёт талон; `next` — одна порция событий и признак конца; `finish` закрывает и
-гасит талон (`abort` — «достаточно» провайдеру: закрытие будит поток, который ждёт чтения)."""
+`begin` кладёт поток в карантин и отдаёт талон; `next` — одна порция событий и признак конца; `finish` гасит талон и
+отпускает соединение (`completed` — дочитанный ответ возвращает его в пул модуля; `abort` — «достаточно» провайдеру:
+закрытие будит поток, который ждёт чтения). Приватный `inference.transport.release` закрывает пул при выгрузке."""
 import asyncio
 import collections
 import random
 import time
 
 from kernel.acts.errors import ActRefusedValueError
-from modules.inference.acts.http_sse import transport
+from modules.inference.acts import transport
 from modules.inference.providers.families import dummy, openai_chat
 from modules.inference.providers.errors import ProviderHTTPError, StreamBodyError
 from modules.inference.providers.families.base import FAMILY_DUMMY, FAMILY_OPENAI_CHAT
@@ -81,7 +83,8 @@ async def _openai_begin(base_url, request, options, token, quarantine):
         headers['Authorization'] = f'Bearer {token}'
     opened = await run_blocking_acquire(transport.open_response, 'POST', base_url.rstrip('/') + '/chat/completions',
                                         headers, request.encode('utf-8'), connect, read, _proxy(options),
-                                        release=transport.close_quietly, sanity=_step_sanity(connect + read, numbers),
+                                        transport.pool_of(quarantine), release=transport.close_quietly,
+                                        sanity=_step_sanity(connect + read, numbers),
                                         release_sanity=_step_sanity(connect + read, numbers))
     if opened.status >= 400:
         body = await run_blocking(transport.error_body, opened, numbers['error_body'],
@@ -153,15 +156,23 @@ def _failure(reason):
 async def finish(talon, mode, *, quarantine):
     stream = quarantine.revoke_talon(talon)
     if stream.get('family') == FAMILY_OPENAI_CHAT:
-        stream['opened'].close()                      # и «дочитан», и «достаточно» — соединение закрывается сразу
+        if mode == 'completed':
+            stream['opened'].release(transport.pool_of(quarantine))   # дочитан — в пул, иначе закрыть
+        else:
+            stream['opened'].close()                  # «достаточно» — соединение закрывается сразу
     return None
+
+
+async def transport_release(*, quarantine):
+    """Закрыть простаивающие соединения пула (выгрузка модуля) → сколько закрыто."""
+    return transport.pool_of(quarantine).clear()
 
 
 #: Диалект, у которого есть список с состоянием загрузки (LM Studio `/api/v0/models`): загруженная модель — первой.
 LOADED_STATE_DIALECT = 'lmstudio'
 
 
-async def models_list(family, dialect, base_url, options, token):
+async def models_list(family, dialect, base_url, options, token, *, quarantine):
     """Имена моделей поставщика; дамми отвечает списком `models` из `extra` провайдера (по умолчанию — одна модель).
     `OPENAI_CHAT` — `GET /models`; у LM Studio сначала `/api/v0/models` (загруженные первыми), не отвечает — общий."""
     if family == FAMILY_DUMMY:
@@ -177,18 +188,19 @@ async def models_list(family, dialect, base_url, options, token):
     root = base_url.rstrip('/')
     if dialect == LOADED_STATE_DIALECT and root.endswith('/v1'):
         try:
-            text = await _get_text(root[:-len('/v1')] + '/api/v0/models', headers, options)
+            text = await _get_text(root[:-len('/v1')] + '/api/v0/models', headers, options, quarantine)
             return openai_chat.parse_models(text, loaded_first=True)
         except (ProviderHTTPError, ValueError):
             pass                                        # старый LM Studio без /api/v0 — общий список
-    return openai_chat.parse_models(await _get_text(root + '/models', headers, options))
+    return openai_chat.parse_models(await _get_text(root + '/models', headers, options, quarantine))
 
 
-async def _get_text(url, headers, options):
+async def _get_text(url, headers, options, quarantine):
     numbers = _numbers(options, 'inference.models.list')
     connect, read = numbers['connect'], numbers['read']
+    pool = transport.pool_of(quarantine)
     opened = await run_blocking_acquire(transport.open_response, 'GET', url, headers, b'', connect, read,
-                                        _proxy(options),
+                                        _proxy(options), pool,
                                         release=transport.close_quietly, sanity=_step_sanity(connect + read, numbers),
                                         release_sanity=_step_sanity(connect + read, numbers))
     try:
@@ -197,6 +209,8 @@ async def _get_text(url, headers, options):
                                                                       numbers['error_body'],
                                                                       sanity=_step_sanity(read, numbers)))
         body = await run_blocking(opened.read_all, numbers['max_body'], sanity=_step_sanity(read, numbers))
-    finally:
+    except BaseException:
         opened.close()
+        raise
+    opened.release(pool)                              # дочитан — соединение в пул модуля
     return body.decode('utf-8', errors='replace')

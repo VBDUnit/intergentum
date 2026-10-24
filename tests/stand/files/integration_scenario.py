@@ -24,7 +24,7 @@ from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
-MODULES = ('files', 'typhon_heavy', 'python_scripts', 'safe_shell')
+MODULES = ('files', 'typhon_heavy', 'python_scripts', 'safe_shell', 'typhon_light')
 PROBE_DIR = os.path.join(ROOT, 'tests', 'stand', 'typhon_heavy', 'facades')
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
 _SET = []
@@ -122,6 +122,25 @@ class ExecutorsSeeFeedPoints(ToolsAsyncContractCase):
         text = self.text_of(feed)
         self.assertIn('attached payload', text)
         self.assertIn('full.txt', self.results(feed), text)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_search_by_regex_through_typhon_light(self):
+        workspace = os.path.join(module_set(), 'workspace', 'regex')
+        os.makedirs(os.path.join(workspace, 'sub'), exist_ok=True)
+        with open(os.path.join(workspace, 'a.py'), 'w', encoding='utf-8') as handle:
+            handle.write('x = 1\n# TODO: one\n# TOOODO: two\n')
+        with open(os.path.join(workspace, 'sub', 'b_test.py'), 'w', encoding='utf-8') as handle:
+            handle.write('nothing here\n')
+        content = self.text_of(await self.call('search_files', query='TO+DO', mode='regex', path=workspace,
+                                               check_content='true'))
+        self.assertIn('a.py:2: # TODO: one', content)
+        self.assertIn('a.py:3: # TOOODO: two', content)
+        names = self.text_of(await self.call('search_files', query=r'_test\.py$', mode='regex', path=workspace,
+                                             max_results='5'))
+        self.assertIn('sub/b_test.py', names)
+        self.assertNotIn('a.py', names.split('\n')[-1])
+        broken = self.text_of(await self.call('search_files', query='(unclosed', mode='regex', path=workspace))
+        self.assertIn('(unclosed', broken)
         self.assert_no_warnings(self.kernel)
 
     async def test_safe_shell(self):

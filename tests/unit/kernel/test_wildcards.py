@@ -62,3 +62,21 @@ class WildcardsTest(FmaosTestCase):
         self.assertEqual(wildcards.check_patterns(['a', 'b*']), ('a', 'b*'))
         with self.assertRaises(ValueError):
             wildcards.check_patterns([''])
+
+    def test_classes_only_with_the_flag(self):
+        """Классы `[...]` (решение владельца 23.10, арх 040 §6.3): без флага `[` — буквальный, как раньше."""
+        self.assertFalse(wildcards.matches('[ab]c', 'ac'))
+        self.assertTrue(wildcards.matches('[ab]c', '[ab]c'))
+        table = (('[ab]c', 'ac', True), ('[ab]c', 'cc', False), ('[!ab]c', 'cc', True), ('[^ab]c', 'ac', False),
+                 ('[a-z]1', 'q1', True), ('[a-z]1', 'Q1', False), ('[]a]x', ']x', True), ('[!]]x', ']x', False),
+                 ('[a-]x', '-x', True), ('[-a]x', '-x', True), ('[abc', '[abc', True), ('[\\]]x', ']x', True),
+                 ('*.[ch]', 'main.c', True), ('*.[ch]', 'main.py', False), ('*[0-9]', 'v7', True))
+        for pattern, text, expected in table:
+            with self.subTest(pattern=pattern, text=text):
+                self.assertIs(wildcards.matches(pattern, text, classes=True), expected)
+        self.assertTrue(wildcards.matches('[A-Z].TXT', 'b.txt', case_sensitive=False, classes=True))
+
+    def test_no_exponential_backtracking_with_classes(self):
+        started = world.perf_counter()
+        self.assertFalse(wildcards.matches('*[a]*[a]*[a]*[a]*[a]*[a]*b', 'a' * 20_000, classes=True))
+        self.assertLess(world.perf_counter() - started, 5.0)

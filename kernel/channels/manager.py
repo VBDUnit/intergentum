@@ -622,16 +622,19 @@ class KernelChannelManager(KernelSubsystem):
     async def kernel_request_module_async(self, kind, payload=None, *, scope, target=None, deadline=None):
         """Запрос модулю другого мира (приложение 06b §2.4): `kind` — «модуль.вид» с префиксом **любого** модуля
         (чужой модуль в другом мире — это и есть межмодульный разговор через миры; в своём мире — публичные функции);
-        виды ядра закрыты; охват — `tree` или `world` (адресат — идентичность мира текстом из ответов прежних запросов
+        виды ядра закрыты; охват — `tree`, `world` (адресат — идентичность мира текстом из ответов прежних запросов
         или нагрузки «прибыла», либо `RoomId` удалённой комнаты этого мира — ядро переводит его в идентичность её
-        мира по каналу комнаты; комната ещё не доложилась — `NoRouteError`). Ответы — как у `kernel_request_async`: по мирам, `missing`, `pending`; мир без
+        мира по каналу комнаты; комната ещё не доложилась — `NoRouteError`) или `root` — головной процесс дерева (у
+        ребёнка — вверх до мира без канала вверх, у корня — себе; решение владельца 23.10: модулю, которому нужна одна
+        точка на всё дерево, например хозяину общих ресурсов, иначе не узнать, кто головной). Ответы — как у `kernel_request_async`: по мирам, `missing`, `pending`; мир без
         обработчика отвечает ошибкой «вид неизвестен» (`ReplyError`). Дверь ведёт в акты каналов — проверка
         ограничения вызвавшего до отправки (§2.2)."""
         self._module_kind_prefix(kind, 'запрос модулю')
         if self._requests.has(kind) and not self._module_request_owners.contains(kind):
             raise RequestError(f'запрос модулю: вид «{kind}» принадлежит ядру — модулям закрыт')
-        if scope not in (SCOPE_TREE, SCOPE_WORLD):
-            raise ValueError(f'запрос модулю: охват — «{SCOPE_TREE}» или «{SCOPE_WORLD}», получено {scope!r}')
+        if scope not in (SCOPE_TREE, SCOPE_WORLD, SCOPE_ROOT):
+            raise ValueError(f'запрос модулю: охват — «{SCOPE_TREE}», «{SCOPE_WORLD}» или «{SCOPE_ROOT}», получено '
+                             f'{scope!r}')
         acts_scope.check_door_acts(BROADCAST_DOOR_ACTS, 'запрос модулю')
         return await self.kernel_request_async(kind, payload, scope=scope, target=target, deadline=deadline)
 
