@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Архитектура модуля — local_models (Модуль скачивания и обновления локальных моделей)
 
-> Парный концепт — `concept_module_local_models.md` (из design_local_engines_and_models.md, v26.53-ak..an). Опоры: арх `local_engines` (публичная функция детекта железа — мягко), канон глобалок-соглашений, акты `net`, канон «состояние тула = лента» (REGLAMENT, эталон-качалка). Док соответствует `REGLAMENT_architecture_module.md`; REPORT v26.53-ao.
+> Парный концепт — `concept_module_local_models.md` (из design_local_engines_and_models.md, v26.53-ak..an). Опоры: арх `local_engines` (публичная функция детекта железа — мягко), канон глобалок-соглашений, акты `net`, канон «состояние тула = лента» (REGLAMENT, эталон-качалка). Док соответствует навыку `modules` (структура арх-дока модуля; **[🔧 v26.99: решение архитектора 24.10]** отдельного регламента нет); REPORT v26.53-ao.
 
 ## 1. Имя модуля
 
