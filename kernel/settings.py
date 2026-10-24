@@ -155,6 +155,22 @@ CLOCK_SETTING_SPECS = {
     'kernel_clock_period_ms': (1000, 'positive_int'),
 }
 
+#: Наблюдатель файловой системы ядра (ТЗ `TZ_kernel_fs_watcher` §1.7; решения владельца 24.10).
+FILE_WATCH_SETTING_SPECS = {
+    # Такт разбора сигналов ОС и записок обёртки файловых актов, миллисекунды: задержка доставки изменения
+    # подписчику — до такта; секунда — как у грубых часов: людям и агентам точнее не нужно, тестам — короче.
+    'fs_watch_tick_ms': (1000, 'positive_int'),
+    # Период обхода места в запасном режиме (нет нативного механизма, пути пока нет): 2 с — как у прежнего опроса
+    # модуля файлов (`[events].poll_seconds`); обход дерева дороже сигнала ОС на порядки.
+    'fs_watch_poll_ms': (2000, 'positive_int'),
+    # Потолок запомненных отпечатков у нативного наблюдателя (только недавно тронутые пути, решение владельца 24.10):
+    # 4096 путей — десятки килобайт; вытесненный путь разбирается по сырому событию ОС.
+    'fs_watch_fingerprint_limit': (4096, 'positive_int'),
+    # Потолок живых наблюдателей на модуль: 64 — с запасом выше любого честного сценария и заведомо ниже лимитов
+    # подписок ОС; отдельно от `block_watch_limit` — модули не съедают наблюдения менеджера блоков.
+    'fs_watch_limit': (64, 'positive_int'),
+}
+
 TOOL_SETTING_SPECS = {
     # Язык системы: `ru` / `en` / `auto` (язык ОС актом `sys.locale`, нет среди поддерживаемых — английский).
     # Фактический язык — в глобальной переменной `kernel_language`; умолчание всех функций с параметром языка.
@@ -382,7 +398,7 @@ ERRORS_SETTING_SPECS = {
 }
 
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **ACTIVITIES_SETTING_SPECS, **RULES_SETTING_SPECS,
-                       **CLOCK_SETTING_SPECS, **TOOL_SETTING_SPECS,
+                       **CLOCK_SETTING_SPECS, **FILE_WATCH_SETTING_SPECS, **TOOL_SETTING_SPECS,
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,
                        **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS, **CHANNELS_SETTING_SPECS,
                        **WORLD_LOCK_SETTING_SPECS, **SNAPSHOT_SETTING_SPECS, **REQUEST_SETTING_SPECS,

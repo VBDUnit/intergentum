@@ -9,6 +9,7 @@
 """
 #: MECHANISM: Помощники тел актов
 from kernel.acts.errors import ActRefusedTypeError, ActRefusedValueError
+import datetime
 import time
 
 from sync.base import deadline_sanity
@@ -18,6 +19,11 @@ def check_path(path):
     if not isinstance(path, str) or not path:
         raise ActRefusedValueError('путь — непустая строка')
     return path
+
+
+def local_time(timestamp):
+    """Время файла — `datetime` с местным поясом: одно представление времени на систему (второе ревью, S-02)."""
+    return datetime.datetime.fromtimestamp(timestamp).astimezone()
 
 
 def check_bytes(data):

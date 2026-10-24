@@ -15,8 +15,28 @@ from sync.processes import (PRIORITY_ABOVE_NORMAL, PRIORITY_BELOW_NORMAL, PRIORI
 
 #: `fs.file.info`: размер, время изменения и создания (`datetime` с поясом), признаки, права.
 FileInfo = collections.namedtuple('FileInfo', 'size modified created is_dir is_file mode')
-#: `fs.dir.list`: элемент перечня папки.
-DirEntry = collections.namedtuple('DirEntry', 'name is_dir is_file size')
+#: `fs.dir.list`: элемент перечня папки; `modified` — время изменения (`datetime` с поясом) только по опции `mtime`,
+#: иначе `None` (решение владельца 24.10: даты в листингах — опция, по умолчанию выключена).
+DirEntry = collections.namedtuple('DirEntry', 'name is_dir is_file size modified', defaults=(None,))
+#: `fs.tree.next`: элемент обхода дерева — путь относительно корня обхода (разделитель ОС), признаки, размер (`None` —
+#: не узнать), время изменения (`datetime` с поясом) и его наносекунды для отпечатка — только по опции `mtime`.
+TreeEntry = collections.namedtuple('TreeEntry', 'path is_dir is_file size modified mtime_ns')
+#: `fs.watch.next`: сырое событие наблюдения — путь, вид (`WATCH_*`), папка ли (`None` — ОС не сказала), прежний путь
+#: у переименования; происхождение (`ORIGIN_*`) и автор (имя модуля, текст id активности) — только у затеняющего,
+#: который сам видит каждую запись в своё хранилище; бекенды ядра их не заполняют (ОС не знает, кто писал).
+WatchEvent = collections.namedtuple('WatchEvent', 'path kind is_dir old_path origin author_module author_activity',
+                                    defaults=(None, None, None, None, None))
+WATCH_CREATED = 'created'
+WATCH_MODIFIED = 'modified'
+WATCH_DELETED = 'deleted'
+WATCH_RENAMED = 'renamed'
+#: Очередь событий ОС переполнилась — события потеряны, наблюдателю пересмотреть всё место.
+WATCH_RESCAN = 'rescan'
+WATCH_KINDS = (WATCH_CREATED, WATCH_MODIFIED, WATCH_DELETED, WATCH_RENAMED, WATCH_RESCAN)
+#: Происхождение изменения: сделано актом этого процесса / мимо него (другой процесс — внешняя среда, решение
+#: владельца 24.10).
+ORIGIN_INTERNAL = 'internal'
+ORIGIN_EXTERNAL = 'external'
 #: `fs.drive.list`: носитель и его объём в байтах.
 DriveInfo = collections.namedtuple('DriveInfo', 'path total used free')
 #: `sys.time.local`: местное время по полям; `utc_offset` — секунды.
@@ -44,4 +64,4 @@ LINK_KIND_OTHER = 'other'
 
 #: Все записи, которые граница типов пропускает и клонирует как записи (замкнутый перечень).
 RECORDS = frozenset((FileInfo, DirEntry, DriveInfo, LocalTime, PlatformInfo, MemoryInfo, FileStamp, ProcessHandles,
-                     ProcessInfo, MachinePassport, LinkInfo))
+                     ProcessInfo, MachinePassport, LinkInfo, TreeEntry, WatchEvent))

@@ -19,6 +19,7 @@ from kernel.acts.manager import KernelExternalActsManager
 from kernel.atomic import atomic_operation, pure_operation, silent_acts_scope
 from kernel.blocks.manager import KernelBlockManager
 from kernel.clock.manager import KernelClock
+from kernel.file_watch.manager import KernelFileWatchManager
 from kernel.boot_record import BootRecord, FileWrite
 from kernel.action_context import action_context_snapshot
 from kernel.events import KernelEventManager
@@ -99,11 +100,13 @@ class Kernel:
     #: Изменение настроек извне (`config`) — после событий: ему нужны акты записи файла и событие с вето (ТЗ 1.15е-0 §3).
     #: Воронка ошибок (`errors`) — сразу за ними: ей нужны оповещения и события, а доклады идут от всех, кто стартует
     #: позже (заход 1.16). Грубые часы (`clock`) — сразу за актами: первый снимок — актами времени, всё, что стартует
-    #: позже, уже может мерить сроки секундомером (заход К-2 ТЗ 2.6).
+    #: позже, уже может мерить сроки секундомером (заход К-2 ТЗ 2.6). Наблюдатель ФС (`file_watch`) — за блоками: ему
+    #: нужны акты (приватный `watch.stamp`), часы и воронка ошибок; модулям он нужен до их загрузки (ТЗ
+    #: `TZ_kernel_fs_watcher` §1.6).
     SUBSYSTEMS = (('lock', KernelLock), ('acts', KernelExternalActsManager), ('clock', KernelClock),
                   ('notifications', KernelNotifications),
                   ('events', KernelEventManager), ('config', KernelConfig), ('errors', KernelErrorManager),
-                  ('blocks', KernelBlockManager),
+                  ('blocks', KernelBlockManager), ('file_watch', KernelFileWatchManager),
                   ('activities', KernelActivityManager),
                   ('globals', KernelGlobalVariablesManager), ('channels', KernelChannelManager),
                   ('rooms', KernelRoomManager), ('world_lock', KernelWorldLockManager), ('rules', KernelRulesEngine),
@@ -248,6 +251,10 @@ class Kernel:
     @property
     def clock(self):
         return self._subsystem_for('clock')
+
+    @property
+    def file_watch(self):
+        return self._subsystem_for('file_watch')
 
     @property
     def notifications(self):

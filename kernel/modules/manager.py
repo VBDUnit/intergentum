@@ -37,7 +37,7 @@ from kernel.acts import names as act_names
 from kernel.modules import discovery, loader
 from kernel.modules.settings_watch import SettingsWatcher
 from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPTURE_CONTEXT, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
-                                    JOURNAL_REQUEST_HANDLER, JOURNAL_RUN_HOLD, JOURNAL_ACT_BLOCK, JOURNAL_STDIO_HANDLE,
+                                    JOURNAL_FS_WATCHER, JOURNAL_REQUEST_HANDLER, JOURNAL_RUN_HOLD, JOURNAL_ACT_BLOCK, JOURNAL_STDIO_HANDLE,
                                     JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
                                     ModuleContext)
 from kernel.modules.errors import (ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError, SettingsChangedError, SettingsTextError,
@@ -749,6 +749,8 @@ class KernelModuleManager(KernelSubsystem):
                 return kernel.activities.kernel_release_run_hold_atomic(key)
             if kind == JOURNAL_REQUEST_HANDLER:
                 return kernel.channels.kernel_unregister_request_handler_atomic(key)
+            if kind == JOURNAL_FS_WATCHER:
+                return kernel.file_watch.kernel_close_fs_watcher_atomic(key)
         except (ToolNotFoundError, EffectorNotRegisteredError, PublicFunctionNotFoundError):
             return False
         except (ActRegistrationError, ActNotRegisteredError, SubscriptionError, EventKindError,
@@ -778,6 +780,8 @@ class KernelModuleManager(KernelSubsystem):
             'run_holds': sum(kernel.activities.kernel_release_run_hold_atomic(number)
                              for number in kernel.activities.kernel_run_holds_of_atomic(name)),
             'request_handlers': kernel.channels.kernel_unregister_request_handlers_of_atomic(name),
+            'fs_watchers': (kernel.file_watch.kernel_close_all_fs_watchers_of_atomic(name)
+                            if kernel.is_started('file_watch') else 0),
         }
         found = {kind: count for kind, count in counts.items() if count}
         if found:

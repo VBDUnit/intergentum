@@ -56,6 +56,8 @@ kernel_function = [
     "kernel_check_stdio_handle_is_captured_atomic",
     "kernel_clear_world_atomic",
     "kernel_clear_world_long_atomic",
+    "kernel_close_all_fs_watchers_of_atomic",
+    "kernel_close_fs_watcher_atomic",
     "kernel_collect_includes_async",
     "kernel_collect_leaked_holds_atomic",
     "kernel_collect_messages_ascending_atomic",
@@ -80,6 +82,7 @@ kernel_function = [
     "kernel_create_block_from_remote_async",
     "kernel_create_capture_context_atomic",
     "kernel_create_feed_projection_atomic",
+    "kernel_create_fs_watcher_atomic",
     "kernel_create_launched_room_atomic",
     "kernel_create_room_async",
     "kernel_create_room_from_snapshot_long_atomic",
@@ -371,6 +374,8 @@ kernel_class = [
     "KernelErrorManager",
     "KernelEventManager",
     "KernelExternalActsManager",
+    "KernelFileSystemWatcher",
+    "KernelFileWatchManager",
     "KernelGateError",
     "KernelGlobalVariablesManager",
     "KernelIntegrityError",
@@ -2113,8 +2118,8 @@ module = [
 ]
 
 [counts]
-kernel_function = 353
-kernel_class = 30
+kernel_function = 356
+kernel_class = 32
 global_variable = 5
 act = 133
 assertion = 223
@@ -2127,4 +2132,4 @@ meta_key = 86
 setting = 461
 notification = 221
 module = 43
-conflicts = 40
+conflicts = 43

@@ -7,12 +7,21 @@
 (`settings.toml` модулей и `global_settings.toml` ядра). Видимость `private`: модулю не найти и не позвать; объекты
 актов потребитель берёт при своём старте под идентичностью ядра. Наблюдатели (`watchers/`: inotify / kqueue /
 ReadDirectoryChangesW, иначе опрос отпечатков) живут в карантине ядра под талонами. Категории — `filesystem`, `local`.
+
+`watch.stamp(path) → FileStamp | None` — атомарный отпечаток пути (размер, mtime в нс; пути нет — `None`; папка —
+`FileStamp(None, None)`): им обёртка
+файловых актов ядра снимает состояние до и после записи, а наблюдатель ФС ядра — по сигналу ОС (учёт эха, ТЗ
+`TZ_kernel_fs_watcher` §1.3, §1.5). Один `stat` — микросекунды, как у `block.stat`.
 """
+import os
+import stat
+
 from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import check_path
 from kernel.acts.builtin.watch import watchers
 from kernel.acts.errors import ActRefusedTypeError
-from kernel.acts.model import KIND_BARE, PRIVATE, SYNC, ActArgument
+from kernel.acts.model import KIND_ATOMIC, KIND_BARE, PRIVATE, SYNC, ActArgument
+from kernel.acts.results import FileStamp
 
 READ = ('filesystem', 'local')
 
@@ -45,6 +54,18 @@ def watch_finish(talon, *, quarantine):
     return None
 
 
+def watch_stamp(path):
+    """`FileStamp(размер, mtime_ns)` пути без разыменования ссылки; пути нет — `None` (отсутствие — тоже состояние);
+    папка — `FileStamp(None, None)`: её время двигают дети, а для наблюдения папка либо есть, либо нет."""
+    try:
+        st = os.stat(check_path(path), follow_symlinks=False)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    if stat.S_ISDIR(st.st_mode):
+        return FileStamp(None, None)
+    return FileStamp(st.st_size, st.st_mtime_ns)
+
+
 def _acts(kernel=None):
     from kernel.acts.builtin.providers import ActSpec
     P = ActArgument('path', kind='path')
@@ -59,6 +80,8 @@ def _acts(kernel=None):
         spec(act_names.WATCH_REMOVE_ACT_NAME, watch_remove, READ, 'снять путь с наблюдения', (T, P)),
         spec(act_names.WATCH_NEXT_ACT_NAME, watch_next, READ, 'накопленные события: кортеж путей или (\'*\',)', (T,)),
         spec(act_names.WATCH_FINISH_ACT_NAME, watch_finish, READ, 'остановить наблюдатель', (T,)),
+        spec(act_names.WATCH_STAMP_ACT_NAME, watch_stamp, READ, 'отпечаток пути: размер и mtime (нс) или None', (P,),
+             SYNC, KIND_ATOMIC),
     )
 
 

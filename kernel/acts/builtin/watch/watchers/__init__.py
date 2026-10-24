@@ -8,17 +8,28 @@ Linux (`inotify` через ctypes), macOS/BSD (`kqueue`), Windows (`ReadDirecto
 не работает — опрос отпечатков (`PollingWatcher`). `create(paths)` выбирает реализацию сама и при отказе нативной
 откатывается на опрос. Живут внутри тел актов: внешний мир, сюда ядру дороги нет.
 
+`TreeWatcherBase` — публичный наблюдатель одного пути (`fs.watch.*`, ТЗ `TZ_kernel_fs_watcher` §1.2): `drain() →
+кортеж WatchEvent` с видом события, `close()`. `create_tree(root, recursive)` — только нативный: механизма нет —
+`WatchUnsupportedError` (запасной режим — у наблюдателя ядра, не здесь). Linux — тот же хаб inotify, что у
+приватных (один экземпляр на процесс); Windows — `ReadDirectoryChangesW` с поддеревом; macOS/BSD — нет: `kqueue`
+не называет имён изменившегося в папке, а FSEvents пока не написан.
+
 Многопоточность: нативные наблюдатели читают события в потоке слоя (`spawn_thread`), складывают пути в
 `ConcurrentQueue` слоя, `drain` забирает их в потоке вызывающего её же `drain()`. Набор путей — под `Lock` слоя.
 """
 import os
 import sys
 
+from kernel.lib.file_stamps import diff_stamps
 from sync.base import LEVEL_DEFAULT, holders_alive_sanity
 from sync.collections_concurrent import ConcurrentQueue
 from sync.locks import Lock
 
 RESCAN = '*'
+
+
+class WatchUnsupportedError(Exception):
+    """Нативного наблюдения за этим путём на этой ОС нет — публичный акт отвечает `ENOTSUP`."""
 
 
 class FileSystemWatcherBase:
@@ -120,14 +131,66 @@ class PollingWatcher(FileSystemWatcherBase):
         self._stamps.pop(path, None)
 
     def _poll(self):
-        changed = []
         with self._lock.held(holders_alive_sanity(self._lock)):
-            for path, previous in tuple(self._stamps.items()):
-                current = self._stamp(path)
-                if current != previous:
-                    self._stamps[path] = current
-                    changed.append(path)
-        return changed
+            current = {path: self._stamp(path) for path in self._stamps}
+            changed = diff_stamps(self._stamps, current)
+            self._stamps.update(current)
+        return [path for path, _kind in changed]
+
+
+class TreeWatcherBase:
+    """Публичный наблюдатель одного пути: очередь `WatchEvent`, `drain`, `close`; подписки — у реализации."""
+
+    kind = 'base'
+
+    def __init__(self, root, recursive):
+        self._root = root
+        self._recursive = recursive
+        self._events = ConcurrentQueue(f'tree-watcher:{self.kind}:events')
+        self._closed = False
+
+    @property
+    def root(self):
+        return self._root
+
+    def _emit(self, event):
+        self._events.enqueue(event)
+
+    def drain(self):
+        """Накопленные события по порядку, без ожидания."""
+        return tuple(self._events.drain())
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        self._on_close()
+
+    def _on_close(self):
+        """Снять подписки ОС."""
+
+    def debug_snapshot(self):
+        return {'kind': self.kind, 'root': self._root, 'recursive': self._recursive,
+                'queued': self._events.size(), 'closed': self._closed}
+
+
+def create_tree(root, recursive):
+    """Нативный наблюдатель одного пути; нет механизма — `WatchUnsupportedError`; нет пути (и папки файла) —
+    `FileNotFoundError`."""
+    if sys.platform.startswith('linux'):
+        from kernel.acts.builtin.watch.watchers.linux import InotifyTreeWatcher as cls
+    elif sys.platform == 'win32':
+        from kernel.acts.builtin.watch.watchers.windows import DirectoryTreeWatcher as cls
+    else:
+        raise WatchUnsupportedError(f'на {sys.platform} нативного наблюдения за папками нет (kqueue не называет имён)')
+    try:
+        return cls(root, recursive)
+    except FileNotFoundError:
+        raise
+    except (OSError, AttributeError) as error:
+        # Нет libc-функции, исчерпан лимит экземпляров или подписок ОС, нет прав на папку — нативно не выйдет;
+        # наблюдатель ядра уйдёт в опрос.
+        raise WatchUnsupportedError(f'{type(error).__name__}: {error}') from None
 
 
 def _native_class():

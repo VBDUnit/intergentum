@@ -184,6 +184,7 @@
 | Имя | Файл | Что это |
 |---|---|---|
 | `check_path` | `kernel/acts/builtin/_shared.py` | — |
+| `local_time` | `kernel/acts/builtin/_shared.py` | Время файла — `datetime` с местным поясом: одно представление времени на систему (второе ревью, S-02). |
 | `check_bytes` | `kernel/acts/builtin/_shared.py` | — |
 | `diag` | `kernel/acts/builtin/_shared.py` | Ошибка ОС → та же ошибка с человеческим текстом и путём; незнакомая — как есть. |
 | `step_sanity` | `kernel/acts/builtin/_shared.py` | `sanity` блокирующего шага тела акта в пуле: «дедлайн ещё не истёк» по часам ОС (тело акта и есть внешний мир; |
@@ -198,6 +199,12 @@
 | `CoarseTime` | `kernel/clock/manager.py` | Снимок грубых часов: монотонные секунды, рабочие секунды (без паузы мира), номер такта, период в секундах и |
 | `KernelStopwatch` | `kernel/clock/manager.py` | Секундомер по грубым рабочим часам: `elapsed` — нижняя оценка прошедшего (никогда не завышает), `remaining`, |
 | `KernelClock` | `kernel/clock/manager.py` | Подсистема грубых часов: один снимок `CoarseTime`, такт — `AsyncPeriodicTimer` с периодом из настройки; |
+
+## Наблюдатель файловой системы ядра
+
+| Имя | Файл | Что это |
+|---|---|---|
+| `KernelFileWatchManager` | `kernel/file_watch/manager.py` | Реестр наблюдателей, такт, учёт записей «в полёте» и записок обёртки файловых актов. |
 
 ## Алгоритмы над данными
 
@@ -215,6 +222,7 @@
 | `is_nested` | `kernel/lib/callables.py` | Функция объявлена внутри другой функции: путь к ней снаружи не ведёт. |
 | `is_lambda` | `kernel/lib/callables.py` | Функция — лямбда: имени, по которому её найти, нет. |
 | `detect_text_encoding` | `kernel/lib/encoding.py` | `(имя кодека, уверенность)` по первым `SAMPLE_BYTES` байтам образца. |
+| `diff_stamps` | `kernel/lib/file_stamps.py` | Словари «путь → отпечаток» до и после → кортеж `(путь, вид)` в порядке путей: был — нет — `deleted`, не было — |
 | `IntegrityReport` | `kernel/lib/module_hash.py` | Расхождения перечней: изменённые, пропавшие (в табеле, но нет в папке) и лишние (в папке под правилом, но нет |
 | `normalize` | `kernel/lib/module_hash.py` | Нормализованный путь перечня: разделитель `/`, без учёта регистра (порядок и сравнение — по нему). |
 | `select` | `kernel/lib/module_hash.py` | Выбрать из относительных путей `entries` те, что попадают под правило; вернуть кортеж в порядке |
